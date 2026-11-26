@@ -259,6 +259,8 @@ A value parsed out of the output binds a participant only in the shape of a sess
 
 When a reviewer session is dead, `review` starts a replacement with a pointer to the previous reviewer's last terminal result beside the new diff. The replacement checks those findings for closure first, then reviews the rest of the diff. The result is selected from that reviewer's messages in send order, before launch; no follow-up message is needed. Committed native finding checkpoints also reach the replacement in full with their verified artifact references, even before a terminal result. Without a prior result or checkpoint, the initial prompt is unchanged. Live or unknown sessions keep the existing re-review route.
 
+**An OpenCode reviewer can request a session variant.** Pass `--harness opencode --model <provider/model> --effort xhigh`. The holder must advertise the model and variant. The driver confirms the selection before making the session reusable or sending the first prompt. A confirmed Stop or a fully cleaned-up variant refusal allows a new selection for the same reviewer address. An unresolved cleanup still refuses. A replacement with no selection flags keeps the recorded `xhigh` model and effort.
+
 The orchestration guidance assigns this responsibility to the reviewer:
 
 <!-- quote:../../skills/orchestrate/SKILL.md -->

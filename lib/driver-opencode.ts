@@ -25,6 +25,7 @@ import { createHarnessRegistry } from './harness-registry.js';
 import { orderBody as commonOrderBody } from './notification.js';
 import { opencodeAvailability } from './model-routing/adapter-opencode.js';
 import { GateError } from '../dist/index.js';
+import { writeTask } from '../dist/v1/store.js';
 import {
   processIdentity,
   processState,
@@ -47,6 +48,7 @@ import {
 import {
   createSession,
   deleteSession,
+  holderOffersModelVariant,
   holderPassword,
   holderRequestSync,
   holderUrl,
@@ -59,10 +61,13 @@ import {
   readMessages,
   reapHolder,
   replyPermission,
+  selectSessionModel,
   sendPrompt,
+  sessionHasModel,
   startHolder,
   waitReady,
 } from './opencode-session.js';
+import type { OpenCodeModelSelection } from './opencode-session.js';
 
 import type {
   ActivationTarget,
@@ -120,6 +125,7 @@ interface OpenCodeRecord {
   cwd?: string;
   roots?: string[];
   started: string;
+  modelSelection?: OpenCodeModelSelection;
   home?: string | null;
   task?: string | null;
   address?: string | null;
@@ -142,6 +148,7 @@ interface OpenCodePlan extends LibLaunchPlan {
   holder?: { password?: string; title?: string };
   permissionPollMs?: number;
   managedMcpNames?: string[];
+  modelSelection?: OpenCodeModelSelection;
 }
 interface OpenCodeSession {
   id?: unknown;
@@ -176,12 +183,9 @@ export const OPENCODE_SKILLS_REL = path.join('.opencode', 'skills');
 export const PERMISSION_MODES = ['auto'];
 export const DEFAULT_PERMISSION_MODE = 'auto';
 
-// Effort has no mapping: `--variant` is provider-specific, and guessing it would lift the session
-// on an effort nobody asked for. Any explicit value refuses in the engine on this empty list.
-export const EFFORT_LEVELS = [];
+export const EFFORT_LEVELS = ['xhigh'];
 
-// Participant model in `-m provider/model` form, measured off a live session's export. It travels
-// as the config `model` default: the holder API names no model on prompt.
+// The holder config carries the default model, not a session variant.
 export const DEFAULT_MODEL = 'opencode-go/muse-spark-1.3-contributor';
 
 // After the prompt returns, an external_directory ask can appear a few seconds later.
@@ -449,8 +453,12 @@ export function prepare({
   address?: string | null;
   cwd?: string | null;
 }): OpenCodePlan {
-  if (effort !== null && effort !== undefined) {
-    throw new GateError(`--effort ${effort}: opencode maps no effort level — omit it`);
+  let modelSelection: OpenCodeModelSelection | undefined;
+  if (effort != null) {
+    if (!EFFORT_LEVELS.includes(effort)) throw new GateError(`--effort ${effort}: OpenCode supports only xhigh`);
+    const parts = model?.match(/^([^\s/#]+)\/([^\s#]+)$/u);
+    if (!parts) throw new GateError(`--effort ${effort}: OpenCode needs a provider/model without a variant suffix`);
+    modelSelection = { providerID: parts[1]!, id: parts[2]!, variant: effort };
   }
   const configDir = path.dirname(mcpConfigPath!);
   const holderDir = path.join(configDir, '.opencode');
@@ -472,6 +480,7 @@ export function prepare({
     cwd: cwd!,
     roots,
     holder: { password, title: ref },
+    ...(modelSelection ? { modelSelection } : {}),
     env: {
       ...env,
       OPENCODE_CONFIG: mcpConfigPath,
@@ -769,6 +778,10 @@ async function spawn(
   if (dir) mkdirSync(dir, { recursive: true });
   const log = file ? `${file}.holder.log` : null;
   const runEnv = { ...(plan.env ?? env ?? {}) };
+  const reviewLaunchId =
+    role === 'reviewer' && home && task && address && taskExists(home, task)
+      ? participantOf(readTask(home, task), address)?.metadata.reviewLaunchId
+      : null;
   const record: OpenCodeRecord = {
     ...holderRecord({
       home,
@@ -782,6 +795,7 @@ async function spawn(
     launchId: plan.service?.launchId ?? plan.launchId ?? randomUUID(),
     ...(plan.service ? { nativeMcpPending: true as const } : {}),
     launcherProcess: processIdentity(process.pid),
+    ...(plan.modelSelection ? { modelSelection: plan.modelSelection } : {}),
   };
   if (file) underRecordTask(record, () => writeJsonAtomic(file, record, { mode: 0o600 }));
   if (file) plan.liveSeat?.staged(file, record.launchId!);
@@ -807,10 +821,11 @@ async function spawn(
   if (plan.service) plan.sessionRecord = file;
   const undo =
     plan.service && file && role !== 'teamlead'
-      ? bindBeforeLaunch(home, task, address, { sessionRecord: file })
+      ? bindBeforeLaunch(home ? canonicalPath(home) : home, task, address, { sessionRecord: file })
       : () => {};
   let child: ReturnType<typeof startHolder> | null = null;
   let admitted = !plan.service;
+  let selectionBeforeAdmission = false;
   let nativeBin = bin;
   try {
     if (plan.service) {
@@ -946,6 +961,18 @@ async function spawn(
         reason: 'this legacy launch has no managed native-store publication',
       };
     publishRecord(proofVersion);
+    if (record.modelSelection) {
+      selectionBeforeAdmission = Boolean(plan.service);
+      if (!(await holderOffersModelVariant(url, password, record.modelSelection))) {
+        fail('the OpenCode holder does not offer the requested model/variant');
+      }
+      const selected = await selectSessionModel(url, password, sessionId, record.modelSelection);
+      if (selected.status !== 204) fail(`the OpenCode model/variant selection answered ${selected.status}`);
+      if (!(await sessionHasModel(url, password, sessionId, record.modelSelection))) {
+        fail('the OpenCode session did not confirm the selected model/variant');
+      }
+      selectionBeforeAdmission = false;
+    }
     if (plan.service) {
       underRecordTask(record, () =>
         opencodeRegistry.writeSession(
@@ -1000,7 +1027,10 @@ async function spawn(
     const error = caught as Error;
     const owned = { sessionId: record.sessionId, session: record.sessionId };
     return await revokeFailedPointerLaunch(plan, error, owned, undo, async () => {
-      if (record.nativeCreationPending || (plan.service && record.sessionId && !admitted)) {
+      if (
+        record.nativeCreationPending ||
+        (plan.service && record.sessionId && !admitted && !selectionBeforeAdmission)
+      ) {
         throw new GateError(
           `OpenCode native creation/admission is unresolved; retained its primary record and owned holder: ${file}`,
         );
@@ -1016,6 +1046,35 @@ async function spawn(
         if (log) rmSync(log, { force: true });
         opencodeRegistry.dropSession(ref, env);
         if (file) rmSync(file, { force: true });
+        if (selectionBeforeAdmission && typeof reviewLaunchId === 'string' && home && task && address) {
+          const meta = readTask(home, task);
+          const p = participantOf(meta, address);
+          if (
+            p?.harness === OPENCODE &&
+            p.sessionRef === ref &&
+            p.metadata.reviewLaunchId === reviewLaunchId &&
+            p.metadata.revokedReviewLaunchId === reviewLaunchId &&
+            !p.metadata.sessionId &&
+            !p.metadata.sessionRecord
+          ) {
+            const stopped = {
+              ...p,
+              metadata: {
+                ...p.metadata,
+                openCodeReviewStop: {
+                  launchId: reviewLaunchId,
+                  sessionId: record.sessionId,
+                  refusedBeforeAdmission: true,
+                },
+              },
+            };
+            writeTask(
+              home,
+              { ...meta, participants: meta.participants.map((actor) => (actor.id === p.id ? stopped : actor)) },
+              () => new Date(),
+            );
+          }
+        }
       });
       plan.liveSeat?.stopped();
     });
@@ -1199,6 +1258,30 @@ async function stop(ref: string) {
   }
   await reapHolder(record.holderPid!, { identity: record.holderProcess });
   retire(() => {
+    if (record.home && record.task && record.address && record.sessionId && taskExists(record.home, record.task)) {
+      const task = readTask(record.home, record.task);
+      const p = participantOf(task, record.address);
+      if (
+        p?.harness === OPENCODE &&
+        p.sessionRef === ref &&
+        p.metadata.sessionId === record.sessionId &&
+        p.metadata.reviewLaunchId &&
+        (!p.metadata.sessionRecord || p.metadata.sessionRecord === entry!.recordPath)
+      ) {
+        const stopped = {
+          ...p,
+          metadata: {
+            ...p.metadata,
+            openCodeReviewStop: { launchId: p.metadata.reviewLaunchId, sessionId: record.sessionId },
+          },
+        };
+        writeTask(
+          record.home,
+          { ...task, participants: task.participants.map((actor) => (actor.id === p.id ? stopped : actor)) },
+          () => new Date(),
+        );
+      }
+    }
     if (record.log) rmSync(record.log, { force: true });
     opencodeRegistry.dropSession(ref);
     if (entry!.recordPath) rmSync(entry!.recordPath, { force: true });
@@ -1376,6 +1459,15 @@ export async function activate(target: ActivationTarget, notification: Notificat
   }
   if (idleOutcome(items) === null) {
     return { ok: false, error: 'a turn is running — the message waits for its idle' };
+  }
+  if (record.modelSelection) {
+    try {
+      if (!(await sessionHasModel(record.url, record.password!, record.sessionId, record.modelSelection))) {
+        return { ok: false, error: 'the OpenCode session changed its selected model/variant — lift it again' };
+      }
+    } catch {
+      return { ok: false, error: 'the OpenCode session model/variant is unreadable — no follow-up was sent' };
+    }
   }
   const sent = await sendPrompt(record.url!, record.password!, record.sessionId!, renderNotification(notification));
   if (sent?.status !== 200) return { ok: false, error: `the follow-up turn answered ${sent?.status ?? 'nothing'}` };

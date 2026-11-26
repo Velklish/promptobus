@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Managed Cursor participants can use MCP servers supplied by the host.
 - CI and release verification require `npm run lint`. It checks JavaScript and TypeScript with Oxlint, finds unused files, exports, and dependencies with Knip, and checks formatting with Oxfmt.
 
+### Added
+
+- Apply `--effort xhigh` through OpenCode's session model API. The holder must advertise and confirm the selection before re-review or the first prompt; managed wakes check it again. After a confirmed Stop, a replacement can request a different model.
+
 ### Fixed
 
 - Managed OpenCode participants verify their own MCP connections before their first prompt, even when an ancestor project config defines the same server name.

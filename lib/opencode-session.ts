@@ -25,6 +25,11 @@ interface HolderMessage {
   type?: unknown;
   outcome?: unknown;
 }
+export interface OpenCodeModelSelection {
+  providerID: string;
+  id: string;
+  variant: string;
+}
 
 // Per-participant `opencode serve` holder: raw HTTP with basic auth (05-drivers).
 
@@ -202,6 +207,42 @@ export const createSession = (url: string, password: string, title: string, fetc
 
 export const listMcpServers = (url: string, password: string, fetchFn: HolderFetch = call) =>
   fetchFn(url, password, 'GET', '/api/mcp');
+
+export async function holderOffersModelVariant(url: string, password: string, expected: OpenCodeModelSelection) {
+  const { status, data } = await call(url, password, 'GET', '/api/model');
+  const models = (data as { data?: unknown } | null)?.data;
+  return (
+    status === 200 &&
+    Array.isArray(models) &&
+    models.some(
+      (model) =>
+        model?.providerID === expected.providerID &&
+        model.id === expected.id &&
+        Array.isArray(model.variants) &&
+        model.variants.some((variant: { id?: unknown } | null) => variant?.id === expected.variant),
+    )
+  );
+}
+
+export const selectSessionModel = (url: string, password: string, sessionId: string, model: OpenCodeModelSelection) =>
+  call(url, password, 'POST', `/api/session/${sessionId}/model`, { model });
+
+export async function sessionHasModel(
+  url: string,
+  password: string,
+  sessionId: string,
+  expected: OpenCodeModelSelection,
+) {
+  const { status, data } = await call(url, password, 'GET', `/api/session/${sessionId}`);
+  const session = (data as { data?: { id?: unknown; model?: Partial<OpenCodeModelSelection> } } | null)?.data;
+  return (
+    status === 200 &&
+    session?.id === sessionId &&
+    session.model?.providerID === expected.providerID &&
+    session.model.id === expected.id &&
+    session.model.variant === expected.variant
+  );
+}
 
 export const sendPrompt = (
   url: string,

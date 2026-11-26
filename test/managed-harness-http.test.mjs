@@ -10,6 +10,7 @@ import { codexDriver } from '../lib/driver-codex.js';
 import { opencodeDriver } from '../lib/driver-opencode.js';
 import {
   createTask,
+  participantOf,
   participantSessionPath,
   participantRecord,
   readTask,
@@ -28,6 +29,7 @@ import { runWorkspaceService } from '../lib/service.js';
 import { serviceControl } from '../lib/service-client.js';
 import { readDiscovery, runtimeIdentity, servicePaths } from '../lib/service-state.js';
 import { persistLegacyParticipant } from '../lib/native-lifecycle.js';
+import { planReview } from '../lib/review.js';
 
 const scratch = makeSandbox('promptobus-harness-');
 writeHostConfig(scratch, { tools: ['claude', 'cursor', 'codex', 'opencode'] });
@@ -220,6 +222,7 @@ function readyOpenCodeMcp(nativeId) {
   });
 }
 const events = [];
+const modelSelection = { providerID: 'fixture-provider', id: 'fixture-model', variant: 'xhigh' };
 let pid = null;
 let realized = false;
 let concurrentStop;
@@ -229,6 +232,25 @@ try {
     pid = record.holderPid;
     const route = `${options.method} ${new URL(url).pathname}`;
     if (route === 'GET /api/mcp') return readyOpenCodeMcp(record.sessionId);
+    if (route === 'GET /api/model')
+      return Response.json({ data: [{ ...modelSelection, variants: [{ id: 'xhigh' }] }] });
+    if (route === 'POST /api/session/owned-native-session/model') {
+      events.push('select-model');
+      await new Promise((resolve) => setImmediate(resolve));
+      check(
+        ': managed OpenCode does not publish a reusable session while variant selection is in flight',
+        !events.includes('persist') &&
+          !events.includes('realize') &&
+          !events.includes('prompt') &&
+          JSON.stringify(JSON.parse(options.body).model) === JSON.stringify(modelSelection),
+        JSON.stringify(events),
+      );
+      return new Response(null, { status: 204 });
+    }
+    if (route === 'GET /api/session/owned-native-session') {
+      events.push('confirm-model');
+      return Response.json({ data: { id: 'owned-native-session', model: modelSelection } });
+    }
     if (route.endsWith('/prompt')) {
       events.push('prompt');
       check(
@@ -253,6 +275,7 @@ try {
           prompt: 'fixture',
           holder: { password: 'fixture' },
           permissionPollMs: 0,
+          modelSelection,
           service: {
             launchId: 'owned-launch',
             clientId: 'fixture-client',
@@ -317,7 +340,8 @@ try {
     );
     check(
       ': OpenCode service handover uses the actual createSession id once',
-      launched.session === 'owned-native-session' && events.join(',') === 'before-start,persist,realize,prompt',
+      launched.session === 'owned-native-session' &&
+        events.join(',') === 'before-start,select-model,confirm-model,persist,realize,prompt',
       JSON.stringify(events),
     );
     const stopped = await opencodeDriver.stop(ref);
@@ -331,6 +355,142 @@ try {
     if (pid) await reapHolder(pid);
     if (existsSync(file)) await opencodeDriver.stop(ref);
   }
+
+  const variantAddress = 'reviewer:variant-refused',
+    variantRef = 'Refused OpenCode variant';
+  const variantFile = participantSessionPath(home, task, variantAddress);
+  upsertParticipant(
+    home,
+    task,
+    participantRecord(variantAddress, {
+      name: variantRef,
+      sessionRef: variantRef,
+      harness: 'opencode',
+      mode: 'managed',
+      pending: true,
+      reviewLaunchId: 'variant-review-launch',
+    }),
+  );
+  let variantPersisted = false,
+    variantRealized = false,
+    variantPrompted = false,
+    variantRetained,
+    variantError;
+  globalThis.fetch = async (url, options) => {
+    const route = `${options.method} ${new URL(url).pathname}`;
+    if (route === 'GET /api/model')
+      return Response.json({ data: [{ ...modelSelection, variants: [{ id: 'xhigh' }] }] });
+    if (route === 'POST /api/session/refused-native-session/model') {
+      await new Promise((resolve) => setImmediate(resolve));
+      const reviewer = participantOf(readTask(home, task), variantAddress);
+      check(
+        ': a pending OpenCode reviewer exposes no reusable identity while the variant request is outstanding',
+        reviewer?.metadata.pending === true && !reviewer.metadata.sessionId && !variantPersisted,
+        JSON.stringify(reviewer?.metadata),
+      );
+      return new Response(null, { status: 400 });
+    }
+    if (route.endsWith('/prompt')) variantPrompted = true;
+    return Response.json({ data: { id: 'refused-native-session' } });
+  };
+  try {
+    await opencodeDriver.spawn(
+      await managedOpenCode(
+        {
+          argv: ['serve', '--port', '0', '--hostname', '127.0.0.1'],
+          cwd: scratch,
+          env: { ...process.env, XDG_DATA_HOME: scratch, OPENCODE_DB: path.join(scratch, 'refused-variant.db') },
+          prompt: 'fixture',
+          holder: { password: 'fixture' },
+          modelSelection,
+          permissionPollMs: 0,
+          service: {
+            launchId: 'refused-variant-launch',
+            beforeStart: async () => {},
+            realize: async () => {
+              variantRealized = true;
+            },
+          },
+        },
+        task,
+        variantAddress,
+        variantRef,
+      ),
+      {
+        tool: { bin: process.execPath },
+        host,
+        home,
+        task,
+        address: variantAddress,
+        ref: variantRef,
+        role: 'reviewer',
+        persist: () => {
+          variantPersisted = true;
+        },
+      },
+    );
+  } catch (error) {
+    variantError = error;
+  } finally {
+    globalThis.fetch = originalFetch;
+    variantRetained = existsSync(variantFile);
+    if (variantRetained) await opencodeDriver.stop(variantRef);
+  }
+  check(
+    ': refused OpenCode variant leaves no native record, no reusable binding and no prompt',
+    /selection answered 400/.test(variantError?.message ?? '') &&
+      !variantRetained &&
+      !variantPersisted &&
+      !variantRealized &&
+      !variantPrompted,
+    variantError?.message,
+  );
+  const retryRepo = path.join(scratch, 'variant-refused');
+  mkdirSync(retryRepo);
+  for (const args of [
+    ['init', '-q', '-b', 'main'],
+    ['commit', '--allow-empty', '-qm', 'seed'],
+  ]) {
+    const git = spawnSync('git', [
+      '-C',
+      retryRepo,
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=fixture@example.invalid',
+      ...args,
+    ]);
+    if (git.status !== 0) throw new Error(String(git.stderr));
+  }
+  writeFileSync(path.join(retryRepo, 'review.txt'), 'fixture diff\n');
+  const retiredVariant = participantOf(readTask(home, task), variantAddress);
+  let retry, retryError;
+  try {
+    retry = planReview(host, {
+      target: retryRepo,
+      base: 'HEAD',
+      task,
+      dryRun: true,
+      harness: 'opencode',
+      model: 'fixture-provider/corrected',
+      effort: 'xhigh',
+    });
+  } catch (error) {
+    retryError = error;
+  }
+  check(
+    ': a clean variant refusal can retry the same reviewer address with a corrected selection',
+    retiredVariant?.metadata.openCodeReviewStop?.refusedBeforeAdmission === true &&
+      retry?.address === variantAddress &&
+      retry.sessionState === 'dead' &&
+      !retry.reuse &&
+      retry.model === 'fixture-provider/corrected',
+    JSON.stringify({
+      receipt: retiredVariant?.metadata.openCodeReviewStop,
+      state: retry?.sessionState,
+      error: retryError?.message,
+    }),
+  );
 
   const futureTask = 'future-owner-t20261101-000001',
     futureRef = 'Future OpenCode owner';

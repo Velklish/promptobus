@@ -223,9 +223,18 @@ try {
   effortRefused = error;
 }
 check(
-  ': an explicit effort refuses — no variant mapping is guessed',
+  ': an unsupported effort refuses — no variant mapping is guessed',
   effortRefused !== null && /effort/i.test(effortRefused.message ?? ''),
   effortRefused?.message ?? 'no refusal',
+);
+
+const variantPlan = planFor({ model: 'fixture-provider/review/model', effort: 'xhigh' });
+check(
+  ': xhigh preserves provider and model id for session selection without putting a variant in the default',
+  JSON.stringify(variantPlan.modelSelection) ===
+    JSON.stringify({ providerID: 'fixture-provider', id: 'review/model', variant: 'xhigh' }) &&
+    variantPlan.mcpConfig.model === 'fixture-provider/review/model',
+  JSON.stringify(variantPlan.modelSelection),
 );
 
 for (const role of ['reviewer', 'approver']) {
@@ -767,6 +776,9 @@ const idleStub = createServer((req, res) => {
     if (req.method === 'GET' && req.url === '/api/session/ses_idle/message?limit=3') {
       return void res.end(JSON.stringify({ data: idleMessages }));
     }
+    if (req.method === 'GET' && req.url === '/api/session/ses_idle') {
+      return void res.end(JSON.stringify({ data: { id: 'ses_idle', model: selectedModel } }));
+    }
     if (req.method === 'POST' && req.url === '/api/session/ses_idle/prompt') {
       idlePrompts.push(body);
       return void res.end(JSON.stringify({ data: { id: 'msg_2' } }));
@@ -775,6 +787,8 @@ const idleStub = createServer((req, res) => {
   });
 });
 let idleMessages = [{ type: 'idle', outcome: 'succeeded' }];
+const expectedModel = { providerID: 'fixture-provider', id: 'review-model', variant: 'xhigh' };
+let selectedModel = expectedModel;
 const idlePrompts = [];
 const idleListening = await listenTestSocket(idleStub, { port: 0, host: '127.0.0.1' });
 if (idleListening.ok) {
@@ -820,12 +834,44 @@ if (idleListening.ok) {
     JSON.stringify(wokenBusy),
   );
 
+  idleMessages = [{ type: 'idle', outcome: 'succeeded' }];
+  writeFileSync(
+    idleRecord,
+    JSON.stringify({
+      url: idleUrl,
+      password: 'secret',
+      sessionId: 'ses_idle',
+      holderPid: process.pid,
+      modelSelection: expectedModel,
+    }),
+  );
+  const requestWake = () =>
+    activate(
+      { ref: 'worker:wake', endpoint: idleRecord },
+      { task: WAKE_TASK, address: 'worker:wake', unread: 1, messages: [] },
+    );
+  const selectedWake = await requestWake();
+  check(
+    ': a wake with the bound variant sends the follow-up',
+    selectedWake.ok && idlePrompts.length === 3,
+    JSON.stringify(selectedWake),
+  );
+  selectedModel = { ...expectedModel, variant: 'high' };
+  const changedWake = await requestWake();
+  check(
+    ': a wake refuses variant drift without sending a follow-up',
+    !changedWake.ok && idlePrompts.length === 3,
+    JSON.stringify(changedWake),
+  );
+
   idleStub.close();
 } else {
   for (const name of [
     ': an idle session takes the follow-up turn',
     ': the warden-shaped target wakes through its socket',
     ': a running turn refuses honestly instead of queueing blind',
+    ': a wake with the bound variant sends the follow-up',
+    ': a wake refuses variant drift without sending a follow-up',
   ])
     skip(name, idleListening.reason);
 }

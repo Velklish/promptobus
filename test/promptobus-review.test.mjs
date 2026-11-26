@@ -104,7 +104,7 @@ const { GUARD_HOOK_EVENT, managedGuardHookCommand } = await import(path.join(her
 const WS = path.join(SB, 'ws');
 mkdirSync(WS, { recursive: true });
 writeFileSync(path.join(WS, 'AGENTS.md'), 'workspace\n');
-writeHostConfig(WS, { tools: ['claude', 'cursor', 'codex'] });
+writeHostConfig(WS, { tools: ['claude', 'cursor', 'codex', 'opencode'] });
 mkdirSync(path.join(WS, '.claude'), { recursive: true });
 writeFileSync(
   path.join(WS, '.claude', 'settings.json'),
@@ -1217,6 +1217,45 @@ check(
   'dry-run re-review alive: --model is marked not applied, not passed off as applied',
   /model: sonnet \(not applied — the session is already alive\)/.test(dryReuseModel),
   dryReuseModel,
+);
+
+const opencodeStopped = store.createTask(home, { id: 'opencode-stop-variant', title: 'OpenCode Stop receipt' });
+const openCodeAddress = 'reviewer:orders-api';
+const opencodeReview = (stop) =>
+  store.upsertParticipant(
+    home,
+    opencodeStopped.id,
+    store.participantRecord(openCodeAddress, {
+      harness: 'opencode',
+      repo: 'demo_team/orders-api',
+      sessionRef: 'old OpenCode variant fixture',
+      name: 'old OpenCode variant fixture',
+      sessionId: 'old-session',
+      reviewLaunchId: 'current-launch',
+      model: 'fixture-provider/old',
+      effort: 'xhigh',
+      openCodeReviewStop: stop,
+    }),
+  );
+const variantReview = { target: REPO, task: opencodeStopped.id, harness: 'opencode', dryRun: true };
+opencodeReview({ launchId: 'old-launch', sessionId: 'old-session' });
+check(
+  'OpenCode re-review refuses a changed model if only an older generation was stopped',
+  expectThrow(() => planReview(WS, { ...variantReview, model: 'fixture-provider/new', effort: 'xhigh' })).threw,
+);
+opencodeReview({ launchId: 'current-launch', sessionId: 'old-session' });
+const changedVariant = planReview(WS, { ...variantReview, model: 'fixture-provider/new', effort: 'xhigh' });
+const retainedVariant = planReview(WS, variantReview);
+check(
+  'OpenCode re-review can select a new model after confirmed Stop of its exact generation',
+  changedVariant.sessionState === 'dead' && !changedVariant.reuse && changedVariant.model === 'fixture-provider/new',
+);
+check(
+  'OpenCode re-lift without new flags preserves the confirmed review model and effort',
+  retainedVariant.sessionState === 'dead' &&
+    !retainedVariant.reuse &&
+    retainedVariant.model === 'fixture-provider/old' &&
+    retainedVariant.effort === 'xhigh',
 );
 
 const liveForeign = expectThrow(() => planReview(WS, { target: REPO, task: task.id, harness: 'codex' }));

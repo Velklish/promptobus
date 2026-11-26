@@ -1799,8 +1799,13 @@ Every driver's parent environment filter drops `PROMPTOBUS_OPENCODE_SESSION`,
 `OPENCODE_CONFIG_CONTENT`.
 The OpenCode launch plan then sets its own contact record, holder password and config paths;
 it does not inherit the parent's session id. Explicit child values merge after the filter.
-Permission modes hold one value, `auto`; effort has no mapping and refuses. Measured on opencode
-2.0.20, which remains the historical proven version. Version labels are telemetry; actual command, auth and holder failures still refuse.
+Permission modes hold one value, `auto`. With `--effort xhigh`, the holder must advertise the exact
+model and variant. The driver applies and reads back the selection before publishing the session for
+re-review or sending the first prompt. A refusal or a different selection sends no turn. Wakes check the
+same selection again. Other effort values refuse. Without `--effort` a fresh lift uses the holder
+default, except for a [replacement that keeps its recorded selection](03-cli.md#review).
+OpenCode 2.0.20 is the historical baseline for launches without a variant.
+Version labels are telemetry; actual command, auth and holder failures still refuse.
 The availability adapter accepts successful old, future or unparseable version output, retaining a
 parsed version when available. Missing binaries, timeouts and failed commands retain distinct
 verdicts. The binary response does not establish authenticated model availability.

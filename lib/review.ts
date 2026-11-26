@@ -962,7 +962,19 @@ export function planReview(
   // Re-review goes to the participant only if its bg-session is alive: after a stop the message
   // would sit in the mailbox forever. Unknown — the diff goes to the former address.
   const sessions = participant ? snapshotOf([participant]) : null;
-  const sessionState = participant ? participantSession(participant, sessions) : null;
+  const observedSessionState = participant ? participantSession(participant, sessions) : null;
+  const stop = was.openCodeReviewStop as
+    | { launchId?: unknown; sessionId?: unknown; refusedBeforeAdmission?: unknown }
+    | undefined;
+  const stoppedOpenCodeReview =
+    participant?.harness === 'opencode' &&
+    typeof was.reviewLaunchId === 'string' &&
+    stop?.launchId === was.reviewLaunchId &&
+    typeof stop.sessionId === 'string' &&
+    (stop.refusedBeforeAdmission === true
+      ? was.revokedReviewLaunchId === was.reviewLaunchId && !was.sessionId && !was.sessionRecord
+      : stop.sessionId === was.sessionId);
+  const sessionState = stoppedOpenCodeReview && observedSessionState !== 'alive' ? 'dead' : observedSessionState;
   // A record BEFORE start makes "the reviewer is in the journal" true even for one that never
   // lifted. `pending` is what is read, not `participant.session`: a live one may have no field either.
   const unlaunched = !!was.pending && sessionState !== 'alive';
@@ -1076,9 +1088,25 @@ export function planReview(
     rebind ? lifter : participant ? recordedDriver : routed ? liftHarness(host, routed.harness) : lifter
   )!;
   assertNativeContextDriver(selectedContext, driver);
+  const retainSelection =
+    !rebind &&
+    driver.id === 'opencode' &&
+    model == null &&
+    effortOpt == null &&
+    was.effort === 'xhigh' &&
+    typeof was.model === 'string';
+  if (
+    reuse &&
+    driver.id === 'opencode' &&
+    ((model && model !== was.model) || (effortOpt && effortOpt !== was.effort))
+  ) {
+    throw new GateError(
+      `${address} already has an OpenCode session with a different or unrecorded model/effort — stop it before requesting a new selection`,
+    );
+  }
   // Legal flag values — the dictionary of THIS participant's driver; a foreign one would let a level
   // through as a model-id suffix. A routed lift's effort goes through the same gate.
-  const effort = resolveEffort(routed ? (routed.effort ?? undefined) : effortOpt, driver);
+  const effort = resolveEffort(routed ? (routed.effort ?? undefined) : retainSelection ? 'xhigh' : effortOpt, driver);
   // Without the flag the reviewer starts on the binary's mode — its rights are cut by tool stripping
   // in the settings file, and the flag is for one lift, like `--effort`.
   const permissionMode = resolvePermissionMode(permissionOpt, driver, null);
@@ -1154,7 +1182,8 @@ export function planReview(
 
   // The lift plan is assembled by the driver, as with worker spawn: same settings plus stripped
   // tools, the same loop-guard command, default permission mode, and the driver's default model.
-  const resolvedModel = routed?.model ?? model ?? driver.options.defaultModel;
+  const resolvedModel =
+    routed?.model ?? model ?? (retainSelection ? (was.model as string) : driver.options.defaultModel);
   const commonEnv = { ...process.env, ...host.extraEnv() };
   const liftEnv = driver.sessionEnv(commonEnv);
   const launch = driver.prepare!({
