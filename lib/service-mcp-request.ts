@@ -143,6 +143,12 @@ function connectionOf(value: unknown): ConnectionRecord | null {
   };
 }
 
+export function readMcpConnection(paths: ServicePaths, id: string): ConnectionRecord | null {
+  if (!CLIENT_ID.test(id)) return null;
+  const record = connectionOf(readPrivate(sessionFile(paths, id)));
+  return record?.id === id ? record : null;
+}
+
 function jsonRpc(value: unknown): JsonRpcMessage & { jsonrpc: '2.0' } {
   if (
     !recordOf(value) ||
@@ -476,8 +482,7 @@ export function createMcpRequests(
     }
   };
   const readConnection = (id: string, grant: ServiceClientGrant, endpoint: Endpoint) => {
-    if (!CLIENT_ID.test(id)) throw new HttpFailure(404, 'MCP session not found');
-    const record = connectionOf(readPrivate(sessionFile(paths, id)));
+    const record = readMcpConnection(paths, id);
     if (!record || record.client !== grant.id || record.endpoint !== endpoint)
       throw new HttpFailure(404, 'MCP session not found');
     return record;

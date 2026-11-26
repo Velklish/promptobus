@@ -20,7 +20,7 @@ import {
 import { PARENT_SESSION_ENV } from './session-env.js';
 import { harnessBin } from './harness-home.js';
 import { run, wouldResolve } from './exec.js';
-import { info } from './util.js';
+import { info, warn } from './util.js';
 import { createHarnessRegistry } from './harness-registry.js';
 import { orderBody as commonOrderBody } from './notification.js';
 import { opencodeAvailability } from './model-routing/adapter-opencode.js';
@@ -51,6 +51,7 @@ import {
   holderRequestSync,
   holderUrl,
   idleOutcome,
+  listMcpServers,
   listPermissions,
   parsePermissionList,
   pidAlive,
@@ -103,6 +104,7 @@ interface OpenCodeRecord {
     nativeEnvironment: { XDG_DATA_HOME: string; OPENCODE_DB: string; OPENCODE_SIMULATE?: string };
   };
   nativeCreationPending?: { endpoint: string };
+  nativeMcpPending?: true;
   nativeAdmission?: { harness: 'opencode'; nativeStore: string; nativeId: string; process: ProcessIdentity };
   nativeAdmissionEvidence?: {
     kind: 'opencode-session-api';
@@ -139,6 +141,7 @@ interface OpenCodePlan extends LibLaunchPlan {
   addDirs?: string[];
   holder?: { password?: string; title?: string };
   permissionPollMs?: number;
+  managedMcpNames?: string[];
 }
 interface OpenCodeSession {
   id?: unknown;
@@ -488,11 +491,43 @@ export function prepare({
   };
 }
 
-function replaceMcpServers(plan: LibLaunchPlan, servers: Record<string, LibMcpServer>): void {
+function replaceMcpServers(plan: OpenCodePlan, servers: Record<string, LibMcpServer>): void {
   const former = plan.mcpConfig as { mcp: Record<string, McpEntry> };
   const { reviewer_files: previousFiles, ...kept } = former.mcp;
-  replaceLaunchMcpConfig(plan, { ...former, mcp: { ...kept, ...mcpConfig({ servers }).mcp } });
+  const owned = mcpConfig({ servers }).mcp;
+  plan.managedMcpNames = Object.keys(owned);
+  (plan.env ??= {}).OPENCODE_CONFIG_CONTENT = JSON.stringify({ mcp: { servers: owned } });
+  replaceLaunchMcpConfig(plan, { ...former, mcp: { ...kept, ...owned } });
   plan.settings = plan.mcpConfig;
+}
+
+export async function waitManagedMcp(
+  url: string,
+  password: string,
+  names: readonly string[],
+  admittedConnections: () => boolean,
+  {
+    fetchFn,
+    timeoutMs = 10_000,
+    sleepFn = pause,
+  }: { fetchFn?: HolderFetch; timeoutMs?: number; sleepFn?: (ms: number) => Promise<unknown> } = {},
+) {
+  if (!names.includes(PROMPTOBUS_SERVER)) throw new GateError('OpenCode managed MCP has no launch-owned bus');
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const result = await listMcpServers(url, password, fetchFn);
+    const data = (result.data as { data?: unknown } | null)?.data;
+    if (result.status !== 200 || !Array.isArray(data)) throw new GateError('OpenCode managed MCP status is unreadable');
+    const states = names.map((name) => ({ name, state: data.find((entry) => entry?.name === name)?.status?.status }));
+    for (const { name, state } of states) {
+      if (state !== undefined && state !== 'pending' && state !== 'connected')
+        throw new GateError(`OpenCode managed MCP ${name} did not connect`);
+    }
+    if (states.every(({ state }) => state === 'connected') && admittedConnections()) return;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new GateError('OpenCode managed MCP did not initialize its launch-owned connections');
+    await sleepFn(Math.min(250, remaining));
+  }
 }
 
 const sessionEnv = sessionEnvFor(SESSION_ENV_DROP);
@@ -602,6 +637,20 @@ function opencodeBin(tool?: Pick<HostToolBin, 'bin'> | null) {
 }
 
 const APPEAR_TIMEOUT_MS = 30_000;
+const bindingReleaseFile = (file: string) => `${file}.mcp-binding-released`;
+
+function isBindingMcp(file: string, record: OpenCodeRecord) {
+  if (
+    !record.nativeMcpPending ||
+    !record.launcherProcess ||
+    !record.holderProcess ||
+    processState(record.holderProcess) === 'dead'
+  )
+    return false;
+  const released = readPrivate(bindingReleaseFile(file));
+  if (recordOf(released) && released.launchId === record.launchId) return false;
+  return processState(record.launcherProcess) !== 'dead';
+}
 
 function underRecordTask<T>(
   record: Pick<OpenCodeRecord, 'home' | 'task'>,
@@ -619,6 +668,7 @@ function captureRetirement(
   record: OpenCodeRecord,
   env = process.env,
   taskLocked?: { home: string; task: string },
+  failedLaunch = false,
 ) {
   return underRecordTask(
     record,
@@ -663,6 +713,11 @@ function captureRetirement(
       ) {
         throw new GateError(`OpenCode launch ${ref} changed ownership before native cleanup: ${file}`);
       }
+      if (!failedLaunch && isBindingMcp(file, current)) {
+        throw new GateError(
+          `OpenCode launch ${ref} is still binding its MCP connections; retry retirement after launch completes`,
+        );
+      }
       return (cleanup: () => void) =>
         underRecordTask(
           record,
@@ -677,6 +732,11 @@ function captureRetirement(
               );
             }
             cleanup();
+            if (record.nativeMcpPending) {
+              const released = readPrivate(bindingReleaseFile(file));
+              if (recordOf(released) && released.launchId === record.launchId)
+                rmSync(bindingReleaseFile(file), { force: true });
+            }
           },
           taskLocked,
         );
@@ -720,6 +780,7 @@ async function spawn(
     }),
     ref,
     launchId: plan.service?.launchId ?? plan.launchId ?? randomUUID(),
+    ...(plan.service ? { nativeMcpPending: true as const } : {}),
     launcherProcess: processIdentity(process.pid),
   };
   if (file) underRecordTask(record, () => writeJsonAtomic(file, record, { mode: 0o600 }));
@@ -902,6 +963,9 @@ async function spawn(
         client.nativeBinding.state === 'bound' &&
         client.nativeBinding.sessionId === sessionId;
       if (!admitted) fail('the exact native grant remains pending; the first prompt was not sent');
+      await waitManagedMcp(url, password, plan.managedMcpNames ?? [], () => plan.service!.mcpReady(sessionId));
+      delete record.nativeMcpPending;
+      publishRecord();
     }
     const sent = await sendPrompt(url, password, sessionId, plan.prompt!);
     if (sent?.status !== 200) fail(`the first turn answered ${sent?.status ?? 'nothing'}`);
@@ -935,14 +999,16 @@ async function spawn(
   } catch (caught) {
     const error = caught as Error;
     const owned = { sessionId: record.sessionId, session: record.sessionId };
-    return revokeFailedPointerLaunch(plan, error, owned, undo, async () => {
+    return await revokeFailedPointerLaunch(plan, error, owned, undo, async () => {
       if (record.nativeCreationPending || (plan.service && record.sessionId && !admitted)) {
         throw new GateError(
           `OpenCode native creation/admission is unresolved; retained its primary record and owned holder: ${file}`,
         );
       }
       if (!ownsRecord()) throw new GateError(`OpenCode launch ${ref} changed ownership before cleanup`);
-      const retire = file ? captureRetirement(ref, file, record, env) : (cleanup: () => void) => cleanup();
+      const retire = file
+        ? captureRetirement(ref, file, record, env, undefined, true)
+        : (cleanup: () => void) => cleanup();
       undo(owned, 'check');
       if (child?.pid) await reapHolder(child.pid, { identity: record.holderProcess });
       retire(() => {
@@ -953,6 +1019,16 @@ async function spawn(
       });
       plan.liveSeat?.stopped();
     });
+  } finally {
+    if (file && record.nativeMcpPending) {
+      try {
+        underRecordTask(record, () => {
+          if (ownsRecord()) writeJsonAtomic(bindingReleaseFile(file), { launchId: record.launchId }, { mode: 0o600 });
+        });
+      } catch {
+        warn(`Could not release the OpenCode MCP launch guard for ${ref}; retry retirement after the launcher exits`);
+      }
+    }
   }
 }
 
@@ -984,8 +1060,14 @@ function inspect(ref: string): SessionView | null {
   if (!pidAlive(record.holderPid!)) {
     return { state: 'gone', busy: false, stall: null, id: record.sessionId ?? null, note: 'holder process is gone' };
   }
-  if (!record.url || !record.sessionId) {
-    return { state: 'alive', busy: true, stall: null, id: null, note: 'holder up, lift in progress' };
+  if (!record.url || !record.sessionId || record.nativeMcpPending) {
+    return {
+      state: 'alive',
+      busy: true,
+      stall: null,
+      id: record.sessionId ?? null,
+      note: 'holder up, lift in progress',
+    };
   }
   const list = listSessionsSync(record);
   if (list === null) {
@@ -1279,6 +1361,8 @@ export async function activate(target: ActivationTarget, notification: Notificat
     return { ok: false, error: 'no holder url or session id at the contact point' };
   }
   if (!pidAlive(record.holderPid!)) return { ok: false, error: 'holder process is gone — lift the participant again' };
+  if (record.nativeMcpPending)
+    return { ok: false, error: 'the launch is not ready; the message waits for the first turn' };
   let messages;
   try {
     messages = await readMessages(record.url!, record.password!, record.sessionId!, 3);

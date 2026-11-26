@@ -1782,8 +1782,21 @@ Remote entries retain caller-supplied `headers` and explicit `oauth: false`; omi
 keeps the native default. Header references such as `{env:TOKEN_NAME}` remain literal in
 the emitted config. Claude's `headersHelper` and Cursor's `${env:TOKEN_NAME}` headers likewise
 remain in their own native config files without expansion by the driver.
+The holder puts only its launch-owned MCP entries into a late `OPENCODE_CONFIG_CONTENT` layer.
+OpenCode reads it after project settings, including when it rebuilds an idle location. System-managed
+settings and the existing project-discovery policy still apply. Before the first prompt, all owned
+entries must report `connected` in the same `GET /api/mcp` response, and each exact bound grant must
+have the corresponding initialized MCP connection. A refused or unverified connection stops the
+lift before the prompt. Inspection and wake-up leave the holder location alone until the native
+grant and its MCP connections are ready. Stop and cleanup refuse before acting on a holder that
+its live launcher is still binding; retry once the launch finishes. Project files and unrelated
+entries stay unchanged.
+If launch failure retains the native record, the launcher writes a private release marker for
+that generation. An independent Stop can then retire the failed holder without rewriting the
+native evidence or waiting for the launcher process itself to exit.
 Every driver's parent environment filter drops `PROMPTOBUS_OPENCODE_SESSION`,
-`OPENCODE_SESSION_ID`, `OPENCODE_SERVER_PASSWORD`, `OPENCODE_CONFIG` and `OPENCODE_CONFIG_DIR`.
+`OPENCODE_SESSION_ID`, `OPENCODE_SERVER_PASSWORD`, `OPENCODE_CONFIG`, `OPENCODE_CONFIG_DIR` and
+`OPENCODE_CONFIG_CONTENT`.
 The OpenCode launch plan then sets its own contact record, holder password and config paths;
 it does not inherit the parent's session id. Explicit child values merge after the filter.
 Permission modes hold one value, `auto`; effort has no mapping and refuses. Measured on opencode

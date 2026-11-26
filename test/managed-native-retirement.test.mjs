@@ -122,6 +122,8 @@ let apiSequence = 0,
   deleted = [],
   successorSignals = [],
   protectedProcess = null;
+let mcpState = 'connected',
+  promptsSent = 0;
 const stat0 = fs.statSync,
   atRetirement = new Map();
 fs.statSync = (file, ...args) => {
@@ -152,7 +154,12 @@ globalThis.fetch = async (url, options) => {
   const route = new URL(url).pathname;
   if (options.method === 'POST' && route === '/api/session')
     return new Response(JSON.stringify({ data: { id: `owned-api-${++apiSequence}` } }), { status: 200 });
+  if (route === '/api/mcp')
+    return new Response(JSON.stringify({ data: [{ name: 'promptobus', status: { status: mcpState } }] }), {
+      status: 200,
+    });
   const prompt = route.match(/^\/api\/session\/([^/]+)\/prompt$/);
+  if (options.method === 'POST' && prompt) promptsSent += 1;
   if (options.method === 'POST' && prompt && promptFailures.has(prompt[1])) await promptFailures.get(prompt[1])();
   if (options.method === 'DELETE') deleted.push(route);
   return new Response(JSON.stringify([]), { status: 200 });
@@ -269,6 +276,7 @@ async function openCode(ref, fail = null, beforeAdmission = false, fault = null)
     commonEnv: serviceEnv,
   });
   launches.push(plan.service);
+  plan.service.mcpReady = () => true;
   const { realize, revoke } = plan.service;
   plan.service.realize = async (id) => {
     if (beforeAdmission) return fail(JSON.parse(readFileSync(file, 'utf8')));
@@ -326,6 +334,20 @@ async function openCode(ref, fail = null, beforeAdmission = false, fault = null)
 }
 
 async function otherOpenCodeCases() {
+  mcpState = 'failed';
+  const promptsBefore = promptsSent;
+  try {
+    const refused = await openCode('opencode-managed-mcp-refused');
+    check(
+      ': managed MCP refusal prevents the first prompt and revokes the launch grant',
+      /managed MCP promptobus did not connect/.test(refused.error?.message) &&
+        promptsSent === promptsBefore &&
+        refused.revokes === 1 &&
+        !existsSync(refused.plan.service.credentialFile),
+    );
+  } finally {
+    mcpState = 'connected';
+  }
   const unknownError = new Error('owned OpenCode realization refused before admission');
   let unknownRecord, unknownBytes, unknownRegistry, unknownParticipant;
   deleted = [];
@@ -599,7 +621,28 @@ try {
       `OpenCode reviewer ${fault}: catch retains live holder independently of sender authority`,
       failed.revokes === 1 && processState(failed.record.holderProcess) === 'alive',
     );
-    await opencodeDriver.stop(failed.ref);
+    if (fault === 'realize') {
+      const driver = JSON.stringify(new URL('../lib/driver-opencode.js', import.meta.url).href);
+      const stop = cp.spawnSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `
+        import { opencodeDriver } from ${driver};
+        globalThis.fetch = async () => new Response(null, { status: 204 });
+        process.exitCode = (await opencodeDriver.stop(process.argv[1])).stopped ? 0 : 1;
+      `,
+          failed.ref,
+        ],
+        { cwd: root, encoding: 'utf8', timeout: 15_000 },
+      );
+      check(
+        'an independent Stop retires the holder after failed realization while the launcher is still alive',
+        stop.status === 0 && !existsSync(failed.file) && !existsSync(`${failed.file}.mcp-binding-released`),
+        stop.stderr,
+      );
+    } else await opencodeDriver.stop(failed.ref);
   }
   if (!reviewersOnly) await otherOpenCodeCases();
 } finally {

@@ -23,6 +23,7 @@ export const PARENT_SESSION_ENV = [
   'OPENCODE_SERVER_PASSWORD',
   'OPENCODE_CONFIG',
   'OPENCODE_CONFIG_DIR',
+  'OPENCODE_CONFIG_CONTENT',
 ];
 
 // The warden switch and its trace. A harness that REPLACES the MCP child's environment

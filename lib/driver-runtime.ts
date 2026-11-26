@@ -21,6 +21,7 @@ export interface ManagedServiceLaunch {
   credentialFile: string;
   beforeStart(record: string): Promise<void>;
   realize(nativeId: string): Promise<void>;
+  mcpReady(nativeId: string): boolean;
   revoke(): Promise<void>;
 }
 export interface LibLaunchPlan extends LaunchPlan {

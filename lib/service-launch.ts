@@ -26,6 +26,7 @@ import {
   servicePaths,
   writePrivate,
 } from './service-state.js';
+import { readMcpConnection } from './service-mcp-request.js';
 
 export const OWNER_ENV_FILE = 'PROMPTOBUS_OWNER_ENV_FILE';
 export const CLIENT_TOKEN = 'PROMPTOBUS_CLIENT_TOKEN';
@@ -46,6 +47,7 @@ export interface ManagedServiceLaunch {
   credentialFile: string;
   beforeStart(record: string): Promise<void>;
   realize(nativeId: string): Promise<void>;
+  mcpReady(nativeId: string): boolean;
   revoke(): Promise<void>;
 }
 interface ServiceLaunchPlan extends LibLaunchPlan {
@@ -508,6 +510,27 @@ export async function finalizeManagedServiceLaunch(host: PromptobusHost, input: 
       async realize(nativeId) {
         for (const { credential } of registrations)
           await realizeManagedServiceClient(host, credential.credentialFile, nativeId, options);
+      },
+      mcpReady(nativeId) {
+        const clients = registrations.map(
+          ({ credential }) => managedCredential(host, credential.credentialFile, options).value,
+        );
+        const connections = readdirSync(paths.sessions)
+          .filter((name) => name.endsWith('.json'))
+          .map((name) => readMcpConnection(paths, name.slice(0, -5)));
+        return clients.every(
+          (client) =>
+            recordOf(client.nativeBinding) &&
+            client.nativeBinding.state === 'bound' &&
+            client.nativeBinding.kind === 'opencode' &&
+            client.nativeBinding.sessionId === nativeId &&
+            ['bus', ...(client.files ? ['reviewer_files'] : [])].every((endpoint) =>
+              connections.some(
+                (connection) =>
+                  connection?.initialized && connection.client === client.id && connection.endpoint === endpoint,
+              ),
+            ),
+        );
       },
       revoke,
     };

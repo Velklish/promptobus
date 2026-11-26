@@ -812,3 +812,4 @@ An `—` outcome means that `result.md` did not name one. An `—` commit means 
 - <a id="pb-373.18"></a>`PB-373.18-cursor-persist-session-cap` · 2026-11-25 · completed · — · A Cursor lift fails with a generic persist refusal when about eight persist sessions are already alive
 - <a id="pb-87.5"></a>`PB-87.5-cursor-host-mcp-approval` · 2026-11-25 · completed · — · Enable host MCP servers for a Cursor participant
 - <a id="pb-473"></a>`PB-473-source-quality-gates` · 2026-11-30 · completed · — · Enforce source quality, unused code and formatting checks
+- <a id="pb-469"></a>`PB-469-opencode-managed-mcp-precedence` · 2026-11-26 · completed · — · Keep the managed MCP connection in OpenCode worktrees

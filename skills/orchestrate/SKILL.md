@@ -190,7 +190,7 @@ Read the worker's worktree path and branch from `promptobus status` or `promptob
 
 Every native lift filters its parent's session environment, including
 `PROMPTOBUS_OPENCODE_SESSION`, `OPENCODE_SESSION_ID`, `OPENCODE_SERVER_PASSWORD`,
-`OPENCODE_CONFIG` and `OPENCODE_CONFIG_DIR`, for all four drivers. The OpenCode child
+`OPENCODE_CONFIG`, `OPENCODE_CONFIG_DIR` and `OPENCODE_CONFIG_CONTENT`, for all four drivers. The OpenCode child
 gets its own contact record, holder password and config paths from the launch plan.
 Explicit child values merge after the filter; do not pass parent values as child overrides.
 

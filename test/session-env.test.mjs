@@ -67,6 +67,7 @@ const OPENCODE_PARENT = {
   OPENCODE_SERVER_PASSWORD: 'PARENT-PASSWORD',
   OPENCODE_CONFIG: '/parent/opencode.json',
   OPENCODE_CONFIG_DIR: '/parent/.opencode',
+  OPENCODE_CONFIG_CONTENT: '{"mcp":{"servers":{"parent":{}}}}',
   OPENCODE_SESSION_ID: 'PARENT-SESSION',
 };
 

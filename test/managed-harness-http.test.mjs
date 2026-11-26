@@ -1,6 +1,7 @@
 import { check } from './check.mjs';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { makeSandbox, makeSockDir, stubCommand, writeHostConfig } from './sandbox.mjs';
 import { bindHandshake, claudeDriver, SESSION_RECORD_VAR } from '../lib/driver-claude.js';
@@ -191,20 +192,50 @@ async function managedOpenCode(plan, task, address, ref) {
   return plan;
 }
 const originalFetch = globalThis.fetch;
+function readyOpenCodeMcp(nativeId) {
+  const service = services.at(-1);
+  const record = (client, endpoint, overrides = {}) => {
+    const id = randomUUID();
+    writeFileSync(
+      path.join(paths.sessions, `${id}.json`),
+      JSON.stringify({ id, client, endpoint, protocol: '2025-06-18', initialized: true, ...overrides }),
+      { mode: 0o600 },
+    );
+  };
+  record(randomUUID(), 'bus');
+  record(service.clientId, 'reviewer_files');
+  record(service.clientId, 'bus', { protocol: undefined });
+  record(service.clientId, 'bus', { id: randomUUID() });
+  check(
+    ': OpenCode grant proof rejects unrelated clients, endpoints and malformed connection records',
+    !service.mcpReady(nativeId),
+  );
+  record(service.clientId, 'bus');
+  check(
+    ': OpenCode grant proof requires the exact native session as well as the bus connection',
+    service.mcpReady(nativeId) && !service.mcpReady(`${nativeId}-other`),
+  );
+  return new Response(JSON.stringify({ data: [{ name: 'promptobus', status: { status: 'connected' } }] }), {
+    status: 200,
+  });
+}
 const events = [];
 let pid = null;
 let realized = false;
+let concurrentStop;
 try {
   globalThis.fetch = async (url, options) => {
     const record = JSON.parse(readFileSync(file, 'utf8'));
     pid = record.holderPid;
     const route = `${options.method} ${new URL(url).pathname}`;
+    if (route === 'GET /api/mcp') return readyOpenCodeMcp(record.sessionId);
     if (route.endsWith('/prompt')) {
       events.push('prompt');
       check(
         ': OpenCode first prompt follows actual native publication and realization',
         realized &&
           record.sessionId === 'owned-native-session' &&
+          !record.nativeMcpPending &&
           events.indexOf('persist') < events.indexOf('realize') &&
           events.indexOf('realize') < events.indexOf('prompt'),
         JSON.stringify(events),
@@ -245,6 +276,11 @@ try {
             },
             realize: async (nativeId) => {
               events.push('realize');
+              const refusal = await concurrentStop;
+              check(
+                ': Stop cannot start native retirement while the holder is binding its MCP connections',
+                /retry retirement after launch completes/.test(refusal?.message) && existsSync(file),
+              );
               await new Promise((resolve) => setImmediate(resolve));
               realized = nativeId === 'owned-native-session';
             },
@@ -265,6 +301,16 @@ try {
         address,
         ref,
         persist: () => {
+          const view = opencodeDriver.inspect(ref);
+          check(
+            ': inspection while native realization is still pending does not open the holder location',
+            view?.state === 'alive' && view.busy && view.note === 'holder up, lift in progress',
+            JSON.stringify(view),
+          );
+          concurrentStop = opencodeDriver.stop(ref).then(
+            () => null,
+            (error) => error,
+          );
           events.push('persist');
         },
       },
@@ -274,6 +320,12 @@ try {
       launched.session === 'owned-native-session' && events.join(',') === 'before-start,persist,realize,prompt',
       JSON.stringify(events),
     );
+    const stopped = await opencodeDriver.stop(ref);
+    check(
+      ': the same holder can be stopped and retired after its MCP binding is ready',
+      stopped.stopped && !existsSync(file),
+    );
+    if (stopped.stopped) pid = null;
   } finally {
     globalThis.fetch = originalFetch;
     if (pid) await reapHolder(pid);
@@ -290,6 +342,7 @@ try {
   globalThis.fetch = async (url, _options) => {
     const record = JSON.parse(readFileSync(futureFile, 'utf8'));
     futurePid = record.holderPid;
+    if (new URL(url).pathname === '/api/mcp') return readyOpenCodeMcp(record.sessionId);
     if (new URL(url).pathname.endsWith('/prompt')) {
       futureEvents.push('prompt');
       check(

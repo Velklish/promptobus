@@ -200,6 +200,9 @@ export function pidAlive(pid: number) {
 export const createSession = (url: string, password: string, title: string, fetchFn: HolderFetch = call) =>
   fetchFn(url, password, 'POST', '/api/session', { title });
 
+export const listMcpServers = (url: string, password: string, fetchFn: HolderFetch = call) =>
+  fetchFn(url, password, 'GET', '/api/mcp');
+
 export const sendPrompt = (
   url: string,
   password: string,

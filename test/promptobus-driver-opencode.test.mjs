@@ -5,6 +5,7 @@
 // is the task's verification, run once by hand against the real binary.
 import { check, skip } from './check.mjs';
 import { createServer } from 'node:http';
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,6 +34,7 @@ const {
   renderNotification,
   registrySessionKey,
   holderRecord,
+  waitManagedMcp,
 } = await import(path.join(here, '..', 'lib', 'driver-opencode.js'));
 const {
   holderPassword,
@@ -235,6 +237,61 @@ for (const role of ['reviewer', 'approver']) {
     JSON.stringify(roleCfg.permission),
   );
 }
+
+const managedPlan = planFor();
+const launchServer = (suffix = '') => ({
+  url: 'http://127.0.0.1:1234/mcp/bus',
+  oauth: false,
+  headers: { Authorization: `Bearer {env:PROMPTOBUS_CLIENT_TOKEN${suffix}}` },
+});
+opencodeDriver.replaceMcpServers(managedPlan, { promptobus: launchServer(), root_promptobus: launchServer('_ABC') });
+const overlay = JSON.parse(managedPlan.env.OPENCODE_CONFIG_CONTENT);
+check(
+  ': managed launch gives only its named connections the late config layer',
+  Object.keys(overlay.mcp.servers).join(',') === 'promptobus,root_promptobus' &&
+    overlay.mcp.servers.promptobus.headers.Authorization === 'Bearer {env:PROMPTOBUS_CLIENT_TOKEN}' &&
+    overlay.mcp.servers.root_promptobus.headers.Authorization === 'Bearer {env:PROMPTOBUS_CLIENT_TOKEN_ABC}' &&
+    managedPlan.mcpConfig.mcp.docs.type === 'remote' &&
+    !('OPENCODE_CONFIG_PROJECT_DISABLE' in managedPlan.env),
+);
+
+const mcpNames = ['promptobus', 'root_promptobus'];
+const mcpState = (bus, root) => ({
+  status: 200,
+  data: { data: [bus, root].map((status, i) => ({ name: mcpNames[i], status: { status } })) },
+});
+const mcpCalls = [];
+let grantChecks = 0;
+await waitManagedMcp('http://127.0.0.1:9', 'fixture', mcpNames, () => ++grantChecks > 1, {
+  fetchFn: async (_url, _password, method, route) => {
+    mcpCalls.push([method, route]);
+    return mcpCalls.length === 1 ? mcpState('connected', 'pending') : mcpState('connected', 'connected');
+  },
+  sleepFn: async () => {},
+});
+check(
+  ': managed holder waits for all names in one snapshot and the exact grant connections',
+  mcpCalls.length === 3 &&
+    grantChecks === 2 &&
+    mcpCalls.every(([method, route]) => method === 'GET' && route === '/api/mcp'),
+);
+
+let snapshots = 0;
+await assert.rejects(
+  waitManagedMcp('http://127.0.0.1:9', 'fixture', mcpNames, () => true, {
+    fetchFn: async () => (++snapshots === 1 ? mcpState('connected', 'pending') : mcpState('failed', 'connected')),
+    sleepFn: async () => {},
+  }),
+  /promptobus did not connect/,
+);
+await assert.rejects(
+  waitManagedMcp('http://127.0.0.1:9', 'fixture', mcpNames, () => false, {
+    timeoutMs: 0,
+    fetchFn: async () => mcpState('connected', 'connected'),
+  }),
+  /did not initialize its launch-owned connections/,
+);
+check(': a stale or unbound connection cannot satisfy the launch gate', true);
 
 // --- inspect core -----------------------------------------------------------
 
