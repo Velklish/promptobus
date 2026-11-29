@@ -831,3 +831,7 @@ An `—` outcome means that `result.md` did not name one. An `—` commit means 
 - <a id="pb-467.5"></a>`PB-467.5-mixed-shared-temp-cleanup` · 2026-11-29 · batch PB-471 · — · Investigate cleanup attribution when mixed runs share a temporary directory
 - <a id="pb-467.1"></a>`PB-467.1-sweep-owned-service-fixtures` · 2026-11-29 · completed · — · Sweep abandoned service test fixtures without touching live owners
 - <a id="pb-416.5"></a>`PB-416.5-shared-service-workflows-measurement` · 2026-11-30 · completed · — · Verify shared-service workflows recovery and process footprint
+- <a id="pb-316"></a>`PB-316-codex-desktop-run-visibility` · 2026-11-30 · merged into PB-472 · — · Show Promptobus run activity in the Codex Desktop chat and measure idle-chat wake support
+- <a id="pb-244"></a>`PB-244-codex-participant-workspace-set` · 2026-11-30 · merged into PB-472 · — · Give Codex workers and reviewers the workspace skill and MCP set without collisions
+- <a id="pb-416"></a>`PB-416-shared-mcp-warden` · 2026-11-30 · merged into PB-472 · — · Share one MCP server and warden across agent sessions
+- <a id="pb-265.2"></a>`PB-265.2-join-wakes-an-unlisted-address` · 2026-11-30 · merged into PB-472 · — · `join` presumably hands a contact point for the declared role into a task that does not list it
