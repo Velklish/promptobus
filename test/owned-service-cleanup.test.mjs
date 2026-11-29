@@ -40,7 +40,7 @@ try {
     path.dirname(socketRoot) === realpathSync(os.tmpdir()) && owner?.pid === process.pid && owner.path === socketRoot,
   );
   const fallback = path.join(socketRoot, 'f');
-  mkdirSync(fallback);
+  mkdirSync(fallback, { mode: 0o700 });
   process.env.PROMPTOBUS_TEST_SOCKET_PARENT = socketRoot;
   const dir = makeServiceTestDirectory('pb-owned-service-', '', { fallback });
   try {
@@ -182,8 +182,44 @@ if (!['darwin', 'linux'].includes(process.platform)) {
     return { child, closed, directory, identity };
   }
   try {
-    mkdirSync(fallback);
-    mkdirSync(long);
+    mkdirSync(fallback, { mode: 0o700 });
+    mkdirSync(long, { mode: 0o700 });
+    const collisionRoot = path.join(short, 'collision');
+    mkdirSync(collisionRoot, { mode: 0o700 });
+    const occupied = path.join(collisionRoot, 'pbsvc-BUSY01');
+    const occupiedPayload = path.join(occupied, 'payload');
+    mkdirSync(occupied, { mode: 0o700 });
+    writeFileSync(occupiedPayload, 'previous fixture');
+    let injected = false,
+      collisionHome,
+      collisionError;
+    try {
+      collisionHome = withFs(
+        'mkdtempSync',
+        (allocate, prefix, ...args) => {
+          if (injected || prefix !== path.join(collisionRoot, '.pbsvc-')) return allocate(prefix, ...args);
+          injected = true;
+          const staged = path.join(collisionRoot, '.pbsvc-BUSY01');
+          mkdirSync(staged, { mode: 0o700 });
+          return staged;
+        },
+        () => makeServiceTestDirectory('pbsvc-', '', { temporary: collisionRoot, fallback: collisionRoot }),
+      );
+    } catch (error) {
+      collisionError = error;
+    }
+    check(
+      'a published name collision preserves the previous fixture and discards the unused stage',
+      injected &&
+        collisionHome &&
+        path.dirname(collisionHome) === collisionRoot &&
+        collisionHome !== occupied &&
+        readFileSync(occupiedPayload, 'utf8') === 'previous fixture' &&
+        marker(collisionHome).phase === 'published' &&
+        readdirSync(collisionRoot).sort().join() === ['pbsvc-BUSY01', path.basename(collisionHome)].sort().join(),
+      collisionError?.message,
+    );
+
     const shortStage = departedStage(short, short),
       fallbackStage = departedStage(long, fallback);
     const { path: unknownStage } = departedStage(short, fallback);
@@ -488,7 +524,7 @@ if (!['darwin', 'linux'].includes(process.platform)) {
     );
 
     const deniedRoot = path.join(short, 'denied');
-    mkdirSync(deniedRoot);
+    mkdirSync(deniedRoot, { mode: 0o700 });
     const readRefusals = [];
     const deniedSweep = withFs(
       'readdirSync',
@@ -505,7 +541,7 @@ if (!['darwin', 'linux'].includes(process.platform)) {
     );
 
     const races = path.join(short, 'races');
-    mkdirSync(races);
+    mkdirSync(races, { mode: 0o700 });
     const [replaced, changed, next] = Array.from({ length: 3 }, () => departedStage(races, races).path);
     for (const dir of [replaced, changed, next]) age(dir);
     const prior = path.join(races, 'prior'),
@@ -555,7 +591,7 @@ if (!['darwin', 'linux'].includes(process.platform)) {
     );
 
     const runnerRoots = ['r1', 'r2'].map((name) => path.join(short, name));
-    runnerRoots.forEach((dir) => mkdirSync(dir));
+    runnerRoots.forEach((dir) => mkdirSync(dir, { mode: 0o700 }));
     const dead = runnerRoots.map((temporary) => departedStage(temporary, temporary).path);
     const running = runnerRoots.map((temporary) =>
       makeServiceTestDirectory('pbsvc-', '', { temporary, fallback: temporary }),

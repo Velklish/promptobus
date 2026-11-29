@@ -58,23 +58,32 @@ export function makeServiceTestDirectory(prefix, subdirectory = '', { temporary,
   const parent = testSocketParent(prefix, socketName, temporary, fallback);
   if (!suite || !process.getuid) return mkdtempSync(path.join(parent, prefix));
 
-  // The staging name is never returned to a fixture consumer.
-  const staged = mkdtempSync(path.join(parent, `.${prefix}`));
-  const directory = path.join(parent, path.basename(staged).slice(1));
-  const { dev, ino } = lstatSync(staged);
-  const owner = { schemaVersion: 2, dev, ino, process: processIdentity(process.pid) };
-  writeFileSync(
-    path.join(staged, SERVICE_FIXTURE_OWNER),
-    JSON.stringify({ ...owner, directory: staged, phase: 'staging' }),
-    { flag: 'wx', mode: 0o600 },
-  );
-  mkdirSync(directory, { mode: 0o700 });
-  renameSync(staged, directory);
-  writeFileSync(
-    path.join(directory, SERVICE_FIXTURE_OWNER),
-    JSON.stringify({ ...owner, directory, phase: 'published' }),
-  );
-  return directory;
+  while (true) {
+    // The staging name is never returned to a fixture consumer.
+    const staged = mkdtempSync(path.join(parent, `.${prefix}`));
+    const directory = path.join(parent, path.basename(staged).slice(1));
+    const { dev, ino } = lstatSync(staged);
+    const owner = { schemaVersion: 2, dev, ino, process: processIdentity(process.pid) };
+    const marker = path.join(staged, SERVICE_FIXTURE_OWNER);
+    writeFileSync(marker, JSON.stringify({ ...owner, directory: staged, phase: 'staging' }), {
+      flag: 'wx',
+      mode: 0o600,
+    });
+    try {
+      mkdirSync(directory, { mode: 0o700 });
+    } catch (error) {
+      if (error.code !== 'EEXIST' || !directoryIdMatches(owner, lstatSync(staged))) throw error;
+      unlinkSync(marker);
+      rmdirSync(staged);
+      continue;
+    }
+    renameSync(staged, directory);
+    writeFileSync(
+      path.join(directory, SERVICE_FIXTURE_OWNER),
+      JSON.stringify({ ...owner, directory, phase: 'published' }),
+    );
+    return directory;
+  }
 }
 
 const directoryIdMatches = (a, b) => a.dev === b.dev && a.ino === b.ino;
