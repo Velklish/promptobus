@@ -38,8 +38,8 @@ check(
 );
 const normal = spawnSync(process.execPath, [subject], { encoding: 'utf8', timeout: 20000 });
 check(
-  ': OpenCode encoded-path subject completes all 72 checks',
-  normal.status === 0 && /\n\d+\/72 passed(?:, \d+ skipped)?\n/.test(normal.stdout),
+  ': OpenCode encoded-path subject completes all 75 checks',
+  normal.status === 0 && /\n\d+\/75 passed(?:, \d+ skipped)?\n/.test(normal.stdout),
   `${normal.stdout}${normal.stderr}`,
 );
 const regression = spawnSync(

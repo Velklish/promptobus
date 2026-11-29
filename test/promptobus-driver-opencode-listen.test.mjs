@@ -16,6 +16,8 @@ const activationNames = [
   ': an idle session takes the follow-up turn',
   ': the warden-shaped target wakes through its socket',
   ': a running turn refuses honestly instead of queueing blind',
+  ': a wake with the bound variant sends the follow-up',
+  ': a wake refuses variant drift without sending a follow-up',
 ];
 const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
 function run(code = null, site = 0, syscall = 'listen') {
@@ -38,8 +40,8 @@ function run(code = null, site = 0, syscall = 'listen') {
 const normal = run();
 const names = normal.names;
 check(
-  ': OpenCode normal listener run completes all 72 checks',
-  normal.status === 0 && names.length === 72 && !normal.output.includes('before abort'),
+  ': OpenCode normal listener run completes all 75 checks',
+  normal.status === 0 && names.length === 75 && !normal.output.includes('before abort'),
   JSON.stringify(normal),
 );
 
