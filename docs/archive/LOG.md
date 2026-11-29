@@ -814,3 +814,4 @@ An `—` outcome means that `result.md` did not name one. An `—` commit means 
 - <a id="pb-473"></a>`PB-473-source-quality-gates` · 2026-11-30 · completed · — · Enforce source quality, unused code and formatting checks
 - <a id="pb-469"></a>`PB-469-opencode-managed-mcp-precedence` · 2026-11-26 · completed · — · Keep the managed MCP connection in OpenCode worktrees
 - <a id="pb-468"></a>`PB-468-opencode-session-variant` · 2026-11-26 · completed · — · Apply an explicit OpenCode model variant to the session
+- <a id="pb-419"></a>`PB-419-quality-audit-20261105` · 2026-11-29 · completed · — · Quality audit 2026-11-05: registration and triage
