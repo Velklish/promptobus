@@ -1,7 +1,7 @@
 import './home.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +12,42 @@ import { makeSandbox, stubCommand } from './sandbox.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const preflight = path.join(root, 'scripts/integration-preflight.mjs');
+
+test('an unbuilt checkout reports the built fixture import failure as JSON before probing any root', () => {
+  const checkout = makeSandbox('promptobus-test-integration-preflight-');
+  for (const dir of ['scripts', 'test']) mkdirSync(path.join(checkout, dir));
+  for (const name of [
+    'scripts/integration-preflight.mjs',
+    'scripts/canary-runs.mjs',
+    'test/hygiene.mjs',
+    'test/test-socket-parent.mjs',
+    'test/service-test-directory.mjs',
+  ]) {
+    copyFileSync(path.join(root, name), path.join(checkout, name));
+  }
+  const child = spawnSync(process.execPath, [path.join(checkout, 'scripts/integration-preflight.mjs')], {
+    cwd: checkout,
+    env: { ...process.env, TMPDIR: checkout },
+    encoding: 'utf8',
+    timeout: 10_000,
+  });
+  assert.ifError(child.error);
+  assert.equal(child.status, 1, child.stderr);
+  assert.ok(child.stdout.trim(), child.stderr);
+  const report = JSON.parse(child.stdout);
+  assert.equal(report.status, 'failed');
+  assert.equal(report.failure.operation, 'load built fixture modules');
+  assert.equal(report.failure.code, 'ERR_MODULE_NOT_FOUND');
+  const missingExecModule = /lib[\\/]exec\.js/;
+  assert.match(report.failure.error, missingExecModule);
+  for (const separator of ['/', '\\']) {
+    assert.match(
+      report.failure.error.replace(/[\\/]/g, () => separator),
+      missingExecModule,
+    );
+  }
+  assert.deepEqual(report.checks, []);
+});
 
 function run({ preload = '', missing, denied, adapterDiagnostics, exit = 0 } = {}) {
   const directory = makeSandbox('promptobus-test-integration-preflight-');

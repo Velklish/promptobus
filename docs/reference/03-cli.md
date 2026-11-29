@@ -1996,6 +1996,11 @@ The service prepares its lock directory and owner record inside the startup gate
 Pending lifetime observations remain active work after client revocation.
 The owner refuses shutdown until those observations settle.
 
+The suite's abandoned-fixture sweep is separate from `service stop`. It only
+handles private, unpublished staging directories marked by the suite allocator.
+It never moves published service homes or signals a service process. See
+[suite isolation](../guides/contributing.md#suite-isolation) for the removal checks.
+
 ### When an upgrade refuses a historical client
 
 Match the runtime fingerprint in the refusal to the original consumer launcher.

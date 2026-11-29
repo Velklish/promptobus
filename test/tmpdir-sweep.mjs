@@ -28,12 +28,8 @@
 // holds them, and it holds the same thing as the canary — a run
 // GOING on nearby: a parallel `npm test` or a file started by hand.
 //
-// **Socket directories under `/tmp` are swept by the runner as well.** A
-// test socket lives in `/tmp`, not in `$TMPDIR`, because of the `sun_path`
-// length limit ([sandbox.mjs](sandbox.mjs)). The runner applies the same
-// age cutoff there, but first probes each candidate's socket and holds a
-// directory that still accepts a connection. The prefix list and check
-// live in [sock-prefixes.mjs](sock-prefixes.mjs) and this file.
+// The runner visits the harness temporary root and `/tmp` for sockets.
+// Service fixtures use a separate sweep that requires ownership and exit proof.
 import os from 'node:os';
 import {
   RUN_OWNER_FILE,
@@ -51,6 +47,7 @@ import {
 // relative import from there would fail at start. The phrase home
 // does not duplicate from that — it stays one.
 export { sweptLine };
+export { sweepTestServiceHomes } from './service-test-directory.mjs';
 
 // Prefixes the suite creates ITSELF — only those we sweep. Collected
 // by grepping `makeSandbox('…')` and the `mkdtemp` of a temp directory

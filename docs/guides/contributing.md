@@ -336,6 +336,60 @@ PATH, so process observers remain available until shutdown is confirmed.
 checks this order with an actual owned service. Fixture teardown is not a native
 Stop receipt.
 
+**Service fixtures have a separate sweep.** `makeServiceTestDirectory` uses the
+harness temp root if the canonical socket path fits. Otherwise it uses `/tmp`.
+The runner visits both roots once, even when they resolve to the same directory.
+Register suite prefixes in `SERVICE_TEST_PREFIXES` and keep them out of the
+generic sandbox and socket lists. The sentinel checks the helper's literal calls
+against the inventory in both directions. Live scripts use a separate inventory
+and the suite does not sweep their homes.
+
+The allocator writes a stage marker with its path, filesystem identity, and the
+creator's process birth identity. It publishes the fixture under a different name
+before returning a path to the caller. The runner only removes interrupted
+allocations from that unpublished staging namespace. It requires a private stage
+at least an hour old, a matching marker, a confirmed allocator exit, and no other
+entries. The sweep pins and isolates the stage, verifies the same evidence again,
+and removes only the marker and the empty directory. If the stage changed, the
+runner reports the retained path and leaves the original name alone. A failed
+root read reports the path and error.
+
+The ordinary runner reports older published homes separately from unverified
+staging. Published homes stay at their original paths. A legacy marker identifies
+the allocator, not all consumers of the published path. Service startup can
+prepare paths before taking a lock, and no fixture-wide lock covers every
+admission or recovery path.
+A dead discovery PID or a closed socket cannot authorize automatic removal,
+even for a nested service home. Unmarked leftovers stay at their original paths.
+
+**Opt in to a contained Linux service fixture** when testing cleanup after a
+launcher crash. Run this only as root in a disposable, preprovisioned Linux guest
+with private loopback, no host directories mounted, Node, Python with pidfd
+support, and util-linux `unshare`, `mount`, and `umount`. Build the checkout first
+and use a dedicated non-root fixture UID and GID (replace both example IDs):
+
+```sh
+mkdir -m 0711 /pb-contained-check
+node test/run.mjs --contained-service --disposable-linux \
+  --work /pb-contained-check --uid 20001 --gid 20001
+```
+
+The job runs the same service start helper as the ordinary cleanup test. The
+allocator selects the short or fallback root **inside** the private mount. The
+controller validates the published directory before allowing service startup.
+After sealing the job, it refuses a late launch before path access. It leaves the
+directory in place while the detached daemon answers on its original socket,
+then confirms namespace exit and the same directory generation before removal.
+An incomplete process proof or a marker copied to another directory does not
+authorize removal, even after namespace exit.
+Require exit `0` and `summary` with `passed: 2`. After a successful unmount, the
+job removes its empty mountpoint and outer directory so you can reuse the same
+empty `--work`. A refusal is not a cleanup pass; use the guest's existing
+disposal procedure rather than retrying on host paths. The opt-in command exits
+before the ordinary runner creates a run directory or sweeps. Plain `npm test`
+does not use this job; existing published homes stay outside its scope. Forced
+namespace shutdown is not a native Stop receipt.
+
 The managed-retirement fixture holds an actual worker observation across its
 last native Stop and client revocation. Teardown retries the owner's Stop only
 when its refusal names pending observations, zero clients and no other requests,

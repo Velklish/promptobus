@@ -3,7 +3,7 @@ import { accessSync, constants, mkdtempSync, realpathSync, rmSync } from 'node:f
 import { createConnection, createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { testSocketParent } from '../test/service-test-directory.mjs';
+import { testSocketParent } from '../test/test-socket-parent.mjs';
 import { REACHABLE_BINARIES } from '../test/hygiene.mjs';
 
 async function socketRoundTrip(file) {

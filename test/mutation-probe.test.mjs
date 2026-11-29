@@ -19,6 +19,7 @@
 // puts the file back from a snapshot taken BEFORE the mutation, never with git, because a git
 // restore is exactly what lost the work the script exists to protect.
 import { check } from './check.mjs';
+import { privateRunnerCopySource } from './runner-copy.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -122,14 +123,16 @@ writeFileSync(
 // line the probe reads for a file the runner took down is the runner's own wording.
 const RUNNER = path.join(REPO, 'runner');
 const RUNNER_CAP_S = 3;
-const runSrc = readFileSync(path.join(here, 'run.mjs'), 'utf8');
+const runSrc = privateRunnerCopySource();
 const runCopy = runSrc.replace(/const FILE_TIMEOUT_MS = [\d_]+;/, `const FILE_TIMEOUT_MS = ${RUNNER_CAP_S * 1000};`);
 const sweepSrc = readFileSync(path.join(here, 'tmpdir-sweep.mjs'), 'utf8');
 const RUNS_MOD = "'../scripts/canary-runs.mjs'";
-const sweepCopy = sweepSrc.replace(
-  RUNS_MOD,
-  JSON.stringify(pathToFileURL(path.join(here, '..', 'scripts', 'canary-runs.mjs')).href),
-);
+const sweepCopy = sweepSrc
+  .replace(RUNS_MOD, JSON.stringify(pathToFileURL(path.join(here, '..', 'scripts', 'canary-runs.mjs')).href))
+  .replace(
+    "'./service-test-directory.mjs'",
+    JSON.stringify(pathToFileURL(path.join(here, 'service-test-directory.mjs')).href),
+  );
 check(
   ': the planted runner has its file timeout cut and its sweep import pointed at the real module',
   runCopy !== runSrc && sweepCopy !== sweepSrc && !sweepCopy.includes(RUNS_MOD),

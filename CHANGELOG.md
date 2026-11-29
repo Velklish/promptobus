@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Sweep abandoned staging allocations from the harness temporary directory and `/tmp` only if the allocator exited before publication. Report unreadable roots and retain published homes without containment proof. The opt-in Linux test job can remove its own published fixture after confirming the whole namespace has exited and the directory generation still matches.
 - Managed OpenCode participants verify their own MCP connections before their first prompt, even when an ancestor project config defines the same server name.
 - The install guide points to the release preparation step that updates and checks both installation pins automatically.
 - Mixed live verification detects removed names in the personal Codex registry and reports `added` and `removed` names separately.

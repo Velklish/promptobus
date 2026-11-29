@@ -52,20 +52,49 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { applyHygiene } from './hygiene.mjs';
 import { recognizeKernelRead } from './kernel-read-shapes.mjs';
 import { appendLedger, dispatchOrder, fileMedians, ledgerPath, readLedger, slowFiles } from './ledger.mjs';
-import { RUN_OWNER_FILE, runOwnerIsLive, sweepTestSandboxes, sweepTestSockets, sweptLine } from './tmpdir-sweep.mjs';
+import {
+  RUN_OWNER_FILE,
+  runOwnerIsLive,
+  sweepTestSandboxes,
+  sweepTestServiceHomes,
+  sweepTestSockets,
+  sweptLine,
+} from './tmpdir-sweep.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const args = process.argv.slice(2);
+if (args[0] === '--contained-service') {
+  const exact = (pattern, value) => pattern.exec(value)?.[0] === value;
+  const id = (value) => exact(/^[1-9][0-9]{0,9}$/, value) && Number(value) < 4294967295;
+  if (
+    args.length !== 8 ||
+    args[1] !== '--disposable-linux' ||
+    args[2] !== '--work' ||
+    !exact(/^\/pb-contained-[A-Za-z0-9-]{1,14}$/, args[3]) ||
+    args[4] !== '--uid' ||
+    !id(args[5]) ||
+    args[6] !== '--gid' ||
+    !id(args[7])
+  ) {
+    console.error('✖ use --contained-service --disposable-linux --work /pb-contained-NAME --uid UID --gid GID');
+    process.exit(1);
+  }
+  const job = spawnSync('python3', ['-I', path.join(here, 'contained-service-job.py'), ...args.slice(1)], {
+    stdio: 'inherit',
+  });
+  if (job.error) console.error(`✖ contained service job could not start: ${job.error.message}`);
+  process.exit(job.status ?? (job.signal ? 128 + (os.constants.signals[job.signal] ?? 0) : 1));
+}
 const allFiles = readdirSync(here)
   .filter((n) => n.endsWith('.test.mjs'))
   .sort();
-const args = process.argv.slice(2);
 const requested = args.slice(1);
 if (
   args.length &&
@@ -136,9 +165,8 @@ if (sweptBoxes.length) console.log(`▸ ${sweptLine('previous-run sandboxes', sw
 if (refusedBoxes.length) console.log(`▸ sweep refused (in use or foreign permissions): ${refusedBoxes.join(', ')}`);
 if (heldBoxes.length) console.log(`▸ sweep preserved live runs: ${heldBoxes.join(', ')}`);
 
-// Socket directories are outside the diverted `$TMPDIR`, because a unix socket
-// path under the run directory exceeds the platform limit. A live listener is
-// probed before removal; an unknown probe result is held, never deleted.
+// Test sockets use the harness temporary root if the path fits, or `/tmp`.
+// Neither root is the diverted per-run TMPDIR.
 const refusedSockets = [];
 const heldSockets = [];
 const socketParents = process.platform === 'win32' ? [] : new Set([realpathSync('/tmp'), realpathSync(os.tmpdir())]);
@@ -154,6 +182,25 @@ if (sweptSockets.length) {
 if (refusedSockets.length)
   console.log(`▸ socket sweep refused (in use or foreign permissions): ${refusedSockets.join(', ')}`);
 if (heldSockets.length) console.log(`▸ socket sweep preserved live runs: ${heldSockets.join(', ')}`);
+const refusedServiceHomes = [];
+const heldServiceHomes = [];
+const publishedServiceHomes = [];
+const sweptServiceHomes = [...socketParents].flatMap((parent) =>
+  sweepTestServiceHomes(parent, {
+    refused: refusedServiceHomes,
+    held: heldServiceHomes,
+    published: publishedServiceHomes,
+  }),
+);
+if (sweptServiceHomes.length)
+  console.log(`▸ ${sweptLine('previous-run service fixture allocations', sweptServiceHomes, { keep: 0 })}`);
+if (refusedServiceHomes.length) console.log(`▸ service fixture sweep refused: ${refusedServiceHomes.join(', ')}`);
+if (heldServiceHomes.length)
+  console.log(`▸ service fixture sweep preserved unverified staging: ${heldServiceHomes.join(', ')}`);
+if (publishedServiceHomes.length)
+  console.log(
+    `▸ service fixture sweep preserved published homes without containment proof: ${publishedServiceHomes.join(', ')}`,
+  );
 
 const RAISED_LOG = 'wardens-raised.log';
 // Every command `run` resolved under this run, appended by every child at once

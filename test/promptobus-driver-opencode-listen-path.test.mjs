@@ -19,6 +19,7 @@ for (const entry of [
   'hygiene.mjs',
   'sandbox.mjs',
   'service-test-directory.mjs',
+  'test-socket-parent.mjs',
   'promptobus-driver-opencode.test.mjs',
   'promptobus-driver-opencode-listen.test.mjs',
   'fixtures/opencode-listen-error.mjs',
@@ -37,9 +38,11 @@ check(
   subject,
 );
 const normal = spawnSync(process.execPath, [subject], { encoding: 'utf8', timeout: 20000 });
+const normalCount = normal.stdout?.match(/\n\d+\/75 passed(?:, \d+ skipped)?\n/)?.[0].trim();
+if (normalCount) console.log(`encoded OpenCode driver: exit ${normal.status}, ${normalCount}`);
 check(
   ': OpenCode encoded-path subject completes all 75 checks',
-  normal.status === 0 && /\n\d+\/75 passed(?:, \d+ skipped)?\n/.test(normal.stdout),
+  normal.status === 0 && Boolean(normalCount),
   `${normal.stdout}${normal.stderr}`,
 );
 const regression = spawnSync(
@@ -47,8 +50,10 @@ const regression = spawnSync(
   [path.join(copy, 'test', 'promptobus-driver-opencode-listen.test.mjs')],
   { encoding: 'utf8', timeout: 30000 },
 );
+const listenerCount = regression.stdout?.match(/\n25\/25 passed\n/)?.[0].trim();
+if (listenerCount) console.log(`encoded OpenCode listener: exit ${regression.status}, ${listenerCount}`);
 check(
   ': OpenCode encoded-path listener regression completes all 25 checks',
-  regression.status === 0 && /\n25\/25 passed\n/.test(regression.stdout),
+  regression.status === 0 && Boolean(listenerCount),
   `${regression.stdout}${regression.stderr}`,
 );

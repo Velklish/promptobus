@@ -40,6 +40,7 @@ import { check, skip } from './check.mjs';
 import { listenTestSocket, makeSandbox, makeSockDir } from './sandbox.mjs';
 import { SOCK_PREFIXES } from './sock-prefixes.mjs';
 import { SUITE_PREFIXES, sweepTestSandboxes, sweepTestSockets } from './tmpdir-sweep.mjs';
+import { LIVE_SERVICE_PREFIXES, SERVICE_TEST_PREFIXES, makeServiceTestDirectory } from './service-test-directory.mjs';
 import {
   KEEP_RUNS,
   RUN_OWNER_FILE,
@@ -669,20 +670,17 @@ check(': the sweep prefix list has no dead entries', dead.length === 0, `dead: $
 
 // ── Socket-prefix sentinel of the runner sweep ────────────────────────────
 //
-// The "no sockets left after the run" verdict looks at `/tmp` by
-// SOCK_PREFIXES. The list is hand-built, and a new prefix would leak
-// past the verdict in silence — a live case: `ags-` in
-// promptobus-guard.test.mjs was not in the gate literal. The check
-// is the same as for SUITE_PREFIXES above: every
-// `makeSockPath('…')` / `makeSockDir('…')` literal must be covered
-// by the list. A non-literal `prefix` in sandbox.mjs grep does not
-// take — the caller creates the directory.
-//
-// `scripts/` is scanned too: a live run plants a socket through
-// `makeSockDir`, not through the suite. The runner itself cannot be
-// imported — it runs the whole suite — so its call is checked against
-// the source, like the run-directory sweep above.
+// Check both socket inventories against their callers, including live scripts.
+// The source check connects the tested sweep functions to the runner entry point.
 const sockDeclared = [];
+const serviceDeclared = [];
+const serviceCalls = (src) =>
+  [...src.matchAll(/\bmakeServiceTestDirectory\s*\(\s*(['"`])([^'"`]+)\1/g)].map((m) => m[2]);
+const serviceInventory = [
+  [here, SERVICE_TEST_PREFIXES],
+  [scriptsDir, LIVE_SERVICE_PREFIXES],
+];
+const genericPrefixes = [...SUITE_PREFIXES, ...SOCK_PREFIXES];
 const SOCK_SCAN = [here, path.join(here, '..', 'scripts')];
 for (const dir of SOCK_SCAN) {
   for (const file of readdirSync(dir).filter((n) => n.endsWith('.mjs'))) {
@@ -690,6 +688,7 @@ for (const dir of SOCK_SCAN) {
     for (const m of src.matchAll(/makeSock(?:Path|Dir)\(\s*(['"`])([^'"`]+)\1/g)) {
       sockDeclared.push([file, m[2]]);
     }
+    for (const prefix of serviceCalls(src)) serviceDeclared.push({ dir, file, prefix });
   }
 }
 const sockUncovered = sockDeclared.filter(([, pre]) => !SOCK_PREFIXES.some((known) => pre.startsWith(known)));
@@ -703,6 +702,46 @@ check(
 );
 
 check(': the socket-prefix list has no dead entries', sockDead.length === 0, `dead: ${sockDead.join(', ') || '—'}`);
+
+for (const [dir, prefixes] of serviceInventory) {
+  const calls = serviceDeclared.filter((call) => call.dir === dir);
+  const uncovered = calls.filter(({ prefix }) => !prefixes.includes(prefix));
+  const unused = prefixes.filter((prefix) => !calls.some((call) => call.prefix === prefix));
+  check(
+    `: service fixture calls match the ${path.basename(dir)} inventory`,
+    calls.length > 0 && uncovered.length === 0 && unused.length === 0,
+    `literals: ${calls.length} · uncovered: ${uncovered.map(({ file, prefix }) => `${prefix} (${file})`).join(', ') || '—'}` +
+      ` · unused: ${unused.join(', ') || '—'}`,
+  );
+}
+const servicePrefixes = serviceInventory.flatMap(([, prefixes]) => prefixes);
+check(
+  ': service fixture prefixes cannot enter a generic prefix-only sweep',
+  new Set(servicePrefixes).size === servicePrefixes.length &&
+    servicePrefixes
+      .flatMap((prefix) => [prefix, `.${prefix}`])
+      .every((prefix) => !genericPrefixes.some((known) => prefix.startsWith(known) || known.startsWith(prefix))),
+);
+
+const unknownServicePrefix = 'pb-unregistered-fixture-';
+const serviceSample = `makeServiceTest${'Directory'} ('${unknownServicePrefix}', 'nested')`;
+let unknownRefused = false;
+try {
+  makeServiceTestDirectory(unknownServicePrefix, '', { temporary: TMP, fallback: TMP });
+} catch (error) {
+  unknownRefused = error.message === `Unregistered service fixture prefix: ${unknownServicePrefix}`;
+}
+check(
+  ': an unregistered service helper prefix is detected and refused before allocation',
+  serviceCalls(serviceSample)[0] === unknownServicePrefix &&
+    unknownRefused &&
+    !listOf(TMP).some((name) => name.startsWith(unknownServicePrefix)),
+);
+
+check(
+  ': the runner sends both socket roots through the guarded service fixture sweep',
+  /\[\.\.\.socketParents\]\.flatMap\(parent => sweepTestServiceHomes\(parent,/.test(runSrc),
+);
 
 if (gatesPresent) {
   check(

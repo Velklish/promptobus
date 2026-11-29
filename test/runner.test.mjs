@@ -14,7 +14,16 @@
 // — so a copy in a sandbox is taken, with stub test files next to it.
 // The copy is the same code, not a retelling: under the file-timeout
 // probe one number is swapped, under the pool probe nothing is swapped.
-import { closeSync, copyFileSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  copyFileSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,6 +32,7 @@ import { check } from './check.mjs';
 import { makeSandbox } from './sandbox.mjs';
 import { HARNESS_IDENTITY_VARS, INHERITED_VARS, RUN_VARS, applyHygiene, envKey } from './hygiene.mjs';
 import { LEDGER_ENV } from './ledger.mjs';
+import { privateRunnerCopySource } from './runner-copy.mjs';
 
 const SB = makeSandbox('promptobus-runner-');
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -53,7 +63,7 @@ check(
   `status=${explicitSkip.status} · ${explicitSkip.stdout}`,
 );
 
-const src = readFileSync(path.join(here, 'run.mjs'), 'utf8');
+const src = privateRunnerCopySource();
 const CAP_MS = 2000;
 const copy = src.replace(/const FILE_TIMEOUT_MS = [\d_]+;/, `const FILE_TIMEOUT_MS = ${CAP_MS};`);
 // Without this check a swap that missed the constant would go green
@@ -78,10 +88,12 @@ check(
 // own check watches it — like the file-timeout swap above.
 const sweepSrc = readFileSync(path.join(here, 'tmpdir-sweep.mjs'), 'utf8');
 const RUNS_MOD = "'../scripts/canary-runs.mjs'";
-const sweepCopy = sweepSrc.replace(
-  RUNS_MOD,
-  JSON.stringify(pathToFileURL(path.join(here, '..', 'scripts', 'canary-runs.mjs')).href),
-);
+const sweepCopy = sweepSrc
+  .replace(RUNS_MOD, JSON.stringify(pathToFileURL(path.join(here, '..', 'scripts', 'canary-runs.mjs')).href))
+  .replace(
+    "'./service-test-directory.mjs'",
+    JSON.stringify(pathToFileURL(path.join(here, 'service-test-directory.mjs')).href),
+  );
 check(
   ': thresholds import in the sweep copy is rewritten to the real module',
   sweepCopy !== sweepSrc && !sweepCopy.includes(RUNS_MOD),
@@ -669,8 +681,8 @@ const [wdnSeen = '', sockSeen = '', tokenSeen = '', e2eSeen = '', roleSeen = '',
 ).split(' :: ');
 const harnessIdentitySeen = (raised.out.match(/HARNESS: (.+)/)?.[1] ?? '').split(' :: ');
 check(
-  'the runner gives each file its original temporary directory for short service sockets',
-  raised.out.includes('SOCKET-PARENT: ' + os.tmpdir() + '\n'),
+  'the copied runner gives each file the private temporary directory for short service sockets',
+  raised.out.includes('SOCKET-PARENT: ' + realpathSync(SB2) + '\n'),
   raised.out.match(/SOCKET-PARENT: .+/)?.[0],
 );
 check(

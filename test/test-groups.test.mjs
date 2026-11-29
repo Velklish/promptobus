@@ -1,11 +1,12 @@
 import './home.mjs';
 import assert from 'node:assert/strict';
-import { existsSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, copyFileSync, mkdirSync, readFileSync, realpathSync, utimesSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
-import { makeSandbox } from './sandbox.mjs';
+import { makeSandbox, stubCommand } from './sandbox.mjs';
+import { privateRunnerCopySource } from './runner-copy.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const selector = await import('./groups.mjs').catch((error) => {
@@ -175,13 +176,19 @@ test('invalid explicit Git base refuses before running tests', () => {
 
 function runnerCopy() {
   const dir = makeSandbox('promptobus-runner-');
-  for (const name of ['run.mjs', 'hygiene.mjs', 'home.mjs', 'check.mjs', 'kernel-read-shapes.mjs', 'ledger.mjs']) {
+  for (const name of ['hygiene.mjs', 'home.mjs', 'check.mjs', 'kernel-read-shapes.mjs', 'ledger.mjs']) {
     copyFileSync(path.join(here, name), path.join(dir, name));
   }
-  const sweep = readFileSync(path.join(here, 'tmpdir-sweep.mjs'), 'utf8').replace(
-    "'../scripts/canary-runs.mjs'",
-    JSON.stringify(pathToFileURL(path.join(here, '..', 'scripts/canary-runs.mjs')).href),
-  );
+  writeFileSync(path.join(dir, 'run.mjs'), privateRunnerCopySource());
+  const sweep = readFileSync(path.join(here, 'tmpdir-sweep.mjs'), 'utf8')
+    .replace(
+      "'../scripts/canary-runs.mjs'",
+      JSON.stringify(pathToFileURL(path.join(here, '..', 'scripts/canary-runs.mjs')).href),
+    )
+    .replace(
+      "'./service-test-directory.mjs'",
+      JSON.stringify(pathToFileURL(path.join(here, 'service-test-directory.mjs')).href),
+    );
   writeFileSync(path.join(dir, 'tmpdir-sweep.mjs'), sweep);
   return dir;
 }
@@ -201,6 +208,35 @@ test('selected runner files omit unselected failing tests and keep their output 
   assert.match(result.stdout, /1\/1 test files passed/);
   assert.doesNotMatch(result.stdout, /UNSELECTED FILE RAN/);
 });
+
+test(
+  'both copied runner sweeps stay private even when the inherited TMPDIR points elsewhere',
+  { skip: process.platform === 'win32' },
+  () => {
+    const dir = runnerCopy(),
+      ambient = makeSandbox('promptobus-runner-');
+    const aged = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    const sandboxName = 'promptobus-sweep-copy-control',
+      socketName = 'a2s-copy-control';
+    for (const parent of [dir, ambient])
+      for (const name of [sandboxName, socketName]) {
+        const target = path.join(parent, name);
+        mkdirSync(target);
+        utimesSync(target, aged, aged);
+      }
+    writeFileSync(path.join(dir, 'chosen.test.mjs'), "console.log('1/1 passed');\n");
+    const child = spawnSync(process.execPath, [path.join(dir, 'run.mjs'), '--files', 'chosen.test.mjs'], {
+      env: { ...process.env, TMPDIR: ambient },
+      encoding: 'utf8',
+      timeout: 20_000,
+    });
+    assert.equal(child.status, 0, child.stdout + child.stderr);
+    assert.equal(existsSync(path.join(dir, sandboxName)), false, 'private sandbox root was not swept');
+    assert.equal(existsSync(path.join(dir, socketName)), false, 'private socket root was not swept');
+    assert.equal(existsSync(path.join(ambient, sandboxName)), true, 'inherited sandbox root was touched');
+    assert.equal(existsSync(path.join(ambient, socketName)), true, 'inherited socket root was touched');
+  },
+);
 
 test('a deliberately broken dependent test is selected and actually reddens its verdict', () => {
   const plan = select(['lib/model-routing/calibrate.js']);
@@ -228,6 +264,61 @@ test('runner refuses empty, unknown, duplicate and escaping file selections befo
     assert.match(result.stderr, /selection/);
   }
 });
+
+test(
+  'runner dispatches only a complete contained-service opt-in and bypasses the suite sweep',
+  { skip: process.platform === 'win32' },
+  () => {
+    const dir = runnerCopy(),
+      bin = path.join(dir, 'stub-bin');
+    const control = path.join(dir, 'promptobus-sweep-contained-control');
+    const aged = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    mkdirSync(control);
+    utimesSync(control, aged, aged);
+    writeFileSync(path.join(dir, 'chosen.test.mjs'), "console.log('FILE EXECUTED');\n");
+    stubCommand(bin, 'python3', 'console.log(JSON.stringify(process.argv.slice(2))); process.exitCode = 7;');
+    const args = [
+      '--contained-service',
+      '--disposable-linux',
+      '--work',
+      '/pb-contained-check',
+      '--uid',
+      '20001',
+      '--gid',
+      '20002',
+    ];
+    const invoke = (options) =>
+      spawnSync(process.execPath, [path.join(dir, 'run.mjs'), ...options], {
+        env: { ...process.env, PATH: bin },
+        encoding: 'utf8',
+        timeout: 20_000,
+      });
+    for (const options of [
+      args.slice(0, -1),
+      args.filter((_, index) => index !== 1),
+      [...args, '--files', 'chosen.test.mjs'],
+      ['--files', 'chosen.test.mjs', ...args],
+      args.map((x) => (x === '20001' ? '0' : x)),
+      args.map((x) => (x === '20002' ? '4294967295' : x)),
+      args.map((x) => (x === '20002' ? '1\n' : x)),
+      args.map((x) => (x === '/pb-contained-check' ? '/tmp/elsewhere' : x)),
+    ]) {
+      const denied = invoke(options);
+      assert.equal(denied.status, 1, JSON.stringify(options) + denied.stderr);
+      assert.match(denied.stderr, /✖ (use --contained-service|invalid test file selection)/);
+      assert.equal(denied.stdout, '');
+      assert.ok(existsSync(control));
+    }
+    const accepted = invoke(args);
+    assert.equal(accepted.status, 7, accepted.stderr);
+    assert.deepEqual(JSON.parse(accepted.stdout), [
+      '-I',
+      path.join(realpathSync(dir), 'contained-service-job.py'),
+      ...args.slice(1),
+    ]);
+    assert.ok(existsSync(control));
+  },
+);
 
 test('default runner still executes every test file and propagates failure', () => {
   const dir = runnerCopy();
