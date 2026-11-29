@@ -19,7 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Managed OpenCode participants verify their own MCP connections before their first prompt, even when an ancestor project config defines the same server name.
+- The install guide points to the release preparation step that updates and checks both installation pins automatically.
 - Mixed live verification detects removed names in the personal Codex registry and reports `added` and `removed` names separately.
+- The Claude package canary reports that its marketplace verdict compares names only.
+- Mixed live verification no longer lets a neighboring stand in a shared `TMPDIR` block confirmed cleanup of the current stand.
 
 ### Changed
 

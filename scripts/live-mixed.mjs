@@ -7,7 +7,6 @@ import {
   mkdirSync,
   readFileSync,
   rmSync,
-  statSync,
   writeFileSync,
   writeSync,
 } from 'node:fs';
@@ -175,16 +174,6 @@ try {
 
 // Keep sandbox and log prefixes distinct: logs survive by design, not as leaked sandboxes.
 const RUN_PREFIX = 'promptobus-live-mixed-run-';
-const born = Date.now();
-const bornAfter = (file) => {
-  try {
-    const st = statSync(file);
-    return (st.birthtimeMs || st.mtimeMs) >= born;
-  } catch (error) {
-    if (error.code === 'ENOENT') return false;
-    throw error;
-  }
-};
 // The run's own sandbox stays out of the sandbox helper's SIGNAL cleanup: the abort cleanup
 // below is awaited, and that handler would remove it and exit 130 before the stops return.
 const SB = makeSandbox(RUN_PREFIX, { signalCleanup: false });
@@ -422,12 +411,8 @@ function checkMachineCleanup() {
     panes.ok,
     panes.detail,
   );
-  const tmpLeft = optionalEntries(tmpdir())
-    .filter((n) => n !== path.basename(SB) && n.startsWith(RUN_PREFIX))
-    .filter((n) => bornAfter(path.join(tmpdir(), n)));
-  check('no other run directories left in $TMPDIR after the loop', !tmpLeft.length, tmpLeft.join(', '));
   codexHygiene = checkCodexHygiene(CODEX_CONFIG, codexBefore, check);
-  return processes.ok && panes.ok && !tmpLeft.length && codexHygiene.ok;
+  return processes.ok && panes.ok && codexHygiene.ok;
 }
 const ABORT_STOP_MS = 5_000;
 const NORMAL_STOP_MS = 5_000;

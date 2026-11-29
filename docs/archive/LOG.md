@@ -825,3 +825,7 @@ An `—` outcome means that `result.md` did not name one. An `—` commit means 
 - <a id="pb-419.29"></a>`PB-419.29-investigate-cleanup-race-test-scheduling-window` · 2026-11-29 · batch PB-443 · — · Investigate cleanup race test scheduling window
 - <a id="pb-419.30"></a>`PB-419.30-investigate-socket-receive-timing-dependency` · 2026-11-29 · batch PB-443 · — · Investigate socket receive timing dependency
 - <a id="pb-467.2"></a>`PB-467.2-mixed-personal-registry-observation` · 2026-11-29 · completed · — · Make the mixed-run personal Codex registry verdict match its evidence
+- <a id="pb-471"></a>`PB-471-accept-verification-follow-ups` · 2026-11-29 · completed · — · Accept three live verification and release pin follow-ups
+- <a id="pb-467.3"></a>`PB-467.3-claude-marketplace-observation` · 2026-11-29 · batch PB-471 · — · State what the Claude canary checks in the marketplace registry
+- <a id="pb-467.4"></a>`PB-467.4-release-updates-install-examples` · 2026-11-29 · batch PB-471 · — · Point the install guide to automatic release pin updates
+- <a id="pb-467.5"></a>`PB-467.5-mixed-shared-temp-cleanup` · 2026-11-29 · batch PB-471 · — · Investigate cleanup attribution when mixed runs share a temporary directory

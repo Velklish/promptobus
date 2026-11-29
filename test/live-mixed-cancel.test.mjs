@@ -1,11 +1,15 @@
 // Execute the production scenario and abort block with a held hello and stop, without binaries.
-import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { check } from './check.mjs';
 import { makeSandbox } from './sandbox.mjs';
 import * as cursorPersist from '../lib/cursor-persist.js';
 import { recordVersion, sameRecordVersion } from '../lib/service-state.js';
 import { wardenMarkFile } from '../dist/sidecar.js';
+import { markRunOwner, RUN_OWNER_FILE, runOwnerIsLive } from '../scripts/canary-runs.mjs';
+import { optionalEntries } from '../scripts/live-home.mjs';
 
 const source = readFileSync(new URL('../scripts/live-mixed.mjs', import.meta.url), 'utf8');
 const block = source.slice(
@@ -245,6 +249,74 @@ for (const boundary of ['result', 'timeout']) {
 }
 
 const abortBlock = source.slice(source.indexOf('const ABORT_STOP_MS ='), source.indexOf('const t0 = Date.now();'));
+{
+  const root = makeSandbox('promptobus-promptobus-live-mixed-stand-');
+  const RUN_PREFIX = 'promptobus-live-mixed-run-';
+  const SB = path.join(root, `${RUN_PREFIX}earlier`),
+    later = path.join(root, `${RUN_PREFIX}later`);
+  mkdirSync(SB);
+  markRunOwner(SB);
+  const earlier = statSync(SB);
+  const neighbor = spawn(process.execPath, ['-e', 'process.stdin.resume(); console.log("ready")'], {
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  const closed = once(neighbor, 'close');
+  try {
+    await once(neighbor.stdout, 'data');
+    mkdirSync(later);
+    markRunOwner(later, neighbor.pid);
+    const marker = path.join(later, RUN_OWNER_FILE),
+      neighborBefore = readFileSync(marker);
+    const born = Math.floor(earlier.birthtimeMs || earlier.mtimeMs);
+    const bornAfter = (file) => {
+      const stat = statSync(file);
+      return (stat.birthtimeMs || stat.mtimeMs) >= born;
+    };
+    const failures = [];
+    let processesGone = false;
+    const context = {
+      SB,
+      RUN_PREFIX,
+      tmpdir: () => root,
+      path,
+      optionalEntries,
+      bornAfter,
+      rmSync,
+      ws: SB,
+      probeMarks: [],
+      panesBefore: [],
+      cursorPersist: {},
+      cursorProcessVerdict: () => ({ ok: processesGone }),
+      tmuxAbsenceVerdict: () => ({ ok: true }),
+      CODEX_CONFIG: '/unused',
+      codexBefore: null,
+      checkCodexHygiene: () => ({ ok: true }),
+      check: (name, ok, detail) => {
+        if (!ok) failures.push(`${name}: ${detail}`);
+      },
+    };
+    const machineCleanup = source.slice(source.indexOf('let codexHygiene;'), source.indexOf('const ABORT_STOP_MS ='));
+    const normalRemoval = source.match(/^[ \t]*if \(checkMachineCleanup\(\)\) rmSync\(SB, .*\);$/m)?.[0];
+    if (!normalRemoval) throw new Error('Mixed normal sandbox removal boundary is missing');
+    await executeMixed(context, machineCleanup + normalRemoval);
+    check(
+      'mixed shared TMPDIR: unconfirmed cleanup retains both stands',
+      existsSync(SB) && runOwnerIsLive(later) && readFileSync(marker).equals(neighborBefore),
+      JSON.stringify(failures),
+    );
+    failures.length = 0;
+    processesGone = true;
+    await executeMixed(context, machineCleanup + normalRemoval);
+    check(
+      'mixed shared TMPDIR: confirmed cleanup removes only the earlier owned stand',
+      !existsSync(SB) && runOwnerIsLive(later) && readFileSync(marker).equals(neighborBefore),
+      JSON.stringify(failures),
+    );
+  } finally {
+    neighbor.stdin.end();
+    await closed;
+  }
+}
 for (const unavailable of ['status', 'close']) {
   const actions = [],
     lines = [];

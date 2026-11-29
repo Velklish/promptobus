@@ -39,6 +39,28 @@ A failed final registry verdict leaves the stand available for inspection.
 An unavailable final read reports the path and error while the other registry
 checks still run. Normal cleanup still attempts to close the owned service.
 
+Mixed runs may share a `TMPDIR`. Final cleanup removes only the current run's
+stand after confirming its own cleanup; an unconfirmed result retains it.
+A neighboring directory's prefix and creation time do not establish whether
+this run stopped. The pre-start sweep of previous stands follows separate
+[ownership rules](../guides/contributing.md#sweeping-run-directories). Session
+registry names are a separate observation from directory cleanup.
+
+## Claude package canary verification
+
+The canary compares only the marketplace names in two snapshots of
+`~/.claude/plugins/known_marketplaces.json`: before the installed version check
+and after the live loop, even if the loop fails. Name order and changes to
+values under an existing name do not affect this verdict; a name added or
+removed between the snapshots does.
+
+Only `ENOENT` counts as an absent marketplace file, which contributes an empty
+set of names. Other read errors, invalid JSON, and an invalid marketplace map
+make the observation fail.
+
+The canary also observes selected settings and plugin state. It does not verify
+the entire home directory or detect changes that are reverted between snapshots.
+
 ## Portable role instructions
 
 `promptobus/instructions` exports pure worker, reviewer, approver, teamlead,

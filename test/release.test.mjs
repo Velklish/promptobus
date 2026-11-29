@@ -28,6 +28,15 @@ const metadata = [
 ];
 const read = (file) => readFileSync(file, 'utf8');
 
+test('install guide points to automatic release pin updates', () => {
+  const guide = read(path.join(repo, 'docs/guides/install.md'));
+  assert.doesNotMatch(guide, /Update both examples when the release tag changes\./i);
+  assert.match(guide, /\]\(releasing\.md#release-commit\)/);
+  const release = read(path.join(repo, 'docs/guides/releasing.md'));
+  const step = release.split(/^## Release commit\n/m)[1]?.split(/^## /m)[0] ?? '';
+  assert.match(step, /npm run release -- prepare /);
+});
+
 function fixture({ viaNpm = false } = {}) {
   const owner = makeSandbox('promptobus-release-fixture-');
   const root = path.join(owner, 'source');

@@ -451,12 +451,6 @@ check(
   'live-canary still names a removed command/file or its redundant intermediate snapshot',
 );
 
-check(
-  ': live-mixed ignores run directories older than this run',
-  /const tmpLeft[\s\S]*?bornAfter\(path\.join\(tmpdir\(\), n\)\)/.test(mixedSrc),
-  'the run-directory verdict has no birth-time cutoff',
-);
-
 // An options object may follow RUN_PREFIX (the awaited abort cleanup opts its sandbox out of
 // the sandbox helper's signal cleanup); anything else is not a sandbox this list can sweep.
 const ownSweep = (src, prefix) =>

@@ -132,6 +132,7 @@ const productLocations = new Set([
   '.promptobus/manifest.json',
   '.claude/settings.json',
   '~/.claude/.credentials.json',
+  '~/.claude/plugins/known_marketplaces.json',
   '.cursor/mcp.json',
   '~/.cursor/mcp.json',
   '.cursor/cli.json',
@@ -298,6 +299,13 @@ check(
   'docs: only the canonical BB build manifest location is a product artifact',
   evidenceIn('`integrations/bb/dist/build-manifest.json`', fromGuide).length === 0 &&
     ['runs/proof/build-manifest.json', 'other/dist/build-manifest.json', 'dist/build-manifest.json'].every((name) =>
+      evidenceIn(`\`${name}\``, fromGuide).includes(name),
+    ),
+);
+check(
+  'docs: only the canonical Claude marketplace registry location is a product artifact',
+  evidenceIn('`~/.claude/plugins/known_marketplaces.json`', fromGuide).length === 0 &&
+    ['runs/proof/known_marketplaces.json', '~/.claude/plugins/run-evidence.json'].every((name) =>
       evidenceIn(`\`${name}\``, fromGuide).includes(name),
     ),
 );

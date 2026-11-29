@@ -568,9 +568,16 @@ A failed final registry verdict leaves the stand available for inspection.
 <!-- /quote -->
 
 Codex and mixed also keep the stand if their final process observation is unavailable or finds new
-app-server processes. The Claude package canary
-likewise treats only a missing home file or directory as absent. Malformed
-marketplace JSON and filesystem errors fail the home observation.
+app-server processes.
+
+<!-- quote:../reference/03-cli.md -->
+Mixed runs may share a `TMPDIR`. Final cleanup removes only the current run's
+stand after confirming its own cleanup; an unconfirmed result retains it.
+<!-- /quote -->
+
+The prefix or creation time of a neighboring stand is not cleanup evidence for
+this run. The [pre-start sweep](#sweeping-run-directories) and the session
+registry snapshots follow their own rules.
 
 Normal mixed cleanup collects native Stop refusals, unconfirmed attempted Stops and
 service-close errors, and still attempts service closure. An existing no-record
@@ -612,7 +619,27 @@ can no longer be observed. In that case the wrapper reports unconfirmed
 cleanup, retains the stand, and exits 1. A partial run cannot qualify through
 a passing tally printed before it stopped.
 
-The canary compares the owner's Claude Code settings and plugin state before the installed version check and after the live loop, even if the loop fails. It reports drift rather than repairing it. It reads sessions with the installed package's registry parser, not a second parser. An unreadable registry or a process listing without the checker's own PID cannot establish that teardown left nothing. The install tree identifies which matching processes belong to the run; matches outside it are reported separately.
+<!-- quote:../reference/03-cli.md -->
+The canary compares only the marketplace names in two snapshots of
+`~/.claude/plugins/known_marketplaces.json`: before the installed version check
+and after the live loop, even if the loop fails. Name order and changes to
+values under an existing name do not affect this verdict; a name added or
+removed between the snapshots does.
+<!-- /quote -->
+
+<!-- quote:../reference/03-cli.md -->
+Only `ENOENT` counts as an absent marketplace file, which contributes an empty
+set of names. Other read errors, invalid JSON, and an invalid marketplace map
+make the observation fail.
+<!-- /quote -->
+
+The [home observation](../reference/03-cli.md#claude-package-canary-verification)
+covers selected settings and plugin state, not the entire home or changes
+between snapshots. It reports differences rather than repairing them. Teardown
+reads sessions with the installed package's registry parser. An unreadable
+session registry or a process listing without the checker's own PID leaves
+teardown unconfirmed. The install tree identifies the run's processes; matches
+outside it are reported separately.
 
 ### Sweeping run directories
 

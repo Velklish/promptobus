@@ -31,7 +31,7 @@ npm install -g github:Velklish/promptobus#v0.35.0
 promptobus --version
 ```
 
-The CLI entry is `bin/promptobus.js` (`package.json` `bin.promptobus`). Update both examples when the release tag changes.
+The CLI entry is `bin/promptobus.js` (`package.json` `bin.promptobus`). The [release preparation step](releasing.md#release-commit) starts from a clean tree, updates both examples automatically, and checks that their pins agree with the candidate version.
 
 ## 2. Workspace file
 

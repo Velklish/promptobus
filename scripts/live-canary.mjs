@@ -64,7 +64,7 @@ const born = startedAt.getTime();
 const STEPS = [
   'tarball installed in a clean workspace, the installed bin answers --version',
   'live orchestration loop on the tree under test — complete, by scenario steps',
-  'the person home is untouched: the snapshot before the version check is compared at the end of the run',
+  'compare the tracked home state before the version check and after the run (marketplace names only)',
   'cleanup: sessions, sandboxes, sockets, processes, the workspace itself',
 ];
 
@@ -226,7 +226,7 @@ const fileMark = (file) => {
   return bytes ? sha(bytes) : '(no file)';
 };
 const homeSnapshot = () => ({
-  'marketplace entries': marketplaceIds().sort().join(' ') || '(none)',
+  'marketplace names': JSON.stringify(marketplaceIds().sort()),
   'plugin installs': fileMark(INSTALLED_PLUGINS),
   'plugin cache': optionalEntries(PLUGIN_CACHE).sort().join(' ') || '(none)',
   'Claude Code personal settings': fileMark(CLAUDE_SETTINGS),
@@ -331,7 +331,11 @@ try {
   try {
     const homeAfterRun = homeSnapshot();
     const runDiff = homeBefore ? homeDiff(homeBefore, homeAfterRun) : [`baseline unavailable: ${failure?.message}`];
-    check('the person home: the canary left no changes over the whole run', runDiff.length === 0, runDiff.join(' · '));
+    check(
+      'the person home: tracked state unchanged (marketplace names only)',
+      runDiff.length === 0,
+      runDiff.join(' · '),
+    );
     note(
       `home snapshot after the run: ${Object.entries(homeAfterRun)
         .map(([k, v]) => `${k}=${v}`)

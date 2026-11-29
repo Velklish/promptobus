@@ -60,7 +60,7 @@ writeFileSync(path.join(scripts, 'live-e2e.mjs'), `await import(process.env.PROM
 writeFileSync(
   path.join(root, 'loop.mjs'),
   `
-  import {writeFileSync, appendFileSync, existsSync} from 'node:fs';
+  import {writeFileSync, appendFileSync, existsSync, unlinkSync, mkdirSync} from 'node:fs';
   const {receipt, mode} = process.env;
   console.log('mechanism as the process said: '+process.env.PROMPTOBUS_E2E_ROOT+'/bin/promptobus.js');
   if (['parent','group','pending'].includes(mode)) {
@@ -75,7 +75,12 @@ writeFileSync(
   }
   writeFileSync(receipt,JSON.stringify({pid:process.pid,parent:process.ppid,tree:process.env.PROMPTOBUS_E2E_ROOT}));
   if (mode === 'bad-final') writeFileSync(process.env.market, '{');
-  if (mode === 'changed-home') writeFileSync(process.env.market, '{"new-market": {}}');
+  if (mode === 'changed-name') writeFileSync(process.env.market, '{"new-market": {"revision":1}}');
+  if (mode === 'changed-value') writeFileSync(process.env.market, '{"old-market": {"revision":2}}');
+  if (mode === 'unreadable-final') {
+    unlinkSync(process.env.market);
+    mkdirSync(process.env.market);
+  }
   console.log('1/1 verdicts passed');
   if (mode === 'malformed-receipt') console.log('▸ cleanup: {"safe":true,');
   else console.log('▸ cleanup: '+JSON.stringify({safe:mode!=='unsafe',failures:mode==='unsafe'?['owned processes remain']:[],scenario:{completed:true,passed:1,total:1}}));
@@ -321,13 +326,26 @@ try {
       }
     }
   }
-  for (const mode of ['bad-baseline', 'bad-final', 'changed-home', 'clean-home']) {
+  const homeVerdict = 'the person home: tracked state unchanged (marketplace names only)';
+  for (const [mode, expectedExit, verdict, detail] of [
+    ['clean-home', 0, `✔ ${homeVerdict}`],
+    ['changed-value', 0, `✔ ${homeVerdict}`],
+    ['changed-name', 1, `✖ ${homeVerdict}`, 'marketplace names: was «["old-market"]» became «["new-market"]»'],
+    [
+      'bad-baseline',
+      1,
+      '✖ the person home: final observation unavailable',
+      '✖ canary: the run reached the end without a break',
+    ],
+    ['bad-final', 1, '✖ the person home: final observation unavailable'],
+    ['unreadable-final', 1, '✖ the person home: final observation unavailable', 'EISDIR'],
+  ]) {
     const home = path.join(root, mode),
       plugins = path.join(home, '.claude', 'plugins');
     mkdirSync(plugins, { recursive: true });
     const market = path.join(plugins, 'known_marketplaces.json'),
       receipt = path.join(runs, mode + '.json');
-    writeFileSync(market, mode === 'bad-baseline' ? '{' : '{}');
+    writeFileSync(market, mode === 'bad-baseline' ? '{' : '{"old-market": {"revision":1}}');
     const wrapper = spawn(process.execPath, wrapperArgv, {
       env: {
         ...process.env,
@@ -347,11 +365,13 @@ try {
         output += chunk;
       });
     const code = await new Promise((resolve) => wrapper.once('close', resolve));
-    const reason = mode === 'changed-home' ? 'new-market' : mode === 'clean-home' ? '✔ the person home' : market;
+    const malformed = ['bad-baseline', 'bad-final'].includes(mode);
     check(
       `canary home: ${mode} reaches the report and exit status`,
-      code === (mode === 'clean-home' ? 0 : 1) &&
-        output.includes(reason) &&
+      code === expectedExit &&
+        output.includes(verdict) &&
+        (!detail || output.includes(detail)) &&
+        (!malformed || output.includes(market)) &&
         existsSync(receipt) === (mode !== 'bad-baseline'),
       output,
     );
