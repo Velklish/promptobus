@@ -816,3 +816,11 @@ An `—` outcome means that `result.md` did not name one. An `—` commit means 
 - <a id="pb-468"></a>`PB-468-opencode-session-variant` · 2026-11-26 · completed · — · Apply an explicit OpenCode model variant to the session
 - <a id="pb-419"></a>`PB-419-quality-audit-20261105` · 2026-11-29 · completed · — · Quality audit 2026-11-05: registration and triage
 - <a id="pb-431"></a>`PB-431-qualify-linux-before-release-tag` · 2026-11-29 · completed · — · Qualify the final release commit on Linux before publishing its tag
+- <a id="pb-443"></a>`PB-443-fixture-event-ordering` · 2026-11-29 · completed · — · Investigate seven fixture scheduling dependencies with controlled event ordering
+- <a id="pb-419.24"></a>`PB-419.24-investigate-relift-turn-timing-dependency` · 2026-11-29 · batch PB-443 · — · Investigate relift turn timing dependency
+- <a id="pb-419.25"></a>`PB-419.25-investigate-holder-notification-timing-dependency` · 2026-11-29 · batch PB-443 · — · Investigate holder notification timing dependency
+- <a id="pb-419.26"></a>`PB-419.26-investigate-reservation-assertion-timing-window` · 2026-11-29 · batch PB-443 · — · Investigate reservation assertion timing window
+- <a id="pb-419.27"></a>`PB-419.27-investigate-stop-recovery-holder-lifetime` · 2026-11-29 · batch PB-443 · — · Investigate stop recovery holder lifetime
+- <a id="pb-419.28"></a>`PB-419.28-investigate-delivery-wait-wall-clock-bounds` · 2026-11-29 · batch PB-443 · — · Investigate delivery wait wall-clock bounds
+- <a id="pb-419.29"></a>`PB-419.29-investigate-cleanup-race-test-scheduling-window` · 2026-11-29 · batch PB-443 · — · Investigate cleanup race test scheduling window
+- <a id="pb-419.30"></a>`PB-419.30-investigate-socket-receive-timing-dependency` · 2026-11-29 · batch PB-443 · — · Investigate socket receive timing dependency
