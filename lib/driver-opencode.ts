@@ -24,7 +24,7 @@ import { info, warn } from './util.js';
 import { createHarnessRegistry } from './harness-registry.js';
 import { orderBody as commonOrderBody } from './notification.js';
 import { opencodeAvailability } from './model-routing/adapter-opencode.js';
-import { GateError } from '../dist/index.js';
+import { GateError, REVIEWER } from '../dist/index.js';
 import { writeTask } from '../dist/v1/store.js';
 import {
   processIdentity,
@@ -779,7 +779,7 @@ async function spawn(
   const log = file ? `${file}.holder.log` : null;
   const runEnv = { ...(plan.env ?? env ?? {}) };
   const reviewLaunchId =
-    role === 'reviewer' && home && task && address && taskExists(home, task)
+    role === REVIEWER && home && task && address && taskExists(home, task)
       ? participantOf(readTask(home, task), address)?.metadata.reviewLaunchId
       : null;
   const record: OpenCodeRecord = {
