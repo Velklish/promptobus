@@ -19,6 +19,26 @@ the comparison. Other read errors make the snapshot unavailable. An unavailable
 baseline exits 1 before launch; an unavailable final snapshot fails the run after
 cleanup. Neither proves that the system was clean or the config unchanged.
 
+The mixed run reads the Cursor and personal Codex registries before launch and
+again after `Stop`. It reports three separate session registry verdicts.
+
+- **Cursor registry.** The final snapshot must contain no names absent from the
+  baseline.
+- **Personal Codex registry.** The baseline and final snapshots must contain the
+  same set of names. Order is immaterial. On a mismatch, the verdict lists `added` and
+  `removed` names separately. The two snapshots show which names were present
+  when read. File contents, changes between reads, and who made any change are
+  outside the scope of this observation.
+- **The run's own Codex registry.** Its session directory must be empty after
+  `Stop`, before the stand is removed.
+
+Of the read errors, only `ENOENT` is treated as an empty listing. Other read
+errors make the observation unavailable.
+A failed registry baseline read stops the mixed run before it creates the stand.
+A failed final registry verdict leaves the stand available for inspection.
+An unavailable final read reports the path and error while the other registry
+checks still run. Normal cleanup still attempts to close the owned service.
+
 ## Portable role instructions
 
 `promptobus/instructions` exports pure worker, reviewer, approver, teamlead,

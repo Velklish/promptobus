@@ -824,3 +824,4 @@ An `—` outcome means that `result.md` did not name one. An `—` commit means 
 - <a id="pb-419.28"></a>`PB-419.28-investigate-delivery-wait-wall-clock-bounds` · 2026-11-29 · batch PB-443 · — · Investigate delivery wait wall-clock bounds
 - <a id="pb-419.29"></a>`PB-419.29-investigate-cleanup-race-test-scheduling-window` · 2026-11-29 · batch PB-443 · — · Investigate cleanup race test scheduling window
 - <a id="pb-419.30"></a>`PB-419.30-investigate-socket-receive-timing-dependency` · 2026-11-29 · batch PB-443 · — · Investigate socket receive timing dependency
+- <a id="pb-467.2"></a>`PB-467.2-mixed-personal-registry-observation` · 2026-11-29 · completed · — · Make the mixed-run personal Codex registry verdict match its evidence

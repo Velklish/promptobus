@@ -133,23 +133,36 @@ const USER_CODEX_STATE = codexSession.sessionsDir({
 });
 const stateBefore = { cursor: optionalEntries(CURSOR_STATE), codex: optionalEntries(USER_CODEX_STATE) };
 function checkRegistries() {
-  const owned = optionalEntries(CODEX_STATE);
-  const stateLeft = {
-    cursor: optionalEntries(CURSOR_STATE).filter((n) => !stateBefore.cursor.includes(n)),
-    codex: optionalEntries(USER_CODEX_STATE).filter((n) => !stateBefore.codex.includes(n)),
-  };
-  check(
-    "after the loop the Cursor registry is clean and the person's Codex registry untouched",
-    stateLeft.cursor.length === 0 && stateLeft.codex.length === 0,
-    `cursor: ${stateLeft.cursor.join(', ') || 'clean'} · codex: ${stateLeft.codex.join(', ') || 'clean'}`,
+  function checkRegistry(name, dir, describeFailure) {
+    let detail;
+    try {
+      detail = describeFailure(optionalEntries(dir));
+    } catch (error) {
+      detail = `final observation unavailable for ${dir}: ${error.message}`;
+    }
+    check(name, !detail, detail);
+    return !detail;
+  }
+  const cursorClean = checkRegistry('no new Cursor registry entries after the loop', CURSOR_STATE, (after) =>
+    after.filter((name) => !stateBefore.cursor.includes(name)).join(', '),
   );
-  check(
+  const personalUnchanged = checkRegistry('personal Codex registry names are unchanged', USER_CODEX_STATE, (after) => {
+    const added = after.filter((name) => !stateBefore.codex.includes(name));
+    const removed = stateBefore.codex.filter((name) => !after.includes(name));
+    if (!added.length && !removed.length) return '';
+    const names = (entries) => {
+      const list = entries.join(', ');
+      return list.length > 270 ? `${list.slice(0, 270)}…` : list || 'none';
+    };
+    return `added: ${names(added)} · removed: ${names(removed)}`;
+  });
+  const ownedEmpty = checkRegistry(
     "after the stop the run's own Codex registry was empty before the sandbox went",
-    owned.length === 0,
-    owned.join(', ') || 'clean',
+    CODEX_STATE,
+    (after) => after.join(', '),
   );
-  if (stateLeft.cursor.length || stateLeft.codex.length || owned.length) {
-    throw new Error('session registry entries remain after Stop');
+  if (!cursorClean || !personalUnchanged || !ownedEmpty) {
+    throw new Error('session registry checks failed after Stop');
   }
 }
 let panesBefore;

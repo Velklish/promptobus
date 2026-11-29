@@ -145,14 +145,26 @@ import fs from 'node:fs';
 import path from 'node:path';
 import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
-const { fixturePath, fixtureStage } = process.env;
+const { fixturePath, fixtureStage, fixtureRegistryChange } = process.env;
 for (const name of ['readFileSync', 'readdirSync']) {
   let reads = 0;
   const read = fs[name];
   fs[name] = function(file, ...args) {
-    if (file === fixturePath && ++reads === 2 && fixtureStage === '3') return 'model = "fixture-change"';
-    if (file === fixturePath && reads === Number(fixtureStage) && fixtureStage !== '3') {
-      throw Object.assign(Error('EACCES fixture ' + file), { code: 'EACCES' });
+    if (file === fixturePath) {
+      reads++;
+      if (fixtureRegistryChange) {
+        if (reads === 1) return ['keep.json', 'before.json'];
+        return {
+          unchanged: ['before.json', 'keep.json'],
+          added: ['keep.json', 'before.json', 'after.json'],
+          removed: ['keep.json'],
+          replaced: ['keep.json', 'after.json'],
+        }[fixtureRegistryChange];
+      }
+      if (reads === 2 && fixtureStage === '3') return 'model = "fixture-change"';
+      if (reads === Number(fixtureStage) && fixtureStage !== '3') {
+        throw Object.assign(Error('EACCES fixture ' + file), { code: 'EACCES' });
+      }
     }
     return read.call(this, file, ...args);
   };
@@ -207,8 +219,8 @@ syncBuiltinESMExports();
 );
 const send = (type, body) => ({ tool: 'promptobus_send', args: { to: 'orchestrator', type, body } });
 const mailbox = { tool: 'promptobus_mailbox' };
-async function entrypoint(kind, stage, registry = false, cleanup = '') {
-  const dir = path.join(root, `${kind}-${stage}-${registry}-${cleanup}`),
+async function entrypoint(kind, stage, registry = false, cleanup = '', registryChange = '') {
+  const dir = path.join(root, `${kind}-${stage}-${registry}-${cleanup}-${registryChange}`),
     bin = path.join(dir, 'bin');
   const temp = path.join(dir, 'tmp');
   mkdirSync(temp, { recursive: true });
@@ -234,6 +246,8 @@ async function entrypoint(kind, stage, registry = false, cleanup = '') {
   const observed = registry
     ? path.join(realpathSync(registry === 'personal-codex' ? codex.stateHome : cursor.stateHome), 'sessions')
     : path.join(dir, '.codex', 'config.toml');
+  const earlyClose =
+    kind === 'cursor' || (kind === 'mixed' && cleanup) || ['added', 'replaced'].includes(registryChange);
   try {
     const child = spawn(process.execPath, ['--import', fault, script], {
       env: {
@@ -242,9 +256,10 @@ async function entrypoint(kind, stage, registry = false, cleanup = '') {
         USERPROFILE: dir,
         TMPDIR: temp,
         fixtureCleanup: cleanup || (kind === 'mixed' && stage === 0 ? 'ps-ended' : ''),
-        fixtureEarlyClose: kind === 'cursor' || (kind === 'mixed' && cleanup) ? '1' : '',
+        fixtureEarlyClose: earlyClose ? '1' : '',
         fixturePath: observed,
         fixtureStage: String(stage),
+        fixtureRegistryChange: registryChange,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -288,6 +303,27 @@ async function entrypoint(kind, stage, registry = false, cleanup = '') {
       );
       return;
     }
+    if (registryChange) {
+      const detail = {
+        unchanged: '',
+        added: ' — added: after.json · removed: none',
+        removed: ' — added: none · removed: before.json',
+        replaced: ' — added: after.json · removed: before.json',
+      }[registryChange];
+      const verdict = `${detail ? '✖' : '✔'} personal Codex registry names are unchanged${detail}`;
+      check(
+        `live-mixed: personal Codex registry names ${registryChange} have the expected verdict`,
+        !signal &&
+          code === (detail ? 1 : 0) &&
+          sandbox &&
+          existsSync(sandbox) === Boolean(detail) &&
+          out.split('\n').includes(verdict) &&
+          out.includes('✔ no new Cursor registry entries after the loop') &&
+          out.includes("✔ after the stop the run's own Codex registry was empty"),
+        out,
+      );
+      return;
+    }
     if (kind === 'mixed' && stage === 0) {
       check(
         'live-mixed: a process that exits between listings is confirmed absent before deletion',
@@ -300,9 +336,19 @@ async function entrypoint(kind, stage, registry = false, cleanup = '') {
       stage === 0
         ? code === 0 && out.includes('✔ personal ~/.codex/config.toml') && sandbox && !existsSync(sandbox)
         : code === 1 && out.includes('EACCES') && out.includes(observed) && Boolean(sandbox) === (stage === 2);
+    const mixedRegistryFinal = kind === 'mixed' && registry && stage === 2;
+    const registryVerdict =
+      registry === 'personal-codex'
+        ? 'personal Codex registry names are unchanged'
+        : 'no new Cursor registry entries after the loop';
     check(
       `live-${kind}: ${registry ? registryName : 'Codex home'} ${['clean pair', 'unavailable baseline', 'unavailable final observation'][stage]} reaches the exit verdict`,
-      !signal && expected && (stage !== 2 || existsSync(sandbox)),
+      !signal &&
+        expected &&
+        (stage !== 2 || existsSync(sandbox)) &&
+        (!mixedRegistryFinal ||
+          (out.includes(`✖ ${registryVerdict} — final observation unavailable for ${observed}: EACCES`) &&
+            out.includes("✔ after the stop the run's own Codex registry was empty"))),
       out,
     );
   } finally {
@@ -317,7 +363,10 @@ await entrypoint('cursor', 1, true);
 await entrypoint('cursor', 2, true);
 await entrypoint('mixed', 1, true);
 await entrypoint('mixed', 2, true);
+await entrypoint('mixed', 1, 'personal-codex');
 await entrypoint('mixed', 2, 'personal-codex');
+for (const change of ['unchanged', 'added', 'removed', 'replaced'])
+  await entrypoint('mixed', 0, 'personal-codex', '', change);
 for (const fault of ['stop-refused', 'registry-left']) await entrypoint('codex', 0, false, fault);
 for (const [kind, faults] of [
   ['mixed', ['ps-unread', 'ps-owned', 'tmux-owned']],

@@ -556,11 +556,18 @@ fires it is the same in both modes.
 The confirmed-abort control releases the held Cursor Stop, then checks that the same pane exited and only its registry record disappeared. The Cursor-only fixture also holds Stop past a shortened abort wait and checks the unresolved stand after scoped sweep. Both use isolated fake providers. The fake package canary tests a parent-only signal separately from a signal to its process group; its normal run still checks the installed path, session environment, home snapshot and cleanup verdicts.
 
 The normal mixed scenario confirms the Codex reviewer with `stop` before
-`done` closes the task and stops the Cursor worker. Cursor and mixed take a
-session-directory baseline and check it again before removing the stand.
-Only a missing directory counts as empty. A failed final read or additional
-record leaves the stand available for inspection. Codex and mixed also keep
-the stand if their final process observation is unavailable or finds new
+`done` closes the task and stops the Cursor worker. The Cursor-only scenario
+compares its session-directory entries against a baseline and keeps the stand
+if a final read fails or finds an additional record. See
+[Live Codex and mixed verification](../reference/03-cli.md#live-codex-and-mixed-verification)
+for the three mixed registry verdicts.
+
+<!-- quote:../reference/03-cli.md -->
+A failed registry baseline read stops the mixed run before it creates the stand.
+A failed final registry verdict leaves the stand available for inspection.
+<!-- /quote -->
+
+Codex and mixed also keep the stand if their final process observation is unavailable or finds new
 app-server processes. The Claude package canary
 likewise treats only a missing home file or directory as absent. Malformed
 marketplace JSON and filesystem errors fail the home observation.
