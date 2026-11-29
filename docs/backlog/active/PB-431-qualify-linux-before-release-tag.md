@@ -1,10 +1,11 @@
 # PB-431 · Qualify the final release commit on Linux before publishing its tag
 
-- **Order:** 430
 - **Scope:** [Package and release contract](../../reference/01-overview.md), [Releasing](../../guides/releasing.md)
 - **Created:** 2026-11-13
 - **Dependencies:** PB-430
 - **Cost:** major
+- **Previous order:** 430
+- **Taken:** 2026-11-29
 
 ## Context
 

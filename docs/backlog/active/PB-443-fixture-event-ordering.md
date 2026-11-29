@@ -1,10 +1,11 @@
 # PB-443 · Investigate seven fixture scheduling dependencies with controlled event ordering
 
-- **Order:** 690
 - **Scope:** [CLI reference](../../reference/03-cli.md)
 - **Created:** 2026-11-13
 - **Dependencies:** none
 - **Cost:** major (hypothesis)
+- **Previous order:** 690
+- **Taken:** 2026-11-29
 
 ## Context
 

@@ -1,10 +1,11 @@
 # PB-419 · Quality audit 2026-11-05: registration and triage
 
-- **Order:** 720
 - **Scope:** [Reference](../../reference/README.md)
 - **Created:** 2026-11-05
 - **Dependencies:** none
 - **Cost:** —
+- **Previous order:** 720
+- **Taken:** 2026-11-29
 
 <!-- quality-audit-import:2026-11-05:PB/AUDIT -->
 
