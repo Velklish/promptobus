@@ -13,26 +13,56 @@ const TREES = ['lib', 'src', 'bin'];
 const LINK = /\[([^\]]*)\]\(([^)\s]+)\)/g;
 const SOURCE_TOKEN = /^[\s,.—–-]*(?:in\s+|and\s+)?`([^`]+)`/;
 const PATHISH = /\.(js|ts|mjs|json|md)$/;
-const DECLARED = /^\s*(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:function\s*\*?|const|class|type|interface|enum|let|var)\s+([A-Za-z0-9_$]+)/;
-const MEMBER = /^\s*(?:(?:public|private|protected|static|readonly|abstract|async|get|set)\s+)*([A-Za-z0-9_$]+)\s*(?:<[^>]*>)?\s*\(/;
+const DECLARED =
+  /^\s*(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:function\s*\*?|const|class|type|interface|enum|let|var)\s+([A-Za-z0-9_$]+)/;
+const MEMBER =
+  /^\s*(?:(?:public|private|protected|static|readonly|abstract|async|get|set)\s+)*([A-Za-z0-9_$]+)\s*(?:<[^>]*>)?\s*\(/;
 const NOT_A_NAME = new Set([
-  'if', 'for', 'while', 'switch', 'catch', 'return', 'else', 'do', 'try', 'with', 'case',
-  'new', 'typeof', 'delete', 'void', 'throw', 'await', 'yield', 'import', 'export', 'super', 'this',
+  'if',
+  'for',
+  'while',
+  'switch',
+  'catch',
+  'return',
+  'else',
+  'do',
+  'try',
+  'with',
+  'case',
+  'new',
+  'typeof',
+  'delete',
+  'void',
+  'throw',
+  'await',
+  'yield',
+  'import',
+  'export',
+  'super',
+  'this',
 ]);
 
 /** The pointers this tree is known to carry, per file and per class, with multiplicity. */
-const BASELINE = JSON.parse(
-  readFileSync(path.join(ROOT, 'test', 'fixtures', 'comment-links-baseline.json'), 'utf8'),
-);
+const BASELINE = JSON.parse(readFileSync(path.join(ROOT, 'test', 'fixtures', 'comment-links-baseline.json'), 'utf8'));
 
 /** GitHub's heading slug: each space becomes a hyphen, runs are not collapsed. */
 export function slugOf(heading) {
-  return heading.toLowerCase().replace(/`/g, '').replace(/[^a-z0-9 _-]/g, '').trim().replace(/ /g, '-');
+  return heading
+    .toLowerCase()
+    .replace(/`/g, '')
+    .replace(/[^a-z0-9 _-]/g, '')
+    .trim()
+    .replace(/ /g, '-');
 }
 
 export function anchorsOf(markdown) {
-  return new Set(markdown.split('\n')
-    .map((l) => l.match(/^#{1,6}\s+(.*)$/)).filter(Boolean).map((m) => slugOf(m[1])));
+  return new Set(
+    markdown
+      .split('\n')
+      .map((l) => l.match(/^#{1,6}\s+(.*)$/))
+      .filter(Boolean)
+      .map((m) => slugOf(m[1])),
+  );
 }
 
 /** The backticked list at the head of a `Source:` line; prose after it is not part of it. */
@@ -165,11 +195,18 @@ export function pointersIn(rel, text) {
       for (const m of (masked[n - 1] ?? '').matchAll(LINK)) {
         const target = m[2];
         const [file, anchor] = target.split('#');
-        const abs = file && !/^(https?:|mailto:)/.test(target)
-          ? path.resolve(ROOT, path.dirname(rel), file) : null;
+        const abs = file && !/^(https?:|mailto:)/.test(target) ? path.resolve(ROOT, path.dirname(rel), file) : null;
         rows.push({
-          rel, line: n, target, text: m[1], file, anchor: anchor ?? null, abs,
-          exists: !!abs && existsSync(abs), under, within,
+          rel,
+          line: n,
+          target,
+          text: m[1],
+          file,
+          anchor: anchor ?? null,
+          abs,
+          exists: !!abs && existsSync(abs),
+          under,
+          within,
         });
       }
     }
@@ -182,8 +219,20 @@ export function pointers() {
   return tracked.flatMap((rel) => pointersIn(rel, readFileSync(path.join(ROOT, rel), 'utf8')));
 }
 
-const CLASSES = ['external', 'broken', 'fileOnly', 'brokenAnchor', 'citation', 'malformedSource',
-  'crossFile', 'sameFileCitation', 'fileLevel', 'bound', 'unbound', 'mismatched'];
+const CLASSES = [
+  'external',
+  'broken',
+  'fileOnly',
+  'brokenAnchor',
+  'citation',
+  'malformedSource',
+  'crossFile',
+  'sameFileCitation',
+  'fileLevel',
+  'bound',
+  'unbound',
+  'mismatched',
+];
 
 /** One class per pointer, and a reason when the class is a refusal. */
 export function classify(p, section) {
@@ -204,10 +253,16 @@ export function classify(p, section) {
   // Either binding satisfies it: the declaration the comment stands above, or the one it sits in.
   const bindings = [p.under, p.within].filter(Boolean);
   if (!bindings.length) {
-    return { cls: 'unbound', why: `${p.rel}:${p.line} names \`${section.subject}\` and stands above no declaration and inside no symbol` };
+    return {
+      cls: 'unbound',
+      why: `${p.rel}:${p.line} names \`${section.subject}\` and stands above no declaration and inside no symbol`,
+    };
   }
   if (!bindings.some((b) => section.symbols.includes(b))) {
-    return { cls: 'mismatched', why: `${p.rel}:${p.line} points at \`${section.subject}\` but is bound to \`${bindings.join('`, `')}\`` };
+    return {
+      cls: 'mismatched',
+      why: `${p.rel}:${p.line} points at \`${section.subject}\` but is bound to \`${bindings.join('`, `')}\``,
+    };
   }
   return { cls: 'bound' };
 }
@@ -231,26 +286,47 @@ test('every tree the gate names carries code it can judge', () => {
 });
 
 test('a link written in a code comment resolves to a file that exists', () => {
-  assert.deepEqual(of('broken').map((v) => v.why), [], 'links in code comments that resolve to nothing');
+  assert.deepEqual(
+    of('broken').map((v) => v.why),
+    [],
+    'links in code comments that resolve to nothing',
+  );
 });
 
 test('an anchor written in a code comment names a heading that exists', () => {
-  assert.deepEqual(of('brokenAnchor').map((v) => v.why), [], 'anchors in code comments that name no heading');
+  assert.deepEqual(
+    of('brokenAnchor').map((v) => v.why),
+    [],
+    'anchors in code comments that name no heading',
+  );
 });
 
 test('a bound pointer stands above or inside the symbol its section names', () => {
-  assert.deepEqual(of('mismatched').map((v) => v.why), [],
-    'pointers whose section names a different symbol than they are bound to');
-  assert.deepEqual(of('unbound').map((v) => v.why), [],
-    'pointers whose section names a symbol they are bound to nothing by');
+  assert.deepEqual(
+    of('mismatched').map((v) => v.why),
+    [],
+    'pointers whose section names a different symbol than they are bound to',
+  );
+  assert.deepEqual(
+    of('unbound').map((v) => v.why),
+    [],
+    'pointers whose section names a symbol they are bound to nothing by',
+  );
 });
 
 test('a section the pointer leans on is readable, and every pointer lands in a counted class', () => {
-  assert.deepEqual(of('malformedSource').map((v) => v.why), [],
-    'a `Source:` line whose file the gate cannot read is not a licence to skip the check');
+  assert.deepEqual(
+    of('malformedSource').map((v) => v.why),
+    [],
+    'a `Source:` line whose file the gate cannot read is not a licence to skip the check',
+  );
   const counts = {};
   for (const v of verdicts) counts[v.cls] = (counts[v.cls] ?? 0) + 1;
-  assert.deepEqual(Object.keys(counts).filter((c) => !CLASSES.includes(c)), [], 'a pointer took a class no one named');
+  assert.deepEqual(
+    Object.keys(counts).filter((c) => !CLASSES.includes(c)),
+    [],
+    'a pointer took a class no one named',
+  );
   // Counted against a walk that does NOT group lines: comparing the enumeration with its own
   // sum was a tautology, and it hid every link the grouping was dropping before this check.
   let links = 0;
@@ -284,11 +360,19 @@ test('no file has lost a pointer it is known to carry, counting copies', () => {
 
 test('the walk reads links from the comment text and not from the line around it', () => {
   const sample = '/**\n * see [a](../docs/x.md#b)\n[c](../docs/y.md#d)\n */\nconst s = "[e](z.md)";\n';
-  assert.deepEqual(commentLinks(sample).map((l) => l.target), ['../docs/x.md#b', '../docs/y.md#d']);
+  assert.deepEqual(
+    commentLinks(sample).map((l) => l.target),
+    ['../docs/x.md#b', '../docs/y.md#d'],
+  );
   // The round-5 bypass: a link inside a string on a line that also carries a comment.
-  assert.deepEqual(commentLinks('const s = "[x](../queue/missing.md)"; // note\n').map((l) => l.target), []);
-  assert.deepEqual(commentLinks('// see [x](../queue/one.md) and [y](../queue/two.md)\n').map((l) => l.target),
-    ['../queue/one.md', '../queue/two.md']);
+  assert.deepEqual(
+    commentLinks('const s = "[x](../queue/missing.md)"; // note\n').map((l) => l.target),
+    [],
+  );
+  assert.deepEqual(
+    commentLinks('// see [x](../queue/one.md) and [y](../queue/two.md)\n').map((l) => l.target),
+    ['../queue/one.md', '../queue/two.md'],
+  );
   // Each space becomes a hyphen, runs are not collapsed — the em dash leaves two.
   assert.deepEqual([...anchorsOf('# One Two\n## `three` — four\n')], ['one-two', 'three--four']);
 });
@@ -298,8 +382,11 @@ test('a pointer trailing code is enumerated, and bound by the code on its own li
   assert.equal(rows.length, 1, 'the walk goes by comment LINES, and a run would have dropped this one');
   assert.equal(rows[0].line, 1);
   assert.equal(rows[0].under, 'f', 'a trailing comment is bound by the declaration it trails');
-  assert.deepEqual(pointersIn('lib/a.js', 'const s = "[x](../docs/y.md#z)";\n'), [],
-    'and a link inside a string is not a pointer at all');
+  assert.deepEqual(
+    pointersIn('lib/a.js', 'const s = "[x](../docs/y.md#z)";\n'),
+    [],
+    'and a link inside a string is not a pointer at all',
+  );
   const above = pointersIn('lib/a.js', '// [x](../docs/y.md#z)\nexport function g() {}\n');
   assert.equal(above[0].under, 'g', 'a comment standing alone is bound by what follows it');
 });
@@ -308,41 +395,65 @@ test('a call is not a declaration, and a comment on its line cannot make it one'
   // The round-2 review: `declaredName` was fed the RAW line, so the `;` inside the comment
   // satisfied its end-of-statement guard and the anchored call shape no longer matched.
   const under = (src) => pointersIn('lib/a.js', src)[0]?.under ?? null;
-  assert.equal(under('run(job); // [x](../docs/y.md#z);\n'), null, 'a `;` inside the comment is not the statement\'s');
+  assert.equal(under('run(job); // [x](../docs/y.md#z);\n'), null, "a `;` inside the comment is not the statement's");
   assert.equal(under('run(job); // [x](../docs/y.md#z) {\n'), null, 'and neither is a `{`');
   assert.equal(under('export function f() { // [x](../docs/y.md#z)\n'), 'f', 'a real declaration still binds');
 });
 
-test('code on the block\'s own line binds it, before the comment or after', () => {
+test("code on the block's own line binds it, before the comment or after", () => {
   const under = (src) => pointersIn('lib/a.js', src)[0]?.under ?? null;
-  assert.equal(under('/* [x](../docs/y.md#z) */ export function f() {}\n'), 'f',
-    'a block opening the line is bound by the code after it, not by the next line');
+  assert.equal(
+    under('/* [x](../docs/y.md#z) */ export function f() {}\n'),
+    'f',
+    'a block opening the line is bound by the code after it, not by the next line',
+  );
   assert.equal(under('export const A = 1; // [x](../docs/y.md#z)\n'), 'A', 'and by the code before it');
-  assert.equal(under('// [x](../docs/y.md#z)\nexport function g() {}\n'), 'g',
-    'a block standing alone is still bound by what follows it');
+  assert.equal(
+    under('// [x](../docs/y.md#z)\nexport function g() {}\n'),
+    'g',
+    'a block standing alone is still bound by what follows it',
+  );
 });
 
 test('a pointer trailing code on its line is still a pointer', () => {
   // The round-1 review of PB-188: the walk went by RUNS, and a run drops a line carrying code,
   // so a pointer written after a statement was classified by nothing and counted by nothing.
-  assert.deepEqual(commentLinks('foo(); // [x](../docs/y.md#z)\n').map((l) => l.target), ['../docs/y.md#z']);
-  assert.deepEqual(commentLinks('foo(); /* [x](../docs/y.md#z) */\n').map((l) => l.target), ['../docs/y.md#z']);
-  assert.deepEqual(commentLinks('const s = "[x](../docs/y.md#z)";\n').map((l) => l.target), [],
-    'and a link inside a string on such a line is still not one');
-  assert.deepEqual(commentLinks('const s = "[a](x.md)"; // [b](y.md)\n').map((l) => l.target), ['y.md'],
-    'the comment half of the line is read and the code half is not');
+  assert.deepEqual(
+    commentLinks('foo(); // [x](../docs/y.md#z)\n').map((l) => l.target),
+    ['../docs/y.md#z'],
+  );
+  assert.deepEqual(
+    commentLinks('foo(); /* [x](../docs/y.md#z) */\n').map((l) => l.target),
+    ['../docs/y.md#z'],
+  );
+  assert.deepEqual(
+    commentLinks('const s = "[x](../docs/y.md#z)";\n').map((l) => l.target),
+    [],
+    'and a link inside a string on such a line is still not one',
+  );
+  assert.deepEqual(
+    commentLinks('const s = "[a](x.md)"; // [b](y.md)\n').map((l) => l.target),
+    ['y.md'],
+    'the comment half of the line is read and the code half is not',
+  );
 });
 
 test('a `Source:` line is read as a list of files and symbols, and prose after it is not one', () => {
   assert.deepEqual(sourceTokens('Source: `lib/exec.js` — `run`, `planRun`.'), ['lib/exec.js', 'run', 'planRun']);
-  assert.deepEqual(sourceTokens('Source: `stallStands` in `src/supervisor.ts`, the `promptobus status` print.'),
-    ['stallStands', 'src/supervisor.ts']);
+  assert.deepEqual(sourceTokens('Source: `stallStands` in `src/supervisor.ts`, the `promptobus status` print.'), [
+    'stallStands',
+    'src/supervisor.ts',
+  ]);
   assert.deepEqual(sourceTokens('Source: `lib/models.js`, the `models` command.'), ['lib/models.js']);
   const doc = '## `fn` — does a thing\n\nSource: `lib/x.js`, `fn`.\n\n## A topic\n\nSource: `lib/y.js`, `helper`.\n';
   const sections = sectionsOf(doc);
   assert.deepEqual(sections.get('fn--does-a-thing').files, ['lib/x.js']);
   assert.equal(sections.get('fn--does-a-thing').subject, 'fn', 'a heading opening with a name documents that symbol');
-  assert.equal(sections.get('a-topic').subject, null, 'a prose heading documents a topic, and only its file is checked');
+  assert.equal(
+    sections.get('a-topic').subject,
+    null,
+    'a prose heading documents a topic, and only its file is checked',
+  );
   assert.deepEqual(sections.get('a-topic').symbols, ['helper'], 'its `Source:` symbols are still read');
 });
 
@@ -350,8 +461,11 @@ test('a declaration is a declaration: a call, an `if` and a bare property are no
   assert.equal(declaredName('export function wakeTakenBy(home: string): string | null {'), 'wakeTakenBy');
   assert.equal(declaredName('  harnessStateHome(harness: string): string | null;'), 'harnessStateHome');
   assert.equal(declaredName('export const ROLES = ROUTED_ROLES;'), 'ROLES');
-  assert.equal(declaredName('  if (sent === null) return !justSpawned(participant);'), null,
-    'the round-5 bypass: `if (…)` was read as a declaration named `if`');
+  assert.equal(
+    declaredName('  if (sent === null) return !justSpawned(participant);'),
+    null,
+    'the round-5 bypass: `if (…)` was read as a declaration named `if`',
+  );
   assert.equal(declaredName('bindParticipantHomeRemoval(removeParticipantHome);'), null, 'a call declares nothing');
   assert.equal(declaredName('  let sessions;'), 'sessions');
 });
@@ -367,18 +481,48 @@ test('a file that loses one of two identical targets has lost a pointer', () => 
 
 test('the source path is compared, and a bare symbol name is no licence to skip it', () => {
   const at = (over) => ({
-    rel: 'lib/a.js', line: 3, target: '../docs/x.md#y', text: 'reference/x.md#y',
-    file: '../docs/x.md', anchor: 'y', abs: '/x.md', exists: true, under: 'other', within: null, ...over,
+    rel: 'lib/a.js',
+    line: 3,
+    target: '../docs/x.md#y',
+    text: 'reference/x.md#y',
+    file: '../docs/x.md',
+    anchor: 'y',
+    abs: '/x.md',
+    exists: true,
+    under: 'other',
+    within: null,
+    ...over,
   });
-  const section = (over) => ({ raw: 'Source: `lib/a.js`, `fn`.', subject: 'fn', files: ['lib/a.js'], symbols: ['fn'], ...over });
-  assert.equal(classify(at(), section({ files: ['lib/b.js'] })).cls, 'crossFile',
-    'a section describing another file does not license a symbol comparison here');
+  const section = (over) => ({
+    raw: 'Source: `lib/a.js`, `fn`.',
+    subject: 'fn',
+    files: ['lib/a.js'],
+    symbols: ['fn'],
+    ...over,
+  });
+  assert.equal(
+    classify(at(), section({ files: ['lib/b.js'] })).cls,
+    'crossFile',
+    'a section describing another file does not license a symbol comparison here',
+  );
   assert.equal(classify(at(), section()).cls, 'mismatched', 'the round-5 bypass: the file was never compared');
   assert.equal(classify(at({ under: 'fn' }), section()).cls, 'bound');
-  assert.equal(classify(at({ under: null, within: 'fn' }), section()).cls, 'bound', 'the enclosing symbol binds it too');
-  assert.equal(classify(at({ under: null }), section()).cls, 'unbound', 'and standing above nothing is a refusal, not silence');
+  assert.equal(
+    classify(at({ under: null, within: 'fn' }), section()).cls,
+    'bound',
+    'the enclosing symbol binds it too',
+  );
+  assert.equal(
+    classify(at({ under: null }), section()).cls,
+    'unbound',
+    'and standing above nothing is a refusal, not silence',
+  );
   assert.equal(classify(at(), section({ subject: null })).cls, 'fileLevel', 'a prose heading binds the file only');
-  assert.equal(classify(at(), section({ files: [] })).cls, 'malformedSource', 'a `Source:` naming no file is a refusal');
+  assert.equal(
+    classify(at(), section({ files: [] })).cls,
+    'malformedSource',
+    'a `Source:` naming no file is a refusal',
+  );
   assert.equal(classify(at({ text: '05-drivers.md § fn' }), section()).cls, 'sameFileCitation');
   assert.equal(classify(at({ exists: false }), section()).cls, 'broken');
   assert.equal(classify(at({ anchor: null, target: '../docs/x.md' }), undefined).cls, 'fileOnly');
@@ -390,19 +534,35 @@ test('a trailing comment is enclosed by its function, not by the statement befor
   // The round-3 major, and the third of its class: the walk passed `block.col` — the column of
   // the `//`, far right of the indentation — so the walk outward stopped excluding siblings.
   const within = (src) => pointersIn('lib/a.js', src)[0]?.within ?? null;
-  assert.equal(within('export function f() {\n  const A = 1;\n  run(job); // [x](../docs/y.md#z)\n}\n'), 'f',
-    'the sibling declaration above it is not what encloses it');
-  assert.equal(within('export const A = 1;\nrun(job); // [x](../docs/y.md#z)\n'), null,
-    'and at column 0 nothing encloses it — this one turned unbound into bound, the green side of the error');
-  assert.equal(within('export function f() {\n  // [x](../docs/y.md#z)\n  return 1;\n}\n'), 'f',
-    'a comment standing on its own line is still enclosed');
+  assert.equal(
+    within('export function f() {\n  const A = 1;\n  run(job); // [x](../docs/y.md#z)\n}\n'),
+    'f',
+    'the sibling declaration above it is not what encloses it',
+  );
+  assert.equal(
+    within('export const A = 1;\nrun(job); // [x](../docs/y.md#z)\n'),
+    null,
+    'and at column 0 nothing encloses it — this one turned unbound into bound, the green side of the error',
+  );
+  assert.equal(
+    within('export function f() {\n  // [x](../docs/y.md#z)\n  return 1;\n}\n'),
+    'f',
+    'a comment standing on its own line is still enclosed',
+  );
 });
 
 test('a binding reads the half of the line its comment adjoins, and no other', () => {
   const under = (src) => pointersIn('lib/a.js', src)[0]?.under ?? null;
-  assert.equal(under('a(); /* [x](../docs/y.md#z) */ b();\n'), null,
-    'a comment between two statements declares neither: with both halves the anchored guard missed and `a` came back');
-  assert.equal(under('/* [x](../docs/y.md#z) */ export function f() {}\n'), 'f', 'the half after it, when that is where the code is');
+  assert.equal(
+    under('a(); /* [x](../docs/y.md#z) */ b();\n'),
+    null,
+    'a comment between two statements declares neither: with both halves the anchored guard missed and `a` came back',
+  );
+  assert.equal(
+    under('/* [x](../docs/y.md#z) */ export function f() {}\n'),
+    'f',
+    'the half after it, when that is where the code is',
+  );
   assert.equal(under('export const A = 1; // [x](../docs/y.md#z)\n'), 'A', 'and the half before it otherwise');
 });
 
@@ -415,42 +575,77 @@ test('classify judges a row the WALK built, not one a fixture assembled', () => 
     const rows = pointersIn(rel, src);
     return rows.length ? classify(rows[0], sectionFor(rows[0])).cls : 'no pointer at all';
   };
-  assert.equal(clsOf(`// [x](${anchor})\nexport function mergeWeights() {}\n`), 'bound',
-    'the walk resolves the file, reads the real section and binds the declaration below');
-  assert.equal(clsOf(`// [model-routing.md § mergeWeights](${anchor})\nexport function mergeWeights() {}\n`), 'sameFileCitation',
-    'and the `§` form is decided by the link text the walk read, not by one a fixture set');
-  assert.equal(clsOf(`// [x](${anchor})\nrun(job);\n`), 'unbound',
-    'a call below it binds nothing, and that is a refusal rather than a silent pass');
-  assert.equal(clsOf(`const s = "[x](${anchor})";\n`), 'no pointer at all', 'a link in a string never reaches classify');
+  assert.equal(
+    clsOf(`// [x](${anchor})\nexport function mergeWeights() {}\n`),
+    'bound',
+    'the walk resolves the file, reads the real section and binds the declaration below',
+  );
+  assert.equal(
+    clsOf(`// [model-routing.md § mergeWeights](${anchor})\nexport function mergeWeights() {}\n`),
+    'sameFileCitation',
+    'and the `§` form is decided by the link text the walk read, not by one a fixture set',
+  );
+  assert.equal(
+    clsOf(`// [x](${anchor})\nrun(job);\n`),
+    'unbound',
+    'a call below it binds nothing, and that is a refusal rather than a silent pass',
+  );
+  assert.equal(
+    clsOf(`const s = "[x](${anchor})";\n`),
+    'no pointer at all',
+    'a link in a string never reaches classify',
+  );
   // Every REFUSAL through the walk too, which is the half that matters: on the tree all five
   // refusal classes are empty by construction, so nothing there would notice the walk giving up.
-  assert.equal(clsOf('// [x](../../docs/guides/no-such-guide.md#anything)\nexport function mergeWeights() {}\n'), 'broken',
-    'the walk resolves the path and finds nothing');
-  assert.equal(clsOf(`// [x](${anchor.split('#')[0]}#no-heading-of-this-name)\nexport function mergeWeights() {}\n`), 'brokenAnchor',
-    'the walk reads the real document and the anchor names no heading in it');
-  assert.equal(clsOf(`// [x](${anchor})\nexport function somethingElse() {}\n`), 'mismatched',
-    'the walk binds the declaration below, and it is not the one the section names');
+  assert.equal(
+    clsOf('// [x](../../docs/guides/no-such-guide.md#anything)\nexport function mergeWeights() {}\n'),
+    'broken',
+    'the walk resolves the path and finds nothing',
+  );
+  assert.equal(
+    clsOf(`// [x](${anchor.split('#')[0]}#no-heading-of-this-name)\nexport function mergeWeights() {}\n`),
+    'brokenAnchor',
+    'the walk reads the real document and the anchor names no heading in it',
+  );
+  assert.equal(
+    clsOf(`// [x](${anchor})\nexport function somethingElse() {}\n`),
+    'mismatched',
+    'the walk binds the declaration below, and it is not the one the section names',
+  );
   // The one refusal no document here can produce: all 109 `Source:` lines name a file. The ROW
   // is still the walk's; the section is written by hand, and a section comes off disk anyway.
   const row = pointersIn(rel, `// [x](${anchor})\nexport function mergeWeights() {}\n`)[0];
-  assert.equal(classify(row, { raw: 'Source: prose with no file.', subject: 'fn', files: [], symbols: ['fn'] }).cls,
-    'malformedSource', 'a `Source:` the gate cannot read is a refusal even for a row that resolves');
+  assert.equal(
+    classify(row, { raw: 'Source: prose with no file.', subject: 'fn', files: [], symbols: ['fn'] }).cls,
+    'malformedSource',
+    'a `Source:` the gate cannot read is a refusal even for a row that resolves',
+  );
 });
 
 test('symbolUnder is reached through the walk, which decides which line it reads', () => {
   const under = (src) => pointersIn('lib/a.js', src)[0]?.under ?? null;
-  assert.equal(under('// [x](../docs/y.md#z)\n// second line of the same comment\nexport function f() {}\n'), 'f',
-    'a two-line comment is read from its END');
+  assert.equal(
+    under('// [x](../docs/y.md#z)\n// second line of the same comment\nexport function f() {}\n'),
+    'f',
+    'a two-line comment is read from its END',
+  );
   assert.equal(under('// [x](../docs/y.md#z)\n\nexport const A = 1;\n'), 'A', 'a blank line between them is skipped');
   // The seam itself: which ARRAY the walk hands it. Given raw lines, the `;` inside the trailing
   // comment ends the statement for the guard and `run(job);` reads as a declaration named `run`.
-  assert.equal(under('// [x](../docs/y.md#z)\nrun(job); // not a declaration;\n'), null,
-    'the line below is read as CODE, so a `;` written in its comment is not the statement\'s');
+  assert.equal(
+    under('// [x](../docs/y.md#z)\nrun(job); // not a declaration;\n'),
+    null,
+    "the line below is read as CODE, so a `;` written in its comment is not the statement's",
+  );
 });
 
 test('a pointer inside a function is bound by the symbol that encloses it', () => {
   const lines = ['export function wardenRound(a) {', '  const x = 1;', '', '  return x;', '}'];
-  assert.equal(enclosingSymbol(lines, 3, 2), 'wardenRound', 'the comment line is blank in `code`, so its column is passed');
+  assert.equal(
+    enclosingSymbol(lines, 3, 2),
+    'wardenRound',
+    'the comment line is blank in `code`, so its column is passed',
+  );
   assert.equal(enclosingSymbol(['const x = 1;', ''], 2, 0), null, 'at column 0 nothing encloses it');
 });
 

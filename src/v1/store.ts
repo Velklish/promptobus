@@ -58,7 +58,9 @@ function linkIntentFile(home: string, parent: string, child: string): string {
 
 function pendingLinks(home: string, parent: string): string[] {
   try {
-    return readdirSync(linksDir(home, parent)).filter((name) => name.endsWith('.json')).sort();
+    return readdirSync(linksDir(home, parent))
+      .filter((name) => name.endsWith('.json'))
+      .sort();
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw e;
@@ -77,11 +79,20 @@ function validTaskLink(value: unknown, parent: string): asserts value is TaskLin
   requireValid('participant', intent.teamlead, { task: parent, participant: intent.teamlead?.id });
   const owner = intent.child.participants.find((p) => p.id === intent.child.owner);
   const session = owner && ownerSession(owner);
-  if (intent.parent !== parent || intent.child.parent !== parent || !owner || owner.role !== 'orchestrator'
-    || intent.teamlead.role !== 'teamlead' || !session || sessionIdOf(intent.teamlead) !== session
-    || intent.teamlead.metadata.childTask !== intent.child.id) {
-    fail('schema-invalid', `task ${intent.child.id} has an invalid parent link to ${parent}`,
-      { task: intent.child.id, parent });
+  if (
+    intent.parent !== parent ||
+    intent.child.parent !== parent ||
+    !owner ||
+    owner.role !== 'orchestrator' ||
+    intent.teamlead.role !== 'teamlead' ||
+    !session ||
+    sessionIdOf(intent.teamlead) !== session ||
+    intent.teamlead.metadata.childTask !== intent.child.id
+  ) {
+    fail('schema-invalid', `task ${intent.child.id} has an invalid parent link to ${parent}`, {
+      task: intent.child.id,
+      parent,
+    });
   }
 }
 
@@ -145,8 +156,8 @@ function writtenByNewer(meta: unknown, at: string, reader: ReaderVersion): { add
     if (version === null || cmpVersion(version, reader) !== 1) continue;
     // A person is named the participant by address, not by mailbox-directory
     // id: the address is what they saw in the spawn report.
-    const address = addressOf(p as { metadata?: Record<string, unknown> })
-      ?? String((p as { id?: unknown })?.id ?? '?');
+    const address =
+      addressOf(p as { metadata?: Record<string, unknown> }) ?? String((p as { id?: unknown })?.id ?? '?');
     return { address, version };
   }
   return null;
@@ -157,9 +168,12 @@ export function withTaskLock<T>(home: string, task: string, fn: () => T, { waitM
   return withDirLock(lockDir(home, task), fn, {
     waitMs,
     onMissing: () => new PromptobusError('task-not-found', `task ${task} is not in ${tasksDir(home)}`, { task }),
-    onBusy: (held, waitedMs) => new PromptobusError('lock-busy',
-      `task ${task} journal is busy: waited ${waitedMs} ms`,
-      { task, waitedMs, holder: held }),
+    onBusy: (held, waitedMs) =>
+      new PromptobusError('lock-busy', `task ${task} journal is busy: waited ${waitedMs} ms`, {
+        task,
+        waitedMs,
+        holder: held,
+      }),
   });
 }
 
@@ -167,13 +181,19 @@ function blobLockWords(home: string, task: string, waitMs: number): DirLockOptio
   return {
     waitMs,
     onMissing: () => new PromptobusError('task-not-found', `task ${task} is not in ${tasksDir(home)}`, { task }),
-    onBusy: (held, waitedMs) => new PromptobusError('lock-busy',
-      `task ${task} payloads are busy: waited ${waitedMs} ms`,
-      { task, waitedMs, holder: held }),
-    onSelfAsync: (lock) => new PromptobusError('lock-self-async',
-      `task ${task} payloads are held by an asynchronous publication of this process: `
-      + 'a synchronous wait would block the loop that must release them',
-      { task, lock }),
+    onBusy: (held, waitedMs) =>
+      new PromptobusError('lock-busy', `task ${task} payloads are busy: waited ${waitedMs} ms`, {
+        task,
+        waitedMs,
+        holder: held,
+      }),
+    onSelfAsync: (lock) =>
+      new PromptobusError(
+        'lock-self-async',
+        `task ${task} payloads are held by an asynchronous publication of this process: ` +
+          'a synchronous wait would block the loop that must release them',
+        { task, lock },
+      ),
   };
 }
 
@@ -184,7 +204,12 @@ export function withBlobLock<T>(home: string, task: string, fn: () => T, { waitM
 }
 
 /** The same lock for the streaming publication path, which writes the blob across an await. */
-export function withBlobLockAsync<T>(home: string, task: string, fn: () => Promise<T>, { waitMs = 5000 } = {}): Promise<T> {
+export function withBlobLockAsync<T>(
+  home: string,
+  task: string,
+  fn: () => Promise<T>,
+  { waitMs = 5000 } = {},
+): Promise<T> {
   return withDirLockAsync(blobLockDir(home, task), fn, blobLockWords(home, task, waitMs));
 }
 
@@ -214,8 +239,11 @@ export function readTask(home: string, task: string, cli: ReaderVersion = null, 
       fail('task-not-found', `task ${task} is not in ${tasksDir(home)}`, { task, file, errno });
     }
     if (typeof errno !== 'string') throw e;
-    fail('task-broken', `task ${task} journal could not be read (${errno}): ${(e as Error).message}`,
-      { task, file, errno });
+    fail('task-broken', `task ${task} journal could not be read (${errno}): ${(e as Error).message}`, {
+      task,
+      file,
+      errno,
+    });
   }
   let meta: unknown;
   try {
@@ -233,17 +261,22 @@ export function readTask(home: string, task: string, cli: ReaderVersion = null, 
     // that is not there.
     const ahead = verdict.extra.length ? writtenByNewer(meta, verdict.at, cli) : null;
     if (ahead) {
-      fail('schema-version-unsupported',
-        `task ${task} journal: participant ${ahead.address} was written by mechanism ${ahead.version}, `
-        + `this session runs ${cli} — start a new session, `
-        + 'the bus MCP server starts from the installed release',
-        { task, file, at: verdict.at, participant: ahead.address, wrote: ahead.version, reader: cli });
+      fail(
+        'schema-version-unsupported',
+        `task ${task} journal: participant ${ahead.address} was written by mechanism ${ahead.version}, ` +
+          `this session runs ${cli} — start a new session, ` +
+          'the bus MCP server starts from the installed release',
+        { task, file, at: verdict.at, participant: ahead.address, wrote: ahead.version, reader: cli },
+      );
     }
     // A newer schema version has its own code here too: such a task must
     // neither be read as ours nor declared corrupt. It is fixed by updating
     // the mechanism, not by isolating the record.
-    fail(verdict.code === 'schema-version-unsupported' ? 'schema-version-unsupported' : 'task-broken',
-      `task ${task} journal does not match the schema: ${verdict.at} ${verdict.note}`, { task, file, at: verdict.at });
+    fail(
+      verdict.code === 'schema-version-unsupported' ? 'schema-version-unsupported' : 'task-broken',
+      `task ${task} journal does not match the schema: ${verdict.at} ${verdict.note}`,
+      { task, file, at: verdict.at },
+    );
   }
   return meta as TaskV1;
 }
@@ -270,7 +303,8 @@ function writeNewTask(home: string, meta: TaskV1, fault: FaultHook = NO_FAULT): 
     fault('task-link-publish', { task: meta.id, file });
     linkSync(temp, file);
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'EEXIST') fail('task-exists', `task ${meta.id} already exists`, { task: meta.id });
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST')
+      fail('task-exists', `task ${meta.id} already exists`, { task: meta.id });
     throw e;
   } finally {
     if (existsSync(temp)) unlinkSync(temp);
@@ -278,9 +312,13 @@ function writeNewTask(home: string, meta: TaskV1, fault: FaultHook = NO_FAULT): 
   return meta;
 }
 
-export function createTask(home: string, {
-  id, title, owner, adapter = {}, parent, teamlead,
-}: NewTask, now: Clock, fault: FaultHook = NO_FAULT, cli: ReaderVersion = null): TaskV1 {
+export function createTask(
+  home: string,
+  { id, title, owner, adapter = {}, parent, teamlead }: NewTask,
+  now: Clock,
+  fault: FaultHook = NO_FAULT,
+  cli: ReaderVersion = null,
+): TaskV1 {
   requireValid('participant', owner, { task: id, participant: (owner as ParticipantV1)?.id });
   const at = now().toISOString();
   const meta: TaskV1 = {
@@ -300,30 +338,34 @@ export function createTask(home: string, {
     if (teamlead !== undefined) fail('schema-invalid', `task ${id} has a teamlead without a parent`, { task: id });
     return writeNewTask(home, meta);
   }
-  if (!teamlead) fail('schema-invalid', `child task ${id} needs a teamlead participant in parent ${parent}`,
-    { task: id, parent });
+  if (!teamlead)
+    fail('schema-invalid', `child task ${id} needs a teamlead participant in parent ${parent}`, { task: id, parent });
   const linked: ParticipantV1 = { ...teamlead, metadata: { ...teamlead.metadata, childTask: id } };
   const intent: TaskLinkIntent = { parent, child: meta, teamlead: linked };
   validTaskLink(intent, parent);
   return withTaskLock(home, parent, () => {
     const root = requireActive(readTask(home, parent, cli));
     if (root.parent !== undefined) {
-      fail('schema-invalid', `task ${parent} is a child and cannot be the parent of ${id}`,
-        { task: id, parent });
+      fail('schema-invalid', `task ${parent} is a child and cannot be the parent of ${id}`, { task: id, parent });
     }
     const unfinished = pendingLinks(home, parent).map((name) => name.slice(0, -'.json'.length));
     if (unfinished.length) {
-      fail('task-active', `task ${parent} has unfinished child link ${unfinished.join(', ')}; recover it first`,
-        { task: parent, children: unfinished });
+      fail('task-active', `task ${parent} has unfinished child link ${unfinished.join(', ')}; recover it first`, {
+        task: parent,
+        children: unfinished,
+      });
     }
     if (root.participants.some((p) => p.id === linked.id)) {
-      fail('participant-exists', `task ${parent} already has teamlead ${linked.id}`, { task: parent, participant: linked.id });
+      fail('participant-exists', `task ${parent} already has teamlead ${linked.id}`, {
+        task: parent,
+        participant: linked.id,
+      });
     }
     if (taskExists(home, id)) fail('task-exists', `task ${id} already exists`, { task: id });
     mkdirSync(linksDir(home, parent), { recursive: true });
     const file = linkIntentFile(home, parent, id);
-    if (existsSync(file)) fail('task-exists', `task ${id} has an unfinished parent link in ${parent}`,
-      { task: id, parent, file });
+    if (existsSync(file))
+      fail('task-exists', `task ${id} has an unfinished parent link in ${parent}`, { task: id, parent, file });
     writeJsonAtomic(file, intent);
     let child: TaskV1;
     try {
@@ -347,8 +389,13 @@ export interface BrokenTask {
 }
 
 /** List tasks. One corrupt task must not extinguish the rest. */
-export function listTasks(home: string, cli: ReaderVersion = null, fault: FaultHook = NO_FAULT): {
-  tasks: TaskV1[]; broken: BrokenTask[];
+export function listTasks(
+  home: string,
+  cli: ReaderVersion = null,
+  fault: FaultHook = NO_FAULT,
+): {
+  tasks: TaskV1[];
+  broken: BrokenTask[];
 } {
   const dir = tasksDir(home);
   const tasks: TaskV1[] = [];
@@ -372,8 +419,14 @@ export function listTasks(home: string, cli: ReaderVersion = null, fault: FaultH
 }
 
 /** Complete child creation whose intent survived a crash between the two journals. */
-export function recoverTaskLinks(home: string, now: Clock, task?: string, cli: ReaderVersion = null): {
-  links: TaskLinkRepair[]; linkFailures: TaskLinkFailure[];
+export function recoverTaskLinks(
+  home: string,
+  now: Clock,
+  task?: string,
+  cli: ReaderVersion = null,
+): {
+  links: TaskLinkRepair[];
+  linkFailures: TaskLinkFailure[];
 } {
   const links: TaskLinkRepair[] = [];
   const linkFailures: TaskLinkFailure[] = [];
@@ -394,25 +447,34 @@ export function recoverTaskLinks(home: string, now: Clock, task?: string, cli: R
           const intent: unknown = JSON.parse(readFileSync(file, 'utf8'));
           validTaskLink(intent, parent);
           if (intent.child.id !== childId) {
-            fail('schema-invalid', `task link ${file} names child ${intent.child.id}, expected ${childId}`,
-              { task: childId, parent, file });
+            fail('schema-invalid', `task link ${file} names child ${intent.child.id}, expected ${childId}`, {
+              task: childId,
+              parent,
+              file,
+            });
           }
           const root = readTask(home, parent, cli);
           if (root.parent !== undefined) {
-            fail('schema-invalid', `task ${parent} is a child and cannot own task link ${childId}`,
-              { task: childId, parent });
+            fail('schema-invalid', `task ${parent} is a child and cannot own task link ${childId}`, {
+              task: childId,
+              parent,
+            });
           }
           const was = root.participants.find((p) => p.id === intent.teamlead.id);
           if (was && (was.metadata.childTask !== childId || sessionIdOf(was) !== sessionIdOf(intent.teamlead))) {
-            fail('participant-exists', `task ${parent} teamlead ${was.id} belongs to another child or session`,
-              { task: parent, participant: was.id });
+            fail('participant-exists', `task ${parent} teamlead ${was.id} belongs to another child or session`, {
+              task: parent,
+              participant: was.id,
+            });
           }
           let childCreated = false;
           if (taskExists(home, childId)) {
             const child = readTask(home, childId, cli);
             if (child.parent !== parent) {
-              fail('task-exists', `task ${childId} belongs to parent ${child.parent ?? 'none'}, not ${parent}`,
-                { task: childId, parent });
+              fail('task-exists', `task ${childId} belongs to parent ${child.parent ?? 'none'}, not ${parent}`, {
+                task: childId,
+                parent,
+              });
             }
           } else {
             writeNewTask(home, intent.child);
@@ -423,8 +485,12 @@ export function recoverTaskLinks(home: string, now: Clock, task?: string, cli: R
           links.push({ parent, child: childId, childCreated, teamleadRegistered: !was });
         });
       } catch (e) {
-        if (!(e instanceof PromptobusError) && !(e instanceof SyntaxError)
-          && typeof (e as NodeJS.ErrnoException).code !== 'string') throw e;
+        if (
+          !(e instanceof PromptobusError) &&
+          !(e instanceof SyntaxError) &&
+          typeof (e as NodeJS.ErrnoException).code !== 'string'
+        )
+          throw e;
         linkFailures.push({ parent, child: childId, note: (e as Error).message });
       }
     }
@@ -439,21 +505,31 @@ export function participantOf(meta: TaskV1, id: string): ParticipantV1 | null {
 export function requireParticipant(meta: TaskV1, id: string): ParticipantV1 {
   const found = participantOf(meta, id);
   if (!found) {
-    fail('participant-not-found', `task ${meta.id} has no participant «${id}»`,
-      { task: meta.id, participant: id, known: meta.participants.map((p) => p.id) });
+    fail('participant-not-found', `task ${meta.id} has no participant «${id}»`, {
+      task: meta.id,
+      participant: id,
+      known: meta.participants.map((p) => p.id),
+    });
   }
   return found;
 }
 
 /** Add a participant. An existing id is a refusal: an overwrite would erase their fields in silence. */
-export function addParticipant(home: string, task: string, participant: ParticipantV1, now: Clock,
-  cli: ReaderVersion = null): ParticipantV1 {
+export function addParticipant(
+  home: string,
+  task: string,
+  participant: ParticipantV1,
+  now: Clock,
+  cli: ReaderVersion = null,
+): ParticipantV1 {
   requireValid('participant', participant, { task, participant: participant?.id });
   return withTaskLock(home, task, () => {
     const meta = readTask(home, task, cli);
     if (participantOf(meta, participant.id)) {
-      fail('participant-exists', `task ${task} already has participant «${participant.id}»`,
-        { task, participant: participant.id });
+      fail('participant-exists', `task ${task} already has participant «${participant.id}»`, {
+        task,
+        participant: participant.id,
+      });
     }
     writeTask(home, { ...meta, participants: [...meta.participants, participant] }, now);
     return participant;
@@ -471,8 +547,13 @@ export function addParticipant(home: string, task: string, participant: Particip
  * computed from tracks off it, and a second read right after the write would
  * be a read from under a neighbour.
  */
-export function putParticipant(home: string, task: string, participant: ParticipantV1, now: Clock,
-  cli: ReaderVersion = null): TaskV1 {
+export function putParticipant(
+  home: string,
+  task: string,
+  participant: ParticipantV1,
+  now: Clock,
+  cli: ReaderVersion = null,
+): TaskV1 {
   requireValid('participant', participant, { task, participant: participant?.id });
   return withTaskLock(home, task, () => {
     const meta = readTask(home, task, cli);
@@ -481,13 +562,28 @@ export function putParticipant(home: string, task: string, participant: Particip
   });
 }
 
-export function assignParticipant(home: string, task: string, participant: ParticipantV1, now: Clock, cli: ReaderVersion = null): TaskV1 {
+export function assignParticipant(
+  home: string,
+  task: string,
+  participant: ParticipantV1,
+  now: Clock,
+  cli: ReaderVersion = null,
+): TaskV1 {
   requireValid('participant', participant, { task, participant: participant?.id });
-  return withTaskLock(home, task, () => withMessageCommit(home, () => {
-    const meta = requireActive(readTask(home, task, cli));
-    const next = { ...participant, metadata: { ...participant.metadata, assignmentAfterId: reserveMessageId(home, now()) } };
-    return writeTask(home, { ...meta, participants: [...meta.participants.filter(p => p.id !== participant.id), next] }, now);
-  }));
+  return withTaskLock(home, task, () =>
+    withMessageCommit(home, () => {
+      const meta = requireActive(readTask(home, task, cli));
+      const next = {
+        ...participant,
+        metadata: { ...participant.metadata, assignmentAfterId: reserveMessageId(home, now()) },
+      };
+      return writeTask(
+        home,
+        { ...meta, participants: [...meta.participants.filter((p) => p.id !== participant.id), next] },
+        now,
+      );
+    }),
+  );
 }
 
 /** What can be patched on a participant record. `id` is not patched: it is the address. */
@@ -500,17 +596,27 @@ export type ParticipantPatch = Partial<Omit<ParticipantV1, 'id'>>;
  * AFTER the merge — a patch that breaks the record refuses before the journal
  * is written.
  */
-export function patchParticipant(home: string, task: string, id: string, patch: ParticipantPatch, now: Clock,
-  cli: ReaderVersion = null): ParticipantV1 {
+export function patchParticipant(
+  home: string,
+  task: string,
+  id: string,
+  patch: ParticipantPatch,
+  now: Clock,
+  cli: ReaderVersion = null,
+): ParticipantV1 {
   return withTaskLock(home, task, () => {
     const meta = readTask(home, task, cli);
     const was = requireParticipant(meta, id);
     const next: ParticipantV1 = { ...was, ...patch, id: was.id };
     requireValid('participant', next, { task, participant: id });
-    writeTask(home, {
-      ...meta,
-      participants: meta.participants.map((p) => (p.id === id ? next : p)),
-    }, now);
+    writeTask(
+      home,
+      {
+        ...meta,
+        participants: meta.participants.map((p) => (p.id === id ? next : p)),
+      },
+      now,
+    );
     return next;
   });
 }
@@ -520,8 +626,7 @@ export function patchParticipant(home: string, task: string, id: string, patch: 
  * it changes — there is no silent takeover. The previous owner is returned:
  * there is one field, and no history.
  */
-export function claimOwner(home: string, task: string, id: string, now: Clock,
-  cli: ReaderVersion = null): string {
+export function claimOwner(home: string, task: string, id: string, now: Clock, cli: ReaderVersion = null): string {
   return withTaskLock(home, task, () => {
     const meta = readTask(home, task, cli);
     requireParticipant(meta, id);
@@ -536,30 +641,44 @@ export function claimOwner(home: string, task: string, id: string, now: Clock,
  * writes the close mark, and a second lock for one field would cost a task
  * closed without it.
  */
-export function closeTask(home: string, task: string, now: Clock, adapter?: Record<string, unknown>,
-  cli: ReaderVersion = null): TaskV1 {
+export function closeTask(
+  home: string,
+  task: string,
+  now: Clock,
+  adapter?: Record<string, unknown>,
+  cli: ReaderVersion = null,
+): TaskV1 {
   return withTaskLock(home, task, () => {
     const meta = readTask(home, task, cli);
     if (meta.status === 'done') return meta;
     if (meta.parent === undefined) {
       const listed = listTasks(home, cli);
-      const active = listed.tasks.filter((child) => child.parent === task && child.status === 'active')
+      const active = listed.tasks
+        .filter((child) => child.parent === task && child.status === 'active')
         .map((child) => child.id);
       const broken = new Set(listed.broken.map((child) => child.id));
-      const linkedBroken = meta.participants.map((p) => p.metadata.childTask)
+      const linkedBroken = meta.participants
+        .map((p) => p.metadata.childTask)
         .filter((id): id is string => typeof id === 'string' && broken.has(id) && taskExists(home, id));
       const pending = pendingLinks(home, task).map((name) => name.slice(0, -'.json'.length));
       const children = [...new Set([...active, ...linkedBroken, ...pending])];
       if (children.length) {
-        fail('task-active', `task ${task} cannot close while child task ${children.join(', ')} is active or unfinished`,
-          { task, children });
+        fail(
+          'task-active',
+          `task ${task} cannot close while child task ${children.join(', ')} is active or unfinished`,
+          { task, children },
+        );
       }
     }
-    return writeTask(home, {
-      ...meta,
-      status: 'done',
-      ...(adapter === undefined ? {} : { adapter: { ...meta.adapter, ...adapter } }),
-    }, now);
+    return writeTask(
+      home,
+      {
+        ...meta,
+        status: 'done',
+        ...(adapter === undefined ? {} : { adapter: { ...meta.adapter, ...adapter } }),
+      },
+      now,
+    );
   });
 }
 

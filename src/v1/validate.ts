@@ -1,10 +1,20 @@
 // Validation of a v1 record.
 // [reference/04-protocol.md#validation-of-a-v1-record](../../docs/reference/04-protocol.md#validation-of-a-v1-record)
-import { ERROR_CODES, PromptobusError } from './errors.js';
+import { PromptobusError } from './errors.js';
 import type { ErrorCode } from './errors.js';
 import {
-  BLOB_PATH_RE, FILENAME_RE, HARNESS_RE, MESSAGE_PROTOCOL_VERSION, MESSAGE_TYPES_V1,
-  PARTICIPANT_ID_RE, RECORD_ID_RE, ROLE_RE, SCHEMA_VERSION, SHA256_RE, TASK_ID_RE, TIMESTAMP_RE,
+  BLOB_PATH_RE,
+  FILENAME_RE,
+  HARNESS_RE,
+  MESSAGE_PROTOCOL_VERSION,
+  MESSAGE_TYPES_V1,
+  PARTICIPANT_ID_RE,
+  RECORD_ID_RE,
+  ROLE_RE,
+  SCHEMA_VERSION,
+  SHA256_RE,
+  TASK_ID_RE,
+  TIMESTAMP_RE,
 } from './model.js';
 import type { ModelName } from './model.js';
 
@@ -55,13 +65,51 @@ function version(value: unknown, at: string, expected: number): Verdict | null {
 // Five required and six optional: a contract extension must not make a
 // record written before it unreadable — those sit in live task journals.
 const CAPABILITY_KEYS = [
-  'spawn', 'attach', 'activation', 'inspect', 'stop',
-  'denyTools', 'mcpDenyTools', 'systemPrompt', 'sessionList', 'enter', 'approverLift',
+  'spawn',
+  'attach',
+  'activation',
+  'inspect',
+  'stop',
+  'denyTools',
+  'mcpDenyTools',
+  'systemPrompt',
+  'sessionList',
+  'enter',
+  'approverLift',
 ] as const;
-const CAPABILITY_OPTIONAL = ['denyTools', 'mcpDenyTools', 'systemPrompt', 'sessionList', 'enter', 'approverLift'] as const;
+const CAPABILITY_OPTIONAL = [
+  'denyTools',
+  'mcpDenyTools',
+  'systemPrompt',
+  'sessionList',
+  'enter',
+  'approverLift',
+] as const;
 const PARTICIPANT_KEYS = ['id', 'role', 'harness', 'mode', 'sessionRef', 'capabilities', 'metadata'] as const;
-const TASK_KEYS = ['schemaVersion', 'id', 'title', 'status', 'parent', 'owner', 'created', 'updated', 'participants', 'adapter'] as const;
-const MESSAGE_KEYS = ['protocolVersion', 'id', 'task', 'originTask', 'sender', 'recipients', 'type', 'body', 'artifact', 'ts'] as const;
+const TASK_KEYS = [
+  'schemaVersion',
+  'id',
+  'title',
+  'status',
+  'parent',
+  'owner',
+  'created',
+  'updated',
+  'participants',
+  'adapter',
+] as const;
+const MESSAGE_KEYS = [
+  'protocolVersion',
+  'id',
+  'task',
+  'originTask',
+  'sender',
+  'recipients',
+  'type',
+  'body',
+  'artifact',
+  'ts',
+] as const;
 const ARTIFACT_KEYS = ['schemaVersion', 'id', 'sha256', 'filename', 'size', 'blob'] as const;
 
 function capabilities(value: unknown, at: string): Verdict | null {
@@ -147,8 +195,10 @@ function task(value: unknown): Verdict {
     if (p) return p;
   }
   if (Object.hasOwn(value, 'parent')) {
-    const teamlead = value.participants.findIndex((p) => p.role === 'teamlead'
-      || (typeof p.metadata.address === 'string' && p.metadata.address.startsWith('teamlead:')));
+    const teamlead = value.participants.findIndex(
+      (p) =>
+        p.role === 'teamlead' || (typeof p.metadata.address === 'string' && p.metadata.address.startsWith('teamlead:')),
+    );
     if (teamlead !== -1) return bad(`participants[${teamlead}]`, 'a child task cannot carry a teamlead participant');
   }
   if (!isObject(value.adapter)) return bad('adapter', 'expected an object');
@@ -248,9 +298,9 @@ export function validate(model: ModelName, value: unknown): Verdict {
 export function requireValid(model: ModelName, value: unknown, context: Record<string, unknown> = {}): void {
   const verdict = validate(model, value);
   if (verdict.ok) return;
-  throw new PromptobusError(verdict.code ?? 'schema-invalid',
+  throw new PromptobusError(
+    verdict.code ?? 'schema-invalid',
     `${model}${verdict.at ? `.${verdict.at}` : ''}: ${verdict.note}`,
-    { ...context, model, at: verdict.at });
+    { ...context, model, at: verdict.at },
+  );
 }
-
-export { ERROR_CODES };

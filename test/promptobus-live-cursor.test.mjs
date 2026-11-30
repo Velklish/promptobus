@@ -27,12 +27,19 @@ for (const [type, body] of [
 const messages = store.glanceInbox(home, task, 'orchestrator');
 const here = path.dirname(fileURLToPath(import.meta.url));
 const liveCursor = readFileSync(path.join(here, '..', 'scripts', 'live-cursor.mjs'), 'utf8');
-const step5 = liveCursor.slice(liveCursor.indexOf('const reviewSaid'), liveCursor.indexOf("check('step 5: the Cursor reviewer report"));
-check('live-cursor step 5 matcher requires the reviewer sender',
-  /sentBy\(m, REVIEWER\)\s*&&\s*m\.type === 'result'/.test(step5), step5);
+const step5 = liveCursor.slice(
+  liveCursor.indexOf('const reviewSaid'),
+  liveCursor.indexOf("check('step 5: the Cursor reviewer report"),
+);
+check(
+  'live-cursor step 5 matcher requires the reviewer sender',
+  /sentBy\(m, REVIEWER\)\s*&&\s*m\.type === 'result'/.test(step5),
+  step5,
+);
 
-const reviewSaid = messages
-  .filter((m) => sentBy(m, REVIEWER) && m.type === 'result')
-  .pop() ?? null;
-check('live-cursor review matcher ignores four earlier worker messages',
-  reviewSaid === null && messages.every((m) => !sentBy(m, REVIEWER)), JSON.stringify(messages));
+const reviewSaid = messages.filter((m) => sentBy(m, REVIEWER) && m.type === 'result').pop() ?? null;
+check(
+  'live-cursor review matcher ignores four earlier worker messages',
+  reviewSaid === null && messages.every((m) => !sentBy(m, REVIEWER)),
+  JSON.stringify(messages),
+);

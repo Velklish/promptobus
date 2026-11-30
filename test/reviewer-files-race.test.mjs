@@ -21,7 +21,8 @@ for (const tool of ['read_file', 'read_files', 'search_text']) {
     const gate = new SharedArrayBuffer(8);
     const state = new Int32Array(gate);
     let workerError;
-    const worker = new Worker(`
+    const worker = new Worker(
+      `
       const fs = require('node:fs');
       const { workerData } = require('node:worker_threads');
       const state = new Int32Array(workerData.gate);
@@ -30,8 +31,12 @@ for (const tool of ['read_file', 'read_files', 'search_text']) {
       fs.symlinkSync(workerData.outside, workerData.file);
       Atomics.store(state, 1, 1);
       Atomics.notify(state, 1);
-    `, { eval: true, workerData: { gate, file, outside } });
-    worker.on('error', (error) => { workerError = error; });
+    `,
+      { eval: true, workerData: { gate, file, outside } },
+    );
+    worker.on('error', (error) => {
+      workerError = error;
+    });
     const original = fs.readFileSync;
     let barrierReached = false;
     fs.readFileSync = (target, ...args) => {
@@ -47,16 +52,26 @@ for (const tool of ['read_file', 'read_files', 'search_text']) {
     try {
       let result;
       let refusal;
-      try { result = read(tool, tool === 'read_files' ? { files: [{ path: file }] } : { path: file, query: '_' }); }
-      catch (error) { refusal = error; }
+      try {
+        result = read(tool, tool === 'read_files' ? { files: [{ path: file }] } : { path: file, query: '_' });
+      } catch (error) {
+        refusal = error;
+      }
       assert.equal(barrierReached, true, 'test must reach the actual read boundary');
       assert.equal(Atomics.load(state, 1), 1, 'worker must complete the concurrent replacement');
       assert.equal(fs.realpathSync(file), outside);
       if (result) {
-        const lines = tool === 'read_files' ? result.files[0].lines : tool === 'read_file' ? result.lines : result.matches;
-        assert.equal(lines.some((line) => line.text.includes('OUTSIDE_ROOT')), false,
-          `${tool} returned outside-root bytes after a concurrent source-to-symlink replacement`);
-        assert.equal(lines.some((line) => line.text === 'INSIDE_ONLY'), true);
+        const lines =
+          tool === 'read_files' ? result.files[0].lines : tool === 'read_file' ? result.lines : result.matches;
+        assert.equal(
+          lines.some((line) => line.text.includes('OUTSIDE_ROOT')),
+          false,
+          `${tool} returned outside-root bytes after a concurrent source-to-symlink replacement`,
+        );
+        assert.equal(
+          lines.some((line) => line.text === 'INSIDE_ONLY'),
+          true,
+        );
       } else {
         assert.match(refusal?.message ?? '', /outside the declared review roots|File changed|ELOOP/);
       }

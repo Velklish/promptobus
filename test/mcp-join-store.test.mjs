@@ -6,7 +6,8 @@ import path from 'node:path';
 import test from 'node:test';
 
 const { busConnection } = await import('../lib/server.js');
-const { bus, createTask, participantRecord, readWake, taskOwner, upsertParticipant, wakeFile, writeWake } = await import('../lib/store.js');
+const { bus, createTask, participantRecord, readWake, taskOwner, upsertParticipant, wakeFile, writeWake } =
+  await import('../lib/store.js');
 const { bindSharedWarden } = await import('../lib/warden.js');
 const { registerWake: registerOpenCodeWake } = await import('../lib/driver-opencode.js');
 
@@ -19,15 +20,24 @@ function fixture(t) {
   const demands = [];
   t.after(bindSharedWarden((demandHome, task) => demands.push([demandHome, task])));
   bus(home, { cli: host.version });
-  const connect = (task, role, env) => busConnection(host, {
-    PROMPTOBUS_HOME: home, PROMPTOBUS_TASK: task, PROMPTOBUS_ROLE: role, CODEX_HOME: path.join(cwd, 'codex'), ...env,
-  }, cwd);
+  const connect = (task, role, env) =>
+    busConnection(
+      host,
+      {
+        PROMPTOBUS_HOME: home,
+        PROMPTOBUS_TASK: task,
+        PROMPTOBUS_ROLE: role,
+        CODEX_HOME: path.join(cwd, 'codex'),
+        ...env,
+      },
+      cwd,
+    );
   return { home, cwd, demands, connect };
 }
 
 const initialize = (connection) => connection.handle({ jsonrpc: '2.0', id: 1, method: 'initialize' });
-const call = (connection, name, args) => connection.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call',
-  params: { name, arguments: args } }).result;
+const call = (connection, name, args) =>
+  connection.handle({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } }).result;
 const inspect = (connection, task) => {
   const reply = call(connection, 'promptobus_task', { task });
   assert.equal(reply?.isError, undefined);
@@ -36,16 +46,23 @@ const inspect = (connection, task) => {
 
 test('ordinary joins hand off to the real store for a worker, owner, ownerless task and teamlead alias', (t) => {
   const { home, cwd, demands, connect } = fixture(t);
-  const root = 't20261119-090000', child = 't20261119-090001', ownerless = 't20261119-090002';
+  const root = 't20261119-090000',
+    child = 't20261119-090001',
+    ownerless = 't20261119-090002';
   createTask(home, { id: root, owner: 'fixture-owner' });
   createTask(home, { id: child, parent: root, teamlead: 'teamlead:fixture', owner: 'fixture-lead' });
   createTask(home, { id: ownerless, owner: null });
-  upsertParticipant(home, root, participantRecord('worker:fixture', { sessionId: 'fixture-worker', harness: 'claude' }));
+  upsertParticipant(
+    home,
+    root,
+    participantRecord('worker:fixture', { sessionId: 'fixture-worker', harness: 'claude' }),
+  );
 
   function join(task, role, session, targetTask = task, targetRole = role) {
     const socket = path.join(cwd, `${session}.sock`);
     const env = {
-      CLAUDE_CODE_SESSION_ID: session, CLAUDE_CODE_MESSAGING_SOCKET: socket,
+      CLAUDE_CODE_SESSION_ID: session,
+      CLAUDE_CODE_MESSAGING_SOCKET: socket,
     };
     assert.equal(readWake(home, targetTask, targetRole), null);
     const reply = initialize(connect(task, role, env));
@@ -60,17 +77,26 @@ test('ordinary joins hand off to the real store for a worker, owner, ownerless t
   join(ownerless, 'orchestrator', 'fixture-legacy');
   join(root, 'teamlead:fixture', 'fixture-lead', child, 'orchestrator');
   assert.equal(readWake(home, root, 'teamlead:fixture'), null);
-  assert.deepEqual(demands, [root, root, ownerless, root].map(task => [home, task]));
+  assert.deepEqual(
+    demands,
+    [root, root, ownerless, root].map((task) => [home, task]),
+  );
 });
 
 test('a refused handoff neither changes contact files nor requests a warden; inspection still runs', (t) => {
   const { home, cwd, demands, connect } = fixture(t);
-  const source = 't20261119-100000', target = 't20261119-100001';
+  const source = 't20261119-100000',
+    target = 't20261119-100001';
   createTask(home, { id: source, owner: 'fixture-owner' });
   createTask(home, { id: target, owner: 'fixture-owner' });
-  const worker = 'worker:fixture', codex = 'worker:codex-fixture', claude = 'worker:claude-fixture';
+  const worker = 'worker:fixture',
+    codex = 'worker:codex-fixture',
+    claude = 'worker:claude-fixture';
   upsertParticipant(home, source, participantRecord(worker, { sessionId: 'fixture-worker' }));
-  const connection = connect(source, worker, { CLAUDE_CODE_SESSION_ID: 'fixture-worker', CLAUDE_CODE_MESSAGING_SOCKET: path.join(cwd, 'new.sock') });
+  const connection = connect(source, worker, {
+    CLAUDE_CODE_SESSION_ID: 'fixture-worker',
+    CLAUDE_CODE_MESSAGING_SOCKET: path.join(cwd, 'new.sock'),
+  });
   const absent = wakeFile(home, target, worker);
   assert.equal(existsSync(absent), false);
   inspect(connection, target);
@@ -86,7 +112,13 @@ test('a refused handoff neither changes contact files nor requests a warden; ins
 
   upsertParticipant(home, target, participantRecord(codex, { harness: 'codex', sessionId: 'fixture-thread' }));
   const recordFile = path.join(cwd, 'codex.json');
-  const record = { home, task: target, address: codex, rpcSocket: path.join(cwd, 'codex.sock'), threadId: 'fixture-thread' };
+  const record = {
+    home,
+    task: target,
+    address: codex,
+    rpcSocket: path.join(cwd, 'codex.sock'),
+    threadId: 'fixture-thread',
+  };
   const codexEnv = { CODEX_THREAD_ID: record.threadId, PROMPTOBUS_CODEX_SESSION: recordFile };
   const codexWake = wakeFile(home, target, codex);
   writeWake(home, target, codex, { socket: path.join(cwd, 'previous-codex.sock'), session: record.threadId });
@@ -107,8 +139,13 @@ test('a refused handoff neither changes contact files nor requests a warden; ins
   upsertParticipant(home, target, participantRecord(claude, { sessionId: 'fixture-claude', sessionRecord: handshake }));
   const binding = JSON.stringify({ home, task: target, address: claude, sessionId: 'fixture-other-claude' });
   writeFileSync(handshake, binding);
-  initialize(connect(target, claude, { CLAUDE_CODE_SESSION_ID: 'fixture-claude', PROMPTOBUS_CLAUDE_SESSION: handshake,
-    CLAUDE_CODE_MESSAGING_SOCKET: path.join(cwd, 'claude.sock') }));
+  initialize(
+    connect(target, claude, {
+      CLAUDE_CODE_SESSION_ID: 'fixture-claude',
+      PROMPTOBUS_CLAUDE_SESSION: handshake,
+      CLAUDE_CODE_MESSAGING_SOCKET: path.join(cwd, 'claude.sock'),
+    }),
+  );
   assert.equal(existsSync(wakeFile(home, target, claude)), false);
   assert.equal(readFileSync(handshake, 'utf8'), binding);
   assert.deepEqual(demands, [[home, target]]);
@@ -116,7 +153,8 @@ test('a refused handoff neither changes contact files nor requests a warden; ins
 
 test('an OpenCode record with an invalid session is refused and the same connection retries', (t) => {
   const { home, cwd, demands, connect } = fixture(t);
-  const task = 't20261119-120000', address = 'worker:opencode-fixture';
+  const task = 't20261119-120000',
+    address = 'worker:opencode-fixture';
   createTask(home, { id: task, owner: 'fixture-owner' });
   const file = path.join(cwd, 'opencode.json');
   upsertParticipant(home, task, participantRecord(address, { harness: 'opencode', sessionRecord: file }));
@@ -144,9 +182,13 @@ test('claim does not hand off the contact point until the new owner is recorded'
   const task = 't20261119-130000';
   createTask(home, { id: task, owner: 'fixture-owner' });
   writeWake(home, task, 'orchestrator', { socket: path.join(cwd, 'old.sock'), session: 'fixture-owner' });
-  const file = wakeFile(home, task, 'orchestrator'), previous = readFileSync(file);
+  const file = wakeFile(home, task, 'orchestrator'),
+    previous = readFileSync(file);
   const socket = path.join(cwd, 'new.sock');
-  const connection = connect(task, 'orchestrator', { CLAUDE_CODE_SESSION_ID: 'fixture-heir', CLAUDE_CODE_MESSAGING_SOCKET: socket });
+  const connection = connect(task, 'orchestrator', {
+    CLAUDE_CODE_SESSION_ID: 'fixture-heir',
+    CLAUDE_CODE_MESSAGING_SOCKET: socket,
+  });
   initialize(connection);
   assert.deepEqual(readFileSync(file), previous);
   assert.deepEqual(demands, []);
@@ -162,7 +204,9 @@ test('claim does not hand off the contact point until the new owner is recorded'
 
 test('an authorized Cursor join has no contact write but requests a warden', (t) => {
   const { home, cwd, demands, connect } = fixture(t);
-  const task = 't20261119-110000', address = 'worker:cursor-fixture', session = 'fixture-chat';
+  const task = 't20261119-110000',
+    address = 'worker:cursor-fixture',
+    session = 'fixture-chat';
   createTask(home, { id: task, owner: 'fixture-owner' });
   upsertParticipant(home, task, participantRecord(address, { harness: 'cursor', sessionId: session }));
   const file = path.join(cwd, 'cursor.json');

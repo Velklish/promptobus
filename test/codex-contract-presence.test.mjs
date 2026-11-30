@@ -17,13 +17,28 @@ test('committed Codex contract requires the consumed steer response schema', () 
 
 test('proven Codex review contract accepts the inline witness and rejects removed detached delivery', () => {
   const schemas = readConsumedContract(directory, PROVEN_CODEX_VERSION);
-  const ajv = new Ajv({ strict: false, allErrors: true, formats: {
-    int64: true, uint64: true, uint32: true, uint: true, double: true, int32: true, uint16: true,
-  } });
-  const inline = holderParams.ReviewStartParams, detached = { ...inline, delivery: 'detached' };
+  const ajv = new Ajv({
+    strict: false,
+    allErrors: true,
+    formats: {
+      int64: true,
+      uint64: true,
+      uint32: true,
+      uint: true,
+      double: true,
+      int32: true,
+      uint16: true,
+    },
+  });
+  const inline = holderParams.ReviewStartParams,
+    detached = { ...inline, delivery: 'detached' };
   for (const [name, accepted, rejected] of [
     ['v2/ReviewStartParams.json', inline, detached],
-    ['ClientRequest.json', { id: 1, method: 'review/start', params: inline }, { id: 1, method: 'review/start', params: detached }],
+    [
+      'ClientRequest.json',
+      { id: 1, method: 'review/start', params: inline },
+      { id: 1, method: 'review/start', params: detached },
+    ],
   ]) {
     const validate = ajv.compile(schemas.get(name));
     assert.equal(validate(accepted), true, `${name}: ${ajv.errorsText(validate.errors)}`);

@@ -33,7 +33,10 @@ export function codexCatalogEntries(bin = 'codex', { env = process.env } = {}) {
  *  binary's catalog knows; a hidden entry is still a named model (ADR-005). */
 export function pickCodexModel(catalog, asked, fallback) {
   if (!catalog?.length) {
-    return { reason: 'no model catalog from the binary (codex debug models) — a paid session would start on an unverified model' };
+    return {
+      reason:
+        'no model catalog from the binary (codex debug models) — a paid session would start on an unverified model',
+    };
   }
   const slugs = catalog.map((m) => m.slug);
   const model = asked ?? fallback;

@@ -12,7 +12,9 @@ const until = async (condition) => {
   const deadline = Date.now() + 20_000;
   while (!condition()) {
     if (Date.now() >= deadline) throw new Error('TIMEOUT waiting for controlled lease retry');
-    await new Promise((resolve) => { setTimeout(resolve, 10); });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 10);
+    });
   }
 };
 
@@ -23,12 +25,28 @@ for (const key of [null, SB]) {
   // Each child pauses its lease retry timer at an IPC barrier; the parent chooses retry order.
   const waiters = [];
   let release;
-  const holder = underLease(root, { pid: process.pid, address: 'holder', command: 'hold' },
-    () => new Promise((resolve) => { release = resolve; }), { key });
+  const holder = underLease(
+    root,
+    { pid: process.pid, address: 'holder', command: 'hold' },
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+    { key },
+  );
   try {
     await until(() => release);
-    for (const [name, retryMs] of [['first', 500], ['second', 50], ['third', 5]]) {
-      const child = spawn(process.execPath, ['--input-type=module', '-e', `
+    for (const [name, retryMs] of [
+      ['first', 500],
+      ['second', 50],
+      ['third', 5],
+    ]) {
+      const child = spawn(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `
         import { appendFileSync } from 'node:fs';
         import { underLease } from ${JSON.stringify(moduleUrl)};
         globalThis.setTimeout = (callback, ms) => {
@@ -41,12 +59,22 @@ for (const key of [null, SB]) {
           key: ${JSON.stringify(key)}, waitMs: 30_000, retryMs: ${retryMs},
         });
         process.disconnect();
-      `], { cwd: SB, stdio: ['ignore', 'ignore', 'pipe', 'ipc'] });
+      `,
+        ],
+        { cwd: SB, stdio: ['ignore', 'ignore', 'pipe', 'ipc'] },
+      );
       const waiter = { child, name, retryMs, retries: 0, code: null, err: '' };
-      child.on('message', (message) => { if (message.retryMs === retryMs) waiter.retries += 1; });
-      child.stderr.on('data', (chunk) => { waiter.err += chunk; });
+      child.on('message', (message) => {
+        if (message.retryMs === retryMs) waiter.retries += 1;
+      });
+      child.stderr.on('data', (chunk) => {
+        waiter.err += chunk;
+      });
       waiter.done = new Promise((resolve) => {
-        child.on('exit', (code) => { waiter.code = code; resolve(); });
+        child.on('exit', (code) => {
+          waiter.code = code;
+          resolve();
+        });
       });
       waiters.push(waiter);
       await until(() => waiter.retries === 1 || waiter.code !== null);
@@ -55,9 +83,12 @@ for (const key of [null, SB]) {
       const since = readLease(root, key).waiters.find((entry) => entry.pid === child.pid).since;
       await until(() => new Date().toISOString() > since);
     }
-    check(label + 'three live lease waiters register in since order with different retry intervals',
-      JSON.stringify(readLease(root, key).waiters.map((entry) => entry.address)) === JSON.stringify(['first', 'second', 'third']),
-      JSON.stringify(readLease(root, key)));
+    check(
+      label + 'three live lease waiters register in since order with different retry intervals',
+      JSON.stringify(readLease(root, key).waiters.map((entry) => entry.address)) ===
+        JSON.stringify(['first', 'second', 'third']),
+      JSON.stringify(readLease(root, key)),
+    );
     release();
     await holder;
     for (const waiter of [...waiters].reverse()) {
@@ -68,10 +99,19 @@ for (const key of [null, SB]) {
       if (waiter.code === null) waiter.child.send('retry');
       await waiter.done;
     }
-    const entries = readFileSync(events, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
-    check(label + 'the oldest live lease waiter takes each release even when later waiters retry first',
-      JSON.stringify(entries) === JSON.stringify(['first', 'second', 'third']) && waiters.every((waiter) => waiter.code === 0),
-      JSON.stringify({ entries, waiters: waiters.map(({ name, retryMs, code, err }) => ({ name, retryMs, code, err })) }));
+    const entries = readFileSync(events, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    check(
+      label + 'the oldest live lease waiter takes each release even when later waiters retry first',
+      JSON.stringify(entries) === JSON.stringify(['first', 'second', 'third']) &&
+        waiters.every((waiter) => waiter.code === 0),
+      JSON.stringify({
+        entries,
+        waiters: waiters.map(({ name, retryMs, code, err }) => ({ name, retryMs, code, err })),
+      }),
+    );
   } finally {
     release?.();
     for (const waiter of waiters) if (waiter.code === null) waiter.child.kill('SIGKILL');
@@ -89,6 +129,8 @@ const liveFile = path.join(dir, `${process.pid}.json`);
 writeFileSync(deadFile, `${JSON.stringify({ pid: deadPid, since: '2026-01-01T00:00:00.000Z' })}\n`);
 writeFileSync(liveFile, `${JSON.stringify({ pid: process.pid, since: '2026-01-02T00:00:00.000Z' })}\n`);
 const state = readLease(root);
-check('reading the lease removes a dead waiter file and retains the live waiter file',
+check(
+  'reading the lease removes a dead waiter file and retains the live waiter file',
   !existsSync(deadFile) && existsSync(liveFile) && state.waiters.length === 1 && state.waiters[0].pid === process.pid,
-  JSON.stringify({ deadFileExists: existsSync(deadFile), liveFileExists: existsSync(liveFile), state }));
+  JSON.stringify({ deadFileExists: existsSync(deadFile), liveFileExists: existsSync(liveFile), state }),
+);

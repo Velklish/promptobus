@@ -8,14 +8,14 @@ import { fileURLToPath } from 'node:url';
 import { run } from '../lib/exec.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const IS_MAIN = process.argv[1]
-  && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const IS_MAIN = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 const say = (s) => process.stdout.write(`${s}\n`);
 function checkRun(cmd, args, result) {
   if (!result.error && result.status === 0) return result;
-  const detail = result.error?.code === 'ETIMEDOUT'
-    ? `timed out: ${result.error.message}`
-    : result.error?.message ?? `exited with status ${result.status}`;
+  const detail =
+    result.error?.code === 'ETIMEDOUT'
+      ? `timed out: ${result.error.message}`
+      : (result.error?.message ?? `exited with status ${result.status}`);
   throw new Error(`${cmd} ${args.join(' ')} failed: ${detail}`);
 }
 
@@ -31,10 +31,7 @@ const HOME_ROOT = ['(?:^|[^\\w])/', '(?:Users|home)', '/'].join('');
 const TOKEN_STOP = '\\s"\'<>';
 const TOKEN_CHARACTER = new RegExp(`[^${TOKEN_STOP}]`, 'u');
 const HOME_USER = `[^/${TOKEN_STOP}]*[A-Za-z0-9][^/${TOKEN_STOP}]*`;
-const ABSOLUTE_HOME_PATH = new RegExp(
-  `${HOME_ROOT}${HOME_USER}(?:/[^${TOKEN_STOP}]+)?`,
-  'u',
-);
+const ABSOLUTE_HOME_PATH = new RegExp(`${HOME_ROOT}${HOME_USER}(?:/[^${TOKEN_STOP}]+)?`, 'u');
 
 const textFromBytes = (bytes) => {
   if (bytes.includes(0)) return null;
@@ -48,19 +45,13 @@ const isTextContent = (bytes) => textFromBytes(bytes) !== null;
 const normalizedName = (name) => name.replace(/^(?:tarball:)?package\//, '');
 const syntheticHome = (root, segment, suffix = '') => [root, segment, suffix].join('');
 const ABSOLUTE_HOME_PATH_EXEMPTIONS = new Map([
-  ['test/model-routing-adapter-claude.test.mjs', [
-    syntheticHome('/', 'home', '/someone'),
-  ]],
-  ['test/model-routing-preflight.test.mjs', [
-    syntheticHome('/', 'home', '/someone/promptobus.json'),
-  ]],
-  ['test/runner.test.mjs', [
-    syntheticHome('/', 'Users', '/probe/.local/bin/cursor'),
-  ]],
-  ['test/session-env.test.mjs', [
-    syntheticHome('/', 'home', '/parent/.promptobus'),
-    syntheticHome('/', 'home', '/parent'),
-  ]],
+  ['test/model-routing-adapter-claude.test.mjs', [syntheticHome('/', 'home', '/someone')]],
+  ['test/model-routing-preflight.test.mjs', [syntheticHome('/', 'home', '/someone/promptobus.json')]],
+  ['test/runner.test.mjs', [syntheticHome('/', 'Users', '/probe/.local/bin/cursor')]],
+  [
+    'test/session-env.test.mjs',
+    [syntheticHome('/', 'home', '/parent/.promptobus'), syntheticHome('/', 'home', '/parent')],
+  ],
 ]);
 // Strips a literal only where it is the WHOLE token, and "whole" is read off
 // `TOKEN_CHARACTER` — the same class the detector accepts inside a path.
@@ -80,8 +71,9 @@ const stripSyntheticHomeLiteral = (text, literal) => {
 };
 const absoluteOwnerHomePath = (name, text) => {
   const normalized = normalizedName(name);
-  const literals = [...(ABSOLUTE_HOME_PATH_EXEMPTIONS.get(normalized) ?? [])]
-    .sort((left, right) => right.length - left.length);
+  const literals = [...(ABSOLUTE_HOME_PATH_EXEMPTIONS.get(normalized) ?? [])].sort(
+    (left, right) => right.length - left.length,
+  );
   const cleaned = literals.reduce(stripSyntheticHomeLiteral, text);
   return ABSOLUTE_HOME_PATH.test(cleaned);
 };
@@ -96,7 +88,7 @@ const FORBIDDEN = [
 // The organization's identity is read in every tracked text file and packed entry alike:
 // tests, docs, the changelog and tracker records answer to it as runtime does, and no path is exempt.
 const ORGANIZATION = [
-  ['organization brand', (name, text) => [BRAND_WORD, BRAND_CAMEL, BRAND_SNAKE].some((re) => re.test(text))],
+  ['organization brand', (_name, text) => [BRAND_WORD, BRAND_CAMEL, BRAND_SNAKE].some((re) => re.test(text))],
   ['organization namespace', new RegExp(['\\bloads', '[_-]search\\b'].join(''), 'iu')],
   ['organization service', ['cargos', '-api'].join('')],
   ['organization forge group', ['agent', '-workspace'].join('')],
@@ -112,25 +104,30 @@ const REGION_END = /^\s*(?:\/\/|#|<!--)\s*english-authoring: end\b/u;
 const RUNTIME_PATH = /^(?:bin|lib|src|schemas|templates|dist)\//u;
 // [file, the span it excuses, why that span is not authored prose]
 const AUTHORING_SNAPSHOTS = [
-  ['src/protocol.ts', /const TRANSLIT(?:\s*:\s*Record<string, string>)?\s*=\s*\{[\s\S]*?\n\};/u,
-    'the Cyrillic-to-Latin transliteration table is data that slugs are made from'],
-  ['docs/archive/LOG.md', WHOLE_FILE,
-    'the journal of closed tasks is history: a fold appends to it and nothing rewrites it'],
+  [
+    'src/protocol.ts',
+    /const TRANSLIT(?:\s*:\s*Record<string, string>)?\s*=\s*\{[\s\S]*?\n\};/u,
+    'the Cyrillic-to-Latin transliteration table is data that slugs are made from',
+  ],
+  [
+    'docs/archive/LOG.md',
+    WHOLE_FILE,
+    'the journal of closed tasks is history: a fold appends to it and nothing rewrites it',
+  ],
 ];
-const GENERATED_FROM = new Map([
-  ['dist/protocol.js', 'src/protocol.ts'],
-]);
+const GENERATED_FROM = new Map([['dist/protocol.js', 'src/protocol.ts']]);
 const failures = [];
 
-const matches = (name, text, needle) => (typeof needle === 'function'
-  ? needle(name, text)
-  : needle instanceof RegExp ? needle.test(text) : text.includes(needle));
-const organizationLeaks = (name, text) => ORGANIZATION
-  .filter(([, needle]) => matches(name, text, needle))
-  .map(([label]) => label);
-const originLeaks = (name, text) => FORBIDDEN
-  .filter(([, needle]) => matches(name, text, needle))
-  .map(([label]) => label);
+const matches = (name, text, needle) =>
+  typeof needle === 'function'
+    ? needle(name, text)
+    : needle instanceof RegExp
+      ? needle.test(text)
+      : text.includes(needle);
+const organizationLeaks = (name, text) =>
+  ORGANIZATION.filter(([, needle]) => matches(name, text, needle)).map(([label]) => label);
+const originLeaks = (name, text) =>
+  FORBIDDEN.filter(([, needle]) => matches(name, text, needle)).map(([label]) => label);
 export { organizationLeaks, originLeaks };
 function scanOrigin(name, text) {
   for (const label of originLeaks(name, text)) failures.push(`${label}: ${name}`);
@@ -141,13 +138,20 @@ function scanOrganization(name, text) {
 
 const namesFile = (file, name) => (file instanceof RegExp ? file.test(name) : file === name);
 const blank = (span) => span.replace(CYRILLIC_ALL, '_');
-const regionReason = (line) => line.match(REGION_START)[1].replace(/-->\s*$/u, '').replace(/^\s*[—:-]?\s*/u, '').trim();
+const regionReason = (line) =>
+  line
+    .match(REGION_START)[1]
+    .replace(/-->\s*$/u, '')
+    .replace(/^\s*[—:-]?\s*/u, '')
+    .trim();
 /** Findings for one file: the first line of Cyrillic nothing excuses, and every malformed or empty region. */
 const authoringFindings = (name, text) => {
   const normalized = normalizedName(name);
   const source = GENERATED_FROM.get(normalized) ?? normalized;
-  const excused = AUTHORING_SNAPSHOTS.filter(([file]) => namesFile(file, source))
-    .reduce((rest, [, span]) => rest.replace(span, blank), text);
+  const excused = AUTHORING_SNAPSHOTS.filter(([file]) => namesFile(file, source)).reduce(
+    (rest, [, span]) => rest.replace(span, blank),
+    text,
+  );
   const findings = [];
   const runtime = RUNTIME_PATH.test(normalized);
   let open = null;
@@ -179,10 +183,11 @@ const authoringFindings = (name, text) => {
   return findings;
 };
 /** Snapshot entries that excuse no Cyrillic in the tracked tree: the list only shrinks with what it names. */
-const staleAuthoringSnapshots = (texts) => AUTHORING_SNAPSHOTS
-  .filter(([file, span]) => ![...texts].some(([name, text]) => namesFile(file, name)
-    && CYRILLIC.test(text.match(span)?.[0] ?? '')))
-  .map(([file]) => String(file));
+const staleAuthoringSnapshots = (texts) =>
+  AUTHORING_SNAPSHOTS.filter(
+    ([file, span]) =>
+      ![...texts].some(([name, text]) => namesFile(file, name) && CYRILLIC.test(text.match(span)?.[0] ?? '')),
+  ).map(([file]) => String(file));
 export { authoringFindings, staleAuthoringSnapshots };
 function scanAuthoring(name, text) {
   failures.push(...authoringFindings(name, text));
@@ -205,9 +210,10 @@ const TRACKER_BOUNDARY = [
   ['contributor procedure in an installed skill', (rel) => INSTALLED_SKILL.test(rel), CONTRIBUTOR_PROCEDURE],
   ['unshipped contributor procedure in a packed entry', (rel) => !INSTALLED_SKILL.test(rel), UNPINNED_PROCEDURE],
 ];
-const manifestFields = (value, at = '') => (value !== null && typeof value === 'object'
-  ? Object.entries(value).flatMap(([key, inner]) => manifestFields(inner, at ? `${at}.${key}` : key))
-  : [[` ${at}`, `${at} ${value}`]]);
+const manifestFields = (value, at = '') =>
+  value !== null && typeof value === 'object'
+    ? Object.entries(value).flatMap(([key, inner]) => manifestFields(inner, at ? `${at}.${key}` : key))
+    : [[` ${at}`, `${at} ${value}`]];
 const parsedManifest = (text) => {
   try {
     return JSON.parse(text);
@@ -219,8 +225,7 @@ const parsedManifest = (text) => {
 const boundaryUnits = (rel, text) => {
   if (rel !== 'package.json') return text.split('\n').map((line, index) => [`:${index + 1}`, line]);
   const manifest = parsedManifest(text);
-  return manifest === null ? null
-    : manifestFields(manifest).filter(([where]) => where !== ` ${MANIFEST_REMAINDER}`);
+  return manifest === null ? null : manifestFields(manifest).filter(([where]) => where !== ` ${MANIFEST_REMAINDER}`);
 };
 /** Findings for one packed entry, each at the first unit that crosses the boundary. */
 const trackerLeaks = (name, text) => {
@@ -238,9 +243,8 @@ function scanTracker(name, text) {
 }
 
 if (IS_MAIN) {
-// --- surface 1: what git tracks -------------------------------------------
-  const tracked = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' })
-    .split('\n').filter(Boolean);
+  // --- surface 1: what git tracks -------------------------------------------
+  const tracked = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' }).split('\n').filter(Boolean);
   let trackedTextCount = 0;
   const trackedTexts = new Map();
 
@@ -259,12 +263,14 @@ if (IS_MAIN) {
   const LINK = /\[[^\]\n]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
   // In markdown a fenced block or an inline code span is not prose either: a sentence
   // that QUOTES the link pattern would otherwise be read as a link to its example.
-  const mdProse = (text) => text
-    .replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, '')
-    .replace(/`[^`\n]*`/g, '');
-  const proseOf = (rel, text) => (rel.endsWith('.md')
-    ? mdProse(text)
-    : text.split('\n').filter((l) => /^\s*(\/\/|\*)/.test(l)).join('\n'));
+  const mdProse = (text) => text.replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, '').replace(/`[^`\n]*`/g, '');
+  const proseOf = (rel, text) =>
+    rel.endsWith('.md')
+      ? mdProse(text)
+      : text
+          .split('\n')
+          .filter((l) => /^\s*(\/\/|\*)/.test(l))
+          .join('\n');
   for (const rel of tracked) {
     if (!LINK_TEXT.test(rel)) continue;
     const text = proseOf(rel, readFileSync(path.join(ROOT, rel), 'utf8'));
@@ -291,7 +297,9 @@ if (IS_MAIN) {
     const extractArgs = ['-xzf', tarball, '-C', tmp];
     checkRun('tar', extractArgs, run('tar', extractArgs));
     const listArgs = ['-tzf', tarball];
-    const listed = checkRun('tar', listArgs, run('tar', listArgs, { encoding: 'utf8' })).stdout.split('\n').filter(Boolean);
+    const listed = checkRun('tar', listArgs, run('tar', listArgs, { encoding: 'utf8' }))
+      .stdout.split('\n')
+      .filter(Boolean);
     say(`tarball: ${packed} · ${listed.length} entries`);
     for (const entry of listed) {
       if (entry.endsWith('/')) continue;
@@ -310,8 +318,7 @@ if (IS_MAIN) {
   }
 
   // --- verdict ---------------------------------------------------------------
-  const checked = trackedTextCount + ' tracked text files and '
-    + packedTextCount + ' packed text entries';
+  const checked = trackedTextCount + ' tracked text files and ' + packedTextCount + ' packed text entries';
   if (failures.length) {
     for (const f of [...new Set(failures)].sort()) say('✖ ' + f);
     say('✖ publicity audit: ' + new Set(failures).size + ' finding(s) · checked ' + checked);

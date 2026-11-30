@@ -13,8 +13,21 @@ export const KEEP_RUNS = 3;
 export const MIN_AGE_MS = 60 * 60 * 1000;
 
 // Keep the socket prefixes here so runner copies need no test-only imports.
-export const SOCK_PREFIXES = ['a2l-', 'a2e-', 'a2h-', 'a2s-', 'ags-', 'a2m-', 'pb-stop-account-', 'pb-stop-recovery-', 'pb-stop-lock-',
-  'pb-http-order-', 'pb-rollback-', 'pb-native-cleanup-', 'pb-ctx-'];
+export const SOCK_PREFIXES = [
+  'a2l-',
+  'a2e-',
+  'a2h-',
+  'a2s-',
+  'ags-',
+  'a2m-',
+  'pb-stop-account-',
+  'pb-stop-recovery-',
+  'pb-stop-lock-',
+  'pb-http-order-',
+  'pb-rollback-',
+  'pb-native-cleanup-',
+  'pb-ctx-',
+];
 
 // An owner marker fails closed: a reused PID can keep an old directory, never remove a live one.
 export const RUN_OWNER_FILE = '.promptobus-run-owner.json';
@@ -91,7 +104,9 @@ function runCleanupUnresolved(dir) {
     if (owner && Object.hasOwn(owner, 'cleanup')) return true;
     const pid = Number(owner?.pid);
     return !Number.isInteger(pid) || pid <= 0 || realpathSync(owner.path) !== realpathSync(dir);
-  } catch (error) { return error?.code !== 'ENOENT'; }
+  } catch (error) {
+    return error?.code !== 'ENOENT';
+  }
 }
 
 /** True only for a readable marker of this very directory whose pid no longer exists; anything else is not dead. */
@@ -112,7 +127,11 @@ export function runOwnerIsDead(dir) {
 export function socketDirIsLive(dir) {
   if (process.platform === 'win32') return true;
   let entries;
-  try { entries = readdirSync(dir); } catch { return true; }
+  try {
+    entries = readdirSync(dir);
+  } catch {
+    return true;
+  }
   for (const name of entries) {
     const socket = path.join(dir, name);
     try {
@@ -123,7 +142,8 @@ export function socketDirIsLive(dir) {
     let probe;
     try {
       probe = spawnSync(process.execPath, ['--input-type=module', '-e', SOCKET_PROBE, socket], {
-        stdio: 'ignore', timeout: 1_000,
+        stdio: 'ignore',
+        timeout: 1_000,
       });
     } catch {
       return true;
@@ -134,10 +154,19 @@ export function socketDirIsLive(dir) {
 }
 
 // The return lists successful removals only; held and refused runs are reported separately.
-export function sweepPreviousRuns(dir, {
-  keep = KEEP_RUNS, current = null, now = Date.now(), prefix = CANARY_PREFIX, refused = [],
-  isLive = null, held = [], isDead = null,
-} = {}) {
+export function sweepPreviousRuns(
+  dir,
+  {
+    keep = KEEP_RUNS,
+    current = null,
+    now = Date.now(),
+    prefix = CANARY_PREFIX,
+    refused = [],
+    isLive = null,
+    held = [],
+    isDead = null,
+  } = {},
+) {
   const mine = current ? path.basename(current) : null;
   const runs = [];
   for (const name of listOf(dir)) {
@@ -145,11 +174,17 @@ export function sweepPreviousRuns(dir, {
     try {
       const st = statSync(path.join(dir, name));
       if (st.isDirectory()) runs.push({ name, at: st.mtimeMs });
-    } catch { /* vanished between the walk and the question — nothing to sweep */ }
+    } catch {
+      /* vanished between the walk and the question — nothing to sweep */
+    }
   }
   runs.sort((a, b) => b.at - a.at);
   const dead = (r) => {
-    try { return !!isDead?.(path.join(dir, r.name), r); } catch { return false; }
+    try {
+      return !!isDead?.(path.join(dir, r.name), r);
+    } catch {
+      return false;
+    }
   };
   const orphans = runs.filter(dead);
   const rest = runs.filter((r) => !orphans.includes(r));
@@ -159,17 +194,23 @@ export function sweepPreviousRuns(dir, {
     const full = path.join(dir, r.name);
     if (isLive && !orphans.includes(r)) {
       let live = false;
-      try { live = !!isLive(full, r); } catch { live = true; }
+      try {
+        live = !!isLive(full, r);
+      } catch {
+        live = true;
+      }
       if (live) {
         held.push(r.name);
         continue;
       }
     }
-      // A refused removal must not discard successful removals or stop the walk.
+    // A refused removal must not discard successful removals or stop the walk.
     try {
       rmSync(full, { recursive: true, force: true });
       swept.push(r.name);
-    } catch { refused.push(r.name); }
+    } catch {
+      refused.push(r.name);
+    }
   }
   return swept;
 }
@@ -177,10 +218,7 @@ export function sweepPreviousRuns(dir, {
 // An empty result names both thresholds; count alone does not explain why nothing was swept.
 export function sweptLine(what, swept, { keep = KEEP_RUNS } = {}) {
   if (swept.length) return `${what} swept: ${swept.length} (${swept.join(', ')})`;
-  const guards = [
-    ...(keep ? [`within ${keep} kept`] : []),
-    `younger than ${MIN_AGE_MS / 60_000} minutes`,
-  ];
+  const guards = [...(keep ? [`within ${keep} kept`] : []), `younger than ${MIN_AGE_MS / 60_000} minutes`];
   return `${what} nothing to sweep: everything is ${guards.join(' or ')}`;
 }
 
@@ -190,12 +228,21 @@ export function sweepLiveRuns(dir, { prefix, current }) {
   const held = [];
   const retained = [];
   const swept = sweepPreviousRuns(dir, {
-    prefix, current, keep: 0, refused, held, isLive: (full) => runCleanupUnresolved(full) || runOwnerIsLive(full), isDead: (full) => {
-      if (runCleanupUnresolved(full)) { retained.push(path.basename(full)); return false; }
+    prefix,
+    current,
+    keep: 0,
+    refused,
+    held,
+    isLive: (full) => runCleanupUnresolved(full) || runOwnerIsLive(full),
+    isDead: (full) => {
+      if (runCleanupUnresolved(full)) {
+        retained.push(path.basename(full));
+        return false;
+      }
       return runOwnerIsDead(full);
     },
   });
-  const live = held.filter(name => !retained.includes(name));
+  const live = held.filter((name) => !retained.includes(name));
   return [
     sweptLine('previous-run sandboxes', swept, { keep: 0 }),
     ...(live.length ? [`held, their owner is alive: ${live.join(', ')}`] : []),
@@ -205,5 +252,9 @@ export function sweepLiveRuns(dir, { prefix, current }) {
 }
 
 function listOf(dir) {
-  try { return readdirSync(dir); } catch { return []; }
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
 }

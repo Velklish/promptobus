@@ -11,8 +11,12 @@ test('checkWake answers without a channel when a driver declares no wake smoke',
   const shipped = REGISTRY.drivers[fallback];
   REGISTRY.drivers[fallback] = { ...shipped, checkWake: undefined };
   try {
-    assert.deepEqual(await checkWake(undefined, {}),
-      { harness: fallback, endpoint: null, ok: false, error: 'no wake channel declared' });
+    assert.deepEqual(await checkWake(undefined, {}), {
+      harness: fallback,
+      endpoint: null,
+      ok: false,
+      error: 'no wake channel declared',
+    });
   } finally {
     REGISTRY.drivers[fallback] = shipped;
   }

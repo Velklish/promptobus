@@ -38,13 +38,26 @@ import { preflight } from '../lib/model-routing/preflight.js';
 import { listedModels } from '../lib/codex-session.js';
 import { isoStamp, snapshotEntry } from '../lib/model-routing/cache.js';
 import {
-  accountCredits, accountTier, rateLimitSnapshot, rateLimitWindows, reachedResetAt, resetCreditCount,
-  resetIso, unsupportedMethod, windowKind,
+  accountCredits,
+  accountTier,
+  rateLimitSnapshot,
+  rateLimitWindows,
+  reachedResetAt,
+  resetCreditCount,
+  resetIso,
+  unsupportedMethod,
+  windowKind,
 } from '../lib/model-routing/adapter-codex.js';
 import { makeSandbox, resolveToolBin } from './sandbox.mjs';
 import {
-  HARNESS_VERSION, LIMIT_VAR, PROBE_VAR, STUB_RESET_CREDITS, STUB_RESET_PRIMARY, STUB_RESET_SECONDARY,
-  INIT_CAPTURE_VAR, installHarness,
+  HARNESS_VERSION,
+  LIMIT_VAR,
+  PROBE_VAR,
+  STUB_RESET_CREDITS,
+  STUB_RESET_PRIMARY,
+  STUB_RESET_SECONDARY,
+  INIT_CAPTURE_VAR,
+  installHarness,
 } from './harness-codex.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -53,9 +66,9 @@ const SB = makeSandbox('promptobus-adapter-codex-');
 const { home: HARNESS, restore } = await installHarness({ binDir: path.join(SB, 'bin') });
 
 const ajv = new Ajv2020({ strict: false, allErrors: true });
-const validSnapshot = ajv.compile(JSON.parse(readFileSync(
-  path.join(ROOT, 'schemas', 'model-routing', 'snapshot.schema.json'), 'utf8',
-)));
+const validSnapshot = ajv.compile(
+  JSON.parse(readFileSync(path.join(ROOT, 'schemas', 'model-routing', 'snapshot.schema.json'), 'utf8')),
+);
 const validates = (doc) => (validSnapshot(doc) ? true : ajv.errorsText(validSnapshot.errors));
 
 /** The one thing the adapter asks a host for. The version is read from the stub's own `--version`. */
@@ -153,23 +166,37 @@ test('windows keep the harness names and the harness numbers', () => {
     tertiary: { usedPercent: 1 },
   });
   assert.deepEqual(windows, [
-    { id: 'primary', kind: 'session', lengthSec: 18_000, usedPercent: 12, resetAt: '2100-01-01T00:00:00.000Z', scope: null },
+    {
+      id: 'primary',
+      kind: 'session',
+      lengthSec: 18_000,
+      usedPercent: 12,
+      resetAt: '2100-01-01T00:00:00.000Z',
+      scope: null,
+    },
     { id: 'secondary', kind: 'weekly', lengthSec: 604_800, usedPercent: 46, resetAt: null, scope: null },
   ]);
 });
 
 test('a Codex window kind follows its duration even when the slot names disagree', () => {
-  assert.deepEqual(rateLimitWindows({
-    primary: { usedPercent: 12, windowDurationMins: 10080 },
-    secondary: { usedPercent: 46, windowDurationMins: 300 },
-  }).map(({ id, kind, lengthSec }) => ({ id, kind, lengthSec })), [
-    { id: 'primary', kind: 'weekly', lengthSec: 604_800 },
-    { id: 'secondary', kind: 'session', lengthSec: 18_000 },
-  ]);
-  assert.deepEqual(rateLimitWindows({ usedPercent: 12, lengthSec: 604_800 })
-    .map(({ id, kind, lengthSec }) => ({ id, kind, lengthSec })), [
-    { id: 'primary', kind: 'weekly', lengthSec: 604_800 },
-  ]);
+  assert.deepEqual(
+    rateLimitWindows({
+      primary: { usedPercent: 12, windowDurationMins: 10080 },
+      secondary: { usedPercent: 46, windowDurationMins: 300 },
+    }).map(({ id, kind, lengthSec }) => ({ id, kind, lengthSec })),
+    [
+      { id: 'primary', kind: 'weekly', lengthSec: 604_800 },
+      { id: 'secondary', kind: 'session', lengthSec: 18_000 },
+    ],
+  );
+  assert.deepEqual(
+    rateLimitWindows({ usedPercent: 12, lengthSec: 604_800 }).map(({ id, kind, lengthSec }) => ({
+      id,
+      kind,
+      lengthSec,
+    })),
+    [{ id: 'primary', kind: 'weekly', lengthSec: 604_800 }],
+  );
   assert.equal(windowKind('primary', null), 'session');
   assert.equal(windowKind('secondary', null), 'weekly');
 });
@@ -183,19 +210,27 @@ test('a snapshot that names no window is the primary window, and it needs a leng
   // required, because without it there is no pace and the cache projection drops
   // the window on the way to disk — invisibly. So a flat form that names a
   // duration is a window, and one that does not is none.
-  assert.deepEqual(rateLimitWindows({ usedPercent: 100, windowDurationMins: 300, resetsAt: '2099-01-01T00:00:00Z' }),
-    [{ id: 'primary', kind: 'session', lengthSec: 18_000, usedPercent: 100, resetAt: '2099-01-01T00:00:00.000Z', scope: null }]);
+  assert.deepEqual(rateLimitWindows({ usedPercent: 100, windowDurationMins: 300, resetsAt: '2099-01-01T00:00:00Z' }), [
+    {
+      id: 'primary',
+      kind: 'session',
+      lengthSec: 18_000,
+      usedPercent: 100,
+      resetAt: '2099-01-01T00:00:00.000Z',
+      scope: null,
+    },
+  ]);
   assert.deepEqual(rateLimitWindows({ usedPercent: 100, resetsAt: '2099-01-01T00:00:00Z' }), []);
 
   // And the fear that made the flat reading matter is answered elsewhere, which
   // is why dropping a lengthless one costs nothing: the exhaustion's reset comes
   // from `reachedResetAt(snap)`, not from the window list, so a timed limit stays
   // timed and does not turn into the sticky kind.
-  assert.equal(reachedResetAt({ usedPercent: 100, resetsAt: '2099-01-01T00:00:00Z' }),
-    '2099-01-01T00:00:00.000Z');
+  assert.equal(reachedResetAt({ usedPercent: 100, resetsAt: '2099-01-01T00:00:00Z' }), '2099-01-01T00:00:00.000Z');
   // A named window still wins: the flat reading is the fallback, not the rule.
-  assert.deepEqual(rateLimitWindows({ usedPercent: 99, primary: { usedPercent: 12, windowDurationMins: 300 } }),
-    [{ id: 'primary', kind: 'session', lengthSec: 18_000, usedPercent: 12, resetAt: null, scope: null }]);
+  assert.deepEqual(rateLimitWindows({ usedPercent: 99, primary: { usedPercent: 12, windowDurationMins: 300 } }), [
+    { id: 'primary', kind: 'session', lengthSec: 18_000, usedPercent: 12, resetAt: null, scope: null },
+  ]);
 });
 
 test('the reset of an exhaustion is the reset of the window that was reached', () => {
@@ -208,7 +243,7 @@ test('the reset of an exhaustion is the reset of the window that was reached', (
   assert.equal(reachedResetAt({ primary: { usedPercent: 100 } }), null);
 });
 
-test('an unknown method and a refusal to answer are told apart by serde\'s own words', () => {
+test("an unknown method and a refusal to answer are told apart by serde's own words", () => {
   // Both come back as -32600 on codex-cli 0.146.0, so the code cannot separate
   // them: `unknown variant` is a binary WITHOUT the method, and every other
   // refusal of that call is an account nobody is logged into.
@@ -261,7 +296,11 @@ test('a binary the preflight could not resolve is answered with a verdict, not w
   // the host's would be the one thing a person wanted and the one thing that must
   // not travel into the field that reaches disk.
   const verdict = await probe({
-    using: { resolveToolBin: () => { throw new Error('the host blew up'); } },
+    using: {
+      resolveToolBin: () => {
+        throw new Error('the host blew up');
+      },
+    },
   });
   assert.equal(verdict.state, 'unknown');
   assert.equal(verdict.reason, 'probe_failed');
@@ -274,10 +313,22 @@ test('an authenticated account is available, with both windows and the model inv
   assert.equal(verdict.reason, null, verdict.message);
   assert.equal(verdict.version, HARNESS_VERSION);
   assert.deepEqual(names(verdict), ['gpt-5.6-sol', 'gpt-6-astra', 'gpt-5.4-mini']);
-  assert.deepEqual(windowById(verdict, 'primary'),
-    { id: 'primary', kind: 'session', lengthSec: 18_000, usedPercent: 12, resetAt: '2100-01-01T00:00:00.000Z', scope: null });
-  assert.deepEqual(windowById(verdict, 'secondary'),
-    { id: 'secondary', kind: 'weekly', lengthSec: 604_800, usedPercent: 46, resetAt: '2100-01-02T00:00:00.000Z', scope: null });
+  assert.deepEqual(windowById(verdict, 'primary'), {
+    id: 'primary',
+    kind: 'session',
+    lengthSec: 18_000,
+    usedPercent: 12,
+    resetAt: '2100-01-01T00:00:00.000Z',
+    scope: null,
+  });
+  assert.deepEqual(windowById(verdict, 'secondary'), {
+    id: 'secondary',
+    kind: 'weekly',
+    lengthSec: 604_800,
+    usedPercent: 46,
+    resetAt: '2100-01-02T00:00:00.000Z',
+    scope: null,
+  });
   // The one field an `available` verdict may not carry: a reason on `available`
   // is a contract breach, and the preflight turns it into `probe_failed`.
   assert.equal(verdict.reason, null);
@@ -347,12 +398,19 @@ test('credits are two booleans and the balance stops at the adapter', async () =
   // rather than about the plan, and nothing in the package reads a balance. It IS
   // consulted — an account with credits and no `hasCredits` flag still has them —
   // and the number does not travel.
-  assert.deepEqual(accountCredits({ credits: { hasCredits: false, unlimited: false, balance: '0' } }),
-    { available: false, unlimited: false });
-  assert.deepEqual(accountCredits({ credits: { hasCredits: true, unlimited: false, balance: '2' } }),
-    { available: true, unlimited: false });
-  assert.deepEqual(accountCredits({ credits: { hasCredits: false, unlimited: false, balance: '7' } }),
-    { available: true, unlimited: false }, 'a balance with no flag is still credits');
+  assert.deepEqual(accountCredits({ credits: { hasCredits: false, unlimited: false, balance: '0' } }), {
+    available: false,
+    unlimited: false,
+  });
+  assert.deepEqual(accountCredits({ credits: { hasCredits: true, unlimited: false, balance: '2' } }), {
+    available: true,
+    unlimited: false,
+  });
+  assert.deepEqual(
+    accountCredits({ credits: { hasCredits: false, unlimited: false, balance: '7' } }),
+    { available: true, unlimited: false },
+    'a balance with no flag is still credits',
+  );
   assert.deepEqual(accountCredits({ credits: { unlimited: true } }), { available: false, unlimited: true });
   assert.equal(accountCredits({}), null);
 
@@ -512,7 +570,9 @@ test('the probe does not block the event loop, so the preflight budget can still
   // turn. Five is a fifth of what an unloaded run counts here.
   const started = Date.now();
   let ticks = 0;
-  const beat = setInterval(() => { ticks += 1; }, 20);
+  const beat = setInterval(() => {
+    ticks += 1;
+  }, 20);
   const verdict = await probe();
   clearInterval(beat);
   const took = Date.now() - started;
@@ -537,7 +597,10 @@ test('the deadline holds when a grandchild keeps the pipe open, and the pipes ar
   // handle goes within ~50 ms, so the settle is a short timer rather than
   // `setImmediate`. A pipe a grandchild still holds is there for five seconds and
   // no settle hides it.
-  const settled = () => new Promise((r) => { setTimeout(r, 150); });
+  const settled = () =>
+    new Promise((r) => {
+      setTimeout(r, 150);
+    });
   await settled();
   // `PipeWrap` is what libuv calls a child's stdio pipe in this list; a stream
   // destroyed and unref'd leaves none behind, an unread one that a grandchild still
@@ -577,7 +640,10 @@ test('the verdict passes the contract gate and validates as a snapshot entry', a
   let snapshot;
   try {
     snapshot = await preflight({
-      host: routingHost, harnesses: ['codex'], adapterFor: adapterOf, budgetMs: 10_000,
+      host: routingHost,
+      harnesses: ['codex'],
+      adapterFor: adapterOf,
+      budgetMs: 10_000,
     });
   } finally {
     delete process.env[PROBE_VAR];
@@ -627,23 +693,38 @@ test('a Codex window survives the cache projection — kind, length and scope ar
     },
   });
   const windows = rateLimitWindows(snap);
-  assert.deepEqual(windows.map((w) => [w.id, w.kind, w.lengthSec, w.scope]), [
-    ['primary', 'session', 18000, null],
-    ['secondary', 'weekly', 604800, null],
-  ]);
+  assert.deepEqual(
+    windows.map((w) => [w.id, w.kind, w.lengthSec, w.scope]),
+    [
+      ['primary', 'session', 18000, null],
+      ['secondary', 'weekly', 604800, null],
+    ],
+  );
 
   const projected = snapshotEntry({
-    state: 'available', reason: null, message: 'ok', checkedAt: isoStamp(), source: 'probe', windows,
+    state: 'available',
+    reason: null,
+    message: 'ok',
+    checkedAt: isoStamp(),
+    source: 'probe',
+    windows,
   });
-  assert.deepEqual(projected.windows,
+  assert.deepEqual(
+    projected.windows,
     windows.map((w) => ({ ...w, checkedAt: projected.checkedAt, source: 'probe' })),
-    'the projection dropped a window the adapter reported');
+    'the projection dropped a window the adapter reported',
+  );
   assert.equal(validates({ schemaVersion: 2, takenAt: isoStamp(), harnesses: { codex: projected } }), true);
 
   // A window whose length app-server did not state is left out by the adapter
   // rather than given one: without a length there is no pace, and a number
   // invented here would be one the harness never said.
-  assert.deepEqual(rateLimitWindows(rateLimitSnapshot({
-    rateLimits: { primary: { usedPercent: 12, resetsAt: 1788668319 } },
-  })), []);
+  assert.deepEqual(
+    rateLimitWindows(
+      rateLimitSnapshot({
+        rateLimits: { primary: { usedPercent: 12, resetsAt: 1788668319 } },
+      }),
+    ),
+    [],
+  );
 });

@@ -11,8 +11,9 @@ export function readCodexHygiene(file, { read, run } = {}) {
     const code = error?.code ? ` (${error.code})` : '';
     throw new Error(`could not hash ${file}${code}: ${error?.message ?? error}`, { cause: error });
   }
-  const pids = PATTERNS.map((pattern) => processProbe('pgrep', ['-f', pattern], run)
-    .trim().split('\n').filter(Boolean));
+  const pids = PATTERNS.map((pattern) =>
+    processProbe('pgrep', ['-f', pattern], run).trim().split('\n').filter(Boolean),
+  );
   return { sha, pids };
 }
 
@@ -33,7 +34,11 @@ export function checkCodexHygiene(file, before, check, io) {
     if (extra.length) processesClear = false;
     check(`no new ${pattern} processes after the loop`, extra.length === 0, extra.join(' | '));
   }
-  const summary = [`sha config.toml: ${sha}`, ...PATTERNS.map((pattern, index) =>
-    `pgrep ${pattern}: was ${before.pids[index].length}, became ${after.pids[index].length}`)].join('\n');
+  const summary = [
+    `sha config.toml: ${sha}`,
+    ...PATTERNS.map(
+      (pattern, index) => `pgrep ${pattern}: was ${before.pids[index].length}, became ${after.pids[index].length}`,
+    ),
+  ].join('\n');
   return { ok: processesClear && before.sha === after.sha, summary };
 }

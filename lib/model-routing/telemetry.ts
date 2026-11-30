@@ -2,53 +2,129 @@
 // [guides/model-routing.md#participant-telemetry-the-collecting-half](../../docs/guides/model-routing.md#participant-telemetry-the-collecting-half)
 
 import {
-  appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync,
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
   truncateSync,
 } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 
 import {
-  addrDir, addressOf, dismissedOf, isAddress, readHealth, readTranscript, registryOf, roleEntry, routingOf,
-  startedOf, taskDir, telemetrySummary, wardenLogFile,
+  addrDir,
+  addressOf,
+  dismissedOf,
+  isAddress,
+  readHealth,
+  readTranscript,
+  registryOf,
+  roleEntry,
+  routingOf,
+  startedOf,
+  taskDir,
+  telemetrySummary,
+  wardenLogFile,
 } from '../../dist/index.js';
-import {
-  WINDOW_KINDS, WINDOW_TTL_MS, isTimestamp, isoStamp, readSnapshot, scopeOf,
-} from './cache.js';
+import { WINDOW_KINDS, WINDOW_TTL_MS, isTimestamp, isoStamp, readSnapshot, scopeOf } from './cache.js';
 import { warn } from '../util.js';
 import { isRoutedRole } from './catalog.js';
 import { sessionKey } from '../harness-registry.js';
 import { participantOf, readTask, sameStoreHome } from '../store.js';
 
-import type { MessageV1, ParticipantV1, PromptobusHost, RoleRegistry, TaskV1, TelemetryRecord, TelemetryWindow } from '../../dist/index.js';
+import type {
+  MessageV1,
+  ParticipantV1,
+  PromptobusHost,
+  RoleRegistry,
+  TaskV1,
+  TelemetryRecord,
+  TelemetryWindow,
+} from '../../dist/index.js';
 import type { AvailabilityWindow, SnapshotDocument, SnapshotEntry } from './cache.js';
 
 type UnknownRecord = Record<string, unknown>;
-interface ThroughputObservation { outputTokens: number | null; generationDurationSec: number | null; tokensPerSecond: number | null }
+interface ThroughputObservation {
+  outputTokens: number | null;
+  generationDurationSec: number | null;
+  tokensPerSecond: number | null;
+}
 type TokenUsage = NonNullable<TelemetryRecord['tokens']>;
 type TokenTotals = Omit<TokenUsage, 'reason'>;
-interface TokenLogIdentity { sessionId?: unknown; path?: unknown }
-interface TokenBounds { from: number | null; until: number | null }
-interface Tally { turns: number; reviewRounds: number; questions: number; resultCount: number; lastResultAt: string | null }
-interface TimingState { idleSec: number; idleSamples: number; deliveryLatencySec: number; deliverySamples: number }
-interface RoutingReading { step?: string; role?: string; windows?: unknown[]; tupleId?: unknown; strategy?: unknown; strategySource?: unknown }
+interface TokenLogIdentity {
+  sessionId?: unknown;
+  path?: unknown;
+}
+interface TokenBounds {
+  from: number | null;
+  until: number | null;
+}
+interface Tally {
+  turns: number;
+  reviewRounds: number;
+  questions: number;
+  resultCount: number;
+  lastResultAt: string | null;
+}
+interface TimingState {
+  idleSec: number;
+  idleSamples: number;
+  deliveryLatencySec: number;
+  deliverySamples: number;
+}
+interface RoutingReading {
+  step?: string;
+  role?: string;
+  windows?: unknown[];
+  tupleId?: unknown;
+  strategy?: unknown;
+  strategySource?: unknown;
+}
 interface GenerationInput {
-  harness?: string; model?: unknown; effort?: unknown; from?: unknown; until?: string;
-  tupleId?: unknown; strategy?: unknown; strategySource?: unknown; sessionId?: unknown;
-  tokenLog?: TokenLogIdentity; tokenLogHistory?: TokenLogIdentity[];
+  harness?: string;
+  model?: unknown;
+  effort?: unknown;
+  from?: unknown;
+  until?: string;
+  tupleId?: unknown;
+  strategy?: unknown;
+  strategySource?: unknown;
+  sessionId?: unknown;
+  tokenLog?: TokenLogIdentity;
+  tokenLogHistory?: TokenLogIdentity[];
 }
 interface SessionLogRow {
-  type?: unknown; sessionId?: unknown; timestamp?: unknown;
+  type?: unknown;
+  sessionId?: unknown;
+  timestamp?: unknown;
   message?: { role?: unknown; id?: unknown; usage?: UnknownRecord };
   payload?: { id?: unknown; type?: unknown; info?: { total_token_usage?: UnknownRecord } };
 }
-interface TelemetryOptions { at?: number; snapshot?: SnapshotDocument | null; throughput?: Map<string, ThroughputObservation> | null }
+interface TelemetryOptions {
+  at?: number;
+  snapshot?: SnapshotDocument | null;
+  throughput?: Map<string, ThroughputObservation> | null;
+}
 interface CollectedRecord extends TelemetryRecord {
-  schemaVersion: number; recordedAt: string; step: string; effort: string | null; tuple: string | null;
-  strategy: string | null; strategySource: string | null; spawnedAt: string | null;
-  lastResultAt: string | null; endedAt: string; throughput: ThroughputObservation | null;
-  idleSamples: number; deliverySamples: number; windows: TelemetryWindow[];
-  concurrentParticipants: number | null; dismissedBeforeDone: boolean;
+  schemaVersion: number;
+  recordedAt: string;
+  step: string;
+  effort: string | null;
+  tuple: string | null;
+  strategy: string | null;
+  strategySource: string | null;
+  spawnedAt: string | null;
+  lastResultAt: string | null;
+  endedAt: string;
+  throughput: ThroughputObservation | null;
+  idleSamples: number;
+  deliverySamples: number;
+  windows: TelemetryWindow[];
+  concurrentParticipants: number | null;
+  dismissedBeforeDone: boolean;
 }
 
 // The role-summary algorithm has one home, `src/telemetry.ts`; re-exported for the same
@@ -91,24 +167,21 @@ export function throughputObservationOf(raw: unknown): ThroughputObservation | n
 
   const outputValue = field(source, ['outputTokens', 'output_tokens']);
   const outputNumber = numeric(outputValue);
-  const outputTokens = outputNumber !== null && Number.isSafeInteger(outputNumber) && outputNumber >= 0
-    ? outputNumber : null;
+  const outputTokens =
+    outputNumber !== null && Number.isSafeInteger(outputNumber) && outputNumber >= 0 ? outputNumber : null;
 
-  const durationValue = field(source, [
-    'generationDurationSec', 'generation_duration_sec',
-  ]);
-  const durationMsValue = field(source, [
-    'generationDurationMs', 'generation_duration_ms',
-  ]);
+  const durationValue = field(source, ['generationDurationSec', 'generation_duration_sec']);
+  const durationMsValue = field(source, ['generationDurationMs', 'generation_duration_ms']);
   const durationNumber = numeric(durationValue);
   const durationMs = numeric(durationMsValue);
-  const generationDurationSec = durationNumber !== null && durationNumber > 0
-    ? durationNumber
-    : durationMs !== null && durationMs > 0 ? durationMs / 1000 : null;
+  const generationDurationSec =
+    durationNumber !== null && durationNumber > 0
+      ? durationNumber
+      : durationMs !== null && durationMs > 0
+        ? durationMs / 1000
+        : null;
 
-  const rateNumber = numeric(field(source, [
-    'tokensPerSecond', 'tokens_per_second',
-  ]));
+  const rateNumber = numeric(field(source, ['tokensPerSecond', 'tokens_per_second']));
   const tokensPerSecond = rateNumber !== null && rateNumber > 0 ? rateNumber : null;
 
   if (outputTokens === null && generationDurationSec === null && tokensPerSecond === null) return null;
@@ -154,7 +227,9 @@ export function clearThroughputSidecar(home: string, task: string, address: stri
     return true;
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
-      warn(`${file}: could not clear throughput sidecar (${(e as Error).message}) — lift continues without telemetry reset`);
+      warn(
+        `${file}: could not clear throughput sidecar (${(e as Error).message}) — lift continues without telemetry reset`,
+      );
     }
     return false;
   }
@@ -203,14 +278,16 @@ export function readThroughputSidecar(home: string, task: string, address: strin
     }
   }
   if (!outputSamples && !pairSamples && !rateWeight) return null;
-  const pairRate = pairSamples && pairDurationSec > 0
-    ? pairTokens / pairDurationSec : null;
+  const pairRate = pairSamples && pairDurationSec > 0 ? pairTokens / pairDurationSec : null;
   return {
     outputTokens: outputSamples ? outputTokens : null,
     generationDurationSec: pairSamples ? pairDurationSec : null,
-    tokensPerSecond: pairRate !== null && Number.isFinite(pairRate) && pairRate > 0
-      ? null
-      : rateWeight ? weightedRate / rateWeight : null,
+    tokensPerSecond:
+      pairRate !== null && Number.isFinite(pairRate) && pairRate > 0
+        ? null
+        : rateWeight
+          ? weightedRate / rateWeight
+          : null,
   };
 }
 
@@ -241,7 +318,8 @@ function elapsedSec(from: unknown, to: unknown) {
 // Session paths stay in the private journal; only counts and reason codes reach telemetry.
 export function sessionLogOf(host: PromptobusHost, home: string, task: string, participant: ParticipantV1) {
   const metadata = participant?.metadata ?? {};
-  const sessionId = ownText(metadata.sessionId) ?? (participant.role === 'orchestrator' ? ownText(metadata.owner) : null);
+  const sessionId =
+    ownText(metadata.sessionId) ?? (participant.role === 'orchestrator' ? ownText(metadata.owner) : null);
   if (!sessionId) return null;
   const address = addressOf(participant)!;
   const transcript = readTranscript(home, task, address);
@@ -253,21 +331,42 @@ export function sessionLogOf(host: PromptobusHost, home: string, task: string, p
     const stateHome = host.harnessStateHome('codex');
     if (!stateHome) return null;
     const file = path.join(stateHome, 'sessions', `${sessionKey(participant.sessionRef)}.json`);
-    const record: { ref?: unknown; threadId?: unknown; home?: unknown; rolloutPath?: unknown; task?: unknown; address?: unknown } = JSON.parse(readFileSync(file, 'utf8'));
-    if (record.ref !== participant.sessionRef || record.threadId !== sessionId
-      || !sameStoreHome(record.home, home)
-      || typeof record.rolloutPath !== 'string' || !path.isAbsolute(record.rolloutPath)) return null;
+    const record: {
+      ref?: unknown;
+      threadId?: unknown;
+      home?: unknown;
+      rolloutPath?: unknown;
+      task?: unknown;
+      address?: unknown;
+    } = JSON.parse(readFileSync(file, 'utf8'));
+    if (
+      record.ref !== participant.sessionRef ||
+      record.threadId !== sessionId ||
+      !sameStoreHome(record.home, home) ||
+      typeof record.rolloutPath !== 'string' ||
+      !path.isAbsolute(record.rolloutPath)
+    )
+      return null;
     if (record.task !== task || record.address !== address) {
       if (participant.role !== 'teamlead' || !ownText(metadata.childTask)) return null;
       const rootLead = participantOf(readTask(home, task), address);
       const child = readTask(home, metadata.childTask as string);
       const owner = participantOf(child, 'orchestrator');
-      if (rootLead?.id !== participant.id || rootLead!.harness !== participant.harness
-        || rootLead!.sessionRef !== participant.sessionRef || rootLead!.metadata.sessionId !== sessionId
-        || rootLead!.metadata.childTask !== child.id || child.parent !== task
-        || owner?.harness !== participant.harness || owner!.sessionRef !== participant.sessionRef
-        || owner!.metadata.owner !== sessionId || owner!.metadata.sessionId !== sessionId
-        || record.task !== child.id || record.address !== 'orchestrator') return null;
+      if (
+        rootLead?.id !== participant.id ||
+        rootLead!.harness !== participant.harness ||
+        rootLead!.sessionRef !== participant.sessionRef ||
+        rootLead!.metadata.sessionId !== sessionId ||
+        rootLead!.metadata.childTask !== child.id ||
+        child.parent !== task ||
+        owner?.harness !== participant.harness ||
+        owner!.sessionRef !== participant.sessionRef ||
+        owner!.metadata.owner !== sessionId ||
+        owner!.metadata.sessionId !== sessionId ||
+        record.task !== child.id ||
+        record.address !== 'orchestrator'
+      )
+        return null;
     }
     return { sessionId, path: record.rolloutPath };
   } catch {
@@ -286,13 +385,21 @@ function uniqueTokenLogs(identities: readonly (TokenLogIdentity | null | undefin
   return [...bySession.values()];
 }
 
-export function tokenLogHistoryOf(host: PromptobusHost, home: string, task: string, participant: ParticipantV1 | null | undefined) {
+export function tokenLogHistoryOf(
+  host: PromptobusHost,
+  home: string,
+  task: string,
+  participant: ParticipantV1 | null | undefined,
+) {
   if (!participant) return [];
   const metadata = participant.metadata ?? {};
-  const previous = Array.isArray(metadata.tokenLogHistory) ? metadata.tokenLogHistory as TokenLogIdentity[] : [];
+  const previous = Array.isArray(metadata.tokenLogHistory) ? (metadata.tokenLogHistory as TokenLogIdentity[]) : [];
   const identity = sessionLogOf(host, home, task, participant);
   const current = identity ?? { sessionId: ownText(metadata.sessionId) ?? ownText(metadata.owner), path: null };
-  return uniqueTokenLogs([...previous, ...(metadata.pending === true && !identity && !current.sessionId ? [] : [current])]);
+  return uniqueTokenLogs([
+    ...previous,
+    ...(metadata.pending === true && !identity && !current.sessionId ? [] : [current]),
+  ]);
 }
 
 function absentTokens(reason: string): TokenUsage {
@@ -300,12 +407,11 @@ function absentTokens(reason: string): TokenUsage {
 }
 
 function tokenNumber(value: unknown): number | null {
-  return Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : null;
+  return Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : null;
 }
 
 function inside(at: number | null, bounds: TokenBounds) {
-  return at !== null && (bounds.from === null || at >= bounds.from)
-    && (bounds.until === null || at < bounds.until);
+  return at !== null && (bounds.from === null || at >= bounds.from) && (bounds.until === null || at < bounds.until);
 }
 
 function firstTokenBoundary(meta: TaskV1, started: unknown) {
@@ -328,8 +434,12 @@ function claudeTokens(lines: SessionLogRow[], sessionId: string, bounds: TokenBo
   }
   const relevant = [...messages.values()].filter((row) => inside(row.at, bounds));
   if (!relevant.length) return absentTokens('usage_not_reported');
-  const fields = { input: 'input_tokens', cacheRead: 'cache_read_input_tokens',
-    cacheWrite: 'cache_creation_input_tokens', output: 'output_tokens' };
+  const fields = {
+    input: 'input_tokens',
+    cacheRead: 'cache_read_input_tokens',
+    cacheWrite: 'cache_creation_input_tokens',
+    output: 'output_tokens',
+  };
   const out = {} as TokenTotals;
   for (const [key, fieldName] of Object.entries(fields)) {
     const values = relevant.map((row) => tokenNumber(row.usage?.[fieldName]));
@@ -345,7 +455,9 @@ function codexTokens(lines: SessionLogRow[], sessionId: string, bounds: TokenBou
     return absentTokens('session_identity_mismatch');
   }
   const fields = ['input_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'output_tokens'];
-  let baseline: Record<string, number | null> | null = null, latest: Record<string, number | null> | null = null, previous: Record<string, number | null> | null = null;
+  let baseline: Record<string, number | null> | null = null,
+    latest: Record<string, number | null> | null = null,
+    previous: Record<string, number | null> | null = null;
   for (const row of lines) {
     if (row.type !== 'event_msg' || row.payload?.type !== 'token_count' || !row.payload.info) continue;
     const at = timeMs(row.timestamp);
@@ -353,28 +465,45 @@ function codexTokens(lines: SessionLogRow[], sessionId: string, bounds: TokenBou
     if (bounds.until !== null && at >= bounds.until) continue;
     const raw = row.payload.info.total_token_usage;
     const current = Object.fromEntries(fields.map((key) => [key, tokenNumber(raw?.[key])]));
-    if (previous && fields.some((key) => current[key] !== null && previous![key] !== null
-      && current[key]! < previous![key]!)) return absentTokens('cumulative_usage_reset');
+    if (
+      previous &&
+      fields.some((key) => current[key] !== null && previous![key] !== null && current[key]! < previous![key]!)
+    )
+      return absentTokens('cumulative_usage_reset');
     previous = current;
     if (bounds.from !== null && at < bounds.from) baseline = current;
     else latest = current;
   }
   if (!latest) return absentTokens('usage_not_reported');
-  if (!baseline && bounds.from !== null
-    && !identities.some((row) => timeMs(row.timestamp) !== null && timeMs(row.timestamp)! >= bounds.from!)) {
+  if (
+    !baseline &&
+    bounds.from !== null &&
+    !identities.some((row) => timeMs(row.timestamp) !== null && timeMs(row.timestamp)! >= bounds.from!)
+  ) {
     return absentTokens('generation_baseline_unavailable');
   }
-  const delta = (key: string) => latest![key] === null || (baseline && baseline[key] === null)
-    ? null : tokenNumber(latest![key]! - (baseline?.[key] ?? 0));
-  const totalInput = delta('input_tokens'), cacheRead = delta('cached_input_tokens');
-  const cacheWrite = delta('cache_write_input_tokens'), output = delta('output_tokens');
-  const input = totalInput === null || cacheRead === null || cacheWrite === null ? null
-    : tokenNumber(totalInput - cacheRead - cacheWrite);
+  const delta = (key: string) =>
+    latest![key] === null || (baseline && baseline[key] === null)
+      ? null
+      : tokenNumber(latest![key]! - (baseline?.[key] ?? 0));
+  const totalInput = delta('input_tokens'),
+    cacheRead = delta('cached_input_tokens');
+  const cacheWrite = delta('cache_write_input_tokens'),
+    output = delta('output_tokens');
+  const input =
+    totalInput === null || cacheRead === null || cacheWrite === null
+      ? null
+      : tokenNumber(totalInput - cacheRead - cacheWrite);
   const out = { input, cacheRead, cacheWrite, output };
   return { ...out, reason: Object.values(out).includes(null) ? 'usage_fields_unavailable' : null };
 }
 
-function logTokens(harness: string, identity: TokenLogIdentity | null | undefined, bounds: TokenBounds, observation: ThroughputObservation | null = null): TokenUsage {
+function logTokens(
+  harness: string,
+  identity: TokenLogIdentity | null | undefined,
+  bounds: TokenBounds,
+  observation: ThroughputObservation | null = null,
+): TokenUsage {
   if (harness === 'cursor') {
     return { ...absentTokens('input_cache_usage_not_reported'), output: observation?.outputTokens ?? null };
   }
@@ -384,33 +513,56 @@ function logTokens(harness: string, identity: TokenLogIdentity | null | undefine
   }
   let lines: SessionLogRow[];
   try {
-    lines = readFileSync(identity.path, 'utf8').split('\n').filter((line) => line.trim()).map((line) => JSON.parse(line));
-    if (lines.some((row) => !row || typeof row !== 'object' || Array.isArray(row))) return absentTokens('session_log_invalid');
+    lines = readFileSync(identity.path, 'utf8')
+      .split('\n')
+      .filter((line) => line.trim())
+      .map((line) => JSON.parse(line));
+    if (lines.some((row) => !row || typeof row !== 'object' || Array.isArray(row)))
+      return absentTokens('session_log_invalid');
   } catch (error) {
     return absentTokens(error instanceof SyntaxError ? 'session_log_invalid' : 'session_log_unavailable');
   }
-  return harness === 'claude' ? claudeTokens(lines, identity.sessionId as string, bounds)
+  return harness === 'claude'
+    ? claudeTokens(lines, identity.sessionId as string, bounds)
     : codexTokens(lines, identity.sessionId as string, bounds);
 }
 
-function sessionTokens(harness: string, identities: TokenLogIdentity | readonly TokenLogIdentity[] | null | undefined, bounds: TokenBounds, observation: ThroughputObservation | null = null): TokenUsage {
+function sessionTokens(
+  harness: string,
+  identities: TokenLogIdentity | readonly TokenLogIdentity[] | null | undefined,
+  bounds: TokenBounds,
+  observation: ThroughputObservation | null = null,
+): TokenUsage {
   if (harness === 'cursor' || !['claude', 'codex'].includes(harness)) {
     return logTokens(harness, null, bounds, observation);
   }
   if (bounds.from === null) return absentTokens('generation_boundary_unavailable');
-  const logs = uniqueTokenLogs(Array.isArray(identities) ? identities : [identities as TokenLogIdentity | null | undefined]);
+  const logs = uniqueTokenLogs(
+    Array.isArray(identities) ? identities : [identities as TokenLogIdentity | null | undefined],
+  );
   if (!logs.length) return absentTokens('session_log_unavailable');
   const readings = logs.map((identity) => logTokens(harness, identity, bounds));
   const out = {} as TokenTotals;
   for (const key of ['input', 'cacheRead', 'cacheWrite', 'output'] as const) {
-    out[key] = readings.some((row) => row[key] === null) ? null
+    out[key] = readings.some((row) => row[key] === null)
+      ? null
       : tokenNumber(readings.reduce((sum, row) => sum + row[key]!, 0));
   }
-  return { ...out, reason: readings.find((row) => row.reason)?.reason
-    ?? (Object.values(out).includes(null) ? 'usage_fields_unavailable' : null) };
+  return {
+    ...out,
+    reason:
+      readings.find((row) => row.reason)?.reason ??
+      (Object.values(out).includes(null) ? 'usage_fields_unavailable' : null),
+  };
 }
 
-function addTimingSample(state: TimingState, fieldName: keyof TimingState, samplesName: keyof TimingState, from: unknown, to: unknown) {
+function addTimingSample(
+  state: TimingState,
+  fieldName: keyof TimingState,
+  samplesName: keyof TimingState,
+  from: unknown,
+  to: unknown,
+) {
   const seconds = elapsedSec(from, to);
   if (seconds === null) return;
   state[fieldName] += seconds;
@@ -433,8 +585,8 @@ function canonicalMessageTimes(home: string, id: string, participantId: string, 
     } catch {
       continue;
     }
-    if (!Array.isArray(message?.recipients)
-      || !message.recipients.some((to) => to === participantId || to === address)) continue;
+    if (!Array.isArray(message?.recipients) || !message.recipients.some((to) => to === participantId || to === address))
+      continue;
     const at = timeMs(message.ts);
     if (at !== null) times.push(at);
   }
@@ -462,17 +614,32 @@ function wardenDeliveryEvents(home: string, id: string, address: string) {
   return events.sort((a, b) => a.at - b.at);
 }
 
-function timingFor(home: string, id: string, address: string, participantId: string, at: number, since: string | null = null) {
+function timingFor(
+  home: string,
+  id: string,
+  address: string,
+  participantId: string,
+  at: number,
+  since: string | null = null,
+) {
   const state = {
-    idleSec: 0, idleSamples: 0, deliveryLatencySec: 0, deliverySamples: 0,
+    idleSec: 0,
+    idleSamples: 0,
+    deliveryLatencySec: 0,
+    deliverySamples: 0,
   };
   const closeAt = timeMs(at) ?? Infinity;
   const openAt = timeMs(since) ?? -Infinity;
-  const messages = canonicalMessageTimes(home, id, participantId, address)
-    .filter((messageAt) => messageAt >= openAt && messageAt <= closeAt);
-  const events = wardenDeliveryEvents(home, id, address)
-    .filter((event) => event.at >= openAt && event.at <= closeAt);
-  const mark = (readHealth(home, id)?.[address] ?? {}) as { knockedAt?: unknown; deliveredAt?: unknown; since?: unknown; unread?: unknown };
+  const messages = canonicalMessageTimes(home, id, participantId, address).filter(
+    (messageAt) => messageAt >= openAt && messageAt <= closeAt,
+  );
+  const events = wardenDeliveryEvents(home, id, address).filter((event) => event.at >= openAt && event.at <= closeAt);
+  const mark = (readHealth(home, id)?.[address] ?? {}) as {
+    knockedAt?: unknown;
+    deliveredAt?: unknown;
+    since?: unknown;
+    unread?: unknown;
+  };
   const beforeClose = (value: unknown) => {
     const stamp = timeMs(value);
     return stamp !== null && stamp >= openAt && stamp <= closeAt ? stamp : null;
@@ -508,9 +675,7 @@ function timingFor(home: string, id: string, address: string, participantId: str
       knockAt = null;
     }
     while (messageIndex < messages.length && messages[messageIndex] <= healthDeliveredAt) {
-      addTimingSample(
-        state, 'deliveryLatencySec', 'deliverySamples', messages[messageIndex], healthDeliveredAt,
-      );
+      addTimingSample(state, 'deliveryLatencySec', 'deliverySamples', messages[messageIndex], healthDeliveredAt);
       messageIndex += 1;
     }
     deliveredAt = healthDeliveredAt;
@@ -547,14 +712,24 @@ export function taskHash(id: unknown) {
 /** One window of the record, or `null`. The projection drops rather than repairs, exactly as
  * the cache's does: a number invented here would read as a measurement. */
 function windowOf(raw: unknown, endOf: (id: string) => number | null): TelemetryWindow | null {
-  const id = typeof (raw as Partial<AvailabilityWindow> | null | undefined)?.id === 'string' ? (raw as AvailabilityWindow).id.trim() : '';
-  const at = typeof (raw as Partial<AvailabilityWindow> | null | undefined)?.usedPercent === 'number' ? (raw as AvailabilityWindow).usedPercent! : NaN;
+  const id =
+    typeof (raw as Partial<AvailabilityWindow> | null | undefined)?.id === 'string'
+      ? (raw as AvailabilityWindow).id.trim()
+      : '';
+  const at =
+    typeof (raw as Partial<AvailabilityWindow> | null | undefined)?.usedPercent === 'number'
+      ? (raw as AvailabilityWindow).usedPercent!
+      : NaN;
   if (!id || !WINDOW_KINDS.includes((raw as AvailabilityWindow | null | undefined)?.kind as string)) return null;
   if (!Number.isFinite(at) || at < 0 || at > 100) return null;
   const scope = scopeOf((raw as AvailabilityWindow).scope);
   if (scope === undefined) return null;
   return {
-    id, kind: (raw as AvailabilityWindow).kind, scope, usedPercentAtSpawn: at, usedPercentAtEnd: endOf(id),
+    id,
+    kind: (raw as AvailabilityWindow).kind,
+    scope,
+    usedPercentAtSpawn: at,
+    usedPercentAtEnd: endOf(id),
   };
 }
 
@@ -565,7 +740,11 @@ function telemetryEntryFresh(entry: SnapshotEntry | null | undefined, at: number
   return Number.isFinite(checked) && checked + WINDOW_TTL_MS > at;
 }
 
-function telemetryWindowFresh(window: AvailabilityWindow | null | undefined, entry: SnapshotEntry | null | undefined, at: number) {
+function telemetryWindowFresh(
+  window: AvailabilityWindow | null | undefined,
+  entry: SnapshotEntry | null | undefined,
+  at: number,
+) {
   const checked = Date.parse((window?.checkedAt ?? entry?.checkedAt) as string);
   return Number.isFinite(checked) && checked + WINDOW_TTL_MS > at;
 }
@@ -577,20 +756,31 @@ function snapshotEntryOf(host: PromptobusHost, harness: string, snapshot: Snapsh
 
 /** The end-of-run reading of a harness's windows, by id, and only within the window TTL.
  * Deliberately not `entryLive`: a held exhaustion is not a fresh percentage for a delta. */
-function endReader(host: PromptobusHost, harness: string, at: number, snapshot: SnapshotDocument | null = null): (id: string) => number | null {
+function endReader(
+  host: PromptobusHost,
+  harness: string,
+  at: number,
+  snapshot: SnapshotDocument | null = null,
+): (id: string) => number | null {
   const entry = snapshotEntryOf(host, harness, snapshot);
   if (!telemetryEntryFresh(entry, at)) return () => null;
   const byId = new Map<string, number>();
   for (const w of Array.isArray(entry!.windows) ? entry!.windows : []) {
-    if (typeof w?.id === 'string' && typeof w.usedPercent === 'number'
-      && telemetryWindowFresh(w, entry, at)) byId.set(w.id, w.usedPercent);
+    if (typeof w?.id === 'string' && typeof w.usedPercent === 'number' && telemetryWindowFresh(w, entry, at))
+      byId.set(w.id, w.usedPercent);
   }
   return (id) => (byId.has(id) ? byId.get(id)! : null);
 }
 
 /** Which spawn-window readings are missing, and whether the reason is harness-wide: a fresh
  * entry reports each id, an absent, stale or held one cannot distinguish its windows. */
-export function endReadingStatus(host: PromptobusHost, harness: string, windowIds: readonly string[], at: number, snapshot: SnapshotDocument | null = null) {
+export function endReadingStatus(
+  host: PromptobusHost,
+  harness: string,
+  windowIds: readonly string[],
+  at: number,
+  snapshot: SnapshotDocument | null = null,
+) {
   const entry = snapshotEntryOf(host, harness, snapshot);
   const ids = [...new Set(windowIds)];
   if (!telemetryEntryFresh(entry, at)) {
@@ -600,10 +790,16 @@ export function endReadingStatus(host: PromptobusHost, harness: string, windowId
       harness: true,
     };
   }
-  const readings = new Set((Array.isArray(entry!.windows) ? entry!.windows : [])
-    .filter((window) => typeof window?.id === 'string' && typeof window.usedPercent === 'number'
-      && telemetryWindowFresh(window, entry, at))
-    .map((window) => window.id));
+  const readings = new Set(
+    (Array.isArray(entry!.windows) ? entry!.windows : [])
+      .filter(
+        (window) =>
+          typeof window?.id === 'string' &&
+          typeof window.usedPercent === 'number' &&
+          telemetryWindowFresh(window, entry, at),
+      )
+      .map((window) => window.id),
+  );
   const missing = ids.filter((id) => !readings.has(id));
   if (!missing.length) return { missing: [], reason: null, harness: false };
   const held = entry!.source === 'cache' && entry!.state === 'exhausted' && !entry!.resetAt;
@@ -622,7 +818,11 @@ export function tallies(home: string, id: string, window: Partial<TokenBounds> |
   const of = (who: string) => {
     if (!out.has(who)) {
       out.set(who, {
-        turns: 0, reviewRounds: 0, questions: 0, resultCount: 0, lastResultAt: null,
+        turns: 0,
+        reviewRounds: 0,
+        questions: 0,
+        resultCount: 0,
+        lastResultAt: null,
       });
     }
     return out.get(who)!;
@@ -657,8 +857,10 @@ export function tallies(home: string, id: string, window: Partial<TokenBounds> |
       if (type === 'question') sent.questions += 1;
       if (type === 'result') {
         sent.resultCount += 1;
-        if (isTimestamp(msg.ts)
-          && (sent.lastResultAt === null || Date.parse(msg.ts) >= Date.parse(sent.lastResultAt))) {
+        if (
+          isTimestamp(msg.ts) &&
+          (sent.lastResultAt === null || Date.parse(msg.ts) >= Date.parse(sent.lastResultAt))
+        ) {
           sent.lastResultAt = isoStamp(msg.ts);
         }
       }
@@ -680,8 +882,8 @@ function lifted(p: ParticipantV1, registry: RoleRegistry | null = null) {
   }
   const entry = registry ? roleEntry(registry, p?.role) : null;
   const routing = routingOf(p) as RoutingReading | null;
-  const routed = entry?.routed || isRoutedRole(p?.role)
-    || (routing?.step === p?.role && isRoutedRole(routing?.role as string));
+  const routed =
+    entry?.routed || isRoutedRole(p?.role) || (routing?.step === p?.role && isRoutedRole(routing?.role as string));
   if (!routed) return false;
   return typeof p.metadata?.model === 'string' && Boolean(p.metadata.model.trim());
 }
@@ -696,18 +898,26 @@ function windowIdsOf(p: ParticipantV1) {
 
 /** Recorded harnesses whose rows carry windows and can therefore have an end reading. */
 export function telemetryWindowHarnesses(meta: TaskV1 | null | undefined) {
-  return [...new Set((meta?.participants ?? [])
-    .filter((p) => addressOf(p) && lifted(p))
-    .filter((p) => windowIdsOf(p).length)
-    .map((p) => p.harness)
-    .filter((harness) => typeof harness === 'string' && harness))];
+  return [
+    ...new Set(
+      (meta?.participants ?? [])
+        .filter((p) => addressOf(p) && lifted(p))
+        .filter((p) => windowIdsOf(p).length)
+        .map((p) => p.harness)
+        .filter((harness) => typeof harness === 'string' && harness),
+    ),
+  ];
 }
 
 /** Spawn-window ids recorded for one harness, in their first-seen order. */
 export function telemetryWindowIds(meta: TaskV1 | null | undefined, harness: string) {
-  return [...new Set((meta?.participants ?? [])
-    .filter((p) => addressOf(p) && lifted(p) && p.harness === harness)
-    .flatMap((p) => windowIdsOf(p)))];
+  return [
+    ...new Set(
+      (meta?.participants ?? [])
+        .filter((p) => addressOf(p) && lifted(p) && p.harness === harness)
+        .flatMap((p) => windowIdsOf(p)),
+    ),
+  ];
 }
 
 /** The moment a participant's own run ended: its last result, its dismissal, or the task close.
@@ -720,7 +930,12 @@ function endOf(p: ParticipantV1, closedAt: string, lastResultAt: string | null) 
 
 /** How many other participants were live on the same harness at this one's spawn. It is why a
  * window delta belongs to the RUN: dividing it is the reader's decision, not this file's. */
-function concurrentAt(participants: ParticipantV1[], self: ParticipantV1, spawnedAt: string | null, registry: RoleRegistry) {
+function concurrentAt(
+  participants: ParticipantV1[],
+  self: ParticipantV1,
+  spawnedAt: string | null,
+  registry: RoleRegistry,
+) {
   if (!spawnedAt) return null;
   const at = Date.parse(spawnedAt);
   let n = 0;
@@ -749,7 +964,7 @@ function ownText(value: unknown) {
 
 // Closed reviewer generations. The open one is the participant record itself.
 function priorHarnessGenerations(p: ParticipantV1) {
-  const history = Array.isArray(p.metadata?.harnessHistory) ? p.metadata.harnessHistory as GenerationInput[] : [];
+  const history = Array.isArray(p.metadata?.harnessHistory) ? (p.metadata.harnessHistory as GenerationInput[]) : [];
   return history
     .filter((row) => row && typeof row.harness === 'string' && row.harness && isTimestamp(row.until))
     .map((row) => ({
@@ -780,9 +995,12 @@ export function historyCountWindow(history: readonly { until?: string }[], index
 
 /** The records this task's participants leave behind, in journal order; an unrouted `--model`
  * pick gets one too. Every field is copied BY NAME — a spread would carry `metadata` out. */
-export function telemetryRecords(host: PromptobusHost, home: string, meta: TaskV1, {
-  at = Date.now(), snapshot = null, throughput = null,
-}: TelemetryOptions = {}) {
+export function telemetryRecords(
+  host: PromptobusHost,
+  home: string,
+  meta: TaskV1,
+  { at = Date.now(), snapshot = null, throughput = null }: TelemetryOptions = {},
+) {
   const participants = (meta?.participants ?? []).filter((p) => addressOf(p));
   const recordedAt = isoStamp(at);
   const task = taskHash(meta.id);
@@ -793,10 +1011,13 @@ export function telemetryRecords(host: PromptobusHost, home: string, meta: TaskV
   for (const p of participants) {
     if (!lifted(p, registry)) continue;
     const savedRouting = routingOf(p) as RoutingReading | null;
-    const savedRole = (savedRouting?.step ?? savedRouting?.role) === p.role
-      && isRoutedRole(savedRouting?.role as string) ? savedRouting!.role : null;
-    const catalogRole = ['teamlead', 'orchestrator'].includes(p.role) ? p.role
-      : savedRole ?? roleEntry(registry, p.role)?.catalogRole ?? p.role;
+    const savedRole =
+      (savedRouting?.step ?? savedRouting?.role) === p.role && isRoutedRole(savedRouting?.role as string)
+        ? savedRouting!.role
+        : null;
+    const catalogRole = ['teamlead', 'orchestrator'].includes(p.role)
+      ? p.role
+      : (savedRole ?? roleEntry(registry, p.role)?.catalogRole ?? p.role);
     const closed = priorHarnessGenerations(p);
     for (let i = 0; i < closed.length; i++) {
       const gen = closed[i];
@@ -830,8 +1051,10 @@ export function telemetryRecords(host: PromptobusHost, home: string, meta: TaskV
         endedAt: ended,
         durationSec: seconds === null ? null : Math.max(0, seconds),
         throughput: null,
-        tokens: sessionTokens(gen.harness, gen.tokenLogHistory ?? gen.tokenLog,
-          { from: bounds.from ?? firstTokenBoundary(meta, gen.from), until: bounds.until }),
+        tokens: sessionTokens(gen.harness, gen.tokenLogHistory ?? gen.tokenLog, {
+          from: bounds.from ?? firstTokenBoundary(meta, gen.from),
+          until: bounds.until,
+        }),
         idleSec: null,
         idleSamples: 0,
         deliveryLatencySec: null,
@@ -847,12 +1070,15 @@ export function telemetryRecords(host: PromptobusHost, home: string, meta: TaskV
     }
     const model = ownText(p.metadata.model);
     const routing = (routingOf(p) as RoutingReading | null) ?? {};
-    const spawnedAt = isTimestamp(startedOf(p)) ? isoStamp(startedOf(p))
-      : p.role === 'orchestrator' && isTimestamp(meta.created) ? isoStamp(meta.created) : null;
+    const spawnedAt = isTimestamp(startedOf(p))
+      ? isoStamp(startedOf(p))
+      : p.role === 'orchestrator' && isTimestamp(meta.created)
+        ? isoStamp(meta.created)
+        : null;
     const tally = closed.length
       ? (tallies(home, meta.id, {
-        from: Date.parse(closed[closed.length - 1].until),
-      }).get(p.id) ?? emptyTally())
+          from: Date.parse(closed[closed.length - 1].until),
+        }).get(p.id) ?? emptyTally())
       : (counts.get(p.id) ?? emptyTally());
     const ended = endOf(p, recordedAt, tally.lastResultAt);
     const seconds = spawnedAt ? Math.round((Date.parse(ended) - Date.parse(spawnedAt)) / 1000) : null;
@@ -876,18 +1102,22 @@ export function telemetryRecords(host: PromptobusHost, home: string, meta: TaskV
       strategy: typeof routing.strategy === 'string' && routing.strategy ? routing.strategy : null,
       // `strategySource` is read defensively: a build that does not write it yet
       // leaves `null`, and a record of it is still a record of the strategy.
-      strategySource: typeof routing.strategySource === 'string' && routing.strategySource
-        ? routing.strategySource
-        : null,
+      strategySource:
+        typeof routing.strategySource === 'string' && routing.strategySource ? routing.strategySource : null,
       spawnedAt,
       lastResultAt: tally.lastResultAt,
       endedAt: ended,
       durationSec: seconds === null ? null : Math.max(0, seconds),
       throughput: observation,
-      tokens: sessionTokens(p.harness, tokenLogHistoryOf(host, home, meta.id, p), {
-        from: closed.length ? timeMs(closed[closed.length - 1].until) : firstTokenBoundary(meta, spawnedAt),
-        until: at + 1,
-      }, observation),
+      tokens: sessionTokens(
+        p.harness,
+        tokenLogHistoryOf(host, home, meta.id, p),
+        {
+          from: closed.length ? timeMs(closed[closed.length - 1].until) : firstTokenBoundary(meta, spawnedAt),
+          until: at + 1,
+        },
+        observation,
+      ),
       idleSec: timing.idleSec,
       idleSamples: timing.idleSamples,
       deliveryLatencySec: timing.deliveryLatencySec,
@@ -908,9 +1138,12 @@ export function telemetryRecords(host: PromptobusHost, home: string, meta: TaskV
 
 /** Append this task's records and say how many landed. One write for the whole task, or a `done`
  * interrupted between participants leaves half a run. `mode` is re-set after umask cuts it. */
-export function appendTelemetry(host: PromptobusHost, home: string, meta: TaskV1, {
-  at = Date.now(), snapshot = null, throughput = null,
-}: TelemetryOptions = {}) {
+export function appendTelemetry(
+  host: PromptobusHost,
+  home: string,
+  meta: TaskV1,
+  { at = Date.now(), snapshot = null, throughput = null }: TelemetryOptions = {},
+) {
   const file = telemetryFileOf(host);
   const rows = telemetryRecords(host, home, meta, { at, snapshot, throughput });
   if (!rows.length) return { file, written: 0 };
@@ -927,11 +1160,18 @@ function telemetryStatsOf(host: PromptobusHost, includeSummary: boolean) {
   const file = telemetryFileOf(host);
   if (!existsSync(file)) return null;
   try {
-    const records = readFileSync(file, 'utf8').split('\n').filter((l) => l.trim()).length;
+    const records = readFileSync(file, 'utf8')
+      .split('\n')
+      .filter((l) => l.trim()).length;
     const rows = includeSummary ? readTelemetry(host).records : null;
-    return { file, records, bytes: statSync(file).size, unreadable: false,
+    return {
+      file,
+      records,
+      bytes: statSync(file).size,
+      unreadable: false,
       // The legacy core summary keeps its typed signature; its implementation checks these raw rows.
-      ...(includeSummary ? { summary: telemetrySummary(rows as (UnknownRecord & TelemetryRecord)[]) } : {}) };
+      ...(includeSummary ? { summary: telemetrySummary(rows as (UnknownRecord & TelemetryRecord)[]) } : {}),
+    };
   } catch (e) {
     return { file, records: null, bytes: null, unreadable: true, note: (e as Error).message };
   }

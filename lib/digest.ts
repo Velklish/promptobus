@@ -7,8 +7,17 @@ import { participantHealth } from '../dist/supervisor.js';
 import { hostOf } from './host.js';
 import { answerOwedSince, unansweredSince } from './answers.js';
 import {
-  addrDir, addressOf, countInbox, countMailbox, journalMessageBody, listTasks, mailboxOf, ORCHESTRATOR,
-  readHealth, readTask, strictTaskFacts,
+  addrDir,
+  addressOf,
+  countInbox,
+  countMailbox,
+  journalMessageBody,
+  listTasks,
+  mailboxOf,
+  ORCHESTRATOR,
+  readHealth,
+  readTask,
+  strictTaskFacts,
 } from './store.js';
 import { fail, info, ok } from './util.js';
 
@@ -27,18 +36,30 @@ function ageText(seconds: number | null) {
 
 function selectedTasks(home: string, task: string | undefined, all: TaskV1[]) {
   if (task && !all.some((meta) => meta.id === task)) {
-    fail(`digest: task "${task}" is not in the journal${all.length ? `. Known: ${all.map((t) => t.id).join(', ')}` : ''}`);
+    fail(
+      `digest: task "${task}" is not in the journal${all.length ? `. Known: ${all.map((t) => t.id).join(', ')}` : ''}`,
+    );
   }
   const requested = task ? readTask(home, task) : null;
   const roots = requested
     ? [requested.parent ? readTask(home, requested.parent) : requested]
     : all.filter((meta) => meta.status === 'active' && !meta.parent);
-  const orphaned = requested ? [] : all.filter((meta) => meta.status === 'active' && meta.parent
-    && !all.some((root) => root.id === meta.parent && root.status === 'active'));
-  return [...roots, ...orphaned].flatMap((root) => root.parent
-    ? [{ meta: root, depth: 0 }]
-    : [{ meta: root, depth: 0 }, ...all.filter((child) => child.parent === root.id)
-      .map((meta) => ({ meta, depth: 1 }))]);
+  const orphaned = requested
+    ? []
+    : all.filter(
+        (meta) =>
+          meta.status === 'active' &&
+          meta.parent &&
+          !all.some((root) => root.id === meta.parent && root.status === 'active'),
+      );
+  return [...roots, ...orphaned].flatMap((root) =>
+    root.parent
+      ? [{ meta: root, depth: 0 }]
+      : [
+          { meta: root, depth: 0 },
+          ...all.filter((child) => child.parent === root.id).map((meta) => ({ meta, depth: 1 })),
+        ],
+  );
 }
 
 function questionsOf(home: string, meta: TaskV1, messages: MessageHeader[], now: number, allTasks: TaskV1[]) {
@@ -50,9 +71,16 @@ function questionsOf(home: string, meta: TaskV1, messages: MessageHeader[], now:
     if (!originTask || !allTasks.some((other) => other.id === originTask)) return 'unresolved-provenance';
     if (!peerHeaders.has(originTask)) peerHeaders.set(originTask, strictTaskFacts(home, originTask).messages);
     const replySender = addrDir(`peer:${meta.adapter.slug}`);
-    const replies = peerHeaders.get(originTask)!.filter((reply) => reply.task === originTask
-      && reply.type === 'answer' && reply.id > message.id && reply.sender === replySender
-      && reply.recipients.includes(addrDir(ORCHESTRATOR)));
+    const replies = peerHeaders
+      .get(originTask)!
+      .filter(
+        (reply) =>
+          reply.task === originTask &&
+          reply.type === 'answer' &&
+          reply.id > message.id &&
+          reply.sender === replySender &&
+          reply.recipients.includes(addrDir(ORCHESTRATOR)),
+      );
     if (replies.some((reply) => reply.originTask === meta.id)) return 'answered';
     return replies.some((reply) => !reply.originTask) ? 'unresolved-provenance' : 'open';
   };
@@ -61,40 +89,60 @@ function questionsOf(home: string, meta: TaskV1, messages: MessageHeader[], now:
   const treeAnswered = (message: MessageHeader, recipient: string) => {
     const sender = meta.participants.find((participant) => participant.id === message.sender);
     if (recipient !== addrDir(ORCHESTRATOR) || !sender) return false;
-    const otherId = sender.role === 'teamlead' ? sender.metadata?.childTask
-      : sender.role === 'root' ? meta.parent : undefined;
+    const otherId =
+      sender.role === 'teamlead' ? sender.metadata?.childTask : sender.role === 'root' ? meta.parent : undefined;
     const other = allTasks.find((task) => task.id === otherId);
     if (!other) return false;
-    const replier = sender.role === 'teamlead' ? other.participants.find((p) => p.role === 'root')
-      : other.participants.find((p) => p.role === 'teamlead' && p.metadata?.childTask === meta.id);
+    const replier =
+      sender.role === 'teamlead'
+        ? other.participants.find((p) => p.role === 'root')
+        : other.participants.find((p) => p.role === 'teamlead' && p.metadata?.childTask === meta.id);
     if (!replier) return false;
     if (!peerHeaders.has(other.id)) peerHeaders.set(other.id, strictTaskFacts(home, other.id).messages);
-    return peerHeaders.get(other.id)!.some((reply) => reply.type === 'answer' && reply.id > message.id
-      && reply.sender === replier.id && reply.recipients.includes(addrDir(ORCHESTRATOR)));
+    return peerHeaders
+      .get(other.id)!
+      .some(
+        (reply) =>
+          reply.type === 'answer' &&
+          reply.id > message.id &&
+          reply.sender === replier.id &&
+          reply.recipients.includes(addrDir(ORCHESTRATOR)),
+      );
   };
   const questions = [];
   for (const message of messages) {
     if (message.type !== 'question') continue;
     for (const recipient of message.recipients) {
-      if (answers.some((reply) => reply.id > message.id && reply.sender === recipient
-        && reply.recipients.includes(message.sender))) continue;
+      if (
+        answers.some(
+          (reply) => reply.id > message.id && reply.sender === recipient && reply.recipients.includes(message.sender),
+        )
+      )
+        continue;
       if (treeAnswered(message, recipient)) continue;
       const state = peerAnswerState(message, recipient);
       if (state === 'answered') continue;
       const from = meta.participants.find((participant) => participant.id === message.sender);
       const to = meta.participants.find((participant) => participant.id === recipient);
       questions.push({
-        id: message.id, state, ...(message.originTask ? { originTask: message.originTask } : {}),
-        from: from ? addressOf(from)
-          : message.sender.startsWith('peer-') ? `peer:${message.sender.slice(5)}` : message.sender,
-        to: to ? addressOf(to) : recipient, at: message.ts,
+        id: message.id,
+        state,
+        ...(message.originTask ? { originTask: message.originTask } : {}),
+        from: from
+          ? addressOf(from)
+          : message.sender.startsWith('peer-')
+            ? `peer:${message.sender.slice(5)}`
+            : message.sender,
+        to: to ? addressOf(to) : recipient,
+        at: message.ts,
         ageSeconds: ageSeconds(message.ts, now),
         body: journalMessageBody(home, meta.id, message.id, 'question'),
       });
     }
   }
-  return questions.sort((a, b) => (a.from === 'user' ? 0 : 1) - (b.from === 'user' ? 0 : 1)
-    || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return questions.sort(
+    (a, b) => (a.from === 'user' ? 0 : 1) - (b.from === 'user' ? 0 : 1) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
 }
 
 export function buildDigest(rootOrHost: unknown, { task, now = Date.now() }: { task?: string; now?: number } = {}) {
@@ -105,42 +153,57 @@ export function buildDigest(rootOrHost: unknown, { task, now = Date.now() }: { t
   const tasks = selectedTasks(home, task, allTasks).map(({ meta: selected, depth }) => {
     const facts = strictTaskFacts(home, selected.id, { statusLine: true });
     const meta = facts.task;
-    const messages = facts.messages
-      .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    const messages = facts.messages.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const health = readHealth(home, meta.id);
     const stalls = readStalls(home, meta.id);
     const participants = meta.participants.map((participant) => {
       const address = addressOf(participant)!;
-      const last = messages.findLast((message) => message.type === 'status'
-        && message.sender === participant.id);
+      const last = messages.findLast((message) => message.type === 'status' && message.sender === participant.id);
       // A primary address counts its whole participant mailbox; an address alias, its own slot.
-      const unread = mailboxOf(home, meta.id, address).alias ? countInbox(home, meta.id, address)
+      const unread = mailboxOf(home, meta.id, address).alias
+        ? countInbox(home, meta.id, address)
         : countMailbox(home, meta.id, address);
       const mark = participantHealth(health, participant);
-      const debt = address === ORCHESTRATOR
-        ? answerOwedSince(home, meta.id, address, participant)
-        : unread === 0 ? unansweredSince(home, meta.id, address, participant) : null;
+      const debt =
+        address === ORCHESTRATOR
+          ? answerOwedSince(home, meta.id, address, participant)
+          : unread === 0
+            ? unansweredSince(home, meta.id, address, participant)
+            : null;
       return {
-        address, unread,
-        lastStatus: last ? { firstLine: last.firstLine, at: last.ts,
-          ageSeconds: ageSeconds(last.ts, now) } : null,
+        address,
+        unread,
+        lastStatus: last ? { firstLine: last.firstLine, at: last.ts, ageSeconds: ageSeconds(last.ts, now) } : null,
         stall: stalls[address] ? { reason: stalls[address].reason, at: stalls[address].at } : null,
-        silent: mark.escalatedAt ? { since: mark.actionableSince ?? mark.since ?? null, escalatedAt: mark.escalatedAt } : null,
+        silent: mark.escalatedAt
+          ? { since: mark.actionableSince ?? mark.since ?? null, escalatedAt: mark.escalatedAt }
+          : null,
         unanswered: debt ? { since: debt } : null,
       };
     });
     return {
-      id: meta.id, title: meta.title, status: meta.status, depth,
+      id: meta.id,
+      title: meta.title,
+      status: meta.status,
+      depth,
       ...(meta.parent ? { parent: meta.parent } : {}),
-      pipeline: pipeline.map((step) => step.name), participants,
+      pipeline: pipeline.map((step) => step.name),
+      participants,
       questions: questionsOf(home, meta, messages, now, allTasks),
-      pieces: piecesOf(meta.participants, messages, pipeline.map((step) => step.name)).map(({ slug, step }) => ({ slug, step })),
+      pieces: piecesOf(
+        meta.participants,
+        messages,
+        pipeline.map((step) => step.name),
+      ).map(({ slug, step }) => ({ slug, step })),
     };
   });
   return { schemaVersion: 1, generatedAt: new Date(now).toISOString(), tasks };
 }
 
-export function digest(rootOrHost: unknown, { task, json = false, now = Date.now() }: { task?: string; json?: boolean; now?: number } = {}) {
+export function digest(
+  rootOrHost: unknown,
+  { task, json = false, now = Date.now() }: { task?: string; json?: boolean; now?: number } = {},
+) {
   const page = buildDigest(rootOrHost, { task, now });
   if (json) {
     console.log(JSON.stringify(page, null, 2));
@@ -155,8 +218,10 @@ export function digest(rootOrHost: unknown, { task, json = false, now = Date.now
     ok(`${pad}${entry.id} · ${entry.title} · ${entry.status}`);
     for (const question of entry.questions) {
       const label = question.state === 'open' ? 'question' : 'question [UNRESOLVED PROVENANCE]';
-      info(`${pad}  ${label} ${question.from} → ${question.to} · ${ageText(question.ageSeconds)}: `
-        + question.body.trim().replaceAll('\n', ' ↵ '));
+      info(
+        `${pad}  ${label} ${question.from} → ${question.to} · ${ageText(question.ageSeconds)}: ` +
+          question.body.trim().replaceAll('\n', ' ↵ '),
+      );
     }
     for (const participant of entry.participants) {
       const status = participant.lastStatus

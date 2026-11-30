@@ -22,8 +22,14 @@ export function instrumentContender({ target, attempt, poised, resumed, late }) 
       waitFile(resumed, 8000);
     }
     let outcome = 'acquired';
-    try { return mkdir(...args); } catch (error) { outcome = error.code; throw error; }
-    finally { publish(attempt, outcome); }
+    try {
+      return mkdir(...args);
+    } catch (error) {
+      outcome = error.code;
+      throw error;
+    } finally {
+      publish(attempt, outcome);
+    }
   };
 }
 
@@ -32,6 +38,11 @@ export function awaitContender({ late, poised, attempt }) {
 }
 
 export function recordObservation({ attempt, resumed }, nativeStarted) {
-  publish(resumed, JSON.stringify({ attempt: fs.existsSync(attempt) ? fs.readFileSync(attempt, 'utf8') : null,
-    native: fs.existsSync(nativeStarted) }));
+  publish(
+    resumed,
+    JSON.stringify({
+      attempt: fs.existsSync(attempt) ? fs.readFileSync(attempt, 'utf8') : null,
+      native: fs.existsSync(nativeStarted),
+    }),
+  );
 }

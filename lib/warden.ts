@@ -1,13 +1,34 @@
 import { appendFileSync, mkdirSync, watch } from 'node:fs';
 import { ok, info, warn } from './util.js';
 import {
-  addressOf, bus, claimWarden, clearWarden, inboxDir, logWarden, mailboxOf, orchestratedTasks,
-  ORCHESTRATOR, participantOf, participantSlots, readTask, resolveIdentity,
-  sessionIdentity, writeWardenExit,
-  resolveTaskId, WARDEN_BEAT_SEC, withTaskLock, pidAlive,
+  addressOf,
+  bus,
+  claimWarden,
+  clearWarden,
+  inboxDir,
+  logWarden,
+  mailboxOf,
+  orchestratedTasks,
+  ORCHESTRATOR,
+  participantOf,
+  participantSlots,
+  readTask,
+  resolveIdentity,
+  sessionIdentity,
+  writeWardenExit,
+  resolveTaskId,
+  WARDEN_BEAT_SEC,
+  withTaskLock,
+  pidAlive,
 } from './store.js';
 import {
-  beatRound, reportResets, ROUND_FAIL_LIMIT, snapshotSessions, stallRound, supervisorRound, TICK_MS,
+  beatRound,
+  reportResets,
+  ROUND_FAIL_LIMIT,
+  snapshotSessions,
+  stallRound,
+  supervisorRound,
+  TICK_MS,
 } from '../dist/index.js';
 import { readWardenMark } from '../dist/sidecar.js';
 import { driverOrLift, forgetSessions, knockRegistry, REGISTRY, snapshotOf } from './drivers.js';
@@ -19,30 +40,48 @@ import type { FSWatcher } from 'node:fs';
 import type { PromptobusHost, SessionSnapshot, StalledParticipant, WardenMark } from '../dist/index.js';
 
 type Knock = Parameters<typeof knockRegistry>[0];
-interface RoundOptions { now?: number; knock?: Knock; sessions?: SessionSnapshot }
-interface ReportStallsOptions extends RoundOptions { host?: PromptobusHost | null }
-interface WardenOptions { host?: PromptobusHost | null; task?: string | null }
+interface RoundOptions {
+  now?: number;
+  knock?: Knock;
+  sessions?: SessionSnapshot;
+}
+interface ReportStallsOptions extends RoundOptions {
+  host?: PromptobusHost | null;
+}
+interface WardenOptions {
+  host?: PromptobusHost | null;
+  task?: string | null;
+}
 interface EnsureWardenOptions {
-  env?: NodeJS.ProcessEnv; pollEnv?: NodeJS.ProcessEnv; host?: PromptobusHost | null;
+  env?: NodeJS.ProcessEnv;
+  pollEnv?: NodeJS.ProcessEnv;
+  host?: PromptobusHost | null;
   launch?: (home: string, task: string, env: NodeJS.ProcessEnv, host: PromptobusHost) => number | null;
 }
 let sharedEnsure: ((home: string, task: string) => unknown) | null = null;
 export function bindSharedWarden(ensure: (home: string, task: string) => unknown) {
   if (sharedEnsure) throw new Error('A shared task warden is already bound in this process');
   sharedEnsure = ensure;
-  return () => { if (sharedEnsure === ensure) sharedEnsure = null; };
+  return () => {
+    if (sharedEnsure === ensure) sharedEnsure = null;
+  };
 }
 export interface TaskWardenHost {
   version: string;
   formatStalls(task: string, fresh: readonly StalledParticipant[]): string[] | Promise<string[]>;
 }
 export interface TaskWardenOptions {
-  home: string; task: string; host: TaskWardenHost; session: string | null; signal?: AbortSignal; registry?: LibRegistry;
+  home: string;
+  task: string;
+  host: TaskWardenHost;
+  session: string | null;
+  signal?: AbortSignal;
+  registry?: LibRegistry;
 }
 export type TaskWardenResult = { kind: 'busy'; mark: WardenMark } | { kind: 'stopped'; reason: string | null };
 
 export function taskWardenHost(host: PromptobusHost): TaskWardenHost {
-  return { version: host.version, formatStalls: (task, fresh) => fresh.map(stall => stallLine(stall, task, host)) };
+  return { version: host.version, formatStalls: (task, fresh) => fresh.map((stall) => stallLine(stall, task, host)) };
 }
 
 // The warden is a process, not a state machine.
@@ -51,7 +90,13 @@ export function taskWardenHost(host: PromptobusHost): TaskWardenHost {
 // Thresholds and intervals live with the state machine; re-exported because a second home
 // for a number would mean two different values of one threshold.
 export {
-  KNOCK_COALESCE_SEC, KNOCK_RETRY_SEC, ROUND_FAIL_LIMIT, SILENCE_SEC, TICK_MS, WARDEN_ABSOLUTE_SEC, WARDEN_TOTAL_SEC,
+  KNOCK_COALESCE_SEC,
+  KNOCK_RETRY_SEC,
+  ROUND_FAIL_LIMIT,
+  SILENCE_SEC,
+  TICK_MS,
+  WARDEN_ABSOLUTE_SEC,
+  WARDEN_TOTAL_SEC,
 } from '../dist/index.js';
 
 // Predicates and the heartbeat live there too, by re-export: the suite and bus
@@ -60,13 +105,28 @@ export { beatRound, liveWatched } from '../dist/index.js';
 
 // One watch round.
 // [guides/hooks-and-trust.md#wardenround--one-watch-round](../docs/guides/hooks-and-trust.md#wardenround--one-watch-round)
-export function wardenRound(home: string, task: string, { now = Date.now(), knock = null, sessions = null }: RoundOptions = {}) {
-  return supervisorRound(home, task, { now, sessions, registry: coreRegistry(knockRegistry(knock)), mailboxes: participantSlots(home, task) });
+export function wardenRound(
+  home: string,
+  task: string,
+  { now = Date.now(), knock = null, sessions = null }: RoundOptions = {},
+) {
+  return supervisorRound(home, task, {
+    now,
+    sessions,
+    registry: coreRegistry(knockRegistry(knock)),
+    mailboxes: participantSlots(home, task),
+  });
 }
 
 /** A knocked session is looked at again at once, past the heartbeat's session-list cache, so a refusal
  * naming a reset holds the next knock — 03-cli § Guard and warden. `snapshot` is the suite's seam. */
-export function reinspectKnocked(home: string, task: string, sessions: SessionSnapshot, knocked: readonly string[], snapshot = snapshotOf) {
+export function reinspectKnocked(
+  home: string,
+  task: string,
+  sessions: SessionSnapshot,
+  knocked: readonly string[],
+  snapshot = snapshotOf,
+) {
   if (!knocked.length || !sessions) return sessions;
   forgetSessions();
   const again = snapshot(readTask(home, task).participants.filter((p) => knocked.includes(addressOf(p)!)));
@@ -75,16 +135,22 @@ export function reinspectKnocked(home: string, task: string, sessions: SessionSn
 
 /** Participant stalls: fresh ones go to the journal. The one postcard is a named reset's, sent to
  * the orchestrator once per sighting — 03-cli § Guard and warden. */
-export async function reportStalls(home: string, task: string, {
-  sessions = undefined, now = Date.now(), host = null, knock = null,
-}: ReportStallsOptions = {}) {
+export async function reportStalls(
+  home: string,
+  task: string,
+  { sessions = undefined, now = Date.now(), host = null, knock = null }: ReportStallsOptions = {},
+) {
   const mailboxes = participantSlots(home, task);
   const fresh = await stallRound(home, task, {
     now,
     sessions: sessions === undefined ? snapshotOf(readTask(home, task).participants) : sessions,
     mailboxes,
   });
-  const reported = await reportResets(home, task, fresh, { registry: coreRegistry(knockRegistry(knock)), now, mailboxes });
+  const reported = await reportResets(home, task, fresh, {
+    registry: coreRegistry(knockRegistry(knock)),
+    now,
+    mailboxes,
+  });
   return [...fresh.map((s) => stallLine(s, task, host)), ...reported];
 }
 
@@ -107,7 +173,7 @@ function watchInboxes(home: string, task: string, addrs: readonly string[], sign
       });
       w.on('error', () => {});
       watchers.push(w);
-      drained.push(new Promise(resolve => w.once('close', resolve)));
+      drained.push(new Promise((resolve) => w.once('close', resolve)));
     } catch {
       // polling remains
     }
@@ -147,10 +213,14 @@ function watchInboxes(home: string, task: string, addrs: readonly string[], sign
 
 // The inbox directories this warden counts: every slot of each primary address, none of an alias.
 function watchedDirs(home: string, task: string, addrs: readonly string[]) {
-  return [...new Set(addrs.flatMap((addr) => {
-    const box = mailboxOf(home, task, addr);
-    return box.alias ? [] : box.slots.map((slot) => inboxDir(home, slot.task, slot.address));
-  }))];
+  return [
+    ...new Set(
+      addrs.flatMap((addr) => {
+        const box = mailboxOf(home, task, addr);
+        return box.alias ? [] : box.slots.map((slot) => inboxDir(home, slot.task, slot.address));
+      }),
+    ),
+  ];
 }
 
 function watchKey(home: string, task: string, addrs: readonly string[]) {
@@ -172,12 +242,20 @@ function traceLaunch(env: NodeJS.ProcessEnv | null | undefined, line: string) {
 // Auto-start switch. Only AUTO-start is turned off: messages then sit in mailboxes until
 // the participant calls `mailbox` themselves.
 export function wardenOff(env = process.env) {
-  return String(env.PROMPTOBUS_WARDEN ?? '').trim().toLowerCase() === 'off';
+  return (
+    String(env.PROMPTOBUS_WARDEN ?? '')
+      .trim()
+      .toLowerCase() === 'off'
+  );
 }
 
 // "Is the warden alive? No — start it." Called by commands that already walk the bus;
 // `status` only reads. Silent on any surprise: a safety net may not drop a spawn or a turn.
-export function ensureWarden(home: string, task: string, { env = process.env, pollEnv, launch, host }: EnsureWardenOptions = {}): number | null | Promise<number | null> {
+export function ensureWarden(
+  home: string,
+  task: string,
+  { env = process.env, pollEnv, launch, host }: EnsureWardenOptions = {},
+): number | null | Promise<number | null> {
   if (host == null) throw new Error('ensureWarden: host is required');
   try {
     if (wardenOff(env)) return null;
@@ -194,11 +272,13 @@ export function ensureWarden(home: string, task: string, { env = process.env, po
       traceLaunch(env, `${new Date().toISOString()} shared warden demand · task ${task} · pid ${process.pid}`);
       return process.pid;
     }
-    return import('./service-client.js').then(client => client.ensureTaskWarden(host, home, task, { env, pollEnv }))
-      .then(result => {
+    return import('./service-client.js')
+      .then((client) => client.ensureTaskWarden(host, home, task, { env, pollEnv }))
+      .then((result) => {
         traceLaunch(env, `${new Date().toISOString()} shared warden demand · task ${task} · pid ${result.pid}`);
         return result.pid;
-      }).catch(() => null);
+      })
+      .catch(() => null);
   } catch {
     return null;
   }
@@ -239,39 +319,62 @@ export async function warden(opts: WardenOptions = {}, env = process.env, cwd = 
   return result;
 }
 
-export async function runTaskWarden({ home, task, host, session, signal, registry = REGISTRY }: TaskWardenOptions): Promise<TaskWardenResult> {
+export async function runTaskWarden({
+  home,
+  task,
+  host,
+  session,
+  signal,
+  registry = REGISTRY,
+}: TaskWardenOptions): Promise<TaskWardenResult> {
   if (signal?.aborted) return { kind: 'stopped', reason: 'warden task aborted' };
   const cli = host.version;
-  const claimed = withTaskLock(home, task, () => {
-    const existing = readWardenMark(home, task);
-    if (existing && pidAlive(existing.pid)) return { busy: existing };
-    return claimWarden(home, task, { cli, session });
-  }, { session });
+  const claimed = withTaskLock(
+    home,
+    task,
+    () => {
+      const existing = readWardenMark(home, task);
+      if (existing && pidAlive(existing.pid)) return { busy: existing };
+      return claimWarden(home, task, { cli, session });
+    },
+    { session },
+  );
   if (claimed.busy) {
     warn(`warden of task ${task} is already running: pid ${claimed.busy.pid}, heartbeat ${claimed.busy.beat}`);
     return { kind: 'busy', mark: claimed.busy };
   }
   let watcher: ReturnType<typeof watchInboxes> | null = null;
   let why: string | null = null;
-  let failed = false, failure: unknown;
+  let failed = false,
+    failure: unknown;
+  const cleanupErrors: unknown[] = [];
   try {
     ok(`warden of task ${task}: pid ${process.pid} · CLI ${cli}`);
     logWarden(home, task, `warden started · pid ${process.pid} · CLI ${cli}`);
     const startedMs = Date.now();
-    const addrsOf = () => (readTask(home, task).participants ?? []).flatMap(p => addressOf(p) ? [addressOf(p)!] : []);
-    const snapshot = (participants: Parameters<typeof snapshotOf>[0]) => snapshotSessions(participants, coreRegistry(registry));
+    const addrsOf = () =>
+      (readTask(home, task).participants ?? []).flatMap((p) => (addressOf(p) ? [addressOf(p)!] : []));
+    const snapshot = (participants: Parameters<typeof snapshotOf>[0]) =>
+      snapshotSessions(participants, coreRegistry(registry));
     watcher = watchInboxes(home, task, addrsOf(), signal);
-    let lastBeat = Date.now(), failures = 0;
+    let lastBeat = Date.now(),
+      failures = 0;
     // Hold the snapshot between rounds; undefined requests its first read.
     // [hooks-and-trust.md § wardenRound](../docs/guides/hooks-and-trust.md#wardenround--one-watch-round).
     let sessions: SessionSnapshot | undefined;
     for (;;) {
-      if (signal?.aborted) { why = 'warden task aborted'; break; }
+      if (signal?.aborted) {
+        why = 'warden task aborted';
+        break;
+      }
       try {
         if (sessions === undefined) sessions = snapshot(readTask(home, task).participants);
         const mailboxes = participantSlots(home, task);
         const tick = await supervisorRound(home, task, { sessions, registry: coreRegistry(registry), mailboxes });
-        if (signal?.aborted) { why = 'warden task aborted'; break; }
+        if (signal?.aborted) {
+          why = 'warden task aborted';
+          break;
+        }
         if (tick.stop) {
           why = tick.stop;
           break;
@@ -285,10 +388,13 @@ export async function runTaskWarden({ home, task, host, session, signal, registr
           // would not make the round on which `beatRound` decides to exit.
           const fresh = await stallRound(home, task, { sessions, mailboxes });
           const reported = await reportResets(home, task, fresh, { registry: coreRegistry(registry), mailboxes });
-          for (const line of [...await host.formatStalls(task, fresh), ...reported]) {
+          for (const line of [...(await host.formatStalls(task, fresh)), ...reported]) {
             logWarden(home, task, line);
           }
-          if (signal?.aborted) { why = 'warden task aborted'; break; }
+          if (signal?.aborted) {
+            why = 'warden task aborted';
+            break;
+          }
           why = beatRound(home, task, startedMs, { sessions, session, mailboxes });
           if (why) break;
           if (watcher.addrs !== null) {
@@ -312,16 +418,29 @@ export async function runTaskWarden({ home, task, host, session, signal, registr
     }
   } catch (error) {
     why = `warden task failed: ${error instanceof Error ? error.message : String(error)}`;
-    failed = true; failure = error;
+    failed = true;
+    failure = error;
   } finally {
-    const cleanupErrors: unknown[] = [];
-    try { await watcher?.close(); } catch (error) { cleanupErrors.push(error); }
-    try { if (why) writeWardenExit(home, task, { reason: why, at: new Date().toISOString() }); }
-    catch (error) { cleanupErrors.push(error); }
-    try { clearWarden(home, task, process.pid, { session }); } catch (error) { cleanupErrors.push(error); }
-    if (readWardenMark(home, task)?.pid === process.pid) cleanupErrors.push(new Error(`Task ${task} retained its own warden seat`));
-    if (cleanupErrors.length) throw new AggregateError([...(failed ? [failure] : []), ...cleanupErrors], `Task ${task} warden cleanup failed`);
+    try {
+      await watcher?.close();
+    } catch (error) {
+      cleanupErrors.push(error);
+    }
+    try {
+      if (why) writeWardenExit(home, task, { reason: why, at: new Date().toISOString() });
+    } catch (error) {
+      cleanupErrors.push(error);
+    }
+    try {
+      clearWarden(home, task, process.pid, { session });
+    } catch (error) {
+      cleanupErrors.push(error);
+    }
+    if (readWardenMark(home, task)?.pid === process.pid)
+      cleanupErrors.push(new Error(`Task ${task} retained its own warden seat`));
   }
+  if (cleanupErrors.length)
+    throw new AggregateError([...(failed ? [failure] : []), ...cleanupErrors], `Task ${task} warden cleanup failed`);
   if (failed) throw failure;
   logWarden(home, task, `warden exited · ${why}`);
   info(`warden of task ${task} exited: ${why}`);

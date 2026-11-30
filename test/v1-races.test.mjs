@@ -14,8 +14,17 @@
 import './home.mjs';
 import assert from 'node:assert/strict';
 import {
-  chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync,
-  symlinkSync, unlinkSync, writeFileSync,
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import { spawn } from 'node:child_process';
 import os from 'node:os';
@@ -39,7 +48,13 @@ process.on('exit', () => rmSync(SB, { recursive: true, force: true }));
 const J = JSON.stringify;
 const CAPS = { spawn: true, attach: true, activation: 'push', inspect: true, stop: true };
 const person = (id, role) => ({
-  id, role, harness: 'fake', mode: 'managed', sessionRef: `sess-${id}`, capabilities: CAPS, metadata: {},
+  id,
+  role,
+  harness: 'fake',
+  mode: 'managed',
+  sessionRef: `sess-${id}`,
+  capabilities: CAPS,
+  metadata: {},
 });
 const allowAll = () => ({ allow: true });
 
@@ -85,12 +100,14 @@ const READY = '__ready__';
 // The second is required: a fallen child would otherwise lock the barrier
 // forever.
 function child(body, { ready = null } = {}) {
-  const code = `const m = await import(${J(DIST)});\n`
-    + 'const open = (root, extra = {}) => m.openEngine({ root, policy: () => ({ allow: true }), ...extra });\n'
-    + body;
+  const code =
+    `const m = await import(${J(DIST)});\n` +
+    'const open = (root, extra = {}) => m.openEngine({ root, policy: () => ({ allow: true }), ...extra });\n' +
+    body;
   return new Promise((resolve) => {
-    const ch = spawn(process.execPath, ['--input-type=module', '-e', code],
-      { stdio: [ready ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
+    const ch = spawn(process.execPath, ['--input-type=module', '-e', code], {
+      stdio: [ready ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+    });
     let out = '';
     let err = '';
     let pending = ready;
@@ -100,8 +117,13 @@ function child(body, { ready = null } = {}) {
       pending = null;
       hook(stdin);
     };
-    ch.stdout.on('data', (d) => { out += d; if (out.startsWith(`${READY}\n`)) arrive(ch.stdin); });
-    ch.stderr.on('data', (d) => { err += d; });
+    ch.stdout.on('data', (d) => {
+      out += d;
+      if (out.startsWith(`${READY}\n`)) arrive(ch.stdin);
+    });
+    ch.stderr.on('data', (d) => {
+      err += d;
+    });
     ch.on('close', (c) => {
       arrive(null);
       resolve({ code: c, out: (ready ? out.slice(out.indexOf('\n') + 1) : out).trim(), err: err.trim() });
@@ -114,8 +136,11 @@ function child(body, { ready = null } = {}) {
 // diagnosis sits there, not in the undercount number.
 function exitedZero(kids, who = (i) => `#${i}`) {
   const dead = kids.map((k, i) => ({ ...k, who: who(i) })).filter((k) => k.code !== 0);
-  assert.equal(dead.length, 0, dead
-    .map((k) => `child ${k.who} exited with code ${k.code}: ${k.err || 'stderr empty'}`).join('\n'));
+  assert.equal(
+    dead.length,
+    0,
+    dead.map((k) => `child ${k.who} exited with code ${k.code}: ${k.err || 'stderr empty'}`).join('\n'),
+  );
 }
 
 // Barrier: children report ready and sleep on a stdin read, and the parent
@@ -133,7 +158,9 @@ function racers(n, body) {
   const doors = [];
   let seen = 0;
   let gathered = null;
-  const all = new Promise((r) => { gathered = r; });
+  const all = new Promise((r) => {
+    gathered = r;
+  });
   const arrive = (stdin) => {
     if (stdin) {
       // The error listener — at once when the door is laid, not at
@@ -145,12 +172,14 @@ function racers(n, body) {
     seen += 1;
     if (seen === n) gathered();
   };
-  const kids = Array.from({ length: n }, (_, i) => child(
-    `const i = ${i};\nconsole.log(${J(READY)});\n`
-    + "await new Promise((r) => process.stdin.once('data', r));\nprocess.stdin.pause();\n"
-    + body,
-    { ready: arrive },
-  ));
+  const kids = Array.from({ length: n }, (_, i) =>
+    child(
+      `const i = ${i};\nconsole.log(${J(READY)});\n` +
+        "await new Promise((r) => process.stdin.once('data', r));\nprocess.stdin.pause();\n" +
+        body,
+      { ready: arrive },
+    ),
+  );
   return all.then(() => {
     // A child could die between the report and the release: EPIPE here is
     // not a stand refusal, and the error listener on the door has stood
@@ -166,11 +195,13 @@ test('two processes send into one mailbox — nothing is lost and sender order i
   const root = sandbox();
   const id = taskWith(open(root), 'otpravka-t20260902-110000');
   const PER = 20;
-  const kids = await racers(2,
-    `const e = open(${J(root)});\n`
-    + `for (let k = 0; k < ${PER}; k += 1) {\n`
-    + `  await e.send(${J(id)}, { from: 'w-' + (i ? 'docs' : 'api'), to: ['owner'], type: 'status', body: i + '#' + k });\n`
-    + '}\n');
+  const kids = await racers(
+    2,
+    `const e = open(${J(root)});\n` +
+      `for (let k = 0; k < ${PER}; k += 1) {\n` +
+      `  await e.send(${J(id)}, { from: 'w-' + (i ? 'docs' : 'api'), to: ['owner'], type: 'status', body: i + '#' + k });\n` +
+      '}\n',
+  );
   const { messages } = open(root).read(id, 'owner');
   const sender = (i) => ['w-api', 'w-docs'][i];
   await t.test('concurrent send: both processes wrote, nothing is lost', () => {
@@ -182,14 +213,20 @@ test('two processes send into one mailbox — nothing is lost and sender order i
     for (const line of [0, 1]) {
       const own = messages.filter((m) => m.body.startsWith(`${line}#`)).map((m) => Number(m.body.split('#')[1]));
       assert.equal(own.length, PER);
-      assert.deepEqual(own, own.map((_, k) => k));
+      assert.deepEqual(
+        own,
+        own.map((_, k) => k),
+      );
     }
   });
   await t.test('concurrent send: no unclosed intents or temp files left', () => {
     exitedZero(kids, sender);
     const taskRoot = path.join(open(root).home, 'tasks', id);
     assert.deepEqual(readdirSync(path.join(taskRoot, 'intents')), []);
-    assert.deepEqual(readdirSync(path.join(taskRoot, 'messages')).filter((n) => n.startsWith('.')), []);
+    assert.deepEqual(
+      readdirSync(path.join(taskRoot, 'messages')).filter((n) => n.startsWith('.')),
+      [],
+    );
   });
 });
 
@@ -197,15 +234,20 @@ test('eight processes create one task — success for exactly one', async () => 
   const root = sandbox();
   const id = 'sozdanie-t20260902-110100';
   const owner = J(person('owner', 'orchestrator'));
-  const kids = await racers(8,
-    `try { open(${J(root)}).createTask({ id: ${J(id)}, title: 'line ' + i, owner: ${owner} });\n`
-    + "  console.log('ok ' + i);\n"
-    + "} catch (e) { console.log('busy ' + (e.code || e.message)); }");
+  const kids = await racers(
+    8,
+    `try { open(${J(root)}).createTask({ id: ${J(id)}, title: 'line ' + i, owner: ${owner} });\n` +
+      "  console.log('ok ' + i);\n" +
+      "} catch (e) { console.log('busy ' + (e.code || e.message)); }",
+  );
   exitedZero(kids);
   const created = kids.map((k) => k.out);
   const winners = created.filter((r) => r.startsWith('ok'));
   assert.equal(winners.length, 1, created.join(', '));
-  assert.ok(created.filter((r) => r.startsWith('busy')).every((r) => r.endsWith('task-exists')), created.join(', '));
+  assert.ok(
+    created.filter((r) => r.startsWith('busy')).every((r) => r.endsWith('task-exists')),
+    created.join(', '),
+  );
   assert.equal(open(root).readTask(id).title, `line ${winners[0].split(' ')[1]}`);
 });
 
@@ -219,15 +261,20 @@ test('two readers of one mailbox — neither a refusal nor a doubled message', a
   for (let k = 0; k < LETTERS; k += 1) {
     await engine.send(id, { from: 'owner', to: ['w-api'], type: 'status', body: `m${k}` });
   }
-  const kids = await racers(2,
-    `try { const r = open(${J(root)}, { recover: false }).read(${J(id)}, 'w-api');\n`
-    + "  console.log(r.messages.map((x) => x.body).join(' '));\n"
-    + "} catch (e) { console.log('REFUSED ' + (e.code || e.message)); }");
+  const kids = await racers(
+    2,
+    `try { const r = open(${J(root)}, { recover: false }).read(${J(id)}, 'w-api');\n` +
+      "  console.log(r.messages.map((x) => x.body).join(' '));\n" +
+      "} catch (e) { console.log('REFUSED ' + (e.code || e.message)); }",
+  );
   const readers = kids.map((k) => k.out);
   // A refusing reader is not taken into the count: its output is not
   // messages, it is a diagnosis, and in the sum it would lie upward on
   // exactly the mutation this check stands for.
-  const delivered = readers.filter((r) => !r.startsWith('REFUSED')).flatMap((r) => r.split(' ')).filter(Boolean);
+  const delivered = readers
+    .filter((r) => !r.startsWith('REFUSED'))
+    .flatMap((r) => r.split(' '))
+    .filter(Boolean);
   await t.test('two readers: no refusal, not one message is lost', () => {
     exitedZero(kids);
     assert.ok(!readers.some((r) => r.startsWith('REFUSED')), readers.filter((r) => r.startsWith('REFUSED')).join(', '));
@@ -253,8 +300,9 @@ test('a process dies mid-fan-out — recovery takes delivery to the end', async 
   const root = sandbox();
   const id = taskWith(open(root), 'padenie-t20260902-110300');
   const died = await child(
-    `const e = open(${J(root)}, { recover: false, faults: (step) => { if (step === 'ref') process.exit(7); } });\n`
-    + `await e.send(${J(id)}, { from: 'owner', to: ['w-api', 'w-docs'], type: 'task', body: 'to both' });\n`);
+    `const e = open(${J(root)}, { recover: false, faults: (step) => { if (step === 'ref') process.exit(7); } });\n` +
+      `await e.send(${J(id)}, { from: 'owner', to: ['w-api', 'w-docs'], type: 'task', body: 'to both' });\n`,
+  );
   await t.test('crash: the process died at the ref point', () => {
     assert.equal(died.code, 7, died.err || 'stderr empty');
   });
@@ -280,20 +328,26 @@ test('concurrent recovery from four processes does not double delivery', async (
   // work" instead of "the process did not run".
   for (let k = 0; k < 5; k += 1) {
     const killed = await child(
-      `const e = open(${J(root)}, { recover: false, faults: (step) => { if (step === 'ref') process.exit(7); } });\n`
-      + `await e.send(${J(id)}, { from: 'owner', to: ['w-api', 'w-docs'], type: 'task', body: 'm${k}' });\n`);
+      `const e = open(${J(root)}, { recover: false, faults: (step) => { if (step === 'ref') process.exit(7); } });\n` +
+        `await e.send(${J(id)}, { from: 'owner', to: ['w-api', 'w-docs'], type: 'task', body: 'm${k}' });\n`,
+    );
     assert.equal(killed.code, 7, `sender m${k}: ${killed.err || 'stderr empty'}`);
   }
   const before = openEngine({ root, policy: allowAll, recover: false });
   assert.equal(openIntents(path.join(before.home, 'tasks', id, 'intents')).length, 5);
 
-  const kids = await racers(4,
-    `const r = open(${J(root)}, { recover: false }).recover(${J(id)});\n`
-    + "console.log(r.repairs.flatMap((x) => x.recipients.map((p) => x.message + ':' + p)).join(','));");
+  const kids = await racers(
+    4,
+    `const r = open(${J(root)}, { recover: false }).recover(${J(id)});\n` +
+      "console.log(r.repairs.flatMap((x) => x.recipients.map((p) => x.message + ':' + p)).join(','));",
+  );
   const healers = kids.map((k) => k.out);
   await t.test('concurrent recovery: not one process refused', () => {
     exitedZero(kids);
-    assert.ok(healers.every((r) => !r.startsWith('REFUSED')), healers.join(' | '));
+    assert.ok(
+      healers.every((r) => !r.startsWith('REFUSED')),
+      healers.join(' | '),
+    );
   });
   await t.test('concurrent recovery: each recipient has exactly five links', () => {
     exitedZero(kids);
@@ -315,7 +369,10 @@ test('concurrent recovery from four processes does not double delivery', async (
   });
   await t.test('concurrent recovery: a read returns each message once', () => {
     const healed = open(root);
-    const bodies = healed.read(id, 'w-docs').messages.map((m) => m.body).sort();
+    const bodies = healed
+      .read(id, 'w-docs')
+      .messages.map((m) => m.body)
+      .sort();
     assert.deepEqual(bodies, ['m0', 'm1', 'm2', 'm3', 'm4']);
   });
 });
@@ -325,18 +382,21 @@ test('recovery next to a read does not return what was already read', async () =
   const id = taskWith(open(root), 'gonka-chteniya-t20260902-110500');
   for (let k = 0; k < 8; k += 1) {
     const killed = await child(
-      `const e = open(${J(root)}, { recover: false, faults: (step) => { if (step === 'ref') process.exit(7); } });\n`
-      + `await e.send(${J(id)}, { from: 'owner', to: ['w-api', 'w-docs'], type: 'task', body: 'm${k}' });\n`);
+      `const e = open(${J(root)}, { recover: false, faults: (step) => { if (step === 'ref') process.exit(7); } });\n` +
+        `await e.send(${J(id)}, { from: 'owner', to: ['w-api', 'w-docs'], type: 'task', body: 'm${k}' });\n`,
+    );
     assert.equal(killed.code, 7, `sender m${k}: ${killed.err || 'stderr empty'}`);
   }
   // Three recoverers and one reader at once: the reader takes links into
   // history, and the recoverers at the same time append the missing.
   // Checking TWO places — inbox and history — is what works here: without
   // it what was read would return to the reader a second time.
-  const kids = await racers(4,
-    `const e = open(${J(root)}, { recover: false });\n`
-    + `if (i === 0) { const r = e.read(${J(id)}, 'w-api'); console.log('read ' + r.messages.map((m) => m.body).join(' ')); }\n`
-    + `else { e.recover(${J(id)}); console.log('heal'); }\n`);
+  const kids = await racers(
+    4,
+    `const e = open(${J(root)}, { recover: false });\n` +
+      `if (i === 0) { const r = e.read(${J(id)}, 'w-api'); console.log('read ' + r.messages.map((m) => m.body).join(' ')); }\n` +
+      `else { e.recover(${J(id)}); console.log('heal'); }\n`,
+  );
   exitedZero(kids);
   const out = kids.map((k) => k.out);
   const readLine = out.find((r) => r.startsWith('read')) ?? '';
@@ -361,15 +421,17 @@ test('opening the engine at a neighbour does not break an in-flight send', async
   const root = sandbox();
   const id = taskWith(open(root), 'lizing-t20260902-110700');
   const PER = 25;
-  const kids = await racers(8,
-    'if (i % 2 === 0) {\n'
-    + `  const e = open(${J(root)});\n`
-    + `  for (let k = 0; k < ${PER}; k += 1) {\n`
-    + `    await e.send(${J(id)}, { from: 'w-api', to: ['owner'], type: 'status', body: i + '#' + k });\n`
-    + '  }\n'
-    + '} else {\n'
-    + `  for (let k = 0; k < ${PER}; k += 1) open(${J(root)});\n`
-    + '}\n');
+  const kids = await racers(
+    8,
+    'if (i % 2 === 0) {\n' +
+      `  const e = open(${J(root)});\n` +
+      `  for (let k = 0; k < ${PER}; k += 1) {\n` +
+      `    await e.send(${J(id)}, { from: 'w-api', to: ['owner'], type: 'status', body: i + '#' + k });\n` +
+      '  }\n' +
+      '} else {\n' +
+      `  for (let k = 0; k < ${PER}; k += 1) open(${J(root)});\n` +
+      '}\n',
+  );
   await t.test('not one sender refused', () => {
     exitedZero(kids);
   });
@@ -391,7 +453,9 @@ test('an intent lost before materialize is permanent, not a retryable link refus
   const id = taskWith(engine, 'poterya-t20260902-110550');
   const interrupted = open(root, {
     recover: false,
-    faults: (step) => { if (step === 'intent') throw new Error('injected crash after intent'); },
+    faults: (step) => {
+      if (step === 'intent') throw new Error('injected crash after intent');
+    },
   });
   await assert.rejects(
     interrupted.send(id, { from: 'owner', to: ['w-api'], type: 'task', body: 'will be lost' }),
@@ -413,14 +477,18 @@ test('an intent lost before materialize is permanent, not a retryable link refus
       rmSync(canonical, { force: true });
     },
   }).recover(id);
-  assert.deepEqual(report.failed.map((f) => ({ task: f.task, message: f.message, code: f.code })), [
-    { task: id, message, code: 'intent-lost' },
-  ]);
+  assert.deepEqual(
+    report.failed.map((f) => ({ task: f.task, message: f.message, code: f.code })),
+    [{ task: id, message, code: 'intent-lost' }],
+  );
   assert.equal(raced, 1, 'recovery did not expose the loaded-intent/materialize race');
   assert.match(report.failed[0].note, /intent is gone and there is no canon/);
   assert.equal(existsSync(intent), false);
-  assert.deepEqual(open(root, { recover: false }).recover(id).failed, [],
-    'a permanently lost message was reported again as retryable');
+  assert.deepEqual(
+    open(root, { recover: false }).recover(id).failed,
+    [],
+    'a permanently lost message was reported again as retryable',
+  );
 });
 
 test('the FS refused a hard link — a typed code, not a half-written record', async (t) => {
@@ -438,7 +506,9 @@ test('the FS refused a hard link — a typed code, not a half-written record', a
   // on nothing. `getuid` is not everywhere — Windows does not have it, and
   // there the check runs as it did.
   if (process.getuid?.() === 0) {
-    t.skip('under root directory permissions do not apply, a link refusal cannot be pictured; the check runs under an unprivileged user');
+    t.skip(
+      'under root directory permissions do not apply, a link refusal cannot be pictured; the check runs under an unprivileged user',
+    );
     return;
   }
   const root = sandbox();
@@ -466,7 +536,9 @@ test('the FS refused a hard link — a typed code, not a half-written record', a
   const neighbour = taskWith(engine, 'zdorovaya-t20260902-110601');
   const interrupted = open(root, {
     recover: false,
-    faults: (step) => { if (step === 'intent') throw new Error('injected crash after the neighbouring intent'); },
+    faults: (step) => {
+      if (step === 'intent') throw new Error('injected crash after the neighbouring intent');
+    },
   });
   await assert.rejects(
     interrupted.send(neighbour, { from: 'owner', to: ['w-api'], type: 'task', body: 'will recover' }),
@@ -474,12 +546,16 @@ test('the FS refused a hard link — a typed code, not a half-written record', a
   );
   await t.test('link refusal: recovery reports the affected operation and leaves it for retry', () => {
     const report = openEngine({ root, policy: allowAll, recover: false }).recover();
-    assert.deepEqual(report.failed.map((f) => ({ task: f.task, message: f.message, code: f.code })), [
-      { task: id, message, code: 'link-refused' },
-    ]);
+    assert.deepEqual(
+      report.failed.map((f) => ({ task: f.task, message: f.message, code: f.code })),
+      [{ task: id, message, code: 'link-refused' }],
+    );
     assert.match(report.failed[0].note, /hard link was not created/);
-    assert.deepEqual(report.repairs.map((r) => r.task), [neighbour],
-      'the refused operation stopped recovery before the neighbouring task');
+    assert.deepEqual(
+      report.repairs.map((r) => r.task),
+      [neighbour],
+      'the refused operation stopped recovery before the neighbouring task',
+    );
     assert.deepEqual(openIntents(intents), [intentName]);
   });
   await t.test('link refusal: open-time recovery returns while the refusal is held', () => {
@@ -490,22 +566,30 @@ test('the FS refused a hard link — a typed code, not a half-written record', a
   await t.test('link refusal: recovery does not catch a programmer failure', () => {
     const programmer = new Error('programmer failure injected after materialize');
     assert.throws(
-      () => openEngine({
-        root,
-        policy: allowAll,
-        recover: true,
-        faults: (step) => { if (step === 'canonical') throw programmer; },
-      }),
+      () =>
+        openEngine({
+          root,
+          policy: allowAll,
+          recover: true,
+          faults: (step) => {
+            if (step === 'canonical') throw programmer;
+          },
+        }),
       (e) => e === programmer,
     );
   });
   await t.test('link refusal: status, history, and prune open independently and report recovery', async () => {
     // These are fresh processes. Mark the former owner dead so each one sees
     // an abandoned intent immediately instead of waiting out the stale lease.
-    writeFileSync(path.join(intents, `${message}.owner`),
-      `${JSON.stringify({ pid: 2_147_483_647, host: os.hostname() })}\n`);
+    writeFileSync(
+      path.join(intents, `${message}.owner`),
+      `${JSON.stringify({ pid: 2_147_483_647, host: os.hostname() })}\n`,
+    );
     const commands = [
-      ['status', `const { status } = await import(${J(STATUS)});\nstatus(${J(root)}, { task: ${J(id)}, sessions: {} });\n`],
+      [
+        'status',
+        `const { status } = await import(${J(STATUS)});\nstatus(${J(root)}, { task: ${J(id)}, sessions: {} });\n`,
+      ],
       ['history', `const { history } = await import(${J(HISTORY)});\nhistory(${J(root)}, { task: ${J(id)} });\n`],
       ['prune', `const { prune } = await import(${J(PRUNE)});\nprune(${J(root)}, { olderThan: 0 });\n`],
     ];
@@ -539,7 +623,9 @@ test('the FS refused a recipient inbox mkdir — recovery keeps the intent open'
   // linking into one that already exists: recursive mkdir is the boundary
   // that used to sit outside link-refused classification.
   if (process.getuid?.() === 0) {
-    t.skip('under root directory permissions do not apply, a mkdir refusal cannot be pictured; the check runs under an unprivileged user');
+    t.skip(
+      'under root directory permissions do not apply, a mkdir refusal cannot be pictured; the check runs under an unprivileged user',
+    );
     return;
   }
   const root = sandbox();
@@ -569,14 +655,18 @@ test('the FS refused a recipient inbox mkdir — recovery keeps the intent open'
 
     const reopened = openEngine({ root, policy: allowAll, recover: true });
     const report = reopened.recover(id);
-    assert.deepEqual(report.failed.map((f) => ({ task: f.task, message: f.message, code: f.code })), [
-      { task: id, message, code: 'link-refused' },
-    ]);
+    assert.deepEqual(
+      report.failed.map((f) => ({ task: f.task, message: f.message, code: f.code })),
+      [{ task: id, message, code: 'link-refused' }],
+    );
     assert.ok(report.failed[0].note.endsWith(path.join('inbox', 'w-api')), report.failed[0].note);
     assert.deepEqual(openIntents(intents), [intentName], 'the refused fan-out intent was not retained');
 
     const commands = [
-      ['status', `const { status } = await import(${J(STATUS)});\nstatus(${J(root)}, { task: ${J(id)}, sessions: {} });\n`],
+      [
+        'status',
+        `const { status } = await import(${J(STATUS)});\nstatus(${J(root)}, { task: ${J(id)}, sessions: {} });\n`,
+      ],
       ['history', `const { history } = await import(${J(HISTORY)});\nhistory(${J(root)}, { task: ${J(id)} });\n`],
       ['prune', `const { prune } = await import(${J(PRUNE)});\nprune(${J(root)}, { olderThan: 0 });\n`],
     ];
@@ -644,10 +734,15 @@ test('a stray file at a recipient path does not take status, history, or prune d
       const [intentName] = openIntents(intents);
       assert.ok(intentName, 'the refused fan-out left no intent');
       const message = intentName.slice(0, -'.json'.length);
-      writeFileSync(path.join(intents, `${message}.owner`),
-        `${JSON.stringify({ pid: 2_147_483_647, host: os.hostname() })}\n`);
+      writeFileSync(
+        path.join(intents, `${message}.owner`),
+        `${JSON.stringify({ pid: 2_147_483_647, host: os.hostname() })}\n`,
+      );
       const commands = [
-        ['status', `const { status } = await import(${J(STATUS)});\nstatus(${J(root)}, { task: ${J(id)}, sessions: {} });\n`],
+        [
+          'status',
+          `const { status } = await import(${J(STATUS)});\nstatus(${J(root)}, { task: ${J(id)}, sessions: {} });\n`,
+        ],
         ['history', `const { history } = await import(${J(HISTORY)});\nhistory(${J(root)}, { task: ${J(id)} });\n`],
         ['prune', `const { prune } = await import(${J(PRUNE)});\nprune(${J(root)}, { olderThan: 0 });\n`],
       ];
@@ -665,8 +760,10 @@ test('a stray file at a recipient path does not take status, history, or prune d
       const delivered = await child(commands[0][1]);
       assert.equal(delivered.code, 0, `${name} status after clear: ${delivered.err}`);
       assert.deepEqual(openIntents(intents), [], `${name}: the intent stayed after the path was cleared`);
-      assert.ok(existsSync(path.join(engine.home, 'tasks', id, 'inbox', 'w-api', `${message}.json`)),
-        `${name}: status did not deliver once the path was clear`);
+      assert.ok(
+        existsSync(path.join(engine.home, 'tasks', id, 'inbox', 'w-api', `${message}.json`)),
+        `${name}: status did not deliver once the path was clear`,
+      );
     });
   }
 });
@@ -692,10 +789,15 @@ test('a symlink loop at the canonical messages directory does not take status, h
   const [intentName] = openIntents(intents);
   assert.ok(intentName, 'the refused fan-out left no intent');
   const message = intentName.slice(0, -'.json'.length);
-  writeFileSync(path.join(intents, `${message}.owner`),
-    `${JSON.stringify({ pid: 2_147_483_647, host: os.hostname() })}\n`);
+  writeFileSync(
+    path.join(intents, `${message}.owner`),
+    `${JSON.stringify({ pid: 2_147_483_647, host: os.hostname() })}\n`,
+  );
   const commands = [
-    ['status', `const { status } = await import(${J(STATUS)});\nstatus(${J(root)}, { task: ${J(id)}, sessions: {} });\n`],
+    [
+      'status',
+      `const { status } = await import(${J(STATUS)});\nstatus(${J(root)}, { task: ${J(id)}, sessions: {} });\n`,
+    ],
     ['history', `const { history } = await import(${J(HISTORY)});\nhistory(${J(root)}, { task: ${J(id)} });\n`],
     ['prune', `const { prune } = await import(${J(PRUNE)});\nprune(${J(root)}, { olderThan: 0 });\n`],
   ];
@@ -710,8 +812,10 @@ test('a symlink loop at the canonical messages directory does not take status, h
   const delivered = await child(commands[0][1]);
   assert.equal(delivered.code, 0, `status after clear: ${delivered.err}`);
   assert.deepEqual(openIntents(intents), [], 'the intent stayed after the loop was removed');
-  assert.ok(existsSync(path.join(engine.home, 'tasks', id, 'inbox', 'w-api', `${message}.json`)),
-    'status did not deliver once the canonical directory was clear');
+  assert.ok(
+    existsSync(path.join(engine.home, 'tasks', id, 'inbox', 'w-api', `${message}.json`)),
+    'status did not deliver once the canonical directory was clear',
+  );
 });
 
 test('a dangling symlink at the canonical messages directory is retried, not reported lost', async () => {
@@ -737,8 +841,10 @@ test('a dangling symlink at the canonical messages directory is retried, not rep
   const message = intentName.slice(0, -'.json'.length);
   const intent = path.join(intents, intentName);
   assert.ok(existsSync(intent), 'the intent file was removed while the symlink was still there');
-  writeFileSync(path.join(intents, `${message}.owner`),
-    `${JSON.stringify({ pid: 2_147_483_647, host: os.hostname() })}\n`);
+  writeFileSync(
+    path.join(intents, `${message}.owner`),
+    `${JSON.stringify({ pid: 2_147_483_647, host: os.hostname() })}\n`,
+  );
   const held = open(root, { recover: false }).recover(id);
   assert.equal(held.repairs.length, 0, 'recovery delivered through the dangling symlink');
   assert.equal(held.failed.length, 1, 'recovery dropped the dangling-symlink refusal');
@@ -746,7 +852,10 @@ test('a dangling symlink at the canonical messages directory is retried, not rep
   assert.notEqual(held.failed[0].code, 'intent-lost');
   assert.ok(existsSync(intent), 'recovery removed the intent it could not deliver');
   const commands = [
-    ['status', `const { status } = await import(${J(STATUS)});\nstatus(${J(root)}, { task: ${J(id)}, sessions: {} });\n`],
+    [
+      'status',
+      `const { status } = await import(${J(STATUS)});\nstatus(${J(root)}, { task: ${J(id)}, sessions: {} });\n`,
+    ],
     ['history', `const { history } = await import(${J(HISTORY)});\nhistory(${J(root)}, { task: ${J(id)} });\n`],
     ['prune', `const { prune } = await import(${J(PRUNE)});\nprune(${J(root)}, { olderThan: 0 });\n`],
   ];
@@ -763,8 +872,10 @@ test('a dangling symlink at the canonical messages directory is retried, not rep
   assert.equal(delivered.repairs.length, 1, 'the next recover did not deliver once the symlink was gone');
   assert.equal(delivered.failed.length, 0, 'the cleared path was still a refusal');
   assert.deepEqual(openIntents(intents), [], 'the intent stayed after the symlink was removed');
-  assert.ok(existsSync(path.join(engine.home, 'tasks', id, 'inbox', 'w-api', `${message}.json`)),
-    'recover did not deliver once the canonical directory was clear');
+  assert.ok(
+    existsSync(path.join(engine.home, 'tasks', id, 'inbox', 'w-api', `${message}.json`)),
+    'recover did not deliver once the canonical directory was clear',
+  );
 });
 
 // --- a sweep meets a sender between its payload and its record ----------------------
@@ -789,7 +900,9 @@ const MARK_SETTLE_MS = 400;
 async function until(mark, ceilingMs = 20_000) {
   for (const started = Date.now(); Date.now() - started < ceilingMs;) {
     if (existsSync(mark)) return Date.now();
-    await new Promise((r) => { setTimeout(r, 5); });
+    await new Promise((r) => {
+      setTimeout(r, 5);
+    });
   }
   return null;
 }
@@ -803,7 +916,11 @@ test('a sweep of a neighbour piece does not take a payload a live sender is publ
 
   // The neighbour's piece: a landed record and a files/ entry, both going in the sweep.
   const landed = await engine.send(id, {
-    from: 'w-docs', to: ['owner'], type: 'artifact', body: 'the neighbour’s', artifact: { path: payload },
+    from: 'w-docs',
+    to: ['owner'],
+    type: 'artifact',
+    body: 'the neighbour’s',
+    artifact: { path: payload },
   });
   const taskAt = path.join(engine.home, 'tasks', id);
   const files = path.join(taskAt, 'files');
@@ -815,30 +932,32 @@ test('a sweep of a neighbour piece does not take a payload a live sender is publ
   const mark = (name) => path.join(marks, name);
   const plan = {
     broken: [],
-    going: [{
-      ...landed.artifact,
-      file: path.join(taskAt, 'artifacts', `${landed.artifact.id}.json`),
-      blob: path.join(taskAt, 'blobs', landed.artifact.sha256),
-      link: path.join(files, landed.artifact.filename),
-    }],
+    going: [
+      {
+        ...landed.artifact,
+        file: path.join(taskAt, 'artifacts', `${landed.artifact.id}.json`),
+        blob: path.join(taskAt, 'blobs', landed.artifact.sha256),
+        link: path.join(files, landed.artifact.filename),
+      },
+    ],
   };
   const kept = [path.join(taskAt, 'messages')];
 
   // The sender stalls INSIDE the publication stretch: the hook fires between the payload
   // and the record, marks the window, and leaves on the parent's word, not on a duration.
   const sender = child(
-    `const { writeFileSync, existsSync } = await import('node:fs');\n`
-    + `const e = open(${J(root)}, { faults: (kind) => {\n`
-    + '  if (kind !== "blob") return;\n'
-    + `  writeFileSync(${J(mark('at-window'))}, "");\n`
-    + `  for (let i = 0; i < 6000 && !existsSync(${J(mark('go'))}); i += 1) {\n`
-    + '    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);\n'
-    + '  }\n'
-    // The sender says it LEFT, and that is what the parent reads to know it judged the
-    // sweeper against a live window: `go` is the parent's own write and proves nothing.
-    + `  writeFileSync(${J(mark('left-window'))}, "");\n`
-    + '} });\n'
-    + `await e.send(${J(id)}, { from: 'w-api', to: ['owner'], type: 'artifact', body: 'mine', artifact: { path: ${J(payload)} } });\n`,
+    `const { writeFileSync, existsSync } = await import('node:fs');\n` +
+      `const e = open(${J(root)}, { faults: (kind) => {\n` +
+      '  if (kind !== "blob") return;\n' +
+      `  writeFileSync(${J(mark('at-window'))}, "");\n` +
+      `  for (let i = 0; i < 6000 && !existsSync(${J(mark('go'))}); i += 1) {\n` +
+      '    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);\n' +
+      '  }\n' +
+      // The sender says it LEFT, and that is what the parent reads to know it judged the
+      // sweeper against a live window: `go` is the parent's own write and proves nothing.
+      `  writeFileSync(${J(mark('left-window'))}, "");\n` +
+      '} });\n' +
+      `await e.send(${J(id)}, { from: 'w-api', to: ['owner'], type: 'artifact', body: 'mine', artifact: { path: ${J(payload)} } });\n`,
   );
 
   const sawWindow = await until(mark('at-window'));
@@ -846,20 +965,22 @@ test('a sweep of a neighbour piece does not take a payload a live sender is publ
   // The sweeper marks the instant the lock is its own: `withBlobLock` nests inside a
   // process, so the `sweepArtifacts` beneath it runs in this very critical section.
   const sweeper = child(
-    `const { writeFileSync } = await import('node:fs');\n`
-    + `const { withBlobLock } = await import(${J(DIST)});\n`
-    + `const { sweepArtifacts } = await import(${J(SWEEP)});\n`
-    + `writeFileSync(${J(mark('attempt'))}, "");\n`
-    + `const swept = withBlobLock(${J(engine.home)}, ${J(id)}, () => {\n`
-    + `  writeFileSync(${J(mark('entered'))}, "");\n`
-    + `  return sweepArtifacts(${J(engine.home)}, ${J(id)}, ${J(plan)}, ${J(kept)});\n`
-    + '});\n'
-    + `writeFileSync(${J(mark('swept'))}, JSON.stringify(swept));\n`,
+    `const { writeFileSync } = await import('node:fs');\n` +
+      `const { withBlobLock } = await import(${J(DIST)});\n` +
+      `const { sweepArtifacts } = await import(${J(SWEEP)});\n` +
+      `writeFileSync(${J(mark('attempt'))}, "");\n` +
+      `const swept = withBlobLock(${J(engine.home)}, ${J(id)}, () => {\n` +
+      `  writeFileSync(${J(mark('entered'))}, "");\n` +
+      `  return sweepArtifacts(${J(engine.home)}, ${J(id)}, ${J(plan)}, ${J(kept)});\n` +
+      '});\n' +
+      `writeFileSync(${J(mark('swept'))}, JSON.stringify(swept));\n`,
   );
 
   const sawAttempt = await until(mark('attempt'));
   // The one gap a clock has to cover: between the sweeper's own mark and its `mkdir`.
-  await new Promise((r) => { setTimeout(r, MARK_SETTLE_MS); });
+  await new Promise((r) => {
+    setTimeout(r, MARK_SETTLE_MS);
+  });
   const enteredWhileHeld = existsSync(mark('entered'));
   const senderStillHeld = !existsSync(mark('left-window'));
   writeFileSync(mark('go'), '');
@@ -873,8 +994,11 @@ test('a sweep of a neighbour piece does not take a payload a live sender is publ
     exitedZero([senderRun, sweeperRun], (i) => (i ? 'sweeper' : 'sender'));
   });
   await t.test('the sweeper did not get the lock while the sender was inside its stretch', () => {
-    assert.equal(enteredWhileHeld, false,
-      `the sweeper held the publication lock ${MARK_SETTLE_MS} ms into a live sender's stretch`);
+    assert.equal(
+      enteredWhileHeld,
+      false,
+      `the sweeper held the publication lock ${MARK_SETTLE_MS} ms into a live sender's stretch`,
+    );
   });
   await t.test('and the payload stayed, because the sender named it before the sweep judged', () => {
     const swept = JSON.parse(readFileSync(mark('swept'), 'utf8'));
@@ -902,18 +1026,23 @@ test('asynchronous holders of one lock path queue inside the process', async () 
   mkdirSync(path.dirname(lock), { recursive: true });
   const words = {
     onMissing: () => new Error('missing'),
-    onBusy: (h, ms) => new Error(`busy ${ms}`),
+    onBusy: (_h, ms) => new Error(`busy ${ms}`),
   };
   const order = [];
-  const hold = (who) => withDirLockAsync(lock, async () => {
-    order.push(`${who} in · lock ${existsSync(lock)}`);
-    await new Promise((r) => { setImmediate(r); });
-    order.push(`${who} out · lock ${existsSync(lock)}`);
-  }, words);
+  const hold = (who) =>
+    withDirLockAsync(
+      lock,
+      async () => {
+        order.push(`${who} in · lock ${existsSync(lock)}`);
+        await new Promise((r) => {
+          setImmediate(r);
+        });
+        order.push(`${who} out · lock ${existsSync(lock)}`);
+      },
+      words,
+    );
   await Promise.all([hold('a'), hold('b')]);
-  assert.deepEqual(order, [
-    'a in · lock true', 'a out · lock true', 'b in · lock true', 'b out · lock true',
-  ]);
+  assert.deepEqual(order, ['a in · lock true', 'a out · lock true', 'b in · lock true', 'b out · lock true']);
   assert.equal(existsSync(lock), false, 'the last holder left the lock directory behind');
 });
 
@@ -924,14 +1053,20 @@ test('a synchronous take over a live asynchronous holder is refused, not waited 
   mkdirSync(path.dirname(lock), { recursive: true });
   const words = { onMissing: () => new Error('missing'), onBusy: () => new Error('busy') };
   let refusal = null;
-  await withDirLockAsync(lock, async () => {
-    await new Promise((r) => { setImmediate(r); });
-    try {
-      withDirLock(lock, () => 'taken', words);
-    } catch (e) {
-      refusal = e;
-    }
-  }, words);
+  await withDirLockAsync(
+    lock,
+    async () => {
+      await new Promise((r) => {
+        setImmediate(r);
+      });
+      try {
+        withDirLock(lock, () => 'taken', words);
+      } catch (e) {
+        refusal = e;
+      }
+    },
+    words,
+  );
   assert.match(String(refusal?.message), /asynchronous holder in this process/);
 });
 
@@ -943,12 +1078,21 @@ test('an asynchronous take waits for a foreign holder without freezing its own l
   mkdirSync(path.dirname(lock), { recursive: true });
   mkdirSync(lock);
   // A holder the lock reads as live and foreign: the pid is alive, so it is not dropped.
-  writeFileSync(path.join(lock, 'owner'), `${JSON.stringify({ pid: process.pid, session: 'foreign', since: new Date().toISOString() })}\n`);
+  writeFileSync(
+    path.join(lock, 'owner'),
+    `${JSON.stringify({ pid: process.pid, session: 'foreign', since: new Date().toISOString() })}\n`,
+  );
   const words = { onMissing: () => new Error('missing'), onBusy: () => new Error('busy') };
   const ticks = [];
   const beat = setInterval(() => ticks.push(Date.now()), 10);
   setTimeout(() => rmSync(lock, { recursive: true, force: true }), 150);
-  await withDirLockAsync(lock, async () => { ticks.push('inside'); }, { ...words, waitMs: 5000 });
+  await withDirLockAsync(
+    lock,
+    async () => {
+      ticks.push('inside');
+    },
+    { ...words, waitMs: 5000 },
+  );
   clearInterval(beat);
   // One tick is the whole claim: the loop was not frozen. A higher count would be a number
   // about SCHEDULING — Node does not catch up missed periods, and one hiccup coalesces them.
@@ -966,7 +1110,11 @@ test('an asynchronous take waits for a foreign holder without freezing its own l
 test('two artifact sends of one process publish one after the other, not side by side', async () => {
   const root = sandbox();
   const marked = [];
-  const engine = open(root, { faults: (kind, ctx) => { if (kind === 'blob') marked.push(ctx.sha256); } });
+  const engine = open(root, {
+    faults: (kind, ctx) => {
+      if (kind === 'blob') marked.push(ctx.sha256);
+    },
+  });
   const id = taskWith(engine, 'race-two-sends-t20260916-190000');
 
   // A stream that yields the loop several times before its bytes are all in: without the
@@ -974,23 +1122,40 @@ test('two artifact sends of one process publish one after the other, not side by
   const slow = new Readable({ read() {} });
   let ticks = 0;
   const feed = () => {
-    if (ticks < 5) { ticks += 1; slow.push(`slow ${ticks}\n`); setImmediate(feed); return; }
+    if (ticks < 5) {
+      ticks += 1;
+      slow.push(`slow ${ticks}\n`);
+      setImmediate(feed);
+      return;
+    }
     slow.push(null);
   };
   setImmediate(feed);
 
   const first = engine.send(id, {
-    from: 'w-api', to: ['owner'], type: 'artifact', body: 'slow',
+    from: 'w-api',
+    to: ['owner'],
+    type: 'artifact',
+    body: 'slow',
     artifact: { stream: slow, filename: 'slow.txt' },
   });
   const second = engine.send(id, {
-    from: 'w-docs', to: ['owner'], type: 'artifact', body: 'fast',
+    from: 'w-docs',
+    to: ['owner'],
+    type: 'artifact',
+    body: 'fast',
     artifact: { stream: Readable.from(['fast bytes\n']), filename: 'fast.txt' },
   });
   const [slowSent, fastSent] = await Promise.all([first, second]);
 
-  assert.deepEqual(marked, [slowSent.artifact.sha256, fastSent.artifact.sha256],
-    'the second send stashed its payload while the first was still inside its stretch');
-  assert.equal(engine.readArtifactContent(id, slowSent.artifact.id).toString(), 'slow 1\nslow 2\nslow 3\nslow 4\nslow 5\n');
+  assert.deepEqual(
+    marked,
+    [slowSent.artifact.sha256, fastSent.artifact.sha256],
+    'the second send stashed its payload while the first was still inside its stretch',
+  );
+  assert.equal(
+    engine.readArtifactContent(id, slowSent.artifact.id).toString(),
+    'slow 1\nslow 2\nslow 3\nslow 4\nslow 5\n',
+  );
   assert.equal(engine.readArtifactContent(id, fastSent.artifact.id).toString(), 'fast bytes\n');
 });

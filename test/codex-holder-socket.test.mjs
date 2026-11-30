@@ -60,11 +60,17 @@ test('fallback stays bounded under long TMPDIR and separates registries', () => 
       server.close();
     }
   `;
-  const cases = [['split', null], ['wrong', 'unexpected echo payload: ex']];
-  for (const prefix of ['', 'e', 'ec']) cases.push(['short-' + prefix.length, 'incomplete echo: ' + JSON.stringify(prefix)]);
+  const cases = [
+    ['split', null],
+    ['wrong', 'unexpected echo payload: ex'],
+  ];
+  for (const prefix of ['', 'e', 'ec'])
+    cases.push(['short-' + prefix.length, 'incomplete echo: ' + JSON.stringify(prefix)]);
   for (const [mode, expected] of cases) {
     const child = spawnSync(process.execPath, ['--input-type=module', '-e', script, mode], {
-      env: { ...process.env, TMPDIR: long, TMP: long, TEMP: long }, encoding: 'utf8', timeout: 10000,
+      env: { ...process.env, TMPDIR: long, TMP: long, TEMP: long },
+      encoding: 'utf8',
+      timeout: 10000,
     });
     assert.equal(child.status, expected === null ? 0 : 1, child.error?.message ?? child.stderr);
     if (expected !== null) assert.ok(child.stderr.includes(expected), child.stderr);

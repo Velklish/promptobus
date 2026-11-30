@@ -4,8 +4,18 @@ import type { ParticipantV1 } from '../dist/index.js';
 import { ok, info, fail } from './util.js';
 import { hostOf } from './host.js';
 import {
-  addressOf, addressesOf, ORCHESTRATOR, ownerRoute, ownership, participantOf, readTask,
-  resolveTaskId, sessionIdentity, unprovenOwnerLine, upsertParticipant, withTaskLock,
+  addressOf,
+  addressesOf,
+  ORCHESTRATOR,
+  ownerRoute,
+  ownership,
+  participantOf,
+  readTask,
+  resolveTaskId,
+  sessionIdentity,
+  unprovenOwnerLine,
+  upsertParticipant,
+  withTaskLock,
 } from './store.js';
 import { driverOrLift, snapshotOf } from './drivers.js';
 import { participantSession, sessionReportedDead, unknownWhy } from './status.js';
@@ -33,9 +43,11 @@ export function abandon(rootOrHost: unknown, { task, address }: { task?: string 
   const own = ownership(home, id, ORCHESTRATOR, session);
   const meta = readTask(home, id);
   if (!own.allowed) {
-    fail(`${unprovenOwnerLine(home, meta, own)}: a participant is abandoned by the task mailbox owner. `
-      + `${host.busCommand(['abandon'])} records that the session is already dead and lets ${host.busCommand(['done'])} close the task — `
-      + `a foreign hand would cut off live work. ${ownerRoute(home, meta, own, host.busCommand(['abandon']))}`);
+    fail(
+      `${unprovenOwnerLine(home, meta, own)}: a participant is abandoned by the task mailbox owner. ` +
+        `${host.busCommand(['abandon'])} records that the session is already dead and lets ${host.busCommand(['done'])} close the task — ` +
+        `a foreign hand would cut off live work. ${ownerRoute(home, meta, own, host.busCommand(['abandon']))}`,
+    );
   }
   if (meta.adapter?.bb) {
     fail(`task ${id} uses BB lifecycle; abandon cannot retire its participants`);
@@ -65,8 +77,10 @@ export function abandon(rootOrHost: unknown, { task, address }: { task?: string 
     }
     if (state !== 'dead') {
       if (address) {
-        fail(`participant ${addr}: its session state could not be read — ${whyUnknown(participant)}. `
-          + `Nothing was abandoned. ${route}`);
+        fail(
+          `participant ${addr}: its session state could not be read — ${whyUnknown(participant)}. ` +
+            `Nothing was abandoned. ${route}`,
+        );
       }
       skipped.push(addr);
       continue;
@@ -91,21 +105,27 @@ export function abandon(rootOrHost: unknown, { task, address }: { task?: string 
     else alive.push(addr);
   }
   if (alive.length) {
-    fail(`abandon refused live sessions: ${alive.join(', ')}. Nothing was written for them. `
-      + `Retired: ${retired.join(', ') || 'none'}. A live session is closed with ${host.busCommand(['stop'])} first.`);
+    fail(
+      `abandon refused live sessions: ${alive.join(', ')}. Nothing was written for them. ` +
+        `Retired: ${retired.join(', ') || 'none'}. A live session is closed with ${host.busCommand(['stop'])} first.`,
+    );
   }
   if (!retired.length && address) {
     ok(`${address} was already abandoned or already has a Stop receipt — journal untouched`);
     return 0;
   }
   if (retired.length) {
-    ok(`abandoned ${retired.join(', ')} in task ${id} — the journal names the missing Stop receipt and does not invent one`);
+    ok(
+      `abandoned ${retired.join(', ')} in task ${id} — the journal names the missing Stop receipt and does not invent one`,
+    );
   } else {
     info(`nothing to abandon in task ${id}: no participant has a session its harness reports dead`);
   }
   if (!address && skipped.length) {
     info(`left untouched: ${skipped.join(', ')} — already terminal, or the harness could not be asked`);
   }
-  info(`${host.busCommand(['done', `--task ${id}`])} closes the task. A worktree whose work is not in the default branch stays.`);
+  info(
+    `${host.busCommand(['done', `--task ${id}`])} closes the task. A worktree whose work is not in the default branch stays.`,
+  );
   return 0;
 }

@@ -18,7 +18,11 @@ export async function capturePrompts() {
   const repo = path.join(root, 'sample');
   mkdirSync(repo);
   function git(...args) {
-    const result = spawnSync('git', ['-C', repo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', ...args], { encoding: 'utf8' });
+    const result = spawnSync(
+      'git',
+      ['-C', repo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', ...args],
+      { encoding: 'utf8' },
+    );
     if (result.status !== 0) throw new Error(result.stderr);
     return result.stdout.trim();
   }
@@ -35,23 +39,35 @@ export async function capturePrompts() {
   const host = hostOf(root);
   const task = 'prompt-source-t20261008-000001';
   bus(host.promptobusHome(), { cli: host.version }).createTask({
-    id: task, title: 'Prompt source fixture',
+    id: task,
+    title: 'Prompt source fixture',
     owner: participantRecord('orchestrator', { harness: 'codex', owner: 'fixture-owner' }),
   });
-  const normalize = (text) => text.replaceAll(root, '<workspace>').replaceAll('\\', '/')
-    .replace(/\b[0-9a-f]{40}\b/g, '<sha>')
-    .replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\b/g, '<timestamp>');
+  const normalize = (text) =>
+    text
+      .replaceAll(root, '<workspace>')
+      .replaceAll('\\', '/')
+      .replace(/\b[0-9a-f]{40}\b/g, '<sha>')
+      .replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\b/g, '<timestamp>');
   const prompts = {};
   for (const harness of ['claude', 'cursor', 'codex', 'opencode']) {
     const worker = await planSpawn(host, { repo: 'sample', brief, task, worker: 'source', harness, dryRun: true });
     const reviewer = planReview(host, { target: repo, task, title: 'Prompt source fixture', harness, dryRun: true });
     prompts[harness] = { worker: normalize(worker.prompt), reviewer: normalize(reviewer.prompt) };
     if (harness === 'codex') {
-      const lead = await planLead(host, { brief, task: 'prompt-owner-t20261008-000002', permissionMode: 'full-access', dryRun: true });
+      const lead = await planLead(host, {
+        brief,
+        task: 'prompt-owner-t20261008-000002',
+        permissionMode: 'full-access',
+        dryRun: true,
+      });
       prompts[harness].orchestrator = normalize(lead.prompt);
     } else {
-      try { await planLead(host, { harness, brief, permissionMode: 'full-access', dryRun: true }); }
-      catch (error) { prompts[harness].orchestratorRefusal = error.message; }
+      try {
+        await planLead(host, { harness, brief, permissionMode: 'full-access', dryRun: true });
+      } catch (error) {
+        prompts[harness].orchestratorRefusal = error.message;
+      }
     }
   }
   return prompts;
@@ -65,23 +81,30 @@ export async function capturePreflightReplies(address) {
   const task = 'preflight-t20261008-000001';
   const native = address === 'orchestrator' ? 'fixture-root-thread' : 'fixture-reviewer-thread';
   bus(home, { cli: host.version }).createTask({
-    id: task, title: 'Fresh root',
+    id: task,
+    title: 'Fresh root',
     owner: participantRecord('orchestrator', { harness: 'codex', mode: 'managed', owner: 'fixture-root-thread' }),
   });
   if (address !== 'orchestrator') {
     upsertParticipant(home, task, participantRecord(address, { harness: 'codex', mode: 'managed', owner: native }));
   }
   const server = createMcpServer({
-    service: serviceFor(host), protocolVersions: ['2025-06-18'],
+    service: serviceFor(host),
+    protocolVersions: ['2025-06-18'],
     resolveIdentity: () => ({ home, role: address, declaredTask: task, session: native }),
     serverInfo: () => ({ name: 'promptobus', version: host.version }),
-    onJoin: () => {}, decorateParticipant: () => [], stalls: () => null,
+    onJoin: () => {},
+    decorateParticipant: () => [],
+    stalls: () => null,
     errorText: (event) => `error: ${event.kind}`,
   });
   const requests = [
     { jsonrpc: '2.0', id: 1, method: 'tools/list' },
     ...['promptobus_task', 'promptobus_mailbox'].map((name, index) => ({
-      jsonrpc: '2.0', id: index + 2, method: 'tools/call', params: { name, arguments: {} },
+      jsonrpc: '2.0',
+      id: index + 2,
+      method: 'tools/call',
+      params: { name, arguments: {} },
     })),
   ];
   const output = [];
@@ -91,6 +114,7 @@ export async function capturePreflightReplies(address) {
   });
   return {
     tools: output[0].result.tools.map((tool) => tool.name),
-    task: output[1].result.content[0].text, mailbox: output[2].result.content[0].text,
+    task: output[1].result.content[0].text,
+    mailbox: output[2].result.content[0].text,
   };
 }

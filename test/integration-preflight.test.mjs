@@ -26,27 +26,44 @@ function run({ preload = '', missing, denied, adapterDiagnostics, exit = 0 } = {
     const file = name === 'node' ? process.execPath : wouldResolve(name, process.env);
     symlinkSync(file ?? '/bin/sh', path.join(bin, name));
   }
-  stubCommand(bin, 'npx', `
+  stubCommand(
+    bin,
+    'npx',
+    `
 import assert from 'node:assert/strict';
 assert.deepEqual(process.argv.slice(2), ['--no-install', 'backslop', 'lint', '--require-adapters']);
 ${adapterDiagnostics ? `console.error(${JSON.stringify(adapterDiagnostics)}); process.exitCode = 1;` : ''}
-`);
+`,
+  );
   const importFile = path.join(directory, 'preload.mjs');
-  const denyAccess = denied ? `import fs from 'node:fs';
+  const denyAccess = denied
+    ? `import fs from 'node:fs';
 const { accessSync } = fs;
 fs.accessSync = (file, mode) => {
   if (file === ${JSON.stringify(path.join(bin, denied))} && mode === fs.constants.X_OK) {
     throw Object.assign(new Error('EACCES: access refused for present fixture ${denied}'), { code: 'EACCES' });
   }
   return accessSync(file, mode);
-};` : '';
-  writeFileSync(importFile, `import { syncBuiltinESMExports } from 'node:module';\n${preload}\n${denyAccess}\nsyncBuiltinESMExports();\n`);
+};`
+    : '';
+  writeFileSync(
+    importFile,
+    `import { syncBuiltinESMExports } from 'node:module';\n${preload}\n${denyAccess}\nsyncBuiltinESMExports();\n`,
+  );
   const sentinel = path.join(directory, 'suite-started');
-  const suite = [`${process.execPath}`, '-e', 'require("node:fs").writeFileSync(process.argv[1], JSON.stringify({'
-    + 'path: process.env.PATH, tmpdir: require("node:os").tmpdir(), exec: process.execPath, cwd: process.cwd()}));'
-    + `process.exitCode = ${exit};`, sentinel];
+  const suite = [
+    `${process.execPath}`,
+    '-e',
+    'require("node:fs").writeFileSync(process.argv[1], JSON.stringify({' +
+      'path: process.env.PATH, tmpdir: require("node:os").tmpdir(), exec: process.execPath, cwd: process.cwd()}));' +
+      `process.exitCode = ${exit};`,
+    sentinel,
+  ];
   const child = spawnSync(process.execPath, ['--import', importFile, preflight, '--', ...suite], {
-    cwd: directory, env: { ...process.env, PATH: bin, TMPDIR: directory }, encoding: 'utf8', timeout: 15_000,
+    cwd: directory,
+    env: { ...process.env, PATH: bin, TMPDIR: directory },
+    encoding: 'utf8',
+    timeout: 15_000,
   });
   assert.ifError(child.error);
   return { child, report: JSON.parse(child.stdout), sentinel, directory, bin };
@@ -76,8 +93,11 @@ cp.spawnSync = (file, args) => {
     throw new Error('Unexpected command in simulated process observation');
   }
   fs.appendFileSync('observation-attempts', 'ps\\n');
-  return ${malformed ? "{ status: 0, stdout: 'invalid fixture ps output', stderr: '' }"
-    : "{ status: 1, stdout: '', stderr: 'EPERM: fixture ps visibility' }"};
+  return ${
+    malformed
+      ? "{ status: 0, stdout: 'invalid fixture ps output', stderr: '' }"
+      : "{ status: 1, stdout: '', stderr: 'EPERM: fixture ps visibility' }"
+  };
 };`;
 }
 
@@ -90,74 +110,109 @@ net.Server.prototype.listen = function () {
 const missingAdapter = 'generated/adapter/tasks/SKILL.md: generated output is missing';
 const cases = [
   ['socket listen refusal', { preload: refuseListen }, /Unix socket/, 'listen EPERM: fixture refusal'],
-  ['socket connect refusal after listen', {
-    preload: `import net from 'node:net';
+  [
+    'socket connect refusal after listen',
+    {
+      preload: `import net from 'node:net';
 net.createConnection = () => {
   const client = new net.Socket();
   queueMicrotask(() => client.emit('error', Object.assign(new Error('connect EACCES: fixture refusal'), { code: 'EACCES' })));
   return client;
 };`,
-  }, /Unix socket/, 'connect EACCES: fixture refusal'],
-  ['missing fixture binary', { missing: 'ast-grep' }, /resolve ast-grep/, 'ast-grep: not found or not executable on PATH'],
+    },
+    /Unix socket/,
+    'connect EACCES: fixture refusal',
+  ],
+  [
+    'missing fixture binary',
+    { missing: 'ast-grep' },
+    /resolve ast-grep/,
+    'ast-grep: not found or not executable on PATH',
+  ],
   ['missing FIFO utility', { missing: 'mkfifo' }, /resolve mkfifo/, 'mkfifo: not found or not executable on PATH'],
-  ['different real and effective IDs', { preload: 'process.geteuid = () => process.getuid() + 1;' },
-    /verify executor IDs/, 'Cannot verify execution access with different real and effective user or group IDs'],
+  [
+    'different real and effective IDs',
+    { preload: 'process.geteuid = () => process.getuid() + 1;' },
+    /verify executor IDs/,
+    'Cannot verify execution access with different real and effective user or group IDs',
+  ],
   ['missing Node executable', { missing: 'node' }, /resolve node/, 'node: not found or not executable on PATH'],
-  ['missing generated adapter output', { adapterDiagnostics: missingAdapter }, /lint --require-adapters/, missingAdapter],
+  [
+    'missing generated adapter output',
+    { adapterDiagnostics: missingAdapter },
+    /lint --require-adapters/,
+    missingAdapter,
+  ],
 ];
 
-for (const [name, options, operation, error] of cases) test(`${name} refuses before the sentinel suite`, () => {
-  const { child, report, sentinel } = run(options);
-  assert.equal(child.status, 1, child.stderr);
-  assert.equal(report.status, 'failed');
-  assert.match(report.failure.operation, operation);
-  assert.ok(report.failure.error.includes(error), JSON.stringify(report.failure));
-  assert.ok(child.stderr.includes(error));
-  assert.equal(existsSync(sentinel), false);
-});
+for (const [name, options, operation, error] of cases)
+  test(`${name} refuses before the sentinel suite`, () => {
+    const { child, report, sentinel } = run(options);
+    assert.equal(child.status, 1, child.stderr);
+    assert.equal(report.status, 'failed');
+    assert.match(report.failure.operation, operation);
+    assert.ok(report.failure.error.includes(error), JSON.stringify(report.failure));
+    assert.ok(child.stderr.includes(error));
+    assert.equal(existsSync(sentinel), false);
+  });
 
-for (const platform of ['darwin', 'linux']) for (const malformed of [false, true]) test(`${platform} process observation ${malformed ? 'unparseable' : 'access refusal'} diagnoses the same failed read`, () => {
-  const { child, directory, report, sentinel } = run({ preload: processObservation(platform, malformed) });
-  const darwin = platform === 'darwin';
-  const reason = malformed ? (darwin ? 'invalid fixture ps output' : 'invalid boot ID')
-    : (darwin ? 'EPERM: fixture ps visibility' : 'EACCES: fixture proc visibility');
-  assert.equal(child.status, 1, child.stderr);
-  assert.match(report.failure.operation, /requireProcess/);
-  assert.equal(report.failure.diagnostic.kind, malformed ? 'unparseable' : 'access-denied');
-  assert.equal(report.failure.code, malformed ? null : (darwin ? 'EPERM' : 'EACCES'));
-  assert.match(report.failure.diagnostic.operation, darwin ? /\/bin\/ps .*lstart=/ : /\/proc/);
-  assert.ok(report.failure.diagnostic.error.includes(reason));
-  assert.ok(report.failure.error.includes(reason));
-  assert.ok(child.stderr.includes(reason));
-  const simulatedTrace = path.join(directory, 'simulated-process.trace');
-  if (darwin) {
-    const observation = recognizeKernelRead(readFileSync(simulatedTrace, 'utf8').trimEnd(), 'darwin');
-    assert.equal(observation?.shape, 'process-lifetime');
-    assert.equal(observation.pid, String(child.pid));
-  } else assert.equal(existsSync(simulatedTrace), false);
-  assert.equal(readFileSync(path.join(directory, 'observation-attempts'), 'utf8'), darwin ? 'ps\n' : 'proc\n');
-  assert.equal(existsSync(sentinel), false);
-});
+for (const platform of ['darwin', 'linux'])
+  for (const malformed of [false, true])
+    test(`${platform} process observation ${malformed ? 'unparseable' : 'access refusal'} diagnoses the same failed read`, () => {
+      const { child, directory, report, sentinel } = run({ preload: processObservation(platform, malformed) });
+      const darwin = platform === 'darwin';
+      const reason = malformed
+        ? darwin
+          ? 'invalid fixture ps output'
+          : 'invalid boot ID'
+        : darwin
+          ? 'EPERM: fixture ps visibility'
+          : 'EACCES: fixture proc visibility';
+      assert.equal(child.status, 1, child.stderr);
+      assert.match(report.failure.operation, /requireProcess/);
+      assert.equal(report.failure.diagnostic.kind, malformed ? 'unparseable' : 'access-denied');
+      assert.equal(report.failure.code, malformed ? null : darwin ? 'EPERM' : 'EACCES');
+      assert.match(report.failure.diagnostic.operation, darwin ? /\/bin\/ps .*lstart=/ : /\/proc/);
+      assert.ok(report.failure.diagnostic.error.includes(reason));
+      assert.ok(report.failure.error.includes(reason));
+      assert.ok(child.stderr.includes(reason));
+      const simulatedTrace = path.join(directory, 'simulated-process.trace');
+      if (darwin) {
+        const observation = recognizeKernelRead(readFileSync(simulatedTrace, 'utf8').trimEnd(), 'darwin');
+        assert.equal(observation?.shape, 'process-lifetime');
+        assert.equal(observation.pid, String(child.pid));
+      } else assert.equal(existsSync(simulatedTrace), false);
+      assert.equal(readFileSync(path.join(directory, 'observation-attempts'), 'utf8'), darwin ? 'ps\n' : 'proc\n');
+      assert.equal(existsSync(sentinel), false);
+    });
 
-test('missing socket parent names the failed operation after the suite temporary directory succeeded', { skip: process.platform === 'win32' }, () => {
-  const { child, directory, report, sentinel } = run({
-    preload: `import fs from 'node:fs';
+test(
+  'missing socket parent names the failed operation after the suite temporary directory succeeded',
+  { skip: process.platform === 'win32' },
+  () => {
+    const { child, directory, report, sentinel } = run({
+      preload: `import fs from 'node:fs';
 const { realpathSync } = fs;
 fs.realpathSync = (file, ...args) => {
   if (file === '/tmp') throw Object.assign(new Error('ENOENT: fixture /tmp is missing'), { code: 'ENOENT' });
   return realpathSync(file, ...args);
 };`,
-  });
-  assert.equal(child.status, 1, child.stderr);
-  assert.equal(report.checks.at(-1).operation, `create suite temporary directory in ${directory}`);
-  assert.equal(report.failure.operation, 'resolve suite Unix socket parents');
-  assert.equal(report.failure.code, 'ENOENT');
-  assert.match(report.failure.error, /fixture \/tmp is missing/);
-  assert.equal(existsSync(sentinel), false);
-});
+    });
+    assert.equal(child.status, 1, child.stderr);
+    assert.equal(report.checks.at(-1).operation, `create suite temporary directory in ${directory}`);
+    assert.equal(report.failure.operation, 'resolve suite Unix socket parents');
+    assert.equal(report.failure.code, 'ENOENT');
+    assert.match(report.failure.error, /fixture \/tmp is missing/);
+    assert.equal(existsSync(sentinel), false);
+  },
+);
 
-test('preflight checks the mandatory POSIX socket root even with a short harness TMPDIR', { skip: process.platform === 'win32' }, () => {
-  const { child, report, sentinel } = run({ preload: `import fs from 'node:fs';
+test(
+  'preflight checks the mandatory POSIX socket root even with a short harness TMPDIR',
+  { skip: process.platform === 'win32' },
+  () => {
+    const { child, report, sentinel } = run({
+      preload: `import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 const root = fs.realpathSync('/tmp');
@@ -172,12 +227,14 @@ net.Server.prototype.listen = function (file, ...args) {
     return this;
   }
   return listen.call(this, file, ...args);
-};` });
-  assert.equal(child.status, 1, child.stderr);
-  assert.match(report.failure.operation, /round trip over an owned Unix socket/);
-  assert.match(report.failure.error, /fixture blocks \/tmp sockets/);
-  assert.equal(existsSync(sentinel), false);
-});
+};`,
+    });
+    assert.equal(child.status, 1, child.stderr);
+    assert.match(report.failure.operation, /round trip over an owned Unix socket/);
+    assert.match(report.failure.error, /fixture blocks \/tmp sockets/);
+    assert.equal(existsSync(sentinel), false);
+  },
+);
 
 test('present x-bit fixture binary with execution access denied does not start the sentinel', () => {
   const { bin, child, report, sentinel } = run({ denied: 'ast-grep' });
@@ -191,7 +248,8 @@ test('present x-bit fixture binary with execution access denied does not start t
 });
 
 test('failed socket and directory cleanup keep the socket failure first', () => {
-  const { child, directory, report, sentinel } = run({ preload: `${refuseListen}
+  const { child, directory, report, sentinel } = run({
+    preload: `${refuseListen}
 import fs from 'node:fs';
 const { rmSync } = fs;
 fs.rmSync = (file, options) => {
@@ -200,7 +258,8 @@ fs.rmSync = (file, options) => {
     throw Object.assign(new Error('EACCES: fixture cleanup refusal'), { code: 'EACCES' });
   }
   return rmSync(file, options);
-};` });
+};`,
+  });
   const probe = readFileSync(path.join(directory, 'unremoved-probe'), 'utf8');
   assert.match(path.basename(probe), /^pb-preflight-[A-Za-z0-9]+$/);
   assert.equal(report.failure.operation, `round trip over an owned Unix socket under ${path.dirname(probe)}`);
@@ -208,7 +267,8 @@ fs.rmSync = (file, options) => {
   assert.equal(child.status, 1, child.stderr);
   assert.equal(report.failure.code, 'EPERM');
   assert.equal(report.failure.cleanup.code, 'EACCES');
-  for (const text of [report.failure.error, child.stderr]) assert.match(text, /listen EPERM: fixture refusal[\s\S]*Cleanup: .*EACCES: fixture cleanup refusal/);
+  for (const text of [report.failure.error, child.stderr])
+    assert.match(text, /listen EPERM: fixture refusal[\s\S]*Cleanup: .*EACCES: fixture cleanup refusal/);
   assert.equal(existsSync(sentinel), false);
 });
 
@@ -218,6 +278,9 @@ test('successful preflight hands the sentinel the inherited runtime and propagat
   assert.equal(report.status, 'passed');
   assert.ok(report.checks.some(({ result }) => result === 'echo received'));
   assert.deepEqual(JSON.parse(readFileSync(sentinel)), {
-    path: bin, tmpdir: directory, exec: process.execPath, cwd: report.cwd,
+    path: bin,
+    tmpdir: directory,
+    exec: process.execPath,
+    cwd: report.cwd,
   });
 });

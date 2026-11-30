@@ -13,8 +13,18 @@ import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import { spawn, spawnSync } from 'node:child_process';
 import {
-  existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync,
-  symlinkSync, utimesSync, writeFileSync, renameSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+  renameSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,8 +33,13 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
-  ERROR_CODES, MECHANISM_VERSION_FIELD, MESSAGE_TYPES, MESSAGE_TYPES_V1, openEngine,
-  PromptobusError, validate,
+  ERROR_CODES,
+  MECHANISM_VERSION_FIELD,
+  MESSAGE_TYPES,
+  MESSAGE_TYPES_V1,
+  openEngine,
+  PromptobusError,
+  validate,
 } from '../dist/index.js';
 // The only deep import in the suite, and it is needed by exactly one check
 // below: `commitIntent` accepts a ready record, that is it lets the id be
@@ -56,11 +71,10 @@ const person = (id, role, extra = {}) => ({
 
 // Stand-in policy: the sample "worker → worker is forbidden" policy lives at
 // the adapter; here it stands as a specimen — core does not know its own roles.
-const noWorkerToWorker = (sender, recipient) => (
+const noWorkerToWorker = (sender, recipient) =>
   sender.role === 'worker' && recipient.role === 'worker'
     ? { deny: true, reason: 'workers must not write to each other' }
-    : { allow: true }
-);
+    : { allow: true };
 
 const allowAll = () => ({ allow: true });
 
@@ -114,32 +128,44 @@ test('a consumer can import the public SendSyncInput type from promptobus', () =
   const dir = path.join(SB, 'send-sync-input-consumer');
   mkdirSync(path.join(dir, 'node_modules'), { recursive: true });
   symlinkSync(ROOT, path.join(dir, 'node_modules', 'promptobus'), 'dir');
-  writeFileSync(path.join(dir, 'consumer.mts'), [
-    "import type { SendSyncInput } from 'promptobus';",
-    'const input: SendSyncInput = {',
-    "  from: 'owner',",
-    "  to: ['worker:api'],",
-    "  type: 'task',",
-    "  body: 'compile the public contract',",
-    '};',
-    'void input;',
-    '',
-  ].join('\n'));
-  writeFileSync(path.join(dir, 'tsconfig.json'), `${JSON.stringify({
-    compilerOptions: {
-      target: 'ES2023',
-      module: 'NodeNext',
-      moduleResolution: 'NodeNext',
-      strict: true,
-      noEmit: true,
-      skipLibCheck: true,
-    },
-    files: ['consumer.mts'],
-  }, null, 2)}\n`);
+  writeFileSync(
+    path.join(dir, 'consumer.mts'),
+    [
+      "import type { SendSyncInput } from 'promptobus';",
+      'const input: SendSyncInput = {',
+      "  from: 'owner',",
+      "  to: ['worker:api'],",
+      "  type: 'task',",
+      "  body: 'compile the public contract',",
+      '};',
+      'void input;',
+      '',
+    ].join('\n'),
+  );
+  writeFileSync(
+    path.join(dir, 'tsconfig.json'),
+    `${JSON.stringify(
+      {
+        compilerOptions: {
+          target: 'ES2023',
+          module: 'NodeNext',
+          moduleResolution: 'NodeNext',
+          strict: true,
+          noEmit: true,
+          skipLibCheck: true,
+        },
+        files: ['consumer.mts'],
+      },
+      null,
+      2,
+    )}\n`,
+  );
 
-  const compiled = spawnSync(process.execPath, [
-    path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc'), '--project', path.join(dir, 'tsconfig.json'),
-  ], { encoding: 'utf8' });
+  const compiled = spawnSync(
+    process.execPath,
+    [path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc'), '--project', path.join(dir, 'tsconfig.json')],
+    { encoding: 'utf8' },
+  );
   assert.equal(compiled.status, 0, `consumer compile failed:\n${compiled.stdout}${compiled.stderr}`);
 });
 
@@ -188,7 +214,10 @@ test('a participant without a harness is not created: v1 has no fallback at all'
   const { harness, ...noHarness } = person('w-null', 'worker');
   const e = refusal(() => engine.addParticipant(id, noHarness));
   assert.equal(e.code, 'schema-invalid');
-  assert.deepEqual(engine.readTask(id).participants.map((p) => p.id), ['owner', 'w-api', 'w-docs']);
+  assert.deepEqual(
+    engine.readTask(id).participants.map((p) => p.id),
+    ['owner', 'w-api', 'w-docs'],
+  );
 });
 
 test('updating a participant is a field patch, not a whole-record replace', async (t) => {
@@ -240,18 +269,39 @@ test('a child has one root, one teamlead session, and blocks closing the root wh
   const created = engine.createTask({ id: child, title: 'child', parent: root, owner, teamlead });
   assert.equal(created.parent, root);
   assert.equal(engine.readTask(root).participants.find((p) => p.id === teamlead.id)?.metadata.childTask, child);
-  assert.equal(engine.readTask(root).participants.find((p) => p.id === teamlead.id)?.metadata.sessionId, 'lead-session');
+  assert.equal(
+    engine.readTask(root).participants.find((p) => p.id === teamlead.id)?.metadata.sessionId,
+    'lead-session',
+  );
   assert.equal(engine.readTask(child).participants[0].metadata.owner, 'lead-session');
   assert.equal(refusal(() => engine.closeTask(root)).code, 'task-active');
   assert.match(refusal(() => engine.closeTask(root)).message, new RegExp(child));
-  assert.equal(refusal(() => engine.createTask({
-    id: 'third-level', title: 'third', parent: child, owner, teamlead: person('teamlead-next', 'teamlead',
-      { metadata: { sessionId: 'lead-session' } }),
-  })).code, 'schema-invalid');
-  assert.equal(refusal(() => engine.createTask({
-    id: 'wrong-session', title: 'wrong', parent: root, owner,
-    teamlead: person('teamlead-wrong', 'teamlead', { metadata: { owner: 'lead-session', sessionId: 'another-session' } }),
-  })).code, 'schema-invalid');
+  assert.equal(
+    refusal(() =>
+      engine.createTask({
+        id: 'third-level',
+        title: 'third',
+        parent: child,
+        owner,
+        teamlead: person('teamlead-next', 'teamlead', { metadata: { sessionId: 'lead-session' } }),
+      }),
+    ).code,
+    'schema-invalid',
+  );
+  assert.equal(
+    refusal(() =>
+      engine.createTask({
+        id: 'wrong-session',
+        title: 'wrong',
+        parent: root,
+        owner,
+        teamlead: person('teamlead-wrong', 'teamlead', {
+          metadata: { owner: 'lead-session', sessionId: 'another-session' },
+        }),
+      }),
+    ).code,
+    'schema-invalid',
+  );
   assert.equal(validate('task', { ...created, parent: child }).ok, false);
   engine.closeTask(child);
   assert.equal(engine.readTask(root).participants.find((p) => p.id === teamlead.id)?.metadata.childTask, child);
@@ -266,13 +316,21 @@ test('recovery names and completes a child link interrupted between journal writ
   seed.createTask({ id: root, title: 'root', owner: person('owner', 'orchestrator') });
   const interrupted = open(rootDir, {
     recover: false,
-    faults: (step) => { if (step === 'task-link') throw new Error('injected crash between journals'); },
+    faults: (step) => {
+      if (step === 'task-link') throw new Error('injected crash between journals');
+    },
   });
-  assert.throws(() => interrupted.createTask({
-    id: child, title: 'child', parent: root,
-    owner: person('owner', 'orchestrator', { metadata: { owner: 'lead-session' } }),
-    teamlead: person('teamlead-link', 'teamlead', { metadata: { sessionId: 'lead-session' } }),
-  }), /injected crash/);
+  assert.throws(
+    () =>
+      interrupted.createTask({
+        id: child,
+        title: 'child',
+        parent: root,
+        owner: person('owner', 'orchestrator', { metadata: { owner: 'lead-session' } }),
+        teamlead: person('teamlead-link', 'teamlead', { metadata: { sessionId: 'lead-session' } }),
+      }),
+    /injected crash/,
+  );
   assert.equal(seed.readTask(child).parent, root);
   assert.equal(seed.readTask(root).participants.length, 1);
   const healed = open(rootDir, { recover: false });
@@ -291,13 +349,21 @@ test('recovery publishes a complete child journal after interruption before firs
   seed.createTask({ id: root, title: 'root', owner: person('owner', 'orchestrator') });
   const interrupted = open(rootDir, {
     recover: false,
-    faults: (step) => { if (step === 'task-link-publish') throw new Error('interrupted before child publish'); },
+    faults: (step) => {
+      if (step === 'task-link-publish') throw new Error('interrupted before child publish');
+    },
   });
-  assert.throws(() => interrupted.createTask({
-    id: child, title: 'child', parent: root,
-    owner: person('owner', 'orchestrator', { metadata: { owner: 'lead-session' } }),
-    teamlead: person('teamlead-publish', 'teamlead', { metadata: { sessionId: 'lead-session' } }),
-  }), /interrupted before child publish/);
+  assert.throws(
+    () =>
+      interrupted.createTask({
+        id: child,
+        title: 'child',
+        parent: root,
+        owner: person('owner', 'orchestrator', { metadata: { owner: 'lead-session' } }),
+        teamlead: person('teamlead-publish', 'teamlead', { metadata: { sessionId: 'lead-session' } }),
+      }),
+    /interrupted before child publish/,
+  );
   assert.equal(existsSync(seed.taskFile(child)), false);
   const report = seed.recover();
   assert.deepEqual(report.links, [{ parent: root, child, childCreated: true, teamleadRegistered: true }]);
@@ -315,18 +381,29 @@ test('an unfinished child link reserves its teamlead address until recovery', ()
   const teamlead = person('teamlead-reserve', 'teamlead', { metadata: { sessionId: 'lead-session' } });
   const interrupted = open(rootDir, {
     recover: false,
-    faults: (step) => { if (step === 'task-link') throw new Error('interrupted link'); },
+    faults: (step) => {
+      if (step === 'task-link') throw new Error('interrupted link');
+    },
   });
-  assert.throws(() => interrupted.createTask({ id: first, title: 'first', parent: root, owner, teamlead }),
-    /interrupted link/);
+  assert.throws(
+    () => interrupted.createTask({ id: first, title: 'first', parent: root, owner, teamlead }),
+    /interrupted link/,
+  );
   const denied = refusal(() => engine.createTask({ id: second, title: 'second', parent: root, owner, teamlead }));
   assert.equal(denied.code, 'task-active');
   assert.match(denied.message, new RegExp(first));
-  assert.deepEqual(engine.recover().links, [{
-    parent: root, child: first, childCreated: false, teamleadRegistered: true,
-  }]);
-  assert.equal(refusal(() => engine.createTask({ id: second, title: 'second', parent: root, owner, teamlead })).code,
-    'participant-exists');
+  assert.deepEqual(engine.recover().links, [
+    {
+      parent: root,
+      child: first,
+      childCreated: false,
+      teamleadRegistered: true,
+    },
+  ]);
+  assert.equal(
+    refusal(() => engine.createTask({ id: second, title: 'second', parent: root, owner, teamlead })).code,
+    'participant-exists',
+  );
 });
 
 test('a malformed child-link envelope is isolated while a healthy link recovers', () => {
@@ -337,18 +414,32 @@ test('a malformed child-link envelope is isolated while a healthy link recovers'
   engine.createTask({ id: root, title: 'root', owner: person('owner', 'orchestrator') });
   const interrupted = open(rootDir, {
     recover: false,
-    faults: (step) => { if (step === 'task-link') throw new Error('interrupted link'); },
+    faults: (step) => {
+      if (step === 'task-link') throw new Error('interrupted link');
+    },
   });
-  assert.throws(() => interrupted.createTask({
-    id: child, title: 'child', parent: root,
-    owner: person('owner', 'orchestrator', { metadata: { owner: 'lead-session' } }),
-    teamlead: person('teamlead-healthy', 'teamlead', { metadata: { sessionId: 'lead-session' } }),
-  }), /interrupted link/);
+  assert.throws(
+    () =>
+      interrupted.createTask({
+        id: child,
+        title: 'child',
+        parent: root,
+        owner: person('owner', 'orchestrator', { metadata: { owner: 'lead-session' } }),
+        teamlead: person('teamlead-healthy', 'teamlead', { metadata: { sessionId: 'lead-session' } }),
+      }),
+    /interrupted link/,
+  );
   writeFileSync(path.join(engine.home, 'tasks', root, 'links', 'a-null.json'), 'null\n');
   const report = engine.recover();
-  assert.deepEqual(report.linkFailures.map((entry) => entry.child), ['a-null']);
+  assert.deepEqual(
+    report.linkFailures.map((entry) => entry.child),
+    ['a-null'],
+  );
   assert.match(report.linkFailures[0].note, /not an object/);
-  assert.deepEqual(report.links.map((entry) => entry.child), [child]);
+  assert.deepEqual(
+    report.links.map((entry) => entry.child),
+    [child],
+  );
   assert.equal(engine.readTask(child).parent, root);
   assert.equal(engine.readTask(root).participants.length, 2);
 });
@@ -358,7 +449,9 @@ test('a root with children cannot gain a parent after creation', () => {
   const root = 'immutable-root-t20260926-110000';
   engine.createTask({ id: root, title: 'root', owner: person('owner', 'orchestrator') });
   engine.createTask({
-    id: 'immutable-child-t20260926-110001', title: 'child', parent: root,
+    id: 'immutable-child-t20260926-110001',
+    title: 'child',
+    parent: root,
     owner: person('owner', 'orchestrator', { metadata: { owner: 'lead-session' } }),
     teamlead: person('teamlead-immutable', 'teamlead', { metadata: { sessionId: 'lead-session' } }),
   });
@@ -392,9 +485,14 @@ test('the public message-type list cannot be extended into either v1 validator',
     body: 'foreign type',
     ts: '2026-09-02T10:00:01.000Z',
   });
-  const sendError = await refusalAsync(() => engine.send(id, {
-    from: 'owner', to: ['w-api'], type: injected, body: 'foreign type',
-  }));
+  const sendError = await refusalAsync(() =>
+    engine.send(id, {
+      from: 'owner',
+      to: ['w-api'],
+      type: injected,
+      body: 'foreign type',
+    }),
+  );
   if (MESSAGE_TYPES.at(-1) === injected) MESSAGE_TYPES.pop();
 
   await t.test('the public aliases are one frozen object and push throws', () => {
@@ -446,7 +544,9 @@ test('type=artifact carries a file at the write, and a record already written wi
   const id = taskWith(engine);
 
   await t.test('sendSync refuses type=artifact with no file, and the refusal names the field', () => {
-    const e = refusal(() => engine.sendSync(id, { from: 'owner', to: ['w-api'], type: 'artifact', body: 'record attached' }));
+    const e = refusal(() =>
+      engine.sendSync(id, { from: 'owner', to: ['w-api'], type: 'artifact', body: 'record attached' }),
+    );
     assert.ok(e instanceof PromptobusError, String(e));
     assert.equal(e.code, 'schema-invalid');
     assert.match(e.message, /artifact/);
@@ -463,11 +563,19 @@ test('type=artifact carries a file at the write, and a record already written wi
     const src = path.join(SB, 'linked-record.json');
     writeFileSync(src, '{"schemaVersion":1}\n');
     const first = engine.sendSync(id, {
-      from: 'owner', to: ['w-api'], type: 'artifact', body: 'record', artifact: { path: src },
+      from: 'owner',
+      to: ['w-api'],
+      type: 'artifact',
+      body: 'record',
+      artifact: { path: src },
     });
     assert.ok(first.artifact?.id, 'the attachment did not land');
     const second = engine.sendSync(id, {
-      from: 'owner', to: ['w-docs'], type: 'artifact', body: 'the same record, without a second blob', linkArtifact: first.artifact.id,
+      from: 'owner',
+      to: ['w-docs'],
+      type: 'artifact',
+      body: 'the same record, without a second blob',
+      linkArtifact: first.artifact.id,
     });
     assert.equal(second.message.type, 'artifact');
     assert.equal(second.message.artifact, first.artifact.id);
@@ -482,9 +590,15 @@ test('type=artifact carries a file at the write, and a record already written wi
   await t.test('a linkArtifact id that names nothing in this task is refused, and the refusal names it', () => {
     const ghost = '20260902T101112345-0009-ffffff';
     const before = engine.listArtifacts(id).artifacts.length;
-    const e = refusal(() => engine.sendSync(id, {
-      from: 'owner', to: ['w-api'], type: 'artifact', body: 'a link into the void', linkArtifact: ghost,
-    }));
+    const e = refusal(() =>
+      engine.sendSync(id, {
+        from: 'owner',
+        to: ['w-api'],
+        type: 'artifact',
+        body: 'a link into the void',
+        linkArtifact: ghost,
+      }),
+    );
     assert.ok(e instanceof PromptobusError, String(e));
     assert.equal(e.code, 'artifact-not-found');
     assert.match(e.message, new RegExp(ghost));
@@ -501,7 +615,13 @@ test('type=artifact carries a file at the write, and a record already written wi
     const attic = path.join(engine.home, 'tasks', id, 'broken', 'artifacts');
     writeFileSync(file, '{"schemaVersion": 1, "id": "cut off');
 
-    engine.sendSync(id, { from: 'owner', to: ['w-api'], type: 'artifact', body: 'a link to a broken record', linkArtifact: victim });
+    engine.sendSync(id, {
+      from: 'owner',
+      to: ['w-api'],
+      type: 'artifact',
+      body: 'a link to a broken record',
+      linkArtifact: victim,
+    });
     assert.ok(existsSync(file), 'prevalidation moved the record out of the task');
     assert.ok(!existsSync(attic), 'prevalidation created the broken/artifacts attic');
 
@@ -531,8 +651,10 @@ test('type=artifact carries a file at the write, and a record already written wi
     assert.equal(messages.length, 1);
     assert.equal(messages[0].type, 'artifact');
     assert.equal(Object.hasOwn(messages[0], 'artifact'), false);
-    assert.ok(!existsSync(path.join(engine.home, 'tasks', id, 'broken', 'inbox', 'w-api')),
-      'the record was isolated into broken/inbox');
+    assert.ok(
+      !existsSync(path.join(engine.home, 'tasks', id, 'broken', 'inbox', 'w-api')),
+      'the record was isolated into broken/inbox',
+    );
   });
 
   await t.test('read delivers it too — the mailbox is not stopped by a record of the old shape', () => {
@@ -545,9 +667,14 @@ test('type=artifact carries a file at the write, and a record already written wi
 
 test('validated inbox inspection retains damaged refs and reports read refusals on every retry', () => {
   let refuse = false;
-  const engine = openEngine({ root: sandbox(), policy: allowAll, faults: (step, info) => {
-    if (refuse && step === 'inbox-read' && info.mode === 'inspect') throw Object.assign(new Error('Injected read refusal'), { code: 'EACCES' });
-  } });
+  const engine = openEngine({
+    root: sandbox(),
+    policy: allowAll,
+    faults: (step, info) => {
+      if (refuse && step === 'inbox-read' && info.mode === 'inspect')
+        throw Object.assign(new Error('Injected read refusal'), { code: 'EACCES' });
+    },
+  });
   const id = taskWith(engine);
   const sent = engine.sendSync(id, { from: 'owner', to: ['w-api'], type: 'task', body: 'Actual assignment' });
   const ref = path.join(engine.inboxPath(id, 'w-api'), sent.message.id + '.json');
@@ -568,9 +695,11 @@ test('validated inbox inspection retains damaged refs and reports read refusals 
   refuse = false;
   assert.deepEqual(engine.inspectInbox(id, 'w-api').messages, [sent.message]);
   const box = engine.inboxPath(id, 'w-api');
-  renameSync(box, box + '.saved'); writeFileSync(box, 'not a directory');
+  renameSync(box, box + '.saved');
+  writeFileSync(box, 'not a directory');
   for (let attempt = 0; attempt < 2; attempt++) assert.throws(() => engine.inspectInbox(id, 'w-api'), /ENOTDIR/);
-  rmSync(box); renameSync(box + '.saved', box);
+  rmSync(box);
+  renameSync(box + '.saved', box);
   assert.deepEqual(engine.read(id, 'w-api').messages, [sent.message]);
 });
 
@@ -582,8 +711,10 @@ test('strict history refuses inaccessible directory roots and participant boxes'
     engine.read(id, 'w-api');
     assert.equal(engine.history({ task: id, all: true, strict: true }).entries.length, 1);
     const box = participant ? engine.historyPath(id, participant) : path.dirname(engine.historyPath(id, 'w-api'));
-    renameSync(box, box + '.saved'); writeFileSync(box, 'not a directory');
-    for (let attempt = 0; attempt < 2; attempt++) assert.throws(() => engine.history({ task: id, all: true, strict: true }), /ENOTDIR/);
+    renameSync(box, box + '.saved');
+    writeFileSync(box, 'not a directory');
+    for (let attempt = 0; attempt < 2; attempt++)
+      assert.throws(() => engine.history({ task: id, all: true, strict: true }), /ENOTDIR/);
     assert.deepEqual(engine.history({ task: id, participant: 'w-api', all: true }).entries, []);
   }
 });
@@ -593,8 +724,10 @@ test('a closed task is not written to, and reading it is lawful', async () => {
   const id = taskWith(engine);
   await engine.send(id, { from: 'owner', to: ['w-api'], type: 'task', body: 'before closing' });
   engine.closeTask(id);
-  assert.equal((await refusalAsync(() => engine.send(id, { from: 'owner', to: ['w-api'], type: 'task', body: 'after' }))).code,
-    'task-closed');
+  assert.equal(
+    (await refusalAsync(() => engine.send(id, { from: 'owner', to: ['w-api'], type: 'task', body: 'after' }))).code,
+    'task-closed',
+  );
   assert.equal(engine.read(id, 'w-api').messages.length, 1);
 });
 
@@ -602,19 +735,38 @@ test('a closed task is not written to, and reading it is lawful', async () => {
 
 test('both send paths pass the message type to the policy before writing', async () => {
   const seen = [];
-  const engine = open(sandbox(), { policy: (sender, recipient, task, type) => {
-    seen.push([sender.id, recipient.id, task.id, type]);
-    return type === 'task' ? { deny: true, reason: 'task uses the vertical route' } : { allow: true };
-  } });
+  const engine = open(sandbox(), {
+    policy: (sender, recipient, task, type) => {
+      seen.push([sender.id, recipient.id, task.id, type]);
+      return type === 'task' ? { deny: true, reason: 'task uses the vertical route' } : { allow: true };
+    },
+  });
   const id = taskWith(engine);
-  assert.equal((await engine.send(id, {
-    from: 'w-api', to: ['w-docs'], type: 'question', body: 'small question',
-  })).message.type, 'question');
-  assert.equal(refusal(() => engine.sendSync(id, {
-    from: 'w-api', to: ['w-docs'], type: 'task', body: 'an assignment',
-  })).code, 'policy-denied');
+  assert.equal(
+    (
+      await engine.send(id, {
+        from: 'w-api',
+        to: ['w-docs'],
+        type: 'question',
+        body: 'small question',
+      })
+    ).message.type,
+    'question',
+  );
+  assert.equal(
+    refusal(() =>
+      engine.sendSync(id, {
+        from: 'w-api',
+        to: ['w-docs'],
+        type: 'task',
+        body: 'an assignment',
+      }),
+    ).code,
+    'policy-denied',
+  );
   assert.deepEqual(seen, [
-    ['w-api', 'w-docs', id, 'question'], ['w-api', 'w-docs', id, 'task'],
+    ['w-api', 'w-docs', id, 'question'],
+    ['w-api', 'w-docs', id, 'task'],
   ]);
   assert.equal(engine.unread(id, 'w-docs'), 1);
 });
@@ -625,9 +777,15 @@ test('a routing denial fires BEFORE artifacts and messages', async (t) => {
   const id = taskWith(engine);
   const file = path.join(SB, 'denial.patch');
   writeFileSync(file, 'a diff that must not arrive\n');
-  const e = await refusalAsync(() => engine.send(id, {
-    from: 'w-api', to: ['w-docs'], type: 'artifact', body: 'diff', artifact: { path: file },
-  }));
+  const e = await refusalAsync(() =>
+    engine.send(id, {
+      from: 'w-api',
+      to: ['w-docs'],
+      type: 'artifact',
+      body: 'diff',
+      artifact: { path: file },
+    }),
+  );
   await t.test('routing denial: the code and the policy reason', () => {
     assert.equal(e.code, 'policy-denied');
     assert.equal(e.context.sender, 'w-api');
@@ -666,7 +824,10 @@ test('fan-out: one canonical message and a link for each recipient', async (t) =
   const engine = open(sandbox());
   const id = taskWith(engine);
   const { message, events } = await engine.send(id, {
-    from: 'owner', to: ['w-api', 'w-docs'], type: 'task', body: 'do it',
+    from: 'owner',
+    to: ['w-api', 'w-docs'],
+    type: 'task',
+    body: 'do it',
   });
   const taskRoot = path.join(engine.home, 'tasks', id);
   await t.test('fan-out: the canon is one', () => {
@@ -692,15 +853,28 @@ test('fan-out: one canonical message and a link for each recipient', async (t) =
   await t.test('fan-out: "whom to wake" events per recipient, with a ref and an excerpt', () => {
     // The form is the one `activate(target, notification)` of a driver will
     // take: `ref` goes into target, the rest — into notification.
-    assert.deepEqual(events.map((e) => e.address), ['w-api', 'w-docs']);
-    assert.deepEqual(events.map((e) => e.ref), ['sess-w-api', 'sess-w-docs']);
+    assert.deepEqual(
+      events.map((e) => e.address),
+      ['w-api', 'w-docs'],
+    );
+    assert.deepEqual(
+      events.map((e) => e.ref),
+      ['sess-w-api', 'sess-w-docs'],
+    );
     for (const e of events) {
       assert.equal(e.kind, 'unread');
       assert.equal(e.task, id);
       assert.equal(e.unread, 1);
-      assert.deepEqual(e.messages, [{
-        id: message.id, type: 'task', from: 'owner', ts: message.ts, body: 'do it', artifact: null,
-      }]);
+      assert.deepEqual(e.messages, [
+        {
+          id: message.id,
+          type: 'task',
+          from: 'owner',
+          ts: message.ts,
+          body: 'do it',
+          artifact: null,
+        },
+      ]);
     }
   });
 });
@@ -760,9 +934,15 @@ test('a crash at each fan-out point and idempotent recovery', async (t) => {
       writeFileSync(source, `contents for ${step}\n`);
       const broken = crashAt(root, step, { at: 0 });
       const id = taskWith(broken);
-      const e = await refusalAsync(() => broken.send(id, {
-        from: 'owner', to: ['w-api', 'w-docs'], type: 'artifact', body: 'diff', artifact: { path: source },
-      }));
+      const e = await refusalAsync(() =>
+        broken.send(id, {
+          from: 'owner',
+          to: ['w-api', 'w-docs'],
+          type: 'artifact',
+          body: 'diff',
+          artifact: { path: source },
+        }),
+      );
       assert.match(e.message, new RegExp(`crash at step ${step}`));
 
       // Opening the engine recovers the fan-out itself — this is the first
@@ -773,8 +953,11 @@ test('a crash at each fan-out point and idempotent recovery', async (t) => {
       if (committed) {
         assert.equal(healed.unread(id, 'w-api'), 1, `${step}: w-api`);
         assert.equal(healed.unread(id, 'w-docs'), 1, `${step}: w-docs`);
-        assert.deepEqual(readdirSync(path.join(healed.home, 'tasks', id, 'intents')), [],
-          `${step}: the intent stayed unclosed`);
+        assert.deepEqual(
+          readdirSync(path.join(healed.home, 'tasks', id, 'intents')),
+          [],
+          `${step}: the intent stayed unclosed`,
+        );
       } else {
         // Before the commit point the message does not exist at all: the
         // send did not return, and the sender does not know about it.
@@ -806,7 +989,11 @@ test('a crash after the first link: the second is appended, the first is not dup
   const { repairs, events } = healed.recover(id);
   assert.equal(repairs.length, 1);
   assert.deepEqual(repairs[0].recipients, ['w-docs'], 'only the missing link is appended');
-  assert.deepEqual(events.map((e) => e.address), ['w-docs'], 'only the one who was appended to is woken');
+  assert.deepEqual(
+    events.map((e) => e.address),
+    ['w-docs'],
+    'only the one who was appended to is woken',
+  );
   assert.equal(healed.unread(id, 'w-api'), 1, 'the first link was not doubled');
   assert.equal(healed.unread(id, 'w-docs'), 1);
 });
@@ -824,7 +1011,10 @@ test('a crash after a read: recovery does not return what was already read', asy
   // The recipient takes the message BEFORE recovery: the link leaves inbox
   // for history.
   const taken = broken.read(id, 'w-api');
-  assert.deepEqual(taken.messages.map((m) => m.body), ['once']);
+  assert.deepEqual(
+    taken.messages.map((m) => m.body),
+    ['once'],
+  );
 
   const healed = openEngine({ root, policy: allowAll, now: clock(), recover: false });
   const { repairs, events } = healed.recover(id);
@@ -857,16 +1047,21 @@ async function inFlight(root, body = 'in flight') {
 
 function leaveIntent(engine, task, id, body) {
   const ts = '2026-09-02T10:10:00.000Z';
-  const committed = commitIntent(engine.home, task, {
-    protocolVersion: 1,
-    id,
+  const committed = commitIntent(
+    engine.home,
     task,
-    sender: 'owner',
-    recipients: ['w-api'],
-    type: 'status',
-    body,
-    ts,
-  }, new Date(ts));
+    {
+      protocolVersion: 1,
+      id,
+      task,
+      sender: 'owner',
+      recipients: ['w-api'],
+      type: 'status',
+      body,
+      ts,
+    },
+    new Date(ts),
+  );
   return { id: committed.id, file: path.join(engine.home, 'tasks', task, 'intents', `${committed.id}.json`) };
 }
 
@@ -923,7 +1118,10 @@ test('lease: recovery picks up the intent of a dead owner', async () => {
   lease(owner, await deadStranger());
   const healed = openEngine({ root, policy: allowAll, now: clock(), recover: false });
   const { repairs } = healed.recover(id);
-  assert.deepEqual(repairs.map((r) => r.recipients), [['w-api']]);
+  assert.deepEqual(
+    repairs.map((r) => r.recipients),
+    [['w-api']],
+  );
   assert.equal(healed.unread(id, 'w-api'), 1);
   assert.ok(!existsSync(intent), 'the intent stayed unclosed');
   assert.ok(!existsSync(owner), 'the owner record survived the fan-out close');
@@ -1068,7 +1266,10 @@ test('a neighbour took the intent between the check and the link — the send do
   });
   await t.test('delivered exactly once', () => {
     assert.equal(engine.unread(id, 'w-api'), 1);
-    assert.deepEqual(engine.read(id, 'w-api').messages.map((m) => m.id), [sent.message.id]);
+    assert.deepEqual(
+      engine.read(id, 'w-api').messages.map((m) => m.id),
+      [sent.message.id],
+    );
   });
   await t.test('the intent and the owner record are taken down', () => {
     assert.deepEqual(readdirSync(path.join(engine.home, 'tasks', id, 'intents')), []);
@@ -1119,7 +1320,10 @@ test('a torn intent is isolated, and the task keeps working', async () => {
   assert.equal(healed.recover(id).broken.length, 0, 'isolation happened at open, not later');
   assert.ok(existsSync(path.join(healed.home, 'tasks', id, 'broken', 'messages', path.basename(torn))));
   assert.ok(!existsSync(torn));
-  assert.deepEqual(healed.read(id, 'w-api').messages.map((m) => m.id), [message.id]);
+  assert.deepEqual(
+    healed.read(id, 'w-api').messages.map((m) => m.id),
+    [message.id],
+  );
 });
 
 test('a torn intent of a live neighbour stays in place until the owner is abandoned', () => {
@@ -1139,8 +1343,10 @@ test('a torn intent of a live neighbour stays in place until the owner is abando
   const healed = openEngine({ root, policy: allowAll, now: clock(), recover: false });
   assert.deepEqual(healed.recover(id).broken, [], 'half a record of a live neighbour was declared spoilage');
   assert.ok(existsSync(torn), 'half a record of a live neighbour was taken into broken');
-  assert.ok(!existsSync(path.join(healed.home, 'tasks', id, 'broken', 'messages')),
-    'the isolation directory was created on a clean slate');
+  assert.ok(
+    !existsSync(path.join(healed.home, 'tasks', id, 'broken', 'messages')),
+    'the isolation directory was created on a clean slate',
+  );
 });
 
 test('an unreadable intent stays in place and completes on a later recovery pass', async () => {
@@ -1164,8 +1370,10 @@ test('an unreadable intent stays in place and completes on a later recovery pass
   assert.equal(first.broken[0].code, 'EACCES');
   assert.equal(first.broken[0].attic, null, 'the unreadable intent was treated as corruption');
   assert.ok(existsSync(intent), 'the unreadable intent was taken away instead of left for retry');
-  assert.ok(!existsSync(path.join(healed.home, 'tasks', id, 'broken', 'messages')),
-    'a transient read refusal created the corruption directory');
+  assert.ok(
+    !existsSync(path.join(healed.home, 'tasks', id, 'broken', 'messages')),
+    'a transient read refusal created the corruption directory',
+  );
 
   refuseRead = false;
   assert.equal(healed.recover(id).repairs.length, 1);
@@ -1190,13 +1398,24 @@ test('one unreadable intent does not stop recovery of another intent or task', (
   });
 
   const result = healed.recover();
-  assert.deepEqual(result.broken.map(({ name, code, attic }) => ({ name, code, attic })), [{
-    name: path.basename(unreadable.file), code: 'EACCES', attic: null,
-  }]);
-  assert.deepEqual(result.repairs.map((r) => [r.task, r.message]), [
-    [firstTask, sameTask.id],
-    [secondTask, nextTask.id],
-  ], 'recovery stopped after the unreadable intent');
+  assert.deepEqual(
+    result.broken.map(({ name, code, attic }) => ({ name, code, attic })),
+    [
+      {
+        name: path.basename(unreadable.file),
+        code: 'EACCES',
+        attic: null,
+      },
+    ],
+  );
+  assert.deepEqual(
+    result.repairs.map((r) => [r.task, r.message]),
+    [
+      [firstTask, sameTask.id],
+      [secondTask, nextTask.id],
+    ],
+    'recovery stopped after the unreadable intent',
+  );
   assert.ok(existsSync(unreadable.file), 'the unreadable intent did not stay for retry');
   assert.ok(!existsSync(sameTask.file), 'the next intent of the same task stayed open');
   assert.ok(!existsSync(nextTask.file), 'the intent of the next task stayed open');
@@ -1251,7 +1470,10 @@ test('a recipient-directory mkdir refusal is classified and leaves the intent', 
       assert.equal(report.repairs.length, 0, `${errno}: the refused fan-out was reported repaired`);
       assert.equal(report.failed.length, 1, `${errno}: the refusal escaped or was dropped`);
       assert.equal(report.failed[0].code, code);
-      assert.match(report.failed[0].note, new RegExp(`${errno}[\\s\\S]*${action.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+      assert.match(
+        report.failed[0].note,
+        new RegExp(`${errno}[\\s\\S]*${action.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
+      );
       assert.ok(report.failed[0].note.includes(inbox), report.failed[0].note);
       assert.match(report.failed[0].note, /do not resend/);
       if (code === 'dir-blocked') {
@@ -1339,9 +1561,14 @@ test('a recipient-directory mkdir refusal is classified and leaves the intent', 
       },
     });
     id = taskWith(engine, 'mkdir-send-t20260925-160000');
-    const refused = await refusalAsync(() => engine.send(id, {
-      from: 'owner', to: ['w-api'], type: 'task', body: 'mkdir refused',
-    }));
+    const refused = await refusalAsync(() =>
+      engine.send(id, {
+        from: 'owner',
+        to: ['w-api'],
+        type: 'task',
+        body: 'mkdir refused',
+      }),
+    );
     assert.ok(refused instanceof PromptobusError, String(refused));
     assert.equal(refused.code, 'dir-occupied');
     assert.equal(refused.context.errno, 'EEXIST');
@@ -1367,8 +1594,14 @@ test('a recipient-directory mkdir refusal is classified and leaves the intent', 
       },
     });
     const report = healed.recover();
-    assert.deepEqual(report.failed.map((f) => f.code), ['dir-blocked']);
-    assert.deepEqual(report.repairs.map((r) => r.message), [other.id]);
+    assert.deepEqual(
+      report.failed.map((f) => f.code),
+      ['dir-blocked'],
+    );
+    assert.deepEqual(
+      report.repairs.map((r) => r.message),
+      [other.id],
+    );
     assert.ok(existsSync(stuck.file), 'the blocked intent was dropped');
     assert.ok(!existsSync(other.file), 'the neighbour stayed open');
   });
@@ -1381,9 +1614,14 @@ test('a recipient-directory mkdir refusal is classified and leaves the intent', 
     const programmer = new Error('programmer failure at mkdir');
     const healed = open(root, {
       recover: false,
-      faults: (step) => { if (step === 'mkdir') throw programmer; },
+      faults: (step) => {
+        if (step === 'mkdir') throw programmer;
+      },
     });
-    assert.throws(() => healed.recover(id), (e) => e === programmer);
+    assert.throws(
+      () => healed.recover(id),
+      (e) => e === programmer,
+    );
   });
 });
 
@@ -1394,7 +1632,10 @@ test('a read moves the link to history and does not return what was already read
   const id = taskWith(engine);
   await engine.send(id, { from: 'owner', to: ['w-api'], type: 'task', body: 'one' });
   await engine.send(id, { from: 'owner', to: ['w-api'], type: 'status', body: 'two' });
-  assert.deepEqual(engine.read(id, 'w-api').messages.map((m) => m.body), ['one', 'two']);
+  assert.deepEqual(
+    engine.read(id, 'w-api').messages.map((m) => m.body),
+    ['one', 'two'],
+  );
   assert.deepEqual(engine.read(id, 'w-api').messages, []);
   assert.equal(engine.unread(id, 'w-api'), 0);
   assert.equal(readdirSync(path.join(engine.home, 'tasks', id, 'history', 'w-api')).length, 2);
@@ -1431,17 +1672,25 @@ test('a transient inbox read refusal loses none of a three-message walk', async 
   refusedName = readdirSync(box).sort()[1];
 
   const first = engine.read(id, 'w-api');
-  assert.deepEqual(first.messages.map((m) => m.body), ['one', 'three'],
-    'messages already moved to history were not returned from the partial walk');
+  assert.deepEqual(
+    first.messages.map((m) => m.body),
+    ['one', 'three'],
+    'messages already moved to history were not returned from the partial walk',
+  );
   assert.equal(first.broken.length, 1, 'the transient refusal was not reported');
   assert.equal(first.broken[0].code, 'EACCES');
   assert.equal(first.broken[0].attic, null, 'the unreadable ref was treated as corruption');
-  assert.ok(!existsSync(path.join(engine.home, 'tasks', id, 'broken', 'inbox', 'w-api')),
-    'a transient read refusal created the corruption directory');
+  assert.ok(
+    !existsSync(path.join(engine.home, 'tasks', id, 'broken', 'inbox', 'w-api')),
+    'a transient read refusal created the corruption directory',
+  );
 
   refuseRead = false;
   const second = engine.read(id, 'w-api');
-  assert.deepEqual(second.messages.map((m) => m.body), ['two']);
+  assert.deepEqual(
+    second.messages.map((m) => m.body),
+    ['two'],
+  );
   assert.equal(engine.unread(id, 'w-api'), 0);
 });
 
@@ -1463,15 +1712,21 @@ test('a transient history rename refusal loses none of a three-message walk', as
   refusedName = readdirSync(box).sort()[1];
 
   const first = engine.read(id, 'w-api');
-  assert.deepEqual(first.messages.map((m) => m.body), ['one', 'three'],
-    'messages already moved to history were not returned from the partial walk');
+  assert.deepEqual(
+    first.messages.map((m) => m.body),
+    ['one', 'three'],
+    'messages already moved to history were not returned from the partial walk',
+  );
   assert.equal(first.broken.length, 1, 'the transient refusal was not reported');
   assert.equal(first.broken[0].code, 'EACCES');
   assert.equal(first.broken[0].attic, null, 'the unmovable ref was treated as corruption');
 
   refuseRename = false;
   const second = engine.read(id, 'w-api');
-  assert.deepEqual(second.messages.map((m) => m.body), ['two']);
+  assert.deepEqual(
+    second.messages.map((m) => m.body),
+    ['two'],
+  );
   assert.equal(engine.unread(id, 'w-api'), 0);
 });
 
@@ -1482,11 +1737,15 @@ test('a broken message in the mailbox leaves for broken, and the rest arrive', a
   const box = path.join(engine.home, 'tasks', id, 'inbox', 'w-api');
   writeFileSync(path.join(box, '20260902T100900000-0009-ffffff.json'), '{broken');
   const { messages, broken } = engine.read(id, 'w-api');
-  assert.deepEqual(messages.map((m) => m.body), ['whole']);
+  assert.deepEqual(
+    messages.map((m) => m.body),
+    ['whole'],
+  );
   assert.equal(broken.length, 1);
   assert.equal(broken[0].code, 'schema-invalid');
-  assert.ok(existsSync(path.join(engine.home, 'tasks', id, 'broken', 'inbox', 'w-api',
-    '20260902T100900000-0009-ffffff.json')));
+  assert.ok(
+    existsSync(path.join(engine.home, 'tasks', id, 'broken', 'inbox', 'w-api', '20260902T100900000-0009-ffffff.json')),
+  );
 });
 
 test('a malformed record has the same note in read, peek and history', () => {
@@ -1524,12 +1783,24 @@ test('a message of a newer version is not isolated, it is named by its own code'
   await engine.send(id, { from: 'owner', to: ['w-api'], type: 'task', body: 'whole' });
   const box = path.join(engine.home, 'tasks', id, 'inbox', 'w-api');
   const name = '20260902T101000000-0009-eeeeee.json';
-  writeFileSync(path.join(box, name), JSON.stringify({
-    protocolVersion: 2, id: name.slice(0, -5), task: id, sender: 'owner', recipients: ['w-api'],
-    type: 'task', body: 'from the future', ts: '2026-09-02T10:10:00.000Z',
-  }));
+  writeFileSync(
+    path.join(box, name),
+    JSON.stringify({
+      protocolVersion: 2,
+      id: name.slice(0, -5),
+      task: id,
+      sender: 'owner',
+      recipients: ['w-api'],
+      type: 'task',
+      body: 'from the future',
+      ts: '2026-09-02T10:10:00.000Z',
+    }),
+  );
   const { messages, broken } = engine.read(id, 'w-api');
-  assert.deepEqual(messages.map((m) => m.body), ['whole']);
+  assert.deepEqual(
+    messages.map((m) => m.body),
+    ['whole'],
+  );
   assert.equal(broken[0].code, 'schema-version-unsupported');
   assert.ok(existsSync(path.join(box, name)), 'the record from the future stayed in place');
 });
@@ -1603,12 +1874,20 @@ test('history without a participant collects everyone, without a task — all ta
   const second = taskWith(engine, 'two-t20260902-100001');
   await engine.send(first, { from: 'owner', to: ['w-api', 'w-docs'], type: 'task', body: 'to the first' });
   await engine.send(second, { from: 'owner', to: ['w-api'], type: 'task', body: 'to the second' });
-  for (const [task, who] of [[first, 'w-api'], [first, 'w-docs'], [second, 'w-api']]) engine.read(task, who);
+  for (const [task, who] of [
+    [first, 'w-api'],
+    [first, 'w-docs'],
+    [second, 'w-api'],
+  ])
+    engine.read(task, who);
   // One message sitting with two is two history records: the addressees
   // are different.
   assert.equal(engine.history({ task: first, all: true }).entries.length, 2);
   assert.equal(engine.history({ all: true }).entries.length, 3);
-  assert.deepEqual(engine.history({ participant: 'w-docs', all: true }).entries.map((e) => e.message.body), ['to the first']);
+  assert.deepEqual(
+    engine.history({ participant: 'w-docs', all: true }).entries.map((e) => e.message.body),
+    ['to the first'],
+  );
 });
 
 // ── Artifacts ─────────────────────────────────────────────────────────────────────────
@@ -1624,8 +1903,20 @@ test('artifact: streaming SHA-256, deduplication, and different names on one dig
   const copy = path.join(SB, 'artifact-b.patch');
   writeFileSync(copy, contents);
 
-  const first = await engine.send(id, { from: 'owner', to: ['w-api'], type: 'artifact', body: 'one', artifact: { path: file } });
-  const second = await engine.send(id, { from: 'owner', to: ['w-api'], type: 'artifact', body: 'two', artifact: { path: copy } });
+  const first = await engine.send(id, {
+    from: 'owner',
+    to: ['w-api'],
+    type: 'artifact',
+    body: 'one',
+    artifact: { path: file },
+  });
+  const second = await engine.send(id, {
+    from: 'owner',
+    to: ['w-api'],
+    type: 'artifact',
+    body: 'two',
+    artifact: { path: copy },
+  });
 
   await t.test('artifact: two names, two metadata records, one blob', () => {
     assert.equal(first.artifact.sha256, second.artifact.sha256);
@@ -1676,9 +1967,15 @@ test('a bad artifact name refuses BEFORE the blob', async (t) => {
   ];
   for (const [what, artifact] of cases) {
     await t.test(`artifact name: ${what} — code artifact-source`, async () => {
-      const e = await refusalAsync(() => engine.send(id, {
-        from: 'owner', to: ['w-api'], type: 'artifact', body: 'diff', artifact,
-      }));
+      const e = await refusalAsync(() =>
+        engine.send(id, {
+          from: 'owner',
+          to: ['w-api'],
+          type: 'artifact',
+          body: 'diff',
+          artifact,
+        }),
+      );
       assert.equal(e.code, 'artifact-source');
     });
   }
@@ -1693,7 +1990,13 @@ test('artifact: a digest mismatch on read is a typed refusal', async (t) => {
   const id = taskWith(engine);
   const file = path.join(SB, 'integrity.patch');
   writeFileSync(file, 'original contents\n');
-  const sent = await engine.send(id, { from: 'owner', to: ['w-api'], type: 'artifact', body: 'diff', artifact: { path: file } });
+  const sent = await engine.send(id, {
+    from: 'owner',
+    to: ['w-api'],
+    type: 'artifact',
+    body: 'diff',
+    artifact: { path: file },
+  });
   const blob = path.join(engine.home, 'tasks', id, 'blobs', sent.artifact.sha256);
   await t.test('artifact: before spoilage it is read whole', () => {
     assert.equal(engine.readArtifactContent(id, sent.artifact.id).toString(), 'original contents\n');
@@ -1738,7 +2041,11 @@ test('artifact metadata and blob reads classify non-ENOENT refusals as artifact-
   const source = path.join(SB, 'unreadable-artifact.patch');
   writeFileSync(source, 'artifact metadata read refusal\n');
   const sent = await seed.send(id, {
-    from: 'owner', to: ['w-api'], type: 'artifact', body: 'artifact', artifact: { path: source },
+    from: 'owner',
+    to: ['w-api'],
+    type: 'artifact',
+    body: 'artifact',
+    artifact: { path: source },
   });
   const metadata = path.join(seed.home, 'tasks', id, 'artifacts', `${sent.artifact.id}.json`);
   const blob = path.join(seed.home, 'tasks', id, 'blobs', sent.artifact.sha256);
@@ -1747,7 +2054,8 @@ test('artifact metadata and blob reads classify non-ENOENT refusals as artifact-
   const engine = open(root, {
     recover: false,
     faults: (step, info) => {
-      if (step !== 'artifact-read' || info.task !== id || info.artifact !== sent.artifact.id || info.file !== target) return;
+      if (step !== 'artifact-read' || info.task !== id || info.artifact !== sent.artifact.id || info.file !== target)
+        return;
       throw Object.assign(new Error(`${errno}: injected artifact read refusal`), { code: errno });
     },
   });
@@ -1780,14 +2088,24 @@ test('artifact: broken metadata is isolated, the other task records are read', a
   const id = taskWith(engine);
   const file = path.join(SB, 'meta.patch');
   writeFileSync(file, 'diff\n');
-  const sent = await engine.send(id, { from: 'owner', to: ['w-api'], type: 'artifact', body: 'diff', artifact: { path: file } });
+  const sent = await engine.send(id, {
+    from: 'owner',
+    to: ['w-api'],
+    type: 'artifact',
+    body: 'diff',
+    artifact: { path: file },
+  });
   const dir = path.join(engine.home, 'tasks', id, 'artifacts');
   writeFileSync(path.join(dir, '20260902T101100000-0009-cccccc.json'), '{broken');
   const listed = engine.listArtifacts(id);
-  assert.deepEqual(listed.artifacts.map((a) => a.id), [sent.artifact.id]);
+  assert.deepEqual(
+    listed.artifacts.map((a) => a.id),
+    [sent.artifact.id],
+  );
   assert.equal(listed.broken.length, 1);
-  assert.ok(existsSync(path.join(engine.home, 'tasks', id, 'broken', 'artifacts',
-    '20260902T101100000-0009-cccccc.json')));
+  assert.ok(
+    existsSync(path.join(engine.home, 'tasks', id, 'broken', 'artifacts', '20260902T101100000-0009-cccccc.json')),
+  );
 });
 
 test('an orphan blob sits until prune, and prune takes the task whole', async (t) => {
@@ -1798,9 +2116,15 @@ test('an orphan blob sits until prune, and prune takes the task whole', async (t
   // a single reference to them.
   const broken = crashAt(root, 'blob', { at: 0 });
   const id = taskWith(broken);
-  await refusalAsync(() => broken.send(id, {
-    from: 'owner', to: ['w-api'], type: 'artifact', body: 'diff', artifact: { path: file },
-  }));
+  await refusalAsync(() =>
+    broken.send(id, {
+      from: 'owner',
+      to: ['w-api'],
+      type: 'artifact',
+      body: 'diff',
+      artifact: { path: file },
+    }),
+  );
   const engine = openEngine({ root, policy: allowAll, now: clock() });
   await t.test('orphan blob: the contents sit, there is no metadata on them', () => {
     assert.equal(engine.orphanBlobs(id).length, 1);
@@ -1834,7 +2158,10 @@ test('a damaged task blocks only itself', async (t) => {
 
   await t.test('the listing returns the healthy and names the spoiled', () => {
     const listed = engine.listTasks();
-    assert.deepEqual(listed.tasks.map((t2) => t2.id), [healthy]);
+    assert.deepEqual(
+      listed.tasks.map((t2) => t2.id),
+      [healthy],
+    );
     assert.equal(listed.broken.length, 1);
     // A spoiled task is named as a PAIR, not as a ready string: id and
     // reason arrive separately, because the text for a person is assembled
@@ -1846,7 +2173,10 @@ test('a damaged task blocks only itself', async (t) => {
     assert.equal(refusal(() => engine.readTask(sick)).code, 'task-broken');
   });
   await t.test('the healthy task keeps working', () => {
-    assert.deepEqual(engine.read(healthy, 'w-api').messages.map((m) => m.body), ['working']);
+    assert.deepEqual(
+      engine.read(healthy, 'w-api').messages.map((m) => m.body),
+      ['working'],
+    );
   });
   await t.test('recovery across all tasks does not stumble on the spoiled one', () => {
     assert.deepEqual(engine.recover().repairs, []);
@@ -1867,13 +2197,23 @@ test('history and recovery cover readable tasks while listing names a broken jou
   // task's journal. The two records model one task that can be served and one
   // that the list walk must report without opening.
   const interrupted = crashAt(root, 'intent');
-  await refusalAsync(() => interrupted.send(readable, {
-    from: 'owner', to: ['w-api'], type: 'status', body: 'recover',
-  }));
+  await refusalAsync(() =>
+    interrupted.send(readable, {
+      from: 'owner',
+      to: ['w-api'],
+      type: 'status',
+      body: 'recover',
+    }),
+  );
   const interruptedBroken = crashAt(root, 'intent');
-  await refusalAsync(() => interruptedBroken.send(broken, {
-    from: 'owner', to: ['w-api'], type: 'status', body: 'discarded recovery',
-  }));
+  await refusalAsync(() =>
+    interruptedBroken.send(broken, {
+      from: 'owner',
+      to: ['w-api'],
+      type: 'status',
+      body: 'discarded recovery',
+    }),
+  );
   writeFileSync(path.join(seed.home, 'tasks', broken, 'task.json'), '{unreadable journal');
 
   const engine = open(root, { recover: false });
@@ -1881,14 +2221,27 @@ test('history and recovery cover readable tasks while listing names a broken jou
   const history = engine.history({ all: true });
   const recovered = engine.recover();
 
-  assert.deepEqual(listed.tasks.map((task) => task.id), [readable]);
-  assert.deepEqual(listed.broken.map(({ id, code }) => ({ id, code })), [
-    { id: broken, code: 'task-broken' },
-  ]);
-  assert.deepEqual(history.entries.map((entry) => entry.task), [readable]);
-  assert.deepEqual(history.entries.map((entry) => entry.message.body), ['history']);
+  assert.deepEqual(
+    listed.tasks.map((task) => task.id),
+    [readable],
+  );
+  assert.deepEqual(
+    listed.broken.map(({ id, code }) => ({ id, code })),
+    [{ id: broken, code: 'task-broken' }],
+  );
+  assert.deepEqual(
+    history.entries.map((entry) => entry.task),
+    [readable],
+  );
+  assert.deepEqual(
+    history.entries.map((entry) => entry.message.body),
+    ['history'],
+  );
   assert.deepEqual(history.broken, []);
-  assert.deepEqual(recovered.repairs.map(({ task }) => task), [readable]);
+  assert.deepEqual(
+    recovered.repairs.map(({ task }) => task),
+    [readable],
+  );
   assert.deepEqual(recovered.broken, []);
   assert.deepEqual(recovered.failed, []);
 });
@@ -1955,10 +2308,13 @@ test('bulk task listing preserves newer-version and damaged journal codes', () =
   writeFileSync(path.join(engine.home, 'tasks', damaged, 'task.json'), '{truncated journal');
 
   const listed = engine.listTasks();
-  assert.deepEqual(listed.broken.map(({ id, code }) => ({ id, code })), [
-    { id: ahead, code: 'schema-version-unsupported' },
-    { id: damaged, code: 'task-broken' },
-  ]);
+  assert.deepEqual(
+    listed.broken.map(({ id, code }) => ({ id, code })),
+    [
+      { id: ahead, code: 'schema-version-unsupported' },
+      { id: damaged, code: 'task-broken' },
+    ],
+  );
 });
 
 test('bulk task listing classifies a non-ENOENT journal read refusal as task-broken', () => {
@@ -1977,9 +2333,10 @@ test('bulk task listing classifies a non-ENOENT journal read refusal as task-bro
 
   assert.ok(existsSync(journal), 'the refused journal was not present on disk');
   const listed = engine.listTasks();
-  assert.deepEqual(listed.broken.map(({ id: task, code }) => ({ task, code })), [
-    { task: id, code: 'task-broken' },
-  ]);
+  assert.deepEqual(
+    listed.broken.map(({ id: task, code }) => ({ task, code })),
+    [{ task: id, code: 'task-broken' }],
+  );
   assert.match(listed.broken[0].note, /EACCES/);
   const refused = refusal(() => engine.readTask(id));
   assert.equal(refused.code, 'task-broken');
@@ -2046,13 +2403,16 @@ test('a record of a mechanism newer than the reader — the refusal calls for a 
   // The named participant is the one whose record the validator stumbled
   // on, not the first one with a marker: `sync` rewrites the owner too,
   // and they are first in the journal.
-  await t.test('the participant named is the one whose record the validator stumbled on, not the first with a marker', () => {
-    journalFrom(engine, id, { version: '0.64.0', on: 'w-docs', marked: { owner: '0.64.0' } });
-    const e = refusal(() => engine.readTask(id));
-    assert.equal(e.code, 'schema-version-unsupported');
-    assert.equal(e.context.participant, 'worker:docs');
-    assert.match(e.message, /participant worker:docs/);
-  });
+  await t.test(
+    'the participant named is the one whose record the validator stumbled on, not the first with a marker',
+    () => {
+      journalFrom(engine, id, { version: '0.64.0', on: 'w-docs', marked: { owner: '0.64.0' } });
+      const e = refusal(() => engine.readTask(id));
+      assert.equal(e.code, 'schema-version-unsupported');
+      assert.equal(e.context.participant, 'worker:docs');
+      assert.match(e.message, /participant worker:docs/);
+    },
+  );
 
   // A placement guard of the check: it lives INSIDE the invalid-verdict
   // branch, and a valid journal has no right to stumble on the version
@@ -2078,7 +2438,6 @@ test('a journal of a newer version is not declared spoiled', () => {
   writeFileSync(file, JSON.stringify({ ...meta, schemaVersion: 2 }, null, 2));
   assert.equal(refusal(() => engine.readTask(id)).code, 'schema-version-unsupported');
 });
-
 
 // The journal arrives in place through `rename`, like a message: a hard
 // link on the former file holds the former contents. Written over itself

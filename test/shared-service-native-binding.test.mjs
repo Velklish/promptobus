@@ -13,10 +13,23 @@ import { registryOf } from '../dist/index.js';
 import { mcpTools } from '../dist/mcp/tools.js';
 import { runWorkspaceService } from '../lib/service.js';
 import { registerServiceClient, revokeServiceClient, serviceControl } from '../lib/service-client.js';
-import { readDiscovery, readPrivate, recordVersion, requireProcess, runtimeIdentity, servicePaths, writePrivate } from '../lib/service-state.js';
+import {
+  readDiscovery,
+  readPrivate,
+  recordVersion,
+  requireProcess,
+  runtimeIdentity,
+  servicePaths,
+  writePrivate,
+} from '../lib/service-state.js';
 import { bus, createTask, participantRecord, readWake, strictTaskFacts, upsertParticipant } from '../lib/store.js';
 import { resolveSessionIdentity } from '../lib/drivers.js';
-import { publishCodexNativeAdmission, readSession, sessionFile as codexSessionFile, writeSession } from '../lib/codex-session.js';
+import {
+  publishCodexNativeAdmission,
+  readSession,
+  sessionFile as codexSessionFile,
+  writeSession,
+} from '../lib/codex-session.js';
 import { REVIEW_FILE_TOOLS } from '../lib/reviewer-files.js';
 import { makeSandbox, writeHostConfig } from './sandbox.mjs';
 
@@ -25,39 +38,69 @@ if (!['darwin', 'linux'].includes(process.platform)) {
 } else {
   const root = realpathSync(makeSandbox('promptobus-shared-service-native-'));
   const privateHome = makeServiceTestDirectory('pbsvc-');
-  const home = path.join(root, '.promptobus'), readRoot = path.join(root, 'review');
-  const task = 'native-binding-t20261030-000000', nativeId = 'native-thread-one';
+  const home = path.join(root, '.promptobus'),
+    readRoot = path.join(root, 'review');
+  const task = 'native-binding-t20261030-000000',
+    nativeId = 'native-thread-one';
   const binPath = fileURLToPath(new URL('../bin/promptobus.js', import.meta.url));
   const version = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
-  const env = { ...process.env, PROMPTOBUS_SERVICE_HOME: privateHome, PROMPTOBUS_HOME: home,
-    PROMPTOBUS_SERVICE_IDLE_MS: '60000', PROMPTOBUS_WARDEN: 'off' };
-  const options = { cwd: root, env }, clients = [], factories = [], validations = [], gates = new Map(), nativeApps = [];
-  const originalSpawn = childProcess.spawn, originalReadFile = fsPromises.readFile, originalInterval = globalThis.setInterval;
-  let birthGate = null, housekeeping, holdHousekeeping = false, pendingHousekeeping = false;
+  const env = {
+    ...process.env,
+    PROMPTOBUS_SERVICE_HOME: privateHome,
+    PROMPTOBUS_HOME: home,
+    PROMPTOBUS_SERVICE_IDLE_MS: '60000',
+    PROMPTOBUS_WARDEN: 'off',
+  };
+  const options = { cwd: root, env },
+    clients = [],
+    factories = [],
+    validations = [],
+    gates = new Map(),
+    nativeApps = [];
+  const originalSpawn = childProcess.spawn,
+    originalReadFile = fsPromises.readFile,
+    originalInterval = globalThis.setInterval;
+  let birthGate = null,
+    housekeeping,
+    holdHousekeeping = false,
+    pendingHousekeeping = false;
   globalThis.setInterval = (callback, ...args) => {
     if (String(callback).includes('idleSince') && String(callback).includes('activeWork')) {
-      housekeeping = () => { if (holdHousekeeping) pendingHousekeeping = true; else callback(); };
+      housekeeping = () => {
+        if (holdHousekeeping) pendingHousekeeping = true;
+        else callback();
+      };
       return originalInterval(housekeeping, ...args);
     }
     return originalInterval(callback, ...args);
   };
-  childProcess.spawn = function(command, args, ...rest) {
+  childProcess.spawn = function (command, args, ...rest) {
     const child = originalSpawn.call(this, command, args, ...rest);
     const held = birthGate;
-    if (held && command === '/bin/ps' && JSON.stringify(args) === JSON.stringify(['-p', String(held.pid ?? process.pid), '-o', 'stat=', '-o', 'lstart='])) {
+    if (
+      held &&
+      command === '/bin/ps' &&
+      JSON.stringify(args) === JSON.stringify(['-p', String(held.pid ?? process.pid), '-o', 'stat=', '-o', 'lstart='])
+    ) {
       const emit = child.emit;
-      child.emit = function(event, ...values) {
+      child.emit = function (event, ...values) {
         if (event === 'close' && !held.entered) {
-          held.entered = true; held.promise.then(() => emit.call(this, event, ...values)); return true;
+          held.entered = true;
+          held.promise.then(() => emit.call(this, event, ...values));
+          return true;
         }
         return emit.call(this, event, ...values);
       };
     }
     return child;
   };
-  fsPromises.readFile = async function(file, ...args) {
-    const value = await originalReadFile.call(this, file, ...args), held = birthGate;
-    if (held && file === `/proc/${held.pid ?? process.pid}/stat` && !held.entered) { held.entered = true; await held.promise; }
+  fsPromises.readFile = async function (file, ...args) {
+    const value = await originalReadFile.call(this, file, ...args),
+      held = birthGate;
+    if (held && file === `/proc/${held.pid ?? process.pid}/stat` && !held.entered) {
+      held.entered = true;
+      await held.promise;
+    }
     return value;
   };
   syncBuiltinESMExports();
@@ -65,83 +108,171 @@ if (!['darwin', 'linux'].includes(process.platform)) {
   mkdirSync(readRoot);
   writeFileSync(path.join(readRoot, 'proof.txt'), 'owned reviewer text');
   const host = createStandaloneHost({ cwd: root, binPath, version });
-  const paths = servicePaths(host, env), runtime = runtimeIdentity(host);
-  const makeHost = async context => {
+  const paths = servicePaths(host, env),
+    runtime = runtimeIdentity(host);
+  const makeHost = async (context) => {
     factories.push({ ...context, frozen: Object.isFrozen(context.env) });
-    if (context.env.FACTORY_GATE && context.env.CODEX_THREAD_ID !== 'ancestor-codex') await gates.get(context.env.FACTORY_GATE).promise;
-    const actor = createStandaloneHost({ cwd: context.cwd, binPath, version }), resolve = actor.resolveToolBin;
-    actor.resolveToolBin = tool => { validations.push(context.env.FACTORY_GATE); return resolve(tool); };
+    if (context.env.FACTORY_GATE && context.env.CODEX_THREAD_ID !== 'ancestor-codex')
+      await gates.get(context.env.FACTORY_GATE).promise;
+    const actor = createStandaloneHost({ cwd: context.cwd, binPath, version }),
+      resolve = actor.resolveToolBin;
+    actor.resolveToolBin = (tool) => {
+      validations.push(context.env.FACTORY_GATE);
+      return resolve(tool);
+    };
     return actor;
   };
-  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const until = async predicate => {
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const until = async (predicate) => {
     const deadline = Date.now() + 5000;
-    while (!predicate()) { if (Date.now() >= deadline) throw new Error('Fixture readiness timed out'); await wait(10); }
+    while (!predicate()) {
+      if (Date.now() >= deadline) throw new Error('Fixture readiness timed out');
+      await wait(10);
+    }
   };
-  const gate = name => {
+  const gate = (name) => {
     let release;
-    const promise = new Promise(resolve => { release = resolve; });
+    const promise = new Promise((resolve) => {
+      release = resolve;
+    });
     const value = { promise, release };
     gates.set(name, value);
     return value;
   };
-  const snapshot = directory => {
+  const snapshot = (directory) => {
     if (!existsSync(directory)) return [];
-    return readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)).flatMap(entry => {
-      const file = path.join(directory, entry.name);
-      return entry.isDirectory() ? snapshot(file).map(([name, hash]) => [path.join(entry.name, name), hash])
-        : [[entry.name, createHash('sha256').update(readFileSync(file)).digest('hex')]];
-    });
+    return readdirSync(directory, { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .flatMap((entry) => {
+        const file = path.join(directory, entry.name);
+        return entry.isDirectory()
+          ? snapshot(file).map(([name, hash]) => [path.join(entry.name, name), hash])
+          : [[entry.name, createHash('sha256').update(readFileSync(file)).digest('hex')]];
+      });
   };
   const state = () => JSON.stringify([snapshot(home), snapshot(paths.requests)]);
-  const owner = input => serviceControl(paths, { runtime, ...input });
-  const realize = (credential, threadId) => owner({ operation: 'realize', clientId: credential.clientId, threadId })
-    .then(value => ({ value }), error => ({ error: error.message }));
-  const register = async (extra = {}, filesRoot = readRoot, lifetime = { kind: 'process', process: requireProcess() }, launchHost = host) => {
-    const credential = await registerServiceClient(launchHost, { cwd: root,
-      env: { ...env, PROMPTOBUS_TASK: task, PROMPTOBUS_ROLE: 'orchestrator',
-        CODEX_THREAD_ID: 'ancestor-codex', CLAUDE_CODE_SESSION_ID: 'ancestor-claude', CURSOR_CONVERSATION_ID: 'ancestor-cursor',
-        PROMPTOBUS_CLAUDE_SESSION: '/ancestor/claude', PROMPTOBUS_CURSOR_SESSION: '/ancestor/cursor',
-        PROMPTOBUS_CODEX_SESSION: '/ancestor/codex', PROMPTOBUS_OPENCODE_SESSION: '/ancestor/opencode', ...extra },
-      nativeBinding: { kind: 'codex', state: 'pending' }, lifetime,
-      files: { roots: [filesRoot] } }, options);
+  const owner = (input) => serviceControl(paths, { runtime, ...input });
+  const realize = (credential, threadId) =>
+    owner({ operation: 'realize', clientId: credential.clientId, threadId }).then(
+      (value) => ({ value }),
+      (error) => ({ error: error.message }),
+    );
+  const register = async (
+    extra = {},
+    filesRoot = readRoot,
+    lifetime = { kind: 'process', process: requireProcess() },
+    launchHost = host,
+  ) => {
+    const credential = await registerServiceClient(
+      launchHost,
+      {
+        cwd: root,
+        env: {
+          ...env,
+          PROMPTOBUS_TASK: task,
+          PROMPTOBUS_ROLE: 'orchestrator',
+          CODEX_THREAD_ID: 'ancestor-codex',
+          CLAUDE_CODE_SESSION_ID: 'ancestor-claude',
+          CURSOR_CONVERSATION_ID: 'ancestor-cursor',
+          PROMPTOBUS_CLAUDE_SESSION: '/ancestor/claude',
+          PROMPTOBUS_CURSOR_SESSION: '/ancestor/cursor',
+          PROMPTOBUS_CODEX_SESSION: '/ancestor/codex',
+          PROMPTOBUS_OPENCODE_SESSION: '/ancestor/opencode',
+          ...extra,
+        },
+        nativeBinding: { kind: 'codex', state: 'pending' },
+        lifetime,
+        files: { roots: [filesRoot] },
+      },
+      options,
+    );
     clients.push(credential);
     return credential;
   };
-  const http = (credential, connection, message, headers = {}) => new Promise((resolve, reject) => {
-    const body = JSON.stringify(message);
-    const call = request(connection.url, { method: 'POST', headers: {
-      authorization: `Bearer ${credential.token}`, accept: 'application/json, text/event-stream',
-      'content-type': 'application/json', 'content-length': Buffer.byteLength(body),
-      ...(connection.session ? { 'mcp-session-id': connection.session, 'mcp-protocol-version': connection.protocol } : {}), ...headers,
-    } }, response => {
-      let text = '';
-      response.setEncoding('utf8'); response.on('data', chunk => { text += chunk; });
-      response.on('error', reject);
-      response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, text, json: text ? JSON.parse(text) : null }));
+  const http = (credential, connection, message, headers = {}) =>
+    new Promise((resolve, reject) => {
+      const body = JSON.stringify(message);
+      const call = request(
+        connection.url,
+        {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${credential.token}`,
+            accept: 'application/json, text/event-stream',
+            'content-type': 'application/json',
+            'content-length': Buffer.byteLength(body),
+            ...(connection.session
+              ? { 'mcp-session-id': connection.session, 'mcp-protocol-version': connection.protocol }
+              : {}),
+            ...headers,
+          },
+        },
+        (response) => {
+          let text = '';
+          response.setEncoding('utf8');
+          response.on('data', (chunk) => {
+            text += chunk;
+          });
+          response.on('error', reject);
+          response.on('end', () =>
+            resolve({
+              status: response.statusCode,
+              headers: response.headers,
+              text,
+              json: text ? JSON.parse(text) : null,
+            }),
+          );
+        },
+      );
+      call.setTimeout(10000, () => call.destroy(new Error('Fixture HTTP request timed out')));
+      call.on('error', reject);
+      call.end(body);
     });
-    call.setTimeout(10000, () => call.destroy(new Error('Fixture HTTP request timed out')));
-    call.on('error', reject); call.end(body);
-  });
   let sequence = 0;
-  const rpc = (credential, connection, method, params = {}, id = ++sequence, headers) => http(credential, connection,
-    { jsonrpc: '2.0', ...(id === null ? {} : { id }), method, params }, headers);
+  const rpc = (credential, connection, method, params = {}, id = ++sequence, headers) =>
+    http(credential, connection, { jsonrpc: '2.0', ...(id === null ? {} : { id }), method, params }, headers);
   const initialize = async (credential, endpoint = 'bus', asked = '2025-06-18') => {
     const url = endpoint === 'bus' ? credential.busUrl : credential.filesUrl;
-    const initialized = await rpc(credential, { url }, 'initialize', { protocolVersion: asked, capabilities: {}, clientInfo: { name: 'fixture', version: '1' } });
-    const connection = { url, session: initialized.headers['mcp-session-id'], protocol: initialized.json?.result?.protocolVersion };
-    check(`pending ${endpoint} initialize negotiates a protocol`, initialized.status === 200 && typeof connection.session === 'string'
-      && connection.protocol === (asked === 'unsupported' ? '2025-06-18' : asked), initialized.text);
+    const initialized = await rpc(credential, { url }, 'initialize', {
+      protocolVersion: asked,
+      capabilities: {},
+      clientInfo: { name: 'fixture', version: '1' },
+    });
+    const connection = {
+      url,
+      session: initialized.headers['mcp-session-id'],
+      protocol: initialized.json?.result?.protocolVersion,
+    };
+    check(
+      `pending ${endpoint} initialize negotiates a protocol`,
+      initialized.status === 200 &&
+        typeof connection.session === 'string' &&
+        connection.protocol === (asked === 'unsupported' ? '2025-06-18' : asked),
+      initialized.text,
+    );
     if (connection.session) {
       const completed = await rpc(credential, connection, 'notifications/initialized', {}, null);
-      check(`pending ${endpoint} completes protocol initialization`, completed.status === 202 && completed.text === '', completed.text);
+      check(
+        `pending ${endpoint} completes protocol initialization`,
+        completed.status === 202 && completed.text === '',
+        completed.text,
+      );
     }
     return connection;
   };
-  const tool = (credential, connection, name, args = {}, meta = { threadId: nativeId }, id = ++sequence, headers) => rpc(credential,
-    connection, 'tools/call', { name, arguments: args, ...(meta === false ? {} : { _meta: meta }) }, id, headers);
+  const tool = (credential, connection, name, args = {}, meta = { threadId: nativeId }, id = ++sequence, headers) =>
+    rpc(
+      credential,
+      connection,
+      'tools/call',
+      { name, arguments: args, ...(meta === false ? {} : { _meta: meta }) },
+      id,
+      headers,
+    );
   let serviceError;
-  const service = runWorkspaceService({ host, createHost: makeHost, env }).catch(error => { serviceError = error; });
+  const service = runWorkspaceService({ host, createHost: makeHost, env }).catch((error) => {
+    serviceError = error;
+  });
   try {
     await until(() => readDiscovery(paths) !== null || serviceError);
     if (serviceError) throw serviceError;
@@ -157,185 +288,468 @@ if (!['darwin', 'linux'].includes(process.platform)) {
     } catch (error) {
       refusedPollContext = error.message;
     }
-    check('pending native registration refuses a different poll environment before writing a grant',
-      /different harness state homes, binaries or common poll environment/.test(refusedPollContext)
-      && JSON.stringify(snapshot(paths.clients)) === JSON.stringify(clientsBefore), refusedPollContext);
-    const otherLauncher = { ...host, resolveToolBin: tool => tool === 'codex'
-      ? { ok: true, bin: path.join(root, 'other-codex') } : host.resolveToolBin(tool) };
+    check(
+      'pending native registration refuses a different poll environment before writing a grant',
+      /different harness state homes, binaries or common poll environment/.test(refusedPollContext) &&
+        JSON.stringify(snapshot(paths.clients)) === JSON.stringify(clientsBefore),
+      refusedPollContext,
+    );
+    const otherLauncher = {
+      ...host,
+      resolveToolBin: (tool) =>
+        tool === 'codex' ? { ok: true, bin: path.join(root, 'other-codex') } : host.resolveToolBin(tool),
+    };
     let refusedLauncher = '';
-    try { await register({}, undefined, undefined, otherLauncher); }
-    catch (error) { refusedLauncher = error.message; }
-    check('pending native registration refuses another launcher binary with the same poll environment',
-      /different harness state homes, binaries or common poll environment/.test(refusedLauncher)
-      && JSON.stringify(snapshot(paths.clients)) === JSON.stringify(clientsBefore), refusedLauncher);
+    try {
+      await register({}, undefined, undefined, otherLauncher);
+    } catch (error) {
+      refusedLauncher = error.message;
+    }
+    check(
+      'pending native registration refuses another launcher binary with the same poll environment',
+      /different harness state homes, binaries or common poll environment/.test(refusedLauncher) &&
+        JSON.stringify(snapshot(paths.clients)) === JSON.stringify(clientsBefore),
+      refusedLauncher,
+    );
     const pending = await register();
     const before = state();
     check('pending registration creates no actor Host', factories.length === 0, JSON.stringify(factories));
     const clientControl = await new Promise((resolve, reject) => {
-      const call = request({ socketPath: paths.controlSocket, path: '/control', method: 'POST',
-        headers: { host: 'promptobus.local', authorization: `Bearer ${pending.token}` } }, response => {
-        response.resume(); response.on('end', () => resolve(response.statusCode));
-      });
+      const call = request(
+        {
+          socketPath: paths.controlSocket,
+          path: '/control',
+          method: 'POST',
+          headers: { host: 'promptobus.local', authorization: `Bearer ${pending.token}` },
+        },
+        (response) => {
+          response.resume();
+          response.on('end', () => resolve(response.statusCode));
+        },
+      );
       call.on('error', reject);
       call.end(JSON.stringify({ runtime, operation: 'realize', clientId: pending.clientId, threadId: nativeId }));
     });
-    check('a client bearer cannot realize native identity through owner control', clientControl === 401
-      && readPrivate(pending.credentialFile).nativeBinding?.state === 'pending');
-    const connection = await initialize(pending), files = await initialize(pending, 'reviewer_files', '2025-03-26');
+    check(
+      'a client bearer cannot realize native identity through owner control',
+      clientControl === 401 && readPrivate(pending.credentialFile).nativeBinding?.state === 'pending',
+    );
+    const connection = await initialize(pending),
+      files = await initialize(pending, 'reviewer_files', '2025-03-26');
     rmSync(readRoot, { recursive: true });
-    for (const [route, expected] of [[connection, mcpTools(registryOf(host))], [files, REVIEW_FILE_TOOLS]]) {
+    for (const [route, expected] of [
+      [connection, mcpTools(registryOf(host))],
+      [files, REVIEW_FILE_TOOLS],
+    ]) {
       const ping = await rpc(pending, route, 'ping');
       const list = await rpc(pending, route, 'tools/list');
-      check('pending ping and tools/list use pure existing declarations even when file roots are unavailable', ping.status === 200
-        && list.status === 200 && JSON.stringify(list.json.result.tools) === JSON.stringify(expected), list.text);
-      const denied = await tool(pending, route, route === files ? 'read_file' : 'promptobus_send',
-        route === files ? { path: path.join(readRoot, 'proof.txt') } : { to: 'user', type: 'status', body: 'pending must not commit' });
-      check('pending native tools/call refuses before actor creation or dispatch', denied.status === 403 && /pending/.test(denied.text), denied.text);
+      check(
+        'pending ping and tools/list use pure existing declarations even when file roots are unavailable',
+        ping.status === 200 &&
+          list.status === 200 &&
+          JSON.stringify(list.json.result.tools) === JSON.stringify(expected),
+        list.text,
+      );
+      const denied = await tool(
+        pending,
+        route,
+        route === files ? 'read_file' : 'promptobus_send',
+        route === files
+          ? { path: path.join(readRoot, 'proof.txt') }
+          : { to: 'user', type: 'status', body: 'pending must not commit' },
+      );
+      check(
+        'pending native tools/call refuses before actor creation or dispatch',
+        denied.status === 403 && /pending/.test(denied.text),
+        denied.text,
+      );
     }
-    check('pending initialization and discovery leave journal, receipts, wake and actor factory untouched', state() === before && factories.length === 0);
+    check(
+      'pending initialization and discovery leave journal, receipts, wake and actor factory untouched',
+      state() === before && factories.length === 0,
+    );
 
-    mkdirSync(readRoot); writeFileSync(path.join(readRoot, 'proof.txt'), 'owned reviewer text');
+    mkdirSync(readRoot);
+    writeFileSync(path.join(readRoot, 'proof.txt'), 'owned reviewer text');
     for (const scenario of ['tools/list', 'changed scope', 'tools/call']) {
       const credential = await register();
       const route = await initialize(credential);
-      const held = birthGate = { ...gate(`discovery-${scenario}`), pid: process.pid };
-      const inFlight = scenario === 'tools/call'
-        ? tool(credential, route, 'promptobus_task') : rpc(credential, route, 'tools/list');
+      const held = (birthGate = { ...gate(`discovery-${scenario}`), pid: process.pid });
+      const inFlight =
+        scenario === 'tools/call' ? tool(credential, route, 'promptobus_task') : rpc(credential, route, 'tools/list');
       await until(() => held.entered);
       const grant = readPrivate(credential.credentialFile);
-      writePrivate(credential.credentialFile, { ...grant, nativeBinding: { kind: 'codex', state: 'bound', threadId: nativeId },
-        ...(scenario === 'changed scope' ? { env: { ...grant.env, PROMPTOBUS_TASK: 'other-task' } } : {}) });
-      held.release(); birthGate = null;
+      writePrivate(credential.credentialFile, {
+        ...grant,
+        nativeBinding: { kind: 'codex', state: 'bound', threadId: nativeId },
+        ...(scenario === 'changed scope' ? { env: { ...grant.env, PROMPTOBUS_TASK: 'other-task' } } : {}),
+      });
+      held.release();
+      birthGate = null;
       const response = await inFlight;
-      check(`pending native ${scenario} racing owner realization preserves the expected HTTP authority`,
-        scenario === 'tools/list' ? response.status === 200 && response.json.result?.tools.length === mcpTools(registryOf(host)).length
-          : response.status === 401, response.text);
+      check(
+        `pending native ${scenario} racing owner realization preserves the expected HTTP authority`,
+        scenario === 'tools/list'
+          ? response.status === 200 && response.json.result?.tools.length === mcpTools(registryOf(host)).length
+          : response.status === 401,
+        response.text,
+      );
       check(`pending native ${scenario} racing owner realization creates no actor`, factories.length === 0);
     }
     const badRealizations = [];
-    for (const threadId of [null, '', ' ', 1, {}, ' native-thread-one', 'native-thread-one\n']) badRealizations.push(await realize(pending, threadId));
-    check('owner realization refuses malformed native identities without realizing a grant', badRealizations.every(result => /native thread id/.test(result.error ?? ''))
-      && readPrivate(pending.credentialFile).nativeBinding?.state === 'pending', JSON.stringify(badRealizations));
-    const realized = await realize(pending, nativeId), repeated = await realize(pending, nativeId), foreign = await realize(pending, 'foreign-native');
-    check('owner realization binds one exact native thread, repeats idempotently and refuses another', !realized.error && !repeated.error
-      && /already bound/.test(foreign.error ?? '') && readPrivate(pending.credentialFile).nativeBinding?.threadId === nativeId, JSON.stringify({ realized, repeated, foreign }));
+    for (const threadId of [null, '', ' ', 1, {}, ' native-thread-one', 'native-thread-one\n'])
+      badRealizations.push(await realize(pending, threadId));
+    check(
+      'owner realization refuses malformed native identities without realizing a grant',
+      badRealizations.every((result) => /native thread id/.test(result.error ?? '')) &&
+        readPrivate(pending.credentialFile).nativeBinding?.state === 'pending',
+      JSON.stringify(badRealizations),
+    );
+    const realized = await realize(pending, nativeId),
+      repeated = await realize(pending, nativeId),
+      foreign = await realize(pending, 'foreign-native');
+    check(
+      'owner realization binds one exact native thread, repeats idempotently and refuses another',
+      !realized.error &&
+        !repeated.error &&
+        /already bound/.test(foreign.error ?? '') &&
+        readPrivate(pending.credentialFile).nativeBinding?.threadId === nativeId,
+      JSON.stringify({ realized, repeated, foreign }),
+    );
     check('owner realization alone does not construct an actor Host', factories.length === 0);
     const beforeDenied = state();
     const beforeDeniedFactories = factories.length;
-    for (const [label, meta] of [['missing', false], ['null', null], ['array', []], ['no thread', {}], ['number', { threadId: 1 }],
-      ['empty', { threadId: '' }], ['foreign', { threadId: 'foreign-native', sessionId: nativeId }], ['shared root only', { sessionId: nativeId }]]) {
+    for (const [label, meta] of [
+      ['missing', false],
+      ['null', null],
+      ['array', []],
+      ['no thread', {}],
+      ['number', { threadId: 1 }],
+      ['empty', { threadId: '' }],
+      ['foreign', { threadId: 'foreign-native', sessionId: nativeId }],
+      ['shared root only', { sessionId: nativeId }],
+    ]) {
       for (const route of [connection, files]) {
-        const denied = await tool(pending, route, route === files ? 'read_file' : 'promptobus_send',
-          route === files ? { path: path.join(readRoot, 'proof.txt') } : { to: 'user', type: 'status', body: 'wrong metadata must not commit' }, meta);
-        check(`${label} actual native metadata refuses on ${route === files ? 'reviewer_files' : 'bus'}`, denied.status === 403, denied.text);
+        const denied = await tool(
+          pending,
+          route,
+          route === files ? 'read_file' : 'promptobus_send',
+          route === files
+            ? { path: path.join(readRoot, 'proof.txt') }
+            : { to: 'user', type: 'status', body: 'wrong metadata must not commit' },
+          meta,
+        );
+        check(
+          `${label} actual native metadata refuses on ${route === files ? 'reviewer_files' : 'bus'}`,
+          denied.status === 403,
+          denied.text,
+        );
       }
     }
-    const nested = await tool(pending, connection, 'promptobus_task', { _meta: { threadId: nativeId } }, { threadId: 'foreign-native' }, undefined,
-      { 'x-promptobus-thread-id': nativeId, 'x-promptobus-role': 'orchestrator' });
-    check('arguments, role headers and caller thread headers cannot replace actual native metadata', nested.status === 403, nested.text);
-    check('metadata refusals create no Host, request receipt or journal/wake changes', state() === beforeDenied && factories.length === beforeDeniedFactories);
+    const nested = await tool(
+      pending,
+      connection,
+      'promptobus_task',
+      { _meta: { threadId: nativeId } },
+      { threadId: 'foreign-native' },
+      undefined,
+      { 'x-promptobus-thread-id': nativeId, 'x-promptobus-role': 'orchestrator' },
+    );
+    check(
+      'arguments, role headers and caller thread headers cannot replace actual native metadata',
+      nested.status === 403,
+      nested.text,
+    );
+    check(
+      'metadata refusals create no Host, request receipt or journal/wake changes',
+      state() === beforeDenied && factories.length === beforeDeniedFactories,
+    );
     const listed = await rpc(pending, connection, 'tools/list');
-    check('realization preserves the initialized session and pure catalog', listed.status === 200 && factories.length === beforeDeniedFactories);
+    check(
+      'realization preserves the initialized session and pure catalog',
+      listed.status === 200 && factories.length === beforeDeniedFactories,
+    );
     const page = await tool(pending, connection, 'promptobus_task');
-    check('the same initialized MCP session serves an authorized bus tool after realization', page.status === 200 && !page.json.result?.isError
-      && page.text.includes(task), page.text);
+    check(
+      'the same initialized MCP session serves an authorized bus tool after realization',
+      page.status === 200 && !page.json.result?.isError && page.text.includes(task),
+      page.text,
+    );
     const actor = factories.at(-1);
-    check('the ordinary actor Host receives frozen lexical env containing only the owner-bound native identity', actor?.frozen === true
-      && actor.cwd === root && resolveSessionIdentity(actor.env).id === nativeId
-      && actor.env.CODEX_THREAD_ID === nativeId && ['CLAUDE_CODE_SESSION_ID', 'CURSOR_CONVERSATION_ID', 'PROMPTOBUS_CODEX_SESSION',
-        'PROMPTOBUS_CLAUDE_SESSION', 'PROMPTOBUS_CURSOR_SESSION', 'PROMPTOBUS_OPENCODE_SESSION'].every(name => actor.env[name] === undefined), JSON.stringify(actor));
+    check(
+      'the ordinary actor Host receives frozen lexical env containing only the owner-bound native identity',
+      actor?.frozen === true &&
+        actor.cwd === root &&
+        resolveSessionIdentity(actor.env).id === nativeId &&
+        actor.env.CODEX_THREAD_ID === nativeId &&
+        [
+          'CLAUDE_CODE_SESSION_ID',
+          'CURSOR_CONVERSATION_ID',
+          'PROMPTOBUS_CODEX_SESSION',
+          'PROMPTOBUS_CLAUDE_SESSION',
+          'PROMPTOBUS_CURSOR_SESSION',
+          'PROMPTOBUS_OPENCODE_SESSION',
+        ].every((name) => actor.env[name] === undefined),
+      JSON.stringify(actor),
+    );
     const read = await tool(pending, files, 'read_file', { path: path.join(readRoot, 'proof.txt') });
-    check('the same reviewer session serves a matching native read', read.status === 200 && !read.json.result?.isError && read.text.includes('owned reviewer text'), read.text);
-    const sendId = ++sequence, sendArgs = { to: 'user', type: 'status', body: 'one native mutation' };
-    const sent = await tool(pending, connection, 'promptobus_send', sendArgs, { threadId: nativeId, sessionId: 'shared-root' }, sendId);
-    const replay = await tool(pending, connection, 'promptobus_send', sendArgs, { threadId: nativeId, sessionId: 'shared-root' }, sendId);
-    check('an authorized native mutation retains its durable RPC response', sent.status === 200 && !sent.json.result?.isError && replay.text === sent.text
-      && strictTaskFacts(home, task).messages.filter(message => message.type === 'status').length === 1, sent.text);
+    check(
+      'the same reviewer session serves a matching native read',
+      read.status === 200 && !read.json.result?.isError && read.text.includes('owned reviewer text'),
+      read.text,
+    );
+    const sendId = ++sequence,
+      sendArgs = { to: 'user', type: 'status', body: 'one native mutation' };
+    const sent = await tool(
+      pending,
+      connection,
+      'promptobus_send',
+      sendArgs,
+      { threadId: nativeId, sessionId: 'shared-root' },
+      sendId,
+    );
+    const replay = await tool(
+      pending,
+      connection,
+      'promptobus_send',
+      sendArgs,
+      { threadId: nativeId, sessionId: 'shared-root' },
+      sendId,
+    );
+    check(
+      'an authorized native mutation retains its durable RPC response',
+      sent.status === 200 &&
+        !sent.json.result?.isError &&
+        replay.text === sent.text &&
+        strictTaskFacts(home, task).messages.filter((message) => message.type === 'status').length === 1,
+      sent.text,
+    );
     const receiptSnapshot = state();
     for (const meta of [{ threadId: 'foreign-native', sessionId: 'shared-root' }, false, { sessionId: nativeId }]) {
       const refused = await tool(pending, connection, 'promptobus_send', sendArgs, meta, sendId);
-      check('native proof is checked before replaying a saved successful mutation receipt', refused.status === 403, refused.text);
+      check(
+        'native proof is checked before replaying a saved successful mutation receipt',
+        refused.status === 403,
+        refused.text,
+      );
     }
-    check('refused cached mutations preserve saved receipts and the single journal commit', state() === receiptSnapshot
-      && strictTaskFacts(home, task).messages.filter(message => message.type === 'status').length === 1);
+    check(
+      'refused cached mutations preserve saved receipts and the single journal commit',
+      state() === receiptSnapshot &&
+        strictTaskFacts(home, task).messages.filter((message) => message.type === 'status').length === 1,
+    );
     const otherRoot = path.join(root, 'review-other');
-    mkdirSync(otherRoot); writeFileSync(path.join(otherRoot, 'other.txt'), 'other reviewer text');
+    mkdirSync(otherRoot);
+    writeFileSync(path.join(otherRoot, 'other.txt'), 'other reviewer text');
     const other = await register({}, otherRoot);
     const racing = await Promise.all([realize(other, 'racing-one'), realize(other, 'racing-two')]);
     const winner = readPrivate(other.credentialFile).nativeBinding?.threadId;
-    check('concurrent owner realizations cannot bind two native threads', racing.filter(result => !result.error).length === 1
-      && racing.filter(result => /already bound/.test(result.error ?? '')).length === 1 && ['racing-one', 'racing-two'].includes(winner), JSON.stringify(racing));
+    check(
+      'concurrent owner realizations cannot bind two native threads',
+      racing.filter((result) => !result.error).length === 1 &&
+        racing.filter((result) => /already bound/.test(result.error ?? '')).length === 1 &&
+        ['racing-one', 'racing-two'].includes(winner),
+      JSON.stringify(racing),
+    );
     const identical = await register();
     const identicalResults = await Promise.all([realize(identical, nativeId), realize(identical, nativeId)]);
-    check('concurrent owner realizations of the same native thread remain idempotent', identicalResults.every(result => !result.error)
-      && readPrivate(identical.credentialFile).nativeBinding?.threadId === nativeId, JSON.stringify(identicalResults));
+    check(
+      'concurrent owner realizations of the same native thread remain idempotent',
+      identicalResults.every((result) => !result.error) &&
+        readPrivate(identical.credentialFile).nativeBinding?.threadId === nativeId,
+      JSON.stringify(identicalResults),
+    );
     const otherFiles = await initialize(other, 'reviewer_files');
     const crossed = await tool(other, otherFiles, 'read_file', { path: path.join(readRoot, 'proof.txt') });
-    check('a second reviewer grant cannot dispatch with the first native identity', crossed.status === 403, crossed.text);
-    const ownRead = await tool(other, otherFiles, 'read_file', { path: path.join(otherRoot, 'other.txt') }, { threadId: winner });
-    const foreignRead = await tool(other, otherFiles, 'read_file', { path: path.join(readRoot, 'proof.txt') }, { threadId: winner });
-    check('matching native identity preserves each reviewer grant file ceiling', ownRead.status === 200 && !ownRead.json.result?.isError
-      && ownRead.text.includes('other reviewer text') && foreignRead.status === 200 && foreignRead.json.result?.isError
-      && /outside the declared review roots/.test(foreignRead.text), foreignRead.text);
-    const managedAddress = 'worker:owned-native', managedRef = 'owned-native-launch';
-    const managedRecord = codexSessionFile(managedRef, { ...env, PROMPTOBUS_CODEX_HOME: host.harnessStateHome('codex') });
-    const managedProof = { kind: 'managed', task, address: managedAddress, ref: managedRef, record: managedRecord, launchId: 'owned-launch-one' };
-    const nativeStore = path.join(root, 'owned-native-store'); mkdirSync(nativeStore);
-    // This owned child models only the correlated thread/start API edge, not native CLI creation.
-    const app = childProcess.spawn(process.execPath, ['-e', "const {createInterface}=require('node:readline');\ncreateInterface({input:process.stdin}).once('line',line=>{\n  const request=JSON.parse(line);\n  if(request.id!==1||request.method!=='thread/start') throw new Error('Unexpected owned unit API request');\n  process.stdout.write(JSON.stringify({id:request.id,result:{thread:{id:process.argv[1]}}})+'\\n');\n});", nativeId], {
-      env: { ...process.env, CODEX_HOME: nativeStore }, stdio: ['pipe', 'pipe', 'inherit'],
+    check(
+      'a second reviewer grant cannot dispatch with the first native identity',
+      crossed.status === 403,
+      crossed.text,
+    );
+    const ownRead = await tool(
+      other,
+      otherFiles,
+      'read_file',
+      { path: path.join(otherRoot, 'other.txt') },
+      { threadId: winner },
+    );
+    const foreignRead = await tool(
+      other,
+      otherFiles,
+      'read_file',
+      { path: path.join(readRoot, 'proof.txt') },
+      { threadId: winner },
+    );
+    check(
+      'matching native identity preserves each reviewer grant file ceiling',
+      ownRead.status === 200 &&
+        !ownRead.json.result?.isError &&
+        ownRead.text.includes('other reviewer text') &&
+        foreignRead.status === 200 &&
+        foreignRead.json.result?.isError &&
+        /outside the declared review roots/.test(foreignRead.text),
+      foreignRead.text,
+    );
+    const managedAddress = 'worker:owned-native',
+      managedRef = 'owned-native-launch';
+    const managedRecord = codexSessionFile(managedRef, {
+      ...env,
+      PROMPTOBUS_CODEX_HOME: host.harnessStateHome('codex'),
     });
+    const managedProof = {
+      kind: 'managed',
+      task,
+      address: managedAddress,
+      ref: managedRef,
+      record: managedRecord,
+      launchId: 'owned-launch-one',
+    };
+    const nativeStore = path.join(root, 'owned-native-store');
+    mkdirSync(nativeStore);
+    // This owned child models only the correlated thread/start API edge, not native CLI creation.
+    const app = childProcess.spawn(
+      process.execPath,
+      [
+        '-e',
+        "const {createInterface}=require('node:readline');\ncreateInterface({input:process.stdin}).once('line',line=>{\n  const request=JSON.parse(line);\n  if(request.id!==1||request.method!=='thread/start') throw new Error('Unexpected owned unit API request');\n  process.stdout.write(JSON.stringify({id:request.id,result:{thread:{id:process.argv[1]}}})+'\\n');\n});",
+        nativeId,
+      ],
+      {
+        env: { ...process.env, CODEX_HOME: nativeStore },
+        stdio: ['pipe', 'pipe', 'inherit'],
+      },
+    );
     nativeApps.push(app);
-    const reply = new Promise((resolve, reject) => { app.once('error', reject); app.stdout.once('data', bytes => resolve(JSON.parse(String(bytes)))); });
+    const reply = new Promise((resolve, reject) => {
+      app.once('error', reject);
+      app.stdout.once('data', (bytes) => resolve(JSON.parse(String(bytes))));
+    });
     app.stdin.write(`${JSON.stringify({ id: 1, method: 'thread/start', params: {} })}\n`);
     const nativeStarted = await reply;
-    if (nativeStarted.id !== 1 || nativeStarted.result?.thread?.id !== nativeId) throw new Error('Owned unit thread/start response did not correlate');
+    if (nativeStarted.id !== 1 || nativeStarted.result?.thread?.id !== nativeId)
+      throw new Error('Owned unit thread/start response did not correlate');
     const appProcess = requireProcess(app.pid);
-    const launch = { ref: managedRef, home, task, address: managedAddress, threadId: nativeId, launchId: managedProof.launchId,
-      holderPid: process.pid, holderProcess: requireProcess(), appPid: app.pid, appProcess, nativeAdmissionSchema: 1,
-      codexHome: nativeStore, state: 'idle', rpcSocket: path.join(root, 'owned-native.sock'), turns: 3 };
+    const launch = {
+      ref: managedRef,
+      home,
+      task,
+      address: managedAddress,
+      threadId: nativeId,
+      launchId: managedProof.launchId,
+      holderPid: process.pid,
+      holderProcess: requireProcess(),
+      appPid: app.pid,
+      appProcess,
+      nativeAdmissionSchema: 1,
+      codexHome: nativeStore,
+      state: 'idle',
+      rpcSocket: path.join(root, 'owned-native.sock'),
+      turns: 3,
+    };
     const codexEnv = { ...env, PROMPTOBUS_CODEX_HOME: host.harnessStateHome('codex') };
     writeSession(launch, codexEnv);
-    publishCodexNativeAdmission(managedRef, { version: recordVersion(managedRecord), launchId: managedProof.launchId,
-      home, task, address: managedAddress, nativeStore, nativeId, process: appProcess, method: 'thread/start' }, codexEnv);
-    upsertParticipant(home, task, participantRecord(managedAddress, { harness: 'codex', sessionRef: managedRef, sessionId: nativeId,
-      sessionRecord: managedRecord, nativeLaunchId: managedProof.launchId }));
+    publishCodexNativeAdmission(
+      managedRef,
+      {
+        version: recordVersion(managedRecord),
+        launchId: managedProof.launchId,
+        home,
+        task,
+        address: managedAddress,
+        nativeStore,
+        nativeId,
+        process: appProcess,
+        method: 'thread/start',
+      },
+      codexEnv,
+    );
+    upsertParticipant(
+      home,
+      task,
+      participantRecord(managedAddress, {
+        harness: 'codex',
+        sessionRef: managedRef,
+        sessionId: nativeId,
+        sessionRecord: managedRecord,
+        nativeLaunchId: managedProof.launchId,
+      }),
+    );
     const managed = await register({ PROMPTOBUS_ROLE: managedAddress }, readRoot, managedProof);
-    const managedFactories = factories.length, managedBefore = state();
+    const managedFactories = factories.length,
+      managedBefore = state();
     const managedRoute = await initialize(managed);
-    check('pending managed discovery does not join or hand over a contact point', factories.length === managedFactories
-      && state() === managedBefore && readWake(home, task, managedAddress) === null);
+    check(
+      'pending managed discovery does not join or hand over a contact point',
+      factories.length === managedFactories &&
+        state() === managedBefore &&
+        readWake(home, task, managedAddress) === null,
+    );
     const managedRealized = await realize(managed, nativeId);
     if (managedRealized.error) throw new Error(`Owned managed realization refused: ${managedRealized.error}`);
     const managedPage = await tool(managed, managedRoute, 'promptobus_task');
-    const managedActor = factories.at(-1), wake = readWake(home, task, managedAddress);
-    check('managed native context derives its owned launch record from lifetime proof and keeps the exact bound thread', managedActor?.env.CODEX_THREAD_ID === nativeId
-      && managedActor.env.PROMPTOBUS_CODEX_SESSION === managedRecord && resolveSessionIdentity(managedActor.env).id === nativeId, JSON.stringify(managedActor));
-    check('ordinary owned Codex bus join hands over the matching managed launch contact point', managedPage.status === 200 && !managedPage.json.result?.isError
-      && wake?.session === nativeId && wake.socket === `${launch.rpcSocket}#3`, JSON.stringify(wake));
+    const managedActor = factories.at(-1),
+      wake = readWake(home, task, managedAddress);
+    check(
+      'managed native context derives its owned launch record from lifetime proof and keeps the exact bound thread',
+      managedActor?.env.CODEX_THREAD_ID === nativeId &&
+        managedActor.env.PROMPTOBUS_CODEX_SESSION === managedRecord &&
+        resolveSessionIdentity(managedActor.env).id === nativeId,
+      JSON.stringify(managedActor),
+    );
+    check(
+      'ordinary owned Codex bus join hands over the matching managed launch contact point',
+      managedPage.status === 200 &&
+        !managedPage.json.result?.isError &&
+        wake?.session === nativeId &&
+        wake.socket === `${launch.rpcSocket}#3`,
+      JSON.stringify(wake),
+    );
     const publishedLaunch = readSession(managedRef, codexEnv);
     for (const name of ['promptobus_task', 'promptobus_send']) {
-      const held = birthGate = { ...gate(`managed-native-${name}`), pid: app.pid };
+      const held = (birthGate = { ...gate(`managed-native-${name}`), pid: app.pid });
       const body = `one ${name} after native proof revision`;
-      const inFlight = tool(managed, managedRoute, name, name === 'promptobus_send'
-        ? { to: 'orchestrator', type: 'status', body } : {});
+      const inFlight = tool(
+        managed,
+        managedRoute,
+        name,
+        name === 'promptobus_send' ? { to: 'orchestrator', type: 'status', body } : {},
+      );
       await until(() => held.entered);
       writeSession({ ...publishedLaunch, lastEvent: 'account/rateLimits/updated' }, codexEnv);
-      held.release(); birthGate = null;
+      held.release();
+      birthGate = null;
       const refreshed = await inFlight;
-      const committed = strictTaskFacts(home, task, { statusLine: true }).messages.filter(message => message.firstLine === body).length;
-      check(`${name} refreshes a benign revision during actual native process proof without repeating effects`,
-        refreshed.status === 200 && !refreshed.json.result?.isError && committed === (name === 'promptobus_send' ? 1 : 0), refreshed.text);
+      const committed = strictTaskFacts(home, task, { statusLine: true }).messages.filter(
+        (message) => message.firstLine === body,
+      ).length;
+      check(
+        `${name} refreshes a benign revision during actual native process proof without repeating effects`,
+        refreshed.status === 200 &&
+          !refreshed.json.result?.isError &&
+          committed === (name === 'promptobus_send' ? 1 : 0),
+        refreshed.text,
+      );
     }
-    const heldNative = birthGate = { ...gate('managed-native-replaced'), pid: app.pid };
+    const heldNative = (birthGate = { ...gate('managed-native-replaced'), pid: app.pid });
     const replacedBody = 'replaced identity during native proof must not commit';
-    const nativeRequest = tool(managed, managedRoute, 'promptobus_send', { to: 'orchestrator', type: 'status', body: replacedBody });
+    const nativeRequest = tool(managed, managedRoute, 'promptobus_send', {
+      to: 'orchestrator',
+      type: 'status',
+      body: replacedBody,
+    });
     await until(() => heldNative.entered);
     writeSession({ ...publishedLaunch, launchId: 'replaced-native-proof-launch' }, codexEnv);
-    heldNative.release(); birthGate = null;
+    heldNative.release();
+    birthGate = null;
     const nativeReplaced = await nativeRequest;
-    check('a changed launch during actual native proof refuses without dispatching the tool', nativeReplaced.status === 401
-      && !strictTaskFacts(home, task, { statusLine: true }).messages.some(message => message.firstLine === replacedBody), nativeReplaced.text);
+    check(
+      'a changed launch during actual native proof refuses without dispatching the tool',
+      nativeReplaced.status === 401 &&
+        !strictTaskFacts(home, task, { statusLine: true }).messages.some(
+          (message) => message.firstLine === replacedBody,
+        ),
+      nativeReplaced.text,
+    );
     writeSession(publishedLaunch, codexEnv);
     holdHousekeeping = true;
     const afterNativeProof = state();
@@ -343,82 +757,156 @@ if (!['darwin', 'linux'].includes(process.platform)) {
     housekeeping();
     let managedReplaced;
     try {
-      managedReplaced = await tool(managed, managedRoute, 'promptobus_send', { to: 'orchestrator', type: 'status', body: 'replaced managed launch must not commit' });
+      managedReplaced = await tool(managed, managedRoute, 'promptobus_send', {
+        to: 'orchestrator',
+        type: 'status',
+        body: 'replaced managed launch must not commit',
+      });
     } finally {
       writeFileSync(managedRecord, JSON.stringify(publishedLaunch));
     }
-    check('replaced managed lifetime proof refuses even with matching native metadata and cached context', managedReplaced.status === 401
-      && state() === afterNativeProof, managedReplaced.text);
+    check(
+      'replaced managed lifetime proof refuses even with matching native metadata and cached context',
+      managedReplaced.status === 401 && state() === afterNativeProof,
+      managedReplaced.text,
+    );
     check('owned housekeeping callback is held until managed metadata is restored', pendingHousekeeping);
-    holdHousekeeping = false; if (pendingHousekeeping) { pendingHousekeeping = false; housekeeping(); }
-    for (const [name, replace] of [['revoked', false], ['replaced', true]]) {
-      const held = gate(name), credential = await register({ FACTORY_GATE: name });
+    holdHousekeeping = false;
+    if (pendingHousekeeping) {
+      pendingHousekeeping = false;
+      housekeeping();
+    }
+    for (const [name, replace] of [
+      ['revoked', false],
+      ['replaced', true],
+    ]) {
+      const held = gate(name),
+        credential = await register({ FACTORY_GATE: name });
       const route = await initialize(credential);
       await realize(credential, nativeId);
       const started = factories.length;
-      const inFlight = tool(credential, route, 'promptobus_send', { to: 'user', type: 'status', body: `${name} factory must not commit` });
+      const inFlight = tool(credential, route, 'promptobus_send', {
+        to: 'user',
+        type: 'status',
+        body: `${name} factory must not commit`,
+      });
       await until(() => factories.length > started);
-      const saved = readPrivate(credential.credentialFile), priorState = state();
-      if (replace) writePrivate(credential.credentialFile, { ...saved, nativeBinding: { kind: 'codex', state: 'bound', threadId: 'replacement-native' } });
+      const saved = readPrivate(credential.credentialFile),
+        priorState = state();
+      if (replace)
+        writePrivate(credential.credentialFile, {
+          ...saved,
+          nativeBinding: { kind: 'codex', state: 'bound', threadId: 'replacement-native' },
+        });
       else await revokeServiceClient(host, credential.clientId, options);
       held.release();
       const refused = await inFlight;
-      check(`a deferred Host factory cannot restore ${name} native authority`, refused.status === 401 && state() === priorState, refused.text);
+      check(
+        `a deferred Host factory cannot restore ${name} native authority`,
+        refused.status === 401 && state() === priorState,
+        refused.text,
+      );
       if (replace) {
         const count = factories.length;
         const restored = await tool(credential, route, 'promptobus_task', {}, { threadId: 'replacement-native' });
-        check('a replacement grant constructs a fresh Host with the replacement identity', restored.status === 200 && factories.length === count + 1
-          && factories.at(-1).env.CODEX_THREAD_ID === 'replacement-native', restored.text);
+        check(
+          'a replacement grant constructs a fresh Host with the replacement identity',
+          restored.status === 200 &&
+            factories.length === count + 1 &&
+            factories.at(-1).env.CODEX_THREAD_ID === 'replacement-native',
+          restored.text,
+        );
       } else {
-        check('a revoked deferred factory leaves no saved grant, session or request resources', !existsSync(credential.credentialFile)
-          && !existsSync(path.join(paths.sessions, `${route.session}.json`)) && !existsSync(path.join(paths.requests, route.session)));
+        check(
+          'a revoked deferred factory leaves no saved grant, session or request resources',
+          !existsSync(credential.credentialFile) &&
+            !existsSync(path.join(paths.sessions, `${route.session}.json`)) &&
+            !existsSync(path.join(paths.requests, route.session)),
+        );
       }
     }
     for (const name of ['environment', 'poll environment', 'review files', 'lifetime']) {
-      const held = gate(name), credential = await register({ FACTORY_GATE: name });
+      const held = gate(name),
+        credential = await register({ FACTORY_GATE: name });
       const route = await initialize(credential);
       await realize(credential, nativeId);
-      const started = factories.length, priorState = state();
-      const inFlight = tool(credential, route, 'promptobus_send', { to: 'user', type: 'status', body: `${name} replacement must not commit` });
+      const started = factories.length,
+        priorState = state();
+      const inFlight = tool(credential, route, 'promptobus_send', {
+        to: 'user',
+        type: 'status',
+        body: `${name} replacement must not commit`,
+      });
       await until(() => factories.length > started);
       const saved = readPrivate(credential.credentialFile);
-      const replacement = name === 'environment' ? { env: { ...saved.env, ROOT_CONSUMER_SETTING: 'replacement' } }
-        : name === 'poll environment' ? { pollEnv: { ...saved.pollEnv, ROOT_CONSUMER_SETTING: 'replacement' } }
-        : name === 'review files' ? { files: { roots: [otherRoot], canonicalFiles: [] } }
-        : { lifetime: { kind: 'reservation', expiresAt: Date.now() + 60000 } };
+      const replacement =
+        name === 'environment'
+          ? { env: { ...saved.env, ROOT_CONSUMER_SETTING: 'replacement' } }
+          : name === 'poll environment'
+            ? { pollEnv: { ...saved.pollEnv, ROOT_CONSUMER_SETTING: 'replacement' } }
+            : name === 'review files'
+              ? { files: { roots: [otherRoot], canonicalFiles: [] } }
+              : { lifetime: { kind: 'reservation', expiresAt: Date.now() + 60000 } };
       writePrivate(credential.credentialFile, { ...saved, ...replacement });
       held.release();
       const refused = await inFlight;
-      check(`a deferred Host factory rechecks the complete authoritative ${name} grant`, refused.status === 401 && state() === priorState, refused.text);
+      check(
+        `a deferred Host factory rechecks the complete authoritative ${name} grant`,
+        refused.status === 401 && state() === priorState,
+        refused.text,
+      );
     }
-    const birthFactory = gate('birth-pending'), birthCredential = await register({ FACTORY_GATE: 'birth-pending' });
+    const birthFactory = gate('birth-pending'),
+      birthCredential = await register({ FACTORY_GATE: 'birth-pending' });
     const birthRoute = await initialize(birthCredential);
     await realize(birthCredential, nativeId);
-    const started = factories.length, validationCount = validations.length, beforeBirth = state();
-    const validating = tool(birthCredential, birthRoute, 'promptobus_send', { to: 'user', type: 'status', body: 'pending during birth must not commit' });
+    const started = factories.length,
+      validationCount = validations.length,
+      beforeBirth = state();
+    const validating = tool(birthCredential, birthRoute, 'promptobus_send', {
+      to: 'user',
+      type: 'status',
+      body: 'pending during birth must not commit',
+    });
     await until(() => factories.length > started);
     birthGate = gate('async-birth');
     birthFactory.release();
     await until(() => birthGate.entered);
-    check('post-factory Host compatibility waits for actual asynchronous process proof', validations.length === validationCount
-      && state() === beforeBirth, JSON.stringify({ validations, validationCount }));
+    check(
+      'post-factory Host compatibility waits for actual asynchronous process proof',
+      validations.length === validationCount && state() === beforeBirth,
+      JSON.stringify({ validations, validationCount }),
+    );
     const bound = readPrivate(birthCredential.credentialFile);
     writePrivate(birthCredential.credentialFile, { ...bound, nativeBinding: { kind: 'codex', state: 'pending' } });
-    birthGate.release(); birthGate = null;
+    birthGate.release();
+    birthGate = null;
     const pendingDuringBirth = await validating;
-    check('a grant returned to pending during asynchronous birth cannot install context or commit', pendingDuringBirth.status === 401
-      && state() === beforeBirth && validations.length === validationCount, pendingDuringBirth.text);
+    check(
+      'a grant returned to pending during asynchronous birth cannot install context or commit',
+      pendingDuringBirth.status === 401 && state() === beforeBirth && validations.length === validationCount,
+      pendingDuringBirth.text,
+    );
     const afterPending = factories.length;
     const stillPending = await tool(birthCredential, birthRoute, 'promptobus_task');
-    check('the pending replacement still discovers without recovering cached actor authority', stillPending.status === 403
-      && factories.length === afterPending, stillPending.text);
+    check(
+      'the pending replacement still discovers without recovering cached actor authority',
+      stillPending.status === 403 && factories.length === afterPending,
+      stillPending.text,
+    );
     await realize(birthCredential, nativeId);
     const restoredBirth = await tool(birthCredential, birthRoute, 'promptobus_task');
-    check('a newly realized grant after the birth race constructs a fresh actor context', restoredBirth.status === 200
-      && factories.length === afterPending + 1 && !restoredBirth.json.result?.isError, restoredBirth.text);
+    check(
+      'a newly realized grant after the birth race constructs a fresh actor context',
+      restoredBirth.status === 200 && factories.length === afterPending + 1 && !restoredBirth.json.result?.isError,
+      restoredBirth.text,
+    );
     const race = await register();
     const controls = await Promise.all([realize(race, nativeId), revokeServiceClient(host, race.clientId, options)]);
-    check('realize racing with revoke cannot recreate a removed grant', controls.length === 2 && !existsSync(race.credentialFile));
+    check(
+      'realize racing with revoke cannot recreate a removed grant',
+      controls.length === 2 && !existsSync(race.credentialFile),
+    );
     const removed = await tool(race, connection, 'promptobus_task');
     check('a revoked native credential cannot borrow an existing session', removed.status === 401, removed.text);
     const cleanupClient = await register({ PROMPTOBUS_ROLE: managedAddress }, readRoot, managedProof);
@@ -426,27 +914,64 @@ if (!['darwin', 'linux'].includes(process.platform)) {
     const cleanupRealized = await realize(cleanupClient, nativeId);
     if (cleanupRealized.error) throw new Error(`Cleanup fixture realization refused: ${cleanupRealized.error}`);
     const cleanupWarm = await tool(cleanupClient, cleanupRoute, 'promptobus_task');
-    if (cleanupWarm.status !== 200 || cleanupWarm.json.result?.isError) throw new Error('Cleanup fixture failed to warm its context');
-    const sessionFile = path.join(paths.sessions, `${cleanupRoute.session}.json`), replayDir = path.join(paths.requests, cleanupRoute.session);
-    const cleanupId = ++sequence, outcome = path.join(replayDir, `${createHash('sha256').update(JSON.stringify(cleanupId)).digest('hex')}.json`);
-    const busBeforeCleanup = JSON.stringify(snapshot(home)), receiptsBeforeCleanup = snapshot(replayDir);
-    const cleanupBefore = { grant: existsSync(cleanupClient.credentialFile), session: existsSync(sessionFile),
-      replay: existsSync(replayDir), receipts: receiptsBeforeCleanup, outcome: existsSync(outcome) };
+    if (cleanupWarm.status !== 200 || cleanupWarm.json.result?.isError)
+      throw new Error('Cleanup fixture failed to warm its context');
+    const sessionFile = path.join(paths.sessions, `${cleanupRoute.session}.json`),
+      replayDir = path.join(paths.requests, cleanupRoute.session);
+    const cleanupId = ++sequence,
+      outcome = path.join(replayDir, `${createHash('sha256').update(JSON.stringify(cleanupId)).digest('hex')}.json`);
+    const busBeforeCleanup = JSON.stringify(snapshot(home)),
+      receiptsBeforeCleanup = snapshot(replayDir);
+    const cleanupBefore = {
+      grant: existsSync(cleanupClient.credentialFile),
+      session: existsSync(sessionFile),
+      replay: existsSync(replayDir),
+      receipts: receiptsBeforeCleanup,
+      outcome: existsSync(outcome),
+    };
     writeFileSync(managedRecord, JSON.stringify({ ...publishedLaunch, launchId: 'replaced-cleanup-launch' }));
     try {
-      const refused = await tool(cleanupClient, cleanupRoute, 'promptobus_send', { to: 'orchestrator', type: 'status', body: 'cleanup must not publish' }, { threadId: nativeId }, cleanupId);
+      const refused = await tool(
+        cleanupClient,
+        cleanupRoute,
+        'promptobus_send',
+        { to: 'orchestrator', type: 'status', body: 'cleanup must not publish' },
+        { threadId: nativeId },
+        cleanupId,
+      );
       await owner({ operation: 'status' });
-      const cleanupAfter = { grant: existsSync(cleanupClient.credentialFile), session: existsSync(sessionFile),
-        replay: existsSync(replayDir), outcome: existsSync(outcome), busUnchanged: JSON.stringify(snapshot(home)) === busBeforeCleanup };
-      check('owner status retires invalid managed authority without a bus effect or new outcome', cleanupBefore.grant && cleanupBefore.session
-        && cleanupBefore.replay && cleanupBefore.receipts.length > 0 && !cleanupBefore.outcome && refused.status === 401
-        && cleanupAfter.busUnchanged && !cleanupAfter.grant && !cleanupAfter.session && !cleanupAfter.replay && !cleanupAfter.outcome,
-      JSON.stringify({ status: refused.status, before: cleanupBefore, after: cleanupAfter, response: refused.text }));
-    } finally { writeFileSync(managedRecord, JSON.stringify(publishedLaunch)); }
+      const cleanupAfter = {
+        grant: existsSync(cleanupClient.credentialFile),
+        session: existsSync(sessionFile),
+        replay: existsSync(replayDir),
+        outcome: existsSync(outcome),
+        busUnchanged: JSON.stringify(snapshot(home)) === busBeforeCleanup,
+      };
+      check(
+        'owner status retires invalid managed authority without a bus effect or new outcome',
+        cleanupBefore.grant &&
+          cleanupBefore.session &&
+          cleanupBefore.replay &&
+          cleanupBefore.receipts.length > 0 &&
+          !cleanupBefore.outcome &&
+          refused.status === 401 &&
+          cleanupAfter.busUnchanged &&
+          !cleanupAfter.grant &&
+          !cleanupAfter.session &&
+          !cleanupAfter.replay &&
+          !cleanupAfter.outcome,
+        JSON.stringify({ status: refused.status, before: cleanupBefore, after: cleanupAfter, response: refused.text }),
+      );
+    } finally {
+      writeFileSync(managedRecord, JSON.stringify(publishedLaunch));
+    }
   } finally {
-    globalThis.setInterval = originalInterval; holdHousekeeping = false;
+    globalThis.setInterval = originalInterval;
+    holdHousekeeping = false;
     for (const held of gates.values()) held.release();
-    childProcess.spawn = originalSpawn; fsPromises.readFile = originalReadFile; syncBuiltinESMExports();
+    childProcess.spawn = originalSpawn;
+    fsPromises.readFile = originalReadFile;
+    syncBuiltinESMExports();
     for (const credential of clients) {
       if (existsSync(credential.credentialFile)) await revokeServiceClient(host, credential.clientId, options);
     }
@@ -454,7 +979,9 @@ if (!['darwin', 'linux'].includes(process.platform)) {
     await service;
     for (const app of nativeApps) {
       if (app.exitCode !== null) continue;
-      const closed = new Promise(resolve => app.once('close', resolve)); app.stdin.end(); await closed;
+      const closed = new Promise((resolve) => app.once('close', resolve));
+      app.stdin.end();
+      await closed;
     }
     rmSync(privateHome, { recursive: true, force: true });
   }

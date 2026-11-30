@@ -2,11 +2,26 @@
 // [guides/hooks-and-trust.md#the-warden-state-machine-what-is-here-and-what-is-not](../docs/guides/hooks-and-trust.md#the-warden-state-machine-what-is-here-and-what-is-not)
 import { existsSync } from 'node:fs';
 import {
-  beatWarden, lastTurnAt, logWarden, readHealth, readStalls, readTranscript, readWake, writeHealth, writeStalls,
+  beatWarden,
+  lastTurnAt,
+  logWarden,
+  readHealth,
+  readStalls,
+  readTranscript,
+  readWake,
+  writeHealth,
+  writeStalls,
 } from './sidecar.js';
 import type { Stalls, Wake } from './sidecar.js';
 import {
-  addressOf, dismissedOf, foreignSessionOf, ORCHESTRATOR, repoAbsOf, sessionIdOf, sessionOf, startedOf,
+  addressOf,
+  dismissedOf,
+  foreignSessionOf,
+  ORCHESTRATOR,
+  repoAbsOf,
+  sessionIdOf,
+  sessionOf,
+  startedOf,
 } from './protocol.js';
 import { readArtifact } from './v1/artifacts.js';
 import { inboxRef } from './v1/layout.js';
@@ -16,8 +31,17 @@ import type { MessageV1, ParticipantV1, TaskV1 } from './v1/model.js';
 import { readTask } from './v1/store.js';
 import { driverFor, harnessOf, pushes, resetAhead, resetText, sessionRefOf } from './driver.js';
 import type {
-  ActivateResult, ActivationTarget, Driver, NamedReset, Notification, NotificationMessage, Registry,
-  SessionSnapshot, SessionStall, SessionView, StalledParticipant,
+  ActivateResult,
+  ActivationTarget,
+  Driver,
+  NamedReset,
+  Notification,
+  NotificationMessage,
+  Registry,
+  SessionSnapshot,
+  SessionStall,
+  SessionView,
+  StalledParticipant,
 } from './driver.js';
 // Polling mailboxes — a safety net for `fs.watch`, which loses events.
 export const TICK_MS = 1000;
@@ -68,7 +92,7 @@ function slotsOf(task: string, p: ParticipantV1, mailboxes: MailboxesOf | null |
 function bySendOrder(a: MessageV1, b: MessageV1): number {
   const x = String(a?.id ?? '');
   const y = String(b?.id ?? '');
-  return x < y ? -1 : (x > y ? 1 : 0);
+  return x < y ? -1 : x > y ? 1 : 0;
 }
 
 function unreadOf(home: string, mailbox: ParticipantSlots): number {
@@ -77,16 +101,23 @@ function unreadOf(home: string, mailbox: ParticipantSlots): number {
 
 type UnreadKey = [task: string, participant: string, message: string];
 
-function keyOf(key: UnreadKey): string { return JSON.stringify(key); }
+function keyOf(key: UnreadKey): string {
+  return JSON.stringify(key);
+}
 
 function unreadKeys(value: unknown): UnreadKey[] {
-  return Array.isArray(value) ? value.filter((key): key is UnreadKey =>
-    Array.isArray(key) && key.length === 3 && key.every(part => typeof part === 'string')) : [];
+  return Array.isArray(value)
+    ? value.filter(
+        (key): key is UnreadKey =>
+          Array.isArray(key) && key.length === 3 && key.every((part) => typeof part === 'string'),
+      )
+    : [];
 }
 
 function uniqueKeys(keys: UnreadKey[]): UnreadKey[] {
-  return [...new Map(keys.map(key => [keyOf(key), key])).entries()]
-    .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, key]) => key);
+  return [...new Map(keys.map((key) => [keyOf(key), key])).entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([, key]) => key);
 }
 
 /** Which fallback put `channel` at `self-wake`; prognosis per state in [guides/hooks-and-trust.md#the-warden-state-machine-what-is-here-and-what-is-not](../docs/guides/hooks-and-trust.md#the-warden-state-machine-what-is-here-and-what-is-not) */
@@ -126,7 +157,10 @@ interface HealthMark {
   [key: string]: unknown;
 }
 
-export function participantHealth(health: Record<string, unknown>, participant: ParticipantV1 | null | undefined): HealthMark {
+export function participantHealth(
+  health: Record<string, unknown>,
+  participant: ParticipantV1 | null | undefined,
+): HealthMark {
   const addr = String(addressOf(participant) ?? '');
   const v = health[addr];
   const mark = (v && typeof v === 'object' ? v : {}) as HealthMark;
@@ -142,10 +176,15 @@ export function justSpawned(participant: ParticipantV1 | null | undefined, now: 
 
 // When a turn was last STARTED: three marks, all meaning the participant was reached. A failed
 // activation (`triedAt`) is left out — silence after it speaks of a deaf channel, not a stall.
-export function lastActivation(home: string, task: string, participant: ParticipantV1 | null | undefined): number | null {
+export function lastActivation(
+  home: string,
+  task: string,
+  participant: ParticipantV1 | null | undefined,
+): number | null {
   const marks = participantHealth(readHealth(home, task), participant);
   const at = [startedOf(participant), marks.knockedAt, marks.deliveredAt]
-    .map((v) => Date.parse(String(v ?? ''))).filter(Number.isFinite);
+    .map((v) => Date.parse(String(v ?? '')))
+    .filter(Number.isFinite);
   return at.length ? Math.max(...at) : null;
 }
 
@@ -176,14 +215,21 @@ function viewOf(participant: ParticipantV1 | null | undefined, sessions: Session
 
 /** The named reset that holds the address's knocks at `now`, or null: the harness refused the turn
  * and said when to retry. [03-cli.md § Guard and warden](../docs/reference/03-cli.md#guard-and-warden) */
-export function heldReset(participant: ParticipantV1 | null | undefined, sessions: SessionSnapshot, now: number = Date.now()): NamedReset | null {
+export function heldReset(
+  participant: ParticipantV1 | null | undefined,
+  sessions: SessionSnapshot,
+  now: number = Date.now(),
+): NamedReset | null {
   const reset = viewOf(participant, sessions)?.stall?.reset ?? null;
   return resetAhead(reset, now) ? reset : null;
 }
 
 /** Participant session state: `alive` | `dead` | `unknown`. An unparsed snapshot, a record with no
  * session reference, and a participant nobody can be asked about are unknown, not death. */
-export function liveParticipant(participant: ParticipantV1 | null | undefined, sessions: SessionSnapshot): 'alive' | 'dead' | 'unknown' {
+export function liveParticipant(
+  participant: ParticipantV1 | null | undefined,
+  sessions: SessionSnapshot,
+): 'alive' | 'dead' | 'unknown' {
   if (!sessionRefOf(participant)) return 'unknown';
   const view = viewOf(participant, sessions);
   if (!view || view.state === 'unknown') return 'unknown';
@@ -194,7 +240,15 @@ export function liveParticipant(participant: ParticipantV1 | null | undefined, s
 
 /** Whether this is a stall for real: a SILENT end of turn, and `permission` has a check
  * [guides/hooks-and-trust.md#the-warden-state-machine-what-is-here-and-what-is-not](../docs/guides/hooks-and-trust.md#the-warden-state-machine-what-is-here-and-what-is-not) */
-export function stallStands(home: string, task: string, participant: ParticipantV1 | null | undefined, stall: SessionStall | null | undefined): boolean {
+
+// A participant that has never spoken gets a grace window from `justSpawned`:
+// [guides/hooks-and-trust.md#stallstands--the-grace-window-before-a-participant-has-ever-spoken](../docs/guides/hooks-and-trust.md#stallstands--the-grace-window-before-a-participant-has-ever-spoken)
+export function stallStands(
+  home: string,
+  task: string,
+  participant: ParticipantV1 | null | undefined,
+  stall: SessionStall | null | undefined,
+): boolean {
   if (!home || !task) throw new Error('stallStands: home and task are required — the predicate reads the task store');
   if (!stall) return false;
   if (stall.kind === 'permission') return promptStands(home, task, participant);
@@ -208,15 +262,18 @@ export function stallStands(home: string, task: string, participant: Participant
     // A bad participant record has no right to lift the report of their stall.
     return true;
   }
-  // A participant that has never spoken gets a grace window from `justSpawned`:
-  // [guides/hooks-and-trust.md#stallstands--the-grace-window-before-a-participant-has-ever-spoken](../docs/guides/hooks-and-trust.md#stallstands--the-grace-window-before-a-participant-has-ever-spoken)
   if (sent === null) return !justSpawned(participant);
   return sent < since;
 }
 
 /** The address's contact point is held by a FOREIGN session, or null.
  * [guides/hooks-and-trust.md#waketakenby--the-addresss-contact-point-is-held-by-a-foreign-session--or-null-if](../docs/guides/hooks-and-trust.md#waketakenby--the-addresss-contact-point-is-held-by-a-foreign-session--or-null-if) */
-export function wakeTakenBy(home: string, task: string, p: ParticipantV1 | null | undefined, endpoint?: Wake | null): string | null {
+export function wakeTakenBy(
+  home: string,
+  task: string,
+  p: ParticipantV1 | null | undefined,
+  endpoint?: Wake | null,
+): string | null {
   const addr = addressOf(p);
   if (!addr) return null;
   // The record is read by the caller when they already have it: the round reads every contact point
@@ -235,7 +292,12 @@ function heldBy(p: ParticipantV1 | null | undefined): string {
 
 /** Whether the participant's session is busy with a turn.
  * [guides/hooks-and-trust.md#sessionbusy--whether-the-participants-session-is-busy-with-a-turn](../docs/guides/hooks-and-trust.md#sessionbusy--whether-the-participants-session-is-busy-with-a-turn) */
-export function sessionBusy(home: string, task: string, participant: ParticipantV1 | null | undefined, sessions: SessionSnapshot): boolean {
+export function sessionBusy(
+  home: string,
+  task: string,
+  participant: ParticipantV1 | null | undefined,
+  sessions: SessionSnapshot,
+): boolean {
   // The branch is chosen by the KIND of participant, not by whether the snapshot found a session:
   // on emptiness a session-bearing participant would fall into the watchman branch and go silent.
   if (sessionRefOf(participant)) {
@@ -264,16 +326,23 @@ function awaitingUser(home: string, task: string, addr: string, driver: Driver, 
 
 /** Task participants from whom no messages are to be expected; `null` means the state is unknown,
  * which is not "everyone is alive". "Listed, but no process" is checked BEFORE the stall. */
-export function blockedParticipants(home: string, task: string, participants: ParticipantV1[] | null | undefined, sessions: SessionSnapshot, mailboxes: MailboxesOf | null = null): StalledParticipant[] | null {
+export function blockedParticipants(
+  home: string,
+  task: string,
+  participants: ParticipantV1[] | null | undefined,
+  sessions: SessionSnapshot,
+  mailboxes: MailboxesOf | null = null,
+): StalledParticipant[] | null {
   // The task store is asked on entry, not at the first stall: a call with a forgotten store would
   // stay silent until someone stalled, then throw inside a warden round or a `mailbox` reply.
-  if (!home || !task) throw new Error('blockedParticipants: home and task are required — stall inspection reads the task store');
+  if (!home || !task)
+    throw new Error('blockedParticipants: home and task are required — stall inspection reads the task store');
   if (sessions === null) return null;
   const stalled: StalledParticipant[] = [];
   // The record's harness travels into the report with it: the ROUTE is asked of the same driver
   // that inspected the state, and a second source of truth about the harness would drift in silence.
-  const harnessOfRecord = (p: ParticipantV1) => (
-    typeof p.harness === 'string' && p.harness.trim() ? p.harness.trim() : null);
+  const harnessOfRecord = (p: ParticipantV1) =>
+    typeof p.harness === 'string' && p.harness.trim() ? p.harness.trim() : null;
   for (const p of participants ?? []) {
     const ref = sessionRefOf(p);
     if (!ref) continue;
@@ -362,8 +431,14 @@ export function blockedParticipants(home: string, task: string, participants: Pa
 
 /** What is new among the stalls, WITHOUT the mark — the caller sets it. `current === null` means
  * session state was not inspected, which is not "there are no stalls". */
-export function pendingStalls(home: string, task: string, probe: (ps: ParticipantV1[] | undefined) => StalledParticipant[] | null, { now = Date.now(), retryMs = 0, maxTries = 1 } = {}): {
-  fresh: StalledParticipant[]; current: Stalls | null;
+export function pendingStalls(
+  home: string,
+  task: string,
+  probe: (ps: ParticipantV1[] | undefined) => StalledParticipant[] | null,
+  { now = Date.now(), retryMs = 0, maxTries = 1 } = {},
+): {
+  fresh: StalledParticipant[];
+  current: Stalls | null;
 } {
   const stalled = probe(readTask(home, task).participants);
   if (stalled === null) return { fresh: [], current: null };
@@ -432,9 +507,17 @@ function unreadLeft(home: string, task: string, mailboxes: MailboxesOf | null): 
 
 /** Heartbeat: renew our mark and check three reasons to exit. Lifted out of the loop for the test —
  * checking a branch inside the loop would have cost the suite half an hour of waiting. */
-export function beatRound(home: string, task: string, startedMs: number, {
-  now = Date.now(), sessions = null as SessionSnapshot, session = null as string | null, mailboxes = null as MailboxesOf | null,
-} = {}): string | null {
+export function beatRound(
+  home: string,
+  task: string,
+  startedMs: number,
+  {
+    now = Date.now(),
+    sessions = null as SessionSnapshot,
+    session = null as string | null,
+    mailboxes = null as MailboxesOf | null,
+  } = {},
+): string | null {
   // A successor intercepted the mark — two cannot watch, and they continue the work. Session
   // identity goes to the lock: whose process holds the journal is known to the environment.
   if (!beatWarden(home, task, { session })) return 'another process took the warden place';
@@ -491,11 +574,23 @@ function brokenPreview(note: BrokenNote, now: number): NotificationMessage {
 
 /** One watch round: look at all mailboxes, wake those with unread, update health. `sessions` is the
  * snapshot from the last heartbeat — the round runs once a second and gets no poll of its own. */
-export async function supervisorRound(home: string, task: string, {
-  now = Date.now(), registry, sessions = null as SessionSnapshot, faults = NO_FAULT, mailboxes = null,
-}: {
-  now?: number; registry: Registry; sessions?: SessionSnapshot; faults?: FaultHook; mailboxes?: MailboxesOf | null;
-}): Promise<{ stop: string | null; events: string[]; knocked: string[] }> {
+export async function supervisorRound(
+  home: string,
+  task: string,
+  {
+    now = Date.now(),
+    registry,
+    sessions = null as SessionSnapshot,
+    faults = NO_FAULT,
+    mailboxes = null,
+  }: {
+    now?: number;
+    registry: Registry;
+    sessions?: SessionSnapshot;
+    faults?: FaultHook;
+    mailboxes?: MailboxesOf | null;
+  },
+): Promise<{ stop: string | null; events: string[]; knocked: string[] }> {
   let meta;
   try {
     meta = readTask(home, task);
@@ -523,7 +618,7 @@ export async function supervisorRound(home: string, task: string, {
       // An address alias is knocked by the warden of its primary task, which counts this slot too.
       mailbox = slotsOf(task, p, mailboxes);
       if (mailbox.alias) continue;
-      snapshots = mailbox.slots.map(slot => ({ ...slot, ...inboxIdentity(home, slot.task, slot.participant) }));
+      snapshots = mailbox.slots.map((slot) => ({ ...slot, ...inboxIdentity(home, slot.task, slot.participant) }));
     } catch {
       // A bad participant record has no right to stop the watch over the others.
       continue;
@@ -531,26 +626,30 @@ export async function supervisorRound(home: string, task: string, {
     const was = participantHealth(health, p);
     const h: HealthMark = { ...was };
     if (p.metadata.healthGeneration) h.healthGeneration = p.metadata.healthGeneration;
-    const complete = snapshots.every(slot => slot.complete);
-    const identities = new Map(snapshots.map(slot => [JSON.stringify([slot.task, slot.participant]),
-      { complete: slot.complete, ids: new Set(slot.ids) }]));
+    const complete = snapshots.every((slot) => slot.complete);
+    const identities = new Map(
+      snapshots.map((slot) => [
+        JSON.stringify([slot.task, slot.participant]),
+        { complete: slot.complete, ids: new Set(slot.ids) },
+      ]),
+    );
     const retain = (key: UnreadKey): boolean => {
       const slot = identities.get(JSON.stringify(key.slice(0, 2)));
       return slot !== undefined && (!slot.complete || slot.ids.has(key[2]));
     };
     const observed = uniqueKeys([
       ...unreadKeys(was.observedUnread).filter(retain),
-      ...snapshots.flatMap(slot => slot.ids.map(id => [slot.task, slot.participant, id] as UnreadKey)),
+      ...snapshots.flatMap((slot) => slot.ids.map((id) => [slot.task, slot.participant, id] as UnreadKey)),
     ]);
     const previous = new Set(unreadKeys(was.observedUnread).map(keyOf));
-    const unread = Math.max(observed.length, complete ? 0 : was.unread ?? 0);
+    const unread = Math.max(observed.length, complete ? 0 : (was.unread ?? 0));
     const endpoint = readWake(home, task, addr);
     const wakeSession = endpoint?.session ?? null;
     const restarted = wakeSession !== (was.wakeSession ?? null);
     const baseline = !restarted && Array.isArray(was.coveredUnread);
     const covered = baseline ? unreadKeys(was.coveredUnread).filter(retain) : [];
     const coveredSet = new Set(covered.map(keyOf));
-    let arrivals = observed.filter(key => !previous.has(keyOf(key)) && !coveredSet.has(keyOf(key)));
+    let arrivals = observed.filter((key) => !previous.has(keyOf(key)) && !coveredSet.has(keyOf(key)));
     if (observed.length || was.observedUnread !== undefined) h.observedUnread = observed;
     if (baseline) h.coveredUnread = covered;
     else delete h.coveredUnread;
@@ -559,8 +658,10 @@ export async function supervisorRound(home: string, task: string, {
     // not written. A take is the knocked mail gone, not a count drop: a peek sets broken refs aside too.
     const took = complete && Boolean(was.unread) && (!unread || leftInbox(home, mailbox, was.knockedFirst ?? null));
     if (took) {
-      events.push(`delivered ${addr}: mailbox was taken (had ${was.unread}, knocks ${was.knocks ?? 0}`
-        + `${was.coalesced ? `, coalesced ${was.coalesced}` : ''})`);
+      events.push(
+        `delivered ${addr}: mailbox was taken (had ${was.unread}, knocks ${was.knocks ?? 0}` +
+          `${was.coalesced ? `, coalesced ${was.coalesced}` : ''})`,
+      );
     }
     if (!unread) {
       if (took) {
@@ -581,7 +682,10 @@ export async function supervisorRound(home: string, task: string, {
           knockedFirst: null,
         });
       }
-      if (JSON.stringify(h) !== JSON.stringify(was)) { health[addr] = h; changed = true; }
+      if (JSON.stringify(h) !== JSON.stringify(was)) {
+        health[addr] = h;
+        changed = true;
+      }
       continue;
     }
 
@@ -600,15 +704,23 @@ export async function supervisorRound(home: string, task: string, {
     h.unread = unread;
 
     if (addr === ORCHESTRATOR) {
-      const progress = mailbox.slots.map(slot => glanceInbox(home, slot.task, slot.participant, faults));
-      const readable = complete && progress.every(box => !box.broken.length)
-        && progress.reduce((n, box) => n + box.messages.length, 0) === unread;
+      const progress = mailbox.slots.map((slot) => glanceInbox(home, slot.task, slot.participant, faults));
+      const readable =
+        complete &&
+        progress.every((box) => !box.broken.length) &&
+        progress.reduce((n, box) => n + box.messages.length, 0) === unread;
       h.actionableUnread = readable
-        ? progress.reduce((n, box) => n + box.messages.filter(message => message.type !== 'status').length, 0) : unread;
+        ? progress.reduce((n, box) => n + box.messages.filter((message) => message.type !== 'status').length, 0)
+        : unread;
       if (readable) {
-        const actionable = new Set(progress.flatMap((box, i) => box.messages.filter(m => m.type !== 'status')
-          .map(m => keyOf([mailbox.slots[i]!.task, mailbox.slots[i]!.participant, m.id]))));
-        arrivals = arrivals.filter(key => actionable.has(keyOf(key)));
+        const actionable = new Set(
+          progress.flatMap((box, i) =>
+            box.messages
+              .filter((m) => m.type !== 'status')
+              .map((m) => keyOf([mailbox.slots[i]!.task, mailbox.slots[i]!.participant, m.id])),
+          ),
+        );
+        arrivals = arrivals.filter((key) => actionable.has(keyOf(key)));
       }
       if (readable && !h.actionableUnread) {
         h.actionableSince = null;
@@ -668,7 +780,9 @@ export async function supervisorRound(home: string, task: string, {
     const asking = stale && !busy && pushes(driver) && awaitingUser(home, task, addr, driver, endpoint);
     if (asking && !h.asking) {
       h.asking = new Date(now).toISOString();
-      events.push(`knocks held ${addr}: the turn waits on its user — a question is open, no re-knock until it is answered`);
+      events.push(
+        `knocks held ${addr}: the turn waits on its user — a question is open, no re-knock until it is answered`,
+      );
     } else if (!asking && stale && !busy) delete h.asking;
     // A refusal with a named reset is a state, not one more failed turn: no knock before that time.
     // A time that did not parse is probed at once, then at the ordinary retry pace — never on a rewritten point.
@@ -676,8 +790,10 @@ export async function supervisorRound(home: string, task: string, {
     const probe = hold !== null && hold.at === null && !busy && (!Number.isFinite(triedAt) || stale);
     if (hold) {
       if (JSON.stringify(hold) !== JSON.stringify(was.hold ?? null)) {
-        events.push(`knocks held ${addr}: the harness refused the turn and named a reset — unreachable until `
-          + `${resetText(hold)}${hold.at === null ? `, probed every ${KNOCK_RETRY_SEC} s` : ''}`);
+        events.push(
+          `knocks held ${addr}: the harness refused the turn and named a reset — unreachable until ` +
+            `${resetText(hold)}${hold.at === null ? `, probed every ${KNOCK_RETRY_SEC} s` : ''}`,
+        );
       }
       h.hold = hold;
     } else delete h.hold;
@@ -728,19 +844,34 @@ export async function supervisorRound(home: string, task: string, {
       const box = glanced.flatMap((g) => g.messages).sort(bySendOrder);
       const broken = glanced.flatMap((g) => g.broken);
       h.unreadableRefs = broken.map(({ code, name }) => `${code} ${name}`);
-      const sampled = glanced.flatMap((g, i) => g.messages.map(message => ({ message,
-        key: typeof message?.id === 'string'
-          ? [mailbox.slots[i]!.task, mailbox.slots[i]!.participant, message.id] as UnreadKey : null,
-      })));
-      const msgs = sampled.filter(({ key }) => key === null || !coveredSet.has(keyOf(key)))
-        .map(({ message }) => message).sort(bySendOrder);
+      const sampled = glanced.flatMap((g, i) =>
+        g.messages.map((message) => ({
+          message,
+          key:
+            typeof message?.id === 'string'
+              ? ([mailbox.slots[i]!.task, mailbox.slots[i]!.participant, message.id] as UnreadKey)
+              : null,
+        })),
+      );
+      const msgs = sampled
+        .filter(({ key }) => key === null || !coveredSet.has(keyOf(key)))
+        .map(({ message }) => message)
+        .sort(bySendOrder);
       const previews = [
         ...msgs.map((m) => previewOf(home, m?.task && m.task !== task ? journalOf(m.task) : meta, m)),
         ...broken.map((note) => brokenPreview(note, now)),
       ];
-      const r = await activate(driver, { ref: sessionRefOf(p), endpoint }, {
-        kind: 'unread', task, address: addr, unread, messages: previews,
-      });
+      const r = await activate(
+        driver,
+        { ref: sessionRefOf(p), endpoint },
+        {
+          kind: 'unread',
+          task,
+          address: addr,
+          unread,
+          messages: previews,
+        },
+      );
       if (r?.ok) {
         // The channel is the driver's declaration, not the contact-point wire: `wake.socket` is also
         // present on inject/rpc, where it is a registry or holder path, not a messaging socket.
@@ -751,15 +882,17 @@ export async function supervisorRound(home: string, task: string, {
         h.knockedAt = h.triedAt;
         h.knocks = (h.knocks ?? 0) + 1;
         h.wakeSession = wakeSession;
-        h.coveredUnread = uniqueKeys([...covered, ...sampled.flatMap(({ key }) => key === null ? [] : [key])]);
+        h.coveredUnread = uniqueKeys([...covered, ...sampled.flatMap(({ key }) => (key === null ? [] : [key]))]);
         h.knockedFirst = box[0]?.id ?? null;
         delete h.coalesced;
         knocked.push(addr);
         const brokenText = broken.map(({ code, name }) => `${code} ${name}`).join(', ');
-        events.push(`notification ${addr}: unread ${unread}, knock ${h.knocks}`
-          + `${brokenText ? ` (unreadable refs: ${brokenText})` : ''}`
-          + `${moved ? ' (contact point rewritten)' : ''}`
-          + `${carried ? ` (${carried} coalesced under the previous knock)` : ''}`);
+        events.push(
+          `notification ${addr}: unread ${unread}, knock ${h.knocks}` +
+            `${brokenText ? ` (unreadable refs: ${brokenText})` : ''}` +
+            `${moved ? ' (contact point rewritten)' : ''}` +
+            `${carried ? ` (${carried} coalesced under the previous knock)` : ''}`,
+        );
       } else {
         // Once per reason: a dead channel returns the same error every two minutes. The phrase names
         // the driver's channel — the `socket` literal sent inspection at a transport inject/rpc lack.
@@ -784,8 +917,10 @@ export async function supervisorRound(home: string, task: string, {
     // the journal would flood with one fact.
     if (Number.isFinite(since) && waited >= SILENCE_SEC * 1000 && !h.escalatedAt) {
       h.escalatedAt = new Date(now).toISOString();
-      events.push(`SILENT ${addr}: mailbox not taken for ${Math.round(waited / 60000)} min, `
-        + `unread ${unread}, channel ${h.channel ?? 'none'}`);
+      events.push(
+        `SILENT ${addr}: mailbox not taken for ${Math.round(waited / 60000)} min, ` +
+          `unread ${unread}, channel ${h.channel ?? 'none'}`,
+      );
       changed = true;
     }
 
@@ -823,13 +958,25 @@ async function activate(driver: Driver, target: ActivationTarget, notification: 
 
 /** Participant stall. Escalation is visibility — a status line and a journal entry, no postcard: a
  * separate notification burned orchestrator turns every round. The journal line is the adapter's. */
-export async function stallRound(home: string, task: string, {
-  sessions = null as SessionSnapshot, now = Date.now(), mailboxes = null as MailboxesOf | null,
-}: {
-  sessions?: SessionSnapshot; now?: number; mailboxes?: MailboxesOf | null;
-} = {}): Promise<StalledParticipant[]> {
-  const { fresh, current } = pendingStalls(home, task, (ps) => blockedParticipants(home, task, ps, sessions, mailboxes),
-    { now, retryMs: 0, maxTries: 1 });
+export async function stallRound(
+  home: string,
+  task: string,
+  {
+    sessions = null as SessionSnapshot,
+    now = Date.now(),
+    mailboxes = null as MailboxesOf | null,
+  }: {
+    sessions?: SessionSnapshot;
+    now?: number;
+    mailboxes?: MailboxesOf | null;
+  } = {},
+): Promise<StalledParticipant[]> {
+  const { fresh, current } = pendingStalls(
+    home,
+    task,
+    (ps) => blockedParticipants(home, task, ps, sessions, mailboxes),
+    { now, retryMs: 0, maxTries: 1 },
+  );
   // The set may have changed even without new ones: a participant unstuck. Move the mark anyway, or
   // their next stall with the same reason would not be counted fresh.
   commitStalls(home, task, current);
@@ -838,25 +985,57 @@ export async function stallRound(home: string, task: string, {
 
 /** One report per sighting of a named reset: the orchestrator is knocked once with the time, so the run
  * decides instead of reading the journal. `fresh` is `stallRound`'s, whose mark makes a sighting once. */
-export async function reportResets(home: string, task: string, fresh: StalledParticipant[], {
-  registry, now = Date.now(), mailboxes = null,
-}: {
-  registry: Registry; now?: number; mailboxes?: MailboxesOf | null;
-}): Promise<string[]> {
-  const own = fresh.filter((s) => s.address === ORCHESTRATOR && resetAhead(s.reset, now))
-    .map((s) => `could not report to ${ORCHESTRATOR} (the refusal is its own): ${ORCHESTRATOR} is unreachable until ${resetText(s.reset!)}`);
+export async function reportResets(
+  home: string,
+  task: string,
+  fresh: StalledParticipant[],
+  {
+    registry,
+    now = Date.now(),
+    mailboxes = null,
+  }: {
+    registry: Registry;
+    now?: number;
+    mailboxes?: MailboxesOf | null;
+  },
+): Promise<string[]> {
+  const own = fresh
+    .filter((s) => s.address === ORCHESTRATOR && resetAhead(s.reset, now))
+    .map(
+      (s) =>
+        `could not report to ${ORCHESTRATOR} (the refusal is its own): ${ORCHESTRATOR} is unreachable until ${resetText(s.reset!)}`,
+    );
   const held = fresh.filter((s) => s.address !== ORCHESTRATOR && resetAhead(s.reset, now));
   if (!held.length) return own;
   const lines = held.map((s) => `${s.address} is unreachable until ${resetText(s.reset!)}: ${s.reason}`);
   const orchestrator = readTask(home, task).participants.find((p) => addressOf(p) === ORCHESTRATOR);
-  const why = orchestrator ? await reportTo(home, task, orchestrator, lines, { registry, now, mailboxes }) : 'the task has no orchestrator';
-  return [...own, ...lines.map((line) => (why ? `could not report to ${ORCHESTRATOR} (${why}): ${line}` : `reported to ${ORCHESTRATOR}: ${line}`))];
+  const why = orchestrator
+    ? await reportTo(home, task, orchestrator, lines, { registry, now, mailboxes })
+    : 'the task has no orchestrator';
+  return [
+    ...own,
+    ...lines.map((line) =>
+      why ? `could not report to ${ORCHESTRATOR} (${why}): ${line}` : `reported to ${ORCHESTRATOR}: ${line}`,
+    ),
+  ];
 }
 
 // The report rides the ordinary postcard as a preview of its own type, like an unreadable ref does.
-async function reportTo(home: string, task: string, orchestrator: ParticipantV1, lines: string[], { registry, now, mailboxes }: {
-  registry: Registry; now: number; mailboxes: MailboxesOf | null;
-}): Promise<string | null> {
+async function reportTo(
+  home: string,
+  task: string,
+  orchestrator: ParticipantV1,
+  lines: string[],
+  {
+    registry,
+    now,
+    mailboxes,
+  }: {
+    registry: Registry;
+    now: number;
+    mailboxes: MailboxesOf | null;
+  },
+): Promise<string | null> {
   let driver;
   try {
     driver = driverFor(registry, harnessOf(orchestrator, registry));
@@ -868,15 +1047,24 @@ async function reportTo(home: string, task: string, orchestrator: ParticipantV1,
   if (!endpoint?.socket) return 'no contact point';
   const taken = wakeTakenBy(home, task, orchestrator, endpoint);
   if (taken) return `contact point is held by session ${taken}`;
-  const r = await activate(driver, { ref: sessionRefOf(orchestrator), endpoint }, {
-    kind: 'unread',
-    task,
-    address: ORCHESTRATOR,
-    unread: unreadOf(home, slotsOf(task, orchestrator, mailboxes)),
-    messages: lines.map((body) => ({
-      id: null, type: 'unreachable', from: 'promptobus', ts: new Date(now).toISOString(), body, artifact: null,
-      bus: true,
-    })),
-  });
-  return r.ok ? null : r.error ?? 'unknown';
+  const r = await activate(
+    driver,
+    { ref: sessionRefOf(orchestrator), endpoint },
+    {
+      kind: 'unread',
+      task,
+      address: ORCHESTRATOR,
+      unread: unreadOf(home, slotsOf(task, orchestrator, mailboxes)),
+      messages: lines.map((body) => ({
+        id: null,
+        type: 'unreachable',
+        from: 'promptobus',
+        ts: new Date(now).toISOString(),
+        body,
+        artifact: null,
+        bus: true,
+      })),
+    },
+  );
+  return r.ok ? null : (r.error ?? 'unknown');
 }

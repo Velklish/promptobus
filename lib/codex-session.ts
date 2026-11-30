@@ -1,7 +1,18 @@
 import { createHash } from 'node:crypto';
 import {
-  appendFileSync, chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync,
-  readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync,
+  appendFileSync,
+  chmodSync,
+  closeSync,
+  existsSync,
+  fsyncSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
 } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -17,7 +28,15 @@ import { foreignSession, logWarden, sameStoreHome, writeWake } from './store.js'
 import { provenanceFromRecord, provenanceLine } from './provenance.js';
 import { createParticipantAuthGuard } from './codex-participant-auth.js';
 import { commandReceipts } from './codex-command-receipts.js';
-import { processIdentity, processRecord, processState, readPrivate, recordVersion, sameRecordVersion, writePrivate } from './service-state.js';
+import {
+  processIdentity,
+  processRecord,
+  processState,
+  readPrivate,
+  recordVersion,
+  sameRecordVersion,
+  writePrivate,
+} from './service-state.js';
 import type { ProcessIdentity, RecordVersion } from './service-state.js';
 
 import type { HarnessSessionRecord } from './harness-registry.js';
@@ -25,83 +44,226 @@ import type { LibMcpServer } from './driver-runtime.js';
 import type { PromptobusHost } from '../dist/index.js';
 
 export interface CodexRateLimits {
-  rateLimitReachedType?: string | null; primary?: CodexRateLimits | null; secondary?: CodexRateLimits | null;
-  usedPercent?: unknown; resetsAt?: unknown; planType?: unknown; windowDurationMins?: unknown; lengthSec?: unknown;
-  credits?: { balance?: unknown; hasCredits?: unknown; unlimited?: unknown } | null; spendControlReached?: unknown;
+  rateLimitReachedType?: string | null;
+  primary?: CodexRateLimits | null;
+  secondary?: CodexRateLimits | null;
+  usedPercent?: unknown;
+  resetsAt?: unknown;
+  planType?: unknown;
+  windowDurationMins?: unknown;
+  lengthSec?: unknown;
+  credits?: { balance?: unknown; hasCredits?: unknown; unlimited?: unknown } | null;
+  spendControlReached?: unknown;
   [key: string]: unknown;
 }
-export interface CodexPendingRequest { id?: unknown; method?: string; at?: string; server?: string | null; mode?: string | null; kind?: string | null }
-interface CodexError { code?: unknown; message?: string }
-interface CodexTurn { id?: string; status?: string; error?: string | CodexError | null; items?: CodexItem[] }
+export interface CodexPendingRequest {
+  id?: unknown;
+  method?: string;
+  at?: string;
+  server?: string | null;
+  mode?: string | null;
+  kind?: string | null;
+}
+interface CodexError {
+  code?: unknown;
+  message?: string;
+}
+interface CodexTurn {
+  id?: string;
+  status?: string;
+  error?: string | CodexError | null;
+  items?: CodexItem[];
+}
 interface CodexItem {
-  type?: string; id?: string; name?: string; input?: string | null; arguments?: string; output?: unknown;
-  call_id?: unknown; command?: string; cwd?: string; processId?: string | null; exitCode?: number | null;
-  aggregatedOutput?: string | null; status?: string; error?: unknown; server?: string; tool?: string;
+  type?: string;
+  id?: string;
+  name?: string;
+  input?: string | null;
+  arguments?: string;
+  output?: unknown;
+  call_id?: unknown;
+  command?: string;
+  cwd?: string;
+  processId?: string | null;
+  exitCode?: number | null;
+  aggregatedOutput?: string | null;
+  status?: string;
+  error?: unknown;
+  server?: string;
+  tool?: string;
   content?: { type?: string; text?: string }[];
 }
 export interface CodexParams extends CodexRateLimits {
-  id?: string; threadId?: string; turn?: CodexTurn; type?: string; status?: string; error?: string | CodexError | null;
-  item?: CodexItem; run?: { eventName?: unknown; status?: unknown; sourcePath?: unknown }; requestId?: unknown;
-  questions?: { id: string }[]; networkApprovalContext?: { host?: unknown; protocol?: unknown } | null;
-  proposedNetworkPolicyAmendments?: { host?: unknown }[]; permissions?: { fileSystem?: unknown; network?: { enabled?: unknown } } | null;
-  sandbox?: unknown; approvalPolicy?: unknown; cwd?: unknown; fileChanges?: unknown;
-  requestedSchema?: { type?: unknown; properties?: unknown } | null; _meta?: Record<string, unknown> | null;
-  serverName?: unknown; server?: unknown; mode?: unknown; grantRoot?: unknown; kind?: unknown;
+  id?: string;
+  threadId?: string;
+  turn?: CodexTurn;
+  type?: string;
+  status?: string;
+  error?: string | CodexError | null;
+  item?: CodexItem;
+  run?: { eventName?: unknown; status?: unknown; sourcePath?: unknown };
+  requestId?: unknown;
+  questions?: { id: string }[];
+  networkApprovalContext?: { host?: unknown; protocol?: unknown } | null;
+  proposedNetworkPolicyAmendments?: { host?: unknown }[];
+  permissions?: { fileSystem?: unknown; network?: { enabled?: unknown } } | null;
+  sandbox?: unknown;
+  approvalPolicy?: unknown;
+  cwd?: unknown;
+  fileChanges?: unknown;
+  requestedSchema?: { type?: unknown; properties?: unknown } | null;
+  _meta?: Record<string, unknown> | null;
+  serverName?: unknown;
+  server?: unknown;
+  mode?: unknown;
+  grantRoot?: unknown;
+  kind?: unknown;
 }
 interface CodexResult {
-  id?: string; turn?: CodexTurn; thread?: { id?: string; path?: string; turns?: CodexTurn[] };
-  model?: string | null; reasoningEffort?: string | null; sandbox?: { type?: string; networkAccess?: boolean };
-  approvalPolicy?: string | null; cwd?: string; [key: string]: unknown;
+  id?: string;
+  turn?: CodexTurn;
+  thread?: { id?: string; path?: string; turns?: CodexTurn[] };
+  model?: string | null;
+  reasoningEffort?: string | null;
+  sandbox?: { type?: string; networkAccess?: boolean };
+  approvalPolicy?: string | null;
+  cwd?: string;
+  [key: string]: unknown;
 }
-interface CodexRpcMessage { id?: unknown; method: string; params?: CodexParams; result?: CodexResult; error?: CodexError }
+interface CodexRpcMessage {
+  id?: unknown;
+  method: string;
+  params?: CodexParams;
+  result?: CodexResult;
+  error?: CodexError;
+}
 export interface CodexSessionRecord extends HarnessSessionRecord {
-  ref: string; bin?: string; cwd?: string; role?: string; prompt?: string; name?: string;
-  home?: string | null; task?: string | null; address?: string | null; hostName?: unknown;
-  codexHome?: string; authOwnerHome?: string; rpcSocket?: string | null; launchId?: string | null; threadId?: string | null;
-  sandbox?: string; approvalPolicy?: string; model?: string | null; effort?: string | null; addDirs?: string[];
-  holderPid?: number | null; appPid?: number | null; state?: string; busy?: boolean; error?: string | null;
-  holderProcess?: ProcessIdentity | null; appProcess?: ProcessIdentity | null; nativeAdmissionSchema?: 1;
+  ref: string;
+  bin?: string;
+  cwd?: string;
+  role?: string;
+  prompt?: string;
+  name?: string;
+  home?: string | null;
+  task?: string | null;
+  address?: string | null;
+  hostName?: unknown;
+  codexHome?: string;
+  authOwnerHome?: string;
+  rpcSocket?: string | null;
+  launchId?: string | null;
+  threadId?: string | null;
+  sandbox?: string;
+  approvalPolicy?: string;
+  model?: string | null;
+  effort?: string | null;
+  addDirs?: string[];
+  holderPid?: number | null;
+  appPid?: number | null;
+  state?: string;
+  busy?: boolean;
+  error?: string | null;
+  holderProcess?: ProcessIdentity | null;
+  appProcess?: ProcessIdentity | null;
+  nativeAdmissionSchema?: 1;
   launcherProcess?: ProcessIdentity | null;
-  turns?: number; stopping?: boolean; stopConfirmed?: boolean; stopError?: string | null;
-  rawToolReceipts?: boolean; commandReceiptFile?: string; canonicalSkillsDir?: string | null; resumeThreadId?: string | null;
-  startedAt?: string; mcpPrefix?: string; initialPrompt?: string; initialAssignmentInjected?: boolean; bindBeforeFirstTurn?: boolean; rolloutPath?: string | null;
-  firstTurnStartedAt?: string; firstTurnEndedAt?: string; pendingRequests?: CodexPendingRequest[];
-  pendingRequest?: CodexPendingRequest | null; lastUnknownApproval?: { method: string; at: string; why?: string } | null;
-  rateLimits?: CodexRateLimits | null; nameSet?: boolean | null; methodsCalled?: string[];
-  lastEvent?: string | null; lastEventAt?: string | null; currentTurnId?: string | null;
+  turns?: number;
+  stopping?: boolean;
+  stopConfirmed?: boolean;
+  stopError?: string | null;
+  rawToolReceipts?: boolean;
+  commandReceiptFile?: string;
+  canonicalSkillsDir?: string | null;
+  resumeThreadId?: string | null;
+  startedAt?: string;
+  mcpPrefix?: string;
+  initialPrompt?: string;
+  initialAssignmentInjected?: boolean;
+  bindBeforeFirstTurn?: boolean;
+  rolloutPath?: string | null;
+  firstTurnStartedAt?: string;
+  firstTurnEndedAt?: string;
+  pendingRequests?: CodexPendingRequest[];
+  pendingRequest?: CodexPendingRequest | null;
+  lastUnknownApproval?: { method: string; at: string; why?: string } | null;
+  rateLimits?: CodexRateLimits | null;
+  nameSet?: boolean | null;
+  methodsCalled?: string[];
+  lastEvent?: string | null;
+  lastEventAt?: string | null;
+  currentTurnId?: string | null;
   lastTurn?: { id?: string | null; status?: string | null; at?: string; error?: string };
   nativeAdmission?: { harness: 'codex'; nativeStore: string; nativeId: string; process: ProcessIdentity };
-  nativeAdmissionEvidence?: { kind: 'codex-thread-api'; method: 'thread/start' | 'thread/resume';
-    nativeStore: string; nativeId: string; process: ProcessIdentity };
+  nativeAdmissionEvidence?: {
+    kind: 'codex-thread-api';
+    method: 'thread/start' | 'thread/resume';
+    nativeStore: string;
+    nativeId: string;
+    process: ProcessIdentity;
+  };
 }
 
 interface CodexAdmissionPublication {
-  version: RecordVersion; launchId: string; home: string; task: string; address: string;
-  nativeStore: string; nativeId: string; process: ProcessIdentity; method: 'thread/start' | 'thread/resume';
+  version: RecordVersion;
+  launchId: string;
+  home: string;
+  task: string;
+  address: string;
+  nativeStore: string;
+  nativeId: string;
+  process: ProcessIdentity;
+  method: 'thread/start' | 'thread/resume';
 }
 
 export type ManagedCodexResumeDeath = { kind: 'process-birth'; holder: ProcessIdentity; process: ProcessIdentity };
 
-export function managedCodexResumeDeath(ref: string, record: CodexSessionRecord, env = process.env): ManagedCodexResumeDeath {
+export function managedCodexResumeDeath(
+  ref: string,
+  record: CodexSessionRecord,
+  env = process.env,
+): ManagedCodexResumeDeath {
   if (record.nativeAdmissionSchema !== 1) {
-    throw new GateError('Managed Codex resume requires a current-version native binding; start a new session without modifying the retained legacy state');
+    throw new GateError(
+      'Managed Codex resume requires a current-version native binding; start a new session without modifying the retained legacy state',
+    );
   }
-  const refuse = (): never => { throw new GateError('Managed Codex resume has incomplete or live native process proof'); };
+  const refuse = (): never => {
+    throw new GateError('Managed Codex resume has incomplete or live native process proof');
+  };
   let lockPid: number | null = null;
   try {
     const lock = JSON.parse(readFileSync(lockFile(ref, env), 'utf8')) as { pid?: unknown };
     if (!Number.isSafeInteger(lock?.pid) || Number(lock.pid) <= 0) refuse();
     lockPid = Number(lock.pid);
-  } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') refuse(); }
-  const holder = processRecord(record.holderProcess), app = processRecord(record.appProcess);
-  const admission = record.nativeAdmission, evidence = record.nativeAdmissionEvidence;
-  if (!holder || !app || holder.pid === app.pid || holder.pid !== record.holderPid || app.pid !== record.appPid
-    || !admission || admission.harness !== 'codex' || admission.nativeId !== record.threadId
-    || !record.codexHome || admission.nativeStore !== realpathSync(record.codexHome)
-    || !isDeepStrictEqual(admission.process, app) || !evidence || evidence.kind !== 'codex-thread-api'
-    || !['thread/start', 'thread/resume'].includes(evidence.method) || evidence.nativeId !== admission.nativeId
-    || evidence.nativeStore !== admission.nativeStore || !isDeepStrictEqual(evidence.process, app)
-    || processState(holder) !== 'dead' || processState(app) !== 'dead') refuse();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') refuse();
+  }
+  const holder = processRecord(record.holderProcess),
+    app = processRecord(record.appProcess);
+  const admission = record.nativeAdmission,
+    evidence = record.nativeAdmissionEvidence;
+  if (
+    !holder ||
+    !app ||
+    holder.pid === app.pid ||
+    holder.pid !== record.holderPid ||
+    app.pid !== record.appPid ||
+    !admission ||
+    admission.harness !== 'codex' ||
+    admission.nativeId !== record.threadId ||
+    !record.codexHome ||
+    admission.nativeStore !== realpathSync(record.codexHome) ||
+    !isDeepStrictEqual(admission.process, app) ||
+    !evidence ||
+    evidence.kind !== 'codex-thread-api' ||
+    !['thread/start', 'thread/resume'].includes(evidence.method) ||
+    evidence.nativeId !== admission.nativeId ||
+    evidence.nativeStore !== admission.nativeStore ||
+    !isDeepStrictEqual(evidence.process, app) ||
+    processState(holder) !== 'dead' ||
+    processState(app) !== 'dead'
+  )
+    refuse();
   // A reused PID or an unreaped zombie does not keep this captured lifetime alive.
   // The pid-only lock can describe this holder, but cannot prove a foreign lifetime.
   if (lockPid !== null && lockPid !== holder!.pid) refuse();
@@ -111,46 +273,114 @@ export function managedCodexResumeDeath(ref: string, record: CodexSessionRecord,
 // Called only while staging the approved successor under the task and session launch locks.
 export function retireCodexResumeHolderLock(ref: string, record: CodexSessionRecord, env = process.env) {
   const version = recordVersion(sessionFile(ref, env));
-  if (record.ref !== ref || !isDeepStrictEqual(readSession(ref, env), record)) throw new GateError('Managed Codex resume changed its captured record before holder lock retirement');
+  if (record.ref !== ref || !isDeepStrictEqual(readSession(ref, env), record))
+    throw new GateError('Managed Codex resume changed its captured record before holder lock retirement');
   managedCodexResumeDeath(ref, record, env);
-  if (!sameRecordVersion(version)) throw new GateError('Managed Codex resume changed its captured record during holder lock retirement');
+  if (!sameRecordVersion(version))
+    throw new GateError('Managed Codex resume changed its captured record during holder lock retirement');
   rmSync(lockFile(ref, env), { force: true });
 }
 
 export function publishCodexNativeAdmission(ref: string, input: CodexAdmissionPublication, env = process.env) {
   return withSessionLaunch(ref, env, () => {
-    if (input.version.file !== sessionFile(ref, env)) throw new GateError('Codex native provenance names another record');
+    if (input.version.file !== sessionFile(ref, env))
+      throw new GateError('Codex native provenance names another record');
     const record = readPrivate(input.version.file) as CodexSessionRecord | null;
-    if (!sameRecordVersion(input.version)
-      || !record || record.ref !== ref || record.launchId !== input.launchId || record.home !== input.home
-      || record.task !== input.task || record.address !== input.address || record.threadId !== input.nativeId
-      || record.appPid !== input.process.pid || !record.codexHome || realpathSync(record.codexHome) !== input.nativeStore
-      || (record.nativeAdmissionSchema === 1 && !isDeepStrictEqual(record.appProcess, input.process))
-      || processState(input.process) !== 'alive') throw new GateError('Codex native provenance no longer owns its exact record and app-server');
-    const admission = { harness: 'codex' as const, nativeStore: input.nativeStore, nativeId: input.nativeId, process: input.process };
-    if (record.nativeAdmission && !isDeepStrictEqual(record.nativeAdmission, admission)) throw new GateError('Codex native provenance cannot replace its immutable native generation');
-    if (!sameRecordVersion(input.version)) throw new GateError('Codex native provenance record changed before publication');
-    writePrivate(input.version.file, { ...record, codexHome: admission.nativeStore, nativeAdmission: admission, nativeAdmissionUnknown: undefined,
-      nativeAdmissionEvidence: { kind: 'codex-thread-api', method: input.method, nativeStore: admission.nativeStore,
-        nativeId: admission.nativeId, process: admission.process } });
+    if (
+      !sameRecordVersion(input.version) ||
+      !record ||
+      record.ref !== ref ||
+      record.launchId !== input.launchId ||
+      record.home !== input.home ||
+      record.task !== input.task ||
+      record.address !== input.address ||
+      record.threadId !== input.nativeId ||
+      record.appPid !== input.process.pid ||
+      !record.codexHome ||
+      realpathSync(record.codexHome) !== input.nativeStore ||
+      (record.nativeAdmissionSchema === 1 && !isDeepStrictEqual(record.appProcess, input.process)) ||
+      processState(input.process) !== 'alive'
+    )
+      throw new GateError('Codex native provenance no longer owns its exact record and app-server');
+    const admission = {
+      harness: 'codex' as const,
+      nativeStore: input.nativeStore,
+      nativeId: input.nativeId,
+      process: input.process,
+    };
+    if (record.nativeAdmission && !isDeepStrictEqual(record.nativeAdmission, admission))
+      throw new GateError('Codex native provenance cannot replace its immutable native generation');
+    if (!sameRecordVersion(input.version))
+      throw new GateError('Codex native provenance record changed before publication');
+    writePrivate(input.version.file, {
+      ...record,
+      codexHome: admission.nativeStore,
+      nativeAdmission: admission,
+      nativeAdmissionUnknown: undefined,
+      nativeAdmissionEvidence: {
+        kind: 'codex-thread-api',
+        method: input.method,
+        nativeStore: admission.nativeStore,
+        nativeId: admission.nativeId,
+        process: admission.process,
+      },
+    });
   });
 }
 export interface CodexHolderResult extends Partial<CodexSessionRecord> {
-  ok?: boolean; stopped?: boolean; attempted?: boolean; deferred?: boolean; note?: string | null; receiptFile?: string;
-  threadStatus?: string | { type?: string } | null; turnStarted?: boolean; activeTurns?: (string | null | undefined)[];
-  appClosed?: boolean; holderExitRequested?: boolean; commandReceiptError?: string | null;
+  ok?: boolean;
+  stopped?: boolean;
+  attempted?: boolean;
+  deferred?: boolean;
+  note?: string | null;
+  receiptFile?: string;
+  threadStatus?: string | { type?: string } | null;
+  turnStarted?: boolean;
+  activeTurns?: (string | null | undefined)[];
+  appClosed?: boolean;
+  holderExitRequested?: boolean;
+  commandReceiptError?: string | null;
 }
-interface HolderEnvelope { id?: unknown; error?: string | CodexError; result?: CodexHolderResult }
-interface HolderRequest { id?: unknown; op?: string; method: string; params?: CodexParams; timeoutMs?: number; launchId?: string; deadlineAt?: number; deferSelf?: boolean; requesterThreadId?: string }
+interface HolderEnvelope {
+  id?: unknown;
+  error?: string | CodexError;
+  result?: CodexHolderResult;
+}
+interface HolderRequest {
+  id?: unknown;
+  op?: string;
+  method: string;
+  params?: CodexParams;
+  timeoutMs?: number;
+  launchId?: string;
+  deadlineAt?: number;
+  deferSelf?: boolean;
+  requesterThreadId?: string;
+}
 interface HolderState {
-  threadId: string | null | undefined; busy: boolean; activeTurns: Set<string | null | undefined>; turnStarted: boolean;
-  currentTurnId: string | null | undefined; threadStatus: string | CodexParams | null; rateLimits: CodexRateLimits | null;
-  lastUnknownApproval: CodexSessionRecord['lastUnknownApproval']; nameSet: boolean | null; turns: number;
-  methodsCalled: string[]; lastEvent: string | null; lastEventAt: string | null; lastTurn?: CodexParams;
-  pendingRequests: CodexPendingRequest[]; pendingRequest: CodexPendingRequest | null;
+  threadId: string | null | undefined;
+  busy: boolean;
+  activeTurns: Set<string | null | undefined>;
+  turnStarted: boolean;
+  currentTurnId: string | null | undefined;
+  threadStatus: string | CodexParams | null;
+  rateLimits: CodexRateLimits | null;
+  lastUnknownApproval: CodexSessionRecord['lastUnknownApproval'];
+  nameSet: boolean | null;
+  turns: number;
+  methodsCalled: string[];
+  lastEvent: string | null;
+  lastEventAt: string | null;
+  lastTurn?: CodexParams;
+  pendingRequests: CodexPendingRequest[];
+  pendingRequest: CodexPendingRequest | null;
 }
 type ConfiguredServers = { ok: false; why: string; names?: never } | { ok: true; names: Set<string>; why?: never };
-interface ApprovalDecision { allow: boolean; why?: string; unknown?: boolean }
+interface ApprovalDecision {
+  allow: boolean;
+  why?: string;
+  unknown?: boolean;
+}
 
 // Codex participant thread registry and app-server holder; the driver and reporter channel
 // use its public operations. [03-cli.md § The Codex holder](../docs/reference/03-cli.md#the-codex-holder)
@@ -166,7 +396,9 @@ const HOLD_JS = path.join(here, 'codex-hold.js');
 
 function packageIdentity() {
   try {
-    const pkg: { name?: unknown; version?: unknown } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    const pkg: { name?: unknown; version?: unknown } = JSON.parse(
+      readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+    );
     return {
       name: String(pkg.name ?? 'promptobus') || 'promptobus',
       version: String(pkg.version ?? '0.0.0') || '0.0.0',
@@ -211,27 +443,33 @@ export function socketPath(ref: string, env = process.env, launchId?: string | n
   const name = createHash('sha1').update(refText).digest('hex').slice(0, 12) + '.sock';
   const nested = path.join(sessionsDir(env), name);
   if (Buffer.byteLength(nested) <= SOCK_MAX) return nested;
-  const fallback = createHash('sha1')
-    .update(sessionsDir(env) + '\0' + refText)
-    .digest('hex').slice(0, 12) + '.sock';
+  const fallback =
+    createHash('sha1')
+      .update(sessionsDir(env) + '\0' + refText)
+      .digest('hex')
+      .slice(0, 12) + '.sock';
   return path.join('/tmp', 'pb-cdx-' + fallback);
 }
 
 export function selfStopLogFile(ref: string, launchId: string, env = process.env) {
-  return path.join(sessionsDir(env), `${sessionKey(ref)}.self-stop-${createHash('sha256').update(launchId).digest('hex').slice(0, 16)}.log`);
+  return path.join(
+    sessionsDir(env),
+    `${sessionKey(ref)}.self-stop-${createHash('sha256').update(launchId).digest('hex').slice(0, 16)}.log`,
+  );
 }
 
 export function holderLogFile(ref: string, env = process.env) {
   return path.join(sessionsDir(env), sessionKey(ref) + '.log');
 }
 
-const codexRegistry: ReturnType<typeof createHarnessRegistry<CodexSessionRecord>> = createHarnessRegistry<CodexSessionRecord>({
-  harness: CODEX_HARNESS,
-  sidecars: (ref, env) => [lockFile(ref, env), holderLogFile(ref, env)],
-  onDrop: (record) => {
-    if (record?.codexHome) dropParticipantHome(record.codexHome);
-  },
-});
+const codexRegistry: ReturnType<typeof createHarnessRegistry<CodexSessionRecord>> =
+  createHarnessRegistry<CodexSessionRecord>({
+    harness: CODEX_HARNESS,
+    sidecars: (ref, env) => [lockFile(ref, env), holderLogFile(ref, env)],
+    onDrop: (record) => {
+      if (record?.codexHome) dropParticipantHome(record.codexHome);
+    },
+  });
 
 export const codexStateHome = codexRegistry.stateHome;
 export const sessionsDir = codexRegistry.sessionsDir;
@@ -246,13 +484,15 @@ export const scanSessions = codexRegistry.scanSessions;
 export const pidAlive = codexRegistry.pidAlive;
 
 export function findSessionByAddress(home: string, task: string, address: string, env = process.env) {
-  return registrySessions(env).find((r) => sameStoreHome(r.home, home) && r.task === task && r.address === address) ?? null;
+  return (
+    registrySessions(env).find((r) => sameStoreHome(r.home, home) && r.task === task && r.address === address) ?? null
+  );
 }
 
 // Set by the driver at import: the home is the driver's construct, and importing the driver
 // here would close the one-way adapter boundary the gate stands on.
 export function bindParticipantHomeRemoval(fn: ((home: string) => unknown) | null) {
-  dropParticipantHome = typeof fn === 'function' ? fn : (() => false);
+  dropParticipantHome = typeof fn === 'function' ? fn : () => false;
 }
 
 // Holder preamble budget — the same timeouts that sit on the holdMain requests: five calls
@@ -274,8 +514,7 @@ export function limitWaitMs(env = process.env) {
 }
 
 export function preambleMs(env = process.env) {
-  return INIT_TIMEOUT_MS + limitWaitMs(env) + MODEL_LIST_TIMEOUT_MS
-    + THREAD_START_TIMEOUT_MS + NAME_SET_TIMEOUT_MS;
+  return INIT_TIMEOUT_MS + limitWaitMs(env) + MODEL_LIST_TIMEOUT_MS + THREAD_START_TIMEOUT_MS + NAME_SET_TIMEOUT_MS;
 }
 
 export function readyMs(env = process.env) {
@@ -307,7 +546,10 @@ export function turnFailed(status: unknown) {
 }
 
 /** Drop only the matching server-request id. Number `1` and string `"1"` stay distinct. */
-export function outstandingAfterResolved(pendingRequests: readonly CodexPendingRequest[] | null | undefined, requestId: unknown) {
+export function outstandingAfterResolved(
+  pendingRequests: readonly CodexPendingRequest[] | null | undefined,
+  requestId: unknown,
+) {
   const list: CodexPendingRequest[] = Array.isArray(pendingRequests) ? pendingRequests : [];
   if (requestId === undefined || requestId === null) return list;
   return list.filter((r) => r?.id !== requestId);
@@ -347,14 +589,22 @@ export function listedModels(result: unknown): { model: unknown; hidden: boolean
   const payload = result as { data?: unknown; models?: unknown } | null | undefined;
   const rows = payload?.data ?? payload?.models ?? result ?? [];
   if (!Array.isArray(rows)) return [];
-  return rows.map((raw) => { const row = raw as string | { id?: unknown; model?: unknown; hidden?: unknown } | null; return (typeof row === 'string'
-    ? { model: row, hidden: false }
-    : { model: row?.id ?? row?.model ?? '', hidden: row?.hidden === true }); });
+  return rows.map((raw) => {
+    const row = raw as string | { id?: unknown; model?: unknown; hidden?: unknown } | null;
+    return typeof row === 'string'
+      ? { model: row, hidden: false }
+      : { model: row?.id ?? row?.model ?? '', hidden: row?.hidden === true };
+  });
 }
 
 // --- lock of one holder on a thread ------------------------------------------------
 
-export function withSessionLaunch<T>(ref: string, env: NodeJS.ProcessEnv | undefined, fn: () => T, { waitMs }: { waitMs?: number } = {}): T {
+export function withSessionLaunch<T>(
+  ref: string,
+  env: NodeJS.ProcessEnv | undefined,
+  fn: () => T,
+  { waitMs }: { waitMs?: number } = {},
+): T {
   const dir = sessionsDir(env);
   if (!existsSync(dir)) return fn();
   return withDirLock(path.join(dir, `${sessionKey(ref)}.transition`), fn, {
@@ -370,7 +620,10 @@ export function takeHolderLock(ref: string, env = process.env) {
     const file = lockFile(ref, env);
     mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     try {
-      writeFileSync(file, `${JSON.stringify({ pid: process.pid, at: new Date().toISOString() })}\n`, { flag: 'wx', mode: 0o600 });
+      writeFileSync(file, `${JSON.stringify({ pid: process.pid, at: new Date().toISOString() })}\n`, {
+        flag: 'wx',
+        mode: 0o600,
+      });
       return { ok: true, file };
     } catch {
       let held: { pid?: unknown } | null = null;
@@ -384,7 +637,10 @@ export function takeHolderLock(ref: string, env = process.env) {
       }
       rmSync(file, { force: true });
       try {
-        writeFileSync(file, `${JSON.stringify({ pid: process.pid, at: new Date().toISOString() })}\n`, { flag: 'wx', mode: 0o600 });
+        writeFileSync(file, `${JSON.stringify({ pid: process.pid, at: new Date().toISOString() })}\n`, {
+          flag: 'wx',
+          mode: 0o600,
+        });
         return { ok: true, file };
       } catch {
         return { ok: false, file, error: `holder lock cannot be taken: ${file}` };
@@ -433,13 +689,20 @@ function sendHolder(sock: string, obj: unknown, timeoutMs = 30_000) {
   });
 }
 
-export async function holderAsk<T = CodexHolderResult>(ref: string, op: string, extra: Record<string, unknown> = {}, env = process.env, timeoutMs = 30_000): Promise<T> {
+export async function holderAsk<T = CodexHolderResult>(
+  ref: string,
+  op: string,
+  extra: Record<string, unknown> = {},
+  env = process.env,
+  timeoutMs = 30_000,
+): Promise<T> {
   const rec = readSession(ref, env);
   const sock = rec?.rpcSocket;
   if (!sock) throw new Error('the session has no holder socket');
   const id = `${process.pid}-${Date.now()}`;
   const ans = await sendHolder(sock, { id, op, ...extra }, timeoutMs);
-  if (ans?.error) throw new Error(typeof ans.error === 'string' ? ans.error : ans.error.message ?? JSON.stringify(ans.error));
+  if (ans?.error)
+    throw new Error(typeof ans.error === 'string' ? ans.error : (ans.error.message ?? JSON.stringify(ans.error)));
   return (ans?.result ?? ans) as T;
 }
 
@@ -449,8 +712,11 @@ export function holderAlive(ref: string, env = process.env) {
 }
 
 function holderLockPid(ref: string, env: NodeJS.ProcessEnv) {
-  try { return Number((JSON.parse(readFileSync(lockFile(ref, env), 'utf8')) as { pid?: unknown }).pid); }
-  catch { return null; }
+  try {
+    return Number((JSON.parse(readFileSync(lockFile(ref, env), 'utf8')) as { pid?: unknown }).pid);
+  } catch {
+    return null;
+  }
 }
 
 export function holderLockState(ref: string, env = process.env): 'alive' | 'dead' | 'unknown' {
@@ -459,7 +725,9 @@ export function holderLockState(ref: string, env = process.env): 'alive' | 'dead
     const pid = (lock as { pid?: unknown } | null)?.pid;
     if (!Number.isSafeInteger(pid) || Number(pid) <= 0) return 'unknown';
     return pidAlive(pid as number) ? 'alive' : 'dead';
-  } catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'dead' : 'unknown'; }
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'dead' : 'unknown';
+  }
 }
 
 export function startHolder(ref: string, env = process.env) {
@@ -497,7 +765,9 @@ export async function waitReady(ref: string, env = process.env, timeoutMs = read
     const rec = readSession(ref, env);
     if (rec?.error) return { ok: false, error: rec.error, record: rec };
     if (rec?.state === readyState && rec.threadId) return { ok: true, record: rec };
-    await new Promise((r) => { setTimeout(r, 50); });
+    await new Promise((r) => {
+      setTimeout(r, 50);
+    });
   }
   const rec = readSession(ref, env);
   return {
@@ -528,16 +798,19 @@ export async function reapHolder(ref: string, env = process.env, timeoutMs = STO
     if (!stopped.ok || !stopped.stopped) {
       throw new GateError(`Codex launch ${ref} did not confirm native cleanup: ${stopped.note ?? 'shutdown refused'}`);
     }
-    if (!await waitStopped(ref, env, timeoutMs)) throw new GateError(`Codex holder ${ref} did not confirm exit`);
+    if (!(await waitStopped(ref, env, timeoutMs))) throw new GateError(`Codex holder ${ref} did not confirm exit`);
   }
-  if (!ownsLaunch() || pidAlive(record.appPid)) throw new GateError(`Codex launch ${ref} has unknown cleanup ownership or app-server exit`);
+  if (!ownsLaunch() || pidAlive(record.appPid))
+    throw new GateError(`Codex launch ${ref} has unknown cleanup ownership or app-server exit`);
 }
 
 export async function waitStopped(ref: string, env = process.env, timeoutMs = STOP_TIMEOUT_MS) {
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) {
     if (!holderAlive(ref, env)) return true;
-    await new Promise((r) => { setTimeout(r, STOP_STEP_MS); });
+    await new Promise((r) => {
+      setTimeout(r, STOP_STEP_MS);
+    });
   }
   return !holderAlive(ref, env);
 }
@@ -563,14 +836,19 @@ export function writeParticipantWake(record: Partial<CodexSessionRecord>, _env =
 
 const APPROVE: Record<string, { ok: object; no: object }> = {
   execCommandApproval: {
-    ok: { decision: 'approved' }, no: { decision: { denied: { rejection: 'approval denied' } } },
+    ok: { decision: 'approved' },
+    no: { decision: { denied: { rejection: 'approval denied' } } },
   },
   applyPatchApproval: {
-    ok: { decision: 'approved' }, no: { decision: { denied: { rejection: 'approval denied' } } },
+    ok: { decision: 'approved' },
+    no: { decision: { denied: { rejection: 'approval denied' } } },
   },
   'item/commandExecution/requestApproval': { ok: { decision: 'accept' }, no: { decision: 'decline' } },
   'item/fileChange/requestApproval': { ok: { decision: 'accept' }, no: { decision: 'decline' } },
-  'item/permissions/requestApproval': { ok: { permissions: {}, scope: 'turn' }, no: { permissions: {}, scope: 'turn' } },
+  'item/permissions/requestApproval': {
+    ok: { permissions: {}, scope: 'turn' },
+    no: { permissions: {}, scope: 'turn' },
+  },
   'mcpServer/elicitation/request': { ok: { action: 'accept', content: {} }, no: { action: 'decline' } },
   'item/tool/requestUserInput': { ok: { answers: {} }, no: { answers: {} } },
 };
@@ -601,10 +879,7 @@ const MUTATION_APPROVALS = new Set([
 
 // Command approvals that ask to leave the network sandbox. Checked BY FIELD, not by method:
 // the legacy pair is the same kind of request, and a later field must not arrive unread.
-const COMMAND_APPROVALS = new Set([
-  'execCommandApproval',
-  'item/commandExecution/requestApproval',
-]);
+const COMMAND_APPROVALS = new Set(['execCommandApproval', 'item/commandExecution/requestApproval']);
 
 /** Why a command approval is a network escalation, or `null`. A participant does not leave
  * its sandbox on request, and the plain `decline` applies no amendment either way. */
@@ -612,14 +887,19 @@ function networkEscalationWhy(params: CodexParams | null | undefined) {
   const context = params?.networkApprovalContext;
   if (context && typeof context === 'object') {
     const host = context.host == null || context.host === '' ? 'an unnamed host' : String(context.host).slice(0, 200);
-    const protocol = context.protocol == null || context.protocol === '' ? 'an unnamed protocol' : String(context.protocol).slice(0, 40);
+    const protocol =
+      context.protocol == null || context.protocol === ''
+        ? 'an unnamed protocol'
+        : String(context.protocol).slice(0, 40);
     return `network egress denied: ${protocol} to ${host}`;
   }
   const amendments = params?.proposedNetworkPolicyAmendments;
   if (Array.isArray(amendments) && amendments.length) {
     const hosts = amendments
       .map((rule) => (rule && typeof rule === 'object' ? String(rule.host ?? '') : ''))
-      .filter(Boolean).slice(0, 5).join(', ');
+      .filter(Boolean)
+      .slice(0, 5)
+      .join(', ');
     return `network policy amendment denied${hosts ? `: ${hosts}` : ''}`;
   }
   return null;
@@ -634,10 +914,7 @@ const DANGEROUS_SANDBOX_VALUES = new Set([
   'dangerously-bypass-approvals-and-sandbox',
 ]);
 
-const DANGEROUS_APPROVAL_POLICY_VALUES = new Set([
-  'on-failure',
-  'never',
-]);
+const DANGEROUS_APPROVAL_POLICY_VALUES = new Set(['on-failure', 'never']);
 
 const DANGEROUS_PERMISSION_VALUES = new Set([
   'danger-full-access',
@@ -677,14 +954,16 @@ function asksForEscalatedPermission(params: CodexParams | null | undefined, reco
     { value: params?.permissions, denied: DANGEROUS_PERMISSION_VALUES },
     { value: params?.approvalPolicy, denied: DANGEROUS_APPROVAL_POLICY_VALUES, running: record?.approvalPolicy },
   ];
-  return slots.some(({ value, denied, running }) => permissionValues(value).some((candidate) => {
-    const normalized = String(candidate).toLowerCase();
-    if (!denied.has(normalized)) return false;
-    if (running != null && normalized === String(running).toLowerCase()) {
-      return normalized === 'danger-full-access';
-    }
-    return true;
-  }));
+  return slots.some(({ value, denied, running }) =>
+    permissionValues(value).some((candidate) => {
+      const normalized = String(candidate).toLowerCase();
+      if (!denied.has(normalized)) return false;
+      if (running != null && normalized === String(running).toLowerCase()) {
+        return normalized === 'danger-full-access';
+      }
+      return true;
+    }),
+  );
 }
 
 function pathsOfApproval(params: CodexParams | null | undefined) {
@@ -724,7 +1003,10 @@ function containmentPath(value: unknown) {
   if (!abs) return null;
   const parsed = path.parse(abs);
   let resolved = parsed.root;
-  const pending = abs.slice(parsed.root.length).split(/[\\/]+/).filter(Boolean);
+  const pending = abs
+    .slice(parsed.root.length)
+    .split(/[\\/]+/)
+    .filter(Boolean);
   const missing: string[] = [];
   let linkCount = 0;
   while (pending.length) {
@@ -769,7 +1051,12 @@ function containmentPath(value: unknown) {
     if (path.isAbsolute(target)) {
       const targetParsed = path.parse(target);
       resolved = targetParsed.root;
-      pending.unshift(...target.slice(targetParsed.root.length).split(/[\\/]+/).filter(Boolean));
+      pending.unshift(
+        ...target
+          .slice(targetParsed.root.length)
+          .split(/[\\/]+/)
+          .filter(Boolean),
+      );
     } else {
       pending.unshift(...target.split(/[\\/]+/).filter(Boolean));
     }
@@ -856,7 +1143,10 @@ export function configuredMcpServers(record: CodexSessionRecord | null | undefin
   return { ok: true, names: mcpServerNamesFromHomeConfig(text) };
 }
 
-function toolCallServerRefusal(params: CodexParams | null | undefined, configured: ConfiguredServers | null | undefined) {
+function toolCallServerRefusal(
+  params: CodexParams | null | undefined,
+  configured: ConfiguredServers | null | undefined,
+) {
   if (!configured || configured.ok !== true) {
     return {
       allow: false,
@@ -896,9 +1186,17 @@ export function serverRequestSummary(method: string, params: CodexParams | null 
   };
 }
 
-export function decideApproval(method: string, params: CodexParams | null | undefined, record: CodexSessionRecord, configuredServers?: ConfiguredServers | null): ApprovalDecision {
+export function decideApproval(
+  method: string,
+  params: CodexParams | null | undefined,
+  record: CodexSessionRecord,
+  configuredServers?: ConfiguredServers | null,
+): ApprovalDecision {
   if (looksLikeConfigRead(method)) {
-    return { allow: false, why: 'config/read returns secrets from the personal config — the mechanism client does not call it and does not approve it' };
+    return {
+      allow: false,
+      why: 'config/read returns secrets from the personal config — the mechanism client does not call it and does not approve it',
+    };
   }
   if (method === 'currentTime/read') {
     return { allow: true };
@@ -910,14 +1208,20 @@ export function decideApproval(method: string, params: CodexParams | null | unde
   if (method === 'item/commandExecution/requestApproval') {
     const kind = params && Object.hasOwn(params, 'kind') ? params.kind : 'command';
     if (kind === 'humanCommand') {
-      return { allow: false, why: 'humanCommand requires a fresh human decision; the holder has no human approval capability' };
+      return {
+        allow: false,
+        why: 'humanCommand requires a fresh human decision; the holder has no human approval capability',
+      };
     }
     if (kind !== 'command' && kind !== 'writeStdin') {
       return { allow: false, why: 'unknown or malformed command approval kind' };
     }
   }
-  if ((method === 'applyPatchApproval' || method === 'item/fileChange/requestApproval')
-    && typeof params?.grantRoot === 'string' && params.grantRoot.trim()) {
+  if (
+    (method === 'applyPatchApproval' || method === 'item/fileChange/requestApproval') &&
+    typeof params?.grantRoot === 'string' &&
+    params.grantRoot.trim()
+  ) {
     return { allow: false, why: `grantRoot escalation denied: ${params.grantRoot}` };
   }
   if (method === 'mcpServer/elicitation/request') {
@@ -929,9 +1233,16 @@ export function decideApproval(method: string, params: CodexParams | null | unde
     }
     const kind = approvalKind(params);
     if (kind === MCP_TOOL_CALL_KIND) {
-      return { allow: false, why: `an elicitation marked «${kind}» that is not the tool-approval shape (mode=${params?.mode ?? 'absent'}, message-only schema=${messageOnlySchema(params ?? {})}) — the participant has no person to answer it` };
+      return {
+        allow: false,
+        why: `an elicitation marked «${kind}» that is not the tool-approval shape (mode=${params?.mode ?? 'absent'}, message-only schema=${messageOnlySchema(params ?? {})}) — the participant has no person to answer it`,
+      };
     }
-    if (kind) return { allow: false, why: `elicitation of kind «${kind}» is not a tool-call approval — nobody here can answer it` };
+    if (kind)
+      return {
+        allow: false,
+        why: `elicitation of kind «${kind}» is not a tool-call approval — nobody here can answer it`,
+      };
     return { allow: false, why: 'the participant has no person to answer an elicitation' };
   }
   if (method === 'item/tool/requestUserInput') {
@@ -949,8 +1260,12 @@ export function decideApproval(method: string, params: CodexParams | null | unde
     if (method === 'item/permissions/requestApproval') {
       return { allow: false, why: permissionRequestWhy(params) };
     }
-    if (method === 'execCommandApproval' || method === 'applyPatchApproval'
-      || method === 'item/commandExecution/requestApproval' || method === 'item/fileChange/requestApproval') {
+    if (
+      method === 'execCommandApproval' ||
+      method === 'applyPatchApproval' ||
+      method === 'item/commandExecution/requestApproval' ||
+      method === 'item/fileChange/requestApproval'
+    ) {
       return { allow: false, why: 'reviewer read-only: tree mutation denied' };
     }
     return { allow: true };
@@ -966,9 +1281,10 @@ export function decideApproval(method: string, params: CodexParams | null | unde
     // closed. It cannot close the TOCTOU gap before a later write outside this holder.
     const raws = pathsOfApproval(params);
     if (!raws.length) {
-      const why = method === 'item/fileChange/requestApproval'
-        ? 'item/fileChange/requestApproval carries no path to contain'
-        : 'action target is unreadable';
+      const why =
+        method === 'item/fileChange/requestApproval'
+          ? 'item/fileChange/requestApproval carries no path to contain'
+          : 'action target is unreadable';
       return { allow: false, why };
     }
     const rootValues = [record.cwd, ...(record.addDirs ?? [])].filter(Boolean);
@@ -978,8 +1294,9 @@ export function decideApproval(method: string, params: CodexParams | null | unde
     }
     const unresolvedRoots = rootValues.filter((_, index) => !roots[index]);
     const allowedRoots = [...new Set(roots.filter(Boolean))].join(', ');
-    const rootsNote = ` (allowed roots: ${allowedRoots}`
-      + `${unresolvedRoots.length ? `; unresolved roots: ${unresolvedRoots.join(', ')}` : ''})`;
+    const rootsNote =
+      ` (allowed roots: ${allowedRoots}` +
+      `${unresolvedRoots.length ? `; unresolved roots: ${unresolvedRoots.join(', ')}` : ''})`;
     for (const raw of raws) {
       const abs = resolveTarget(raw, record.cwd);
       if (!abs) return { allow: false, why: `action target could not be resolved: ${raw}` };
@@ -1022,9 +1339,7 @@ export function codexMcpServers(servers: Record<string, LibMcpServer> | null | u
     out[key] = entry;
   };
   const copyDisabledTools = (entry: LibMcpServer, cfg: LibMcpServer) => {
-    const tools = Array.isArray(cfg.disabled_tools)
-      ? [...new Set(cfg.disabled_tools.map(String).filter(Boolean))]
-      : [];
+    const tools = Array.isArray(cfg.disabled_tools) ? [...new Set(cfg.disabled_tools.map(String).filter(Boolean))] : [];
     if (tools.length) entry.disabled_tools = tools;
   };
   for (const [name, cfg] of Object.entries(servers ?? {})) {
@@ -1080,18 +1395,42 @@ export function threadStartConfig(record: CodexSessionRecord) {
   };
 }
 
-export function verifyThreadProfile(record: CodexSessionRecord, result: CodexResult | null | undefined, log: (line: string) => void = () => {}) {
-  const sandboxNames: Record<string, string> = { 'read-only': 'readOnly', 'workspace-write': 'workspaceWrite', 'danger-full-access': 'dangerFullAccess' };
-  const requested: Record<string, unknown> = { model: record.model ?? null, effort: record.effort ?? null,
-    sandbox: sandboxNames[record.sandbox!] ?? record.sandbox, approvalPolicy: record.approvalPolicy };
-  const effective: Record<string, unknown> = { model: result?.model ?? null, effort: result?.reasoningEffort ?? null,
-    sandbox: result?.sandbox?.type ?? null, approvalPolicy: result?.approvalPolicy ?? null };
-  const network = effective.sandbox === 'dangerFullAccess' ? 'unrestricted'
-    : result?.sandbox?.networkAccess === true ? 'enabled' : 'restricted';
-  log(`execution profile: requested=${JSON.stringify(requested)} effective=${JSON.stringify(effective)} network=${network}`);
+export function verifyThreadProfile(
+  record: CodexSessionRecord,
+  result: CodexResult | null | undefined,
+  log: (line: string) => void = () => {},
+) {
+  const sandboxNames: Record<string, string> = {
+    'read-only': 'readOnly',
+    'workspace-write': 'workspaceWrite',
+    'danger-full-access': 'dangerFullAccess',
+  };
+  const requested: Record<string, unknown> = {
+    model: record.model ?? null,
+    effort: record.effort ?? null,
+    sandbox: sandboxNames[record.sandbox!] ?? record.sandbox,
+    approvalPolicy: record.approvalPolicy,
+  };
+  const effective: Record<string, unknown> = {
+    model: result?.model ?? null,
+    effort: result?.reasoningEffort ?? null,
+    sandbox: result?.sandbox?.type ?? null,
+    approvalPolicy: result?.approvalPolicy ?? null,
+  };
+  const network =
+    effective.sandbox === 'dangerFullAccess'
+      ? 'unrestricted'
+      : result?.sandbox?.networkAccess === true
+        ? 'enabled'
+        : 'restricted';
+  log(
+    `execution profile: requested=${JSON.stringify(requested)} effective=${JSON.stringify(effective)} network=${network}`,
+  );
   for (const field of Object.keys(requested)) {
     if (requested[field] != null && requested[field] !== effective[field]) {
-      throw new Error(`Codex execution profile mismatch: ${field} requested=${JSON.stringify(requested[field])} effective=${JSON.stringify(effective[field])}; no model turn started`);
+      throw new Error(
+        `Codex execution profile mismatch: ${field} requested=${JSON.stringify(requested[field])} effective=${JSON.stringify(effective[field])}; no model turn started`,
+      );
     }
   }
 }
@@ -1103,20 +1442,29 @@ export function canonicalSkillOverrides(listed: unknown, canonicalDir: string) {
   const skills = (payload?.data ?? []).flatMap((entry) => entry.skills ?? []);
   const roots = [path.resolve(canonicalDir) + path.sep];
   if (existsSync(canonicalDir)) roots.push(realpathSync(canonicalDir) + path.sep);
-  const canonical = (skill: { path?: string }) => roots.some(dir => path.resolve(skill.path ?? '').startsWith(dir));
+  const canonical = (skill: { path?: string }) => roots.some((dir) => path.resolve(skill.path ?? '').startsWith(dir));
   const names = new Set(skills.filter(canonical).map((skill) => skill.name));
-  return skills.filter((skill) => skill.scope === 'user' && names.has(skill.name) && !canonical(skill))
+  return skills
+    .filter((skill) => skill.scope === 'user' && names.has(skill.name) && !canonical(skill))
     .map((skill) => ({ path: skill.path, enabled: false }));
 }
 
 export function recoveryPrompt(record: CodexSessionRecord, history: CodexResult | null | undefined) {
   if (!record.initialPrompt || record.initialAssignmentInjected) return record.prompt;
   const original = record.initialPrompt;
-  const delivered = (history?.thread?.turns ?? []).some((turn) => (turn.items ?? []).some((item) =>
-    item.type === 'userMessage' && (item.content ?? []).some((content) =>
-      content.type === 'text' && (content.text === original
-        || content.text?.startsWith(`${original}\n\n## Recovery continuation\n`)))));
-  return delivered || record.prompt === original ? record.prompt
+  const delivered = (history?.thread?.turns ?? []).some((turn) =>
+    (turn.items ?? []).some(
+      (item) =>
+        item.type === 'userMessage' &&
+        (item.content ?? []).some(
+          (content) =>
+            content.type === 'text' &&
+            (content.text === original || content.text?.startsWith(`${original}\n\n## Recovery continuation\n`)),
+        ),
+    ),
+  );
+  return delivered || record.prompt === original
+    ? record.prompt
     : `${original}\n\n## Recovery continuation\n${record.prompt}`;
 }
 
@@ -1146,14 +1494,20 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
     const current = readSession(ref, env);
     return !!current && current.launchId === record.launchId;
   };
-  const patchHeld = (ref: string, patch: Partial<CodexSessionRecord>, env: NodeJS.ProcessEnv) => withSessionLaunch(ref, env, () =>
-    ownsLaunch() ? patchSession(ref, patch, env) : null);
+  const patchHeld = (ref: string, patch: Partial<CodexSessionRecord>, env: NodeJS.ProcessEnv) =>
+    withSessionLaunch(ref, env, () => (ownsLaunch() ? patchSession(ref, patch, env) : null));
   const logFile = holderLogFile(ref, env);
-  const log = (line: string) => { if (ownsLaunch()) logHold(logFile, line); };
-  const lock: { ok: boolean; ownershipChanged?: boolean; error?: string; file?: string } = withSessionLaunch(ref, env, () => {
-    if (!ownsLaunch()) return { ok: false, ownershipChanged: true };
-    return takeHolderLock(ref, env);
-  });
+  const log = (line: string) => {
+    if (ownsLaunch()) logHold(logFile, line);
+  };
+  const lock: { ok: boolean; ownershipChanged?: boolean; error?: string; file?: string } = withSessionLaunch(
+    ref,
+    env,
+    () => {
+      if (!ownsLaunch()) return { ok: false, ownershipChanged: true };
+      return takeHolderLock(ref, env);
+    },
+  );
   if (!lock.ok) {
     if (lock.ownershipChanged) process.stderr.write('codex-hold: launch ownership changed before app-server startup\n');
     else {
@@ -1170,32 +1524,49 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
   const sock = socketPath(ref, env, record.launchId);
   let ownedSocket: { dev: number; ino: number } | null = null;
 
-  const cleanupHeld = () => withSessionLaunch(ref, env, () => {
-    if (ownsLaunch() && ownedSocket) {
-      try {
-        const current = lstatSync(sock);
-        if (current.dev === ownedSocket.dev && current.ino === ownedSocket.ino) rmSync(sock);
-      } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
-    }
-    dropHolderLock(ref, env);
-  });
+  const cleanupHeld = () =>
+    withSessionLaunch(ref, env, () => {
+      if (ownsLaunch() && ownedSocket) {
+        try {
+          const current = lstatSync(sock);
+          if (current.dev === ownedSocket.dev && current.ino === ownedSocket.ino) rmSync(sock);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        }
+      }
+      dropHolderLock(ref, env);
+    });
 
   const rawLocalStartup = env.PROMPTOBUS_CODEX_RAW_TOOL_RECEIPTS === '1';
   if (rawLocalStartup) {
     let localOnly = false;
     try {
-      if (typeof record.codexHome === 'string' && path.isAbsolute(record.codexHome)
-        && env.CODEX_HOME === record.codexHome && lstatSync(record.codexHome).isDirectory()
-        && !['CODEX_EXEC_SERVER_URL', 'CODEX_EXEC_SERVER_NOISE_REGISTRY_URL',
-          'CODEX_EXEC_SERVER_NOISE_ENVIRONMENT_ID', 'CODEX_EXEC_SERVER_NOISE_AUTH_TOKEN',
-          'CODEX_EXEC_SERVER_NOISE_CHATGPT_ACCOUNT_ID'].some(key => Object.hasOwn(env, key))) {
-        try { lstatSync(path.join(record.codexHome, 'environments.toml')); }
-        catch (caught) {
-          const error = caught as NodeJS.ErrnoException; localOnly = error.code === 'ENOENT'; }
+      if (
+        typeof record.codexHome === 'string' &&
+        path.isAbsolute(record.codexHome) &&
+        env.CODEX_HOME === record.codexHome &&
+        lstatSync(record.codexHome).isDirectory() &&
+        ![
+          'CODEX_EXEC_SERVER_URL',
+          'CODEX_EXEC_SERVER_NOISE_REGISTRY_URL',
+          'CODEX_EXEC_SERVER_NOISE_ENVIRONMENT_ID',
+          'CODEX_EXEC_SERVER_NOISE_AUTH_TOKEN',
+          'CODEX_EXEC_SERVER_NOISE_CHATGPT_ACCOUNT_ID',
+        ].some((key) => Object.hasOwn(env, key))
+      ) {
+        try {
+          lstatSync(path.join(record.codexHome, 'environments.toml'));
+        } catch (caught) {
+          const error = caught as NodeJS.ErrnoException;
+          localOnly = error.code === 'ENOENT';
+        }
       }
-    } catch { /* An unproved private home cannot establish the executor selection. */ }
+    } catch {
+      /* An unproved private home cannot establish the executor selection. */
+    }
     if (!localOnly) {
-      const error = 'Experimental raw tool receipts require a private singleton-local startup without executor selectors or environments.toml';
+      const error =
+        'Experimental raw tool receipts require a private singleton-local startup without executor selectors or environments.toml';
       patchHeld(ref, { state: 'failed', error }, env);
       log(`refusal: ${error}`);
       cleanupHeld();
@@ -1211,34 +1582,61 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
   let appProcess: ProcessIdentity | null = null;
   child.once('spawn', () => {
     appProcess = processIdentity(child.pid!);
-    if (record.nativeAdmissionSchema === 1) patchHeld(ref, { appProcess, appPid: child.pid,
-      holderPid: process.pid, holderProcess: processIdentity(process.pid) }, env);
+    if (record.nativeAdmissionSchema === 1)
+      patchHeld(
+        ref,
+        { appProcess, appPid: child.pid, holderPid: process.pid, holderProcess: processIdentity(process.pid) },
+        env,
+      );
   });
   log(`app-server pid ${child.pid} bin ${record.bin}`);
   child.stdin?.on('error', () => {});
   child.stdout?.on('error', () => {});
-  const receiptFile = path.join(codexStateHome(env), 'receipts', sessionKey(ref),
-    sessionKey(record.launchId ?? `legacy-${process.pid}`) + '.jsonl');
-  const receipts = commandReceipts(receiptFile, { format: 1, ref, launchId: record.launchId ?? null,
+  const receiptFile = path.join(
+    codexStateHome(env),
+    'receipts',
+    sessionKey(ref),
+    sessionKey(record.launchId ?? `legacy-${process.pid}`) + '.jsonl',
+  );
+  const receipts = commandReceipts(receiptFile, {
+    format: 1,
+    ref,
+    launchId: record.launchId ?? null,
     cwd: record.cwd,
-    holderPid: process.pid, appPid: child.pid,
+    holderPid: process.pid,
+    appPid: child.pid,
     rawToolReceipts: env.PROMPTOBUS_CODEX_RAW_TOOL_RECEIPTS === '1',
-    task: record.task ?? null, address: record.address ?? null });
-  patchHeld(ref, { commandReceiptFile: receiptFile, rawToolReceipts: env.PROMPTOBUS_CODEX_RAW_TOOL_RECEIPTS === '1' }, env);
+    task: record.task ?? null,
+    address: record.address ?? null,
+  });
+  patchHeld(
+    ref,
+    { commandReceiptFile: receiptFile, rawToolReceipts: env.PROMPTOBUS_CODEX_RAW_TOOL_RECEIPTS === '1' },
+    env,
+  );
   let closingApp = false;
   let appClose: { code: number | null; signal: NodeJS.Signals | null } | null = null;
-  const appClosed = new Promise<void>(resolve => child.once('close', (code, signal) => {
-    appClose = { code, signal };
-    receipts.append('app-server/close', appClose);
-    resolve();
-    if (!readSession(ref, env)?.stopping) { cleanupHeld(); process.exit(1); }
-  }));
+  const appClosed = new Promise<void>((resolve) =>
+    child.once('close', (code, signal) => {
+      appClose = { code, signal };
+      receipts.append('app-server/close', appClose);
+      resolve();
+      if (!readSession(ref, env)?.stopping) {
+        cleanupHeld();
+        process.exit(1);
+      }
+    }),
+  );
 
   // The holder must not outlive its own SESSION, and nothing else reaps it. The app-server
   // is killed FIRST: [05-drivers.md](../docs/reference/05-drivers.md#the-holders-record-watch).
   const recordWatch = setInterval(() => {
     if (existsSync(file) && (!expectedLaunch || readSession(ref, env)?.launchId === expectedLaunch)) return;
-    try { child.kill('SIGKILL'); } catch { /* already gone */ }
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      /* already gone */
+    }
     process.exit(0);
   }, RECORD_WATCH_MS);
   recordWatch.unref();
@@ -1248,18 +1646,23 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
     if (!methodsCalled.includes(m)) methodsCalled.push(m);
   };
 
-  const rpc = CodexRpc({ stdin: child.stdin, stdout: child.stdout }, {
-    onLog: (dir, raw) => {
-      const obj = raw as CodexRpcMessage;
-      if (dir === 'raw') receipts.fail('app-server output is not a complete JSON-RPC stream');
-      if (dir === 'orphan') {
-        log(`orphan id=${obj?.id === undefined || obj?.id === null ? '' : String(obj.id)}`);
-        return;
-      }
-      if (obj.method) noteMethod(obj.method);
+  const rpc = CodexRpc(
+    { stdin: child.stdin, stdout: child.stdout },
+    {
+      onLog: (dir, raw) => {
+        const obj = raw as CodexRpcMessage;
+        if (dir === 'raw') receipts.fail('app-server output is not a complete JSON-RPC stream');
+        if (dir === 'orphan') {
+          log(`orphan id=${obj?.id === undefined || obj?.id === null ? '' : String(obj.id)}`);
+          return;
+        }
+        if (obj.method) noteMethod(obj.method);
+      },
     },
-  });
-  child.stdout.on('error', error => receipts.fail(`app-server output failed: ${(error as NodeJS.ErrnoException).code ?? error.message}`));
+  );
+  child.stdout.on('error', (error) =>
+    receipts.fail(`app-server output failed: ${(error as NodeJS.ErrnoException).code ?? error.message}`),
+  );
   child.stdout.on('end', () => {
     if (!closingApp) receipts.fail('app-server output closed before confirmed Stop finalization');
     rpc.close();
@@ -1284,10 +1687,12 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
     pendingRequests: [],
     pendingRequest: null,
   };
-  const checkAuth = record.authOwnerHome ? createParticipantAuthGuard({
-    ownerHome: record.authOwnerHome,
-    participantHome: record.codexHome!,
-  }) : null;
+  const checkAuth = record.authOwnerHome
+    ? createParticipantAuthGuard({
+        ownerHome: record.authOwnerHome,
+        participantHome: record.codexHome!,
+      })
+    : null;
   let turnRequests: Promise<unknown> = Promise.resolve();
   let stopping = false;
   let shutdownInFlight: Promise<CodexHolderResult> | null = null;
@@ -1307,8 +1712,11 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
       const request = withSessionLaunch(ref, env, () => {
         if (!ownsLaunch()) throw new Error('Codex launch ownership changed before model input');
         if (stopping || readSession(ref, env)?.stopping) throw new Error('Codex holder is stopping');
-        if (method !== 'turn/start' || params.threadId !== state.threadId
-          || Object.keys(params).some(key => !['threadId', 'input', 'effort'].includes(key)))
+        if (
+          method !== 'turn/start' ||
+          params.threadId !== state.threadId ||
+          Object.keys(params).some((key) => !['threadId', 'input', 'effort'].includes(key))
+        )
           receipts.context('invalidated', { launchId: record.launchId, threadId: state.threadId });
         return rpc.request(method, params, timeoutMs) as Promise<CodexRpcMessage>;
       });
@@ -1319,8 +1727,14 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
         if (!response.error && method === 'turn/start' && typeof turnId === 'string' && turnId)
           receipts.context('turn/accepted', { launchId: record.launchId, threadId: state.threadId, turnId });
         const completedId = state.lastTurn?.turn?.id ?? state.lastTurn?.id;
-        if (!response.error && method !== 'turn/steer'
-          && typeof turnId === 'string' && turnId.trim() && turnId !== completedId && !requestCompletions.has(turnId)) {
+        if (
+          !response.error &&
+          method !== 'turn/steer' &&
+          typeof turnId === 'string' &&
+          turnId.trim() &&
+          turnId !== completedId &&
+          !requestCompletions.has(turnId)
+        ) {
           state.activeTurns.add(turnId);
           state.busy = true;
         }
@@ -1393,14 +1807,18 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
       state.turnStarted = true;
       state.currentTurnId = p.id ?? p.turn?.id ?? state.currentTurnId;
       if (state.currentTurnId) state.activeTurns.add(state.currentTurnId);
-      patchHeld(ref, {
-        state: 'alive',
-        busy: true,
-        currentTurnId: state.currentTurnId,
-        firstTurnStartedAt: readSession(ref, env)?.firstTurnStartedAt ?? new Date().toISOString(),
-        error: null,
-        ...activity,
-      }, env);
+      patchHeld(
+        ref,
+        {
+          state: 'alive',
+          busy: true,
+          currentTurnId: state.currentTurnId,
+          firstTurnStartedAt: readSession(ref, env)?.firstTurnStartedAt ?? new Date().toISOString(),
+          error: null,
+          ...activity,
+        },
+        env,
+      );
       wakeWaiters(() => state.turnStarted);
       log(`turn/started ${state.currentTurnId}`);
     }
@@ -1421,18 +1839,26 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
         at: lastEventAt,
         ...(error ? { error } : {}),
       };
-      patchHeld(ref, {
-        busy: state.busy,
-        turns: state.turns,
-        ...(state.turns === 1 ? { firstTurnEndedAt: lastEventAt } : {}),
-        lastTurn,
-        pendingRequests: [],
-        pendingRequest: null,
-        methodsCalled,
-        ...activity,
-      }, env);
+      patchHeld(
+        ref,
+        {
+          busy: state.busy,
+          turns: state.turns,
+          ...(state.turns === 1 ? { firstTurnEndedAt: lastEventAt } : {}),
+          lastTurn,
+          pendingRequests: [],
+          pendingRequest: null,
+          methodsCalled,
+          ...activity,
+        },
+        env,
+      );
       withSessionLaunch(ref, env, () => {
-        if (ownsLaunch()) writeParticipantWake({ ...readSession(ref, env), turns: state.turns, rpcSocket: sock, threadId: state.threadId }, env);
+        if (ownsLaunch())
+          writeParticipantWake(
+            { ...readSession(ref, env), turns: state.turns, rpcSocket: sock, threadId: state.threadId },
+            env,
+          );
       });
       wakeWaiters(() => !state.busy);
       log(`turn/completed ${completedTurnId} ${lastTurn.status ?? ''}`);
@@ -1443,8 +1869,12 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
         }
       }
     }
-    if (msg.method !== 'account/rateLimits/updated' && msg.method !== 'thread/status/changed'
-      && msg.method !== 'turn/started' && msg.method !== 'turn/completed') {
+    if (
+      msg.method !== 'account/rateLimits/updated' &&
+      msg.method !== 'thread/status/changed' &&
+      msg.method !== 'turn/started' &&
+      msg.method !== 'turn/completed'
+    ) {
       patchHeld(ref, activity, env);
     }
   });
@@ -1462,7 +1892,9 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
       summary.mode && `mode=${summary.mode}`,
       summary.kind && `kind=${summary.kind}`,
       msg.method === 'mcpServer/elicitation/request' && `schema=${summary.schema}`,
-    ].filter(Boolean).join(' ');
+    ]
+      .filter(Boolean)
+      .join(' ');
     const pendingAt = new Date().toISOString();
     const pendingRequest = {
       method: msg.method,
@@ -1476,12 +1908,16 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
     state.pendingRequest = oldestPending(state.pendingRequests);
     state.lastEvent = `srv:${msg.method}`;
     state.lastEventAt = pendingAt;
-    patchHeld(ref, {
-      pendingRequests: state.pendingRequests,
-      pendingRequest: state.pendingRequest,
-      lastEvent: state.lastEvent,
-      lastEventAt: pendingAt,
-    }, env);
+    patchHeld(
+      ref,
+      {
+        pendingRequests: state.pendingRequests,
+        pendingRequest: state.pendingRequest,
+        lastEvent: state.lastEvent,
+        lastEventAt: pendingAt,
+      },
+      env,
+    );
     const replyEvent = `holder-reply:${msg.method}`;
     const markReply = () => {
       const at = new Date().toISOString();
@@ -1516,7 +1952,10 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
   let server: net.Server | null = null;
   let releaseFirstTurn: (() => void) | null = null;
   const firstTurnBinding = record.bindBeforeFirstTurn
-    ? new Promise<void>((resolve) => { releaseFirstTurn = resolve; }) : null;
+    ? new Promise<void>((resolve) => {
+        releaseFirstTurn = resolve;
+      })
+    : null;
 
   const failHold = (error: string) => {
     patchHeld(ref, { error, state: 'failed', methodsCalled }, env);
@@ -1606,33 +2045,55 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
       const request = ['turn/start', 'turn/steer', 'review/start'].includes(req.method) ? requestTurn : rpc.request;
       activeRpcRequests += 1;
       try {
-        const ans = await request(req.method, req.params ?? {}, req.timeoutMs ?? 60_000) as CodexRpcMessage;
+        const ans = (await request(req.method, req.params ?? {}, req.timeoutMs ?? 60_000)) as CodexRpcMessage;
         if (ans.error) throw new Error(ans.error.message ?? JSON.stringify(ans.error));
         return ans.result ?? {};
-      } finally { activeRpcRequests -= 1; }
+      } finally {
+        activeRpcRequests -= 1;
+      }
     }
     if (req.op === 'shutdown') {
       if (!ownsLaunch() || (req.launchId !== undefined && req.launchId !== record.launchId))
         return { ok: false, stopped: false, note: 'Codex launch ownership changed; no shutdown issued' };
-      if (req.deferSelf && (typeof req.requesterThreadId !== 'string' || !req.requesterThreadId.trim()
-        || req.requesterThreadId !== readSession(ref, env)?.threadId || req.requesterThreadId !== state.threadId))
+      if (
+        req.deferSelf &&
+        (typeof req.requesterThreadId !== 'string' ||
+          !req.requesterThreadId.trim() ||
+          req.requesterThreadId !== readSession(ref, env)?.threadId ||
+          req.requesterThreadId !== state.threadId)
+      )
         return { ok: false, stopped: false, note: 'Self-Stop requester does not match the owned native thread' };
       if (shutdownResult) return shutdownResult;
-      if (shutdownInFlight) return req.deferSelf
-        ? { ok: true, stopped: false, deferred: true, launchId: record.launchId } : shutdownInFlight;
+      if (shutdownInFlight)
+        return req.deferSelf
+          ? { ok: true, stopped: false, deferred: true, launchId: record.launchId }
+          : shutdownInFlight;
       stopping = true;
       patchHeld(ref, { stopping: true }, env);
       const requestedDeadline = Number.isFinite(req.deadlineAt) ? req.deadlineAt : Date.now() + 5_000;
       const deadline = Math.min(requestedDeadline!, Date.now() + STOP_TIMEOUT_MS);
-      shutdownInFlight = finalizeStop(deadline).then(result => {
-        if (result.ok) shutdownResult = result;
-        return result;
-      }).catch(error => {
-        const note = `Stop failed before confirmation: ${(error as Error).message}`;
-        try { receipts.append('stop/unresolved', { note, activeTurns: [...state.activeTurns], commands: receipts.snapshot().commands }); } catch {}
-        try { patchHeld(ref, { stopping: true, stopError: note }, env); } catch {}
-        return { ok: false, attempted: true, stopped: false, launchId: record.launchId ?? null, note, receiptFile };
-      }).finally(() => { shutdownInFlight = null; });
+      shutdownInFlight = finalizeStop(deadline)
+        .then((result) => {
+          if (result.ok) shutdownResult = result;
+          return result;
+        })
+        .catch((error) => {
+          const note = `Stop failed before confirmation: ${(error as Error).message}`;
+          try {
+            receipts.append('stop/unresolved', {
+              note,
+              activeTurns: [...state.activeTurns],
+              commands: receipts.snapshot().commands,
+            });
+          } catch {}
+          try {
+            patchHeld(ref, { stopping: true, stopError: note }, env);
+          } catch {}
+          return { ok: false, attempted: true, stopped: false, launchId: record.launchId ?? null, note, receiptFile };
+        })
+        .finally(() => {
+          shutdownInFlight = null;
+        });
       return req.deferSelf ? { ok: true, stopped: false, deferred: true, launchId: record.launchId } : shutdownInFlight;
     }
     throw new Error(`unknown holder operation «${req.op}»`);
@@ -1640,7 +2101,7 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
 
   async function finalizeStop(deadline: number): Promise<CodexHolderResult> {
     const waitUntil = async (predicate: () => boolean) => {
-      while (!predicate() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
+      while (!predicate() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
       return predicate();
     };
     const unresolved = (note: string | null | undefined) => {
@@ -1648,147 +2109,269 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
       receipts.append('stop/unresolved', { note, activeTurns: [...state.activeTurns], commands: snapshot.commands });
       const why = receipts.snapshot().error ?? note;
       patchHeld(ref, { stopping: true, stopError: why }, env);
-      return { ok: false, attempted: true, stopped: false, launchId: record.launchId ?? null,
-        note: why, receiptFile };
+      return { ok: false, attempted: true, stopped: false, launchId: record.launchId ?? null, note: why, receiptFile };
     };
     receipts.append('stop/requested', { threadId: state.threadId, deadlineAt: deadline });
-    if (appClose !== null) return unresolved('app-server already closed before this Stop request; no fresh confirmation issued');
+    if (appClose !== null)
+      return unresolved('app-server already closed before this Stop request; no fresh confirmation issued');
     let requestsSettled = false;
-    turnRequests.then(() => { requestsSettled = true; });
-    if (!await waitUntil(() => requestsSettled || !!receipts.snapshot().error))
+    void turnRequests.then(() => {
+      requestsSettled = true;
+    });
+    if (!(await waitUntil(() => requestsSettled || !!receipts.snapshot().error)))
       return unresolved('in-flight turn request did not settle before the Stop deadline');
     if (receipts.snapshot().error) {
-      const snapshot = receipts.snapshot(), auditError = snapshot.error;
-      const lastTurn = { id: state.lastTurn?.turn?.id ?? state.lastTurn?.id,
-        status: state.lastTurn?.turn?.status ?? state.lastTurn?.status };
+      const snapshot = receipts.snapshot(),
+        auditError = snapshot.error;
+      const lastTurn = {
+        id: state.lastTurn?.turn?.id ?? state.lastTurn?.id,
+        status: state.lastTurn?.turn?.status ?? state.lastTurn?.status,
+      };
       const idle = () => {
         const current = receipts.snapshot();
         const envelopes = current.rawTools?.refusedEnvelopes;
-        const boundEnvelopes = Array.isArray(envelopes) && envelopes.length > 0
-          && new Set(envelopes.map(envelope => envelope.callId)).size === envelopes.length
-          && envelopes.every(envelope => envelope.threadId === state.threadId && envelope.turnId === lastTurn.id
-            && typeof envelope.callId === 'string' && !!envelope.callId.trim()
-            && !current.rawTools!.calls.some(call => call.callId === envelope.callId));
-        return current.envelopeOnlyFailure === true && boundEnvelopes && requestsSettled && !unresolvedStart && activeRpcRequests === 0
-          && state.busy === false && state.turnStarted === false && state.activeTurns.size === 0
-          && typeof lastTurn.id === 'string' && !!lastTurn.id.trim() && state.currentTurnId === lastTurn.id
-          && ['completed', 'interrupted', 'failed'].includes(lastTurn.status!)
-          && (state.lastTurn?.turn?.id ?? state.lastTurn?.id) === lastTurn.id
-          && (state.lastTurn?.turn?.status ?? state.lastTurn?.status) === lastTurn.status
-          && (state.threadStatus === 'idle' || (state.threadStatus as { type?: string } | null)?.type === 'idle')
-          && state.pendingRequests.length === 0 && state.pendingRequest === null
-          && current.pending.length === 0 && Array.isArray(current.rawTools?.pending) && current.rawTools.pending.length === 0;
+        const boundEnvelopes =
+          Array.isArray(envelopes) &&
+          envelopes.length > 0 &&
+          new Set(envelopes.map((envelope) => envelope.callId)).size === envelopes.length &&
+          envelopes.every(
+            (envelope) =>
+              envelope.threadId === state.threadId &&
+              envelope.turnId === lastTurn.id &&
+              typeof envelope.callId === 'string' &&
+              !!envelope.callId.trim() &&
+              !current.rawTools!.calls.some((call) => call.callId === envelope.callId),
+          );
+        return (
+          current.envelopeOnlyFailure === true &&
+          boundEnvelopes &&
+          requestsSettled &&
+          !unresolvedStart &&
+          activeRpcRequests === 0 &&
+          state.busy === false &&
+          state.turnStarted === false &&
+          state.activeTurns.size === 0 &&
+          typeof lastTurn.id === 'string' &&
+          !!lastTurn.id.trim() &&
+          state.currentTurnId === lastTurn.id &&
+          ['completed', 'interrupted', 'failed'].includes(lastTurn.status!) &&
+          (state.lastTurn?.turn?.id ?? state.lastTurn?.id) === lastTurn.id &&
+          (state.lastTurn?.turn?.status ?? state.lastTurn?.status) === lastTurn.status &&
+          (state.threadStatus === 'idle' || (state.threadStatus as { type?: string } | null)?.type === 'idle') &&
+          state.pendingRequests.length === 0 &&
+          state.pendingRequest === null &&
+          current.pending.length === 0 &&
+          Array.isArray(current.rawTools?.pending) &&
+          current.rawTools.pending.length === 0
+        );
       };
       // This audit-only refusal permits resource cleanup only with independent idle lifecycle proof.
       // Its raw ledger stays failed; the retained record is never a Stop confirmation.
-      if (auditError !== 'original code-mode envelope is outside the supported single literal call shape'
-        || typeof record.launchId !== 'string' || !record.launchId.trim() || !state.threadId
-        || !idle() || !ownsLaunch() || Date.now() >= deadline) return unresolved(auditError);
-      const cleanup = { format: 1, ref, launchId: record.launchId, threadId: state.threadId,
-        holderPid: process.pid, appPid: child.pid, receiptFile, auditError, deadlineAt: deadline,
-        requestedAt: new Date().toISOString(), appClosed: false, holderExitRequested: false,
-        terminal: { lastTurn, busy: state.busy, activeTurns: [...state.activeTurns],
-          pendingRequests: state.pendingRequests, commands: snapshot.commands, rawTools: snapshot.rawTools } };
-      const persist = (value: unknown) => withSessionLaunch(ref, env, () => {
-        if (!ownsLaunch()) return false;
-        patchSession(ref, { state: 'failed', stopConfirmed: false, stopError: auditError, failedStopCleanup: value }, env);
-        const fd = openSync(file, 'r+');
-        try { fsyncSync(fd); } finally { closeSync(fd); }
-        return true;
-      });
+      if (
+        auditError !== 'original code-mode envelope is outside the supported single literal call shape' ||
+        typeof record.launchId !== 'string' ||
+        !record.launchId.trim() ||
+        !state.threadId ||
+        !idle() ||
+        !ownsLaunch() ||
+        Date.now() >= deadline
+      )
+        return unresolved(auditError);
+      const cleanup = {
+        format: 1,
+        ref,
+        launchId: record.launchId,
+        threadId: state.threadId,
+        holderPid: process.pid,
+        appPid: child.pid,
+        receiptFile,
+        auditError,
+        deadlineAt: deadline,
+        requestedAt: new Date().toISOString(),
+        appClosed: false,
+        holderExitRequested: false,
+        terminal: {
+          lastTurn,
+          busy: state.busy,
+          activeTurns: [...state.activeTurns],
+          pendingRequests: state.pendingRequests,
+          commands: snapshot.commands,
+          rawTools: snapshot.rawTools,
+        },
+      };
+      const persist = (value: unknown) =>
+        withSessionLaunch(ref, env, () => {
+          if (!ownsLaunch()) return false;
+          patchSession(
+            ref,
+            { state: 'failed', stopConfirmed: false, stopError: auditError, failedStopCleanup: value },
+            env,
+          );
+          const fd = openSync(file, 'r+');
+          try {
+            fsyncSync(fd);
+          } finally {
+            closeSync(fd);
+          }
+          return true;
+        });
       try {
         if (!persist(cleanup) || Date.now() >= deadline) return unresolved(auditError);
         closingApp = true;
         child.stdin.end();
-        if (!await waitUntil(() => appClose !== null)) return unresolved(auditError);
+        if (!(await waitUntil(() => appClose !== null))) return unresolved(auditError);
         await appClosed;
         if (!idle() || !ownsLaunch() || Date.now() >= deadline) return unresolved(auditError);
-        if (!persist({ ...cleanup, appClosed: true, appClose, closedAt: new Date().toISOString(), holderExitRequested: true })
-          || Date.now() >= deadline) return unresolved(auditError);
+        if (
+          !persist({
+            ...cleanup,
+            appClosed: true,
+            appClose,
+            closedAt: new Date().toISOString(),
+            holderExitRequested: true,
+          }) ||
+          Date.now() >= deadline
+        )
+          return unresolved(auditError);
       } catch (caught) {
         const error = caught as NodeJS.ErrnoException;
         receipts.fail(`failed Stop resource cleanup failed: ${error.message}`);
         log(`failed Stop resource cleanup retained holder: ${error.message}`);
         return unresolved(auditError);
       }
-      setTimeout(() => { cleanupHeld(); process.exit(1); }, 50);
-      return { ok: false, attempted: true, stopped: false, launchId: record.launchId,
-        note: auditError, receiptFile, appClosed: true, holderExitRequested: true };
+      setTimeout(() => {
+        cleanupHeld();
+        process.exit(1);
+      }, 50);
+      return {
+        ok: false,
+        attempted: true,
+        stopped: false,
+        launchId: record.launchId,
+        note: auditError,
+        receiptFile,
+        appClosed: true,
+        holderExitRequested: true,
+      };
     }
     if (unresolvedStart) return unresolved(unresolvedStart);
     if (receipts.snapshot().pending.length) {
       receipts.append('stop/waiting-commands', { itemIds: receipts.snapshot().pending });
-      if (!await waitUntil(() => !!receipts.snapshot().error || !receipts.snapshot().pending.length))
+      if (!(await waitUntil(() => !!receipts.snapshot().error || !receipts.snapshot().pending.length)))
         return unresolved('active command outcomes were not confirmed before the Stop deadline; no interrupt issued');
       if (receipts.snapshot().error) return unresolved(receipts.snapshot().error);
     }
     if (receipts.snapshot().rawTools?.pending.length) {
       receipts.append('stop/waiting-original-tools', { callIds: receipts.snapshot().rawTools!.pending });
-      if (!await waitUntil(() => !!receipts.snapshot().error || !receipts.snapshot().rawTools!.pending.length))
-        return unresolved('original selected tool receipts were not confirmed before the Stop deadline; no interrupt issued');
+      if (!(await waitUntil(() => !!receipts.snapshot().error || !receipts.snapshot().rawTools!.pending.length)))
+        return unresolved(
+          'original selected tool receipts were not confirmed before the Stop deadline; no interrupt issued',
+        );
       if (receipts.snapshot().error) return unresolved(receipts.snapshot().error);
     }
     if (Date.now() >= deadline) return unresolved('Stop deadline elapsed before interrupt');
     const turnIds = [...state.activeTurns].filter((id): id is string => typeof id === 'string' && Boolean(id.trim()));
-    await Promise.all(turnIds.map(async turnId => {
-      if (interruptedTurns.has(turnId)) return;
-      interruptedTurns.set(turnId, 'interrupt outcome pending');
-      try {
-        const answer = await rpc.request('turn/interrupt', { threadId: state.threadId, turnId }, Math.max(1, deadline - Date.now())) as CodexRpcMessage;
-        interruptedTurns.set(turnId, answer.error ? answer.error.message ?? 'interrupt refused' : null);
-        receipts.append('stop/interrupt', { turnId, error: interruptedTurns.get(turnId) });
-      } catch (caught) {
-        const error = caught as NodeJS.ErrnoException;
-        interruptedTurns.set(turnId, error.message);
-        receipts.append('stop/interrupt', { turnId, error: error.message });
-      }
-    }));
+    await Promise.all(
+      turnIds.map(async (turnId) => {
+        if (interruptedTurns.has(turnId)) return;
+        interruptedTurns.set(turnId, 'interrupt outcome pending');
+        try {
+          const answer = (await rpc.request(
+            'turn/interrupt',
+            { threadId: state.threadId, turnId },
+            Math.max(1, deadline - Date.now()),
+          )) as CodexRpcMessage;
+          interruptedTurns.set(turnId, answer.error ? (answer.error.message ?? 'interrupt refused') : null);
+          receipts.append('stop/interrupt', { turnId, error: interruptedTurns.get(turnId) });
+        } catch (caught) {
+          const error = caught as NodeJS.ErrnoException;
+          interruptedTurns.set(turnId, error.message);
+          receipts.append('stop/interrupt', { turnId, error: error.message });
+        }
+      }),
+    );
     const interruptError = [...interruptedTurns.values()].find(Boolean);
     if (interruptError) return unresolved(interruptError);
-    if (!await waitUntil(() => !!receipts.snapshot().error
-      || (!state.activeTurns.size && !receipts.snapshot().pending.length && !receipts.snapshot().rawTools?.pending.length)))
+    if (
+      !(await waitUntil(
+        () =>
+          !!receipts.snapshot().error ||
+          (!state.activeTurns.size &&
+            !receipts.snapshot().pending.length &&
+            !receipts.snapshot().rawTools?.pending.length),
+      ))
+    )
       return unresolved('terminal turn/command outcomes were not confirmed before the Stop deadline');
     if (receipts.snapshot().error) return unresolved(receipts.snapshot().error);
     if (!ownsLaunch()) return unresolved('Codex launch ownership changed during Stop');
     if (Date.now() >= deadline) return unresolved('Stop deadline elapsed before app-server finalization');
     closingApp = true;
     child.stdin.end();
-    if (!await waitUntil(() => appClose !== null)) return unresolved('app-server exit and output closure were not confirmed');
+    if (!(await waitUntil(() => appClose !== null)))
+      return unresolved('app-server exit and output closure were not confirmed');
     await appClosed;
     if (Date.now() >= deadline) return unresolved('Stop deadline elapsed before durable confirmation');
     const snapshot = receipts.snapshot();
-    if (snapshot.error || snapshot.pending.length || snapshot.rawTools?.pending.length || state.activeTurns.size || appClose!.code !== 0)
+    if (
+      snapshot.error ||
+      snapshot.pending.length ||
+      snapshot.rawTools?.pending.length ||
+      state.activeTurns.size ||
+      appClose!.code !== 0
+    )
       return unresolved(snapshot.error ?? 'app-server closure did not preserve terminal command accounting');
     if (!ownsLaunch()) return unresolved('Codex launch ownership changed before Stop confirmation');
-    if (!receipts.append('stop/confirmed', { threadId: state.threadId, launchId: record.launchId ?? null,
-      holderPid: process.pid, appPid: child.pid,
-      commands: snapshot.commands, rawTools: snapshot.rawTools, appClose, deadlineAt: deadline, originalToolReceipt: 'not synthesized' }))
+    if (
+      !receipts.append('stop/confirmed', {
+        threadId: state.threadId,
+        launchId: record.launchId ?? null,
+        holderPid: process.pid,
+        appPid: child.pid,
+        commands: snapshot.commands,
+        rawTools: snapshot.rawTools,
+        appClose,
+        deadlineAt: deadline,
+        originalToolReceipt: 'not synthesized',
+      })
+    )
       return unresolved(receipts.snapshot().error);
     if (Date.now() >= deadline) return unresolved('Stop deadline elapsed while persisting confirmation');
     if (!patchHeld(ref, { stopConfirmed: true, stopError: null }, env))
       return unresolved('Codex launch ownership changed before Stop confirmation was recorded');
-    setTimeout(() => { cleanupHeld(); process.exit(0); }, 50);
+    setTimeout(() => {
+      cleanupHeld();
+      process.exit(0);
+    }, 50);
     return { ok: true, attempted: true, stopped: true, launchId: record.launchId ?? null, receiptFile };
   }
 
-  const listenHolder = () => new Promise<void>((resolve, reject) => {
-    server!.on('error', reject);
-    server!.listen(sock, () => {
-      const entry = lstatSync(sock);
-      ownedSocket = { dev: entry.dev, ino: entry.ino };
-      try { chmodSync(sock, 0o600); } catch { /* platform without chmod on a socket */ }
-      log(`listen ${sock}`);
-      resolve();
+  const listenHolder = () =>
+    new Promise<void>((resolve, reject) => {
+      server!.on('error', reject);
+      server!.listen(sock, () => {
+        const entry = lstatSync(sock);
+        ownedSocket = { dev: entry.dev, ino: entry.ino };
+        try {
+          chmodSync(sock, 0o600);
+        } catch {
+          /* platform without chmod on a socket */
+        }
+        log(`listen ${sock}`);
+        resolve();
+      });
     });
-  });
 
   try {
-    const init = await rpc.request('initialize', codexInitParams(record, env), INIT_TIMEOUT_MS) as CodexRpcMessage;
+    const init = (await rpc.request('initialize', codexInitParams(record, env), INIT_TIMEOUT_MS)) as CodexRpcMessage;
     if (init.error) throw new Error(init.error.message ?? JSON.stringify(init.error));
     log('initialize ok');
 
     try {
-      const lim = await rpc.waitNotification('account/rateLimits/updated', () => true, limitWaitMs(env)) as CodexRpcMessage;
+      const lim = (await rpc.waitNotification(
+        'account/rateLimits/updated',
+        () => true,
+        limitWaitMs(env),
+      )) as CodexRpcMessage;
       state.rateLimits = lim.params ?? null;
     } catch {
       log('rateLimits: no notification — not a refusal');
@@ -1801,7 +2384,11 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
 
     if (record.model) {
       try {
-        const listed = await rpc.request('model/list', { includeHidden: true }, MODEL_LIST_TIMEOUT_MS) as CodexRpcMessage;
+        const listed = (await rpc.request(
+          'model/list',
+          { includeHidden: true },
+          MODEL_LIST_TIMEOUT_MS,
+        )) as CodexRpcMessage;
         const ids = listedModels(listed.result).map((m) => m.model);
         if (ids.length && !ids.includes(record.model)) {
           failHold(`model «${record.model}» is unknown to app-server (model/list)`);
@@ -1817,8 +2404,13 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
     // `bypass_hook_trust` is this request's override — the CLI flag does not reach app-server.
     const config: Record<string, unknown> = threadStartConfig(record);
     if (record.canonicalSkillsDir) {
-      const skills = await rpc.request('skills/list', { cwds: [record.cwd], forceReload: true }, NAME_SET_TIMEOUT_MS) as CodexRpcMessage;
-      if (skills.error) throw new Error(`cannot establish canonical skills: ${skills.error.message ?? 'skills/list refused'}`);
+      const skills = (await rpc.request(
+        'skills/list',
+        { cwds: [record.cwd], forceReload: true },
+        NAME_SET_TIMEOUT_MS,
+      )) as CodexRpcMessage;
+      if (skills.error)
+        throw new Error(`cannot establish canonical skills: ${skills.error.message ?? 'skills/list refused'}`);
       const suppressed = canonicalSkillOverrides(skills.result, record.canonicalSkillsDir);
       if (suppressed.length) config['skills.config'] = suppressed;
       log(`canonical skills: ${record.canonicalSkillsDir}; personal duplicates suppressed=${suppressed.length}`);
@@ -1840,45 +2432,101 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
       startParams.threadId = record.resumeThreadId;
       startParams.excludeTurns = !record.initialPrompt;
     } else if (record.addDirs?.length) startParams.runtimeWorkspaceRoots = record.addDirs;
-    const started = await rpc.request(startMethod, startParams, THREAD_START_TIMEOUT_MS) as CodexRpcMessage;
+    const started = (await rpc.request(startMethod, startParams, THREAD_START_TIMEOUT_MS)) as CodexRpcMessage;
     if (started.error) throw new Error(started.error.message ?? JSON.stringify(started.error));
     state.threadId = started.result?.thread?.id ?? started.result?.id;
-    if (typeof state.threadId !== 'string' || !/^\S+$/u.test(state.threadId)) throw new Error(`${startMethod} did not return a thread id`);
+    if (typeof state.threadId !== 'string' || !/^\S+$/u.test(state.threadId))
+      throw new Error(`${startMethod} did not return a thread id`);
     if (record.nativeAdmissionSchema === 1 && started.result?.thread?.id !== state.threadId) {
       throw new GateError(`${startMethod} did not return an owned native thread object`);
     }
     if (record.resumeThreadId && state.threadId !== record.resumeThreadId) {
       throw new Error('thread/resume returned a different thread; refusing to replace the owner');
     }
-    patchHeld(ref, { threadId: state.threadId, rolloutPath: started.result?.thread?.path ?? record.rolloutPath ?? null }, env);
+    patchHeld(
+      ref,
+      { threadId: state.threadId, rolloutPath: started.result?.thread?.path ?? record.rolloutPath ?? null },
+      env,
+    );
     let actualStore: string | null = null;
     try {
-      if (record.codexHome && appEnvironment.CODEX_HOME && realpathSync(record.codexHome) === realpathSync(appEnvironment.CODEX_HOME)) actualStore = realpathSync(appEnvironment.CODEX_HOME);
-    } catch { /* Missing actual store provenance remains unresolved; the route is unchanged. */ }
-    if (record.nativeAdmissionSchema === 1 && actualStore && appProcess && record.launchId && record.home && record.task && record.address
-      && started.result?.thread?.id === state.threadId) {
-      if (child.exitCode !== null || child.signalCode !== null) throw new GateError('Codex native API process exited before provenance publication');
-      publishCodexNativeAdmission(ref, { version: recordVersion(file), launchId: record.launchId,
-        home: record.home, task: record.task, address: record.address, nativeStore: actualStore,
-        nativeId: state.threadId, process: appProcess, method: startMethod }, env);
+      if (
+        record.codexHome &&
+        appEnvironment.CODEX_HOME &&
+        realpathSync(record.codexHome) === realpathSync(appEnvironment.CODEX_HOME)
+      )
+        actualStore = realpathSync(appEnvironment.CODEX_HOME);
+    } catch {
+      /* Missing actual store provenance remains unresolved; the route is unchanged. */
+    }
+    if (
+      record.nativeAdmissionSchema === 1 &&
+      actualStore &&
+      appProcess &&
+      record.launchId &&
+      record.home &&
+      record.task &&
+      record.address &&
+      started.result?.thread?.id === state.threadId
+    ) {
+      if (child.exitCode !== null || child.signalCode !== null)
+        throw new GateError('Codex native API process exited before provenance publication');
+      publishCodexNativeAdmission(
+        ref,
+        {
+          version: recordVersion(file),
+          launchId: record.launchId,
+          home: record.home,
+          task: record.task,
+          address: record.address,
+          nativeStore: actualStore,
+          nativeId: state.threadId,
+          process: appProcess,
+          method: startMethod,
+        },
+        env,
+      );
     } else if (record.nativeAdmissionSchema === 1) {
-      patchHeld(ref, { nativeAdmissionUnknown: { harness: 'codex', nativeId: state.threadId,
-        reason: 'owned app-server birth, actual CODEX_HOME or managed launch context is unavailable' } }, env);
+      patchHeld(
+        ref,
+        {
+          nativeAdmissionUnknown: {
+            harness: 'codex',
+            nativeId: state.threadId,
+            reason: 'owned app-server birth, actual CODEX_HOME or managed launch context is unavailable',
+          },
+        },
+        env,
+      );
       throw new GateError('Managed Codex launch cannot prove its owned native API process and actual store');
     }
     verifyThreadProfile(record, started.result, log);
-    if (startMethod === 'thread/start' && started.result?.cwd === record.cwd && path.isAbsolute(record.cwd!)
-      && rawLocalStartup)
-      receipts.context('thread/accepted', { launchId: record.launchId, threadId: state.threadId,
-        cwd: started.result!.cwd, profile: 'fixed-single-local' });
+    if (
+      startMethod === 'thread/start' &&
+      started.result?.cwd === record.cwd &&
+      path.isAbsolute(record.cwd!) &&
+      rawLocalStartup
+    )
+      receipts.context('thread/accepted', {
+        launchId: record.launchId,
+        threadId: state.threadId,
+        cwd: started.result!.cwd,
+        profile: 'fixed-single-local',
+      });
     const echoedEffort = started.result?.reasoningEffort;
-    log(echoedEffort
-      ? `${startMethod} ${state.threadId} reasoningEffort=${echoedEffort}`
-      : `${startMethod} ${state.threadId}`);
+    log(
+      echoedEffort
+        ? `${startMethod} ${state.threadId} reasoningEffort=${echoedEffort}`
+        : `${startMethod} ${state.threadId}`,
+    );
 
     const threadName = record.name || `promptobus:${record.task}:${record.address}`;
     try {
-      const named = await rpc.request('thread/name/set', { threadId: state.threadId, name: threadName }, NAME_SET_TIMEOUT_MS) as CodexRpcMessage;
+      const named = (await rpc.request(
+        'thread/name/set',
+        { threadId: state.threadId, name: threadName },
+        NAME_SET_TIMEOUT_MS,
+      )) as CodexRpcMessage;
       state.nameSet = !named.error;
       if (named.error) log(`thread/name/set: ${named.error.message ?? 'refused'} — name layer unobserved`);
     } catch (caught) {
@@ -1888,27 +2536,44 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
     }
 
     if (record.role === 'orchestrator' && !record.resumeThreadId) {
-      const injected = await rpc.request('thread/inject_items', {
-        threadId: state.threadId,
-        items: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: record.initialPrompt ?? record.prompt }] }],
-      }, THREAD_START_TIMEOUT_MS) as CodexRpcMessage;
-      if (injected.error) throw new Error(`cannot preserve original assignment: ${injected.error.message ?? 'thread/inject_items refused'}`);
+      const injected = (await rpc.request(
+        'thread/inject_items',
+        {
+          threadId: state.threadId,
+          items: [
+            {
+              type: 'message',
+              role: 'user',
+              content: [{ type: 'input_text', text: record.initialPrompt ?? record.prompt }],
+            },
+          ],
+        },
+        THREAD_START_TIMEOUT_MS,
+      )) as CodexRpcMessage;
+      if (injected.error)
+        throw new Error(
+          `cannot preserve original assignment: ${injected.error.message ?? 'thread/inject_items refused'}`,
+        );
       record.initialAssignmentInjected = true;
     }
 
-    patchHeld(ref, {
-      holderPid: process.pid,
-      appPid: child.pid,
-      rpcSocket: sock,
-      threadId: state.threadId,
-      rolloutPath: started.result?.thread?.path ?? record.rolloutPath ?? null,
-      initialAssignmentInjected: record.initialAssignmentInjected === true,
-      nameSet: state.nameSet,
-      rateLimits: state.rateLimits,
-      methodsCalled,
-      state: 'starting',
-      busy: true,
-    }, env);
+    patchHeld(
+      ref,
+      {
+        holderPid: process.pid,
+        appPid: child.pid,
+        rpcSocket: sock,
+        threadId: state.threadId,
+        rolloutPath: started.result?.thread?.path ?? record.rolloutPath ?? null,
+        initialAssignmentInjected: record.initialAssignmentInjected === true,
+        nameSet: state.nameSet,
+        rateLimits: state.rateLimits,
+        methodsCalled,
+        state: 'starting',
+        busy: true,
+      },
+      env,
+    );
 
     await listenHolder();
     if (firstTurnBinding) {
@@ -1918,17 +2583,24 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
       log('bus owner bound; starting first turn');
     }
 
-    const firstPrompt = record.initialAssignmentInjected && !record.resumeThreadId
-      ? 'Begin the original assignment already recorded in this conversation. Read the mailbox before doing its work and follow its approval boundaries.'
-      : record.resumeThreadId && record.initialPrompt ? recoveryPrompt(record, started.result) : record.prompt;
+    const firstPrompt =
+      record.initialAssignmentInjected && !record.resumeThreadId
+        ? 'Begin the original assignment already recorded in this conversation. Read the mailbox before doing its work and follow its approval boundaries.'
+        : record.resumeThreadId && record.initialPrompt
+          ? recoveryPrompt(record, started.result)
+          : record.prompt;
     const firstRequestAt = Date.now();
     // Both roles use turn/start so bus tools stay on the participant thread; read-only is the
     // sandbox, and effort rides on thread/start config and here.
-    const first = await requestTurn('turn/start', {
-      threadId: state.threadId,
-      ...(record.effort ? { effort: record.effort } : {}),
-      input: [{ type: 'text', text: firstPrompt }],
-    }, TURN_STARTED_TIMEOUT_MS);
+    const first = await requestTurn(
+      'turn/start',
+      {
+        threadId: state.threadId,
+        ...(record.effort ? { effort: record.effort } : {}),
+        input: [{ type: 'text', text: firstPrompt }],
+      },
+      TURN_STARTED_TIMEOUT_MS,
+    );
     if (first.error) throw new Error(first.error.message ?? JSON.stringify(first.error));
     state.currentTurnId = first.result?.turn?.id ?? first.result?.id ?? state.currentTurnId;
     state.busy = true;
@@ -1937,7 +2609,10 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
     await new Promise<void>((resolve, reject) => {
       const waiter = {
         pred: () => state.turnStarted,
-        resolve: () => { clearTimeout(timer); resolve(); },
+        resolve: () => {
+          clearTimeout(timer);
+          resolve();
+        },
       };
       const timer = setTimeout(() => {
         waiters.delete(waiter);
@@ -1951,20 +2626,24 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
       }
     });
 
-    patchHeld(ref, {
-      // Not a literal: turn/started and turn/completed can arrive in one stdout
-      // chunk, and the completed handler has then already written busy: false.
-      busy: state.busy,
-      threadId: state.threadId,
-      holderPid: process.pid,
-      appPid: child.pid,
-      rpcSocket: sock,
-      nameSet: state.nameSet,
-      turns: state.turns,
-      rateLimits: state.rateLimits,
-      methodsCalled,
-      error: null,
-    }, env);
+    patchHeld(
+      ref,
+      {
+        // Not a literal: turn/started and turn/completed can arrive in one stdout
+        // chunk, and the completed handler has then already written busy: false.
+        busy: state.busy,
+        threadId: state.threadId,
+        holderPid: process.pid,
+        appPid: child.pid,
+        rpcSocket: sock,
+        nameSet: state.nameSet,
+        turns: state.turns,
+        rateLimits: state.rateLimits,
+        methodsCalled,
+        error: null,
+      },
+      env,
+    );
     log('alive');
   } catch (caught) {
     const err = caught as NodeJS.ErrnoException;

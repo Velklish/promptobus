@@ -46,7 +46,10 @@ const results = [];
 // incomplete summary would read as complete.
 let finished = false;
 let finishedAt = 0;
-process.on('beforeExit', () => { finished = true; finishedAt = Date.now(); });
+process.on('beforeExit', () => {
+  finished = true;
+  finishedAt = Date.now();
+});
 
 // A natural finish this long after the last verdict means a timer or handle held the file;
 // the runner lists such files in its summary.

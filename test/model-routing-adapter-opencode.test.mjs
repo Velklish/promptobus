@@ -10,7 +10,9 @@ import { fileURLToPath } from 'node:url';
 import Ajv2020 from 'ajv/dist/2020.js';
 
 import {
-  OPENCODE_WINDOW_LENGTH_SEC, OPENCODE_WINDOW_SHARES, opencodeAvailability,
+  OPENCODE_WINDOW_LENGTH_SEC,
+  OPENCODE_WINDOW_SHARES,
+  opencodeAvailability,
 } from '../lib/model-routing/adapter-opencode.js';
 import { snapshotEntry } from '../lib/model-routing/cache.js';
 import { mergeRouting } from '../lib/model-routing/catalog.js';
@@ -34,14 +36,17 @@ function statsDoc(rows) {
       return {
         model: { providerID: id.slice(0, slash), id: id.slice(slash + 1), variant: variant ?? 'default' },
         tokens: {
-          input: tokens, output: 0, reasoning: 0, cache: { read: 0, write: 0 },
+          input: tokens,
+          output: 0,
+          reasoning: 0,
+          cache: { read: 0, write: 0 },
         },
       };
     }),
   });
 }
 
-function captureOf({ models, session, weekly, account }) {
+function captureOf({ models, session, weekly, _account }) {
   return async (_bin, argv) => {
     const key = argv.join(' ');
     if (key === '--version') return { status: 0, stdout: 'opencode v2.0.20\n' };
@@ -148,12 +153,14 @@ test('unset allowance keeps the windows and omits the used percentage', async ()
     warnings: [],
     overlays: [],
     snapshot: { takenAt: STAMP, ageSec: 0, source: 'probe', harnesses: [] },
-    harnesses: [{
-      harness: 'opencode',
-      state: 'available',
-      tier: null,
-      windows: [session],
-    }],
+    harnesses: [
+      {
+        harness: 'opencode',
+        state: 'available',
+        tier: null,
+        windows: [session],
+      },
+    ],
   });
   assert.match(text, /percentage unset/);
   assert.match(text, /local-estimate/);
@@ -193,10 +200,12 @@ test('a stats parse failure is probe_failed and omits the windows', async () => 
 
 test('a named stats row with a non-numeric token total is not a zero window', async () => {
   const body = JSON.stringify({
-    models: [{
-      model: { providerID: 'opencode-go', id: 'minimax-m3' },
-      tokens: { input: '100000', output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-    }],
+    models: [
+      {
+        model: { providerID: 'opencode-go', id: 'minimax-m3' },
+        tokens: { input: '100000', output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      },
+    ],
   });
   const verdict = await opencodeAvailability({
     capture: async (_bin, argv) => {
@@ -269,17 +278,25 @@ test('a second probe whose stats body is not JSON keeps the earlier percentage',
     }
     return { status: 1, stdout: '' };
   };
-  const adapterFor = () => opencodeAvailability({
-    capture,
-    accountOf: async () => ({ allowance: { monthlyTokens: MONTHLY } }),
-  });
+  const adapterFor = () =>
+    opencodeAvailability({
+      capture,
+      accountOf: async () => ({ allowance: { monthlyTokens: MONTHLY } }),
+    });
   const first = await preflight({
-    host, harnesses: ['opencode'], adapterFor, budgetMs: 5000,
+    host,
+    harnesses: ['opencode'],
+    adapterFor,
+    budgetMs: 5000,
   });
   assert.equal(first.harnesses.opencode.windows.find((w) => w.id.startsWith('5h:')).usedPercent, 50);
   bad = true;
   const second = await preflight({
-    host, harnesses: ['opencode'], adapterFor, refresh: true, budgetMs: 5000,
+    host,
+    harnesses: ['opencode'],
+    adapterFor,
+    refresh: true,
+    budgetMs: 5000,
   });
   assert.equal(second.harnesses.opencode.state, 'unknown');
   assert.equal(second.harnesses.opencode.reason, 'probe_failed');
@@ -298,9 +315,7 @@ test('a second probe whose models call exits non-zero keeps the earlier percenta
     const key = argv.join(' ');
     if (key === '--version') return { status: 0, stdout: 'opencode v2.0.20\n' };
     if (key === 'models') {
-      return bad
-        ? { status: 1, stdout: '' }
-        : { status: 0, stdout: 'opencode-go/minimax-m3\n' };
+      return bad ? { status: 1, stdout: '' } : { status: 0, stdout: 'opencode-go/minimax-m3\n' };
     }
     if (key === 'stats --days 0 --models --json') {
       return { status: 0, stdout: statsDoc([['opencode-go/minimax-m3', 100_000]]) };
@@ -310,17 +325,25 @@ test('a second probe whose models call exits non-zero keeps the earlier percenta
     }
     return { status: 1, stdout: '' };
   };
-  const adapterFor = () => opencodeAvailability({
-    capture,
-    accountOf: async () => ({ allowance: { monthlyTokens: MONTHLY } }),
-  });
+  const adapterFor = () =>
+    opencodeAvailability({
+      capture,
+      accountOf: async () => ({ allowance: { monthlyTokens: MONTHLY } }),
+    });
   const first = await preflight({
-    host, harnesses: ['opencode'], adapterFor, budgetMs: 5000,
+    host,
+    harnesses: ['opencode'],
+    adapterFor,
+    budgetMs: 5000,
   });
   assert.equal(first.harnesses.opencode.windows.find((w) => w.id.startsWith('5h:')).usedPercent, 50);
   bad = true;
   const second = await preflight({
-    host, harnesses: ['opencode'], adapterFor, refresh: true, budgetMs: 5000,
+    host,
+    harnesses: ['opencode'],
+    adapterFor,
+    refresh: true,
+    budgetMs: 5000,
   });
   assert.equal(second.harnesses.opencode.state, 'unknown');
   assert.equal(second.harnesses.opencode.reason, 'probe_failed');
@@ -394,7 +417,10 @@ function decide(flags, constraints = {}) {
   const catalog = {
     schemaVersion: 2,
     updated: STAMP,
-    tuples: [tuple('opencode-minimax-m3', 'opencode-go/minimax-m3'), tuple('opencode-beam-free', 'opencode-go/beam-free')],
+    tuples: [
+      tuple('opencode-minimax-m3', 'opencode-go/minimax-m3'),
+      tuple('opencode-beam-free', 'opencode-go/beam-free'),
+    ],
   };
   const policy = mergeRouting({ canonical: catalog, now: NOW });
   const snapshot = {
@@ -407,25 +433,29 @@ function decide(flags, constraints = {}) {
         message: 'local estimate',
         checkedAt: STAMP,
         source: 'probe',
-        models: [
-          { model: 'opencode-go/minimax-m3' },
-          { model: 'opencode-go/beam-free', flags },
+        models: [{ model: 'opencode-go/minimax-m3' }, { model: 'opencode-go/beam-free', flags }],
+        windows: [
+          {
+            id: '5h:opencode-go/minimax-m3',
+            kind: 'session',
+            lengthSec: 18000,
+            usedPercent: 50,
+            estimate: 'local-estimate',
+            scope: { model: 'opencode-go/minimax-m3', models: ['opencode-go/minimax-m3'] },
+            resetAt: null,
+            source: 'probe',
+          },
         ],
-        windows: [{
-          id: '5h:opencode-go/minimax-m3',
-          kind: 'session',
-          lengthSec: 18000,
-          usedPercent: 50,
-          estimate: 'local-estimate',
-          scope: { model: 'opencode-go/minimax-m3', models: ['opencode-go/minimax-m3'] },
-          resetAt: null,
-          source: 'probe',
-        }],
       },
     },
   };
   return resolve({
-    role: 'worker', strategy: 'balanced', constraints, policy, snapshot, now: NOW,
+    role: 'worker',
+    strategy: 'balanced',
+    constraints,
+    policy,
+    snapshot,
+    now: NOW,
   });
 }
 
@@ -474,28 +504,32 @@ test('balance does not pick opencode-minimax-m3 over a paced harness', () => {
     harnesses: {
       opencode: harnessEntry({
         models: [{ model: 'opencode-go/minimax-m3' }],
-        windows: [{
-          id: '5h:opencode-go/minimax-m3',
-          kind: 'session',
-          lengthSec: 18000,
-          usedPercent: 5,
-          estimate: 'local-estimate',
-          resetAt: null,
-          scope: { model: 'opencode-go/minimax-m3', models: ['opencode-go/minimax-m3'] },
-          source: 'probe',
-        }],
+        windows: [
+          {
+            id: '5h:opencode-go/minimax-m3',
+            kind: 'session',
+            lengthSec: 18000,
+            usedPercent: 5,
+            estimate: 'local-estimate',
+            resetAt: null,
+            scope: { model: 'opencode-go/minimax-m3', models: ['opencode-go/minimax-m3'] },
+            source: 'probe',
+          },
+        ],
       }),
       claude: harnessEntry({
         models: [{ model: 'claude-paced' }],
-        windows: [{
-          id: '5h',
-          kind: 'session',
-          lengthSec: 18000,
-          usedPercent: 40,
-          resetAt: '2026-10-29T05:00:00.000Z',
-          scope: null,
-          source: 'probe',
-        }],
+        windows: [
+          {
+            id: '5h',
+            kind: 'session',
+            lengthSec: 18000,
+            usedPercent: 40,
+            resetAt: '2026-10-29T05:00:00.000Z',
+            scope: null,
+            source: 'probe',
+          },
+        ],
       }),
     },
   };
@@ -504,7 +538,12 @@ test('balance does not pick opencode-minimax-m3 over a paced harness', () => {
     balance: 'promptobus models strategy --set balance',
   };
   const decision = resolve({
-    role: 'worker', strategy: 'balance', policy, snapshot, now: NOW, strategyCommands,
+    role: 'worker',
+    strategy: 'balance',
+    policy,
+    snapshot,
+    now: NOW,
+    strategyCommands,
   });
   const open = decision.candidates.find((row) => row.tupleId === 'opencode-minimax-m3');
   assert.equal(open.pace.note, 'no-pace');
@@ -522,16 +561,20 @@ test('balance does not pick opencode-minimax-m3 over a paced harness', () => {
         ...snapshot.harnesses,
         opencode: harnessEntry({
           models: [{ model: 'opencode-go/minimax-m3' }],
-          windows: [{
-            ...snapshot.harnesses.opencode.windows[0],
-            usedPercent: 96,
-          }],
+          windows: [
+            {
+              ...snapshot.harnesses.opencode.windows[0],
+              usedPercent: 96,
+            },
+          ],
         }),
       },
     },
   });
-  assert.equal(spent.candidates.find((row) => row.tupleId === 'opencode-minimax-m3').excluded.code,
-    'window-nearly-spent');
+  assert.equal(
+    spent.candidates.find((row) => row.tupleId === 'opencode-minimax-m3').excluded.code,
+    'window-nearly-spent',
+  );
   assert.equal(spent.chosen.tupleId, 'claude-paced');
 });
 
@@ -546,45 +589,54 @@ test('a lower local-estimate percentage raises remaining and does not raise near
     economy: 'promptobus models strategy --set economy',
     balance: 'promptobus models strategy --set balance',
   };
-  const at = (usedPercent) => resolve({
-    role: 'worker',
-    strategy: 'quality',
-    policy,
-    strategyCommands,
-    now: NOW,
-    snapshot: {
-      schemaVersion: 2,
-      takenAt: STAMP,
-      harnesses: {
-        opencode: harnessEntry({
-          models: [{ model: 'opencode-go/minimax-m3' }],
-          windows: [{
-            id: '5h:opencode-go/minimax-m3',
-            kind: 'session',
-            lengthSec: 18000,
-            usedPercent,
-            estimate: 'local-estimate',
-            resetAt: null,
-            scope: { model: 'opencode-go/minimax-m3', models: ['opencode-go/minimax-m3'] },
-            source: 'probe',
-          }],
-        }),
+  const at = (usedPercent) =>
+    resolve({
+      role: 'worker',
+      strategy: 'quality',
+      policy,
+      strategyCommands,
+      now: NOW,
+      snapshot: {
+        schemaVersion: 2,
+        takenAt: STAMP,
+        harnesses: {
+          opencode: harnessEntry({
+            models: [{ model: 'opencode-go/minimax-m3' }],
+            windows: [
+              {
+                id: '5h:opencode-go/minimax-m3',
+                kind: 'session',
+                lengthSec: 18000,
+                usedPercent,
+                estimate: 'local-estimate',
+                resetAt: null,
+                scope: { model: 'opencode-go/minimax-m3', models: ['opencode-go/minimax-m3'] },
+                source: 'probe',
+              },
+            ],
+          }),
+        },
       },
-    },
-  });
-  const remaining = (usedPercent) => at(usedPercent).candidates
-    .find((row) => row.tupleId === 'opencode-minimax-m3').score.components.remaining;
+    });
+  const remaining = (usedPercent) =>
+    at(usedPercent).candidates.find((row) => row.tupleId === 'opencode-minimax-m3').score.components.remaining;
   assert.ok(remaining(10) > remaining(40));
   const short = at(85);
   assert.equal(short.chosen.tupleId, 'opencode-minimax-m3');
-  assert.equal(short.warnings.some((warning) => warning.code === 'near-limit'), false);
+  assert.equal(
+    short.warnings.some((warning) => warning.code === 'near-limit'),
+    false,
+  );
 });
 
 test('allowance and denySuffixes are accepted only on opencode', () => {
-  assert.deepEqual(checkOverlayShape({
-    schemaVersion: 2,
-    account: { opencode: { allowance: { monthlyTokens: 50000000 }, denySuffixes: ['-preview'] } },
-  }), []);
+  assert.deepEqual(
+    checkOverlayShape({
+      schemaVersion: 2,
+      account: { opencode: { allowance: { monthlyTokens: 50000000 }, denySuffixes: ['-preview'] } },
+    }),
+    [],
+  );
   const refused = checkOverlayShape({
     schemaVersion: 2,
     account: { claude: { allowance: { monthlyTokens: 1 } } },

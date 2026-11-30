@@ -14,9 +14,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(here, '..');
 const SRC = path.join(ROOT, 'src');
 
-const stripComments = (text) => text
-  .replace(/\/\*[\s\S]*?\*\//g, '')
-  .replace(/(^|[^:'"\\])\/\/[^\n]*/g, '$1');
+const stripComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"\\])\/\/[^\n]*/g, '$1');
 
 function tsFiles(dir, out = []) {
   for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -84,8 +82,9 @@ const CONTOUR = {
 
 test('the standalone host source does not contain another workplace layout', () => {
   const standaloneSrc = readFileSync(path.join(SRC, 'standalone.ts'), 'utf8');
-  const forbidden = [CONTOUR.pkg, CONTOUR.layout, CONTOUR.env, CONTOUR.memory, CONTOUR.gitlab]
-    .filter((n) => standaloneSrc.includes(n));
+  const forbidden = [CONTOUR.pkg, CONTOUR.layout, CONTOUR.env, CONTOUR.memory, CONTOUR.gitlab].filter((n) =>
+    standaloneSrc.includes(n),
+  );
   assert.deepEqual(forbidden, []);
 });
 
@@ -102,13 +101,14 @@ test('src and its own suite have no names of another contour', () => {
     const text = readFileSync(file, 'utf8');
     for (const needle of needles) {
       // Global skill discovery is Codex's own layout, not a workspace consumer dependency.
-      const codexSkills = needle === CONTOUR.layout && (
-        file === path.join(ROOT, 'test', 'harness-codex.mjs')
-        || file === path.join(ROOT, 'test', 'lead.test.mjs')
-        || file === path.join(ROOT, 'test', 'native-participant-context.test.mjs')
-        || file === path.join(codexReplay, 'participant-config.md')
-        || file === path.join(codexReplay, 'replay-participant.mjs')
-        || /[/\\]fixtures[/\\]codex-app-server[/\\][^/\\]+[/\\](?:CanonicalSkills|ReviewerReadRoots)-/.test(file));
+      const codexSkills =
+        needle === CONTOUR.layout &&
+        (file === path.join(ROOT, 'test', 'harness-codex.mjs') ||
+          file === path.join(ROOT, 'test', 'lead.test.mjs') ||
+          file === path.join(ROOT, 'test', 'native-participant-context.test.mjs') ||
+          file === path.join(codexReplay, 'participant-config.md') ||
+          file === path.join(codexReplay, 'replay-participant.mjs') ||
+          /[/\\]fixtures[/\\]codex-app-server[/\\][^/\\]+[/\\](?:CanonicalSkills|ReviewerReadRoots)-/.test(file));
       if (codexSkills) continue;
       if (text.includes(needle)) hits.push(`${path.relative(ROOT, file)}: ${needle}`);
     }

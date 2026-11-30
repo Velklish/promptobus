@@ -21,10 +21,18 @@ export interface LockHolder {
  * that can outlive the directory is one that died mid-write. */
 export function lockHolder(lock: string): LockHolder | null {
   let raw;
-  try { raw = readFileSync(path.join(lock, 'owner'), 'utf8').trim(); } catch { return null; }
+  try {
+    raw = readFileSync(path.join(lock, 'owner'), 'utf8').trim();
+  } catch {
+    return null;
+  }
   if (!raw) return null;
   let parsed: unknown = null;
-  try { parsed = JSON.parse(raw); } catch { /* not JSON — a former-CLI lock */ }
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    /* not JSON — a former-CLI lock */
+  }
   // The object check is not a formality: a bare pid of the former format is
   // valid JSON, and `JSON.parse('999999')` yields a number with no `pid` field.
   if (parsed && typeof parsed === 'object') return parsed as LockHolder;
@@ -35,30 +43,54 @@ export function lockHolder(lock: string): LockHolder | null {
  * reclamation; an old read alone cannot license renaming a replacement directory. */
 export function dropDeadLock(lock: string): boolean {
   let generation;
-  try { generation = statSync(lock, { bigint: true }); } catch { return false; }
+  try {
+    generation = statSync(lock, { bigint: true });
+  } catch {
+    return false;
+  }
   const held = lockHolder(lock);
   if (!held?.pid || pidAlive(held.pid)) return false;
   const claim = path.join(lock, '.reclaim');
-  try { mkdirSync(claim); } catch (e) {
+  try {
+    mkdirSync(claim);
+  } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code === 'EEXIST' || code === 'ENOENT') return false;
     throw e;
   }
   let claimed;
-  try { claimed = statSync(claim, { bigint: true }); } catch (e) {
+  try {
+    claimed = statSync(claim, { bigint: true });
+  } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw e;
   }
   try {
     const current = statSync(lock, { bigint: true });
     const owner = lockHolder(lock);
-    if (current.dev !== generation.dev || current.ino !== generation.ino
-      || JSON.stringify(owner) !== JSON.stringify(held) || !owner?.pid || pidAlive(owner.pid)) return false;
-    writeFileSync(path.join(claim, 'owner'), `${JSON.stringify({
-      pid: process.pid, session: null, since: new Date().toISOString(), nonce: randomUUID(),
-    })}\n`);
+    if (
+      current.dev !== generation.dev ||
+      current.ino !== generation.ino ||
+      JSON.stringify(owner) !== JSON.stringify(held) ||
+      !owner?.pid ||
+      pidAlive(owner.pid)
+    )
+      return false;
+    writeFileSync(
+      path.join(claim, 'owner'),
+      `${JSON.stringify({
+        pid: process.pid,
+        session: null,
+        since: new Date().toISOString(),
+        nonce: randomUUID(),
+      })}\n`,
+    );
     const tomb = `${lock}.dead.${process.pid}.${randomUUID()}`;
-    try { renameSync(lock, tomb); } catch { return false; }
+    try {
+      renameSync(lock, tomb);
+    } catch {
+      return false;
+    }
     rmSync(tomb, { recursive: true, force: true });
     return true;
   } catch (e) {
@@ -72,11 +104,16 @@ export function dropDeadLock(lock: string): boolean {
     let currentClaim;
     try {
       const parent = statSync(lock, { bigint: true });
-      if (parent.dev === generation.dev && parent.ino === generation.ino
-        && JSON.stringify(lockHolder(lock)) === JSON.stringify(held)) {
+      if (
+        parent.dev === generation.dev &&
+        parent.ino === generation.ino &&
+        JSON.stringify(lockHolder(lock)) === JSON.stringify(held)
+      ) {
         currentClaim = statSync(claim, { bigint: true });
       }
-    } catch { /* already removed with the tomb or released by a replacement holder */ }
+    } catch {
+      /* already removed with the tomb or released by a replacement holder */
+    }
     if (currentClaim?.dev === claimed.dev && currentClaim.ino === claimed.ino) {
       rmSync(claim, { recursive: true, force: true });
     }
@@ -85,14 +122,20 @@ export function dropDeadLock(lock: string): boolean {
 
 function reclamationRefusal(lock: string): Error | null {
   const claim = path.join(lock, '.reclaim');
-  try { statSync(claim); } catch { return null; }
+  try {
+    statSync(claim);
+  } catch {
+    return null;
+  }
   const held = lockHolder(claim);
   if (held?.pid && pidAlive(held.pid)) {
     return new Error(`lock ${lock} has a live reclamation holder pid ${held.pid}; retry after it finishes`);
   }
   const quoted = `'${claim.replaceAll("'", "'\\''")}'`;
-  return new Error(`lock ${lock} has an interrupted reclamation claim${held?.pid ? ` pid ${held.pid}` : ' with no owner'}; `
-    + `automatic removal is refused. After verifying the lock owner and reclaimer have exited, remove only this claim: rm -r -- ${quoted}`);
+  return new Error(
+    `lock ${lock} has an interrupted reclamation claim${held?.pid ? ` pid ${held.pid}` : ' with no owner'}; ` +
+      `automatic removal is refused. After verifying the lock owner and reclaimer have exited, remove only this claim: rm -r -- ${quoted}`,
+  );
 }
 
 /** How the lock answers its two lawful refusals. The words are the caller's business. */
@@ -126,16 +169,25 @@ let synchronousAuthority: (() => void) | null = null;
 export function withSynchronousAuthority<T>(authorize: () => void, fn: () => T): T {
   const previous = synchronousAuthority;
   synchronousAuthority = authorize;
-  try { authorize(); return fn(); } finally { synchronousAuthority = previous; }
+  try {
+    authorize();
+    return fn();
+  } finally {
+    synchronousAuthority = previous;
+  }
 }
 
-export function requireSynchronousAuthority(): void { synchronousAuthority?.(); }
+export function requireSynchronousAuthority(): void {
+  synchronousAuthority?.();
+}
 
 // Waiting this one out synchronously would block the very loop that has to release it.
 // That is a caller mistake — a design with no lawful case — not a busy lock.
 function selfAsyncError(lock: string): Error {
-  return new Error(`lock ${lock} is held by an asynchronous holder in this process: a synchronous `
-    + 'wait would block the loop that must release it, so there is nothing to wait for');
+  return new Error(
+    `lock ${lock} is held by an asynchronous holder in this process: a synchronous ` +
+      'wait would block the loop that must release it, so there is nothing to wait for',
+  );
 }
 
 // One attempt at the directory: its nonce — it is ours, `null` — a live holder has it. A
@@ -145,9 +197,15 @@ function tryGrabDirLock(lock: string, session: string | null, onMissing: () => E
     try {
       mkdirSync(lock);
       const nonce = randomUUID();
-      writeFileSync(path.join(lock, 'owner'), `${JSON.stringify({
-        pid: process.pid, session, since: new Date().toISOString(), nonce,
-      })}\n`);
+      writeFileSync(
+        path.join(lock, 'owner'),
+        `${JSON.stringify({
+          pid: process.pid,
+          session,
+          since: new Date().toISOString(),
+          nonce,
+        })}\n`,
+      );
       return nonce;
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
@@ -161,9 +219,10 @@ function tryGrabDirLock(lock: string, session: string | null, onMissing: () => E
 
 // The wait, for a caller that has nothing else to do while it waits: a live holder is sat
 // out for `waitMs` and then refused in the caller's words.
-function grabDirLock(lock: string, {
-  waitMs = LOCK_WAIT_MS, retryMs = LOCK_RETRY_MS, session = null, onMissing, onBusy,
-}: DirLockOptions): string {
+function grabDirLock(
+  lock: string,
+  { waitMs = LOCK_WAIT_MS, retryMs = LOCK_RETRY_MS, session = null, onMissing, onBusy }: DirLockOptions,
+): string {
   const started = Date.now();
   const deadline = started + (synchronousAuthority ? 0 : waitMs);
   for (;;) {
@@ -176,16 +235,19 @@ function grabDirLock(lock: string, {
 
 // The same wait for a caller that is already asynchronous. `sleepSync` here would freeze
 // the loop of THIS process for the whole of a foreign hold — the send waits, not the loop.
-async function grabDirLockAsync(lock: string, {
-  waitMs = LOCK_WAIT_MS, retryMs = LOCK_RETRY_MS, session = null, onMissing, onBusy,
-}: DirLockOptions): Promise<string> {
+async function grabDirLockAsync(
+  lock: string,
+  { waitMs = LOCK_WAIT_MS, retryMs = LOCK_RETRY_MS, session = null, onMissing, onBusy }: DirLockOptions,
+): Promise<string> {
   const started = Date.now();
   const deadline = started + waitMs;
   for (;;) {
     const nonce = tryGrabDirLock(lock, session, onMissing);
     if (nonce) return nonce;
     if (Date.now() >= deadline) throw reclamationRefusal(lock) ?? onBusy(lockHolder(lock), Date.now() - started);
-    await new Promise((resolve) => { setTimeout(resolve, retryMs); });
+    await new Promise((resolve) => {
+      setTimeout(resolve, retryMs);
+    });
   }
 }
 
@@ -203,7 +265,8 @@ export function releaseDirLock(lock: string, nonce: string, required = false): v
 export function withDirLock<T>(lock: string, fn: () => T, options: DirLockOptions): T {
   if (heldSync.has(lock)) {
     if (options.requireRelease) throw new Error(`Cannot attest release of nested lock ${lock}`);
-    requireSynchronousAuthority(); return fn();
+    requireSynchronousAuthority();
+    return fn();
   }
   if (heldAsync.has(lock)) throw (options.onSelfAsync ?? selfAsyncError)(lock);
   const nonce = grabDirLock(lock, options);
@@ -233,7 +296,10 @@ async function underDirLock<T>(lock: string, fn: () => Promise<T>, options: DirL
 export function withDirLockAsync<T>(lock: string, fn: () => Promise<T>, options: DirLockOptions): Promise<T> {
   const previous = asyncQueue.get(lock) ?? Promise.resolve();
   const run = previous.then(() => underDirLock(lock, fn, options));
-  const settled = run.then(() => {}, () => {});
+  const settled = run.then(
+    () => {},
+    () => {},
+  );
   asyncQueue.set(lock, settled);
   // The tail is dropped once it is the one that settled: otherwise the map keeps an entry
   // per lock path for the life of the process.

@@ -16,8 +16,8 @@ function parse(argv) {
   let resolveFrom = null;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === '--checkout') checkout = path.resolve(argv[i += 1] ?? '');
-    else if (arg === '--resolve-from') resolveFrom = path.resolve(argv[i += 1] ?? '');
+    if (arg === '--checkout') checkout = path.resolve(argv[(i += 1)] ?? '');
+    else if (arg === '--resolve-from') resolveFrom = path.resolve(argv[(i += 1)] ?? '');
     else {
       say(`✖ unknown argument ${arg}`);
       process.exit(2);
@@ -276,15 +276,9 @@ function walk(cNode, iNode, at, cRoot, iRoot, seen, tag) {
     found.push(...walk(c.items, i.items, `${at}/0`, cRoot, iRoot, seen, `${tag}/items`));
   }
   if (isObject(c.additionalProperties) && isObject(i.additionalProperties)) {
-    found.push(...walk(
-      c.additionalProperties,
-      i.additionalProperties,
-      `${at}/*`,
-      cRoot,
-      iRoot,
-      seen,
-      `${tag}/additional`,
-    ));
+    found.push(
+      ...walk(c.additionalProperties, i.additionalProperties, `${at}/*`, cRoot, iRoot, seen, `${tag}/additional`),
+    );
   }
 
   if (Array.isArray(c.oneOf)) {
@@ -307,7 +301,9 @@ function walk(cNode, iNode, at, cRoot, iRoot, seen, tag) {
 function recordNames(root) {
   const dir = path.join(root, 'schemas', 'v1');
   if (!existsSync(dir)) return [];
-  return readdirSync(dir).filter((name) => name.endsWith('-record.schema.json')).sort();
+  return readdirSync(dir)
+    .filter((name) => name.endsWith('-record.schema.json'))
+    .sort();
 }
 
 function readSchema(file) {

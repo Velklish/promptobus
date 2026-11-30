@@ -1,5 +1,14 @@
 import path from 'node:path';
-import { ATTACHMENT_CONTRACT, GATE_LINE_COUNTS, GATE_LINE_VERIFICATION, GATE_RECORD_SCHEMA, GATE_RECORD_STEM, HANDOVER_RECORD_SCHEMA, HANDOVER_RECORD_STEM, RESULT_BODY_MAX } from '../handoff.js';
+import {
+  ATTACHMENT_CONTRACT,
+  GATE_LINE_COUNTS,
+  GATE_LINE_VERIFICATION,
+  GATE_RECORD_SCHEMA,
+  GATE_RECORD_STEM,
+  HANDOVER_RECORD_SCHEMA,
+  HANDOVER_RECORD_STEM,
+  RESULT_BODY_MAX,
+} from '../handoff.js';
 
 export interface ParticipantTools {
   promptobus_send: string;
@@ -13,7 +22,8 @@ interface MailInstructions {
   answerArrival?: string;
 }
 const nativeSend = (type: string, body: string) => `{to:"orchestrator", type:"${type}", body:"${body}"}`;
-const nativeMailbox = "The postcard names each message's sender, type and size, never its text: fetch the mailbox — it lists the headers and marks them read — and ask a body by its message id.";
+const nativeMailbox =
+  "The postcard names each message's sender, type and size, never its text: fetch the mailbox — it lists the headers and marks them read — and ask a body by its message id.";
 interface ParticipantBindings extends MailInstructions {
   tools: ParticipantTools;
   memory: string;
@@ -112,7 +122,13 @@ export interface ReporterInstructionInput {
   root: string;
   rules: readonly string[];
   bindings: {
-    tools: { promptobus_send: string; promptobus_task: string; promptobus_digest: string; promptobus_status: string; promptobus_ask: string };
+    tools: {
+      promptobus_send: string;
+      promptobus_task: string;
+      promptobus_digest: string;
+      promptobus_status: string;
+      promptobus_ask: string;
+    };
     contacts: string;
     answerChannel: string;
     journalSources: string;
@@ -186,7 +202,9 @@ A result opens with four lines, in this order, and nothing above them:
 - **Open** — what is left unclosed and where you worked around a problem. This line matters most.
 - **Decide** — what needs a decision from the orchestrator, or "nothing".
 
-${bindings.evidenceInstructions ?? `The whole body is at most ${RESULT_BODY_MAX} characters. Everything that does not fit — evidence, measurements, the reasoning behind decisions you took yourself — goes into a file sent first with artifactPath as its own type=artifact message. Read the landed filename from the immediate bus reply to your own \`${bus('promptobus_send')}\` call for that artifact — not from the path you passed and not from the orchestrator — and, without ending the turn, put that returned name in the result header's last line before sending the result. The bound is measured, not chosen: headers of this shape run 1000 to 2100 characters, a result body on this bus runs to a median of 5254, and the orchestrator reads every one of them in sequence to find those four facts.
+${
+  bindings.evidenceInstructions ??
+  `The whole body is at most ${RESULT_BODY_MAX} characters. Everything that does not fit — evidence, measurements, the reasoning behind decisions you took yourself — goes into a file sent first with artifactPath as its own type=artifact message. Read the landed filename from the immediate bus reply to your own \`${bus('promptobus_send')}\` call for that artifact — not from the path you passed and not from the orchestrator — and, without ending the turn, put that returned name in the result header's last line before sending the result. The bound is measured, not chosen: headers of this shape run 1000 to 2100 characters, a result body on this bus runs to a median of 5254, and the orchestrator reads every one of them in sequence to find those four facts.
 
 ${ATTACHMENT_CONTRACT} So everything you attached as an artifact before \`review\` ran, the reviewer sees in its subject as a list — evidence you attached is evidence it has, and re-sending a file because a report said it saw none costs a round for nothing. What stays outside that list is what you never attached: a probe you only retell is not on record.
 
@@ -200,10 +218,21 @@ The gate record says WHAT you ran; it does not say why that run means anything. 
 4. **Every red you call environmental, flaky or pre-existing**, each with the assertion in full, the same verdict run on the base commit, and the symmetric difference of the failure sets. Red on your branch and green on base is your own change.
 5. **Every gate command you did NOT run**, each with its reason — the machine half of the \`not run, because …\` line.
 
-**A check you leave out is not a check you passed.** Every one of the five is required, and the only way past one is its own \`notRun\` branch naming why it was impossible here. A check honestly declared impossible passes; the form has that branch precisely so it never rewards an invented number. The bus checks the SHAPE of what you send against the schema and refuses a record that does not match it. It does not run these checks for you and does not grade them — running them is yours, judging them is the reviewer's, and the reviewer reads the record against the tree.`}${bindings.operationalRules}`;
+**A check you leave out is not a check you passed.** Every one of the five is required, and the only way past one is its own \`notRun\` branch naming why it was impossible here. A check honestly declared impossible passes; the form has that branch precisely so it never rewards an invented number. The bus checks the SHAPE of what you send against the schema and refuses a record that does not match it. It does not run these checks for you and does not grade them — running them is yours, judging them is the reviewer's, and the reviewer reads the record against the tree.`
+}${bindings.operationalRules}`;
 }
 
-export function renderTeamleadInstructions({ rootTask, childTask, address, rootAddress, root, brief, siblings, rules, bindings }: TeamleadInstructionInput) {
+export function renderTeamleadInstructions({
+  rootTask,
+  childTask,
+  address,
+  rootAddress,
+  root,
+  brief,
+  siblings,
+  rules,
+  bindings,
+}: TeamleadInstructionInput) {
   const bus = (name: keyof typeof bindings.tools) => bindings.tools[name];
   const rootMailbox = bindings.secondaryMailbox;
   return `You are ${address}, the orchestrator of child task ${childTask} under root task ${rootTask}.
@@ -231,7 +260,18 @@ ${bindings.memory}
 ${bindings.lease}`;
 }
 
-export function renderReviewerInstructions({ taskId, nsPath, repoDir, address, stepName, rules, reviewSubject, instructionsSection, procedureText, bindings }: ReviewerInstructionInput) {
+export function renderReviewerInstructions({
+  taskId,
+  nsPath,
+  repoDir,
+  address,
+  stepName,
+  rules,
+  reviewSubject,
+  instructionsSection,
+  procedureText,
+  bindings,
+}: ReviewerInstructionInput) {
   const bus = (name: keyof typeof bindings.tools) => bindings.tools[name];
   const mcpBoundary = bindings.mcpBoundary;
   const reviewerCommands = bindings.reviewerCommands;
@@ -249,8 +289,11 @@ ${instructionsSection}## Isolation — hold it yourself
 - ${reviewerCommands.isolation} Edit nothing — produce findings, the author fixes them.
 - Mechanical checks (build, analyzer, tests) are unavailable to you — do not invent their result, say in the report that they were not run.
 - You never measure, so the bus's machine lease is not yours to take: a participant holding it is no reason for you to wait.
-${bindings.evidenceInstructions ?? `- The author's gate run reaches you as a record, not as a sentence — the files are named in the review subject above, and their shape is \`${GATE_RECORD_SCHEMA}\` in the promptobus package. Compare a record's \`tree\` with the worktree HEAD named above. The same sha with \`dirty: false\` and \`exit: 0\` — the claim is evidence about the COMMIT at that sha, and about nothing else: uncommitted changes and untracked files of the subject are outside it, and the subject line above says when that is the case here. Another sha, a dirty tree, a non-zero exit, or no record at all — it is not evidence about this tree: name which of the four it was and carry on with the review, do not refuse over it. What the record cannot do is prove the run happened — an author can write \`exit: 0\` beside the right sha having run nothing, and only a re-run on that sha by someone allowed to run catches that. ${GATE_LINE_COUNTS} ${GATE_LINE_VERIFICATION}
-- **The author's pre-handover checks reach you the same way** — a second record, named in the review subject above, shaped by \`${HANDOVER_RECORD_SCHEMA}\` in the promptobus package. The gate record says what was run; this one says why that run means anything: the difference of verdict NAMES against the base commit, the mutation probe with the line it broke and the names it reddened, \`git status --porcelain\` at both ends of that probe, every red called environmental with its run on the base commit, and every gate that was not run with its reason. You produce no such record of your own — ${reviewerCommands.record} — and you do not repeat these checks by hand. What you do is read it: a check the author declared \`notRun\` was not performed, a check missing from the record was not even declared, and neither reads as a pass. Name them in the report the way you name a missing gate record, and go on with the review. A performed \`mutationProbe\` carries \`coverage.establishes\` and \`coverage.doesNotEstablish\`. Name a performed probe that lacks them. Do not read \`reddened\` as proof of what \`doesNotEstablish\` names. \`notRun\` is not that boundary.`}
+${
+  bindings.evidenceInstructions ??
+  `- The author's gate run reaches you as a record, not as a sentence — the files are named in the review subject above, and their shape is \`${GATE_RECORD_SCHEMA}\` in the promptobus package. Compare a record's \`tree\` with the worktree HEAD named above. The same sha with \`dirty: false\` and \`exit: 0\` — the claim is evidence about the COMMIT at that sha, and about nothing else: uncommitted changes and untracked files of the subject are outside it, and the subject line above says when that is the case here. Another sha, a dirty tree, a non-zero exit, or no record at all — it is not evidence about this tree: name which of the four it was and carry on with the review, do not refuse over it. What the record cannot do is prove the run happened — an author can write \`exit: 0\` beside the right sha having run nothing, and only a re-run on that sha by someone allowed to run catches that. ${GATE_LINE_COUNTS} ${GATE_LINE_VERIFICATION}
+- **The author's pre-handover checks reach you the same way** — a second record, named in the review subject above, shaped by \`${HANDOVER_RECORD_SCHEMA}\` in the promptobus package. The gate record says what was run; this one says why that run means anything: the difference of verdict NAMES against the base commit, the mutation probe with the line it broke and the names it reddened, \`git status --porcelain\` at both ends of that probe, every red called environmental with its run on the base commit, and every gate that was not run with its reason. You produce no such record of your own — ${reviewerCommands.record} — and you do not repeat these checks by hand. What you do is read it: a check the author declared \`notRun\` was not performed, a check missing from the record was not even declared, and neither reads as a pass. Name them in the report the way you name a missing gate record, and go on with the review. A performed \`mutationProbe\` carries \`coverage.establishes\` and \`coverage.doesNotEstablish\`. Name a performed probe that lacks them. Do not read \`reddened\` as proof of what \`doesNotEstablish\` names. \`notRun\` is not that boundary.`
+}
 - ${mcpBoundary} ${bindings.externalReads} Do not create, change, delete or publish anything: not a comment on a merge request or a card, not a thread, not a dashboard, not an annotation, not a test case, ${checkpoint ? 'not an external artifact' : 'not an artifact'}, not a fact in team memory. The report leaves by one channel — a message to the orchestrator; everything you would want to write somewhere, write into it.
 - The subject is only changed and new code, not the legacy around it.
 
@@ -291,7 +334,18 @@ ${bindings.wait} ${bindings.mailbox ?? nativeMailbox}
 6. ${bindings.close}${bindings.operationalRules}`;
 }
 
-export function renderApproverInstructions({ taskId, nsPath, address, stepName, reviewAddr, rules, mcpBoundary = null, brief = null, instructionsSection, bindings }: ApproverInstructionInput) {
+export function renderApproverInstructions({
+  taskId,
+  nsPath,
+  address,
+  stepName,
+  reviewAddr,
+  rules,
+  mcpBoundary = null,
+  brief = null,
+  instructionsSection,
+  bindings,
+}: ApproverInstructionInput) {
   const bus = (name: keyof typeof bindings.tools) => bindings.tools[name];
   const mcpGuard = mcpBoundary ? `\n## MCP boundary\n\n${mcpBoundary}\n` : '';
   return `You are the ${stepName} approver of task ${taskId}. Repository ${nsPath}. ${bindings.workspace} You accept one piece after the preceding participant ${reviewAddr} and the owner sent type=result messages — the bus records those facts only; this package does not judge their content.
@@ -340,13 +394,16 @@ A result opens with four lines, in this order:
 - **Open** — what is left unclosed and where you worked around a problem.
 - **Decide** — what needs a decision from the orchestrator, or "nothing".
 
-${bindings.evidenceInstructions ?? `The whole body is at most ${RESULT_BODY_MAX} characters. Overflow travels as an artifact sent before the result, with the landed filename read from the immediate bus reply to your own ${bus('promptobus_send')} call.
+${
+  bindings.evidenceInstructions ??
+  `The whole body is at most ${RESULT_BODY_MAX} characters. Overflow travels as an artifact sent before the result, with the landed filename read from the immediate bus reply to your own ${bus('promptobus_send')} call.
 
 You may **cite** a landed artifact filename sent by another participant — the usual case is the worker's gate record in the **Gate** line, the one whose \`tree\` field matches the commit you accept. Refusal remains only for a name nobody sent; \`message.artifact\` binds only to your own send. Your own overflow and gate record still go out as type=artifact from your hand; read those landed names from your own send replies.
 
 ${ATTACHMENT_CONTRACT} So everything you attached as an artifact before a review of this hand-off runs, that reviewer sees in its subject as a list — name, type and time. A file you only retell is not on that list.
 
-Your gate run travels as JSON to \`${GATE_RECORD_SCHEMA}\` — one entry per gate command — and is sent BEFORE the result as type=artifact. Request the file stem \`gates-<your approver slug>.json\`. The bus checks the record against that schema at send and refuses an invalid one, naming the faults by field. ${GATE_LINE_COUNTS} ${GATE_LINE_VERIFICATION}`}`;
+Your gate run travels as JSON to \`${GATE_RECORD_SCHEMA}\` — one entry per gate command — and is sent BEFORE the result as type=artifact. Request the file stem \`gates-<your approver slug>.json\`. The bus checks the record against that schema at send and refuses an invalid one, naming the faults by field. ${GATE_LINE_COUNTS} ${GATE_LINE_VERIFICATION}`
+}`;
 }
 
 export const reporterAnswerStyle = `Word that answer so the person can read it with the queue closed. Name a task by its number and its title, never by the number alone: the title goes with the first mention in a message, in every heading and in every table row; later mentions in the same paragraph may use the number alone. Use no term or abbreviation you introduced yourself (a worker slug, "piece", a review code). A participant address and a review code never reach the person without a plain description of the work. A definition new to the person is used only after they confirm it.`;
@@ -382,7 +439,10 @@ ${bindings.delivery} finish the turn when waiting for a worker or an answer. Kee
 ${bindings.operationalRules}`;
 }
 
-export function renderReviewProcedure(skill: { dir: string; shared?: string | null } | null, reviewerCommands: ReviewerInstructionInput['bindings']['reviewerCommands']) {
+export function renderReviewProcedure(
+  skill: { dir: string; shared?: string | null } | null,
+  reviewerCommands: ReviewerInstructionInput['bindings']['reviewerCommands'],
+) {
   if (skill) {
     return `Do not invent a review procedure: read ${path.join(skill.dir, 'SKILL.md')} and follow it in "report only" mode — do not fix findings and do not offer "I will fix it". Skill materials sit next to it${skill.shared ? `, shared standards are in ${skill.shared}` : ''}; resolve relative paths in the skill text from its directory. Skip steps that need a write, ${reviewerCommands.procedureSkip}, or an unavailable MCP server, and list what you skipped in the report.`;
   }

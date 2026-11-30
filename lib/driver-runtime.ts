@@ -1,9 +1,24 @@
 import { createRegistry, driverFor, openParticipant } from '../dist/index.js';
-import type { Driver, Registry, LaunchPlan, SpawnContext, WakeProbe, ParticipantV1, PromptobusHost, HostToolBin, StepKind, HostMcpTool, StalledParticipant, DriverDenyTool } from '../dist/index.js';
+import type {
+  Driver,
+  Registry,
+  LaunchPlan,
+  SpawnContext,
+  WakeProbe,
+  ParticipantV1,
+  PromptobusHost,
+  HostToolBin,
+  StepKind,
+  HostMcpTool,
+  StalledParticipant,
+  DriverDenyTool,
+} from '../dist/index.js';
 import type { RoutingAdapter } from './model-routing/adapter-common.js';
 
 export interface ManagedServiceLaunch {
-  launchId: string; clientId: string; credentialFile: string;
+  launchId: string;
+  clientId: string;
+  credentialFile: string;
   beforeStart(record: string): Promise<void>;
   realize(nativeId: string): Promise<void>;
   revoke(): Promise<void>;
@@ -24,10 +39,30 @@ export interface LibLaunchPlan extends LaunchPlan {
   configDir?: string;
   prepareMcpRoot?: () => void;
 }
-export interface LibPrepareContext extends Pick<SpawnContext,
-  'ref' | 'address' | 'task' | 'mcp' | 'prompt' | 'cwd' | 'role' | 'model' | 'effort' | 'permissionMode' |
-  'addDirs' | 'readFiles' | 'readSkillDirs' | 'skillsRoot' | 'selectedContext' | 'pluginDir' | 'mcpConfigPath' |
-  'settingsPath' | 'guardCommand' | 'extraSettings' | 'env'> {
+export interface LibPrepareContext extends Pick<
+  SpawnContext,
+  | 'ref'
+  | 'address'
+  | 'task'
+  | 'mcp'
+  | 'prompt'
+  | 'cwd'
+  | 'role'
+  | 'model'
+  | 'effort'
+  | 'permissionMode'
+  | 'addDirs'
+  | 'readFiles'
+  | 'readSkillDirs'
+  | 'skillsRoot'
+  | 'selectedContext'
+  | 'pluginDir'
+  | 'mcpConfigPath'
+  | 'settingsPath'
+  | 'guardCommand'
+  | 'extraSettings'
+  | 'env'
+> {
   denyTools?: readonly DriverDenyTool[] | null;
   model: string;
   mcpConfigPath: string;
@@ -67,33 +102,87 @@ export interface LibStall extends Pick<StalledParticipant, 'kind' | 'address' | 
   statusCommand?: string;
 }
 export interface LibMcpServer {
-  command?: string; args?: string[]; env?: NodeJS.ProcessEnv; type?: string; url?: string;
-  headers?: Record<string, string>; http_headers?: Record<string, string>;
-  bearer_token_env_var?: string; env_http_headers?: Record<string, string>; oauth?: false;
+  command?: string;
+  args?: string[];
+  env?: NodeJS.ProcessEnv;
+  type?: string;
+  url?: string;
+  headers?: Record<string, string>;
+  http_headers?: Record<string, string>;
+  bearer_token_env_var?: string;
+  env_http_headers?: Record<string, string>;
+  oauth?: false;
   disabled_tools?: string[];
   [key: string]: unknown;
 }
-export interface LibMcpConfig { mcpServers: Record<string, LibMcpServer> }
-export interface LibDriver extends Omit<Driver,
-  'availability' | 'prepare' | 'spawn' | 'checkWake' | 'saidLiftoff' | 'sessionEnv' | 'stallRoute' |
-  'registerWake' | 'bindHandshake' | 'optionRefusal' | 'sweepParticipant' | 'normalizeTool' | 'resumeState' | 'refuseForeignProjectLayer' | 'shadowedUserServers'> {
+export interface LibMcpConfig {
+  mcpServers: Record<string, LibMcpServer>;
+}
+export interface LibDriver extends Omit<
+  Driver,
+  | 'availability'
+  | 'prepare'
+  | 'spawn'
+  | 'checkWake'
+  | 'saidLiftoff'
+  | 'sessionEnv'
+  | 'stallRoute'
+  | 'registerWake'
+  | 'bindHandshake'
+  | 'optionRefusal'
+  | 'sweepParticipant'
+  | 'normalizeTool'
+  | 'resumeState'
+  | 'refuseForeignProjectLayer'
+  | 'shadowedUserServers'
+> {
   readonly availability?: RoutingAdapter;
   replaceMcpServers?(plan: LibLaunchPlan, servers: Record<string, LibMcpServer>): void;
-  resumeState?(ref: string, context: Parameters<NonNullable<Driver['resumeState']>>[1]): { threadId?: string | null; sandbox?: string };
+  resumeState?(
+    ref: string,
+    context: Parameters<NonNullable<Driver['resumeState']>>[1],
+  ): { threadId?: string | null; sandbox?: string };
   normalizeTool?(tool: LibToolBin, context?: { env?: NodeJS.ProcessEnv }): LibToolBin;
-  refuseForeignProjectLayer?(lookupDir: string, writtenDir: string, tool?: LibToolBin | null, guardCommand?: string | null, projectGuardCommand?: string | null): void;
+  refuseForeignProjectLayer?(
+    lookupDir: string,
+    writtenDir: string,
+    tool?: LibToolBin | null,
+    guardCommand?: string | null,
+    projectGuardCommand?: string | null,
+  ): void;
   prepare?: (context: LibPrepareContext) => LibLaunchPlan;
   spawn?: (plan: LibLaunchPlan, runtime: LibSpawnContext) => Promise<LibSpawnResult>;
   saidLiftoff?: (result: LibSpawnResult & { name: string }) => void;
   checkWake?: (env?: NodeJS.ProcessEnv) => WakeProbe | Promise<WakeProbe>;
   sessionEnv: (base?: NodeJS.ProcessEnv, extra?: NodeJS.ProcessEnv) => NodeJS.ProcessEnv;
   stallRoute?(stall: LibStall, id: string | null, ref: string | null): string;
-  registerWake?(home: string, task: string, address: string, env?: NodeJS.ProcessEnv, session?: string | null, origin?: 'join'): unknown;
-  bindHandshake?(home: string, task: string, address: string, env?: NodeJS.ProcessEnv, session?: string | null, origin?: 'join'): unknown;
-  optionRefusal: (options: { effort?: string | null; statusCommand?: string | null }, tool: LibToolBin) => string | null;
+  registerWake?(
+    home: string,
+    task: string,
+    address: string,
+    env?: NodeJS.ProcessEnv,
+    session?: string | null,
+    origin?: 'join',
+  ): unknown;
+  bindHandshake?(
+    home: string,
+    task: string,
+    address: string,
+    env?: NodeJS.ProcessEnv,
+    session?: string | null,
+    origin?: 'join',
+  ): unknown;
+  optionRefusal: (
+    options: { effort?: string | null; statusCommand?: string | null },
+    tool: LibToolBin,
+  ) => string | null;
   shadowedUserServers: (names: string[]) => string[];
-  sweepParticipant?(participant: ParticipantV1, taskId: string, env?: NodeJS.ProcessEnv,
-    context?: { home: string; task: string; taskLocked?: true }): unknown;
+  sweepParticipant?(
+    participant: ParticipantV1,
+    taskId: string,
+    env?: NodeJS.ProcessEnv,
+    context?: { home: string; task: string; taskLocked?: true },
+  ): unknown;
   mcpDenyTools?(tools: readonly HostMcpTool[]): DriverDenyTool[];
 }
 export interface LibRegistry extends Omit<Registry, 'drivers'> {
@@ -101,8 +190,10 @@ export interface LibRegistry extends Omit<Registry, 'drivers'> {
 }
 
 // Core invokes these four operations; its required data fields retain their public contracts.
-export type CoreDriverPort = Pick<Driver,
-  'id' | 'capabilities' | 'options' | 'phrases' | 'inspect' | 'stop' | 'activate' | 'awaitsUser'>;
+export type CoreDriverPort = Pick<
+  Driver,
+  'id' | 'capabilities' | 'options' | 'phrases' | 'inspect' | 'stop' | 'activate' | 'awaitsUser'
+>;
 export interface CoreRegistryPort extends Omit<Registry, 'drivers'> {
   readonly drivers: Readonly<Record<string, CoreDriverPort>>;
 }
@@ -115,8 +206,12 @@ export function coreRegistry(registry: LibRegistry): CoreRegistryPort {
   const checked: CoreRegistryPort = registry;
   return checked;
 }
-export function createLibRegistry({ drivers, fallback }: {
-  drivers: Record<string, LibDriver>; fallback?: string | null;
+export function createLibRegistry({
+  drivers,
+  fallback,
+}: {
+  drivers: Record<string, LibDriver>;
+  fallback?: string | null;
 }): LibRegistry {
   const checked: Record<string, CoreDriverPort> = drivers;
   const registry: CoreRegistryPort = createRegistry({ drivers: checked, fallback });
@@ -128,11 +223,20 @@ export function libDriverFor(registry: LibRegistry, harness: string | null | und
   // Core returns an unchanged member of this private registry (src/driver.ts, driverFor).
   return driver as LibDriver;
 }
-export function libOpenParticipant(home: string, task: string, participant: ParticipantV1,
-  registry: LibRegistry, options?: Parameters<typeof openParticipant>[4]):
-  Omit<ReturnType<typeof openParticipant>, 'driver'> & { driver: LibDriver } {
-  const opened: Omit<ReturnType<typeof openParticipant>, 'driver'> & { driver: CoreDriverPort }
-    = openParticipant(home, task, participant, coreRegistry(registry), options);
+export function libOpenParticipant(
+  home: string,
+  task: string,
+  participant: ParticipantV1,
+  registry: LibRegistry,
+  options?: Parameters<typeof openParticipant>[4],
+): Omit<ReturnType<typeof openParticipant>, 'driver'> & { driver: LibDriver } {
+  const opened: Omit<ReturnType<typeof openParticipant>, 'driver'> & { driver: CoreDriverPort } = openParticipant(
+    home,
+    task,
+    participant,
+    coreRegistry(registry),
+    options,
+  );
   // openParticipant returns the registry driver without replacing it (src/driver.ts).
   return opened as Omit<ReturnType<typeof openParticipant>, 'driver'> & { driver: LibDriver };
 }
@@ -140,7 +244,7 @@ export function libOpenParticipant(home: string, task: string, participant: Part
 export function replaceLaunchMcpConfig(plan: LibLaunchPlan, config: unknown): void {
   plan.mcpConfig = config;
   if (!plan.mcpConfigPath) return;
-  const file = plan.files.find(entry => entry.path === plan.mcpConfigPath);
+  const file = plan.files.find((entry) => entry.path === plan.mcpConfigPath);
   if (!file) throw new Error('The launch plan has no file for its MCP configuration');
   file.text = `${JSON.stringify(config, null, 2)}\n`;
 }

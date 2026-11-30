@@ -36,7 +36,12 @@
 // live in [sock-prefixes.mjs](sock-prefixes.mjs) and this file.
 import os from 'node:os';
 import {
-  RUN_OWNER_FILE, SOCK_PREFIXES, runOwnerIsLive, socketDirIsLive, sweepPreviousRuns, sweptLine,
+  RUN_OWNER_FILE,
+  SOCK_PREFIXES,
+  runOwnerIsLive,
+  socketDirIsLive,
+  sweepPreviousRuns,
+  sweptLine,
 } from '../scripts/canary-runs.mjs';
 
 // The sweep summary line goes through this module in transit, rather
@@ -95,21 +100,45 @@ export const SUITE_PREFIXES = [
   // per-harness one would have to be added again for every driver that gains an
   // adapter, and the sweep does not care which harness left the directory.
   'promptobus-adapter-',
-  'participant-context-', 'participant-mcp-policy-', 'promptobus-native-context-',
-  'promptobus-admission-', 'promptobus-lifecycle-closure-', 'promptobus-lifecycle-', 'promptobus-close-repeat-',
-  'review-file-swap-', 'pb-git-metadata-', 'promptobus-turn-reservation-', 'promptobus-lock-',
-  'promptobus-approver-', 'promptobus-auth-', 'promptobus-lead-', 'promptobus-review-files-',
+  'participant-context-',
+  'participant-mcp-policy-',
+  'promptobus-native-context-',
+  'promptobus-admission-',
+  'promptobus-lifecycle-closure-',
+  'promptobus-lifecycle-',
+  'promptobus-close-repeat-',
+  'review-file-swap-',
+  'pb-git-metadata-',
+  'promptobus-turn-reservation-',
+  'promptobus-lock-',
+  'promptobus-approver-',
+  'promptobus-auth-',
+  'promptobus-lead-',
+  'promptobus-review-files-',
   'promptobus-release-fixture-',
   // Three prefixes without the package name, and they stay as the files spell
   // them: `hooks.test.mjs` and `install.test.mjs` write `pb-`, and renaming
   // their literals to match the list would be an edit in someone else's file
   // for the sweep's convenience. Each is specific enough not to catch a
   // stranger in a shared `$TMPDIR`; `pb-hooks-` covers `pb-hooks-home-`.
-  'pb-home-', 'pb-hooks-', 'pb-install-', 'pb-bb-native-', 'pb-direct-receipt-',
-  'pb-message-order-', 'pb-native-message-order-', 'pb-legacy-feedback-alias-',
-  'pb-bb-root-command-', 'pb-bb-root-new-owner-', 'pb-bb-root-owner-',
-  'pb-codex-cleanup-policy-', 'pb-kernel-read-shapes-', 'pb-observer-trace-', 'pb-lead-generation-',
-  'pb-native-alias-', 'pb-native-retirement-', 'pb-managed-path-',
+  'pb-home-',
+  'pb-hooks-',
+  'pb-install-',
+  'pb-bb-native-',
+  'pb-direct-receipt-',
+  'pb-message-order-',
+  'pb-native-message-order-',
+  'pb-legacy-feedback-alias-',
+  'pb-bb-root-command-',
+  'pb-bb-root-new-owner-',
+  'pb-bb-root-owner-',
+  'pb-codex-cleanup-policy-',
+  'pb-kernel-read-shapes-',
+  'pb-observer-trace-',
+  'pb-lead-generation-',
+  'pb-native-alias-',
+  'pb-native-retirement-',
+  'pb-managed-path-',
   // As `mutation-probe.test.mjs` spells it, for the reason the three above are kept:
   // the sweep does not care about the name, and a rename would be an edit for its convenience.
   'mutation-probe-',
@@ -117,33 +146,74 @@ export const SUITE_PREFIXES = [
   'schema-skew-',
   // docs-links.test.mjs packs a throwaway package under this prefix.
   'docs-links-pack-',
-  'promptobus-abandon-', 'promptobus-ambient-', 'promptobus-ask-', 'promptobus-codex-', 'promptobus-contact-list-',
-  'promptobus-copy-', 'promptobus-cursor-', 'promptobus-digest-', 'promptobus-driver-', 'promptobus-report-',
-  'promptobus-e2e-', 'promptobus-governance-routes-', 'promptobus-harness-', 'promptobus-home-',
-  'promptobus-host-', 'promptobus-lease-', 'promptobus-link-',
-  'promptobus-mcp-', 'promptobus-membership-', 'promptobus-owner-gate-', 'promptobus-package-',
-  'promptobus-pack-isolation-', 'promptobus-pack-output-',
-  'promptobus-shared-service-', 'promptobus-root-admission-', 'promptobus-root-claim-peer-', 'promptobus-service-lock-',
-  'promptobus-service-operation-locks-', 'promptobus-service-operation-',
-  'promptobus-managed-native-', 'promptobus-default-owner-', 'promptobus-native-start-', 'promptobus-root-profile-',
-  'promptobus-claude-genesis-', 'promptobus-launch-cleanup-', 'promptobus-native-api-refusal-',
-  'promptobus-native-provenance-', 'promptobus-managed-roles-', 'promptobus-managed-store-genesis-',
-  'promptobus-native-admission-', 'promptobus-managed-transition-', 'promptobus-native-resume-',
-  'promptobus-bb-successor-', 'promptobus-root-process-', 'promptobus-service-stores-',
-  'promptobus-standalone-root-', 'promptobus-owner-recovery-',
+  'promptobus-abandon-',
+  'promptobus-ambient-',
+  'promptobus-ask-',
+  'promptobus-codex-',
+  'promptobus-contact-list-',
+  'promptobus-copy-',
+  'promptobus-cursor-',
+  'promptobus-digest-',
+  'promptobus-driver-',
+  'promptobus-report-',
+  'promptobus-e2e-',
+  'promptobus-governance-routes-',
+  'promptobus-harness-',
+  'promptobus-home-',
+  'promptobus-host-',
+  'promptobus-lease-',
+  'promptobus-link-',
+  'promptobus-mcp-',
+  'promptobus-membership-',
+  'promptobus-owner-gate-',
+  'promptobus-package-',
+  'promptobus-pack-isolation-',
+  'promptobus-pack-output-',
+  'promptobus-shared-service-',
+  'promptobus-root-admission-',
+  'promptobus-root-claim-peer-',
+  'promptobus-service-lock-',
+  'promptobus-service-operation-locks-',
+  'promptobus-service-operation-',
+  'promptobus-managed-native-',
+  'promptobus-default-owner-',
+  'promptobus-native-start-',
+  'promptobus-root-profile-',
+  'promptobus-claude-genesis-',
+  'promptobus-launch-cleanup-',
+  'promptobus-native-api-refusal-',
+  'promptobus-native-provenance-',
+  'promptobus-managed-roles-',
+  'promptobus-managed-store-genesis-',
+  'promptobus-native-admission-',
+  'promptobus-managed-transition-',
+  'promptobus-native-resume-',
+  'promptobus-bb-successor-',
+  'promptobus-root-process-',
+  'promptobus-service-stores-',
+  'promptobus-standalone-root-',
+  'promptobus-owner-recovery-',
   'promptobus-shared-warden-',
-  'promptobus-project-hooks-', 'promptobus-promptobus', 'promptobus-races-', 'promptobus-repo-path-', 'promptobus-retirement-',
+  'promptobus-project-hooks-',
+  'promptobus-promptobus',
+  'promptobus-races-',
+  'promptobus-repo-path-',
+  'promptobus-retirement-',
   // Covers the `-a-`/`-b-` pair of host.test.mjs too: an entry sweeps everything
   // that starts with it.
   'promptobus-routing-',
   'promptobus-runner-',
-  'promptobus-send-', 'promptobus-stop-', 'promptobus-store-', 'promptobus-sweep-',
+  'promptobus-send-',
+  'promptobus-stop-',
+  'promptobus-store-',
+  'promptobus-sweep-',
   'promptobus-stub-replacement-',
   // Covers the five sandboxes of model-routing-telemetry.test.mjs: one
   // workspace per case, and an entry sweeps everything that starts with it.
   'promptobus-telemetry-',
   'promptobus-test-',
-  'promptobus-v1-', 'promptobus-wt-',
+  'promptobus-v1-',
+  'promptobus-wt-',
 ];
 
 /**
@@ -159,27 +229,45 @@ export const SUITE_PREFIXES = [
  * `refused`: sweep here is hygiene, not a gate, and the suite must
  * not go red because of it.
  */
-export function sweepTestSandboxes(dir = os.tmpdir(), {
-  now = Date.now(), current = null, refused = [], isLive = null, held = [],
-} = {}) {
+export function sweepTestSandboxes(
+  dir = os.tmpdir(),
+  { now = Date.now(), current = null, refused = [], isLive = null, held = [] } = {},
+) {
   const swept = [];
   for (const prefix of SUITE_PREFIXES) {
-    swept.push(...sweepPreviousRuns(dir, {
-      keep: 0, prefix, current, now, refused, isLive, held,
-    }));
+    swept.push(
+      ...sweepPreviousRuns(dir, {
+        keep: 0,
+        prefix,
+        current,
+        now,
+        refused,
+        isLive,
+        held,
+      }),
+    );
   }
   return swept.sort();
 }
 
 /** Sweep stale unix-socket directories without deleting a live listener. */
-export function sweepTestSockets(dir = '/tmp', {
-  now = Date.now(), current = null, refused = [], isLive = socketDirIsLive, held = [],
-} = {}) {
+export function sweepTestSockets(
+  dir = '/tmp',
+  { now = Date.now(), current = null, refused = [], isLive = socketDirIsLive, held = [] } = {},
+) {
   const swept = [];
   for (const prefix of SOCK_PREFIXES) {
-    swept.push(...sweepPreviousRuns(dir, {
-      keep: 0, prefix, current, now, refused, isLive, held,
-    }));
+    swept.push(
+      ...sweepPreviousRuns(dir, {
+        keep: 0,
+        prefix,
+        current,
+        now,
+        refused,
+        isLive,
+        held,
+      }),
+    );
   }
   return swept.sort();
 }

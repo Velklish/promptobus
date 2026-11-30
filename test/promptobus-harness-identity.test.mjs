@@ -23,10 +23,13 @@ const dismissHref = pathToFileURL(path.join(here, '..', 'lib', 'dismiss.js')).hr
 writeFileSync(path.join(ROOT, 'AGENTS.md'), '# stand\n');
 writeHostConfig(ROOT);
 
-const DROP = [...new Set(Object.values(REGISTRY.drivers).flatMap((driver) => [
-  driver?.options?.identityVar,
-  driver?.options?.mcpIdentity?.recordVar,
-]).filter((name) => typeof name === 'string'))];
+const DROP = [
+  ...new Set(
+    Object.values(REGISTRY.drivers)
+      .flatMap((driver) => [driver?.options?.identityVar, driver?.options?.mcpIdentity?.recordVar])
+      .filter((name) => typeof name === 'string'),
+  ),
+];
 
 const HARNESSES = ['claude', 'cursor', 'codex'];
 
@@ -121,7 +124,9 @@ function startMcp(env) {
   let buf = '';
   let seq = 0;
   child.stderr.setEncoding('utf8');
-  child.stderr.on('data', (chunk) => { stderr += chunk; });
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk;
+  });
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', (chunk) => {
     buf += chunk;
@@ -132,7 +137,11 @@ function startMcp(env) {
       buf = buf.slice(nl + 1);
       if (!line) continue;
       let msg;
-      try { msg = JSON.parse(line); } catch { continue; }
+      try {
+        msg = JSON.parse(line);
+      } catch {
+        continue;
+      }
       const resolve = pending.get(msg.id);
       if (resolve) {
         pending.delete(msg.id);
@@ -148,18 +157,28 @@ function startMcp(env) {
         pending.delete(id);
         reject(new Error(`no response to ${method}\n${stderr.slice(-800)}`));
       }, 20000);
-      pending.set(id, (message) => { clearTimeout(timer); resolve(message); });
+      pending.set(id, (message) => {
+        clearTimeout(timer);
+        resolve(message);
+      });
     });
     write({ jsonrpc: '2.0', id, method, params });
     return answer;
   };
   const notify = (method, params) => write({ jsonrpc: '2.0', method, params });
-  const stop = () => new Promise((resolve) => {
-    const timer = setTimeout(() => { child.kill('SIGKILL'); resolve(); }, 2000);
-    child.once('exit', () => { clearTimeout(timer); resolve(); });
-    child.stdin.end();
-    child.kill();
-  });
+  const stop = () =>
+    new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        child.kill('SIGKILL');
+        resolve();
+      }, 2000);
+      child.once('exit', () => {
+        clearTimeout(timer);
+        resolve();
+      });
+      child.stdin.end();
+      child.kill();
+    });
   return { call, notify, stop };
 }
 
@@ -181,9 +200,11 @@ async function mailbox(env, task, args) {
 {
   const bare = nodeEval(isolated({ PB_TASK: 'none-t20260925-178900' }), CREATE);
   const said = bare.status === 0 ? lastJson(bare.stdout) : null;
-  check(': a child whose environment names no harness records no owner',
+  check(
+    ': a child whose environment names no harness records no owner',
     said?.owner === null && said?.candidates?.length === 0,
-    combined(bare));
+    combined(bare),
+  );
 }
 
 for (const harness of HARNESSES) {
@@ -197,44 +218,53 @@ for (const harness of HARNESSES) {
 
   const made = nodeEval({ ...ownerEnv, PB_TASK: main }, CREATE);
   const recorded = made.status === 0 ? lastJson(made.stdout) : null;
-  check(`: lone ${harness} identity is the only candidate and the recorded owner`,
-    recorded?.owner === owner
-      && recorded.candidates.length === 1
-      && recorded.candidates[0].harness === harness
-      && recorded.candidates[0].variable === variable
-      && recorded.candidates[0].id === owner,
-    combined(made));
+  check(
+    `: lone ${harness} identity is the only candidate and the recorded owner`,
+    recorded?.owner === owner &&
+      recorded.candidates.length === 1 &&
+      recorded.candidates[0].harness === harness &&
+      recorded.candidates[0].variable === variable &&
+      recorded.candidates[0].id === owner,
+    combined(made),
+  );
   nodeEval({ ...ownerEnv, PB_TASK: claimId }, CREATE);
 
   const status = cliStatus(ownerEnv, main);
   const statusText = combined(status);
-  check(`: status under a lone ${harness} identity prints that owner`,
-    status.status === 0
-      && statusText.includes(`owner ${owner}`)
-      && !/looking at a foreign run/.test(statusText),
-    statusText);
+  check(
+    `: status under a lone ${harness} identity prints that owner`,
+    status.status === 0 && statusText.includes(`owner ${owner}`) && !/looking at a foreign run/.test(statusText),
+    statusText,
+  );
   const foreignStatus = cliStatus(foreignEnv, main);
   const foreignStatusText = combined(foreignStatus);
-  check(`: status under a foreign ${harness} identity warns that this session is looking at a foreign run`,
+  check(
+    `: status under a foreign ${harness} identity warns that this session is looking at a foreign run`,
     foreignStatus.status === 0 && /looking at a foreign run/.test(foreignStatusText),
-    foreignStatusText);
+    foreignStatusText,
+  );
 
   for (const which of ['done', 'stop', 'dismiss']) {
     const refused = runGate(foreignEnv, main, which);
     const refusedText = combined(refused);
-    check(`: ${which} from a foreign ${harness} session is refused by the owner gate`,
-      refused.status === 1
-        && refusedText.includes(owner)
-        && refusedText.includes(foreign)
-        && /is bound to session/.test(refusedText)
-        && /mailbox \{claim: true\}/.test(refusedText)
-        && readTask(HOME, main).status === 'active'
-        && taskOwner(HOME, main) === owner,
-      refusedText);
+    check(
+      `: ${which} from a foreign ${harness} session is refused by the owner gate`,
+      refused.status === 1 &&
+        refusedText.includes(owner) &&
+        refusedText.includes(foreign) &&
+        /is bound to session/.test(refusedText) &&
+        /mailbox \{claim: true\}/.test(refusedText) &&
+        readTask(HOME, main).status === 'active' &&
+        taskOwner(HOME, main) === owner,
+      refusedText,
+    );
   }
 
   sendMessage(HOME, main, {
-    from: 'orchestrator', to: 'orchestrator', type: 'status', body: `original ${harness}`,
+    from: 'orchestrator',
+    to: 'orchestrator',
+    type: 'status',
+    body: `original ${harness}`,
   });
   let copy = '';
   let copyErr = '';
@@ -243,48 +273,60 @@ for (const harness of HARNESSES) {
   } catch (e) {
     copyErr = e instanceof Error ? e.message : String(e);
   }
-  check(`: a foreign ${harness} mailbox is a copy and the originals stay`,
-    !copyErr
-      && /FOREIGN MAILBOX/.test(copy)
-      && copy.includes(owner)
-      && copy.includes(foreign)
-      && copy.includes(`original ${harness}`)
-      && countInbox(HOME, main, 'orchestrator') === 1,
-    copyErr || copy);
+  check(
+    `: a foreign ${harness} mailbox is a copy and the originals stay`,
+    !copyErr &&
+      /FOREIGN MAILBOX/.test(copy) &&
+      copy.includes(owner) &&
+      copy.includes(foreign) &&
+      copy.includes(`original ${harness}`) &&
+      countInbox(HOME, main, 'orchestrator') === 1,
+    copyErr || copy,
+  );
 
   for (const which of ['stop', 'dismiss']) {
     const passed = runGate(ownerEnv, main, which);
     const passedText = combined(passed);
-    check(`: the ${harness} owner passes the ${which} gate and is stopped only by the missing address`,
-      passed.status === 1
-        && /name the participant address/.test(passedText)
-        && !/is bound to session/.test(passedText)
-        && !/carries no session identity/.test(passedText),
-      passedText);
+    check(
+      `: the ${harness} owner passes the ${which} gate and is stopped only by the missing address`,
+      passed.status === 1 &&
+        /name the participant address/.test(passedText) &&
+        !/is bound to session/.test(passedText) &&
+        !/carries no session identity/.test(passedText),
+      passedText,
+    );
   }
 
   let claimed = '';
   let claimErr = '';
   try {
-    claimed = await mailbox({
-      ...foreignEnv,
-      PROMPTOBUS_ROLE: 'orchestrator',
-      PROMPTOBUS_TASK: claimId,
-    }, claimId, { claim: true });
+    claimed = await mailbox(
+      {
+        ...foreignEnv,
+        PROMPTOBUS_ROLE: 'orchestrator',
+        PROMPTOBUS_TASK: claimId,
+      },
+      claimId,
+      { claim: true },
+    );
   } catch (e) {
     claimErr = e instanceof Error ? e.message : String(e);
   }
-  check(`: claim from a foreign ${harness} session rebinds the mailbox`,
-    !claimErr
-      && /MAILBOX CLAIMED/.test(claimed)
-      && claimed.includes(foreign)
-      && taskOwner(HOME, claimId) === foreign
-      && taskOwner(HOME, main) === owner,
-    claimErr || claimed);
+  check(
+    `: claim from a foreign ${harness} session rebinds the mailbox`,
+    !claimErr &&
+      /MAILBOX CLAIMED/.test(claimed) &&
+      claimed.includes(foreign) &&
+      taskOwner(HOME, claimId) === foreign &&
+      taskOwner(HOME, main) === owner,
+    claimErr || claimed,
+  );
 
   const closed = runGate(ownerEnv, main, 'done');
   const closedText = combined(closed);
-  check(`: the ${harness} owner closes the task`,
+  check(
+    `: the ${harness} owner closes the task`,
     closed.status === 0 && /closed/.test(closedText) && readTask(HOME, main).status === 'done',
-    closedText);
+    closedText,
+  );
 }

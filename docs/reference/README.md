@@ -24,6 +24,8 @@ A performed mutation probe carries `coverage`: `establishes` names what the redd
 
 The [contributing guide](../guides/contributing.md) describes the verification gates; `npm run audit` also enforces the English authoring claim in the [roadmap](../ROADMAP.md).
 
+`npm run lint` is the [source quality gate](../guides/contributing.md#source-quality). It checks rules, unused code and formatting across the root package and both BB integrations.
+
 The managed-retirement fixture checks the shutdown boundary with an actual held
 worker observation and confirmed service exit; see
 [suite isolation](../guides/contributing.md#suite-isolation).

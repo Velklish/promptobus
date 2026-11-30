@@ -13,29 +13,51 @@ const turnTime = '2026-11-20T00:00:00.000Z';
 const deliveredAt = '2026-11-20T00:00:01.000Z';
 const mailboxAt = '2026-11-20T00:00:01.500Z';
 const replyTime = '2026-11-20T00:00:02.000Z';
-const response = text => ({ isError: false, content: [{ type: 'text', text }] });
+const response = (text) => ({ isError: false, content: [{ type: 'text', text }] });
 const mailbox = (id, { type = 'review', prefix = '' } = {}) => ({
   at: mailboxAt,
-  ...cursorToolTrace('promptobus_mailbox', {}, response(
-    `${prefix}messages 1: ${type} from orchestrator · PROMPTOBUS_HOME=/${'long/'.repeat(90)} · address=worker:e2e\n\n`
-    + `### ${type} from the orchestrator · address orchestrator · ${turnTime}\n`
-    + `message ${id} · 40 characters: E2E-ORDER-1: close the review note\n`,
-  )),
+  ...cursorToolTrace(
+    'promptobus_mailbox',
+    {},
+    response(
+      `${prefix}messages 1: ${type} from orchestrator · PROMPTOBUS_HOME=/${'long/'.repeat(90)} · address=worker:e2e\n\n` +
+        `### ${type} from the orchestrator · address orchestrator · ${turnTime}\n` +
+        `message ${id} · 40 characters: E2E-ORDER-1: close the review note\n`,
+    ),
+  ),
 });
-const delivery = { kind: 'untilDelivered', deliveredAt, timeout: null, review: {
-  knockedFirst: reviewId, takenIds: [reviewId], previousDeliveryAt: null, drainedAt: deliveredAt, readStartedAt: turnTime,
-} };
-const sent = id => ({
+const delivery = {
+  kind: 'untilDelivered',
+  deliveredAt,
+  timeout: null,
+  review: {
+    knockedFirst: reviewId,
+    takenIds: [reviewId],
+    previousDeliveryAt: null,
+    drainedAt: deliveredAt,
+    readStartedAt: turnTime,
+  },
+};
+const sent = (id) => ({
   at: replyTime,
-  ...cursorToolTrace('promptobus_send', {}, response(`sent result → orchestrator · address orchestrator · id ${id} · task=fixture`)),
+  ...cursorToolTrace(
+    'promptobus_send',
+    {},
+    response(`sent result → orchestrator · address orchestrator · id ${id} · task=fixture`),
+  ),
 });
 
 test('Cursor delivery trace binds review and reply IDs beyond the diagnostic preview', () => {
   const took = mailbox(reviewId);
   assert.equal(took.text.length, 400);
   assert.equal(took.text.includes('E2E-ORDER-1'), false);
-  assert.deepEqual(reviewDelivery([took, delivery, sent(resultId)], expected),
-    { ...expected, readStartedAt: turnTime, mailbox: mailboxAt, deliveredAt, reply: replyTime });
+  assert.deepEqual(reviewDelivery([took, delivery, sent(resultId)], expected), {
+    ...expected,
+    readStartedAt: turnTime,
+    mailbox: mailboxAt,
+    deliveredAt,
+    reply: replyTime,
+  });
 });
 
 test('Cursor delivery trace rejects a foreign review ID carrying the same marker', () => {
@@ -50,7 +72,10 @@ test('Cursor delivery trace rejects a marker on a status or a real foreign mailb
   assert.match(note, /this one is foreign\. A copy is below;/);
   const copied = mailbox(reviewId, { prefix: `${note}\n\n` });
   assert.equal(reviewDelivery([copied, delivery, sent(resultId)], expected), null);
-  assert.equal(reviewDelivery([mailbox(reviewId, { prefix: `${MAILBOX_COPY}\n\n` }), delivery, sent(resultId)], expected), null);
+  assert.equal(
+    reviewDelivery([mailbox(reviewId, { prefix: `${MAILBOX_COPY}\n\n` }), delivery, sent(resultId)], expected),
+    null,
+  );
 });
 
 test('Cursor delivery trace rejects another message wake with the correct review and reply', () => {

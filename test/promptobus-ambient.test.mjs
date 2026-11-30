@@ -125,24 +125,36 @@ rule:
 // list was checked against the tree, not copied from the spec: the `migrated` the spec names no
 // longer occurs in `src` at all, so the parse cannot find it.
 const ALLOWED = [
-  ['src/fs/atomic.ts::atomicSeq',
-    "suffix counter for the atomic write's temporary neighbor: names within the process must not collide"],
-  ['src/fs/lock.ts::heldSync',
-    'locks a synchronous frame of THIS process holds: without it a nested call would sit out waitMs against itself'],
-  ['src/fs/lock.ts::heldAsync',
-    'locks an asynchronous holder of THIS process has in flight: a synchronous wait on one would block the loop that releases it'],
-  ['src/fs/lock.ts::asyncQueue',
-    'queue tail per lock path: an await admits a second holder of this process where a synchronous frame cannot, and it must wait'],
-  ['src/fs/lock.ts::synchronousAuthority',
-    'internal authority of THIS process during one synchronous managed dispatch frame: nested calls restore the previous frame in finally; no adapter setter or authority survives an await'],
-  ['src/sidecar.ts::suspenders',
-    'registry of onTaskLock wrappers: adapter caches register independently; one registrar cannot cancel another'],
-  ['src/v1/artifacts.ts::tmpSeq',
-    'v1 blob-file temporary-name counter'],
-  ['src/v1/messages.ts::seq',
-    'v1 sender counter in the record id: string sort order equals send order'],
-  ['src/v1/messages.ts::sentSeen',
-    'incremental parse of sends: each record is read once per process lifetime, the canon is immutable'],
+  [
+    'src/fs/atomic.ts::atomicSeq',
+    "suffix counter for the atomic write's temporary neighbor: names within the process must not collide",
+  ],
+  [
+    'src/fs/lock.ts::heldSync',
+    'locks a synchronous frame of THIS process holds: without it a nested call would sit out waitMs against itself',
+  ],
+  [
+    'src/fs/lock.ts::heldAsync',
+    'locks an asynchronous holder of THIS process has in flight: a synchronous wait on one would block the loop that releases it',
+  ],
+  [
+    'src/fs/lock.ts::asyncQueue',
+    'queue tail per lock path: an await admits a second holder of this process where a synchronous frame cannot, and it must wait',
+  ],
+  [
+    'src/fs/lock.ts::synchronousAuthority',
+    'internal authority of THIS process during one synchronous managed dispatch frame: nested calls restore the previous frame in finally; no adapter setter or authority survives an await',
+  ],
+  [
+    'src/sidecar.ts::suspenders',
+    'registry of onTaskLock wrappers: adapter caches register independently; one registrar cannot cancel another',
+  ],
+  ['src/v1/artifacts.ts::tmpSeq', 'v1 blob-file temporary-name counter'],
+  ['src/v1/messages.ts::seq', 'v1 sender counter in the record id: string sort order equals send order'],
+  [
+    'src/v1/messages.ts::sentSeen',
+    'incremental parse of sends: each record is read once per process lifetime, the canon is immutable',
+  ],
 ];
 
 // Tree parse: `<dir>/src` into «file::name» keys with the declaration site and write sites. The
@@ -150,12 +162,22 @@ const ALLOWED = [
 // back as `src/…` for both the package's tree and the fixtures, so the key has the same shape
 // for both.
 function ambientState(dir) {
-  const r = spawnSync(AG, ['scan', '--inline-rules', RULES, '--json=compact', 'src'],
-    { cwd: dir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const r = spawnSync(AG, ['scan', '--inline-rules', RULES, '--json=compact', 'src'], {
+    cwd: dir,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  });
   let matches = null;
-  try { matches = JSON.parse(r.stdout ?? ''); } catch { /* did not parse — handled below */ }
+  try {
+    matches = JSON.parse(r.stdout ?? '');
+  } catch {
+    /* did not parse — handled below */
+  }
   if (!Array.isArray(matches)) {
-    return { failed: `ast-grep did not return a parse (status ${r.status}): ${String(r.stderr ?? r.error?.message ?? '').slice(0, 300)}`, found: new Map() };
+    return {
+      failed: `ast-grep did not return a parse (status ${r.status}): ${String(r.stderr ?? r.error?.message ?? '').slice(0, 300)}`,
+      found: new Map(),
+    };
   }
   const decls = new Map();
   const writes = new Map();
@@ -176,11 +198,15 @@ function ambientState(dir) {
   return { failed: null, found };
 }
 
-const where = (found, keys) => keys.map((k) => `${k} (declared at ${found.get(k)?.at}, written at ${found.get(k)?.writes.join(', ')})`).join('; ');
+const where = (found, keys) =>
+  keys.map((k) => `${k} (declared at ${found.get(k)?.at}, written at ${found.get(k)?.writes.join(', ')})`).join('; ');
 
 const AG = findAstGrep();
-check(': ast-grep is found on the machine — without it the gate goes red, not silent',
-  AG, `no binary in PATH or in the known install locations — install it: ${AST_GREP_INSTALL}`);
+check(
+  ': ast-grep is found on the machine — without it the gate goes red, not silent',
+  AG,
+  `no binary in PATH or in the known install locations — install it: ${AST_GREP_INSTALL}`,
+);
 
 if (AG) {
   // ── package tree ──────────────────────────────────────────────────────────────────────
@@ -189,16 +215,21 @@ if (AG) {
 
   const allowed = new Set(ALLOWED.map(([key]) => key));
   const unlisted = [...pkg.found.keys()].filter((key) => !allowed.has(key));
-  check(': no ambient state in the package sources — only allowlisted stashes',
+  check(
+    ': no ambient state in the package sources — only allowlisted stashes',
     unlisted.length === 0,
-    `not in the allowlist: ${where(pkg.found, unlisted)}`);
+    `not in the allowlist: ${where(pkg.found, unlisted)}`,
+  );
 
   // Without this check the list rots silently: a removed stash leaves an entry behind, and a
   // blinded parse (a broken rule, the wrong directory) makes the gate green over nothing. It
   // also serves as a positive control: all nine entries must be found in the tree.
   const stale = [...allowed].filter((key) => !pkg.found.has(key));
-  check(': the allowlist has not rotted — every one of its entries was found in the tree',
-    stale.length === 0, `in the list but not in the tree: ${stale.join(', ')}`);
+  check(
+    ': the allowlist has not rotted — every one of its entries was found in the tree',
+    stale.length === 0,
+    `in the list but not in the tree: ${stale.join(', ')}`,
+  );
 
   // ── mutation probe on fixtures ────────────────────────────────────────────────────────
   //
@@ -210,49 +241,68 @@ if (AG) {
   const fixture = (name, body) => writeFileSync(path.join(FIX, 'src', name), body);
 
   // The form that stayed green at acceptance , — an exported setter.
-  fixture('bridge-exported.ts', `let ambientNote: unknown = null;
+  fixture(
+    'bridge-exported.ts',
+    `let ambientNote: unknown = null;
 export function useNote(fn: unknown): void { ambientNote = fn; }
 export function note(): unknown { return ambientNote; }
-`);
+`,
+  );
   // The same bridge without an export: the setter is internal, and a neighboring exported call
   // is what feeds it the value. The cheap gate «no export on use[A-Z]» misses this form.
-  fixture('bridge-quiet.ts', `let ambientHost: unknown = null;
+  fixture(
+    'bridge-quiet.ts',
+    `let ambientHost: unknown = null;
 function useHostQuietly(fn: unknown): void { ambientHost = fn; }
 export function adopt(fn: unknown): void { useHostQuietly(fn); }
-`);
+`,
+  );
   // A substitution registry — two forms absent from the two fixtures above, each caught by the
   // rule's own branch. `ambient[name] = fn` in the tree is a `subscript_expression`, not a
   // `member_expression`; `chain.unshift(fn)` is a mutator from the tail of the list. Both sit in
   // one fixture on purpose: narrow the rule from either end, and the verdict goes red.
-  fixture('bridge-registry.ts', `const ambient: Record<string, unknown> = {};
+  fixture(
+    'bridge-registry.ts',
+    `const ambient: Record<string, unknown> = {};
 export function use(name: string, fn: unknown): void { ambient[name] = fn; }
 const chain: unknown[] = [];
 export function prepend(fn: unknown): void { chain.unshift(fn); }
-`);
+`,
+  );
   // A legitimate stash — the same shape as `seq` in v1/messages.ts: a process counter that the
   // module fills itself.
-  fixture('counter.ts', `let seq = 0;
+  fixture(
+    'counter.ts',
+    `let seq = 0;
 export function nextId(): string { seq = (seq + 1) % 10000; return String(seq); }
-`);
+`,
+  );
 
   const fix = ambientState(FIX);
   const fixAllowed = new Set(['src/counter.ts::seq']);
   const fixUnlisted = [...fix.found.keys()].filter((key) => !fixAllowed.has(key));
 
-  check(': probe — the gate catches an exported setter (the useNote form)',
+  check(
+    ': probe — the gate catches an exported setter (the useNote form)',
     fixUnlisted.includes('src/bridge-exported.ts::ambientNote'),
-    `gate failures on fixtures: ${fixUnlisted.join(', ') || 'none'}`);
-  check(': probe — the gate catches an internal setter without an export just like an exported one',
+    `gate failures on fixtures: ${fixUnlisted.join(', ') || 'none'}`,
+  );
+  check(
+    ': probe — the gate catches an internal setter without an export just like an exported one',
     fixUnlisted.includes('src/bridge-quiet.ts::ambientHost'),
-    `gate failures on fixtures: ${fixUnlisted.join(', ') || 'none'}`);
-  check(': probe — the gate catches a substitution registry in both forms: ambient[name] = fn and chain.unshift(fn)',
-    fixUnlisted.includes('src/bridge-registry.ts::ambient')
-      && fixUnlisted.includes('src/bridge-registry.ts::chain'),
-    `gate failures on fixtures: ${fixUnlisted.join(', ') || 'none'}`);
+    `gate failures on fixtures: ${fixUnlisted.join(', ') || 'none'}`,
+  );
+  check(
+    ': probe — the gate catches a substitution registry in both forms: ambient[name] = fn and chain.unshift(fn)',
+    fixUnlisted.includes('src/bridge-registry.ts::ambient') && fixUnlisted.includes('src/bridge-registry.ts::chain'),
+    `gate failures on fixtures: ${fixUnlisted.join(', ') || 'none'}`,
+  );
   // Both halves are required. The first — the parse SEES the stash: without it the verdict
   // would be green even for a gate that is fully blind. The second — it is the allowlist that
   // makes it green, not blindness.
-  check(': probe — the gate does not flag a legitimate allowlisted stash',
+  check(
+    ': probe — the gate does not flag a legitimate allowlisted stash',
     fix.found.has('src/counter.ts::seq') && !fixUnlisted.includes('src/counter.ts::seq'),
-    `parse saw the stash: ${fix.found.has('src/counter.ts::seq')} · failures: ${fixUnlisted.join(', ') || 'none'}`);
+    `parse saw the stash: ${fix.found.has('src/counter.ts::seq')} · failures: ${fixUnlisted.join(', ') || 'none'}`,
+  );
 }

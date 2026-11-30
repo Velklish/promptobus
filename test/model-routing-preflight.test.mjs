@@ -25,7 +25,16 @@ import './home.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import {
-  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
 } from 'node:fs';
 import { loadavg, tmpdir } from 'node:os';
 import path from 'node:path';
@@ -35,16 +44,36 @@ import { fileURLToPath } from 'node:url';
 import Ajv2020 from 'ajv/dist/2020.js';
 
 import {
-  AUTH_TTL_MS, CACHE_MODE, LOCK_STALE_MS, LOCK_SUFFIX, LOCK_WAIT_MS, NEVER_CHECKED, TRANSIENT_TTL_MS,
+  AUTH_TTL_MS,
+  CACHE_MODE,
+  LOCK_STALE_MS,
+  LOCK_SUFFIX,
+  LOCK_WAIT_MS,
+  NEVER_CHECKED,
+  TRANSIENT_TTL_MS,
   WINDOW_TTL_MS,
-  clearExhausted, entryLive, isoStamp, markExhausted, readSnapshot, snapshotEntry, stickyExhaustion,
+  clearExhausted,
+  entryLive,
+  isoStamp,
+  markExhausted,
+  readSnapshot,
+  snapshotEntry,
+  stickyExhaustion,
   writeEntries,
 } from '../lib/model-routing/cache.js';
 import { PREFLIGHT_BUDGET_MS, preflight } from '../lib/model-routing/preflight.js';
 import { REGISTRY, adapterOf, standInAdapter } from '../lib/drivers.js';
 import {
-  FAKE_TOKEN, adapterMap, answeringStub, availableStub, counter, exhaustedStub, slowStub,
-  throwingStub, toolStub, unauthenticatedStub,
+  FAKE_TOKEN,
+  adapterMap,
+  answeringStub,
+  availableStub,
+  counter,
+  exhaustedStub,
+  slowStub,
+  throwingStub,
+  toolStub,
+  unauthenticatedStub,
 } from './routing-stubs.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -179,7 +208,9 @@ test('a probe in flight does not stop the budget timer beside it', async () => {
   const host = sandboxHost();
   const started = Date.now();
   let ticks = 0;
-  const beat = setInterval(() => { ticks += 1; }, 20);
+  const beat = setInterval(() => {
+    ticks += 1;
+  }, 20);
   const snapshot = await preflight({
     host,
     harnesses: ['slowish'],
@@ -256,8 +287,10 @@ test('each declared binary is resolved once, before the adapters, and handed to 
     budgetMs: 5_000,
   });
   assert.deepEqual(calls, ['alpha-bin', 'beta-bin'], 'one resolve per declared binary, and no probe asked again');
-  assert.deepEqual(seen.map((s) => s.toolBin?.bin),
-    [path.join(host.dir, 'alpha-bin'), path.join(host.dir, 'beta-bin')]);
+  assert.deepEqual(
+    seen.map((s) => s.toolBin?.bin),
+    [path.join(host.dir, 'alpha-bin'), path.join(host.dir, 'beta-bin')],
+  );
   assert.equal(seen[0].toolBin.version, '1.2.3', 'the whole HostToolBin travels, version included');
   assert.equal(snapshot.harnesses.alpha.reason, 'quota_unknown');
 });
@@ -278,7 +311,9 @@ test('a binary two harnesses name is resolved once, not once per adapter', async
       // Spun rather than awaited on purpose: this is what a synchronous
       // `spawnSync` inside a host's resolve costs the event loop.
       const until = Date.now() + 1000;
-      while (Date.now() < until) { /* held, exactly as spawnSync holds it */ }
+      while (Date.now() < until) {
+        /* held, exactly as spawnSync holds it */
+      }
       return { ok: true, bin: path.join(host.dir, name) };
     },
   };
@@ -287,7 +322,9 @@ test('a binary two harnesses name is resolved once, not once per adapter', async
     host: blocking,
     harnesses: ['one', 'two', 'three'],
     adapterFor: adapterMap({
-      one: toolStub('shared-bin'), two: toolStub('shared-bin'), three: toolStub('shared-bin'),
+      one: toolStub('shared-bin'),
+      two: toolStub('shared-bin'),
+      three: toolStub('shared-bin'),
     }),
     budgetMs: 10_000,
   });
@@ -319,7 +356,9 @@ test('a resolve that spends the budget stops the run, and the harness it never r
     resolveToolBin(name) {
       calls.push(name);
       const until = Date.now() + 400;
-      while (Date.now() < until) { /* held */ }
+      while (Date.now() < until) {
+        /* held */
+      }
       return { ok: true, bin: path.join(host.dir, name) };
     },
   };
@@ -328,7 +367,9 @@ test('a resolve that spends the budget stops the run, and the harness it never r
     host: blocking,
     harnesses: ['alpha', 'beta', 'gamma'],
     adapterFor: adapterMap({
-      alpha: toolStub('alpha-bin'), beta: toolStub('beta-bin'), gamma: toolStub('gamma-bin'),
+      alpha: toolStub('alpha-bin'),
+      beta: toolStub('beta-bin'),
+      gamma: toolStub('gamma-bin'),
     }),
     budgetMs: 500,
   });
@@ -353,7 +394,12 @@ test('a host that throws while resolving is not a crash: the adapter is asked wi
   // adapter answers.
   const host = sandboxHost();
   const seen = [];
-  const throwing = { ...host, resolveToolBin: () => { throw new Error('the host blew up'); } };
+  const throwing = {
+    ...host,
+    resolveToolBin: () => {
+      throw new Error('the host blew up');
+    },
+  };
   const snapshot = await preflight({
     host: throwing,
     harnesses: ['alpha'],
@@ -372,7 +418,10 @@ test('a host that already filled version is not asked to read it', async () => {
   const host = {
     ...sandboxHost(),
     resolveToolBin: () => ({ ok: true, bin: 'claude', version: '2.1.280' }),
-    readToolVersion: () => { calls += 1; throw new Error('already filled'); },
+    readToolVersion: () => {
+      calls += 1;
+      throw new Error('already filled');
+    },
   };
   const seen = [];
   const snapshot = await preflight({
@@ -392,7 +441,10 @@ test('a tool that does not declare a version read is not asked, and one that doe
   const cursorHost = {
     ...sandboxHost(),
     resolveToolBin: () => ({ ok: true, bin: 'cursor-agent' }),
-    readToolVersion: () => { cursorCalls += 1; return '2026.09.02'; },
+    readToolVersion: () => {
+      cursorCalls += 1;
+      return '2026.09.02';
+    },
   };
   const cursorSeen = [];
   await preflight({
@@ -409,7 +461,10 @@ test('a tool that does not declare a version read is not asked, and one that doe
   const claudeHost = {
     ...sandboxHost(),
     resolveToolBin: () => ({ ok: true, bin: 'claude' }),
-    readToolVersion: () => { claudeCalls += 1; return '2.1.263 (Claude Code)'; },
+    readToolVersion: () => {
+      claudeCalls += 1;
+      return '2.1.263 (Claude Code)';
+    },
   };
   const claudeSeen = [];
   await preflight({
@@ -501,7 +556,10 @@ test('a value the adapter garbled is dropped, and only that value', () => {
       { model: 'kept', flags: ['no-zdr', 'no-zdr', 'no-zdrr', ' '] },
       { model: 'withheld', hidden: true },
       { model: 'shown', hidden: false },
-      { model: '   ' }, { model: null }, { model: 42 }, {},
+      { model: '   ' },
+      { model: null },
+      { model: 42 },
+      {},
     ],
     windows: [
       { id: 'kept', kind: 'session', lengthSec: 18000, usedPercent: 40, scope: null },
@@ -527,7 +585,10 @@ test('a value the adapter garbled is dropped, and only that value', () => {
       { id: 'api-with-models', kind: 'monthly', lengthSec: 1, usedPercent: 1, scope: { pool: 'api', models: ['x'] } },
       { id: 'third-shape', kind: 'weekly', lengthSec: 1, usedPercent: 1, scope: { bucket: 'everything' } },
       {
-        id: 'scoped', kind: 'weekly', lengthSec: 604800, usedPercent: 12,
+        id: 'scoped',
+        kind: 'weekly',
+        lengthSec: 604800,
+        usedPercent: 12,
         scope: { model: 'Example Deep', models: ['example-deep', 'example-deep', ' '] },
       },
       // A display name the adapter could not resolve keeps its window: it is
@@ -544,15 +605,21 @@ test('a value the adapter garbled is dropped, and only that value', () => {
     { model: 'withheld', rated: false, hidden: true },
     { model: 'shown', rated: false },
   ]);
-  assert.deepEqual(projected.windows, [
-    { id: 'kept', kind: 'session', lengthSec: 18000, usedPercent: 40, scope: null },
-    {
-      id: 'scoped', kind: 'weekly', lengthSec: 604800, usedPercent: 12,
-      scope: { model: 'Example Deep', models: ['example-deep'] },
-    },
-    { id: 'unresolved', kind: 'weekly', lengthSec: 604800, usedPercent: 3, scope: { model: 'Mystery' } },
-    { id: 'unreadable-reset', kind: 'session', lengthSec: 18000, usedPercent: 5, resetAt: null, scope: null },
-  ].map((w) => ({ ...w, checkedAt: projected.checkedAt, source: 'probe' })));
+  assert.deepEqual(
+    projected.windows,
+    [
+      { id: 'kept', kind: 'session', lengthSec: 18000, usedPercent: 40, scope: null },
+      {
+        id: 'scoped',
+        kind: 'weekly',
+        lengthSec: 604800,
+        usedPercent: 12,
+        scope: { model: 'Example Deep', models: ['example-deep'] },
+      },
+      { id: 'unresolved', kind: 'weekly', lengthSec: 604800, usedPercent: 3, scope: { model: 'Mystery' } },
+      { id: 'unreadable-reset', kind: 'session', lengthSec: 18000, usedPercent: 5, resetAt: null, scope: null },
+    ].map((w) => ({ ...w, checkedAt: projected.checkedAt, source: 'probe' })),
+  );
   assert.equal(projected.message, 'still a usable answer', 'the verdict itself survives');
   assert.equal(validates({ schemaVersion: 2, takenAt: isoStamp(), harnesses: { h: projected } }), true);
 });
@@ -565,8 +632,10 @@ test('the tier is projected like a code, and an unreadable one becomes null rath
   // nothing scores it.
   const base = { ...entry(), tier: { name: 'example-plan', source: 'credentials' } };
   assert.deepEqual(snapshotEntry(base).tier, { name: 'example-plan', source: 'credentials' });
-  assert.deepEqual(snapshotEntry({ ...base, tier: { name: 'included:1234', source: 'derived' } }).tier,
-    { name: 'included:1234', source: 'derived' });
+  assert.deepEqual(snapshotEntry({ ...base, tier: { name: 'included:1234', source: 'derived' } }).tier, {
+    name: 'included:1234',
+    source: 'derived',
+  });
 
   for (const [why, tier] of [
     ['a source outside the closed list', { name: 'plus', source: 'guess' }],
@@ -609,11 +678,19 @@ test('a cache of an older schemaVersion is discarded, and the diagnosis says so'
   // assertion below goes green on a document this build cannot read.
   const host = sandboxHost();
   mkdirSync(path.dirname(host.cacheFile), { recursive: true });
-  writeFileSync(host.cacheFile, `${JSON.stringify({
-    schemaVersion: 1,
-    takenAt: isoStamp(),
-    harnesses: { legacy: { ...entry(), windows: [{ id: '5h', usedPercent: 40 }] } },
-  }, null, 2)}\n`, { mode: CACHE_MODE });
+  writeFileSync(
+    host.cacheFile,
+    `${JSON.stringify(
+      {
+        schemaVersion: 1,
+        takenAt: isoStamp(),
+        harnesses: { legacy: { ...entry(), windows: [{ id: '5h', usedPercent: 40 }] } },
+      },
+      null,
+      2,
+    )}\n`,
+    { mode: CACHE_MODE },
+  );
 
   assert.equal(readSnapshot(host), null, 'a document of another version is a cache that holds nothing');
 
@@ -621,7 +698,11 @@ test('a cache of an older schemaVersion is discarded, and the diagnosis says so'
   // a discard rather than as "no cache entry", which is where a person would
   // otherwise go looking for a bug that is not there.
   const snapshot = await preflight({
-    host, harnesses: ['legacy'], adapterFor: adapterMap({}), dryRun: true, budgetMs: 500,
+    host,
+    harnesses: ['legacy'],
+    adapterFor: adapterMap({}),
+    dryRun: true,
+    budgetMs: 500,
   });
   assert.equal(snapshot.schemaVersion, 2);
   assert.equal(snapshot.harnesses.legacy.reason, 'stale_cache');
@@ -688,8 +769,15 @@ test('the projection is field-by-field: an undeclared field cannot reach the sna
   });
   assert.equal(JSON.stringify(projected).includes(FAKE_TOKEN), false);
   assert.deepEqual(Object.keys(projected.models[0]).sort(), ['flags', 'model', 'rated']);
-  assert.deepEqual(Object.keys(projected.windows[0]).sort(),
-    ['checkedAt', 'id', 'kind', 'lengthSec', 'scope', 'source', 'usedPercent']);
+  assert.deepEqual(Object.keys(projected.windows[0]).sort(), [
+    'checkedAt',
+    'id',
+    'kind',
+    'lengthSec',
+    'scope',
+    'source',
+    'usedPercent',
+  ]);
   assert.deepEqual(Object.keys(projected.tier).sort(), ['name', 'source']);
 });
 
@@ -768,10 +856,14 @@ function collectWriter(name, child) {
   let error = null;
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', (chunk) => chunks.push(chunk));
-  child.on('error', (err) => { error = err.message; });
-  return new Promise((resolve) => child.once('close', (code, signal) => {
-    resolve({ name, code, signal, error, stderr: chunks.join(''), ms: Math.round(performance.now() - started) });
-  }));
+  child.on('error', (err) => {
+    error = err.message;
+  });
+  return new Promise((resolve) =>
+    child.once('close', (code, signal) => {
+      resolve({ name, code, signal, error, stderr: chunks.join(''), ms: Math.round(performance.now() - started) });
+    }),
+  );
 }
 
 test('the concurrent writer collector includes stderr still unread at exit', async () => {
@@ -798,7 +890,9 @@ test('four preflights writing at once all land, each with its own harness', asyn
   const host = sandboxHost();
   t.after(() => rmSync(host.dir, { recursive: true, force: true }));
   const script = path.join(host.dir, 'writer.mjs');
-  writeFileSync(script, `
+  writeFileSync(
+    script,
+    `
 import { preflight } from ${JSON.stringify(path.join(ROOT, 'lib', 'model-routing', 'preflight.js'))};
 const [cacheFile, harness, startAt] = process.argv.slice(2);
 const host = { routingPaths: () => ({ cacheFile, overlays: [] }) };
@@ -812,23 +906,39 @@ const left = Number(startAt) - Date.now() - 20;
 if (left > 0) await new Promise((r) => { setTimeout(r, left); });
 while (Date.now() < Number(startAt)) { /* line up on one instant */ }
 await preflight({ host, harnesses: [harness], adapterFor: () => ({ probe }), budgetMs: 2000 });
-`);
+`,
+  );
   const names = ['alpha', 'beta', 'gamma', 'delta'];
   // Far enough ahead that every child is up and spinning before any of them writes.
   const startAt = Date.now() + 1500;
   const loadBefore = loadavg()[0];
-  const runs = await Promise.all(names.map((name) => collectWriter(name,
-    spawn(process.execPath, [script, host.cacheFile, name, String(startAt)], {
-      stdio: ['ignore', 'ignore', 'pipe'],
-    }))));
+  const runs = await Promise.all(
+    names.map((name) =>
+      collectWriter(
+        name,
+        spawn(process.execPath, [script, host.cacheFile, name, String(startAt)], {
+          stdio: ['ignore', 'ignore', 'pipe'],
+        }),
+      ),
+    ),
+  );
 
   const stored = readSnapshot(host);
   const entries = Object.keys(stored.harnesses).sort();
   const fellThrough = runs.filter(({ stderr }) => /WITHOUT the lock/.test(stderr));
-  t.diagnostic(JSON.stringify({ loadBefore, loadAfter: loadavg()[0], entries, runs,
-    warnedWriters: fellThrough.map(({ name }) => name) }));
-  assert.ok(runs.every(({ code, signal, error }) => code === 0 && signal === null && error === null),
-    'each writer must exit successfully');
+  t.diagnostic(
+    JSON.stringify({
+      loadBefore,
+      loadAfter: loadavg()[0],
+      entries,
+      runs,
+      warnedWriters: fellThrough.map(({ name }) => name),
+    }),
+  );
+  assert.ok(
+    runs.every(({ code, signal, error }) => code === 0 && signal === null && error === null),
+    'each writer must exit successfully',
+  );
   assert.equal(validates(stored), true);
   assert.equal(existsSync(`${host.cacheFile}${LOCK_SUFFIX}`), false, 'the last writer left its lock behind');
 
@@ -837,14 +947,23 @@ await preflight({ host, harnesses: [harness], adapterFor: () => ({ probe }), bud
   // purpose. Asserting the unconditional form made this file's verdict depend on the machine
   // (PB-186), so the precondition is read off the run rather than assumed.
   if (!fellThrough.length) {
-    assert.deepEqual(entries, names.slice().sort(),
-      'every writer took the lock and one still lost its entry to a neighbour that renamed second');
+    assert.deepEqual(
+      entries,
+      names.slice().sort(),
+      'every writer took the lock and one still lost its entry to a neighbour that renamed second',
+    );
   } else {
     // Under contention the loss is allowed and must be SAID. Silence is the defect, not the race.
-    assert.ok(fellThrough.every(({ stderr }) => stderr.split('\n').filter((line) => /WITHOUT the lock/.test(line))
-      .every((line) => line.includes(host.cacheFile))), 'each fallthrough warning must name the cache file');
-    assert.ok(entries.length >= 1,
-      'a contended write still leaves a readable document');
+    assert.ok(
+      fellThrough.every(({ stderr }) =>
+        stderr
+          .split('\n')
+          .filter((line) => /WITHOUT the lock/.test(line))
+          .every((line) => line.includes(host.cacheFile)),
+      ),
+      'each fallthrough warning must name the cache file',
+    );
+    assert.ok(entries.length >= 1, 'a contended write still leaves a readable document');
   }
 });
 
@@ -855,12 +974,20 @@ test('a lock that disappears during the age check cannot evict its new owner', a
   const lock = `${host.cacheFile}${LOCK_SUFFIX}`;
   writeFileSync(lock, '');
   const script = path.join(here, 'fixtures', 'model-routing-lock-handoff.mjs');
-  const runs = await Promise.all(['beta', 'gamma'].map((name) => collectWriter(name,
-    spawn(process.execPath, [script, host.cacheFile, lock, name], { stdio: ['ignore', 'ignore', 'pipe'] }))));
+  const runs = await Promise.all(
+    ['beta', 'gamma'].map((name) =>
+      collectWriter(
+        name,
+        spawn(process.execPath, [script, host.cacheFile, lock, name], { stdio: ['ignore', 'ignore', 'pipe'] }),
+      ),
+    ),
+  );
   const entries = Object.keys(readSnapshot(host).harnesses).sort();
   t.diagnostic(JSON.stringify({ entries, runs }));
-  assert.ok(runs.every(({ code, signal, error, stderr }) =>
-    code === 0 && signal === null && error === null && stderr === ''), 'both writers must finish without warnings');
+  assert.ok(
+    runs.every(({ code, signal, error, stderr }) => code === 0 && signal === null && error === null && stderr === ''),
+    'both writers must finish without warnings',
+  );
   assert.equal(existsSync(lock), false);
   assert.deepEqual(entries, ['alpha', 'beta', 'gamma']);
 });
@@ -875,8 +1002,14 @@ test('two waiters observing one stale lock refuse to write and leave the cache i
   const old = new Date(Date.now() - LOCK_STALE_MS - 1000);
   utimesSync(lock, old, old);
   const script = path.join(here, 'fixtures', 'model-routing-lock-handoff.mjs');
-  const runs = await Promise.all(['beta', 'gamma'].map((name) => collectWriter(name,
-    spawn(process.execPath, [script, host.cacheFile, lock, name, 'stale'], { stdio: ['ignore', 'ignore', 'pipe'] }))));
+  const runs = await Promise.all(
+    ['beta', 'gamma'].map((name) =>
+      collectWriter(
+        name,
+        spawn(process.execPath, [script, host.cacheFile, lock, name, 'stale'], { stdio: ['ignore', 'ignore', 'pipe'] }),
+      ),
+    ),
+  );
   const stored = readSnapshot(host);
   t.diagnostic(JSON.stringify({ entries: Object.keys(stored.harnesses).sort(), runs }));
   assert.equal(validates(stored), true);
@@ -920,8 +1053,10 @@ test('a writer that cannot take the lock says so, and the loss stops being silen
   } finally {
     console.warn = previousWarn;
   }
-  assert.ok(Date.now() - started >= LOCK_WAIT_MS,
-    'the writer did not actually wait for the lock, so nothing was proven about the fallthrough');
+  assert.ok(
+    Date.now() - started >= LOCK_WAIT_MS,
+    'the writer did not actually wait for the lock, so nothing was proven about the fallthrough',
+  );
   const told = warnings.filter((line) => /WITHOUT the lock/.test(line));
   assert.equal(told.length, 1, `the fallthrough was not reported: ${JSON.stringify(warnings)}`);
   assert.match(told[0], new RegExp(`after ${LOCK_WAIT_MS} ms of contention`));
@@ -951,8 +1086,11 @@ test('each TTL is the one the reference states', () => {
   const windowed = { windows: [{ id: '5h', usedPercent: 40 }] };
   assert.equal(entryLive(entry({ checkedAt: ago(WINDOW_TTL_MS - 1000), ...windowed }), now), true);
   assert.equal(entryLive(entry({ checkedAt: ago(WINDOW_TTL_MS + 1000), ...windowed }), now), false);
-  assert.equal(entryLive(entry({ checkedAt: ago(WINDOW_TTL_MS + 1000) }), now), true,
-    'without windows the same age is still inside the auth TTL');
+  assert.equal(
+    entryLive(entry({ checkedAt: ago(WINDOW_TTL_MS + 1000) }), now),
+    true,
+    'without windows the same age is still inside the auth TTL',
+  );
 
   // a transient failure — five minutes
   for (const reason of ['probe_timeout', 'probe_failed']) {
@@ -964,15 +1102,20 @@ test('each TTL is the one the reference states', () => {
 
   // a confirmed exhaustion — until its reset, whatever its TTL would have been
   const resetting = entry({
-    state: 'exhausted', reason: 'subscription_exhausted',
-    checkedAt: ago(2 * AUTH_TTL_MS), resetAt: isoStamp(now + 60_000),
+    state: 'exhausted',
+    reason: 'subscription_exhausted',
+    checkedAt: ago(2 * AUTH_TTL_MS),
+    resetAt: isoStamp(now + 60_000),
   });
   assert.equal(entryLive(resetting, now), true, 'held past every TTL while the reset is in the future');
   assert.equal(entryLive(resetting, now + 120_000), false, 'and expired once the reset has passed');
 
   // an exhaustion with no reset — until a person clears it
   const sticky = entry({
-    state: 'exhausted', reason: 'manual_exhaustion', checkedAt: ago(2 * AUTH_TTL_MS), resetAt: null,
+    state: 'exhausted',
+    reason: 'manual_exhaustion',
+    checkedAt: ago(2 * AUTH_TTL_MS),
+    resetAt: null,
   });
   assert.equal(entryLive(sticky, now + 100 * 365 * 24 * 3600 * 1000), true);
 });
@@ -980,7 +1123,10 @@ test('each TTL is the one the reference states', () => {
 test('a live entry is reused without a probe; an expired one is probed again', async () => {
   const host = sandboxHost();
   const count = counter();
-  seed(host, { warm: entry({ message: 'from the cache' }), cold: entry({ checkedAt: isoStamp(Date.now() - AUTH_TTL_MS - 1000) }) });
+  seed(host, {
+    warm: entry({ message: 'from the cache' }),
+    cold: entry({ checkedAt: isoStamp(Date.now() - AUTH_TTL_MS - 1000) }),
+  });
 
   const snapshot = await preflight({
     host,
@@ -1003,7 +1149,9 @@ test('--refresh probes past a live entry, and does not clear an exhaustion with 
     warm: entry({ message: 'from the cache' }),
     sticky: entry({ state: 'exhausted', reason: 'manual_exhaustion', message: 'spent, no reset', resetAt: null }),
     resetting: entry({
-      state: 'exhausted', reason: 'subscription_exhausted', message: 'spent until noon',
+      state: 'exhausted',
+      reason: 'subscription_exhausted',
+      message: 'spent until noon',
       resetAt: isoStamp(Date.now() + 3_600_000),
     }),
   });
@@ -1036,7 +1184,9 @@ test('clearExhausted drops a reset-less exhaustion and nothing else, and the har
   seed(host, {
     sticky: entry({ state: 'exhausted', reason: 'manual_exhaustion', resetAt: null }),
     resetting: entry({
-      state: 'exhausted', reason: 'subscription_exhausted', resetAt: isoStamp(Date.now() + 3_600_000),
+      state: 'exhausted',
+      reason: 'subscription_exhausted',
+      resetAt: isoStamp(Date.now() + 3_600_000),
     }),
     fine: entry(),
   });
@@ -1049,7 +1199,10 @@ test('clearExhausted drops a reset-less exhaustion and nothing else, and the har
   assert.equal(readSnapshot(host).harnesses.resetting.state, 'exhausted', 'the neighbours are untouched');
 
   const snapshot = await preflight({
-    host, harnesses: ['sticky'], adapterFor: adapterMap({ sticky: availableStub(count) }), budgetMs: 500,
+    host,
+    harnesses: ['sticky'],
+    adapterFor: adapterMap({ sticky: availableStub(count) }),
+    budgetMs: 500,
   });
   assert.equal(count.probes, 1);
   assert.equal(snapshot.harnesses.sticky.state, 'available');
@@ -1141,14 +1294,28 @@ test('a dry run without --refresh asks nothing and reports stale_cache on a cold
 test('an expired cache keeps each window and its age when the replacement probe fails', async () => {
   const host = sandboxHost();
   const old = isoStamp(Date.now() - 120_000);
-  seed(host, { metered: entry({
-    checkedAt: old,
-    models: [{ model: 'stub-deep', rated: true }],
-    windows: [{ id: 'session', kind: 'session', usedPercent: 37, lengthSec: 18000,
-      resetAt: isoStamp(Date.now() + 60_000), scope: null }],
-  }) });
-  const snapshot = await preflight({ host, harnesses: ['metered'],
-    adapterFor: adapterMap({ metered: throwingStub() }), budgetMs: 500 });
+  seed(host, {
+    metered: entry({
+      checkedAt: old,
+      models: [{ model: 'stub-deep', rated: true }],
+      windows: [
+        {
+          id: 'session',
+          kind: 'session',
+          usedPercent: 37,
+          lengthSec: 18000,
+          resetAt: isoStamp(Date.now() + 60_000),
+          scope: null,
+        },
+      ],
+    }),
+  });
+  const snapshot = await preflight({
+    host,
+    harnesses: ['metered'],
+    adapterFor: adapterMap({ metered: throwingStub() }),
+    budgetMs: 500,
+  });
   const metered = snapshot.harnesses.metered;
   assert.equal(metered.reason, 'probe_failed');
   assert.equal(metered.windows[0].usedPercent, 37);
@@ -1163,12 +1330,29 @@ test('an expired cache keeps each window and its age when the replacement probe 
 test('a failed recheck cannot clear held timed exhaustion or erase its windows', async () => {
   const host = sandboxHost();
   const old = isoStamp(Date.now() - 120_000);
-  seed(host, { metered: entry({ checkedAt: old,
-    windows: [{ id: 'weekly', kind: 'weekly', usedPercent: 60, lengthSec: 604800,
-      resetAt: isoStamp(Date.now() + 120_000), scope: null }] }) });
+  seed(host, {
+    metered: entry({
+      checkedAt: old,
+      windows: [
+        {
+          id: 'weekly',
+          kind: 'weekly',
+          usedPercent: 60,
+          lengthSec: 604800,
+          resetAt: isoStamp(Date.now() + 120_000),
+          scope: null,
+        },
+      ],
+    }),
+  });
   markExhausted(host, 'metered', { resetAt: isoStamp(Date.now() + 60_000) });
-  const snapshot = await preflight({ host, harnesses: ['metered'], recheckTimedExhaustion: true,
-    adapterFor: adapterMap({ metered: throwingStub() }), budgetMs: 500 });
+  const snapshot = await preflight({
+    host,
+    harnesses: ['metered'],
+    recheckTimedExhaustion: true,
+    adapterFor: adapterMap({ metered: throwingStub() }),
+    budgetMs: 500,
+  });
   assert.equal(snapshot.harnesses.metered.state, 'exhausted');
   assert.equal(snapshot.harnesses.metered.windows[0].checkedAt, old);
   assert.equal(snapshot.harnesses.metered.windows[0].source, 'cache');
@@ -1180,9 +1364,14 @@ test('a routed dry run keeps live timed exhaustion without probing', async () =>
   markExhausted(host, 'metered', { resetAt });
   const before = readFileSync(host.cacheFile, 'utf8');
   const count = counter();
-  const snapshot = await preflight({ host, harnesses: ['metered'],
-    recheckTimedExhaustion: true, dryRun: true,
-    adapterFor: adapterMap({ metered: availableStub(count) }), budgetMs: 500 });
+  const snapshot = await preflight({
+    host,
+    harnesses: ['metered'],
+    recheckTimedExhaustion: true,
+    dryRun: true,
+    adapterFor: adapterMap({ metered: availableStub(count) }),
+    budgetMs: 500,
+  });
   assert.equal(count.probes, 0);
   assert.equal(snapshot.harnesses.metered.state, 'exhausted');
   assert.equal(snapshot.harnesses.metered.resetAt, resetAt);
@@ -1193,9 +1382,12 @@ test('a routed dry run keeps live timed exhaustion without probing', async () =>
 test('marking a legacy v2 cache exhausted preserves the old window reading time', () => {
   const host = sandboxHost();
   const old = isoStamp(Date.now() - 120_000);
-  seed(host, { metered: entry({ checkedAt: old,
-    windows: [{ id: 'session', kind: 'session', usedPercent: 83, lengthSec: 18000,
-      scope: null }] }) });
+  seed(host, {
+    metered: entry({
+      checkedAt: old,
+      windows: [{ id: 'session', kind: 'session', usedPercent: 83, lengthSec: 18000, scope: null }],
+    }),
+  });
   const legacy = readSnapshot(host);
   delete legacy.harnesses.metered.windows[0].checkedAt;
   delete legacy.harnesses.metered.windows[0].source;
@@ -1208,12 +1400,23 @@ test('marking a legacy v2 cache exhausted preserves the old window reading time'
 
 test('an unknown probe with a new window keeps that reading over the old cache', async () => {
   const host = sandboxHost();
-  seed(host, { metered: entry({ checkedAt: isoStamp(Date.now() - 120_000),
-    windows: [{ id: 'session', kind: 'session', usedPercent: 80, lengthSec: 18000, scope: null }] }) });
-  const fresh = entry({ state: 'unknown', reason: 'quota_unknown',
-    windows: [{ id: 'session', kind: 'session', usedPercent: 35, lengthSec: 18000, scope: null }] });
-  const snapshot = await preflight({ host, harnesses: ['metered'],
-    adapterFor: adapterMap({ metered: answeringStub(fresh) }), budgetMs: 500 });
+  seed(host, {
+    metered: entry({
+      checkedAt: isoStamp(Date.now() - 120_000),
+      windows: [{ id: 'session', kind: 'session', usedPercent: 80, lengthSec: 18000, scope: null }],
+    }),
+  });
+  const fresh = entry({
+    state: 'unknown',
+    reason: 'quota_unknown',
+    windows: [{ id: 'session', kind: 'session', usedPercent: 35, lengthSec: 18000, scope: null }],
+  });
+  const snapshot = await preflight({
+    host,
+    harnesses: ['metered'],
+    adapterFor: adapterMap({ metered: answeringStub(fresh) }),
+    budgetMs: 500,
+  });
   assert.equal(snapshot.harnesses.metered.windows[0].usedPercent, 35);
   assert.equal(snapshot.harnesses.metered.windows[0].source, 'probe');
 });
@@ -1258,7 +1461,11 @@ test('one harness through every state: available, exhausted at start, cleared, a
   const states = [];
   const ask = async (stub, options = {}) => {
     const snapshot = await preflight({
-      host, harnesses: ['one'], adapterFor: adapterMap({ one: stub }), budgetMs: 500, ...options,
+      host,
+      harnesses: ['one'],
+      adapterFor: adapterMap({ one: stub }),
+      budgetMs: 500,
+      ...options,
     });
     states.push([snapshot.harnesses.one.state, snapshot.harnesses.one.reason]);
     return snapshot;
@@ -1291,7 +1498,10 @@ test('the cache lives where the host says and nowhere else', async () => {
   const elsewhere = path.join(host.dir, 'named', 'by', 'the', 'host.json');
   host.routingPaths = () => ({ cacheFile: elsewhere, overlays: [] });
   await preflight({
-    host, harnesses: ['a'], adapterFor: adapterMap({ a: availableStub() }), budgetMs: 500,
+    host,
+    harnesses: ['a'],
+    adapterFor: adapterMap({ a: availableStub() }),
+    budgetMs: 500,
   });
   assert.equal(validates(JSON.parse(readFileSync(elsewhere, 'utf8'))), true);
   assert.equal(statSync(elsewhere).mode & 0o777, 0o600);
@@ -1310,7 +1520,10 @@ test('an unwritable cache warns and returns the probed snapshot', async () => {
 
   try {
     const snapshot = await preflight({
-      host, harnesses: ['a'], adapterFor: adapterMap({ a: availableStub() }), budgetMs: 500,
+      host,
+      harnesses: ['a'],
+      adapterFor: adapterMap({ a: availableStub() }),
+      budgetMs: 500,
     });
     assert.equal(snapshot.harnesses.a.state, 'available');
     assert.equal(readSnapshot(host), null, 'a failed cache write does not leave a partial file');

@@ -37,7 +37,9 @@ export function availableStub(count = null, { windows = true } = {}) {
         resetAt: null,
         version: '0.0.0',
         models: [{ model: 'stub-deep' }, { model: 'stub-quick', flags: ['no-zdr'] }],
-        ...(windows ? { windows: [{ id: '5h', kind: 'session', usedPercent: 40, lengthSec: 18000, resetAt: null, scope: null }] } : {}),
+        ...(windows
+          ? { windows: [{ id: '5h', kind: 'session', usedPercent: 40, lengthSec: 18000, resetAt: null, scope: null }] }
+          : {}),
         // Not in the contract and not in the schema. This is the leak under test.
         token: FAKE_TOKEN,
         account: 'someone@example.invalid',
@@ -53,13 +55,17 @@ export function slowStub(count = null, { delayMs = 30_000 } = {}) {
     probe() {
       if (count) count.probes += 1;
       return new Promise((resolve) => {
-        setTimeout(() => resolve({
-          state: 'available',
-          reason: null,
-          message: 'answered, but far too late',
-          checkedAt: new Date().toISOString(),
-          source: 'probe',
-        }), delayMs).unref();
+        setTimeout(
+          () =>
+            resolve({
+              state: 'available',
+              reason: null,
+              message: 'answered, but far too late',
+              checkedAt: new Date().toISOString(),
+              source: 'probe',
+            }),
+          delayMs,
+        ).unref();
       });
     },
   };
@@ -148,7 +154,9 @@ export function toolStub(tool, { seen = null, delayMs = 0 } = {}) {
         resetAt: null,
       };
       if (!delayMs) return answer;
-      return new Promise((resolve) => { setTimeout(() => resolve(answer), delayMs).unref(); });
+      return new Promise((resolve) => {
+        setTimeout(() => resolve(answer), delayMs).unref();
+      });
     },
   };
 }

@@ -18,8 +18,11 @@ export function appendLedger(file, lines) {
   appendFileSync(file, lines.map((line) => `${JSON.stringify(line)}\n`).join(''));
 }
 
-const isLine = (line) => !!line && typeof line === 'object' && typeof line.run === 'string'
-  && (line.kind === 'run' || (line.kind === 'file' && typeof line.file === 'string' && Number.isFinite(line.ms)));
+const isLine = (line) =>
+  !!line &&
+  typeof line === 'object' &&
+  typeof line.run === 'string' &&
+  (line.kind === 'run' || (line.kind === 'file' && typeof line.file === 'string' && Number.isFinite(line.ms)));
 
 export function readLedger(file) {
   let raw;
@@ -52,10 +55,12 @@ export function fileMedians(lines, { runs = 8 } = {}) {
     if (!kept.has(line.run) || line.outcome !== 'pass') continue;
     samples.set(line.file, [...(samples.get(line.file) ?? []), line.ms]);
   }
-  return new Map([...samples].map(([file, list]) => {
-    const sorted = [...list].sort((a, b) => a - b);
-    return [file, { median: sorted[Math.floor(sorted.length / 2)], samples: sorted.length }];
-  }));
+  return new Map(
+    [...samples].map(([file, list]) => {
+      const sorted = [...list].sort((a, b) => a - b);
+      return [file, { median: sorted[Math.floor(sorted.length / 2)], samples: sorted.length }];
+    }),
+  );
 }
 
 // A file without history goes first: its duration is unknown, and a late start risks the tail.
@@ -72,9 +77,12 @@ export function dispatchOrder(names, medians) {
 
 // Slow is twice the median AND `minDeltaMs` more: a ratio alone flags the noise of short files.
 export function slowFiles(results, medians, { factor = 2, minDeltaMs = 5000, minSamples = 3 } = {}) {
-  return results.flatMap(({ name, ms }) => {
-    const known = medians.get(name);
-    if (!known || known.samples < minSamples || ms < known.median * factor || ms - known.median < minDeltaMs) return [];
-    return [{ name, ms, median: known.median }];
-  }).sort((a, b) => (b.ms - b.median) - (a.ms - a.median) || a.name.localeCompare(b.name));
+  return results
+    .flatMap(({ name, ms }) => {
+      const known = medians.get(name);
+      if (!known || known.samples < minSamples || ms < known.median * factor || ms - known.median < minDeltaMs)
+        return [];
+      return [{ name, ms, median: known.median }];
+    })
+    .sort((a, b) => b.ms - b.median - (a.ms - a.median) || a.name.localeCompare(b.name));
 }

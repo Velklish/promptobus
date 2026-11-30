@@ -20,21 +20,25 @@ const pkg = readJson(PACKAGE);
 const lock = readJson(LOCK);
 const failures = [];
 const declared = pkg.devDependencies?.backslop;
-const version = typeof declared === 'string'
-  ? declared.match(new RegExp('^' + escape(SPEC) + '#v(\\d+\\.\\d+\\.\\d+)$'))?.[1]
-  : null;
+const version =
+  typeof declared === 'string' ? declared.match(new RegExp('^' + escape(SPEC) + '#v(\\d+\\.\\d+\\.\\d+)$'))?.[1] : null;
 
 if (!version) {
-  failures.push(PACKAGE + ': devDependencies.backslop must be an exact ' + SPEC
-    + '#vX.Y.Z release, got ' + JSON.stringify(declared ?? null));
+  failures.push(
+    PACKAGE +
+      ': devDependencies.backslop must be an exact ' +
+      SPEC +
+      '#vX.Y.Z release, got ' +
+      JSON.stringify(declared ?? null),
+  );
 }
 if (cfg.cli !== CLI) {
-  failures.push(CONFIG + ': cli must be ' + JSON.stringify(CLI)
-    + ', got ' + JSON.stringify(cfg.cli ?? null));
+  failures.push(CONFIG + ': cli must be ' + JSON.stringify(CLI) + ', got ' + JSON.stringify(cfg.cli ?? null));
 }
 if (version && cfg.version !== version) {
-  failures.push(CONFIG + ': version ' + JSON.stringify(cfg.version ?? null)
-    + ' differs from ' + PACKAGE + ' backslop v' + version);
+  failures.push(
+    CONFIG + ': version ' + JSON.stringify(cfg.version ?? null) + ' differs from ' + PACKAGE + ' backslop v' + version,
+  );
 }
 if (!cfg.gates?.some((entry) => (typeof entry === 'string' ? entry : entry?.command) === CLI + ' lint')) {
   failures.push(CONFIG + ': gates do not contain ' + JSON.stringify(CLI + ' lint'));
@@ -42,21 +46,41 @@ if (!cfg.gates?.some((entry) => (typeof entry === 'string' ? entry : entry?.comm
 
 const lockedSpec = lock.packages?.['']?.devDependencies?.backslop;
 if (lockedSpec !== declared || !version) {
-  failures.push(LOCK + ': root devDependencies.backslop ' + JSON.stringify(lockedSpec ?? null)
-    + ' differs from ' + PACKAGE + ' ' + JSON.stringify(declared ?? null));
+  failures.push(
+    LOCK +
+      ': root devDependencies.backslop ' +
+      JSON.stringify(lockedSpec ?? null) +
+      ' differs from ' +
+      PACKAGE +
+      ' ' +
+      JSON.stringify(declared ?? null),
+  );
 }
 const locked = lock.packages?.['node_modules/backslop'];
 const resolved = locked?.resolved;
-const resolvedCommit = typeof resolved === 'string'
-  ? resolved.match(/^git\+(?:ssh:\/\/git@|https:\/\/)github\.com\/Velklish\/backslop(?:\.git)?#([0-9a-f]{40}|[0-9a-f]{64})$/)?.[1]
-  : null;
+const resolvedCommit =
+  typeof resolved === 'string'
+    ? resolved.match(
+        /^git\+(?:ssh:\/\/git@|https:\/\/)github\.com\/Velklish\/backslop(?:\.git)?#([0-9a-f]{40}|[0-9a-f]{64})$/,
+      )?.[1]
+    : null;
 if (version && locked?.version !== version) {
-  failures.push(LOCK + ': node_modules/backslop version ' + JSON.stringify(locked?.version ?? null)
-    + ' differs from declared v' + version);
+  failures.push(
+    LOCK +
+      ': node_modules/backslop version ' +
+      JSON.stringify(locked?.version ?? null) +
+      ' differs from declared v' +
+      version,
+  );
 }
 if (!resolvedCommit) {
-  failures.push(LOCK + ': node_modules/backslop resolved must name a commit of ' + SPEC
-    + ', got ' + JSON.stringify(resolved ?? null));
+  failures.push(
+    LOCK +
+      ': node_modules/backslop resolved must name a commit of ' +
+      SPEC +
+      ', got ' +
+      JSON.stringify(resolved ?? null),
+  );
 }
 
 const installedPackage = path.join(ROOT, 'node_modules', 'backslop', 'package.json');
@@ -68,8 +92,12 @@ if (existsSync(installedPackage) || existsSync(installedLock)) {
   } else {
     const installedVersion = JSON.parse(readFileSync(installedPackage, 'utf8')).version;
     if (version && installedVersion !== version) {
-      failures.push('node_modules/backslop/package.json: version '
-        + JSON.stringify(installedVersion) + ' differs from declared v' + version);
+      failures.push(
+        'node_modules/backslop/package.json: version ' +
+          JSON.stringify(installedVersion) +
+          ' differs from declared v' +
+          version,
+      );
     }
     installed = existsSync(installedLock)
       ? 'manifest and resolved commit checked'
@@ -78,13 +106,22 @@ if (existsSync(installedPackage) || existsSync(installedLock)) {
   if (existsSync(installedLock)) {
     const entry = JSON.parse(readFileSync(installedLock, 'utf8')).packages?.['node_modules/backslop'];
     if (entry?.resolved !== resolved || !resolvedCommit) {
-      failures.push('node_modules/.package-lock.json: backslop resolved '
-        + JSON.stringify(entry?.resolved ?? null) + ' differs from ' + LOCK
-        + ' ' + JSON.stringify(resolved ?? null));
+      failures.push(
+        'node_modules/.package-lock.json: backslop resolved ' +
+          JSON.stringify(entry?.resolved ?? null) +
+          ' differs from ' +
+          LOCK +
+          ' ' +
+          JSON.stringify(resolved ?? null),
+      );
     }
     if (version && entry?.version !== version) {
-      failures.push('node_modules/.package-lock.json: backslop version '
-        + JSON.stringify(entry?.version ?? null) + ' differs from declared v' + version);
+      failures.push(
+        'node_modules/.package-lock.json: backslop version ' +
+          JSON.stringify(entry?.version ?? null) +
+          ' differs from declared v' +
+          version,
+      );
     }
   }
 }
@@ -96,14 +133,11 @@ const PREFIX = cfg.prefix ?? '';
 const ARCHIVE = new RegExp('^' + escape(DOCS) + '/archive/' + escape(PREFIX) + '-\\d');
 const ARCHIVE_LOG = DOCS + '/archive/LOG.md';
 const CARD = new RegExp('^' + escape(PREFIX) + '-\\d+(?:\\.\\d+)?-.+\\.md$');
-const historical = (rel) => rel === 'CHANGELOG.md'
-  || rel.startsWith(DOCS + '/adr/')
-  || ARCHIVE.test(rel)
-  || CARD.test(path.posix.basename(rel));
+const historical = (rel) =>
+  rel === 'CHANGELOG.md' || rel.startsWith(DOCS + '/adr/') || ARCHIVE.test(rel) || CARD.test(path.posix.basename(rel));
 const legacy = new RegExp(escape(SPEC) + '(?:\\.git)?(?:#[^\\s\\x27\\x22\\x60)\\],;]+)?', 'g');
 const localCall = /\bnpx\s+--no-install\s+backslop\b/g;
-const tracked = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' })
-  .split('\n').filter(Boolean);
+const tracked = execFileSync('git', ['ls-files'], { cwd: ROOT, encoding: 'utf8' }).split('\n').filter(Boolean);
 
 let read = 0;
 let guarded = 0;
@@ -113,8 +147,7 @@ for (const rel of tracked) {
   try {
     content = readFileSync(path.join(ROOT, rel), 'utf8');
   } catch (error) {
-    failures.push(rel + ': unreadable (' + (error.code ?? error.message)
-      + ') — the gate cannot vouch for it');
+    failures.push(rel + ': unreadable (' + (error.code ?? error.message) + ') — the gate cannot vouch for it');
     continue;
   }
   read += 1;
@@ -138,18 +171,37 @@ for (const rel of tracked) {
       continue;
     }
     const line = content.slice(0, match.index).split('\n').length;
-    failures.push(rel + ':' + line + ': live GitHub backslop ref ' + match[0]
-      + ' — use ' + CLI + '; the dependency pin belongs in ' + PACKAGE);
+    failures.push(
+      rel +
+        ':' +
+        line +
+        ': live GitHub backslop ref ' +
+        match[0] +
+        ' — use ' +
+        CLI +
+        '; the dependency pin belongs in ' +
+        PACKAGE,
+    );
   }
 }
 if (!guarded) {
-  failures.push('pin gate: no live ' + CLI
-    + ' call outside the config, dependency files and this gate — the scan may have missed the project');
+  failures.push(
+    'pin gate: no live ' +
+      CLI +
+      ' call outside the config, dependency files and this gate — the scan may have missed the project',
+  );
 }
 
-const seen = read + ' of ' + tracked.length + ' tracked file(s) read · '
-  + guarded + ' local call(s) outside config/dependency files · '
-  + historicalRefs + ' historical GitHub ref(s) left alone · installed: ' + installed;
+const seen =
+  read +
+  ' of ' +
+  tracked.length +
+  ' tracked file(s) read · ' +
+  guarded +
+  ' local call(s) outside config/dependency files · ' +
+  historicalRefs +
+  ' historical GitHub ref(s) left alone · installed: ' +
+  installed;
 for (const failure of failures) say('✖ ' + failure);
 if (failures.length) {
   say('✖ pin gate: ' + failures.length + ' finding(s) · ' + seen);

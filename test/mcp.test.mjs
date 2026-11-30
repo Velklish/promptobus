@@ -24,8 +24,22 @@ import { Readable } from 'node:stream';
 import test from 'node:test';
 
 const {
-  addrDir, addressOf, createMcpServer, GateError, holdsSession, negotiateProtocol, openEngine, ORCHESTRATOR,
-  ownerOf, PromptobusError, readableName, registryOf, roleOf, summarizeMessages, ADDR_MARK, MESSAGE_TYPES,
+  addrDir,
+  addressOf,
+  createMcpServer,
+  GateError,
+  holdsSession,
+  negotiateProtocol,
+  openEngine,
+  ORCHESTRATOR,
+  ownerOf,
+  PromptobusError,
+  readableName,
+  registryOf,
+  roleOf,
+  summarizeMessages,
+  ADDR_MARK,
+  MESSAGE_TYPES,
 } = await import('../dist/index.js');
 
 // **The service is passed to the factory, and it has no default**: half the list
@@ -54,11 +68,14 @@ const rec = (address, fields = {}) => ({
   metadata: { address, ...fields },
 });
 
-const createTask = (home, { id, title, owner = null }) => at(home).createTask({
-  id, title, owner: rec(ORCHESTRATOR, owner ? { owner } : {}), adapter: {},
-});
-const upsertParticipant = (home, task, { address, ...fields }) => at(home)
-  .putParticipant(task, rec(address, fields));
+const createTask = (home, { id, title, owner = null }) =>
+  at(home).createTask({
+    id,
+    title,
+    owner: rec(ORCHESTRATOR, owner ? { owner } : {}),
+    adapter: {},
+  });
+const upsertParticipant = (home, task, { address, ...fields }) => at(home).putParticipant(task, rec(address, fields));
 const taskFile = (home, task) => at(home).taskFile(task);
 const filesDir = (home, task) => path.join(home, 'tasks', task, 'files');
 const brokenLines = (notes) => notes.map((n) => `BROKEN MESSAGE ${n.name}: ${n.note}`);
@@ -73,8 +90,8 @@ const readTask = (home, task) => {
     throw e;
   }
 };
-const ownerOfTask = (home, task) => ownerOf(readTask(home, task).participants
-  .find((p) => addressOf(p) === ORCHESTRATOR));
+const ownerOfTask = (home, task) =>
+  ownerOf(readTask(home, task).participants.find((p) => addressOf(p) === ORCHESTRATOR));
 
 const busService = {
   artifactsDir: filesDir,
@@ -95,8 +112,10 @@ const busService = {
     return was;
   },
   countInbox: (home, task, addr) => at(home).unread(task, addrDir(addr)),
-  historyMessage: (home, task, addr, id) => at(home).history({ task, participant: addrDir(addr), all: true })
-    .entries.find((e) => e.message.id === id)?.message ?? null,
+  historyMessage: (home, task, addr, id) =>
+    at(home)
+      .history({ task, participant: addrDir(addr), all: true })
+      .entries.find((e) => e.message.id === id)?.message ?? null,
   identityLabel: (home, task, addr) => `PROMPTOBUS_HOME=${home} · task=${task} · address=${addr}`,
   ownership: (home, task, addr, session) => {
     if (addr !== ORCHESTRATOR) return { gated: false, allowed: false, right: 'other-address', owner: null, session };
@@ -106,9 +125,10 @@ const busService = {
     const mine = owner === session;
     return { gated: !mine, allowed: mine, right: mine ? 'owner' : 'foreign', owner, session };
   },
-  noIdentityMailboxLine: (_home, _task, own) => (own?.right === 'no-identity'
-    ? 'this call carries no session identity — the right here is proven, never assumed'
-    : null),
+  noIdentityMailboxLine: (_home, _task, own) =>
+    own?.right === 'no-identity'
+      ? 'this call carries no session identity — the right here is proven, never assumed'
+      : null,
   peekInbox: (home, task, addr) => {
     const { messages, broken } = at(home).peek(task, addrDir(addr));
     return { messages, broken: brokenLines(broken) };
@@ -121,12 +141,14 @@ const busService = {
   listTasks: (home) => at(home).listTasks().tasks,
   resolveTaskId: (home, declared) => {
     if (declared) return declared;
-    const active = at(home).listTasks().tasks.filter((t) => t.status === 'active');
+    const active = at(home)
+      .listTasks()
+      .tasks.filter((t) => t.status === 'active');
     if (active.length === 1) return active[0].id;
     throw new GateError(`active tasks: ${active.length}`);
   },
-  send: (home, task, { from, to, type, body }) => at(home)
-    .sendSync(task, { from: addrDir(from), to: [addrDir(to)], type, body }),
+  send: (home, task, { from, to, type, body }) =>
+    at(home).sendSync(task, { from: addrDir(from), to: [addrDir(to)], type, body }),
   senderFor: (home, task, { session }) => {
     const held = readTask(home, task).participants.filter((p) => holdsSession(p, session));
     if (held.length !== 1) throw new GateError(`session ${session} holds ${held.length} records in task ${task}`);
@@ -168,7 +190,9 @@ createTask(home, { id: TASK, title: 'the OrderCreated event in two services', ow
 const SECOND = 't20260813-100000';
 createTask(home, { id: SECOND, title: 'a second task in the same home', owner: OWNER });
 upsertParticipant(home, TASK, {
-  address: 'worker:orders-api', repo: 'demo_team/orders-api', session: 'bg-42',
+  address: 'worker:orders-api',
+  repo: 'demo_team/orders-api',
+  session: 'bg-42',
 });
 
 // Protocol versions arrive as config: their home is at the consumer, and the
@@ -184,11 +208,16 @@ const VERSIONS = ['2026-01-01', '2025-06-18', '2024-11-05'];
 // checking the wrong thing.
 function errorText(event) {
   switch (event.kind) {
-    case 'parse': return 'not parsed as JSON';
-    case 'unknown-method': return `method «${event.method}» is not supported`;
-    case 'unknown-tool': return `error: unknown tool «${event.tool}»`;
-    case 'tool-failed': return `error: ${event.cause.message}`;
-    default: return 'error: protocol event not recognised';
+    case 'parse':
+      return 'not parsed as JSON';
+    case 'unknown-method':
+      return `method «${event.method}» is not supported`;
+    case 'unknown-tool':
+      return `error: unknown tool «${event.tool}»`;
+    case 'tool-failed':
+      return `error: ${event.cause.message}`;
+    default:
+      return 'error: protocol event not recognised';
   }
 }
 
@@ -252,9 +281,13 @@ test('an empty version list is a refusal at server creation, not undefined in in
   // The gate sits at the factory: before the first connection, where the list
   // arrives as config.
   const opts = {
-    service: busService, resolveIdentity: () => ({ role: 'orchestrator', home, declaredTask: TASK, session: OWNER }),
-    serverInfo: () => ({ name: 'promptobus', version: '0.62.0' }), onJoin: () => {},
-    decorateParticipant: () => [], stalls: () => null, errorText,
+    service: busService,
+    resolveIdentity: () => ({ role: 'orchestrator', home, declaredTask: TASK, session: OWNER }),
+    serverInfo: () => ({ name: 'promptobus', version: '0.62.0' }),
+    onJoin: () => {},
+    decorateParticipant: () => [],
+    stalls: () => null,
+    errorText,
   };
   assert.throws(() => createMcpServer({ ...opts, protocolVersions: [] }), /protocolVersions is empty/);
   assert.throws(() => createMcpServer({ ...opts, protocolVersions: undefined }), /protocolVersions is empty/);
@@ -279,7 +312,9 @@ test('the contact point is handed over on initialize and is not handed over a se
   // fell back to `self-wake`. Identity is already resolved at `initialize`,
   // there is no need to wait for a tool.
   const one = await talk([rpc(1, 'initialize', { capabilities: {} })]);
-  assert.deepEqual(one.calls.joins, [{ home, task: TASK, address: 'orchestrator', gated: false, mayRegister: true, session: OWNER }]);
+  assert.deepEqual(one.calls.joins, [
+    { home, task: TASK, address: 'orchestrator', gated: false, mayRegister: true, session: OWNER },
+  ]);
   // A repeat is not work: `onJoin` writes to the store and raises a process,
   // and a session enters a task once per connection. It is counted by task,
   // so three `initialize`s and two tool calls in a row give exactly one entry.
@@ -306,12 +341,22 @@ test('a handover the binding gate refused is not an entry: the next call tries a
   // hand over — marks the task entered.
   const answers = [false, false, null];
   const joins = [];
-  await talk([
-    rpc(1, 'initialize', { capabilities: {} }),
-    rpc(2, 'tools/call', { name: 'promptobus_task', arguments: {} }),
-    rpc(3, 'tools/call', { name: 'promptobus_task', arguments: {} }),
-    rpc(4, 'tools/call', { name: 'promptobus_task', arguments: {} }),
-  ], { options: { onJoin: (join) => { joins.push(join); return answers.shift(); } } });
+  await talk(
+    [
+      rpc(1, 'initialize', { capabilities: {} }),
+      rpc(2, 'tools/call', { name: 'promptobus_task', arguments: {} }),
+      rpc(3, 'tools/call', { name: 'promptobus_task', arguments: {} }),
+      rpc(4, 'tools/call', { name: 'promptobus_task', arguments: {} }),
+    ],
+    {
+      options: {
+        onJoin: (join) => {
+          joins.push(join);
+          return answers.shift();
+        },
+      },
+    },
+  );
   assert.equal(joins.length, 3);
 });
 
@@ -335,23 +380,25 @@ test('an entry that refused on the handshake leaves no mark — the next call en
   const file = taskFile(brokenHome, TASK);
   const good = readFileSync(file, 'utf8');
   writeFileSync(file, '{ this is not json');
-  const { responses, calls } = await talk([
-    rpc(1, 'initialize', { capabilities: {} }),
-    rpc(2, 'tools/call', { name: 'promptobus_task', arguments: {} }),
-  ], {
-    options: {
-      resolveIdentity: () => ({ role: 'orchestrator', home: brokenHome, declaredTask: TASK, session: OWNER }),
-      serverInfo: () => {
-        writeFileSync(file, good);
-        return { name: 'promptobus', version: '0.62.0' };
+  const { responses, calls } = await talk(
+    [rpc(1, 'initialize', { capabilities: {} }), rpc(2, 'tools/call', { name: 'promptobus_task', arguments: {} })],
+    {
+      options: {
+        resolveIdentity: () => ({ role: 'orchestrator', home: brokenHome, declaredTask: TASK, session: OWNER }),
+        serverInfo: () => {
+          writeFileSync(file, good);
+          return { name: 'promptobus', version: '0.62.0' };
+        },
       },
     },
-  });
+  );
   // The handshake is alive: a lawful entry refusal does not bring it down —
   // the session would have been left without a bus exactly because it had
   // nothing to hand the contact point over with.
   assert.equal(responses[0].result.protocolVersion, VERSIONS[0]);
-  assert.deepEqual(calls.joins, [{ home: brokenHome, task: TASK, address: 'orchestrator', gated: false, mayRegister: true, session: OWNER }]);
+  assert.deepEqual(calls.joins, [
+    { home: brokenHome, task: TASK, address: 'orchestrator', gated: false, mayRegister: true, session: OWNER },
+  ]);
   assert.match(textOf(responses[1]), new RegExp(`^task ${TASK} · a journal repaired`));
 });
 
@@ -362,20 +409,16 @@ test('initialize without a resolvable task does not bring the handshake down —
   // be left without a bus entirely, because it had nothing to hand the
   // contact point over with.
   const empty = path.join(SB, 'no-tasks', '.promptobus');
-  const { responses, calls } = await talk([
-    rpc(1, 'initialize', { capabilities: {} }),
-    rpc(2, 'ping', {}),
-  ], { options: { resolveIdentity: () => ({ role: 'orchestrator', home: empty, declaredTask: null, session: OWNER }) } });
+  const { responses, calls } = await talk([rpc(1, 'initialize', { capabilities: {} }), rpc(2, 'ping', {})], {
+    options: { resolveIdentity: () => ({ role: 'orchestrator', home: empty, declaredTask: null, session: OWNER }) },
+  });
   assert.equal(responses[0].result.protocolVersion, VERSIONS[0]);
   assert.deepEqual(responses[1].result, {});
   assert.deepEqual(calls.joins, []);
 });
 
 test('notifications/initialized gets no reply, and ping — an empty result', async () => {
-  const { responses } = await talk([
-    { jsonrpc: '2.0', method: 'notifications/initialized' },
-    rpc(1, 'ping', {}),
-  ]);
+  const { responses } = await talk([{ jsonrpc: '2.0', method: 'notifications/initialized' }, rpc(1, 'ping', {})]);
   assert.equal(responses.length, 1);
   assert.equal(responses[0].id, 1);
   assert.deepEqual(responses[0].result, {});
@@ -387,10 +430,12 @@ test('tools/list matches the live v0.61.0 server snapshot — to the character',
 });
 
 test('tools/list names only recipients in the registry handed to this server', async () => {
-  const registry = registryOf({ pipeline: () => [
-    { name: 'worker', kind: 'edits-tree' },
-    { name: 'security', kind: 'reads-diff' },
-  ] });
+  const registry = registryOf({
+    pipeline: () => [
+      { name: 'worker', kind: 'edits-tree' },
+      { name: 'security', kind: 'reads-diff' },
+    ],
+  });
   const { responses } = await talk([rpc(1, 'tools/list', {})], { options: { registry } });
   const send = responses[0].result.tools.find((tool) => tool.name === 'promptobus_send');
   assert.match(send.description, /security:<slug>/);
@@ -423,19 +468,22 @@ test('tools/call: send puts the message and names the recipient, the address, an
   // Task entry is before the tool work, and ownership is counted by the
   // package: the consumer hands over the contact point and raises the
   // listener, but only it knows with what.
-  assert.deepEqual(calls.joins, [{ home, task: TASK, address: 'orchestrator', gated: false, mayRegister: true, session: OWNER }]);
+  assert.deepEqual(calls.joins, [
+    { home, task: TASK, address: 'orchestrator', gated: false, mayRegister: true, session: OWNER },
+  ]);
 });
 
 test('tools/call: mailbox returns what arrived and glues on the stalled diagnostic', async () => {
-  await talk([
-    rpc(1, 'tools/call', {
-      name: 'promptobus_send',
-      arguments: { to: 'orchestrator', type: 'status', body: 'taking it on' },
-    }),
-  ], { role: 'worker:orders-api', session: 'bg-42' });
-  const { responses, calls } = await talk([
-    rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: {} }),
-  ]);
+  await talk(
+    [
+      rpc(1, 'tools/call', {
+        name: 'promptobus_send',
+        arguments: { to: 'orchestrator', type: 'status', body: 'taking it on' },
+      }),
+    ],
+    { role: 'worker:orders-api', session: 'bg-42' },
+  );
+  const { responses, calls } = await talk([rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: {} })]);
   const said = textOf(responses[0]);
   assert.match(said, /^messages 1: status from worker:orders-api/);
   assert.ok(said.endsWith('STALLED worker:orders-api'));
@@ -443,17 +491,23 @@ test('tools/call: mailbox returns what arrived and glues on the stalled diagnost
 });
 
 test('tools/call: an orchestrator mailbox with no session identity is a copy, and the originals stay', async () => {
-  await talk([
-    rpc(1, 'tools/call', {
-      name: 'promptobus_send',
-      arguments: { to: 'orchestrator', type: 'status', body: 'left for the owner' },
-    }),
-  ], { role: 'worker:orders-api', session: 'bg-42' });
+  await talk(
+    [
+      rpc(1, 'tools/call', {
+        name: 'promptobus_send',
+        arguments: { to: 'orchestrator', type: 'status', body: 'left for the owner' },
+      }),
+    ],
+    { role: 'worker:orders-api', session: 'bg-42' },
+  );
   const before = at(home).unread(TASK, addrDir('orchestrator'));
-  const { responses, calls } = await talk([
-    rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: {} }),
-    rpc(2, 'tools/call', { name: 'promptobus_mailbox', arguments: {} }),
-  ], { session: null });
+  const { responses, calls } = await talk(
+    [
+      rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: {} }),
+      rpc(2, 'tools/call', { name: 'promptobus_mailbox', arguments: {} }),
+    ],
+    { session: null },
+  );
   const said = textOf(responses[0]);
   assert.match(said, /carries no session identity/);
   assert.equal(said.includes('FOREIGN MAILBOX'), false);
@@ -473,22 +527,30 @@ test('tools/call: an orchestrator mailbox with no session identity is a copy, an
 
 test('tools/call: a participant address with no session identity still fetches its own mailbox', async () => {
   upsertParticipant(home, SECOND, {
-    address: 'worker:orders-api', repo: 'demo_team/orders-api', session: 'bg-42',
+    address: 'worker:orders-api',
+    repo: 'demo_team/orders-api',
+    session: 'bg-42',
   });
-  await talk([
-    rpc(1, 'tools/call', {
-      name: 'promptobus_send',
-      arguments: { to: 'worker:orders-api', type: 'task', body: 'the participant\'s own mail', task: SECOND },
-    }),
-  ], { declaredTask: SECOND });
-  const { responses, calls } = await talk([
-    rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: { task: SECOND } }),
-  ], { role: 'worker:orders-api', session: null, declaredTask: SECOND });
+  await talk(
+    [
+      rpc(1, 'tools/call', {
+        name: 'promptobus_send',
+        arguments: { to: 'worker:orders-api', type: 'task', body: "the participant's own mail", task: SECOND },
+      }),
+    ],
+    { declaredTask: SECOND },
+  );
+  const { responses, calls } = await talk(
+    [rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: { task: SECOND } })],
+    { role: 'worker:orders-api', session: null, declaredTask: SECOND },
+  );
   const said = textOf(responses[0]);
-  assert.equal(said.includes('the participant\'s own mail'), true);
+  assert.equal(said.includes("the participant's own mail"), true);
   assert.equal(/carries no session identity/.test(said), false);
   assert.equal(at(home).unread(SECOND, addrDir('worker:orders-api')), 0);
-  assert.deepEqual(calls.joins, [{ home, task: SECOND, address: 'worker:orders-api', gated: false, mayRegister: false, session: null }]);
+  assert.deepEqual(calls.joins, [
+    { home, task: SECOND, address: 'worker:orders-api', gated: false, mayRegister: false, session: null },
+  ]);
 });
 
 test('join permits contact handoff only for the listed participant held by this session', async () => {
@@ -502,27 +564,37 @@ test('join permits contact handoff only for the listed participant held by this 
   ]) {
     const { responses, calls } = await talk([request(task)], { role: address, session, declaredTask: SECOND });
     assert.equal(responses[0].result.isError, undefined, 'task inspection stays available');
-    assert.deepEqual(calls.joins, [{ home, task, address, gated: false, mayRegister, session: mayRegister ? session : null }], task);
+    assert.deepEqual(
+      calls.joins,
+      [{ home, task, address, gated: false, mayRegister, session: mayRegister ? session : null }],
+      task,
+    );
   }
 });
 
 test('tools/call: a foreign session mailbox is a copy with a loud heading, originals stay with the owner', async () => {
-  const { responses, calls } = await talk([
-    rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: {} }),
-  ], { session: 'session-foreign' });
+  const { responses, calls } = await talk([rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: {} })], {
+    session: 'session-foreign',
+  });
   const said = textOf(responses[0]);
   assert.match(said, /^FOREIGN MAILBOX: the orchestrator address of task /);
   // The stalled diagnostic is not sent to a stranger: the route in it leads
   // where the gate does not let them.
   assert.deepEqual(calls.stalls, []);
-  assert.deepEqual(calls.joins, [{ home, task: TASK, address: 'orchestrator', gated: true, mayRegister: false, session: null }]);
+  assert.deepEqual(calls.joins, [
+    { home, task: TASK, address: 'orchestrator', gated: true, mayRegister: false, session: null },
+  ]);
 });
 
 // Worker mail to the orchestrator for the checks below; the id comes off the store, not the reply.
 async function statusFromWorker(body) {
-  await talk([rpc(1, 'tools/call', { name: 'promptobus_send', arguments: { to: 'orchestrator', type: 'status', body } })],
-    { role: 'worker:orders-api', session: 'bg-42' });
-  return at(home).glance(TASK, addrDir('orchestrator')).find((m) => m.body === body);
+  await talk(
+    [rpc(1, 'tools/call', { name: 'promptobus_send', arguments: { to: 'orchestrator', type: 'status', body } })],
+    { role: 'worker:orders-api', session: 'bg-42' },
+  );
+  return at(home)
+    .glance(TASK, addrDir('orchestrator'))
+    .find((m) => m.body === body);
 }
 
 test('tools/call: mailbox lists headers — id, size, first line — and marks them read; the body comes by id', async () => {
@@ -549,7 +621,10 @@ test('tools/call: a header cuts a long first line at a word boundary and still n
   const body = `${'word '.repeat(40)}tail`;
   const sent = await statusFromWorker(body);
   const { responses } = await talk([rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: {} })]);
-  const line = textOf(responses[0]).split('\n').find((l) => l.startsWith(`message ${sent.id}`)) ?? '';
+  const line =
+    textOf(responses[0])
+      .split('\n')
+      .find((l) => l.startsWith(`message ${sent.id}`)) ?? '';
   assert.ok(line.startsWith(`message ${sent.id} · ${body.length} characters: word word`), line);
   assert.ok(line.endsWith('word…'), line);
   assert.equal(line.includes('tail'), false, line);
@@ -562,7 +637,10 @@ test('tools/call: a body by id of mail still unread is refused, and the refusal 
     rpc(2, 'tools/call', { name: 'promptobus_mailbox', arguments: { message: 'no-such-id' } }),
   ]);
   assert.equal(responses[0].result.isError, true);
-  assert.ok(textOf(responses[0]).includes(`no message ${sent.id} in the read mail of orchestrator`), textOf(responses[0]));
+  assert.ok(
+    textOf(responses[0]).includes(`no message ${sent.id} in the read mail of orchestrator`),
+    textOf(responses[0]),
+  );
   assert.equal(responses[1].result.isError, true);
   assert.equal(at(home).unread(TASK, addrDir('orchestrator')), 1);
   await talk([rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: {} })]);
@@ -581,15 +659,16 @@ test('tools/call: claim together with message is refused by both names, and noth
 
 test('tools/call: a session that only peeks gets an unread body by id as a copy, under its own heading', async () => {
   const sent = await statusFromWorker('a copy for the peeking session\nits second line');
-  const noIdentity = await talk([
-    rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: { message: sent.id } }),
-  ], { session: null });
+  const noIdentity = await talk(
+    [rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: { message: sent.id } })],
+    { session: null },
+  );
   const copy = textOf(noIdentity.responses[0]);
   assert.match(copy, /^this call carries no session identity/);
   assert.ok(copy.includes('its second line'), copy);
-  const foreign = await talk([
-    rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: { message: sent.id } }),
-  ], { session: 'session-foreign' });
+  const foreign = await talk([rpc(1, 'tools/call', { name: 'promptobus_mailbox', arguments: { message: sent.id } })], {
+    session: 'session-foreign',
+  });
   const foreignCopy = textOf(foreign.responses[0]);
   assert.match(foreignCopy, /^FOREIGN MAILBOX: the orchestrator address of task /);
   assert.ok(foreignCopy.includes('its second line'), foreignCopy);
@@ -608,13 +687,18 @@ test('a foreign session gets no entry mark — once it becomes the owner, it ent
   const claimHome = path.join(SB, 'claim', '.promptobus');
   createTask(claimHome, { id: TASK, title: 'a claim mid-connection', owner: OWNER });
   const heir = 'session-preemnik';
-  const { calls } = await talk([
-    rpc(1, 'initialize', { capabilities: {} }),
-    rpc(2, 'tools/call', { name: 'promptobus_mailbox', arguments: { claim: true } }),
-    rpc(3, 'tools/call', { name: 'promptobus_task', arguments: {} }),
-  ], {
-    options: { resolveIdentity: () => ({ role: 'orchestrator', home: claimHome, declaredTask: TASK, session: heir }) },
-  });
+  const { calls } = await talk(
+    [
+      rpc(1, 'initialize', { capabilities: {} }),
+      rpc(2, 'tools/call', { name: 'promptobus_mailbox', arguments: { claim: true } }),
+      rpc(3, 'tools/call', { name: 'promptobus_task', arguments: {} }),
+    ],
+    {
+      options: {
+        resolveIdentity: () => ({ role: 'orchestrator', home: claimHome, declaredTask: TASK, session: heir }),
+      },
+    },
+  );
   assert.deepEqual(calls.joins, [
     { home: claimHome, task: TASK, address: 'orchestrator', gated: true, mayRegister: false, session: null },
     { home: claimHome, task: TASK, address: 'orchestrator', gated: true, mayRegister: false, session: null },
@@ -637,7 +721,9 @@ test('promptobus_task reports the parent and children of a two-level task tree',
   const child = 'mcp-child-t20260926-130001';
   createTask(treeHome, { id: root, title: 'root task', owner: OWNER });
   at(treeHome).createTask({
-    id: child, title: 'child task', parent: root,
+    id: child,
+    title: 'child task',
+    parent: root,
     owner: rec(ORCHESTRATOR, { owner: 'lead-session' }),
     teamlead: rec('teamlead:api', { sessionId: 'lead-session' }),
   });
@@ -645,7 +731,9 @@ test('promptobus_task reports the parent and children of a two-level task tree',
     options: { resolveIdentity: () => ({ role: ORCHESTRATOR, home: treeHome, declaredTask: root, session: OWNER }) },
   });
   const childReply = await talk([rpc(2, 'tools/call', { name: 'promptobus_task', arguments: {} })], {
-    options: { resolveIdentity: () => ({ role: ORCHESTRATOR, home: treeHome, declaredTask: child, session: 'lead-session' }) },
+    options: {
+      resolveIdentity: () => ({ role: ORCHESTRATOR, home: treeHome, declaredTask: child, session: 'lead-session' }),
+    },
   });
   assert.match(textOf(rootReply.responses[0]), new RegExp(`parent: none\\nchildren: ${child} \\(active\\)`));
   assert.match(textOf(childReply.responses[0]), new RegExp(`parent: ${root}\\nchildren: none`));
@@ -718,7 +806,10 @@ test('reply order is request order, and there is nothing foreign in the stream',
     rpc(3, 'ping', {}),
     rpc(4, 'tools/call', { name: 'promptobus_task', arguments: {} }),
   ]);
-  assert.deepEqual(responses.map((r) => r.id), [1, 2, 3, 4]);
+  assert.deepEqual(
+    responses.map((r) => r.id),
+    [1, 2, 3, 4],
+  );
   // The channel is shared with the protocol: each write is exactly one
   // JSON-RPC line and a newline.
   assert.ok(written.every((l) => l.endsWith('\n') && !l.slice(0, -1).includes('\n')));
@@ -727,9 +818,7 @@ test('reply order is request order, and there is nothing foreign in the stream',
 test('a task argument is stronger than the session declaration', async () => {
   const other = 't20260814-101010';
   createTask(home, { id: other, title: 'a second active task', owner: OWNER });
-  const { responses } = await talk([
-    rpc(1, 'tools/call', { name: 'promptobus_task', arguments: { task: other } }),
-  ]);
+  const { responses } = await talk([rpc(1, 'tools/call', { name: 'promptobus_task', arguments: { task: other } })]);
   assert.match(textOf(responses[0]), new RegExp(`^task ${other} · a second active task\n`));
 });
 
@@ -760,8 +849,12 @@ test('one address with different types is different groups', () => {
 
 test('the list is capped, the rest folds into "+ N more" as a message count', () => {
   const many = [
-    g('status', 'worker:a'), g('status', 'worker:a'),
-    g('result', 'worker:b'), g('question', 'worker:c'), g('review', 'worker:d'), g('review', 'worker:d'),
+    g('status', 'worker:a'),
+    g('status', 'worker:a'),
+    g('result', 'worker:b'),
+    g('question', 'worker:c'),
+    g('review', 'worker:d'),
+    g('review', 'worker:d'),
   ];
   const line = summarizeMessages(many);
   assert.ok(line.startsWith('messages 6: '));

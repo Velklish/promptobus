@@ -13,22 +13,57 @@ import type { LibLaunchPlan } from './driver-runtime.js';
 import type { LegacyLaunchBinding } from './native-lifecycle.js';
 
 export interface BgSession {
-  id?: string; sessionId?: string; name?: string; pid?: number;
-  waitingFor?: string | null; state?: string | null; status?: string | null;
+  id?: string;
+  sessionId?: string;
+  name?: string;
+  pid?: number;
+  waitingFor?: string | null;
+  state?: string | null;
+  status?: string | null;
 }
 export type RawBgSession = Partial<Record<keyof BgSession, unknown>>;
-export interface AwaitSeen { state: 'alive' | 'dead' | 'unknown'; session: RawBgSession | null; ghost?: RawBgSession | null }
-export interface LaunchResult { output: string; session: string | null; seen: AwaitSeen }
-export interface AwaitSessionOptions { tries?: number; delayMs?: number; sessions?: () => unknown[] | null; launchId?: string | null }
+export interface AwaitSeen {
+  state: 'alive' | 'dead' | 'unknown';
+  session: RawBgSession | null;
+  ghost?: RawBgSession | null;
+}
+export interface LaunchResult {
+  output: string;
+  session: string | null;
+  seen: AwaitSeen;
+}
+export interface AwaitSessionOptions {
+  tries?: number;
+  delayMs?: number;
+  sessions?: () => unknown[] | null;
+  launchId?: string | null;
+}
 interface LiftoffInput {
-  tool: Pick<HostToolBin, 'bin'>; argv: readonly string[]; cwd: string; env: NodeJS.ProcessEnv; name: string; role: string;
-  registry?: RoleRegistry; launchFailNote?: string; deadNote?: string; unboundNote?: string;
+  tool: Pick<HostToolBin, 'bin'>;
+  argv: readonly string[];
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  name: string;
+  role: string;
+  registry?: RoleRegistry;
+  launchFailNote?: string;
+  deadNote?: string;
+  unboundNote?: string;
   persist: (session: string | null, state: AwaitSeen['state'], full: string | null) => unknown;
-  beforeStart?: () => Promise<void>; afterBind?: (id: string) => Promise<void>;
-  awaitOptions?: AwaitSessionOptions; sayLimit?: ((output: string) => string | null) | null;
-  home?: string | null; task?: string | null; address?: string | null; preboundSessionId?: string | null;
-  preboundSessionRecord?: string | null; noun?: string | null; requireFullSession?: boolean; requireLaunchMatch?: boolean;
-  launch?: LibLaunchPlan; expectedBinding?: LegacyLaunchBinding;
+  beforeStart?: () => Promise<void>;
+  afterBind?: (id: string) => Promise<void>;
+  awaitOptions?: AwaitSessionOptions;
+  sayLimit?: ((output: string) => string | null) | null;
+  home?: string | null;
+  task?: string | null;
+  address?: string | null;
+  preboundSessionId?: string | null;
+  preboundSessionRecord?: string | null;
+  noun?: string | null;
+  requireFullSession?: boolean;
+  requireLaunchMatch?: boolean;
+  launch?: LibLaunchPlan;
+  expectedBinding?: LegacyLaunchBinding;
 }
 
 export { bindBeforeLaunch } from './driver-common.js';
@@ -39,17 +74,41 @@ export { bindBeforeLaunch } from './driver-common.js';
 // `limit-hit-at-start`: when a lift fails on a limit spent since the preflight.
 // [guides/model-routing.md#limit-hit-at-start-when-a-lift-fails-on-a-limit-spent-since-the-preflight](../docs/guides/model-routing.md#limit-hit-at-start-when-a-lift-fails-on-a-limit-spent-since-the-preflight)
 export async function liftoffParticipant({
-  tool, argv, cwd, env, name, role, registry = SHIPPED_REGISTRY, launchFailNote = '', deadNote = '', unboundNote = '', persist,
-  awaitOptions, sayLimit = null, home = null, task = null, address = null, preboundSessionId = null,
-  preboundSessionRecord = null, noun = null, requireFullSession = false, requireLaunchMatch = false, beforeStart, afterBind,
-  launch = { argv: [], files: [], mcpConfig: null, settings: null, sessionRecord: preboundSessionRecord }, expectedBinding,
+  tool,
+  argv,
+  cwd,
+  env,
+  name,
+  role,
+  registry = SHIPPED_REGISTRY,
+  launchFailNote = '',
+  deadNote = '',
+  unboundNote = '',
+  persist,
+  awaitOptions,
+  sayLimit = null,
+  home = null,
+  task = null,
+  address = null,
+  preboundSessionId = null,
+  preboundSessionRecord = null,
+  noun = null,
+  requireFullSession = false,
+  requireLaunchMatch = false,
+  beforeStart,
+  afterBind,
+  launch = { argv: [], files: [], mcpConfig: null, settings: null, sessionRecord: preboundSessionRecord },
+  expectedBinding,
 }: LiftoffInput): Promise<LaunchResult> {
-  const who = noun ? { nom: noun, acc: `the ${noun}` } : liftWords(registry, role) ?? liftWords(registry, WORKER)!;
+  const who = noun ? { nom: noun, acc: `the ${noun}` } : (liftWords(registry, role) ?? liftWords(registry, WORKER)!);
   const pointer = preboundSessionId && home && task && address ? preboundSessionRecord : null;
-  const undo = preboundSessionId && home && task && address
-    ? bindBeforeLaunch(home, task, address, {
-      sessionId: preboundSessionId, ...(pointer ? { sessionRecord: pointer } : {}),
-    }) : () => {};
+  const undo =
+    preboundSessionId && home && task && address
+      ? bindBeforeLaunch(home, task, address, {
+          sessionId: preboundSessionId,
+          ...(pointer ? { sessionRecord: pointer } : {}),
+        })
+      : () => {};
   const undoOwned = (): void => {
     if (!expectedBinding || !home || !task || !address) {
       undo();
@@ -60,7 +119,9 @@ export async function liftoffParticipant({
       if (ownsLegacyLaunch(home, task, address, expectedBinding)) undo();
     });
   };
-  const refuse = (message: string): never => { throw new GateError(message); };
+  const refuse = (message: string): never => {
+    throw new GateError(message);
+  };
   try {
     await beforeStart?.();
     launch.liveSeat?.starting();
@@ -74,7 +135,10 @@ export async function liftoffParticipant({
     });
     // The same words on three refusal branches: the route is one and is held by the record
     // written before launch.
-    if ((r.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') refuse(`${tool.bin}: the binary vanished between the check and launch — nothing to start ${who.acc} with.${launchFailNote}`);
+    if ((r.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT')
+      refuse(
+        `${tool.bin}: the binary vanished between the check and launch — nothing to start ${who.acc} with.${launchFailNote}`,
+      );
     if (r.error) refuse(`claude --bg: ${r.error.message}.${launchFailNote}`);
     const output = `${r.stdout ?? ''}\n${r.stderr ?? ''}`.trim();
     if (r.status !== 0) {
@@ -88,11 +152,14 @@ export async function liftoffParticipant({
     // there will be none. Checked with the same `findSession` as `status`; a short retry.
     const launchId = parseSessionId(output);
     if (requireLaunchMatch && !launchId) {
-      refuse(`session "${name}" started, but claude --bg did not name its id, so this lift cannot identify its own session.${unboundNote}`);
+      refuse(
+        `session "${name}" started, but claude --bg did not name its id, so this lift cannot identify its own session.${unboundNote}`,
+      );
     }
     const seen = await awaitSession(name, { ...awaitOptions, launchId: requireLaunchMatch ? launchId : null });
     // Session binding retains the harness protocol's string-id assumption, without validation.
-    const session = (spawnedSessionId(seen, output) as string | null) ?? (seen.state === 'dead' ? null : preboundSessionId);
+    const session =
+      (spawnedSessionId(seen, output) as string | null) ?? (seen.state === 'dead' ? null : preboundSessionId);
     const named = sessionIdFull(seen);
     const full = named ?? (seen.state === 'dead' ? null : preboundSessionId);
     const unbound = seen.state !== 'dead' && ((!session && !full) || (requireFullSession && !full));
@@ -101,7 +168,9 @@ export async function liftoffParticipant({
     let disagreement = null;
     const publish = () => {
       if (expectedBinding && home && task && address && !ownsLegacyLaunch(home, task, address, expectedBinding)) {
-        throw new GateError(`Claude launch ${name} changed its owned generation, ref or participant before native publication`);
+        throw new GateError(
+          `Claude launch ${name} changed its owned generation, ref or participant before native publication`,
+        );
       }
       if (pointer && state !== 'dead') {
         requireCurrentNativeLaunch(participantOf(readTask(home!, task!), address), null);
@@ -117,25 +186,34 @@ export async function liftoffParticipant({
     disagreement = home && task && taskExists(home, task) ? withTaskLock(home, task, publish) : publish();
     if (disagreement) {
       if (output) info(output);
-      refuse(`session "${name}" is alive, but claude agents names it ${named} while its own MCP handshake bound `
-        + `${who.acc}'s record to ${disagreement} — the record cannot say which session it holds. This lift is refused.${unboundNote}`);
+      refuse(
+        `session "${name}" is alive, but claude agents names it ${named} while its own MCP handshake bound ` +
+          `${who.acc}'s record to ${disagreement} — the record cannot say which session it holds. This lift is refused.${unboundNote}`,
+      );
     }
     if (seen.state === 'dead') {
       const limitNote = sayLimit?.(output) ?? '';
       if (output) info(output);
-      const said = `claude --bg reported success, but there is no live session "${name}" in claude agents — ${who.nom} was NOT started.`
-        + (seen.ghost ? ` A record of a past session sits under this name (${seen.ghost.id ?? 'no id'}), having outlived its daemon — that is not it.` : '')
-        + deadNote + limitNote;
+      const said =
+        `claude --bg reported success, but there is no live session "${name}" in claude agents — ${who.nom} was NOT started.` +
+        (seen.ghost
+          ? ` A record of a past session sits under this name (${seen.ghost.id ?? 'no id'}), having outlived its daemon — that is not it.`
+          : '') +
+        deadNote +
+        limitNote;
       if (limitNote) throw new PromptobusError('limit-hit-at-start', said);
       refuse(said);
     }
     if (unbound) {
       if (output) info(output);
-      const missing = requireFullSession && session
-        ? 'the full session id was not read from claude agents'
-        : 'no session id was read for it — neither claude agents nor the --bg output named one';
-      refuse(`session "${name}" is alive and working, but ${missing} — so ${who.nom}'s record is bound to no session and nothing it sends will be taken: `
-        + `it cannot report. This lift is refused.${unboundNote}`);
+      const missing =
+        requireFullSession && session
+          ? 'the full session id was not read from claude agents'
+          : 'no session id was read for it — neither claude agents nor the --bg output named one';
+      refuse(
+        `session "${name}" is alive and working, but ${missing} — so ${who.nom}'s record is bound to no session and nothing it sends will be taken: ` +
+          `it cannot report. This lift is refused.${unboundNote}`,
+      );
     }
     if (afterBind) {
       const confirmed = named ?? (pointer ? handshakeBinding(pointer) : null) ?? launchId;
@@ -161,10 +239,22 @@ function handshakeBinding(file: string) {
 
 // What is said after a successful lift, the same for every role: an unconfirmed check and
 // an unparsed id are not a refusal — the participant is up and can be found by name.
-export function sayLiftoff({ name, seen, session, output }: { name: string; output: string; session: string | null; seen: object }) {
+export function sayLiftoff({
+  name,
+  seen,
+  session,
+  output,
+}: {
+  name: string;
+  output: string;
+  session: string | null;
+  seen: object;
+}) {
   if ((seen as { state?: unknown }).state === 'unknown') {
-    warn(`lift of session "${name}" is not confirmed: claude agents --json was not parsed.`
-      + ' Check yourself — a missing participant is as silent as a working one.');
+    warn(
+      `lift of session "${name}" is not confirmed: claude agents --json was not parsed.` +
+        ' Check yourself — a missing participant is as silent as a working one.',
+    );
   }
   if (!session) warn(`session identifier was not parsed from the output — look it up by name "${name}": claude agents`);
   if (output) info(output);
@@ -204,7 +294,10 @@ export function sessionIdFull(seen: AwaitSeen | null | undefined) {
 
 // Wait for the session to appear. Outcomes: `alive` — found, `dead` — not found in all
 // attempts, `unknown` — `claude agents --json` output was not parsed, which is not death.
-export async function awaitSession(name: string, { tries = 6, delayMs = 500, sessions = bgSessions, launchId = null }: AwaitSessionOptions = {}): Promise<AwaitSeen> {
+export async function awaitSession(
+  name: string,
+  { tries = 6, delayMs = 500, sessions = bgSessions, launchId = null }: AwaitSessionOptions = {},
+): Promise<AwaitSeen> {
   let ghost = null;
   for (let i = 0; i < tries; i += 1) {
     // The list changes after `--bg`: without a reset the cache of the first empty probe
@@ -217,7 +310,10 @@ export async function awaitSession(name: string, { tries = 6, delayMs = 500, ses
     // session's record does not vanish from the list.
     if (hit && sessionLiveness(hit, list) === 'alive') return { state: 'alive', session: hit, ghost: null };
     if (hit) ghost = hit;
-    if (i < tries - 1) await new Promise((r) => { setTimeout(r, delayMs); });
+    if (i < tries - 1)
+      await new Promise((r) => {
+        setTimeout(r, delayMs);
+      });
   }
   return { state: 'dead', session: null, ghost };
 }
@@ -236,23 +332,36 @@ export function bgSessions({ fresh = false } = {}) {
   return readBgSessions({ fresh }).list;
 }
 
-interface ClaudeRegistrySource { executable: string; nativeStore: string }
+interface ClaudeRegistrySource {
+  executable: string;
+  nativeStore: string;
+}
 
 // The same read, saying WHY there is no list: `missing` — the harness binary was not found or does
 // not start, in words that name it; `null` beside a `null` list — it ran and did not parse.
-export function readBgSessions({ fresh = false, source, requireSessionIds = false }: {
-  fresh?: boolean; source?: ClaudeRegistrySource; requireSessionIds?: boolean;
+export function readBgSessions({
+  fresh = false,
+  source,
+  requireSessionIds = false,
+}: {
+  fresh?: boolean;
+  source?: ClaudeRegistrySource;
+  requireSessionIds?: boolean;
 } = {}): { list: unknown[] | null; missing: string | null } {
   const key = JSON.stringify({ tool: source ?? harnessBin('claude'), env: commonPollEnvironment(), requireSessionIds });
-  if (!fresh && bgSessionsCache !== undefined && bgSessionsCacheKey === key) return { list: bgSessionsCache, missing: null };
+  if (!fresh && bgSessionsCache !== undefined && bgSessionsCacheKey === key)
+    return { list: bgSessionsCache, missing: null };
   const { r, missing } = runClaude(['agents', '--json'], source);
   if (missing) return { list: null, missing };
   if (r!.error || r!.status !== 0) return { list: null, missing: null };
   try {
     const raw: unknown = JSON.parse(r!.stdout);
     const parsed = raw as unknown[] | { agents?: unknown; sessions?: unknown };
-    const list = Array.isArray(parsed) ? parsed : parsed.agents ?? parsed.sessions ?? (requireSessionIds ? null : []);
-    if (!Array.isArray(list) || requireSessionIds && list.some(row => typeof row?.sessionId !== 'string' || !row.sessionId.trim())) {
+    const list = Array.isArray(parsed) ? parsed : (parsed.agents ?? parsed.sessions ?? (requireSessionIds ? null : []));
+    if (
+      !Array.isArray(list) ||
+      (requireSessionIds && list.some((row) => typeof row?.sessionId !== 'string' || !row.sessionId.trim()))
+    ) {
       return { list: null, missing: null };
     }
     bgSessionsCache = list;
@@ -275,23 +384,35 @@ export function runClaude(args: readonly string[], source?: ClaudeRegistrySource
     return { r: null, missing: `the harness binary does not start: ${tool.bin} (${code})` };
   }
   if (code !== 'ENOENT') return { r, missing: null };
-  const where = path.isAbsolute(tool.bin) || tool.bin.includes(path.sep) ? tool.bin
-    : `${tool.bin} on this process's PATH (a background session's PATH is its daemon's, not a terminal's)`;
+  const where =
+    path.isAbsolute(tool.bin) || tool.bin.includes(path.sep)
+      ? tool.bin
+      : `${tool.bin} on this process's PATH (a background session's PATH is its daemon's, not a terminal's)`;
   return { r: null, missing: `the harness binary was not found: looked for ${where}` };
 }
 
 // By the record's `name` field and in full: a substring over the whole record would match a
 // session whose `cwd` holds another name. No `kind` filter — a vanished field kills all.
-export function findSession(sessions: readonly unknown[] | null | undefined, name: string, launchId: string | null = null): RawBgSession | null {
+export function findSession(
+  sessions: readonly unknown[] | null | undefined,
+  name: string,
+  launchId: string | null = null,
+): RawBgSession | null {
   const hits = (sessions ?? []).filter((raw): raw is RawBgSession => {
     const s = raw as RawBgSession | null;
-    return s?.name === name && (!launchId || [s.id, s.sessionId]
-      .some((id) => typeof id === 'string' && (id === launchId || (launchId.length >= 6 && id.startsWith(launchId)))));
+    return (
+      s?.name === name &&
+      (!launchId ||
+        [s.id, s.sessionId].some(
+          (id) => typeof id === 'string' && (id === launchId || (launchId.length >= 6 && id.startsWith(launchId))),
+        ))
+    );
   });
   if (!hits.length) return null;
   if (launchId) {
-    const liveIds = new Set(hits.filter((s) => sessionLiveness(s, sessions) === 'alive')
-      .map((s) => s.sessionId ?? s.id));
+    const liveIds = new Set(
+      hits.filter((s) => sessionLiveness(s, sessions) === 'alive').map((s) => s.sessionId ?? s.id),
+    );
     if (liveIds.size > 1) return null;
   }
   // More than one record is normal: a ghost and a new session. We pick the live one.

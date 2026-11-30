@@ -7,20 +7,27 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import {
-  HOST_KIND, HostResolveError, homeOfRoot,
-} from './host.js';
+import { HOST_KIND, HostResolveError, homeOfRoot } from './host.js';
 import { pipelineRefusal, pipelineSteps, readPipeline } from './pipeline.js';
 import { ROOT_DIR } from './v1/layout.js';
 import type {
-  HostFreshness, HostModuleNote, HostRepo, HostRepoCandidate, HostRepoModule,
-  HostMcpToolClassification, HostRoutingPaths, HostServers, HostToolBin, PromptobusHost,
+  HostFreshness,
+  HostModuleNote,
+  HostRepo,
+  HostRepoCandidate,
+  HostRepoModule,
+  HostMcpToolClassification,
+  HostRoutingPaths,
+  HostServers,
+  HostToolBin,
+  PromptobusHost,
   HostClone,
 } from './host.js';
 
 export const HOST_CONFIG = 'promptobus.json';
 const DEFAULT_COMMAND = 'promptobus';
-const defaultVersion = () => (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
+const defaultVersion = () =>
+  (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
 
 // Model-routing file names of the standalone host. Names, not paths: the two homes they hang off
 // differ, and one name serves both overlays because a layer is told apart by its id and its home.
@@ -73,7 +80,7 @@ interface HostFile {
 function readConfig(file: string): HostFile {
   try {
     const parsed = JSON.parse(readFileSync(file, 'utf8')) as unknown;
-    return parsed && typeof parsed === 'object' ? parsed as HostFile : {};
+    return parsed && typeof parsed === 'object' ? (parsed as HostFile) : {};
   } catch {
     return {};
   }
@@ -109,7 +116,9 @@ function readBinVersion(bin: string, timeoutMs: number): string | null {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   if (r.error || r.status !== 0) return null;
-  const line = String(r.stdout ?? '').split(/\r?\n/).find((row) => row.trim());
+  const line = String(r.stdout ?? '')
+    .split(/\r?\n/)
+    .find((row) => row.trim());
   return line ? line.trim() : null;
 }
 
@@ -197,12 +206,11 @@ export function createStandaloneHost(options: StandaloneHostOptions = {}): Promp
   const mcp = config.mcp && typeof config.mcp === 'object' ? config.mcp : {};
   const skills = typeof config.skills === 'string' ? config.skills : null;
   // The verdict is taken here; a refusal is spoken at the first ask. Absent key — no member.
-  const declared = config.pipeline === undefined ? null
-    : readPipeline(config.pipeline, { root, file: path.join(root, HOST_CONFIG) });
+  const declared =
+    config.pipeline === undefined ? null : readPipeline(config.pipeline, { root, file: path.join(root, HOST_CONFIG) });
   const steps = declared?.pipeline ? pipelineSteps(declared.pipeline) : null;
-  const versionReadMs = typeof options.versionReadMs === 'number' && options.versionReadMs > 0
-    ? options.versionReadMs
-    : VERSION_READ_MS;
+  const versionReadMs =
+    typeof options.versionReadMs === 'number' && options.versionReadMs > 0 ? options.versionReadMs : VERSION_READ_MS;
   // A usable line stays for this host. A failed read is not stored.
   const readLines = new Map<string, string>();
 
@@ -232,9 +240,8 @@ export function createStandaloneHost(options: StandaloneHostOptions = {}): Promp
 
     // Session registry of one harness. Standalone answers the path the package used to fall back to,
     // so a single-user checkout keeps working: the refusal is for a host that names nothing.
-    harnessStateHome: (harness: string): string | null => (harness
-      ? path.join(os.homedir(), ROUTING_HOME, harness)
-      : null),
+    harnessStateHome: (harness: string): string | null =>
+      harness ? path.join(os.homedir(), ROUTING_HOME, harness) : null,
 
     nodePath: () => nodePath,
     binPath: () => binPath,
@@ -271,12 +278,14 @@ export function createStandaloneHost(options: StandaloneHostOptions = {}): Promp
       external: [],
     }),
     participantDenyTools: (): HostMcpToolClassification => ({ tools: [], complete: true }),
-    ...(declared ? {
-      pipeline: () => {
-        if (!steps) throw pipelineRefusal(declared.findings);
-        return steps;
-      },
-    } : {}),
+    ...(declared
+      ? {
+          pipeline: () => {
+            if (!steps) throw pipelineRefusal(declared.findings);
+            return steps;
+          },
+        }
+      : {}),
     memorySection: () => null,
 
     resolveRepo: async (query: string): Promise<HostRepo> => {
@@ -321,9 +330,16 @@ export function createStandaloneHost(options: StandaloneHostOptions = {}): Promp
     defaultBranch: (repoDir) => defaultBranchOf(repoDir),
     freshenRepo: (repoDir): HostFreshness => {
       const res: HostFreshness = {
-        branch: null, checkout: null, behind: null, ahead: null,
-        headBehindDefault: null, checkoutBehind: null, checkoutAhead: null,
-        dirty: null, updated: false, warnings: [],
+        branch: null,
+        checkout: null,
+        behind: null,
+        ahead: null,
+        headBehindDefault: null,
+        checkoutBehind: null,
+        checkoutAhead: null,
+        dirty: null,
+        updated: false,
+        warnings: [],
       };
       const fetch = spawnSync('git', ['-C', repoDir, 'fetch', '--quiet', 'origin'], {
         encoding: 'utf8',
@@ -373,16 +389,13 @@ export function createStandaloneHost(options: StandaloneHostOptions = {}): Promp
     busArgv: (args) => [binPath, ...args],
     // Keep the established standalone spelling for its default entry: a configured command name is
     // already the dispatch word and must not receive the package's default prefix.
-    guardArgv: (args) => commandName === DEFAULT_COMMAND
-      ? [binPath, commandName, ...args]
-      : [binPath, ...args],
+    guardArgv: (args) => (commandName === DEFAULT_COMMAND ? [binPath, commandName, ...args] : [binPath, ...args]),
     cloneHint: (nsPath) => `git clone <url> ${nsPath}`,
     syncHint: () => `${commandName} install`,
-    workerPreamble: ({ taskId, nsPath, branch, worktreePath }) => (
-      `You are a worker on task ${taskId}. Your working directory is ${worktreePath}, an isolated `
-      + `git worktree of repository ${nsPath} (branch ${branch}); you edit only that. Do not touch the main `
-      + 'repository tree: your result stays on this branch, and the orchestrator collects it.'
-    ),
+    workerPreamble: ({ taskId, nsPath, branch, worktreePath }) =>
+      `You are a worker on task ${taskId}. Your working directory is ${worktreePath}, an isolated ` +
+      `git worktree of repository ${nsPath} (branch ${branch}); you edit only that. Do not touch the main ` +
+      'repository tree: your result stays on this branch, and the orchestrator collects it.',
     liveRunNote: () => '',
   };
   return host;

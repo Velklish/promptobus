@@ -8,8 +8,12 @@ export { PROMPTOBUS_SERVER } from '../dist/contract.js';
 // The bus server tool set; the value lives here so `test/promptobus-mcp.test.mjs` can check
 // the live server's `tools/list` against it — [01-overview.md § The tool declarations](../docs/reference/01-overview.md#the-tool-declarations).
 export const PROMPTOBUS_TOOLS = [
-  'promptobus_send', 'promptobus_mailbox', 'promptobus_task',
-  'promptobus_digest', 'promptobus_status', 'promptobus_ask',
+  'promptobus_send',
+  'promptobus_mailbox',
+  'promptobus_task',
+  'promptobus_digest',
+  'promptobus_status',
+  'promptobus_ask',
 ];
 
 // MCP protocol versions the server actually serves: the surface did not change between
@@ -28,5 +32,10 @@ export const KNOCK_TEXT_MAX = 2000;
 // this list, so a change of admission changes both with it.
 export const TEAMLEAD_HARNESSES = ['claude', 'codex', 'opencode'];
 
-const HARNESS_NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', opencode: 'opencode' };
+const HARNESS_NAMES: Record<string, string> = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  cursor: 'Cursor',
+  opencode: 'opencode',
+};
 export const harnessName = (id: string) => HARNESS_NAMES[id] ?? id;

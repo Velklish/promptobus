@@ -16,7 +16,7 @@ A currency correction that changes a documented fact or contract needs a regress
 
 ## Release commit
 
-Finish the writer pass and commit its fixes and the intended `Unreleased` changelog entries first. Start from a clean tree with the pinned dependencies installed (`npm ci`). Choose a new stable version and a release date. Keep receipts on durable storage outside **all** registered Git worktrees, so removing a disposable worktree does not remove the evidence. Replace the example version, date and absolute receipt path below with the intended release values.
+Finish the writer pass and commit its fixes and the intended `Unreleased` changelog entries first. Start from a clean tree with the pinned dependencies installed (`npm ci` and the [BB integration setup](contributing.md#source-quality)). Choose a new stable version and a release date. Keep receipts on durable storage outside **all** registered Git worktrees, so removing a disposable worktree does not remove the evidence. Replace the example version, date and absolute receipt path below with the intended release values.
 
 ```bash
 npm run release -- prepare 0.33.0 --date 2026-11-13 --receipt /durable/releases/promptobus-0.33.0.json
@@ -32,7 +32,7 @@ Repeat the same command after interruption. A matching receipt returns the same 
 npm run release -- verify --receipt /durable/releases/promptobus-0.33.0.json
 ```
 
-Before any verification command, metadata must agree and HEAD/tree must match the receipt with no tracked or untracked changes. A present target tag must resolve to that candidate. The fixed argv list is `npm run build`, then the five configured gates: `npm test`, `npx --no-install backslop lint`, `npm run audit`, `npm run pins`, `npm run codex-schema`. A changed gate list refuses; this is not a cache for arbitrary commands. After build and before the gates, `verify` runs the [integration preflight](contributing.md#integration-preflight) using the same executor permissions, Node, `PATH` and temporary-root policy. A refusal stops verification before any new gate starts.
+Before any verification command, metadata must agree and HEAD/tree must match the receipt with no tracked or untracked changes. A present target tag must resolve to that candidate. The fixed argv list is `npm run build`, then the six configured gates: `npm test`, `npx --no-install backslop lint`, `npm run audit`, `npm run pins`, `npm run codex-schema`, `npm run lint`. A changed gate list refuses; this is not a cache for arbitrary commands. After build and before the gates, `verify` runs the [integration preflight](contributing.md#integration-preflight) using the same executor permissions, Node, `PATH` and temporary-root policy. A refusal stops verification before any new gate starts.
 
 The release tests check metadata mismatches through the same validator as `verify`. One committed candidate with inconsistent metadata still goes through the CLI, which must refuse before running any gate.
 

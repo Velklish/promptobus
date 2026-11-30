@@ -45,7 +45,19 @@ import { makeServiceTestDirectory, testSocketParent } from './service-test-direc
 // written in JS, and `.cmd` with `#!/bin/sh` would drift not in three
 // lines but in two different programs — exactly the problem the script
 // was unified onto one language to avoid.
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -92,10 +104,11 @@ export function stubCommand(dir, name, body, { platform = process.platform } = {
     // An observer may be executing the old launcher: never open that inode for writing.
     const temporary = path.join(dir, `.${name}-${randomUUID()}.tmp`);
     try {
-      writeFileSync(temporary,
-        `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, { mode: 0o755, flag: 'wx' });
+      writeFileSync(temporary, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, { mode: 0o755, flag: 'wx' });
       renameSync(temporary, path.join(dir, name));
-    } finally { rmSync(temporary, { force: true }); }
+    } finally {
+      rmSync(temporary, { force: true });
+    }
   }
   // The binary body changed: the former `--version` / `agents --json`
   // is no longer true.
@@ -115,7 +128,10 @@ export function withStubPath(dir, { only = false } = {}) {
   const before = process.env.PATH;
   process.env.PATH = only ? dir : `${dir}${path.delimiter}${before}`;
   resetCliCaches();
-  return () => { process.env.PATH = before; resetCliCaches(); };
+  return () => {
+    process.env.PATH = before;
+    resetCliCaches();
+  };
 }
 
 // Session snapshot from a stub harness answer — the state-machine
@@ -135,14 +151,16 @@ export function withStubPath(dir, { only = false } = {}) {
 // the suite.
 export function snapshotOfList(participants, list) {
   if (list === null) return null;
-  return Object.fromEntries((participants ?? [])
-    .filter((p) => p.sessionRef)
-    // Snapshot key — the participant ADDRESS: health, contact points,
-    // and stop marks are keyed by it too, and a person reads it. The
-    // address is written by the adapter and lives in the `metadata`
-    // field (`addressOf`); the v1 record's own fields are role,
-    // harness, mode, session reference, and the capabilities snapshot.
-    .map((p) => [addressOf(p), claudeDriver.inspect(p.sessionRef, list)]));
+  return Object.fromEntries(
+    (participants ?? [])
+      .filter((p) => p.sessionRef)
+      // Snapshot key — the participant ADDRESS: health, contact points,
+      // and stop marks are keyed by it too, and a person reads it. The
+      // address is written by the adapter and lives in the `metadata`
+      // field (`addressOf`); the v1 record's own fields are role,
+      // harness, mode, session reference, and the capabilities snapshot.
+      .map((p) => [addressOf(p), claudeDriver.inspect(p.sessionRef, list)]),
+  );
 }
 
 // Per-file sandbox with cleanup on process exit. A `mkdtempSync` at
@@ -173,14 +191,21 @@ function keepUntilExit(dir, { signalCleanup = true } = {}) {
   if (signalCleanup) signalSandboxes.push(dir);
   if (!exitHooked) {
     exitHooked = true;
-    const clean = () => { for (const d of sandboxes.splice(0)) rmSync(d, { recursive: true, force: true }); };
+    const clean = () => {
+      for (const d of sandboxes.splice(0)) rmSync(d, { recursive: true, force: true });
+    };
     process.on('exit', clean);
   }
   if (signalCleanup && !signalHooked) {
     signalHooked = true;
-    const cleanSignals = () => { for (const d of signalSandboxes.splice(0)) rmSync(d, { recursive: true, force: true }); };
+    const cleanSignals = () => {
+      for (const d of signalSandboxes.splice(0)) rmSync(d, { recursive: true, force: true });
+    };
     for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-      process.on(sig, () => { cleanSignals(); exit0.call(process, 130); });
+      process.on(sig, () => {
+        cleanSignals();
+        exit0.call(process, 130);
+      });
     }
   }
   return dir;
@@ -193,18 +218,34 @@ export function makeSandbox(prefix, { signalCleanup = true } = {}) {
 // A fixture step is a Node process, many times slower under load, while a fixed window stays as written. The factor
 // is how many times longer a child takes on the clock to burn `cpuMs` of CPU time, from 1 to `cap`; a failure counts as `cap`.
 const loadScaleCache = new Map();
-export const loadScaleProbe = (cpuMs, wallMs = cpuMs * 100) => ['-e', `const cpu=()=>{const u=process.cpuUsage();return(u.user+u.system)/1000};const from=cpu(),began=Date.now();`
-  + `while(cpu()-from<${cpuMs}&&Date.now()-began<${wallMs});console.log(Date.now()-began)`];
-export async function loadScale({ cpuMs = 40, cap = 10, command = process.execPath, args = null, maxAgeMs = 10_000 } = {}) {
-  const argv = args ?? loadScaleProbe(cpuMs), key = JSON.stringify([cpuMs, cap, command, argv]), cached = loadScaleCache.get(key);
+export const loadScaleProbe = (cpuMs, wallMs = cpuMs * 100) => [
+  '-e',
+  `const cpu=()=>{const u=process.cpuUsage();return(u.user+u.system)/1000};const from=cpu(),began=Date.now();` +
+    `while(cpu()-from<${cpuMs}&&Date.now()-began<${wallMs});console.log(Date.now()-began)`,
+];
+export async function loadScale({
+  cpuMs = 40,
+  cap = 10,
+  command = process.execPath,
+  args = null,
+  maxAgeMs = 10_000,
+} = {}) {
+  const argv = args ?? loadScaleProbe(cpuMs),
+    key = JSON.stringify([cpuMs, cap, command, argv]),
+    cached = loadScaleCache.get(key);
   if (cached && Date.now() - cached.at < maxAgeMs) return cached.value;
-  const run = () => new Promise((resolve) => {
-    let out = '';
-    const child = spawn(command, argv, { stdio: ['ignore', 'pipe', 'ignore'] });
-    child.stdout.on('data', (chunk) => { out += chunk; });
-    child.once('error', () => resolve(Infinity));
-    child.once('close', () => resolve(out.trim() !== '' && Number.isFinite(Number(out)) ? Number(out) / cpuMs : Infinity));
-  });
+  const run = () =>
+    new Promise((resolve) => {
+      let out = '';
+      const child = spawn(command, argv, { stdio: ['ignore', 'pipe', 'ignore'] });
+      child.stdout.on('data', (chunk) => {
+        out += chunk;
+      });
+      child.once('error', () => resolve(Infinity));
+      child.once('close', () =>
+        resolve(out.trim() !== '' && Number.isFinite(Number(out)) ? Number(out) / cpuMs : Infinity),
+      );
+    });
   const value = Math.min(cap, Math.max(1, await run(), await run()));
   loadScaleCache.set(key, { at: Date.now(), value });
   return value;
@@ -214,13 +255,19 @@ export async function loadScale({ cpuMs = 40, cap = 10, command = process.execPa
 // so the copy gets a symlink to each `@rpath` library the original links directly; `otool` lists them.
 export function copyNodeExecutable(destination) {
   const executable = realpathSync(process.execPath);
-  const cloned = process.platform === 'darwin' && !existsSync(destination)
-    && spawnSync('/bin/cp', ['-c', executable, destination], { stdio: 'ignore' }).status === 0;
+  const cloned =
+    process.platform === 'darwin' &&
+    !existsSync(destination) &&
+    spawnSync('/bin/cp', ['-c', executable, destination], { stdio: 'ignore' }).status === 0;
   if (!cloned) copyFileSync(executable, destination);
   chmodSync(destination, 0o700);
   for (const { name, file } of sharedNodeLibraries(executable)) {
     const link = path.join(path.dirname(destination), name);
-    try { lstatSync(link); } catch { symlinkSync(file, link); }
+    try {
+      lstatSync(link);
+    } catch {
+      symlinkSync(file, link);
+    }
   }
 }
 
@@ -228,8 +275,9 @@ function sharedNodeLibraries(executable) {
   if (process.platform !== 'darwin') return [];
   const read = (flag) => spawnSync('/usr/bin/otool', [flag, executable], { encoding: 'utf8' }).stdout ?? '';
   const names = [...new Set([...read('-L').matchAll(/^\s+@rpath\/(\S+)/gm)].map((match) => match[1]))];
-  const dirs = [...read('-l').matchAll(/cmd LC_RPATH\s+cmdsize \d+\s+path (\S+) \(offset/g)]
-    .map((match) => path.resolve(match[1].replace(/^@(?:loader|executable)_path/, () => path.dirname(executable))));
+  const dirs = [...read('-l').matchAll(/cmd LC_RPATH\s+cmdsize \d+\s+path (\S+) \(offset/g)].map((match) =>
+    path.resolve(match[1].replace(/^@(?:loader|executable)_path/, () => path.dirname(executable))),
+  );
   return names.flatMap((name) => {
     const dir = dirs.find((candidate) => existsSync(path.join(candidate, name)));
     return dir ? [{ name, file: realpathSync(path.join(dir, name)) }] : [];
@@ -302,8 +350,8 @@ export function findAstGrep({ env = process.env, home = os.homedir() } = {}) {
 // the helper lived as a copy in both.
 //
 // Allow for the longest warden failure scenario name and its claim order.
-export const TEST_SOCKET_ROOT = process.platform === 'win32' ? null
-  : testSocketParent('a2s-', 'warden-failure-owner-ensure-before-replace-AB.sock');
+export const TEST_SOCKET_ROOT =
+  process.platform === 'win32' ? null : testSocketParent('a2s-', 'warden-failure-owner-ensure-before-replace-AB.sock');
 const SOCKET_PERMISSION_CODES = new Set(['EACCES', 'EPERM']);
 
 export function makeSockPath(prefix) {
@@ -350,12 +398,17 @@ export function ownedServiceFixture(env = process.env) {
   process.prependOnceListener('exit', () => {
     const cleaned = spawnSync(process.execPath, [script, directory], { encoding: 'utf8', timeout: 15000 });
     if (cleaned.status !== 0) {
-      process.stderr.write(`owned shared-service cleanup refused: ${cleaned.stderr || cleaned.error?.message || cleaned.status}\n`);
+      process.stderr.write(
+        `owned shared-service cleanup refused: ${cleaned.stderr || cleaned.error?.message || cleaned.status}\n`,
+      );
       process.exitCode = 1;
     } else rmSync(directory, { recursive: true, force: true });
   });
-  return { directory, restore() {
-    if (previous === undefined) delete env.PROMPTOBUS_SERVICE_HOME;
-    else env.PROMPTOBUS_SERVICE_HOME = previous;
-  } };
+  return {
+    directory,
+    restore() {
+      if (previous === undefined) delete env.PROMPTOBUS_SERVICE_HOME;
+      else env.PROMPTOBUS_SERVICE_HOME = previous;
+    },
+  };
 }

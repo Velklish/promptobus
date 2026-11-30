@@ -46,6 +46,14 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Install BB integration dependencies
+        run: |
+          npm ci --prefix integrations/bb
+          npm ci --prefix integrations/bb-native-observer
+
+      - name: Check source quality
+        run: npm run lint
+
       - name: Test
         env:
           TMPDIR: ${{ runner.temp }}

@@ -18,7 +18,10 @@ export interface SchemaNode {
   minItems?: number;
   maxItems?: number;
 }
-export interface SchemaError { at: string; note: string }
+export interface SchemaError {
+  at: string;
+  note: string;
+}
 
 // Checking a published record against its own schema file, with no runtime dependency.
 // Where the numbers come from: docs/reference/04-protocol.md § The gate record.
@@ -30,9 +33,22 @@ const ANNOTATIONS = new Set(['$schema', '$id', 'title', 'description', '$defs', 
 // run rather than a silent pass: a schema that grew one would otherwise lose coverage.
 const KEYWORDS = new Set([
   ...ANNOTATIONS,
-  '$ref', 'type', 'const', 'required', 'properties', 'additionalProperties',
-  'propertyNames', 'items', 'minItems', 'maxItems', 'minLength', 'maxLength',
-  'minimum', 'maximum', 'pattern', 'oneOf',
+  '$ref',
+  'type',
+  'const',
+  'required',
+  'properties',
+  'additionalProperties',
+  'propertyNames',
+  'items',
+  'minItems',
+  'maxItems',
+  'minLength',
+  'maxLength',
+  'minimum',
+  'maximum',
+  'pattern',
+  'oneOf',
 ]);
 
 // Shapes the reader implements only in their bare form. `$ref` and `oneOf` answer the whole
@@ -42,7 +58,12 @@ function unsupportedShapes(node: Record<string, unknown>) {
   const out: string[] = [];
   for (const word of ['$ref', 'oneOf']) {
     if (Object.hasOwn(node, word) && constraints.length > 1) {
-      out.push(`${word} beside ${constraints.filter((k) => k !== word).sort().join(', ')}`);
+      out.push(
+        `${word} beside ${constraints
+          .filter((k) => k !== word)
+          .sort()
+          .join(', ')}`,
+      );
     }
   }
   if (Array.isArray(node.items)) out.push('items as a list of schemas');
@@ -84,14 +105,22 @@ export function unsupportedKeywords(schema: unknown) {
 
 function typeOk(type: string, value: unknown) {
   switch (type) {
-    case 'object': return isObject(value);
-    case 'array': return Array.isArray(value);
-    case 'string': return typeof value === 'string';
-    case 'integer': return Number.isInteger(value);
-    case 'number': return typeof value === 'number' && Number.isFinite(value);
-    case 'boolean': return typeof value === 'boolean';
-    case 'null': return value === null;
-    default: return true;
+    case 'object':
+      return isObject(value);
+    case 'array':
+      return Array.isArray(value);
+    case 'string':
+      return typeof value === 'string';
+    case 'integer':
+      return Number.isInteger(value);
+    case 'number':
+      return typeof value === 'number' && Number.isFinite(value);
+    case 'boolean':
+      return typeof value === 'boolean';
+    case 'null':
+      return value === null;
+    default:
+      return true;
   }
 }
 
@@ -117,8 +146,9 @@ function checkNode(node: SchemaNode, value: unknown, at: string, root: SchemaNod
     });
     const matched = tried.filter(({ errors }) => !errors.length).length;
     if (matched !== 1) {
-      const closest = tried.sort((a, b) => Number(a.wrongType) - Number(b.wrongType)
-        || a.errors.length - b.errors.length)[0]?.errors ?? [];
+      const closest =
+        tried.sort((a, b) => Number(a.wrongType) - Number(b.wrongType) || a.errors.length - b.errors.length)[0]
+          ?.errors ?? [];
       errors.push({ at, note: `matches ${matched} of ${node.oneOf.length} allowed shapes, expected exactly one` });
       errors.push(...closest);
     }
@@ -163,7 +193,13 @@ function checkNode(node: SchemaNode, value: unknown, at: string, root: SchemaNod
 
 // A field holding `undefined` is an absent field, as the reference reads it: a parsed
 // document cannot hold one, and a hand-built fixture must not get a second verdict.
-function checkObject(node: SchemaNode, value: Record<string, unknown>, at: string, root: SchemaNode, errors: SchemaError[]) {
+function checkObject(
+  node: SchemaNode,
+  value: Record<string, unknown>,
+  at: string,
+  root: SchemaNode,
+  errors: SchemaError[],
+) {
   for (const key of node.required ?? []) {
     if (value[key] === undefined) errors.push({ at: `${at}/${key}`, note: 'required field is missing' });
   }
@@ -195,8 +231,10 @@ function checkObject(node: SchemaNode, value: Record<string, unknown>, at: strin
 export function schemaErrors(schema: SchemaNode, document: unknown): SchemaError[] {
   const unknown = unsupportedKeywords(schema);
   if (unknown.length) {
-    throw new Error(`schema ${schema.$id ?? '(unnamed)'} uses what this reader does not implement: `
-      + `${unknown.join('; ')} — the check cannot be given as a verdict`);
+    throw new Error(
+      `schema ${schema.$id ?? '(unnamed)'} uses what this reader does not implement: ` +
+        `${unknown.join('; ')} — the check cannot be given as a verdict`,
+    );
   }
   const errors: SchemaError[] = [];
   checkNode(schema, document, '', schema, errors);

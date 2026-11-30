@@ -2,17 +2,25 @@ import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const roles = ['service', 'stdio', 'warden', 'provider', 'other'];
-const positive = n => Number.isSafeInteger(n) && n > 0;
-const label = value => typeof value === 'string' && value.trim() !== '';
+const positive = (n) => Number.isSafeInteger(n) && n > 0;
+const label = (value) => typeof value === 'string' && value.trim() !== '';
 
 export function summarizeOwnedSample({ roster, observations }) {
   if (!Array.isArray(roster) || !roster.length || !Array.isArray(observations)) {
     throw new Error('Expected a nonempty owned roster and an observations array');
   }
-  const identities = new Set(), pids = new Set();
+  const identities = new Set(),
+    pids = new Set();
   for (const { pid, birth, clock, role } of roster) {
     const key = JSON.stringify([pid, birth]);
-    if (!positive(pid) || !label(birth) || !label(clock) || clock !== roster[0].clock || !roles.includes(role) || identities.has(key)) {
+    if (
+      !positive(pid) ||
+      !label(birth) ||
+      !label(clock) ||
+      clock !== roster[0].clock ||
+      !roles.includes(role) ||
+      identities.has(key)
+    ) {
       throw new Error('Invalid or duplicate owned process identity');
     }
     identities.add(key);
@@ -22,14 +30,17 @@ export function summarizeOwnedSample({ roster, observations }) {
   for (const observation of observations) {
     const { pid, state, birth, clock, rssKiB } = observation;
     if (!pids.has(pid) || byPid.has(pid)) throw new Error('Unexpected or repeated PID observation');
-    if (!['live', 'absent', 'unknown'].includes(state) || (state === 'live'
-      ? !label(birth) || !label(clock) || !Number.isSafeInteger(rssKiB) || rssKiB < 0
-      : birth !== undefined || rssKiB !== undefined || (state === 'absent' && !label(clock)))) {
+    if (
+      !['live', 'absent', 'unknown'].includes(state) ||
+      (state === 'live'
+        ? !label(birth) || !label(clock) || !Number.isSafeInteger(rssKiB) || rssKiB < 0
+        : birth !== undefined || rssKiB !== undefined || (state === 'absent' && !label(clock)))
+    ) {
       throw new Error('Invalid process observation');
     }
     byPid.set(pid, observation);
   }
-  const counts = Object.fromEntries(roles.map(role => [role, 0]));
+  const counts = Object.fromEntries(roles.map((role) => [role, 0]));
   let rssKiB = 0;
   const lifetimes = roster.map(({ pid, birth, clock, role }) => {
     const sample = byPid.get(pid);
@@ -45,7 +56,8 @@ export function summarizeOwnedSample({ roster, observations }) {
     }
     return { pid, birth, clock, role, state };
   });
-  if (lifetimes.some(proc => proc.state === 'unknown')) return { lifetimes, counts: null, liveProcesses: null, rssKiB: null };
+  if (lifetimes.some((proc) => proc.state === 'unknown'))
+    return { lifetimes, counts: null, liveProcesses: null, rssKiB: null };
   return { lifetimes, counts, liveProcesses: Object.values(counts).reduce((a, b) => a + b), rssKiB };
 }
 

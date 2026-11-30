@@ -11,9 +11,11 @@ export async function recordMain(argv: string[]) {
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
   try {
     const result = await recordMain(process.argv.slice(2));
-    process.stdout.write(JSON.stringify(result.receipt) + '\n'); process.exitCode = result.exitCode;
+    process.stdout.write(JSON.stringify(result.receipt) + '\n');
+    process.exitCode = result.exitCode;
   } catch (error) {
     const receipt = (error as { receipt?: object }).receipt;
-    process.stderr.write(JSON.stringify(receipt ?? { notRun: true, complete: false, error: String(error) }) + '\n'); process.exitCode = 1;
+    process.stderr.write(JSON.stringify(receipt ?? { notRun: true, complete: false, error: String(error) }) + '\n');
+    process.exitCode = 1;
   }
 }

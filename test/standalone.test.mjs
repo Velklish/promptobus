@@ -58,19 +58,28 @@ test('declarations are built next to the code', async () => {
   assert.match(dts, /interface Driver\b/);
 });
 
-
 test('relocated core imports without package metadata and accepts explicit Host runtime options', () => {
   const root = mkdtempSync(path.join(tmpdir(), 'promptobus-standalone-root-relocated-'));
   try {
     cpSync(new URL('../dist', import.meta.url), path.join(root, 'dist'), { recursive: true });
     const entry = pathToFileURL(path.join(root, 'dist/index.js')).href;
-    execFileSync(process.execPath, ['--input-type=module', '-e', `
+    execFileSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `
       import assert from 'node:assert/strict';
       const {createStandaloneHost, PROTOCOL_VERSION} = await import(${JSON.stringify(entry)});
       assert.equal(PROTOCOL_VERSION, 1);
       const host = createStandaloneHost({cwd:${JSON.stringify(root)}, version:'fixture', binPath:'/fixture/promptobus.js'});
       assert.equal(host.version, 'fixture');
       assert.equal(host.binPath(), '/fixture/promptobus.js');
-    `], { stdio: 'pipe' });
-  } finally { rmSync(root, { recursive: true, force: true }); }
+    `,
+      ],
+      { stdio: 'pipe' },
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

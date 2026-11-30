@@ -22,7 +22,9 @@ finishLiveArgs(parseLiveArgs(process.argv.slice(2)), {
 });
 
 // Use the selected mechanism root for imports as well as participant commands.
-const { bgSessions, findSession, resetBgSessionsCache, runClaude, sessionLiveness } = await import(path.join(MECHANISM_ROOT, 'lib', 'liftoff.js'));
+const { bgSessions, findSession, resetBgSessionsCache, runClaude, sessionLiveness } = await import(
+  path.join(MECHANISM_ROOT, 'lib', 'liftoff.js')
+);
 
 // The live route leaves PATH as the caller set it. A proved stub guard replaces
 // PATH in live-entry.mjs before any raise, so this file does not assign PATH.
@@ -52,24 +54,33 @@ const RUN_PREFIX = 'promptobus-live-e2e-';
 const SB = mkdtempSync(path.join(os.tmpdir(), RUN_PREFIX));
 const refusedRuns = [];
 const swept = sweepPreviousRuns(os.tmpdir(), {
-  prefix: RUN_PREFIX, current: SB, refused: refusedRuns, keep: 0,
-  isLive: priorRunIsLive, held: refusedRuns,
+  prefix: RUN_PREFIX,
+  current: SB,
+  refused: refusedRuns,
+  keep: 0,
+  isLive: priorRunIsLive,
+  held: refusedRuns,
 });
 process.stdout.write(`${sweptLine('previous-run sandboxes', swept, { keep: 0 })}\n`);
-if (refusedRuns.length) process.stdout.write(`sweep refused (busy or foreign permissions): ${refusedRuns.join(', ')}\n`);
+if (refusedRuns.length)
+  process.stdout.write(`sweep refused (busy or foreign permissions): ${refusedRuns.join(', ')}\n`);
 function makeSockDir(prefix) {
   const dir = process.platform === 'win32' ? null : mkdtempSync(path.join(TEST_SOCKET_ROOT, prefix));
-  return { dir, sock: (name) => dir ? path.join(dir, `${name}.sock`)
-    : `\\\\.\\pipe\\${prefix}${process.pid}-${name}` };
+  return {
+    dir,
+    sock: (name) => (dir ? path.join(dir, `${name}.sock`) : `\\\\.\\pipe\\${prefix}${process.pid}-${name}`),
+  };
 }
 const { dir: sockDir, sock } = makeSockDir('a2l-');
-const run = liveRun({ sandbox: SB, socketDir: sockDir,
+const run = liveRun({
+  sandbox: SB,
+  socketDir: sockDir,
   readSessions: () => {
     const { r, missing } = runClaude(['agents', '--json']);
     if (missing) throw new Error('Claude session registry unavailable');
     return parseLiveSessions(r);
   },
-  stopSession: (sessionId, id) => {
+  stopSession: (_sessionId, id) => {
     const { r, missing } = runClaude(['stop', id]);
     return { ok: !missing && !r?.error && r?.status === 0, attempted: true };
   },
@@ -103,12 +114,14 @@ const harness = {
     resetBgSessionsCache();
     const list = bgSessions({ fresh: true });
     if (list === null) return [];
-    return refs.map((ref) => {
-      const hit = findSession(list, ref);
-      run.assertRunning();
-      run.captureSessions();
-      return hit && sessionLiveness(hit, list) === 'alive' ? hit : null;
-    }).filter(Boolean);
+    return refs
+      .map((ref) => {
+        const hit = findSession(list, ref);
+        run.assertRunning();
+        run.captureSessions();
+        return hit && sessionLiveness(hit, list) === 'alive' ? hit : null;
+      })
+      .filter(Boolean);
   },
   // Take PIDs before stop removes the records needed to prove process exit.
   pidsOf: (refs) => {
@@ -118,8 +131,10 @@ const harness = {
   pidAlive,
   diagnose: (address) => {
     const list = bgSessions({ fresh: true }) ?? [];
-    return `harness sessions: ${JSON.stringify(list.map((s) => ({ name: s.name, status: s.status, state: s.state })))}`
-      + ` · participant ${address}`;
+    return (
+      `harness sessions: ${JSON.stringify(list.map((s) => ({ name: s.name, status: s.status, state: s.state })))}` +
+      ` · participant ${address}`
+    );
   },
   start: run.start,
   child: run.child,
@@ -128,7 +143,6 @@ const harness = {
   captureSessions: run.captureSessions,
   cleanup,
 };
-
 
 const verdicts = [];
 const check = (name, cond, detail = '') => {
@@ -168,7 +182,9 @@ try {
 const passed = verdicts.filter((v) => v.ok).length;
 process.stdout.write(`\n${passed}/${verdicts.length} verdicts passed\n`);
 if (report) {
-  process.stdout.write(`durations: ${report.timings.map((t) => `${t.name} ${(t.ms / 1000).toFixed(1)} s`).join(' · ')}\n`);
+  process.stdout.write(
+    `durations: ${report.timings.map((t) => `${t.name} ${(t.ms / 1000).toFixed(1)} s`).join(' · ')}\n`,
+  );
   process.stdout.write(`total ${(report.totalMs / 1000).toFixed(1)} s\n`);
   // Report the mechanism used so the canary caller can compare it with its install tree.
   process.stdout.write(`mechanism as the process said: ${report.mechanism.reported ?? 'unnamed'}\n`);

@@ -14,33 +14,53 @@ for (const address of [null, undefined, '', 42]) {
   let slug;
   let failure;
   try {
-    slug = refuseParticipantPrefix('orders-api', 'Choose another worker.', SHIPPED_REGISTRY,
-      [unaddressed(address)]);
-  } catch (error) { failure = error; }
-  check(`spawn: prefix scan skips an address read as null (${String(address)})`,
-    slug === 'orders-api' && !failure, failure?.stack ?? String(slug));
+    slug = refuseParticipantPrefix('orders-api', 'Choose another worker.', SHIPPED_REGISTRY, [unaddressed(address)]);
+  } catch (error) {
+    failure = error;
+  }
+  check(
+    `spawn: prefix scan skips an address read as null (${String(address)})`,
+    slug === 'orders-api' && !failure,
+    failure?.stack ?? String(slug),
+  );
 }
 
 const retiredReviewer = { ...SHIPPED_REGISTRY, activeSteps: ['worker'] };
 let collision;
 try {
-  refuseParticipantPrefix('reviewer-orders-api', 'Choose another worker.', retiredReviewer,
-    [unaddressed(null), participantRecord('reviewer:orders-api')]);
-} catch (error) { collision = error; }
-check('spawn: an unaddressed record does not hide a later sidecar collision',
+  refuseParticipantPrefix('reviewer-orders-api', 'Choose another worker.', retiredReviewer, [
+    unaddressed(null),
+    participantRecord('reviewer:orders-api'),
+  ]);
+} catch (error) {
+  collision = error;
+}
+check(
+  'spawn: an unaddressed record does not hide a later sidecar collision',
   collision instanceof GateError && /existing participant reviewer:orders-api/.test(collision.message),
-  collision?.stack ?? 'no refusal');
+  collision?.stack ?? 'no refusal',
+);
 
 let reserved;
 try {
-  refuseParticipantPrefix('reviewer-orders-api', 'Choose another worker.', SHIPPED_REGISTRY,
-    [unaddressed(null)]);
-} catch (error) { reserved = error; }
-check('spawn: an unaddressed record preserves the declared reviewer prefix refusal',
+  refuseParticipantPrefix('reviewer-orders-api', 'Choose another worker.', SHIPPED_REGISTRY, [unaddressed(null)]);
+} catch (error) {
+  reserved = error;
+}
+check(
+  'spawn: an unaddressed record preserves the declared reviewer prefix refusal',
   reserved instanceof GateError && /prefix is taken by the reviewer/.test(reserved.message),
-  reserved?.stack ?? 'no refusal');
+  reserved?.stack ?? 'no refusal',
+);
 
-const review = reviewerFor({ name: 'worker', kind: 'edits-tree' },
-  { participants: [unaddressed(null)] }, process.cwd(), { abs: process.cwd() });
-check('review: an unaddressed unrelated record does not own the subject',
-  review.owner === null && review.address.startsWith('reviewer:'), JSON.stringify(review));
+const review = reviewerFor(
+  { name: 'worker', kind: 'edits-tree' },
+  { participants: [unaddressed(null)] },
+  process.cwd(),
+  { abs: process.cwd() },
+);
+check(
+  'review: an unaddressed unrelated record does not own the subject',
+  review.owner === null && review.address.startsWith('reviewer:'),
+  JSON.stringify(review),
+);

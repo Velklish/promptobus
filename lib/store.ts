@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { CHECKPOINT_MARK, CHECKPOINT_NAME, prepareCheckpoint, readReviewerCheckpoints } from './reviewer-checkpoint.js';
@@ -7,17 +16,58 @@ import { randomUUID } from 'node:crypto';
 import { artifactClaimsInResult, recordRefusal } from './handoff.js';
 import { warn } from './util.js';
 import {
-  addrDir, addressOf, bindingNames, brokenNote, claimRoute, dropBinding, FOREIGN_MARK,
-  FOREIGN_ROUTE, MAILBOX_COPY,
-  boundSessionOf, foreignSessionOf, foreignTaskLine,
-  GateError, holdsSession, isAddress, MECHANISM_VERSION_FIELD, MESSAGE_TYPES,
-  newTaskIdentity, onTaskLock,
-  openEngine, ORCHESTRATOR, ownerOf, participantFileStem, PromptobusError,
-  listArtifacts, readBinding, requireTaskId,
-  roleOf, ROOT_DIR, sessionFile, sessionIdOf, sessionOf, slugify, stampOfId, TASK_TITLE_SEP,
-  tasksDir, validate,
-  withTaskLock as lockTask, withTaskLockAsync as lockTaskAsync, workersDir, writeBinding, readWake, wakeFile,
-  addressList, admitsAddress, APPROVER, EDITS_TREE, READS_DIFF, registryOf, roleEntry, SHIPPED_REGISTRY, WRITES_MAIN_TREE,
+  addrDir,
+  addressOf,
+  bindingNames,
+  brokenNote,
+  claimRoute,
+  dropBinding,
+  FOREIGN_MARK,
+  FOREIGN_ROUTE,
+  MAILBOX_COPY,
+  boundSessionOf,
+  foreignSessionOf,
+  foreignTaskLine,
+  GateError,
+  holdsSession,
+  isAddress,
+  MECHANISM_VERSION_FIELD,
+  MESSAGE_TYPES,
+  newTaskIdentity,
+  onTaskLock,
+  openEngine,
+  ORCHESTRATOR,
+  ownerOf,
+  participantFileStem,
+  PromptobusError,
+  listArtifacts,
+  readBinding,
+  requireTaskId,
+  roleOf,
+  ROOT_DIR,
+  sessionFile,
+  sessionIdOf,
+  sessionOf,
+  slugify,
+  stampOfId,
+  TASK_TITLE_SEP,
+  tasksDir,
+  validate,
+  withTaskLock as lockTask,
+  withTaskLockAsync as lockTaskAsync,
+  workersDir,
+  writeBinding,
+  readWake,
+  wakeFile,
+  addressList,
+  admitsAddress,
+  APPROVER,
+  EDITS_TREE,
+  READS_DIFF,
+  registryOf,
+  roleEntry,
+  SHIPPED_REGISTRY,
+  WRITES_MAIN_TREE,
 } from '../dist/index.js';
 import { writeJsonAtomic } from '../dist/fs/atomic.js';
 import { requireSynchronousAuthority } from '../dist/fs/lock.js';
@@ -26,29 +76,83 @@ import { RECORD_ID_RE } from '../dist/v1/model.js';
 import { writeTask } from '../dist/v1/store.js';
 
 import type {
-  ArtifactV1, BrokenNote, CapabilitiesSnapshot, Engine, HistoryQuery, Mailbox, MessageV1,
-  OutgoingMessage, Ownership, ParticipantV1, PromptobusHost, RecoverResult, RoleRegistry,
-  SenderCaller, SentMessage, TaskV1,
+  ArtifactV1,
+  BrokenNote,
+  CapabilitiesSnapshot,
+  Engine,
+  HistoryQuery,
+  Mailbox,
+  MessageV1,
+  OutgoingMessage,
+  Ownership,
+  ParticipantV1,
+  PromptobusHost,
+  RecoverResult,
+  RoleRegistry,
+  SenderCaller,
+  SentMessage,
+  TaskV1,
 } from '../dist/index.js';
 
-interface IdentityScope { home: string; task: string | null; address: string | null }
-interface IdentityAnswer { id: string | null; reason: string; why: string | null; candidates: unknown[] }
+interface IdentityScope {
+  home: string;
+  task: string | null;
+  address: string | null;
+}
+interface IdentityAnswer {
+  id: string | null;
+  reason: string;
+  why: string | null;
+  candidates: unknown[];
+}
 type IdentityReader = (env: NodeJS.ProcessEnv, scope: IdentityScope | null) => IdentityAnswer | null;
-type AdapterRoutingDecision = { allow: true; deny?: never; reason?: never } | { deny: true; reason: string; allow?: never };
+type AdapterRoutingDecision =
+  | { allow: true; deny?: never; reason?: never }
+  | { deny: true; reason: string; allow?: never };
 type ContactTask = Pick<TaskV1, 'id' | 'participants'> & Partial<Pick<TaskV1, 'parent' | 'adapter'>>;
 type BindingCheck = (home: string, task: ContactTask, participant: ParticipantV1) => boolean;
 type MessageHeader = Omit<MessageV1, 'body' | 'protocolVersion'> & { firstLine?: string };
-interface HeaderOptions { statusLine?: boolean }
-interface MessageRead { file: string; type: string; purpose: string | null }
-interface ContactRoute { address: string | null; task: string; types: readonly string[] }
-interface TaskHints { spawnRepo: string; spawnNewTask: string }
-interface SendHints { status: string; registry?: RoleRegistry }
-interface CreateTaskInput {
-  id?: string; title?: string; adapter?: Record<string, unknown>; owner?: string | null;
-  parent?: string; teamlead?: string;
+interface HeaderOptions {
+  statusLine?: boolean;
 }
-interface RetitleOptions { title?: string | null; fromLines?: boolean; explicit?: boolean; restamp?: boolean; session?: string | null }
-interface DeclaredIdentity { role?: unknown; home?: unknown; task?: unknown }
+interface MessageRead {
+  file: string;
+  type: string;
+  purpose: string | null;
+}
+interface ContactRoute {
+  address: string | null;
+  task: string;
+  types: readonly string[];
+}
+interface TaskHints {
+  spawnRepo: string;
+  spawnNewTask: string;
+}
+interface SendHints {
+  status: string;
+  registry?: RoleRegistry;
+}
+interface CreateTaskInput {
+  id?: string;
+  title?: string;
+  adapter?: Record<string, unknown>;
+  owner?: string | null;
+  parent?: string;
+  teamlead?: string;
+}
+interface RetitleOptions {
+  title?: string | null;
+  fromLines?: boolean;
+  explicit?: boolean;
+  restamp?: boolean;
+  session?: string | null;
+}
+interface DeclaredIdentity {
+  role?: unknown;
+  home?: unknown;
+  task?: unknown;
+}
 
 // Keep these adapter-local path helpers for lib/ callers without widening the package entry.
 export { artifactsDir, blobsDir, brokenArtifactsDir, filesDir, messagesDir };
@@ -79,24 +183,72 @@ export { artifactsDir, blobsDir, brokenArtifactsDir, filesDir, messagesDir };
 // and they have no reason to know about `dist`.
 export {
   // addresses and grammar
-  ORCHESTRATOR, isAddress, addrDir, roleOf, addressOf, workerAddress, reviewerAddress, approverAddress,
-  participantFileStem, SLUG_MAX, slugify, newTaskIdentity, stampOfId, TASK_TITLE_SEP,
+  ORCHESTRATOR,
+  isAddress,
+  addrDir,
+  roleOf,
+  addressOf,
+  workerAddress,
+  reviewerAddress,
+  approverAddress,
+  participantFileStem,
+  SLUG_MAX,
+  slugify,
+  newTaskIdentity,
+  stampOfId,
+  TASK_TITLE_SEP,
   // foreign-mailbox gate vocabulary
-  GateError, FOREIGN_MARK, FOREIGN_ROUTE, MAILBOX_CLAIMED_MARK, foreignTaskLine, claimRoute,
+  GateError,
+  FOREIGN_MARK,
+  FOREIGN_ROUTE,
+  MAILBOX_CLAIMED_MARK,
+  foreignTaskLine,
+  claimRoute,
   brokenNote,
   // session identity on the participant record and its check
-  sessionOf, sessionIdOf, sameSession, foreignSessionOf, holdsSession, startedOf,
+  sessionOf,
+  sessionIdOf,
+  sameSession,
+  foreignSessionOf,
+  holdsSession,
+  startedOf,
   // message types, protocol v1 refusal codes, and the open fan-out lease
-  MESSAGE_TYPES, ERROR_CODES, PromptobusError,
+  MESSAGE_TYPES,
+  ERROR_CODES,
+  PromptobusError,
   // task-directory paths and files the store does not hold
-  taskDir, tasksDir, workersDir, sessionsDir, sessionFile, wakeFile, healthFile,
-  stallsFile, wardenLogFile, wardenMarkFile,
+  taskDir,
+  tasksDir,
+  workersDir,
+  sessionsDir,
+  sessionFile,
+  wakeFile,
+  healthFile,
+  stallsFile,
+  wardenLogFile,
+  wardenMarkFile,
   // liveness and the warden
-  pidAlive, WARDEN_BEAT_SEC, liveWarden, claimWarden, beatWarden, clearWarden,
-  readWake, writeWake, readHealth, writeHealth, logWarden, tailWardenLog,
-  readWardenExit, readWardenGeneration, writeWardenExit, clearWardenExit,
+  pidAlive,
+  WARDEN_BEAT_SEC,
+  liveWarden,
+  claimWarden,
+  beatWarden,
+  clearWarden,
+  readWake,
+  writeWake,
+  readHealth,
+  writeHealth,
+  logWarden,
+  tailWardenLog,
+  readWardenExit,
+  readWardenGeneration,
+  writeWardenExit,
+  clearWardenExit,
   // end-of-turn marks and the session transcript the guard saw
-  lastTurnAt, markTurn, markTranscript, readTranscript,
+  lastTurnAt,
+  markTurn,
+  markTranscript,
+  readTranscript,
   // busy journal-lock refusal
   lockBusyError,
 } from '../dist/index.js';
@@ -137,8 +289,10 @@ export function sessionIdentity(env = identityEnvironment(), scope: IdentityScop
   if (!readIdentity) {
     if (!saidUnbound) {
       saidUnbound = true;
-      warn('session identity: no driver registry is bound to this process, so no harness can name itself — '
-        + 'task ownership stays unestablished for this call');
+      warn(
+        'session identity: no driver registry is bound to this process, so no harness can name itself — ' +
+          'task ownership stays unestablished for this call',
+      );
     }
     return null;
   }
@@ -152,7 +306,9 @@ export function sessionIdentity(env = identityEnvironment(), scope: IdentityScop
 
 // Too much rather than too little. Named by the resolver's own state, not counted here:
 // counting was what read two variables as none.
-export function contestedIdentity(answer: IdentityAnswer | null | undefined): answer is IdentityAnswer & { reason: 'contested' | 'contested-records' } {
+export function contestedIdentity(
+  answer: IdentityAnswer | null | undefined,
+): answer is IdentityAnswer & { reason: 'contested' | 'contested-records' } {
   return answer?.reason === 'contested' || answer?.reason === 'contested-records';
 }
 
@@ -176,12 +332,18 @@ function warnOnce(text: string) {
 // --- engine v1 -------------------------------------------------------------------
 
 // The consumer supplies the route rule; core reads roles from participant records.
-const GOVERNANCE = Object.freeze(Object.fromEntries(
-  SHIPPED_REGISTRY.entries.filter((entry) => entry.layer === 'governance').map((entry) => [entry.name, entry.name]),
-));
+const GOVERNANCE = Object.freeze(
+  Object.fromEntries(
+    SHIPPED_REGISTRY.entries.filter((entry) => entry.layer === 'governance').map((entry) => [entry.name, entry.name]),
+  ),
+);
 const SIBLING_TYPES = Object.freeze(['question', 'answer', 'status', 'artifact']);
 
-function rootTeamlead(home: string, task: ContactTask, participant: ParticipantV1): participant is ParticipantV1 & { metadata: { childTask: string } } {
+function rootTeamlead(
+  home: string,
+  task: ContactTask,
+  participant: ParticipantV1,
+): participant is ParticipantV1 & { metadata: { childTask: string } } {
   if (task.parent !== undefined || participant.role !== GOVERNANCE.teamlead) return false;
   const childId = participant.metadata?.childTask;
   if (typeof childId !== 'string') return false;
@@ -208,7 +370,9 @@ export function mailboxOf(home: string, id: string, addr: string): Mailbox {
     }
     if (addr === ORCHESTRATOR && meta.parent !== undefined) {
       const root = readTask(home, meta.parent);
-      const lead = (root.participants ?? []).find((p) => p.role === GOVERNANCE.teamlead && p.metadata?.childTask === id);
+      const lead = (root.participants ?? []).find(
+        (p) => p.role === GOVERNANCE.teamlead && p.metadata?.childTask === id,
+      );
       if (lead && rootTeamlead(home, root!, lead)) {
         return { primary: self, slots: [self, { task: root.id, address: addressOf(lead)! }], alias: false };
       }
@@ -241,9 +405,14 @@ export function ensureRootRecord(home: string, childId: string) {
   const root = readTask(home, child.parent!);
   const address = rootAddressOf(root);
   const version = writerVersion(home, `adding ${address} to child task ${childId}`);
-  upsertParticipant(home, childId, participantRecord(address, {
-    rootTask: root.id, ...(version ? { [MECHANISM_VERSION_FIELD]: version } : {}),
-  }));
+  upsertParticipant(
+    home,
+    childId,
+    participantRecord(address, {
+      rootTask: root.id,
+      ...(version ? { [MECHANISM_VERSION_FIELD]: version } : {}),
+    }),
+  );
   return address;
 }
 
@@ -255,53 +424,84 @@ function linkedPeer(home: string, task: ContactTask, peer: ParticipantV1) {
     const mine = ownerOf(participantOf(task, ORCHESTRATOR));
     const theirs = ownerOf(participantOf(other, ORCHESTRATOR));
     const back = participantOf(other, `${GOVERNANCE.peer}:${task.adapter!.slug}`);
-    return other.parent === undefined && other.id !== task.id
-      && typeof task.adapter!.slug === 'string' && typeof other.adapter.slug === 'string'
-      && addressOf(peer) === `${GOVERNANCE.peer}:${other.adapter.slug}`
-      && back?.metadata?.peerTask === task.id
-      && mine && theirs && sessionIdOf(peer) === theirs && sessionIdOf(back) === mine;
+    return (
+      other.parent === undefined &&
+      other.id !== task.id &&
+      typeof task.adapter!.slug === 'string' &&
+      typeof other.adapter.slug === 'string' &&
+      addressOf(peer) === `${GOVERNANCE.peer}:${other.adapter.slug}` &&
+      back?.metadata?.peerTask === task.id &&
+      mine &&
+      theirs &&
+      sessionIdOf(peer) === theirs &&
+      sessionIdOf(back) === mine
+    );
   } catch {
     return false;
   }
 }
 
-function routingPolicy(home: string, sender: ParticipantV1, recipient: ParticipantV1, task: ContactTask, type: string, registry?: RoleRegistry, bound: BindingCheck = rootTeamlead): AdapterRoutingDecision {
+function routingPolicy(
+  home: string,
+  sender: ParticipantV1,
+  recipient: ParticipantV1,
+  task: ContactTask,
+  type: string,
+  registry?: RoleRegistry,
+  bound: BindingCheck = rootTeamlead,
+): AdapterRoutingDecision {
   const vertical = `route through the root orchestrator of task ${task.parent ?? task.id}`;
   if (sender.role === GOVERNANCE.reporter) {
     return { deny: true, reason: `the reporter reads and sends nothing — ${vertical}` };
   }
   if (sender.role === GOVERNANCE.user || recipient.role === GOVERNANCE.user) {
-    if (sender.role === GOVERNANCE.user
-      && recipient.role === ORCHESTRATOR && type === 'question') {
+    if (sender.role === GOVERNANCE.user && recipient.role === ORCHESTRATOR && type === 'question') {
       return { allow: true };
     }
-    if (sender.role === ORCHESTRATOR && recipient.role === GOVERNANCE.user
-      && (type === 'answer' || type === 'status')) return { allow: true };
+    if (sender.role === ORCHESTRATOR && recipient.role === GOVERNANCE.user && (type === 'answer' || type === 'status'))
+      return { allow: true };
     return { deny: true, reason: `user asks the orchestrator by question and receives answer or status — ${vertical}` };
   }
   if (sender.role === GOVERNANCE.peer || recipient.role === GOVERNANCE.peer) {
     const peer = sender.role === GOVERNANCE.peer ? sender : recipient;
-    if ((sender.role === ORCHESTRATOR || recipient.role === ORCHESTRATOR)
-      && SIBLING_TYPES.includes(type) && linkedPeer(home, task, peer)) return { allow: true };
-    return { deny: true, reason: `peers exchange only question, answer, status or artifact after a reciprocal link — ${vertical}` };
+    if (
+      (sender.role === ORCHESTRATOR || recipient.role === ORCHESTRATOR) &&
+      SIBLING_TYPES.includes(type) &&
+      linkedPeer(home, task, peer)
+    )
+      return { allow: true };
+    return {
+      deny: true,
+      reason: `peers exchange only question, answer, status or artifact after a reciprocal link — ${vertical}`,
+    };
   }
   if (sender.role === GOVERNANCE.teamlead && recipient.role === GOVERNANCE.teamlead) {
-    if (sender.id !== recipient.id && SIBLING_TYPES.includes(type)
-      && bound(home, task, sender) && bound(home, task, recipient)) return { allow: true };
+    if (
+      sender.id !== recipient.id &&
+      SIBLING_TYPES.includes(type) &&
+      bound(home, task, sender) &&
+      bound(home, task, recipient)
+    )
+      return { allow: true };
     return { deny: true, reason: `${type} between teamleads needs sibling bindings and ${vertical}` };
   }
   if (sender.role === GOVERNANCE.root || recipient.role === GOVERNANCE.root) {
     const other = sender.role === GOVERNANCE.root ? recipient : sender;
     if (other.role === ORCHESTRATOR && task.parent !== undefined) return { allow: true };
-    return { deny: true, reason: `${addressOf(sender.role === GOVERNANCE.root ? sender : recipient)} stands for `
-      + `the root orchestrator and talks only to this child task's orchestrator — ${vertical}` };
+    return {
+      deny: true,
+      reason:
+        `${addressOf(sender.role === GOVERNANCE.root ? sender : recipient)} stands for ` +
+        `the root orchestrator and talks only to this child task's orchestrator — ${vertical}`,
+    };
   }
   if (sender.role === ORCHESTRATOR || recipient.role === ORCHESTRATOR) return { allow: true };
   if (acceptanceRoute(sender, recipient, registry!)) return { allow: true };
   return {
     deny: true,
-    reason: `${sender.role}s and ${recipient.role}s do not write to each other — `
-      + `context and artifacts go through the orchestrator: pass this to them, they will forward it; ${vertical}`,
+    reason:
+      `${sender.role}s and ${recipient.role}s do not write to each other — ` +
+      `context and artifacts go through the orchestrator: pass this to them, they will forward it; ${vertical}`,
   };
 }
 
@@ -327,10 +527,11 @@ function engine(home: string, version: string | null = selectedVersions.get(home
   const hit = byVersion?.get(version);
   if (hit) return hit;
   const opened = openEngine({
-    home, policy: (sender, recipient, task, type) => routingPolicy(
-      home, sender, recipient, task, type, routeRegistries.get(home) ?? SHIPPED_REGISTRY,
-    ),
-    cli: version, recover: false,
+    home,
+    policy: (sender, recipient, task, type) =>
+      routingPolicy(home, sender, recipient, task, type, routeRegistries.get(home) ?? SHIPPED_REGISTRY),
+    cli: version,
+    recover: false,
   });
   reportRecovery(opened.recover());
   if (byVersion) byVersion.set(version, opened);
@@ -349,15 +550,19 @@ function writerVersion(home: string, record: string) {
 function reportRecovery(result: RecoverResult) {
   // Recovery activation events stay with the warden: it wakes from unread refs.
   for (const link of result.links) {
-    warn(`bus recovery: task ${link.child} parent link to ${link.parent} completed `
-      + `(child created: ${link.childCreated}, teamlead registered: ${link.teamleadRegistered})`);
+    warn(
+      `bus recovery: task ${link.child} parent link to ${link.parent} completed ` +
+        `(child created: ${link.childCreated}, teamlead registered: ${link.teamleadRegistered})`,
+    );
   }
   for (const failure of result.linkFailures) {
     warn(`bus recovery: task ${failure.child} parent link to ${failure.parent} remains unfinished: ${failure.note}`);
   }
   for (const repair of result.repairs) {
-    warn(`bus recovery: task ${repair.task}, message ${repair.message} fan-out completed `
-      + `(new recipients: ${repair.recipients.join(', ') || 'none'})`);
+    warn(
+      `bus recovery: task ${repair.task}, message ${repair.message} fan-out completed ` +
+        `(new recipients: ${repair.recipients.join(', ') || 'none'})`,
+    );
   }
   for (const broken of result.broken) {
     const place = broken.attic ? `set aside at ${broken.attic}` : 'left in place';
@@ -365,12 +570,16 @@ function reportRecovery(result: RecoverResult) {
   }
   for (const failure of result.failed) {
     if (failure.code === 'intent-lost') {
-      warn(`bus recovery: task ${failure.task}, message ${failure.message} is lost and will not be retried `
-        + `(${failure.code}): ${failure.note}`);
+      warn(
+        `bus recovery: task ${failure.task}, message ${failure.message} is lost and will not be retried ` +
+          `(${failure.code}): ${failure.note}`,
+      );
       continue;
     }
-    warn(`bus recovery: task ${failure.task}, message ${failure.message} remains unfinished `
-      + `(${failure.code}): ${failure.note}`);
+    warn(
+      `bus recovery: task ${failure.task}, message ${failure.message} remains unfinished ` +
+        `(${failure.code}): ${failure.note}`,
+    );
   }
 }
 
@@ -419,14 +628,21 @@ function gate<T>(fn: () => T): T {
  * there too: it is how the participant is named to a human, and how health, contact points
  * and stop marks are keyed.
  */
-export function participantRecord(address: string, fields: Record<string, unknown> = {}, registry: RoleRegistry = SHIPPED_REGISTRY): ParticipantV1 {
+export function participantRecord(
+  address: string,
+  fields: Record<string, unknown> = {},
+  registry: RoleRegistry = SHIPPED_REGISTRY,
+): ParticipantV1 {
   if (!admitsAddress(registry, address)) {
-    throw new GateError(`invalid participant address "${address}" — `
-      + `expected ${addressList(registry)}`);
+    throw new GateError(`invalid participant address "${address}" — ` + `expected ${addressList(registry)}`);
   }
   const declared = typeof fields.harness === 'string' ? fields.harness.trim() : '';
-  const ref = typeof fields.sessionRef === 'string' && fields.sessionRef ? fields.sessionRef
-    : (typeof fields.name === 'string' && fields.name ? fields.name : null);
+  const ref =
+    typeof fields.sessionRef === 'string' && fields.sessionRef
+      ? fields.sessionRef
+      : typeof fields.name === 'string' && fields.name
+        ? fields.name
+        : null;
   const raw = typeof fields.mode === 'string' ? fields.mode.trim() : '';
   return {
     id: addrDir(address),
@@ -435,7 +651,7 @@ export function participantRecord(address: string, fields: Record<string, unknow
     // Mode is required by the schema. Same rule as `modeOf` on the driver contract: spawn
     // started the session for the participant, so `managed`; no session — `attached`, as
     // for the owner.
-    mode: raw === 'managed' || raw === 'attached' ? raw : (ref ? 'managed' : 'attached'),
+    mode: raw === 'managed' || raw === 'attached' ? raw : ref ? 'managed' : 'attached',
     sessionRef: ref,
     capabilities: capsOf(fields.capabilities ?? null),
     // A caller with store context adds the mechanism version that wrote the record. It is
@@ -450,8 +666,16 @@ export function participantRecord(address: string, fields: Record<string, unknow
 // schema would reject such a record anyway.
 function capsOf(value: unknown): CapabilitiesSnapshot | null {
   return validate('participant', {
-    id: 'x', role: 'x', harness: 'x', mode: 'attached', sessionRef: null, capabilities: value, metadata: {},
-  }).ok ? value as CapabilitiesSnapshot : null;
+    id: 'x',
+    role: 'x',
+    harness: 'x',
+    mode: 'attached',
+    sessionRef: null,
+    capabilities: value,
+    metadata: {},
+  }).ok
+    ? (value as CapabilitiesSnapshot)
+    : null;
 }
 
 // Participant files in `workers/` — by address: lift writes them, and `promptobus done`
@@ -505,7 +729,10 @@ export function participantDirs(home: string, taskId: string, address: string) {
 }
 
 /** Participant of the task by address; `null` — no such record in the journal. */
-export function participantOf<T extends { metadata?: Record<string, unknown> | null }>(meta: { participants?: readonly T[] } | null | undefined, address: unknown) {
+export function participantOf<T extends { metadata?: Record<string, unknown> | null }>(
+  meta: { participants?: readonly T[] } | null | undefined,
+  address: unknown,
+) {
   return (meta?.participants ?? []).find((p) => addressOf(p) === address) ?? null;
 }
 
@@ -569,7 +796,13 @@ onTaskLock(<T>(fn: () => T): T => {
     taskCache?.clear();
   };
   let result: T;
-  try { requireSynchronousAuthority(); result = fn(); } catch (error) { restore(); throw error; }
+  try {
+    requireSynchronousAuthority();
+    result = fn();
+  } catch (error) {
+    restore();
+    throw error;
+  }
   if (result instanceof Promise) return result.finally(restore) as T;
   restore();
   return result;
@@ -591,7 +824,12 @@ export function withTaskLock<T>(home: string, id: string, fn: () => T, opts: Par
 }
 
 /** Asynchronous journal work with the same session diagnosis and cache suspension. */
-export function withTaskLockAsync<T>(home: string, id: string, fn: () => Promise<T>, opts: Parameters<typeof lockTaskAsync>[3] = {}): Promise<T> {
+export function withTaskLockAsync<T>(
+  home: string,
+  id: string,
+  fn: () => Promise<T>,
+  opts: Parameters<typeof lockTaskAsync>[3] = {},
+): Promise<T> {
   return lockTaskAsync(home, id, fn, { session: sessionIdentity(), ...opts });
 }
 
@@ -611,10 +849,17 @@ export function patchTask(home: string, id: string, patch: Parameters<Engine['pa
  * The mailbox-owner session is not a task field: it rides in the `orchestrator` participant
  * record `metadata`, and is written only when the environment supplied identity.
  */
-export function createTask(home: string, {
-  id = newTaskIdentity().id, title, adapter: fields = {}, owner = sessionIdentity(),
-  parent, teamlead,
-}: CreateTaskInput = {}): TaskV1 {
+export function createTask(
+  home: string,
+  {
+    id = newTaskIdentity().id,
+    title,
+    adapter: fields = {},
+    owner = sessionIdentity(),
+    parent,
+    teamlead,
+  }: CreateTaskInput = {},
+): TaskV1 {
   requireTaskId(id);
   if (parent !== undefined) requireTaskId(parent);
   if (taskExists(home, id)) throw new Error(`task ${id} already exists`);
@@ -645,13 +890,15 @@ export function createTask(home: string, {
         ...(version ? { [MECHANISM_VERSION_FIELD]: version } : {}),
       }),
       adapter,
-      ...(parent === undefined ? {} : {
-        parent,
-        teamlead: participantRecord(leadAddress!, {
-          sessionId: owner,
-          ...(version ? { [MECHANISM_VERSION_FIELD]: version } : {}),
-        }),
-      }),
+      ...(parent === undefined
+        ? {}
+        : {
+            parent,
+            teamlead: participantRecord(leadAddress!, {
+              sessionId: owner,
+              ...(version ? { [MECHANISM_VERSION_FIELD]: version } : {}),
+            }),
+          }),
     });
   } catch (e) {
     if (e instanceof PromptobusError && e.code === 'task-exists') throw new Error(`task ${id} already exists`);
@@ -695,7 +942,12 @@ export function closeTask(home: string, id: string) {
 // active tasks at once — so they are thrown as a `GateError`: a bare `Error` is printed
 // with a stack by the CLI top-level catch, and a legal refusal reads as a break in the
 // mechanism itself.
-export function resolveTaskId(home: string, declared: string | null | undefined, session = sessionIdentity(), hints: TaskHints) {
+export function resolveTaskId(
+  home: string,
+  declared: string | null | undefined,
+  session = sessionIdentity(),
+  hints: TaskHints,
+) {
   const { spawnRepo, spawnNewTask } = hints;
   if (declared) {
     if (!taskExists(home, declared)) throw new GateError(`task ${declared} is not in ${tasksDir(home)}`);
@@ -706,14 +958,18 @@ export function resolveTaskId(home: string, declared: string | null | undefined,
   const active = activeTasks(home);
   if (active.length === 1) return active[0].id;
   if (active.length === 0) {
-    throw new GateError(`no active task: ${tasksDir(home)} is empty or every task is closed. `
-      + `A task is created when the first worker is spawned: ${spawnRepo}`);
+    throw new GateError(
+      `no active task: ${tasksDir(home)} is empty or every task is closed. ` +
+        `A task is created when the first worker is spawned: ${spawnRepo}`,
+    );
   }
-  throw new GateError(`several active tasks (${active.map((t) => t.id).join(', ')}), `
-    + `and this session has no binding${session ? '' : ' — the environment did not supply its identity'} — `
-    + 'name the one you want (PROMPTOBUS_TASK for the session, --task for the command). '
-    + 'The task is yours and the session is new — claim the mailbox: mailbox {claim: true, task: <id>}, '
-    + `then it will resolve on its own. Need a new run — start it with ${spawnNewTask}.`);
+  throw new GateError(
+    `several active tasks (${active.map((t) => t.id).join(', ')}), ` +
+      `and this session has no binding${session ? '' : ' — the environment did not supply its identity'} — ` +
+      'name the one you want (PROMPTOBUS_TASK for the session, --task for the command). ' +
+      'The task is yours and the session is new — claim the mailbox: mailbox {claim: true, task: <id>}, ' +
+      `then it will resolve on its own. Need a new run — start it with ${spawnNewTask}.`,
+  );
 }
 
 // The mailbox that was read from and written to is named in every bus reply: home,
@@ -741,7 +997,16 @@ export function upsertParticipant(home: string, id: string, participant: Partici
   return meta;
 }
 
-export function changePeerLink(home: string, aId: string, bId: string, { session, unlink = false, write = writeTask }: { session?: string | null; unlink?: boolean; write?: typeof writeTask } = {}) {
+export function changePeerLink(
+  home: string,
+  aId: string,
+  bId: string,
+  {
+    session,
+    unlink = false,
+    write = writeTask,
+  }: { session?: string | null; unlink?: boolean; write?: typeof writeTask } = {},
+) {
   requireTaskId(aId);
   requireTaskId(bId);
   if (aId === bId) throw new GateError(`task ${aId} cannot link to itself`);
@@ -749,8 +1014,10 @@ export function changePeerLink(home: string, aId: string, bId: string, { session
     if (metas.some((meta) => ownership(home, meta.id, ORCHESTRATOR, session!).allowed)) return;
     const meta = metas[0];
     const own = ownership(home, meta.id, ORCHESTRATOR, session!);
-    throw new GateError(`${unprovenOwnerLine(home, meta, own)} — link and unlink require the owner of one named task. `
-      + ownerRoute(home, meta, own, `the ${unlink ? 'unlink' : 'link'} command`));
+    throw new GateError(
+      `${unprovenOwnerLine(home, meta, own)} — link and unlink require the owner of one named task. ` +
+        ownerRoute(home, meta, own, `the ${unlink ? 'unlink' : 'link'} command`),
+    );
   };
   const aExists = unlink && taskExists(home, aId);
   const bExists = unlink && taskExists(home, bId);
@@ -760,10 +1027,12 @@ export function changePeerLink(home: string, aId: string, bId: string, { session
     return withTaskLock(home, survivingId, () => {
       if (taskExists(home, missingId)) throw new GateError(`task ${missingId} reappeared; retry unlink`);
       const survivor = readTask(home, survivingId);
-      if (survivor.parent !== undefined) throw new GateError(`task ${survivor.id} is a child; only root tasks can be peers`);
+      if (survivor.parent !== undefined)
+        throw new GateError(`task ${survivor.id} is a child; only root tasks can be peers`);
       requireOwner([survivor]);
-      const matches = survivor.participants.filter((p) => p.role === GOVERNANCE.peer
-        && p.metadata?.peerTask === missingId);
+      const matches = survivor.participants.filter(
+        (p) => p.role === GOVERNANCE.peer && p.metadata?.peerTask === missingId,
+      );
       if (matches.length !== 1) {
         throw new GateError(`task ${survivingId} has no unique peer record for missing task ${missingId}`);
       }
@@ -781,44 +1050,54 @@ export function changePeerLink(home: string, aId: string, bId: string, { session
     });
   }
   const [first, second] = [aId, bId].sort();
-  return withTaskLock(home, first, () => withTaskLock(home, second, () => {
-    const a = readTask(home, aId);
-    const b = readTask(home, bId);
-    for (const meta of [a, b]) {
-      if (meta.parent !== undefined) throw new GateError(`task ${meta.id} is a child; only root tasks can be peers`);
-      if (!unlink && meta.status !== 'active') throw new GateError(`task ${meta.id} is ${meta.status}; only active roots can link`);
-    }
-    requireOwner([a, b]);
-    const pair = [[a, b], [b, a]].map(([source, other]) => {
-      const slug = other.adapter?.slug;
-      if (typeof slug !== 'string' || !isAddress(`peer:${slug}`)) {
-        throw new GateError(`task ${other.id} has no valid peer slug; its adapter.slug must form peer:<slug>`);
+  return withTaskLock(home, first, () =>
+    withTaskLock(home, second, () => {
+      const a = readTask(home, aId);
+      const b = readTask(home, bId);
+      for (const meta of [a, b]) {
+        if (meta.parent !== undefined) throw new GateError(`task ${meta.id} is a child; only root tasks can be peers`);
+        if (!unlink && meta.status !== 'active')
+          throw new GateError(`task ${meta.id} is ${meta.status}; only active roots can link`);
       }
-      const address = `peer:${slug}`;
-      const was = participantOf(source, address);
-      if (was && (was.role !== GOVERNANCE.peer || was.metadata?.peerTask !== other.id)) {
-        throw new GateError(`task ${source.id} already has ${address} for another participant or task`);
-      }
-      const owner = ownerOf(participantOf(other, ORCHESTRATOR));
-      if (!unlink && !owner) throw new GateError(`task ${other.id} has no recorded owner session to bind ${address}`);
-      return { source, other, address, was, owner };
-    });
-    const version = unlink ? null : writerVersion(home, `linking peer tasks ${aId} and ${bId}`);
-    const next = pair.map(({ source, other, address, owner }) => {
-      const participants = source.participants.filter((p) => addressOf(p) !== address);
-      if (!unlink) participants.push(participantRecord(address, {
-        peerTask: other.id, sessionId: owner,
-        ...(version ? { [MECHANISM_VERSION_FIELD]: version } : {}),
-      }));
-      const meta = { ...source, participants };
-      const verdict = validate('task', meta);
-      if (!verdict.ok) throw new GateError(`task ${source.id} peer record is invalid: ${verdict.at} ${verdict.note}`);
-      return meta;
-    });
-    for (const meta of next) gate(() => write(home, meta, () => new Date()));
-    taskCache?.clear();
-    return { a: pair[0].address, b: pair[1].address };
-  }));
+      requireOwner([a, b]);
+      const pair = [
+        [a, b],
+        [b, a],
+      ].map(([source, other]) => {
+        const slug = other.adapter?.slug;
+        if (typeof slug !== 'string' || !isAddress(`peer:${slug}`)) {
+          throw new GateError(`task ${other.id} has no valid peer slug; its adapter.slug must form peer:<slug>`);
+        }
+        const address = `peer:${slug}`;
+        const was = participantOf(source, address);
+        if (was && (was.role !== GOVERNANCE.peer || was.metadata?.peerTask !== other.id)) {
+          throw new GateError(`task ${source.id} already has ${address} for another participant or task`);
+        }
+        const owner = ownerOf(participantOf(other, ORCHESTRATOR));
+        if (!unlink && !owner) throw new GateError(`task ${other.id} has no recorded owner session to bind ${address}`);
+        return { source, other, address, was, owner };
+      });
+      const version = unlink ? null : writerVersion(home, `linking peer tasks ${aId} and ${bId}`);
+      const next = pair.map(({ source, other, address, owner }) => {
+        const participants = source.participants.filter((p) => addressOf(p) !== address);
+        if (!unlink)
+          participants.push(
+            participantRecord(address, {
+              peerTask: other.id,
+              sessionId: owner,
+              ...(version ? { [MECHANISM_VERSION_FIELD]: version } : {}),
+            }),
+          );
+        const meta = { ...source, participants };
+        const verdict = validate('task', meta);
+        if (!verdict.ok) throw new GateError(`task ${source.id} peer record is invalid: ${verdict.at} ${verdict.note}`);
+        return meta;
+      });
+      for (const meta of next) gate(() => write(home, meta, () => new Date()));
+      taskCache?.clear();
+      return { a: pair[0].address, b: pair[1].address };
+    }),
+  );
 }
 
 // Dismiss a participant from watch: the orchestrator closed the session, and the warden
@@ -840,9 +1119,11 @@ function setDismissed(home: string, id: string, address: string, at: string | nu
     // Return is DELETION of the field, not `null` in it: every journal reader would have
     // to tell `dismissed: null` from a dismiss, and the field is checked for truthiness.
     const { dismissed, ...rest } = p.metadata;
-    gate(() => engine(home).patchParticipant(id, p.id, {
-      metadata: at ? { ...rest, dismissed: at } : rest,
-    }));
+    gate(() =>
+      engine(home).patchParticipant(id, p.id, {
+        metadata: at ? { ...rest, dismissed: at } : rest,
+      }),
+    );
     taskCache?.clear();
     return { found: true, was };
   });
@@ -876,29 +1157,60 @@ export function watchParticipant(home: string, id: string, address: string) {
  * this diff was never taken from. The path list is always replaced too: otherwise a
  * clean re-review would keep reporting the prior dirty paths.
  */
-export function stampSnapshot(home: string, id: string, address: string, { at, head = null, base = null, diffSha256 = null, diffPath = null, clean, modifiedTracked }: { at: string; head?: string | null; base?: string | null; diffSha256?: string | null; diffPath?: string | null; clean: boolean; modifiedTracked: string[] }) {
+export function stampSnapshot(
+  home: string,
+  id: string,
+  address: string,
+  {
+    at,
+    head = null,
+    base = null,
+    diffSha256 = null,
+    diffPath = null,
+    clean,
+    modifiedTracked,
+  }: {
+    at: string;
+    head?: string | null;
+    base?: string | null;
+    diffSha256?: string | null;
+    diffPath?: string | null;
+    clean: boolean;
+    modifiedTracked: string[];
+  },
+) {
   return withTaskLock(home, id, () => {
     const meta = readTask(home, id);
     const p = participantOf(meta, address);
     if (!p) return { found: false };
     const { diffHead, diffClean, diffModifiedTracked, ...rest } = p.metadata;
-    gate(() => engine(home).patchParticipant(id, p.id, {
-      metadata: {
-        ...rest,
-        diffAt: at,
-        diffBase: base, diffSha256, diffPath,
-        ...(head ? { diffHead: head } : {}),
-        diffClean: clean,
-        diffModifiedTracked: modifiedTracked,
-      },
-    }));
+    gate(() =>
+      engine(home).patchParticipant(id, p.id, {
+        metadata: {
+          ...rest,
+          diffAt: at,
+          diffBase: base,
+          diffSha256,
+          diffPath,
+          ...(head ? { diffHead: head } : {}),
+          diffClean: clean,
+          diffModifiedTracked: modifiedTracked,
+        },
+      }),
+    );
     taskCache?.clear();
     return { found: true };
   });
 }
 
 /** Causal reviewer-assignment watermark — set from the sent task message; null clears until send. */
-export function stampReviewAssignment(home: string, id: string, address: string, afterId: string | null, at: string | null = null) {
+export function stampReviewAssignment(
+  home: string,
+  id: string,
+  address: string,
+  afterId: string | null,
+  at: string | null = null,
+) {
   return stampAssignment(home, id, address, afterId, at);
 }
 
@@ -908,11 +1220,16 @@ function stampAssignment(home: string, id: string, address: string, afterId: str
     const p = participantOf(meta, address);
     if (!p) return { found: false };
     if (afterId !== null && p.metadata.assignmentAfterId !== afterId) return { found: true };
-    gate(() => engine(home).patchParticipant(id, p.id, {
-      metadata: { ...p.metadata, assignmentAfterId: afterId ?? null,
-        ...(afterId === null && p.metadata.diffSha256 ? { diffSha256: null } : {}),
-        ...(at === undefined ? {} : { reviewAssignedAt: at }) },
-    }));
+    gate(() =>
+      engine(home).patchParticipant(id, p.id, {
+        metadata: {
+          ...p.metadata,
+          assignmentAfterId: afterId ?? null,
+          ...(afterId === null && p.metadata.diffSha256 ? { diffSha256: null } : {}),
+          ...(at === undefined ? {} : { reviewAssignedAt: at }),
+        },
+      }),
+    );
     taskCache?.clear();
     return { found: true };
   });
@@ -923,12 +1240,20 @@ function stampAssignment(home: string, id: string, address: string, afterId: str
 // written — two spawns from one pre-image would give "A · B" and "A · C", and the winner
 // would lose the foreign track. An empty list is not a reason to rename: a former-CLI
 // task has no `title` field.
-export function titleFromLines(meta: { participants?: readonly { metadata: Record<string, unknown> }[] } | null | undefined, registry: RoleRegistry = SHIPPED_REGISTRY) {
-  const owner = registry.entries.find((entry) => entry.kind === EDITS_TREE
-    && (!registry.activeSteps || registry.activeSteps.includes(entry.name)));
-  const lines = [...new Set((meta?.participants ?? [])
-    .filter((p) => String(addressOf(p) ?? '').startsWith(`${owner?.name}:`) && p.metadata?.title)
-    .map((p) => p.metadata.title))];
+export function titleFromLines(
+  meta: { participants?: readonly { metadata: Record<string, unknown> }[] } | null | undefined,
+  registry: RoleRegistry = SHIPPED_REGISTRY,
+) {
+  const owner = registry.entries.find(
+    (entry) => entry.kind === EDITS_TREE && (!registry.activeSteps || registry.activeSteps.includes(entry.name)),
+  );
+  const lines = [
+    ...new Set(
+      (meta?.participants ?? [])
+        .filter((p) => String(addressOf(p) ?? '').startsWith(`${owner?.name}:`) && p.metadata?.title)
+        .map((p) => p.metadata.title),
+    ),
+  ];
   return lines.length ? lines.join(TASK_TITLE_SEP) : null;
 }
 
@@ -938,9 +1263,12 @@ export function titleFromLines(meta: { participants?: readonly { metadata: Recor
 // `--task`), and the right is checked here with the same `ownership` as the rest of the
 // bus — under the lock, not in the plan: the mailbox may have changed owner after the
 // plan was built.
-export function retitleTask(home: string, id: string, {
-  title = null, fromLines = false, explicit = false, restamp = false, session = null,
-}: RetitleOptions = {}, registry: RoleRegistry = SHIPPED_REGISTRY) {
+export function retitleTask(
+  home: string,
+  id: string,
+  { title = null, fromLines = false, explicit = false, restamp = false, session = null }: RetitleOptions = {},
+  registry: RoleRegistry = SHIPPED_REGISTRY,
+) {
   return withTaskLock(home, id, () => {
     const meta = readTask(home, id);
     if (meta.adapter.titleExplicit && !(restamp && !ownership(home, id, ORCHESTRATOR, session).gated)) return null;
@@ -1000,8 +1328,10 @@ function identitySaid(home: string, meta: TaskV1, own: Ownership) {
 // true is printable from it — 03-cli § The owner gate.
 function requireOwnerGateAnswer(own: Ownership) {
   if (own.right !== 'other-address') return;
-  throw new Error('unprovenOwnerLine and ownerRoute serve the owner gate only: `ownership` was asked about an '
-    + 'address other than `orchestrator`, and its `owner` is null because the gate never looked it up');
+  throw new Error(
+    'unprovenOwnerLine and ownerRoute serve the owner gate only: `ownership` was asked about an ' +
+      'address other than `orchestrator`, and its `owner` is null because the gate never looked it up',
+  );
 }
 
 /**
@@ -1016,8 +1346,10 @@ export function unprovenOwnerLine(home: string, meta: TaskV1, own: Ownership) {
   if (contestedIdentity(said)) {
     return `task ${meta.id} («${meta.title}») ${whose}, and this call cannot name its own session — ${said.why}`;
   }
-  return `task ${meta.id} («${meta.title}») ${whose}`
-    + ', and this call carries no session identity — the right here is proven, never assumed';
+  return (
+    `task ${meta.id} («${meta.title}») ${whose}` +
+    ', and this call carries no session identity — the right here is proven, never assumed'
+  );
 }
 
 /**
@@ -1029,15 +1361,21 @@ export function ownerRoute(home: string, meta: TaskV1, own: Ownership, repeat: s
   if (own.right === 'foreign') return claimRoute(repeat);
   const said = identitySaid(home, meta, own);
   if (contestedIdentity(said)) {
-    return `Clear the environment down to one identity variable and repeat ${repeat}: `
-      + 'the extra one is what to remove, and there is nothing missing here to add.';
+    return (
+      `Clear the environment down to one identity variable and repeat ${repeat}: ` +
+      'the extra one is what to remove, and there is nothing missing here to add.'
+    );
   }
   if (!own.owner) {
-    return `Run ${repeat} from any session that names itself: this task records no owner, and naming `
-      + 'yourself is the whole of what can be proven about it.';
+    return (
+      `Run ${repeat} from any session that names itself: this task records no owner, and naming ` +
+      'yourself is the whole of what can be proven about it.'
+    );
   }
-  return `Run ${repeat} from the session that owns the task: a harness names its session itself, `
-    + 'and a shell that names none proves nothing about whose run this is.';
+  return (
+    `Run ${repeat} from the session that owns the task: a harness names its session itself, ` +
+    'and a shell that names none proves nothing about whose run this is.'
+  );
 }
 
 /** The owner-gate line, the shared copy sentence, and `ownerRoute`. `null` for every
@@ -1053,9 +1391,11 @@ export function noIdentityMailboxLine(home: string, id: string, own: Ownership |
 export function approverHere(meta: TaskV1 | null | undefined, session: string | null) {
   if (!session) return null;
   // Keyed on the shipped step names, not on step kinds: 04-protocol § The role registry.
-  return (meta?.participants ?? []).find((p) => p.role === APPROVER
-    && (sessionIdOf(p) ?? sessionOf(p))
-    && !foreignSessionOf(p, session)) ?? null;
+  return (
+    (meta?.participants ?? []).find(
+      (p) => p.role === APPROVER && (sessionIdOf(p) ?? sessionOf(p)) && !foreignSessionOf(p, session),
+    ) ?? null
+  );
 }
 
 /** Why the approver route did not open either, said only where an approver record exists: a
@@ -1070,8 +1410,10 @@ export function unprovenApproverLine(meta: TaskV1 | null | undefined, session: s
     const held = sessionIdOf(p) ?? sessionOf(p);
     return `${addressOf(p) ?? p.id} ${held ? `is on record under ${held}` : 'carries no session of its own'}`;
   });
-  return `The approver route is not this call either — this call is ${session}: ${said.join('; ')}. `
-    + 'An approver is proven by the session on its own record.';
+  return (
+    `The approver route is not this call either — this call is ${session}: ${said.join('; ')}. ` +
+    'An approver is proven by the session on its own record.'
+  );
 }
 
 /**
@@ -1117,19 +1459,30 @@ export function foreignSession(home: string, id: string, addr: string, session: 
 
 /** The address a caller sends as in task `id`: the record this session PROVABLY holds; a declared
  * role picks among held records anywhere and binds only on its declared task — 04-protocol § Addresses. */
-export function senderFor(home: string, id: string, { session = null, why = null, hint = null, declaredTask = null }: Partial<SenderCaller> = {}) {
+export function senderFor(
+  home: string,
+  id: string,
+  { session = null, why = null, hint = null, declaredTask = null }: Partial<SenderCaller> = {},
+) {
   const meta = readTask(home, id);
   if (!session) {
-    throw new GateError(`this process cannot name its own session${why ? ` — ${why}` : ''}, so no address `
-      + `it claims in task ${id} can be checked, and none is given to it`);
+    throw new GateError(
+      `this process cannot name its own session${why ? ` — ${why}` : ''}, so no address ` +
+        `it claims in task ${id} can be checked, and none is given to it`,
+    );
   }
-  const held = (meta.participants ?? []).filter((p) => holdsSession(p, session)).map(addressOf).filter((address): address is string => Boolean(address));
+  const held = (meta.participants ?? [])
+    .filter((p) => holdsSession(p, session))
+    .map(addressOf)
+    .filter((address): address is string => Boolean(address));
   if (hint && held.includes(hint)) return hint;
   const said = hint && (!declaredTask || declaredTask === id) ? hint : null;
   if (!said && held.length === 1) return held[0];
   if (!said && held.length > 1) {
-    throw new GateError(`session ${session} holds ${held.join(' and ')} in task ${id} — `
-      + 'name the one it sends as with PROMPTOBUS_ROLE');
+    throw new GateError(
+      `session ${session} holds ${held.join(' and ')} in task ${id} — ` +
+        'name the one it sends as with PROMPTOBUS_ROLE',
+    );
   }
   throw new GateError(unheldLine(meta, said ?? hint, Boolean(said), session, held));
 }
@@ -1140,26 +1493,35 @@ function unheldLine(meta: TaskV1, named: string | null, inScope: boolean, sessio
   const p = named && named !== ORCHESTRATOR ? participantOf(meta, named) : null;
   const bound = boundSessionOf(p);
   if (inScope && named !== ORCHESTRATOR && !p) {
-    return `PROMPTOBUS_ROLE names «${named}», which is not a participant of task ${meta.id} — `
-      + `a declared role is a hint checked against the task, and this one matches no record${holds}`;
+    return (
+      `PROMPTOBUS_ROLE names «${named}», which is not a participant of task ${meta.id} — ` +
+      `a declared role is a hint checked against the task, and this one matches no record${holds}`
+    );
   }
   if (inScope && p && !bound) {
-    return `«${named}» of task ${meta.id} carries no session binding — its record is legal to read and illegal to `
-      + 'send as. A lift still in progress binds it on return: send again after the next turn; a lift that has '
-      + `returned without binding it must be repeated${holds}`;
+    return (
+      `«${named}» of task ${meta.id} carries no session binding — its record is legal to read and illegal to ` +
+      'send as. A lift still in progress binds it on return: send again after the next turn; a lift that has ' +
+      `returned without binding it must be repeated${holds}`
+    );
   }
   if (bound) {
-    return `PROMPTOBUS_ROLE names «${named}», but that record of task ${meta.id} is held by session ${bound}, `
-      + `and this one is ${session}${holds} — writing as it would borrow that address`;
+    return (
+      `PROMPTOBUS_ROLE names «${named}», but that record of task ${meta.id} is held by session ${bound}, ` +
+      `and this one is ${session}${holds} — writing as it would borrow that address`
+    );
   }
   const owner = ownerOf(participantOf(meta, ORCHESTRATOR));
   const said = inScope ? named : null;
   if (!owner) {
-    return `task ${meta.id} records no owner, so nothing can prove this process is its ${ORCHESTRATOR}`
-      + `${said ? '' : `, and no participant of it is bound to session ${session}`}: a task records its owner `
-      + 'when a session that names itself opens it, and a task with no owner has no claim route';
+    return (
+      `task ${meta.id} records no owner, so nothing can prove this process is its ${ORCHESTRATOR}` +
+      `${said ? '' : `, and no participant of it is bound to session ${session}`}: a task records its owner ` +
+      'when a session that names itself opens it, and a task with no owner has no claim route'
+    );
   }
-  const head = said ? `task ${meta.id} belongs to session ${owner}, and this one is ${session}${holds}`
+  const head = said
+    ? `task ${meta.id} belongs to session ${owner}, and this one is ${session}${holds}`
     : `no participant of task ${meta.id} is bound to session ${session}, and the task belongs to session ${owner}`;
   return `${head} — writing as ${ORCHESTRATOR} would borrow that address`;
 }
@@ -1172,7 +1534,10 @@ export function wakeAddressOf(home: string, id: string, addr: string) {
 
 function slotView(home: string, id: string, addr: string) {
   const box = mailboxOf(home, id, addr);
-  return { alias: box.alias, slots: box.slots.map((slot) => ({ task: slot.task, participant: addrDir(slot.address) })) };
+  return {
+    alias: box.alias,
+    slots: box.slots.map((slot) => ({ task: slot.task, participant: addrDir(slot.address) })),
+  };
 }
 
 /** The warden's view of each record of task `id`: the slots its mailbox reads, and whether it is an
@@ -1183,7 +1548,9 @@ export function participantSlots(home: string, id: string) {
     withTaskCache(() => {
       for (const p of readTask(home, id).participants ?? []) views.set(addressOf(p), slotView(home, id, addressOf(p)!));
     });
-  } catch { /* A journal that does not read is the round's own stop, named there. */ }
+  } catch {
+    /* A journal that does not read is the round's own stop, named there. */
+  }
   return (p: ParticipantV1) => views.get(addressOf(p)) ?? slotView(home, id, addressOf(p)!);
 }
 
@@ -1201,7 +1568,8 @@ export function mailboxAddress(home: string, id: string, role: string, session: 
 
 // The participant a recipient address reaches: two routes to one participant share this key.
 function reachedBy(home: string, meta: Pick<TaskV1, 'id'>, p: ParticipantV1) {
-  const stands = p.role === GOVERNANCE.root ? p.metadata?.rootTask : p.role === GOVERNANCE.peer ? p.metadata?.peerTask : null;
+  const stands =
+    p.role === GOVERNANCE.root ? p.metadata?.rootTask : p.role === GOVERNANCE.peer ? p.metadata?.peerTask : null;
   if (typeof stands === 'string') return `${stands}/${ORCHESTRATOR}`;
   const { primary } = mailboxOf(home, meta.id, addressOf(p)!);
   return `${primary.task}/${primary.address}`;
@@ -1209,18 +1577,32 @@ function reachedBy(home: string, meta: Pick<TaskV1, 'id'>, p: ParticipantV1) {
 
 /** Whom a participant may write: per participant reached, its addresses with the types the routing
  * policy allows and their tasks. `seats` state a lift's tasks and records before they are written. */
-export function contactsOf(home: string, id: string, addr: string, { registry = SHIPPED_REGISTRY, seats = null }: { registry?: RoleRegistry; seats?: { meta: ContactTask; sender: ParticipantV1 | null }[] | null } = {}) {
-  const held = seats ?? mailboxOf(home, id, addr).slots.map((slot) => {
-    const meta = readTask(home, slot.task);
-    return { meta, sender: participantOf(meta, slot.address) };
-  });
+export function contactsOf(
+  home: string,
+  id: string,
+  addr: string,
+  {
+    registry = SHIPPED_REGISTRY,
+    seats = null,
+  }: { registry?: RoleRegistry; seats?: { meta: ContactTask; sender: ParticipantV1 | null }[] | null } = {},
+) {
+  const held =
+    seats ??
+    mailboxOf(home, id, addr).slots.map((slot) => {
+      const meta = readTask(home, slot.task);
+      return { meta, sender: participantOf(meta, slot.address) };
+    });
   const reached = new Map<string, ContactRoute[]>();
   for (const { meta, sender } of held) {
     if (!sender) continue;
-    const bound = seats ? (h: string, task: ContactTask, p: ParticipantV1) => p === sender || rootTeamlead(h, task, p) : rootTeamlead;
+    const bound = seats
+      ? (h: string, task: ContactTask, p: ParticipantV1) => p === sender || rootTeamlead(h, task, p)
+      : rootTeamlead;
     for (const recipient of meta.participants ?? []) {
       if (recipient.id === sender.id) continue;
-      const types = MESSAGE_TYPES.filter((type) => routingPolicy(home, sender, recipient, meta, type, registry, bound).allow);
+      const types = MESSAGE_TYPES.filter(
+        (type) => routingPolicy(home, sender, recipient, meta, type, registry, bound).allow,
+      );
       if (!types.length) continue;
       const key = reachedBy(home, meta, recipient);
       reached.set(key, [...(reached.get(key) ?? []), { address: addressOf(recipient), task: meta.id, types }]);
@@ -1231,10 +1613,12 @@ export function contactsOf(home: string, id: string, addr: string, { registry = 
 
 /** One contact as `<address> (<types>) in task <id>`, its routes joined by "or". */
 export function contactText(routes: readonly ContactRoute[]) {
-  return routes.map(({ address, task, types }) => {
-    const named = types.length === MESSAGE_TYPES.length ? 'all seven types' : types.join(', ');
-    return `${address} (${named}) in task ${task}`;
-  }).join(' or ');
+  return routes
+    .map(({ address, task, types }) => {
+      const named = types.length === MESSAGE_TYPES.length ? 'all seven types' : types.join(', ');
+      return `${address} (${named}) in task ${task}`;
+    })
+    .join(' or ');
 }
 
 /** Whom the address may write, on one line, or `null` when it is no participant of the task. */
@@ -1260,18 +1644,25 @@ export function claimOwnership(home: string, id: string, owner: string) {
     const version = writerVersion(home, `claiming task ${id} orchestrator participant`);
     const claimed = { owner, ...(meta.parent && was !== owner ? { healthGeneration: randomUUID() } : {}) };
     if (p) {
-      gate(() => engine(home).patchParticipant(id, p.id, {
-        metadata: {
-          ...p.metadata,
-          ...claimed,
-          ...(version ? { [MECHANISM_VERSION_FIELD]: version } : {}),
-        },
-      }));
+      gate(() =>
+        engine(home).patchParticipant(id, p.id, {
+          metadata: {
+            ...p.metadata,
+            ...claimed,
+            ...(version ? { [MECHANISM_VERSION_FIELD]: version } : {}),
+          },
+        }),
+      );
     } else {
-      gate(() => engine(home).putParticipant(id, participantRecord(ORCHESTRATOR, {
-        ...claimed,
-        ...(version ? { [MECHANISM_VERSION_FIELD]: version } : {}),
-      })));
+      gate(() =>
+        engine(home).putParticipant(
+          id,
+          participantRecord(ORCHESTRATOR, {
+            ...claimed,
+            ...(version ? { [MECHANISM_VERSION_FIELD]: version } : {}),
+          }),
+        ),
+      );
     }
     taskCache?.clear();
     return was;
@@ -1353,8 +1744,10 @@ export function sweepBindings(home: string) {
 export function landedName(source: string, n = 1) {
   const bare = path.basename(source).replace(/^\.+/, '');
   if (!bare) {
-    throw new GateError(`artifact «${path.basename(source)}» has no name left once leading dots are dropped, `
-      + 'and a name made of dots alone cannot land visibly. Send it under a name that starts with a character');
+    throw new GateError(
+      `artifact «${path.basename(source)}» has no name left once leading dots are dropped, ` +
+        'and a name made of dots alone cannot land visibly. Send it under a name that starts with a character',
+    );
   }
   const ext = path.extname(bare);
   return numberedName(path.basename(bare, ext), ext, n);
@@ -1391,7 +1784,11 @@ let bodyReadPurpose: string | null = null;
 export function withMessageReadHook<T>(hook: ((read: MessageRead) => void) | null, work: () => T): T {
   const previous = messageReadHook;
   messageReadHook = hook;
-  try { return work(); } finally { messageReadHook = previous; }
+  try {
+    return work();
+  } finally {
+    messageReadHook = previous;
+  }
 }
 
 function readCanonical(file: string) {
@@ -1414,7 +1811,11 @@ function observeCanonical(record: MessageV1, file: string) {
 function messageBody(record: MessageV1, purpose: string) {
   const previous = bodyReadPurpose;
   bodyReadPurpose = purpose;
-  try { return record.body; } finally { bodyReadPurpose = previous; }
+  try {
+    return record.body;
+  } finally {
+    bodyReadPurpose = previous;
+  }
 }
 
 function firstStatusLine(record: MessageV1) {
@@ -1430,9 +1831,14 @@ function firstStatusLine(record: MessageV1) {
 
 function messageHeader(record: MessageV1, { statusLine = false }: HeaderOptions = {}) {
   const head: MessageHeader = {
-    id: record.id, task: record.task, ts: record.ts, type: record.type, sender: record.sender,
+    id: record.id,
+    task: record.task,
+    ts: record.ts,
+    type: record.type,
+    sender: record.sender,
     ...(record.originTask ? { originTask: record.originTask } : {}),
-    recipients: record.recipients, ...(record.artifact ? { artifact: record.artifact } : {}),
+    recipients: record.recipients,
+    ...(record.artifact ? { artifact: record.artifact } : {}),
   };
   if (statusLine && record.type === 'status') head.firstLine = firstStatusLine(record);
   return head;
@@ -1461,8 +1867,9 @@ export function strictTaskFacts(home: string, id: string, options: HeaderOptions
   const facts = gate(() => engine(home).facts(id));
   return {
     task: facts.task,
-    messages: facts.messages.map((record) => messageHeader(observeCanonical(record,
-      path.join(messagesDir(home, id), `${record.id}.json`)), options)),
+    messages: facts.messages.map((record) =>
+      messageHeader(observeCanonical(record, path.join(messagesDir(home, id), `${record.id}.json`)), options),
+    ),
   };
 }
 
@@ -1474,7 +1881,11 @@ export function historyHeaders(home: string, id: string, addr: string) {
   const headers = [];
   for (const name of readdirSync(dir)) {
     if (!name.endsWith('.json')) continue;
-    try { headers.push(messageHeader(readCanonical(path.join(dir, name)))); } catch { /* unreadable ref */ }
+    try {
+      headers.push(messageHeader(readCanonical(path.join(dir, name))));
+    } catch {
+      /* unreadable ref */
+    }
   }
   return headers.sort(bySendOrder);
 }
@@ -1500,15 +1911,22 @@ export function attachmentsOf(home: string, id: string, participantId: string) {
   const named = new Map<string | undefined, string>(artifacts.map((a) => [a.id, a.filename]));
   // The live note reaches the FIRST reader only: `readArtifact` moves a corrupt record into
   // `broken/artifacts` before it throws, and from the second read the attic is the only witness.
-  const noted = new Map<string | undefined, string>(broken.map((n) => [String(n).split(':')[0].replace(/\.json$/, ''), String(n)]));
+  const noted = new Map<string | undefined, string>(
+    broken.map((n) => [
+      String(n)
+        .split(':')[0]
+        .replace(/\.json$/, ''),
+      String(n),
+    ]),
+  );
   const attic = brokenArtifactsDir(home, id);
   const mine = taskMessages(home, id)
     .filter((m) => m?.type === 'artifact' && m.sender === participantId)
     .sort(bySendOrder);
   // The id comes from the journal, read as raw JSON, and it is about to become a PATH: the
   // grammar is checked for the reason `safeRecord` names — `..` in it would leave the task.
-  const atticFile = (artifact: unknown) => (RECORD_ID_RE.test(String(artifact))
-    ? path.join(attic, `${artifact}.json`) : null);
+  const atticFile = (artifact: unknown) =>
+    RECORD_ID_RE.test(String(artifact)) ? path.join(attic, `${artifact}.json`) : null;
   // Counted from the journal, and scoped to this sender by it: another address's unreadable
   // record is not a gap in THIS list, and a gap with no record anywhere is a swept piece.
   const gapNote = (m: MessageV1) => {
@@ -1518,9 +1936,11 @@ export function attachmentsOf(home: string, id: string, participantId: string) {
     return aside && existsSync(aside) ? `${m.artifact}.json: set aside in ${attic}` : null;
   };
   return {
-    files: mine.filter((m) => named.has(m.artifact))
-      .map((m) => ({ filename: named.get(m.artifact), at: m.ts })),
-    broken: mine.filter((m) => !named.has(m.artifact)).map(gapNote).filter(Boolean),
+    files: mine.filter((m) => named.has(m.artifact)).map((m) => ({ filename: named.get(m.artifact), at: m.ts })),
+    broken: mine
+      .filter((m) => !named.has(m.artifact))
+      .map(gapNote)
+      .filter(Boolean),
   };
 }
 
@@ -1536,7 +1956,10 @@ function outboundMessages(home: string, id: string, senderId: string, sinceMs = 
 function validateResultHandoff(home: string, id: string, from: string, body: string) {
   const artifacts = engine(home).listArtifacts(id).artifacts;
   const byName = new Map(artifacts.map((a) => [a.filename, a]));
-  const claims = artifactClaimsInResult(body, artifacts.map((a) => a.filename));
+  const claims = artifactClaimsInResult(
+    body,
+    artifacts.map((a) => a.filename),
+  );
   if (!claims.length) return null;
   const senderId = addrDir(from);
   const allMessages = taskMessages(home, id);
@@ -1581,17 +2004,23 @@ export function occupyTaskFile(dir: string, stem: string, ext: string, content: 
 }
 
 function acceptanceRoute(sender: ParticipantV1, recipient: ParticipantV1, registry: RoleRegistry) {
-  const names = registry.activeSteps ?? registry.entries.filter((entry) => entry.layer === 'step').map((entry) => entry.name);
+  const names =
+    registry.activeSteps ?? registry.entries.filter((entry) => entry.layer === 'step').map((entry) => entry.name);
   const owner = names.find((name) => roleEntry(registry, name)?.kind === EDITS_TREE);
   const writer = names.find((name) => roleEntry(registry, name)?.kind === WRITES_MAIN_TREE);
-  return !!owner && !!writer && ((sender.role === owner && recipient.role === writer)
-    || (sender.role === writer && recipient.role === owner));
+  return (
+    !!owner &&
+    !!writer &&
+    ((sender.role === owner && recipient.role === writer) || (sender.role === writer && recipient.role === owner))
+  );
 }
 
 function directParticipantRoute(sender: ParticipantV1, recipient: ParticipantV1, registry: RoleRegistry) {
-  return acceptanceRoute(sender, recipient, registry)
-    || (sender.role === GOVERNANCE.teamlead && recipient.role === GOVERNANCE.teamlead)
-    || (sender.role === GOVERNANCE.peer && recipient.role === ORCHESTRATOR);
+  return (
+    acceptanceRoute(sender, recipient, registry) ||
+    (sender.role === GOVERNANCE.teamlead && recipient.role === GOVERNANCE.teamlead) ||
+    (sender.role === GOVERNANCE.peer && recipient.role === ORCHESTRATOR)
+  );
 }
 
 function requireDirectSender(home: string, meta: TaskV1, sender: ParticipantV1, session: string | null) {
@@ -1601,20 +2030,27 @@ function requireDirectSender(home: string, meta: TaskV1, sender: ParticipantV1, 
     // refusal that asks for a missing one sends the reader looking the wrong way.
     const said = sessionIdentityReport(identityEnvironment(), { home, task: meta.id, address });
     if (contestedIdentity(said)) {
-      throw new GateError(`task ${meta.id} direct participant traffic cannot prove participant "${address}": `
-        + `${said.why}`);
+      throw new GateError(
+        `task ${meta.id} direct participant traffic cannot prove participant "${address}": ` + `${said.why}`,
+      );
     }
-    throw new GateError(`task ${meta.id} direct participant traffic cannot prove participant "${address}": `
-      + 'the calling harness supplied no session identity');
+    throw new GateError(
+      `task ${meta.id} direct participant traffic cannot prove participant "${address}": ` +
+        'the calling harness supplied no session identity',
+    );
   }
   const holder = boundSessionOf(sender);
   if (!holder) {
-    throw new GateError(`task ${meta.id} direct participant traffic cannot prove participant "${address}": `
-      + 'its task record has no session');
+    throw new GateError(
+      `task ${meta.id} direct participant traffic cannot prove participant "${address}": ` +
+        'its task record has no session',
+    );
   }
   if (!holdsSession(sender, session)) {
-    throw new GateError(`task ${meta.id} participant "${address}" is held by session ${holder}, and this one is ${session} — `
-      + 'direct participant traffic cannot borrow an address');
+    throw new GateError(
+      `task ${meta.id} participant "${address}" is held by session ${holder}, and this one is ${session} — ` +
+        'direct participant traffic cannot borrow an address',
+    );
   }
 }
 
@@ -1623,39 +2059,74 @@ function requireDirectSender(home: string, meta: TaskV1, sender: ParticipantV1, 
  * talk, and the participant id stays inside the store. Returns the v1 outcome: the canon
  * and the artifact metadata, if there was one.
  */
-export function sendMessage(home: string, id: string, {
-  from, to, type, body, artifactPath, artifact, session = null,
-}: OutgoingMessage, hints: SendHints): SentMessage {
+export function sendMessage(
+  home: string,
+  id: string,
+  { from, to, type, body, artifactPath, artifact, session = null }: OutgoingMessage,
+  hints: SendHints,
+): SentMessage {
   if (!isAddress(from)) throw new Error(`unknown sender address "${from}"`);
-  if (!isAddress(to)) throw new Error(`unknown recipient address "${to}" — ${addressList(hints?.registry ?? SHIPPED_REGISTRY)}`);
+  if (!isAddress(to))
+    throw new Error(`unknown recipient address "${to}" — ${addressList(hints?.registry ?? SHIPPED_REGISTRY)}`);
   if (!MESSAGE_TYPES.includes(type)) {
     throw new Error(`type "${type}" is not from protocol v1: ${MESSAGE_TYPES.join(', ')}`);
   }
   if (typeof body !== 'string' || !body.trim()) throw new Error('body is empty — a message with no text is not sent');
   const routeRegistry = hints?.registry ?? SHIPPED_REGISTRY;
-  if (artifact !== undefined) return withTaskLock(home, id, () => {
-    const meta = readTask(home, id), sender = participantOf(meta, from);
-    if (meta.status !== 'active' || meta.adapter.bb || !sender || roleEntry(routeRegistry, sender.role)?.kind !== READS_DIFF)
-      throw new GateError('reviewer checkpoint: active native reviewer required');
-    if (artifactPath !== undefined || type !== 'artifact' || to !== ORCHESTRATOR)
-      throw new GateError('reviewer checkpoint: inline artifact to orchestrator required');
-    const envelope = prepareCheckpoint(id, sender, session, artifact);
-    const refs = readReviewerCheckpoints(engine(home), id, sender).map(({ report: _report, ...ref }) => ref);
-    routeRegistries.set(home, routeRegistry);
-    const sent = gate(() => engine(home).sendSync(id, { from: sender.id, to: [addrDir(to)], type, body: CHECKPOINT_MARK + body,
-      artifact: { content: Buffer.from(JSON.stringify(envelope)), filename: CHECKPOINT_NAME,
-        name: sha => placeFile(home, id, CHECKPOINT_NAME, sha) } }));
-    const { id: artifactId, filename, sha256, size } = sent.artifact!;
-    const ref = { messageId: sent.message.id, artifactId, filename, sha256, size, session, subject: envelope.subject };
-    gate(() => engine(home).patchParticipant(id, sender.id, { metadata: { ...sender.metadata, findingCheckpoints: [...refs, ref] } }));
-    taskCache?.clear();
-    return { message: sent.message, artifact: sent.artifact, checkpoint: true };
-  });
+  if (artifact !== undefined)
+    return withTaskLock(home, id, () => {
+      const meta = readTask(home, id),
+        sender = participantOf(meta, from);
+      if (
+        meta.status !== 'active' ||
+        meta.adapter.bb ||
+        !sender ||
+        roleEntry(routeRegistry, sender.role)?.kind !== READS_DIFF
+      )
+        throw new GateError('reviewer checkpoint: active native reviewer required');
+      if (artifactPath !== undefined || type !== 'artifact' || to !== ORCHESTRATOR)
+        throw new GateError('reviewer checkpoint: inline artifact to orchestrator required');
+      const envelope = prepareCheckpoint(id, sender, session, artifact);
+      const refs = readReviewerCheckpoints(engine(home), id, sender).map(({ report: _report, ...ref }) => ref);
+      routeRegistries.set(home, routeRegistry);
+      const sent = gate(() =>
+        engine(home).sendSync(id, {
+          from: sender.id,
+          to: [addrDir(to)],
+          type,
+          body: CHECKPOINT_MARK + body,
+          artifact: {
+            content: Buffer.from(JSON.stringify(envelope)),
+            filename: CHECKPOINT_NAME,
+            name: (sha) => placeFile(home, id, CHECKPOINT_NAME, sha),
+          },
+        }),
+      );
+      const { id: artifactId, filename, sha256, size } = sent.artifact!;
+      const ref = {
+        messageId: sent.message.id,
+        artifactId,
+        filename,
+        sha256,
+        size,
+        session,
+        subject: envelope.subject,
+      };
+      gate(() =>
+        engine(home).patchParticipant(id, sender.id, {
+          metadata: { ...sender.metadata, findingCheckpoints: [...refs, ref] },
+        }),
+      );
+      taskCache?.clear();
+      return { message: sent.message, artifact: sent.artifact, checkpoint: true };
+    });
   // A GateError, not a bare one: it is addressed to the caller, and both callers are — the
   // `promptobus_send` tool and the `send` command (03-cli.md § Send).
   if (type === 'artifact' && !artifactPath) {
-    throw new GateError('type "artifact" with no artifactPath — an artifact message always carries a file. '
-      + 'Name the file in artifactPath, or send the text under another type');
+    throw new GateError(
+      'type "artifact" with no artifactPath — an artifact message always carries a file. ' +
+        'Name the file in artifactPath, or send the text under another type',
+    );
   }
   // The addressee must be listed as a task participant: a typo in the slug would pass
   // the grammar, and send would return success. There is no legal send to an unregistered
@@ -1664,17 +2135,21 @@ export function sendMessage(home: string, id: string, {
   const meta = readTask(home, id);
   const known = addressesOf(meta);
   if (!known.includes(to)) {
-    throw new Error(`task ${id} has no participant "${to}" — nobody can fetch the message, `
-      + `and a mailbox opened for them will be seen by neither ${hints.status} nor task. Task participants: ${known.join(', ')}`
-      + contactsTail(home, id, from, hints?.registry));
+    throw new Error(
+      `task ${id} has no participant "${to}" — nobody can fetch the message, ` +
+        `and a mailbox opened for them will be seen by neither ${hints.status} nor task. Task participants: ${known.join(', ')}` +
+        contactsTail(home, id, from, hints?.registry),
+    );
   }
   const recipient = participantOf(meta, to)!;
   const sender = participantOf(meta, from);
   // Only a registered address sends: the doors resolve it from a record the session holds,
   // and a task names its participants by lift, never by a first message.
   if (!sender) {
-    throw new GateError(`task ${id} has no sender participant "${from}" — a message is sent only from an `
-      + 'address registered in this task');
+    throw new GateError(
+      `task ${id} has no sender participant "${from}" — a message is sent only from an ` +
+        'address registered in this task',
+    );
   }
   if (from === ORCHESTRATOR && recipient.role === GOVERNANCE.peer) {
     const decision = routingPolicy(home, sender, recipient, meta, type);
@@ -1684,21 +2159,43 @@ export function sendMessage(home: string, id: string, {
     }
     const remoteTask = recipient.metadata.peerTask as string;
     const remoteFrom = `peer:${meta.adapter.slug}`;
-    const sent = sendMessage(home, remoteTask, {
-      from: remoteFrom, to: ORCHESTRATOR, type, body, artifactPath, session,
-    }, hints);
+    const sent = sendMessage(
+      home,
+      remoteTask,
+      {
+        from: remoteFrom,
+        to: ORCHESTRATOR,
+        type,
+        body,
+        artifactPath,
+        session,
+      },
+      hints,
+    );
     return { ...sent, deliveredTask: remoteTask, deliveredFrom: remoteFrom };
   }
   if (from === ORCHESTRATOR && recipient.role === GOVERNANCE.root) {
     const root = meta.parent === undefined ? null : readTask(home, meta.parent);
     const lead = (root?.participants ?? []).find((p) => p.role === GOVERNANCE.teamlead && p.metadata?.childTask === id);
     if (!lead || !rootTeamlead(home, root!, lead)) {
-      throw new GateError(`task ${meta.parent ?? id} holds no teamlead bound to this session's child task ${id}, `
-        + `and a send to ${to} lands in the root only as that teamlead — spawn --teamlead from the root rebinds the pair`);
+      throw new GateError(
+        `task ${meta.parent ?? id} holds no teamlead bound to this session's child task ${id}, ` +
+          `and a send to ${to} lands in the root only as that teamlead — spawn --teamlead from the root rebinds the pair`,
+      );
     }
-    const sent = sendMessage(home, root!.id, {
-      from: addressOf(lead)!, to: ORCHESTRATOR, type, body, artifactPath, session,
-    }, hints);
+    const sent = sendMessage(
+      home,
+      root!.id,
+      {
+        from: addressOf(lead)!,
+        to: ORCHESTRATOR,
+        type,
+        body,
+        artifactPath,
+        session,
+      },
+      hints,
+    );
     return { ...sent, deliveredTask: root!.id, deliveredFrom: addressOf(lead)! };
   }
   const linkArtifact = type === 'result' ? validateResultHandoff(home, id, from, body) : null;
@@ -1712,8 +2209,10 @@ export function sendMessage(home: string, id: string, {
   if (artifactPath) {
     const refusal = recordRefusal(landedName(artifactPath), artifactPath, hints?.registry ?? SHIPPED_REGISTRY);
     if (refusal) {
-      throw new GateError(`task ${id}: ${refusal}. Fix the record and send it again — a document `
-        + 'this door refuses is read as evidence until someone reads it by hand');
+      throw new GateError(
+        `task ${id}: ${refusal}. Fix the record and send it again — a document ` +
+          'this door refuses is read as evidence until someone reads it by hand',
+      );
     }
   }
   routeRegistries.set(home, routeRegistry);
@@ -1731,7 +2230,9 @@ export function sendMessage(home: string, id: string, {
         body,
         ...(sender.role === GOVERNANCE.peer ? { originTask: sender.metadata.peerTask as string } : {}),
         ...(sender.role === GOVERNANCE.root ? { originTask: meta.parent } : {}),
-        ...(artifactPath ? { artifact: { path: artifactPath, name: (sha) => placeFile(home, id, artifactPath, sha) } } : {}),
+        ...(artifactPath
+          ? { artifact: { path: artifactPath, name: (sha) => placeFile(home, id, artifactPath, sha) } }
+          : {}),
         ...(linkArtifact ? { linkArtifact } : {}),
       });
     } catch (caught) {
@@ -1743,7 +2244,9 @@ export function sendMessage(home: string, id: string, {
   taskCache?.clear();
   const knocker = mailboxOf(home, id, to).primary.task;
   return {
-    message: sent.message, artifact: sent.artifact, sameContent: sameContentAs(home, id, sent.artifact),
+    message: sent.message,
+    artifact: sent.artifact,
+    sameContent: sameContentAs(home, id, sent.artifact),
     ...(knocker !== id ? { mailboxTask: knocker } : {}),
   };
 }
@@ -1751,7 +2254,8 @@ export function sendMessage(home: string, id: string, {
 export function retainedReviewerCheckpoints(home: string, id: string, participant: ParticipantV1) {
   return withTaskLock(home, id, () => {
     const current = participantOf(readTask(home, id), addressOf(participant));
-    if (!current || !isDeepStrictEqual(current, participant)) throw new GateError('reviewer checkpoint: participant changed during recovery');
+    if (!current || !isDeepStrictEqual(current, participant))
+      throw new GateError('reviewer checkpoint: participant changed during recovery');
     return readReviewerCheckpoints(engine(home), id, current);
   });
 }
@@ -1760,8 +2264,9 @@ export function retainedReviewerCheckpoints(home: string, id: string, participan
  * [reference/04-protocol.md#artifacts](../docs/reference/04-protocol.md#artifacts) */
 function sameContentAs(home: string, id: string, artifact: ArtifactV1 | null) {
   if (!artifact) return null;
-  const twins = engine(home).listArtifacts(id).artifacts
-    .filter((a) => a.sha256 === artifact.sha256 && a.id !== artifact.id);
+  const twins = engine(home)
+    .listArtifacts(id)
+    .artifacts.filter((a) => a.sha256 === artifact.sha256 && a.id !== artifact.id);
   if (!twins.length) return null;
   let names = 0;
   try {
@@ -1828,8 +2333,11 @@ export function glanceInbox(home: string, id: string, addr: string) {
 // report channels would drift on the first wording change.
 function brokenLines(notes: BrokenNote[]) {
   return notes.map(({ name, note, attic, failure }) => {
-    const where = failure ? ` and not set aside (${failure}) — skipped`
-      : (attic ? ` — set aside in ${attic}, mailbox continues` : ' — left in place');
+    const where = failure
+      ? ` and not set aside (${failure}) — skipped`
+      : attic
+        ? ` — set aside in ${attic}, mailbox continues`
+        : ' — left in place';
     const said = `BROKEN MESSAGE ${name}: ${note}${where}`;
     warn(said);
     return said;
@@ -1868,13 +2376,17 @@ export function unreadNote(home: string, id: string, addr: string, session: stri
   const own = ownership(home, id, addr, session);
   if (own.right === 'no-identity') {
     const meta = readTask(home, id);
-    return `unread ${n} at the orchestrator: ${unprovenOwnerLine(home, meta, own)}. `
-      + 'promptobus_mailbox from this call hands a copy; the originals stay in the mailbox. '
-      + `${ownerRoute(home, meta, own, 'the promptobus_mailbox tool')}`;
+    return (
+      `unread ${n} at the orchestrator: ${unprovenOwnerLine(home, meta, own)}. ` +
+      'promptobus_mailbox from this call hands a copy; the originals stay in the mailbox. ' +
+      `${ownerRoute(home, meta, own, 'the promptobus_mailbox tool')}`
+    );
   }
   if (!own.gated) return `your mailbox: unread ${n} — fetch it with the promptobus_mailbox tool`;
-  return `${FOREIGN_MARK}: unread ${n} at the orchestrator of this task, but the mailbox is bound to session `
-    + `${own.owner}, this one is ${own.session}. ${FOREIGN_ROUTE}`;
+  return (
+    `${FOREIGN_MARK}: unread ${n} at the orchestrator of this task, but the mailbox is bound to session ` +
+    `${own.owner}, this one is ${own.session}. ${FOREIGN_ROUTE}`
+  );
 }
 
 /**
@@ -1963,22 +2475,32 @@ export function canonicalPath(value: string) {
 }
 
 export function sameStoreHome(left: unknown, right: unknown) {
-  return typeof left === 'string' && path.isAbsolute(left)
-    && typeof right === 'string' && path.isAbsolute(right)
-    && canonicalPath(left) === canonicalPath(right);
+  return (
+    typeof left === 'string' &&
+    path.isAbsolute(left) &&
+    typeof right === 'string' &&
+    path.isAbsolute(right) &&
+    canonicalPath(left) === canonicalPath(right)
+  );
 }
 
 // Hook-declared identity outranks the inherited environment.
 // Task bindings are resolved per call; this result holds only home, role and session.
-export function resolveIdentity(env = identityEnvironment(), cwd = process.cwd(), { declared: said = null, host }: { declared?: DeclaredIdentity | null; host?: PromptobusHost } = {}) {
+export function resolveIdentity(
+  env = identityEnvironment(),
+  cwd = process.cwd(),
+  { declared: said = null, host }: { declared?: DeclaredIdentity | null; host?: PromptobusHost } = {},
+) {
   if (host == null) {
     throw new Error('resolveIdentity: host is required');
   }
-  const of = (name: string, key: keyof DeclaredIdentity) => (typeof said?.[key] === 'string' && said[key].trim() ? said[key].trim() : env[name]?.trim() || '');
+  const of = (name: string, key: keyof DeclaredIdentity) =>
+    typeof said?.[key] === 'string' && said[key].trim() ? said[key].trim() : env[name]?.trim() || '';
   const hint = of('PROMPTOBUS_ROLE', 'role') || null;
   const role = hint || ORCHESTRATOR;
   const registry = registryOf(host);
-  if (!admitsAddress(registry, role)) throw new GateError(`PROMPTOBUS_ROLE="${role}" — expected ${addressList(registry)}`);
+  if (!admitsAddress(registry, role))
+    throw new GateError(`PROMPTOBUS_ROLE="${role}" — expected ${addressList(registry)}`);
   const declared = of('PROMPTOBUS_HOME', 'home');
   let home;
   if (declared) {
@@ -1986,8 +2508,10 @@ export function resolveIdentity(env = identityEnvironment(), cwd = process.cwd()
   } else {
     const root = host.findRoot(cwd);
     if (!root) {
-      throw new GateError('workspace root not found and PROMPTOBUS_HOME is not set — '
-        + 'there is nothing to attach the Promptobus bus to');
+      throw new GateError(
+        'workspace root not found and PROMPTOBUS_HOME is not set — ' +
+          'there is nothing to attach the Promptobus bus to',
+      );
     }
     home = promptobusHome(root, host);
   }

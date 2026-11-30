@@ -6,8 +6,15 @@ export const TRUST_CONFIG = 'promptobus.json';
 const TRUST_FIELD = 'trustedHooks';
 
 type HookHarness = 'codex' | 'cursor';
-interface HookJudgment { accepted: { key: string; command: string }[]; refused: string[]; broken: string | null }
-interface TrustedHookCommands { commands: Record<string, string[]>; broken: string | null }
+interface HookJudgment {
+  accepted: { key: string; command: string }[];
+  refused: string[];
+  broken: string | null;
+}
+interface TrustedHookCommands {
+  commands: Record<string, string[]>;
+  broken: string | null;
+}
 
 // The event keys a lift keeps project records under: the session start and the stop of each harness.
 const EVENT_KEYS = { codex: ['SessionStart', 'Stop'], cursor: ['sessionStart', 'stop'] };
@@ -17,10 +24,17 @@ const SHAPES = {
   cursor: { top: ['hooks', 'version'], grouped: false, entry: ['command'] },
 };
 
-const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
-const hasKeys = (value: unknown, keys: string[]): value is Record<string, unknown> => isObject(value) && Object.keys(value).sort().join() === keys.join();
-const isCommandList = (list: unknown): list is string[] => Array.isArray(list) && list.every((c) => typeof c === 'string' && c.length > 0);
-const wordsOf = (command: string) => command.split(/\s+/).map((word) => word.replace(/^["']+|["']+$/g, '')).filter(Boolean);
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+const hasKeys = (value: unknown, keys: string[]): value is Record<string, unknown> =>
+  isObject(value) && Object.keys(value).sort().join() === keys.join();
+const isCommandList = (list: unknown): list is string[] =>
+  Array.isArray(list) && list.every((c) => typeof c === 'string' && c.length > 0);
+const wordsOf = (command: string) =>
+  command
+    .split(/\s+/)
+    .map((word) => word.replace(/^["']+|["']+$/g, ''))
+    .filter(Boolean);
 const fileName = (word: string) => word.split(/[\\/]/).pop();
 
 // A bus guard, fail-closed and quotes ignored: a bare `guard` after a word naming promptobus, or the
@@ -45,27 +59,43 @@ function trustedHookCommands(root: string, harness: HookHarness, text: string | 
   try {
     doc = JSON.parse(text ?? readFileSync(file, 'utf8'));
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? none : unusable(`${file} is not readable JSON (${(error as Error).message})`);
+    return (error as NodeJS.ErrnoException).code === 'ENOENT'
+      ? none
+      : unusable(`${file} is not readable JSON (${(error as Error).message})`);
   }
   if (!isObject(doc)) return unusable(`${file} must hold a JSON object`);
   const declared = doc[TRUST_FIELD];
   if (declared === undefined) return none;
   const forHarness = isObject(declared) ? declared[harness] : null;
   if (forHarness === undefined) return none;
-  if (isObject(forHarness) && Object.values(forHarness).every(isCommandList)) return { commands: forHarness as Record<string, string[]>, broken: null };
-  return unusable(`"${TRUST_FIELD}" in ${file} must map a harness to event keys and each key to an array of command strings`);
+  if (isObject(forHarness) && Object.values(forHarness).every(isCommandList))
+    return { commands: forHarness as Record<string, string[]>, broken: null };
+  return unusable(
+    `"${TRUST_FIELD}" in ${file} must map a harness to event keys and each key to an array of command strings`,
+  );
 }
 
 /** The trust rule as a sentence without its full stop, for a message about `root`'s hooks file of `harness`. */
 export function trustRule(root: string, harness: HookHarness) {
   const keys = EVENT_KEYS[harness].map((key) => `"${TRUST_FIELD}.${harness}.${key}"`).join(' or ');
-  return `A lift keeps a project record only when its command is listed under ${keys} in ${path.join(root, TRUST_CONFIG)}, `
-    + 'and never a Promptobus guard';
+  return (
+    `A lift keeps a project record only when its command is listed under ${keys} in ${path.join(root, TRUST_CONFIG)}, ` +
+    'and never a Promptobus guard'
+  );
 }
 
 /** Trusted records as `{ key, command }`, every other record as its text, and why the declaration is unusable.
  * `declaration` stands in for the declaration file's text (`null`: none); `guard` is the lift's guard command. */
-export function judgeHookRecords(text: string, root: string, harness: HookHarness, { declaration, guard = null, projectGuard = null }: { declaration?: string | null; guard?: string | null; projectGuard?: string | null } = {}): HookJudgment {
+export function judgeHookRecords(
+  text: string,
+  root: string,
+  harness: HookHarness,
+  {
+    declaration,
+    guard = null,
+    projectGuard = null,
+  }: { declaration?: string | null; guard?: string | null; projectGuard?: string | null } = {},
+): HookJudgment {
   const accepted: HookJudgment['accepted'] = [];
   const refused: string[] = [];
   const { commands, broken } = trustedHookCommands(root, harness, declaration);
@@ -94,9 +124,13 @@ export function judgeHookRecords(text: string, root: string, harness: HookHarnes
       else refused.push(`${key}: ${JSON.stringify(item)}`);
     }
     for (const entry of entries) {
-      const ok = hasKeys(entry, shape.entry) && (!shape.grouped || entry.type === 'command')
-        && EVENT_KEYS[harness].includes(key) && (commands[key] ?? []).includes(entry.command as string)
-        && !isBusGuard(entry.command as string, guard) && !isBusGuard(entry.command as string, projectGuard);
+      const ok =
+        hasKeys(entry, shape.entry) &&
+        (!shape.grouped || entry.type === 'command') &&
+        EVENT_KEYS[harness].includes(key) &&
+        (commands[key] ?? []).includes(entry.command as string) &&
+        !isBusGuard(entry.command as string, guard) &&
+        !isBusGuard(entry.command as string, projectGuard);
       if (ok) accepted.push({ key, command: entry.command as string });
       else refused.push(`${key}: ${JSON.stringify(entry)}`);
     }

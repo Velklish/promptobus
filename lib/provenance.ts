@@ -15,8 +15,14 @@ interface Provenance {
   binaryPath?: string | null;
   binaryVersion?: string | null;
 }
-interface ProvenanceHost { binPath?: () => unknown; version?: unknown }
-interface ProvenanceTool { bin?: unknown; version?: unknown }
+interface ProvenanceHost {
+  binPath?: () => unknown;
+  version?: unknown;
+}
+interface ProvenanceTool {
+  bin?: unknown;
+  version?: unknown;
+}
 
 function textOrNull(value: unknown) {
   const text = String(value ?? '').trim();
@@ -60,7 +66,10 @@ function packageValue(provenance: Provenance) {
 
 // Provenance names the executing location and reported release, not exact code identity.
 // Different revisions at one path and version therefore remain indistinguishable.
-export function launchProvenance(host: ProvenanceHost | null | undefined, tool: ProvenanceTool | null = {}): Provenance {
+export function launchProvenance(
+  host: ProvenanceHost | null | undefined,
+  tool: ProvenanceTool | null = {},
+): Provenance {
   let mechanismPath = null;
   let mechanismPathIssue = null;
   if (typeof host?.binPath !== 'function') {
@@ -87,12 +96,13 @@ export function launchProvenance(host: ProvenanceHost | null | undefined, tool: 
 }
 
 export function provenanceLine(provenance: Provenance = {}) {
-  const cli = provenance.mechanismPath
-    ?? `unresolved (${provenance.mechanismPathIssue ?? 'path not recorded'})`;
-  return `promptobus copy: cli=${cli} package=${packageValue(provenance)} `
-    + `host=${provenance.hostVersion ?? 'unknown'} `
-    + `participant=${provenance.binaryPath ?? 'unknown'} `
-    + `version=${provenance.binaryVersion ?? 'unknown'}`;
+  const cli = provenance.mechanismPath ?? `unresolved (${provenance.mechanismPathIssue ?? 'path not recorded'})`;
+  return (
+    `promptobus copy: cli=${cli} package=${packageValue(provenance)} ` +
+    `host=${provenance.hostVersion ?? 'unknown'} ` +
+    `participant=${provenance.binaryPath ?? 'unknown'} ` +
+    `version=${provenance.binaryVersion ?? 'unknown'}`
+  );
 }
 
 // A record that does not name its copy is reported unresolved, never relabelled with the
@@ -104,8 +114,8 @@ export function provenanceFromRecord(record: Provenance & { bin?: string | null 
     mechanismVersion: record.mechanismVersion,
     packagePath: record.packagePath ?? null,
     packageVersion: record.packageVersion ?? null,
-    packageIssue: record.packageIssue
-      ?? (record.packagePath ? null : 'the record does not name the copy that wrote it'),
+    packageIssue:
+      record.packageIssue ?? (record.packagePath ? null : 'the record does not name the copy that wrote it'),
     hostVersion: record.hostVersion,
     binaryPath: record.binaryPath ?? record.bin,
     binaryVersion: record.binaryVersion,

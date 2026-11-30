@@ -2,7 +2,17 @@
 // [guides/install.md#what-the-installer-knows-and-never-writes](../docs/guides/install.md#what-the-installer-knows-and-never-writes)
 
 import {
-  accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
+  accessSync,
+  constants,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
@@ -14,12 +24,7 @@ import { GateError } from './store.js';
 import { resolveCommand } from './exec.js';
 import { HOST_CONFIG } from '../dist/host-index.js';
 import { findHostRoot } from '../dist/standalone.js';
-import {
-  BUS_HOOK_EVENT,
-  GUARD_HOOK_EVENT,
-  GUARD_START_EVENT,
-  guardHookCommand,
-} from '../dist/hooks.js';
+import { BUS_HOOK_EVENT, GUARD_HOOK_EVENT, GUARD_START_EVENT, guardHookCommand } from '../dist/hooks.js';
 import { CLAUDE_SKILLS_REL, CURSOR_SKILLS_REL, CODEX_SKILLS_REL } from './drivers.js';
 
 import type { PromptobusHost } from '../dist/index.js';
@@ -27,28 +32,68 @@ import type { CodexRootProfileDescriptor } from './root-launch.js';
 import type { StandaloneRootProfileDescriptor } from './standalone-root.js';
 
 export type InstallHarness = 'claude' | 'cursor' | 'codex';
-export interface InstallTarget { readonly hooksRel: string; readonly skillsRel: string }
-export interface PackageSkillFile { rel: string; abs: string; buffer: Uint8Array; text: string }
-export interface PackageSkill { name: string; files: PackageSkillFile[] }
-export type InstallPlanHost = Pick<PromptobusHost, 'nodePath' | 'guardArgv' | 'busHookRel' | 'installManifestRel'>;
-export interface InstallWrite { rel: string; abs: string; text: string | null; buffer?: Uint8Array | null; remove?: true }
-interface PlannedWrite extends InstallWrite { foreign?: boolean }
-export interface InstallPlan {
-  writes: InstallWrite[]; owned: Record<InstallHarness, string[]>;
-  ownedSkills: Record<InstallHarness, string[]>; unproven: string[];
+export interface InstallTarget {
+  readonly hooksRel: string;
+  readonly skillsRel: string;
 }
-export interface InstallPlanOptions { rootProfile?: CodexRootProfileDescriptor | StandaloneRootProfileDescriptor }
+export interface PackageSkillFile {
+  rel: string;
+  abs: string;
+  buffer: Uint8Array;
+  text: string;
+}
+export interface PackageSkill {
+  name: string;
+  files: PackageSkillFile[];
+}
+export type InstallPlanHost = Pick<PromptobusHost, 'nodePath' | 'guardArgv' | 'busHookRel' | 'installManifestRel'>;
+export interface InstallWrite {
+  rel: string;
+  abs: string;
+  text: string | null;
+  buffer?: Uint8Array | null;
+  remove?: true;
+}
+interface PlannedWrite extends InstallWrite {
+  foreign?: boolean;
+}
+export interface InstallPlan {
+  writes: InstallWrite[];
+  owned: Record<InstallHarness, string[]>;
+  ownedSkills: Record<InstallHarness, string[]>;
+  unproven: string[];
+}
+export interface InstallPlanOptions {
+  rootProfile?: CodexRootProfileDescriptor | StandaloneRootProfileDescriptor;
+}
 interface InstallOptions {
-  env?: NodeJS.ProcessEnv; cwd?: string; harnesses?: unknown; check?: boolean; dryRun?: boolean; skillsDir?: string;
+  env?: NodeJS.ProcessEnv;
+  cwd?: string;
+  harnesses?: unknown;
+  check?: boolean;
+  dryRun?: boolean;
+  skillsDir?: string;
 }
 type HookStyle = 'nested' | 'flat';
 type HookEvents = Record<string, unknown[]>;
 interface HookContext {
-  style: HookStyle; prevIds: Set<string>; oursIds?: Set<string>; busEvent: string; guardEvents: string[];
-  guardCommand: string; nodePath: string; runnerRoot: string; runnerRel: string; label: string;
+  style: HookStyle;
+  prevIds: Set<string>;
+  oursIds?: Set<string>;
+  busEvent: string;
+  guardEvents: string[];
+  guardCommand: string;
+  nodePath: string;
+  runnerRoot: string;
+  runnerRel: string;
+  label: string;
 }
 interface HookSpec {
-  rel: string; skillsRel: string; style: HookStyle; busEvent: string; guardEvents: string[];
+  rel: string;
+  skillsRel: string;
+  style: HookStyle;
+  busEvent: string;
+  guardEvents: string[];
   events: (guardCmd: string) => HookEvents;
   wrap: (doc: Record<string, unknown>, hooks: HookEvents) => Record<string, unknown>;
 }
@@ -63,10 +108,26 @@ const GITIGNORE_BUFFER = Buffer.from('*\n');
 // The same names as driver-cursor `KNOWN_HOOK_EVENTS`, held equal by the suite rather than
 // imported: an unknown name in `.cursor/hooks.json` silently disables every hook in the file.
 export const CURSOR_HOOK_EVENTS = [
-  'beforeShellExecution', 'beforeMCPExecution', 'afterShellExecution', 'afterMCPExecution',
-  'beforeReadFile', 'afterFileEdit', 'beforeTabFileRead', 'afterTabFileEdit', 'stop',
-  'beforeSubmitPrompt', 'afterAgentResponse', 'afterAgentThought', 'sessionStart', 'sessionEnd',
-  'preCompact', 'subagentStart', 'subagentStop', 'preToolUse', 'postToolUse', 'postToolUseFailure',
+  'beforeShellExecution',
+  'beforeMCPExecution',
+  'afterShellExecution',
+  'afterMCPExecution',
+  'beforeReadFile',
+  'afterFileEdit',
+  'beforeTabFileRead',
+  'afterTabFileEdit',
+  'stop',
+  'beforeSubmitPrompt',
+  'afterAgentResponse',
+  'afterAgentThought',
+  'sessionStart',
+  'sessionEnd',
+  'preCompact',
+  'subagentStart',
+  'subagentStop',
+  'preToolUse',
+  'postToolUse',
+  'postToolUseFailure',
   'workspaceOpen',
 ];
 
@@ -79,23 +140,25 @@ const TRUST_NOTE = 'Review: Codex requires /hooks; project hooks also depend on 
 // `harnesses` records where hooks went; `tools` is the spawn allow-list and install never
 // writes it. Said here because the next command otherwise refuses ([guides/install.md#2-workspace-file](../docs/guides/install.md#2-workspace-file)).
 const declareNote = (missing: readonly string[]) =>
-  `Spawn allow-list: "tools" in ${HOST_CONFIG} does not list ${missing.join(', ')}, and install does not write it`
-  + ` — "harnesses" only records where hooks went. spawn and review refuse an undeclared harness;`
-  + ` add ${missing.map((name) => `"${name}"`).join(', ')} to the "tools" array by hand.`;
-const CURSOR_NOTE = 'Cursor: the stop guard only, with no SessionStart. Bus text reaches a Cursor participant by driver injection.';
+  `Spawn allow-list: "tools" in ${HOST_CONFIG} does not list ${missing.join(', ')}, and install does not write it` +
+  ` — "harnesses" only records where hooks went. spawn and review refuse an undeclared harness;` +
+  ` add ${missing.map((name) => `"${name}"`).join(', ')} to the "tools" array by hand.`;
+const CURSOR_NOTE =
+  'Cursor: the stop guard only, with no SessionStart. Bus text reaches a Cursor participant by driver injection.';
 
 // Names the gate lets through on the inventory of ONE build, with no spike behind them.
 export function cursorUnprovenHookEvents(hooks: unknown) {
-  return Object.keys(hooks ?? {}).filter((event) => CURSOR_HOOK_EVENTS.includes(event)
-    && !CURSOR_PROVEN_HOOK_EVENTS.includes(event));
+  return Object.keys(hooks ?? {}).filter(
+    (event) => CURSOR_HOOK_EVENTS.includes(event) && !CURSOR_PROVEN_HOOK_EVENTS.includes(event),
+  );
 }
 
 // A warning and never a refusal: the name is legal on the build the inventory was read from, and
 // refusing it would refuse a hooks file that works today.
 const unprovenNote = (names: readonly string[]) =>
-  `Cursor: ${names.map((event) => `"${event}"`).join(', ')} in .cursor/hooks.json — known from the`
-  + ` ${CURSOR_HOOK_EVENTS_SOURCE_VERSION} bundle inventory and never seen firing here. The gate reads that one`
-  + ' build: on a build that does not know the name, every hook in the file is disabled in silence.';
+  `Cursor: ${names.map((event) => `"${event}"`).join(', ')} in .cursor/hooks.json — known from the` +
+  ` ${CURSOR_HOOK_EVENTS_SOURCE_VERSION} bundle inventory and never seen firing here. The gate reads that one` +
+  ' build: on a build that does not know the name, every hook in the file is disabled in silence.';
 
 export function assertCursorHookEvents(hooks: unknown) {
   const unknown = Object.keys(hooks ?? {}).filter((event) => !CURSOR_HOOK_EVENTS.includes(event));
@@ -137,7 +200,7 @@ export function parseHarnessList(raw: unknown) {
   if (raw === undefined || raw === null || raw === '') {
     throw new GateError('install: --harnesses is empty');
   }
-  const parts = (Array.isArray(raw) ? raw as unknown[] : String(raw).split(','))
+  const parts = (Array.isArray(raw) ? (raw as unknown[]) : String(raw).split(','))
     .map((part) => String(part).trim())
     .filter(Boolean);
   if (!parts.length) throw new GateError('install: --harnesses is empty');
@@ -166,7 +229,10 @@ export function resolveProjectRoot(host: Pick<PromptobusHost, 'workspaceRoot'>, 
   return path.resolve(host.workspaceRoot());
 }
 
-function readJsonObject(abs: string, label: string): { missing: boolean; doc: Record<string, unknown>; text: string | null } {
+function readJsonObject(
+  abs: string,
+  label: string,
+): { missing: boolean; doc: Record<string, unknown>; text: string | null } {
   if (!existsSync(abs)) return { missing: true, doc: {}, text: null };
   let raw;
   try {
@@ -194,7 +260,7 @@ function hookHostOf(host: InstallPlanHost, root: string) {
     nodePath: () => host.nodePath(),
     guardArgv: (args: string[]) => host.guardArgv(args),
     workspaceRoot: () => root,
-    busHookRel: () => host.busHookRel(),  // the path an old feed hook is recognised by
+    busHookRel: () => host.busHookRel(), // the path an old feed hook is recognised by
   };
 }
 
@@ -232,31 +298,48 @@ function isGuardCommand(command: unknown) {
 function legacyExecutable(command: string) {
   const resolved = resolveCommand(command);
   if (!resolved) return null;
-  const candidates = path.isAbsolute(resolved) ? [resolved] : resolved === path.basename(resolved)
-    ? String(process.env.PATH ?? '').split(path.delimiter).filter(Boolean).map(dir => path.join(dir, resolved)) : [];
+  const candidates = path.isAbsolute(resolved)
+    ? [resolved]
+    : resolved === path.basename(resolved)
+      ? String(process.env.PATH ?? '')
+          .split(path.delimiter)
+          .filter(Boolean)
+          .map((dir) => path.join(dir, resolved))
+      : [];
   for (const file of candidates) {
     try {
       accessSync(file, constants.X_OK);
       const entry = statSync(file);
       if (entry.isFile()) return entry;
-    } catch { /* An unresolved executable supplies no ownership evidence. */ }
+    } catch {
+      /* An unresolved executable supplies no ownership evidence. */
+    }
   }
   return null;
 }
 
 function isLegacyFeedback(group: unknown, ctx: HookContext) {
   if (ctx.style === 'nested') {
-    if (!isPlainObject(group) || !Array.isArray(group.hooks) || group.hooks.length !== 1
-      || !isPlainObject(group.hooks[0]) || group.hooks[0].type !== 'command') return false;
+    if (
+      !isPlainObject(group) ||
+      !Array.isArray(group.hooks) ||
+      group.hooks.length !== 1 ||
+      !isPlainObject(group.hooks[0]) ||
+      group.hooks[0].type !== 'command'
+    )
+      return false;
   }
   const match = /^"([^"]+)" "([^"]+)"$/.exec(groupCommand(group, ctx.style));
-  if (!match || !path.isAbsolute(match[2])
-    || !match[2].endsWith(path.sep + ctx.runnerRel)) return false;
-  const executable = legacyExecutable(match[1]), node = legacyExecutable(ctx.nodePath);
+  if (!match || !path.isAbsolute(match[2]) || !match[2].endsWith(path.sep + ctx.runnerRel)) return false;
+  const executable = legacyExecutable(match[1]),
+    node = legacyExecutable(ctx.nodePath);
   if (!executable || !node || executable.dev !== node.dev || executable.ino !== node.ino) return false;
   const root = match[2].slice(0, -ctx.runnerRel.length);
-  try { return realpathSync(root) === realpathSync(ctx.runnerRoot); }
-  catch { return false; }
+  try {
+    return realpathSync(root) === realpathSync(ctx.runnerRoot);
+  } catch {
+    return false;
+  }
 }
 
 function isOwnedGroup(event: string, group: unknown, ctx: HookContext & { oursIds: Set<string> }) {
@@ -267,8 +350,7 @@ function isOwnedGroup(event: string, group: unknown, ctx: HookContext & { oursId
   // Resolve only the trusted root alias; the legacy runner's owned suffix stays exact.
   if (event === ctx.busEvent) return isLegacyFeedback(group, ctx);
   if (ctx.guardEvents.includes(event)) {
-    return cmd === ctx.guardCommand
-      || isGuardCommand(cmd);
+    return cmd === ctx.guardCommand || isGuardCommand(cmd);
   }
   return false;
 }
@@ -410,9 +492,14 @@ const SPECS: Record<InstallHarness, HookSpec> = {
 };
 
 // Where each harness's hook file and package skills land, relative to the project root.
-export const INSTALL_TARGETS = Object.freeze(Object.fromEntries(INSTALL_HARNESSES.map((name) => [
-  name, Object.freeze({ hooksRel: SPECS[name].rel, skillsRel: SPECS[name].skillsRel }),
-]))) as Readonly<Record<InstallHarness, InstallTarget>>;
+export const INSTALL_TARGETS = Object.freeze(
+  Object.fromEntries(
+    INSTALL_HARNESSES.map((name) => [
+      name,
+      Object.freeze({ hooksRel: SPECS[name].rel, skillsRel: SPECS[name].skillsRel }),
+    ]),
+  ),
+) as Readonly<Record<InstallHarness, InstallTarget>>;
 
 // Read, never written here: the two keys stay two, and writing a hook file must not imply
 // permission to spawn.
@@ -498,7 +585,11 @@ function applyWrites(writes: readonly PlannedWrite[]) {
     for (const item of staged) renameSync(item.tmp, item.abs);
   } catch (e) {
     for (const item of staged) {
-      try { rmSync(item.tmp, { force: true, recursive: true }); } catch { /* leftover tmp */ }
+      try {
+        rmSync(item.tmp, { force: true, recursive: true });
+      } catch {
+        /* leftover tmp */
+      }
     }
     throw e;
   }
@@ -543,13 +634,24 @@ function isSkillFileOwned(abs: string, rel: string, prevOwnedSet: Set<string>) {
 }
 
 export function planHookInstall(
-  host: InstallPlanHost, root: string, wanted: readonly InstallHarness[],
-  { check = false, dryRun = false, skillsDir = PACKAGE_SKILLS_DIR, rootProfile }:
-    { check?: boolean; dryRun?: boolean; skillsDir?: string } & InstallPlanOptions = {},
+  host: InstallPlanHost,
+  root: string,
+  wanted: readonly InstallHarness[],
+  {
+    check = false,
+    dryRun = false,
+    skillsDir = PACKAGE_SKILLS_DIR,
+    rootProfile,
+  }: { check?: boolean; dryRun?: boolean; skillsDir?: string } & InstallPlanOptions = {},
 ) {
   const rootHarness = rootProfile && 'harness' in rootProfile ? rootProfile.harness : 'codex';
-  if (rootProfile && (!wanted.includes(rootHarness) || !rootProfile.profile
-    || rootProfile.startHook.type !== 'command' || !rootProfile.startHook.command.trim())) {
+  if (
+    rootProfile &&
+    (!wanted.includes(rootHarness) ||
+      !rootProfile.profile ||
+      rootProfile.startHook.type !== 'command' ||
+      !rootProfile.startHook.command.trim())
+  ) {
     throw new GateError('Root hook planning requires the supplied approved profile and its selected native harness');
   }
   const unproven: string[] = [];
@@ -614,7 +716,9 @@ export function planHookInstall(
           const abs = path.join(root, rel);
           const foreign = existsSync(abs) && !isSkillFileOwned(abs, rel, prevSkillsSet);
           if (foreign && !check && !dryRun) {
-            throw new GateError(`install: ${rel} already exists and is not owned by promptobus — remove or rename it and retry`);
+            throw new GateError(
+              `install: ${rel} already exists and is not owned by promptobus — remove or rename it and retry`,
+            );
           }
           writes.push({ rel, abs, buffer: file.buffer, text: file.text, foreign });
           currentOwnedSkills.push(rel);
@@ -623,7 +727,9 @@ export function planHookInstall(
         const giAbs = path.join(root, giRel);
         const foreignGi = existsSync(giAbs) && !isSkillFileOwned(giAbs, giRel, prevSkillsSet);
         if (foreignGi && !check && !dryRun) {
-          throw new GateError(`install: ${giRel} already exists and is not owned by promptobus — remove or rename it and retry`);
+          throw new GateError(
+            `install: ${giRel} already exists and is not owned by promptobus — remove or rename it and retry`,
+          );
         }
         writes.push({ rel: giRel, abs: giAbs, buffer: GITIGNORE_BUFFER, text: '*\n', foreign: foreignGi });
         currentOwnedSkills.push(giRel);
@@ -655,7 +761,14 @@ function configWrite(root: string, doc: Record<string, unknown>, wanted: readonl
   };
 }
 
-function manifestWrite(root: string, host: InstallPlanHost, prev: ReturnType<typeof readOwned>, wanted: readonly InstallHarness[], owned: InstallPlan['owned'], ownedSkills: InstallPlan['ownedSkills']) {
+function manifestWrite(
+  root: string,
+  host: InstallPlanHost,
+  prev: ReturnType<typeof readOwned>,
+  wanted: readonly InstallHarness[],
+  owned: InstallPlan['owned'],
+  ownedSkills: InstallPlan['ownedSkills'],
+) {
   const next = {
     ...prev.doc,
     version: 1,
@@ -671,7 +784,11 @@ function manifestWrite(root: string, host: InstallPlanHost, prev: ReturnType<typ
   };
 }
 
-function driftOf(pending: readonly PlannedWrite[], wanted: readonly InstallHarness[], saved: readonly InstallHarness[] | null) {
+function driftOf(
+  pending: readonly PlannedWrite[],
+  wanted: readonly InstallHarness[],
+  saved: readonly InstallHarness[] | null,
+) {
   const drifts = [];
   const savedList = saved ?? [];
   if (savedList.join(',') !== wanted.join(',')) drifts.push(`${HOST_CONFIG} ${HARNESSES_FIELD}`);
@@ -694,7 +811,11 @@ function resolveWanted(_host: PromptobusHost, opts: InstallOptions, cfg: ReturnT
   return savedHarnesses(cfg.doc);
 }
 
-function runPlan(host: PromptobusHost, opts: InstallOptions, { wanted, uninstalling }: { wanted?: readonly InstallHarness[]; uninstalling: boolean }) {
+function runPlan(
+  host: PromptobusHost,
+  opts: InstallOptions,
+  { wanted, uninstalling }: { wanted?: readonly InstallHarness[]; uninstalling: boolean },
+) {
   const env = opts.env ?? process.env;
   const cwd = opts.cwd ?? host.workspaceRoot();
   const root = resolveProjectRoot(host, cwd);
@@ -727,7 +848,10 @@ function runPlan(host: PromptobusHost, opts: InstallOptions, { wanted, uninstall
   const cfgWrite = configWrite(root, cfg.doc, selected);
   const manWrite = manifestWrite(root, host, plan.prev, selected, plan.owned, plan.ownedSkills);
   const diskWrites: PlannedWrite[] = [...plan.writes, cfgWrite, manWrite];
-  assertNotHomeWrites(diskWrites.filter((w) => !w.remove), env);
+  assertNotHomeWrites(
+    diskWrites.filter((w) => !w.remove),
+    env,
+  );
   // The manifest joins the same content delta: this catches an absent or field-changed
   // manifest, not foreign keys inside an existing one, which manifestWrite spreads from prev.doc.
   const pending = pendingWrites(diskWrites);

@@ -1,5 +1,19 @@
 import { replaceLaunchMcpConfig } from './driver-runtime.js';
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -9,32 +23,104 @@ import { info, warn } from './util.js';
 import { run, wouldResolve } from './exec.js';
 import { PROMPTOBUS_SERVER } from './contract.js';
 import { selectedNativeFiles, selectedNativePrompt } from './native-participant-context.js';
-import { foreignSession, participantOf, readTask, taskExists, wakeAddressOf, withTaskLock, writeWake } from './store.js';
 import {
-  binInDir, cursorAssignment, CURSOR_TMUX_SERVER, dropSession, findSession, freshPersistCommand, injectText, liftSession,
-  mcpRuntimeNeedles, markInjected, patchSession, persistStartedName, readParticipantMcp, readSession, readTmuxSessions, readTmuxSessionsAsync, searchPath, SESSION_ENV_VAR,
-  sessionFile, sessionRevision, silentIsStall, stopSession, STOP_TIMEOUT_MS, TMUX_NOT_FOUND, tmuxBin, toolKidsOf, turnIdleMs, turnState,
-  worktreeTouchedMs, writeSession,
+  foreignSession,
+  participantOf,
+  readTask,
+  taskExists,
+  wakeAddressOf,
+  withTaskLock,
+  writeWake,
+} from './store.js';
+import {
+  binInDir,
+  cursorAssignment,
+  CURSOR_TMUX_SERVER,
+  dropSession,
+  findSession,
+  freshPersistCommand,
+  injectText,
+  liftSession,
+  mcpRuntimeNeedles,
+  markInjected,
+  patchSession,
+  persistStartedName,
+  readParticipantMcp,
+  readSession,
+  readTmuxSessions,
+  readTmuxSessionsAsync,
+  searchPath,
+  SESSION_ENV_VAR,
+  sessionFile,
+  sessionRevision,
+  silentIsStall,
+  stopSession,
+  STOP_TIMEOUT_MS,
+  TMUX_NOT_FOUND,
+  tmuxBin,
+  toolKidsOf,
+  turnIdleMs,
+  turnState,
+  worktreeTouchedMs,
+  writeSession,
 } from './cursor-persist.js';
 import { cursorAvailability } from './model-routing/adapter-cursor.js';
 import { APPROVER, GateError, liftWords, registryOf, REVIEWER, WORKER } from '../dist/index.js';
 import { PARENT_SESSION_ENV, WARDEN_ENV_VARS } from './session-env.js';
 import { launchProvenance, provenanceLine } from './provenance.js';
 import { orderBody as commonOrderBody } from './notification.js';
-import { readRecordAt, revokeFailedPointerLaunch, sayForeignWrite as commonSayForeignWrite, sessionEnvFor, versionLess } from './driver-common.js';
+import {
+  readRecordAt,
+  revokeFailedPointerLaunch,
+  sayForeignWrite as commonSayForeignWrite,
+  sessionEnvFor,
+  versionLess,
+} from './driver-common.js';
 import { bindBeforeLaunch } from './liftoff.js';
 import { judgeHookRecords, TRUST_CONFIG, trustRule } from './project-hooks.js';
-import { processIdentity, processState, readPrivate, recordOf, recordVersion, sameRecordVersion } from './service-state.js';
+import {
+  processIdentity,
+  processState,
+  readPrivate,
+  recordOf,
+  recordVersion,
+  sameRecordVersion,
+} from './service-state.js';
 
 import { processExecutable, processHasOpenFile } from './root-process.js';
 import type { RecordVersion } from './service-state.js';
 
-import type { DriverPhrases, DriverDenyTool, HostMcpTool, LaunchFile, Notification, NotificationMessage, SessionView, WakeProbe, ActivationTarget, ActivateResult } from '../dist/index.js';
-import type { LibDriver, LibLaunchPlan, LibPrepareContext, LibSpawnContext, LibSpawnResult, LibStall, LibMcpConfig, LibMcpServer, LibToolBin } from './driver-runtime.js';
+import type {
+  DriverPhrases,
+  DriverDenyTool,
+  HostMcpTool,
+  LaunchFile,
+  Notification,
+  NotificationMessage,
+  SessionView,
+  WakeProbe,
+  ActivationTarget,
+  ActivateResult,
+} from '../dist/index.js';
+import type {
+  LibDriver,
+  LibLaunchPlan,
+  LibPrepareContext,
+  LibSpawnContext,
+  LibSpawnResult,
+  LibStall,
+  LibMcpConfig,
+  LibMcpServer,
+  LibToolBin,
+} from './driver-runtime.js';
 
 type CursorSessionRecord = NonNullable<ReturnType<typeof readSession>>;
 type CursorPrepareContext = LibPrepareContext;
-interface UtilityResult { ok: boolean; reason?: string; version?: string | null }
+interface UtilityResult {
+  ok: boolean;
+  reason?: string;
+  version?: string | null;
+}
 type CursorLaunchPlan = LibLaunchPlan & { enforceMcpRoot?: boolean };
 
 // Cursor harness driver: everything the mechanism knows about Cursor. The registry and the tmux
@@ -61,10 +147,12 @@ function skillDirs(dir: string) {
   } catch {
     return [];
   }
-  return entries.filter((e) => e.isDirectory()).map((e) => {
-    const dirAbs = path.join(dir, e.name);
-    return { name: e.name, dirAbs, isSkill: existsSync(path.join(dirAbs, SKILL_FILE)) };
-  });
+  return entries
+    .filter((e) => e.isDirectory())
+    .map((e) => {
+      const dirAbs = path.join(dir, e.name);
+      return { name: e.name, dirAbs, isSkill: existsSync(path.join(dirAbs, SKILL_FILE)) };
+    });
 }
 
 function cursorMcpDuplicates(canonServerNames: string[]) {
@@ -110,7 +198,11 @@ export function normalizeTool(tool: LibToolBin, { env = process.env } = {}) {
   } catch {
     if (!path.isAbsolute(String(tool.bin)) && !String(tool.bin).includes(path.sep)) {
       const found = findCursorBin({ env });
-      try { bin = found?.path ? realpathSync(found.path) : null; } catch { /* unresolved */ }
+      try {
+        bin = found?.path ? realpathSync(found.path) : null;
+      } catch {
+        /* unresolved */
+      }
     }
   }
   if (!bin) return { ...tool, version: null };
@@ -168,9 +260,7 @@ const MCP_DENY_TOKEN = /^Mcp\(([A-Za-z0-9._-]+):([A-Za-z0-9._-]+)\)$/;
 
 // Ancestor variables that must not reach the participant — every harness's, not only this
 // one's: a participant inherits its parent's identity and messaging otherwise.
-export const SESSION_ENV_DROP = [
-  ...PARENT_SESSION_ENV.filter((n) => n !== SESSION_ENV_VAR), SESSION_ENV_VAR,
-];
+export const SESSION_ENV_DROP = [...PARENT_SESSION_ENV.filter((n) => n !== SESSION_ENV_VAR), SESSION_ENV_VAR];
 
 // Measured 2026-09-12 on a live background participant: `AskQuestion` is not
 // skipped — the turn HELD 278.497 s, until a person pressed Escape. No upper bound was seen.
@@ -189,12 +279,14 @@ export const PHRASES = {
   unreadable: 'tmux persist-session list is unreadable',
   enter: (id: string | null) => `agent persist attach ${id}`,
   stop: (id: string | null) => `agent persist stop ${id}`,
-  logs: (id: string | null) => `session tape — on its screen: agent persist attach ${id}`
-    + ` (the chat transcript lives in ~/.cursor/projects/<participant-directory-slug>/agent-transcripts/)`,
+  logs: (id: string | null) =>
+    `session tape — on its screen: agent persist attach ${id}` +
+    ` (the chat transcript lives in ~/.cursor/projects/<participant-directory-slug>/agent-transcripts/)`,
   // Cursor MCP tool names are namespaced with a HYPHEN — `promptobus-promptobus_send`. Taken from a
   // live run, and the participant prompt must name them that way or it looks for a tool it lacks.
   tool: (server: string, name: string) => `${server}-${name}`,
-  mcpBoundary: '**Classified external MCP write tools are denied as Mcp(server:tool) in this session\'s .cursor/cli.json. That denial was measured on cursor-agent 2026.11.05-86047df and cursor-agent 2026.11.22-e9042b2: the harness blocked the named tool before the server saw the call. Other builds, including 2026.09.26-dd393fe, are not covered, and a lift that would enable a classified host server refuses them. Every external MCP write is forbidden by this prompt as well.**',
+  mcpBoundary:
+    "**Classified external MCP write tools are denied as Mcp(server:tool) in this session's .cursor/cli.json. That denial was measured on cursor-agent 2026.11.05-86047df and cursor-agent 2026.11.22-e9042b2: the harness blocked the named tool before the server saw the call. Other builds, including 2026.09.26-dd393fe, are not covered, and a lift that would enable a classified host server refuses them. Every external MCP write is forbidden by this prompt as well.**",
   reviewerCommands: {
     isolation: 'File edits and command starts are disabled for you by the mechanism.',
     procedureSkip: 'a command start',
@@ -204,8 +296,9 @@ export const PHRASES = {
   promptRules: CURSOR_PROMPT_TAIL,
   // The persist session name is chosen by the binary and printed only after start. `--dry-run` must
   // say so, or a person waits in its output for a name that will never be there.
-  naming: 'the persist session name is chosen by agent itself — cursor-<directory-slug>-<path-hash>-<number>-<rand6>; '
-    + 'the mechanism learns it after start, together with the chat id, and prints it on lift',
+  naming:
+    'the persist session name is chosen by agent itself — cursor-<directory-slug>-<path-hash>-<number>-<rand6>; ' +
+    'the mechanism learns it after start, together with the chat id, and prints it on lift',
 } satisfies DriverPhrases;
 
 // --- harness-neutral context into configs and argv --------------------------------
@@ -279,10 +372,26 @@ export const PROVEN_HOOK_EVENTS = ['sessionStart', 'beforeSubmitPrompt', 'stop',
 /** Known Cursor hook event names — a list, for the gate. An unknown event SILENTLY kills the whole
  * hooks file, so a misspelled one would lose the loop guard and the wake channel without a sound. */
 export const KNOWN_HOOK_EVENTS = [
-  'beforeShellExecution', 'beforeMCPExecution', 'afterShellExecution', 'afterMCPExecution',
-  'beforeReadFile', 'afterFileEdit', 'beforeTabFileRead', 'afterTabFileEdit', 'stop',
-  'beforeSubmitPrompt', 'afterAgentResponse', 'afterAgentThought', 'sessionStart', 'sessionEnd',
-  'preCompact', 'subagentStart', 'subagentStop', 'preToolUse', 'postToolUse', 'postToolUseFailure',
+  'beforeShellExecution',
+  'beforeMCPExecution',
+  'afterShellExecution',
+  'afterMCPExecution',
+  'beforeReadFile',
+  'afterFileEdit',
+  'beforeTabFileRead',
+  'afterTabFileEdit',
+  'stop',
+  'beforeSubmitPrompt',
+  'afterAgentResponse',
+  'afterAgentThought',
+  'sessionStart',
+  'sessionEnd',
+  'preCompact',
+  'subagentStart',
+  'subagentStop',
+  'preToolUse',
+  'postToolUse',
+  'postToolUseFailure',
   'workspaceOpen',
 ];
 
@@ -294,7 +403,10 @@ const GUARD_HOOK_EVENT = 'stop';
 const HOOKS_VERSION = 1;
 
 function hooksFile(guardCommand: string | undefined, accepted: { key: string; command: string }[] = []) {
-  const hooks: Record<string, { command: string | undefined }[]> = { [GUARD_HOOK_EVENT]: [{ command: guardCommand }], sessionStart: [{ command: guardCommand }] };
+  const hooks: Record<string, { command: string | undefined }[]> = {
+    [GUARD_HOOK_EVENT]: [{ command: guardCommand }],
+    sessionStart: [{ command: guardCommand }],
+  };
   for (const { key, command } of accepted) (hooks[key] ??= []).push({ command });
   return { version: HOOKS_VERSION, hooks };
 }
@@ -302,7 +414,8 @@ function hooksFile(guardCommand: string | undefined, accepted: { key: string; co
 // The project's version of a tracked file, from the index: a relift reads past its own earlier write.
 function trackedText(dir: string, rel: string) {
   const shown = run('git', ['-C', dir, 'show', `:./${rel.split(path.sep).join('/')}`], {
-    encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
   });
   return shown.status === 0 ? shown.stdout : null;
 }
@@ -310,18 +423,25 @@ function trackedText(dir: string, rel: string) {
 /** Binary argv. `persist` first and it has no flags of its own; `--workspace <cwd>` ALWAYS, since it
  * overrides cwd and the chat hash; `--approve-mcps` never — it approves every server up the tree. */
 function spawnArgv({
-  cwd, model, effort = null, permissionMode = null, addDirs = [], prompt,
+  cwd,
+  model,
+  effort = null,
+  permissionMode = null,
+  addDirs = [],
+  prompt,
 }: Pick<CursorPrepareContext, 'cwd' | 'model' | 'effort' | 'permissionMode' | 'addDirs' | 'prompt'>) {
   const mode = permissionMode === 'plan' || permissionMode === 'ask' ? permissionMode : null;
   return [
     'persist',
-    '--workspace', cwd,
+    '--workspace',
+    cwd,
     '--trust',
     // `--force` so non-denied tools do not wait for approval: nobody is there to answer a prompt.
     // It does not touch the read-only guarantee — deny is stronger.
     '--force',
     ...(mode ? ['--mode', mode] : []),
-    '--model', effort ? `${model}-${effort}` : model,
+    '--model',
+    effort ? `${model}-${effort}` : model,
     ...addDirs.flatMap((dir) => ['--add-dir', dir]),
     prompt,
   ];
@@ -330,8 +450,23 @@ function spawnArgv({
 /** Lift plan from harness-neutral context; writes and launches nothing. `--plugin-dir` is not in
  * argv — Cursor has its own plugin format, and the skills canon travels as `.cursor/skills` files. */
 function prepare({
-  mcp, prompt, model, effort = null, permissionMode = null, addDirs = [], settingsPath,
-  cwd, guardCommand, projectGuardCommand = guardCommand, denyTools = null, root = null, skillsRoot = root, selectedContext = null, ref = null, role = WORKER, env = process.env,
+  mcp,
+  prompt,
+  model,
+  effort = null,
+  permissionMode = null,
+  addDirs = [],
+  settingsPath,
+  cwd,
+  guardCommand,
+  projectGuardCommand = guardCommand,
+  denyTools = null,
+  root = null,
+  skillsRoot = root,
+  selectedContext = null,
+  ref = null,
+  role = WORKER,
+  env = process.env,
 }: Omit<CursorPrepareContext, 'ref'> & { ref?: string | null }): LibLaunchPlan {
   const readOnly = role === REVIEWER || (role !== APPROVER && !!denyTools?.length);
   const isolated = readOnly;
@@ -344,26 +479,41 @@ function prepare({
   const settings = cliConfig(denyTools);
   if (role === REVIEWER) {
     const classified = new Set(classifiedDeliveredServers(cfg.mcpServers, settings.permissions.deny));
-    const mcpServers = Object.fromEntries(Object.entries(cfg.mcpServers)
-      .filter(([name]) => name === PROMPTOBUS_SERVER || classified.has(name)));
+    const mcpServers = Object.fromEntries(
+      Object.entries(cfg.mcpServers).filter(([name]) => name === PROMPTOBUS_SERVER || classified.has(name)),
+    );
     cfg = { ...cfg, mcpServers };
   }
   const hooksPath = path.join(configDir, CURSOR_DIR, 'hooks.json');
   const tracked = isolated ? null : trackedText(configDir, path.join(CURSOR_DIR, 'hooks.json'));
-  const project: Omit<ReturnType<typeof judgeHookRecords>, 'broken'> & { broken?: string | null } = tracked === null ? { accepted: [], refused: [] } : judgeHookRecords(tracked, configDir, CURSOR, {
-    declaration: trackedText(configDir, TRUST_CONFIG), guard: guardCommand, projectGuard: projectGuardCommand,
-  });
+  const project: Omit<ReturnType<typeof judgeHookRecords>, 'broken'> & { broken?: string | null } =
+    tracked === null
+      ? { accepted: [], refused: [] }
+      : judgeHookRecords(tracked, configDir, CURSOR, {
+          declaration: trackedText(configDir, TRUST_CONFIG),
+          guard: guardCommand,
+          projectGuard: projectGuardCommand,
+        });
   if (project.refused.length) {
-    warn(`${hooksPath}: records kept out of this lift's hooks file — ${project.refused.join('; ')}. `
-      + `${trustRule(configDir, CURSOR)}${project.broken ? `; ${project.broken}` : ''}.`);
+    warn(
+      `${hooksPath}: records kept out of this lift's hooks file — ${project.refused.join('; ')}. ` +
+        `${trustRule(configDir, CURSOR)}${project.broken ? `; ${project.broken}` : ''}.`,
+    );
   }
   const hooks = hooksFile(guardCommand, project.accepted);
   const dirs = isolated ? [...new Set([cwd, ...addDirs])] : [...addDirs];
   const files: LaunchFile[] = [
     { path: path.join(configDir, CURSOR_DIR, 'mcp.json'), text: `${JSON.stringify(cfg, null, 2)}\n`, secret: true },
-    { path: path.join(configDir, CURSOR_DIR, 'cli.json'), text: `${JSON.stringify(settings, null, 2)}\n`, secret: false },
     {
-      path: hooksPath, text: `${JSON.stringify(hooks, null, 2)}\n`, secret: false, ...(tracked === null ? {} : { tracked }),
+      path: path.join(configDir, CURSOR_DIR, 'cli.json'),
+      text: `${JSON.stringify(settings, null, 2)}\n`,
+      secret: false,
+    },
+    {
+      path: hooksPath,
+      text: `${JSON.stringify(hooks, null, 2)}\n`,
+      secret: false,
+      ...(tracked === null ? {} : { tracked }),
     },
     { path: path.join(configDir, CURSOR_DIR, '.gitignore'), text: '*\n', secret: false },
   ];
@@ -377,24 +527,33 @@ function prepare({
   return {
     prelaunchBinding: ref ? { sessionRecord: sessionFile(ref, env) } : {},
     argv: spawnArgv({
-      cwd: sessionDir, model, effort, permissionMode, addDirs: [...new Set([...dirs, ...bootstrap.addDirs])], prompt: bootstrap.argument,
+      cwd: sessionDir,
+      model,
+      effort,
+      permissionMode,
+      addDirs: [...new Set([...dirs, ...bootstrap.addDirs])],
+      prompt: bootstrap.argument,
     }),
     mcpConfig: cfg,
     mcpConfigPath: path.join(configDir, CURSOR_DIR, 'mcp.json'),
     settings,
     ...(bootstrap.files.length ? { prompt } : {}),
     cwd: sessionDir,
-    ...(mcp.isolateProject ? {
-      enforceMcpRoot: true,
-      prepareMcpRoot: () => {
-        if (isolated) initGit(configDir);
-        assertMcpRoot(configDir);
-      },
-    } : {}),
+    ...(mcp.isolateProject
+      ? {
+          enforceMcpRoot: true,
+          prepareMcpRoot: () => {
+            if (isolated) initGit(configDir);
+            assertMcpRoot(configDir);
+          },
+        }
+      : {}),
     // File order is write order. The MCP config carries substituted tokens of the
     // canonical servers and is therefore marked secret.
     files,
-    skillsNote: selectedContext ? `${selectedContext.skills.length} selected skills → ${dest}` : skillsNoteOf({ src, dest, count }),
+    skillsNote: selectedContext
+      ? `${selectedContext.skills.length} selected skills → ${dest}`
+      : skillsNoteOf({ src, dest, count }),
   };
 }
 
@@ -409,7 +568,8 @@ const sessionEnv = sessionEnvFor(SESSION_ENV_DROP);
 /** Refuse without the utility needed by a [persist session](../docs/reference/05-drivers.md#cursor-the-persist-session). */
 function optionRefusal(_options: unknown, _tool: unknown, { util = resolveTmux }: { util?: () => UtilityResult } = {}) {
   const tmux = util();
-  if (!tmux.ok) return `${tmux.reason} Without it a Cursor participant does not lift at all: the session is a tmux pane.`;
+  if (!tmux.ok)
+    return `${tmux.reason} Without it a Cursor participant does not lift at all: the session is a tmux pane.`;
   return null;
 }
 
@@ -426,7 +586,14 @@ function shadowedUserServers(names: string[]) {
 
 /** Contact point of a Cursor participant: not a socket but "the session is alive and took a turn",
  * handed off by the HOOK at turn end. `socket` carries the ended-turn count, and this call owns it. */
-export function registerWake(home: string, task: string, addr: string, env = process.env, session: string | null = null, origin?: 'join') {
+export function registerWake(
+  home: string,
+  task: string,
+  addr: string,
+  env = process.env,
+  session: string | null = null,
+  origin?: 'join',
+) {
   try {
     // The caller names the session: without it this is not the end of a turn. The participant bus
     // server calls the same operation at the START of a turn and has nothing to hand off.
@@ -461,10 +628,16 @@ export { sayForeignWrite };
  * session; the smoke does no real injection — that would cost a turn in somebody's chat. */
 export function checkWake(env = process.env): WakeProbe {
   const file = String(env?.[SESSION_ENV_VAR] ?? '').trim();
-  if (!file) return { endpoint: null, ok: false, error: `${SESSION_ENV_VAR} is empty — this session is not a Cursor participant` };
+  if (!file)
+    return {
+      endpoint: null,
+      ok: false,
+      error: `${SESSION_ENV_VAR} is empty — this session is not a Cursor participant`,
+    };
   const record = readRecordAt<CursorSessionRecord>(file);
   if (!record) return { endpoint: file, ok: false, error: 'no session record at this path' };
-  if (!record.sessionName) return { endpoint: file, ok: false, error: 'persist session is not named yet — lift is not confirmed' };
+  if (!record.sessionName)
+    return { endpoint: file, ok: false, error: 'persist session is not named yet — lift is not confirmed' };
   let live;
   try {
     live = findSession(record.sessionName, { server: record.tmuxServer || CURSOR_TMUX_SERVER, env });
@@ -506,15 +679,17 @@ export async function activate(target: ActivationTarget, notification: Notificat
   if (!findSession(record.sessionName, { server })) {
     return {
       ok: false,
-      error: `persist session ${record.sessionName} is not on the tmux server ${server} — it was stopped from outside `
-        + 'or the machine rebooted (persist state lives in /tmp). Lift the participant again',
+      error:
+        `persist session ${record.sessionName} is not on the tmux server ${server} — it was stopped from outside ` +
+        'or the machine rebooted (persist state lives in /tmp). Lift the participant again',
     };
   }
   const sent = await injectText(record, renderNotification(notification));
   if (!sent.ok) return { ok: false, error: sent.error };
   // Injection mark — the window where the turn has started and the transcript is still silent
   // (`turnState`). The window closes itself on the first transcript line.
-  if (!markInjected(record)) return { ok: false, error: 'Cursor activation changed its exact native generation before activity publication' };
+  if (!markInjected(record))
+    return { ok: false, error: 'Cursor activation changed its exact native generation before activity publication' };
   return { ok: true };
 }
 
@@ -562,9 +737,10 @@ function inspect(ref: string): SessionView {
   const turn = turnState(record);
   // The pane tree is expensive and is needed only by the silence guard: idle and a speaking turn do
   // not ask for children. `panePid` is already on `live` — a second findSession is not called.
-  const kids = turn.busy && turn.silent
-    ? toolKidsOf(live.panePid, { needles: mcpRuntimeNeedles(readParticipantMcp(record)) })
-    : [];
+  const kids =
+    turn.busy && turn.silent
+      ? toolKidsOf(live.panePid, { needles: mcpRuntimeNeedles(readParticipantMcp(record)) })
+      : [];
   // The worktree is asked only where the first two signals already point at a stall: it costs two
   // git calls, and it is the signal that covers a turn editing files and spawning nothing.
   const touched = turn.busy && turn.silent && !kids.length ? worktreeTouchedMs(record) : null;
@@ -574,11 +750,12 @@ function inspect(ref: string): SessionView {
     const idleSec = Math.round(turnIdleMs() / 1000);
     const touchedSec = touched == null ? null : Math.round(touched / 1000);
     const working = touched != null && touched <= turnIdleMs();
-    const living = turn.silent && kids.length
-      ? `the turn has been silent for ${silentSec} s, processes are alive: ${kids.join(', ')}`
-      : (turn.silent && working
-        ? `the turn has been silent for ${silentSec} s, and the worktree was written ${touchedSec} s ago`
-        : null);
+    const living =
+      turn.silent && kids.length
+        ? `the turn has been silent for ${silentSec} s, processes are alive: ${kids.join(', ')}`
+        : turn.silent && working
+          ? `the turn has been silent for ${silentSec} s, and the worktree was written ${touchedSec} s ago`
+          : null;
     return {
       state: 'alive',
       busy: true,
@@ -586,13 +763,14 @@ function inspect(ref: string): SessionView {
       // transcript from a dead session, and a bare "silent past the threshold" says neither.
       stall: silentIsStall(turn, kids, touched)
         ? {
-          kind: 'watchdog',
-          reason: `measured: the turn transcript has been silent for ${silentSec} s (threshold ${idleSec} s), `
-            + 'no tool processes under the pane, and '
-            + (touchedSec === null
-              ? 'the worktree could not be read'
-              : `nothing was written in the worktree for ${touchedSec} s`),
-        }
+            kind: 'watchdog',
+            reason:
+              `measured: the turn transcript has been silent for ${silentSec} s (threshold ${idleSec} s), ` +
+              'no tool processes under the pane, and ' +
+              (touchedSec === null
+                ? 'the worktree could not be read'
+                : `nothing was written in the worktree for ${touchedSec} s`),
+          }
         : null,
       id,
       note: living || `a turn is running — what arrives will run on the next turn${seen}`,
@@ -627,43 +805,57 @@ function inspect(ref: string): SessionView {
 
 /** What a person should do with this stall, in Cursor commands; the shared line text stays with the
  * adapter. Attach is real here, and its cost is named: tmux shrinks to the narrowest client. */
-export function stallRoute({ kind, address, repoAbs, task: _task, reviewCommand, doneCommand }: LibStall, id: string | null) {
+export function stallRoute(
+  { kind, address, repoAbs, task: _task, reviewCommand, doneCommand }: LibStall,
+  id: string | null,
+) {
   const where = repoAbs ? `cd ${repoAbs} && ` : '';
   const review = reviewCommand;
   const done = doneCommand;
-  const relift = () => (address?.startsWith(`${REVIEWER}:`)
-    ? `lift the reviewer again: ${review}`
-    : (address?.startsWith(`${APPROVER}:`)
-      ? `lift the approver again: ${review}`
-      : `lift the worker again with the same spawn — it will sit in its own worktree and branch`));
+  const relift = () =>
+    address?.startsWith(`${REVIEWER}:`)
+      ? `lift the reviewer again: ${review}`
+      : address?.startsWith(`${APPROVER}:`)
+        ? `lift the approver again: ${review}`
+        : `lift the worker again with the same spawn — it will sit in its own worktree and branch`;
   if (kind === 'gone') {
-    return `no session record in the registry — nobody to wake. The mechanism removed it (${done} stops `
-      + `participants of a closed task). Work is handed in — that is a normal end; if it is not — ${relift()}`;
+    return (
+      `no session record in the registry — nobody to wake. The mechanism removed it (${done} stops ` +
+      `participants of a closed task). Work is handed in — that is a normal end; if it is not — ${relift()}`
+    );
   }
   if (kind === 'stale') {
-    return `the persist session is not on the tmux server: it was stopped from outside (agent persist stop, tmux kill-session) `
-      + `or the machine rebooted — persist state lives in /tmp and does not survive a reboot. `
-      + `Live list: ${PHRASES.sessions}. Work is not handed in — ${relift()}`;
+    return (
+      `the persist session is not on the tmux server: it was stopped from outside (agent persist stop, tmux kill-session) ` +
+      `or the machine rebooted — persist state lives in /tmp and does not survive a reboot. ` +
+      `Live list: ${PHRASES.sessions}. Work is not handed in — ${relift()}`
+    );
   }
   if (kind === 'watchdog') {
     // The route has the stall KIND and nothing else: it names the signals and leaves the numbers to
     // the verdict beside it, which is the line that holds them.
-    return 'none of the three liveness signals answered: the transcript is not growing, no tool process is running '
-      + 'under the pane, and no write was detected in the worktree — or it could not be read. The verdict beside this '
-      + `line names each measurement and its span. The session is still alive — look in and decide: ${PHRASES.enter(id)} `
-      + '(leave the view with ctrl+b d, the turn is cut with ctrl+c). '
-      + 'One cause of exactly this silence is a DIALOG HELD at the panel: AskQuestion without a person is neither '
-      + 'answered nor skipped, and the turn stands until a key is pressed — measured 278.497 s, ended by Escape, no '
-      + 'upper bound found. If that is what you see, press Escape and the turn resumes at once. '
-      + 'A message queues and runs when the turn ENDS, so a held turn holds the message with it';
+    return (
+      'none of the three liveness signals answered: the transcript is not growing, no tool process is running ' +
+      'under the pane, and no write was detected in the worktree — or it could not be read. The verdict beside this ' +
+      `line names each measurement and its span. The session is still alive — look in and decide: ${PHRASES.enter(id)} ` +
+      '(leave the view with ctrl+b d, the turn is cut with ctrl+c). ' +
+      'One cause of exactly this silence is a DIALOG HELD at the panel: AskQuestion without a person is neither ' +
+      'answered nor skipped, and the turn stands until a key is pressed — measured 278.497 s, ended by Escape, no ' +
+      'upper bound found. If that is what you see, press Escape and the turn resumes at once. ' +
+      'A message queues and runs when the turn ENDS, so a held turn holds the message with it'
+    );
   }
   if (kind === 'failed') {
-    return `the turn ended abnormally — look at the session tape: ${PHRASES.enter(id)}. `
-      + `A wrong model id and an expired Cursor login look the same`;
+    return (
+      `the turn ended abnormally — look at the session tape: ${PHRASES.enter(id)}. ` +
+      `A wrong model id and an expired Cursor login look the same`
+    );
   }
   if (kind === 'wake-taken') {
-    return 'the session is alive, only the channel is deaf: the contact point will return to it on its next turn end. '
-      + `Until then deliver the message yourself — ${where}${PHRASES.enter(id)}`;
+    return (
+      'the session is alive, only the channel is deaf: the contact point will return to it on its next turn end. ' +
+      `Until then deliver the message yourself — ${where}${PHRASES.enter(id)}`
+    );
   }
   return `the turn ended, the session is waiting for a message — the warden will wake it. Look in yourself: ${PHRASES.enter(id)}`;
 }
@@ -672,10 +864,24 @@ export function stallRoute({ kind, address, repoAbs, task: _task, reviewCommand,
 
 /** Participant lift: a registry record and a live persist session. The binary arrives as a resolved
  * path; the session name is learned AFTER start, and ours is found by hash, chat id and creation time. */
-async function spawn(plan: LibLaunchPlan, {
-  tool, ref, role, cwd, env, host, home: runtimeHome, task: runtimeTask, address: runtimeAddress,
-  launchFailNote = '', deadNote = '', persist, awaitOptions,
-}: LibSpawnContext): Promise<LibSpawnResult<Awaited<ReturnType<typeof liftSession>>>> {
+async function spawn(
+  plan: LibLaunchPlan,
+  {
+    tool,
+    ref,
+    role,
+    cwd,
+    env,
+    host,
+    home: runtimeHome,
+    task: runtimeTask,
+    address: runtimeAddress,
+    launchFailNote = '',
+    deadNote = '',
+    persist,
+    awaitOptions,
+  }: LibSpawnContext,
+): Promise<LibSpawnResult<Awaited<ReturnType<typeof liftSession>>>> {
   const registry = registryOf(host);
   const who = (liftWords(registry, role) ?? liftWords(registry, WORKER))!.acc;
   const bin = tool.bin;
@@ -688,59 +894,83 @@ async function spawn(plan: LibLaunchPlan, {
   if ((plan as CursorLaunchPlan).enforceMcpRoot) assertMcpRoot(configDir);
   const launchId = plan.service?.launchId ?? plan.launchId ?? randomUUID();
   const pending = plan.service ? { command: 'persist', launchId, nonce: randomUUID() } : undefined;
-  const locked = <T>(fn: () => T): T => taskExists(runtimeHome, runtimeTask) ? withTaskLock(runtimeHome, runtimeTask, fn) : fn();
-  locked(() => writeSession({
-    launchId,
-    nativePersistNonce: pending?.nonce,
-    launcherProcess: processIdentity(process.pid),
-    ref,
-    cwd: sessionDir,
-    bin,
-    provenance: provenanceLine(provenance),
-    mechanismPath: provenance.mechanismPath,
-    mechanismPathIssue: provenance.mechanismPathIssue,
-    mechanismVersion: provenance.hostVersion,
-    packagePath: provenance.packagePath,
-    packageVersion: provenance.packageVersion,
-    packageIssue: provenance.packageIssue,
-    hostVersion: provenance.hostVersion,
-    binaryPath: provenance.binaryPath,
-    binaryVersion: provenance.binaryVersion,
-    role: role ?? null,
-    startedAt: new Date().toISOString(),
-    // Session name, chat, and pane pid are learned after start — lift confirmation
-    // puts them.
-    sessionName: null,
-    chatId: null,
-    panePid: null,
-    tmuxServer: CURSOR_TMUX_SERVER,
-    turns: 0,
-    last: null,
-    // Address, task, and bus home — for the session hook: it hands off the
-    // “turn ended” fingerprint, and there is no other way to address the record.
-    home: runtimeHome,
-    task: runtimeTask,
-    address: runtimeAddress,
-    // Lift argv is laid in the record: a human sees what the session was lifted with,
-    // and cleanup sees what to stop.
-    argv: plan.argv,
-  }, env));
+  const locked = <T>(fn: () => T): T =>
+    taskExists(runtimeHome, runtimeTask) ? withTaskLock(runtimeHome, runtimeTask, fn) : fn();
+  locked(() =>
+    writeSession(
+      {
+        launchId,
+        nativePersistNonce: pending?.nonce,
+        launcherProcess: processIdentity(process.pid),
+        ref,
+        cwd: sessionDir,
+        bin,
+        provenance: provenanceLine(provenance),
+        mechanismPath: provenance.mechanismPath,
+        mechanismPathIssue: provenance.mechanismPathIssue,
+        mechanismVersion: provenance.hostVersion,
+        packagePath: provenance.packagePath,
+        packageVersion: provenance.packageVersion,
+        packageIssue: provenance.packageIssue,
+        hostVersion: provenance.hostVersion,
+        binaryPath: provenance.binaryPath,
+        binaryVersion: provenance.binaryVersion,
+        role: role ?? null,
+        startedAt: new Date().toISOString(),
+        // Session name, chat, and pane pid are learned after start — lift confirmation
+        // puts them.
+        sessionName: null,
+        chatId: null,
+        panePid: null,
+        tmuxServer: CURSOR_TMUX_SERVER,
+        turns: 0,
+        last: null,
+        // Address, task, and bus home — for the session hook: it hands off the
+        // “turn ended” fingerprint, and there is no other way to address the record.
+        home: runtimeHome,
+        task: runtimeTask,
+        address: runtimeAddress,
+        // Lift argv is laid in the record: a human sees what the session was lifted with,
+        // and cleanup sees what to stop.
+        argv: plan.argv,
+      },
+      env,
+    ),
+  );
   const undo = bindBeforeLaunch(runtimeHome, runtimeTask, runtimeAddress, plan.prelaunchBinding);
   const recordFile = sessionFile(ref, env);
   plan.liveSeat?.staged(recordFile, launchId);
-  const publishOwned = (patch: Partial<CursorSessionRecord>, version: RecordVersion) => locked(() => {
-    const current = readSession(ref, env);
-    const owner = taskExists(runtimeHome, runtimeTask) ? participantOf(readTask(runtimeHome, runtimeTask), runtimeAddress) : null;
-    if (!current || current.ref !== ref || current.launchId !== launchId || current.home !== runtimeHome || current.task !== runtimeTask
-      || current.address !== runtimeAddress || current.nativePersistNonce !== pending?.nonce || !sameRecordVersion(version)
-      || (owner && (owner.harness !== CURSOR || owner.sessionRef !== ref || owner.metadata.sessionRecord !== recordFile
-        || (owner.metadata.nativeLaunchId !== undefined && owner.metadata.nativeLaunchId !== launchId)))) {
-      throw new GateError('Cursor native creation/publication changed its exact owner generation');
-    }
-    writeSession({ ...current, ...patch }, env);
-  });
+  const publishOwned = (patch: Partial<CursorSessionRecord>, version: RecordVersion) =>
+    locked(() => {
+      const current = readSession(ref, env);
+      const owner = taskExists(runtimeHome, runtimeTask)
+        ? participantOf(readTask(runtimeHome, runtimeTask), runtimeAddress)
+        : null;
+      if (
+        !current ||
+        current.ref !== ref ||
+        current.launchId !== launchId ||
+        current.home !== runtimeHome ||
+        current.task !== runtimeTask ||
+        current.address !== runtimeAddress ||
+        current.nativePersistNonce !== pending?.nonce ||
+        !sameRecordVersion(version) ||
+        (owner &&
+          (owner.harness !== CURSOR ||
+            owner.sessionRef !== ref ||
+            owner.metadata.sessionRecord !== recordFile ||
+            (owner.metadata.nativeLaunchId !== undefined && owner.metadata.nativeLaunchId !== launchId)))
+      ) {
+        throw new GateError('Cursor native creation/publication changed its exact owner generation');
+      }
+      writeSession({ ...current, ...patch }, env);
+    });
   let lifted: Awaited<ReturnType<typeof liftSession>> | null = null;
-  let nativeBin = bin, nativeArgv = plan.argv, nativeCwd = sessionDir, creationIssued = false, admitted = !plan.service;
+  let nativeBin = bin,
+    nativeArgv = plan.argv,
+    nativeCwd = sessionDir,
+    creationIssued = false,
+    admitted = !plan.service;
   let launchEnv: NodeJS.ProcessEnv = { ...sessionEnv(env), [SESSION_ENV_VAR]: recordFile };
   let nativeId: string | null = null;
   let receipt: Parameters<typeof liftSession>[0]['receipt'];
@@ -753,7 +983,10 @@ async function spawn(plan: LibLaunchPlan, {
     const classified = classifiedDeliveredServers(deliveredServers, deliveredDeny);
     if (classified.length) {
       const hostRefusal = cursorHostMcpLiftRefusal(
-        { bin }, { mcpServers: deliveredServers }, { permissions: { deny: deliveredDeny } }, env,
+        { bin },
+        { mcpServers: deliveredServers },
+        { permissions: { deny: deliveredDeny } },
+        env,
       );
       if (hostRefusal) throw new GateError(hostRefusal);
     }
@@ -761,60 +994,122 @@ async function spawn(plan: LibLaunchPlan, {
     if (plan.service) {
       const selected = wouldResolve(bin, launchEnv, sessionDir);
       if (!selected) throw new GateError('Cursor managed launch has no selected native wrapper');
-      const launcher = recordVersion(realpathSync(selected)), directory = path.dirname(launcher.file);
+      const launcher = recordVersion(realpathSync(selected)),
+        directory = path.dirname(launcher.file);
       const wrapper = readFileSync(launcher.file, 'utf8');
-      if (!wrapper.includes('NODE_BIN="$SCRIPT_DIR/node"') || !wrapper.includes('exec -a "$0" "$NODE_BIN" "$SCRIPT_DIR/index.js" "$@"')) {
+      if (
+        !wrapper.includes('NODE_BIN="$SCRIPT_DIR/node"') ||
+        !wrapper.includes('exec -a "$0" "$NODE_BIN" "$SCRIPT_DIR/index.js" "$@"')
+      ) {
         throw new GateError('Cursor managed launch requires its approved bundled runtime entry');
       }
-      const executable = recordVersion(realpathSync(path.join(directory, 'node'))), bundle = recordVersion(realpathSync(path.join(directory, 'index.js')));
+      const executable = recordVersion(realpathSync(path.join(directory, 'node'))),
+        bundle = recordVersion(realpathSync(path.join(directory, 'index.js')));
       const configured = nativeConfigRoot(launchEnv);
-      if (!configured || !path.isAbsolute(configured)) throw new GateError('Cursor managed launch requires its actual absolute native configuration root');
+      if (!configured || !path.isAbsolute(configured))
+        throw new GateError('Cursor managed launch requires its actual absolute native configuration root');
       const nativeRoot = realpathSync(configured);
       launchEnv = { ...launchEnv, CURSOR_CONFIG_DIR: nativeRoot, CURSOR_AGENT_TMUX_SERVER_NAME: CURSOR_TMUX_SERVER };
-      nativeBin = launcher.file; nativeCwd = realpathSync(sessionDir);
-      if (plan.argv[1] !== '--workspace' || realpathSync(plan.argv[2]!) !== nativeCwd) throw new GateError('Cursor persist workspace differs from its owned cwd');
+      nativeBin = launcher.file;
+      nativeCwd = realpathSync(sessionDir);
+      if (plan.argv[1] !== '--workspace' || realpathSync(plan.argv[2]!) !== nativeCwd)
+        throw new GateError('Cursor persist workspace differs from its owned cwd');
       const assignment = cursorAssignment(pending!.nonce);
       nativeArgv = [...plan.argv.slice(0, -1), '--', assignment.argument];
       nativeArgv[2] = nativeCwd;
-      if (typeof plan.argv.at(-1) !== 'string' || !freshPersistCommand(nativeArgv, nativeCwd, pending!.nonce)) throw new GateError('Managed Cursor requires a fresh persist command');
-      const persistedCommand = { launcher, executable, bundle, cwd: nativeCwd, argv: nativeArgv, nativeEnvironment: { CURSOR_CONFIG_DIR: nativeRoot, CURSOR_AGENT_TMUX_SERVER_NAME: CURSOR_TMUX_SERVER } };
+      if (typeof plan.argv.at(-1) !== 'string' || !freshPersistCommand(nativeArgv, nativeCwd, pending!.nonce))
+        throw new GateError('Managed Cursor requires a fresh persist command');
+      const persistedCommand = {
+        launcher,
+        executable,
+        bundle,
+        cwd: nativeCwd,
+        argv: nativeArgv,
+        nativeEnvironment: { CURSOR_CONFIG_DIR: nativeRoot, CURSOR_AGENT_TMUX_SERVER_NAME: CURSOR_TMUX_SERVER },
+      };
       const storeDirectory = path.join(nativeRoot, 'chats', createHash('md5').update(nativeCwd).digest('hex'));
       const previousChats = new Set<string>();
-      try { for (const name of readdirSync(storeDirectory)) previousChats.add(name.toLowerCase()); }
-      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+      try {
+        for (const name of readdirSync(storeDirectory)) previousChats.add(name.toLowerCase());
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
       const file = recordFile + '.' + pending!.nonce + '.stderr';
       const assignmentFile = path.join(nativeCwd, assignment.file);
-      if (realpathSync(path.dirname(assignmentFile)) !== path.dirname(assignmentFile)) throw new GateError('Cursor assignment requires its canonical project directory');
+      if (realpathSync(path.dirname(assignmentFile)) !== path.dirname(assignmentFile))
+        throw new GateError('Cursor assignment requires its canonical project directory');
       writeFileSync(assignmentFile, plan.argv.at(-1)!, { flag: 'wx', mode: 0o600 });
       bootstrap = recordVersion(assignmentFile);
       const stagedVersion = recordVersion(recordFile);
-      receipt = { file, fd: openSync(file, 'wx+', 0o600), beforeSpawn() {
-        publishOwned({ argv: nativeArgv, nativeBootstrap: bootstrap, nativeCommand: persistedCommand, nativeCreationPending: pending }, stagedVersion);
-        creationIssued = true;
-      } };
-      acceptSession = async observed => {
+      receipt = {
+        file,
+        fd: openSync(file, 'wx+', 0o600),
+        beforeSpawn() {
+          publishOwned(
+            {
+              argv: nativeArgv,
+              nativeBootstrap: bootstrap,
+              nativeCommand: persistedCommand,
+              nativeCreationPending: pending,
+            },
+            stagedVersion,
+          );
+          creationIssued = true;
+        },
+      };
+      acceptSession = async (observed) => {
         // The pending hook observation and its participant generation are read under the same task lock.
-        const { version, current, owner } = locked(() => ({ version: recordVersion(recordFile), current: readSession(ref, env),
-          owner: taskExists(runtimeHome, runtimeTask) ? participantOf(readTask(runtimeHome, runtimeTask), runtimeAddress) : null }));
+        const { version, current, owner } = locked(() => ({
+          version: recordVersion(recordFile),
+          current: readSession(ref, env),
+          owner: taskExists(runtimeHome, runtimeTask)
+            ? participantOf(readTask(runtimeHome, runtimeTask), runtimeAddress)
+            : null,
+        }));
         const id = observed.chatId;
-        if (!id || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id) || previousChats.has(id)
-          || !observed.panePid || !current || current.chatId != null || !recordOf(current.nativeStartEvidence)
-          || current.nativeStartEvidence.harness !== 'cursor' || current.nativeStartEvidence.nativeId !== id) return false;
-        if (!isDeepStrictEqual(current.nativeCommand, persistedCommand) || !isDeepStrictEqual(current.nativeCreationPending, pending) || current.nativeCreationEvidence !== undefined) {
+        if (
+          !id ||
+          !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id) ||
+          previousChats.has(id) ||
+          !observed.panePid ||
+          !current ||
+          current.chatId != null ||
+          !recordOf(current.nativeStartEvidence) ||
+          current.nativeStartEvidence.harness !== 'cursor' ||
+          current.nativeStartEvidence.nativeId !== id
+        )
+          return false;
+        if (
+          !isDeepStrictEqual(current.nativeCommand, persistedCommand) ||
+          !isDeepStrictEqual(current.nativeCreationPending, pending) ||
+          current.nativeCreationEvidence !== undefined
+        ) {
           throw new GateError('Cursor native command or creator changed before active publication');
         }
-        if (owner?.metadata.sessionId && owner.metadata.sessionId !== id) throw new GateError('Cursor native creation/publication changed its exact owner generation');
+        if (owner?.metadata.sessionId && owner.metadata.sessionId !== id)
+          throw new GateError('Cursor native creation/publication changed its exact owner generation');
         const process = processIdentity(observed.panePid);
-        if (!process || !isDeepStrictEqual(current.nativeStartEvidence.process, process)
-          || await processExecutable(process) !== executable.file || !sameRecordVersion(launcher)
-          || !sameRecordVersion(executable) || !sameRecordVersion(bundle)) return false;
+        if (
+          !process ||
+          !isDeepStrictEqual(current.nativeStartEvidence.process, process) ||
+          (await processExecutable(process)) !== executable.file ||
+          !sameRecordVersion(launcher) ||
+          !sameRecordVersion(executable) ||
+          !sameRecordVersion(bundle)
+        )
+          return false;
         const file = path.join(storeDirectory, id, 'store.db');
         try {
           let walk = nativeRoot;
           for (const part of path.relative(nativeRoot, file).split(path.sep)) {
             walk = path.join(walk, part);
             const entry = lstatSync(walk);
-            if (entry.isSymbolicLink() || (globalThis.process.getuid && entry.uid !== globalThis.process.getuid()) || (entry.mode & 0o022) !== 0) return false;
+            if (
+              entry.isSymbolicLink() ||
+              (globalThis.process.getuid && entry.uid !== globalThis.process.getuid()) ||
+              (entry.mode & 0o022) !== 0
+            )
+              return false;
           }
           const database = lstatSync(file);
           if (!database.isFile() || database.size < 16 || realpathSync(file) !== file) return false;
@@ -823,35 +1118,99 @@ async function spawn(plan: LibLaunchPlan, {
             const opened = fstatSync(fd);
             if (opened.dev !== database.dev || opened.ino !== database.ino) return false;
             const header = Buffer.alloc(16);
-            if (readSync(fd, header, 0, 16, 0) !== 16 || header.toString('binary') !== 'SQLite format 3\0') return false;
-          } finally { closeSync(fd); }
-          if (!await processHasOpenFile(process, file) || processState(process) !== 'alive') return false;
+            if (readSync(fd, header, 0, 16, 0) !== 16 || header.toString('binary') !== 'SQLite format 3\0')
+              return false;
+          } finally {
+            closeSync(fd);
+          }
+          if (!(await processHasOpenFile(process, file)) || processState(process) !== 'alive') return false;
           return locked(() => {
-            const publicationVersion = recordVersion(recordFile), latest = readSession(ref, env);
-            const latestOwner = taskExists(runtimeHome, runtimeTask) ? participantOf(readTask(runtimeHome, runtimeTask), runtimeAddress) : null;
+            const publicationVersion = recordVersion(recordFile),
+              latest = readSession(ref, env);
+            const latestOwner = taskExists(runtimeHome, runtimeTask)
+              ? participantOf(readTask(runtimeHome, runtimeTask), runtimeAddress)
+              : null;
             // A completed turn changes only these observational fields; every admission/owner field stays fenced.
-            if (!latest || !isDeepStrictEqual({ ...current, turns: undefined, last: undefined }, { ...latest, turns: undefined, last: undefined })
-              || !!owner !== !!latestOwner || owner?.id !== latestOwner?.id || owner?.metadata.sessionId !== latestOwner?.metadata.sessionId
-              || owner?.metadata.nativeLaunchId !== latestOwner?.metadata.nativeLaunchId) {
+            if (
+              !latest ||
+              !isDeepStrictEqual(
+                { ...current, turns: undefined, last: undefined },
+                { ...latest, turns: undefined, last: undefined },
+              ) ||
+              !!owner !== !!latestOwner ||
+              owner?.id !== latestOwner?.id ||
+              owner?.metadata.sessionId !== latestOwner?.metadata.sessionId ||
+              owner?.metadata.nativeLaunchId !== latestOwner?.metadata.nativeLaunchId
+            ) {
               throw new GateError('Cursor native creation/publication changed its exact owner generation');
             }
             let walk = nativeRoot;
             for (const part of path.relative(nativeRoot, file).split(path.sep)) {
               walk = path.join(walk, part);
               const entry = lstatSync(walk);
-              if (entry.isSymbolicLink() || (globalThis.process.getuid && entry.uid !== globalThis.process.getuid()) || (entry.mode & 0o022) !== 0) return false;
+              if (
+                entry.isSymbolicLink() ||
+                (globalThis.process.getuid && entry.uid !== globalThis.process.getuid()) ||
+                (entry.mode & 0o022) !== 0
+              )
+                return false;
             }
             const latestDatabase = lstatSync(file);
-            if (!latestDatabase.isFile() || latestDatabase.dev !== database.dev || latestDatabase.ino !== database.ino
-              || latestDatabase.size < 16 || realpathSync(file) !== file || processState(process) !== 'alive'
-              || !sameRecordVersion(launcher) || !sameRecordVersion(executable) || !sameRecordVersion(bundle)) return false;
+            if (
+              !latestDatabase.isFile() ||
+              latestDatabase.dev !== database.dev ||
+              latestDatabase.ino !== database.ino ||
+              latestDatabase.size < 16 ||
+              realpathSync(file) !== file ||
+              processState(process) !== 'alive' ||
+              !sameRecordVersion(launcher) ||
+              !sameRecordVersion(executable) ||
+              !sameRecordVersion(bundle)
+            )
+              return false;
             const pane = findSession(observed.name, { env });
-            if (persistStartedName(receipt!.fd) !== observed.name || !pane?.managed || pane.chatId !== id || pane.panePid !== process.pid || pane.hash !== observed.hash || pane.created !== observed.created) return false;
-            publishOwned({ chatId: id, boundAt: new Date().toISOString(), sessionName: pane.name, panePid: pane.panePid, workspaceHash: pane.hash, nativeCreationPending: undefined,
-              nativeCreationEvidence: { kind: 'cursor-persist', launchId, nonce: pending!.nonce, sessionName: pane.name, nativeId: id, cwd: nativeCwd, launcher },
-              nativeAdmission: { harness: 'cursor', nativeStore: file, nativeId: id, process },
-              nativeAdmissionEvidence: { kind: 'cursor-persist', method: 'persist', source: 'sessionStart', nativeStore: file, nativeId: id,
-                process, executable, launcher, bundle }, nativeAdmissionUnknown: undefined }, publicationVersion);
+            if (
+              persistStartedName(receipt!.fd) !== observed.name ||
+              !pane?.managed ||
+              pane.chatId !== id ||
+              pane.panePid !== process.pid ||
+              pane.hash !== observed.hash ||
+              pane.created !== observed.created
+            )
+              return false;
+            publishOwned(
+              {
+                chatId: id,
+                boundAt: new Date().toISOString(),
+                sessionName: pane.name,
+                panePid: pane.panePid,
+                workspaceHash: pane.hash,
+                nativeCreationPending: undefined,
+                nativeCreationEvidence: {
+                  kind: 'cursor-persist',
+                  launchId,
+                  nonce: pending!.nonce,
+                  sessionName: pane.name,
+                  nativeId: id,
+                  cwd: nativeCwd,
+                  launcher,
+                },
+                nativeAdmission: { harness: 'cursor', nativeStore: file, nativeId: id, process },
+                nativeAdmissionEvidence: {
+                  kind: 'cursor-persist',
+                  method: 'persist',
+                  source: 'sessionStart',
+                  nativeStore: file,
+                  nativeId: id,
+                  process,
+                  executable,
+                  launcher,
+                  bundle,
+                },
+                nativeAdmissionUnknown: undefined,
+              },
+              publicationVersion,
+            );
             nativeId = id;
             return true;
           });
@@ -876,60 +1235,120 @@ async function spawn(plan: LibLaunchPlan, {
       // The `awaitOptions` wait form is one contract — `{tries, delayMs}`: the seam comes from the
       // caller, and a second form of our own would silently ignore a foreign one.
       ...(awaitOptions ?? {}),
-      acceptSession, receipt,
+      acceptSession,
+      receipt,
     });
     const observed = lifted.session;
     const publishNativeObservation = () => {
       const version = recordVersion(sessionFile(ref, env));
       const current = readSession(ref, env);
-      if (current?.ref !== ref || current.home !== runtimeHome || current.task !== runtimeTask || current.address !== runtimeAddress
-        || current.launchId !== launchId) {
+      if (
+        current?.ref !== ref ||
+        current.home !== runtimeHome ||
+        current.task !== runtimeTask ||
+        current.address !== runtimeAddress ||
+        current.launchId !== launchId
+      ) {
         throw new GateError(`Cursor launch ${ref} changed ownership before native publication`);
       }
       const publishObservation = (patch: Partial<CursorSessionRecord>) => {
-        if (!sameRecordVersion(version)) throw new GateError(`Cursor launch ${ref} record changed before native observation publication`);
+        if (!sameRecordVersion(version))
+          throw new GateError(`Cursor launch ${ref} record changed before native observation publication`);
         writeSession({ ...current, ...patch }, env);
       };
       if (observed) {
         if (plan.service && (!nativeId || current.chatId !== nativeId || observed.chatId !== nativeId)) {
-          throw lifted!.failure ?? new GateError(`Cursor launch ${ref} did not confirm its observed chat through the owned native hook`);
+          throw (
+            lifted!.failure ??
+            new GateError(`Cursor launch ${ref} did not confirm its observed chat through the owned native hook`)
+          );
         }
-        publishObservation({ sessionName: observed.name, chatId: observed.chatId, panePid: observed.panePid,
-          workspaceHash: observed.hash, launchPane: lifted!.launchPane,
-          ...(!current.nativeAdmission ? { nativeAdmissionUnknown: { harness: 'cursor', nativeId: observed.chatId,
-            reason: 'persist observation does not establish the native account store or captured process birth' } } : {}) });
+        publishObservation({
+          sessionName: observed.name,
+          chatId: observed.chatId,
+          panePid: observed.panePid,
+          workspaceHash: observed.hash,
+          launchPane: lifted!.launchPane,
+          ...(!current.nativeAdmission
+            ? {
+                nativeAdmissionUnknown: {
+                  harness: 'cursor',
+                  nativeId: observed.chatId,
+                  reason: 'persist observation does not establish the native account store or captured process birth',
+                },
+              }
+            : {}),
+        });
       } else publishObservation({ launchPane: lifted!.launchPane });
     };
-    if (taskExists(runtimeHome, runtimeTask)) withTaskLock(runtimeHome, runtimeTask, publishNativeObservation); else publishNativeObservation();
-    if (!lifted.ok) throw lifted.failure ?? new GateError(`${bin}: persist session did not lift (${lifted.error}) — nothing to lift ${who} with.${launchFailNote}${deadNote}`);
+    if (taskExists(runtimeHome, runtimeTask)) withTaskLock(runtimeHome, runtimeTask, publishNativeObservation);
+    else publishNativeObservation();
+    if (!lifted.ok)
+      throw (
+        lifted.failure ??
+        new GateError(
+          `${bin}: persist session did not lift (${lifted.error}) — nothing to lift ${who} with.${launchFailNote}${deadNote}`,
+        )
+      );
     const { name, chatId } = observed!;
     persist(name, 'alive', chatId);
     if (plan.service) {
       if (!chatId) throw new GateError('Cursor did not name the actual native chat id for its shared HTTP client');
       await plan.service.realize(chatId);
       const client = readPrivate(plan.service.credentialFile);
-      admitted = recordOf(client) && recordOf(client.nativeBinding) && client.nativeBinding.kind === 'cursor'
-        && client.nativeBinding.state === 'bound' && client.nativeBinding.sessionId === chatId;
-      if (!admitted) throw new GateError('Cursor owned native client is still pending; no replacement credential or spawn is permitted');
+      admitted =
+        recordOf(client) &&
+        recordOf(client.nativeBinding) &&
+        client.nativeBinding.kind === 'cursor' &&
+        client.nativeBinding.state === 'bound' &&
+        client.nativeBinding.sessionId === chatId;
+      if (!admitted)
+        throw new GateError(
+          'Cursor owned native client is still pending; no replacement credential or spawn is permitted',
+        );
     }
     return { output: `persist session ${name} · chat ${chatId}`, session: name, seen: lifted };
   } catch (error) {
-    const owned = { sessionId: plan.service ? nativeId : lifted?.session?.chatId ?? null,
-      session: !plan.service || nativeId ? lifted?.session?.name ?? null : null };
+    const owned = {
+      sessionId: plan.service ? nativeId : (lifted?.session?.chatId ?? null),
+      session: !plan.service || nativeId ? (lifted?.session?.name ?? null) : null,
+    };
     return revokeFailedPointerLaunch(plan, error, owned, undo, async () => {
-      if (plan.service && creationIssued && !admitted) throw new GateError(`Cursor native creation/admission is unresolved; retained primary record and owned pane: ${recordFile}`);
+      if (plan.service && creationIssued && !admitted)
+        throw new GateError(
+          `Cursor native creation/admission is unresolved; retained primary record and owned pane: ${recordFile}`,
+        );
       const participantState = () => {
-        const p = taskExists(runtimeHome, runtimeTask) ? participantOf(readTask(runtimeHome, runtimeTask), runtimeAddress) : null;
-        return [p?.harness, p?.sessionRef, p?.metadata.sessionRecord, p?.metadata.nativeLaunchId, p?.metadata.sessionId];
+        const p = taskExists(runtimeHome, runtimeTask)
+          ? participantOf(readTask(runtimeHome, runtimeTask), runtimeAddress)
+          : null;
+        return [
+          p?.harness,
+          p?.sessionRef,
+          p?.metadata.sessionRecord,
+          p?.metadata.nativeLaunchId,
+          p?.metadata.sessionId,
+        ];
       };
       const { current, version, participant } = locked(() => {
-        const version = recordVersion(sessionFile(ref, env)), current = readSession(ref, env);
+        const version = recordVersion(sessionFile(ref, env)),
+          current = readSession(ref, env);
         const participant = participantState();
         const retired = undo(owned, 'check');
-        if (current?.ref !== ref || current.home !== runtimeHome || current.task !== runtimeTask || current.address !== runtimeAddress
-          || current.launchId !== launchId || !sameRecordVersion(version)
-          || (plan.service && taskExists(runtimeHome, runtimeTask) && (participant[0] !== CURSOR || participant[1] !== ref
-            || (!retired && participant[2] !== sessionFile(ref, env))))) throw new GateError(`Cursor launch ${ref} changed ownership before cleanup`);
+        if (
+          current?.ref !== ref ||
+          current.home !== runtimeHome ||
+          current.task !== runtimeTask ||
+          current.address !== runtimeAddress ||
+          current.launchId !== launchId ||
+          !sameRecordVersion(version) ||
+          (plan.service &&
+            taskExists(runtimeHome, runtimeTask) &&
+            (participant[0] !== CURSOR ||
+              participant[1] !== ref ||
+              (!retired && participant[2] !== sessionFile(ref, env))))
+        )
+          throw new GateError(`Cursor launch ${ref} changed ownership before cleanup`);
         return { current, version, participant };
       });
       if (lifted?.paneStarted) {
@@ -939,8 +1358,13 @@ async function spawn(plan: LibLaunchPlan, {
         }
         const fresh = readTmuxSessions({ server: current.tmuxServer || CURSOR_TMUX_SERVER, env });
         if (fresh.missing) throw new GateError(fresh.missing);
-        const native = fresh.sessions!.find(session => session.name === current.sessionName);
-        if (native && (native.chatId !== current.chatId || native.panePid !== current.panePid || native.hash !== current.workspaceHash)) {
+        const native = fresh.sessions!.find((session) => session.name === current.sessionName);
+        if (
+          native &&
+          (native.chatId !== current.chatId ||
+            native.panePid !== current.panePid ||
+            native.hash !== current.workspaceHash)
+        ) {
           throw new GateError(`Cursor launch ${ref} native identity changed; no cleanup issued`);
         }
         if (native) {
@@ -951,8 +1375,10 @@ async function spawn(plan: LibLaunchPlan, {
           }
         }
         const after = readTmuxSessions({ server: current.tmuxServer || CURSOR_TMUX_SERVER, env });
-        if (after.missing || after.sessions!.some(session => session.name === current.sessionName)) {
-          throw new GateError(`Cursor launch ${ref} native exit is unknown: ${after.missing ?? 'session still present'}`);
+        if (after.missing || after.sessions!.some((session) => session.name === current.sessionName)) {
+          throw new GateError(
+            `Cursor launch ${ref} native exit is unknown: ${after.missing ?? 'session still present'}`,
+          );
         }
       }
       locked(() => {
@@ -965,7 +1391,10 @@ async function spawn(plan: LibLaunchPlan, {
       plan.liveSeat?.stopped();
     });
   } finally {
-    if (receipt) { closeSync(receipt.fd); rmSync(receipt.file, { force: true }); }
+    if (receipt) {
+      closeSync(receipt.fd);
+      rmSync(receipt.file, { force: true });
+    }
     if (!creationIssued && bootstrap && sameRecordVersion(bootstrap)) rmSync(bootstrap.file);
   }
 }
@@ -1021,7 +1450,10 @@ export function mcpDenyTools(tools: readonly HostMcpTool[]): string[] {
 }
 
 // Enable only a delivered server that a deny token names. Home MCP names are not an input.
-export function classifiedDeliveredServers(servers: object | null | undefined, deny: readonly unknown[] | null | undefined): string[] {
+export function classifiedDeliveredServers(
+  servers: object | null | undefined,
+  deny: readonly unknown[] | null | undefined,
+): string[] {
   const delivered = new Set(Object.keys(servers ?? {}).filter((name) => name && name !== PROMPTOBUS_SERVER));
   const found: string[] = [];
   for (const entry of deny ?? []) {
@@ -1034,11 +1466,17 @@ export function classifiedDeliveredServers(servers: object | null | undefined, d
 }
 
 // Same name in the delivered fragment and the home file. The project entry is not removed.
-export function classifiedHomeCollisionRefusal(servers: object | null | undefined, deny: readonly unknown[] | null | undefined, shadowed: readonly string[]): string | null {
+export function classifiedHomeCollisionRefusal(
+  servers: object | null | undefined,
+  deny: readonly unknown[] | null | undefined,
+  shadowed: readonly string[],
+): string | null {
   const hit = classifiedDeliveredServers(servers, deny).filter((name) => shadowed.includes(name));
   if (!hit.length) return null;
-  return `Cursor classified host MCP server ${hit.join(', ')} matches a home MCP server of the same name. `
-    + 'The lift is not started; the project entry stays, the home file is not changed, and the server is not enabled.';
+  return (
+    `Cursor classified host MCP server ${hit.join(', ')} matches a home MCP server of the same name. ` +
+    'The lift is not started; the project entry stays, the home file is not changed, and the server is not enabled.'
+  );
 }
 
 function measuredDenyVersion(version: string | null): boolean {
@@ -1052,20 +1490,25 @@ function nativeConfigRoot(env: NodeJS.ProcessEnv): string | null {
   return null;
 }
 
-const NATIVE_MCP_UNREADABLE = 'Cursor classified host MCP lift cannot read the native MCP configuration. '
-  + 'The lift is not started, and that file is not changed.';
+const NATIVE_MCP_UNREADABLE =
+  'Cursor classified host MCP lift cannot read the native MCP configuration. ' +
+  'The lift is not started, and that file is not changed.';
 
 // ENOENT is an empty native set. Malformed or unreadable refuses; this read never writes the file.
 function nativeMcpServerNames(env: NodeJS.ProcessEnv): { names: string[] } | { refusal: string } {
   const nativeRoot = nativeConfigRoot(env);
   if (!nativeRoot || !path.isAbsolute(nativeRoot)) {
-    return { refusal: 'Cursor classified host MCP lift requires an absolute native configuration root. The lift is not started.' };
+    return {
+      refusal:
+        'Cursor classified host MCP lift requires an absolute native configuration root. The lift is not started.',
+    };
   }
   let text: string;
   try {
     text = readFileSync(path.join(nativeRoot, 'mcp.json'), 'utf8');
   } catch (error) {
-    const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : '';
+    const code =
+      error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : '';
     if (code === 'ENOENT') return { names: [] };
     return { refusal: NATIVE_MCP_UNREADABLE };
   }
@@ -1095,18 +1538,25 @@ export function cursorHostMcpLiftRefusal(
   if ('refusal' in native) return native.refusal;
   const collision = classifiedHomeCollisionRefusal(servers, deny, native.names);
   if (collision) return collision;
-  const reported = typeof tool?.version === 'string' && tool.version.trim()
-    ? tool.version.trim()
-    : tool?.bin ? cursorVersion(tool.bin, env) : null;
+  const reported =
+    typeof tool?.version === 'string' && tool.version.trim()
+      ? tool.version.trim()
+      : tool?.bin
+        ? cursorVersion(tool.bin, env)
+        : null;
   if (measuredDenyVersion(reported)) return null;
-  return `Cursor pointwise enable of a classified host MCP server is measured only on ${CURSOR_TOOL} ${MCP_DENY_MEASURED_VERSIONS.join(' and ')}; `
-    + `this binary reported ${reported ?? 'no version'}. The lift is not started.`;
+  return (
+    `Cursor pointwise enable of a classified host MCP server is measured only on ${CURSOR_TOOL} ${MCP_DENY_MEASURED_VERSIONS.join(' and ')}; ` +
+    `this binary reported ${reported ?? 'no version'}. The lift is not started.`
+  );
 }
 
-const REUSE_CHANGED = 'Cursor reviewer reuse refuses a changed external MCP classification. '
-  + 'Stop the reviewer and start a new lift before sending a diff.';
-const REUSE_UNKNOWN = 'Cursor reviewer reuse refuses an unreadable external MCP classification. '
-  + 'Stop the reviewer and start a new lift before sending a diff.';
+const REUSE_CHANGED =
+  'Cursor reviewer reuse refuses a changed external MCP classification. ' +
+  'Stop the reviewer and start a new lift before sending a diff.';
+const REUSE_UNKNOWN =
+  'Cursor reviewer reuse refuses an unreadable external MCP classification. ' +
+  'Stop the reviewer and start a new lift before sending a diff.';
 
 function strictMcpPairs(deny: readonly unknown[] | null | undefined): string[] | null {
   const pairs: string[] = [];
@@ -1120,7 +1570,9 @@ function strictMcpPairs(deny: readonly unknown[] | null | undefined): string[] |
 }
 
 function externalServerNames(servers: object): string[] {
-  return Object.getOwnPropertyNames(servers).filter((name) => name !== PROMPTOBUS_SERVER).sort();
+  return Object.getOwnPropertyNames(servers)
+    .filter((name) => name !== PROMPTOBUS_SERVER)
+    .sort();
 }
 
 function readLaunchJson(file: string): { status: 'absent' } | { status: 'bad' } | { status: 'ok'; value: unknown } {
@@ -1128,7 +1580,8 @@ function readLaunchJson(file: string): { status: 'absent' } | { status: 'bad' } 
   try {
     text = readFileSync(file, 'utf8');
   } catch (error) {
-    const code = error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : '';
+    const code =
+      error && typeof error === 'object' && 'code' in error ? String((error as { code?: unknown }).code) : '';
     return code === 'ENOENT' ? { status: 'absent' } : { status: 'bad' };
   }
   try {
@@ -1178,7 +1631,13 @@ function approveOwnServer(bin: string, dir: string, env: NodeJS.ProcessEnv, serv
     const result = run(bin, ['mcp', 'enable', name], { cwd: dir, env, encoding: 'utf8' });
     if (!check || (!result.error && !result.signal && result.status === 0)) continue;
     const timedOut = result.error && 'code' in result.error && result.error.code === 'ETIMEDOUT';
-    const why = timedOut ? 'timed out' : result.error ? result.error.message : result.signal ? `signal ${result.signal}` : `exit ${result.status}`;
+    const why = timedOut
+      ? 'timed out'
+      : result.error
+        ? result.error.message
+        : result.signal
+          ? `signal ${result.signal}`
+          : `exit ${result.status}`;
     throw new GateError(`Cursor mcp enable ${name} failed (${why}); the lift is not started.`);
   }
 }
@@ -1194,23 +1653,47 @@ async function stop(ref: string, waitOptions: Parameters<typeof stopSession>[1] 
   if (!record) return { ok: true, stopped: false, note: `no session «${ref}» in the Cursor registry` };
   const id = record.sessionName ?? record.chatId ?? ref;
   const changed = () => !revision || sessionRevision(ref) !== revision;
-  if (changed()) return { ok: false, stopped: false, note: `persist session ${id} registry revision changed; record retained` };
-  const done = await stopSession(record, { bin: liveBin(record.bin, waitOptions ?? {}), ...(waitOptions ?? {}),
-    timeoutMs: Math.max(0, deadline - Date.now()) });
-  if (changed()) return { ok: false, stopped: false, note: `persist session ${id} registry revision changed during Stop; record retained` };
-  if (done.missing) return { ok: false, stopped: false, note: `${done.missing} — persist session ${id} was not stopped` };
+  if (changed())
+    return { ok: false, stopped: false, note: `persist session ${id} registry revision changed; record retained` };
+  const done = await stopSession(record, {
+    bin: liveBin(record.bin, waitOptions ?? {}),
+    ...(waitOptions ?? {}),
+    timeoutMs: Math.max(0, deadline - Date.now()),
+  });
+  if (changed())
+    return {
+      ok: false,
+      stopped: false,
+      note: `persist session ${id} registry revision changed during Stop; record retained`,
+    };
+  if (done.missing)
+    return { ok: false, stopped: false, note: `${done.missing} — persist session ${id} was not stopped` };
   const reaped = [
     done.kids.length ? `reaped tool children: ${done.kids.length}` : null,
     done.orphans.length ? `reaped orphans: ${done.orphans.length}` : null,
-  ].filter(Boolean).join(', ');
+  ]
+    .filter(Boolean)
+    .join(', ');
   const tail = reaped ? `, ${reaped}` : '';
-  if (Date.now() >= deadline) return { ok: false, stopped: false, note: `persist session ${id} final absence deadline elapsed; record retained` };
-  const after = await readTmuxSessionsAsync({ server: record.tmuxServer || CURSOR_TMUX_SERVER, env: waitOptions?.env,
-    timeoutMs: Math.max(0, deadline - Date.now()), deadlineAt: deadline });
-  if (changed()) return { ok: false, stopped: false, note: `persist session ${id} registry revision changed during Stop; record retained` };
-  if (Date.now() >= deadline) return { ok: false, stopped: false, note: `persist session ${id} final absence deadline elapsed; record retained` };
-  if (after.sessions === null) return { ok: false, stopped: false, note: `${after.missing} — persist session ${id} Stop unconfirmed` };
-  if (after.sessions.some(session => session.name === record.sessionName)) {
+  if (Date.now() >= deadline)
+    return { ok: false, stopped: false, note: `persist session ${id} final absence deadline elapsed; record retained` };
+  const after = await readTmuxSessionsAsync({
+    server: record.tmuxServer || CURSOR_TMUX_SERVER,
+    env: waitOptions?.env,
+    timeoutMs: Math.max(0, deadline - Date.now()),
+    deadlineAt: deadline,
+  });
+  if (changed())
+    return {
+      ok: false,
+      stopped: false,
+      note: `persist session ${id} registry revision changed during Stop; record retained`,
+    };
+  if (Date.now() >= deadline)
+    return { ok: false, stopped: false, note: `persist session ${id} final absence deadline elapsed; record retained` };
+  if (after.sessions === null)
+    return { ok: false, stopped: false, note: `${after.missing} — persist session ${id} Stop unconfirmed` };
+  if (after.sessions.some((session) => session.name === record.sessionName)) {
     // Stop ran with nothing to confirm it. The record is not dropped: directory cleanup follows
     // this outcome, and the session must not be declared stopped.
     return {
@@ -1221,15 +1704,26 @@ async function stop(ref: string, waitOptions: Parameters<typeof stopSession>[1] 
     };
   }
   const current = readSession(ref);
-  if (!current || current.sessionName !== record.sessionName || current.chatId !== record.chatId
-    || current.panePid !== record.panePid || current.workspaceHash !== record.workspaceHash || current.launchId !== record.launchId) {
-    return { ok: false, stopped: false, note: `persist session ${id} registry identity changed during Stop; record retained` };
+  if (
+    !current ||
+    current.sessionName !== record.sessionName ||
+    current.chatId !== record.chatId ||
+    current.panePid !== record.panePid ||
+    current.workspaceHash !== record.workspaceHash ||
+    current.launchId !== record.launchId
+  ) {
+    return {
+      ok: false,
+      stopped: false,
+      note: `persist session ${id} registry identity changed during Stop; record retained`,
+    };
   }
   dropSession(ref);
   return {
     ok: true,
     stopped: true,
-    note: done.stopped ? `persist session ${id} stopped, record dropped${tail}`
+    note: done.stopped
+      ? `persist session ${id} stopped, record dropped${tail}`
       : `session ${id} closed — the persist session was already gone, record dropped${tail}`,
   };
 }

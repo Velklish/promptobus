@@ -52,9 +52,17 @@ const FOUR_REG = bus.registryOf(FOUR_HOST);
 
 test('the governance roles are the closed set the package fixes, and each has its address shape', () => {
   const governance = SHIPPED.entries.filter((e) => e.layer === 'governance');
-  assert.deepEqual(governance.map((e) => [e.name, e.slug]), [
-    ['orchestrator', false], ['teamlead', true], ['root', true], ['peer', true], ['reporter', false], ['user', false],
-  ]);
+  assert.deepEqual(
+    governance.map((e) => [e.name, e.slug]),
+    [
+      ['orchestrator', false],
+      ['teamlead', true],
+      ['root', true],
+      ['peer', true],
+      ['reporter', false],
+      ['user', false],
+    ],
+  );
   for (const e of governance) {
     assert.deepEqual(
       [e.kind, e.deny, e.hostDenyRole, e.floor, e.catalogRole, e.routed, e.lift],
@@ -64,9 +72,10 @@ test('the governance roles are the closed set the package fixes, and each has it
   }
 });
 
-test('the shipped pipeline is today\'s three roles, stems, deny lists and floors', () => {
+test("the shipped pipeline is today's three roles, stems, deny lists and floors", () => {
   assert.deepEqual([...bus.STEP_KINDS], ['edits-tree', 'reads-diff', 'writes-main-tree']);
-  const steps = SHIPPED.entries.filter((e) => e.layer === 'step')
+  const steps = SHIPPED.entries
+    .filter((e) => e.layer === 'step')
     .map((e) => [e.name, e.kind, e.stem, e.deny, e.hostDenyRole, e.floor, e.catalogRole, e.routed, e.lift]);
   assert.deepEqual(steps, [
     ['worker', 'edits-tree', 'slug', 'none', null, 5, 'worker', true, 'worker'],
@@ -85,12 +94,16 @@ test('no role word is spelled as a literal in lib/, src/ or scripts/ outside the
   const LITERAL = /(['"`])(?:worker|reviewer|approver):?\1|\b(?:worker|reviewer|approver):<slug>/;
   const hits = [];
   for (const rel of files.filter((f) => f !== 'src/registry.ts')) {
-    readFileSync(path.join(ROOT, rel), 'utf8').split('\n').forEach((line, i) => {
-      if (LITERAL.test(line)) hits.push(`${rel}:${i + 1}: ${line.trim()}`);
-    });
+    readFileSync(path.join(ROOT, rel), 'utf8')
+      .split('\n')
+      .forEach((line, i) => {
+        if (LITERAL.test(line)) hits.push(`${rel}:${i + 1}: ${line.trim()}`);
+      });
   }
-  assert.ok(files.includes('lib/store.ts') && files.includes('src/protocol.ts')
-    && files.includes('scripts/live-mixed.mjs'), 'the walk read lib/, src/ and scripts/');
+  assert.ok(
+    files.includes('lib/store.ts') && files.includes('src/protocol.ts') && files.includes('scripts/live-mixed.mjs'),
+    'the walk read lib/, src/ and scripts/',
+  );
   assert.deepEqual(hits, [], 'surfaces that keep their own copy of a role word');
 });
 
@@ -107,8 +120,11 @@ test('catalog role enums agree with the shipped registry and record addresses ha
     'decision role enum': readJson('model-routing/decision.schema.json').properties.role.enum,
   };
   for (const [name, value] of Object.entries(surfaces)) assert.deepEqual([...value], roles, name);
-  assert.deepEqual(readJson('model-routing/telemetry.schema.json').properties.role.enum,
-    [...roles, 'teamlead', 'orchestrator'], 'telemetry roles include the two measured orchestration roles');
+  assert.deepEqual(
+    readJson('model-routing/telemetry.schema.json').properties.role.enum,
+    [...roles, 'teamlead', 'orchestrator'],
+    'telemetry roles include the two measured orchestration roles',
+  );
   const floors = Object.fromEntries(roles.map((role) => [role, bus.defaultFloor(SHIPPED, role)]));
   assert.deepEqual(overlay.examples.find((e) => e.qualityFloor)?.qualityFloor, floors, 'overlay example qualityFloor');
   const pattern = '^(orchestrator|[a-z][a-z0-9-]*:[a-z0-9][a-z0-9-]*)$';
@@ -130,11 +146,15 @@ test('the shipped texts print the shipped list, byte for byte', () => {
   assert.ok(helpText(PLAIN).includes('[--role <worker|reviewer|approver|step-name>]'));
   assert.deepEqual([...catalog.ROUTED_ROLES], bus.routedCatalogRoles(SHIPPED));
   assert.deepEqual({ ...catalog.DEFAULT_POLICY.qualityFloor }, { worker: 5, reviewer: 9, approver: 7 });
-  assert.throws(() => bus.addrDir('boss'), (e) => e.message.endsWith(list));
+  assert.throws(
+    () => bus.addrDir('boss'),
+    (e) => e.message.endsWith(list),
+  );
 });
 
 test('the door refuses a name a declaration may not use, and never touches the registry it was given', () => {
-  const refused = (name, kind) => assert.throws(() => bus.withSteps(SHIPPED, [{ name, kind }]), Error, `${name} ${kind}`);
+  const refused = (name, kind) =>
+    assert.throws(() => bus.withSteps(SHIPPED, [{ name, kind }]), Error, `${name} ${kind}`);
   refused('Security', 'reads-diff');
   refused('9lives', 'reads-diff');
   refused('security', 'reviews');
@@ -145,15 +165,23 @@ test('the door refuses a name a declaration may not use, and never touches the r
   refused('reviewer-two', 'reads-diff');
   refused('peer-review', 'reads-diff');
   refused('worker-foo', 'edits-tree');
-  assert.throws(() => bus.withSteps(SHIPPED, [{ name: 'worker-foo', kind: 'edits-tree' }]),
-    /worker-foo:x and worker:foo-x would share one participant id/);
+  assert.throws(
+    () => bus.withSteps(SHIPPED, [{ name: 'worker-foo', kind: 'edits-tree' }]),
+    /worker-foo:x and worker:foo-x would share one participant id/,
+  );
   for (const reg of [SHIPPED, REG]) {
-    assert.ok(!(bus.admitsAddress(reg, 'worker-foo:x') && bus.admitsAddress(reg, 'worker:foo-x')),
-      'one registry never admits two addresses with one participant id');
+    assert.ok(
+      !(bus.admitsAddress(reg, 'worker-foo:x') && bus.admitsAddress(reg, 'worker:foo-x')),
+      'one registry never admits two addresses with one participant id',
+    );
     const slugged = reg.entries.filter((e) => e.slug).map((e) => e.name);
-    for (const x of slugged) for (const y of slugged) assert.ok(x === y || !y.startsWith(`${x}-`), `${y} overlaps ${x}`);
+    for (const x of slugged)
+      for (const y of slugged) assert.ok(x === y || !y.startsWith(`${x}-`), `${y} overlaps ${x}`);
   }
-  assert.equal(bus.withSteps(SHIPPED, [{ name: 'reviewer', kind: 'reads-diff' }]).entries.length, SHIPPED.entries.length);
+  assert.equal(
+    bus.withSteps(SHIPPED, [{ name: 'reviewer', kind: 'reads-diff' }]).entries.length,
+    SHIPPED.entries.length,
+  );
   assert.equal(SHIPPED.entries.length, 9, 'the shipped value is unchanged by every call above');
 });
 
@@ -167,7 +195,17 @@ test('a host that declares no pipeline, or no host, answers the shipped registry
     const model = SHIPPED.entries.find((m) => m.layer === 'step' && m.kind === kind);
     assert.deepEqual(
       [e.kind, e.slug, e.stem, e.deny, e.hostDenyRole, e.floor, e.catalogRole, e.routed, e.lift],
-      [kind, true, name === 'worker' ? 'slug' : 'prefixed', model.deny, model.hostDenyRole, model.floor, model.catalogRole, model.routed, model.lift],
+      [
+        kind,
+        true,
+        name === 'worker' ? 'slug' : 'prefixed',
+        model.deny,
+        model.hostDenyRole,
+        model.floor,
+        model.catalogRole,
+        model.routed,
+        model.lift,
+      ],
       name,
     );
   }
@@ -187,10 +225,15 @@ test('the grammar admits every entry of any registry without an edit, and the re
     const active = e.layer !== 'step' || STEPS.some((step) => step.name === e.name);
     assert.equal(bus.admitsAddress(REG, address), active, `${address} admission follows the active pipeline`);
   }
-  assert.ok(bus.isAddress('boss:x') && !bus.admitsAddress(REG, 'boss:x'), 'an undeclared step parses and is not admitted');
+  assert.ok(
+    bus.isAddress('boss:x') && !bus.admitsAddress(REG, 'boss:x'),
+    'an undeclared step parses and is not admitted',
+  );
   assert.ok(!bus.admitsAddress(SHIPPED, 'security:x'), 'a declared step is unknown to the shipped registry');
-  assert.ok(!bus.isAddress('boss') && !bus.isAddress('user:x') && !bus.isAddress('orchestrator:x'),
-    'a bare stranger and a slug on a slugless name stay refused by the grammar');
+  assert.ok(
+    !bus.isAddress('boss') && !bus.isAddress('user:x') && !bus.isAddress('orchestrator:x'),
+    'a bare stranger and a slug on a slugless name stay refused by the grammar',
+  );
 });
 
 test('every entry passes through the reserved worker names, the record write, the deny list, the floor and the lift words', () => {
@@ -215,15 +258,24 @@ test('every entry passes through the reserved worker names, the record write, th
     if (e.routed) assert.equal(catalog.DEFAULT_POLICY.qualityFloor[e.catalogRole], e.floor, `${e.name} floor`);
     assert.deepEqual(bus.liftWords(REG, e.name), e.lift ? { nom: e.lift, acc: `the ${e.lift}` } : null, e.name);
   }
-  assert.deepEqual(bus.liftWords(REG, 'security'), { nom: 'reviewer', acc: 'the reviewer' }, 'a step is announced with its kind\'s words');
-  assert.throws(() => store.participantRecord('security:x'), /invalid participant address "security:x" — expected orchestrator/);
+  assert.deepEqual(
+    bus.liftWords(REG, 'security'),
+    { nom: 'reviewer', acc: 'the reviewer' },
+    "a step is announced with its kind's words",
+  );
+  assert.throws(
+    () => store.participantRecord('security:x'),
+    /invalid participant address "security:x" — expected orchestrator/,
+  );
   assert.throws(() => store.participantRecord('boss:x', {}, REG), /invalid participant address/);
   for (const name of ['security', 'compliance', 'merge']) {
-    assert.throws(() => refuseParticipantPrefix(`${name}-x`, 'route', FOUR_REG),
-      new RegExp(`taken by the ${name}`));
+    assert.throws(() => refuseParticipantPrefix(`${name}-x`, 'route', FOUR_REG), new RegExp(`taken by the ${name}`));
   }
-  assert.equal(refuseParticipantPrefix('reviewer-x', 'route', FOUR_REG), 'reviewer-x',
-    'a shipped gate omitted by the declaration does not reserve an owner slug');
+  assert.equal(
+    refuseParticipantPrefix('reviewer-x', 'route', FOUR_REG),
+    'reviewer-x',
+    'a shipped gate omitted by the declaration does not reserve an owner slug',
+  );
 });
 
 test('spawn refuses a departed step prefix while its participant still owns the file stem', async () => {
@@ -232,8 +284,8 @@ test('spawn refuses a departed step prefix while its participant still owns the 
   const host = { ...hostOf(root), pipeline: () => FOUR_STEPS };
   const repo = path.join(root, 'repo');
   mkdirSync(repo, { recursive: true });
-  const git = (...args) => spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args],
-    { cwd: repo, encoding: 'utf8' });
+  const git = (...args) =>
+    spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: repo, encoding: 'utf8' });
   assert.equal(git('init', '-q', '-b', 'main').status, 0);
   writeFileSync(path.join(repo, 'base.txt'), 'base');
   assert.equal(git('add', '.').status, 0);
@@ -243,7 +295,9 @@ test('spawn refuses a departed step prefix while its participant still owns the 
   const home = host.promptobusHome();
   store.bus(home, { cli: '0.5.1' });
   const task = store.createTask(home, {
-    id: 'registry-spawn-collision-t20260926-120000', title: 'changed pipeline', owner: null,
+    id: 'registry-spawn-collision-t20260926-120000',
+    title: 'changed pipeline',
+    owner: null,
   });
   store.upsertParticipant(home, task.id, store.participantRecord('reviewer:x', {}, SHIPPED));
   const mcp = store.participantMcpPath(home, task.id, 'reviewer:x');
@@ -251,52 +305,79 @@ test('spawn refuses a departed step prefix while its participant still owns the 
   mkdirSync(path.dirname(mcp), { recursive: true });
   writeFileSync(mcp, 'old reviewer config');
   writeFileSync(settings, 'old reviewer settings');
-  await assert.rejects(() => spawn(host, {
-    repo: 'repo', brief, task: task.id, worker: 'reviewer-x',
-    tool: { ok: false, reason: 'fixture tool must not run' },
-  }), /owner step name "reviewer-x" shares workers\/reviewer-x\.mcp\.json with existing participant reviewer:x/);
+  await assert.rejects(
+    () =>
+      spawn(host, {
+        repo: 'repo',
+        brief,
+        task: task.id,
+        worker: 'reviewer-x',
+        tool: { ok: false, reason: 'fixture tool must not run' },
+      }),
+    /owner step name "reviewer-x" shares workers\/reviewer-x\.mcp\.json with existing participant reviewer:x/,
+  );
   assert.equal(readFileSync(mcp, 'utf8'), 'old reviewer config');
   assert.equal(readFileSync(settings, 'utf8'), 'old reviewer settings');
   assert.ok(!store.participantOf(store.readTask(home, task.id), 'worker:reviewer-x'));
-  const allowed = await capture(() => spawn(host, {
-    repo: 'repo', brief, task: task.id, worker: 'reviewer-y', dryRun: true,
-  }));
+  const allowed = await capture(() =>
+    spawn(host, {
+      repo: 'repo',
+      brief,
+      task: task.id,
+      worker: 'reviewer-y',
+      dryRun: true,
+    }),
+  );
   assert.match(allowed, /worker address: worker:reviewer-y/);
 
   const secondRepo = path.join(root, 'reviewer');
   assert.equal(spawnSync('git', ['init', '-q', '-b', 'main', secondRepo], { encoding: 'utf8' }).status, 0);
   store.upsertParticipant(home, task.id, store.participantRecord('worker:reviewer', { repo: 'other/repo' }, SHIPPED));
   store.upsertParticipant(home, task.id, store.participantRecord('reviewer:2', {}, SHIPPED));
-  await assert.rejects(() => spawn(host, {
-    repo: 'reviewer', brief, task: task.id,
-    tool: { ok: false, reason: 'fixture tool must not run' },
-  }), /owner step name "reviewer-2" shares workers\/reviewer-2\.mcp\.json with existing participant reviewer:2/);
+  await assert.rejects(
+    () =>
+      spawn(host, {
+        repo: 'reviewer',
+        brief,
+        task: task.id,
+        tool: { ok: false, reason: 'fixture tool must not run' },
+      }),
+    /owner step name "reviewer-2" shares workers\/reviewer-2\.mcp\.json with existing participant reviewer:2/,
+  );
 });
 
 test('a renamed owner checks the file stem of its declared address', () => {
-  const registry = bus.registryOf({ ...PLAIN, pipeline: () => [
-    { name: 'builder', kind: bus.EDITS_TREE }, ...FOUR_STEPS.slice(1),
-  ] });
+  const registry = bus.registryOf({
+    ...PLAIN,
+    pipeline: () => [{ name: 'builder', kind: bus.EDITS_TREE }, ...FOUR_STEPS.slice(1)],
+  });
   const participants = [store.participantRecord('worker:builder-x', {}, SHIPPED)];
-  assert.throws(() => refuseParticipantPrefix('x', 'route', registry, participants,
-    (slug) => `builder:${slug}`),
-  /owner step name "x" shares workers\/builder-x\.mcp\.json with existing participant worker:builder-x/);
+  assert.throws(
+    () => refuseParticipantPrefix('x', 'route', registry, participants, (slug) => `builder:${slug}`),
+    /owner step name "x" shares workers\/builder-x\.mcp\.json with existing participant worker:builder-x/,
+  );
 });
 
-test('the host-bearing doors follow the host\'s registry: identity, the MCP send, the texts', () => {
+test("the host-bearing doors follow the host's registry: identity, the MCP send, the texts", () => {
   const home = path.join(SB, 'doors', '.promptobus');
   store.bus(home, { cli: '0.5.1' });
   const task = store.createTask(home, { id: 'doors-t20260926-120000', title: 'doors', owner: null });
   store.upsertParticipant(home, task.id, store.participantRecord('security:x', { repo: 'ns/repo' }, REG));
-  const identity = (host) => store.resolveIdentity(
-    { PROMPTOBUS_HOME: home, PROMPTOBUS_ROLE: 'security:x' }, SB, { move: false, host },
-  );
+  const identity = (host) =>
+    store.resolveIdentity({ PROMPTOBUS_HOME: home, PROMPTOBUS_ROLE: 'security:x' }, SB, { move: false, host });
   assert.equal(identity(DECLARING).role, 'security:x');
-  assert.throws(() => identity(PLAIN), /PROMPTOBUS_ROLE="security:x" — expected orchestrator, worker:<slug>, reviewer:<slug> or approver:<slug>$/);
-  const send = (host, to) => serviceFor(host).send(home, task.id, { from: 'orchestrator', to, type: 'status', body: 'x' });
+  assert.throws(
+    () => identity(PLAIN),
+    /PROMPTOBUS_ROLE="security:x" — expected orchestrator, worker:<slug>, reviewer:<slug> or approver:<slug>$/,
+  );
+  const send = (host, to) =>
+    serviceFor(host).send(home, task.id, { from: 'orchestrator', to, type: 'status', body: 'x' });
   assert.ok(send(DECLARING, 'security:x').message.id, 'a declared step receives mail');
   assert.throws(() => send(PLAIN, 'security:x'), /unknown recipient address "security:x"/);
-  assert.throws(() => send(DECLARING, 'boss:x'), (e) => e.message.endsWith(`"boss:x" — ${bus.addressList(REG)}`));
+  assert.throws(
+    () => send(DECLARING, 'boss:x'),
+    (e) => e.message.endsWith(`"boss:x" — ${bus.addressList(REG)}`),
+  );
   assert.equal(bus.addressList(REG), 'orchestrator, worker:<slug>, security:<slug> or merge:<slug>');
   const declaredSend = mcpTools(REG).find((tool) => tool.name === 'promptobus_send');
   assert.ok(declaredSend.description.includes(`Address: ${bus.addressList(REG)}.`));
@@ -319,20 +400,33 @@ test('routing: declared steps use the vertical route; governance exceptions stay
   store.bus(home, { cli: '0.5.1' });
   const task = store.createTask(home, { id: 'registry-t20260926-120000', title: 'registry', owner: null });
   for (const address of ['worker:x', 'security:x', 'teamlead:x', 'peer:x', 'reporter', 'user']) {
-    store.upsertParticipant(home, task.id, store.participantRecord(address, {
-      repo: 'ns/repo', ...(address === 'peer:x' ? { sessionId: 'peer-session', peerTask: 'other-root' } : {}),
-    }, REG));
+    store.upsertParticipant(
+      home,
+      task.id,
+      store.participantRecord(
+        address,
+        {
+          repo: 'ns/repo',
+          ...(address === 'peer:x' ? { sessionId: 'peer-session', peerTask: 'other-root' } : {}),
+        },
+        REG,
+      ),
+    );
   }
   const send = (from, to, type = 'status') => {
     try {
       store.sendMessage(home, task.id, {
-        from, to, type, body: `${from} → ${to}`,
+        from,
+        to,
+        type,
+        body: `${from} → ${to}`,
         ...(from === 'peer:x' ? { session: 'peer-session' } : {}),
       });
       return 'sent';
     } catch (e) {
       return e.message.includes('root orchestrator') || e.message.includes('do not write to each other')
-        ? 'refused' : e.message;
+        ? 'refused'
+        : e.message;
     }
   };
   for (const address of ['security:x', 'teamlead:x']) {
@@ -355,26 +449,45 @@ test('status groups each piece and prints four declared steps in pipeline order 
   const home = FOUR_HOST.promptobusHome();
   store.bus(home, { cli: '0.5.1' });
   const task = store.createTask(home, {
-    id: 'registry-order-t20260926-120000', title: 'pipeline order', owner: null,
+    id: 'registry-order-t20260926-120000',
+    title: 'pipeline order',
+    owner: null,
   });
   const addresses = [
-    'worker:a', 'worker:b', 'merge:a', 'compliance:a', 'security:b',
-    'compliance:b', 'security:a', 'merge:b',
+    'worker:a',
+    'worker:b',
+    'merge:a',
+    'compliance:a',
+    'security:b',
+    'compliance:b',
+    'security:a',
+    'merge:b',
   ];
   for (const address of addresses) {
-    store.upsertParticipant(home, task.id, store.participantRecord(address, {
-      name: `session-${address}`, sessionRef: `ref-${address}`, harness: 'claude',
-    }, FOUR_REG));
+    store.upsertParticipant(
+      home,
+      task.id,
+      store.participantRecord(
+        address,
+        {
+          name: `session-${address}`,
+          sessionRef: `ref-${address}`,
+          harness: 'claude',
+        },
+        FOUR_REG,
+      ),
+    );
   }
   const output = capture(() => status(FOUR_HOST, { task: task.id, sessions: {} }));
   const actual = output.split('\n').flatMap((line) => {
     const address = addresses.find((candidate) => line.includes(`${candidate} ·`));
     return address ? [address] : [];
   });
-  assert.deepEqual(actual, [
-    'worker:a', 'security:a', 'compliance:a', 'merge:a',
-    'worker:b', 'security:b', 'compliance:b', 'merge:b',
-  ], output);
+  assert.deepEqual(
+    actual,
+    ['worker:a', 'security:a', 'compliance:a', 'merge:a', 'worker:b', 'security:b', 'compliance:b', 'merge:b'],
+    output,
+  );
   assert.match(output, /security:a ·.*session "session-security:a" is not in the list/);
 });
 
@@ -382,57 +495,103 @@ test('send checks both record by fields against the declared registry after gene
   const home = path.join(SB, 'records', '.promptobus');
   store.bus(home, { cli: '0.5.1' });
   const task = store.createTask(home, {
-    id: 'registry-records-t20260926-120000', title: 'record addresses', owner: null,
+    id: 'registry-records-t20260926-120000',
+    title: 'record addresses',
+    owner: null,
   });
-  store.upsertParticipant(home, task.id, store.participantRecord('worker:x', { sessionId: 'evidence-writer' }, FOUR_REG));
+  store.upsertParticipant(
+    home,
+    task.id,
+    store.participantRecord('worker:x', { sessionId: 'evidence-writer' }, FOUR_REG),
+  );
   const at = '2026-09-26T12:00:00.000Z';
   const sha = 'a'.repeat(40);
-  const gate = (by) => ({ schemaVersion: 1, records: [
-    { command: 'npm test', exit: 0, tree: sha, dirty: false, at, by: 'security:x' },
-    { command: 'npm run audit', exit: 0, tree: sha, dirty: false, at, by },
-  ] });
-  const checks = Object.fromEntries(['verdictNames', 'mutationProbe', 'treeState',
-    'environmentalRed', 'gatesNotRun'].map((name) => [name, { notRun: 'No run in this fixture' }]));
+  const gate = (by) => ({
+    schemaVersion: 1,
+    records: [
+      { command: 'npm test', exit: 0, tree: sha, dirty: false, at, by: 'security:x' },
+      { command: 'npm run audit', exit: 0, tree: sha, dirty: false, at, by },
+    ],
+  });
+  const checks = Object.fromEntries(
+    ['verdictNames', 'mutationProbe', 'treeState', 'environmentalRed', 'gatesNotRun'].map((name) => [
+      name,
+      { notRun: 'No run in this fixture' },
+    ]),
+  );
   const handover = (by) => ({ schemaVersion: 1, tree: sha, base: sha, at, by, checks });
   const send = (name, document, registry = FOUR_REG) => {
     const file = path.join(SB, 'records', name);
     writeFileSync(file, JSON.stringify(document));
-    return store.sendMessage(home, task.id, {
-      from: 'worker:x', to: 'orchestrator', type: 'artifact', body: name, artifactPath: file, session: 'evidence-writer',
-    }, { status: 'status', registry });
+    return store.sendMessage(
+      home,
+      task.id,
+      {
+        from: 'worker:x',
+        to: 'orchestrator',
+        type: 'artifact',
+        body: name,
+        artifactPath: file,
+        session: 'evidence-writer',
+      },
+      { status: 'status', registry },
+    );
   };
   assert.ok(send('gates-security.json', gate('security:x')).artifact);
   assert.ok(send('handover-security.json', handover('security:x')).artifact);
-  assert.throws(() => send('gates-stranger.json', gate('stranger:x')),
-    /by address «stranger:x», which this task's registry does not admit/);
-  assert.throws(() => send('handover-stranger.json', handover('stranger:x')),
-    /by address «stranger:x», which this task's registry does not admit/);
-  assert.throws(() => send('gates-inactive.json', gate('security:x'), SHIPPED),
-    /by address «security:x», which this task's registry does not admit/);
+  assert.throws(
+    () => send('gates-stranger.json', gate('stranger:x')),
+    /by address «stranger:x», which this task's registry does not admit/,
+  );
+  assert.throws(
+    () => send('handover-stranger.json', handover('stranger:x')),
+    /by address «stranger:x», which this task's registry does not admit/,
+  );
+  assert.throws(
+    () => send('gates-inactive.json', gate('security:x'), SHIPPED),
+    /by address «security:x», which this task's registry does not admit/,
+  );
   assert.equal(readdirSync(store.artifactsDir(home, task.id)).filter((name) => name.endsWith('.json')).length, 2);
 
-  const builderHost = { ...PLAIN, pipeline: () => [
-    { name: 'builder', kind: bus.EDITS_TREE },
-    ...FOUR_STEPS.slice(1),
-  ] };
+  const builderHost = { ...PLAIN, pipeline: () => [{ name: 'builder', kind: bus.EDITS_TREE }, ...FOUR_STEPS.slice(1)] };
   const builderRegistry = bus.registryOf(builderHost);
   const builderTask = store.createTask(home, {
-    id: 'registry-builder-t20260926-120000', title: 'renamed owner records', owner: null,
+    id: 'registry-builder-t20260926-120000',
+    title: 'renamed owner records',
+    owner: null,
   });
-  store.upsertParticipant(home, builderTask.id, store.participantRecord('merge:x', { sessionId: 'evidence-writer' }, builderRegistry));
+  store.upsertParticipant(
+    home,
+    builderTask.id,
+    store.participantRecord('merge:x', { sessionId: 'evidence-writer' }, builderRegistry),
+  );
   const sendBuilder = (name, document, registry) => {
     const file = path.join(SB, 'records', name);
     writeFileSync(file, JSON.stringify(document));
-    return store.sendMessage(home, builderTask.id, {
-      from: 'merge:x', to: 'orchestrator', type: 'artifact', body: name, artifactPath: file, session: 'evidence-writer',
-    }, { status: 'status', registry });
+    return store.sendMessage(
+      home,
+      builderTask.id,
+      {
+        from: 'merge:x',
+        to: 'orchestrator',
+        type: 'artifact',
+        body: name,
+        artifactPath: file,
+        session: 'evidence-writer',
+      },
+      { status: 'status', registry },
+    );
   };
   assert.ok(sendBuilder('gates-builder.json', gate('builder:x'), builderRegistry).artifact);
   assert.ok(sendBuilder('handover-builder.json', handover('builder:x'), builderRegistry).artifact);
-  assert.throws(() => sendBuilder('gates-builder-undeclared.json', gate('builder:x'), FOUR_REG),
-    /by address «builder:x», which this task's registry does not admit/);
-  assert.throws(() => sendBuilder('handover-builder-undeclared.json', handover('builder:x'), FOUR_REG),
-    /by address «builder:x», which this task's registry does not admit/);
+  assert.throws(
+    () => sendBuilder('gates-builder-undeclared.json', gate('builder:x'), FOUR_REG),
+    /by address «builder:x», which this task's registry does not admit/,
+  );
+  assert.throws(
+    () => sendBuilder('handover-builder-undeclared.json', handover('builder:x'), FOUR_REG),
+    /by address «builder:x», which this task's registry does not admit/,
+  );
 });
 
 test('dismiss, stop and sweep accept a declared gate and sweep keeps its owner tree', async () => {
@@ -444,12 +603,14 @@ test('dismiss, stop and sweep accept a declared gate and sweep keeps its owner t
   store.bus(home, { cli: '0.5.1' });
   const ownerSession = 'registry-owner-session';
   const task = store.createTask(home, {
-    id: 'registry-cleanup-t20260926-120000', title: 'declared gate cleanup', owner: ownerSession,
+    id: 'registry-cleanup-t20260926-120000',
+    title: 'declared gate cleanup',
+    owner: ownerSession,
   });
   const repo = path.join(root, 'repo');
   mkdirSync(repo, { recursive: true });
-  const git = (...args) => spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args],
-    { cwd: repo, encoding: 'utf8' });
+  const git = (...args) =>
+    spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: repo, encoding: 'utf8' });
   assert.equal(git('init', '-q', '-b', 'main').status, 0);
   writeFileSync(path.join(repo, 'base.txt'), 'base');
   assert.equal(git('add', '.').status, 0);
@@ -457,36 +618,90 @@ test('dismiss, stop and sweep accept a declared gate and sweep keeps its owner t
   const ownerTree = path.join(root, 'owner-tree');
   const ownerBranch = 'worktree-promptobus-owner';
   assert.equal(git('worktree', 'add', '-q', '-b', ownerBranch, ownerTree).status, 0);
-  store.upsertParticipant(home, task.id, store.participantRecord('worker:x', {
-    worktree: ownerTree, repoAbs: repo,
-  }, registry));
-  store.upsertParticipant(home, task.id, store.participantRecord('security:x', {
-    harness: 'claude', mode: 'managed', sessionRef: 'security-session', sessionId: 'security-session',
-    worktree: ownerTree, repoAbs: repo,
-  }, registry));
+  store.upsertParticipant(
+    home,
+    task.id,
+    store.participantRecord(
+      'worker:x',
+      {
+        worktree: ownerTree,
+        repoAbs: repo,
+      },
+      registry,
+    ),
+  );
+  store.upsertParticipant(
+    home,
+    task.id,
+    store.participantRecord(
+      'security:x',
+      {
+        harness: 'claude',
+        mode: 'managed',
+        sessionRef: 'security-session',
+        sessionId: 'security-session',
+        worktree: ownerTree,
+        repoAbs: repo,
+      },
+      registry,
+    ),
+  );
   let alive = true;
   const calls = [];
   const driver = {
     id: 'claude',
-    capabilities: { spawn: true, attach: false, activation: 'push', inspect: true, stop: true,
-      denyTools: true, systemPrompt: true, sessionList: true, enter: true },
+    capabilities: {
+      spawn: true,
+      attach: false,
+      activation: 'push',
+      inspect: true,
+      stop: true,
+      denyTools: true,
+      systemPrompt: true,
+      sessionList: true,
+      enter: true,
+    },
     phrases: { sessions: 'sessions', unreadable: 'unreadable' },
-    inspect: () => ({ state: alive ? 'alive' : 'gone', busy: false, stall: null,
-      id: 'security-session', note: null }),
-    stop: (ref) => { calls.push(ref); alive = false; return { ok: true, stopped: true, note: 'closed' }; },
+    inspect: () => ({ state: alive ? 'alive' : 'gone', busy: false, stall: null, id: 'security-session', note: null }),
+    stop: (ref) => {
+      calls.push(ref);
+      alive = false;
+      return { ok: true, stopped: true, note: 'closed' };
+    },
   };
   const drivers = bus.createRegistry({ drivers: { claude: driver }, fallback: 'claude' });
-  const assignment = store.sendMessage(home, task.id, {
-    from: 'orchestrator', to: 'security:x', type: 'task', body: 'Review the owner tree', session: ownerSession,
-  }, { status: 'status', registry });
+  const assignment = store.sendMessage(
+    home,
+    task.id,
+    {
+      from: 'orchestrator',
+      to: 'security:x',
+      type: 'task',
+      body: 'Review the owner tree',
+      session: ownerSession,
+    },
+    { status: 'status', registry },
+  );
   const snapshot = { head: git('rev-parse', 'HEAD').stdout.trim(), base: '2'.repeat(40), diffSha256: '3'.repeat(64) };
   store.stampSnapshot(home, task.id, 'security:x', {
-    ...snapshot, at: assignment.message.ts, clean: true, modifiedTracked: [],
+    ...snapshot,
+    at: assignment.message.ts,
+    clean: true,
+    modifiedTracked: [],
   });
-  const artifact = store.sendMessage(home, task.id, {
-    from: 'security:x', to: 'orchestrator', type: 'artifact', body: 'proof', session: 'security-session',
-    artifact: { content: 'security proof', subject: { ...snapshot, assignmentAfterId: assignment.message.id } },
-  }, { status: 'status', registry });
+  const artifact = store.sendMessage(
+    home,
+    task.id,
+    {
+      from: 'security:x',
+      to: 'orchestrator',
+      type: 'artifact',
+      body: 'proof',
+      session: 'security-session',
+      artifact: { content: 'security proof', subject: { ...snapshot, assignmentAfterId: assignment.message.id } },
+    },
+    { status: 'status', registry },
+  );
   assert.equal(artifact.checkpoint, true);
   const mcp = store.participantMcpPath(home, task.id, 'security:x');
   const settings = store.participantSettingsPath(home, task.id, 'security:x');
@@ -495,13 +710,16 @@ test('dismiss, stop and sweep accept a declared gate and sweep keeps its owner t
   writeFileSync(settings, '{}');
   store.bindSessionIdentity(() => ({ id: ownerSession }));
   try {
-    assert.match(capture(() => dismiss(host, { task: task.id, address: 'security:x' })),
-      /security:x dismissed from watch/);
-    assert.match(await capture(() => stop(host, { task: task.id, address: 'security:x' },
-      { registry: drivers })), /session of participant security:x closed/);
+    assert.match(
+      capture(() => dismiss(host, { task: task.id, address: 'security:x' })),
+      /security:x dismissed from watch/,
+    );
+    assert.match(
+      await capture(() => stop(host, { task: task.id, address: 'security:x' }, { registry: drivers })),
+      /session of participant security:x closed/,
+    );
     assert.deepEqual(calls, ['security-session']);
-    const swept = await capture(() => sweep(host, { task: task.id, address: 'security:x' },
-      { registry: drivers }));
+    const swept = await capture(() => sweep(host, { task: task.id, address: 'security:x' }, { registry: drivers }));
     assert.doesNotMatch(swept, /artifacts of security:x removed/);
   } finally {
     store.bindSessionIdentity(null);
@@ -523,12 +741,14 @@ function gateSweepFixture(label, ownerName) {
   store.bus(home, { cli: '0.5.1' });
   const ownerSession = `registry-owner-${label}`;
   const task = store.createTask(home, {
-    id: `registry-gate-sweep-${label}-t20260926-120000`, title: 'main-tree gate cleanup', owner: ownerSession,
+    id: `registry-gate-sweep-${label}-t20260926-120000`,
+    title: 'main-tree gate cleanup',
+    owner: ownerSession,
   });
   const repo = path.join(root, 'repo');
   mkdirSync(repo, { recursive: true });
-  const git = (...args) => spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args],
-    { cwd: repo, encoding: 'utf8' });
+  const git = (...args) =>
+    spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: repo, encoding: 'utf8' });
   assert.equal(git('init', '-q', '-b', 'main').status, 0);
   writeFileSync(path.join(repo, 'base.txt'), 'base');
   assert.equal(git('add', '.').status, 0);
@@ -536,27 +756,58 @@ function gateSweepFixture(label, ownerName) {
   const ownerTree = path.join(root, 'owner-tree');
   const ownerBranch = `worktree-promptobus-owner-${label}`;
   assert.equal(git('worktree', 'add', '-q', '-b', ownerBranch, ownerTree).status, 0);
-  store.upsertParticipant(home, task.id, store.participantRecord(`${ownerName}:x`, {
-    worktree: ownerTree, repoAbs: repo,
-  }, registry));
+  store.upsertParticipant(
+    home,
+    task.id,
+    store.participantRecord(
+      `${ownerName}:x`,
+      {
+        worktree: ownerTree,
+        repoAbs: repo,
+      },
+      registry,
+    ),
+  );
   const ownerMcp = store.participantMcpPath(home, task.id, `${ownerName}:x`);
   mkdirSync(path.dirname(ownerMcp), { recursive: true });
   writeFileSync(ownerMcp, 'owner config');
   const driver = {
-    id: 'claude', capabilities: { inspect: true }, phrases: { sessions: 'sessions', unreadable: 'unreadable' },
+    id: 'claude',
+    capabilities: { inspect: true },
+    phrases: { sessions: 'sessions', unreadable: 'unreadable' },
     inspect: () => ({ state: 'gone', busy: false, stall: null, id: null, note: null }),
   };
   const drivers = bus.createRegistry({ drivers: { claude: driver }, fallback: 'claude' });
   const addGate = (address, worktree) => {
-    store.upsertParticipant(home, task.id, store.participantRecord(address, {
-      harness: 'claude', mode: 'managed', sessionRef: `session-${address}`,
-      worktree, repoAbs: repo,
-    }, registry));
+    store.upsertParticipant(
+      home,
+      task.id,
+      store.participantRecord(
+        address,
+        {
+          harness: 'claude',
+          mode: 'managed',
+          sessionRef: `session-${address}`,
+          worktree,
+          repoAbs: repo,
+        },
+        registry,
+      ),
+    );
     const proof = path.join(root, `${address.replace(':', '-')}-proof.txt`);
     writeFileSync(proof, 'gate proof');
-    const artifact = store.sendMessage(home, task.id, {
-      from: address, to: 'orchestrator', type: 'artifact', body: 'proof', artifactPath: proof,
-    }, { status: 'status', registry });
+    const artifact = store.sendMessage(
+      home,
+      task.id,
+      {
+        from: address,
+        to: 'orchestrator',
+        type: 'artifact',
+        body: 'proof',
+        artifactPath: proof,
+      },
+      { status: 'status', registry },
+    );
     const mcp = store.participantMcpPath(home, task.id, address);
     const settings = store.participantSettingsPath(home, task.id, address);
     mkdirSync(path.dirname(mcp), { recursive: true });
@@ -566,8 +817,11 @@ function gateSweepFixture(label, ownerName) {
   };
   const sweepGate = async (address) => {
     store.bindSessionIdentity(() => ({ id: ownerSession }));
-    try { return await capture(() => sweep(host, { task: task.id, address }, { registry: drivers })); }
-    finally { store.bindSessionIdentity(null); }
+    try {
+      return await capture(() => sweep(host, { task: task.id, address }, { registry: drivers }));
+    } finally {
+      store.bindSessionIdentity(null);
+    }
   };
   const filesGone = ({ artifact, mcp, settings }) => {
     assert.ok(!existsSync(mcp) && !existsSync(settings));

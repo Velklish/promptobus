@@ -14,7 +14,10 @@ writeFileSync(artifactPath, 'route evidence\n');
 
 function task(id, slug, owner, parent, teamlead) {
   return store.createTask(home, {
-    id, title: slug, owner, adapter: { slug },
+    id,
+    title: slug,
+    owner,
+    adapter: { slug },
     ...(parent ? { parent, teamlead } : {}),
   });
 }
@@ -30,17 +33,23 @@ store.upsertParticipant(home, rootA.id, store.participantRecord('user'));
 
 function send(from, to, type, taskId = rootA.id) {
   return engine.sendSync(taskId, {
-    from: store.addrDir(from), to: [store.addrDir(to)], type, body: `${from} to ${to}: ${type}`,
+    from: store.addrDir(from),
+    to: [store.addrDir(to)],
+    type,
+    body: `${from} to ${to}: ${type}`,
     ...(type === 'artifact' ? { artifact: { path: artifactPath } } : {}),
   });
 }
 
 function denied(from, to, type, why, taskId = rootA.id) {
-  assert.throws(() => send(from, to, type, taskId), (error) => {
-    assert.equal(error.code, 'policy-denied');
-    assert.match(error.message, why);
-    return true;
-  });
+  assert.throws(
+    () => send(from, to, type, taskId),
+    (error) => {
+      assert.equal(error.code, 'policy-denied');
+      assert.match(error.message, why);
+      return true;
+    },
+  );
 }
 
 test('orchestrator and ordinary participants retain all seven vertical routes', () => {
@@ -57,29 +66,59 @@ test('siblings of one root exchange four types; task, result and review use the 
   for (const type of ['task', 'result', 'review']) {
     denied('teamlead:alpha', 'teamlead:beta', type, /root orchestrator of task root-a/);
   }
-  assert.equal(store.sendMessage(home, rootA.id, {
-    from: 'teamlead:alpha', to: 'teamlead:beta', type: 'question', body: 'sibling question', session: 'lead-a',
-  }).message.type, 'question');
-  assert.throws(() => store.sendMessage(home, rootA.id, {
-    from: 'teamlead:alpha', to: 'teamlead:beta', type: 'question', body: 'borrowed', session: 'stranger',
-  }), /cannot borrow an address/);
+  assert.equal(
+    store.sendMessage(home, rootA.id, {
+      from: 'teamlead:alpha',
+      to: 'teamlead:beta',
+      type: 'question',
+      body: 'sibling question',
+      session: 'lead-a',
+    }).message.type,
+    'question',
+  );
+  assert.throws(
+    () =>
+      store.sendMessage(home, rootA.id, {
+        from: 'teamlead:alpha',
+        to: 'teamlead:beta',
+        type: 'question',
+        body: 'borrowed',
+        session: 'stranger',
+      }),
+    /cannot borrow an address/,
+  );
 });
 
 test('a teamlead bound to a child of another root cannot use the sibling route', () => {
-  store.upsertParticipant(home, rootA.id, store.participantRecord('teamlead:foreign', {
-    childTask: foreignChild.id, sessionId: 'lead-c',
-  }));
+  store.upsertParticipant(
+    home,
+    rootA.id,
+    store.participantRecord('teamlead:foreign', {
+      childTask: foreignChild.id,
+      sessionId: 'lead-c',
+    }),
+  );
   denied('teamlead:alpha', 'teamlead:foreign', 'question', /root orchestrator of task root-a/);
 });
 
 test('a reciprocal peer link admits four types in both directions and never assigns work', () => {
-  store.upsertParticipant(home, rootA.id, store.participantRecord('peer:root-b', {
-    peerTask: rootB.id, sessionId: 'owner-b',
-  }));
+  store.upsertParticipant(
+    home,
+    rootA.id,
+    store.participantRecord('peer:root-b', {
+      peerTask: rootB.id,
+      sessionId: 'owner-b',
+    }),
+  );
   denied('orchestrator', 'peer:root-b', 'question', /reciprocal link/);
-  store.upsertParticipant(home, rootB.id, store.participantRecord('peer:root-a', {
-    peerTask: rootA.id, sessionId: 'owner-a',
-  }));
+  store.upsertParticipant(
+    home,
+    rootB.id,
+    store.participantRecord('peer:root-a', {
+      peerTask: rootA.id,
+      sessionId: 'owner-a',
+    }),
+  );
   for (const type of ['question', 'answer', 'status', 'artifact']) {
     assert.equal(send('orchestrator', 'peer:root-b', type).message.type, type);
     assert.equal(send('peer:root-b', 'orchestrator', type).message.type, type);
@@ -88,12 +127,27 @@ test('a reciprocal peer link admits four types in both directions and never assi
     denied('orchestrator', 'peer:root-b', type, /root orchestrator/);
     denied('peer:root-b', 'orchestrator', type, /root orchestrator/);
   }
-  assert.equal(store.sendMessage(home, rootA.id, {
-    from: 'peer:root-b', to: 'orchestrator', type: 'question', body: 'peer question', session: 'owner-b',
-  }).message.type, 'question');
-  assert.throws(() => store.sendMessage(home, rootA.id, {
-    from: 'peer:root-b', to: 'orchestrator', type: 'question', body: 'borrowed', session: 'stranger',
-  }), /cannot borrow an address/);
+  assert.equal(
+    store.sendMessage(home, rootA.id, {
+      from: 'peer:root-b',
+      to: 'orchestrator',
+      type: 'question',
+      body: 'peer question',
+      session: 'owner-b',
+    }).message.type,
+    'question',
+  );
+  assert.throws(
+    () =>
+      store.sendMessage(home, rootA.id, {
+        from: 'peer:root-b',
+        to: 'orchestrator',
+        type: 'question',
+        body: 'borrowed',
+        session: 'stranger',
+      }),
+    /cannot borrow an address/,
+  );
 });
 
 test('user asks the orchestrator by question and receives answer or status only', () => {

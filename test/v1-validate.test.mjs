@@ -23,7 +23,12 @@ import { fileURLToPath } from 'node:url';
 import Ajv2020 from 'ajv/dist/2020.js';
 
 import {
-  ERROR_CODES, GateError, MESSAGE_TYPES, requireTaskId, TASK_ID_RE as PROTOCOL_TASK_ID_RE, validate,
+  ERROR_CODES,
+  GateError,
+  MESSAGE_TYPES,
+  requireTaskId,
+  TASK_ID_RE as PROTOCOL_TASK_ID_RE,
+  validate,
 } from '../dist/index.js';
 import { TASK_ID_RE as V1_TASK_ID_RE } from '../dist/v1/model.js';
 
@@ -48,18 +53,23 @@ const reference = Object.fromEntries(MODELS.map((m) => [m, ajv.getSchema(`urn:pr
 // shared one.
 function fixtures(verdict, model) {
   const dir = path.join(FIXTURES, verdict, model);
-  return readdirSync(dir).filter((n) => n.endsWith('.json')).sort()
+  return readdirSync(dir)
+    .filter((n) => n.endsWith('.json'))
+    .sort()
     .map((name) => ({ name, value: JSON.parse(readFileSync(path.join(dir, name), 'utf8')) }));
 }
 
 test('the CLI task-id gate shares the v1 128-character bound', () => {
   const atBound = 'a'.repeat(128);
-  assert.equal(PROTOCOL_TASK_ID_RE, V1_TASK_ID_RE,
-    'the protocol and store task-id gates use different regex objects');
+  assert.equal(PROTOCOL_TASK_ID_RE, V1_TASK_ID_RE, 'the protocol and store task-id gates use different regex objects');
   assert.equal(requireTaskId(atBound), atBound);
 
   let refused = null;
-  try { requireTaskId(`${atBound}a`); } catch (e) { refused = e; }
+  try {
+    requireTaskId(`${atBound}a`);
+  } catch (e) {
+    refused = e;
+  }
   assert.ok(refused instanceof GateError, 'the 129-character task id passed the CLI-facing gate');
   assert.match(refused.message, /invalid task id/);
 });
@@ -125,7 +135,9 @@ test('a type=artifact record written before the send refused one still READS as 
   // isolates a schema-invalid record into `broken/inbox`, so records of this shape sitting in
   // live journals would stop being delivered — and two of them were measured in this run's own
   // store. [04-protocol](../docs/reference/04-protocol.md) § Validation says which side holds it.
-  const old = JSON.parse(readFileSync(path.join(FIXTURES, 'valid', 'message', 'artifact-missing-old-shape.json'), 'utf8'));
+  const old = JSON.parse(
+    readFileSync(path.join(FIXTURES, 'valid', 'message', 'artifact-missing-old-shape.json'), 'utf8'),
+  );
   assert.equal(old.type, 'artifact');
   assert.equal(Object.hasOwn(old, 'artifact'), false, 'the fixture must be the shape under test');
   assert.equal(validate('message', old).ok, true);
@@ -136,8 +148,11 @@ test('parity: a newer schema version is a separate code, not generic invalidity'
   // Distinguishing this from corruption is the code's job: a record from the
   // future is blocked without changing the store, and a corrupt one goes to
   // `broken`. One code for both cases would erase the boundary.
-  for (const [model, name] of [['task', 'version-newer.json'], ['message', 'version-newer.json'],
-    ['artifact', 'version-newer.json']]) {
+  for (const [model, name] of [
+    ['task', 'version-newer.json'],
+    ['message', 'version-newer.json'],
+    ['artifact', 'version-newer.json'],
+  ]) {
     const value = JSON.parse(readFileSync(path.join(FIXTURES, 'invalid', model, name), 'utf8'));
     assert.equal(validate(model, value).code, 'schema-version-unsupported', `${model}/${name}`);
   }
@@ -152,7 +167,10 @@ test('a refusal about unfamiliar fields carries their list as a separate verdict
   // newer than me" is distinct from corruption. A separate field, not a parse of
   // `note`: the refusal text is prose, and a matcher on it would drift with the
   // first wording change.
-  for (const [model, extra] of [['task', 'stamp'], ['participant', 'address']]) {
+  for (const [model, extra] of [
+    ['task', 'stamp'],
+    ['participant', 'address'],
+  ]) {
     const value = JSON.parse(readFileSync(path.join(FIXTURES, 'invalid', model, 'extra-field.json'), 'utf8'));
     const verdict = validate(model, value);
     assert.equal(verdict.ok, false, model);

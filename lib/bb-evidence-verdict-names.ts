@@ -7,7 +7,8 @@ export function extractNodeTestVerdictNames(raw: unknown) {
   for (const line of raw.split('\n')) {
     if (line.startsWith('✔ ')) {
       const verdict = /^✔ (.+) \((\d+(?:\.\d+)?)ms\)$/.exec(line);
-      if (!verdict || Object.keys(counts).length || duration) return incomplete('Unsupported test verdict or footer order.');
+      if (!verdict || Object.keys(counts).length || duration)
+        return incomplete('Unsupported test verdict or footer order.');
       names.push(verdict[1]);
     } else if (line.startsWith('ℹ ')) {
       const count = /^ℹ (tests|suites|pass|fail|cancelled|skipped|todo) (\d+)$/.exec(line);

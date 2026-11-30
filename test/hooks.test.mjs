@@ -75,7 +75,10 @@ test('PB-173: install writes no feed hook for any harness, and no runner script'
   const claude = JSON.parse(readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8'));
   const cursor = JSON.parse(readFileSync(path.join(dir, '.cursor', 'hooks.json'), 'utf8'));
   const codex = JSON.parse(readFileSync(path.join(dir, '.codex', 'hooks.json'), 'utf8'));
-  for (const [label, doc] of [['claude', claude], ['codex', codex]]) {
+  for (const [label, doc] of [
+    ['claude', claude],
+    ['codex', codex],
+  ]) {
     assert.equal(Object.hasOwn(doc.hooks, BUS_HOOK_EVENT), false, label);
   }
   assert.equal(Object.hasOwn(cursor.hooks, 'postToolUse'), false);
@@ -89,7 +92,10 @@ test('PB-173: install writes no feed hook for any harness, and no runner script'
   assert.ok(codex.hooks.Stop[0].hooks[0].command.includes('promptobus guard'));
   assert.equal(existsSync(path.join(dir, hostOf(dir).busHookRel())), false);
   assert.deepEqual(listRel(home), []);
-  assert.deepEqual(HOME_HOOK_DIRS.filter((name) => existsSync(path.join(home, name))), []);
+  assert.deepEqual(
+    HOME_HOOK_DIRS.filter((name) => existsSync(path.join(home, name))),
+    [],
+  );
 });
 
 test('PB-173: a feed hook an older install wrote is taken out, and a foreign hook beside it is not', () => {
@@ -99,22 +105,35 @@ test('PB-173: a feed hook an older install wrote is taken out, and a foreign hoo
   writeFileSync(runner, 'process.exit(0);\n');
   const foreign = { type: 'command', command: 'echo someone-elses-hook' };
   mkdirSync(path.join(dir, '.claude'), { recursive: true });
-  writeFileSync(path.join(dir, '.claude', 'settings.json'), `${JSON.stringify({
-    hooks: {
-      [BUS_HOOK_EVENT]: [
-        { matcher: 'mcp__promptobus__(promptobus_send|promptobus_mailbox)',
-          hooks: [{ type: 'command', command: `"${process.execPath}" "${runner}"` }] },
-        { matcher: 'Write', hooks: [foreign] },
-      ],
-    },
-  }, null, 2)}\n`);
+  writeFileSync(
+    path.join(dir, '.claude', 'settings.json'),
+    `${JSON.stringify(
+      {
+        hooks: {
+          [BUS_HOOK_EVENT]: [
+            {
+              matcher: 'mcp__promptobus__(promptobus_send|promptobus_mailbox)',
+              hooks: [{ type: 'command', command: `"${process.execPath}" "${runner}"` }],
+            },
+            { matcher: 'Write', hooks: [foreign] },
+          ],
+        },
+      },
+      null,
+      2,
+    )}\n`,
+  );
 
   assert.equal(install(hostOf(dir), { harnesses: 'claude', cwd: dir, env: envOf(home) }), 0);
 
   const claude = JSON.parse(readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8'));
   const left = claude.hooks[BUS_HOOK_EVENT] ?? [];
   // Ours is gone…
-  assert.equal(left.some((g) => g.hooks?.[0]?.command?.includes(runner)), false, JSON.stringify(left));
+  assert.equal(
+    left.some((g) => g.hooks?.[0]?.command?.includes(runner)),
+    false,
+    JSON.stringify(left),
+  );
   // …and the stranger's is still there, byte for byte. A strip that took the whole
   // event would satisfy the first assertion and fail this one.
   assert.deepEqual(left, [{ matcher: 'Write', hooks: [foreign] }]);
@@ -181,4 +200,3 @@ test('Stop guard command is promptobus guard and a clean mailbox does not loop',
   assert.equal(second.stdout.trim(), '');
   assert.deepEqual(listRel(home), []);
 });
-

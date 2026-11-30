@@ -21,7 +21,8 @@ export function tmuxAbsenceVerdict(read, before = new Set(), options = {}) {
   const lost = [...before].filter((name) => !names.has(name));
   return {
     ok: added.length === 0 && lost.length === 0,
-    detail: `added: ${added.join(', ') || 'none'} · gone: ${lost.join(', ') || 'none'}`
-      + ` · was: ${[...before].join(', ') || 'none'}`,
+    detail:
+      `added: ${added.join(', ') || 'none'} · gone: ${lost.join(', ') || 'none'}` +
+      ` · was: ${[...before].join(', ') || 'none'}`,
   };
 }

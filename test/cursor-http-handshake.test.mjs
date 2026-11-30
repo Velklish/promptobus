@@ -3,13 +3,23 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { openHttpBus } from './harness-cursor.mjs';
 
-const drift = stage => `Managed lifetime changed after observation; retry with current owner proof [stage: returned fence: ${stage}]`;
+const drift = (stage) =>
+  `Managed lifetime changed after observation; retry with current owner proof [stage: returned fence: ${stage}]`;
 
 async function connect({ method, status = 409, error, persistent = false, change = null }) {
-  const cfg = { url: 'http://cursor-fixture.invalid/mcp/bus', headers: { Authorization: 'Bearer ${env:CONTROLLED_BEARER}' } };
-  const env = { CONTROLLED_BEARER: 'same-owned-token' }, calls = [], responses = [], sessions = new Set();
+  const cfg = {
+    url: 'http://cursor-fixture.invalid/mcp/bus',
+    headers: { Authorization: 'Bearer ${env:CONTROLLED_BEARER}' },
+  };
+  const env = { CONTROLLED_BEARER: 'same-owned-token' },
+    calls = [],
+    responses = [],
+    sessions = new Set();
   const originalFetch = globalThis.fetch;
-  let failures = 0, client = null, failure = null, initializations = 0;
+  let failures = 0,
+    client = null,
+    failure = null,
+    initializations = 0;
   globalThis.fetch = async (url, options) => {
     if (options.method === 'DELETE') {
       const id = options.headers['mcp-session-id'];
@@ -28,22 +38,36 @@ async function connect({ method, status = 409, error, persistent = false, change
       responses.push(response);
       return response;
     }
-    const id = request.method === 'initialize' ? `owned-session-${++initializations}` : options.headers['mcp-session-id'];
+    const id =
+      request.method === 'initialize' ? `owned-session-${++initializations}` : options.headers['mcp-session-id'];
     if (request.method === 'initialize') sessions.add(id);
     else assert.equal(sessions.has(id), true);
-    return new Response(request.id === undefined ? null : JSON.stringify({ jsonrpc: '2.0', id: request.id, result: {} }),
-      { status: code, headers: { 'mcp-session-id': id } });
+    return new Response(
+      request.id === undefined ? null : JSON.stringify({ jsonrpc: '2.0', id: request.id, result: {} }),
+      { status: code, headers: { 'mcp-session-id': id } },
+    );
   };
   try {
     client = await openHttpBus(cfg, env);
     await client.rpc('tools/call', { name: 'controlled', arguments: {} });
-  } catch (caught) { failure = caught; }
-  finally {
-    try { if (client) await client.close(); }
-    finally { globalThis.fetch = originalFetch; }
+  } catch (caught) {
+    failure = caught;
+  } finally {
+    try {
+      if (client) await client.close();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   }
-  return { calls, failure, client, attempts: calls.filter(call => call.method === method), initializations,
-    openSessions: sessions.size, responses };
+  return {
+    calls,
+    failure,
+    client,
+    attempts: calls.filter((call) => call.method === method),
+    initializations,
+    openSessions: sessions.size,
+    responses,
+  };
 }
 
 for (const method of ['initialize', 'notifications/initialized']) {
@@ -56,12 +80,12 @@ for (const method of ['initialize', 'notifications/initialized']) {
     assert.equal(firstStatus, 409);
     assert.equal(secondStatus, method === 'initialize' ? 200 : 202);
     assert.deepEqual(second, first);
-    assert.equal(result.calls.filter(call => call.method === 'initialize' && call.status === 200).length, 1);
-    assert.equal(JSON.parse(result.calls.find(call => call.method === 'tools/call').body).id, 2);
+    assert.equal(result.calls.filter((call) => call.method === 'initialize' && call.status === 200).length, 1);
+    assert.equal(JSON.parse(result.calls.find((call) => call.method === 'tools/call').body).id, 2);
     assert.equal(result.initializations, 1);
     assert.equal(result.openSessions, 0);
-    assert.equal(result.calls.filter(call => call.method === 'DELETE').length, 1);
-    assert.ok(result.responses.every(response => response.bodyUsed));
+    assert.equal(result.calls.filter((call) => call.method === 'DELETE').length, 1);
+    assert.ok(result.responses.every((response) => response.bodyUsed));
     if (method === 'notifications/initialized') assert.equal(first.headers['mcp-session-id'], 'owned-session-1');
   });
 
@@ -75,7 +99,11 @@ for (const method of ['initialize', 'notifications/initialized']) {
     ['expired grant', 401, drift('authenticate')],
     ['forbidden grant', 403, drift('authenticate')],
     ['unavailable proof', 503, drift('body')],
-    ['exhausted proof', 409, 'Managed lifetime changed after observation; retry with current owner proof [stage: exhausted 3]'],
+    [
+      'exhausted proof',
+      409,
+      'Managed lifetime changed after observation; retry with current owner proof [stage: exhausted 3]',
+    ],
     ['participant identity at authenticate', 409, drift('authenticate: participant identity')],
     ['participant identity at body', 409, drift('body: participant identity')],
     ['different identity', 409, 'Managed participant identity changed during authorization'],
@@ -92,9 +120,24 @@ for (const method of ['initialize', 'notifications/initialized']) {
   }
 
   for (const [label, change] of [
-    ['URL', cfg => { cfg.url = 'http://changed.invalid/mcp/bus'; }],
-    ['bearer configuration', cfg => { cfg.headers.Authorization = 'Bearer replacement'; }],
-    ['resolved bearer', (_cfg, env) => { env.CONTROLLED_BEARER = 'replacement'; }],
+    [
+      'URL',
+      (cfg) => {
+        cfg.url = 'http://changed.invalid/mcp/bus';
+      },
+    ],
+    [
+      'bearer configuration',
+      (cfg) => {
+        cfg.headers.Authorization = 'Bearer replacement';
+      },
+    ],
+    [
+      'resolved bearer',
+      (_cfg, env) => {
+        env.CONTROLLED_BEARER = 'replacement';
+      },
+    ],
   ]) {
     test(`${method} does not retry after its ${label} changes`, async () => {
       const result = await connect({ method, error: drift(acceptedStage), change });

@@ -3,12 +3,15 @@ import path from 'node:path';
 import type { SpawnSyncReturns } from 'node:child_process';
 
 interface WorktreeInspection {
-  branch?: string | null; dirty?: boolean | null; unmerged: number | null; base?: string | null;
-  adds?: boolean | null; squashed?: boolean | null; namedBy?: string | false | null;
+  branch?: string | null;
+  dirty?: boolean | null;
+  unmerged: number | null;
+  base?: string | null;
+  adds?: boolean | null;
+  squashed?: boolean | null;
+  namedBy?: string | false | null;
 }
-import {
-  PROC_INSTALL_TIMEOUT_MS, gitIn, runLogged, shellQuote, toPosix,
-} from './util.js';
+import { PROC_INSTALL_TIMEOUT_MS, gitIn, runLogged, shellQuote, toPosix } from './util.js';
 import { writeFileAtomic } from '../dist/fs/atomic.js';
 
 // git is the source of truth about a worker's worktree: a worker told to make their own
@@ -31,9 +34,8 @@ const out = (r: SpawnSyncReturns<string>) => (r.status === 0 ? (r.stdout ?? '').
 
 // Why git failed — one line and never empty: a process killed by timeout or hitting the
 // output ceiling leaves neither stderr nor a status, the reason sits in `error`.
-const gitWhy = (r: SpawnSyncReturns<string>) => (r.stderr ?? '').trim().split('\n').filter(Boolean).pop()
-  || r.error?.message
-  || 'git did not explain';
+const gitWhy = (r: SpawnSyncReturns<string>) =>
+  (r.stderr ?? '').trim().split('\n').filter(Boolean).pop() || r.error?.message || 'git did not explain';
 
 // Default-branch refs in preference order: local, then origin. Existing ones only, and the
 // order is one for all consumers — there must not be a second copy of this ladder.
@@ -64,16 +66,23 @@ export function branchLine(journalBranch: string | null | undefined, actualBranc
 
 // What is known before cleanup. `unmerged` is a fact about ANCESTRY and decides nothing on
 // its own — after a squash merge it counts a branch whose work is entirely in.
-export function inspectWorktree(repoAbs: string, worktreePath: string | null | undefined, def: string | null | undefined) {
+export function inspectWorktree(
+  repoAbs: string,
+  worktreePath: string | null | undefined,
+  def: string | null | undefined,
+) {
   // No directory — answer with the same "I don't know" as on git silence: `dirty: null`
   // sends the decision to `keep`.
-  if (!worktreePath || !existsSync(worktreePath)) return { branch: null, dirty: null, unmerged: null, base: null, adds: null };
+  if (!worktreePath || !existsSync(worktreePath))
+    return { branch: null, dirty: null, unmerged: null, base: null, adds: null };
   const branch = worktreeBranch(worktreePath);
   const dirty = out(git(worktreePath, 'status', '--porcelain'));
   // Compare against BOTH default branches: work merged into origin with a stale local
   // master would otherwise hold the directory as unclaimed.
   const refs = defaultRefs(repoAbs, def);
-  const counts = branch ? refs.map((r) => ({ ref: r, n: out(git(repoAbs, 'rev-list', '--count', `${r}..${branch}`)) })) : [];
+  const counts = branch
+    ? refs.map((r) => ({ ref: r, n: out(git(repoAbs, 'rev-list', '--count', `${r}..${branch}`)) }))
+    : [];
   const known = counts.filter((c) => c.n !== null).map((c) => ({ ref: c.ref, n: Number(c.n) }));
   const best = known.length ? known.reduce((a, b) => (b.n < a.n ? b : a)) : null;
   const needAdds = !!best && best.n > 0 && dirty !== null && dirty.length === 0 && !!branch;
@@ -123,8 +132,10 @@ function squashedInto(repoAbs: string, base: string, branch: string) {
   // No id at all means an empty diff, not a failed read: `branchAdds` would have said
   // `false` for that, and answering `true` here would be an id compared with nothing.
   if (mine === null || mine.length !== 1) return null;
-  const theirs = patchIds(repoAbs, gitIn(repoAbs,
-    ['log', '--format=%H', '-p', '--full-index', `${fork}..${base}`, '--', ...paths]));
+  const theirs = patchIds(
+    repoAbs,
+    gitIn(repoAbs, ['log', '--format=%H', '-p', '--full-index', `${fork}..${base}`, '--', ...paths]),
+  );
   if (theirs === null) return null;
   return theirs.includes(mine[0]);
 }
@@ -138,8 +149,9 @@ function namedBySquash(repoAbs: string, base: string, branch: string): string | 
   const fork = out(git(repoAbs, 'merge-base', base, branch));
   const head = out(git(repoAbs, 'rev-parse', '--verify', '--quiet', `${branch}^{commit}`));
   if (!fork || !head) return null;
-  const log = out(git(repoAbs, 'log', '--format=%h%x1f%(trailers:key=Squash-of,valueonly,separator=%x1f)%x1e',
-    `${fork}..${base}`));
+  const log = out(
+    git(repoAbs, 'log', '--format=%h%x1f%(trailers:key=Squash-of,valueonly,separator=%x1f)%x1e', `${fork}..${base}`),
+  );
   if (log === null) return null;
   for (const entry of log.split('\x1e')) {
     const [commit, ...named] = entry.trim().split('\x1f');
@@ -154,7 +166,10 @@ function patchIds(repoAbs: string, produced: SpawnSyncReturns<string>) {
   if (produced.status !== 0) return null;
   const r = gitIn(repoAbs, ['patch-id', '--stable'], produced.stdout ?? '');
   if (r.status !== 0) return null;
-  return (r.stdout ?? '').split('\n').filter(Boolean).map((line) => line.split(' ')[0]);
+  return (r.stdout ?? '')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => line.split(' ')[0]);
 }
 
 // Fate of the directory — a pure function of what was found. Remove only the proven
@@ -163,22 +178,25 @@ export function worktreeDisposition(info: WorktreeInspection | null | undefined)
   if (info?.dirty == null) return { action: 'keep', reason: 'git did not answer about the tree state' };
   if (info.dirty) return { action: 'keep', reason: 'uncommitted changes in the tree' };
   if (!info.branch) return { action: 'keep', reason: 'git did not name the branch (detached HEAD?)' };
-  if (info.unmerged === null) return { action: 'keep', reason: 'nothing to compare against: the repository default branch is not visible' };
+  if (info.unmerged === null)
+    return { action: 'keep', reason: 'nothing to compare against: the repository default branch is not visible' };
   if (info.unmerged > 0) {
     // A squash merge leaves NONE of the branch's commits in the base, so the count above
     // says nothing. The measurements answer in order, and the message names which one.
     if (info.adds === false) {
       return {
         action: 'remove',
-        reason: `branch ${info.branch} is merged as a squash — its ${info.unmerged} commit(s) are not in `
-          + `${info.base}, and merging them into ${info.base} would add nothing`,
+        reason:
+          `branch ${info.branch} is merged as a squash — its ${info.unmerged} commit(s) are not in ` +
+          `${info.base}, and merging them into ${info.base} would add nothing`,
       };
     }
     if (info.squashed === true) {
       return {
         action: 'remove',
-        reason: `branch ${info.branch} is merged as a squash — ${info.base} holds a commit with this `
-          + `branch's own patch (patch-id), though its ${info.unmerged} commit(s) are not in ${info.base}`,
+        reason:
+          `branch ${info.branch} is merged as a squash — ${info.base} holds a commit with this ` +
+          `branch's own patch (patch-id), though its ${info.unmerged} commit(s) are not in ${info.base}`,
       };
     }
     if (info.namedBy) {
@@ -189,13 +207,15 @@ export function worktreeDisposition(info: WorktreeInspection | null | undefined)
     }
     // Not merged, or not measurable. Both keep the directory, and they are different
     // sentences: one is about the branch, the other about the comparison.
-    const measured = info.adds === true
-      ? `merging them into ${info.base} would add changes it does not have`
-      : `neither the merge nor the patch-id comparison with ${info.base} could confirm the work was taken`;
+    const measured =
+      info.adds === true
+        ? `merging them into ${info.base} would add changes it does not have`
+        : `neither the merge nor the patch-id comparison with ${info.base} could confirm the work was taken`;
     return {
       action: 'keep',
-      reason: `branch ${info.branch} is not merged: ${info.unmerged} commit(s) are not in ${info.base}, `
-        + `and ${measured} — take them (merge/MR) or delete yourself`,
+      reason:
+        `branch ${info.branch} is not merged: ${info.unmerged} commit(s) are not in ${info.base}, ` +
+        `and ${measured} — take them (merge/MR) or delete yourself`,
     };
   }
   return { action: 'remove', reason: `branch ${info.branch} is entirely in ${info.base}` };
@@ -204,7 +224,11 @@ export function worktreeDisposition(info: WorktreeInspection | null | undefined)
 // Worktree lock: `git worktree list --porcelain` prints `locked`, with `--reason` the text.
 // Paths compare by realpath — on macOS a temp directory arrives as `/var/…` and `/private/var/…`.
 function realOrSelf(p: string) {
-  try { return realpathSync(p); } catch { return path.resolve(p); }
+  try {
+    return realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
 }
 
 function worktreeLock(repoAbs: string, worktreePath: string) {
@@ -239,8 +263,9 @@ export function removeWorktree(repoAbs: string, worktreePath: string, branch: st
     if (lock?.locked && lock.reason) {
       return {
         removed: false,
-        error: `directory locked by a person (${lock.reason}) — cleanup will not lift someone else's lock.`
-          + ` The lock is no longer needed: git -C ${shellQuote(repoAbs)} worktree unlock ${shellQuote(worktreePath)}`,
+        error:
+          `directory locked by a person (${lock.reason}) — cleanup will not lift someone else's lock.` +
+          ` The lock is no longer needed: git -C ${shellQuote(repoAbs)} worktree unlock ${shellQuote(worktreePath)}`,
         branchKept: null,
       };
     }
@@ -315,7 +340,10 @@ export function installWorktreeDeps(worktreePath: string, { env }: { env?: NodeJ
   if (!worktreeHasLock(worktreePath)) return { ran: false };
   const logPath = `${worktreePath}.npm-ci.log`;
   const result = runLogged(['npm', ...NPM_CI_ARGS], {
-    cwd: worktreePath, timeout: PROC_INSTALL_TIMEOUT_MS, logPath, ...(env ? { env } : {}),
+    cwd: worktreePath,
+    timeout: PROC_INSTALL_TIMEOUT_MS,
+    logPath,
+    ...(env ? { env } : {}),
   });
   const ignored = nodeModulesIgnored(worktreePath);
   if (result.status === 0) return { ran: true, ok: true, ms: result.ms, logPath, ignored };
@@ -341,8 +369,7 @@ export function excludeWorktrees(repoAbs: string) {
     // would vanish on regeneration.
     const own = `# promptobus: service worktrees of Promptobus workers\n${line}\n`;
     // Write via tmp+rename: the exclude file has a person's lines, they must not be lost.
-    writeFileAtomic(file, `${cur}${cur && !cur.endsWith('\n') ? '\n' : ''}${own}`,
-      { mode: 0o644, preserveMode: true });
+    writeFileAtomic(file, `${cur}${cur && !cur.endsWith('\n') ? '\n' : ''}${own}`, { mode: 0o644, preserveMode: true });
     return { status: 'added', error: null };
   } catch (caught) {
     const e = caught as Error;

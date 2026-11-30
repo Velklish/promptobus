@@ -23,19 +23,24 @@ function run(args) {
 }`;
 
 export async function processExecutable(identity: ProcessIdentity): Promise<string | null> {
-  if (await processStateAsync(identity) !== 'alive') return null;
+  if ((await processStateAsync(identity)) !== 'alive') return null;
   try {
     let file: string;
     if (process.platform === 'linux') file = await readlink(`/proc/${identity.pid}/exe`);
     else if (process.platform === 'darwin') {
-      const result = await runAsync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', DARWIN_IMAGE, String(identity.pid)],
-        { encoding: 'utf8', timeoutMs: 2000, env: { PATH: '/usr/bin:/bin' } });
+      const result = await runAsync(
+        '/usr/bin/osascript',
+        ['-l', 'JavaScript', '-e', DARWIN_IMAGE, String(identity.pid)],
+        { encoding: 'utf8', timeoutMs: 2000, env: { PATH: '/usr/bin:/bin' } },
+      );
       if (result.error || result.status !== 0 || result.stderr.trim()) return null;
       file = result.stdout.trim();
     } else return null;
-    if (!path.isAbsolute(file) || /[\r\n\0]/.test(file) || await processStateAsync(identity) !== 'alive') return null;
+    if (!path.isAbsolute(file) || /[\r\n\0]/.test(file) || (await processStateAsync(identity)) !== 'alive') return null;
     return file;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 export async function processParent(pid: number): Promise<number | null> {
@@ -46,7 +51,10 @@ export async function processParent(pid: number): Promise<number | null> {
       return fields[0] !== 'Z' && /^\d+$/.test(fields[1] ?? '') ? Number(fields[1]) : null;
     }
     if (process.platform === 'darwin') {
-      const result = await runAsync('/bin/ps', ['-p', String(pid), '-o', 'ppid='], { encoding: 'utf8', timeoutMs: 2000 });
+      const result = await runAsync('/bin/ps', ['-p', String(pid), '-o', 'ppid='], {
+        encoding: 'utf8',
+        timeoutMs: 2000,
+      });
       if (result.status === 0 && /^\s*\d+\s*$/.test(result.stdout)) return Number(result.stdout.trim());
     }
   } catch {}
@@ -65,23 +73,30 @@ export async function isSupportedPosixShell(identity: ProcessIdentity, purpose?:
     const supported = file === '/bin/sh' || file === '/bin/bash' || (purpose === 'cursor-hook' && file === '/bin/zsh');
     if (!supported || realpathSync(file) !== file) return false;
     const image = await lstat(file);
-    return image.isFile() && image.uid === 0 && (image.mode & 0o022) === 0
-      && await processStateAsync(identity) === 'alive';
-  } catch { return false; }
+    return (
+      image.isFile() && image.uid === 0 && (image.mode & 0o022) === 0 && (await processStateAsync(identity)) === 'alive'
+    );
+  } catch {
+    return false;
+  }
 }
 
 export async function requireNativeHookAncestor(native: ProcessIdentity, start = process.ppid) {
-  if (start === native.pid && await processStateAsync(native) === 'alive') return;
+  if (start === native.pid && (await processStateAsync(native)) === 'alive') return;
   const shell = await observeRootProcess(start);
-  if (shell && await isSupportedPosixShell(shell)
-    && await processParent(start) === native.pid && await processStateAsync(native) === 'alive') {
+  if (
+    shell &&
+    (await isSupportedPosixShell(shell)) &&
+    (await processParent(start)) === native.pid &&
+    (await processStateAsync(native)) === 'alive'
+  ) {
     return;
   }
   throw new Error('Standalone hook requires the exact native process or its observed /bin/sh command child');
 }
 
 export async function processHasOpenFile(identity: ProcessIdentity, file: string): Promise<boolean> {
-  if (!path.isAbsolute(file) || await processStateAsync(identity) !== 'alive') return false;
+  if (!path.isAbsolute(file) || (await processStateAsync(identity)) !== 'alive') return false;
   try {
     const target = await stat(file, { bigint: true });
     let opened = false;
@@ -89,23 +104,46 @@ export async function processHasOpenFile(identity: ProcessIdentity, file: string
       for (const fd of await readdir(`/proc/${identity.pid}/fd`)) {
         try {
           const actual = await stat(`/proc/${identity.pid}/fd/${fd}`, { bigint: true });
-          if (actual.dev === target.dev && actual.ino === target.ino) { opened = true; break; }
+          if (actual.dev === target.dev && actual.ino === target.ino) {
+            opened = true;
+            break;
+          }
         } catch {}
       }
     } else if (process.platform === 'darwin') {
-      const result = await runAsync('/usr/sbin/lsof', ['-b', '-p', String(identity.pid), '-FpiD'],
-        { encoding: 'utf8', timeoutMs: 2000, env: { PATH: '/usr/bin:/bin:/usr/sbin' } });
+      const result = await runAsync('/usr/sbin/lsof', ['-b', '-p', String(identity.pid), '-FpiD'], {
+        encoding: 'utf8',
+        timeoutMs: 2000,
+        env: { PATH: '/usr/bin:/bin:/usr/sbin' },
+      });
       const [processField, ...descriptors] = result.stdout.trimEnd().split('\nf');
-      opened = result.status === 0 && !result.error && processField === `p${identity.pid}` && !/\np/.test(result.stdout)
-        && descriptors.some(descriptor => {
+      opened =
+        result.status === 0 &&
+        !result.error &&
+        processField === `p${identity.pid}` &&
+        !/\np/.test(result.stdout) &&
+        descriptors.some((descriptor) => {
           const [fd, ...fields] = descriptor.split('\n');
-          const device = fields.find(field => /^D0x[\da-f]+$/i.test(field));
-          const inode = fields.find(field => /^i\d+$/.test(field));
-          return /^\d+$/.test(fd) && fields.length === 2 && device !== undefined && inode !== undefined
-            && BigInt(device.slice(1)) === target.dev && BigInt(inode.slice(1)) === target.ino;
+          const device = fields.find((field) => /^D0x[\da-f]+$/i.test(field));
+          const inode = fields.find((field) => /^i\d+$/.test(field));
+          return (
+            /^\d+$/.test(fd) &&
+            fields.length === 2 &&
+            device !== undefined &&
+            inode !== undefined &&
+            BigInt(device.slice(1)) === target.dev &&
+            BigInt(inode.slice(1)) === target.ino
+          );
         });
     }
     const current = await stat(file, { bigint: true });
-    return opened && current.dev === target.dev && current.ino === target.ino && await processStateAsync(identity) === 'alive';
-  } catch { return false; }
+    return (
+      opened &&
+      current.dev === target.dev &&
+      current.ino === target.ino &&
+      (await processStateAsync(identity)) === 'alive'
+    );
+  } catch {
+    return false;
+  }
 }

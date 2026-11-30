@@ -5,13 +5,11 @@ import { isPromptobusHost, type PromptobusHost } from '../dist/host.js';
 import { createStandaloneHost } from '../dist/host-index.js';
 import { bindHarnessBins, bindHarnessHomes } from './harness-home.js';
 
-export {
-  HOST_KIND, HostResolveError, homeOfRoot, isPromptobusHost,
-} from '../dist/host.js';
+export { HOST_KIND, HostResolveError, homeOfRoot, isPromptobusHost } from '../dist/host.js';
 export { createStandaloneHost } from '../dist/host-index.js';
 
 export function pipelineSnapshot(host: PromptobusHost) {
-  return host.pipeline ? { pipelineSteps: host.pipeline().map(step => step.name) } : {};
+  return host.pipeline ? { pipelineSteps: host.pipeline().map((step) => step.name) } : {};
 }
 
 // Also binds the host that answers `harnessStateHome` and `resolveToolBin` for this process,

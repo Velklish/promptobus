@@ -11,7 +11,16 @@
 // previous CLI called branches, worktree directories, and sessions, and they verify that the
 // hard rename didn't break what was already established.
 import {
-  writeFileSync, readFileSync, chmodSync, linkSync, mkdirSync, mkdtempSync, readdirSync, rmSync, existsSync, statSync,
+  writeFileSync,
+  readFileSync,
+  chmodSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  existsSync,
+  statSync,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
@@ -23,17 +32,24 @@ import { sourceFile } from './source-files.mjs';
 const SB = mkdtempSync(path.join(os.tmpdir(), 'promptobus-wt-'));
 const here = path.dirname(fileURLToPath(import.meta.url));
 const {
-  branchLine, createWorktree, defaultRefs, excludeWorktrees, inspectWorktree,
-  removeWorktree, worktreeBranch, worktreeDisposition,
+  branchLine,
+  createWorktree,
+  defaultRefs,
+  excludeWorktrees,
+  inspectWorktree,
+  removeWorktree,
+  worktreeBranch,
+  worktreeDisposition,
 } = await import(path.join(here, '..', 'lib', 'worktree.js'));
 // The session registry and liftoff live behind the driver's contract: `spawn.js` no longer
 // re-exports them — it doesn't import `liftoff.js` or the driver at all, and this guards the
 // adapter boundary gate. The suite takes them from their own home.
-const {
-  sessionLiveness, awaitSession, findSession, spawnedSessionId, parseSessionId,
-} = await import(path.join(here, '..', 'lib', 'liftoff.js'));
+const { sessionLiveness, awaitSession, findSession, spawnedSessionId, parseSessionId } = await import(
+  path.join(here, '..', 'lib', 'liftoff.js')
+);
 
-const git = (cwd, ...args) => spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, encoding: 'utf8' });
+const git = (cwd, ...args) =>
+  spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, encoding: 'utf8' });
 
 // --- fixture: a repository with two worktrees ------------------------------------
 const REPO = path.join(SB, 'repo');
@@ -59,69 +75,114 @@ git(REPO, 'worktree', 'add', '-q', '-b', 'worktree-a2a-moved', MOVED);
 git(MOVED, 'checkout', '-q', '-b', 'feat/diagnostics-domain');
 
 // --- branch: from git, not by naming convention ----------------------------
-check('worktree branch is taken from git', worktreeBranch(CLEAN) === 'worktree-a2a-clean', String(worktreeBranch(CLEAN)));
-check('worker changed branch — git returns the one it is currently on',
-  worktreeBranch(MOVED) === 'feat/diagnostics-domain', String(worktreeBranch(MOVED)));
+check(
+  'worktree branch is taken from git',
+  worktreeBranch(CLEAN) === 'worktree-a2a-clean',
+  String(worktreeBranch(CLEAN)),
+);
+check(
+  'worker changed branch — git returns the one it is currently on',
+  worktreeBranch(MOVED) === 'feat/diagnostics-domain',
+  String(worktreeBranch(MOVED)),
+);
 check('no directory — null, not a made-up branch', worktreeBranch(path.join(REPO, 'none')) === null);
-check('detached HEAD — null, not the string «HEAD»', (() => {
-  const head = git(MOVED, 'rev-parse', 'HEAD').stdout.trim();
-  git(MOVED, 'checkout', '-q', head);
-  const got = worktreeBranch(MOVED);
-  git(MOVED, 'checkout', '-q', 'feat/diagnostics-domain');
-  return got === null;
-})());
+check(
+  'detached HEAD — null, not the string «HEAD»',
+  (() => {
+    const head = git(MOVED, 'rev-parse', 'HEAD').stdout.trim();
+    git(MOVED, 'checkout', '-q', head);
+    const got = worktreeBranch(MOVED);
+    git(MOVED, 'checkout', '-q', 'feat/diagnostics-domain');
+    return got === null;
+  })(),
+);
 
-check('branch line: journal and git agree — no noise', branchLine('worktree-a2a-clean', 'worktree-a2a-clean') === 'branch worktree-a2a-clean');
-check('branch line: a mismatch is called out loudly, naming both branches', (() => {
-  const line = branchLine('worktree-a2a-moved', 'feat/diagnostics-domain');
-  return line.includes('WORKER CHANGED BRANCH') && line.includes('worktree-a2a-moved') && line.includes('feat/diagnostics-domain');
-})(), branchLine('worktree-a2a-moved', 'feat/diagnostics-domain'));
-check('branch line: git stays silent — we say so, rather than printing the journal one as fact',
-  branchLine('worktree-a2a-clean', null).includes('git did not answer'), branchLine('worktree-a2a-clean', null));
+check(
+  'branch line: journal and git agree — no noise',
+  branchLine('worktree-a2a-clean', 'worktree-a2a-clean') === 'branch worktree-a2a-clean',
+);
+check(
+  'branch line: a mismatch is called out loudly, naming both branches',
+  (() => {
+    const line = branchLine('worktree-a2a-moved', 'feat/diagnostics-domain');
+    return (
+      line.includes('WORKER CHANGED BRANCH') &&
+      line.includes('worktree-a2a-moved') &&
+      line.includes('feat/diagnostics-domain')
+    );
+  })(),
+  branchLine('worktree-a2a-moved', 'feat/diagnostics-domain'),
+);
+check(
+  'branch line: git stays silent — we say so, rather than printing the journal one as fact',
+  branchLine('worktree-a2a-clean', null).includes('git did not answer'),
+  branchLine('worktree-a2a-clean', null),
+);
 
 // --- directory fate when the task closes ------------------------------
 const disp = (p) => worktreeDisposition(inspectWorktree(REPO, p, 'master'));
 check('merged and clean worktree — remove', disp(CLEAN).action === 'remove', JSON.stringify(disp(CLEAN)));
-check('has its own commits — keep it and name how many', (() => {
-  const d = disp(AHEAD);
-  return d.action === 'keep' && d.reason.includes('1 commit');
-})(), JSON.stringify(disp(AHEAD)));
-check('the check goes by git\'s branch, not the journal\'s: a moved-off worktree is not removed', (() => {
-  writeFileSync(path.join(MOVED, 'f'), 'an edit on its own branch\n');
-  git(MOVED, 'add', '.');
-  git(MOVED, 'commit', '-qm', 'its own branch');
-  const d = disp(MOVED);
-  return d.action === 'keep' && d.reason.includes('feat/diagnostics-domain');
-})(), JSON.stringify(disp(MOVED)));
-check('uncommitted changes — keep', (() => {
-  writeFileSync(path.join(CLEAN, 'f'), 'unfinished\n');
-  const d = disp(CLEAN);
-  writeFileSync(path.join(CLEAN, 'f'), 'first\n');
-  return d.action === 'keep' && d.reason.includes('uncommitted');
-})());
+check(
+  'has its own commits — keep it and name how many',
+  (() => {
+    const d = disp(AHEAD);
+    return d.action === 'keep' && d.reason.includes('1 commit');
+  })(),
+  JSON.stringify(disp(AHEAD)),
+);
+check(
+  "the check goes by git's branch, not the journal's: a moved-off worktree is not removed",
+  (() => {
+    writeFileSync(path.join(MOVED, 'f'), 'an edit on its own branch\n');
+    git(MOVED, 'add', '.');
+    git(MOVED, 'commit', '-qm', 'its own branch');
+    const d = disp(MOVED);
+    return d.action === 'keep' && d.reason.includes('feat/diagnostics-domain');
+  })(),
+  JSON.stringify(disp(MOVED)),
+);
+check(
+  'uncommitted changes — keep',
+  (() => {
+    writeFileSync(path.join(CLEAN, 'f'), 'unfinished\n');
+    const d = disp(CLEAN);
+    writeFileSync(path.join(CLEAN, 'f'), 'first\n');
+    return d.action === 'keep' && d.reason.includes('uncommitted');
+  })(),
+);
 // The `adds` tri-state is kept honest: `false` means "we checked merge-tree, there's
 // nothing to merge in" — a verdict against the directory. Wherever no check was made (a
 // dirty tree, git staying silent, a merged branch), the answer must be `null` — "don't
 // know".
-check('adds does not invent "nothing to merge in" where it never checked', (() => {
-  const clean = inspectWorktree(REPO, CLEAN, 'master');
-  writeFileSync(path.join(AHEAD, 'f'), 'unfinished\n');
-  const dirty = inspectWorktree(REPO, AHEAD, 'master');
-  writeFileSync(path.join(AHEAD, 'f'), `worker's work\n`);
-  return clean.adds === null && dirty.adds === null && worktreeDisposition(dirty).action === 'keep';
-})(), JSON.stringify(inspectWorktree(REPO, CLEAN, 'master')));
+check(
+  'adds does not invent "nothing to merge in" where it never checked',
+  (() => {
+    const clean = inspectWorktree(REPO, CLEAN, 'master');
+    writeFileSync(path.join(AHEAD, 'f'), 'unfinished\n');
+    const dirty = inspectWorktree(REPO, AHEAD, 'master');
+    writeFileSync(path.join(AHEAD, 'f'), `worker's work\n`);
+    return clean.adds === null && dirty.adds === null && worktreeDisposition(dirty).action === 'keep';
+  })(),
+  JSON.stringify(inspectWorktree(REPO, CLEAN, 'master')),
+);
 // No directory — the same answer as git staying silent: "don't know" → `keep`.
 // The resolver no longer has a separate 'gone' verdict, and that's not cosmetic: the
 // production consumer (cleanup in spawn.js) filters out a nonexistent directory earlier,
 // and drives everything that isn't 'keep' into `removeWorktree` — meaning the old branch
 // was a landmine.
-check('no directory — keep it, do not drive it into removal', (() => {
-  const d = worktreeDisposition(inspectWorktree(REPO, path.join(REPO, 'none'), 'master'));
-  return d.action === 'keep' && /git did not answer/.test(d.reason);
-})(), JSON.stringify(worktreeDisposition(inspectWorktree(REPO, path.join(REPO, 'none'), 'master'))));
-check('nothing to compare against — keep it, do not remove it just in case',
+check(
+  'no directory — keep it, do not drive it into removal',
+  (() => {
+    const d = worktreeDisposition(inspectWorktree(REPO, path.join(REPO, 'none'), 'master'));
+    return d.action === 'keep' && /git did not answer/.test(d.reason);
+  })(),
+  JSON.stringify(worktreeDisposition(inspectWorktree(REPO, path.join(REPO, 'none'), 'master'))),
+);
+check(
+  'nothing to compare against — keep it, do not remove it just in case',
   worktreeDisposition(inspectWorktree(REPO, CLEAN, 'no-such-branch')).action === 'keep',
-  JSON.stringify(inspectWorktree(REPO, CLEAN, 'no-such-branch')));
+  JSON.stringify(inspectWorktree(REPO, CLEAN, 'no-such-branch')),
+);
 
 // The removal itself: the directory goes, and the merged branch goes with it. The directory
 // is locked on purpose — `claude --bg --worktree` locks its own worktrees, and a live
@@ -129,16 +190,21 @@ check('nothing to compare against — keep it, do not remove it just in case',
 git(REPO, 'worktree', 'lock', CLEAN);
 const rm = removeWorktree(REPO, CLEAN, 'worktree-a2a-clean');
 check('removal: the directory is gone', rm.removed && !existsSync(CLEAN), JSON.stringify(rm));
-check('removal: the merged branch was deleted along with the directory',
-  rm.branchDeleted && !git(REPO, 'rev-parse', '--verify', '-q', 'worktree-a2a-clean').stdout.trim());
+check(
+  'removal: the merged branch was deleted along with the directory',
+  rm.branchDeleted && !git(REPO, 'rev-parse', '--verify', '-q', 'worktree-a2a-clean').stdout.trim(),
+);
 // An unmerged branch never reaches removal: the content disposition keeps both the
 // directory and its worktree-created branch, so the force delete below is not used.
 const aheadInfo = inspectWorktree(REPO, AHEAD, 'master');
 const aheadDisposition = worktreeDisposition(aheadInfo);
-check('an unmerged branch keeps both directory and branch',
-  aheadDisposition.action === 'keep' && existsSync(AHEAD)
-  && !!git(REPO, 'rev-parse', '--verify', '-q', 'worktree-a2a-ahead').stdout.trim(),
-JSON.stringify({ info: aheadInfo, disposition: aheadDisposition }));
+check(
+  'an unmerged branch keeps both directory and branch',
+  aheadDisposition.action === 'keep' &&
+    existsSync(AHEAD) &&
+    !!git(REPO, 'rev-parse', '--verify', '-q', 'worktree-a2a-ahead').stdout.trim(),
+  JSON.stringify({ info: aheadInfo, disposition: aheadDisposition }),
+);
 
 // Directory removal does not touch a branch that spawn did not create: the worker moved
 // onto it at the task's request, a human named it for some reason, and whether it's merged
@@ -148,13 +214,20 @@ git(REPO, 'merge', '-q', '--no-edit', movedBranch);
 // We check that it is merged explicitly, rather than assuming it: without this, `-d` would
 // have refused on its own, and the check below would pass for the wrong reason — "the
 // branch was not touched" instead of "we chose not to touch it".
-check('fixture: the foreign branch really is merged into master',
+check(
+  'fixture: the foreign branch really is merged into master',
   git(REPO, 'branch', '--merged', 'master').stdout.includes(movedBranch),
-  git(REPO, 'branch', '--merged', 'master').stdout);
+  git(REPO, 'branch', '--merged', 'master').stdout,
+);
 const rmMoved = removeWorktree(REPO, MOVED, movedBranch);
-check('removal: we do not delete a foreign branch, even a merged one — and we say we kept it',
-  rmMoved.removed && rmMoved.branchKept === movedBranch && rmMoved.branchDeleted === false
-  && !!git(REPO, 'rev-parse', '--verify', '-q', movedBranch).stdout.trim(), JSON.stringify(rmMoved));
+check(
+  'removal: we do not delete a foreign branch, even a merged one — and we say we kept it',
+  rmMoved.removed &&
+    rmMoved.branchKept === movedBranch &&
+    rmMoved.branchDeleted === false &&
+    !!git(REPO, 'rev-parse', '--verify', '-q', movedBranch).stdout.trim(),
+  JSON.stringify(rmMoved),
+);
 
 // --- directory lock: lift our own, leave someone else's alone ---------------------
 //
@@ -166,11 +239,12 @@ const LOCKED = path.join(REPO, '.claude', 'worktrees', 'locked');
 git(REPO, 'worktree', 'add', '-q', '-b', 'worktree-a2a-locked', LOCKED);
 git(REPO, 'worktree', 'lock', '--reason', 'sorting it out by hand', LOCKED);
 const rmLocked = removeWorktree(REPO, LOCKED, 'worktree-a2a-locked');
-check('lock with a reason — refusal, and the human\'s reason is named in it',
+check(
+  "lock with a reason — refusal, and the human's reason is named in it",
   !rmLocked.removed && String(rmLocked.error).includes('sorting it out by hand') && existsSync(LOCKED),
-  JSON.stringify(rmLocked));
-check('someone else\'s lock stayed put — cleanup did not lift it',
-  git(REPO, 'worktree', 'unlock', LOCKED).status === 0);
+  JSON.stringify(rmLocked),
+);
+check("someone else's lock stayed put — cleanup did not lift it", git(REPO, 'worktree', 'unlock', LOCKED).status === 0);
 git(REPO, 'worktree', 'remove', '--force', LOCKED);
 git(REPO, 'branch', '-D', 'worktree-a2a-locked');
 
@@ -182,22 +256,31 @@ git(REPO, 'worktree', 'add', '-q', '-b', 'worktree-a2a-stuck', STUCK);
 writeFileSync(path.join(STUCK, 'new'), 'uncommitted\n');
 git(REPO, 'worktree', 'lock', STUCK);
 const rmStuck = removeWorktree(REPO, STUCK, 'worktree-a2a-stuck');
-check('removal failed — the lock was put back, not left lifted',
-  !rmStuck.removed && git(REPO, 'worktree', 'unlock', STUCK).status === 0, JSON.stringify(rmStuck));
-check('the refusal reason is non-empty even on an ordinary git refusal',
-  typeof rmStuck.error === 'string' && rmStuck.error.length > 0, JSON.stringify(rmStuck.error));
+check(
+  'removal failed — the lock was put back, not left lifted',
+  !rmStuck.removed && git(REPO, 'worktree', 'unlock', STUCK).status === 0,
+  JSON.stringify(rmStuck),
+);
+check(
+  'the refusal reason is non-empty even on an ordinary git refusal',
+  typeof rmStuck.error === 'string' && rmStuck.error.length > 0,
+  JSON.stringify(rmStuck.error),
+);
 // An empty stderr is not just theory: a git killed by timeout, or one that never started
 // at all, leaves no line at all, and the consumer used to print "removal failed: " with no
 // reason. We reproduce it directly: a PATH without git, meaning ENOENT and an empty stderr.
-check('git never started at all — the reason is still named, not an empty string', (() => {
-  const noGit = path.join(SB, 'no-git');
-  mkdirSync(noGit, { recursive: true });
-  const saved = process.env.PATH;
-  process.env.PATH = noGit;
-  const r = removeWorktree(REPO, STUCK, 'worktree-a2a-stuck');
-  process.env.PATH = saved;
-  return !r.removed && typeof r.error === 'string' && r.error.trim().length > 0;
-})());
+check(
+  'git never started at all — the reason is still named, not an empty string',
+  (() => {
+    const noGit = path.join(SB, 'no-git');
+    mkdirSync(noGit, { recursive: true });
+    const saved = process.env.PATH;
+    process.env.PATH = noGit;
+    const r = removeWorktree(REPO, STUCK, 'worktree-a2a-stuck');
+    process.env.PATH = saved;
+    return !r.removed && typeof r.error === 'string' && r.error.trim().length > 0;
+  })(),
+);
 git(REPO, 'worktree', 'remove', '--force', STUCK);
 git(REPO, 'branch', '-D', 'worktree-a2a-stuck');
 
@@ -208,8 +291,11 @@ git(REPO, 'branch', '-D', 'worktree-a2a-stuck');
 // the reader has to guess whether it's the logic or the environment.
 const gitVer = (git(REPO, '--version').stdout.match(/(\d+)\.(\d+)/) ?? []).slice(1).map(Number);
 const mergeTreeOk = gitVer.length === 2 && (gitVer[0] > 2 || (gitVer[0] === 2 && gitVer[1] >= 38));
-check('environment: git supports merge-tree --write-tree (2.38+) — otherwise a squash cannot be recognized',
-  mergeTreeOk, git(REPO, '--version').stdout.trim());
+check(
+  'environment: git supports merge-tree --write-tree (2.38+) — otherwise a squash cannot be recognized',
+  mergeTreeOk,
+  git(REPO, '--version').stdout.trim(),
+);
 //
 // A live case: MR !37 of the canon was merged as a squash — master has one commit with all
 // the content, while the branch's ten commits are permanently listed as "outside master".
@@ -217,31 +303,45 @@ check('environment: git supports merge-tree --write-tree (2.38+) — otherwise a
 const SQ = path.join(REPO, '.claude', 'worktrees', 'squashed');
 git(REPO, 'worktree', 'add', '-q', '-b', 'worktree-a2a-squashed', SQ);
 writeFileSync(path.join(SQ, 'sq1'), 'first part of the work\n');
-git(SQ, 'add', '.'); git(SQ, 'commit', '-qm', 'part 1');
+git(SQ, 'add', '.');
+git(SQ, 'commit', '-qm', 'part 1');
 writeFileSync(path.join(SQ, 'sq2'), 'second part of the work\n');
-git(SQ, 'add', '.'); git(SQ, 'commit', '-qm', 'part 2');
+git(SQ, 'add', '.');
+git(SQ, 'commit', '-qm', 'part 2');
 // Before the squash there is something to merge in — and that needs to be pinned down,
 // otherwise the check below would pass green for any reason at all, including "the
 // function always answers false".
-check('work not yet taken in: there is something to merge — the directory stays',
-  inspectWorktree(REPO, SQ, 'master').adds === true
-  && worktreeDisposition(inspectWorktree(REPO, SQ, 'master')).action === 'keep',
-  JSON.stringify(inspectWorktree(REPO, SQ, 'master')));
+check(
+  'work not yet taken in: there is something to merge — the directory stays',
+  inspectWorktree(REPO, SQ, 'master').adds === true &&
+    worktreeDisposition(inspectWorktree(REPO, SQ, 'master')).action === 'keep',
+  JSON.stringify(inspectWorktree(REPO, SQ, 'master')),
+);
 // Squash: the branch's content moves into master as one commit, the history does not.
 git(REPO, 'merge', '-q', '--squash', 'worktree-a2a-squashed');
 git(REPO, 'commit', '-qm', 'squash: the branch work as one commit');
 const sq = inspectWorktree(REPO, SQ, 'master');
-check('fixture: after the squash, the branch\'s commits are still listed outside master',
-  sq.unmerged === 2, String(sq.unmerged));
-check('squash merge: the branch adds nothing to the base — the directory is removed',
-  sq.adds === false && worktreeDisposition(sq).action === 'remove'
-  && /squash/.test(worktreeDisposition(sq).reason), JSON.stringify(worktreeDisposition(sq)));
+check(
+  "fixture: after the squash, the branch's commits are still listed outside master",
+  sq.unmerged === 2,
+  String(sq.unmerged),
+);
+check(
+  'squash merge: the branch adds nothing to the base — the directory is removed',
+  sq.adds === false && worktreeDisposition(sq).action === 'remove' && /squash/.test(worktreeDisposition(sq).reason),
+  JSON.stringify(worktreeDisposition(sq)),
+);
 // Removal goes through the production path: content measurements proved the squash, so the
 // mechanism-created branch goes with its worktree even though ancestry cannot see the merge.
 const rmSq = removeWorktree(REPO, SQ, 'worktree-a2a-squashed');
-check('squashed branch: the directory and mechanism branch are removed',
-  rmSq.removed && rmSq.branchDeleted === true && rmSq.branchStuck === null
-  && !git(REPO, 'rev-parse', '--verify', '-q', 'worktree-a2a-squashed').stdout.trim(), JSON.stringify(rmSq));
+check(
+  'squashed branch: the directory and mechanism branch are removed',
+  rmSq.removed &&
+    rmSq.branchDeleted === true &&
+    rmSq.branchStuck === null &&
+    !git(REPO, 'rev-parse', '--verify', '-q', 'worktree-a2a-squashed').stdout.trim(),
+  JSON.stringify(rmSq),
+);
 git(REPO, 'branch', '-D', 'worktree-a2a-squashed');
 
 // --- squash merge, and then the base moves over the same file --------------------
@@ -255,7 +355,8 @@ git(REPO, 'branch', '-D', 'worktree-a2a-squashed');
 const SQ2 = path.join(REPO, '.claude', 'worktrees', 'squashed-then-moved');
 git(REPO, 'worktree', 'add', '-q', '-b', 'worktree-a2a-squashed-2', SQ2);
 writeFileSync(path.join(SQ2, 'shared'), 'shared file\nbranch line\n');
-git(SQ2, 'add', '.'); git(SQ2, 'commit', '-qm', 'branch work in the shared file');
+git(SQ2, 'add', '.');
+git(SQ2, 'commit', '-qm', 'branch work in the shared file');
 git(REPO, 'merge', '-q', '--squash', 'worktree-a2a-squashed-2');
 // The squash commit carries something else as well — an edit the orchestrator made while
 // merging, in a file the branch never touched. The patch-id comparison is restricted to
@@ -264,22 +365,37 @@ git(REPO, 'merge', '-q', '--squash', 'worktree-a2a-squashed-2');
 writeFileSync(path.join(REPO, 'unrelated'), 'an edit beside the merge\n');
 git(REPO, 'add', 'unrelated');
 git(REPO, 'commit', '-qm', 'squash: the second branch work and an edit beside it');
-const squashGitlinks = git(REPO, 'ls-tree', '-r', 'HEAD').stdout.split('\n')
+const squashGitlinks = git(REPO, 'ls-tree', '-r', 'HEAD')
+  .stdout.split('\n')
   .filter((line) => line.startsWith('160000 '));
-check('fixture: the squash commit carries no worker worktree gitlink',
-  squashGitlinks.length === 0, squashGitlinks.join(' | '));
+check(
+  'fixture: the squash commit carries no worker worktree gitlink',
+  squashGitlinks.length === 0,
+  squashGitlinks.join(' | '),
+);
 // The next worker lands on the same file, in the same place.
 writeFileSync(path.join(REPO, 'shared'), 'shared file\nbranch line\nnext worker line\n');
-git(REPO, 'add', 'shared'); git(REPO, 'commit', '-qm', 'the next work in the same file');
+git(REPO, 'add', 'shared');
+git(REPO, 'commit', '-qm', 'the next work in the same file');
 const sq2 = inspectWorktree(REPO, SQ2, 'master');
-check('fixture: the base moved over the same file, and the merge measurement can no longer answer',
-  sq2.unmerged === 1 && sq2.adds === null, JSON.stringify(sq2));
-check('a squash the merge cannot see: patch identity finds the branch\'s own patch in the base',
-  sq2.squashed === true, JSON.stringify(sq2));
-check('the directory goes, the report says "merged as a squash", and no conflict is named', (() => {
-  const d = worktreeDisposition(sq2);
-  return d.action === 'remove' && /merged as a squash/.test(d.reason) && !/conflict/.test(d.reason);
-})(), JSON.stringify(worktreeDisposition(sq2)));
+check(
+  'fixture: the base moved over the same file, and the merge measurement can no longer answer',
+  sq2.unmerged === 1 && sq2.adds === null,
+  JSON.stringify(sq2),
+);
+check(
+  "a squash the merge cannot see: patch identity finds the branch's own patch in the base",
+  sq2.squashed === true,
+  JSON.stringify(sq2),
+);
+check(
+  'the directory goes, the report says "merged as a squash", and no conflict is named',
+  (() => {
+    const d = worktreeDisposition(sq2);
+    return d.action === 'remove' && /merged as a squash/.test(d.reason) && !/conflict/.test(d.reason);
+  })(),
+  JSON.stringify(worktreeDisposition(sq2)),
+);
 git(REPO, 'worktree', 'remove', '--force', SQ2);
 git(REPO, 'branch', '-D', 'worktree-a2a-squashed-2');
 
@@ -288,21 +404,31 @@ git(REPO, 'branch', '-D', 'worktree-a2a-squashed-2');
 const CF = path.join(REPO, '.claude', 'worktrees', 'conflict');
 git(REPO, 'worktree', 'add', '-q', '-b', 'worktree-a2a-conflict', CF);
 writeFileSync(path.join(CF, 'f'), 'branch version\n');
-git(CF, 'add', '.'); git(CF, 'commit', '-qm', 'its own version of the shared file');
+git(CF, 'add', '.');
+git(CF, 'commit', '-qm', 'its own version of the shared file');
 writeFileSync(path.join(REPO, 'f'), 'master version\n');
-git(REPO, 'add', 'f'); git(REPO, 'commit', '-qm', 'another version of the same file');
+git(REPO, 'add', 'f');
+git(REPO, 'commit', '-qm', 'another version of the same file');
 const cf = inspectWorktree(REPO, CF, 'master');
 check('merge conflict — "don\'t know", not "nothing to merge in"', cf.adds === null, String(cf.adds));
-check('a branch the base never took: patch identity does not find its patch either',
-  cf.squashed === false, JSON.stringify(cf));
-check('uncertainty resolves in favor of "keep", and the report says what was measured', (() => {
-  const d = worktreeDisposition(cf);
-  // The branch is NAMED `…-conflict` here, so the word is subtracted before looking for
-  // it: what must be gone is a conflict offered as the REASON, not the fixture's name.
-  const said = d.reason.split(cf.branch).join('');
-  return d.action === 'keep' && /is not merged/.test(d.reason)
-    && /patch-id/.test(d.reason) && !said.includes('conflict');
-})(), JSON.stringify(worktreeDisposition(cf)));
+check(
+  'a branch the base never took: patch identity does not find its patch either',
+  cf.squashed === false,
+  JSON.stringify(cf),
+);
+check(
+  'uncertainty resolves in favor of "keep", and the report says what was measured',
+  (() => {
+    const d = worktreeDisposition(cf);
+    // The branch is NAMED `…-conflict` here, so the word is subtracted before looking for
+    // it: what must be gone is a conflict offered as the REASON, not the fixture's name.
+    const said = d.reason.split(cf.branch).join('');
+    return (
+      d.action === 'keep' && /is not merged/.test(d.reason) && /patch-id/.test(d.reason) && !said.includes('conflict')
+    );
+  })(),
+  JSON.stringify(worktreeDisposition(cf)),
+);
 git(REPO, 'worktree', 'remove', '--force', CF);
 git(REPO, 'branch', '-D', 'worktree-a2a-conflict');
 
@@ -316,7 +442,8 @@ const squashRepo = (name) => {
   mkdirSync(repo, { recursive: true });
   git(repo, 'init', '-q', '-b', 'master');
   writeFileSync(path.join(repo, 'shared'), 'shared line\n');
-  git(repo, 'add', 'shared'); git(repo, 'commit', '-qm', 'base');
+  git(repo, 'add', 'shared');
+  git(repo, 'commit', '-qm', 'base');
   const tree = path.join(repo, '.claude', 'worktrees', name);
   const branch = `worktree-a2a-${name}`;
   git(repo, 'worktree', 'add', '-q', '-b', branch, tree);
@@ -326,11 +453,14 @@ const trailerArgs = (sha) => (sha ? ['--trailer', `Squash-of: ${sha}`] : []);
 function editedSquash(name, trailerOf) {
   const { repo, tree, branch } = squashRepo(name);
   writeFileSync(path.join(tree, 'shared'), 'branch line\n');
-  git(tree, 'add', '.'); git(tree, 'commit', '-qm', 'branch work');
+  git(tree, 'add', '.');
+  git(tree, 'commit', '-qm', 'branch work');
   writeFileSync(path.join(tree, 'own'), 'second branch commit\n');
-  git(tree, 'add', '.'); git(tree, 'commit', '-qm', 'more branch work');
+  git(tree, 'add', '.');
+  git(tree, 'commit', '-qm', 'more branch work');
   writeFileSync(path.join(repo, 'shared'), 'base line\n');
-  git(repo, 'add', 'shared'); git(repo, 'commit', '-qm', 'the base changes the same line');
+  git(repo, 'add', 'shared');
+  git(repo, 'commit', '-qm', 'the base changes the same line');
   const head = git(tree, 'rev-parse', 'HEAD').stdout.trim();
   const foreign = git(repo, 'rev-parse', 'HEAD').stdout.trim();
   const merged = git(repo, 'merge', '-q', '--squash', branch);
@@ -339,55 +469,88 @@ function editedSquash(name, trailerOf) {
   git(repo, 'commit', '-qm', 'PB-1: closed — accepted work', ...trailerArgs(trailerOf?.({ head, foreign })));
   return { repo, tree, branch, head, conflicted: merged.status !== 0, acceptance: acceptanceOf(repo) };
 }
-const notMergedExactly = (branch) => `branch ${branch} is not merged: 2 commit(s) are not in master, and neither the `
-  + 'merge nor the patch-id comparison with master could confirm the work was taken — take them (merge/MR) or delete yourself';
+const notMergedExactly = (branch) =>
+  `branch ${branch} is not merged: 2 commit(s) are not in master, and neither the ` +
+  'merge nor the patch-id comparison with master could confirm the work was taken — take them (merge/MR) or delete yourself';
 
 const named = editedSquash('named', ({ head }) => head);
 const namedInfo = inspectWorktree(named.repo, named.tree, 'master');
-check('fixture: the squash conflicted and was resolved by hand — neither content measurement sees the branch',
+check(
+  'fixture: the squash conflicted and was resolved by hand — neither content measurement sees the branch',
   named.conflicted && namedInfo.unmerged === 2 && namedInfo.adds === null && namedInfo.squashed === false,
-  JSON.stringify({ conflicted: named.conflicted, ...namedInfo }));
-check('an edited squash whose acceptance commit names the branch head in Squash-of — the directory goes', (() => {
-  const d = worktreeDisposition(namedInfo);
-  return namedInfo.namedBy === named.acceptance && d.action === 'remove'
-    && d.reason === `branch ${named.branch} is merged as a squash — named by the acceptance commit ${named.acceptance} (Squash-of)`;
-})(), JSON.stringify({ acceptance: named.acceptance, ...worktreeDisposition(namedInfo) }));
+  JSON.stringify({ conflicted: named.conflicted, ...namedInfo }),
+);
+check(
+  'an edited squash whose acceptance commit names the branch head in Squash-of — the directory goes',
+  (() => {
+    const d = worktreeDisposition(namedInfo);
+    return (
+      namedInfo.namedBy === named.acceptance &&
+      d.action === 'remove' &&
+      d.reason ===
+        `branch ${named.branch} is merged as a squash — named by the acceptance commit ${named.acceptance} (Squash-of)`
+    );
+  })(),
+  JSON.stringify({ acceptance: named.acceptance, ...worktreeDisposition(namedInfo) }),
+);
 const rmNamed = removeWorktree(named.repo, named.tree, named.branch);
-check('the named branch: the directory and the mechanism branch are removed',
-  rmNamed.removed && rmNamed.branchDeleted === true && !existsSync(named.tree)
-  && git(named.repo, 'rev-parse', '--verify', '-q', named.branch).status !== 0, JSON.stringify(rmNamed));
+check(
+  'the named branch: the directory and the mechanism branch are removed',
+  rmNamed.removed &&
+    rmNamed.branchDeleted === true &&
+    !existsSync(named.tree) &&
+    git(named.repo, 'rev-parse', '--verify', '-q', named.branch).status !== 0,
+  JSON.stringify(rmNamed),
+);
 
 const unnamed = editedSquash('unnamed', null);
 const unnamedInfo = inspectWorktree(unnamed.repo, unnamed.tree, 'master');
-check('the same edited squash with no trailer keeps the directory, with the not-merged sentence unchanged',
-  unnamed.conflicted && unnamedInfo.namedBy === false && worktreeDisposition(unnamedInfo).action === 'keep'
-  && worktreeDisposition(unnamedInfo).reason === notMergedExactly(unnamed.branch),
-  JSON.stringify({ ...unnamedInfo, ...worktreeDisposition(unnamedInfo) }));
+check(
+  'the same edited squash with no trailer keeps the directory, with the not-merged sentence unchanged',
+  unnamed.conflicted &&
+    unnamedInfo.namedBy === false &&
+    worktreeDisposition(unnamedInfo).action === 'keep' &&
+    worktreeDisposition(unnamedInfo).reason === notMergedExactly(unnamed.branch),
+  JSON.stringify({ ...unnamedInfo, ...worktreeDisposition(unnamedInfo) }),
+);
 
 const foreign = editedSquash('foreign', ({ foreign: sha }) => sha);
 const foreignInfo = inspectWorktree(foreign.repo, foreign.tree, 'master');
-check('a trailer naming another sha is no proof — the directory stays',
-  foreign.conflicted && foreignInfo.namedBy === false && worktreeDisposition(foreignInfo).action === 'keep'
-  && worktreeDisposition(foreignInfo).reason === notMergedExactly(foreign.branch),
-  JSON.stringify({ ...foreignInfo, ...worktreeDisposition(foreignInfo) }));
+check(
+  'a trailer naming another sha is no proof — the directory stays',
+  foreign.conflicted &&
+    foreignInfo.namedBy === false &&
+    worktreeDisposition(foreignInfo).action === 'keep' &&
+    worktreeDisposition(foreignInfo).reason === notMergedExactly(foreign.branch),
+  JSON.stringify({ ...foreignInfo, ...worktreeDisposition(foreignInfo) }),
+);
 
 const moved = editedSquash('moved-on', ({ head }) => head);
 writeFileSync(path.join(moved.tree, 'after'), 'a commit after the accepted head\n');
-git(moved.tree, 'add', '.'); git(moved.tree, 'commit', '-qm', 'work after acceptance');
+git(moved.tree, 'add', '.');
+git(moved.tree, 'commit', '-qm', 'work after acceptance');
 const movedInfo = inspectWorktree(moved.repo, moved.tree, 'master');
-check('a branch one commit past the named head has work the base lacks — the directory stays', (() => {
-  const d = worktreeDisposition(movedInfo);
-  return movedInfo.unmerged === 3 && movedInfo.namedBy === false && d.action === 'keep' && /is not merged/.test(d.reason);
-})(), JSON.stringify({ ...movedInfo, ...worktreeDisposition(movedInfo) }));
+check(
+  'a branch one commit past the named head has work the base lacks — the directory stays',
+  (() => {
+    const d = worktreeDisposition(movedInfo);
+    return (
+      movedInfo.unmerged === 3 && movedInfo.namedBy === false && d.action === 'keep' && /is not merged/.test(d.reason)
+    );
+  })(),
+  JSON.stringify({ ...movedInfo, ...worktreeDisposition(movedInfo) }),
+);
 
 // An acceptance that archives the card: the base takes the branch's edit and not its card, so
 // `merge-tree` proves the work OUT, and only the trailer can prove it in.
 function archivedCard(name, trailered) {
   const { repo, tree, branch } = squashRepo(name);
   writeFileSync(path.join(tree, 'card'), 'task card\n');
-  git(tree, 'add', 'card'); git(tree, 'commit', '-qm', 'PB-1: filed and taken');
+  git(tree, 'add', 'card');
+  git(tree, 'commit', '-qm', 'PB-1: filed and taken');
   writeFileSync(path.join(tree, 'shared'), 'branch line\n');
-  git(tree, 'add', 'shared'); git(tree, 'commit', '-qm', 'branch work');
+  git(tree, 'add', 'shared');
+  git(tree, 'commit', '-qm', 'branch work');
   const head = git(tree, 'rev-parse', 'HEAD').stdout.trim();
   git(repo, 'merge', '-q', '--squash', branch);
   git(repo, 'rm', '-q', '-f', 'card');
@@ -396,50 +559,84 @@ function archivedCard(name, trailered) {
 }
 const archived = archivedCard('archived', true);
 const archivedInfo = inspectWorktree(archived.repo, archived.tree, 'master');
-check('an acceptance that archived the card: merge-tree proves the work out, and the trailer naming the head removes the directory', (() => {
-  const d = worktreeDisposition(archivedInfo);
-  return archivedInfo.adds === true && archivedInfo.namedBy === archived.acceptance && d.action === 'remove'
-    && d.reason === `branch ${archived.branch} is merged as a squash — named by the acceptance commit ${archived.acceptance} (Squash-of)`;
-})(), JSON.stringify({ acceptance: archived.acceptance, ...archivedInfo, ...worktreeDisposition(archivedInfo) }));
+check(
+  'an acceptance that archived the card: merge-tree proves the work out, and the trailer naming the head removes the directory',
+  (() => {
+    const d = worktreeDisposition(archivedInfo);
+    return (
+      archivedInfo.adds === true &&
+      archivedInfo.namedBy === archived.acceptance &&
+      d.action === 'remove' &&
+      d.reason ===
+        `branch ${archived.branch} is merged as a squash — named by the acceptance commit ${archived.acceptance} (Squash-of)`
+    );
+  })(),
+  JSON.stringify({ acceptance: archived.acceptance, ...archivedInfo, ...worktreeDisposition(archivedInfo) }),
+);
 const unarchived = archivedCard('archived-unnamed', false);
 const unarchivedInfo = inspectWorktree(unarchived.repo, unarchived.tree, 'master');
-check('the same archived-card squash with no trailer keeps the directory, with the would-add sentence unchanged',
-  unarchivedInfo.adds === true && unarchivedInfo.namedBy === false && worktreeDisposition(unarchivedInfo).action === 'keep'
-  && worktreeDisposition(unarchivedInfo).reason === `branch ${unarchived.branch} is not merged: 2 commit(s) are not in master, `
-    + 'and merging them into master would add changes it does not have — take them (merge/MR) or delete yourself',
-  JSON.stringify({ ...unarchivedInfo, ...worktreeDisposition(unarchivedInfo) }));
+check(
+  'the same archived-card squash with no trailer keeps the directory, with the would-add sentence unchanged',
+  unarchivedInfo.adds === true &&
+    unarchivedInfo.namedBy === false &&
+    worktreeDisposition(unarchivedInfo).action === 'keep' &&
+    worktreeDisposition(unarchivedInfo).reason ===
+      `branch ${unarchived.branch} is not merged: 2 commit(s) are not in master, ` +
+        'and merging them into master would add changes it does not have — take them (merge/MR) or delete yourself',
+  JSON.stringify({ ...unarchivedInfo, ...worktreeDisposition(unarchivedInfo) }),
+);
 
 // A clean squash carrying the trailer too: the earlier measurements answer first, with their
 // own sentences, and the trailer is not even read.
 function cleanSquash(name, moveAfter) {
   const { repo, tree, branch } = squashRepo(name);
   writeFileSync(path.join(tree, 'shared'), 'shared line\nbranch line\n');
-  git(tree, 'add', '.'); git(tree, 'commit', '-qm', 'branch work');
+  git(tree, 'add', '.');
+  git(tree, 'commit', '-qm', 'branch work');
   const head = git(tree, 'rev-parse', 'HEAD').stdout.trim();
   git(repo, 'merge', '-q', '--squash', branch);
   git(repo, 'commit', '-qm', 'PB-2: closed — a clean squash', ...trailerArgs(head));
   if (moveAfter) {
     writeFileSync(path.join(repo, 'shared'), 'shared line\nbranch line\nnext worker line\n');
-    git(repo, 'add', 'shared'); git(repo, 'commit', '-qm', 'the next work on the same line');
+    git(repo, 'add', 'shared');
+    git(repo, 'commit', '-qm', 'the next work on the same line');
   }
   return { repo, tree, branch };
 }
 const byPatch = cleanSquash('clean-moved', true);
 const byPatchInfo = inspectWorktree(byPatch.repo, byPatch.tree, 'master');
-check('a clean squash the base moved over is still proven by patch-id first, in the same words', (() => {
-  const d = worktreeDisposition(byPatchInfo);
-  return byPatchInfo.squashed === true && byPatchInfo.namedBy === null && d.action === 'remove'
-    && d.reason === `branch ${byPatch.branch} is merged as a squash — master holds a commit with this `
-      + 'branch\'s own patch (patch-id), though its 1 commit(s) are not in master';
-})(), JSON.stringify({ ...byPatchInfo, ...worktreeDisposition(byPatchInfo) }));
+check(
+  'a clean squash the base moved over is still proven by patch-id first, in the same words',
+  (() => {
+    const d = worktreeDisposition(byPatchInfo);
+    return (
+      byPatchInfo.squashed === true &&
+      byPatchInfo.namedBy === null &&
+      d.action === 'remove' &&
+      d.reason ===
+        `branch ${byPatch.branch} is merged as a squash — master holds a commit with this ` +
+          "branch's own patch (patch-id), though its 1 commit(s) are not in master"
+    );
+  })(),
+  JSON.stringify({ ...byPatchInfo, ...worktreeDisposition(byPatchInfo) }),
+);
 const byMerge = cleanSquash('clean', false);
 const byMergeInfo = inspectWorktree(byMerge.repo, byMerge.tree, 'master');
-check('a clean squash is still proven by merge-tree first, in the same words', (() => {
-  const d = worktreeDisposition(byMergeInfo);
-  return byMergeInfo.adds === false && byMergeInfo.namedBy === null && d.action === 'remove'
-    && d.reason === `branch ${byMerge.branch} is merged as a squash — its 1 commit(s) are not in master, `
-      + 'and merging them into master would add nothing';
-})(), JSON.stringify({ ...byMergeInfo, ...worktreeDisposition(byMergeInfo) }));
+check(
+  'a clean squash is still proven by merge-tree first, in the same words',
+  (() => {
+    const d = worktreeDisposition(byMergeInfo);
+    return (
+      byMergeInfo.adds === false &&
+      byMergeInfo.namedBy === null &&
+      d.action === 'remove' &&
+      d.reason ===
+        `branch ${byMerge.branch} is merged as a squash — its 1 commit(s) are not in master, ` +
+          'and merging them into master would add nothing'
+    );
+  })(),
+  JSON.stringify({ ...byMergeInfo, ...worktreeDisposition(byMergeInfo) }),
+);
 
 // --- base of a new worktree: local default ahead of origin -----------
 //
@@ -453,67 +650,93 @@ git(REPO, 'commit', '-qm', 'a local commit on top of origin');
 const AHEAD_SHA = git(REPO, 'rev-parse', 'master').stdout.trim();
 git(REPO, 'update-ref', 'refs/remotes/origin/master', OLD);
 
-check('preference order: local default ahead of the origin version',
-  defaultRefs(REPO, 'master')[0] === 'master'
-  && defaultRefs(REPO, 'master')[1] === 'origin/master', JSON.stringify(defaultRefs(REPO, 'master')));
+check(
+  'preference order: local default ahead of the origin version',
+  defaultRefs(REPO, 'master')[0] === 'master' && defaultRefs(REPO, 'master')[1] === 'origin/master',
+  JSON.stringify(defaultRefs(REPO, 'master')),
+);
 check('nonexistent refs are not returned', defaultRefs(REPO, 'no-such').length === 0);
 
 const FRESH = path.join(REPO, '.claude', 'worktrees', 'fresh');
 const madeFresh = createWorktree(REPO, FRESH, 'worktree-a2a-fresh', defaultRefs(REPO, 'master')[0]);
-check('a new worktree is created from the local default branch, not from origin/<default>',
-  madeFresh.created && !madeFresh.reused
-  && git(FRESH, 'rev-parse', 'HEAD').stdout.trim() === AHEAD_SHA,
-  `${JSON.stringify(madeFresh)} · expected ${AHEAD_SHA.slice(0, 7)}`);
+check(
+  'a new worktree is created from the local default branch, not from origin/<default>',
+  madeFresh.created && !madeFresh.reused && git(FRESH, 'rev-parse', 'HEAD').stdout.trim() === AHEAD_SHA,
+  `${JSON.stringify(madeFresh)} · expected ${AHEAD_SHA.slice(0, 7)}`,
+);
 // The branch point is a sha, not the base's name: a name catches up on someone else's
 // commits, while the worker's diff `promptobus review` must be computed from exactly what
 // the worker inherited. That is exactly what `master` does in this fixture: origin/master
 // sits behind it.
-check('createWorktree names the branch point as a sha, not as the base\'s name',
-  madeFresh.baseSha === AHEAD_SHA, `${madeFresh.baseSha} vs ${AHEAD_SHA}`);
+check(
+  "createWorktree names the branch point as a sha, not as the base's name",
+  madeFresh.baseSha === AHEAD_SHA,
+  `${madeFresh.baseSha} vs ${AHEAD_SHA}`,
+);
 
 // Restarting a dead worker at the same address: the branch survived, the directory did not.
 // `-b` on such a branch would refuse — the tree must be set up ON it, not next to it.
 git(REPO, 'worktree', 'remove', FRESH);
 const remade = createWorktree(REPO, FRESH, 'worktree-a2a-fresh', 'master');
-check(`the branch survived from a past run — we set up on it, rather than refusing`,
-  remade.created && remade.reused === true
-  && worktreeBranch(FRESH) === 'worktree-a2a-fresh', JSON.stringify(remade));
+check(
+  `the branch survived from a past run — we set up on it, rather than refusing`,
+  remade.created && remade.reused === true && worktreeBranch(FRESH) === 'worktree-a2a-fresh',
+  JSON.stringify(remade),
+);
 // The HEAD of a surviving branch is no longer the branch point: the worker worked on it.
 // Passing it off as the point would mean cutting the worker's own work out of the
 // reviewer's diff — here it is more honest to say "don't know": only the task journal
 // knows such a branch's point.
-check('surviving branch: createWorktree does not invent a branch point',
-  remade.baseSha === null, String(remade.baseSha));
-check('an orphaned registration does not get in the way: the directory was removed by hand — we set it up again', (() => {
-  rmSync(FRESH, { recursive: true, force: true });
-  const again = createWorktree(REPO, FRESH, 'worktree-a2a-fresh', 'master');
-  return again.created && existsSync(FRESH);
-})());
+check(
+  'surviving branch: createWorktree does not invent a branch point',
+  remade.baseSha === null,
+  String(remade.baseSha),
+);
+check(
+  'an orphaned registration does not get in the way: the directory was removed by hand — we set it up again',
+  (() => {
+    rmSync(FRESH, { recursive: true, force: true });
+    const again = createWorktree(REPO, FRESH, 'worktree-a2a-fresh', 'master');
+    return again.created && existsSync(FRESH);
+  })(),
+);
 git(REPO, 'worktree', 'remove', '--force', FRESH);
 
 // --- the service directory does not dirty the clone --------------------------------
 const DIRT = path.join(REPO, '.claude', 'worktrees', 'dirt');
 createWorktree(REPO, DIRT, 'worktree-a2a-dirt', 'master');
-check('fixture: before exclusion, the service directory shows up as an uncommitted change',
+check(
+  'fixture: before exclusion, the service directory shows up as an uncommitted change',
   git(REPO, 'status', '--porcelain').stdout.includes('.claude'),
-  git(REPO, 'status', '--porcelain').stdout.trim());
-check('after excludeWorktrees, git status does not see the directory',
-  excludeWorktrees(REPO).status === 'added'
-  && !git(REPO, 'status', '--porcelain').stdout.includes('.claude'),
-  git(REPO, 'status', '--porcelain').stdout.trim());
+  git(REPO, 'status', '--porcelain').stdout.trim(),
+);
+check(
+  'after excludeWorktrees, git status does not see the directory',
+  excludeWorktrees(REPO).status === 'added' && !git(REPO, 'status', '--porcelain').stdout.includes('.claude'),
+  git(REPO, 'status', '--porcelain').stdout.trim(),
+);
 // A tri-state, not a boolean: "already there" and "the write failed" are different
 // outcomes, and giving them the same answer used to hide from the human exactly the
 // failure this step was set up to catch.
-check('a repeat call appends nothing and says so through its own outcome',
-  excludeWorktrees(REPO).status === 'present', JSON.stringify(excludeWorktrees(REPO)));
-check('the line is marked with its own marker — you can see who put it there',
-  readFileSync(path.join(REPO, '.git', 'info', 'exclude'), 'utf8').includes('# promptobus:'));
-check('a write failure is its own outcome, with a reason, not a silent "already there"', (() => {
-  const notRepo = path.join(SB, 'not-a-repository');
-  mkdirSync(notRepo, { recursive: true });
-  const r = excludeWorktrees(notRepo);
-  return r.status === 'failed' && typeof r.error === 'string' && r.error.length > 0;
-})(), JSON.stringify(excludeWorktrees(path.join(SB, 'not-a-repository'))));
+check(
+  'a repeat call appends nothing and says so through its own outcome',
+  excludeWorktrees(REPO).status === 'present',
+  JSON.stringify(excludeWorktrees(REPO)),
+);
+check(
+  'the line is marked with its own marker — you can see who put it there',
+  readFileSync(path.join(REPO, '.git', 'info', 'exclude'), 'utf8').includes('# promptobus:'),
+);
+check(
+  'a write failure is its own outcome, with a reason, not a silent "already there"',
+  (() => {
+    const notRepo = path.join(SB, 'not-a-repository');
+    mkdirSync(notRepo, { recursive: true });
+    const r = excludeWorktrees(notRepo);
+    return r.status === 'failed' && typeof r.error === 'string' && r.error.length > 0;
+  })(),
+  JSON.stringify(excludeWorktrees(path.join(SB, 'not-a-repository'))),
+);
 
 // The file belongs to someone else: it holds a human's own exclude lines, and it used to
 // get rewritten in place. We check both that the foreign lines survive and the
@@ -529,16 +752,23 @@ writeFileSync(exclFile, '# a human line\nmy-junk/\n');
 // chmod (the same trick as writeSecret).
 chmodSync(exclFile, 0o600);
 const exclAdded = excludeWorktrees(EXCL);
-check('someone else\'s exclude lines survive the append',
-  exclAdded.status === 'added'
-  && readFileSync(exclFile, 'utf8').includes('my-junk/')
-  && readFileSync(exclFile, 'utf8').includes('**/.claude/worktrees/'),
-  readFileSync(exclFile, 'utf8'));
-check('someone else\'s file permissions do not slide to the defaults after the swap',
-  (statSync(exclFile).mode & 0o777) === 0o600, (statSync(exclFile).mode & 0o777).toString(8));
-check('no temp write file is left behind',
+check(
+  "someone else's exclude lines survive the append",
+  exclAdded.status === 'added' &&
+    readFileSync(exclFile, 'utf8').includes('my-junk/') &&
+    readFileSync(exclFile, 'utf8').includes('**/.claude/worktrees/'),
+  readFileSync(exclFile, 'utf8'),
+);
+check(
+  "someone else's file permissions do not slide to the defaults after the swap",
+  (statSync(exclFile).mode & 0o777) === 0o600,
+  (statSync(exclFile).mode & 0o777).toString(8),
+);
+check(
+  'no temp write file is left behind',
   !readdirSync(path.dirname(exclFile)).some((f) => f.startsWith('.tmp-exclude')),
-  readdirSync(path.dirname(exclFile)).join(', '));
+  readdirSync(path.dirname(exclFile)).join(', '),
+);
 
 // Write atomicity — via a hard link to the previous file. `rename` swaps out the
 // directory entry: the old inode, and the link along with it, keeps its previous content.
@@ -553,11 +783,13 @@ mkdirSync(path.dirname(excl2File), { recursive: true });
 writeFileSync(excl2File, '# a human line\n');
 const excl2Alias = path.join(SB, 'exclude-before-write');
 linkSync(excl2File, excl2Alias);
-check('the write goes through tmp+rename, not over someone else\'s file',
-  excludeWorktrees(EXCL2).status === 'added'
-  && readFileSync(excl2Alias, 'utf8') === '# a human line\n'
-  && readFileSync(excl2File, 'utf8').includes('**/.claude/worktrees/'),
-  readFileSync(excl2Alias, 'utf8'));
+check(
+  "the write goes through tmp+rename, not over someone else's file",
+  excludeWorktrees(EXCL2).status === 'added' &&
+    readFileSync(excl2Alias, 'utf8') === '# a human line\n' &&
+    readFileSync(excl2File, 'utf8').includes('**/.claude/worktrees/'),
+  readFileSync(excl2Alias, 'utf8'),
+);
 
 // --- git output ceiling -----------------------------------------------
 //
@@ -577,11 +809,17 @@ git(BIG, 'worktree', 'add', '-q', '-b', 'worktree-a2a-big', BIGWT);
 const longName = 'x'.repeat(240);
 for (let i = 0; i < 5000; i += 1) writeFileSync(path.join(BIGWT, `${longName}-${i}`), '');
 const bigStatus = git(BIGWT, 'status', '--porcelain');
-check('fixture: status output exceeds the default megabyte',
-  bigStatus.stdout.length > 1024 * 1024, String(bigStatus.stdout.length));
+check(
+  'fixture: status output exceeds the default megabyte',
+  bigStatus.stdout.length > 1024 * 1024,
+  String(bigStatus.stdout.length),
+);
 const bigInfo = inspectWorktree(BIG, BIGWT, 'master');
-check('a very dirty worktree reads as dirty, not as "git did not answer"',
-  bigInfo.dirty === true, JSON.stringify(bigInfo));
+check(
+  'a very dirty worktree reads as dirty, not as "git did not answer"',
+  bigInfo.dirty === true,
+  JSON.stringify(bigInfo),
+);
 
 // --- session liveness: "alive" versus "stale" -------------------------
 // A live background session prints a pid; a record that has outlived its daemon does not
@@ -589,13 +827,18 @@ check('a very dirty worktree reads as dirty, not as "git did not answer"',
 const LIVE = { id: 'a6110205', kind: 'background', pid: 7506, status: 'idle', state: 'done' };
 const GHOST = { id: '72c77534', kind: 'background', state: 'blocked' };
 check('a record with a pid — alive', sessionLiveness(LIVE, [LIVE, GHOST]) === 'alive');
-check('a record without a pid, where pid is otherwise printed — stale',
-  sessionLiveness(GHOST, [LIVE, GHOST]) === 'stale', sessionLiveness(GHOST, [LIVE, GHOST]));
+check(
+  'a record without a pid, where pid is otherwise printed — stale',
+  sessionLiveness(GHOST, [LIVE, GHOST]) === 'stale',
+  sessionLiveness(GHOST, [LIVE, GHOST]),
+);
 check('no record at all — dead', sessionLiveness(null, [LIVE]) === 'dead');
 // Self-calibration: a claude build that does not print pid at all must not turn every live
 // session into a ghost — no signal means no evidence.
-check('nobody prints a pid — the previous behavior, not mass death',
-  sessionLiveness({ name: 'x', status: 'running' }, [{ name: 'x', status: 'running' }]) === 'alive');
+check(
+  'nobody prints a pid — the previous behavior, not mass death',
+  sessionLiveness({ name: 'x', status: 'running' }, [{ name: 'x', status: 'running' }]) === 'alive',
+);
 check('no list passed — also the previous behavior', sessionLiveness({ name: 'x' }) === 'alive');
 
 // The session name is deterministic, and a ghost does not vanish from the list: after
@@ -603,44 +846,74 @@ check('no list passed — also the previous behavior', sessionLiveness({ name: '
 // first match means handing back the ghost — spawn would report its id, and status would
 // call the live one "stale".
 const DUP = 'a2a · task · repo · 0826-1048';
-const dupList = [{ id: 'old', name: DUP, state: 'blocked' }, { id: 'new-one', name: DUP, pid: 999, state: 'working' }];
-check('two records under one name: the live one is chosen, not the first match',
-  findSession(dupList, DUP)?.id === 'new-one', JSON.stringify(findSession(dupList, DUP)));
-check('no live record among the matches — return what is there, not null',
-  findSession([dupList[0], { id: 'x', pid: 7, name: 'another' }], DUP)?.id === 'old');
+const dupList = [
+  { id: 'old', name: DUP, state: 'blocked' },
+  { id: 'new-one', name: DUP, pid: 999, state: 'working' },
+];
+check(
+  'two records under one name: the live one is chosen, not the first match',
+  findSession(dupList, DUP)?.id === 'new-one',
+  JSON.stringify(findSession(dupList, DUP)),
+);
+check(
+  'no live record among the matches — return what is there, not null',
+  findSession([dupList[0], { id: 'x', pid: 7, name: 'another' }], DUP)?.id === 'old',
+);
 
 // --- confirming a session's liftoff -------------------------------------
-const seenAfter = (n) => { let i = 0; return () => (i++ < n ? [] : [{ id: 'z', name: 'a2a · test', pid: 5 }]); };
-check('spawn: the session did not appear right away — we wait for it, rather than burying it',
-  (await awaitSession('a2a · test', { tries: 3, delayMs: 1, sessions: seenAfter(2) })).state === 'alive');
-const ghostOnly = () => [{ id: 'ghost', name: 'a2a · test', state: 'blocked' }, { id: 'foreign', name: 'another', pid: 3 }];
+const seenAfter = (n) => {
+  let i = 0;
+  return () => (i++ < n ? [] : [{ id: 'z', name: 'a2a · test', pid: 5 }]);
+};
+check(
+  'spawn: the session did not appear right away — we wait for it, rather than burying it',
+  (await awaitSession('a2a · test', { tries: 3, delayMs: 1, sessions: seenAfter(2) })).state === 'alive',
+);
+const ghostOnly = () => [
+  { id: 'ghost', name: 'a2a · test', state: 'blocked' },
+  { id: 'foreign', name: 'another', pid: 3 },
+];
 const onlyGhost = await awaitSession('a2a · test', { tries: 2, delayMs: 1, sessions: ghostOnly });
-check('spawn: only a ghost sits under the name — that is NOT "raised"',
-  onlyGhost.state === 'dead' && onlyGhost.ghost?.id === 'ghost', JSON.stringify(onlyGhost));
+check(
+  'spawn: only a ghost sits under the name — that is NOT "raised"',
+  onlyGhost.state === 'dead' && onlyGhost.ghost?.id === 'ghost',
+  JSON.stringify(onlyGhost),
+);
 
-check('spawn: no session across every attempt — dead',
-  (await awaitSession('a2a · test', { tries: 2, delayMs: 1, sessions: () => [] })).state === 'dead');
-check('spawn: claude agents output was not parsed — unknown, not dead',
-  (await awaitSession('a2a · test', { tries: 2, delayMs: 1, sessions: () => null })).state === 'unknown');
-check('spawn: session found — awaitSession returns the record itself, not just the state',
-  (await awaitSession('a2a · test', { tries: 1, delayMs: 1, sessions: seenAfter(0) })).session?.id === 'z');
+check(
+  'spawn: no session across every attempt — dead',
+  (await awaitSession('a2a · test', { tries: 2, delayMs: 1, sessions: () => [] })).state === 'dead',
+);
+check(
+  'spawn: claude agents output was not parsed — unknown, not dead',
+  (await awaitSession('a2a · test', { tries: 2, delayMs: 1, sessions: () => null })).state === 'unknown',
+);
+check(
+  'spawn: session found — awaitSession returns the record itself, not just the state',
+  (await awaitSession('a2a · test', { tries: 1, delayMs: 1, sessions: seenAfter(0) })).session?.id === 'z',
+);
 // Two sources of id need an order, not just presence: parsing `claude --bg` output guesses
 // the id from free text, while a record from the session list actually knows it. A
 // reversed order would silently write the guessed value into the participant — with a live
 // record right there for the taking.
 const BG_OUT = 'backgrounded · cafe12 · a2a-worker';
-check('spawn: the session id comes from the list, not from parsing output',
-  spawnedSessionId({ state: 'alive', session: { id: 'z' } }, BG_OUT) === 'z'
-  && parseSessionId(BG_OUT) !== 'z',
-  `${spawnedSessionId({ state: 'alive', session: { id: 'z' } }, BG_OUT)} vs ${parseSessionId(BG_OUT)}`);
-check('spawn: no list — the id still comes from parsing output, it does not vanish',
+check(
+  'spawn: the session id comes from the list, not from parsing output',
+  spawnedSessionId({ state: 'alive', session: { id: 'z' } }, BG_OUT) === 'z' && parseSessionId(BG_OUT) !== 'z',
+  `${spawnedSessionId({ state: 'alive', session: { id: 'z' } }, BG_OUT)} vs ${parseSessionId(BG_OUT)}`,
+);
+check(
+  'spawn: no list — the id still comes from parsing output, it does not vanish',
   spawnedSessionId({ state: 'unknown', session: null }, BG_OUT) === parseSessionId(BG_OUT),
-  String(spawnedSessionId({ state: 'unknown', session: null }, BG_OUT)));
+  String(spawnedSessionId({ state: 'unknown', session: null }, BG_OUT)),
+);
 // A token the spare pattern pulls out of free text is not an identifier, and no record takes it as one.
 const TOKEN_OUT = 'agent: run42x started';
-check('spawn: a parsed token that is not in the shape of a session id binds nothing',
+check(
+  'spawn: a parsed token that is not in the shape of a session id binds nothing',
   parseSessionId(TOKEN_OUT) === 'run42x' && spawnedSessionId({ state: 'unknown', session: null }, TOKEN_OUT) === null,
-  `${parseSessionId(TOKEN_OUT)} · ${spawnedSessionId({ state: 'unknown', session: null }, TOKEN_OUT)}`);
+  `${parseSessionId(TOKEN_OUT)} · ${spawnedSessionId({ state: 'unknown', session: null }, TOKEN_OUT)}`,
+);
 
 // Review note: the session registry moved into liftoff.js so the two files would not
 // import each other. A cycle in ESM is harmless today, and the suite is green with it —
@@ -650,8 +923,13 @@ check('spawn: a parsed token that is not in the shape of a session id binds noth
 // remain available from spawn.js: this very file takes them from there (the import above),
 // meaning the re-export is verified by every check in this block.
 const liftoffSrc = readFileSync(sourceFile(path.join(here, '..', 'lib', 'liftoff.js')), 'utf8');
-check('review note: liftoff.js does not import spawn.js — there is no cycle between them',
+check(
+  'review note: liftoff.js does not import spawn.js — there is no cycle between them',
   !/^\s*import\s[^;]*from\s+'\.\/spawn\.js'/m.test(liftoffSrc),
-  liftoffSrc.split('\n').filter((l) => /from '\.\/spawn\.js'/.test(l)).join(' | ') || 'no imports');
+  liftoffSrc
+    .split('\n')
+    .filter((l) => /from '\.\/spawn\.js'/.test(l))
+    .join(' | ') || 'no imports',
+);
 
 rmSync(SB, { recursive: true, force: true });

@@ -16,13 +16,16 @@ const TREES = ['lib', 'src', 'bin', 'scripts'];
 
 // Files the sweep has not reached, each listing the IDENTITY of every long run it still
 // has, once per run: a run listed twice is owed twice.
-const PENDING = new Map(Object.entries(JSON.parse(
-  readFileSync(path.join(ROOT, 'test', 'fixtures', 'comment-sweep-pending.json'), 'utf8'),
-)));
+const PENDING = new Map(
+  Object.entries(JSON.parse(readFileSync(path.join(ROOT, 'test', 'fixtures', 'comment-sweep-pending.json'), 'utf8'))),
+);
 
 /** A run's identity: its own prose, so that rewriting it is a change and moving it is not. */
 export function runId(run) {
-  return createHash('sha256').update(run.lines.map((l) => l.trim()).join('\n')).digest('hex').slice(0, 12);
+  return createHash('sha256')
+    .update(run.lines.map((l) => l.trim()).join('\n'))
+    .digest('hex')
+    .slice(0, 12);
 }
 
 export function runsOf(text) {
@@ -74,9 +77,9 @@ test('the walk includes the authored scripts', () => {
 test('the pending list only ever shrinks', () => {
   // Ceilings as literals, lowered BY HAND as debt is paid: without them a new run plus its id
   // in the fixture passes every other check here, and raising one is an edit review can see.
-  assert.ok(PENDING.size <= 10, `the pending list names ${PENDING.size} files, and the ceiling is 10`);
+  assert.ok(PENDING.size <= 9, `the pending list names ${PENDING.size} files, and the ceiling is 9`);
   const ids = [...PENDING.values()].flat().length;
-  assert.ok(ids <= 162, `the pending list owes ${ids} runs, and the ceiling is 162`);
+  assert.ok(ids <= 161, `the pending list owes ${ids} runs, and the ceiling is 161`);
 });
 
 /** The walk, with a count of what it actually read and judged beside its three verdict lists. */
@@ -109,7 +112,7 @@ test('the walk says how much it read, because an empty one gives the same green 
   // Measured before this floor existed: emptying the walk outright left 11 of 11 verdicts green,
   // since every list it fills is asserted EMPTY and an empty walk fills them all with nothing.
   assert.equal(walk.judged, tracked.length, `the walk judged ${walk.judged} of ${tracked.length} tracked files`);
-  assert.equal(walk.seen, 162, `the walk saw ${walk.seen} long runs, and the tree is known to carry 162`);
+  assert.equal(walk.seen, 161, `the walk saw ${walk.seen} long runs, and the tree is known to carry 161`);
 });
 
 test('the walk refuses each of the four shapes it exists to catch', () => {
@@ -126,17 +129,26 @@ test('the walk refuses each of the four shapes it exists to catch', () => {
   assert.deepEqual(owesNothing.offenders, [], 'a listed file is judged against its entries, not refused outright');
   assert.equal(owesNothing.appeared.length, carried, 'and every run beyond them is a run the list does not name');
   const clean = path.relative(ROOT, sourceFile(path.join(ROOT, 'lib/cli.js')));
-  assert.deepEqual(surveyTree([clean], new Map([[clean, []]])).swept, [clean],
-    'a listed file with nothing left to sweep has to come off the list');
-  assert.deepEqual(unknownFiles([clean], new Map([['lib/gone.js', []]])), ['lib/gone.js'],
-    'and a name the list carries that the walk never sees is refused too');
+  assert.deepEqual(
+    surveyTree([clean], new Map([[clean, []]])).swept,
+    [clean],
+    'a listed file with nothing left to sweep has to come off the list',
+  );
+  assert.deepEqual(
+    unknownFiles([clean], new Map([['lib/gone.js', []]])),
+    ['lib/gone.js'],
+    'and a name the list carries that the walk never sees is refused too',
+  );
   assert.deepEqual(unknownFiles([clean], new Map([[clean, []]])), [], 'a name the walk does see is not');
 });
 
 test('an inline comment is at most two lines, outside the files the sweep has not reached', () => {
   assert.deepEqual(walk.offenders, [], `comment runs longer than ${LIMIT} lines`);
-  assert.deepEqual(walk.appeared, [],
-    'a pending file carries a long run the list does not name — swapping debt is not sweeping');
+  assert.deepEqual(
+    walk.appeared,
+    [],
+    'a pending file carries a long run the list does not name — swapping debt is not sweeping',
+  );
   assert.deepEqual(walk.swept, [], 'swept files still listed as pending — take them off the list');
 });
 
@@ -162,7 +174,10 @@ test('the scanner sees the shapes a per-line regexp could not', () => {
   assert.deepEqual(one('/*\n a\n b\n */\nconst x = 1;'), [[1, 4]], 'a block with bare continuation lines');
   // Boundaries are not enough: the bare lines must be IN the run, or its identity is the
   // identity of a different comment and the ratchet compares the wrong text.
-  assert.deepEqual(runsOf('/*\n a\n b\n */\n')[0].lines.map((l) => l.trim()), ['/*', 'a', 'b', '*/']);
+  assert.deepEqual(
+    runsOf('/*\n a\n b\n */\n')[0].lines.map((l) => l.trim()),
+    ['/*', 'a', 'b', '*/'],
+  );
   assert.deepEqual(one('/* x */ // one\n// two\n// three\n'), [[1, 3]], 'a run continuing after `*/` on the same line');
   assert.deepEqual(one('/*\n a\n b\n */ work();\n'), [[1, 3]], 'code after `*/` ends the run there');
   assert.deepEqual(one('/**\n * a\n * b\n */\nfn();'), [[1, 4]], 'a jsdoc block');
@@ -174,18 +189,27 @@ test('the scanner sees the shapes a per-line regexp could not', () => {
 
 test('a trailing comment belongs to its code line: it neither starts nor continues a run', () => {
   const one = (src) => runsOf(src).map((r) => [r.line, r.length]);
-  assert.deepEqual(one('const x = 1; // one\n// two\n// three\n'), [],
-    'a comment opened after code does not start a run');
-  assert.deepEqual(one('// a\n// b\nconst x = 1; // c\n// d\n// e\n'), [],
-    'a code line breaks the run whether or not it ends in a comment');
+  assert.deepEqual(
+    one('const x = 1; // one\n// two\n// three\n'),
+    [],
+    'a comment opened after code does not start a run',
+  );
+  assert.deepEqual(
+    one('// a\n// b\nconst x = 1; // c\n// d\n// e\n'),
+    [],
+    'a code line breaks the run whether or not it ends in a comment',
+  );
 });
 
 test('a comment marker inside a string, a template or a regex is not a comment', () => {
   const one = (src) => runsOf(src).map((r) => [r.line, r.length]);
   assert.deepEqual(one("const s = '// not a comment';\nconst u = 'http://x';\n"), [], 'inside a string');
   assert.deepEqual(one('const s = "/*";\nconst t = "*/";\nconst u = 1;\n'), [], 'a block marker inside a string');
-  assert.deepEqual(one('const s = `// not a comment\n// still not`;\nconst y = 1;\n'), [],
-    'inside a template literal, which spans lines');
+  assert.deepEqual(
+    one('const s = `// not a comment\n// still not`;\nconst y = 1;\n'),
+    [],
+    'inside a template literal, which spans lines',
+  );
   assert.deepEqual(one('const r = /[/*]/;\n// one\n// two\n'), [], 'a comment marker in a regex is not a third line');
 });
 
@@ -198,7 +222,11 @@ test('the lexer keeps its state across lines: a regex and a nested template clos
   // The same measurement: a fix reading only the previous character lost 5 more blocks here,
   // because the inner `` ` `` closes the inner template and the outer `}` the outer `${`.
   assert.deepEqual(one('const s = `a${`b${c}d`}e`;\n// a\n// b\n// c\n'), [[2, 3]], 'templates nested through `${…}`');
-  assert.deepEqual(one('const s = `${ {a: 1} }`;\n// a\n// b\n// c\n'), [[2, 3]], 'a brace inside `${…}` is not its end');
+  assert.deepEqual(
+    one('const s = `${ {a: 1} }`;\n// a\n// b\n// c\n'),
+    [[2, 3]],
+    'a brace inside `${…}` is not its end',
+  );
   assert.deepEqual(one('const q = (a + b) / 2;\n// a\n// b\n// c\n'), [[2, 3]], 'a division is not a regex');
 });
 
@@ -207,7 +235,11 @@ test('what a `/` is decided by the token before it, and the comment beside it is
   // a regex swallowing `/* note */` and a division leaving it are the two observable outcomes.
   const noteOn = (src) => maskedLines(src)[0].trim();
   assert.equal(noteOn('let i = 0; i++ / 2; /* note */'), '/* note */', '`++` is one token: division follows');
-  assert.equal(noteOn('while (i--) { x(); } / 2; /* note */'), '/* note */', 'and so is `--`; a brace ends a value too');
+  assert.equal(
+    noteOn('while (i--) { x(); } / 2; /* note */'),
+    '/* note */',
+    'and so is `--`; a brace ends a value too',
+  );
   // `!` stays in the regex class: prefix negation is what the tree writes, `lib/exec.js` among them,
   // while the postfix TypeScript `x!` appears nowhere in it.
   assert.equal(noteOn('const v = !/\\s/.test(x); /* note */'), '/* note */', 'a regex after `!` closes at its own `/`');

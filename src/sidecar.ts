@@ -164,9 +164,17 @@ export function readWake(home: string, id: string, addr: string): Wake | null {
 
 // Hand over the contact point. Called often, so a file with the same contents is not rewritten.
 // Mode `0600` for the session token: macOS does not enforce it, but code without it is not portable.
-export function writeWake(home: string, id: string, addr: string, {
-  socket, token = null, pid = process.pid, session = null,
-}: { socket?: string | null; token?: string | null; pid?: number; session?: string | null } = {}): Wake | null {
+export function writeWake(
+  home: string,
+  id: string,
+  addr: string,
+  {
+    socket,
+    token = null,
+    pid = process.pid,
+    session = null,
+  }: { socket?: string | null; token?: string | null; pid?: number; session?: string | null } = {},
+): Wake | null {
   if (!socket) return null;
   const next: Wake = {
     address: addr,
@@ -177,8 +185,14 @@ export function writeWake(home: string, id: string, addr: string, {
     at: new Date().toISOString(),
   };
   const was = readWake(home, id, addr);
-  if (was && was.socket === next.socket && was.token === next.token
-    && was.pid === next.pid && was.session === next.session) return was;
+  if (
+    was &&
+    was.socket === next.socket &&
+    was.token === next.token &&
+    was.pid === next.pid &&
+    was.session === next.session
+  )
+    return was;
   writeFileAtomic(wakeFile(home, id, addr), JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
   return next;
 }
@@ -189,7 +203,7 @@ export type Health = Record<string, unknown>;
 export function readHealth(home: string, id: string): Health {
   try {
     const raw = JSON.parse(readFileSync(healthFile(home, id), 'utf8')) as unknown;
-    return raw && typeof raw === 'object' ? raw as Health : {};
+    return raw && typeof raw === 'object' ? (raw as Health) : {};
   } catch {
     return {};
   }
@@ -204,18 +218,30 @@ export function writeHealth(home: string, id: string, health: Health): Health {
  * CLI wrote a bare reason string, read as a mark with no time — repeated only when the reason changes. */
 export type Stalls = Record<string, { reason: string; at: string | null; tries?: number }>;
 
-export function readStalls(home: string, id: string, { read }: { read?: (file: string, max: number) => string | null } = {}): Stalls {
+export function readStalls(
+  home: string,
+  id: string,
+  { read }: { read?: (file: string, max: number) => string | null } = {},
+): Stalls {
   try {
     const file = stallsFile(home, id);
     const text = read ? read(file, 256 * 1024) : readFileSync(file, 'utf8');
     if (text === null) return {};
     const raw = JSON.parse(text) as Record<string, unknown>;
     if (read && (!raw || typeof raw !== 'object' || Array.isArray(raw))) throw new Error('expected a stall map');
-    const stalls = Object.fromEntries(Object.entries(raw).map(([addr, v]) => [
-      addr, typeof v === 'string' ? { reason: v, at: null } : v as Stalls[string],
-    ]));
-    if (read && Object.values(stalls).some((v) => !v || typeof v.reason !== 'string'
-      || (v.at !== null && typeof v.at !== 'string'))) throw new Error('invalid stall mark');
+    const stalls = Object.fromEntries(
+      Object.entries(raw).map(([addr, v]) => [
+        addr,
+        typeof v === 'string' ? { reason: v, at: null } : (v as Stalls[string]),
+      ]),
+    );
+    if (
+      read &&
+      Object.values(stalls).some(
+        (v) => !v || typeof v.reason !== 'string' || (v.at !== null && typeof v.at !== 'string'),
+      )
+    )
+      throw new Error('invalid stall mark');
     return stalls;
   } catch (e) {
     if (read) throw e;
@@ -291,7 +317,13 @@ function transcriptFile(home: string, id: string, addr: string): string {
   return path.join(taskDir(home, id), 'waits', `${addrDir(addr)}.transcript.json`);
 }
 
-export function markTranscript(home: string, id: string, addr: string, file: string, session: string | null = null): Transcript {
+export function markTranscript(
+  home: string,
+  id: string,
+  addr: string,
+  file: string,
+  session: string | null = null,
+): Transcript {
   const was = readTranscript(home, id, addr);
   if (was && was.path === file && was.session === session) return was;
   const next: Transcript = { path: file, session, at: new Date().toISOString() };
@@ -344,7 +376,9 @@ export function writeBinding(home: string, mark: Binding): Binding {
 export function bindingNames(home: string): string[] {
   const dir = sessionsDir(home);
   if (!existsSync(dir)) return [];
-  return readdirSync(dir).filter((n) => n.endsWith('.json')).map((n) => n.slice(0, -'.json'.length));
+  return readdirSync(dir)
+    .filter((n) => n.endsWith('.json'))
+    .map((n) => n.slice(0, -'.json'.length));
 }
 
 export function dropBinding(home: string, session: string): void {
@@ -371,19 +405,26 @@ export type { LockHolder };
 // by `dropDeadLock`.
 export function lockBusyError(id: string, lock: string, held: LockHolder | null, waitedMs: number): GateError {
   const who = held?.pid
-    ? `Held by a live process ${held.pid}${held.session ? ` (session ${held.session})` : ''}`
-      + `${held.since ? `, since ${held.since}` : ''} — wait for it and retry the command;`
-      + ` to see what it is doing: ps -p ${held.pid}`
-    : 'Who holds it, the lock did not name: the owner file was not written — that is how a process looks that died'
-      + ' between creating the directory and the write. Delete the lock directory if the writing process is already gone from the system';
+    ? `Held by a live process ${held.pid}${held.session ? ` (session ${held.session})` : ''}` +
+      `${held.since ? `, since ${held.since}` : ''} — wait for it and retry the command;` +
+      ` to see what it is doing: ps -p ${held.pid}`
+    : 'Who holds it, the lock did not name: the owner file was not written — that is how a process looks that died' +
+      ' between creating the directory and the write. Delete the lock directory if the writing process is already gone from the system';
   return new GateError(`task ${id} journal is busy: waited ${waitedMs} ms, lock ${lock}. ${who}`);
 }
 
 // Task lock, exported for journal read-modify-write on the adapter side and for the test, whose seam
 // is `waitMs`. Session identity arrives as an ARGUMENT and only for busy-lock diagnosis.
-export function withTaskLock<T>(home: string, id: string, fn: () => T, {
-  waitMs = LOCK_WAIT_MS, session = null, requireRelease = false,
-}: { waitMs?: number; session?: string | null; requireRelease?: boolean } = {}): T {
+export function withTaskLock<T>(
+  home: string,
+  id: string,
+  fn: () => T,
+  {
+    waitMs = LOCK_WAIT_MS,
+    session = null,
+    requireRelease = false,
+  }: { waitMs?: number; session?: string | null; requireRelease?: boolean } = {},
+): T {
   const task = requireTaskId(id);
   const lock = lockDir(home, task);
   const guarded = suspenders.reduce<() => T>((inner, suspend) => () => suspend(inner), fn);
@@ -399,9 +440,12 @@ export function withTaskLock<T>(home: string, id: string, fn: () => T, {
 }
 
 /** The journal lock and cache suspension held until asynchronous work settles. */
-export function withTaskLockAsync<T>(home: string, id: string, fn: () => Promise<T>, {
-  waitMs = LOCK_WAIT_MS, session = null,
-}: { waitMs?: number; session?: string | null } = {}): Promise<T> {
+export function withTaskLockAsync<T>(
+  home: string,
+  id: string,
+  fn: () => Promise<T>,
+  { waitMs = LOCK_WAIT_MS, session = null }: { waitMs?: number; session?: string | null } = {},
+): Promise<T> {
   const task = requireTaskId(id);
   const lock = lockDir(home, task);
   const guarded = suspenders.reduce<() => Promise<T>>((inner, suspend) => () => suspend(inner), fn);
@@ -415,9 +459,12 @@ export function withTaskLockAsync<T>(home: string, id: string, fn: () => Promise
 
 /** Publication lock, adapter side: a sweep judges a payload under the lock a send names one in.
  * [reference/04-protocol.md#store-layout](../docs/reference/04-protocol.md#store-layout) */
-export function withBlobLock<T>(home: string, id: string, fn: () => T, {
-  waitMs = LOCK_WAIT_MS, session = null,
-}: { waitMs?: number; session?: string | null } = {}): T {
+export function withBlobLock<T>(
+  home: string,
+  id: string,
+  fn: () => T,
+  { waitMs = LOCK_WAIT_MS, session = null }: { waitMs?: number; session?: string | null } = {},
+): T {
   const task = requireTaskId(id);
   const lock = blobLockDir(home, task);
   return withDirLock(lock, fn, {
@@ -425,52 +472,88 @@ export function withBlobLock<T>(home: string, id: string, fn: () => T, {
     session,
     onMissing: () => new GateError(`task ${id} is not in ${tasksDir(home)}`),
     onBusy: (held, waitedMs) => lockBusyError(id, lock, held, waitedMs),
-    onSelfAsync: () => new GateError(`task ${id} payloads are held by an asynchronous publication `
-      + `of this process (lock ${lock}) — waiting for it here would block the loop that has to `
-      + 'release it, so there is nothing to wait for'),
+    onSelfAsync: () =>
+      new GateError(
+        `task ${id} payloads are held by an asynchronous publication ` +
+          `of this process (lock ${lock}) — waiting for it here would block the loop that has to ` +
+          'release it, so there is nothing to wait for',
+      ),
   });
 }
 
 // Claim the warden place first-wins — one decision under the lock: a check
 // and a write apart are TOCTOU, and two would watch the same task.
-export function claimWarden(home: string, id: string, {
-  pid = process.pid, cli = null, harness = null, session = null,
-}: { pid?: number; cli?: string | null; harness?: string | null; session?: string | null } = {}): { busy?: WardenMark; mark?: WardenMark } {
-  return withTaskLock(home, id, () => {
-    const busy = liveWarden(home, id);
-    if (busy) return { busy };
-    const now = new Date().toISOString();
-    const mark: WardenMark = { pid, started: now, beat: now, ...(cli ? { cli } : {}), ...(harness ? { harness } : {}) };
-    writeWardenMark(home, id, mark);
-    bumpWardenGeneration(home, id);
-    return { mark };
-  }, { session });
+export function claimWarden(
+  home: string,
+  id: string,
+  {
+    pid = process.pid,
+    cli = null,
+    harness = null,
+    session = null,
+  }: { pid?: number; cli?: string | null; harness?: string | null; session?: string | null } = {},
+): { busy?: WardenMark; mark?: WardenMark } {
+  return withTaskLock(
+    home,
+    id,
+    () => {
+      const busy = liveWarden(home, id);
+      if (busy) return { busy };
+      const now = new Date().toISOString();
+      const mark: WardenMark = {
+        pid,
+        started: now,
+        beat: now,
+        ...(cli ? { cli } : {}),
+        ...(harness ? { harness } : {}),
+      };
+      writeWardenMark(home, id, mark);
+      bumpWardenGeneration(home, id);
+      return { mark };
+    },
+    { session },
+  );
 }
 
 // Heartbeat: only OUR own mark is extended, and only an existing one. The place was taken — `null`,
 // and the process exits on that: two must not watch the same task.
-export function beatWarden(home: string, id: string, {
-  pid = process.pid, session = null,
-}: { pid?: number; session?: string | null } = {}): WardenMark | null {
-  return withTaskLock(home, id, () => {
-    const mark = readWardenMark(home, id);
-    if (!mark || mark.pid !== pid) return null;
-    mark.beat = new Date().toISOString();
-    writeWardenMark(home, id, mark);
-    return mark;
-  }, { session });
+export function beatWarden(
+  home: string,
+  id: string,
+  { pid = process.pid, session = null }: { pid?: number; session?: string | null } = {},
+): WardenMark | null {
+  return withTaskLock(
+    home,
+    id,
+    () => {
+      const mark = readWardenMark(home, id);
+      if (!mark || mark.pid !== pid) return null;
+      mark.beat = new Date().toISOString();
+      writeWardenMark(home, id, mark);
+      return mark;
+    },
+    { session },
+  );
 }
 
 // Only our own mark is cleared: a process whose place was taken would carry off a foreign record,
 // and the next reader would see "no warden" while one is live.
-export function clearWarden(home: string, id: string, pid: number = process.pid, {
-  session = null,
-}: { session?: string | null } = {}): boolean {
+export function clearWarden(
+  home: string,
+  id: string,
+  pid: number = process.pid,
+  { session = null }: { session?: string | null } = {},
+): boolean {
   if (!existsSync(taskDir(home, id))) return false;
-  return withTaskLock(home, id, () => {
-    const mark = readWardenMark(home, id);
-    if (mark && mark.pid !== pid) return false;
-    dropWardenMark(home, id);
-    return true;
-  }, { session });
+  return withTaskLock(
+    home,
+    id,
+    () => {
+      const mark = readWardenMark(home, id);
+      if (mark && mark.pid !== pid) return false;
+      dropWardenMark(home, id);
+      return true;
+    },
+    { session },
+  );
 }

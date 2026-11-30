@@ -3,24 +3,48 @@ import path from 'node:path';
 import { ok, info, warn, fail, shellQuote } from './util.js';
 import { hostOf } from './host.js';
 import {
-  addressOf, canonicalPath, closeTask, GateError, isAddress, listTasks,
-  ORCHESTRATOR, ownerRoute, ownership, participantDirs, participantMcpPath, participantSessionPath, participantSettingsPath,
-  patchTask, readTask, resolveTaskId, sessionIdentity,
-  sweepBindings, unprovenOwnerLine, wakeFile, withTaskLock,
+  addressOf,
+  canonicalPath,
+  closeTask,
+  GateError,
+  isAddress,
+  listTasks,
+  ORCHESTRATOR,
+  ownerRoute,
+  ownership,
+  participantDirs,
+  participantMcpPath,
+  participantSessionPath,
+  participantSettingsPath,
+  patchTask,
+  readTask,
+  resolveTaskId,
+  sessionIdentity,
+  sweepBindings,
+  unprovenOwnerLine,
+  wakeFile,
+  withTaskLock,
 } from './store.js';
 import { inspectWorktree, pruneWorktrees, removeWorktree, worktreeDisposition } from './worktree.js';
 import { parseOlderThan, PRUNE_DEFAULT_DAYS, prune, retentionCommand, sweepJournals } from './prune.js';
 import {
-  appendTelemetry, endReadingStatus, readThroughputSidecars,
-  telemetryWindowHarnesses, telemetryWindowIds,
+  appendTelemetry,
+  endReadingStatus,
+  readThroughputSidecars,
+  telemetryWindowHarnesses,
+  telemetryWindowIds,
 } from './model-routing/telemetry.js';
 import { PREFLIGHT_BUDGET_MS, preflight } from './model-routing/preflight.js';
 import {
-  addressList, harnessOf, isManaged, participantFileStem, SHIPPED_REGISTRY, snapshotSessions, stopParticipant,
+  addressList,
+  harnessOf,
+  isManaged,
+  participantFileStem,
+  SHIPPED_REGISTRY,
+  snapshotSessions,
+  stopParticipant,
 } from '../dist/index.js';
-import {
-  adapterOf, driverOrLift, forgetSessions, liftDriver, REGISTRY, snapshotOf,
-} from './drivers.js';
+import { adapterOf, driverOrLift, forgetSessions, liftDriver, REGISTRY, snapshotOf } from './drivers.js';
 import { participantSession, sessionReportedDead, unknownWhy } from './status.js';
 import { requireNativeIdle } from './native-lifecycle.js';
 import { requireNoLiveReservations } from './live-reservation.js';
@@ -32,8 +56,12 @@ import type { ParticipantV1, PromptobusHost, SessionSnapshot, TaskV1 } from '../
 type SnapshotReader = (participants: ParticipantV1[]) => SessionSnapshot;
 type AdapterReader = Parameters<typeof preflight>[0]['adapterFor'];
 interface DoneOptions {
-  task?: string | null; yes?: unknown; 'older-than'?: unknown; 'keep-sessions'?: unknown;
-  adapterFor?: AdapterReader; snapshot?: SnapshotReader;
+  task?: string | null;
+  yes?: unknown;
+  'older-than'?: unknown;
+  'keep-sessions'?: unknown;
+  adapterFor?: AdapterReader;
+  snapshot?: SnapshotReader;
 }
 
 // Close a task and clean up after it — after EVERY closed task, not only this one:
@@ -54,7 +82,11 @@ function markWorktreesSwept(home: string, id: string) {
 
 // Stop managed sessions of a closed task.
 // [reference/03-cli.md#stopmanaged--stop-managed-sessions-of-a-closed-task](../docs/reference/03-cli.md#stopmanaged--stop-managed-sessions-of-a-closed-task)
-export async function stopManaged(home: string, id: string, { registry = REGISTRY, snapshot = null }: { registry?: LibRegistry; snapshot?: SnapshotReader | null } = {}) {
+export async function stopManaged(
+  home: string,
+  id: string,
+  { registry = REGISTRY, snapshot = null }: { registry?: LibRegistry; snapshot?: SnapshotReader | null } = {},
+) {
   let meta;
   try {
     meta = readTask(home, id);
@@ -75,10 +107,13 @@ export async function stopManaged(home: string, id: string, { registry = REGISTR
       return liftDriver();
     }
   };
-  const targets = participants.filter((p) => isManaged(p)
-    // Liveness by the same predicate as the whole cleanup: a dead one has nothing to
-    // stop, an unknown one even less — its state was not even parsed.
-    && participantSession(p, sessions) === 'alive');
+  const targets = participants.filter(
+    (p) =>
+      isManaged(p) &&
+      // Liveness by the same predicate as the whole cleanup: a dead one has nothing to
+      // stop, an unknown one even less — its state was not even parsed.
+      participantSession(p, sessions) === 'alive',
+  );
   if (!targets.length) return { stopped: 0, idle: 0, failed: 0, unconfirmed: 0 };
   // The list is named BEFORE the first stop: the command is irreversible, and a
   // person reading the output sees what will be closed now, not after the fact.
@@ -96,8 +131,10 @@ export async function stopManaged(home: string, id: string, { registry = REGISTR
       const r = await stopParticipant(p, coreRegistry(registry));
       if (!r?.ok) {
         failed += 1;
-        warn(`could not close the session of participant ${addressOf(p)}: ${r?.note ?? 'reason unknown'}`
-          + ` — close it yourself from ${driverAt(p).phrases.sessions}, otherwise its worktree will stay in place`);
+        warn(
+          `could not close the session of participant ${addressOf(p)}: ${r?.note ?? 'reason unknown'}` +
+            ` — close it yourself from ${driverAt(p).phrases.sessions}, otherwise its worktree will stay in place`,
+        );
       } else if (r.stopped) {
         stopped += 1;
         ok(`session of participant ${addressOf(p)} closed: ${r.note}`);
@@ -105,8 +142,10 @@ export async function stopManaged(home: string, id: string, { registry = REGISTR
         // The stop ran with nothing to confirm it. The walk will leave this worktree
         // behind, and a person must see that as a line rather than infer it from silence.
         unconfirmed += 1;
-        warn(`stop of the session of participant ${addressOf(p)} was not confirmed: ${r.note}`
-          + ` — its worktree will stay in place; close the session yourself from ${driverAt(p).phrases.sessions}`);
+        warn(
+          `stop of the session of participant ${addressOf(p)} was not confirmed: ${r.note}` +
+            ` — its worktree will stay in place; close the session yourself from ${driverAt(p).phrases.sessions}`,
+        );
       } else {
         // Success without a stop is its own outcome — the session vanished between the
         // snapshot and the call. Printing "closed" would assert what nothing did.
@@ -148,7 +187,9 @@ async function sweepWorktrees(home: string, snapshot: SnapshotReader, host: Prom
             await driver.sweepParticipant?.(p, meta.id);
           }
         } catch (e) {
-          warn(`could not clear the harness state of participant ${addressOf(p)}: ${(e as Error).message}; task cleanup remains pending`);
+          warn(
+            `could not clear the harness state of participant ${addressOf(p)}: ${(e as Error).message}; task cleanup remains pending`,
+          );
           pending.add(meta.id);
           left += 1;
           continue;
@@ -161,14 +202,19 @@ async function sweepWorktrees(home: string, snapshot: SnapshotReader, host: Prom
       if (!worktree || !repoAbs) continue;
       // The directory is gone — registration in .git/worktrees may have been
       // orphaned. We sweep the repository once, not per participant.
-      if (!existsSync(worktree as string)) { prune.add(repoAbs as string); continue; }
+      if (!existsSync(worktree as string)) {
+        prune.add(repoAbs as string);
+        continue;
+      }
       // `git worktree remove` looks at dirt and lock but not at processes. Unknown state is
       // left in place too, the same as re-review in review.js.
       if (state !== 'dead') {
         const driver = driverOrLift(p);
         const why = state === 'unknown' ? ` — ${unknownWhy(p, sessions, driver)}` : '';
-        info(`worktree ${worktree} left in place: participant session is ${state === 'alive' ? 'still alive' : 'unknown'}${why}`
-          + ` — close it from ${driver.phrases.sessions}, it will be removed on the next ${host.busCommand(['done'])}`);
+        info(
+          `worktree ${worktree} left in place: participant session is ${state === 'alive' ? 'still alive' : 'unknown'}${why}` +
+            ` — close it from ${driver.phrases.sessions}, it will be removed on the next ${host.busCommand(['done'])}`,
+        );
         left += 1;
         continue;
       }
@@ -182,10 +228,15 @@ async function sweepWorktrees(home: string, snapshot: SnapshotReader, host: Prom
       const r = removeWorktree(repoAbs as string, worktree as string, info_.branch);
       if (r.removed) {
         ok(`worktree ${worktree} removed (${reason})${r.branchDeleted ? `, branch ${info_.branch} deleted` : ''}`);
-        if (r.branchKept) info(`branch ${r.branchKept} left in place: spawn did not create it — deleting a foreign branch is not our job`);
+        if (r.branchKept)
+          info(
+            `branch ${r.branchKept} left in place: spawn did not create it — deleting a foreign branch is not our job`,
+          );
         if (r.branchStuck) {
-          info(`branch ${r.branchStuck} left in place: force deletion failed.`
-            + ` Delete: git -C ${shellQuote(repoAbs as string)} branch -D ${shellQuote(r.branchStuck)}`);
+          info(
+            `branch ${r.branchStuck} left in place: force deletion failed.` +
+              ` Delete: git -C ${shellQuote(repoAbs as string)} branch -D ${shellQuote(r.branchStuck)}`,
+          );
         }
       } else {
         warn(`could not remove worktree ${worktree}: ${r.error ?? 'git did not explain'}`);
@@ -200,7 +251,12 @@ async function sweepWorktrees(home: string, snapshot: SnapshotReader, host: Prom
 
 // Two secrets of a closed task: a participant mcp-config with substituted tokens, removed
 // only for a dead session, and the contact point, removed for all — nobody is left to knock.
-function sweepParticipantSecrets(home: string, snapshot: SnapshotReader, tasks: TaskV1[], pending: ReadonlySet<string>) {
+function sweepParticipantSecrets(
+  home: string,
+  snapshot: SnapshotReader,
+  tasks: TaskV1[],
+  pending: ReadonlySet<string>,
+) {
   for (const meta of tasks) {
     if (meta.status !== 'done') continue;
     if (meta.adapter?.bb) continue;
@@ -214,10 +270,12 @@ function sweepParticipantSecrets(home: string, snapshot: SnapshotReader, tasks: 
       // A bad record address does not break the walk: cleanup runs AFTER the close, and a
       // throw would leave session tokens on disk with nothing left to fix them with.
       if (!isAddress(addr)) {
-        warn(`participant "${addr}" in task ${meta.id} skipped: record address is invalid`
-          + ` (expected ${addressList(SHIPPED_REGISTRY)}) — the contact point and mcp-config`
-          + ' under it stayed on disk, and they hold session tokens. Fix the address in'
-          + ` ${path.join(home, 'tasks', meta.id, 'task.json')}`);
+        warn(
+          `participant "${addr}" in task ${meta.id} skipped: record address is invalid` +
+            ` (expected ${addressList(SHIPPED_REGISTRY)}) — the contact point and mcp-config` +
+            ' under it stayed on disk, and they hold session tokens. Fix the address in' +
+            ` ${path.join(home, 'tasks', meta.id, 'task.json')}`,
+        );
         continue;
       }
       const wake = wakeFile(home, meta.id, addr);
@@ -225,7 +283,11 @@ function sweepParticipantSecrets(home: string, snapshot: SnapshotReader, tasks: 
         rmSync(wake, { force: true });
         info(`contact point ${addr} removed (${wake}) — it holds a session token, and the task is closed`);
       }
-      try { participantFileStem(addr); } catch { continue; }
+      try {
+        participantFileStem(addr);
+      } catch {
+        continue;
+      }
       const file = participantMcpPath(home, meta.id, addr);
       const settings = participantSettingsPath(home, meta.id, addr);
       const sessionRecord = participantSessionPath(home, meta.id, addr);
@@ -243,7 +305,9 @@ function sweepParticipantSecrets(home: string, snapshot: SnapshotReader, tasks: 
       }
       if (existsSync(sessionRecord)) {
         rmSync(sessionRecord, { force: true });
-        info(`session record ${addr} removed (${sessionRecord}) — the lift wrote it for this session, and the session is dead`);
+        info(
+          `session record ${addr} removed (${sessionRecord}) — the lift wrote it for this session, and the session is dead`,
+        );
       }
       // Participant directories the driver opened. Cleanup does not ask the driver:
       // directories are recognised by the address stem, and a harness without them lists none.
@@ -251,7 +315,9 @@ function sweepParticipantSecrets(home: string, snapshot: SnapshotReader, tasks: 
         rmSync(dir, { recursive: true, force: true });
         // Neutral about the contents — one driver leaves an MCP config with tokens, another
         // a copy of the skills canon. The reason for the removal is the same.
-        info(`home of ${addr} removed (${dir}) — the participant session is dead, and the directory is the lift's, not the repository's`);
+        info(
+          `home of ${addr} removed (${dir}) — the participant session is dead, and the directory is the lift's, not the repository's`,
+        );
       }
     }
   }
@@ -267,7 +333,11 @@ async function refreshTelemetry(host: PromptobusHost, meta: TaskV1, adapterFor: 
   if (!harnesses.length) return null;
   try {
     return await preflight({
-      host, harnesses, adapterFor, refresh: true, budgetMs: PREFLIGHT_BUDGET_MS,
+      host,
+      harnesses,
+      adapterFor,
+      refresh: true,
+      budgetMs: PREFLIGHT_BUDGET_MS,
     });
   } catch {
     return null;
@@ -294,7 +364,9 @@ async function recordTelemetry(host: PromptobusHost, home: string, id: string, a
     const { file, written } = appendTelemetry(host, home, meta, { at, snapshot, throughput });
     if (written) info(`telemetry: ${written} record(s) appended to ${file}`);
   } catch (e) {
-    warn(`telemetry records were not written (${(e as Error).message}) — task ${id} is closed, this does not undo that`);
+    warn(
+      `telemetry records were not written (${(e as Error).message}) — task ${id} is closed, this does not undo that`,
+    );
   }
 }
 
@@ -307,8 +379,10 @@ function retainJournals(host: PromptobusHost, home: string, id: string, opts: Do
     }
   } catch (e) {
     const days = opts['older-than'] !== undefined ? parseOlderThan(opts['older-than']) : PRUNE_DEFAULT_DAYS;
-    warn(`journals of long-closed tasks were not removed (${(e as Error).message}) — task ${id} is closed, `
-      + `this does not undo that. Remove by hand: ${retentionCommand(host, id, days)}`);
+    warn(
+      `journals of long-closed tasks were not removed (${(e as Error).message}) — task ${id} is closed, ` +
+        `this does not undo that. Remove by hand: ${retentionCommand(host, id, days)}`,
+    );
   }
 }
 
@@ -338,10 +412,12 @@ export async function done(rootOrHost: unknown, opts: DoneOptions = {}) {
   if (readTask(home, id).adapter?.bb) fail(`task ${id} uses BB lifecycle; native done cannot remove its resources`);
   const own = ownership(home, id, ORCHESTRATOR, sessionIdentity());
   if (!own.allowed) {
-    fail(`${unprovenOwnerLine(home, readTask(home, id), own)}: the run is finished by its owner. `
-      + `${host.busCommand(['done'])} takes the task off the active list and sweeps worktree directories of closed tasks — a foreign hand `
-      + 'would cut off live work. Explicit --task is not a bypass here: spawn and review use it '
-      + `to attach a track, and this one closes the run. ${ownerRoute(home, readTask(home, id), own, host.busCommand(['done']))}`);
+    fail(
+      `${unprovenOwnerLine(home, readTask(home, id), own)}: the run is finished by its owner. ` +
+        `${host.busCommand(['done'])} takes the task off the active list and sweeps worktree directories of closed tasks — a foreign hand ` +
+        'would cut off live work. Explicit --task is not a bypass here: spawn and review use it ' +
+        `to attach a track, and this one closes the run. ${ownerRoute(home, readTask(home, id), own, host.busCommand(['done']))}`,
+    );
   }
   const firstClose = withTaskLock(home, id, () => {
     const meta = readTask(home, id);
@@ -353,7 +429,7 @@ export async function done(rootOrHost: unknown, opts: DoneOptions = {}) {
     return true;
   });
   ok(`task ${id} closed — mail stays in ${path.join(home, 'tasks', id)}`);
-  if (!firstClose && readTask(home, id).participants.some(p => p.harness === 'codex')) {
+  if (!firstClose && readTask(home, id).participants.some((p) => p.harness === 'codex')) {
     if (opts['older-than'] !== undefined) retainJournals(host, home, id, opts);
     return;
   }
@@ -365,8 +441,7 @@ export async function done(rootOrHost: unknown, opts: DoneOptions = {}) {
   // an irreversible action: [03-cli.md](../docs/reference/03-cli.md#status-done-sweep-dismiss-history).
   if (keepSessions) {
     const lifter = liftDriver();
-    info('--keep-sessions: participant sessions left alive — close them yourself from '
-      + lifter.phrases.sessions);
+    info('--keep-sessions: participant sessions left alive — close them yourself from ' + lifter.phrases.sessions);
   } else {
     const stop = await stopManaged(home, id, { snapshot });
     if (!stop.stopped && !stop.idle && !stop.failed && !stop.unconfirmed) {
@@ -387,5 +462,11 @@ export async function done(rootOrHost: unknown, opts: DoneOptions = {}) {
   if (dropped) info(`session bindings dropped: ${dropped} — their tasks are closed`);
   // At the 14-day default the task just closed is young and stays. `--older-than 0`
   // counts it. A cleanup refusal does not roll the close back — it is a warning.
-  retainJournals(host, home, id, opts, tasks.filter(meta => !pending.has(meta.id)));
+  retainJournals(
+    host,
+    home,
+    id,
+    opts,
+    tasks.filter((meta) => !pending.has(meta.id)),
+  );
 }

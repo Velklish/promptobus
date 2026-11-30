@@ -3,8 +3,20 @@
 import { execFileSync } from 'node:child_process';
 
 const REGEX_KEYWORDS = new Set([
-  'return', 'typeof', 'instanceof', 'in', 'of', 'new', 'delete', 'void', 'throw',
-  'case', 'do', 'else', 'yield', 'await',
+  'return',
+  'typeof',
+  'instanceof',
+  'in',
+  'of',
+  'new',
+  'delete',
+  'void',
+  'throw',
+  'case',
+  'do',
+  'else',
+  'yield',
+  'await',
 ]);
 
 // Tokens after which a `/` is division. `!` is NOT one: `!/\s/.test(v)` is prefix negation
@@ -23,7 +35,10 @@ function regexAllowed(prev) {
 function skipString(text, i, quote) {
   for (let j = i + 1; j < text.length; j++) {
     const c = text[j];
-    if (c === '\\') { j++; continue; }
+    if (c === '\\') {
+      j++;
+      continue;
+    }
     if (c === quote) return j + 1;
     if (c === '\n') return j;
   }
@@ -35,10 +50,19 @@ function skipRegex(text, i) {
   let klass = false;
   for (let j = i + 1; j < text.length; j++) {
     const c = text[j];
-    if (c === '\\') { j++; continue; }
+    if (c === '\\') {
+      j++;
+      continue;
+    }
     if (c === '\n') return j;
-    if (klass) { if (c === ']') klass = false; continue; }
-    if (c === '[') { klass = true; continue; }
+    if (klass) {
+      if (c === ']') klass = false;
+      continue;
+    }
+    if (c === '[') {
+      klass = true;
+      continue;
+    }
     if (c === '/') {
       let k = j + 1;
       while (k < text.length && /[A-Za-z]/.test(text[k])) k++;
@@ -58,10 +82,23 @@ export function commentSpans(text) {
     const frame = frames[frames.length - 1];
     const c = text[i];
     if (frame.template) {
-      if (c === '\\') { i += 2; continue; }
-      if (c === '`') { frames.pop(); prev = 'value'; i++; continue; }
+      if (c === '\\') {
+        i += 2;
+        continue;
+      }
+      if (c === '`') {
+        frames.pop();
+        prev = 'value';
+        i++;
+        continue;
+      }
       // A `${` opens a code frame of its own, so a template inside one nests rather than closes.
-      if (c === '$' && text[i + 1] === '{') { frames.push({ template: false, depth: 0 }); prev = null; i += 2; continue; }
+      if (c === '$' && text[i + 1] === '{') {
+        frames.push({ template: false, depth: 0 });
+        prev = null;
+        i += 2;
+        continue;
+      }
       i++;
       continue;
     }
@@ -79,19 +116,43 @@ export function commentSpans(text) {
       i = to;
       continue;
     }
-    if (c === '"' || c === "'") { i = skipString(text, i, c); prev = 'value'; continue; }
-    if (c === '`') { frames.push({ template: true, depth: 0 }); i++; continue; }
-    if (c === '/' && regexAllowed(prev)) { i = skipRegex(text, i); prev = 'value'; continue; }
-    if (c === '{') { frame.depth++; prev = '{'; i++; continue; }
+    if (c === '"' || c === "'") {
+      i = skipString(text, i, c);
+      prev = 'value';
+      continue;
+    }
+    if (c === '`') {
+      frames.push({ template: true, depth: 0 });
+      i++;
+      continue;
+    }
+    if (c === '/' && regexAllowed(prev)) {
+      i = skipRegex(text, i);
+      prev = 'value';
+      continue;
+    }
+    if (c === '{') {
+      frame.depth++;
+      prev = '{';
+      i++;
+      continue;
+    }
     if (c === '}') {
       // Depth 0 in a nested frame closes a `${…}`; at the base frame it is just a brace.
-      if (frame.depth === 0 && frames.length > 1) { frames.pop(); i++; continue; }
+      if (frame.depth === 0 && frames.length > 1) {
+        frames.pop();
+        i++;
+        continue;
+      }
       if (frame.depth > 0) frame.depth--;
       prev = '}';
       i++;
       continue;
     }
-    if (c === ' ' || c === '\t' || c === '\n' || c === '\r') { i++; continue; }
+    if (c === ' ' || c === '\t' || c === '\n' || c === '\r') {
+      i++;
+      continue;
+    }
     if (/[A-Za-z0-9_$]/.test(c)) {
       let k = i;
       while (k < text.length && /[A-Za-z0-9_$]/.test(text[k])) k++;
@@ -100,7 +161,11 @@ export function commentSpans(text) {
       continue;
     }
     // `++` and `--` are one token: after them a `/` is division, after a single `+` it is not.
-    if ((c === '+' || c === '-') && text[i + 1] === c) { prev = c + c; i += 2; continue; }
+    if ((c === '+' || c === '-') && text[i + 1] === c) {
+      prev = c + c;
+      i += 2;
+      continue;
+    }
     prev = c;
     i++;
   }
@@ -118,7 +183,8 @@ function lineOf(starts, idx) {
   let hi = starts.length - 1;
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
-    if (starts[mid] <= idx) lo = mid; else hi = mid - 1;
+    if (starts[mid] <= idx) lo = mid;
+    else hi = mid - 1;
   }
   return lo;
 }
@@ -138,7 +204,10 @@ export function lineFacts(text) {
     }
   }
   for (const fact of facts) {
-    if (!fact.spans.length) { fact.codeBefore = /\S/.test(fact.text); continue; }
+    if (!fact.spans.length) {
+      fact.codeBefore = /\S/.test(fact.text);
+      continue;
+    }
     const head = fact.spans[0][0];
     fact.codeBefore = /\S/.test(fact.text.slice(0, head));
     let cursor = head;
@@ -179,8 +248,15 @@ export function commentRegions(text) {
   for (let n = 0; n < facts.length; n++) {
     const fact = facts[n];
     // Code before a comment makes the line a code line; code after one ends the run there.
-    if (!fact.spans.length || fact.codeBefore || fact.codeAfter) { current = null; continue; }
-    if (current) { current.lines.push(fact.text); current.end = n + 1; continue; }
+    if (!fact.spans.length || fact.codeBefore || fact.codeAfter) {
+      current = null;
+      continue;
+    }
+    if (current) {
+      current.lines.push(fact.text);
+      current.end = n + 1;
+      continue;
+    }
     current = { start: n + 1, end: n + 1, lines: [fact.text] };
     regions.push(current);
   }
@@ -194,33 +270,40 @@ export function commentBlocks(text) {
   const facts = lineFacts(text);
   for (let n = 0; n < facts.length; n++) {
     const fact = facts[n];
-    if (!fact.spans.length) { current = null; continue; }
-    if (current && !fact.codeBefore) { current.end = n + 1; current.endCol = fact.spans.at(-1)[1]; }
-    else {
+    if (!fact.spans.length) {
+      current = null;
+      continue;
+    }
+    if (current && !fact.codeBefore) {
+      current.end = n + 1;
+      current.endCol = fact.spans.at(-1)[1];
+    } else {
       // `col` and `endCol` bound the comment on its own line: what lies outside them is the
       // code the block adjoins, and a binding may look at that half and at no other.
-      blocks.push(current = {
-        start: n + 1, end: n + 1, col: fact.spans[0][0], endCol: fact.spans.at(-1)[1],
-        codeBefore: fact.codeBefore, codeAfter: false,
-      });
+      blocks.push(
+        (current = {
+          start: n + 1,
+          end: n + 1,
+          col: fact.spans[0][0],
+          endCol: fact.spans.at(-1)[1],
+          codeBefore: fact.codeBefore,
+          codeAfter: false,
+        }),
+      );
     }
-    if (fact.codeAfter) { current.codeAfter = true; current = null; }
+    if (fact.codeAfter) {
+      current.codeAfter = true;
+      current = null;
+    }
   }
   return blocks;
-}
-
-/** The prose of a region, one entry per line, markers stripped and blanks dropped. */
-export function proseOf(region) {
-  return region.lines
-    .map((l) => l.replace(/^\s*\/\*\*?/, '').replace(/\*\/\s*$/, '')
-      .replace(/^\s*\*\s?/, '').replace(/^\s*\/\/ ?/, '').trim())
-    .filter(Boolean);
 }
 
 /** The tracked code of the named trees, with any tree that holds none named beside it. */
 export function trackedCode(root, trees) {
   const files = execFileSync('git', ['ls-files', ...trees], { cwd: root, encoding: 'utf8' })
-    .split('\n').filter((f) => f && /\.(js|ts|mjs)$/.test(f));
+    .split('\n')
+    .filter((f) => f && /\.(js|ts|mjs)$/.test(f));
   // A tree that resolves to nothing is a silent hole: `templates/` sat in both gates for four
   // days after its last file went, and the walk over it read zero files without saying so.
   const empty = trees.filter((t) => !files.some((f) => f === t || f.startsWith(`${t}/`)));

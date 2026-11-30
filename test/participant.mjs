@@ -30,7 +30,13 @@ import process from 'node:process';
 import { deliveryBarrier } from './delivery-wait.mjs';
 import { openScriptedHttp, scriptedHttpScope } from './participant-http.mjs';
 import {
-  HARNESS_HOME_VAR, claudeConfigDir, handshakeMark, readSession, scriptFile, traceFile, writeSession,
+  HARNESS_HOME_VAR,
+  claudeConfigDir,
+  handshakeMark,
+  readSession,
+  scriptFile,
+  traceFile,
+  writeSession,
 } from './harness.mjs';
 
 const argv = process.argv.slice(2);
@@ -54,7 +60,12 @@ const settingsPath = argValue('--settings');
 const cfg = JSON.parse(readFileSync(mcpConfigPath, 'utf8'));
 const bus = cfg.mcpServers?.promptobus;
 const settings = bus?.url ? JSON.parse(readFileSync(settingsPath, 'utf8')) : null;
-const { address, task, home: busHome } = bus?.url ? scriptedHttpScope(settings)
+const {
+  address,
+  task,
+  home: busHome,
+} = bus?.url
+  ? scriptedHttpScope(settings)
   : { address: bus?.env?.PROMPTOBUS_ROLE, task: bus?.env?.PROMPTOBUS_TASK, home: bus?.env?.PROMPTOBUS_HOME };
 // The Stop-hook command is FROM THE PARTICIPANT SETTINGS FILE, the one that went out
 // with the `--settings` flag
@@ -104,11 +115,13 @@ function mark(patch) {
 
 // The server is started ONCE for the participant's whole life, not per call: that is
 // how Claude Code talks to it, and the server resolves process identity once, at start.
-const mcp = bus?.url ? null : spawn(bus.command, bus.args, {
-  cwd: process.cwd(),
-  env: { ...process.env, ...bus.env },
-  stdio: ['pipe', 'pipe', 'pipe'],
-});
+const mcp = bus?.url
+  ? null
+  : spawn(bus.command, bus.args, {
+      cwd: process.cwd(),
+      env: { ...process.env, ...bus.env },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
 let remote = null;
 const pending = new Map();
 let seq = 0;
@@ -147,7 +160,10 @@ function rpc(method, params) {
   const rid = (seq += 1);
   const answer = new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`no reply to ${method}`)), 30000);
-    pending.set(rid, (m) => { clearTimeout(timer); resolve(m); });
+    pending.set(rid, (m) => {
+      clearTimeout(timer);
+      resolve(m);
+    });
   });
   mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: rid, method, params }) + '\n');
   return answer;
@@ -197,9 +213,11 @@ function endTurn(detail, block = null) {
   const command = guardCommand();
   if (!command) {
     note({ kind: 'guard', code: null, stdout: '', stderr: 'no Stop-hook record in the settings file' });
-    mark(block?.waitingFor
-      ? { status: 'waiting', state: 'working', waitingFor: block.waitingFor }
-      : { status: 'idle', state: 'done', waitingFor: null });
+    mark(
+      block?.waitingFor
+        ? { status: 'waiting', state: 'working', waitingFor: block.waitingFor }
+        : { status: 'idle', state: 'done', waitingFor: null },
+    );
     return Promise.resolve(null);
   }
   return new Promise((resolve) => {
@@ -214,8 +232,12 @@ function endTurn(detail, block = null) {
     });
     let out = '';
     let err = '';
-    hook.stdout.on('data', (c) => { out += c; });
-    hook.stderr.on('data', (c) => { err += c; });
+    hook.stdout.on('data', (c) => {
+      out += c;
+    });
+    hook.stderr.on('data', (c) => {
+      err += c;
+    });
     hook.on('close', (code) => {
       note({ kind: 'guard', code, stdout: out.trim(), stderr: err.trim() });
       // `idle`/`done` — what real Claude Code marks a session with after it has yielded
@@ -223,9 +245,11 @@ function endTurn(detail, block = null) {
       // `blocked`, and the stub run was green on a state a live harness never emits.
       // Parsing that stall is the subject of : the report goes only on a SILENT
       // end of turn, and does not go after a message has been sent.
-      mark(block?.waitingFor
-        ? { status: 'waiting', state: 'working', waitingFor: block.waitingFor }
-        : { status: 'idle', state: 'done', waitingFor: null });
+      mark(
+        block?.waitingFor
+          ? { status: 'waiting', state: 'working', waitingFor: block.waitingFor }
+          : { status: 'idle', state: 'done', waitingFor: null },
+      );
       resolve(code);
     });
     hook.stdin.end(JSON.stringify({ session_id: sessionId, cwd: process.cwd() }));
@@ -233,7 +257,11 @@ function endTurn(detail, block = null) {
 }
 
 function git(args) {
-  const r = spawnSync('git', ['-C', process.cwd(), '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', ...args], { encoding: 'utf8' });
+  const r = spawnSync(
+    'git',
+    ['-C', process.cwd(), '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', ...args],
+    { encoding: 'utf8' },
+  );
   return { status: r.status, out: `${r.stdout ?? ''}${r.stderr ?? ''}`.trim() };
 }
 
@@ -241,13 +269,15 @@ async function act(action) {
   if (action.untilFile) {
     note({ kind: 'turn-held' });
     const edge = Date.now() + 30000;
-    while (!existsSync(action.untilFile) && Date.now() < edge) await new Promise(r => setTimeout(r, 20));
+    while (!existsSync(action.untilFile) && Date.now() < edge) await new Promise((r) => setTimeout(r, 20));
     if (!existsSync(action.untilFile)) throw new Error('turn release watchdog expired');
     note({ kind: 'turn-released', value: readFileSync(action.untilFile, 'utf8') });
     return;
   }
   if (action.wait) {
-    await new Promise((r) => { setTimeout(r, action.wait); });
+    await new Promise((r) => {
+      setTimeout(r, action.wait);
+    });
     note({ kind: 'wait', ms: action.wait });
     return;
   }
@@ -277,7 +307,8 @@ async function act(action) {
     const bodies = [];
     for (const [, message] of text.matchAll(/^message (\S+) · \d+ characters/gm)) {
       const one = await rpc('tools/call', {
-        name: 'promptobus_mailbox', arguments: { ...(action.args?.task ? { task: action.args.task } : {}), message },
+        name: 'promptobus_mailbox',
+        arguments: { ...(action.args?.task ? { task: action.args.task } : {}), message },
       });
       bodies.push(textOf(one));
     }
@@ -304,36 +335,45 @@ let turnNo = 0;
 let queue = Promise.resolve();
 
 function playTurn(reason) {
-  queue = queue.then(async () => {
-    const turn = script.turns?.[turnNo] ?? null;
-    const no = turnNo;
-    turnNo += 1;
-    mark({ status: 'busy', state: 'working', waitingFor: null });
-    note({ kind: 'turn', no, reason, actions: (turn?.do ?? []).length });
-    const actions = turn?.do ?? [];
-    const gate = actions.find(action => action.untilDelivered);
-    const delivery = gate && await deliveryBarrier(busHome, task, address, gate.untilDelivered);
-    if (delivery?.ok === false) note({ kind: 'action-failed', action: gate, error: delivery.note });
-    for (const action of delivery?.ok === false ? [] : actions) {
-      if (action.untilDelivered) {
-        const marked = await delivery.wait();
-        note({ kind: 'untilDelivered', ms: action.untilDelivered, deliveredAt: marked.deliveredAt, timeout: marked.note });
-        if (!marked.ok) break;
-        continue;
+  queue = queue
+    .then(async () => {
+      const turn = script.turns?.[turnNo] ?? null;
+      const no = turnNo;
+      turnNo += 1;
+      mark({ status: 'busy', state: 'working', waitingFor: null });
+      note({ kind: 'turn', no, reason, actions: (turn?.do ?? []).length });
+      const actions = turn?.do ?? [];
+      const gate = actions.find((action) => action.untilDelivered);
+      const delivery = gate && (await deliveryBarrier(busHome, task, address, gate.untilDelivered));
+      if (delivery?.ok === false) note({ kind: 'action-failed', action: gate, error: delivery.note });
+      for (const action of delivery?.ok === false ? [] : actions) {
+        if (action.untilDelivered) {
+          const marked = await delivery.wait();
+          note({
+            kind: 'untilDelivered',
+            ms: action.untilDelivered,
+            deliveredAt: marked.deliveredAt,
+            timeout: marked.note,
+          });
+          if (!marked.ok) break;
+          continue;
+        }
+        try {
+          await act(action);
+        } catch (e) {
+          note({ kind: 'action-failed', action, error: e.message });
+        }
       }
-      try {
-        await act(action);
-      } catch (e) {
-        note({ kind: 'action-failed', action, error: e.message });
-      }
-    }
-    // Stall reason: the turn's own, otherwise the common one. The string goes into
-    // `detail` and from there into the stall parse — that is what a person will read in
-    // the warden report. On a limit turn the reason IS the limit string: the parse
-    // catches it with a template in the same `detail`.
-    const block = turn?.block ?? null;
-    await endTurn(block?.limit ?? turn?.detail ?? 'turn finished; awaiting next cycle', block);
-  }).catch((e) => { note({ kind: 'turn-failed', error: e.message }); });
+      // Stall reason: the turn's own, otherwise the common one. The string goes into
+      // `detail` and from there into the stall parse — that is what a person will read in
+      // the warden report. On a limit turn the reason IS the limit string: the parse
+      // catches it with a template in the same `detail`.
+      const block = turn?.block ?? null;
+      await endTurn(block?.limit ?? turn?.detail ?? 'turn finished; awaiting next cycle', block);
+    })
+    .catch((e) => {
+      note({ kind: 'turn-failed', error: e.message });
+    });
   return queue;
 }
 
@@ -347,11 +387,19 @@ function playTurn(reason) {
 const server = createServer((conn) => {
   let data = '';
   conn.setEncoding('utf8');
-  conn.on('data', (chunk) => { data += chunk; });
+  conn.on('data', (chunk) => {
+    data += chunk;
+  });
   conn.on('error', () => {});
   conn.on('end', () => {
     const lines = data.split('\n').filter((l) => l.trim());
-    const parsed = lines.map((l) => { try { return JSON.parse(l); } catch { return null; } });
+    const parsed = lines.map((l) => {
+      try {
+        return JSON.parse(l);
+      } catch {
+        return null;
+      }
+    });
     const auth = parsed[0];
     const injection = parsed[1];
     note({
@@ -383,12 +431,27 @@ let closing = false;
 async function farewell(code, exitCode = 0) {
   if (closing) return;
   closing = true;
-  try { server.close(); } catch { /* already closed */ }
-  try { rmSync(socketPath, { force: true }); } catch { /* the socket may not have existed */ }
-  try { mcp?.kill('SIGTERM'); } catch { /* the child is already dead */ }
+  try {
+    server.close();
+  } catch {
+    /* already closed */
+  }
+  try {
+    rmSync(socketPath, { force: true });
+  } catch {
+    /* the socket may not have existed */
+  }
+  try {
+    mcp?.kill('SIGTERM');
+  } catch {
+    /* the child is already dead */
+  }
   if (remote) {
-    try { note({ kind: 'mcp-close', status: await remote.close() }); }
-    catch (error) { note({ kind: 'mcp-close-failed', error: error.message }); }
+    try {
+      note({ kind: 'mcp-close', status: await remote.close() });
+    } catch (error) {
+      note({ kind: 'mcp-close-failed', error: error.message });
+    }
   }
   note({ kind: 'stopped', code });
   process.exit(exitCode);
@@ -398,25 +461,39 @@ for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(sig, () => farewel
 
 server.listen(socketPath, async () => {
   try {
-  note({ kind: 'up', address, task, home: busHome, socket: socketPath, prompt: (prompt ?? '').length });
-  // Which session the contact point named when this one came up — a relift stand reads it.
-  if (!bus?.url) note({ kind: 'wake-before-handshake', held: wakeSession() });
-  // The handshake is the same as Claude Code's: `initialize`, then a ready
-  // notification. With it the participant also hands over its contact point (the
-  // server's `onJoin`), and without it there would be nothing to wake it with.
-  const hello = bus?.url ? (remote = await openScriptedHttp(bus, {
-    settings, env: process.env, cwd: process.cwd(), nativeId: sessionId,
-    afterSessionStart: () => note({ kind: 'wake-before-handshake', held: wakeSession() }),
-  })).hello : await rpc('initialize', {
-    protocolVersion: '2025-06-18',
-    capabilities: {},
-    clientInfo: { name: 'promptobus-e2e-participant', version: '1' },
-  });
-  if (remote) note({ kind: 'http-scope', address: remote.scope.address, task: remote.scope.task, home: remote.scope.home });
-  note({ kind: 'initialize', protocol: hello?.result?.protocolVersion ?? null, server: hello?.result?.serverInfo?.name ?? null });
-  try { writeFileSync(handshakeMark(home, id), new Date().toISOString()); } catch { /* the mark only paces `--bg` */ }
-  if (mcp) mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
-  await playTurn('start');
+    note({ kind: 'up', address, task, home: busHome, socket: socketPath, prompt: (prompt ?? '').length });
+    // Which session the contact point named when this one came up — a relift stand reads it.
+    if (!bus?.url) note({ kind: 'wake-before-handshake', held: wakeSession() });
+    // The handshake is the same as Claude Code's: `initialize`, then a ready
+    // notification. With it the participant also hands over its contact point (the
+    // server's `onJoin`), and without it there would be nothing to wake it with.
+    const hello = bus?.url
+      ? (remote = await openScriptedHttp(bus, {
+          settings,
+          env: process.env,
+          cwd: process.cwd(),
+          nativeId: sessionId,
+          afterSessionStart: () => note({ kind: 'wake-before-handshake', held: wakeSession() }),
+        })).hello
+      : await rpc('initialize', {
+          protocolVersion: '2025-06-18',
+          capabilities: {},
+          clientInfo: { name: 'promptobus-e2e-participant', version: '1' },
+        });
+    if (remote)
+      note({ kind: 'http-scope', address: remote.scope.address, task: remote.scope.task, home: remote.scope.home });
+    note({
+      kind: 'initialize',
+      protocol: hello?.result?.protocolVersion ?? null,
+      server: hello?.result?.serverInfo?.name ?? null,
+    });
+    try {
+      writeFileSync(handshakeMark(home, id), new Date().toISOString());
+    } catch {
+      /* the mark only paces `--bg` */
+    }
+    if (mcp) mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+    await playTurn('start');
   } catch (error) {
     note({ kind: 'startup-failed', error: error.message });
     await farewell('startup-failed', 1);

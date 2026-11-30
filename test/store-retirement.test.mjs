@@ -9,8 +9,13 @@ import * as api from '../dist/index.js';
 const SB = mkdtempSync(path.join(os.tmpdir(), 'promptobus-retirement-'));
 process.on('exit', () => rmSync(SB, { recursive: true, force: true }));
 const owner = {
-  id: 'owner', role: 'orchestrator', harness: 'fake', mode: 'attached', sessionRef: null,
-  capabilities: { spawn: false, attach: false, activation: 'pull', inspect: false, stop: false }, metadata: {},
+  id: 'owner',
+  role: 'orchestrator',
+  harness: 'fake',
+  mode: 'attached',
+  sessionRef: null,
+  capabilities: { spawn: false, attach: false, activation: 'pull', inspect: false, stop: false },
+  metadata: {},
 };
 const policy = () => ({ allow: true });
 let seq = 0;
@@ -22,16 +27,21 @@ function write(file, value) {
   writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value));
 }
 const former = (status = 'done') => ({
-  id: 'former', title: 'former task', status, participants: [{ address: 'orchestrator', owner: 'old-session' }],
+  id: 'former',
+  title: 'former task',
+  status,
+  participants: [{ address: 'orchestrator', owner: 'old-session' }],
 });
 function snapshot(dir) {
   if (!existsSync(dir)) return [];
-  return readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)).flatMap(entry => {
-    const file = path.join(dir, entry.name);
-    return entry.isDirectory()
-      ? [[file, 'directory'], ...snapshot(file)]
-      : [[file, readFileSync(file).toString('base64')]];
-  });
+  return readdirSync(dir, { withFileTypes: true })
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .flatMap((entry) => {
+      const file = path.join(dir, entry.name);
+      return entry.isDirectory()
+        ? [[file, 'directory'], ...snapshot(file)]
+        : [[file, readFileSync(file).toString('base64')]];
+    });
 }
 
 test('retired API exports are absent from the current package', () => {
@@ -41,7 +51,7 @@ test('retired API exports are absent from the current package', () => {
   assert.equal(Object.hasOwn(api.createStandaloneHost({ cwd: SB }), 'legacyLayout'), false);
 });
 
-test('former writer headers refuse root and arbitrary home before any current task can be created', async t => {
+test('former writer headers refuse root and arbitrary home before any current task can be created', async (t) => {
   for (const status of ['active', 'done']) {
     for (const fromRoot of [false, true]) {
       await t.test(`${status}, ${fromRoot ? 'root' : 'arbitrary home'}`, () => {
@@ -49,11 +59,16 @@ test('former writer headers refuse root and arbitrary home before any current ta
         const home = path.join(root, fromRoot ? '.promptobus' : 'custom-mail');
         write(taskFile(home), former(status));
         const before = snapshot(root);
-        assert.throws(() => {
-          const engine = api.openEngine({ ...(fromRoot ? { root } : { home }), policy, recover: false });
-          engine.createTask({ id: 'replacement', title: 'must not appear', owner });
-        }, error => error.code === 'schema-version-unsupported'
-          && error.context.file === taskFile(home) && /0\.28\.0/.test(error.message));
+        assert.throws(
+          () => {
+            const engine = api.openEngine({ ...(fromRoot ? { root } : { home }), policy, recover: false });
+            engine.createTask({ id: 'replacement', title: 'must not appear', owner });
+          },
+          (error) =>
+            error.code === 'schema-version-unsupported' &&
+            error.context.file === taskFile(home) &&
+            /0\.28\.0/.test(error.message),
+        );
         assert.deepEqual(snapshot(root), before);
         assert.equal(existsSync(taskFile(home, 'replacement')), false);
       });
@@ -74,12 +89,17 @@ test('an unfinished conversion mark refuses without reading it or changing the s
   const home = path.join(sandbox(), 'custom');
   write(path.join(home, 'migrating.json'), '{unfinished');
   const before = snapshot(home);
-  assert.throws(() => open(home), error => error.code === 'schema-invalid'
-    && error.context.file === path.join(home, 'migrating.json') && /0\.28\.0/.test(error.message));
+  assert.throws(
+    () => open(home),
+    (error) =>
+      error.code === 'schema-invalid' &&
+      error.context.file === path.join(home, 'migrating.json') &&
+      /0\.28\.0/.test(error.message),
+  );
   assert.deepEqual(snapshot(home), before);
 });
 
-test('reserved conversion siblings refuse before an empty replacement appears', async t => {
+test('reserved conversion siblings refuse before an empty replacement appears', async (t) => {
   for (const suffix of ['.migrating', '.migrating.lock']) {
     await t.test(suffix, () => {
       const root = sandbox();
@@ -98,16 +118,19 @@ test('reserved conversion siblings refuse before an empty replacement appears', 
   }
 });
 
-test('reserved conversion home names refuse even before those paths exist', async t => {
+test('reserved conversion home names refuse even before those paths exist', async (t) => {
   for (const name of ['.promptobus.migrating', '.promptobus.migrating.lock']) {
     await t.test(name, () => {
       const root = sandbox();
       const home = path.join(root, name);
       for (const spelling of [home, `${home}/`, `${home}/.`]) {
-        assert.throws(() => {
-          const engine = open(spelling, { recover: false });
-          engine.createTask({ id: 'replacement', title: 'must not appear', owner });
-        }, { code: 'schema-invalid' });
+        assert.throws(
+          () => {
+            const engine = open(spelling, { recover: false });
+            engine.createTask({ id: 'replacement', title: 'must not appear', owner });
+          },
+          { code: 'schema-invalid' },
+        );
       }
       assert.equal(existsSync(root), false);
     });
@@ -138,14 +161,21 @@ test('malformed and unversioned current records keep task-local broken classific
   write(taskFile(home, 'malformed'), '{unparseable');
   write(taskFile(home, 'empty'), { id: 'empty', status: 'active', participants: [] });
   const reopened = open(home);
-  assert.deepEqual(reopened.listTasks().tasks.map(task => task.id), ['current']);
-  assert.deepEqual(reopened.listTasks().broken.map(({ id, code }) => ({ id, code })), [
-    { id: 'empty', code: 'task-broken' }, { id: 'malformed', code: 'task-broken' },
-    { id: 'unversioned', code: 'task-broken' },
-  ]);
+  assert.deepEqual(
+    reopened.listTasks().tasks.map((task) => task.id),
+    ['current'],
+  );
+  assert.deepEqual(
+    reopened.listTasks().broken.map(({ id, code }) => ({ id, code })),
+    [
+      { id: 'empty', code: 'task-broken' },
+      { id: 'malformed', code: 'task-broken' },
+      { id: 'unversioned', code: 'task-broken' },
+    ],
+  );
 });
 
-test('malformed address headers remain task-local while a healthy task stays usable', async t => {
+test('malformed address headers remain task-local while a healthy task stays usable', async (t) => {
   for (const address of ['', 'not an address', 'worker:']) {
     await t.test(JSON.stringify(address), () => {
       const home = path.join(sandbox(), 'custom');
@@ -154,10 +184,14 @@ test('malformed address headers remain task-local while a healthy task stays usa
       write(file, { id: 'damaged', status: 'active', participants: [{ address }] });
       const before = readFileSync(file, 'utf8');
       const engine = open(home);
-      assert.deepEqual(engine.listTasks().tasks.map(task => task.id), ['healthy']);
-      assert.deepEqual(engine.listTasks().broken.map(({ id, code }) => ({ id, code })), [
-        { id: 'damaged', code: 'task-broken' },
-      ]);
+      assert.deepEqual(
+        engine.listTasks().tasks.map((task) => task.id),
+        ['healthy'],
+      );
+      assert.deepEqual(
+        engine.listTasks().broken.map(({ id, code }) => ({ id, code })),
+        [{ id: 'damaged', code: 'task-broken' }],
+      );
       engine.patchTask('healthy', { title: 'still usable' });
       assert.equal(engine.readTask('healthy').title, 'still usable');
       assert.equal(readFileSync(file, 'utf8'), before);
@@ -165,7 +199,7 @@ test('malformed address headers remain task-local while a healthy task stays usa
   }
 });
 
-test('former writer addresses still refuse, including custom step names', async t => {
+test('former writer addresses still refuse, including custom step names', async (t) => {
   for (const address of ['orchestrator', 'worker:orders-api', 'qa-gate:old-run']) {
     await t.test(address, () => {
       const home = path.join(sandbox(), 'custom');
@@ -179,8 +213,13 @@ test('former writer addresses still refuse, including custom step names', async 
   }
 });
 
-test('explicit schema versions keep their existing read-time verdicts', async t => {
-  for (const [version, code] of [[null, 'task-broken'], [0, 'task-broken'], [1, 'task-broken'], [2, 'schema-version-unsupported']]) {
+test('explicit schema versions keep their existing read-time verdicts', async (t) => {
+  for (const [version, code] of [
+    [null, 'task-broken'],
+    [0, 'task-broken'],
+    [1, 'task-broken'],
+    [2, 'schema-version-unsupported'],
+  ]) {
     await t.test(String(version), () => {
       const home = path.join(sandbox(), 'custom');
       write(taskFile(home), { ...former(), schemaVersion: version });

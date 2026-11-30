@@ -14,8 +14,15 @@ const CAPS = { spawn: true, attach: true, activation: 'push', inspect: true, sto
 const START = Date.parse('2026-10-20T12:00:00.000Z');
 const WINDOW = KNOCK_COALESCE_SEC * 1000 + 1;
 const RETRY = KNOCK_RETRY_SEC * 1000 + 1;
-const participant = (id, role, address) => ({ id, role, harness: 'fixture', mode: 'managed',
-  capabilities: CAPS, sessionRef: `session-${id}`, metadata: { address } });
+const participant = (id, role, address) => ({
+  id,
+  role,
+  harness: 'fixture',
+  mode: 'managed',
+  capabilities: CAPS,
+  sessionRef: `session-${id}`,
+  metadata: { address },
+});
 
 function fixture(name, address = 'worker:test') {
   const home = path.join(makeSandbox('promptobus-membership-'), '.promptobus');
@@ -25,9 +32,20 @@ function fixture(name, address = 'worker:test') {
   engine.addParticipant(task, participant('worker', 'worker', address));
   const calls = [];
   let reply = { ok: true };
-  const registry = { fallback: 'fixture', drivers: { fixture: { id: 'fixture', capabilities: CAPS,
-    activate: async (_target, notification) => { calls.push(notification); return reply; } } } };
-  const wake = session => writeWake(home, task, address, { socket: 'fixture-contact', session });
+  const registry = {
+    fallback: 'fixture',
+    drivers: {
+      fixture: {
+        id: 'fixture',
+        capabilities: CAPS,
+        activate: async (_target, notification) => {
+          calls.push(notification);
+          return reply;
+        },
+      },
+    },
+  };
+  const wake = (session) => writeWake(home, task, address, { socket: 'fixture-contact', session });
   wake('first-session');
   const send = (body, to = ['worker'], type = 'task', journal = task) =>
     engine.sendSync(journal, { from: 'owner', to, type, body }).message;
@@ -38,9 +56,25 @@ function fixture(name, address = 'worker:test') {
     mkdirSync(inboxDir(home, journal, id), { recursive: true });
     linkSync(messageFile(home, journal, message.id), inboxRef(home, journal, id, message.id));
   };
-  return { home, task, engine, calls, registry, wake, send, round, health, hide, deliver,
-    refuse: () => { reply = { ok: false, error: 'fixture refused' }; },
-    accept: () => { reply = { ok: true }; } };
+  return {
+    home,
+    task,
+    engine,
+    calls,
+    registry,
+    wake,
+    send,
+    round,
+    health,
+    hide,
+    deliver,
+    refuse: () => {
+      reply = { ok: false, error: 'fixture refused' };
+    },
+    accept: () => {
+      reply = { ok: true };
+    },
+  };
 }
 
 test('a late lower ID is previewed alone after coalescing and unchanged retries suppress it', async () => {
@@ -54,7 +88,10 @@ test('a late lower ID is previewed alone after coalescing and unchanged retries 
   await f.round(1);
   assert.equal(f.calls.length, 1);
   await f.round(WINDOW);
-  assert.deepEqual(f.calls[1].messages.map(m => m.id), [a.id]);
+  assert.deepEqual(
+    f.calls[1].messages.map((m) => m.id),
+    [a.id],
+  );
   await f.round(WINDOW + RETRY);
   assert.deepEqual(f.calls[2].messages, []);
   assert.equal(f.engine.inboxIdentity(f.task, 'worker').ids.length, 2);
@@ -73,8 +110,14 @@ test('equal-count replacement below the covered maximum remains pending while th
   assert.equal(f.calls.length, 1);
   await f.round(WINDOW);
   assert.equal(f.calls.length, 2);
-  assert.deepEqual(f.calls[1].messages.map(m => m.id), [a.id]);
-  assert.deepEqual(f.health().coveredUnread, [[f.task, 'worker', a.id], [f.task, 'worker', b.id]]);
+  assert.deepEqual(
+    f.calls[1].messages.map((m) => m.id),
+    [a.id],
+  );
+  assert.deepEqual(f.health().coveredUnread, [
+    [f.task, 'worker', a.id],
+    [f.task, 'worker', b.id],
+  ]);
 });
 
 test('merged slots distinguish the same message ID by participant and task', async () => {
@@ -83,19 +126,32 @@ test('merged slots distinguish the same message ID by participant and task', asy
   const shared = f.send('shared', ['worker', 'other']);
   f.hide(shared, 'other');
   const otherTask = 'merged-other-t20261020-120000';
-  f.engine.createTask({ id: otherTask, title: 'other slot', owner: participant('owner', 'orchestrator', 'orchestrator') });
+  f.engine.createTask({
+    id: otherTask,
+    title: 'other slot',
+    owner: participant('owner', 'orchestrator', 'orchestrator'),
+  });
   f.engine.addParticipant(otherTask, participant('worker', 'worker', 'worker:elsewhere'));
   const otherMessage = f.send('other task', ['worker'], 'task', otherTask);
   f.hide(otherMessage, 'worker', otherTask);
-  const slots = { alias: false, slots: [{ task: f.task, participant: 'worker' },
-    { task: f.task, participant: 'other' }, { task: otherTask, participant: 'worker' }] };
-  const mailboxes = p => p.id === 'worker' ? slots : { alias: true, slots: [] };
+  const slots = {
+    alias: false,
+    slots: [
+      { task: f.task, participant: 'worker' },
+      { task: f.task, participant: 'other' },
+      { task: otherTask, participant: 'worker' },
+    ],
+  };
+  const mailboxes = (p) => (p.id === 'worker' ? slots : { alias: true, slots: [] });
   await f.round(0, { mailboxes });
   f.deliver(shared, 'other');
   f.deliver(otherMessage, 'worker', otherTask);
   await f.round(1, { mailboxes });
   await f.round(WINDOW, { mailboxes });
-  assert.deepEqual(f.calls[1].messages.map(m => m.id), [shared.id, otherMessage.id]);
+  assert.deepEqual(
+    f.calls[1].messages.map((m) => m.id),
+    [shared.id, otherMessage.id],
+  );
   assert.equal(f.health().coveredUnread.length, 3);
 });
 
@@ -113,7 +169,10 @@ test('failed activation retains its delta without attempting again each tick', a
   assert.equal(f.health().coveredUnread.length, 1);
   f.accept();
   await f.round(WINDOW + RETRY);
-  assert.deepEqual(f.calls[2].messages.map(m => m.id), [later.id]);
+  assert.deepEqual(
+    f.calls[2].messages.map((m) => m.id),
+    [later.id],
+  );
 });
 
 test('directory listing failure retains verified coverage and does not claim a take', async () => {
@@ -126,7 +185,7 @@ test('directory listing failure retains verified coverage and does not claim a t
   const round = await f.round(1);
   assert.deepEqual(f.health().coveredUnread, [[f.task, 'worker', message.id]]);
   assert.equal(f.health().unread, 1);
-  assert.ok(!round.events.some(line => line.startsWith('delivered worker:test')));
+  assert.ok(!round.events.some((line) => line.startsWith('delivered worker:test')));
   rmSync(dir);
   renameSync(`${dir}-saved`, dir);
   await f.round(RETRY);
@@ -144,11 +203,14 @@ test('a successful broken-ref hint does not cover the refused lower message', as
   };
   await f.round(0, { faults });
   assert.deepEqual(f.health().coveredUnread, [[f.task, 'worker', b.id]]);
-  assert.equal(f.calls[0].messages.filter(m => m.type === 'mailbox-broken').length, 1);
+  assert.equal(f.calls[0].messages.filter((m) => m.type === 'mailbox-broken').length, 1);
   await f.round(1);
   assert.equal(f.calls.length, 1);
   await f.round(RETRY);
-  assert.deepEqual(f.calls[1].messages.map(m => m.id), [a.id]);
+  assert.deepEqual(
+    f.calls[1].messages.map((m) => m.id),
+    [a.id],
+  );
 });
 
 test('a partial merged listing prunes only the slot whose absence was verified', async () => {
@@ -156,9 +218,16 @@ test('a partial merged listing prunes only the slot whose absence was verified',
   f.engine.addParticipant(f.task, participant('other', 'worker', 'worker:other'));
   const first = f.send('first slot');
   const other = f.send('other slot', ['other']);
-  const mailboxes = p => p.id === 'worker' ? { alias: false, slots: [
-    { task: f.task, participant: 'worker' }, { task: f.task, participant: 'other' },
-  ] } : { alias: true, slots: [] };
+  const mailboxes = (p) =>
+    p.id === 'worker'
+      ? {
+          alias: false,
+          slots: [
+            { task: f.task, participant: 'worker' },
+            { task: f.task, participant: 'other' },
+          ],
+        }
+      : { alias: true, slots: [] };
   await f.round(0, { mailboxes });
   f.hide(first);
   const dir = inboxDir(f.home, f.task, 'other');
@@ -186,7 +255,10 @@ test('activation success covers its sampled refs without covering mail that arri
   assert.deepEqual(f.health().coveredUnread, [[f.task, 'worker', first.id]]);
   await f.round(1);
   await f.round(WINDOW);
-  assert.deepEqual(f.calls[1].messages.map(m => m.id), [later.id]);
+  assert.deepEqual(
+    f.calls[1].messages.map((m) => m.id),
+    [later.id],
+  );
 });
 
 test('legacy health takes a conservative snapshot and session change resets the successful baseline', async () => {
@@ -201,7 +273,10 @@ test('legacy health takes a conservative snapshot and session change resets the 
   await f.round(1);
   assert.equal(f.calls.length, 1);
   await f.round(WINDOW);
-  assert.deepEqual(f.calls[1].messages.map(m => m.id), [message.id]);
+  assert.deepEqual(
+    f.calls[1].messages.map((m) => m.id),
+    [message.id],
+  );
   f.wake('second-session');
   f.refuse();
   await f.round(2 * WINDOW);
@@ -210,7 +285,10 @@ test('legacy health takes a conservative snapshot and session change resets the 
   assert.equal(f.calls.length, 3);
   f.accept();
   await f.round(2 * WINDOW + RETRY);
-  assert.deepEqual(f.calls[3].messages.map(m => m.id), [message.id]);
+  assert.deepEqual(
+    f.calls[3].messages.map((m) => m.id),
+    [message.id],
+  );
   assert.equal(f.health().wakeSession, 'second-session');
 });
 
@@ -218,8 +296,11 @@ test('membership changes obey named holds and status-only mail stays quiet', asy
   const f = fixture('hold');
   f.send('held');
   const reset = { said: 'fixture reset', at: new Date(START + RETRY).toISOString() };
-  await f.round(0, { sessions: { 'worker:test': { state: 'alive', busy: false,
-    stall: { kind: 'limit', reason: 'fixture hold', reset } } } });
+  await f.round(0, {
+    sessions: {
+      'worker:test': { state: 'alive', busy: false, stall: { kind: 'limit', reason: 'fixture hold', reset } },
+    },
+  });
   assert.equal(f.calls.length, 0);
   assert.equal(f.health().coveredUnread, undefined);
   await f.round(RETRY);

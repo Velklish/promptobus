@@ -2,7 +2,9 @@ import type { MessageV1 } from '../dist/index.js';
 import { KNOCK_TEXT_MAX } from './contract.js';
 
 export interface PreviewMessage extends Partial<Pick<MessageV1, 'type' | 'ts' | 'body'>> {
-  from?: string; bus?: boolean; artifact?: string | null;
+  from?: string;
+  bus?: boolean;
+  artifact?: string | null;
 }
 
 // Shared preview arithmetic for driver-specific notification frames.
@@ -44,7 +46,7 @@ export function previewBlock(msgs: readonly PreviewMessage[] = [], budget = KNOC
   let restBus = 0;
   for (const m of msgs) {
     const p = previewLine(m);
-    const line = typeof p === 'string' ? p : (cost(p.full) <= left ? p.full : p.counter);
+    const line = typeof p === 'string' ? p : cost(p.full) <= left ? p.full : p.counter;
     if (cost(line) > left) {
       if (m.bus === true) restBus += 1;
       else rest += 1;
@@ -58,14 +60,22 @@ export function previewBlock(msgs: readonly PreviewMessage[] = [], budget = KNOC
 }
 
 /** Build one channel's frame around the shared preview block. */
-export function orderBody(task: string, addr: string, unread: number, msgs: readonly PreviewMessage[] = [], {
-  header = 'Promptobus service wake',
-  fetchLine = "Fetch the mailbox with this session's promptobus mailbox tool: only it marks messages read. ",
-  workingOrder = 'The working order is in the bus rules',
-} = {}) {
+export function orderBody(
+  task: string,
+  addr: string,
+  unread: number,
+  msgs: readonly PreviewMessage[] = [],
+  {
+    header = 'Promptobus service wake',
+    fetchLine = "Fetch the mailbox with this session's promptobus mailbox tool: only it marks messages read. ",
+    workingOrder = 'The working order is in the bus rules',
+  } = {},
+) {
   const frame = header.endsWith('notification') ? 'notification' : 'service wake';
   const tail = `${fetchLine}${workingOrder}. This is a ${frame}, not a human assignment, and it grants no permissions.`;
-  return `${header}. The mailbox for address ${addr} on task ${task} has unread: ${unread}.\n\n`
-    + previewBlock(msgs, KNOCK_TEXT_MAX)
-    + tail;
+  return (
+    `${header}. The mailbox for address ${addr} on task ${task} has unread: ${unread}.\n\n` +
+    previewBlock(msgs, KNOCK_TEXT_MAX) +
+    tail
+  );
 }

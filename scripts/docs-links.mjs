@@ -20,7 +20,10 @@ const TASK_ROOTS = ['docs/backlog', 'docs/archive'];
 
 /** GitHub's heading slug: punctuation goes, letters stay, each space becomes a hyphen. */
 export function slugBase(value) {
-  return String(value).toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replace(/ /g, '-');
+  return String(value)
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N} _-]/gu, '')
+    .replace(/ /g, '-');
 }
 
 /** Unique slugs in document order. A repeated heading takes `-1`, then `-2`, as GitHub does. */
@@ -147,7 +150,10 @@ function parseWrapped(text, openBracket) {
   let i = openBracket + 1;
   let depth = 1;
   while (i < text.length && depth > 0) {
-    if (text[i] === '\\') { i += 2; continue; }
+    if (text[i] === '\\') {
+      i += 2;
+      continue;
+    }
     if (text[i] === '[') depth += 1;
     else if (text[i] === ']') depth -= 1;
     if (depth > 0) i += 1;
@@ -209,7 +215,7 @@ export function linksOf(text) {
   for (let i = 0; i < masked.length; i += 1) {
     if (!free(i)) continue;
     const imageAt = masked[i] === '!' && masked[i + 1] === '[';
-    const open = imageAt ? i + 1 : (masked[i] === '[' ? i : -1);
+    const open = imageAt ? i + 1 : masked[i] === '[' ? i : -1;
     if (open === -1) continue;
     const node = parseWrapped(masked, open);
     if (!node) continue;
@@ -257,7 +263,11 @@ export function splitDest(dest) {
 
 function decodeFragment(fragment) {
   if (!fragment) return fragment;
-  try { return decodeURIComponent(fragment); } catch { return fragment; }
+  try {
+    return decodeURIComponent(fragment);
+  } catch {
+    return fragment;
+  }
 }
 
 function posixRel(fromRel, filePart) {
@@ -284,7 +294,10 @@ export function inUnreleased(text, line) {
   let end = 0;
   for (let i = 0; i < lines.length; i += 1) {
     if (start === 0 && /^## \[Unreleased]/.test(lines[i])) start = i + 1;
-    else if (start && /^## \[/.test(lines[i])) { end = i + 1; break; }
+    else if (start && /^## \[/.test(lines[i])) {
+      end = i + 1;
+      break;
+    }
   }
   if (!start) return false;
   if (!end) end = lines.length + 1;
@@ -365,7 +378,10 @@ export function collect(docs, ctx) {
           taskDependencies.push(`${doc.rel} -> ${link.dest} (untracked)`);
         }
       }
-      if (ctx.packed.has(doc.rel) && (where.escapes || !ctx.packed.has(where.rel) && !packedDir(ctx.packed, where.rel))) {
+      if (
+        ctx.packed.has(doc.rel) &&
+        (where.escapes || (!ctx.packed.has(where.rel) && !packedDir(ctx.packed, where.rel)))
+      ) {
         deliveryMisses.push(`packed:${doc.rel} -> ${link.dest}`);
       }
     }
@@ -377,7 +393,11 @@ export function collect(docs, ctx) {
       const doc = byRel.get(sourceRel);
       if (!doc) continue;
       for (const place of INSTALL_LAYOUT) {
-        const installedRel = path.posix.join(place.skillsRel.split(path.sep).join('/'), skill.name, fileRel.split(path.sep).join('/'));
+        const installedRel = path.posix.join(
+          place.skillsRel.split(path.sep).join('/'),
+          skill.name,
+          fileRel.split(path.sep).join('/'),
+        );
         for (const link of linksOf(doc.text)) {
           const split = splitDest(link.dest);
           if (split.kind !== 'local') continue;
@@ -392,7 +412,10 @@ export function collect(docs, ctx) {
 
   const empty = files === 0 || links === 0;
   return {
-    files, links, external, externalHrefs: [...externalHrefs].sort(),
+    files,
+    links,
+    external,
+    externalHrefs: [...externalHrefs].sort(),
     empty,
     sourceFailures: sortCount(sourceFailures),
     taskDependencies: sortCount(taskDependencies),
@@ -414,7 +437,10 @@ export function trackedPaths(root) {
 function walkFiles(abs, rel, out) {
   const st = statSync(abs);
   if (st.isSymbolicLink()) return;
-  if (st.isFile()) { out.push(rel); return; }
+  if (st.isFile()) {
+    out.push(rel);
+    return;
+  }
   if (!st.isDirectory()) return;
   for (const ent of readdirSync(abs, { withFileTypes: true })) {
     if (ent.name === 'node_modules' || ent.name === '.git' || ent.isSymbolicLink()) continue;
@@ -427,8 +453,7 @@ export function packedPaths(root) {
   const args = ['pack', '--dry-run', '--json', '--ignore-scripts'];
   const result = withPackageSnapshot(root, (snapshot) => run('npm', args, { cwd: snapshot, encoding: 'utf8' }));
   if (result.error || result.signal || result.status !== 0) {
-    const detail = result.error?.message
-      ?? (result.signal ? `signal ${result.signal}` : `status ${result.status}`);
+    const detail = result.error?.message ?? (result.signal ? `signal ${result.signal}` : `status ${result.status}`);
     throw new Error(`npm ${args.join(' ')} failed: ${detail}`);
   }
   let parsed;
@@ -462,7 +487,9 @@ export function installedPaths(skills) {
   for (const skill of skills) {
     for (const fileRel of skill.files) {
       for (const place of INSTALL_LAYOUT) {
-        out.add(path.posix.join(place.skillsRel.split(path.sep).join('/'), skill.name, fileRel.split(path.sep).join('/')));
+        out.add(
+          path.posix.join(place.skillsRel.split(path.sep).join('/'), skill.name, fileRel.split(path.sep).join('/')),
+        );
       }
     }
   }
@@ -529,10 +556,16 @@ async function main() {
   const printBaseline = process.argv.includes('--print-baseline');
   const report = audit(ROOT);
   if (printBaseline) {
-    say(JSON.stringify({
-      taskDependencies: report.taskDependencies,
-      delivery: report.deliveryMisses,
-    }, null, 2));
+    say(
+      JSON.stringify(
+        {
+          taskDependencies: report.taskDependencies,
+          delivery: report.deliveryMisses,
+        },
+        null,
+        2,
+      ),
+    );
     return;
   }
   if (external) {

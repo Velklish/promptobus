@@ -42,7 +42,14 @@ import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:net';
 import { spawn, spawnSync } from 'node:child_process';
 import {
-  appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync,
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -117,8 +124,14 @@ export const WORKER_SCRIPT = {
       say: `On the first turn send the orchestrator a status message whose body starts with the line «${MARK.status}», then a question «Which line should I write to the scenario note?». End the turn.`,
       detail: 'status sent; awaiting next cycle',
       do: [
-        { tool: 'promptobus_send', args: { to: 'orchestrator', type: 'status', body: `${MARK.status}: took the assignment, starting` } },
-        { tool: 'promptobus_send', args: { to: 'orchestrator', type: 'question', body: 'Which line should I write to the scenario note?' } },
+        {
+          tool: 'promptobus_send',
+          args: { to: 'orchestrator', type: 'status', body: `${MARK.status}: took the assignment, starting` },
+        },
+        {
+          tool: 'promptobus_send',
+          args: { to: 'orchestrator', type: 'question', body: 'Which line should I write to the scenario note?' },
+        },
       ],
     },
     {
@@ -129,7 +142,10 @@ export const WORKER_SCRIPT = {
         { untilDelivered: TURN_PAUSE_MS },
         { write: { path: NOTE_FILE, text: `# ${MARK.result1}\n\nThe E2E scenario worker's edit.\n` } },
         { commit: { message: `: the E2E scenario worker's edit` } },
-        { tool: 'promptobus_send', args: { to: 'orchestrator', type: 'result', body: `${MARK.result1}: the edit is in and committed` } },
+        {
+          tool: 'promptobus_send',
+          args: { to: 'orchestrator', type: 'result', body: `${MARK.result1}: the edit is in and committed` },
+        },
       ],
     },
     {
@@ -138,7 +154,10 @@ export const WORKER_SCRIPT = {
       do: [
         { tool: 'promptobus_mailbox' },
         { untilDelivered: TURN_PAUSE_MS },
-        { tool: 'promptobus_send', args: { to: 'orchestrator', type: 'result', body: `${MARK.result2}: the review note is closed` } },
+        {
+          tool: 'promptobus_send',
+          args: { to: 'orchestrator', type: 'result', body: `${MARK.result2}: the review note is closed` },
+        },
       ],
     },
     {
@@ -187,7 +206,14 @@ export const REVIEWER_SCRIPT = {
       // Started at launch, not by a knock: no delivery mark follows the fetch, as on the worker's first turn.
       do: [
         { tool: 'promptobus_mailbox' },
-        { tool: 'promptobus_send', args: { to: 'orchestrator', type: 'result', body: `${MARK.review}: note — the edit's heading carries no task number` } },
+        {
+          tool: 'promptobus_send',
+          args: {
+            to: 'orchestrator',
+            type: 'result',
+            body: `${MARK.review}: note — the edit's heading carries no task number`,
+          },
+        },
       ],
     },
   ],
@@ -208,22 +234,33 @@ export const REVIEW_ROUND_TURN = {
   do: [
     { tool: 'promptobus_mailbox' },
     { untilDelivered: TURN_PAUSE_MS },
-    { tool: 'promptobus_send', args: { to: 'orchestrator', type: 'result', body: `${MARK.review2}: the new diff is checked, the previous note is closed` } },
+    {
+      tool: 'promptobus_send',
+      args: {
+        to: 'orchestrator',
+        type: 'result',
+        body: `${MARK.review2}: the new diff is checked, the previous note is closed`,
+      },
+    },
   ],
 };
 
 /** Role brief: a title and the turns in prose. The stub harness ignores it, the live one lives by it. */
 export function briefText(title, script) {
-  return `# ${title}\n\n`
-    + 'You are a Promptobus bus participant in an E2E scenario. Do exactly what is said below, and nothing more.\n\n'
-    + script.turns.map((t, i) => `${i + 1}. ${t.say}`).join('\n')
-    + '\n';
+  return (
+    `# ${title}\n\n` +
+    'You are a Promptobus bus participant in an E2E scenario. Do exactly what is said below, and nothing more.\n\n' +
+    script.turns.map((t, i) => `${i + 1}. ${t.say}`).join('\n') +
+    '\n'
+  );
 }
 
 // --- small helpers ---------------------------------------------------------------
 
 export function git(cwd, ...args) {
-  return spawnSync('git', ['-C', cwd, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', ...args], { encoding: 'utf8' });
+  return spawnSync('git', ['-C', cwd, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', ...args], {
+    encoding: 'utf8',
+  });
 }
 
 /** One CLI command of the mechanism UNDER TEST — the binary `MECHANISM_ROOT` named. */
@@ -241,7 +278,10 @@ export function cli(args, { cwd, env }) {
 // JSON-RPC over stdio, one long-lived process per session.
 function startMcp(env, cwd, onChild = null) {
   const child = spawn(process.execPath, [PROMPTOBUS_BIN, 'mcp'], {
-    cwd, env, detached: !!onChild, stdio: ['pipe', 'pipe', 'pipe'],
+    cwd,
+    env,
+    detached: !!onChild,
+    stdio: ['pipe', 'pipe', 'pipe'],
   });
   onChild?.(child, { detached: true });
   const pending = new Map();
@@ -265,7 +305,10 @@ function startMcp(env, cwd, onChild = null) {
         continue;
       }
       const resolve = pending.get(msg.id);
-      if (resolve) { pending.delete(msg.id); resolve(msg); }
+      if (resolve) {
+        pending.delete(msg.id);
+        resolve(msg);
+      }
     }
   });
   child.stderr.resume();
@@ -273,7 +316,10 @@ function startMcp(env, cwd, onChild = null) {
     const id = (seq += 1);
     const answer = new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error(`no reply to ${method}`)), 30000);
-      pending.set(id, (m) => { clearTimeout(timer); resolve(m); });
+      pending.set(id, (m) => {
+        clearTimeout(timer);
+        resolve(m);
+      });
     });
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
     return answer;
@@ -285,7 +331,15 @@ function startMcp(env, cwd, onChild = null) {
       isError: res?.result?.isError === true,
     };
   };
-  return { call, tool, strays, stop: () => { child.stdin.end(); child.kill(); } };
+  return {
+    call,
+    tool,
+    strays,
+    stop: () => {
+      child.stdin.end();
+      child.kill();
+    },
+  };
 }
 
 // --- orchestrator socket -----------------------------------------------------------
@@ -298,10 +352,20 @@ function startInbox(socketPath, token, listenSocket = null) {
     let data = '';
     conn.setEncoding('utf8');
     conn.on('error', () => {});
-    conn.on('data', (c) => { data += c; });
+    conn.on('data', (c) => {
+      data += c;
+    });
     conn.on('end', () => {
-      const parsed = data.split('\n').filter((l) => l.trim())
-        .map((l) => { try { return JSON.parse(l); } catch { return null; } });
+      const parsed = data
+        .split('\n')
+        .filter((l) => l.trim())
+        .map((l) => {
+          try {
+            return JSON.parse(l);
+          } catch {
+            return null;
+          }
+        });
       seen.push({
         auth: parsed[0]?.type === 'auth',
         tokenOk: parsed[0]?.token === token,
@@ -314,8 +378,8 @@ function startInbox(socketPath, token, listenSocket = null) {
   });
   return {
     seen,
-    listen: () => (listenSocket ? listenSocket(server, socketPath)
-      : new Promise((res) => server.listen(socketPath, res))),
+    listen: () =>
+      listenSocket ? listenSocket(server, socketPath) : new Promise((res) => server.listen(socketPath, res)),
     close: () => new Promise((res) => server.close(res)),
   };
 }
@@ -328,16 +392,22 @@ function startInbox(socketPath, token, listenSocket = null) {
  * a real branch. There is no git mock in the scenario at all — `promptobus done` cleanup
  * judges by what git actually says.
  */
-export function buildWorkspace(sandbox, { ns = 'demo_team', repo = 'orders-api', root = null, tools = ['claude', 'cursor', 'codex'] } = {}) {
+export function buildWorkspace(
+  sandbox,
+  { ns = 'demo_team', repo = 'orders-api', root = null, tools = ['claude', 'cursor', 'codex'] } = {},
+) {
   // Standalone host: promptobus.json at the workspace root, clone on disk under that root.
   // Origin is a local bare repo so freshenRepo can fetch without the network.
   const ws = root ?? path.join(sandbox, 'ws');
   mkdirSync(ws, { recursive: true });
   if (!existsSync(path.join(ws, 'promptobus.json'))) {
-    writeFileSync(path.join(ws, 'promptobus.json'), `${JSON.stringify({
-      commandName: 'promptobus',
-      tools,
-    })}\n`);
+    writeFileSync(
+      path.join(ws, 'promptobus.json'),
+      `${JSON.stringify({
+        commandName: 'promptobus',
+        tools,
+      })}\n`,
+    );
   }
   if (!existsSync(path.join(ws, 'AGENTS.md'))) writeFileSync(path.join(ws, 'AGENTS.md'), 'workspace\n');
 
@@ -470,11 +540,12 @@ export function loopTitle(taskId) {
 }
 export function freshScenarioIdentity(slug = 'e2ebus', now = new Date()) {
   const identity = store.newTaskIdentity(`${slug}-${randomUUID().slice(0, 8)}`, now);
-  return { ...identity, title: `Live ${identity.id}`,
+  return {
+    ...identity,
+    title: `Live ${identity.id}`,
     adapter: { slug: identity.slug, stamp: identity.stamp, titleExplicit: true },
   };
 }
-
 
 /**
  * Run the scenario. `harness` gives two things the scenario cannot have: a binary
@@ -486,18 +557,28 @@ export function freshScenarioIdentity(slug = 'e2ebus', now = new Date()) {
  */
 
 function notificationCount(home, task, addr) {
-  return store.tailWardenLog(home, task, Number.MAX_SAFE_INTEGER)
-    .filter(line => line.includes(` notification ${addr}:`)).length;
+  return store
+    .tailWardenLog(home, task, Number.MAX_SAFE_INTEGER)
+    .filter((line) => line.includes(` notification ${addr}:`)).length;
 }
 
 export function notificationMark(home, task, addr) {
   const participant = store.participantOf(store.readTask(home, task), addr);
-  return { count: notificationCount(home, task, addr),
-    session: store.sessionIdOf(participant) ?? store.readWake(home, task, addr)?.session ?? null };
+  return {
+    count: notificationCount(home, task, addr),
+    session: store.sessionIdOf(participant) ?? store.readWake(home, task, addr)?.session ?? null,
+  };
 }
 
 export async function runScenario({
-  check, harness, sandbox, workspace = null, timeouts = {}, trace = () => {}, reviewRounds = 1, listenSocket = null,
+  check,
+  harness,
+  sandbox,
+  workspace = null,
+  timeouts = {},
+  trace = () => {},
+  reviewRounds = 1,
+  listenSocket = null,
   env = process.env,
 }) {
   harness.assertRunning?.();
@@ -518,9 +599,8 @@ export async function runScenario({
   const home = path.join(ws, '.promptobus');
   const workerBrief = path.join(sandbox, 'worker-brief.md');
   const reviewerBrief = path.join(sandbox, 'reviewer-brief.md');
-  const reviewerScript = reviewRounds >= 2
-    ? { ...REVIEWER_SCRIPT, turns: [...REVIEWER_SCRIPT.turns, REVIEW_ROUND_TURN] }
-    : REVIEWER_SCRIPT;
+  const reviewerScript =
+    reviewRounds >= 2 ? { ...REVIEWER_SCRIPT, turns: [...REVIEWER_SCRIPT.turns, REVIEW_ROUND_TURN] } : REVIEWER_SCRIPT;
   writeFileSync(workerBrief, briefText(loopTitle(TASK), WORKER_SCRIPT));
   writeFileSync(reviewerBrief, briefText('E2E loop review', reviewerScript));
   // Stall turns are attached ONLY to the harness that plays them, and only to the
@@ -528,9 +608,7 @@ export async function runScenario({
   // session cannot play these turns
   //. The second review round uses the same trick: the
   // turn appears on the reviewer exactly where the caller asked for this round.
-  wh.plan(wh.blocks
-    ? { ...WORKER_SCRIPT, turns: [...WORKER_SCRIPT.turns, ...BLOCK_TURNS] }
-    : WORKER_SCRIPT);
+  wh.plan(wh.blocks ? { ...WORKER_SCRIPT, turns: [...WORKER_SCRIPT.turns, ...BLOCK_TURNS] } : WORKER_SCRIPT);
   rh.plan(reviewerScript);
 
   // Orchestrator contact point — on a real socket. The shared hygiene list strips
@@ -545,12 +623,22 @@ export async function runScenario({
   harness.assertRunning?.();
   if (listening?.ok === false) {
     return {
-      timings: [], totalMs: 0, postcards: [], mechanism: { declared: PROMPTOBUS_BIN, reported: null }, skipped: listening.reason,
+      timings: [],
+      totalMs: 0,
+      postcards: [],
+      mechanism: { declared: PROMPTOBUS_BIN, reported: null },
+      skipped: listening.reason,
     };
   }
 
-  const service = await taskServiceFixture({ workspace: ws, home, task: TASK,
-    socketDirectory: path.dirname(orchSock), mechanismRoot: MECHANISM_ROOT, env });
+  const service = await taskServiceFixture({
+    workspace: ws,
+    home,
+    task: TASK,
+    socketDirectory: path.dirname(orchSock),
+    mechanismRoot: MECHANISM_ROOT,
+    env,
+  });
   harness.resource?.(() => service.close());
   const orchEnv = {
     ...service.env,
@@ -570,7 +658,10 @@ export async function runScenario({
   // 30 s, and the time until the first beat the scenario spends on work, not on
   // waiting.
   store.createTask(home, { ...identity, owner: ORCH_SESSION });
-  harness.start?.({ home, task: TASK, workspace: ws,
+  harness.start?.({
+    home,
+    task: TASK,
+    workspace: ws,
     participants: () => {
       const meta = store.readTask(home, TASK);
       if (!meta && store.taskExists(home, TASK)) throw new Error('task journal unreadable');
@@ -589,7 +680,13 @@ export async function runScenario({
   // Write under a catch: Node itself calls the event handler, and an exception thrown
   // from it becomes unhandled — and by then the sandbox may lawfully already be gone
   // (the live run cleans it up itself, the warden is still appending its tail).
-  const keep = (c) => { try { appendFileSync(wardenLog, c); } catch { /* the sandbox is already gone */ } };
+  const keep = (c) => {
+    try {
+      appendFileSync(wardenLog, c);
+    } catch {
+      /* the sandbox is already gone */
+    }
+  };
   harness.child?.(warden, { detached: true });
   warden.stdout.on('data', keep);
   warden.stderr.on('data', keep);
@@ -601,7 +698,9 @@ export async function runScenario({
   // waited for the first postcard in vain.
   harness.resource?.(() => mcp.stop());
   await mcp.call('initialize', {
-    protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'promptobus-e2e-orchestrator', version: '1' },
+    protocolVersion: '2025-06-18',
+    capabilities: {},
+    clientInfo: { name: 'promptobus-e2e-orchestrator', version: '1' },
   });
 
   // End of the orchestrator turn — the same guard the harness marks it with.
@@ -627,9 +726,14 @@ export async function runScenario({
     if (!id) return false;
     const h = healthOf(addr);
     const endpoint = store.readWake(home, TASK, addr);
-    if (h.knockError || !endpoint?.socket || (h.wakeSession ?? null) !== before.session
-      || (endpoint.session ?? null) !== before.session) return false;
-    const covered = h.coveredUnread?.some(key => key[0] === TASK && key[1] === store.addrDir(addr) && key[2] === id);
+    if (
+      h.knockError ||
+      !endpoint?.socket ||
+      (h.wakeSession ?? null) !== before.session ||
+      (endpoint.session ?? null) !== before.session
+    )
+      return false;
+    const covered = h.coveredUnread?.some((key) => key[0] === TASK && key[1] === store.addrDir(addr) && key[2] === id);
     const taken = existsSync(path.join(store.historyDir(home, TASK, addr), `${id}.json`));
     return covered || (taken && notificationCount(home, TASK, addr) > before.count);
   };
@@ -637,7 +741,10 @@ export async function runScenario({
   const timings = [];
   let sessionNames = [];
   let step7;
-  const at = (name, ms) => { timings.push({ name, ms }); trace(`${name}: ${(ms / 1000).toFixed(1)} s`); };
+  const at = (name, ms) => {
+    timings.push({ name, ms });
+    trace(`${name}: ${(ms / 1000).toFixed(1)} s`);
+  };
   // What the run actually went with — by the word of the started process. Goes into the
   // report: the canary checks it against its install tree, and the scenario has nowhere
   // to know where «correct» is.
@@ -647,16 +754,37 @@ export async function runScenario({
   try {
     // --- step 1: stand and warden ---------------------------------------------------
     const live = await waitFor(() => store.liveWarden(home, TASK), { timeoutMs: step });
-    check('step 1: the task warden is up as a real process',
-      !!live?.pid, `${JSON.stringify(live)} · ${readSafe(wardenLog)}`);
+    check(
+      'step 1: the task warden is up as a real process',
+      !!live?.pid,
+      `${JSON.stringify(live)} · ${readSafe(wardenLog)}`,
+    );
     at(STEPS[0], Date.now() - t0);
 
     // --- step 2: spawn the worker ---------------------------------------------------
     const t2 = Date.now();
-    const spawned = runCli([ 'spawn', '--repo', repo, '--brief', workerBrief, '--task', TASK, '--title', identity.title,
-      '--worker', 'e2e', ...wh.flags], { cwd: ws, env: orchEnv });
-    check('step 2: promptobus spawn started the worker and said so',
-      spawned.status === 0 && /worker worker:e2e lifted/.test(spawned.out), tail(spawned.out));
+    const spawned = runCli(
+      [
+        'spawn',
+        '--repo',
+        repo,
+        '--brief',
+        workerBrief,
+        '--task',
+        TASK,
+        '--title',
+        identity.title,
+        '--worker',
+        'e2e',
+        ...wh.flags,
+      ],
+      { cwd: ws, env: orchEnv },
+    );
+    check(
+      'step 2: promptobus spawn started the worker and said so',
+      spawned.status === 0 && /worker worker:e2e lifted/.test(spawned.out),
+      tail(spawned.out),
+    );
     const wp = participantOf(WORKER);
     const wf = fieldsOf(WORKER);
     // The record harness is checked against WHAT the lineup named, not a literal: in a
@@ -664,15 +792,27 @@ export async function runScenario({
     // test the lineup, not the record. The capabilities snapshot does not depend on the
     // lineup — all three drivers declare delivery into a live session and teardown, and
     // a participant without that is not a participant at all.
-    check('step 2: the participant record carries harness, mode, a session reference and a capabilities snapshot',
-      wp?.harness === wh.id && wp?.mode === 'managed' && typeof wp?.sessionRef === 'string'
-      && wp?.capabilities?.stop === true && wp?.capabilities?.activation === 'push', JSON.stringify(wp));
-    check('step 2: the harness started a live worker session, not a record of one',
-      wh.liveSessions([wp?.sessionRef]).length === 1, wh.diagnose());
-    check('step 2: the worker worktree is created on its own branch',
-      !!wf.worktree && existsSync(wf.worktree)
-      && out(git(wf.worktree, 'rev-parse', '--abbrev-ref', 'HEAD')) === wf.branch,
-      `${wf.worktree} · ${out(git(wf.worktree ?? ws, 'rev-parse', '--abbrev-ref', 'HEAD'))}`);
+    check(
+      'step 2: the participant record carries harness, mode, a session reference and a capabilities snapshot',
+      wp?.harness === wh.id &&
+        wp?.mode === 'managed' &&
+        typeof wp?.sessionRef === 'string' &&
+        wp?.capabilities?.stop === true &&
+        wp?.capabilities?.activation === 'push',
+      JSON.stringify(wp),
+    );
+    check(
+      'step 2: the harness started a live worker session, not a record of one',
+      wh.liveSessions([wp?.sessionRef]).length === 1,
+      wh.diagnose(),
+    );
+    check(
+      'step 2: the worker worktree is created on its own branch',
+      !!wf.worktree &&
+        existsSync(wf.worktree) &&
+        out(git(wf.worktree, 'rev-parse', '--abbrev-ref', 'HEAD')) === wf.branch,
+      `${wf.worktree} · ${out(git(wf.worktree ?? ws, 'rev-parse', '--abbrev-ref', 'HEAD'))}`,
+    );
     // Which mechanism the run is going with is said by the started process itself, not
     // by a path resolve in this file: `promptobus spawn` writes the participant
     // mcp-config, and the binary path in it is ITS OWN, taken from the running module
@@ -689,53 +829,92 @@ export async function runScenario({
     // for the same question.
     if (wh.files) {
       selfBin = readSelfBin(store.participantMcpPath(home, TASK, WORKER));
-      check('step 2: the participant mcp-config was written by the binary of the tree under test — the process itself named the path',
-        !!selfBin && samePath(selfBin, PROMPTOBUS_BIN), `${selfBin} · expected ${PROMPTOBUS_BIN}`);
+      check(
+        'step 2: the participant mcp-config was written by the binary of the tree under test — the process itself named the path',
+        !!selfBin && samePath(selfBin, PROMPTOBUS_BIN),
+        `${selfBin} · expected ${PROMPTOBUS_BIN}`,
+      );
     }
     at(STEPS[1], Date.now() - t2);
 
     // --- step 3: first status and postcard ------------------------------------------
     const t3 = Date.now();
     const status = await waitFor(() => msgOf(store.ORCHESTRATOR, MARK.status), { timeoutMs: step });
-    check('step 3: the first worker status landed in the orchestrator mailbox',
-      sentBy(status, WORKER) && status?.type === 'status', JSON.stringify(status));
-    const question = await waitFor(() => inboxOf(store.ORCHESTRATOR).find(m => sentBy(m, WORKER) && m.type === 'question'), { timeoutMs: step });
+    check(
+      'step 3: the first worker status landed in the orchestrator mailbox',
+      sentBy(status, WORKER) && status?.type === 'status',
+      JSON.stringify(status),
+    );
+    const question = await waitFor(
+      () => inboxOf(store.ORCHESTRATOR).find((m) => sentBy(m, WORKER) && m.type === 'question'),
+      { timeoutMs: step },
+    );
     const stub = `— status from ${WORKER} · ${status?.ts}: text ${status?.body.length} characters — fetch the mailbox`;
     const card = await waitFor(() => postcard(stub), { timeoutMs: step });
-    check('step 3: the warden woke the orchestrator with a postcard naming sender, type and size — the stub, not the text',
-      card?.auth === true && card?.tokenOk === true && card?.msgV === 1 && card?.from === 'promptobus-warden'
-      && !!question && String(card?.body).includes(`— question from ${WORKER}`) && !String(card?.body).includes(MARK.status),
-      `${stub} · ${JSON.stringify(inbox.seen)}`);
-    const notifiedHealth = await waitFor(() => {
-      const health = healthOf(store.ORCHESTRATOR);
-      return health.channel === 'socket' && (health.knocks ?? 0) >= 1 ? health : null;
-    }, { timeoutMs: Math.max(0, step - (Date.now() - t3)) });
-    check('step 3: orchestrator health names the channel as a socket and counts knocks',
+    check(
+      'step 3: the warden woke the orchestrator with a postcard naming sender, type and size — the stub, not the text',
+      card?.auth === true &&
+        card?.tokenOk === true &&
+        card?.msgV === 1 &&
+        card?.from === 'promptobus-warden' &&
+        !!question &&
+        String(card?.body).includes(`— question from ${WORKER}`) &&
+        !String(card?.body).includes(MARK.status),
+      `${stub} · ${JSON.stringify(inbox.seen)}`,
+    );
+    const notifiedHealth = await waitFor(
+      () => {
+        const health = healthOf(store.ORCHESTRATOR);
+        return health.channel === 'socket' && (health.knocks ?? 0) >= 1 ? health : null;
+      },
+      { timeoutMs: Math.max(0, step - (Date.now() - t3)) },
+    );
+    check(
+      'step 3: orchestrator health names the channel as a socket and counts knocks',
       notifiedHealth !== null,
-      JSON.stringify(healthOf(store.ORCHESTRATOR)));
+      JSON.stringify(healthOf(store.ORCHESTRATOR)),
+    );
     at(STEPS[2], Date.now() - t3);
 
     // --- step 4: orchestrator answer ------------------------------------------------
     const t4 = Date.now();
     harness.assertRunning?.();
     const box = await mcp.tool('promptobus_mailbox');
-    check('step 4: the orchestrator mailbox via a real tool listed the worker message by its header',
-      box.isError === false && box.text.includes(`message ${status?.id} · ${status?.body.length} characters`)
-      && store.countInbox(home, TASK, store.ORCHESTRATOR) === 0, tail(box.text));
+    check(
+      'step 4: the orchestrator mailbox via a real tool listed the worker message by its header',
+      box.isError === false &&
+        box.text.includes(`message ${status?.id} · ${status?.body.length} characters`) &&
+        store.countInbox(home, TASK, store.ORCHESTRATOR) === 0,
+      tail(box.text),
+    );
     harness.assertRunning?.();
     const opened = await mcp.tool('promptobus_mailbox', { message: status?.id });
-    check('step 4: after the header read the body came by its id',
-      opened.isError === false && opened.text.includes(status?.body), tail(opened.text));
+    check(
+      'step 4: after the header read the body came by its id',
+      opened.isError === false && opened.text.includes(status?.body),
+      tail(opened.text),
+    );
     harness.assertRunning?.();
     const answerBefore = notificationMark(home, TASK, WORKER);
-    const sent = await mcp.tool('promptobus_send', { to: WORKER, type: 'answer', body: `${MARK.answer}: edit only ${NOTE_FILE}` });
-    const answerName = linkedNames(home, TASK, WORKER).find(name => messageBody(home, TASK, WORKER, name).includes(MARK.answer));
-    check('step 4: the orchestrator answer went to the worker',
-      sent.isError === false && !!answerName, `${tail(sent.text)} · ${JSON.stringify(inboxOf(WORKER))}`);
+    const sent = await mcp.tool('promptobus_send', {
+      to: WORKER,
+      type: 'answer',
+      body: `${MARK.answer}: edit only ${NOTE_FILE}`,
+    });
+    const answerName = linkedNames(home, TASK, WORKER).find((name) =>
+      messageBody(home, TASK, WORKER, name).includes(MARK.answer),
+    );
+    check(
+      'step 4: the orchestrator answer went to the worker',
+      sent.isError === false && !!answerName,
+      `${tail(sent.text)} · ${JSON.stringify(inboxOf(WORKER))}`,
+    );
     const guarded = orchGuard();
-    check('step 4: the loop guard released the orchestrator turn and marked its end',
+    check(
+      'step 4: the loop guard released the orchestrator turn and marked its end',
       guarded.status === 0 && !!store.lastTurnAt(home, TASK, store.ORCHESTRATOR),
-      `exit ${guarded.status}: ${tail(`${guarded.stdout}${guarded.stderr}`)}`);
+      `exit ${guarded.status}: ${tail(`${guarded.stdout}${guarded.stderr}`)}`,
+    );
     // : bus identity now also sits in the participant session's OWN
     // environment, so the loop-guard Stop hook resolves its address and sets the
     // end-of-turn mark — previously only the orchestrator got it. The participant busy
@@ -754,8 +933,11 @@ export async function runScenario({
     // ([10], coverage boundary).
     if (wh.guard) {
       const workerTurn = await waitFor(() => store.lastTurnAt(home, TASK, WORKER), { timeoutMs: step });
-      check('step 4: the loop guard marked the end of the turn on the worker too — bus identity is enough for it',
-        workerTurn !== null, `${workerTurn} · ${wh.diagnose()}`);
+      check(
+        'step 4: the loop guard marked the end of the turn on the worker too — bus identity is enough for it',
+        workerTurn !== null,
+        `${workerTurn} · ${wh.diagnose()}`,
+      );
     }
     at(STEPS[3], Date.now() - t4);
 
@@ -764,29 +946,49 @@ export async function runScenario({
     // A take prunes coverage; the exact history ref and a fresh successful activation
     // preserve the proof after fast consumption without retaining historical coverage.
     const knocked = await waitFor(() => notified(WORKER, answerName?.slice(0, -5), answerBefore), { timeoutMs: step });
-    check('step 5: the warden reached the worker for the exact answer',
+    check(
+      'step 5: the warden reached the worker for the exact answer',
       knocked === true,
-      JSON.stringify(healthOf(WORKER)));
+      JSON.stringify(healthOf(WORKER)),
+    );
     if (harness.consumeFirstResult) {
       const queued = await waitFor(() => msgOf(store.ORCHESTRATOR, MARK.result1), { timeoutMs: step });
       const consumed = await mcp.tool('promptobus_mailbox');
-      check('step 5: a mailbox read moves the first worker result into durable history before observation',
-        !!queued && !consumed.isError && consumed.text.includes(`message ${queued.id}`)
-        && existsSync(path.join(store.historyDir(home, TASK, store.ORCHESTRATOR), `${queued.id}.json`))
-        && !existsSync(path.join(store.inboxDir(home, TASK, store.ORCHESTRATOR), `${queued.id}.json`)), tail(consumed.text));
+      check(
+        'step 5: a mailbox read moves the first worker result into durable history before observation',
+        !!queued &&
+          !consumed.isError &&
+          consumed.text.includes(`message ${queued.id}`) &&
+          existsSync(path.join(store.historyDir(home, TASK, store.ORCHESTRATOR), `${queued.id}.json`)) &&
+          !existsSync(path.join(store.inboxDir(home, TASK, store.ORCHESTRATOR), `${queued.id}.json`)),
+        tail(consumed.text),
+      );
     }
-    const result1 = await waitFor(() => {
-      const result = store.taskMessageHeaders(home, TASK).find(message => sentBy(message, WORKER)
-        && message.type === 'result' && message.recipients.includes(store.addrDir(store.ORCHESTRATOR))
-        && String(store.journalMessageBody(home, TASK, message.id, 'scenario result')).includes(MARK.result1));
-      return result && linkedNames(home, TASK, store.ORCHESTRATOR).includes(`${result.id}.json`) ? result : null;
-    }, { timeoutMs: step });
-    check('step 5: the worker fetched the mailbox on the knock and sent the first result',
-      sentBy(result1, WORKER) && result1?.type === 'result'
-      && inboxOf(WORKER).length === 0, `${JSON.stringify(result1)} · ${wh.diagnose()}`);
-    check('step 5: the worker edit is committed on its branch — cleanup will have something to check',
+    const result1 = await waitFor(
+      () => {
+        const result = store
+          .taskMessageHeaders(home, TASK)
+          .find(
+            (message) =>
+              sentBy(message, WORKER) &&
+              message.type === 'result' &&
+              message.recipients.includes(store.addrDir(store.ORCHESTRATOR)) &&
+              String(store.journalMessageBody(home, TASK, message.id, 'scenario result')).includes(MARK.result1),
+          );
+        return result && linkedNames(home, TASK, store.ORCHESTRATOR).includes(`${result.id}.json`) ? result : null;
+      },
+      { timeoutMs: step },
+    );
+    check(
+      'step 5: the worker fetched the mailbox on the knock and sent the first result',
+      sentBy(result1, WORKER) && result1?.type === 'result' && inboxOf(WORKER).length === 0,
+      `${JSON.stringify(result1)} · ${wh.diagnose()}`,
+    );
+    check(
+      'step 5: the worker edit is committed on its branch — cleanup will have something to check',
       out(git(wf.worktree, 'status', '--porcelain')) === '' && existsSync(path.join(wf.worktree, NOTE_FILE)),
-      `${out(git(wf.worktree, 'status', '--porcelain'))} · ${out(git(wf.worktree, 'log', '--oneline', '-3'))}`);
+      `${out(git(wf.worktree, 'status', '--porcelain'))} · ${out(git(wf.worktree, 'log', '--oneline', '-3'))}`,
+    );
     at(STEPS[4], Date.now() - t5);
 
     // --- step 6: review -------------------------------------------------------------
@@ -794,25 +996,33 @@ export async function runScenario({
     harness.assertRunning?.();
     await mcp.tool('promptobus_mailbox');
     orchGuard();
-    const reviewed = runCli([ 'review', wf.worktree, '--task', TASK, ...rh.flags],
-      { cwd: ws, env: orchEnv });
-    check('step 6: promptobus review started the reviewer from the worker worktree',
-      reviewed.status === 0 && /reviewer reviewer:e2e started/.test(reviewed.out), tail(reviewed.out));
+    const reviewed = runCli(['review', wf.worktree, '--task', TASK, ...rh.flags], { cwd: ws, env: orchEnv });
+    check(
+      'step 6: promptobus review started the reviewer from the worker worktree',
+      reviewed.status === 0 && /reviewer reviewer:e2e started/.test(reviewed.out),
+      tail(reviewed.out),
+    );
     const rp = participantOf(REVIEWER);
-    check('step 6: the reviewer record landed in the same registry — harness, mode and a live session',
-      rp?.harness === rh.id && rp?.mode === 'managed'
-      && rh.liveSessions([rp?.sessionRef]).length === 1, `${JSON.stringify(rp)} · ${rh.diagnose()}`);
+    check(
+      'step 6: the reviewer record landed in the same registry — harness, mode and a live session',
+      rp?.harness === rh.id && rp?.mode === 'managed' && rh.liveSessions([rp?.sessionRef]).length === 1,
+      `${JSON.stringify(rp)} · ${rh.diagnose()}`,
+    );
     // There is nothing to check the reviewer report body against, and that is not a
     // relaxation: `promptobus review` takes no brief at all — the command itself builds
     // the reviewer prompt, and it is the command that tells it to report `type=result`
     // to the orchestrator. So a live harness has its own text, and the property under
     // test is that the report came from the reviewer address and with the type the
     // mechanism assigned.
-    const review = await waitFor(() => inboxOf(store.ORCHESTRATOR)
-      .find((m) => sentBy(m, REVIEWER) && m.type === 'result') ?? null, { timeoutMs: step });
-    check('step 6: the reviewer sent notes to the orchestrator',
+    const review = await waitFor(
+      () => inboxOf(store.ORCHESTRATOR).find((m) => sentBy(m, REVIEWER) && m.type === 'result') ?? null,
+      { timeoutMs: step },
+    );
+    check(
+      'step 6: the reviewer sent notes to the orchestrator',
       sentBy(review, REVIEWER) && review?.type === 'result',
-      `${JSON.stringify(review)} · ${rh.diagnose()}`);
+      `${JSON.stringify(review)} · ${rh.diagnose()}`,
+    );
     at(STEPS[5], Date.now() - t6);
 
     // --- step 7: notes to the worker and second result ------------------------------
@@ -820,15 +1030,24 @@ export async function runScenario({
     harness.assertRunning?.();
     await mcp.tool('promptobus_mailbox');
     harness.assertRunning?.();
-    const order = await mcp.tool('promptobus_send', { to: WORKER, type: 'review', body: `${MARK.order}: a reviewer's note — close it` });
+    const order = await mcp.tool('promptobus_send', {
+      to: WORKER,
+      type: 'review',
+      body: `${MARK.order}: a reviewer's note — close it`,
+    });
     const reviewNote = msgOf(WORKER, MARK.order);
-    check('step 7: the notes went to the worker as a review message',
-      order.isError === false && reviewNote?.type === 'review' && sentBy(reviewNote, store.ORCHESTRATOR), tail(order.text));
+    check(
+      'step 7: the notes went to the worker as a review message',
+      order.isError === false && reviewNote?.type === 'review' && sentBy(reviewNote, store.ORCHESTRATOR),
+      tail(order.text),
+    );
     orchGuard();
     const result2 = await waitFor(() => msgOf(store.ORCHESTRATOR, MARK.result2), { timeoutMs: step });
-    check('step 7: the worker closed the note and sent a second result',
+    check(
+      'step 7: the worker closed the note and sent a second result',
       sentBy(result2, WORKER) && result2?.type === 'result',
-      `${JSON.stringify(result2)} · ${wh.diagnose()}`);
+      `${JSON.stringify(result2)} · ${wh.diagnose()}`,
+    );
     step7 = { reviewId: reviewNote?.id, resultId: result2?.id };
     // We check with a PREDICATE, not with an empty `stalls.json`: only the report tick
     // on a heartbeat writes the reported mark, and by this step there has been no beat
@@ -849,14 +1068,18 @@ export async function runScenario({
       sent: store.lastSentAt(home, TASK, addr),
       since: lastActivation(home, TASK, participantOf(addr)),
     });
-    const said = (s) => `sent ${s.sent ? new Date(s.sent).toISOString() : 'none'}`
-      + ` · since ${s.since ? new Date(s.since).toISOString() : 'none'}`;
+    const said = (s) =>
+      `sent ${s.sent ? new Date(s.sent).toISOString() : 'none'}` +
+      ` · since ${s.since ? new Date(s.since).toISOString() : 'none'}`;
     // The predicate's precondition is `sent >= since`, and nothing in the step holds that
     // order — the warden re-knocks on its own threshold (PB-159.3, the re-knock class).
-    const stamps = await waitFor(() => {
-      const s = stampsOf(WORKER);
-      return s.since !== null && s.sent !== null && s.sent >= s.since ? s : null;
-    }, { timeoutMs: step });
+    const stamps = await waitFor(
+      () => {
+        const s = stampsOf(WORKER);
+        return s.since !== null && s.sent !== null && s.sent >= s.since ? s : null;
+      },
+      { timeoutMs: step },
+    );
     // The snapshot and the predicate are taken HERE, in the two calls after the wait, and every
     // verdict below is told what they said: a `check` detail is eager, and `diagnose` reaches
     // tmux, so a verdict placed between the wait and the predicate would hold the window open
@@ -878,29 +1101,38 @@ export async function runScenario({
     const atVerdict = stampsOf(WORKER);
     const { knockedAt, deliveredAt } = healthOf(WORKER);
     const activationDetail = `${said(atVerdict)} · knockedAt ${knockedAt ?? 'none'} · deliveredAt ${deliveredAt ?? 'none'}`;
-    trace(`step 7 evidence: ${activationDetail} · yielded ${idleAfterSend} · snapshot ${JSON.stringify(viewAfterSend)} · predicate ${stands}`);
+    trace(
+      `step 7 evidence: ${activationDetail} · yielded ${idleAfterSend} · snapshot ${JSON.stringify(viewAfterSend)} · predicate ${stands}`,
+    );
     // The stamps are asserted TWICE: as the wait saw them and as they stand beside the
     // predicate, so a knock inside the residual window reddens this line and not the last one.
-    check('step 7: the worker\'s last send is not older than its last activation — the predicate\'s precondition',
-      stamps !== null && atVerdict.sent !== null && atVerdict.since !== null
-      && atVerdict.sent >= atVerdict.since,
-      `${activationDetail} — activation is later than the reply; check for a later knock or a delayed delivery mark · ${wh.diagnose()}`);
-    check('step 7: the worker turn yielded — the session handed the turn back before the snapshot',
+    check(
+      "step 7: the worker's last send is not older than its last activation — the predicate's precondition",
+      stamps !== null && atVerdict.sent !== null && atVerdict.since !== null && atVerdict.sent >= atVerdict.since,
+      `${activationDetail} — activation is later than the reply; check for a later knock or a delayed delivery mark · ${wh.diagnose()}`,
+    );
+    check(
+      'step 7: the worker turn yielded — the session handed the turn back before the snapshot',
       idleAfterSend === true,
-      `turn yielded: ${idleAfterSend} — TIMED-OUT CLASS: the turn never came back inside the`
-      + ` step budget, so the two verdicts below are about a turn still running · ${wh.diagnose()}`);
+      `turn yielded: ${idleAfterSend} — TIMED-OUT CLASS: the turn never came back inside the` +
+        ` step budget, so the two verdicts below are about a turn still running · ${wh.diagnose()}`,
+    );
     // The second red under the old shared title is a stand that lost the session — a `stale`
     // kind and a vanished tmux server, not a comparison of stamps (PB-159.3).
-    check('step 7: the worker session is alive and its turn ended silently — the snapshot the predicate is asked about',
+    check(
+      'step 7: the worker session is alive and its turn ended silently — the snapshot the predicate is asked about',
       viewAfterSend?.stall?.kind === 'unknown',
-      `snapshot ${JSON.stringify(viewAfterSend)}`
-      + ' — LOST-SESSION CLASS: the stand no longer holds the session the step ended on'
-      + ` (a persist session off its tmux server reads as kind «stale») · ${wh.diagnose()}`);
-    check('step 7: a participant that finished a turn AFTER a send is not counted as stalled',
+      `snapshot ${JSON.stringify(viewAfterSend)}` +
+        ' — LOST-SESSION CLASS: the stand no longer holds the session the step ended on' +
+        ` (a persist session off its tmux server reads as kind «stale») · ${wh.diagnose()}`,
+    );
+    check(
+      'step 7: a participant that finished a turn AFTER a send is not counted as stalled',
       stands === false,
-      `predicate ${stands} · ${said(atVerdict)} · snapshot ${JSON.stringify(viewAfterSend)}`
-      + ' — a red here with the precondition above GREEN is the mechanism: a participant whose'
-      + ' send is not older than its activation was counted as stalled anyway');
+      `predicate ${stands} · ${said(atVerdict)} · snapshot ${JSON.stringify(viewAfterSend)}` +
+        ' — a red here with the precondition above GREEN is the mechanism: a participant whose' +
+        ' send is not older than its activation was counted as stalled anyway',
+    );
 
     // --- two participants of one task: each with its own --------------------------
     //
@@ -917,12 +1149,21 @@ export async function runScenario({
     // a regression of the full `sessionId` on the participant record would not go red
     // at all (review note).
     const foreign = (addr) => store.foreignSessionOf(participantOf(addr), heldBy(addr));
-    const own = await waitFor(() => (heldBy(WORKER) !== null && heldBy(REVIEWER) !== null
-      && foreign(WORKER) === null && foreign(REVIEWER) === null) || null, { timeoutMs: step });
-    check('step 7: the worker and reviewer contact points are each held by their own session',
+    const own = await waitFor(
+      () =>
+        (heldBy(WORKER) !== null &&
+          heldBy(REVIEWER) !== null &&
+          foreign(WORKER) === null &&
+          foreign(REVIEWER) === null) ||
+        null,
+      { timeoutMs: step },
+    );
+    check(
+      'step 7: the worker and reviewer contact points are each held by their own session',
       own === true,
-      `worker: ${heldBy(WORKER)} vs ${JSON.stringify(participantOf(WORKER)?.metadata ?? null)}`
-      + ` · reviewer: ${heldBy(REVIEWER)} vs ${JSON.stringify(participantOf(REVIEWER)?.metadata ?? null)}`);
+      `worker: ${heldBy(WORKER)} vs ${JSON.stringify(participantOf(WORKER)?.metadata ?? null)}` +
+        ` · reviewer: ${heldBy(REVIEWER)} vs ${JSON.stringify(participantOf(REVIEWER)?.metadata ?? null)}`,
+    );
     // The guard sets the end-of-turn mark, and the participant ITSELF must call it
     // ([10], coverage boundary) — so the verdict sits under
     // the same gate as the neighbouring verdict , and BOTH sit under it: the
@@ -931,12 +1172,17 @@ export async function runScenario({
     // mutation probe: put environment first in `guard` — the reviewer hook will mark
     // the worker address, and its own will stay unmarked.
     if (wh.guard && rh.guard) {
-      const marked = await waitFor(() => (store.lastTurnAt(home, TASK, WORKER) !== null
-        && store.lastTurnAt(home, TASK, REVIEWER) !== null) || null, { timeoutMs: step });
-      check('step 7: each participant guard marked the end of the turn on ITS OWN address',
+      const marked = await waitFor(
+        () =>
+          (store.lastTurnAt(home, TASK, WORKER) !== null && store.lastTurnAt(home, TASK, REVIEWER) !== null) || null,
+        { timeoutMs: step },
+      );
+      check(
+        'step 7: each participant guard marked the end of the turn on ITS OWN address',
         marked === true,
-        `worker ${store.lastTurnAt(home, TASK, WORKER)} · reviewer ${store.lastTurnAt(home, TASK, REVIEWER)}`
-        + ` · ${rh.diagnose()}`);
+        `worker ${store.lastTurnAt(home, TASK, WORKER)} · reviewer ${store.lastTurnAt(home, TASK, REVIEWER)}` +
+          ` · ${rh.diagnose()}`,
+      );
     }
     at(STEPS[6], Date.now() - t7);
 
@@ -955,20 +1201,25 @@ export async function runScenario({
       harness.assertRunning?.();
       await mcp.tool('promptobus_mailbox');
       orchGuard();
-      const again = runCli([ 'review', wf.worktree, '--task', TASK, ...rh.flags],
-        { cwd: ws, env: orchEnv });
+      const again = runCli(['review', wf.worktree, '--task', TASK, ...rh.flags], { cwd: ws, env: orchEnv });
       // Session identity is checked by its REFERENCE, not by a participant count: there
       // is one reviewer address per task, and a second start would rewrite the record
       // leaving the list the same length.
       const same = participantOf(REVIEWER);
-      check('second round: the diff went to THE SAME reviewer — no second session appeared',
-        again.status === 0 && /already on the bus/.test(again.out)
-        && !!same?.sessionRef && same.sessionRef === rp?.sessionRef,
-        `exit ${again.status} · session was ${rp?.sessionRef}, became ${same?.sessionRef} · ${tail(again.out)}`);
+      check(
+        'second round: the diff went to THE SAME reviewer — no second session appeared',
+        again.status === 0 &&
+          /already on the bus/.test(again.out) &&
+          !!same?.sessionRef &&
+          same.sessionRef === rp?.sessionRef,
+        `exit ${again.status} · session was ${rp?.sessionRef}, became ${same?.sessionRef} · ${tail(again.out)}`,
+      );
       const review2 = await waitFor(() => msgOf(store.ORCHESTRATOR, MARK.review2), { timeoutMs: step });
-      check('second round: the reviewer parsed the new diff and sent a result',
+      check(
+        'second round: the reviewer parsed the new diff and sent a result',
         sentBy(review2, REVIEWER) && review2?.type === 'result',
-        `${JSON.stringify(review2)} · ${rh.diagnose()}`);
+        `${JSON.stringify(review2)} · ${rh.diagnose()}`,
+      );
       at(REVIEW_ROUND_STEP, Date.now() - t7b);
     }
 
@@ -999,12 +1250,19 @@ export async function runScenario({
       // load — none.
       const quietAt = Date.now();
       harness.assertRunning?.();
-      await mcp.tool('promptobus_send', { to: WORKER, type: 'answer', body: `${MARK.quiet}: send nothing, just end the turn` });
+      await mcp.tool('promptobus_send', {
+        to: WORKER,
+        type: 'answer',
+        body: `${MARK.quiet}: send nothing, just end the turn`,
+      });
       orchGuard();
-      const quiet = await waitFor(() => {
-        const h = healthOf(WORKER);
-        return h.unread === 0 && Date.parse(h.deliveredAt ?? '') > quietAt ? h : null;
-      }, { timeoutMs: step });
+      const quiet = await waitFor(
+        () => {
+          const h = healthOf(WORKER);
+          return h.unread === 0 && Date.parse(h.deliveredAt ?? '') > quietAt ? h : null;
+        },
+        { timeoutMs: step },
+      );
       // Silence is counted the same way the mechanism counts it: the participant's last
       // send is older than its last activation (`stallStands`). Checking «there is no
       // message with such-and-such a marker» would be weaker — a participant that
@@ -1012,27 +1270,44 @@ export async function runScenario({
       // explaining nothing.
       const lastSent = store.lastSentAt(home, TASK, WORKER);
       const spoke = lastSent !== null && lastSent > Date.parse(quiet?.deliveredAt ?? '');
-      check('step 8: the worker fetched the mailbox and ended the turn without sending anything',
+      check(
+        'step 8: the worker fetched the mailbox and ended the turn without sending anything',
         !!quiet?.deliveredAt && !spoke,
-        `${JSON.stringify(quiet)} · last send ${lastSent ? new Date(lastSent).toISOString() : 'none'}`
-        + ` · ${wh.diagnose()}`);
+        `${JSON.stringify(quiet)} · last send ${lastSent ? new Date(lastSent).toISOString() : 'none'}` +
+          ` · ${wh.diagnose()}`,
+      );
       // Second stall-parse channel — the orchestrator `mailbox` reply: it is scored in
       // place, not on a heartbeat, and so is checked before the report.
-      const seenByMailbox = await waitFor(async () => {
-        harness.assertRunning?.();
-        const answer = await mcp.tool('promptobus_mailbox');
-        return answer.text.includes(WORKER) && /stalled:|LISTED|GONE/.test(answer.text) ? answer.text : null;
-      }, { timeoutMs: step, stepMs: 500 });
-      check('step 8: the orchestrator mailbox reply names the stalled worker by the same parse',
-        typeof seenByMailbox === 'string', `${tail(String(seenByMailbox))} · ${wh.diagnose()}`);
-      const reported = await waitFor(() => {
-        const line = store.tailWardenLog(home, TASK, 40).find((l) => l.includes(WORKER) && /stalled:|GONE:|LISTED|DEAF/.test(l));
-        return line ?? null;
-      }, { timeoutMs: stall, stepMs: 500 });
-      const stallPostcard = inbox.seen.find((p) => /\b(?:stalled|GONE|DEAF):|LISTED, but no process/.test(String(p.body ?? '')));
-      check('step 8: the warden wrote the stall into the log — it does not send a stall postcard',
+      const seenByMailbox = await waitFor(
+        async () => {
+          harness.assertRunning?.();
+          const answer = await mcp.tool('promptobus_mailbox');
+          return answer.text.includes(WORKER) && /stalled:|LISTED|GONE/.test(answer.text) ? answer.text : null;
+        },
+        { timeoutMs: step, stepMs: 500 },
+      );
+      check(
+        'step 8: the orchestrator mailbox reply names the stalled worker by the same parse',
+        typeof seenByMailbox === 'string',
+        `${tail(String(seenByMailbox))} · ${wh.diagnose()}`,
+      );
+      const reported = await waitFor(
+        () => {
+          const line = store
+            .tailWardenLog(home, TASK, 40)
+            .find((l) => l.includes(WORKER) && /stalled:|GONE:|LISTED|DEAF/.test(l));
+          return line ?? null;
+        },
+        { timeoutMs: stall, stepMs: 500 },
+      );
+      const stallPostcard = inbox.seen.find((p) =>
+        /\b(?:stalled|GONE|DEAF):|LISTED, but no process/.test(String(p.body ?? '')),
+      );
+      check(
+        'step 8: the warden wrote the stall into the log — it does not send a stall postcard',
         typeof reported === 'string' && reported.includes(WORKER) && !stallPostcard,
-        `${reported} · ${JSON.stringify(inbox.seen.map((p) => String(p.body).slice(0, 60)))} · ${wh.diagnose()}`);
+        `${reported} · ${JSON.stringify(inbox.seen.map((p) => String(p.body).slice(0, 60)))} · ${wh.diagnose()}`,
+      );
       // The reported mark is checked not by the fact of its existence, but by the
       // REASON: it must belong to the silent turn — the same string the session wrote
       // about itself in `jobs/<id>/state.json` on the last turn. A report about a turn
@@ -1041,14 +1316,17 @@ export async function runScenario({
       // separate promise.
       const marks = readStalls(home, TASK) ?? {};
       const said = sessionDetail(fieldsOf(WORKER).session);
-      check('step 8: the registration window did not mute the report — the participant had already been on the bus',
+      check(
+        'step 8: the registration window did not mute the report — the participant had already been on the bus',
         store.lastSentAt(home, TASK, WORKER) !== null && !!reported,
-        `last send ${new Date(store.lastSentAt(home, TASK, WORKER) ?? 0).toISOString()}`
-        + ` · report ${reported ? 'present' : 'absent'}`);
-      check('step 8: the report is marked in stalls.json with the silent-turn reason — it will not go a second time',
-        Object.keys(marks).join(',') === WORKER
-        && !!said && String(marks[WORKER]?.reason ?? '').endsWith(`|${said}`),
-        `${JSON.stringify(marks)} · session detail: ${said}`);
+        `last send ${new Date(store.lastSentAt(home, TASK, WORKER) ?? 0).toISOString()}` +
+          ` · report ${reported ? 'present' : 'absent'}`,
+      );
+      check(
+        'step 8: the report is marked in stalls.json with the silent-turn reason — it will not go a second time',
+        Object.keys(marks).join(',') === WORKER && !!said && String(marks[WORKER]?.reason ?? '').endsWith(`|${said}`),
+        `${JSON.stringify(marks)} · session detail: ${said}`,
+      );
       at(STEPS[7], Date.now() - t8);
     }
 
@@ -1079,52 +1357,71 @@ export async function runScenario({
         // the same seam as on step 7: the default would assemble it through the
         // session-registry cache, and the same call would check different things on two
         // harnesses.
-        const view = await waitFor(() => {
-          const v = wh.inspect(participantOf(WORKER)?.sessionRef);
-          return v?.stall?.kind === want.kind ? v : null;
-        }, { timeoutMs: step });
+        const view = await waitFor(
+          () => {
+            const v = wh.inspect(participantOf(WORKER)?.sessionRef);
+            return v?.stall?.kind === want.kind ? v : null;
+          },
+          { timeoutMs: step },
+        );
         // The route is looked up in the `mailbox` reply by repeated calls: the
         // participant stalls at the end of its turn, and the first reply lawfully
         // arrives before it has stalled.
-        const said = await waitFor(async () => {
-          harness.assertRunning?.();
-          const answer = await mcp.tool('promptobus_mailbox');
-          return want.route.test(answer.text) ? answer.text : null;
-        }, { timeoutMs: step, stepMs: 500 });
+        const said = await waitFor(
+          async () => {
+            harness.assertRunning?.();
+            const answer = await mcp.tool('promptobus_mailbox');
+            return want.route.test(answer.text) ? answer.text : null;
+          },
+          { timeoutMs: step, stepMs: 500 },
+        );
         return { view, said };
       };
 
       const t9 = Date.now();
       const perm = await stallStep(MARK.perm, 'stop on the permission dialog', {
-        kind: 'permission', route: /claude attach/,
+        kind: 'permission',
+        route: /claude attach/,
       });
-      check('step 9: a participant stall on the permission dialog is parsed as permission — the dialog label is the reason',
+      check(
+        'step 9: a participant stall on the permission dialog is parsed as permission — the dialog label is the reason',
         perm.view?.stall?.kind === 'permission' && perm.view.stall.reason === 'permission prompt',
-        `${JSON.stringify(perm.view)} · ${wh.diagnose()}`);
+        `${JSON.stringify(perm.view)} · ${wh.diagnose()}`,
+      );
       // PB-176: the route names the session command and all three readings of the field,
       // and asserts none of them — the same mark appears where nobody can answer anything.
-      check('step 9: the report route names claude attach and claims none of the three readings',
-        typeof perm.said === 'string' && perm.said.includes(WORKER)
-        && /claude attach/.test(perm.said)
-        && /refusal that has already returned/i.test(perm.said)
-        && !/only a person can answer/i.test(perm.said),
-        `${tail(String(perm.said))} · ${wh.diagnose()}`);
+      check(
+        'step 9: the report route names claude attach and claims none of the three readings',
+        typeof perm.said === 'string' &&
+          perm.said.includes(WORKER) &&
+          /claude attach/.test(perm.said) &&
+          /refusal that has already returned/i.test(perm.said) &&
+          !/only a person can answer/i.test(perm.said),
+        `${tail(String(perm.said))} · ${wh.diagnose()}`,
+      );
       at(STEPS[8], Date.now() - t9);
 
       const t10 = Date.now();
       const limit = await stallStep(MARK.limit, 'hit the limit', {
-        kind: 'limit', route: /the limit resets on its own/,
+        kind: 'limit',
+        route: /the limit resets on its own/,
       });
       // The limit reason is read from `jobs/<id>/state.json` — the second half of the
       // snapshot: the session list does not carry it at all, `waitingFor` exists only
       // on one standing on a dialog.
-      check('step 10: a participant stall on an exhausted limit is parsed as limit — the reason is from state.json',
+      check(
+        'step 10: a participant stall on an exhausted limit is parsed as limit — the reason is from state.json',
         limit.view?.stall?.kind === 'limit' && /hit your usage limit/.test(limit.view.stall.reason ?? ''),
-        `${JSON.stringify(limit.view)} · session detail: ${sessionDetail(fieldsOf(WORKER).session)}`);
-      check('step 10: the limit route does not call a person — the limit will reset itself, wake with a message',
-        typeof limit.said === 'string' && limit.said.includes(WORKER)
-        && /the limit resets on its own/.test(limit.said) && !/claude attach/.test(limit.said),
-        `${tail(String(limit.said))} · ${wh.diagnose()}`);
+        `${JSON.stringify(limit.view)} · session detail: ${sessionDetail(fieldsOf(WORKER).session)}`,
+      );
+      check(
+        'step 10: the limit route does not call a person — the limit will reset itself, wake with a message',
+        typeof limit.said === 'string' &&
+          limit.said.includes(WORKER) &&
+          /the limit resets on its own/.test(limit.said) &&
+          !/claude attach/.test(limit.said),
+        `${tail(String(limit.said))} · ${wh.diagnose()}`,
+      );
       at(STEPS[9], Date.now() - t10);
     }
 
@@ -1144,18 +1441,23 @@ export async function runScenario({
     writeFileSync(artifact, `# ${MARK.fan}\n\nOne and the same file goes out twice.\n`);
     // Snapshot each recipient before sending: stale health or a successful activation
     // of only one participant cannot prove both new notifications.
-    const knockedWas = Object.fromEntries([WORKER, REVIEWER].map(a => [a, notificationMark(home, TASK, a)]));
+    const knockedWas = Object.fromEntries([WORKER, REVIEWER].map((a) => [a, notificationMark(home, TASK, a)]));
     const fanned = [];
     for (const addr of [WORKER, REVIEWER]) {
       harness.assertRunning?.();
-      // eslint-disable-next-line no-await-in-loop
       const r = await mcp.tool('promptobus_send', {
-        to: addr, type: 'artifact', body: `${MARK.fan}: the same file to both`, artifactPath: artifact,
+        to: addr,
+        type: 'artifact',
+        body: `${MARK.fan}: the same file to both`,
+        artifactPath: artifact,
       });
       fanned.push({ addr, ok: r.isError === false, text: r.text });
     }
-    check('step 11: both messages left from one orchestrator turn',
-      fanned.every((f) => f.ok), JSON.stringify(fanned.map((f) => [f.addr, tail(f.text, 120)])));
+    check(
+      'step 11: both messages left from one orchestrator turn',
+      fanned.every((f) => f.ok),
+      JSON.stringify(fanned.map((f) => [f.addr, tail(f.text, 120)])),
+    );
     // We look for the link in the inbox AND in history: the participant is free to
     // fetch the mailbox right now, and a check only on the inbox would go red from the
     // speed of a foreign turn, not from a breakage. Fan-out restore judges by exactly
@@ -1164,28 +1466,40 @@ export async function runScenario({
     // links from previous steps, and «there are more than zero» would be true without a
     // single delivery of this step — found by a mutation probe , sending to the
     // reviewer only.
-    const landedFan = (addr) => linkedNames(home, TASK, addr)
-      .filter((n) => messageBody(home, TASK, addr, n).includes(MARK.fan));
-    const delivered = await waitFor(() => ([WORKER, REVIEWER].every((a) => landedFan(a).length === 1)
-      ? [WORKER, REVIEWER].map((a) => landedFan(a).length) : null), { timeoutMs: step });
-    check('step 11: the link landed for both recipients and did not land for the sender',
+    const landedFan = (addr) =>
+      linkedNames(home, TASK, addr).filter((n) => messageBody(home, TASK, addr, n).includes(MARK.fan));
+    const delivered = await waitFor(
+      () =>
+        [WORKER, REVIEWER].every((a) => landedFan(a).length === 1)
+          ? [WORKER, REVIEWER].map((a) => landedFan(a).length)
+          : null,
+      { timeoutMs: step },
+    );
+    check(
+      'step 11: the link landed for both recipients and did not land for the sender',
       Array.isArray(delivered) && landedFan(store.ORCHESTRATOR).length === 0,
-      `${JSON.stringify(delivered)} · on the orchestrator ${JSON.stringify(landedFan(store.ORCHESTRATOR))}`
-      + ` · on the recipients ${JSON.stringify([WORKER, REVIEWER].map((a) => landedFan(a).length))}`);
+      `${JSON.stringify(delivered)} · on the orchestrator ${JSON.stringify(landedFan(store.ORCHESTRATOR))}` +
+        ` · on the recipients ${JSON.stringify([WORKER, REVIEWER].map((a) => landedFan(a).length))}`,
+    );
     // Canon and the link are the same inode: both layout atomicity and its
     // recoverability sit on that. The property does not depend on the number of
     // recipients, and it is checked on the tree the run is going with, not on the
     // package sources.
-    const oneInode = [WORKER, REVIEWER].map((addr) => {
-      const name = landedFan(addr)[0];
-      if (!name) return `${addr}: no link`;
-      const canon = path.join(store.taskDir(home, TASK), 'messages', name);
-      const link = linkPath(home, TASK, addr, name);
-      if (!existsSync(canon) || !link) return `${addr}: ${canon} / ${link}`;
-      return statSync(canon).ino === statSync(link).ino ? null : `${addr}: inodes differ`;
-    }).filter(Boolean);
-    check('step 11: the message canon and the recipient link are one inode',
-      oneInode.length === 0, oneInode.join('; '));
+    const oneInode = [WORKER, REVIEWER]
+      .map((addr) => {
+        const name = landedFan(addr)[0];
+        if (!name) return `${addr}: no link`;
+        const canon = path.join(store.taskDir(home, TASK), 'messages', name);
+        const link = linkPath(home, TASK, addr, name);
+        if (!existsSync(canon) || !link) return `${addr}: ${canon} / ${link}`;
+        return statSync(canon).ino === statSync(link).ino ? null : `${addr}: inodes differ`;
+      })
+      .filter(Boolean);
+    check(
+      'step 11: the message canon and the recipient link are one inode',
+      oneInode.length === 0,
+      oneInode.join('; '),
+    );
     // The same file went out twice: the content is deduplicated (one blob), and there
     // are two names and two metadata records — the name lives apart from the content
     // ([14]).
@@ -1196,19 +1510,32 @@ export async function runScenario({
     // record — and a count of the whole directory would count a foreign file as ours.
     const named = listDir(store.filesDir(home, TASK)).filter((n) => /^artifact(-\d+)?\.md$/.test(n));
     const blobOfOurs = path.join(store.taskDir(home, TASK), 'blobs', blobs[0] ?? 'none');
-    check('step 11: the same artifact twice — one blob, two metadata records, two names',
+    check(
+      'step 11: the same artifact twice — one blob, two metadata records, two names',
       blobs.length === 1 && metas.length === 2 && named.length === 2,
-      `blobs ${blobs.length} · artifacts ${metas.length} · names ${JSON.stringify(named)}`);
-    check('step 11: both artifact names are links to the same blob, not copies',
-      blobs.length === 1 && named.length === 2 && named.every((n) => statSync(path.join(store.filesDir(home, TASK), n)).ino
-        === statSync(blobOfOurs).ino),
-      `${JSON.stringify(named)} · blob ${blobs[0] ?? 'none'}`);
-    const knockedBoth = await waitFor(() => ([WORKER, REVIEWER].every(a =>
-      notified(a, landedFan(a)[0]?.slice(0, -5), knockedWas[a])) ? true : null), { timeoutMs: step });
-    check('step 11: the warden knocked both recipients about the new message',
+      `blobs ${blobs.length} · artifacts ${metas.length} · names ${JSON.stringify(named)}`,
+    );
+    check(
+      'step 11: both artifact names are links to the same blob, not copies',
+      blobs.length === 1 &&
+        named.length === 2 &&
+        named.every((n) => statSync(path.join(store.filesDir(home, TASK), n)).ino === statSync(blobOfOurs).ino),
+      `${JSON.stringify(named)} · blob ${blobs[0] ?? 'none'}`,
+    );
+    const knockedBoth = await waitFor(
+      () => ([WORKER, REVIEWER].every((a) => notified(a, landedFan(a)[0]?.slice(0, -5), knockedWas[a])) ? true : null),
+      { timeoutMs: step },
+    );
+    check(
+      'step 11: the warden knocked both recipients about the new message',
       knockedBoth === true,
-      `was ${JSON.stringify(knockedWas)} · became `
-      + JSON.stringify(Object.fromEntries([WORKER, REVIEWER].map(a => [a, { health: healthOf(a), notifications: notificationCount(a) }]))));
+      `was ${JSON.stringify(knockedWas)} · became ` +
+        JSON.stringify(
+          Object.fromEntries(
+            [WORKER, REVIEWER].map((a) => [a, { health: healthOf(a), notifications: notificationCount(a) }]),
+          ),
+        ),
+    );
     at(STEPS[10], Date.now() - t11);
 
     // --- step 12: history, status and mailbox claim ---------------------------------
@@ -1223,18 +1550,25 @@ export async function runScenario({
     // grows. The only question here is whether the command carried away what was
     // already sitting there.
     const boxBefore = listDir(store.inboxDir(home, TASK, store.ORCHESTRATOR));
-    const hist = runCli([ 'history', '--task', TASK, '--all'], { cwd: ws, env: orchEnv });
+    const hist = runCli(['history', '--task', TASK, '--all'], { cwd: ws, env: orchEnv });
     const boxAfter = listDir(store.inboxDir(home, TASK, store.ORCHESTRATOR));
     const lost = boxBefore.filter((n) => !boxAfter.includes(n));
-    check('step 12: history showed the read correspondence of the task and marked nothing as read',
-      hist.status === 0 && hist.out.includes(MARK.status) && hist.out.includes(MARK.result1)
-      && lost.length === 0,
-      `exit ${hist.status} · taken from the orchestrator mailbox ${JSON.stringify(lost)}`
-      + ` · was ${boxBefore.length}, became ${boxAfter.length} · ${tail(hist.out)}`);
-    const stat = runCli([ 'status', '--task', TASK], { cwd: ws, env: orchEnv });
-    check('step 12: status named the task, the live warden and both participants',
-      stat.status === 0 && stat.out.includes(TASK) && stat.out.includes(WORKER)
-      && stat.out.includes(REVIEWER) && /warden: alive/.test(stat.out), tail(stat.out));
+    check(
+      'step 12: history showed the read correspondence of the task and marked nothing as read',
+      hist.status === 0 && hist.out.includes(MARK.status) && hist.out.includes(MARK.result1) && lost.length === 0,
+      `exit ${hist.status} · taken from the orchestrator mailbox ${JSON.stringify(lost)}` +
+        ` · was ${boxBefore.length}, became ${boxAfter.length} · ${tail(hist.out)}`,
+    );
+    const stat = runCli(['status', '--task', TASK], { cwd: ws, env: orchEnv });
+    check(
+      'step 12: status named the task, the live warden and both participants',
+      stat.status === 0 &&
+        stat.out.includes(TASK) &&
+        stat.out.includes(WORKER) &&
+        stat.out.includes(REVIEWER) &&
+        /warden: alive/.test(stat.out),
+      tail(stat.out),
+    );
     // Claim: a foreign session sees a COPY and a header, the originals stay with the
     // owner; the claim names the previous owner and rewrites the task owner. There is
     // no silent takeover.
@@ -1244,19 +1578,26 @@ export async function runScenario({
     try {
       harness.assertRunning?.();
       await heir.call('initialize', {
-        protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'promptobus-e2e-heir', version: '1' },
+        protocolVersion: '2025-06-18',
+        capabilities: {},
+        clientInfo: { name: 'promptobus-e2e-heir', version: '1' },
       });
       harness.assertRunning?.();
       const peek = await heir.tool('promptobus_mailbox', { task: TASK });
-      check('step 12: a foreign session is given the orchestrator mailbox with a header, and the owner did not change',
+      check(
+        'step 12: a foreign session is given the orchestrator mailbox with a header, and the owner did not change',
         peek.text.includes(store.FOREIGN_MARK) && store.taskOwner(home, TASK) === ORCH_SESSION,
-        `${tail(peek.text, 200)} · owner ${store.taskOwner(home, TASK)}`);
+        `${tail(peek.text, 200)} · owner ${store.taskOwner(home, TASK)}`,
+      );
       harness.assertRunning?.();
       takeover = await heir.tool('promptobus_mailbox', { task: TASK, claim: true });
-      check('step 12: the claim named the previous owner and rewrote the task owner',
-        takeover.text.includes(store.MAILBOX_CLAIMED_MARK) && takeover.text.includes(ORCH_SESSION)
-        && store.taskOwner(home, TASK) === heirSession,
-        `${tail(takeover.text, 200)} · owner ${store.taskOwner(home, TASK)}`);
+      check(
+        'step 12: the claim named the previous owner and rewrote the task owner',
+        takeover.text.includes(store.MAILBOX_CLAIMED_MARK) &&
+          takeover.text.includes(ORCH_SESSION) &&
+          store.taskOwner(home, TASK) === heirSession,
+        `${tail(takeover.text, 200)} · owner ${store.taskOwner(home, TASK)}`,
+      );
     } finally {
       heir.stop();
     }
@@ -1265,9 +1606,11 @@ export async function runScenario({
     // goes from the owner, as it should.
     harness.assertRunning?.();
     const back = await mcp.tool('promptobus_mailbox', { claim: true });
-    check('step 12: the owner took the mailbox back — the claim is reversible',
+    check(
+      'step 12: the owner took the mailbox back — the claim is reversible',
       back.isError === false && store.taskOwner(home, TASK) === ORCH_SESSION,
-      `${tail(back.text, 200)} · owner ${store.taskOwner(home, TASK)}`);
+      `${tail(back.text, 200)} · owner ${store.taskOwner(home, TASK)}`,
+    );
     at(STEPS[11], Date.now() - t12);
 
     // --- step 13: done --------------------------------------------------------------
@@ -1276,7 +1619,7 @@ export async function runScenario({
     // default branch — until then cleanup lawfully will not touch the directory, and
     // «merged worktrees are swept» would have nothing to check.
     harness.assertRunning?.();
-    git(repoAbs, 'merge', '--no-ff', '-q', '-m', ': the worker\'s work is accepted', wf.branch);
+    git(repoAbs, 'merge', '--no-ff', '-q', '-m', ": the worker's work is accepted", wf.branch);
     const refs = [wp?.sessionRef, rp?.sessionRef].filter(Boolean);
     // Process numbers are taken BEFORE close: after a successful `stop` session records
     // disappear, and a verdict «no processes left» derived from the registry would be
@@ -1287,7 +1630,10 @@ export async function runScenario({
     // EACH is asked of its own harness, and liveness too: lineups have different
     // registries, and one list for both would give half empty — that is, it would
     // check teardown of one participant while calling itself a check of both.
-    const procs = [[wh, wp?.sessionRef], [rh, rp?.sessionRef]]
+    const procs = [
+      [wh, wp?.sessionRef],
+      [rh, rp?.sessionRef],
+    ]
       .filter(([, ref]) => !!ref)
       .flatMap(([h, ref]) => h.pidsOf([ref]).map((pid) => ({ h, pid })));
     const pids = procs.map((p) => p.pid);
@@ -1298,51 +1644,83 @@ export async function runScenario({
     // participant has a contact point, and mcp-config as a file on the store path —
     // only on a harness that reads it from there.
     const secretsWant = 2 + (wh.files ? 1 : 0) + (rh.files ? 1 : 0);
-    const secretsBefore = [[WORKER, wh], [REVIEWER, rh]]
-      .flatMap(([a, h]) => [store.wakeFile(home, TASK, a), ...(h.files ? [store.participantMcpPath(home, TASK, a)] : [])])
+    const secretsBefore = [
+      [WORKER, wh],
+      [REVIEWER, rh],
+    ]
+      .flatMap(([a, h]) => [
+        store.wakeFile(home, TASK, a),
+        ...(h.files ? [store.participantMcpPath(home, TASK, a)] : []),
+      ])
       .filter((f) => existsSync(f));
     const native = store.readTask(home, TASK).participants.filter((p) => p.harness === 'codex' && p.mode === 'managed');
-    const nativeStops = native.map((p) => runCli(['stop', store.addressOf(p), '--task', TASK], { cwd: ws, env: orchEnv }));
+    const nativeStops = native.map((p) =>
+      runCli(['stop', store.addressOf(p), '--task', TASK], { cwd: ws, env: orchEnv }),
+    );
     sessionNames = [WORKER, REVIEWER].map((addr) => participantOf(addr)?.metadata?.name ?? null);
-    const done = runCli([ 'done', '--task', TASK], { cwd: ws, env: orchEnv });
+    const done = runCli(['done', '--task', TASK], { cwd: ws, env: orchEnv });
     const remaining = refs.length - native.length;
-    check('step 13: confirmed native Stop precedes done, which names the remaining sessions it tears down',
-      nativeStops.every((r) => r.status === 0 && /thread .* stopped/.test(r.out))
-      && done.status === 0 && (remaining ? done.out.includes(`stopping participant sessions (${remaining})`) : /nothing to stop:/.test(done.out))
-      && /worker:e2e/.test(nativeStops.map((r) => r.out).join('\n') + done.out),
-      nativeStops.map((r) => tail(r.out)).join('\n') + '\n' + tail(done.out));
+    check(
+      'step 13: confirmed native Stop precedes done, which names the remaining sessions it tears down',
+      nativeStops.every((r) => r.status === 0 && /thread .* stopped/.test(r.out)) &&
+        done.status === 0 &&
+        (remaining
+          ? done.out.includes(`stopping participant sessions (${remaining})`)
+          : /nothing to stop:/.test(done.out)) &&
+        /worker:e2e/.test(nativeStops.map((r) => r.out).join('\n') + done.out),
+      nativeStops.map((r) => tail(r.out)).join('\n') + '\n' + tail(done.out),
+    );
     // With a short wait — the same race as the twin in the harness unit: stub
     // `claude stop` waits for the process to die itself, but no longer than its
     // ceiling, and the live one does not even promise that (review note).
     const dead = await waitFor(() => aliveNow().length === 0 || null, { timeoutMs: step });
-    check('step 13: no participant processes are left — not one',
+    check(
+      'step 13: no participant processes are left — not one',
       pids.length === refs.length && pids.length > 0 && dead === true,
-      `pids before teardown ${JSON.stringify(pids)} · still alive ${JSON.stringify(aliveNow())}`);
-    check('step 13: the merged worktree is removed together with its branch',
+      `pids before teardown ${JSON.stringify(pids)} · still alive ${JSON.stringify(aliveNow())}`,
+    );
+    check(
+      'step 13: the merged worktree is removed together with its branch',
       !existsSync(wf.worktree) && !out(git(repoAbs, 'branch', '--list', wf.branch)),
-      `${wf.worktree}: ${existsSync(wf.worktree)} · branch: ${out(git(repoAbs, 'branch', '--list', wf.branch))}`);
-    check('step 13: task secrets are removed — neither contact points nor mcp-configs',
-      secretsBefore.length === secretsWant
-      && !secretsBefore.some((f) => existsSync(f))
-      && !existsSync(store.wakeFile(home, TASK, store.ORCHESTRATOR)),
-      `had ${JSON.stringify(secretsBefore)} · left ${JSON.stringify(secretsBefore.filter((f) => existsSync(f)))}`);
+      `${wf.worktree}: ${existsSync(wf.worktree)} · branch: ${out(git(repoAbs, 'branch', '--list', wf.branch))}`,
+    );
+    check(
+      'step 13: task secrets are removed — neither contact points nor mcp-configs',
+      secretsBefore.length === secretsWant &&
+        !secretsBefore.some((f) => existsSync(f)) &&
+        !existsSync(store.wakeFile(home, TASK, store.ORCHESTRATOR)),
+      `had ${JSON.stringify(secretsBefore)} · left ${JSON.stringify(secretsBefore.filter((f) => existsSync(f)))}`,
+    );
     at(STEPS[12], Date.now() - t13);
 
     // --- step 14: done --older-than and warden exit ---------------------------------
     const t14 = Date.now();
     const gone = await waitFor(() => (store.liveWarden(home, TASK) ? null : true), { timeoutMs: step });
-    check('step 14: the warden exited on its own — the task is closed, there is nothing to watch',
+    check(
+      'step 14: the warden exited on its own — the task is closed, there is nothing to watch',
       gone === true && /warden exited/.test(store.tailWardenLog(home, TASK, 200).join('\n')),
-      store.tailWardenLog(home, TASK, 20).join('\n'));
-    const probe = runCli([ 'done', '--task', TASK, '--older-than', '0'], { cwd: ws, env: orchEnv });
-    check('step 14: done --older-than names the closed task and deletes nothing',
-      probe.status === 0 && probe.out.includes(TASK) && /Nothing deleted/.test(probe.out)
-      && existsSync(store.taskDir(home, TASK)), tail(probe.out));
-    const pruned = runCli([ 'done', '--task', TASK, '--older-than', '0', '--yes'], { cwd: ws, env: orchEnv });
-    check('step 14: done --older-than --yes removed the journal of the closed task',
-      pruned.status === 0 && !existsSync(store.taskDir(home, TASK)), tail(pruned.out));
-    check('step 14: the bus server wrote nothing stray onto the protocol channel',
-      mcp.strays.length === 0, JSON.stringify(mcp.strays.slice(0, 3)));
+      store.tailWardenLog(home, TASK, 20).join('\n'),
+    );
+    const probe = runCli(['done', '--task', TASK, '--older-than', '0'], { cwd: ws, env: orchEnv });
+    check(
+      'step 14: done --older-than names the closed task and deletes nothing',
+      probe.status === 0 &&
+        probe.out.includes(TASK) &&
+        /Nothing deleted/.test(probe.out) &&
+        existsSync(store.taskDir(home, TASK)),
+      tail(probe.out),
+    );
+    const pruned = runCli(['done', '--task', TASK, '--older-than', '0', '--yes'], { cwd: ws, env: orchEnv });
+    check(
+      'step 14: done --older-than --yes removed the journal of the closed task',
+      pruned.status === 0 && !existsSync(store.taskDir(home, TASK)),
+      tail(pruned.out),
+    );
+    check(
+      'step 14: the bus server wrote nothing stray onto the protocol channel',
+      mcp.strays.length === 0,
+      JSON.stringify(mcp.strays.slice(0, 3)),
+    );
     at(STEPS[13], Date.now() - t14);
   } finally {
     if (!harness.child) {
@@ -1352,8 +1730,15 @@ export async function runScenario({
     }
     await harness.cleanup();
   }
-  return { task: TASK, sessionNames, timings, totalMs: Date.now() - t0, postcards: inbox.seen, step7,
-    mechanism: { declared: PROMPTOBUS_BIN, reported: selfBin } };
+  return {
+    task: TASK,
+    sessionNames,
+    timings,
+    totalMs: Date.now() - t0,
+    postcards: inbox.seen,
+    step7,
+    mechanism: { declared: PROMPTOBUS_BIN, reported: selfBin },
+  };
 }
 
 function out(r) {
@@ -1418,7 +1803,11 @@ function readSelfBin(file) {
 // as `/var/…` and as `/private/var/…`, and the child-process ESM resolve returns the
 // resolved path.
 function real(p) {
-  try { return realpathSync(p); } catch { return path.resolve(p); }
+  try {
+    return realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
 }
 
 function samePath(a, b) {
@@ -1431,5 +1820,9 @@ function tail(text, n = 700) {
 }
 
 function readSafe(file) {
-  try { return tail(readFileSync(file, 'utf8')); } catch { return '(no warden log)'; }
+  try {
+    return tail(readFileSync(file, 'utf8'));
+  } catch {
+    return '(no warden log)';
+  }
 }

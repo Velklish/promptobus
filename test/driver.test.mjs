@@ -60,9 +60,13 @@ function rec(address, { harness = 'fake', mode, sessionRef = null, ...fields } =
 }
 
 const put = (task, address, fields) => engine.putParticipant(task, rec(address, fields));
-const send = (task, to, type, body) => engine.sendSync(task, {
-  from: bus.ORCHESTRATOR, to: [bus.addrDir(to)], type, body,
-});
+const send = (task, to, type, body) =>
+  engine.sendSync(task, {
+    from: bus.ORCHESTRATOR,
+    to: [bus.addrDir(to)],
+    type,
+    body,
+  });
 
 let seq = 0;
 function newTask(title = 'contract') {
@@ -75,13 +79,21 @@ function newTask(title = 'contract') {
 // Stand-in driver: capabilities are declared, operations count calls. `activate`
 // returns whatever was put in `reply` — that is how a refusal of one participant
 // is checked not to take the whole round with it.
-function fakeDriver(id, {
-  activation = 'push', spawn = true, attach = false, inspect = true, stop = false,
-  features = null,
-  reply = () => ({ ok: true }), view = () => ({ state: 'alive', busy: false, stall: null, id: null }),
-  omit = [],
-  knockChannel = 'socket',
-} = {}) {
+function fakeDriver(
+  id,
+  {
+    activation = 'push',
+    spawn = true,
+    attach = false,
+    inspect = true,
+    stop = false,
+    features = null,
+    reply = () => ({ ok: true }),
+    view = () => ({ state: 'alive', busy: false, stall: null, id: null }),
+    omit = [],
+    knockChannel = 'socket',
+  } = {},
+) {
   const calls = { spawn: [], attach: [], inspect: [], activate: [], stop: [] };
   const d = {
     id,
@@ -93,16 +105,32 @@ function fakeDriver(id, {
     options: { knockChannel },
     calls,
   };
-  if (!omit.includes('spawn')) d.spawn = async (ctx) => { calls.spawn.push(ctx); return { ok: true }; };
-  if (!omit.includes('attach')) d.attach = async (ctx) => { calls.attach.push(ctx); return { ok: true }; };
-  if (!omit.includes('inspect')) d.inspect = (ref) => { calls.inspect.push(ref); return view(ref); };
+  if (!omit.includes('spawn'))
+    d.spawn = async (ctx) => {
+      calls.spawn.push(ctx);
+      return { ok: true };
+    };
+  if (!omit.includes('attach'))
+    d.attach = async (ctx) => {
+      calls.attach.push(ctx);
+      return { ok: true };
+    };
+  if (!omit.includes('inspect'))
+    d.inspect = (ref) => {
+      calls.inspect.push(ref);
+      return view(ref);
+    };
   if (!omit.includes('activate')) {
     d.activate = async (target, notification) => {
       calls.activate.push({ target, notification });
       return reply(target, notification);
     };
   }
-  if (!omit.includes('stop')) d.stop = (ref) => { calls.stop.push(ref); return { ok: true, stopped: true, note: 'closed' }; };
+  if (!omit.includes('stop'))
+    d.stop = (ref) => {
+      calls.stop.push(ref);
+      return { ok: true, stopped: true, note: 'closed' };
+    };
   return d;
 }
 
@@ -201,24 +229,39 @@ test('the capabilities snapshot carries the new flags, and a former-edition reco
     features: { denyTools: true, mcpDenyTools: true, systemPrompt: false, sessionList: true, enter: false },
   });
   const registry = bus.createRegistry({ drivers: { fake: driver } });
-  const { meta } = bus.openParticipant(home, task,
-    rec('worker:a', { harness: 'fake', sessionRef: 'sess-a' }), registry);
+  const { meta } = bus.openParticipant(
+    home,
+    task,
+    rec('worker:a', { harness: 'fake', sessionRef: 'sess-a' }),
+    registry,
+  );
   const p = meta.participants.find((x) => bus.addressOf(x) === 'worker:a');
   assert.deepEqual(p.capabilities, {
-    spawn: true, attach: false, activation: 'push', inspect: true, stop: false,
-    denyTools: true, mcpDenyTools: true, systemPrompt: false, sessionList: true, enter: false,
+    spawn: true,
+    attach: false,
+    activation: 'push',
+    inspect: true,
+    stop: false,
+    denyTools: true,
+    mcpDenyTools: true,
+    systemPrompt: false,
+    sessionList: true,
+    enter: false,
   });
   // A record made BEFORE the contract extension must be accepted by the schema
   // as-is: such records sit in live journals, and were it to require the new
   // fields, a task of the previous release would stop reading entirely —
   // together with its participants, mailboxes, and the cleanup after it.
-  const { meta: old } = bus.openParticipant(home, task,
-    rec('worker:b', { harness: 'fake', sessionRef: 'sess-b' }), bus.createRegistry({
+  const { meta: old } = bus.openParticipant(
+    home,
+    task,
+    rec('worker:b', { harness: 'fake', sessionRef: 'sess-b' }),
+    bus.createRegistry({
       drivers: { fake: fakeDriver('fake') },
-    }));
+    }),
+  );
   const q = old.participants.find((x) => bus.addressOf(x) === 'worker:b');
-  assert.deepEqual(Object.keys(q.capabilities).sort(),
-    ['activation', 'attach', 'inspect', 'spawn', 'stop']);
+  assert.deepEqual(Object.keys(q.capabilities).sort(), ['activation', 'attach', 'inspect', 'spawn', 'stop']);
   // And such a journal is read whole, not "except this participant".
   assert.equal(engine.readTask(task).participants.length, old.participants.length);
 });
@@ -228,8 +271,12 @@ test('the capabilities snapshot carries the new flags, and a former-edition reco
 test('managed: the participant record carries harness, mode, ref, and the capabilities snapshot', () => {
   const task = newTask();
   const registry = bus.createRegistry({ drivers: { fake: fakeDriver('fake') } });
-  const { driver, meta } = bus.openParticipant(home, task,
-    rec('worker:a', { harness: 'fake', sessionRef: 'sess-a' }), registry);
+  const { driver, meta } = bus.openParticipant(
+    home,
+    task,
+    rec('worker:a', { harness: 'fake', sessionRef: 'sess-a' }),
+    registry,
+  );
   assert.equal(driver.id, 'fake');
   const p = meta.participants.find((x) => bus.addressOf(x) === 'worker:a');
   assert.equal(p.harness, 'fake');
@@ -241,12 +288,20 @@ test('managed: the participant record carries harness, mode, ref, and the capabi
 test('attached: the session attached itself, and its own capability is required', () => {
   const task = newTask();
   const pushOnly = bus.createRegistry({ drivers: { fake: fakeDriver('fake', { attach: false }) } });
-  const refused = thrown(() => bus.openParticipant(home, task,
-    rec('worker:a', { harness: 'fake', sessionRef: 'sess-a' }), pushOnly, { mode: 'attached' }));
+  const refused = thrown(() =>
+    bus.openParticipant(home, task, rec('worker:a', { harness: 'fake', sessionRef: 'sess-a' }), pushOnly, {
+      mode: 'attached',
+    }),
+  );
   assert.match(refused.msg, /cannot attach/);
   const withAttach = bus.createRegistry({ drivers: { fake: fakeDriver('fake', { attach: true }) } });
-  const { meta } = bus.openParticipant(home, task,
-    rec('worker:a', { harness: 'fake', sessionRef: 'sess-a' }), withAttach, { mode: 'attached' });
+  const { meta } = bus.openParticipant(
+    home,
+    task,
+    rec('worker:a', { harness: 'fake', sessionRef: 'sess-a' }),
+    withAttach,
+    { mode: 'attached' },
+  );
   assert.equal(meta.participants.find((x) => bus.addressOf(x) === 'worker:a').mode, 'attached');
 });
 
@@ -254,19 +309,26 @@ test('an unknown harness refuses BEFORE the participant write', () => {
   const task = newTask();
   const registry = bus.createRegistry({ drivers: { fake: fakeDriver('fake') } });
   const before = readFileSync(engine.taskFile(task), 'utf8');
-  const r = thrown(() => bus.openParticipant(home, task,
-    rec('worker:a', { harness: 'cursor', sessionRef: 'sess-a' }), registry));
+  const r = thrown(() =>
+    bus.openParticipant(home, task, rec('worker:a', { harness: 'cursor', sessionRef: 'sess-a' }), registry),
+  );
   assert.equal(r.name, 'GateError');
   assert.equal(readFileSync(engine.taskFile(task), 'utf8'), before, 'the task journal was not touched');
-  assert.equal(engine.readTask(task).participants.some((p) => bus.addressOf(p) === 'worker:a'), false);
+  assert.equal(
+    engine.readTask(task).participants.some((p) => bus.addressOf(p) === 'worker:a'),
+    false,
+  );
 });
 
 test('an undeclared capability refuses BEFORE the participant write', () => {
   const task = newTask();
   const registry = bus.createRegistry({ drivers: { fake: fakeDriver('fake', { spawn: false }) } });
   const before = readFileSync(engine.taskFile(task), 'utf8');
-  assert.match(thrown(() => bus.openParticipant(home, task,
-    rec('worker:a', { harness: 'fake', sessionRef: 'sess-a' }), registry)).msg, /cannot spawn/);
+  assert.match(
+    thrown(() => bus.openParticipant(home, task, rec('worker:a', { harness: 'fake', sessionRef: 'sess-a' }), registry))
+      .msg,
+    /cannot spawn/,
+  );
   assert.equal(readFileSync(engine.taskFile(task), 'utf8'), before, 'the task journal was not touched');
 });
 
@@ -274,8 +336,10 @@ test('a participant without a session reference refuses in the same order', () =
   const task = newTask();
   const registry = bus.createRegistry({ drivers: { fake: fakeDriver('fake') } });
   const before = readFileSync(engine.taskFile(task), 'utf8');
-  assert.match(thrown(() => bus.openParticipant(home, task,
-    rec('worker:a', { harness: 'fake' }), registry)).msg, /session reference/);
+  assert.match(
+    thrown(() => bus.openParticipant(home, task, rec('worker:a', { harness: 'fake' }), registry)).msg,
+    /session reference/,
+  );
   assert.equal(readFileSync(engine.taskFile(task), 'utf8'), before);
 });
 
@@ -302,7 +366,11 @@ test('stop only kills managed: attached refuses by mode, not by capability', asy
   // nothing to stop.
   assert.equal(bus.modeOf(rec(bus.ORCHESTRATOR)), null);
   assert.equal(bus.isManaged(rec(bus.ORCHESTRATOR)), false);
-  assert.equal((await bus.stopParticipant(managed, registry)).stopped, true, 'the "stopped" outcome is distinct from "nothing to stop"');
+  assert.equal(
+    (await bus.stopParticipant(managed, registry)).stopped,
+    true,
+    'the "stopped" outcome is distinct from "nothing to stop"',
+  );
 });
 
 test('an unfamiliar mode is not counted as managed — neither a case typo nor junk', async () => {
@@ -329,8 +397,9 @@ test('an unfamiliar mode is not counted as managed — neither a case typo nor j
 test('a driver without the stop capability refuses before the call, even for a managed participant', async () => {
   const driver = fakeDriver('fake', { stop: false, omit: ['stop'] });
   const registry = bus.createRegistry({ drivers: { fake: driver } });
-  const r = await rejected(() => bus.stopParticipant(
-    rec('worker:a', { harness: 'fake', mode: 'managed', sessionRef: 'sess-a' }), registry));
+  const r = await rejected(() =>
+    bus.stopParticipant(rec('worker:a', { harness: 'fake', mode: 'managed', sessionRef: 'sess-a' }), registry),
+  );
   assert.equal(r.name, 'GateError');
   assert.match(r.msg, /cannot stop/);
 });
@@ -340,9 +409,10 @@ test('a driver without the stop capability refuses before the call, even for a m
 test('the snapshot is assembled through the registry and keyed by participant address', () => {
   const task = newTask();
   const driver = fakeDriver('fake', {
-    view: (ref) => (ref === 'sess-b'
-      ? { state: 'stale', busy: false, stall: null, id: 'id-b' }
-      : { state: 'alive', busy: true, stall: null, id: 'id-a', note: 'busy' }),
+    view: (ref) =>
+      ref === 'sess-b'
+        ? { state: 'stale', busy: false, stall: null, id: 'id-b' }
+        : { state: 'alive', busy: true, stall: null, id: 'id-a', note: 'busy' },
   });
   const registry = bus.createRegistry({ drivers: { fake: driver }, fallback: 'fake' });
   put(task, 'worker:a', { harness: 'fake', sessionRef: 'sess-a' });
@@ -384,7 +454,13 @@ test('a foreign harness does not bring the snapshot down, it gives that particip
   const snap = bus.snapshotSessions(ps, registry);
   assert.equal(snap['worker:a'].state, 'unknown', 'the snapshot assembled, it did not throw');
   assert.equal(snap['worker:b'].state, 'alive');
-  assert.equal(bus.liveParticipant(ps.find((p) => bus.addressOf(p) === 'worker:a'), snap), 'unknown');
+  assert.equal(
+    bus.liveParticipant(
+      ps.find((p) => bus.addressOf(p) === 'worker:a'),
+      snap,
+    ),
+    'unknown',
+  );
   // The unknown is not stopped and is not reported.
   assert.ok(bus.liveWatched(home, task, snap).includes('worker:a'));
   assert.deepEqual(bus.blockedParticipants(home, task, ps, snap), []);
@@ -413,7 +489,11 @@ test('a driver without inspect is also unknown: a live session is not given out 
 test('a GateError stays on its participant as unknown while the snapshot walks on', () => {
   const task = newTask();
   const refusal = 'no state home for fake: set PROMPTOBUS_FAKE_HOME, or answer harnessStateHome';
-  const refusing = fakeDriver('fake', { view: () => { throw new bus.GateError(refusal); } });
+  const refusing = fakeDriver('fake', {
+    view: () => {
+      throw new bus.GateError(refusal);
+    },
+  });
   const healthy = fakeDriver('healthy');
   const registry = bus.createRegistry({ drivers: { fake: refusing, healthy } });
   put(task, 'worker:a', { harness: 'fake', sessionRef: 'sess-a' });
@@ -431,7 +511,11 @@ test('a GateError stays on its participant as unknown while the snapshot walks o
 
 test('a non-GateError stays reasonless and does not stop the snapshot walk', () => {
   const task = newTask();
-  const failing = fakeDriver('failing', { view: () => { throw new Error('driver failed'); } });
+  const failing = fakeDriver('failing', {
+    view: () => {
+      throw new Error('driver failed');
+    },
+  });
   const healthy = fakeDriver('healthy');
   const registry = bus.createRegistry({ drivers: { failing, healthy } });
   put(task, 'worker:a', { harness: 'failing', sessionRef: 'sess-a' });
@@ -452,9 +536,14 @@ test('status names a registry refusal and keeps the reasonless unknown sentence'
   const homeForStatus = store.promptobusHome(root, host);
   const task = 'status-t20260909-450001';
   store.createTask(homeForStatus, { id: task, title: 'registry refusal', owner: 'pb45-status-owner' });
-  store.upsertParticipant(homeForStatus, task, store.participantRecord('worker:cursor', {
-    harness: 'cursor', name: 'cursor-status-session',
-  }));
+  store.upsertParticipant(
+    homeForStatus,
+    task,
+    store.participantRecord('worker:cursor', {
+      harness: 'cursor',
+      name: 'cursor-status-session',
+    }),
+  );
 
   const before = process.env.PROMPTOBUS_CURSOR_HOME;
   delete process.env.PROMPTOBUS_CURSOR_HOME;
@@ -466,13 +555,18 @@ test('status names a registry refusal and keeps the reasonless unknown sentence'
     assert.match(refused, /harnessStateHome/);
     assert.doesNotMatch(refused, /there is nobody to ask about it/);
 
-    const reasonless = capture(() => status(host, {
-      task,
-      sessions: {
-        'worker:cursor': { state: 'unknown', busy: false, stall: null, id: null },
-      },
-    }));
-    assert.match(reasonless, /session state "cursor-status-session" is unknown: harness "cursor" — there is nobody to ask about it/);
+    const reasonless = capture(() =>
+      status(host, {
+        task,
+        sessions: {
+          'worker:cursor': { state: 'unknown', busy: false, stall: null, id: null },
+        },
+      }),
+    );
+    assert.match(
+      reasonless,
+      /session state "cursor-status-session" is unknown: harness "cursor" — there is nobody to ask about it/,
+    );
   } finally {
     if (before === undefined) delete process.env.PROMPTOBUS_CURSOR_HOME;
     else process.env.PROMPTOBUS_CURSOR_HOME = before;
@@ -538,7 +632,10 @@ test('a push-driver wakes the addressee of the unread, and the notification carr
     assert.ok(n.messages[0].id, 'the excerpt has an id — the repeat cutoff goes by it');
   });
   await t.test('the round event is named', () => {
-    assert.ok(r.events.some((e) => /notification worker:a/.test(e)), r.events.join('\n'));
+    assert.ok(
+      r.events.some((e) => /notification worker:a/.test(e)),
+      r.events.join('\n'),
+    );
   });
 });
 
@@ -565,15 +662,23 @@ test('an unreadable inbox ref is named in the postcard and clears on a later gla
   const firstPostcard = previewBlock(first.messages);
   assert.ok(firstPostcard.includes('EACCES'), firstPostcard);
   assert.ok(firstPostcard.includes(refusedRef), firstPostcard);
-  assert.ok(/— task from orchestrator · \S+: text 18 characters — fetch the mailbox/.test(firstPostcard), firstPostcard);
+  assert.ok(
+    /— task from orchestrator · \S+: text 18 characters — fetch the mailbox/.test(firstPostcard),
+    firstPostcard,
+  );
   assert.ok(!firstPostcard.includes('the second message'), firstPostcard);
-  assert.ok(first.messages.some((message) => message.type === 'mailbox-broken' && message.ts), firstPostcard);
-  assert.ok(firstRound.events.some((event) => event.includes(`EACCES ${refusedRef}`)), firstRound.events.join('\n'));
+  assert.ok(
+    first.messages.some((message) => message.type === 'mailbox-broken' && message.ts),
+    firstPostcard,
+  );
+  assert.ok(
+    firstRound.events.some((event) => event.includes(`EACCES ${refusedRef}`)),
+    firstRound.events.join('\n'),
+  );
   const firstStatus = capture(() => status(path.dirname(home), { task, sessions: {} }));
   // Picked by the whole address, and a miss falls to '' so it reddens: the whole output
   // carries the participant line anyway, so a fallback to it would assert nothing.
-  const firstStatusLine = firstStatus.split('\n')
-    .find((line) => line.trimStart().startsWith('worker:a \u00b7')) ?? '';
+  const firstStatusLine = firstStatus.split('\n').find((line) => line.trimStart().startsWith('worker:a \u00b7')) ?? '';
   assert.ok(firstStatusLine.includes(`unreadable refs: EACCES ${refusedRef}`), firstStatus);
 
   refuse = false;
@@ -586,8 +691,8 @@ test('an unreadable inbox ref is named in the postcard and clears on a later gla
   const second = driver.calls.activate[1].notification;
   assert.ok(second.messages.some((message) => message.body === 'the first message'));
   const secondStatus = capture(() => status(path.dirname(home), { task, sessions: {} }));
-  const secondStatusLine = secondStatus.split('\n')
-    .find((line) => line.trimStart().startsWith('worker:a \u00b7')) ?? '';
+  const secondStatusLine =
+    secondStatus.split('\n').find((line) => line.trimStart().startsWith('worker:a \u00b7')) ?? '';
   // A miss would make the negative check vacuously true, so the line is required first.
   assert.ok(secondStatusLine, secondStatus);
   assert.ok(!secondStatusLine.includes('unreadable refs:'), secondStatus);
@@ -612,12 +717,19 @@ test('a malformed inbox ref is named in the postcard and stays in the mailbox', 
   assert.ok(!postcard.includes('the intact message'), postcard);
   assert.ok(postcard.includes('schema-invalid'), postcard);
   assert.ok(postcard.includes(malformedRef), postcard);
-  assert.ok(note.messages.some((message) => message.type === 'mailbox-broken'
-    && message.body === `unreadable ref ${malformedRef}: schema-invalid`), postcard);
-  assert.ok(round.events.some((event) => event.includes(`schema-invalid ${malformedRef}`)), round.events.join('\n'));
+  assert.ok(
+    note.messages.some(
+      (message) =>
+        message.type === 'mailbox-broken' && message.body === `unreadable ref ${malformedRef}: schema-invalid`,
+    ),
+    postcard,
+  );
+  assert.ok(
+    round.events.some((event) => event.includes(`schema-invalid ${malformedRef}`)),
+    round.events.join('\n'),
+  );
   const statusText = capture(() => status(path.dirname(home), { task, sessions: {} }));
-  const statusLine = statusText.split('\n')
-    .find((line) => line.trimStart().startsWith('worker:a \u00b7')) ?? '';
+  const statusLine = statusText.split('\n').find((line) => line.trimStart().startsWith('worker:a \u00b7')) ?? '';
   assert.ok(statusLine.includes(`unreadable refs: schema-invalid ${malformedRef}`), statusText);
   assert.ok(existsSync(path.join(box, malformedRef)), 'the glance does not move the ref');
 
@@ -635,7 +747,10 @@ test('a malformed inbox ref is named in the postcard and stays in the mailbox', 
   assert.deepEqual(bus.readHealth(home, task)['worker:a'].coveredUnread, covered);
 
   const read = store.readInbox(home, task, 'worker:a');
-  assert.ok(read.broken.some((line) => line.includes(malformedRef)), read.broken.join('\n'));
+  assert.ok(
+    read.broken.some((line) => line.includes(malformedRef)),
+    read.broken.join('\n'),
+  );
   assert.ok(!existsSync(path.join(box, malformedRef)));
   assert.ok(existsSync(path.join(store.brokenDir(home, task, 'worker:a'), malformedRef)));
   await bus.supervisorRound(home, task, {
@@ -643,8 +758,7 @@ test('a malformed inbox ref is named in the postcard and stays in the mailbox', 
     now: triedAt + bus.KNOCK_RETRY_SEC * 1000 + 2,
   });
   const cleared = capture(() => status(path.dirname(home), { task, sessions: {} }));
-  const clearedLine = cleared.split('\n')
-    .find((line) => line.trimStart().startsWith('worker:a \u00b7')) ?? '';
+  const clearedLine = cleared.split('\n').find((line) => line.trimStart().startsWith('worker:a \u00b7')) ?? '';
   assert.ok(clearedLine, cleared);
   assert.ok(!clearedLine.includes('unreadable refs:'), cleared);
 });
@@ -666,7 +780,10 @@ test('a pull-driver does not wake at all, but its unread is visible', async () =
   // push: the channel has nothing to do with it.
   const late = Date.now() + (bus.SILENCE_SEC + 60) * 1000;
   const r = await bus.supervisorRound(home, task, { registry, now: late });
-  assert.ok(r.events.some((e) => /SILENT worker:a/.test(e)), r.events.join('\n'));
+  assert.ok(
+    r.events.some((e) => /SILENT worker:a/.test(e)),
+    r.events.join('\n'),
+  );
 });
 
 test('an activation refusal of one participant does not block the others', async (t) => {
@@ -678,7 +795,10 @@ test('an activation refusal of one participant does not block the others', async
     },
   });
   const registry = bus.createRegistry({ drivers: { fake: driver }, fallback: 'fake' });
-  for (const [addr, ref] of [['worker:a', 'sess-a'], ['worker:b', 'sess-b']]) {
+  for (const [addr, ref] of [
+    ['worker:a', 'sess-a'],
+    ['worker:b', 'sess-b'],
+  ]) {
     put(task, addr, { harness: 'fake', sessionRef: ref });
     bus.writeWake(home, task, addr, { socket: path.join(SB, `${ref}.sock`) });
     send(task, addr, 'task', `for ${addr}`);
@@ -698,8 +818,10 @@ test('an activation refusal of one participant does not block the others', async
     assert.equal(h['worker:b'].knocks, 1);
     // The refusal journal for channel `socket` is still the word "socket" —
     // the Claude Code form.
-    assert.ok(r.events.some((e) => /socket did not accept the notification \(channel severed\)/.test(e)),
-      r.events.join('\n'));
+    assert.ok(
+      r.events.some((e) => /socket did not accept the notification \(channel severed\)/.test(e)),
+      r.events.join('\n'),
+    );
   });
 });
 
@@ -712,7 +834,10 @@ test('a successful knock writes the driver knockChannel, not the socket literal'
   });
   put(task, 'worker:a', { harness: 'cursor-like', sessionRef: 'sess-a' });
   put(task, 'worker:b', { harness: 'codex-like', sessionRef: 'sess-b' });
-  for (const [addr, name] of [['worker:a', 'a'], ['worker:b', 'b']]) {
+  for (const [addr, name] of [
+    ['worker:a', 'a'],
+    ['worker:b', 'b'],
+  ]) {
     bus.writeWake(home, task, addr, { socket: path.join(SB, `${name}.sock`) });
     send(task, addr, 'task', `for ${addr}`);
   }
@@ -737,7 +862,10 @@ test('a failed knock writes the driver knockChannel, not the socket literal', as
   });
   put(task, 'worker:a', { harness: 'cursor-like', sessionRef: 'sess-a' });
   put(task, 'worker:b', { harness: 'codex-like', sessionRef: 'sess-b' });
-  for (const [addr, name] of [['worker:a', 'a'], ['worker:b', 'b']]) {
+  for (const [addr, name] of [
+    ['worker:a', 'a'],
+    ['worker:b', 'b'],
+  ]) {
     bus.writeWake(home, task, addr, { socket: path.join(SB, `${name}.sock`) });
     send(task, addr, 'task', `for ${addr}`);
   }
@@ -745,10 +873,14 @@ test('a failed knock writes the driver knockChannel, not the socket literal', as
   const h = bus.readHealth(home, task);
   assert.equal(h['worker:a'].channel, 'self-wake');
   assert.equal(h['worker:b'].channel, 'self-wake');
-  assert.ok(r.events.some((e) => /worker:a: inject did not accept the notification \(channel severed\)/.test(e)),
-    r.events.join('\n'));
-  assert.ok(r.events.some((e) => /worker:b: rpc did not accept the notification \(holder gone\)/.test(e)),
-    r.events.join('\n'));
+  assert.ok(
+    r.events.some((e) => /worker:a: inject did not accept the notification \(channel severed\)/.test(e)),
+    r.events.join('\n'),
+  );
+  assert.ok(
+    r.events.some((e) => /worker:b: rpc did not accept the notification \(holder gone\)/.test(e)),
+    r.events.join('\n'),
+  );
   assert.ok(!r.events.some((e) => /socket did not accept/.test(e)), r.events.join('\n'));
 });
 
@@ -768,7 +900,10 @@ test('a participant with an unknown harness does not take the round, it stays a 
   const h = bus.readHealth(home, task);
   assert.equal(h['worker:a'].channel, 'no-driver');
   assert.match(String(h['worker:a'].knockError), /«cursor» is unknown/);
-  assert.ok(r.events.some((e) => /nothing to wake with worker:a/.test(e)), r.events.join('\n'));
+  assert.ok(
+    r.events.some((e) => /nothing to wake with worker:a/.test(e)),
+    r.events.join('\n'),
+  );
 });
 
 // --- state survives process death ------------------------------------
@@ -799,23 +934,33 @@ test('the warden fell and came back — the state is in place, there is no secon
   // Past the coalescing window: under it the new message waits for the take instead.
   const secondMessage = send(task, 'worker:a', 'status', 'second').message;
   const third = fakeDriver('fake');
-  await bus.supervisorRound(home, task, { registry: registry(third), now: Date.now() + bus.KNOCK_COALESCE_SEC * 1000 + 1000 });
+  await bus.supervisorRound(home, task, {
+    registry: registry(third),
+    now: Date.now() + bus.KNOCK_COALESCE_SEC * 1000 + 1000,
+  });
   await t.test('unread coverage survived too: the notification has only the new identity', () => {
     assert.equal(third.calls.activate.length, 1);
     const msgs = third.calls.activate[0].notification.messages;
     assert.equal(msgs.length, 1);
     assert.equal(msgs[0].body, 'second');
     assert.equal(msgs[0].id, secondMessage.id);
-    assert.ok(!covered.some(key => key[2] === secondMessage.id), 'the new identity was not covered by the previous knock');
-    assert.deepEqual(bus.readHealth(home, task)['worker:a'].coveredUnread,
-      [[task, 'worker-a', firstMessage.id], [task, 'worker-a', secondMessage.id]]);
+    assert.ok(
+      !covered.some((key) => key[2] === secondMessage.id),
+      'the new identity was not covered by the previous knock',
+    );
+    assert.deepEqual(bus.readHealth(home, task)['worker:a'].coveredUnread, [
+      [task, 'worker-a', firstMessage.id],
+      [task, 'worker-a', secondMessage.id],
+    ]);
   });
 });
 
 test('a stall is written to the journal and does not activate the owner', async (t) => {
   const task = newTask();
   const stall = { state: 'alive', busy: false, stall: { kind: 'permission', reason: 'permission prompt' }, id: 'id-a' };
-  const driver = fakeDriver('fake', { view: (ref) => (ref === 'sess-a' ? stall : { state: 'alive', busy: false, stall: null, id: null }) });
+  const driver = fakeDriver('fake', {
+    view: (ref) => (ref === 'sess-a' ? stall : { state: 'alive', busy: false, stall: null, id: null }),
+  });
   const registry = bus.createRegistry({ drivers: { fake: driver }, fallback: 'fake' });
   put(task, 'worker:a', { harness: 'fake', sessionRef: 'sess-a', started: '2020-01-01T00:00:00.000Z' });
   put(task, bus.ORCHESTRATOR, { harness: 'fake', sessionRef: 'sess-o' });
@@ -843,9 +988,10 @@ test('without a contact point the mark is set at once — there is nothing to de
   const task = newTask();
   const driver = fakeDriver('fake', {
     reply: () => ({ ok: false, error: 'socket did not reply' }),
-    view: (ref) => (ref === 'sess-a'
-      ? { state: 'alive', busy: false, stall: { kind: 'permission', reason: 'permission prompt' }, id: 'id-a' }
-      : { state: 'alive', busy: false, stall: null, id: null }),
+    view: (ref) =>
+      ref === 'sess-a'
+        ? { state: 'alive', busy: false, stall: { kind: 'permission', reason: 'permission prompt' }, id: 'id-a' }
+        : { state: 'alive', busy: false, stall: null, id: null },
   });
   const registry = bus.createRegistry({ drivers: { fake: driver }, fallback: 'fake' });
   put(task, 'worker:a', { harness: 'fake', sessionRef: 'sess-a', started: '2020-01-01T00:00:00.000Z' });
@@ -863,9 +1009,10 @@ test('a pull-driver on the owner address: the stall is also without activate', a
   const task = newTask();
   const driver = fakeDriver('fake', {
     activation: 'pull',
-    view: (ref) => (ref === 'sess-a'
-      ? { state: 'alive', busy: false, stall: { kind: 'permission', reason: 'permission prompt' }, id: 'id-a' }
-      : { state: 'alive', busy: false, stall: null, id: null }),
+    view: (ref) =>
+      ref === 'sess-a'
+        ? { state: 'alive', busy: false, stall: { kind: 'permission', reason: 'permission prompt' }, id: 'id-a' }
+        : { state: 'alive', busy: false, stall: null, id: null },
   });
   const registry = bus.createRegistry({ drivers: { fake: driver }, fallback: 'fake' });
   put(task, 'worker:a', { harness: 'fake', sessionRef: 'sess-a', started: '2020-01-01T00:00:00.000Z' });

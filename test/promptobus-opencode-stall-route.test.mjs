@@ -17,9 +17,16 @@ const task = 'stall-t20261013-100000';
 const address = 'worker:audit';
 const id = 'ses_audit';
 store.createTask(home, { id: task, title: 'OpenCode stall recovery', owner: 'owner-stall' });
-store.upsertParticipant(home, task, store.participantRecord(address, {
-  harness: 'opencode', name: 'opencode-audit', session: id, sessionId: id,
-}));
+store.upsertParticipant(
+  home,
+  task,
+  store.participantRecord(address, {
+    harness: 'opencode',
+    name: 'opencode-audit',
+    session: id,
+    sessionId: id,
+  }),
+);
 const participants = store.readTask(home, task).participants;
 const stalled = { harness: 'opencode', kind: 'unknown', address, id, reason: 'the turn ended' };
 
@@ -49,8 +56,9 @@ test('OpenCode stale dispatcher instructs a relift rather than waking a dead hol
 });
 
 test('OpenCode status renders a stalled session and its recovery instructions', () => {
-  const sessions = { [address]: { state: 'alive', busy: false, id,
-    stall: { kind: 'unknown', reason: 'the turn ended' } } };
+  const sessions = {
+    [address]: { state: 'alive', busy: false, id, stall: { kind: 'unknown', reason: 'the turn ended' } },
+  };
   const output = capture(() => status(host, { task, sessions }));
   assert.match(output, /worker:audit/);
   assert.match(output, /STALLED: the turn ended/);

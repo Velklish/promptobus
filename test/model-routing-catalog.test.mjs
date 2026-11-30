@@ -31,12 +31,25 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import { GateError } from '../dist/index.js';
 import * as cacheRouting from '../lib/model-routing/cache.js';
 import {
-  CATALOG_FILE, DEFAULT_POLICY, DEFAULTS, STALE_RATING_DAYS,
-  loadCatalog, mergeRouting, readLayers, rulesFor, rulesForRole, rulesLabel,
+  CATALOG_FILE,
+  DEFAULT_POLICY,
+  DEFAULTS,
+  STALE_RATING_DAYS,
+  loadCatalog,
+  mergeRouting,
+  readLayers,
+  rulesFor,
+  rulesForRole,
+  rulesLabel,
 } from '../lib/model-routing/catalog.js';
 import * as catalogRouting from '../lib/model-routing/catalog.js';
 import {
-  checkCatalogShape, checkOverlayShape, effortLevelsOf, knownHarnesses, validate, validateLayers,
+  checkCatalogShape,
+  checkOverlayShape,
+  effortLevelsOf,
+  knownHarnesses,
+  validate,
+  validateLayers,
 } from '../lib/model-routing/validate.js';
 import * as validateRouting from '../lib/model-routing/validate.js';
 import { MODEL_ALIASES, MODEL_IDS, MODEL_SCOPE_IDS } from '../lib/driver-claude.js';
@@ -114,8 +127,7 @@ test('the Codex GPT-5.6 and GPT-5.5 families rate every listed effort', () => {
     'gpt-5.5': ['low', 'medium', 'high', 'xhigh'],
   };
   for (const [model, expected] of Object.entries(ladders)) {
-    const actual = CATALOG.tuples.filter((t) => t.harness === 'codex' && t.model === model)
-      .map((t) => t.effort);
+    const actual = CATALOG.tuples.filter((t) => t.harness === 'codex' && t.model === model).map((t) => t.effort);
     assert.deepEqual(actual.sort(), [...expected].sort(), model);
   }
 });
@@ -124,8 +136,11 @@ test('ROADMAP catalog figures match shipped routing defaults', () => {
   const roadmap = readFileSync(path.join(ROOT, 'docs', 'ROADMAP.md'), 'utf8');
   const tupleCount = roadmap.match(/`models\/catalog\.json`[^\n.;]*?\b(\d+) rated tuples\b/);
   assert.ok(tupleCount, 'docs/ROADMAP.md rated tuple count statement not found');
-  assert.equal(Number(tupleCount[1]), CATALOG.tuples.length,
-    'docs/ROADMAP.md rated tuple count must match models/catalog.json');
+  assert.equal(
+    Number(tupleCount[1]),
+    CATALOG.tuples.length,
+    'docs/ROADMAP.md rated tuple count must match models/catalog.json',
+  );
 
   const floors = roadmap.match(/`qualityFloor: \{ worker: (\d+), reviewer: (\d+), approver: (\d+) \}`/);
   assert.ok(floors, 'docs/ROADMAP.md qualityFloor statement not found');
@@ -156,8 +171,9 @@ test('the entitled Haiku inventory is rated while refused Mythos stays out', () 
   assert.equal(MODEL_IDS.includes('claude-mythos-5-1'), false);
   assert.ok(MODEL_ALIASES.includes('haiku'));
   assert.deepEqual(MODEL_SCOPE_IDS.haiku, ['claude-haiku-4-5']);
-  const haiku = CATALOG.tuples.find((tuple) =>
-    tuple.harness === 'claude' && tuple.model === 'claude-haiku-4-5' && tuple.effort === 'xhigh');
+  const haiku = CATALOG.tuples.find(
+    (tuple) => tuple.harness === 'claude' && tuple.model === 'claude-haiku-4-5' && tuple.effort === 'xhigh',
+  );
   assert.ok(haiku, 'the startable Haiku model has no xhigh catalog row');
   assert.deepEqual(haiku.ratings, { quality: 4, speed: 2, quotaCost: 1 });
   assert.deepEqual(haiku.roles, ['worker']);
@@ -168,11 +184,15 @@ test('every shipped tuple names a harness this CLI drives and an effort that dri
   // connects them, so a driver that renames a level, or a catalog written
   // against a harness the registry does not hold, is unroutable in silence.
   for (const tuple of CATALOG.tuples) {
-    assert.ok(knownHarnesses().includes(tuple.harness),
-      `${tuple.id}: harness ${tuple.harness} is not in the driver registry`);
+    assert.ok(
+      knownHarnesses().includes(tuple.harness),
+      `${tuple.id}: harness ${tuple.harness} is not in the driver registry`,
+    );
     if (tuple.effort === null) continue;
-    assert.ok(effortLevelsOf(tuple.harness).includes(tuple.effort),
-      `${tuple.id}: effort ${tuple.effort} is not in the ${tuple.harness} EFFORT_LEVELS`);
+    assert.ok(
+      effortLevelsOf(tuple.harness).includes(tuple.effort),
+      `${tuple.id}: effort ${tuple.effort} is not in the ${tuple.harness} EFFORT_LEVELS`,
+    );
   }
 });
 
@@ -196,17 +216,21 @@ test('every Cursor model id appears verbatim in the listing the binary printed',
   // "Claude Opus 5 1M Thinking" with no level word, while `gpt-5.6-sol-high` is
   // displayed as "GPT-5.6 Sol 1M High". A row copied from a display name would
   // be wrong in the first case and right in the second.
-  const ids = new Set(readFileSync(CURSOR_LISTING, 'utf8')
-    .split('\n')
-    .map((line) => line.split(' - ')[0].trim())
-    .filter(Boolean));
+  const ids = new Set(
+    readFileSync(CURSOR_LISTING, 'utf8')
+      .split('\n')
+      .map((line) => line.split(' - ')[0].trim())
+      .filter(Boolean),
+  );
   assert.ok(ids.size > 100, `the captured listing has only ${ids.size} ids — it did not parse`);
 
   const cursorTuples = CATALOG.tuples.filter((t) => t.harness === 'cursor');
   assert.ok(cursorTuples.length, 'no Cursor tuple to check');
   for (const tuple of cursorTuples) {
-    assert.ok(ids.has(tuple.model),
-      `${tuple.id}: model "${tuple.model}" is not an id in ${path.relative(ROOT, CURSOR_LISTING)}`);
+    assert.ok(
+      ids.has(tuple.model),
+      `${tuple.id}: model "${tuple.model}" is not an id in ${path.relative(ROOT, CURSOR_LISTING)}`,
+    );
   }
 });
 
@@ -230,10 +254,14 @@ test('every Claude model id is one the driver reports, and no Claude row names a
   const claudeTuples = CATALOG.tuples.filter((t) => t.harness === 'claude');
   assert.ok(claudeTuples.length, 'no Claude tuple to check');
   for (const tuple of claudeTuples) {
-    assert.ok(!MODEL_ALIASES.includes(tuple.model),
-      `${tuple.id}: model "${tuple.model}" is an alias, and an alias re-points under the rating`);
-    assert.ok(accepted.has(tuple.model),
-      `${tuple.id}: model "${tuple.model}" is not one of MODEL_IDS in lib/driver-claude.js (${[...accepted].join(', ')})`);
+    assert.ok(
+      !MODEL_ALIASES.includes(tuple.model),
+      `${tuple.id}: model "${tuple.model}" is an alias, and an alias re-points under the rating`,
+    );
+    assert.ok(
+      accepted.has(tuple.model),
+      `${tuple.id}: model "${tuple.model}" is not one of MODEL_IDS in lib/driver-claude.js (${[...accepted].join(', ')})`,
+    );
   }
 });
 
@@ -246,20 +274,29 @@ test('every rating of every shipped row has a source, an interpolation, or a sta
   // `speed`, and the honest catalog says which is which.
   const RATINGS = ['quality', 'speed', 'quotaCost'];
   for (const tuple of CATALOG.tuples) {
-    assert.equal(typeof tuple.evidence, 'object',
-      `${tuple.id}: PB-29 rows carry the cited form of evidence, not the v1 string`);
+    assert.equal(
+      typeof tuple.evidence,
+      'object',
+      `${tuple.id}: PB-29 rows carry the cited form of evidence, not the v1 string`,
+    );
     if (tuple.evidence.interpolatedFrom) {
-      assert.ok(CATALOG.tuples.some((t) => t.id === tuple.evidence.interpolatedFrom),
-        `${tuple.id}: interpolated from "${tuple.evidence.interpolatedFrom}", which is not a tuple`);
+      assert.ok(
+        CATALOG.tuples.some((t) => t.id === tuple.evidence.interpolatedFrom),
+        `${tuple.id}: interpolated from "${tuple.evidence.interpolatedFrom}", which is not a tuple`,
+      );
       continue;
     }
     const cited = new Set((tuple.evidence.sources ?? []).map((c) => c.rating));
     const supposed = new Set(tuple.evidence.hypothesis ?? []);
     for (const rating of RATINGS) {
-      assert.ok(cited.has(rating) || supposed.has(rating),
-        `${tuple.id}: "${rating}" is rated ${tuple.ratings[rating]} with neither a source nor a stated hypothesis`);
-      assert.ok(!(cited.has(rating) && supposed.has(rating)),
-        `${tuple.id}: "${rating}" is both cited and called a hypothesis`);
+      assert.ok(
+        cited.has(rating) || supposed.has(rating),
+        `${tuple.id}: "${rating}" is rated ${tuple.ratings[rating]} with neither a source nor a stated hypothesis`,
+      );
+      assert.ok(
+        !(cited.has(rating) && supposed.has(rating)),
+        `${tuple.id}: "${rating}" is both cited and called a hypothesis`,
+      );
     }
     for (const citation of tuple.evidence.sources ?? []) {
       assert.match(citation.date, /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/, `${tuple.id}: citation date`);
@@ -279,10 +316,11 @@ test('validate refuses a rated row whose rating has nothing behind it', () => {
   // A base row that no rung hangs off: the third way out below turns this row
   // into an interpolated one, and doing that to a row with dependents would
   // make THEM chains and report a different fault than the one under test.
-  const row = base.tuples.find((t) => !t.evidence.interpolatedFrom
-    && !base.tuples.some((other) => other.evidence.interpolatedFrom === t.id));
+  const row = base.tuples.find(
+    (t) => !t.evidence.interpolatedFrom && !base.tuples.some((other) => other.evidence.interpolatedFrom === t.id),
+  );
   assert.ok(row, 'the catalog has no standalone base row to drive this check with');
-  row.evidence = { text: 'rated from the model\'s own marketing copy' };
+  row.evidence = { text: "rated from the model's own marketing copy" };
   const verdict = validateLayers({ canonical: canonicalLayer(base) });
   assert.equal(verdict.ok, false);
   assert.equal(verdict.errors.length, 3, 'one error per unsupported rating');
@@ -296,7 +334,13 @@ test('validate refuses a rated row whose rating has nothing behind it', () => {
     {
       text: 'cited',
       sources: ['quality', 'speed', 'quotaCost'].map((rating) => ({
-        rating, basis: 'b', version: 'v', agentHarness: 'h', figure: 'f', url: 'https://example.invalid', date: '2026-09-06',
+        rating,
+        basis: 'b',
+        version: 'v',
+        agentHarness: 'h',
+        figure: 'f',
+        url: 'https://example.invalid',
+        date: '2026-09-06',
       })),
     },
     { text: 'no figure is published for this exact model', hypothesis: ['quality', 'speed', 'quotaCost'] },
@@ -309,8 +353,11 @@ test('validate refuses a rated row whose rating has nothing behind it', () => {
   ]) {
     const doc = clone(base);
     doc.tuples.find((t) => t.id === row.id).evidence = evidence;
-    assert.deepEqual(validateLayers({ canonical: canonicalLayer(doc) }).errors, [],
-      `this evidence should account for every rating: ${JSON.stringify(evidence).slice(0, 60)}`);
+    assert.deepEqual(
+      validateLayers({ canonical: canonicalLayer(doc) }).errors,
+      [],
+      `this evidence should account for every rating: ${JSON.stringify(evidence).slice(0, 60)}`,
+    );
   }
 });
 
@@ -323,8 +370,10 @@ test('validate refuses an interpolated row whose base tuple is not in the catalo
   row.evidence = { ...row.evidence, interpolatedFrom: 'no-such-tuple' };
   const verdict = validateLayers({ canonical: canonicalLayer(base) });
   assert.equal(verdict.ok, false);
-  assert.ok(verdict.errors.some((e) => e.at === `tuples.${row.id}.evidence.interpolatedFrom`),
-    'the missing base row should be named');
+  assert.ok(
+    verdict.errors.some((e) => e.at === `tuples.${row.id}.evidence.interpolatedFrom`),
+    'the missing base row should be named',
+  );
 });
 
 test('an interpolated row is exactly what the ADR-005 arithmetic makes of its base row', () => {
@@ -359,7 +408,10 @@ test('an interpolated row is exactly what the ADR-005 arithmetic makes of its ba
   const familyLadder = (base) => {
     const family = [base, ...CATALOG.tuples.filter((t) => t.evidence?.interpolatedFrom === base.id)];
     const levels = [...new Set(family.map(levelOf))];
-    assert.ok(levels.every((l) => l !== null), `${base.id}: a rung of this family names no level`);
+    assert.ok(
+      levels.every((l) => l !== null),
+      `${base.id}: a rung of this family names no level`,
+    );
     return levels.sort((a, b) => cursorLevels.indexOf(a) - cursorLevels.indexOf(b));
   };
 
@@ -369,28 +421,42 @@ test('an interpolated row is exactly what the ADR-005 arithmetic makes of its ba
     if (!from) continue;
     const origin = byId.get(from);
     assert.ok(origin, `${tuple.id}: base row ${from} is missing`);
-    assert.ok(!origin.evidence?.interpolatedFrom,
-      `${tuple.id}: its base row ${from} is itself interpolated — the exemption is one hop`);
-    assert.equal(tuple.assessedAt, origin.assessedAt,
-      `${tuple.id}: a ladder shares its base row's assessedAt so that it goes stale together`);
+    assert.ok(
+      !origin.evidence?.interpolatedFrom,
+      `${tuple.id}: its base row ${from} is itself interpolated — the exemption is one hop`,
+    );
+    assert.equal(
+      tuple.assessedAt,
+      origin.assessedAt,
+      `${tuple.id}: a ladder shares its base row's assessedAt so that it goes stale together`,
+    );
     assert.equal(tuple.harness, origin.harness, `${tuple.id}: a ladder does not cross harnesses`);
-    assert.equal(tuple.model.replace(/-[a-z-]+$/, ''), origin.model.replace(/-[a-z-]+$/, ''),
-      `${tuple.id}: a ladder does not cross models`);
+    assert.equal(
+      tuple.model.replace(/-[a-z-]+$/, ''),
+      origin.model.replace(/-[a-z-]+$/, ''),
+      `${tuple.id}: a ladder does not cross models`,
+    );
 
     const ladder = tuple.harness === 'cursor' ? familyLadder(origin) : effortLevelsOf(tuple.harness);
     const here = ladder.indexOf(levelOf(tuple));
     const there = ladder.indexOf(levelOf(origin));
-    assert.ok(here >= 0 && there >= 0,
-      `${tuple.id}: "${levelOf(tuple)}" or "${levelOf(origin)}" is not on the ladder ${ladder.join(', ')}`);
+    assert.ok(
+      here >= 0 && there >= 0,
+      `${tuple.id}: "${levelOf(tuple)}" or "${levelOf(origin)}" is not on the ladder ${ladder.join(', ')}`,
+    );
     const steps = here - there;
     assert.notEqual(steps, 0, `${tuple.id}: interpolated from a row at the same rung`);
 
-    assert.deepEqual(tuple.ratings, {
-      quality: clamp(origin.ratings.quality + steps),
-      speed: origin.ratings.speed,
-      quotaCost: clamp(origin.ratings.quotaCost + steps),
-    }, `${tuple.id}: ${steps} step(s) from ${from} ${JSON.stringify(origin.ratings)} on ladder `
-      + `[${ladder.join(', ')}] does not give ${JSON.stringify(tuple.ratings)}`);
+    assert.deepEqual(
+      tuple.ratings,
+      {
+        quality: clamp(origin.ratings.quality + steps),
+        speed: origin.ratings.speed,
+        quotaCost: clamp(origin.ratings.quotaCost + steps),
+      },
+      `${tuple.id}: ${steps} step(s) from ${from} ${JSON.stringify(origin.ratings)} on ladder ` +
+        `[${ladder.join(', ')}] does not give ${JSON.stringify(tuple.ratings)}`,
+    );
     checked += 1;
   }
   assert.ok(checked >= 25, `only ${checked} rungs were checked — the catalog has lost its ladders`);
@@ -407,8 +473,10 @@ test('validate refuses an interpolation chain, and a row with no evidence at all
   base.evidence = { text: 'now a rung itself', interpolatedFrom: rung.id };
   const ring = validateLayers({ canonical: canonicalLayer(chained) });
   assert.equal(ring.ok, false);
-  assert.ok(ring.errors.some((e) => e.at === `tuples.${rung.id}.evidence.interpolatedFrom`
-    && e.message.includes('one hop')), 'the chain should be named');
+  assert.ok(
+    ring.errors.some((e) => e.at === `tuples.${rung.id}.evidence.interpolatedFrom` && e.message.includes('one hop')),
+    'the chain should be named',
+  );
 
   const bare = clone(CATALOG);
   const row = bare.tuples.find((t) => !t.evidence.interpolatedFrom);
@@ -435,41 +503,44 @@ test('reviewer requires both the rung and its assessed base row at the ADR-005 f
   // reason that is not its rating.
   for (const tuple of CATALOG.tuples) {
     if (tuple.roles.includes('reviewer')) {
-      assert.ok(tuple.ratings.quality >= 9,
-        `${tuple.id}: offered as a reviewer at quality ${tuple.ratings.quality}, below the floor of 9`);
+      assert.ok(
+        tuple.ratings.quality >= 9,
+        `${tuple.id}: offered as a reviewer at quality ${tuple.ratings.quality}, below the floor of 9`,
+      );
       const base = tuple.evidence.interpolatedFrom
         ? CATALOG.tuples.find((candidate) => candidate.id === tuple.evidence.interpolatedFrom)
         : tuple;
-      assert.ok(base.ratings.quality >= 9,
-        `${tuple.id}: upward interpolation from ${base.id} conferred reviewer`);
+      assert.ok(base.ratings.quality >= 9, `${tuple.id}: upward interpolation from ${base.id} conferred reviewer`);
     }
     assert.ok(tuple.roles.includes('worker'), `${tuple.id}: every rated row is offered as a worker`);
   }
 
   // And the consequence a person has to know, pinned rather than left in prose:
   // Kimi K3 now reaches the measured floor, so all three harnesses participate.
-  const reviewerHarnesses = new Set(CATALOG.tuples.filter((t) => t.roles.includes('reviewer'))
-    .map((t) => t.harness));
-  assert.deepEqual([...reviewerHarnesses].sort(), ['claude', 'codex', 'cursor'],
-    'the reviewer harness set changed — say so in CHANGELOG and the guide, the diversity bonus depends on it');
+  const reviewerHarnesses = new Set(CATALOG.tuples.filter((t) => t.roles.includes('reviewer')).map((t) => t.harness));
+  assert.deepEqual(
+    [...reviewerHarnesses].sort(),
+    ['claude', 'codex', 'cursor'],
+    'the reviewer harness set changed — say so in CHANGELOG and the guide, the diversity bonus depends on it',
+  );
 });
 
 test('approver is offered only at its assessed floor, on 43 shipped tuples', () => {
   const offered = CATALOG.tuples.filter((tuple) => tuple.roles.includes('approver'));
   assert.equal(offered.length, 43);
   for (const tuple of offered) {
-    assert.ok(tuple.ratings.quality >= 7,
-      `${tuple.id}: offered as an approver at quality ${tuple.ratings.quality}, below the floor of 7`);
+    assert.ok(
+      tuple.ratings.quality >= 7,
+      `${tuple.id}: offered as an approver at quality ${tuple.ratings.quality}, below the floor of 7`,
+    );
     const base = tuple.evidence.interpolatedFrom
       ? CATALOG.tuples.find((candidate) => candidate.id === tuple.evidence.interpolatedFrom)
       : tuple;
-    assert.ok(base.ratings.quality >= 7,
-      `${tuple.id}: upward interpolation from ${base.id} conferred approver`);
+    assert.ok(base.ratings.quality >= 7, `${tuple.id}: upward interpolation from ${base.id} conferred approver`);
   }
 
   const harnesses = new Set(offered.map((tuple) => tuple.harness));
-  assert.deepEqual([...harnesses].sort(), ['claude', 'codex', 'cursor'],
-    'all three harnesses lift approvers');
+  assert.deepEqual([...harnesses].sort(), ['claude', 'codex', 'cursor'], 'all three harnesses lift approvers');
 });
 
 test('the shipped catalog passes validate with no overlay present', () => {
@@ -493,8 +564,7 @@ test('a model the harness exposes but the catalog does not rate produces no tupl
   // and now it has one, so it is a tuple. The aliases never will be.
   const models = new Set(CATALOG.tuples.map((t) => t.model));
   for (const unrated of ['fable', 'opus', 'sonnet', 'gpt-reserve', 'codex-auto-review']) {
-    assert.equal(models.has(unrated), false,
-      `${unrated} has no maintainer rating and must not appear as a tuple`);
+    assert.equal(models.has(unrated), false, `${unrated} has no maintainer rating and must not appear as a tuple`);
   }
   for (const rated of ['gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.5', 'claude-fable-5']) {
     assert.equal(models.has(rated), true, `${rated} should be rated`);
@@ -544,8 +614,11 @@ test('every layer overrides the one below it, field by field', () => {
   const tuple = merged.tuples.find((t) => t.id === 'codex-sol-high');
   assert.equal(tuple.ratings.quality, 3, 'the lower layer set quality and nobody overrode it');
   assert.equal(tuple.ratings.speed, 1, 'the higher layer set speed');
-  assert.equal(tuple.ratings.quotaCost, CATALOG.tuples.find((t) => t.id === 'codex-sol-high').ratings.quotaCost,
-    'a rating nobody named keeps its catalog value');
+  assert.equal(
+    tuple.ratings.quotaCost,
+    CATALOG.tuples.find((t) => t.id === 'codex-sol-high').ratings.quotaCost,
+    'a rating nobody named keeps its catalog value',
+  );
   assert.equal(tuple.priority, 999);
   assert.deepEqual(merged.appliedOverlays, ['user', 'workspace']);
 });
@@ -588,15 +661,20 @@ test('two layers with different deny lists — BOTH bans hold', () => {
   const policy = overlayLayer('workspace', { schemaVersion: 1, deny: { tuples: ['codex-sol-high'] } });
 
   const merged = mergeRouting({ canonical: canonical.data, overlays: [person, policy] });
-  assert.deepEqual(merged.policy.deny.tuples, ['claude-opus-5-high', 'codex-sol-high'],
-    'a higher layer adds its ban to the one below rather than writing over it');
+  assert.deepEqual(
+    merged.policy.deny.tuples,
+    ['claude-opus-5-high', 'codex-sol-high'],
+    'a higher layer adds its ban to the one below rather than writing over it',
+  );
 
   // And the provenance says who wrote which, because a ban is lifted only in the
   // layer that wrote it and a person has to know which file to open.
   assert.deepEqual(
     merged.sources.rules.map((r) => [r.layer, r.rule, r.role, r.kind, r.names]),
-    [['user', 'deny', null, 'tuples', ['claude-opus-5-high']],
-      ['workspace', 'deny', null, 'tuples', ['codex-sol-high']]],
+    [
+      ['user', 'deny', null, 'tuples', ['claude-opus-5-high']],
+      ['workspace', 'deny', null, 'tuples', ['codex-sol-high']],
+    ],
   );
 });
 
@@ -605,8 +683,11 @@ test('allow lists INTERSECT across layers, and an intersection may come out empt
   const wide = overlayLayer('user', { schemaVersion: 1, allow: { harnesses: ['claude', 'codex'] } });
   const narrow = overlayLayer('workspace', { schemaVersion: 1, allow: { harnesses: ['codex', 'cursor'] } });
   const merged = mergeRouting({ canonical: canonical.data, overlays: [wide, narrow] });
-  assert.deepEqual(merged.policy.allow.harnesses, ['codex'],
-    'a tuple must be named by every allow list any layer states');
+  assert.deepEqual(
+    merged.policy.allow.harnesses,
+    ['codex'],
+    'a tuple must be named by every allow list any layer states',
+  );
 
   // Two layers narrowing different ways agree on nothing. The empty array is a
   // different fact from an absent key and the merge keeps them apart: absent is
@@ -626,16 +707,18 @@ test('DEFAULT_POLICY.byRole accepts approver rules and keeps other roles separat
   const canonical = canonicalLayer();
   const merged = mergeRouting({
     canonical: canonical.data,
-    overlays: [overlayLayer('workspace', {
-      schemaVersion: 1,
-      deny: {
-        harnesses: ['cursor'],
-        byRole: {
-          reviewer: { harnesses: ['codex'] },
-          approver: { models: ['claude-opus-5'] },
+    overlays: [
+      overlayLayer('workspace', {
+        schemaVersion: 1,
+        deny: {
+          harnesses: ['cursor'],
+          byRole: {
+            reviewer: { harnesses: ['codex'] },
+            approver: { models: ['claude-opus-5'] },
+          },
         },
-      },
-    })],
+      }),
+    ],
   });
   assert.deepEqual(merged.policy.deny.harnesses, ['cursor'], 'the unscoped list holds for every role');
   assert.deepEqual(merged.policy.byRole.reviewer.deny.harnesses, ['codex']);
@@ -687,43 +770,63 @@ test('a byRole rule does not make a finding name a path nobody wrote', () => {
   // — a path that is in no file.
   const verdict = validateLayers({
     canonical: canonicalLayer(),
-    overlays: [overlayLayer('workspace', {
-      schemaVersion: 1,
-      allow: { harnesses: ['claude', 'codex'] },
-      deny: { harnesses: ['codex'], byRole: { reviewer: { harnesses: ['claude'] } } },
-    })],
+    overlays: [
+      overlayLayer('workspace', {
+        schemaVersion: 1,
+        allow: { harnesses: ['claude', 'codex'] },
+        deny: { harnesses: ['codex'], byRole: { reviewer: { harnesses: ['claude'] } } },
+      }),
+    ],
   });
   const found = verdict.errors.filter((e) => e.message.includes('both allowed and denied'));
   assert.equal(found.length, 1, found.map((e) => `${e.at}: ${e.message}`).join('\n'));
-  assert.equal(found[0].at, 'deny.harnesses',
-    'the finding names the rule that fired, and the unscoped pair is reported once rather than once per role');
+  assert.equal(
+    found[0].at,
+    'deny.harnesses',
+    'the finding names the rule that fired, and the unscoped pair is reported once rather than once per role',
+  );
 
   // And the role-scoped half of the same file is NOT a second finding: allowing
   // two harnesses and keeping the reviewer off one of them is the rule `byRole`
   // exists to make writable, not a contradiction.
-  assert.equal(verdict.warnings.some((w) => w.code === 'allow-shadowed-by-deny'), false,
-    verdict.warnings.map((w) => `${w.code}: ${w.message}`).join('\n'));
+  assert.equal(
+    verdict.warnings.some((w) => w.code === 'allow-shadowed-by-deny'),
+    false,
+    verdict.warnings.map((w) => `${w.code}: ${w.message}`).join('\n'),
+  );
 });
 
 test('a rule scoped to one role does not contradict an allow scoped to the other', () => {
   const verdict = validateLayers({
     canonical: canonicalLayer(),
-    overlays: [overlayLayer('workspace', {
-      schemaVersion: 1,
-      allow: { byRole: { worker: { harnesses: ['codex'] } } },
-      deny: { byRole: { reviewer: { harnesses: ['codex'] } } },
-    })],
+    overlays: [
+      overlayLayer('workspace', {
+        schemaVersion: 1,
+        allow: { byRole: { worker: { harnesses: ['codex'] } } },
+        deny: { byRole: { reviewer: { harnesses: ['codex'] } } },
+      }),
+    ],
   });
-  assert.equal(verdict.errors.filter((e) => e.message.includes('both allowed and denied')).length, 0,
-    'two policies for two roles are not one contradiction');
-  assert.equal(verdict.warnings.some((w) => w.code === 'allow-shadowed-by-deny'), false);
+  assert.equal(
+    verdict.errors.filter((e) => e.message.includes('both allowed and denied')).length,
+    0,
+    'two policies for two roles are not one contradiction',
+  );
+  assert.equal(
+    verdict.warnings.some((w) => w.code === 'allow-shadowed-by-deny'),
+    false,
+  );
 });
 
 test('validate refuses a flag, a role and a floor the vocabulary does not have', () => {
   const cases = [
     ['flag typo', { schemaVersion: 1, deny: { flags: ['no-zdrr'] } }, /unknown flag/],
     ['pool typo', { schemaVersion: 1, deny: { pools: ['cursor:ap1'] } }, /unknown pool/],
-    ['unknown role in byRole', { schemaVersion: 1, deny: { byRole: { architect: { harnesses: ['codex'] } } } }, /unknown role/],
+    [
+      'unknown role in byRole',
+      { schemaVersion: 1, deny: { byRole: { architect: { harnesses: ['codex'] } } } },
+      /unknown role/,
+    ],
     ['unknown role in qualityFloor', { schemaVersion: 2, qualityFloor: { architect: 3 } }, /unknown role/],
     ['floor out of range', { schemaVersion: 2, qualityFloor: { worker: 11 } }, /integer from 1 to 10/],
     ['balance not a number', { schemaVersion: 1, balance: { band: 'wide' } }, /number not below zero/],
@@ -754,22 +857,30 @@ test('a byRole block is checked against the catalog like an unscoped rule', () =
   // through the flat selectors before ADR-005.
   const verdict = validateLayers({
     canonical: canonicalLayer(),
-    overlays: [overlayLayer('workspace', {
-      schemaVersion: 1,
-      deny: { byRole: { reviewer: { tuples: ['no-such-tuple'], harnesses: ['aider'] } } },
-    })],
+    overlays: [
+      overlayLayer('workspace', {
+        schemaVersion: 1,
+        deny: { byRole: { reviewer: { tuples: ['no-such-tuple'], harnesses: ['aider'] } } },
+      }),
+    ],
   });
   assert.equal(verdict.ok, false);
-  assert.deepEqual([...verdict.errors.map((e) => e.at)].sort(),
-    ['deny.byRole.reviewer.harnesses', 'deny.byRole.reviewer.tuples']);
+  assert.deepEqual([...verdict.errors.map((e) => e.at)].sort(), [
+    'deny.byRole.reviewer.harnesses',
+    'deny.byRole.reviewer.tuples',
+  ]);
 });
 
 test('a layer that states both spellings of the reviewer floor is a warning, and the explicit key wins', () => {
   const verdict = validateLayers({
     canonical: canonicalLayer(),
-    overlays: [overlayLayer('user', {
-      schemaVersion: 2, reviewerQualityFloor: 2, qualityFloor: { reviewer: 5 },
-    })],
+    overlays: [
+      overlayLayer('user', {
+        schemaVersion: 2,
+        reviewerQualityFloor: 2,
+        qualityFloor: { reviewer: 5 },
+      }),
+    ],
   });
   assert.equal(verdict.ok, true, 'lawful — the alias is still read, it just loses here');
   const warning = verdict.warnings.find((w) => w.code === 'quality-floor-alias');
@@ -839,19 +950,45 @@ test('routing vocabularies and their schema enums stay one closed list', () => {
   assert.ok(Object.isFrozen(catalogRouting.ROUTED_ROLES), 'routed roles are immutable');
   assert.strictEqual(catalogRouting.RULE_ROLES, catalogRouting.ROUTED_ROLES, 'catalog alias preserves identity');
   assert.strictEqual(resolverRouting.ROLES, catalogRouting.ROUTED_ROLES, 'resolver alias preserves identity');
-  assert.deepEqual([...resolverRouting.ROLES].sort(), roles, "resolver.js ROLES");
-  assert.deepEqual(Object.keys(catalogRouting.DEFAULT_POLICY.qualityFloor).sort(), roles, "DEFAULT_POLICY.qualityFloor");
-  assert.deepEqual(Object.keys(catalogRouting.DEFAULT_POLICY.byRole).sort(), roles, "DEFAULT_POLICY.byRole");
-  assert.deepEqual([...catalogSchema.$defs.tuple.properties.roles.items.enum].sort(), roles, "catalog.schema.json roles enum");
-  assert.deepEqual(Object.keys(catalogSchema.$defs.tuple.properties.roleRatings.properties).sort(), roles, "catalog.schema.json roleRatings properties");
-  assert.deepEqual(Object.keys(overlaySchema.properties.qualityFloor.properties).sort(), roles, "overlay.schema.json qualityFloor properties");
-  assert.deepEqual(Object.keys(overlaySchema.$defs.selectors.properties.byRole.properties).sort(), roles, "overlay.schema.json selectors.byRole properties");
-  assert.deepEqual([...decisionSchema.properties.role.enum].sort(), roles, "decision.schema.json role enum");
-  assert.deepEqual([...telemetrySchema.properties.role.enum].sort(), [...roles, 'teamlead', 'orchestrator'].sort(), "telemetry.schema.json role enum");
+  assert.deepEqual([...resolverRouting.ROLES].sort(), roles, 'resolver.js ROLES');
+  assert.deepEqual(
+    Object.keys(catalogRouting.DEFAULT_POLICY.qualityFloor).sort(),
+    roles,
+    'DEFAULT_POLICY.qualityFloor',
+  );
+  assert.deepEqual(Object.keys(catalogRouting.DEFAULT_POLICY.byRole).sort(), roles, 'DEFAULT_POLICY.byRole');
+  assert.deepEqual(
+    [...catalogSchema.$defs.tuple.properties.roles.items.enum].sort(),
+    roles,
+    'catalog.schema.json roles enum',
+  );
+  assert.deepEqual(
+    Object.keys(catalogSchema.$defs.tuple.properties.roleRatings.properties).sort(),
+    roles,
+    'catalog.schema.json roleRatings properties',
+  );
+  assert.deepEqual(
+    Object.keys(overlaySchema.properties.qualityFloor.properties).sort(),
+    roles,
+    'overlay.schema.json qualityFloor properties',
+  );
+  assert.deepEqual(
+    Object.keys(overlaySchema.$defs.selectors.properties.byRole.properties).sort(),
+    roles,
+    'overlay.schema.json selectors.byRole properties',
+  );
+  assert.deepEqual([...decisionSchema.properties.role.enum].sort(), roles, 'decision.schema.json role enum');
+  assert.deepEqual(
+    [...telemetrySchema.properties.role.enum].sort(),
+    [...roles, 'teamlead', 'orchestrator'].sort(),
+    'telemetry.schema.json role enum',
+  );
 
   const selectorKinds = [...catalogRouting.SELECTOR_KINDS].sort();
   assert.deepEqual(
-    Object.keys(overlaySchema.$defs.selectors.properties).filter((name) => name !== 'byRole').sort(),
+    Object.keys(overlaySchema.$defs.selectors.properties)
+      .filter((name) => name !== 'byRole')
+      .sort(),
     selectorKinds,
   );
   assert.deepEqual(Object.keys(overlaySchema.$defs.roleSelectors.properties).sort(), selectorKinds);
@@ -898,32 +1035,44 @@ test('unknown and deliberately unrouted roles have explicit outcomes', () => {
   assert.equal(catalogRouting.isRoutedRole('architect'), false);
   assert.throws(() => rulesForRole(DEFAULT_POLICY, 'orchestrator'), /unknown role "orchestrator"/);
   assert.throws(
-    () => mergeRouting({
-      canonical: CATALOG,
-      overlays: [overlayLayer('user', { schemaVersion: 2, qualityFloor: { architect: 3 } })],
-    }),
+    () =>
+      mergeRouting({
+        canonical: CATALOG,
+        overlays: [overlayLayer('user', { schemaVersion: 2, qualityFloor: { architect: 3 } })],
+      }),
     /unknown role "?architect"?/,
   );
   assert.throws(
-    () => mergeRouting({
-      canonical: CATALOG,
-      overlays: [overlayLayer('user', {
-        schemaVersion: 1, deny: { byRole: { architect: { models: ['claude-opus-5'] } } },
-      })],
-    }),
+    () =>
+      mergeRouting({
+        canonical: CATALOG,
+        overlays: [
+          overlayLayer('user', {
+            schemaVersion: 1,
+            deny: { byRole: { architect: { models: ['claude-opus-5'] } } },
+          }),
+        ],
+      }),
     /unknown role "?architect"?/,
   );
-  assert.deepEqual(liveTuples({ participants: [
-    { role: 'worker', harness: 'claude', metadata: { address: 'worker:ok', model: 'm' } },
-    { role: 'orchestrator', harness: 'claude', metadata: { address: 'orchestrator', model: 'm' } },
-    { role: 'architect', harness: 'claude', metadata: { address: 'architect:future', model: 'm' } },
-  ] }), [{ harness: 'claude', model: 'm', role: 'worker' }]);
+  assert.deepEqual(
+    liveTuples({
+      participants: [
+        { role: 'worker', harness: 'claude', metadata: { address: 'worker:ok', model: 'm' } },
+        { role: 'orchestrator', harness: 'claude', metadata: { address: 'orchestrator', model: 'm' } },
+        { role: 'architect', harness: 'claude', metadata: { address: 'architect:future', model: 'm' } },
+      ],
+    }),
+    [{ harness: 'claude', model: 'm', role: 'worker' }],
+  );
 });
 
 test('policy overlay blocks keep their prototype when an overlay names __proto__', () => {
   // JSON.parse is deliberate: an object literal treats __proto__ as a setter,
   // while an overlay read from disk carries it as an own key.
-  const overlay = overlayLayer('user', JSON.parse(`{
+  const overlay = overlayLayer(
+    'user',
+    JSON.parse(`{
     "schemaVersion": 2,
     "weights": { "__proto__": { "totallyNewField": "x" } },
     "penalties": { "__proto__": { "totallyNewField": "x" } },
@@ -932,14 +1081,13 @@ test('policy overlay blocks keep their prototype when an overlay names __proto__
     "balance": { "__proto__": { "totallyNewField": "x" } },
     "nearLimit": { "__proto__": { "totallyNewField": "x" } },
     "payg": { "__proto__": { "totallyNewField": "x" } }
-  }`));
+  }`),
+  );
   const merged = mergeRouting({ canonical: CATALOG, overlays: [overlay] });
 
   for (const name of ['weights', 'penalties', 'bonuses', 'qualityFloor', 'balance', 'nearLimit', 'payg']) {
-    assert.equal(Object.getPrototypeOf(merged.policy[name]), Object.prototype,
-      `${name} prototype moved`);
-    assert.equal(merged.policy[name].totallyNewField, undefined,
-      `${name} read through a moved prototype`);
+    assert.equal(Object.getPrototypeOf(merged.policy[name]), Object.prototype, `${name} prototype moved`);
+    assert.equal(merged.policy[name].totallyNewField, undefined, `${name} read through a moved prototype`);
   }
 });
 
@@ -970,16 +1118,28 @@ test('loadCatalog reads the host layers in the host order and reports which were
     const userFile = path.join(dir, 'user.json');
     const wsFile = path.join(dir, 'workspace.json');
     writeFileSync(userFile, JSON.stringify({ schemaVersion: 2, reviewerQualityFloor: 2 }));
-    const host = hostWith([{ id: 'user', path: userFile }, { id: 'workspace', path: wsFile }]);
+    const host = hostWith([
+      { id: 'user', path: userFile },
+      { id: 'workspace', path: wsFile },
+    ]);
 
     const loaded = loadCatalog({ host });
     assert.equal(loaded.policy.qualityFloor.reviewer, 2);
-    assert.deepEqual(loaded.layers.map((l) => [l.id, l.present]),
-      [['catalog', true], ['user', true], ['workspace', false]]);
+    assert.deepEqual(
+      loaded.layers.map((l) => [l.id, l.present]),
+      [
+        ['catalog', true],
+        ['user', true],
+        ['workspace', false],
+      ],
+    );
 
     writeFileSync(wsFile, JSON.stringify({ schemaVersion: 2, reviewerQualityFloor: 4 }));
-    assert.equal(loadCatalog({ host }).policy.qualityFloor.reviewer, 4,
-      'the workspace layer sits above the user layer');
+    assert.equal(
+      loadCatalog({ host }).policy.qualityFloor.reviewer,
+      4,
+      'the workspace layer sits above the user layer',
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1015,15 +1175,21 @@ test('a v1 policy overlay still loads, while any v1 value on the rating scale gi
   ]) {
     const scaled = overlayLayer('user', { schemaVersion: 1, ...block });
     const route = new RegExp(`rewrite .* on the 1–10 scale and set \`schemaVersion: 2\``);
-    assert.throws(() => mergeRouting({ canonical: CATALOG, overlays: [scaled] }), route,
-      `a v1 overlay carrying ${what} must be refused by the load`);
+    assert.throws(
+      () => mergeRouting({ canonical: CATALOG, overlays: [scaled] }),
+      route,
+      `a v1 overlay carrying ${what} must be refused by the load`,
+    );
     const verdict = validateLayers({ canonical: canonicalLayer(), overlays: [scaled] });
     assert.equal(verdict.ok, false, `a v1 overlay carrying ${what} must be refused by validate`);
     assert.match(verdict.errors[0].message, route);
     assert.equal(verdict.errors[0].at, 'schemaVersion');
     for (const key of Object.keys(block)) {
-      assert.match(verdict.errors[0].message, new RegExp(`\`${key}\``),
-        `the route must name ${key}, so a person knows which key to rewrite`);
+      assert.match(
+        verdict.errors[0].message,
+        new RegExp(`\`${key}\``),
+        `the route must name ${key}, so a person knows which key to rewrite`,
+      );
     }
   }
 
@@ -1041,9 +1207,12 @@ test('validate refuses a catalog where interpolation conferred the reviewer role
   const doc = clone(CATALOG);
   // A rung that interpolates UP to the floor from a base row below it — the
   // shape of `codex-gpt55-xhigh`, which is a worker row for exactly this reason.
-  const rung = doc.tuples.find((tuple) => tuple.evidence?.interpolatedFrom
-    && !tuple.roles.includes('reviewer')
-    && doc.tuples.find((base) => base.id === tuple.evidence.interpolatedFrom).ratings.quality < 9);
+  const rung = doc.tuples.find(
+    (tuple) =>
+      tuple.evidence?.interpolatedFrom &&
+      !tuple.roles.includes('reviewer') &&
+      doc.tuples.find((base) => base.id === tuple.evidence.interpolatedFrom).ratings.quality < 9,
+  );
   assert.ok(rung, 'the catalog has no upward-interpolated non-reviewer rung to build the case from');
   rung.ratings.quality = 10;
   rung.roles = ['worker', 'reviewer'];
@@ -1062,10 +1231,13 @@ test('validate refuses a catalog where interpolation conferred the reviewer role
 
 test('validate refuses upward interpolation that confers approver', () => {
   const doc = clone(CATALOG);
-  const rung = doc.tuples.find((tuple) => tuple.evidence?.interpolatedFrom
-    && !tuple.roles.includes('approver')
-    && tuple.ratings.quality >= 7
-    && doc.tuples.find((base) => base.id === tuple.evidence.interpolatedFrom).ratings.quality < 7);
+  const rung = doc.tuples.find(
+    (tuple) =>
+      tuple.evidence?.interpolatedFrom &&
+      !tuple.roles.includes('approver') &&
+      tuple.ratings.quality >= 7 &&
+      doc.tuples.find((base) => base.id === tuple.evidence.interpolatedFrom).ratings.quality < 7,
+  );
   assert.ok(rung, 'the catalog has no interpolated approver refusal case');
   rung.roles = [...rung.roles, 'approver'];
   const verdict = validateLayers({ canonical: canonicalLayer(doc) });
@@ -1091,8 +1263,11 @@ test('validate applies roleRatings to assessed tuple and base-row quality in bot
   const raised = raisedTuple.tuples.find((tuple) => tuple.id === 'cursor-composer-2.5');
   raised.roles = [...raised.roles, 'approver'];
   raised.roleRatings = { approver: { quality: 7 } };
-  assert.equal(validateLayers({ canonical: canonicalLayer(raisedTuple) }).ok, true,
-    'an effective tuple rating at the floor is valid even when its general quality is lower');
+  assert.equal(
+    validateLayers({ canonical: canonicalLayer(raisedTuple) }).ok,
+    true,
+    'an effective tuple rating at the floor is valid even when its general quality is lower',
+  );
 
   const loweredBase = clone(CATALOG);
   const rungWithLoweredBase = loweredBase.tuples.find((tuple) => tuple.id === 'claude-opus-medium');
@@ -1110,9 +1285,11 @@ test('validate applies roleRatings to assessed tuple and base-row quality in bot
   const baseAtFloor = raisedBase.tuples.find((tuple) => tuple.id === rungWithRaisedBase.evidence.interpolatedFrom);
   rungWithRaisedBase.roles = [...rungWithRaisedBase.roles, 'approver'];
   baseAtFloor.roleRatings = { approver: { quality: 7 } };
-  assert.equal(validateLayers({ canonical: canonicalLayer(raisedBase) }).ok, true,
-    'an effective base-row rating at the floor permits the assessed interpolation');
-
+  assert.equal(
+    validateLayers({ canonical: canonicalLayer(raisedBase) }).ok,
+    true,
+    'an effective base-row rating at the floor permits the assessed interpolation',
+  );
 });
 
 test('indistinguishable ladder rungs remain and produce ladder-indistinguishable', () => {
@@ -1122,26 +1299,81 @@ test('indistinguishable ladder rungs remain and produce ladder-indistinguishable
   rung.ratings = clone(base.ratings);
   rung.roles = clone(base.roles);
   const verdict = validateLayers({ canonical: canonicalLayer(doc) });
-  const warning = verdict.warnings.find((entry) => entry.code === 'ladder-indistinguishable'
-    && entry.tupleIds.includes(rung.id));
+  const warning = verdict.warnings.find(
+    (entry) => entry.code === 'ladder-indistinguishable' && entry.tupleIds.includes(rung.id),
+  );
   assert.ok(warning, verdict.warnings.map((entry) => entry.code).join(' | '));
-  assert.equal(doc.tuples.some((tuple) => tuple.id === rung.id), true, 'the rung was not collapsed');
+  assert.equal(
+    doc.tuples.some((tuple) => tuple.id === rung.id),
+    true,
+    'the rung was not collapsed',
+  );
 });
 
 // --- validate ----------------------------------------------------------------
 
 test('validate refuses a catalog whose shape is wrong', () => {
   const cases = [
-    ['schemaVersion', (c) => { c.schemaVersion = 1; }],
-    ['updated', (c) => { c.updated = '2026-09-05'; }],
-    ['unknown field', (c) => { c.notes = 'hello'; }],
-    ['rating out of range', (c) => { c.tuples[0].ratings.quality = 11; }],
-    ['rating not an integer', (c) => { c.tuples[0].ratings.speed = 2.5; }],
-    ['role unknown', (c) => { c.tuples[0].roles = ['architect']; }],
-    ['billing unknown', (c) => { c.tuples[0].billing = 'invoice'; }],
-    ['price negative', (c) => { c.tuples[0].prices.inputPerMTok = -1; }],
-    ['source empty', (c) => { c.tuples[0].source = ''; }],
-    ['id grammar', (c) => { c.tuples[0].id = 'Not An Id'; }],
+    [
+      'schemaVersion',
+      (c) => {
+        c.schemaVersion = 1;
+      },
+    ],
+    [
+      'updated',
+      (c) => {
+        c.updated = '2026-09-05';
+      },
+    ],
+    [
+      'unknown field',
+      (c) => {
+        c.notes = 'hello';
+      },
+    ],
+    [
+      'rating out of range',
+      (c) => {
+        c.tuples[0].ratings.quality = 11;
+      },
+    ],
+    [
+      'rating not an integer',
+      (c) => {
+        c.tuples[0].ratings.speed = 2.5;
+      },
+    ],
+    [
+      'role unknown',
+      (c) => {
+        c.tuples[0].roles = ['architect'];
+      },
+    ],
+    [
+      'billing unknown',
+      (c) => {
+        c.tuples[0].billing = 'invoice';
+      },
+    ],
+    [
+      'price negative',
+      (c) => {
+        c.tuples[0].prices.inputPerMTok = -1;
+      },
+    ],
+    [
+      'source empty',
+      (c) => {
+        c.tuples[0].source = '';
+      },
+    ],
+    [
+      'id grammar',
+      (c) => {
+        c.tuples[0].id = 'Not An Id';
+      },
+    ],
   ];
   for (const [name, mutate] of cases) {
     const doc = clone(CATALOG);
@@ -1157,28 +1389,39 @@ test('validate refuses a catalog whose references do not hold', () => {
   duplicate.tuples.push(clone(duplicate.tuples[0]));
   const dupVerdict = validateLayers({ canonical: canonicalLayer(duplicate) });
   assert.equal(dupVerdict.ok, false);
-  assert.ok(dupVerdict.errors.some((e) => e.message.includes('duplicate tuple id')), 'duplicate id not caught');
+  assert.ok(
+    dupVerdict.errors.some((e) => e.message.includes('duplicate tuple id')),
+    'duplicate id not caught',
+  );
 
   const foreignHarness = clone(CATALOG);
   foreignHarness.tuples[0].harness = 'aider';
   const harnessVerdict = validateLayers({ canonical: canonicalLayer(foreignHarness) });
   assert.equal(harnessVerdict.ok, false);
-  assert.ok(harnessVerdict.errors.some((e) => e.message.includes('unknown harness')), 'foreign harness not caught');
+  assert.ok(
+    harnessVerdict.errors.some((e) => e.message.includes('unknown harness')),
+    'foreign harness not caught',
+  );
 
   const foreignEffort = clone(CATALOG);
   const claudeTuple = foreignEffort.tuples.find((t) => t.harness === 'claude');
   claudeTuple.effort = 'deep-think';
   const effortVerdict = validateLayers({ canonical: canonicalLayer(foreignEffort) });
   assert.equal(effortVerdict.ok, false);
-  assert.ok(effortVerdict.errors.some((e) => e.at.endsWith('.effort')),
-    'an effort outside the driver EFFORT_LEVELS not caught');
+  assert.ok(
+    effortVerdict.errors.some((e) => e.at.endsWith('.effort')),
+    'an effort outside the driver EFFORT_LEVELS not caught',
+  );
 });
 
 test('validate refuses an overlay whose shape is wrong', () => {
   const cases = [
     ['schemaVersion', { schemaVersion: 3 }],
     ['unknown field', { schemaVersion: 1, weight: {} }],
-    ['unknown strategy', { schemaVersion: 1, weights: { thorough: { quality: 25, speed: 25, quotaCost: 25, remaining: 25 } } }],
+    [
+      'unknown strategy',
+      { schemaVersion: 1, weights: { thorough: { quality: 25, speed: 25, quotaCost: 25, remaining: 25 } } },
+    ],
     ['half a weight set', { schemaVersion: 1, weights: { speed: { quality: 50, speed: 50 } } }],
     ['floor out of range', { schemaVersion: 2, reviewerQualityFloor: 11 }],
     ['empty rule', { schemaVersion: 1, deny: {} }],
@@ -1219,10 +1462,12 @@ test('validate refuses an overlay that names something the catalog does not have
 test('validate refuses an account answer for an unknown harness', () => {
   const verdict = validateLayers({
     canonical: canonicalLayer(),
-    overlays: [overlayLayer('user', {
-      schemaVersion: 1,
-      account: { aider: { plan: 'example-ultra' } },
-    })],
+    overlays: [
+      overlayLayer('user', {
+        schemaVersion: 1,
+        account: { aider: { plan: 'example-ultra' } },
+      }),
+    ],
   });
   assert.equal(verdict.ok, false);
   const finding = verdict.errors.find((e) => e.at === 'account.aider');
@@ -1238,10 +1483,12 @@ test('validate refuses a live-participant cap on an unknown harness', () => {
   // who wrote it believes their run is held to two participants when it is not.
   const verdict = validateLayers({
     canonical: canonicalLayer(),
-    overlays: [overlayLayer('workspace', {
-      schemaVersion: 1,
-      caps: { liveParticipants: { aider: 2 } },
-    })],
+    overlays: [
+      overlayLayer('workspace', {
+        schemaVersion: 1,
+        caps: { liveParticipants: { aider: 2 } },
+      }),
+    ],
   });
   assert.equal(verdict.ok, false);
   const finding = verdict.errors.find((e) => e.at === 'caps.liveParticipants.aider');
@@ -1270,21 +1517,28 @@ test('a cap merges harness by harness, and the highest layer naming one wins for
 test('validate refuses weights that do not sum to 100, and rules that both allow and deny a name', () => {
   const weights = validateLayers({
     canonical: canonicalLayer(),
-    overlays: [overlayLayer('user', {
-      schemaVersion: 2,
-      weights: { economy: { quality: 20, speed: 10, quotaCost: 50, remaining: 15 } },
-    })],
+    overlays: [
+      overlayLayer('user', {
+        schemaVersion: 2,
+        weights: { economy: { quality: 20, speed: 10, quotaCost: 50, remaining: 15 } },
+      }),
+    ],
   });
   assert.equal(weights.ok, false);
-  assert.ok(weights.errors.some((e) => e.message.includes('sum to 95')), weights.errors.map((e) => e.message).join(' | '));
+  assert.ok(
+    weights.errors.some((e) => e.message.includes('sum to 95')),
+    weights.errors.map((e) => e.message).join(' | '),
+  );
 
   const contradiction = validateLayers({
     canonical: canonicalLayer(),
-    overlays: [overlayLayer('user', {
-      schemaVersion: 1,
-      allow: { harnesses: ['codex', 'claude'] },
-      deny: { harnesses: ['codex'] },
-    })],
+    overlays: [
+      overlayLayer('user', {
+        schemaVersion: 1,
+        allow: { harnesses: ['codex', 'claude'] },
+        deny: { harnesses: ['codex'] },
+      }),
+    ],
   });
   assert.equal(contradiction.ok, false);
   assert.ok(contradiction.errors.some((e) => e.message.includes('both allowed and denied')));
@@ -1301,12 +1555,18 @@ test('validate refuses weights that do not sum to 100, and rules that both allow
     ],
   });
   assert.equal(acrossLayers.ok, false);
-  assert.ok(acrossLayers.warnings.some((w) => w.code === 'allow-shadowed-by-deny'),
-    acrossLayers.warnings.map((w) => w.code).join(' | '));
-  assert.ok(acrossLayers.errors.some((e) => e.rule === 'deny-covers-allow'),
-    acrossLayers.errors.map((e) => e.message).join(' | '));
-  assert.ok(!acrossLayers.errors.some((e) => e.message.includes('both allowed and denied')),
-    'across layers is lawful under union and must not be the one-layer error');
+  assert.ok(
+    acrossLayers.warnings.some((w) => w.code === 'allow-shadowed-by-deny'),
+    acrossLayers.warnings.map((w) => w.code).join(' | '),
+  );
+  assert.ok(
+    acrossLayers.errors.some((e) => e.rule === 'deny-covers-allow'),
+    acrossLayers.errors.map((e) => e.message).join(' | '),
+  );
+  assert.ok(
+    !acrossLayers.errors.some((e) => e.message.includes('both allowed and denied')),
+    'across layers is lawful under union and must not be the one-layer error',
+  );
 });
 
 test('a stale assessedAt is a warning and never an exclusion', () => {
@@ -1357,7 +1617,10 @@ test('an expired promotional quota citation warns without invalidating the catal
   }
   const futureVerdict = validateLayers({ canonical: canonicalLayer(future), now });
   assert.equal(futureVerdict.ok, true);
-  assert.equal(futureVerdict.warnings.some((entry) => entry.code === 'promotion-expired' && entry.tupleId === row.id), false);
+  assert.equal(
+    futureVerdict.warnings.some((entry) => entry.code === 'promotion-expired' && entry.tupleId === row.id),
+    false,
+  );
 });
 
 test('shipped Gemini promotion warnings distinguish promotional and list figures', () => {
@@ -1366,13 +1629,14 @@ test('shipped Gemini promotion warnings distinguish promotional and list figures
   assert.equal(verdict.ok, true, verdict.errors.map((error) => error.message).join(' | '));
 
   for (const tupleId of ['cursor-gemini-38-high', 'cursor-gemini-37-high']) {
-    const warning = verdict.warnings.find((entry) => entry.code === 'promotion-expired'
-      && entry.tupleId === tupleId);
+    const warning = verdict.warnings.find((entry) => entry.code === 'promotion-expired' && entry.tupleId === tupleId);
     assert.ok(warning, verdict.warnings.map((entry) => `${entry.code}:${entry.tupleId}`).join(' | '));
-    assert.notEqual(warning.promotionalFigure, warning.listFigure,
-      `${tupleId}: promotional and list figures must differ`);
-    assert.match(warning.promotionalFigure, /\$2\.25/,
-      `${tupleId}: the promotional figure must name $2.25`);
+    assert.notEqual(
+      warning.promotionalFigure,
+      warning.listFigure,
+      `${tupleId}: promotional and list figures must differ`,
+    );
+    assert.match(warning.promotionalFigure, /\$2\.25/, `${tupleId}: the promotional figure must name $2.25`);
   }
 });
 
@@ -1384,10 +1648,14 @@ test('validate refuses a promotional citation without list replacement facts', (
 
   const verdict = validateLayers({ canonical: canonicalLayer(incomplete) });
   assert.equal(verdict.ok, false);
-  assert.ok(verdict.errors.some((error) => error.at.endsWith('.listFigure')),
-    verdict.errors.map((error) => error.message).join(' | '));
-  assert.ok(verdict.errors.some((error) => error.at.endsWith('.listBand')),
-    verdict.errors.map((error) => error.message).join(' | '));
+  assert.ok(
+    verdict.errors.some((error) => error.at.endsWith('.listFigure')),
+    verdict.errors.map((error) => error.message).join(' | '),
+  );
+  assert.ok(
+    verdict.errors.some((error) => error.at.endsWith('.listBand')),
+    verdict.errors.map((error) => error.message).join(' | '),
+  );
 });
 
 test('validate refuses promotion metadata outside a quotaCost citation', () => {
@@ -1401,8 +1669,10 @@ test('validate refuses promotion metadata outside a quotaCost citation', () => {
   const verdict = validateLayers({ canonical: canonicalLayer(invalid) });
   assert.equal(verdict.ok, false);
   for (const key of ['validUntil', 'listFigure', 'listBand']) {
-    assert.ok(verdict.errors.some((error) => error.at.endsWith(`.${key}`)
-      && error.message.includes('quotaCost')), `${key}: ${verdict.errors.map((error) => error.message).join(' | ')}`);
+    assert.ok(
+      verdict.errors.some((error) => error.at.endsWith(`.${key}`) && error.message.includes('quotaCost')),
+      `${key}: ${verdict.errors.map((error) => error.message).join(' | ')}`,
+    );
   }
 });
 
@@ -1430,20 +1700,25 @@ test('a merged-catalog warning names the layer whose value raised it', () => {
   const shipped = validateLayers({ canonical: canonicalLayer() });
   const shippedLadder = shipped.warnings.filter((w) => w.code === 'ladder-indistinguishable');
   assert.ok(shippedLadder.length, shipped.warnings.map((w) => w.code).join(' | '));
-  assert.ok(shippedLadder.every((w) => w.layer === 'catalog'),
-    shippedLadder.map((w) => w.layer).join(' | '));
+  assert.ok(
+    shippedLadder.every((w) => w.layer === 'catalog'),
+    shippedLadder.map((w) => w.layer).join(' | '),
+  );
 
   // The same code from a personal overlay that collapses a rung. The case the
   // consumer measured, and the one whose verdict flips with this field.
   const rung = validateLayers({
     canonical: canonicalLayer(),
-    overlays: [overlayLayer('user', {
-      schemaVersion: 2,
-      ratings: { 'claude-fable-high': { quality: 10, speed: 2, quotaCost: 10 } },
-    })],
+    overlays: [
+      overlayLayer('user', {
+        schemaVersion: 2,
+        ratings: { 'claude-fable-high': { quality: 10, speed: 2, quotaCost: 10 } },
+      }),
+    ],
   });
-  const mine = rung.warnings.find((w) => w.code === 'ladder-indistinguishable'
-    && w.tupleIds.includes('claude-fable-high'));
+  const mine = rung.warnings.find(
+    (w) => w.code === 'ladder-indistinguishable' && w.tupleIds.includes('claude-fable-high'),
+  );
   assert.ok(mine, rung.warnings.map((w) => `${w.code}:${w.layer}`).join(' | '));
   assert.equal(mine.layer, 'user');
 
@@ -1458,17 +1733,23 @@ test('a merged-catalog warning names the layer whose value raised it', () => {
   assert.equal(duplicate.layer, 'user');
   const catalogDuplicate = clone(CATALOG);
   catalogDuplicate.tuples[1].priority = catalogDuplicate.tuples[0].priority;
-  assert.equal(validateLayers({ canonical: canonicalLayer(catalogDuplicate) })
-    .warnings.find((w) => w.code === 'priority-duplicate').layer, 'catalog');
+  assert.equal(
+    validateLayers({ canonical: canonicalLayer(catalogDuplicate) }).warnings.find(
+      (w) => w.code === 'priority-duplicate',
+    ).layer,
+    'catalog',
+  );
 
   // `priority-not-canonical` is raised from the priorities and the quality
   // ratings together, so a layer that patched either of them is the answer.
   const inverted = validateLayers({
     canonical: canonicalLayer(),
-    overlays: [overlayLayer('user', {
-      schemaVersion: 2,
-      priority: { 'claude-fable-51-xhigh': 175, 'claude-fable-high': 100 },
-    })],
+    overlays: [
+      overlayLayer('user', {
+        schemaVersion: 2,
+        priority: { 'claude-fable-51-xhigh': 175, 'claude-fable-high': 100 },
+      }),
+    ],
   });
   const canonicalWarning = inverted.warnings.find((w) => w.code === 'priority-not-canonical');
   assert.ok(canonicalWarning, inverted.warnings.map((w) => w.code).join(' | '));
@@ -1568,8 +1849,8 @@ test('routed layer failures name the same layer as validate', async () => {
         (error) => {
           assert.equal(error.code, verdict.errors[0].code, scenario.name);
           assert.ok(error.message.includes(scenario.subject), scenario.name);
-          const expectedPath = scenario.catalogFile
-            ?? (scenario.expected === 'host' ? null : scenario.overlays.at(-1).path);
+          const expectedPath =
+            scenario.catalogFile ?? (scenario.expected === 'host' ? null : scenario.overlays.at(-1).path);
           if (expectedPath) assert.ok(error.message.includes(expectedPath));
           return true;
         },
@@ -1675,11 +1956,13 @@ test('a tuple whose id is a prototype key is not patched by an overlay that neve
   doctored.tuples[0] = { ...doctored.tuples[0], id: 'constructor' };
   const merged = mergeRouting({
     canonical: doctored,
-    overlays: [overlayLayer('user', {
-      schemaVersion: 2,
-      ratings: { 'codex-sol-high': { speed: 1 } },
-      priority: { 'codex-sol-high': 7 },
-    })],
+    overlays: [
+      overlayLayer('user', {
+        schemaVersion: 2,
+        ratings: { 'codex-sol-high': { speed: 1 } },
+        priority: { 'codex-sol-high': 7 },
+      }),
+    ],
   });
 
   const trap = merged.tuples.find((t) => t.id === 'constructor');
@@ -1707,68 +1990,152 @@ test('the hand-written grammar agrees with the JSON Schema on the same documents
     { schemaVersion: 2, updated: CATALOG.updated, tuples: [] },
   ];
   for (const mutate of [
-    (c) => { c.tuples[0].ratings.quality = 11; },
-    (c) => { c.tuples[0].ratings.speed = 2.5; },
-    (c) => { c.tuples[0].roles = ['architect']; },
-    (c) => { c.tuples[0].roles = []; },
-    (c) => { c.tuples[0].billing = 'invoice'; },
-    (c) => { c.tuples[0].prices.inputPerMTok = -1; },
-    (c) => { delete c.tuples[0].prices.outputPerMTok; },
-    (c) => { c.tuples[0].source = ''; },
-    (c) => { c.tuples[0].id = 'Not An Id'; },
-    (c) => { c.tuples[0].harness = 'Claude'; },
-    (c) => { c.tuples[0].effort = ''; },
-    (c) => { c.tuples[0].roleRatings = { architect: { quality: 3 } }; },
-    (c) => { c.tuples[0].roleRatings = { reviewer: {} }; },
-    (c) => { delete c.tuples[0].assessedAt; },
+    (c) => {
+      c.tuples[0].ratings.quality = 11;
+    },
+    (c) => {
+      c.tuples[0].ratings.speed = 2.5;
+    },
+    (c) => {
+      c.tuples[0].roles = ['architect'];
+    },
+    (c) => {
+      c.tuples[0].roles = [];
+    },
+    (c) => {
+      c.tuples[0].billing = 'invoice';
+    },
+    (c) => {
+      c.tuples[0].prices.inputPerMTok = -1;
+    },
+    (c) => {
+      delete c.tuples[0].prices.outputPerMTok;
+    },
+    (c) => {
+      c.tuples[0].source = '';
+    },
+    (c) => {
+      c.tuples[0].id = 'Not An Id';
+    },
+    (c) => {
+      c.tuples[0].harness = 'Claude';
+    },
+    (c) => {
+      c.tuples[0].effort = '';
+    },
+    (c) => {
+      c.tuples[0].roleRatings = { architect: { quality: 3 } };
+    },
+    (c) => {
+      c.tuples[0].roleRatings = { reviewer: {} };
+    },
+    (c) => {
+      delete c.tuples[0].assessedAt;
+    },
     // PB-29: the object form of `evidence`. The string form stays lawful, and
     // both descriptions of the object form have to refuse the same documents.
-    (c) => { c.tuples[0].evidence = 'a bare string is still the v1 shape'; },
-    (c) => { c.tuples[0].evidence = { text: '' }; },
-    (c) => { c.tuples[0].evidence = { sources: [] }; },
-    (c) => { c.tuples[0].evidence = { text: 'x', sources: [] }; },
-    (c) => { c.tuples[0].evidence = { text: 'x', hypothesis: [] }; },
-    (c) => { c.tuples[0].evidence = { text: 'x', hypothesis: ['latency'] }; },
-    (c) => { c.tuples[0].evidence = { text: 'x', hypothesis: ['speed', 'speed'] }; },
-    (c) => { c.tuples[0].evidence = { text: 'x', interpolatedFrom: 'Not An Id' }; },
-    (c) => { c.tuples[0].evidence = { text: 'x', somethingElse: 1 }; },
+    (c) => {
+      c.tuples[0].evidence = 'a bare string is still the v1 shape';
+    },
+    (c) => {
+      c.tuples[0].evidence = { text: '' };
+    },
+    (c) => {
+      c.tuples[0].evidence = { sources: [] };
+    },
+    (c) => {
+      c.tuples[0].evidence = { text: 'x', sources: [] };
+    },
+    (c) => {
+      c.tuples[0].evidence = { text: 'x', hypothesis: [] };
+    },
+    (c) => {
+      c.tuples[0].evidence = { text: 'x', hypothesis: ['latency'] };
+    },
+    (c) => {
+      c.tuples[0].evidence = { text: 'x', hypothesis: ['speed', 'speed'] };
+    },
+    (c) => {
+      c.tuples[0].evidence = { text: 'x', interpolatedFrom: 'Not An Id' };
+    },
+    (c) => {
+      c.tuples[0].evidence = { text: 'x', somethingElse: 1 };
+    },
     (c) => {
       c.tuples[0].evidence = {
         text: 'x',
-        sources: [{ rating: 'quality', basis: 'b', version: 'v', agentHarness: 'h', figure: 'f', url: 'u', date: '2026-09-06', extra: true }],
+        sources: [
+          {
+            rating: 'quality',
+            basis: 'b',
+            version: 'v',
+            agentHarness: 'h',
+            figure: 'f',
+            url: 'u',
+            date: '2026-09-06',
+            extra: true,
+          },
+        ],
       };
     },
     (c) => {
       c.tuples[0].evidence = {
         text: 'x',
-        sources: [{ rating: 'latency', basis: 'b', version: 'v', agentHarness: 'h', figure: 'f', url: 'u', date: '2026-09-06' }],
+        sources: [
+          { rating: 'latency', basis: 'b', version: 'v', agentHarness: 'h', figure: 'f', url: 'u', date: '2026-09-06' },
+        ],
       };
     },
     (c) => {
       c.tuples[0].evidence = {
         text: 'x',
-        sources: [{ rating: 'quality', basis: 'b', version: '', agentHarness: 'h', figure: 'f', url: 'u', date: '2026-09-06' }],
+        sources: [
+          { rating: 'quality', basis: 'b', version: '', agentHarness: 'h', figure: 'f', url: 'u', date: '2026-09-06' },
+        ],
       };
     },
     (c) => {
       c.tuples[0].evidence = {
         text: 'x',
-        sources: [{ rating: 'quality', basis: 'b', version: 'v', agentHarness: 'h', figure: 'f', url: 'u', date: '06-09-2026' }],
+        sources: [
+          { rating: 'quality', basis: 'b', version: 'v', agentHarness: 'h', figure: 'f', url: 'u', date: '06-09-2026' },
+        ],
       };
     },
     (c) => {
       c.tuples[0].evidence = {
         text: 'x',
-        sources: [{
-          rating: 'quality', basis: 'b', version: 'v', agentHarness: 'h', figure: 'f', url: 'u', date: '2026-09-06',
-          validUntil: '2026-09-06', listFigure: '$4.50', listBand: 2,
-        }],
+        sources: [
+          {
+            rating: 'quality',
+            basis: 'b',
+            version: 'v',
+            agentHarness: 'h',
+            figure: 'f',
+            url: 'u',
+            date: '2026-09-06',
+            validUntil: '2026-09-06',
+            listFigure: '$4.50',
+            listBand: 2,
+          },
+        ],
       };
     },
     (c) => {
       c.tuples[0].evidence = {
         text: 'x',
-        sources: [{ rating: 'quotaCost', basis: 'b', version: 'v', agentHarness: 'h', figure: 'f', url: 'u', date: '2026-09-06', validUntil: '2026-09-06' }],
+        sources: [
+          {
+            rating: 'quotaCost',
+            basis: 'b',
+            version: 'v',
+            agentHarness: 'h',
+            figure: 'f',
+            url: 'u',
+            date: '2026-09-06',
+            validUntil: '2026-09-06',
+          },
+        ],
       };
     },
     (c) => {
@@ -1786,9 +2153,12 @@ test('the hand-written grammar agrees with the JSON Schema on the same documents
   for (const [i, doc] of catalogDocs.entries()) {
     const bySchema = ajvCatalog(doc) === true;
     const byHand = checkCatalogShape(doc).length === 0;
-    assert.equal(byHand, bySchema,
-      `catalog document ${i}: schema says ${bySchema}, the hand-written grammar says ${byHand} `
-      + `(${ajv.errorsText(ajvCatalog.errors)})`);
+    assert.equal(
+      byHand,
+      bySchema,
+      `catalog document ${i}: schema says ${bySchema}, the hand-written grammar says ${byHand} ` +
+        `(${ajv.errorsText(ajvCatalog.errors)})`,
+    );
   }
 
   const overlayDocs = [
@@ -1870,9 +2240,12 @@ test('the hand-written grammar agrees with the JSON Schema on the same documents
   for (const [i, doc] of overlayDocs.entries()) {
     const bySchema = ajvOverlay(doc) === true;
     const byHand = checkOverlayShape(doc).length === 0;
-    assert.equal(byHand, bySchema,
-      `overlay document ${i}: schema says ${bySchema}, the hand-written grammar says ${byHand} `
-      + `(${ajv.errorsText(ajvOverlay.errors)})`);
+    assert.equal(
+      byHand,
+      bySchema,
+      `overlay document ${i}: schema says ${bySchema}, the hand-written grammar says ${byHand} ` +
+        `(${ajv.errorsText(ajvOverlay.errors)})`,
+    );
   }
 });
 
@@ -1901,12 +2274,11 @@ test('overlays cannot widen assessed roles through a roles field or rating patch
     const document = { schemaVersion: 2, ...fields };
     assert.equal(ajvOverlay(document), false);
     assert.ok(checkOverlayShape(document).length > 0);
-    assert.equal(validateLayers({ canonical: canonicalLayer(),
-      overlays: [overlayLayer('workspace', document)],
-    }).ok, false);
-    const merged = mergeRouting({ canonical: CATALOG,
-      overlays: [overlayLayer('workspace', document)],
-    });
+    assert.equal(
+      validateLayers({ canonical: canonicalLayer(), overlays: [overlayLayer('workspace', document)] }).ok,
+      false,
+    );
+    const merged = mergeRouting({ canonical: CATALOG, overlays: [overlayLayer('workspace', document)] });
     assert.deepEqual(merged.tuples.find((row) => row.id === tuple.id).roles, ['worker']);
   }
 });
@@ -1931,14 +2303,24 @@ test('exactly one routing layer is writable, and the refusal names the layers', 
   const layer = (id, writable) => ({ id, path: path.join(box, `${id}.json`), ...(writable ? { writable } : {}) });
 
   const one = readLayers(hostWith([layer('user'), layer('workspace', true)]), { catalogFile: CATALOG_FILE });
-  assert.deepEqual(one.overlays.map((o) => [o.id, o.writable]), [['user', false], ['workspace', true]]);
+  assert.deepEqual(
+    one.overlays.map((o) => [o.id, o.writable]),
+    [
+      ['user', false],
+      ['workspace', true],
+    ],
+  );
 
   // The stand-in above marks the last layer, so the "none" case is built by hand.
   const raw = (overlays) => ({ routingPaths: () => ({ cacheFile: 'unused', overlays }) });
-  assert.throws(() => readLayers(raw([layer('user'), layer('workspace')]), { catalogFile: CATALOG_FILE }),
-    (e) => /none of them is writable/.test(e.message) && /user, workspace/.test(e.message));
-  assert.throws(() => readLayers(raw([layer('user', true), layer('workspace', true)]), { catalogFile: CATALOG_FILE }),
-    (e) => /2 writable routing layers/.test(e.message) && /user, workspace/.test(e.message));
+  assert.throws(
+    () => readLayers(raw([layer('user'), layer('workspace')]), { catalogFile: CATALOG_FILE }),
+    (e) => /none of them is writable/.test(e.message) && /user, workspace/.test(e.message),
+  );
+  assert.throws(
+    () => readLayers(raw([layer('user', true), layer('workspace', true)]), { catalogFile: CATALOG_FILE }),
+    (e) => /2 writable routing layers/.test(e.message) && /user, workspace/.test(e.message),
+  );
 
   // A host that declares no layer declares nothing to write, and that is lawful:
   // it is what a consumer with no overlays has.
@@ -1954,10 +2336,16 @@ test('`validate` reports a bad writable declaration as a finding, not as a throw
 
   const none = validate({ host: raw([layer('user'), layer('workspace')]), catalogFile: CATALOG_FILE });
   assert.equal(none.ok, false);
-  assert.deepEqual(none.errors.map((e) => [e.code, e.layer]), [['overlay-invalid', 'host']]);
+  assert.deepEqual(
+    none.errors.map((e) => [e.code, e.layer]),
+    [['overlay-invalid', 'host']],
+  );
   assert.match(none.errors[0].message, /no declared layer is writable \(user, workspace\)/);
-  assert.deepEqual(none.layers.map((l) => l.writable), [false, false, false],
-    'the layers are still reported, so a person sees the stack the finding is about');
+  assert.deepEqual(
+    none.layers.map((l) => l.writable),
+    [false, false, false],
+    'the layers are still reported, so a person sees the stack the finding is about',
+  );
 
   const two = validate({ host: raw([layer('user', true), layer('workspace', true)]), catalogFile: CATALOG_FILE });
   assert.equal(two.ok, false);
@@ -1965,20 +2353,38 @@ test('`validate` reports a bad writable declaration as a finding, not as a throw
 
   const one = validate({ host: raw([layer('user'), layer('workspace', true)]), catalogFile: CATALOG_FILE });
   assert.equal(one.ok, true, JSON.stringify(one.errors));
-  assert.deepEqual(one.layers.map((l) => [l.id, l.writable]),
-    [['catalog', false], ['user', false], ['workspace', true]]);
+  assert.deepEqual(
+    one.layers.map((l) => [l.id, l.writable]),
+    [
+      ['catalog', false],
+      ['user', false],
+      ['workspace', true],
+    ],
+  );
 });
 
 test('a reporter cannot route to the worker-only OpenCode tuple through a ratings overlay', () => {
   const id = 'opencode-minimax-m3';
-  const policy = mergeRouting({ canonical: CATALOG, overlays: [overlayLayer('workspace', {
-    schemaVersion: 2, qualityFloor: { reviewer: 1 }, ratings: { [id]: { quality: 10 } },
-  })] });
-  assert.equal(policy.tuples.find(tuple => tuple.id === id).ratings.quality, 10);
+  const policy = mergeRouting({
+    canonical: CATALOG,
+    overlays: [
+      overlayLayer('workspace', {
+        schemaVersion: 2,
+        qualityFloor: { reviewer: 1 },
+        ratings: { [id]: { quality: 10 } },
+      }),
+    ],
+  });
+  assert.equal(policy.tuples.find((tuple) => tuple.id === id).ratings.quality, 10);
   assert.equal(policy.policy.qualityFloor.reviewer, 1);
   const takenAt = '2026-11-20T00:00:00.000Z';
   const opencode = cacheRouting.snapshotEntry({ state: 'available', checkedAt: takenAt, source: 'cache' });
-  const decision = resolverRouting.resolve({ policy, role: 'reviewer', strategy: 'quality',
-    snapshot: { schemaVersion: 2, takenAt, harnesses: { opencode } }, now: Date.parse(takenAt) });
-  assert.equal(decision.candidates.find(candidate => candidate.tupleId === id).excluded.code, 'role-not-allowed');
+  const decision = resolverRouting.resolve({
+    policy,
+    role: 'reviewer',
+    strategy: 'quality',
+    snapshot: { schemaVersion: 2, takenAt, harnesses: { opencode } },
+    now: Date.parse(takenAt),
+  });
+  assert.equal(decision.candidates.find((candidate) => candidate.tupleId === id).excluded.code, 'role-not-allowed');
 });

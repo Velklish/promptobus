@@ -4,8 +4,17 @@
 import { AVAILABILITY_REASONS, AVAILABILITY_SOURCES, AVAILABILITY_STATES } from '../../dist/index.js';
 import { warn } from '../util.js';
 import {
-  LOCK_WAIT_MS, NEVER_CHECKED, SNAPSHOT_VERSION, cacheFileOf, heldOf, isTimestamp, isoStamp,
-  readSnapshot, snapshotEntry, staleVersionAt, writeEntries,
+  LOCK_WAIT_MS,
+  NEVER_CHECKED,
+  SNAPSHOT_VERSION,
+  cacheFileOf,
+  heldOf,
+  isTimestamp,
+  isoStamp,
+  readSnapshot,
+  snapshotEntry,
+  staleVersionAt,
+  writeEntries,
 } from './cache.js';
 import { verdict } from './adapter-common.js';
 
@@ -15,14 +24,26 @@ import type { AdapterVerdict, RoutingAdapter } from './adapter-common.js';
 
 type VerdictMap = Record<string, AdapterVerdict>;
 type BinMap = Record<string, HostToolBin | null>;
-interface PreflightAdapter extends Omit<RoutingAdapter, 'probe'> { probe(request: ProbeRequest): unknown }
+interface PreflightAdapter extends Omit<RoutingAdapter, 'probe'> {
+  probe(request: ProbeRequest): unknown;
+}
 interface ProbeBatch {
-  host: PromptobusHost; harnesses: string[]; adapters: Map<string, PreflightAdapter>;
-  bins: BinMap; refresh: boolean; budgetMs: number; deadline: number;
+  host: PromptobusHost;
+  harnesses: string[];
+  adapters: Map<string, PreflightAdapter>;
+  bins: BinMap;
+  refresh: boolean;
+  budgetMs: number;
+  deadline: number;
 }
 interface PreflightRequest {
-  host: PromptobusHost; harnesses: readonly string[]; adapterFor: (harness: string) => unknown;
-  refresh?: boolean; dryRun?: boolean; recheckTimedExhaustion?: boolean; budgetMs?: number;
+  host: PromptobusHost;
+  harnesses: readonly string[];
+  adapterFor: (harness: string) => unknown;
+  refresh?: boolean;
+  dryRun?: boolean;
+  recheckTimedExhaustion?: boolean;
+  budgetMs?: number;
   rated?: (harness: string, model: string) => unknown;
 }
 
@@ -50,32 +71,44 @@ function timedOutVerdict(budgetMs: number) {
 /** A harness whose binary was never resolved, because the budget was gone. It names which
  * half spent the time: a slow adapter is a slow harness, a slow resolve is a slow HOST. */
 function unresolvedVerdict(budgetMs: number) {
-  return verdict('unknown', 'probe_timeout',
-    `the ${budgetMs} ms preflight budget was spent resolving harness binaries — this one was never asked`);
+  return verdict(
+    'unknown',
+    'probe_timeout',
+    `the ${budgetMs} ms preflight budget was spent resolving harness binaries — this one was never asked`,
+  );
 }
 
 /** An expired entry keeps its last readings and their original timestamps. */
 function staleVerdict(stored: SnapshotEntry | null | undefined, discardedVersion: number | null = null) {
   const message = stored
     ? 'the cache entry outlived its TTL and no probe ran'
-    : (discardedVersion === null
+    : discardedVersion === null
       ? 'no cache entry for this harness and no probe ran'
-      : `the cache was written by an older version (schemaVersion ${discardedVersion}) and was discarded; no probe ran`);
-  return { ...verdict('unknown', 'stale_cache', message, {
-    checkedAt: stored?.checkedAt && isTimestamp(stored.checkedAt) ? stored.checkedAt : NEVER_CHECKED,
-    source: 'cache',
-  }), ...retainedReadings(stored) };
+      : `the cache was written by an older version (schemaVersion ${discardedVersion}) and was discarded; no probe ran`;
+  return {
+    ...verdict('unknown', 'stale_cache', message, {
+      checkedAt: stored?.checkedAt && isTimestamp(stored.checkedAt) ? stored.checkedAt : NEVER_CHECKED,
+      source: 'cache',
+    }),
+    ...retainedReadings(stored),
+  };
 }
 
 function retainedReadings(stored: SnapshotEntry | null | undefined) {
   if (!stored) return {};
   return {
-    ...(stored.models ? { models: stored.models, inventoryCheckedAt: stored.inventoryCheckedAt ?? stored.checkedAt,
-      inventorySource: 'cache' } : {}),
+    ...(stored.models
+      ? {
+          models: stored.models,
+          inventoryCheckedAt: stored.inventoryCheckedAt ?? stored.checkedAt,
+          inventorySource: 'cache',
+        }
+      : {}),
     ...(stored.autoPoolModels ? { autoPoolModels: stored.autoPoolModels } : {}),
     ...(stored.poolWindowsUnbound === true ? { poolWindowsUnbound: true as const } : {}),
-    ...(stored.windows ? { windows: stored.windows.map((w) => ({ ...w,
-      checkedAt: w.checkedAt ?? stored.checkedAt, source: 'cache' })) } : {}),
+    ...(stored.windows
+      ? { windows: stored.windows.map((w) => ({ ...w, checkedAt: w.checkedAt ?? stored.checkedAt, source: 'cache' })) }
+      : {}),
   };
 }
 
@@ -88,17 +121,26 @@ const echoed = (value: unknown) => (CODE_SHAPE.test(String(value ?? '')) ? ` ${J
  * misspelled reason would break the cache's validation promise from inside. */
 function contractBreach(answer: unknown) {
   if (!answer || typeof answer !== 'object') return 'no verdict at all';
-  if (!(AVAILABILITY_STATES as readonly unknown[]).includes((answer as Partial<AdapterVerdict>).state)) return `unknown state${echoed((answer as Partial<AdapterVerdict>).state)}`;
+  if (!(AVAILABILITY_STATES as readonly unknown[]).includes((answer as Partial<AdapterVerdict>).state))
+    return `unknown state${echoed((answer as Partial<AdapterVerdict>).state)}`;
   const reason = (answer as Partial<AdapterVerdict>).reason ?? null;
   if (reason === null) {
-    if ((answer as Partial<AdapterVerdict>).state !== 'available') return `state ${(answer as Partial<AdapterVerdict>).state} with no reason`;
+    if ((answer as Partial<AdapterVerdict>).state !== 'available')
+      return `state ${(answer as Partial<AdapterVerdict>).state} with no reason`;
   } else if (!(AVAILABILITY_REASONS as readonly unknown[]).includes(reason)) {
     return `unknown reason${echoed(reason)}`;
   }
-  if ((answer as Partial<AdapterVerdict>).source !== undefined && !(AVAILABILITY_SOURCES as readonly unknown[]).includes((answer as Partial<AdapterVerdict>).source)) {
+  if (
+    (answer as Partial<AdapterVerdict>).source !== undefined &&
+    !(AVAILABILITY_SOURCES as readonly unknown[]).includes((answer as Partial<AdapterVerdict>).source)
+  ) {
     return `unknown source${echoed((answer as Partial<AdapterVerdict>).source)}`;
   }
-  if ((answer as Partial<AdapterVerdict>).checkedAt !== undefined && !isTimestamp((answer as Partial<AdapterVerdict>).checkedAt)) return 'unreadable checkedAt';
+  if (
+    (answer as Partial<AdapterVerdict>).checkedAt !== undefined &&
+    !isTimestamp((answer as Partial<AdapterVerdict>).checkedAt)
+  )
+    return 'unreadable checkedAt';
   return null;
 }
 
@@ -123,7 +165,9 @@ function adaptersOf(harnesses: string[], adapterFor: PreflightRequest['adapterFo
     try {
       adapter = adapterFor(harness) as Partial<PreflightAdapter> | null | undefined;
     } catch (e) {
-      broken[harness] = noAdapterVerdict(`threw ${(e as { constructor?: { name?: unknown } } | null | undefined)?.constructor?.name ?? typeof e}`);
+      broken[harness] = noAdapterVerdict(
+        `threw ${(e as { constructor?: { name?: unknown } } | null | undefined)?.constructor?.name ?? typeof e}`,
+      );
       continue;
     }
     if (typeof adapter?.probe !== 'function') {
@@ -137,15 +181,29 @@ function adaptersOf(harnesses: string[], adapterFor: PreflightRequest['adapterFo
 
 // Resolve the binary of every harness about to be probed, BEFORE any adapter.
 // [guides/model-routing.md#resolvebins--resolve-the-binary-of-every-harness-about-to-be-probed-before-any-adapter](../../docs/guides/model-routing.md#resolvebins--resolve-the-binary-of-every-harness-about-to-be-probed-before-any-adapter)
-function resolveBins({ host, harnesses, adapters, deadline }: Pick<ProbeBatch, 'host' | 'harnesses' | 'adapters' | 'deadline'>) {
+function resolveBins({
+  host,
+  harnesses,
+  adapters,
+  deadline,
+}: Pick<ProbeBatch, 'host' | 'harnesses' | 'adapters' | 'deadline'>) {
   const bins: BinMap = {};
   const unresolved: string[] = [];
   const byTool = new Map<string, HostToolBin | null>();
   for (const harness of harnesses) {
     const tool = adapters.get(harness)?.tool ?? null;
-    if (!tool) { bins[harness] = null; continue; }
-    if (byTool.has(tool)) { bins[harness] = byTool.get(tool)!; continue; }
-    if (Date.now() >= deadline) { unresolved.push(harness); continue; }
+    if (!tool) {
+      bins[harness] = null;
+      continue;
+    }
+    if (byTool.has(tool)) {
+      bins[harness] = byTool.get(tool)!;
+      continue;
+    }
+    if (Date.now() >= deadline) {
+      unresolved.push(harness);
+      continue;
+    }
     let found: HostToolBin | null = null;
     try {
       found = typeof host?.resolveToolBin === 'function' ? host.resolveToolBin(tool) : null;
@@ -156,12 +214,13 @@ function resolveBins({ host, harnesses, adapters, deadline }: Pick<ProbeBatch, '
     // Only a tool that declares readsVersion. A version already filled is not asked again.
     const declared = adapters.get(harness)?.readsVersion === true;
     const unread = typeof found?.version !== 'string';
-    if (found?.ok && found.bin && declared && unread
-      && typeof host?.readToolVersion === 'function') {
+    if (found?.ok && found.bin && declared && unread && typeof host?.readToolVersion === 'function') {
       try {
         const version = host.readToolVersion(tool, found.bin);
         if (typeof version === 'string' && version.trim()) found = { ...found, version: version.trim() };
-      } catch { /* an unreadable version stays absent */ }
+      } catch {
+        /* an unreadable version stays absent */
+      }
     }
     byTool.set(tool, found);
     bins[harness] = found;
@@ -175,15 +234,30 @@ async function runProbes({ host, harnesses, adapters, bins, refresh, budgetMs, d
   const answers: VerdictMap = {};
   if (!harnesses.length) return answers;
   const left = () => Math.max(0, deadline - Date.now());
-  const started = harnesses.map((harness) => Promise.resolve()
-    .then(() => adapters.get(harness)!.probe({
-      host, toolBin: bins[harness] ?? null, timeoutMs: left(), refresh,
-    }))
-    .then((answer) => { answers[harness] = verdictOf(answer); })
-    .catch((e) => { answers[harness] = failedVerdict(`threw ${(e as { constructor?: { name?: unknown } } | null | undefined)?.constructor?.name ?? typeof e}`); }));
+  const started = harnesses.map((harness) =>
+    Promise.resolve()
+      .then(() =>
+        adapters.get(harness)!.probe({
+          host,
+          toolBin: bins[harness] ?? null,
+          timeoutMs: left(),
+          refresh,
+        }),
+      )
+      .then((answer) => {
+        answers[harness] = verdictOf(answer);
+      })
+      .catch((e) => {
+        answers[harness] = failedVerdict(
+          `threw ${(e as { constructor?: { name?: unknown } } | null | undefined)?.constructor?.name ?? typeof e}`,
+        );
+      }),
+  );
 
   let timer: ReturnType<typeof setTimeout> | null = null;
-  const budget = new Promise((resolve) => { timer = setTimeout(resolve, left()); });
+  const budget = new Promise((resolve) => {
+    timer = setTimeout(resolve, left());
+  });
   try {
     await Promise.race([Promise.all(started), budget]);
   } finally {
@@ -223,7 +297,8 @@ export async function preflight({
   // unreadable version is a discard, which a person meets instead of "no cache entry".
   const discardedVersion = stored ? null : staleVersionAt(host);
   const held = heldOf(stored, {
-    refresh, recheckTimedExhaustion: recheckTimedExhaustion && (!dryRun || refresh),
+    refresh,
+    recheckTimedExhaustion: recheckTimedExhaustion && (!dryRun || refresh),
   });
   const wanted = names.filter((name) => !held[name]);
   // A dry run without --refresh is the one path that asks nothing: it reads the
@@ -237,7 +312,13 @@ export async function preflight({
   const { bins, unresolved } = resolveBins({ host, harnesses: askable, adapters, deadline });
   const asked = askable.filter((name) => !unresolved.includes(name));
   const answers = await runProbes({
-    host, harnesses: asked, adapters, bins, refresh, budgetMs, deadline,
+    host,
+    harnesses: asked,
+    adapters,
+    bins,
+    refresh,
+    budgetMs,
+    deadline,
   });
   for (const name of unresolved) answers[name] = unresolvedVerdict(budgetMs);
   Object.assign(answers, broken);
@@ -248,25 +329,36 @@ export async function preflight({
     let raw = answers[name] ?? held[name] ?? staleVerdict(previous, discardedVersion);
     if (answers[name] && previous && raw.state === 'unknown') {
       const retained = retainedReadings(previous);
-      const oldAutoModels = previous.autoPoolModels
-        ?? previous.windows?.find((w) => w.scope?.pool === 'auto')?.scope!.models;
+      const oldAutoModels =
+        previous.autoPoolModels ?? previous.windows?.find((w) => w.scope?.pool === 'auto')?.scope!.models;
       const newAutoModels = raw.autoPoolModels;
-      const poolChanged = Array.isArray(newAutoModels)
-        && retained.windows?.some((w) => w.scope?.pool === 'auto' || w.scope?.pool === 'api')
-        && (!Array.isArray(oldAutoModels) || oldAutoModels.length !== newAutoModels.length
-          || newAutoModels.some((id) => !oldAutoModels.includes(id)));
-      raw = { ...raw,
-        ...(!Array.isArray(raw.models) && retained.models ? {
-          models: retained.models, inventoryCheckedAt: retained.inventoryCheckedAt,
-          inventorySource: retained.inventorySource,
-        } : {}),
+      const poolChanged =
+        Array.isArray(newAutoModels) &&
+        retained.windows?.some((w) => w.scope?.pool === 'auto' || w.scope?.pool === 'api') &&
+        (!Array.isArray(oldAutoModels) ||
+          oldAutoModels.length !== newAutoModels.length ||
+          newAutoModels.some((id) => !oldAutoModels.includes(id)));
+      raw = {
+        ...raw,
+        ...(!Array.isArray(raw.models) && retained.models
+          ? {
+              models: retained.models,
+              inventoryCheckedAt: retained.inventoryCheckedAt,
+              inventorySource: retained.inventorySource,
+            }
+          : {}),
         ...(!raw.windows?.length && retained.windows ? { windows: retained.windows } : {}),
         ...(!raw.autoPoolModels && retained.autoPoolModels ? { autoPoolModels: retained.autoPoolModels } : {}),
         ...(poolChanged || retained.poolWindowsUnbound === true ? { poolWindowsUnbound: true as const } : {}),
       };
     }
-    if (answers[name]?.state === 'unknown' && previous?.state === 'exhausted'
-      && previous.resetAt && recheckTimedExhaustion && Date.parse(previous.resetAt) > Date.now()) {
+    if (
+      answers[name]?.state === 'unknown' &&
+      previous?.state === 'exhausted' &&
+      previous.resetAt &&
+      recheckTimedExhaustion &&
+      Date.parse(previous.resetAt) > Date.now()
+    ) {
       raw = { ...previous, source: 'cache', ...retainedReadings(previous) };
     }
     if (answers[name]?.models) raw = { ...raw, inventoryCheckedAt: raw.checkedAt, inventorySource: 'probe' };
@@ -286,8 +378,10 @@ export async function preflight({
       // The lock is advisory with a deadline and the write happens either way, so this is the
       // only moment the fallthrough is visible. Why it is not a refusal: 05-drivers, the cache lock.
       if (contended) {
-        warn(`availability cache was written WITHOUT the lock after ${LOCK_WAIT_MS} ms of contention — `
-          + `a neighbour writing at the same moment may lose its entry: ${cacheFileOf(host)}`);
+        warn(
+          `availability cache was written WITHOUT the lock after ${LOCK_WAIT_MS} ms of contention — ` +
+            `a neighbour writing at the same moment may lose its entry: ${cacheFileOf(host)}`,
+        );
       }
     } catch (e) {
       // The probes already answered: the cache is an accelerator, not the fact;

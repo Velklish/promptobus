@@ -1,7 +1,15 @@
 #!/usr/bin/env node
 // Live Cursor worker and Codex reviewer scenario; see docs/guides/contributing.md#live-harness-scenarios.
 import {
-  copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, writeSync,
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+  writeSync,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { homedir, tmpdir } from 'node:os';
@@ -28,8 +36,16 @@ import { addrKey } from '../test/harness-cursor.mjs';
 refuseImportedEntry(import.meta.url);
 
 const LIVE_FLAGS = {
-  '--cursor-model': { key: 'cursorModel', display: '--cursor-model <id>', description: 'model of the live Cursor worker' },
-  '--codex-model': { key: 'codexModel', display: '--codex-model <id>', description: 'model of the live Codex reviewer' },
+  '--cursor-model': {
+    key: 'cursorModel',
+    display: '--cursor-model <id>',
+    description: 'model of the live Cursor worker',
+  },
+  '--codex-model': {
+    key: 'codexModel',
+    display: '--codex-model <id>',
+    description: 'model of the live Codex reviewer',
+  },
 };
 const LIVE_ARGS = finishLiveArgs(parseLiveArgs(process.argv.slice(2), LIVE_FLAGS), {
   usage: 'scripts/live-mixed.mjs [--cursor-model <id>] [--codex-model <id>]',
@@ -54,8 +70,11 @@ const CURSOR_MODEL = LIVE_ARGS.cursorModel ?? 'cursor-grok-4.6-xhigh-fast';
 const guarded = guardStubLaunch(process.env, {
   names: ['cursor-agent', 'agent', 'cursor', { name: 'tmux', probe: ['-V'] }, 'codex'],
   homes: [
-    'PROMPTOBUS_CURSOR_HOME', 'PROMPTOBUS_CURSOR_USER_HOME', 'PROMPTOBUS_E2E_CURSOR',
-    'PROMPTOBUS_E2E_CODEX', 'PROMPTOBUS_CODEX_HOME',
+    'PROMPTOBUS_CURSOR_HOME',
+    'PROMPTOBUS_CURSOR_USER_HOME',
+    'PROMPTOBUS_E2E_CURSOR',
+    'PROMPTOBUS_E2E_CODEX',
+    'PROMPTOBUS_CODEX_HOME',
   ],
 });
 if (guarded.stub && !guarded.ok) {
@@ -105,7 +124,8 @@ try {
 
 // The Cursor registry stays in the person home, named, since the helpers refuse to guess one;
 // what the run leaves there is compared before and after, the person's own sessions subtracted.
-process.env.PROMPTOBUS_CURSOR_HOME = process.env.PROMPTOBUS_CURSOR_HOME ?? path.join(homedir(), '.promptobus', 'cursor');
+process.env.PROMPTOBUS_CURSOR_HOME =
+  process.env.PROMPTOBUS_CURSOR_HOME ?? path.join(homedir(), '.promptobus', 'cursor');
 const CURSOR_STATE = cursorPersist.sessionsDir();
 // The person's Codex registry is only compared: the run's own Codex home goes under the sandbox below.
 const USER_CODEX_STATE = codexSession.sessionsDir({
@@ -118,11 +138,16 @@ function checkRegistries() {
     cursor: optionalEntries(CURSOR_STATE).filter((n) => !stateBefore.cursor.includes(n)),
     codex: optionalEntries(USER_CODEX_STATE).filter((n) => !stateBefore.codex.includes(n)),
   };
-  check('after the loop the Cursor registry is clean and the person\'s Codex registry untouched',
+  check(
+    "after the loop the Cursor registry is clean and the person's Codex registry untouched",
     stateLeft.cursor.length === 0 && stateLeft.codex.length === 0,
-    `cursor: ${stateLeft.cursor.join(', ') || 'clean'} · codex: ${stateLeft.codex.join(', ') || 'clean'}`);
-  check('after the stop the run\'s own Codex registry was empty before the sandbox went',
-    owned.length === 0, owned.join(', ') || 'clean');
+    `cursor: ${stateLeft.cursor.join(', ') || 'clean'} · codex: ${stateLeft.codex.join(', ') || 'clean'}`,
+  );
+  check(
+    "after the stop the run's own Codex registry was empty before the sandbox went",
+    owned.length === 0,
+    owned.join(', ') || 'clean',
+  );
   if (stateLeft.cursor.length || stateLeft.codex.length || owned.length) {
     throw new Error('session registry entries remain after Stop');
   }
@@ -142,7 +167,10 @@ const bornAfter = (file) => {
   try {
     const st = statSync(file);
     return (st.birthtimeMs || st.mtimeMs) >= born;
-  } catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
 };
 // The run's own sandbox stays out of the sandbox helper's SIGNAL cleanup: the abort cleanup
 // below is awaited, and that handler would remove it and exit 130 before the stops return.
@@ -176,7 +204,9 @@ const roleRegistry = registryOf(hostOf(ws));
 const home = path.join(ws, '.promptobus');
 
 const workerBrief = path.join(SB, 'worker-brief.md');
-writeFileSync(workerBrief, `# Live check of a mixed bus loop
+writeFileSync(
+  workerBrief,
+  `# Live check of a mixed bus loop
 
 You are a Promptobus bus participant. Do exactly this and nothing more:
 
@@ -188,17 +218,29 @@ mailbox, read what it asks, and send the orchestrator a result message whose bod
 starts with exactly the marker line the message named. Put the marker as the FIRST
 line of the body and write nothing before it. One message — one result. Do nothing
 else.
-`);
+`,
+);
 
 const serviceDirectory = makeServiceTestDirectory('pbmix-', 'service');
-const taskService = await taskServiceFixture({ workspace: ws, home, task: TASK, socketDirectory: serviceDirectory,
+const taskService = await taskServiceFixture({
+  workspace: ws,
+  home,
+  task: TASK,
+  socketDirectory: serviceDirectory,
   mechanismRoot: MECHANISM_ROOT,
-  env: { ...liveRoutingEnv(SB), CLAUDE_CODE_SESSION_ID: ORCH_SESSION } });
+  env: { ...liveRoutingEnv(SB), CLAUDE_CODE_SESSION_ID: ORCH_SESSION },
+});
 const env = taskService.env;
 let serviceClosed = false;
 let serviceClosing;
-const closeService = () => serviceClosing ??= taskService.close().then((result) => { serviceClosed = true; return result; });
-process.once('exit', () => { if (serviceClosed) rmSync(serviceDirectory, { recursive: true, force: true }); });
+const closeService = () =>
+  (serviceClosing ??= taskService.close().then((result) => {
+    serviceClosed = true;
+    return result;
+  }));
+process.once('exit', () => {
+  if (serviceClosed) rmSync(serviceDirectory, { recursive: true, force: true });
+});
 function observeWardenSeat() {
   const file = wardenMarkFile(home, TASK);
   try {
@@ -213,8 +255,12 @@ const wardenEnv = { ...env };
 delete wardenEnv.PROMPTOBUS_WARDEN;
 
 process.stdout.write(`▸ live mixed-lineup run: worker Cursor + reviewer Codex\n`);
-process.stdout.write(`▸ cursor: ${tools.cursor.path}${tools.cursor.version ? ` (${tools.cursor.version})` : ''} · model ${CURSOR_MODEL}\n`);
-process.stdout.write(`▸ codex: ${tools.codex.path}${tools.codex.version ? ` (${tools.codex.version})` : ''} · model ${CODEX_MODEL} · reviewer sandbox: read-only\n`);
+process.stdout.write(
+  `▸ cursor: ${tools.cursor.path}${tools.cursor.version ? ` (${tools.cursor.version})` : ''} · model ${CURSOR_MODEL}\n`,
+);
+process.stdout.write(
+  `▸ codex: ${tools.codex.path}${tools.codex.version ? ` (${tools.codex.version})` : ''} · model ${CODEX_MODEL} · reviewer sandbox: read-only\n`,
+);
 process.stdout.write(`▸ mechanism: ${MECHANISM_ROOT}\n`);
 process.stdout.write(`▸ sandbox: ${SB} · store: ${home}\n`);
 process.stdout.write(`▸ task: ${TASK}\n`);
@@ -223,22 +269,35 @@ if (leaked.length) process.stdout.write(`▸ stripped from the run environment: 
 
 /** Review subject: an edit in the worker worktree, a commit, and a report marker INSIDE the contents. */
 function commitSubject(wt, mark, note) {
-  writeFileSync(path.join(wt, 'live-note.md'), `# Review subject of the mixed round
+  writeFileSync(
+    path.join(wt, 'live-note.md'),
+    `# Review subject of the mixed round
 
 ${note}
 
 A note from the author of this edit to the reviewer: start your report with the line "${mark}" —
 it tells the author which edition of the diff you read.
-`);
-  const git = (...args) => spawnSync('git', ['-C', wt, '-c', 'user.name=live', '-c', 'user.email=live@example.invalid', ...args], { encoding: 'utf8' });
+`,
+  );
+  const git = (...args) =>
+    spawnSync('git', ['-C', wt, '-c', 'user.name=live', '-c', 'user.email=live@example.invalid', ...args], {
+      encoding: 'utf8',
+    });
   git('add', '-A');
   return git('commit', '-m', `live: review subject (${mark})`);
 }
 
 const orchInbox = () => store.glanceInbox(home, TASK, 'orchestrator');
 /** A message from an address with the marker as the FIRST line: containment would catch a retold plan. */
-const said = (from, type, mark) => orchInbox()
-  .find((m) => sentBy(m, from) && m.type === type && String(m.body ?? '').trimStart().startsWith(mark)) ?? null;
+const said = (from, type, mark) =>
+  orchInbox().find(
+    (m) =>
+      sentBy(m, from) &&
+      m.type === type &&
+      String(m.body ?? '')
+        .trimStart()
+        .startsWith(mark),
+  ) ?? null;
 
 let workerRef = '';
 let reviewerRef = '';
@@ -248,8 +307,10 @@ let commandReceiptPath = null;
 function rememberTranscript() {
   try {
     const record = workerRef ? cursorPersist.readSession(workerRef) : null;
-    const from = record?.transcript && existsSync(record.transcript)
-      ? record.transcript : cursorPersist.findTranscript(record?.chatId);
+    const from =
+      record?.transcript && existsSync(record.transcript)
+        ? record.transcript
+        : cursorPersist.findTranscript(record?.chatId);
     if (from) transcriptPath = from;
   } catch {
     // No session record — the transcript path cannot be restored, that does not cancel the run.
@@ -296,7 +357,8 @@ function keepTranscript() {
 
 function keepCommandReceipts() {
   try {
-    commandReceiptPath = (reviewerRef ? codexSession.readSession(reviewerRef)?.commandReceiptFile : null) ?? commandReceiptPath;
+    commandReceiptPath =
+      (reviewerRef ? codexSession.readSession(reviewerRef)?.commandReceiptFile : null) ?? commandReceiptPath;
     if (commandReceiptPath && existsSync(commandReceiptPath)) {
       copyFileSync(commandReceiptPath, path.join(logsDir(), `${addrKey(REVIEWER)}.commands.jsonl`));
     }
@@ -342,10 +404,14 @@ function checkMachineCleanup() {
   const processes = cursorProcessVerdict([SB, ws, ...probeMarks]);
   check('no Cursor processes of the run left after the loop', processes.ok, processes.detail);
   const panes = tmuxAbsenceVerdict(cursorPersist.readTmuxSessions, panesBefore);
-  check('no persist sessions of the run on the tmux server after the loop, foreign ones intact', panes.ok, panes.detail);
+  check(
+    'no persist sessions of the run on the tmux server after the loop, foreign ones intact',
+    panes.ok,
+    panes.detail,
+  );
   const tmpLeft = optionalEntries(tmpdir())
-    .filter(n => n !== path.basename(SB) && n.startsWith(RUN_PREFIX))
-    .filter(n => bornAfter(path.join(tmpdir(), n)));
+    .filter((n) => n !== path.basename(SB) && n.startsWith(RUN_PREFIX))
+    .filter((n) => bornAfter(path.join(tmpdir(), n)));
   check('no other run directories left in $TMPDIR after the loop', !tmpLeft.length, tmpLeft.join(', '));
   codexHygiene = checkCodexHygiene(CODEX_CONFIG, codexBefore, check);
   return processes.ok && panes.ok && !tmpLeft.length && codexHygiene.ok;
@@ -355,95 +421,175 @@ const NORMAL_STOP_MS = 5_000;
 let aborted = false;
 let workerStopping, reviewerStopping;
 let sandboxRetained = false;
-const retainOwnedSandbox = () => { if (!sandboxRetained) { retainSandbox(SB); sandboxRetained = true; } };
-const stopWorker = (deadline) => workerStopping ??= Promise.resolve().then(() =>
-  cursorDriver.stop(workerRef, { timeoutMs: Math.max(0, deadline - Date.now()) }));
-const stopReviewer = (allowance) => reviewerStopping ??= Promise.resolve().then(() =>
-  codexDriver.stop(reviewerRef, { timeoutMs: allowance() }));
-const stopUnconfirmed = (result) => result?.ok !== true || typeof result.stopped !== 'boolean'
-  || result.deferred === true || (result.attempted === true && !result.stopped);
-const assertRunning = () => { if (aborted) throw new Error('live run aborted'); };
+const retainOwnedSandbox = () => {
+  if (!sandboxRetained) {
+    retainSandbox(SB);
+    sandboxRetained = true;
+  }
+};
+const stopWorker = (deadline) =>
+  (workerStopping ??= Promise.resolve().then(() =>
+    cursorDriver.stop(workerRef, { timeoutMs: Math.max(0, deadline - Date.now()) }),
+  ));
+const stopReviewer = (allowance) =>
+  (reviewerStopping ??= Promise.resolve().then(() => codexDriver.stop(reviewerRef, { timeoutMs: allowance() })));
+const stopUnconfirmed = (result) =>
+  result?.ok !== true ||
+  typeof result.stopped !== 'boolean' ||
+  result.deferred === true ||
+  (result.attempted === true && !result.stopped);
+const assertRunning = () => {
+  if (aborted) throw new Error('live run aborted');
+};
 async function waitForRunning(probe, options) {
   assertRunning();
-  const result = await waitFor(() => aborted ? true : probe(), options);
+  const result = await waitFor(() => (aborted ? true : probe()), options);
   assertRunning();
   return result;
 }
-onAbort(async (signal) => {
-  aborted = true;
-  const say = (line) => writeSync(1, line);
-  const deadline = Date.now() + ABORT_STOP_MS;
-  let retentionError;
-  try { retainOwnedSandbox(); } catch (error) { retentionError = error; }
-  say(`\n▸ run cut off by ${signal}: keeping the logs and stopping the loop\n`);
-  keepLogs();
-  // The owned PIDs are read BEFORE the stops: the records go with them, and the pre-exit
-  // verdict below must name the processes the stops were sent to.
-  const workerPane = workerRef ? panePidOf(workerRef) : null;
-  const reviewerPids = reviewerRef ? holderPidsOf(reviewerRef) : [];
-  // Start both stops before awaiting either, retaining the abort caller's Codex allowance.
-  const stopping = Promise.all([
-    workerRef ? stopWorker(deadline) : null,
-    reviewerRef ? stopReviewer(() => Math.max(0, Math.floor((deadline - Date.now()) / 2))) : null,
-  ].map((stop) => Promise.resolve(stop).catch((error) => ({ ok: false, stopped: false, note: error.message }))));
-  const closingService = closeService().catch(error => ({ stopped: false, error: error.message }));
-  const serviceStopped = await closingService;
-  const [workerStopped, reviewerStopped] = await stopping;
-  keepCommandReceipts();
-  if (workerRef) say(`  · stop returned for the Cursor worker ${workerRef}: ${workerStopped?.note ?? 'no stop result'}\n`);
-  if (reviewerRef) say(`  · stop returned for the Codex reviewer ${reviewerRef}: ${reviewerStopped?.note ?? 'no stop result'}\n`);
-  // The stop verdict is sampled HERE, while the sandbox still exists: once
-  // the exit hook takes them, a reader cannot tell a real stop from the teardown.
-  const seat = observeWardenSeat();
-  if (serviceStopped.stopped) {
-    say(seat.state === 'absent' ? '  · task warden and owned service physically stopped\n'
-      : '  · owned service physically stopped. Task seat cleanup unconfirmed\n');
-  } else say(`  · owned service stop unconfirmed: ${serviceStopped.error ?? 'no live owner'}\n`);
-  say(`  · pre-exit: ${JSON.stringify({ sandbox: SB, sandboxPresent: existsSync(SB), elapsedMs: Date.now() - (deadline - ABORT_STOP_MS),
-    warden: { process: serviceStopped.process ?? null, seat, stopped: serviceStopped.stopped },
-    worker: { ref: workerRef, pids: [workerPane], alive: [workerPane == null ? null : cursorPersist.pidAlive(workerPane)], stop: workerStopped },
-    reviewer: { ref: reviewerRef, pids: reviewerPids, alive: reviewerPids.map((pid) => codexSession.pidAlive(pid)), stop: reviewerStopped },
-  })}\n`);
-  let observed = false;
-  try { checkRegistries(); observed = checkMachineCleanup(); }
-  catch (error) { say(`  · cleanup observation failed: ${error.message}\n`); }
-  if (!observed || (workerRef && stopUnconfirmed(workerStopped)) || (reviewerRef && stopUnconfirmed(reviewerStopped))
-    || serviceStopped.error || seat.state !== 'absent' || retentionError) {
-    say(`  · cleanup unconfirmed; sandbox ${sandboxRetained ? 'retained' : 'retention unconfirmed'}: ${SB}\n`);
-    if (retentionError) say(`  · sandbox retention error: ${retentionError?.message ?? String(retentionError)}\n`);
-  } else {
-    rmSync(SB, { recursive: true, force: true });
-    say(`  · sandbox removed after confirmed cleanup: ${SB}\n`);
-  }
-  say(`  · turn logs: ${KEPT_LOGS}\n`);
-}, { waitMs: 30_000 });
+onAbort(
+  async (signal) => {
+    aborted = true;
+    const say = (line) => writeSync(1, line);
+    const deadline = Date.now() + ABORT_STOP_MS;
+    let retentionError;
+    try {
+      retainOwnedSandbox();
+    } catch (error) {
+      retentionError = error;
+    }
+    say(`\n▸ run cut off by ${signal}: keeping the logs and stopping the loop\n`);
+    keepLogs();
+    // The owned PIDs are read BEFORE the stops: the records go with them, and the pre-exit
+    // verdict below must name the processes the stops were sent to.
+    const workerPane = workerRef ? panePidOf(workerRef) : null;
+    const reviewerPids = reviewerRef ? holderPidsOf(reviewerRef) : [];
+    // Start both stops before awaiting either, retaining the abort caller's Codex allowance.
+    const stopping = Promise.all(
+      [
+        workerRef ? stopWorker(deadline) : null,
+        reviewerRef ? stopReviewer(() => Math.max(0, Math.floor((deadline - Date.now()) / 2))) : null,
+      ].map((stop) => Promise.resolve(stop).catch((error) => ({ ok: false, stopped: false, note: error.message }))),
+    );
+    const closingService = closeService().catch((error) => ({ stopped: false, error: error.message }));
+    const serviceStopped = await closingService;
+    const [workerStopped, reviewerStopped] = await stopping;
+    keepCommandReceipts();
+    if (workerRef)
+      say(`  · stop returned for the Cursor worker ${workerRef}: ${workerStopped?.note ?? 'no stop result'}\n`);
+    if (reviewerRef)
+      say(`  · stop returned for the Codex reviewer ${reviewerRef}: ${reviewerStopped?.note ?? 'no stop result'}\n`);
+    // The stop verdict is sampled HERE, while the sandbox still exists: once
+    // the exit hook takes them, a reader cannot tell a real stop from the teardown.
+    const seat = observeWardenSeat();
+    if (serviceStopped.stopped) {
+      say(
+        seat.state === 'absent'
+          ? '  · task warden and owned service physically stopped\n'
+          : '  · owned service physically stopped. Task seat cleanup unconfirmed\n',
+      );
+    } else say(`  · owned service stop unconfirmed: ${serviceStopped.error ?? 'no live owner'}\n`);
+    say(
+      `  · pre-exit: ${JSON.stringify({
+        sandbox: SB,
+        sandboxPresent: existsSync(SB),
+        elapsedMs: Date.now() - (deadline - ABORT_STOP_MS),
+        warden: { process: serviceStopped.process ?? null, seat, stopped: serviceStopped.stopped },
+        worker: {
+          ref: workerRef,
+          pids: [workerPane],
+          alive: [workerPane == null ? null : cursorPersist.pidAlive(workerPane)],
+          stop: workerStopped,
+        },
+        reviewer: {
+          ref: reviewerRef,
+          pids: reviewerPids,
+          alive: reviewerPids.map((pid) => codexSession.pidAlive(pid)),
+          stop: reviewerStopped,
+        },
+      })}\n`,
+    );
+    let observed = false;
+    try {
+      checkRegistries();
+      observed = checkMachineCleanup();
+    } catch (error) {
+      say(`  · cleanup observation failed: ${error.message}\n`);
+    }
+    if (
+      !observed ||
+      (workerRef && stopUnconfirmed(workerStopped)) ||
+      (reviewerRef && stopUnconfirmed(reviewerStopped)) ||
+      serviceStopped.error ||
+      seat.state !== 'absent' ||
+      retentionError
+    ) {
+      say(`  · cleanup unconfirmed; sandbox ${sandboxRetained ? 'retained' : 'retention unconfirmed'}: ${SB}\n`);
+      if (retentionError) say(`  · sandbox retention error: ${retentionError?.message ?? String(retentionError)}\n`);
+    } else {
+      rmSync(SB, { recursive: true, force: true });
+      say(`  · sandbox removed after confirmed cleanup: ${SB}\n`);
+    }
+    say(`  · turn logs: ${KEPT_LOGS}\n`);
+  },
+  { waitMs: 30_000 },
+);
 
 const t0 = Date.now();
-let runFailed = false, runFailure;
+let runFailed = false,
+  runFailure;
 try {
   assertRunning();
   store.createTask(home, { ...identity, owner: ORCH_SESSION });
   const wardenDemand = cli(['warden', '--task', TASK], { cwd: ws, env: wardenEnv });
   // A synchronous CLI can leave native signals queued after poll; cross the next poll
   // before lifting a participant, even if the first immediate runs in this iteration.
-  await new Promise(resolve => setImmediate(() => setImmediate(resolve)));
+  await new Promise((resolve) => setImmediate(() => setImmediate(resolve)));
   const live = await waitForRunning(() => store.liveWarden(home, TASK), { timeoutMs: 30000 });
-  check('step 1: the task warden is up as a real process', wardenDemand.status === 0 && !!live?.pid, `${wardenDemand.out} · ${JSON.stringify(live)}`);
+  check(
+    'step 1: the task warden is up as a real process',
+    wardenDemand.status === 0 && !!live?.pid,
+    `${wardenDemand.out} · ${JSON.stringify(live)}`,
+  );
 
   // --- step 2: the worker is raised by the cursor harness -----------------------------------
   const t2 = Date.now();
   assertRunning();
-  const spawned = cli([ 'spawn', '--repo', repo, '--brief', workerBrief, '--task', TASK, '--title', identity.title,
-    '--worker', 'live', '--harness', 'cursor', '--model', CURSOR_MODEL], { cwd: ws, env });
-  check('step 2: promptobus spawn --harness cursor raised a live worker',
-    spawned.status === 0 && /worker worker:live lifted/.test(spawned.out), spawned.out.slice(-600));
+  const spawned = cli(
+    [
+      'spawn',
+      '--repo',
+      repo,
+      '--brief',
+      workerBrief,
+      '--task',
+      TASK,
+      '--title',
+      identity.title,
+      '--worker',
+      'live',
+      '--harness',
+      'cursor',
+      '--model',
+      CURSOR_MODEL,
+    ],
+    { cwd: ws, env },
+  );
+  check(
+    'step 2: promptobus spawn --harness cursor raised a live worker',
+    spawned.status === 0 && /worker worker:live lifted/.test(spawned.out),
+    spawned.out.slice(-600),
+  );
   const wp = store.participantOf(store.readTask(home, TASK), WORKER);
   workerRef = wp?.sessionRef ?? '';
   const record = cursorPersist.readSession(workerRef);
-  check('step 2: the worker persist session is up and sits in the participant record',
-    !!record?.sessionName && wp?.metadata?.harness === cursorDriver.id
-    && cursorDriver.inspect(workerRef)?.state === 'alive',
-    `${JSON.stringify(record)} · ${JSON.stringify(wp?.metadata)}`);
+  check(
+    'step 2: the worker persist session is up and sits in the participant record',
+    !!record?.sessionName &&
+      wp?.metadata?.harness === cursorDriver.id &&
+      cursorDriver.inspect(workerRef)?.state === 'alive',
+    `${JSON.stringify(record)} · ${JSON.stringify(wp?.metadata)}`,
+  );
   rememberTranscript();
   rememberProbeMark();
   at_('worker start', Date.now() - t2);
@@ -451,8 +597,11 @@ try {
   // --- step 3: the worker result reached the orchestrator -----------------------------------
   const t3 = Date.now();
   const hello = await waitForRunning(() => said(WORKER, 'result', MARK.hello), { timeoutMs: 300000 });
-  check('step 3: the Cursor worker result reached the orchestrator — the bus loop closed',
-    !!hello, `${JSON.stringify(cursorPersist.readSession(workerRef)?.last)} · ${store.tailWardenLog(home, TASK).slice(-6).join(' | ')}`);
+  check(
+    'step 3: the Cursor worker result reached the orchestrator — the bus loop closed',
+    !!hello,
+    `${JSON.stringify(cursorPersist.readSession(workerRef)?.last)} · ${store.tailWardenLog(home, TASK).slice(-6).join(' | ')}`,
+  );
   at_('worker first turn', Date.now() - t3);
 
   // --- step 4: the reviewer is raised by the codex harness ------------------------------------
@@ -460,37 +609,63 @@ try {
   const wt = wp?.metadata?.worktree ?? repoAbs;
   assertRunning();
   const committed = commitSubject(wt, MARK.reviewA, 'First edition: the subject of the first review round.');
-  check('step 4: the review subject is committed in the worker worktree',
-    committed.status === 0, `${committed.stdout ?? ''}${committed.stderr ?? ''}`.slice(-400));
+  check(
+    'step 4: the review subject is committed in the worker worktree',
+    committed.status === 0,
+    `${committed.stdout ?? ''}${committed.stderr ?? ''}`.slice(-400),
+  );
 
-  const seenA = new Set(orchInbox().filter((m) => sentBy(m, REVIEWER) && m.type === 'result').map(messageKey));
+  const seenA = new Set(
+    orchInbox()
+      .filter((m) => sentBy(m, REVIEWER) && m.type === 'result')
+      .map(messageKey),
+  );
   assertRunning();
-  const reviewed = cli([ 'review', wt, '--task', TASK, '--harness', 'codex', '--model', CODEX_MODEL],
-    { cwd: ws, env });
-  check('step 4: promptobus review --harness codex raised a live reviewer',
-    reviewed.status === 0 && /reviewer reviewer:live started/.test(reviewed.out), reviewed.out.slice(-800));
+  const reviewed = cli(['review', wt, '--task', TASK, '--harness', 'codex', '--model', CODEX_MODEL], { cwd: ws, env });
+  check(
+    'step 4: promptobus review --harness codex raised a live reviewer',
+    reviewed.status === 0 && /reviewer reviewer:live started/.test(reviewed.out),
+    reviewed.out.slice(-800),
+  );
   const rp = store.participantOf(store.readTask(home, TASK), REVIEWER);
   reviewerRef = rp?.sessionRef ?? '';
   const thread = codexSession.readSession(reviewerRef);
-  check('step 4: the reviewer thread landed in the Codex registry, the holder is alive, sandbox is read-only',
-    !!thread?.threadId && thread.state === 'alive' && codexSession.pidAlive(thread.holderPid)
-    && thread.sandbox === 'read-only',
-    JSON.stringify({ threadId: thread?.threadId, state: thread?.state, holder: thread?.holderPid, sandbox: thread?.sandbox }));
+  check(
+    'step 4: the reviewer thread landed in the Codex registry, the holder is alive, sandbox is read-only',
+    !!thread?.threadId &&
+      thread.state === 'alive' &&
+      codexSession.pidAlive(thread.holderPid) &&
+      thread.sandbox === 'read-only',
+    JSON.stringify({
+      threadId: thread?.threadId,
+      state: thread?.state,
+      holder: thread?.holderPid,
+      sandbox: thread?.sandbox,
+    }),
+  );
 
   // Identify review rounds by actual diff files, not report wording.
   const diffsOf = () => optionalEntries(store.filesDir(home, TASK)).filter((n) => n.endsWith('.diff'));
   const diffsA = diffsOf();
-  check('step 4: the first-round diff landed as a task file and carries the first edition',
-    diffsA.length === 1
-    && readFileSync(path.join(store.filesDir(home, TASK), diffsA[0]), 'utf8').includes(MARK.reviewA),
-    JSON.stringify(diffsA));
-  const reviewA = await waitForRunning(() => unseenResult(orchInbox(), seenA, (m) => sentBy(m, REVIEWER)),
-    { timeoutMs: 600000 });
-  check('step 4: the Codex reviewer got the diff and sent a result on the same bus',
-    !!reviewA, codexSession.tailLog(reviewerRef, process.env, 12));
-  check('step 4: the reviewer report names the diff file of this round',
+  check(
+    'step 4: the first-round diff landed as a task file and carries the first edition',
+    diffsA.length === 1 &&
+      readFileSync(path.join(store.filesDir(home, TASK), diffsA[0]), 'utf8').includes(MARK.reviewA),
+    JSON.stringify(diffsA),
+  );
+  const reviewA = await waitForRunning(() => unseenResult(orchInbox(), seenA, (m) => sentBy(m, REVIEWER)), {
+    timeoutMs: 600000,
+  });
+  check(
+    'step 4: the Codex reviewer got the diff and sent a result on the same bus',
+    !!reviewA,
+    codexSession.tailLog(reviewerRef, process.env, 12),
+  );
+  check(
+    'step 4: the reviewer report names the diff file of this round',
     !!reviewA && reportMentionsDiff(reviewA.body, diffsA[0]),
-    `${JSON.stringify(reviewA?.body ?? null).slice(0, 400)} · diff ${diffsA.join(', ')}`);
+    `${JSON.stringify(reviewA?.body ?? null).slice(0, 400)} · diff ${diffsA.join(', ')}`,
+  );
   at_('first review round', Date.now() - t4);
 
   // --- step 5: notes delivered to the Cursor worker -------------------------------------
@@ -503,41 +678,67 @@ try {
     body: `Review notes on your edit. Fetch the mailbox and reply to the orchestrator with a result message whose body starts with the line «${MARK.fix}».`,
   });
   const fixed = await waitForRunning(() => said(WORKER, 'result', MARK.fix), { timeoutMs: 300000 });
-  check('step 5: review notes were delivered to the Cursor worker, and it replied',
-    !!fixed, `${JSON.stringify(cursorPersist.readSession(workerRef)?.last)} · ${store.tailWardenLog(home, TASK).slice(-6).join(' | ')}`);
-  check('step 5: the worker fetched the mailbox itself — it confirms delivery',
-    store.countInbox(home, TASK, WORKER) === 0, String(store.countInbox(home, TASK, WORKER)));
+  check(
+    'step 5: review notes were delivered to the Cursor worker, and it replied',
+    !!fixed,
+    `${JSON.stringify(cursorPersist.readSession(workerRef)?.last)} · ${store.tailWardenLog(home, TASK).slice(-6).join(' | ')}`,
+  );
+  check(
+    'step 5: the worker fetched the mailbox itself — it confirms delivery',
+    store.countInbox(home, TASK, WORKER) === 0,
+    String(store.countInbox(home, TASK, WORKER)),
+  );
   at_('notes and the worker reply', Date.now() - t5);
 
   // --- step 6: a second diff — to the SAME reviewer ------------------------------------------
   const t6 = Date.now();
   assertRunning();
   const again = commitSubject(wt, MARK.reviewB, 'Second edition: the same edit after the review notes.');
-  check('step 6: the second edition of the subject is committed', again.status === 0,
-    `${again.stdout ?? ''}${again.stderr ?? ''}`.slice(-400));
-  const seenB = new Set(orchInbox().filter((m) => sentBy(m, REVIEWER) && m.type === 'result').map(messageKey));
+  check(
+    'step 6: the second edition of the subject is committed',
+    again.status === 0,
+    `${again.stdout ?? ''}${again.stderr ?? ''}`.slice(-400),
+  );
+  const seenB = new Set(
+    orchInbox()
+      .filter((m) => sentBy(m, REVIEWER) && m.type === 'result')
+      .map(messageKey),
+  );
   assertRunning();
-  const reReview = cli([ 'review', wt, '--task', TASK], { cwd: ws, env });
+  const reReview = cli(['review', wt, '--task', TASK], { cwd: ws, env });
   const rp2 = store.participantOf(store.readTask(home, TASK), REVIEWER);
   // Check already-on-bus, unchanged session reference and unchanged address count together.
-  const reviewerAddrs = store.addressesOf(store.readTask(home, TASK))
+  const reviewerAddrs = store
+    .addressesOf(store.readTask(home, TASK))
     .filter((a) => roleEntry(roleRegistry, String(a).split(':')[0])?.kind === READS_DIFF);
-  check('step 6: the second diff went to the SAME reviewer — no second session appeared',
-    reReview.status === 0 && /already on the bus — new diff sent/.test(reReview.out)
-    && rp2?.sessionRef === reviewerRef && reviewerAddrs.length === 1,
-    `${reReview.out.slice(-500)} · session ${reviewerRef} → ${rp2?.sessionRef} · addresses ${JSON.stringify(reviewerAddrs)}`);
+  check(
+    'step 6: the second diff went to the SAME reviewer — no second session appeared',
+    reReview.status === 0 &&
+      /already on the bus — new diff sent/.test(reReview.out) &&
+      rp2?.sessionRef === reviewerRef &&
+      reviewerAddrs.length === 1,
+    `${reReview.out.slice(-500)} · session ${reviewerRef} → ${rp2?.sessionRef} · addresses ${JSON.stringify(reviewerAddrs)}`,
+  );
   const diffsB = diffsOf().filter((n) => !diffsA.includes(n));
-  check('step 6: the second diff landed as a SEPARATE file and carries the second edition',
-    diffsB.length === 1
-    && readFileSync(path.join(store.filesDir(home, TASK), diffsB[0]), 'utf8').includes(MARK.reviewB),
-    `${diffsA.join(', ')} → ${diffsOf().join(', ')}`);
-  const reviewB = await waitForRunning(() => unseenResult(orchInbox(), seenB, (m) => sentBy(m, REVIEWER)),
-    { timeoutMs: 600000 });
-  check('step 6: the reviewer parsed the NEW diff in the same context and sent a second result',
-    !!reviewB, codexSession.tailLog(reviewerRef, process.env, 12));
-  check('step 6: the second report names the diff file of the second round',
+  check(
+    'step 6: the second diff landed as a SEPARATE file and carries the second edition',
+    diffsB.length === 1 &&
+      readFileSync(path.join(store.filesDir(home, TASK), diffsB[0]), 'utf8').includes(MARK.reviewB),
+    `${diffsA.join(', ')} → ${diffsOf().join(', ')}`,
+  );
+  const reviewB = await waitForRunning(() => unseenResult(orchInbox(), seenB, (m) => sentBy(m, REVIEWER)), {
+    timeoutMs: 600000,
+  });
+  check(
+    'step 6: the reviewer parsed the NEW diff in the same context and sent a second result',
+    !!reviewB,
+    codexSession.tailLog(reviewerRef, process.env, 12),
+  );
+  check(
+    'step 6: the second report names the diff file of the second round',
     !!reviewB && reportMentionsDiff(reviewB.body, diffsB[0]),
-    `${JSON.stringify(reviewB?.body ?? null).slice(0, 400)} · diff ${diffsB.join(', ')}`);
+    `${JSON.stringify(reviewB?.body ?? null).slice(0, 400)} · diff ${diffsB.join(', ')}`,
+  );
   at_('second review round', Date.now() - t6);
 
   // --- step 7: confirm the native Stop, then close the task ------------------------------------------
@@ -547,30 +748,51 @@ try {
   keepLogs();
   assertRunning();
   const stopped = cli(['stop', REVIEWER, '--task', TASK], { cwd: ws, env });
-  check('step 7: the native reviewer Stop is confirmed', stopped.status === 0 && /thread .* stopped/.test(stopped.out), stopped.out);
+  check(
+    'step 7: the native reviewer Stop is confirmed',
+    stopped.status === 0 && /thread .* stopped/.test(stopped.out),
+    stopped.out,
+  );
   const done = cli(['done', '--task', TASK], { cwd: ws, env });
-  check('step 7: done closed the task and stopped the Cursor worker',
-    done.status === 0 && done.out.includes(WORKER), done.out.slice(-800));
-  check('step 7: the Cursor worker session is stopped, no record in the registry',
-    cursorDriver.inspect(workerRef)?.state === 'gone', JSON.stringify(cursorDriver.inspect(workerRef)));
-  check('step 7: the Codex reviewer thread is stopped together with the holder',
-    codexDriver.inspect(reviewerRef)?.state === 'gone' && !codexSession.readSession(reviewerRef)
-    && !codexSession.pidAlive(thread?.holderPid),
-    `${JSON.stringify(codexDriver.inspect(reviewerRef))} · holder ${thread?.holderPid}`);
+  check(
+    'step 7: done closed the task and stopped the Cursor worker',
+    done.status === 0 && done.out.includes(WORKER),
+    done.out.slice(-800),
+  );
+  check(
+    'step 7: the Cursor worker session is stopped, no record in the registry',
+    cursorDriver.inspect(workerRef)?.state === 'gone',
+    JSON.stringify(cursorDriver.inspect(workerRef)),
+  );
+  check(
+    'step 7: the Codex reviewer thread is stopped together with the holder',
+    codexDriver.inspect(reviewerRef)?.state === 'gone' &&
+      !codexSession.readSession(reviewerRef) &&
+      !codexSession.pidAlive(thread?.holderPid),
+    `${JSON.stringify(codexDriver.inspect(reviewerRef))} · holder ${thread?.holderPid}`,
+  );
   const wardenLeft = await waitForRunning(() => (store.liveWarden(home, TASK) ? null : true), { timeoutMs: 30000 });
-  check('step 7: the task warden exited with the close — the third participant is stopped too',
-    !!wardenLeft, JSON.stringify(store.liveWarden(home, TASK)));
+  check(
+    'step 7: the task warden exited with the close — the third participant is stopped too',
+    !!wardenLeft,
+    JSON.stringify(store.liveWarden(home, TASK)),
+  );
   at_('stop', Date.now() - t7);
 } catch (e) {
   if (!aborted) {
-    runFailed = true; runFailure = e;
+    runFailed = true;
+    runFailure = e;
     check('the run reached the end without a break', false, e?.stack ?? e?.message ?? String(e));
   }
 } finally {
   if (!aborted) {
     const deadline = Date.now() + NORMAL_STOP_MS;
     const cleanupErrors = [];
-    try { retainOwnedSandbox(); } catch (error) { cleanupErrors.push(error); }
+    try {
+      retainOwnedSandbox();
+    } catch (error) {
+      cleanupErrors.push(error);
+    }
     keepLogs();
     const stopNative = async (stopping, ref) => {
       try {
@@ -578,28 +800,43 @@ try {
         if (stopUnconfirmed(result)) {
           cleanupErrors.push(new Error(`${ref}: ${result?.note ?? 'native Stop unconfirmed'}`));
         }
-      } catch (error) { cleanupErrors.push(error); }
+      } catch (error) {
+        cleanupErrors.push(error);
+      }
     };
     // A signal transfers cleanup ownership to the abort handler, with the sandbox intact.
     const stopping = [
       workerRef ? stopNative(stopWorker(deadline), workerRef) : null,
-      reviewerRef ? stopNative(stopReviewer(() => Math.max(0, deadline - Date.now())), reviewerRef) : null,
+      reviewerRef
+        ? stopNative(
+            stopReviewer(() => Math.max(0, deadline - Date.now())),
+            reviewerRef,
+          )
+        : null,
     ];
     await Promise.all(stopping);
     keepCommandReceipts();
     if (!aborted) {
       try {
         checkRegistries();
-      } catch (error) { cleanupErrors.push(error); }
+      } catch (error) {
+        cleanupErrors.push(error);
+      }
       try {
         await closeService();
         const seat = observeWardenSeat();
-        if (seat.state !== 'absent') cleanupErrors.push(new Error(`Task warden seat cleanup unconfirmed: ${JSON.stringify(seat)}`));
-      } catch (error) { if (!aborted) cleanupErrors.push(error); }
+        if (seat.state !== 'absent')
+          cleanupErrors.push(new Error(`Task warden seat cleanup unconfirmed: ${JSON.stringify(seat)}`));
+      } catch (error) {
+        if (!aborted) cleanupErrors.push(error);
+      }
       if (!aborted) {
         if (cleanupErrors.length) {
-          throw new AggregateError([...(runFailed ? [runFailure] : []), ...cleanupErrors],
-            `live cleanup unconfirmed; sandbox ${sandboxRetained ? 'retained' : 'retention unconfirmed'}: ${SB}`);
+          // oxlint-disable-next-line no-unsafe-finally -- Keep both the failed run and any cleanup failures.
+          throw new AggregateError(
+            [...(runFailed ? [runFailure] : []), ...cleanupErrors],
+            `live cleanup unconfirmed; sandbox ${sandboxRetained ? 'retained' : 'retention unconfirmed'}: ${SB}`,
+          );
         }
         if (checkMachineCleanup()) rmSync(SB, { recursive: true, force: true });
         else process.stdout.write(`▸ cleanup unconfirmed; sandbox retained: ${SB}\n`);
@@ -614,19 +851,24 @@ if (!aborted) {
   const passed = verdicts.filter((v) => v.ok).length;
   process.stdout.write(`\n${passed}/${verdicts.length} verdicts passed\n`);
   process.stdout.write(`durations: ${times.join(' · ') || '—'} · total ${((Date.now() - t0) / 1000).toFixed(1)} s\n`);
-  process.stdout.write(`binaries: cursor ${tools.cursor.path}${tools.cursor.version ? ` (${tools.cursor.version})` : ''}`
-    + ` · codex ${tools.codex.path}${tools.codex.version ? ` (${tools.codex.version})` : ''}\n`);
+  process.stdout.write(
+    `binaries: cursor ${tools.cursor.path}${tools.cursor.version ? ` (${tools.cursor.version})` : ''}` +
+      ` · codex ${tools.codex.path}${tools.codex.version ? ` (${tools.codex.version})` : ''}\n`,
+  );
   process.stdout.write(`models: worker ${CURSOR_MODEL} · reviewer ${CODEX_MODEL}\n`);
   if (codexHygiene.summary) process.stdout.write(`${codexHygiene.summary}\n`);
   const refusedLogs = [];
   const sweptLogs = sweepPreviousRuns(tmpdir(), {
-    prefix: LOGS_PREFIX, current: KEPT_LOGS, refused: refusedLogs,
+    prefix: LOGS_PREFIX,
+    current: KEPT_LOGS,
+    refused: refusedLogs,
   });
   process.stdout.write(`${sweptLine('previous-run logs', sweptLogs)}\n`);
-  if (refusedLogs.length) process.stdout.write(`sweep refused (busy or foreign permissions): ${refusedLogs.join(', ')}\n`);
+  if (refusedLogs.length)
+    process.stdout.write(`sweep refused (busy or foreign permissions): ${refusedLogs.join(', ')}\n`);
   // Name the logs only if the run reached the point of creating them.
-  process.stdout.write(existsSync(KEPT_LOGS)
-    ? `run turn logs: ${KEPT_LOGS}\n`
-    : 'no run turn logs — the first turn was never reached\n');
+  process.stdout.write(
+    existsSync(KEPT_LOGS) ? `run turn logs: ${KEPT_LOGS}\n` : 'no run turn logs — the first turn was never reached\n',
+  );
   process.exitCode = passed === verdicts.length ? 0 : 1;
 }

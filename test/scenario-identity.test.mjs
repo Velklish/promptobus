@@ -19,15 +19,24 @@ const sameMinute = names('2026-09-06T01:31:44Z');
 const later = names('2026-09-06T03:01:10Z');
 const bracket = (name) => /\(([^)]*)\)$/.exec(name)?.[1] ?? null;
 
-check('identity: the id is the package task identity with the loop slug and a seconds stamp',
-  first.id === store.newTaskIdentity(E2E_TASK_SLUG, new Date('2026-09-06T01:31:10Z')).id
-  && first.id === 'e2ebus-t20260906-013110', first.id);
-check('identity: control — within one UTC minute the readable stamp of the two names is the same',
+check(
+  'identity: the id is the package task identity with the loop slug and a seconds stamp',
+  first.id === store.newTaskIdentity(E2E_TASK_SLUG, new Date('2026-09-06T01:31:10Z')).id &&
+    first.id === 'e2ebus-t20260906-013110',
+  first.id,
+);
+check(
+  'identity: control — within one UTC minute the readable stamp of the two names is the same',
   bracket(first.worker) === bracket(sameMinute.worker) && bracket(first.worker) === '0906-0131',
-  `${first.worker} · ${sameMinute.worker}`);
-check('identity: two runs within one UTC minute get different ids and different worker and reviewer names',
+  `${first.worker} · ${sameMinute.worker}`,
+);
+check(
+  'identity: two runs within one UTC minute get different ids and different worker and reviewer names',
   first.id !== sameMinute.id && first.worker !== sameMinute.worker && first.reviewer !== sameMinute.reviewer,
-  JSON.stringify([first, sameMinute]));
-check('identity: runs hours apart differ too, and a stampless id keeps the plain title',
+  JSON.stringify([first, sameMinute]),
+);
+check(
+  'identity: runs hours apart differ too, and a stampless id keeps the plain title',
   later.worker !== first.worker && loopTitle('e2ebus') === 'E2E orchestration loop',
-  JSON.stringify(later));
+  JSON.stringify(later),
+);

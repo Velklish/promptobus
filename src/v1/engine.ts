@@ -5,28 +5,77 @@ import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync } fr
 import path from 'node:path';
 import { isAddress } from '../protocol.js';
 import {
-  blobStats, listArtifacts, nameOf, newArtifact, orphanBlobs, readArtifact, readBlob, stashBlob,
-  stashBlobSync, writeArtifact,
+  blobStats,
+  listArtifacts,
+  nameOf,
+  newArtifact,
+  orphanBlobs,
+  readArtifact,
+  readBlob,
+  stashBlob,
+  stashBlobSync,
+  writeArtifact,
 } from './artifacts.js';
 import type { ArtifactSource } from './artifacts.js';
 import { fail } from './errors.js';
 import {
-  artifactFile, blobFile, brokenInboxDir, historyDir, homeOf, inboxDir, ROOT_DIR, taskDir, taskFile, tasksDir,
+  artifactFile,
+  blobFile,
+  brokenInboxDir,
+  historyDir,
+  homeOf,
+  inboxDir,
+  ROOT_DIR,
+  taskDir,
+  taskFile,
+  tasksDir,
 } from './layout.js';
 import {
-  acknowledgedMessage, commitIntent, completeFanout, countInbox, eventFor, glanceInbox, history as historyOf, inboxIdentity,
-  inspectInbox, lastSentAt as lastSentAtOf, newMessage, newRecordId, peekInbox, readInbox, recoverTask,
+  acknowledgedMessage,
+  commitIntent,
+  completeFanout,
+  countInbox,
+  eventFor,
+  glanceInbox,
+  history as historyOf,
+  inboxIdentity,
+  inspectInbox,
+  lastSentAt as lastSentAtOf,
+  newMessage,
+  newRecordId,
+  peekInbox,
+  readInbox,
+  recoverTask,
 } from './messages.js';
 import type {
-  ActivationEvent, BrokenNote, FaultHook, HistoryPage, HistoryQuery, RecoverFailure, Repair,
+  ActivationEvent,
+  BrokenNote,
+  FaultHook,
+  HistoryPage,
+  HistoryQuery,
+  RecoverFailure,
+  Repair,
 } from './messages.js';
 import { MESSAGE_TYPES_V1, TASK_ID_RE } from './model.js';
 import type { ArtifactV1, MessageV1, ParticipantV1, TaskV1 } from './model.js';
 import {
-  addParticipant, assignParticipant, claimOwner, closeTask, createTask, listTasks, patchParticipant, putParticipant,
+  addParticipant,
+  assignParticipant,
+  claimOwner,
+  closeTask,
+  createTask,
+  listTasks,
+  patchParticipant,
+  putParticipant,
   recoverTaskLinks,
-  readTask, requireActive, requireParticipant, taskExists, withBlobLock, withBlobLockAsync,
-  withTaskLock, writeTask,
+  readTask,
+  requireActive,
+  requireParticipant,
+  taskExists,
+  withBlobLock,
+  withBlobLockAsync,
+  withTaskLock,
+  writeTask,
 } from './store.js';
 import type { BrokenTask, Clock, NewTask, ParticipantPatch, TaskLinkFailure, TaskLinkRepair } from './store.js';
 import { requireValid } from './validate.js';
@@ -40,7 +89,12 @@ export type RoutingDecision = { allow: true } | { deny: true; reason: string };
  * own. Roles are taken from participant RECORDS: role is never derived from
  * the id anywhere.
  */
-export type RoutingPolicy = (sender: ParticipantV1, recipient: ParticipantV1, task: TaskV1, type: string) => RoutingDecision;
+export type RoutingPolicy = (
+  sender: ParticipantV1,
+  recipient: ParticipantV1,
+  task: TaskV1,
+  type: string,
+) => RoutingDecision;
 
 /** What is passed to the engine at open. */
 export interface EngineOptions {
@@ -86,8 +140,9 @@ export interface SendSyncInput {
   type: string;
   body: string;
   originTask?: string;
-  artifact?: ({ path: string } | { content: Uint8Array; filename: string })
-    & { name?: (sha256: string, size: number) => string };
+  artifact?: ({ path: string } | { content: Uint8Array; filename: string }) & {
+    name?: (sha256: string, size: number) => string;
+  };
   /** Metadata id of a prior artifact message; sets `message.artifact` without a new attachment. */
   linkArtifact?: string;
 }
@@ -193,7 +248,13 @@ export interface Engine {
  * until then.
  */
 export function openEngine({
-  root, home: at, policy, now = () => new Date(), faults = NO_FAULT, recover = true, cli = null,
+  root,
+  home: at,
+  policy,
+  now = () => new Date(),
+  faults = NO_FAULT,
+  recover = true,
+  cli = null,
 }: EngineOptions): Engine {
   if (typeof policy !== 'function') {
     fail('policy-required', 'routing policy is required: an engine without a who-may-write-to-whom rule does not open');
@@ -206,26 +267,45 @@ export function openEngine({
   const pending = [path.join(normalizedHome, 'migrating.json')];
   const homeName = path.basename(normalizedHome);
   if (homeName === ROOT_DIR) pending.push(`${normalizedHome}.migrating`, `${normalizedHome}.migrating.lock`);
-  const unfinished = homeName === `${ROOT_DIR}.migrating` || homeName === `${ROOT_DIR}.migrating.lock`
-    ? normalizedHome : pending.find(existsSync);
+  const unfinished =
+    homeName === `${ROOT_DIR}.migrating` || homeName === `${ROOT_DIR}.migrating.lock`
+      ? normalizedHome
+      : pending.find(existsSync);
   if (unfinished) {
-    fail('schema-invalid', `unfinished store conversion at ${unfinished}; finish the upgrade with promptobus v0.28.0 before opening ${home}`,
-      { home, file: unfinished });
+    fail(
+      'schema-invalid',
+      `unfinished store conversion at ${unfinished}; finish the upgrade with promptobus v0.28.0 before opening ${home}`,
+      { home, file: unfinished },
+    );
   }
   let names: string[];
-  try { names = readdirSync(tasksDir(home)); } catch { names = []; }
-  for (const id of names.filter(name => TASK_ID_RE.test(name))) {
+  try {
+    names = readdirSync(tasksDir(home));
+  } catch {
+    names = [];
+  }
+  for (const id of names.filter((name) => TASK_ID_RE.test(name))) {
     let raw: unknown;
-    try { raw = JSON.parse(readFileSync(taskFile(home, id), 'utf8')); } catch { continue; }
+    try {
+      raw = JSON.parse(readFileSync(taskFile(home, id), 'utf8'));
+    } catch {
+      continue;
+    }
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
     const meta = raw as Record<string, unknown>;
-    if (Object.hasOwn(meta, 'schemaVersion') || meta.id !== id
-      || (meta.status !== 'active' && meta.status !== 'done')) continue;
+    if (Object.hasOwn(meta, 'schemaVersion') || meta.id !== id || (meta.status !== 'active' && meta.status !== 'done'))
+      continue;
     const participants = meta.participants;
-    if (Array.isArray(participants) && participants.length > 0 && participants.every(p =>
-      p && typeof p === 'object' && isAddress(p.address) && !Object.hasOwn(p, 'id'))) {
-      fail('schema-version-unsupported', `former store format at ${taskFile(home, id)} is unsupported; upgrade with promptobus v0.28.0 before opening ${home}`,
-        { home, task: id, file: taskFile(home, id) });
+    if (
+      Array.isArray(participants) &&
+      participants.length > 0 &&
+      participants.every((p) => p && typeof p === 'object' && isAddress(p.address) && !Object.hasOwn(p, 'id'))
+    ) {
+      fail(
+        'schema-version-unsupported',
+        `former store format at ${taskFile(home, id)} is unsupported; upgrade with promptobus v0.28.0 before opening ${home}`,
+        { home, task: id, file: taskFile(home, id) },
+      );
     }
   }
 
@@ -235,19 +315,34 @@ export function openEngine({
     // Not a decision at all is also a refusal: a policy that returned garbage
     // must not be read as permission. A silent pass here would cost exactly
     // what the policy is required for.
-    const reason = decision && typeof (decision as { reason?: unknown }).reason === 'string'
-      ? (decision as { reason: string }).reason
-      : 'policy returned no decision';
-    fail('policy-denied', `${sender.id} → ${recipient.id}: ${reason}`,
-      { task: meta.id, sender: sender.id, recipient: recipient.id, reason });
+    const reason =
+      decision && typeof (decision as { reason?: unknown }).reason === 'string'
+        ? (decision as { reason: string }).reason
+        : 'policy returned no decision';
+    fail('policy-denied', `${sender.id} → ${recipient.id}: ${reason}`, {
+      task: meta.id,
+      sender: sender.id,
+      recipient: recipient.id,
+      reason,
+    });
   }
 
   /** Step 1: everything checked BEFORE the first side effect. One for both send branches. */
-  function prepare(task: string, input: {
-    from: string; to: string[]; type: string; body: string; originTask?: string;
-    artifact?: unknown; linkArtifact?: string;
-  }): {
-    meta: TaskV1; sender: ParticipantV1; recipients: ParticipantV1[];
+  function prepare(
+    task: string,
+    input: {
+      from: string;
+      to: string[];
+      type: string;
+      body: string;
+      originTask?: string;
+      artifact?: unknown;
+      linkArtifact?: string;
+    },
+  ): {
+    meta: TaskV1;
+    sender: ParticipantV1;
+    recipients: ParticipantV1[];
   } {
     const meta = requireActive(readTask(home, task, cli));
     const sender = requireParticipant(meta, input.from);
@@ -259,27 +354,39 @@ export function openEngine({
     }
     const recipients = input.to.map((id) => requireParticipant(meta, id));
     if (typeof input.type !== 'string' || !MESSAGE_TYPES_V1.includes(input.type)) {
-      fail('message-type-unknown', `type «${String(input.type)}» is not a v1 protocol type: ${MESSAGE_TYPES_V1.join(', ')}`,
-        { task, type: input.type });
+      fail(
+        'message-type-unknown',
+        `type «${String(input.type)}» is not a v1 protocol type: ${MESSAGE_TYPES_V1.join(', ')}`,
+        { task, type: input.type },
+      );
     }
     if (typeof input.body !== 'string' || !input.body) {
       fail('schema-invalid', 'body is empty — a message with no text is not sent', { task });
     }
-    if (input.originTask !== undefined
-      && (typeof input.originTask !== 'string' || !TASK_ID_RE.test(input.originTask))) {
+    if (
+      input.originTask !== undefined &&
+      (typeof input.originTask !== 'string' || !TASK_ID_RE.test(input.originTask))
+    ) {
       fail('schema-invalid', 'originTask must be a task id', { task });
     }
     // At the WRITE and not in `validate`: reading is retroactive, and records of this shape
     // sit in live journals ([04-protocol](../../docs/reference/04-protocol.md) § Validation).
     if (input.type === 'artifact' && !input.artifact && !input.linkArtifact) {
-      fail('schema-invalid', 'type «artifact» with no artifact — a message of this type carries a file: '
-        + 'attach one with artifact, or name one already in the task with linkArtifact', { task, type: input.type });
+      fail(
+        'schema-invalid',
+        'type «artifact» with no artifact — a message of this type carries a file: ' +
+          'attach one with artifact, or name one already in the task with linkArtifact',
+        { task, type: input.type },
+      );
     }
     // Presence, not a read: `readArtifact` sets a corrupt record aside, and prevalidation must
     // leave the task untouched. A broken record is classified by whoever reads it next.
     if (input.linkArtifact && !existsSync(artifactFile(home, task, input.linkArtifact))) {
-      fail('artifact-not-found', `artifact ${input.linkArtifact} is not in task ${task}`,
-        { task, artifact: input.linkArtifact, file: artifactFile(home, task, input.linkArtifact) });
+      fail('artifact-not-found', `artifact ${input.linkArtifact} is not in task ${task}`, {
+        task,
+        artifact: input.linkArtifact,
+        file: artifactFile(home, task, input.linkArtifact),
+      });
     }
     for (const recipient of recipients) decide(sender, recipient, meta, input.type);
     faults('validate', { task, message: null });
@@ -287,22 +394,46 @@ export function openEngine({
   }
 
   /** Steps 2–5: the commit point, fan-out, and "who to wake" events. Also one for both send branches. */
-  function finish(task: string, sender: ParticipantV1, recipients: ParticipantV1[],
+  function finish(
+    task: string,
+    sender: ParticipantV1,
+    recipients: ParticipantV1[],
     input: { to: string[]; type: string; body: string; originTask?: string; linkArtifact?: string },
-    artifact: ArtifactV1 | null): SendResult {
-    const draft = newMessage(task, sender.id, input.to, input.type, input.body,
-      artifact?.id ?? input.linkArtifact ?? null, now(), input.originTask);
+    artifact: ArtifactV1 | null,
+  ): SendResult {
+    const draft = newMessage(
+      task,
+      sender.id,
+      input.to,
+      input.type,
+      input.body,
+      artifact?.id ?? input.linkArtifact ?? null,
+      now(),
+      input.originTask,
+    );
     requireValid('message', draft, { task });
-    const message = withTaskLock(home, task, () => withMessageCommit(home, () => {
-      requireActive(readTask(home, task, cli));
-      const committed = commitIntent(home, task, draft, now(), faults);
-      if (input.type === 'task' || input.type === 'review') {
-        const meta = readTask(home, task, cli);
-        writeTask(home, { ...meta, participants: meta.participants.map(participant => input.to.includes(participant.id)
-          ? { ...participant, metadata: { ...participant.metadata, assignmentAfterId: committed.id } } : participant) }, now);
-      }
-      return committed;
-    }));
+    const message = withTaskLock(home, task, () =>
+      withMessageCommit(home, () => {
+        requireActive(readTask(home, task, cli));
+        const committed = commitIntent(home, task, draft, now(), faults);
+        if (input.type === 'task' || input.type === 'review') {
+          const meta = readTask(home, task, cli);
+          writeTask(
+            home,
+            {
+              ...meta,
+              participants: meta.participants.map((participant) =>
+                input.to.includes(participant.id)
+                  ? { ...participant, metadata: { ...participant.metadata, assignmentAfterId: committed.id } }
+                  : participant,
+              ),
+            },
+            now,
+          );
+        }
+        return committed;
+      }),
+    );
     faults('intent', { task, message: message.id });
     completeFanout(home, task, message, faults);
     // Activation is NOT here: the engine returns a "who to wake" list, and
@@ -323,29 +454,41 @@ export function openEngine({
     inboxIdentity: (task, participant) => inboxIdentity(home, task, participant),
     facts: (task) => {
       const recovery = engine.recover(task);
-      if (recovery.broken.length || recovery.failed.length || recovery.linkFailures.length) fail('schema-invalid', 'Canonical committed evidence requires explicit repair before facts', { task });
-      return withTaskLock(home, task, () => withMessageCommit(home, () => {
-        const meta = readTask(home, task, cli, faults);
-        for (const participant of meta.participants) {
-          const boundary = participant.metadata.assignmentAfterId;
-          if (boundary !== undefined && boundary !== null && !validOrderId(boundary)) fail('schema-invalid', 'Canonical assignment boundary requires explicit repair', { task });
-        }
-        try { return { task: meta, messages: strictCommittedMessages(home, task) }; }
-        catch (error) {
-          if (/unresolved task intent/.test((error as Error).message)) throw error;
-          return fail('schema-invalid', 'Canonical committed evidence requires explicit repair before facts', { task });
-        }
-      }));
+      if (recovery.broken.length || recovery.failed.length || recovery.linkFailures.length)
+        fail('schema-invalid', 'Canonical committed evidence requires explicit repair before facts', { task });
+      return withTaskLock(home, task, () =>
+        withMessageCommit(home, () => {
+          const meta = readTask(home, task, cli, faults);
+          for (const participant of meta.participants) {
+            const boundary = participant.metadata.assignmentAfterId;
+            if (boundary !== undefined && boundary !== null && !validOrderId(boundary))
+              fail('schema-invalid', 'Canonical assignment boundary requires explicit repair', { task });
+          }
+          try {
+            return { task: meta, messages: strictCommittedMessages(home, task) };
+          } catch (error) {
+            if (/unresolved task intent/.test((error as Error).message)) throw error;
+            return fail('schema-invalid', 'Canonical committed evidence requires explicit repair before facts', {
+              task,
+            });
+          }
+        }),
+      );
     },
     closeTask: (task, patch = {}) => closeTask(home, task, now, patch.adapter, cli),
-    patchTask: (task, patch) => withTaskLock(home, task, () => {
-      const meta = readTask(home, task, cli);
-      return writeTask(home, {
-        ...meta,
-        ...(patch.title === undefined ? {} : { title: patch.title }),
-        ...(patch.adapter === undefined ? {} : { adapter: { ...meta.adapter, ...patch.adapter } }),
-      }, now);
-    }),
+    patchTask: (task, patch) =>
+      withTaskLock(home, task, () => {
+        const meta = readTask(home, task, cli);
+        return writeTask(
+          home,
+          {
+            ...meta,
+            ...(patch.title === undefined ? {} : { title: patch.title }),
+            ...(patch.adapter === undefined ? {} : { adapter: { ...meta.adapter, ...patch.adapter } }),
+          },
+          now,
+        );
+      }),
     addParticipant: (task, participant) => addParticipant(home, task, participant, now, cli),
     putParticipant: (task, participant) => putParticipant(home, task, participant, now, cli),
     taskFile: (task) => taskFile(home, task),
@@ -389,7 +532,8 @@ export function openEngine({
         // The source name is checked BEFORE the blob is written — the same as
         // the streaming branch: a bad one, caught only after, would leave
         // payload in the task with no metadata, an orphan blob on a flat path.
-        if (!('path' in source) && !(source.content instanceof Uint8Array)) fail('artifact-source', 'inline artifact requires bytes');
+        if (!('path' in source) && !(source.content instanceof Uint8Array))
+          fail('artifact-source', 'inline artifact requires bytes');
         const file = 'path' in source ? { path: source.path } : { path: source.filename, filename: source.filename };
         const originalName = nameOf(file);
         // Payload, name and record under one short lock, for the reason the streaming
@@ -468,8 +612,10 @@ export function openEngine({
     prune(task) {
       const meta = readTask(home, task, cli);
       if (meta.status === 'active') {
-        fail('task-active', `task ${task} is active — prune wipes its correspondence and blobs whole`,
-          { task, status: meta.status });
+        fail('task-active', `task ${task} is active — prune wipes its correspondence and blobs whole`, {
+          task,
+          status: meta.status,
+        });
       }
       const { count, bytes } = blobStats(home, task);
       rmSync(taskDir(home, task), { recursive: true, force: true });

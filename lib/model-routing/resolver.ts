@@ -3,7 +3,14 @@
 import { GateError, REVIEWER, WORKER } from '../../dist/index.js';
 import { OFF_ALLOWANCE_FLAG } from './cache.js';
 import {
-  BALANCE_ORDERING, ROUTED_ROLES, SELECTOR_KINDS, STRATEGIES, isRoutedRole, rulesFor, rulesForRole, rulesLabel,
+  BALANCE_ORDERING,
+  ROUTED_ROLES,
+  SELECTOR_KINDS,
+  STRATEGIES,
+  isRoutedRole,
+  rulesFor,
+  rulesForRole,
+  rulesLabel,
 } from './catalog.js';
 
 import type { AvailabilityWindow, SnapshotDocument, SnapshotEntry, WindowScope } from './cache.js';
@@ -15,40 +22,100 @@ type MeasuredWindow = AvailabilityWindow & { usedPercent: number };
 type EffectiveRules = ReturnType<typeof rulesForRole>;
 type Rule = ReturnType<typeof rulesFor>[number];
 type TupleIdentity = Pick<CatalogTuple, 'harness' | 'model' | 'effort'> & { id: string | null };
-interface Constraints { harness?: string | null; model?: string | null; effort?: string | null; allowPayg?: boolean }
-interface Warning { code: string; message: string; harness?: string; usedPercent?: number }
+interface Constraints {
+  harness?: string | null;
+  model?: string | null;
+  effort?: string | null;
+  allowPayg?: boolean;
+}
+interface Warning {
+  code: string;
+  message: string;
+  harness?: string;
+  usedPercent?: number;
+}
 interface ResolverPolicy {
-  policy: RoutingPolicy; sources: RoutingSources; tuples?: CatalogTuple[]; warnings?: Warning[];
+  policy: RoutingPolicy;
+  sources: RoutingSources;
+  tuples?: CatalogTuple[];
+  warnings?: Warning[];
   layers?: { id: string; path?: string; present?: boolean }[];
 }
-interface Exclusion { code: string; detail: string; usedPercent?: number; pool?: 'auto' | 'api' }
+interface Exclusion {
+  code: string;
+  detail: string;
+  usedPercent?: number;
+  pool?: 'auto' | 'api';
+}
 interface Score {
-  total: number; base: number; components: Record<string, number>;
+  total: number;
+  base: number;
+  components: Record<string, number>;
   adjustments: { code: string; points: number }[];
 }
-interface PaceWindow { id: string; kind: string; scope: WindowScope }
-interface PaceMarks { atCap?: true; representative?: true }
+interface PaceWindow {
+  id: string;
+  kind: string;
+  scope: WindowScope;
+}
+interface PaceMarks {
+  atCap?: true;
+  representative?: true;
+}
 interface Unpaced extends PaceMarks {
-  window: PaceWindow | null; usedShare: number | null; elapsedShare: null; underspend: null;
-  spendPenalty: null; effective: null; eligible: false; note: string;
+  window: PaceWindow | null;
+  usedShare: number | null;
+  elapsedShare: null;
+  underspend: null;
+  spendPenalty: null;
+  effective: null;
+  eligible: false;
+  note: string;
 }
 interface Paced extends PaceMarks {
-  window: PaceWindow; usedShare: number; elapsedShare: number; underspend: number;
-  spendPenalty: number; effective: number; eligible: true; note: null;
+  window: PaceWindow;
+  usedShare: number;
+  elapsedShare: number;
+  underspend: number;
+  spendPenalty: number;
+  effective: number;
+  eligible: true;
+  note: null;
 }
 type Pace = Unpaced | Paced;
 interface CandidateRow {
-  tupleId: string; harness: string; model: string; effort: string | null; priority?: number;
-  availability: ReturnType<typeof availabilityOf>; excluded: Exclusion | null;
-  entry: SnapshotEntry; tuple: CatalogTuple; score?: Score; quality?: number; pace?: Pace;
+  tupleId: string;
+  harness: string;
+  model: string;
+  effort: string | null;
+  priority?: number;
+  availability: ReturnType<typeof availabilityOf>;
+  excluded: Exclusion | null;
+  entry: SnapshotEntry;
+  tuple: CatalogTuple;
+  score?: Score;
+  quality?: number;
+  pace?: Pace;
 }
-interface ScoredRow extends CandidateRow { score: Score; quality: number }
-interface PacedRow extends ScoredRow { pace: Paced }
+interface ScoredRow extends CandidateRow {
+  score: Score;
+  quality: number;
+}
+interface PacedRow extends ScoredRow {
+  pace: Paced;
+}
 interface ResolveRequest {
-  role?: string; step?: string; qualityFloor?: number | null; strategy?: string; constraints?: Constraints;
-  policy?: ResolverPolicy | null; snapshot?: SnapshotDocument | null;
+  role?: string;
+  step?: string;
+  qualityFloor?: number | null;
+  strategy?: string;
+  constraints?: Constraints;
+  policy?: ResolverPolicy | null;
+  snapshot?: SnapshotDocument | null;
   liveParticipants?: { role?: string; harness?: string; model?: string }[];
-  strategyCommands?: Record<string, string>; expiredWindows?: Record<string, string>; now?: number;
+  strategyCommands?: Record<string, string>;
+  expiredWindows?: Record<string, string>;
+  now?: number;
 }
 
 /** Identity alias for the canonical routed-role list, kept for callers of this module. */
@@ -67,18 +134,30 @@ export const NEUTRAL_REMAINING_PERCENT = 50;
 const ROLE_FLOOR_WARNINGS = Object.freeze(ROUTED_ROLES.map((role) => `${role}-floor-not-met`));
 
 export const DECISION_WARNINGS = [
-  'stale-rating', 'unknown-remaining',
+  'stale-rating',
+  'unknown-remaining',
   ...ROLE_FLOOR_WARNINGS,
-  'snapshot-stale', 'probe-incomplete',
-  'flag-not-in-inventory', 'balance-fallback', 'near-limit',
-  'live-participant-cap', 'window-nearly-spent-named', 'role-not-rated-named',
+  'snapshot-stale',
+  'probe-incomplete',
+  'flag-not-in-inventory',
+  'balance-fallback',
+  'near-limit',
+  'live-participant-cap',
+  'window-nearly-spent-named',
+  'role-not-rated-named',
   'pool-denied-named',
 ];
 
 /** Exclusion codes a candidate may carry, kept together for schema parity. */
 export const EXCLUSION_CODES = [
-  'model-not-in-inventory', 'role-not-allowed', 'constraint-mismatch', 'denied-by-policy',
-  'payg-not-allowed', 'harness-unavailable', 'harness-exhausted', 'window-nearly-spent',
+  'model-not-in-inventory',
+  'role-not-allowed',
+  'constraint-mismatch',
+  'denied-by-policy',
+  'payg-not-allowed',
+  'harness-unavailable',
+  'harness-exhausted',
+  'window-nearly-spent',
 ];
 
 /** Selectors read from the tuple itself, before snapshot-based flags and pools. */
@@ -170,12 +249,15 @@ function remainingOf(entry: Entry, model: string | undefined, capacity: Record<s
   if (!windows.length) {
     return { percent: NEUTRAL_REMAINING_PERCENT, unknown: true };
   }
-  return { percent: Math.min(...windows.map((w) => (100 - w.usedPercent) * capacityWeight(capacity, w.kind))), unknown: false };
+  return {
+    percent: Math.min(...windows.map((w) => (100 - w.usedPercent) * capacityWeight(capacity, w.kind))),
+    unknown: false,
+  };
 }
 
 /** The window with the highest `usedPercent`, the id settling a tie so two runs on one snapshot agree. */
-const mostSpent = (windows: MeasuredWindow[]) => [...windows]
-  .sort((a, b) => b.usedPercent - a.usedPercent || (a.id < b.id ? -1 : 1))[0] ?? null;
+const mostSpent = (windows: MeasuredWindow[]) =>
+  [...windows].sort((a, b) => b.usedPercent - a.usedPercent || (a.id < b.id ? -1 : 1))[0] ?? null;
 
 /** The binding window of one tuple: the most spent applicable window. `null` when no window applies. */
 function bindingWindowOf(entry: Entry, model: string | undefined) {
@@ -197,10 +279,12 @@ function quotaCostOf(tuple: CatalogTuple, role: string, entry: Entry) {
 /** The most spent applicable window whose figure has not reset, including a retained old reading. */
 function nearlySpentOf(entry: Entry, model: string | undefined, threshold: number, now: number) {
   if (!Number.isFinite(threshold)) return null;
-  const spent = mostSpent(measuredWindows(entry, model).filter((w) => {
-    const resetMs = Date.parse(w.resetAt ?? '');
-    return !Number.isFinite(resetMs) || resetMs > now;
-  }));
+  const spent = mostSpent(
+    measuredWindows(entry, model).filter((w) => {
+      const resetMs = Date.parse(w.resetAt ?? '');
+      return !Number.isFinite(resetMs) || resetMs > now;
+    }),
+  );
   return spent && spent.usedPercent >= threshold ? spent : null;
 }
 
@@ -213,8 +297,10 @@ function namingFlag(tuple: TupleIdentity, constraints: Constraints) {
 
 /** The nearly spent window in one phrase, shared by the exclusion and the warning that waives it. */
 function spentText(harness: string, window: MeasuredWindow, threshold: number) {
-  return `${harness} ${window.kind} window "${window.id}" is ${round2(window.usedPercent)} % used, `
-    + `at or past the ${threshold} % threshold (${window.resetAt ? `resets at ${window.resetAt}` : 'reset time unknown'})`;
+  return (
+    `${harness} ${window.kind} window "${window.id}" is ${round2(window.usedPercent)} % used, ` +
+    `at or past the ${threshold} % threshold (${window.resetAt ? `resets at ${window.resetAt}` : 'reset time unknown'})`
+  );
 }
 
 /** A share of 0…1, clamped against clock skew — ADR-005 fixes the clamp on `elapsedShare`. */
@@ -222,7 +308,16 @@ const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
 
 // The pace block of one candidate: how much of its binding window is spent.
 // [guides/model-routing.md#paceof--the-pace-block-of-one-candidate-how-much-of-its-binding-window-is-spent](../../docs/guides/model-routing.md#paceof--the-pace-block-of-one-candidate-how-much-of-its-binding-window-is-spent)
-function paceOf(entry: Entry, tuple: CatalogTuple, { role, spendUnit, now, capacity = {} }: { role: string; spendUnit: number; now: number; capacity?: Record<string, number> }): Pace {
+function paceOf(
+  entry: Entry,
+  tuple: CatalogTuple,
+  {
+    role,
+    spendUnit,
+    now,
+    capacity = {},
+  }: { role: string; spendUnit: number; now: number; capacity?: Record<string, number> },
+): Pace {
   // Every field is present in every branch, and what could not be computed is `null`: omitting
   // them would make a reader check two things to ask one question.
   const blank = (note: string, over: Partial<Pick<Unpaced, 'window' | 'usedShare'>> = {}): Unpaced => ({
@@ -267,12 +362,13 @@ function paceOf(entry: Entry, tuple: CatalogTuple, { role, spendUnit, now, capac
   };
 }
 
-const selectorValue = (tuple: TupleIdentity, kind: typeof POLICY_TUPLE_SELECTOR_KINDS[number]) => ({
-  harnesses: tuple.harness,
-  models: tuple.model,
-  efforts: tuple.effort,
-  tuples: tuple.id,
-}[kind]);
+const selectorValue = (tuple: TupleIdentity, kind: (typeof POLICY_TUPLE_SELECTOR_KINDS)[number]) =>
+  ({
+    harnesses: tuple.harness,
+    models: tuple.model,
+    efforts: tuple.effort,
+    tuples: tuple.id,
+  })[kind];
 
 /** The marks the snapshot carries on this tuple's model — empty when the harness listed no inventory. */
 function flagsOf(entry: Entry, model: string) {
@@ -294,7 +390,13 @@ const notAllowedBy = (rules: Rule[]): Exclusion => ({
 
 /** Step 2a — the allow and deny lists in force for this role, deny applied after allow, over every
  * spelling of one lift: an allow list passes on any, a deny list refuses on any. EMPTY allow admits none. */
-function policyExclusion(spellings: TupleIdentity[], effective: EffectiveRules, sources: RoutingSources, role: string, step: string) {
+function policyExclusion(
+  spellings: TupleIdentity[],
+  effective: EffectiveRules,
+  sources: RoutingSources,
+  role: string,
+  step: string,
+) {
   for (const kind of POLICY_TUPLE_SELECTOR_KINDS) {
     const allow = effective.allow?.[kind];
     if (!Array.isArray(allow)) continue;
@@ -307,9 +409,15 @@ function policyExclusion(spellings: TupleIdentity[], effective: EffectiveRules, 
     if (!Array.isArray(deny) || !deny.length) continue;
     const value = spellings.map((tuple) => selectorValue(tuple, kind)).find((v) => deny.includes(v as string));
     if (value !== undefined) {
-      return deniedBy(rulesFor(sources, {
-        rule: 'deny', kind, role, step, name: value,
-      }));
+      return deniedBy(
+        rulesFor(sources, {
+          rule: 'deny',
+          kind,
+          role,
+          step,
+          name: value,
+        }),
+      );
     }
   }
   return null;
@@ -317,7 +425,14 @@ function policyExclusion(spellings: TupleIdentity[], effective: EffectiveRules, 
 
 /** Step 4a — the `flags` selector, one step after the inventory step. **Silence is not absence**
  * (ADR-005): a harness reporting no inventory has no flags, so a flag deny excludes nothing. */
-function flagExclusion(tuple: TupleIdentity, effective: EffectiveRules, sources: RoutingSources, role: string, step: string, entry: Entry): Exclusion | null {
+function flagExclusion(
+  tuple: TupleIdentity,
+  effective: EffectiveRules,
+  sources: RoutingSources,
+  role: string,
+  step: string,
+  entry: Entry,
+): Exclusion | null {
   const flags = flagsOf(entry, tuple.model);
   const allow = effective.allow?.flags;
   if (Array.isArray(allow) && !flags.some((f) => allow.includes(f))) {
@@ -326,16 +441,23 @@ function flagExclusion(tuple: TupleIdentity, effective: EffectiveRules, sources:
   const deny = effective.deny?.flags ?? [];
   const hit = flags.find((f) => deny.includes(f));
   if (hit !== undefined) {
-    return deniedBy(rulesFor(sources, {
-      rule: 'deny', kind: 'flags', role, step, name: hit,
-    }));
+    return deniedBy(
+      rulesFor(sources, {
+        rule: 'deny',
+        kind: 'flags',
+        role,
+        step,
+        name: hit,
+      }),
+    );
   }
   if (flags.includes(OFF_ALLOWANCE_FLAG)) {
     return {
       code: 'denied-by-policy',
-      detail: `denied by the ${OFF_ALLOWANCE_FLAG} flag — a model id ending in -free or `
-        + '-contributor, or in a suffix the overlay adds, is never chosen automatically, '
-        + 'and an explicit --model is refused too',
+      detail:
+        `denied by the ${OFF_ALLOWANCE_FLAG} flag — a model id ending in -free or ` +
+        '-contributor, or in a suffix the overlay adds, is never chosen automatically, ' +
+        'and an explicit --model is refused too',
     };
   }
   return null;
@@ -343,17 +465,32 @@ function flagExclusion(tuple: TupleIdentity, effective: EffectiveRules, sources:
 
 /** The lists in force for a step, applied to every spelling of a lift whose `--model` no tuple names.
  * `flags` are the marks of the model's snapshot row. */
-export function unratedExclusion({
-  harness, models, effort = null, flags = [], pool = null,
-}: { harness: string; models: string[]; effort?: string | null; flags?: string[]; pool?: string | null }, policy: Pick<ResolverPolicy, 'policy' | 'sources'>, role: string, step = role) {
+export function unratedExclusion(
+  {
+    harness,
+    models,
+    effort = null,
+    flags = [],
+    pool = null,
+  }: { harness: string; models: string[]; effort?: string | null; flags?: string[]; pool?: string | null },
+  policy: Pick<ResolverPolicy, 'policy' | 'sources'>,
+  role: string,
+  step = role,
+) {
   const effective = rulesForRole(policy.policy, role, step);
   const lifts = models.map((model) => ({
-    id: null, harness, model, effort,
+    id: null,
+    harness,
+    model,
+    effort,
   }));
-  return policyExclusion(lifts, effective, policy.sources, role, step)
-    ?? (effective.allow?.pools && !effective.allow.pools.includes(`${harness}:${pool}`)
-      ? notAllowedBy(rulesFor(policy.sources, { rule: 'allow', kind: 'pools', role, step })) : null)
-    ?? flagExclusion(lifts[0], effective, policy.sources, role, step, { models: [{ model: lifts[0].model, flags }] });
+  return (
+    policyExclusion(lifts, effective, policy.sources, role, step) ??
+    (effective.allow?.pools && !effective.allow.pools.includes(`${harness}:${pool}`)
+      ? notAllowedBy(rulesFor(policy.sources, { rule: 'allow', kind: 'pools', role, step }))
+      : null) ??
+    flagExclusion(lifts[0], effective, policy.sources, role, step, { models: [{ model: lifts[0].model, flags }] })
+  );
 }
 
 /** Step 2b — `--harness`, `--model` and `--effort`. Constraints, not wishes: a named value
@@ -369,7 +506,10 @@ function constraintExclusion(tuple: TupleIdentity, constraints: Constraints): Ex
   return {
     code: 'constraint-mismatch',
     detail: missed
-      .map(([flag, wanted, actual]) => `--${flag} "${wanted}" was named; this tuple is ${actual === null ? 'unset' : `"${actual}"`}`)
+      .map(
+        ([flag, wanted, actual]) =>
+          `--${flag} "${wanted}" was named; this tuple is ${actual === null ? 'unset' : `"${actual}"`}`,
+      )
       .join('; '),
   };
 }
@@ -379,31 +519,65 @@ function constraintExclusion(tuple: TupleIdentity, constraints: Constraints): Ex
 function namedRoleOverride(tuples: CatalogTuple[], constraints: Constraints) {
   if (!constraints.model) return false;
   if (constraints.effort !== undefined && constraints.effort !== null) return true;
-  const efforts = new Set(tuples
-    .filter((tuple) => tuple.model === constraints.model
-      && (!constraints.harness || tuple.harness === constraints.harness))
-    .map((tuple) => tuple.effort ?? null));
+  const efforts = new Set(
+    tuples
+      .filter(
+        (tuple) => tuple.model === constraints.model && (!constraints.harness || tuple.harness === constraints.harness),
+      )
+      .map((tuple) => tuple.effort ?? null),
+  );
   return efforts.size === 1;
 }
 
 /** Steps 2…6 in the ADR's order. The first step that matches is the reason reported. */
-function exclusionOf(tuple: CatalogTuple, {
-  role, step, effective, sources, constraints, entry, paygAllowed, spentThreshold, now, roleOverride,
-}: { role: string; step: string; effective: EffectiveRules; sources: RoutingSources; constraints: Constraints; entry: Entry; paygAllowed: boolean; spentThreshold: number; now: number; roleOverride: boolean }): Exclusion | null {
+function exclusionOf(
+  tuple: CatalogTuple,
+  {
+    role,
+    step,
+    effective,
+    sources,
+    constraints,
+    entry,
+    paygAllowed,
+    spentThreshold,
+    now,
+    roleOverride,
+  }: {
+    role: string;
+    step: string;
+    effective: EffectiveRules;
+    sources: RoutingSources;
+    constraints: Constraints;
+    entry: Entry;
+    paygAllowed: boolean;
+    spentThreshold: number;
+    now: number;
+    roleOverride: boolean;
+  },
+): Exclusion | null {
   const denied = policyExclusion([tuple], effective, sources, role, step);
   if (denied) return denied;
 
   const pool = poolOf(entry, tuple.model, tuple.harness);
-  const unknownDeniedPool = tuple.harness === 'cursor' && !pool
-    ? effective.deny?.pools?.find((name) => name.startsWith('cursor:')) : null;
+  const unknownDeniedPool =
+    tuple.harness === 'cursor' && !pool ? effective.deny?.pools?.find((name) => name.startsWith('cursor:')) : null;
   if (effective.allow?.pools && !effective.allow.pools.includes(`${tuple.harness}:${pool}`)) {
     return notAllowedBy(rulesFor(sources, { rule: 'allow', kind: 'pools', role, step }));
   }
-  if ((pool && effective.deny?.pools?.includes(`${tuple.harness}:${pool}`) || unknownDeniedPool)
-    && constraints.model !== tuple.model) {
-    return deniedBy(rulesFor(sources, {
-      rule: 'deny', kind: 'pools', role, step, name: pool ? `${tuple.harness}:${pool}` : unknownDeniedPool,
-    }));
+  if (
+    ((pool && effective.deny?.pools?.includes(`${tuple.harness}:${pool}`)) || unknownDeniedPool) &&
+    constraints.model !== tuple.model
+  ) {
+    return deniedBy(
+      rulesFor(sources, {
+        rule: 'deny',
+        kind: 'pools',
+        role,
+        step,
+        name: pool ? `${tuple.harness}:${pool}` : unknownDeniedPool,
+      }),
+    );
   }
 
   const constrained = constraintExclusion(tuple, constraints);
@@ -435,8 +609,9 @@ function exclusionOf(tuple: CatalogTuple, {
   if (entry.state === 'exhausted') {
     return {
       code: 'harness-exhausted',
-      detail: `${tuple.harness} is exhausted${entry.reason ? ` (${entry.reason})` : ''}`
-        + `${entry.resetAt ? `; resets at ${entry.resetAt}` : ''}`,
+      detail:
+        `${tuple.harness} is exhausted${entry.reason ? ` (${entry.reason})` : ''}` +
+        `${entry.resetAt ? `; resets at ${entry.resetAt}` : ''}`,
     };
   }
 
@@ -445,8 +620,9 @@ function exclusionOf(tuple: CatalogTuple, {
   if (spent && !namingFlag(tuple, constraints)) {
     return {
       code: 'window-nearly-spent',
-      detail: `${spentText(tuple.harness, spent, spentThreshold)} — out of automatic selection; `
-        + `--harness ${tuple.harness} or --model ${tuple.model} spends it anyway`,
+      detail:
+        `${spentText(tuple.harness, spent, spentThreshold)} — out of automatic selection; ` +
+        `--harness ${tuple.harness} or --model ${tuple.model} spends it anyway`,
       usedPercent: spent.usedPercent,
       ...(spent.scope?.pool ? { pool: spent.scope.pool } : {}),
     };
@@ -460,7 +636,24 @@ function exclusionOf(tuple: CatalogTuple, {
 
 /** Step 7 — the four weighted components, then the adjustments in order. A component is its
  * weight over 100 times the normalised value, and adjustments are published as their own rows. */
-function scoreOf(tuple: CatalogTuple, { role, weights, rules, entry, liveCount, diversity }: { role: string; weights: Record<string, number>; rules: RoutingPolicy; entry: Entry; liveCount: number; diversity: boolean }) {
+function scoreOf(
+  tuple: CatalogTuple,
+  {
+    role,
+    weights,
+    rules,
+    entry,
+    liveCount,
+    diversity,
+  }: {
+    role: string;
+    weights: Record<string, number>;
+    rules: RoutingPolicy;
+    entry: Entry;
+    liveCount: number;
+    diversity: boolean;
+  },
+) {
   const ratings = ratingsFor(tuple, role);
   const remaining = remainingOf(entry, tuple.model, rules.account?.[tuple.harness]?.capacity);
   const components = {
@@ -493,10 +686,12 @@ function scoreOf(tuple: CatalogTuple, { role, weights, rules, entry, liveCount, 
 /** Step 9 — the tie-break in ADR-005's order: effective score, confirmed availability, canonical
  * priority, tuple id. Total, because two tuples cannot share an id. */
 function byTieBreak(a: ScoredRow, b: ScoredRow) {
-  return b.score.total - a.score.total
-    || (b.availability.state === 'available' ? 1 : 0) - (a.availability.state === 'available' ? 1 : 0)
-    || a.priority! - b.priority!
-    || (a.tupleId < b.tupleId ? -1 : 1);
+  return (
+    b.score.total - a.score.total ||
+    (b.availability.state === 'available' ? 1 : 0) - (a.availability.state === 'available' ? 1 : 0) ||
+    a.priority! - b.priority! ||
+    (a.tupleId < b.tupleId ? -1 : 1)
+  );
 }
 
 /** Excluded rows print after the scored ones, in canonical priority order — the id settles a shared priority. */
@@ -536,19 +731,23 @@ function ageOf(checkedAt: string, now: number) {
 
 // [guides/model-routing.md#readingages--availability-inventory-and-windows](../../docs/guides/model-routing.md#readingages--availability-inventory-and-windows)
 function readingAges(snapshot: SnapshotDocument, now: number) {
-  return Object.keys(snapshot.harnesses).sort().map((harness) => {
-    const entry = snapshot.harnesses[harness];
-    const reading = (checkedAt: string, source: string) => ({ checkedAt, ageSec: ageOf(checkedAt, now), source });
-    return {
-      harness,
-      availability: reading(entry.checkedAt, entry.source),
-      inventory: Array.isArray(entry.models)
-        ? reading(entry.inventoryCheckedAt ?? entry.checkedAt, entry.inventorySource ?? entry.source) : null,
-      windows: (entry.windows ?? []).map((window) => ({
-        id: window.id, ...reading(window.checkedAt ?? entry.checkedAt, window.source ?? entry.source),
-      })),
-    };
-  });
+  return Object.keys(snapshot.harnesses)
+    .sort()
+    .map((harness) => {
+      const entry = snapshot.harnesses[harness];
+      const reading = (checkedAt: string, source: string) => ({ checkedAt, ageSec: ageOf(checkedAt, now), source });
+      return {
+        harness,
+        availability: reading(entry.checkedAt, entry.source),
+        inventory: Array.isArray(entry.models)
+          ? reading(entry.inventoryCheckedAt ?? entry.checkedAt, entry.inventorySource ?? entry.source)
+          : null,
+        windows: (entry.windows ?? []).map((window) => ({
+          id: window.id,
+          ...reading(window.checkedAt ?? entry.checkedAt, window.source ?? entry.source),
+        })),
+      };
+    });
 }
 
 /** One decision. Pure: `now` is the clock in milliseconds, and nothing here may read one of its
@@ -568,7 +767,8 @@ export function resolve({
 }: ResolveRequest = {}) {
   const rules = policy?.policy;
   if (!rules) throw new GateError('resolve: `policy` must be the answer of loadCatalog — its policy block is missing');
-  if (!isRoutedRole(role as string)) throw new GateError(`resolve: unknown role "${role}" — allowed: ${ROUTED_ROLES.join(', ')}`);
+  if (!isRoutedRole(role as string))
+    throw new GateError(`resolve: unknown role "${role}" — allowed: ${ROUTED_ROLES.join(', ')}`);
   if (!STRATEGIES.includes(strategy as string)) {
     throw new GateError(`resolve: unknown strategy "${strategy}" — allowed: ${STRATEGIES.join(', ')}`);
   }
@@ -615,7 +815,16 @@ export function resolve({
       priority: tuple.priority,
       availability: availabilityOf(entry),
       excluded: exclusionOf(tuple, {
-        role: role!, step: step!, effective, sources: policy.sources, constraints, entry, paygAllowed, spentThreshold, now, roleOverride,
+        role: role!,
+        step: step!,
+        effective,
+        sources: policy.sources,
+        constraints,
+        entry,
+        paygAllowed,
+        spentThreshold,
+        now,
+        roleOverride,
       }),
       entry,
       tuple,
@@ -627,8 +836,10 @@ export function resolve({
     if (row.excluded) continue;
     // A reviewer differing from every live worker is the second opinion the bonus is for; with
     // no live worker there is nothing to differ from.
-    const diversity = role === REVIEWER && workers.length > 0
-      && workers.every((w) => w.harness !== row.harness || w.model !== row.model);
+    const diversity =
+      role === REVIEWER &&
+      workers.length > 0 &&
+      workers.every((w) => w.harness !== row.harness || w.model !== row.model);
     const { score, quality } = scoreOf(row.tuple, {
       role: role!,
       weights,
@@ -653,7 +864,10 @@ export function resolve({
   // `--strategy quality` is owed the same warning. Published only under `balance`.
   for (const row of scored) {
     row.pace = paceOf(row.entry, row.tuple, {
-      role: role!, spendUnit, now, capacity: rules.account?.[row.harness]?.capacity,
+      role: role!,
+      spendUnit,
+      now,
+      capacity: rules.account?.[row.harness]?.capacity,
     });
     // The mark is on the candidate rather than left for a reader to re-derive: a second copy of
     // the rule beside the printer would show a different row after the first edit here.
@@ -679,40 +893,44 @@ export function resolve({
     if (!groups.has(key)) groups.set(key, { harness: row.harness, pool, rows: [] });
     groups.get(key)!.rows.push(row);
   }
-  const representatives = [...groups.values()]
-    .map(({ rows: group }) => bestOf(group))
-    .filter(Boolean) as PacedRow[];
+  const representatives = [...groups.values()].map(({ rows: group }) => bestOf(group)).filter(Boolean) as PacedRow[];
   // Marked in the document rather than left for a reader to re-derive: a second copy of the
   // rule in the renderer would show a different representative when the floor moved the first.
   for (const row of representatives) row.pace.representative = true;
 
   // The quality floor sits above the balance comparison: with one floor-meeting representative,
   // only those contend. With none, every representative stays, so balance keeps its fallback.
-  const floorRepresentatives = Number.isFinite(floor)
-    ? representatives.filter((row) => row.quality >= floor!)
-    : [];
-  const balanceRepresentatives = floorRepresentatives.length
-    ? floorRepresentatives
-    : representatives;
+  const floorRepresentatives = Number.isFinite(floor) ? representatives.filter((row) => row.quality >= floor!) : [];
+  const balanceRepresentatives = floorRepresentatives.length ? floorRepresentatives : representatives;
 
-  const warnings = scored.filter((row) => !(row.tuple.roles as string[]).includes(role!)).map((row) => ({
-    code: 'role-not-rated-named',
-    message: `"${row.tupleId}" was explicitly named for ${role}${step === role ? '' : ` (step ${step})`}, `
-      + `but is rated for ${(row.tuple.roles as string[]).join(', ')} only — the named model and selected effort override the role rating`,
-  }));
+  const warnings = scored
+    .filter((row) => !(row.tuple.roles as string[]).includes(role!))
+    .map((row) => ({
+      code: 'role-not-rated-named',
+      message:
+        `"${row.tupleId}" was explicitly named for ${role}${step === role ? '' : ` (step ${step})`}, ` +
+        `but is rated for ${(row.tuple.roles as string[]).join(', ')} only — the named model and selected effort override the role rating`,
+    }));
   for (const row of scored) {
     const pool = poolOf(row.entry, row.model, row.harness);
-    const deniedPool = pool ? `${row.harness}:${pool}`
+    const deniedPool = pool
+      ? `${row.harness}:${pool}`
       : effective.deny?.pools?.find((name) => name.startsWith('cursor:'));
-    if (row.harness === 'cursor' && constraints.model === row.model
-      && deniedPool && effective.deny?.pools?.includes(deniedPool)) {
+    if (
+      row.harness === 'cursor' &&
+      constraints.model === row.model &&
+      deniedPool &&
+      effective.deny?.pools?.includes(deniedPool)
+    ) {
       warnings.push({
         code: 'pool-denied-named',
         // The named model is an explicit exception to automatic pool policy.
-        message: `"${row.tupleId}" ${pool ? `uses ${deniedPool}` : 'has no known Cursor pool'}, `
-          + `held out of automatic routing by ${rulesLabel(rulesFor(policy.sources,
-            { rule: 'deny', kind: 'pools', role, step, name: deniedPool }))}; `
-          + `--model ${row.model} explicitly named it`,
+        message:
+          `"${row.tupleId}" ${pool ? `uses ${deniedPool}` : 'has no known Cursor pool'}, ` +
+          `held out of automatic routing by ${rulesLabel(
+            rulesFor(policy.sources, { rule: 'deny', kind: 'pools', role, step, name: deniedPool }),
+          )}; ` +
+          `--model ${row.model} explicitly named it`,
       });
     }
   }
@@ -731,20 +949,23 @@ export function resolve({
           group.push(row);
           byHarness.set(row.harness, group);
         }
-        const lessSpent = [...byHarness.values()].map((group) => {
-          const measured = group.filter((row) => bindingWindowOf(row.entry, row.model));
-          const leastUsed = Math.min(...measured.map((row) => bindingWindowOf(row.entry, row.model)!.usedPercent));
-          const candidates = measured.length
-            ? measured.filter((row) => bindingWindowOf(row.entry, row.model)!.usedPercent === leastUsed)
-            : group;
-          return bestOf(candidates);
-        }).sort(byTieBreak as (a: ScoredRow | null, b: ScoredRow | null) => number) as ScoredRow[];
+        const lessSpent = [...byHarness.values()]
+          .map((group) => {
+            const measured = group.filter((row) => bindingWindowOf(row.entry, row.model));
+            const leastUsed = Math.min(...measured.map((row) => bindingWindowOf(row.entry, row.model)!.usedPercent));
+            const candidates = measured.length
+              ? measured.filter((row) => bindingWindowOf(row.entry, row.model)!.usedPercent === leastUsed)
+              : group;
+            return bestOf(candidates);
+          })
+          .sort(byTieBreak as (a: ScoredRow | null, b: ScoredRow | null) => number) as ScoredRow[];
         chosen = bestOf(lessSpent);
         warnings.push({
           code: 'balance-fallback',
-          message: 'no harness could be paced — every candidate\'s binding window is unknown, spent or '
-            + `already reset, so the least-used measured pool within each harness supplied a candidate `
-            + `and the pick used ${BALANCE_ORDERING} weights`,
+          message:
+            "no harness could be paced — every candidate's binding window is unknown, spent or " +
+            `already reset, so the least-used measured pool within each harness supplied a candidate ` +
+            `and the pick used ${BALANCE_ORDERING} weights`,
         });
       } else {
         // The band is measured from the single leader's NUMBER, not from a row: that is what
@@ -769,24 +990,34 @@ export function resolve({
         if (!under.length) {
           warnings.push({
             code: 'live-participant-cap',
-            message: `every paced harness is at its live-participant cap — ${[...new Set(balanceRepresentatives
-              .map((r) => `${r.harness} ${liveOf(r.harness)}/${capOf(r.harness)}`))].sort().join(', ')}. `
-              + `"${chosen.tupleId}" was taken as if no cap were set: a cap holds a run away from one account, `
-              + 'it does not leave the run without a participant',
+            message:
+              `every paced harness is at its live-participant cap — ${[
+                ...new Set(balanceRepresentatives.map((r) => `${r.harness} ${liveOf(r.harness)}/${capOf(r.harness)}`)),
+              ]
+                .sort()
+                .join(', ')}. ` +
+              `"${chosen.tupleId}" was taken as if no cap were set: a cap holds a run away from one account, ` +
+              'it does not leave the run without a participant',
           });
         } else if (chosen !== uncapped) {
           // `heldOut` is never empty here: the two picks would be the same object otherwise. The
           // best-paced held-out representative leads the line — the one the pick had to beat.
           const lead = [...heldOut].sort((a, b) => b.pace.effective - a.pace.effective || byTieBreak(a, b))[0];
-          const others = [...new Set(heldOut.filter((r) => r.harness !== lead.harness)
-            .map((r) => `${r.harness} ${liveOf(r.harness)}/${capOf(r.harness)}`))].sort();
+          const others = [
+            ...new Set(
+              heldOut
+                .filter((r) => r.harness !== lead.harness)
+                .map((r) => `${r.harness} ${liveOf(r.harness)}/${capOf(r.harness)}`),
+            ),
+          ].sort();
           warnings.push({
             code: 'live-participant-cap',
-            message: `${lead.harness} is at its live-participant cap of ${capOf(lead.harness)} `
-              + `(${liveOf(lead.harness)} already up), so "${lead.tupleId}" was held out of the pace `
-              + `comparison and "${chosen.tupleId}" on ${chosen.harness} was taken instead`
-              + `${others.length ? `; also at the ceiling: ${others.join(', ')}` : ''}. The ceiling is `
-              + `caps.liveParticipants.${lead.harness} in an overlay`,
+            message:
+              `${lead.harness} is at its live-participant cap of ${capOf(lead.harness)} ` +
+              `(${liveOf(lead.harness)} already up), so "${lead.tupleId}" was held out of the pace ` +
+              `comparison and "${chosen.tupleId}" on ${chosen.harness} was taken instead` +
+              `${others.length ? `; also at the ceiling: ${others.join(', ')}` : ''}. The ceiling is ` +
+              `caps.liveParticipants.${lead.harness} in an overlay`,
           });
         }
       }
@@ -796,11 +1027,11 @@ export function resolve({
       const code = `${role}-floor-not-met`;
       const floorCandidate = scored.find((row) => row.quality >= floor!);
       const message = floorReached
-        ? `"${chosen.tupleId}" on the ${chosen.harness} harness was taken below the quality floor `
-          + `of ${floor} of 10; "${floorCandidate!.tupleId}" on the ${floorCandidate!.harness} `
-          + 'harness meets the floor but was not considered because its binding window is not paced'
-        : `no ${role} candidate reaches the quality floor of ${floor} of 10 — `
-          + `"${chosen.tupleId}" was taken as the best remaining one`;
+        ? `"${chosen.tupleId}" on the ${chosen.harness} harness was taken below the quality floor ` +
+          `of ${floor} of 10; "${floorCandidate!.tupleId}" on the ${floorCandidate!.harness} ` +
+          'harness meets the floor but was not considered because its binding window is not paced'
+        : `no ${role} candidate reaches the quality floor of ${floor} of 10 — ` +
+          `"${chosen.tupleId}" was taken as the best remaining one`;
       warnings.push({ code, message });
     }
   }
@@ -828,12 +1059,17 @@ export function resolve({
     for (const flag of effective[rule]?.flags ?? []) {
       if (marks.has(flag)) continue;
       const wrote = rulesFor(policy.sources, {
-        rule, kind: 'flags', role, step, name: flag,
+        rule,
+        kind: 'flags',
+        role,
+        step,
+        name: flag,
       });
       fromSnapshot.push({
         code: 'flag-not-in-inventory',
-        message: `no model in this snapshot carries the flag "${flag}" named by ${rulesLabel(wrote)} — `
-          + 'the rule excluded nothing, and a harness that lists no models has no flag to match',
+        message:
+          `no model in this snapshot carries the flag "${flag}" named by ${rulesLabel(wrote)} — ` +
+          'the rule excluded nothing, and a harness that lists no models has no flag to match',
       });
     }
   }
@@ -844,23 +1080,26 @@ export function resolve({
     const model = scored.find((r) => r.harness === harness)?.model;
     if (remainingOf(entry, model).unknown) {
       // An entry the cache let expire had windows when it was checked; "no limit source" would be false.
-      const expiredAt = entry.reason === 'stale_cache' && has(expiredWindows, harness)
-        ? Date.parse(expiredWindows[harness]) : NaN;
-      const unmeasuredEstimate = applicableWindows(entry, model)
-        .some((w) => w.estimate === 'local-estimate' && typeof w.usedPercent !== 'number');
-      const why = entry.poolWindowsUnbound === true
-        ? `${harness} retained pool windows were measured for a prior model membership; refresh to measure the current pools`
-        : Number.isFinite(expiredAt)
-        ? `${harness} window entries expired ${Math.max(0, Math.floor((now - expiredAt) / 1000))} s ago; refresh with --refresh`
-        : entry.reason === 'stale_cache' && Date.parse(entry.checkedAt) === 0
-          ? `${harness} has never been checked, so its limit source is unknown`
-          : unmeasuredEstimate
-            ? `${harness} local-estimate windows have no used percentage until the absolute allowance is set`
-            : `${harness} exposes no limit source`;
+      const expiredAt =
+        entry.reason === 'stale_cache' && has(expiredWindows, harness) ? Date.parse(expiredWindows[harness]) : NaN;
+      const unmeasuredEstimate = applicableWindows(entry, model).some(
+        (w) => w.estimate === 'local-estimate' && typeof w.usedPercent !== 'number',
+      );
+      const why =
+        entry.poolWindowsUnbound === true
+          ? `${harness} retained pool windows were measured for a prior model membership; refresh to measure the current pools`
+          : Number.isFinite(expiredAt)
+            ? `${harness} window entries expired ${Math.max(0, Math.floor((now - expiredAt) / 1000))} s ago; refresh with --refresh`
+            : entry.reason === 'stale_cache' && Date.parse(entry.checkedAt) === 0
+              ? `${harness} has never been checked, so its limit source is unknown`
+              : unmeasuredEstimate
+                ? `${harness} local-estimate windows have no used percentage until the absolute allowance is set`
+                : `${harness} exposes no limit source`;
       fromSnapshot.push({
         code: 'unknown-remaining',
-        message: `${why} — remaining counted as ${NEUTRAL_REMAINING_PERCENT} % `
-          + `and the candidate penalised ${rules.penalties.unknownAvailability} points`,
+        message:
+          `${why} — remaining counted as ${NEUTRAL_REMAINING_PERCENT} % ` +
+          `and the candidate penalised ${rules.penalties.unknownAvailability} points`,
       });
     }
     // A scored row past the threshold got there only through a constraint that named it.
@@ -869,16 +1108,18 @@ export function resolve({
       const spent = nearlySpentOf(waived.entry, waived.model, spentThreshold, now);
       fromSnapshot.push({
         code: 'window-nearly-spent-named',
-        message: `${spentText(harness, spent!, spentThreshold)} — "${waived.tupleId}" stays in the running `
-          + `only because ${namingFlag(waived.tuple, constraints)} named it`,
+        message:
+          `${spentText(harness, spent!, spentThreshold)} — "${waived.tupleId}" stays in the running ` +
+          `only because ${namingFlag(waived.tuple, constraints)} named it`,
       });
     }
     if (entry.reason === 'stale_cache') {
       fromSnapshot.push({
         code: 'snapshot-stale',
-        message: `${harness} was answered from a cache entry past its TTL and no probe ran — `
-          + `${entry.windows?.length ? 'last known windows remain visible with their ages' : 'no window reading is available'}, `
-          + `${Date.parse(entry.checkedAt) === 0 ? 'never checked' : `checked at ${entry.checkedAt}`}`,
+        message:
+          `${harness} was answered from a cache entry past its TTL and no probe ran — ` +
+          `${entry.windows?.length ? 'last known windows remain visible with their ages' : 'no window reading is available'}, ` +
+          `${Date.parse(entry.checkedAt) === 0 ? 'never checked' : `checked at ${entry.checkedAt}`}`,
       });
     }
     if (entry.reason === 'probe_timeout') {
@@ -894,12 +1135,14 @@ export function resolve({
   const nearLimit = rules.nearLimit ?? {};
   // The best representative per harness and nothing else; an already-`exhausted` harness is not
   // repeated. The TOP row would measure a different tuple from the one the pace table prints.
-  const nearLimitRepresentatives = [...new Set(representatives.map((r) => r.harness))].sort()
+  const nearLimitRepresentatives = [...new Set(representatives.map((r) => r.harness))]
+    .sort()
     .map((harness) => bestOf(representatives.filter((r) => r.harness === harness).sort(byTieBreak)))
     .filter(Boolean) as PacedRow[];
   const paced = nearLimitRepresentatives.map((row) => ({ harness: row.harness, row }));
-  const short = paced.filter(({ row }) => row.pace.usedShare * 100 >= nearLimit.usedPercent
-    || row.pace.underspend < nearLimit.underspend);
+  const short = paced.filter(
+    ({ row }) => row.pace.usedShare * 100 >= nearLimit.usedPercent || row.pace.underspend < nearLimit.underspend,
+  );
   if (short.length) {
     // `economy` when EVERY paced harness is short: the account set as a whole is, and the answer
     // is to spend less per run. `balance` otherwise — another harness has room.
@@ -915,19 +1158,22 @@ export function resolve({
             ? `${(pace.usedShare * 100).toFixed(1)} % of it is used, at or past the ${nearLimit.usedPercent} % threshold`
             : null,
           pace.underspend < nearLimit.underspend
-            ? `it is ${(0 - pace.underspend).toFixed(2)} points ahead of its own pace, past the `
-              + `${nearLimit.underspend} the threshold allows`
+            ? `it is ${(0 - pace.underspend).toFixed(2)} points ahead of its own pace, past the ` +
+              `${nearLimit.underspend} the threshold allows`
             : null,
-        ].filter(Boolean).join('; and ');
+        ]
+          .filter(Boolean)
+          .join('; and ');
         const binding = bindingWindowOf(row.entry, row.model)!;
         const reset = binding.resetAt;
         // The harness and the percentage travel as fields, so the lift line names them without prose.
         fromSnapshot.push({
           code: 'near-limit',
-          message: `${harness} is running short — its ${pace.window.kind} window "${pace.window.id}" `
-            + `(${(pace.elapsedShare * 100).toFixed(1)} % elapsed${reset ? `, resets at ${reset}` : ''}): ${why}. `
-            + `Propose --strategy ${proposed} to the person and run `
-            + `\`${strategyCommands![proposed]}\` once they agree — nothing switches on its own`,
+          message:
+            `${harness} is running short — its ${pace.window.kind} window "${pace.window.id}" ` +
+            `(${(pace.elapsedShare * 100).toFixed(1)} % elapsed${reset ? `, resets at ${reset}` : ''}): ${why}. ` +
+            `Propose --strategy ${proposed} to the person and run ` +
+            `\`${strategyCommands![proposed]}\` once they agree — nothing switches on its own`,
           harness,
           usedPercent: binding.usedPercent,
         });
@@ -959,8 +1205,11 @@ export function resolve({
     ...(strategy === 'balance' ? { balance: { band, spendUnit } } : {}),
     chosen: chosen
       ? {
-        tupleId: chosen.tupleId, harness: chosen.harness, model: chosen.model, effort: chosen.effort,
-      }
+          tupleId: chosen.tupleId,
+          harness: chosen.harness,
+          model: chosen.model,
+          effort: chosen.effort,
+        }
       : null,
     candidates: [...scored, ...excluded].map(candidate),
     runtime: runtimeRows(snapshot),

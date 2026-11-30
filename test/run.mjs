@@ -42,7 +42,14 @@
 // the shared helper [check.mjs](check.mjs) as they accumulate, so a
 // cut-off file shows what passed and where it stopped.
 import {
-  closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync,
+  closeSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { execFileSync, spawn } from 'node:child_process';
@@ -52,16 +59,21 @@ import { fileURLToPath } from 'node:url';
 import { applyHygiene } from './hygiene.mjs';
 import { recognizeKernelRead } from './kernel-read-shapes.mjs';
 import { appendLedger, dispatchOrder, fileMedians, ledgerPath, readLedger, slowFiles } from './ledger.mjs';
-import {
-  RUN_OWNER_FILE, runOwnerIsLive, sweepTestSandboxes, sweepTestSockets, sweptLine,
-} from './tmpdir-sweep.mjs';
+import { RUN_OWNER_FILE, runOwnerIsLive, sweepTestSandboxes, sweepTestSockets, sweptLine } from './tmpdir-sweep.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const allFiles = readdirSync(here).filter((n) => n.endsWith('.test.mjs')).sort();
+const allFiles = readdirSync(here)
+  .filter((n) => n.endsWith('.test.mjs'))
+  .sort();
 const args = process.argv.slice(2);
 const requested = args.slice(1);
-if (args.length && (args[0] !== '--files' || !requested.length
-    || new Set(requested).size !== requested.length || requested.some((name) => !allFiles.includes(name)))) {
+if (
+  args.length &&
+  (args[0] !== '--files' ||
+    !requested.length ||
+    new Set(requested).size !== requested.length ||
+    requested.some((name) => !allFiles.includes(name)))
+) {
   console.error('✖ invalid test file selection; use --files with distinct existing *.test.mjs basenames');
   process.exit(1);
 }
@@ -115,7 +127,10 @@ writeFileSync(path.join(RUN_TMP, RUN_OWNER_FILE), `${JSON.stringify({ pid: proce
 const refusedBoxes = [];
 const heldBoxes = [];
 const sweptBoxes = sweepTestSandboxes(os.tmpdir(), {
-  current: RUN_TMP, refused: refusedBoxes, isLive: runOwnerIsLive, held: heldBoxes,
+  current: RUN_TMP,
+  refused: refusedBoxes,
+  isLive: runOwnerIsLive,
+  held: heldBoxes,
 });
 if (sweptBoxes.length) console.log(`▸ ${sweptLine('previous-run sandboxes', sweptBoxes, { keep: 0 })}`);
 if (refusedBoxes.length) console.log(`▸ sweep refused (in use or foreign permissions): ${refusedBoxes.join(', ')}`);
@@ -127,13 +142,17 @@ if (heldBoxes.length) console.log(`▸ sweep preserved live runs: ${heldBoxes.jo
 const refusedSockets = [];
 const heldSockets = [];
 const socketParents = process.platform === 'win32' ? [] : new Set([realpathSync('/tmp'), realpathSync(os.tmpdir())]);
-const sweptSockets = [...socketParents].flatMap(parent => sweepTestSockets(parent, {
-  refused: refusedSockets, held: heldSockets,
-}));
+const sweptSockets = [...socketParents].flatMap((parent) =>
+  sweepTestSockets(parent, {
+    refused: refusedSockets,
+    held: heldSockets,
+  }),
+);
 if (sweptSockets.length) {
   console.log(`▸ ${sweptLine('previous-run socket directories', sweptSockets, { keep: 0 })}`);
 }
-if (refusedSockets.length) console.log(`▸ socket sweep refused (in use or foreign permissions): ${refusedSockets.join(', ')}`);
+if (refusedSockets.length)
+  console.log(`▸ socket sweep refused (in use or foreign permissions): ${refusedSockets.join(', ')}`);
 if (heldSockets.length) console.log(`▸ socket sweep preserved live runs: ${heldSockets.join(', ')}`);
 
 const RAISED_LOG = 'wardens-raised.log';
@@ -177,16 +196,19 @@ function testEnv(tmp) {
   // `os.homedir()` want an existing path, not a promise. It lives
   // inside the run directory, so it is removed with it.
   const home = mkdtempSync(path.join(tmp, HOME_PREFIX));
-  return applyHygiene({
-    ...process.env,
-    PROMPTOBUS_TEST_SOCKET_PARENT: os.tmpdir(),
-    TMPDIR: tmp,
-    TMP: tmp,
-    TEMP: tmp,
-    PROMPTOBUS_WARDEN_TRACE: path.join(tmp, RAISED_LOG),
-    PROMPTOBUS_EXEC_TRACE: path.join(tmp, RESOLVED_LOG),
-    PROMPTOBUS_HOLDER_TRACE: path.join(tmp, HOLDERS_LOG),
-  }, { home, seal: SEAL_DIR });
+  return applyHygiene(
+    {
+      ...process.env,
+      PROMPTOBUS_TEST_SOCKET_PARENT: os.tmpdir(),
+      TMPDIR: tmp,
+      TMP: tmp,
+      TEMP: tmp,
+      PROMPTOBUS_WARDEN_TRACE: path.join(tmp, RAISED_LOG),
+      PROMPTOBUS_EXEC_TRACE: path.join(tmp, RESOLVED_LOG),
+      PROMPTOBUS_HOLDER_TRACE: path.join(tmp, HOLDERS_LOG),
+    },
+    { home, seal: SEAL_DIR },
+  );
 }
 
 // Pool width. Two cores are left for the machine: suite files themselves
@@ -200,7 +222,11 @@ const POOL = poolRaw ? Number(poolRaw) : Math.max(1, Math.min(6, os.cpus().lengt
 // Machine load beside every red — a candidate explanation, never a verdict, and no
 // classifying of assertions: contributing.md § Worker path, gates.
 const CORES = os.cpus().length;
-const loadLine = () => os.loadavg().map((n) => n.toFixed(2)).join(' ');
+const loadLine = () =>
+  os
+    .loadavg()
+    .map((n) => n.toFixed(2))
+    .join(' ');
 
 // Serial group: files whose checks measure wall-clock. Run last and
 // without neighbours, on a still machine — under pool load their
@@ -314,7 +340,16 @@ const loadLine = () => os.loadavg().map((n) => n.toFixed(2)).join(' ');
 // the seal itself is watched by the gate at the tail of this file —
 // whose boundary is `run` in [exec.js](../lib/exec.js), not a test
 // file's own `spawnSync`.
-const SERIAL = ['promptobus-e2e.test.mjs', 'promptobus-mixed.test.mjs', 'promptobus-cursor-wake.test.mjs', 'promptobus-warden.test.mjs', 'model-routing-preflight.test.mjs', 'live-mixed-stand.test.mjs', 'cursor-stop-bounded.test.mjs', 'shared-service-standalone-root.test.mjs'];
+const SERIAL = [
+  'promptobus-e2e.test.mjs',
+  'promptobus-mixed.test.mjs',
+  'promptobus-cursor-wake.test.mjs',
+  'promptobus-warden.test.mjs',
+  'model-routing-preflight.test.mjs',
+  'live-mixed-stand.test.mjs',
+  'cursor-stop-bounded.test.mjs',
+  'shared-service-standalone-root.test.mjs',
+];
 
 // File timeout. A hung file used to hang `npm test` forever: the runner
 // waited on the child with no deadline, and anything can hang a file —
@@ -364,8 +399,16 @@ const FILE_TIMEOUT_MS = 300_000;
 // on a platform with no process groups the negative pid refuses, and the file
 // itself must still go.
 function killTree(child) {
-  try { process.kill(-child.pid, 'SIGKILL'); } catch { /* no group, or already dead */ }
-  try { child.kill('SIGKILL'); } catch { /* already dead */ }
+  try {
+    process.kill(-child.pid, 'SIGKILL');
+  } catch {
+    /* no group, or already dead */
+  }
+  try {
+    child.kill('SIGKILL');
+  } catch {
+    /* already dead */
+  }
 }
 
 function cleanup() {
@@ -456,7 +499,10 @@ function runFile(name) {
     let done = false;
     let timedOut = false;
     let error = null;
-    const timer = setTimeout(() => { timedOut = true; killTree(child); }, FILE_TIMEOUT_MS);
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killTree(child);
+    }, FILE_TIMEOUT_MS);
     // `error` and `close` both fire when the child did not start at
     // all — the flag keeps the parse on the first of them.
     const finish = (status, signal) => {
@@ -466,7 +512,11 @@ function runFile(name) {
       live.delete(name);
       closeSync(fd);
       let out = '';
-      try { out = readFileSync(log, 'utf8'); } catch { /* nothing to write */ }
+      try {
+        out = readFileSync(log, 'utf8');
+      } catch {
+        /* nothing to write */
+      }
       let why = null;
       // A file taken down at the file timeout is named separately: it
       // also has a signal, and the shared "killed by signal" branch
@@ -478,7 +528,10 @@ function runFile(name) {
       else if (status !== 0) why = `code ${status}`;
       resolve({ name, ms: Date.now() - started, out, why, loadAtStart, loadAtEnd: loadLine() });
     };
-    child.on('error', (e) => { error = e; finish(null, null); });
+    child.on('error', (e) => {
+      error = e;
+      finish(null, null);
+    });
     child.on('close', (status, signal) => finish(status, signal));
   });
 }
@@ -495,8 +548,13 @@ function report({ name, ms, out, why, loadAtStart, loadAtEnd }) {
   const idle = /^⏸ idle (\d+(?:\.\d+)?) s after the last verdict$/m.exec(out);
   if (idle) idled.push({ name, seconds: idle[1] });
   const verdict = verdictSummary(out);
-  if (!why && fileSkips.length && verdict?.passed === 0
-      && verdict.total === verdict.skipped && verdict.skipped === fileSkips.length) {
+  if (
+    !why &&
+    fileSkips.length &&
+    verdict?.passed === 0 &&
+    verdict.total === verdict.skipped &&
+    verdict.skipped === fileSkips.length
+  ) {
     fullySkipped.push(name);
   }
   if (why) {
@@ -531,12 +589,19 @@ else {
   }
 }
 const serial = files.filter((n) => SERIAL.includes(n));
-const pooled = dispatchOrder(files.filter((n) => !SERIAL.includes(n)), medians);
-console.log(`▸ ${files.length} files: ${pooled.length} in a pool of ${POOL}, `
-  + `${serial.length} in the serial group at the end`);
+const pooled = dispatchOrder(
+  files.filter((n) => !SERIAL.includes(n)),
+  medians,
+);
+console.log(
+  `▸ ${files.length} files: ${pooled.length} in a pool of ${POOL}, ` +
+    `${serial.length} in the serial group at the end`,
+);
 console.log(`▸ ${CORES} cores, load average ${loadLine()} before the pool`);
-console.log(`▸ pool hand-out: longest median first, ${pooled.filter((n) => medians.has(n)).length}`
-  + ` of ${pooled.length} files have history in the time ledger`);
+console.log(
+  `▸ pool hand-out: longest median first, ${pooled.filter((n) => medians.has(n)).length}` +
+    ` of ${pooled.length} files have history in the time ledger`,
+);
 
 await runGroup(pooled, POOL);
 console.log(`▸ pool peak: ${peakLive}`);
@@ -588,11 +653,17 @@ if (!interrupted) {
 let heldOver = [];
 try {
   const started = readFileSync(path.join(RUN_TMP, HOLDERS_LOG), 'utf8')
-    .split('\n').filter(Boolean).map((line) => line.split('\t'));
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => line.split('\t'));
   if (started.length) {
-    const argv = new Map(execFileSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' })
-      .split('\n').map((line) => line.trim().match(/^(\d+)\s+(.*)$/)).filter(Boolean)
-      .map((m) => [m[1], m[2]]));
+    const argv = new Map(
+      execFileSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' })
+        .split('\n')
+        .map((line) => line.trim().match(/^(\d+)\s+(.*)$/))
+        .filter(Boolean)
+        .map((m) => [m[1], m[2]]),
+    );
     heldOver = started
       .filter(([pid, session]) => session && (argv.get(pid) ?? '').includes(session))
       .map(([pid, session]) => `${pid} → ${session}`);
@@ -602,17 +673,20 @@ try {
   // unreadable process table is the same answer: this gate does not invent one.
 }
 if (heldOver.length) {
-  console.error(`\n✖ ${heldOver.length} Codex holder(s) started under this run were still holding`
-    + ' a live session record when the run ended:');
+  console.error(
+    `\n✖ ${heldOver.length} Codex holder(s) started under this run were still holding` +
+      ' a live session record when the run ended:',
+  );
   for (const line of heldOver) console.error(`  ✖ ${line}`);
-  console.error('  a holder exits when its session record goes (codex-session.js); one still holding'
-    + ' a live record was never stopped and no cleanup hook reached it');
+  console.error(
+    '  a holder exits when its session record goes (codex-session.js); one still holding' +
+      ' a live record was never stopped and no cleanup hook reached it',
+  );
 }
 
 if (interrupted) {
   const on = interruptedOn.length ? `on ${interruptedOn.join(', ')}` : 'between files';
-  console.error(`\n✖ run interrupted (${interrupted}) ${on}`
-    + ' — remaining files were not started');
+  console.error(`\n✖ run interrupted (${interrupted}) ${on}` + ' — remaining files were not started');
   process.exitCode = 130;
 } else {
   // Gate: a bus command must not start a process that outlives the
@@ -666,21 +740,25 @@ if (interrupted) {
   // and a resolve that went through `realpathSync` anywhere on the way comes back in
   // the second spelling. Comparing against one of them called every stub binary in
   // the suite an escape — measured 2026-09-05, twelve of them, all inside the run.
-  const insideRun = [RUN_TMP, realpathSync(RUN_TMP)]
-    .map((root) => `${root}${path.sep}`);
+  const insideRun = [RUN_TMP, realpathSync(RUN_TMP)].map((root) => `${root}${path.sep}`);
   let escaped = [];
   const kernelReads = [];
   try {
-    escaped = [...new Set(readFileSync(path.join(RUN_TMP, RESOLVED_LOG), 'utf8')
-      .split('\n').filter(Boolean))]
-      .filter(line => {
+    escaped = [...new Set(readFileSync(path.join(RUN_TMP, RESOLVED_LOG), 'utf8').split('\n').filter(Boolean))]
+      .filter((line) => {
         const [cmd, file] = line.split('\t');
-        if (!file || file === '(unresolved)' || insideRun.some(root => file.startsWith(root))) return false;
+        if (!file || file === '(unresolved)' || insideRun.some((root) => file.startsWith(root))) return false;
         const kernel = recognizeKernelRead(line);
-        if (kernel) { kernelReads.push(`${cmd} → ${file}: ${kernel.shape}, pid ${kernel.pid} (${kernel.reason})`); return false; }
+        if (kernel) {
+          kernelReads.push(`${cmd} → ${file}: ${kernel.shape}, pid ${kernel.pid} (${kernel.reason})`);
+          return false;
+        }
         return true;
       })
-      .map(line => { const [cmd, file] = line.split('\t'); return `${cmd} → ${file}`; })
+      .map((line) => {
+        const [cmd, file] = line.split('\t');
+        return `${cmd} → ${file}`;
+      })
       .sort();
   } catch {
     // No trace — no command went through `run` at all. That is a broken run, and the
@@ -689,47 +767,78 @@ if (interrupted) {
 
   const passed = files.length - failed.length;
   const runMs = Date.now() - runStarted;
-  const slow = slowFiles(timings.filter((t) => !t.why), medians, { minDeltaMs: SLOW_MIN_DELTA_MS });
+  const slow = slowFiles(
+    timings.filter((t) => !t.why),
+    medians,
+    { minDeltaMs: SLOW_MIN_DELTA_MS },
+  );
   const run = `${new Date(runStarted).toISOString()}-${process.pid}`;
   const at = new Date().toISOString();
-  if (LEDGER) try {
-    appendLedger(LEDGER, [
-      ...timings.map(({ name, ms, why }) => ({ kind: 'file', run, at, file: name, outcome: why ? 'fail' : 'pass', ms })),
-      { kind: 'run', run, at, ms: runMs, files: files.length, failed: failed.length, pool: POOL, partial: args.length > 0 },
-    ]);
-  } catch (e) {
-    console.log(`▸ time ledger not written (${e.message})`);
-  }
+  if (LEDGER)
+    try {
+      appendLedger(LEDGER, [
+        ...timings.map(({ name, ms, why }) => ({
+          kind: 'file',
+          run,
+          at,
+          file: name,
+          outcome: why ? 'fail' : 'pass',
+          ms,
+        })),
+        {
+          kind: 'run',
+          run,
+          at,
+          ms: runMs,
+          files: files.length,
+          failed: failed.length,
+          pool: POOL,
+          partial: args.length > 0,
+        },
+      ]);
+    } catch (e) {
+      console.log(`▸ time ledger not written (${e.message})`);
+    }
   console.log(`\n▸ run took ${(runMs / 1000).toFixed(1)} s${LEDGER ? `; time ledger ${LEDGER}` : ''}`);
   if (slow.length) {
-    console.log(`\n▸ ${slow.length} file${slow.length === 1 ? '' : 's'} took at least twice the median of the`
-      + ` time ledger and ${SLOW_MIN_DELTA_MS / 1000} s more:`);
-    for (const f of slow) console.log(`  ${f.name}: ${(f.ms / 1000).toFixed(1)} s, median ${(f.median / 1000).toFixed(1)} s`);
+    console.log(
+      `\n▸ ${slow.length} file${slow.length === 1 ? '' : 's'} took at least twice the median of the` +
+        ` time ledger and ${SLOW_MIN_DELTA_MS / 1000} s more:`,
+    );
+    for (const f of slow)
+      console.log(`  ${f.name}: ${(f.ms / 1000).toFixed(1)} s, median ${(f.median / 1000).toFixed(1)} s`);
   }
   const skippedChecks = skipped.reduce((sum, file) => sum + file.lines.length, 0);
-  const skippedSummary = `${skippedChecks} check${skippedChecks === 1 ? '' : 's'} skipped in `
-    + `${skipped.length} file${skipped.length === 1 ? '' : 's'}`;
-  const fullySkippedSummary = `${fullySkipped.length} fully skipped file${fullySkipped.length === 1 ? '' : 's'}`
-    + ` (0 checks passed): ${fullySkipped.join(', ')}`;
+  const skippedSummary =
+    `${skippedChecks} check${skippedChecks === 1 ? '' : 's'} skipped in ` +
+    `${skipped.length} file${skipped.length === 1 ? '' : 's'}`;
+  const fullySkippedSummary =
+    `${fullySkipped.length} fully skipped file${fullySkipped.length === 1 ? '' : 's'}` +
+    ` (0 checks passed): ${fullySkipped.join(', ')}`;
   if (failed.length) {
     console.error(`\n✖ ${failed.length} of ${files.length} files failed, ${passed} passed:`);
     for (const f of failed) {
       console.error(`  ✖ ${f.name} — ${f.why}`);
-      console.error(`    load average ${f.loadAtStart} at its start, ${f.loadAtEnd} at its end,`
-        + ` on ${CORES} cores`);
+      console.error(
+        `    load average ${f.loadAtStart} at its start, ${f.loadAtEnd} at its end,` + ` on ${CORES} cores`,
+      );
       if (f.tail.length) {
         console.error('    output tail:');
         for (const line of f.tail) console.error(`      ${line}`);
       }
     }
-    console.error('  the load average is the MACHINE, not this run: a check whose assertion is a'
-      + ' wall-clock budget MAY go red because neighbours took the time. That is a candidate, not a'
-      + ' verdict — discharge it with that file standalone twice AND on the base commit, exit codes'
-      + ' for each; see contributing.md § Suite isolation');
+    console.error(
+      '  the load average is the MACHINE, not this run: a check whose assertion is a' +
+        ' wall-clock budget MAY go red because neighbours took the time. That is a candidate, not a' +
+        ' verdict — discharge it with that file standalone twice AND on the base commit, exit codes' +
+        ' for each; see contributing.md § Suite isolation',
+    );
   }
   if (idled.length) {
-    console.log(`\n⏸ ${idled.length} file${idled.length === 1 ? '' : 's'} idled after the last verdict`
-      + ' — a timer or handle outlived the checks (check.mjs IDLE_REPORT_MS):');
+    console.log(
+      `\n⏸ ${idled.length} file${idled.length === 1 ? '' : 's'} idled after the last verdict` +
+        ' — a timer or handle outlived the checks (check.mjs IDLE_REPORT_MS):',
+    );
     for (const file of idled) console.log(`  ${file.name}: ${file.seconds} s`);
   }
   if (skippedChecks) {
@@ -741,23 +850,31 @@ if (interrupted) {
   if (raised.length) {
     console.error(`\n✖ wardens were raised under this run (${raised.length}) — these processes outlive the run:`);
     for (const line of raised) console.error(`  ✖ ${line}`);
-    console.error('  the PROMPTOBUS_WARDEN=off switch is in the shared hygiene.mjs list — the bus command did not read it');
+    console.error(
+      '  the PROMPTOBUS_WARDEN=off switch is in the shared hygiene.mjs list — the bus command did not read it',
+    );
   }
   if (kernelReads.length) {
     console.log(`\n▸ ${kernelReads.length} distinct fixed Darwin kernel read trace(s) outside the run directory:`);
     for (const line of kernelReads.sort()) console.log(`  ▸ ${line}`);
   }
   if (escaped.length) {
-    console.error(`\n✖ ${escaped.length} command(s) started from outside the run directory — the PATH seal has a hole:`);
+    console.error(
+      `\n✖ ${escaped.length} command(s) started from outside the run directory — the PATH seal has a hole:`,
+    );
     for (const line of escaped) console.error(`  ✖ ${line}`);
-    console.error(`  the run directory is ${RUN_TMP}; the sealed PATH is ${SEAL_DIR},`
-      + ' and its contents are the REACHABLE_BINARIES list in hygiene.mjs');
+    console.error(
+      `  the run directory is ${RUN_TMP}; the sealed PATH is ${SEAL_DIR},` +
+        ' and its contents are the REACHABLE_BINARIES list in hygiene.mjs',
+    );
   }
   if (failed.length || raised.length || escaped.length || heldOver.length) {
     process.exitCode = 1;
     if (fullySkipped.length) console.log(`\n↷ ${fullySkippedSummary}`);
-  }
-  else console.log(`\n${passed}/${files.length} test files passed`
-    + (skippedChecks ? `; ${skippedSummary}` : '')
-    + (fullySkipped.length ? `; ${fullySkippedSummary}` : ''));
+  } else
+    console.log(
+      `\n${passed}/${files.length} test files passed` +
+        (skippedChecks ? `; ${skippedSummary}` : '') +
+        (fullySkipped.length ? `; ${fullySkippedSummary}` : ''),
+    );
 }

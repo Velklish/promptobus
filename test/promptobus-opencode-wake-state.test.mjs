@@ -6,7 +6,10 @@ import { activate } from '../lib/driver-opencode.js';
 
 const SB = makeSandbox('promptobus-driver-opencode-');
 const file = path.join(SB, 'wake.json');
-writeFileSync(file, JSON.stringify({ holderPid: process.pid, url: 'http://127.0.0.1:12345', password: 'fixture', sessionId: 'fixture' }));
+writeFileSync(
+  file,
+  JSON.stringify({ holderPid: process.pid, url: 'http://127.0.0.1:12345', password: 'fixture', sessionId: 'fixture' }),
+);
 const notification = { task: 'wake-state-t20261013-140000', address: 'worker:fixture', unread: 1, messages: [] };
 const originalFetch = globalThis.fetch;
 const idle = [{ type: 'idle', outcome: 'succeeded' }];
@@ -30,7 +33,7 @@ const cases = [
 try {
   for (const [name, status, body, admitted] of cases) {
     let posts = 0;
-    globalThis.fetch = async (url, options) => {
+    globalThis.fetch = async (_url, options) => {
       if (options.method === 'GET') {
         if (name === 'rejected state request') throw new Error('connection rejected');
         return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
@@ -40,11 +43,18 @@ try {
     };
     let outcome;
     let thrown;
-    try { outcome = await activate({ endpoint: { socket: file } }, notification); }
-    catch (error) { thrown = error.message; }
+    try {
+      outcome = await activate({ endpoint: { socket: file } }, notification);
+    } catch (error) {
+      thrown = error.message;
+    }
     const expectedPosts = admitted || name === 'rejected follow-up status' ? 1 : 0;
-    check(`: OpenCode wake ${name} ${admitted ? 'posts one proven-idle turn' : 'refuses without an extra turn'}`,
+    check(
+      `: OpenCode wake ${name} ${admitted ? 'posts one proven-idle turn' : 'refuses without an extra turn'}`,
       outcome?.ok === admitted && posts === expectedPosts && !thrown,
-      JSON.stringify({ outcome, posts, expectedPosts, thrown }));
+      JSON.stringify({ outcome, posts, expectedPosts, thrown }),
+    );
   }
-} finally { globalThis.fetch = originalFetch; }
+} finally {
+  globalThis.fetch = originalFetch;
+}

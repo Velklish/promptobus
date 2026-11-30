@@ -110,13 +110,16 @@ writeHostConfig(ws, { tools: ['claude', 'codex'] });
 const home = path.join(ws, '.promptobus');
 
 const workerBrief = path.join(SB, 'worker-brief.md');
-writeFileSync(workerBrief, `# Live check of the bus loop from Codex
+writeFileSync(
+  workerBrief,
+  `# Live check of the bus loop from Codex
 
 You are a Promptobus bus participant. Do exactly this and nothing more:
 
 1. Send the orchestrator a status message whose body starts with the line «${MARK}».
 2. End the turn. Do not create or edit files.
-`);
+`,
+);
 
 const env = {
   ...liveRoutingEnv(SB),
@@ -153,20 +156,29 @@ function holderPidsOf(it) {
 
 // A run cut off by a signal cleans up what `finally` would, and the cleanup is awaited: the
 // stream is stopped by its own driver within the budget, then verified cleanup releases the sandbox.
-let sandboxRetained = false, normalStopConfirmed = false;
+let sandboxRetained = false,
+  normalStopConfirmed = false;
 function retainOwnedSandbox() {
-  if (!sandboxRetained) { retainSandbox(SB); sandboxRetained = true; }
+  if (!sandboxRetained) {
+    retainSandbox(SB);
+    sandboxRetained = true;
+  }
 }
 function finishCleanup(stopped) {
-  const confirmed = !ref || (stopped?.ok === true && (stopped.stopped === true
-    || (normalStopConfirmed && stopped.stopped === false && !stopped.attempted && !stopped.deferred)));
+  const confirmed =
+    !ref ||
+    (stopped?.ok === true &&
+      (stopped.stopped === true ||
+        (normalStopConfirmed && stopped.stopped === false && !stopped.attempted && !stopped.deferred)));
   check('final native Stop confirmed', confirmed, stopped?.note ?? 'no Stop result');
   let recordsClear = false;
   try {
     const records = optionalEntries(sessionsDir(env));
     recordsClear = !records.length;
     check('no entries remain in the owned Codex registry', recordsClear, records.join(', '));
-  } catch (error) { check('owned Codex registry observed after Stop', false, error.message); }
+  } catch (error) {
+    check('owned Codex registry observed after Stop', false, error.message);
+  }
   codexHygiene = checkCodexHygiene(CONFIG, codexBefore, check);
   if (confirmed && recordsClear && codexHygiene.ok) rmSync(SB, { recursive: true, force: true });
   else process.stdout.write(`▸ cleanup unconfirmed; sandbox retained: ${SB}\n`);
@@ -177,7 +189,7 @@ const assertRunning = () => {
   if (aborted) throw new Error('live scenario cancelled');
 };
 async function waitForRunning(probe, options) {
-  const result = await waitFor(() => aborted ? true : probe(), options);
+  const result = await waitFor(() => (aborted ? true : probe()), options);
   assertRunning();
   return result;
 }
@@ -189,57 +201,101 @@ onAbort(async (signal) => {
   const pids = ref ? holderPidsOf(ref) : [];
   let stopped = null;
   if (ref) {
-    try { stopped = await codexDriver.stop(ref, { timeoutMs: ABORT_STOP_MS }); }
-    catch (error) { stopped = { ok: false, note: error.message }; }
+    try {
+      stopped = await codexDriver.stop(ref, { timeoutMs: ABORT_STOP_MS });
+    } catch (error) {
+      stopped = { ok: false, note: error.message };
+    }
     say(`  · stop returned for the stream ${ref}: ${stopped?.note ?? 'no stop result'}\n`);
   } else {
     say('  · no thread in the registry yet — nothing to stop\n');
   }
   // Sample before sandbox teardown: afterwards its record watch can end an unstopped holder.
   if (ref) {
-    say(`  · pre-exit: ${JSON.stringify({ sandbox: SB, sandboxPresent: existsSync(SB),
-      stream: { ref, pids, alive: pids.map((pid) => pidAlive(pid)), stop: stopped },
-    })}\n`);
+    say(
+      `  · pre-exit: ${JSON.stringify({
+        sandbox: SB,
+        sandboxPresent: existsSync(SB),
+        stream: { ref, pids, alive: pids.map((pid) => pidAlive(pid)), stop: stopped },
+      })}\n`,
+    );
   }
   finishCleanup(stopped);
 });
 const t0 = Date.now();
 try {
   const t2 = Date.now();
-  const spawned = cli([ 'spawn', '--repo', repo, '--brief', workerBrief, '--task', TASK, '--title', identity.title,
-    '--worker', 'live', '--harness', 'codex', '--model', MODEL, '--permission-mode', 'read-only'],
-  { cwd: ws, env });
-  check('step 1: promptobus spawn --harness codex --permission-mode read-only raised a participant',
-    spawned.status === 0 && /worker worker:live lifted/.test(spawned.out), spawned.out.slice(-800));
+  const spawned = cli(
+    [
+      'spawn',
+      '--repo',
+      repo,
+      '--brief',
+      workerBrief,
+      '--task',
+      TASK,
+      '--title',
+      identity.title,
+      '--worker',
+      'live',
+      '--harness',
+      'codex',
+      '--model',
+      MODEL,
+      '--permission-mode',
+      'read-only',
+    ],
+    { cwd: ws, env },
+  );
+  check(
+    'step 1: promptobus spawn --harness codex --permission-mode read-only raised a participant',
+    spawned.status === 0 && /worker worker:live lifted/.test(spawned.out),
+    spawned.out.slice(-800),
+  );
   at_('participant start', Date.now() - t2);
 
   const wp = store.participantOf(store.readTask(home, TASK), WORKER);
   ref = wp?.sessionRef ?? '';
   const record = readSession(ref, env);
   methodsCalled = [...(record?.methodsCalled ?? [])];
-  check('step 1: the thread landed in the mechanism registry, the holder is alive',
+  check(
+    'step 1: the thread landed in the mechanism registry, the holder is alive',
     !!record?.threadId && record.state === 'alive' && typeof record.holderPid === 'number',
-    JSON.stringify({ threadId: record?.threadId, state: record?.state, holder: record?.holderPid }));
-  check('step 1: thread sandbox is read-only (the live run does not take write rights)',
-    record?.sandbox === 'read-only', record?.sandbox);
+    JSON.stringify({ threadId: record?.threadId, state: record?.state, holder: record?.holderPid }),
+  );
+  check(
+    'step 1: thread sandbox is read-only (the live run does not take write rights)',
+    record?.sandbox === 'read-only',
+    record?.sandbox,
+  );
 
-  const statusOut = cli([ 'status', '--task', TASK], { cwd: ws, env });
-  check('step 1: promptobus status shows the Codex session is alive',
-    statusOut.status === 0 && statusOut.out.includes(WORKER), statusOut.out.slice(-400));
+  const statusOut = cli(['status', '--task', TASK], { cwd: ws, env });
+  check(
+    'step 1: promptobus status shows the Codex session is alive',
+    statusOut.status === 0 && statusOut.out.includes(WORKER),
+    statusOut.out.slice(-400),
+  );
 
   const t3 = Date.now();
-  const hello = await waitForRunning(() => store.glanceInbox(home, TASK, 'orchestrator')
-    .find((m) => String(m.body ?? '').includes(MARK)) ?? null, { timeoutMs: 300000 });
-  check('step 2: status reached the orchestrator — the bus loop from Codex closed',
-    !!hello, JSON.stringify(hello));
+  const hello = await waitForRunning(
+    () => store.glanceInbox(home, TASK, 'orchestrator').find((m) => String(m.body ?? '').includes(MARK)) ?? null,
+    { timeoutMs: 300000 },
+  );
+  check('step 2: status reached the orchestrator — the bus loop from Codex closed', !!hello, JSON.stringify(hello));
   at_('participant first turn', Date.now() - t3);
 
-  const idle = await waitForRunning(() => {
-    const view = codexDriver.inspect(ref);
-    return view && view.state === 'alive' && view.busy === false ? view : null;
-  }, { timeoutMs: 30000 });
-  check('step 2: the turn ended — the session is alive and not busy',
-    idle?.state === 'alive' && idle?.busy === false, JSON.stringify(idle));
+  const idle = await waitForRunning(
+    () => {
+      const view = codexDriver.inspect(ref);
+      return view && view.state === 'alive' && view.busy === false ? view : null;
+    },
+    { timeoutMs: 30000 },
+  );
+  check(
+    'step 2: the turn ended — the session is alive and not busy',
+    idle?.state === 'alive' && idle?.busy === false,
+    JSON.stringify(idle),
+  );
 
   const live = readSession(ref, env);
   methodsCalled = [...new Set([...(methodsCalled ?? []), ...(live?.methodsCalled ?? [])])];
@@ -248,10 +304,16 @@ try {
   const stopped = await codexDriver.stop(ref);
   normalStopConfirmed = stopped?.ok === true && stopped.stopped === true;
   assertRunning();
-  check('step 3: stop kills the holder and drops the record',
-    stopped.ok && stopped.stopped && !readSession(ref, env), JSON.stringify(stopped));
-  check('step 3: inspect after stop is gone',
-    codexDriver.inspect(ref).state === 'gone', JSON.stringify(codexDriver.inspect(ref)));
+  check(
+    'step 3: stop kills the holder and drops the record',
+    stopped.ok && stopped.stopped && !readSession(ref, env),
+    JSON.stringify(stopped),
+  );
+  check(
+    'step 3: inspect after stop is gone',
+    codexDriver.inspect(ref).state === 'gone',
+    JSON.stringify(codexDriver.inspect(ref)),
+  );
   at_('stop', Date.now() - t6);
 } catch (e) {
   if (!aborted) check('the run reached the end without a break', false, e.stack ?? e.message);
@@ -259,8 +321,11 @@ try {
   if (!aborted) {
     retainOwnedSandbox();
     let stopped;
-    try { if (ref) stopped = await codexDriver.stop(ref); }
-    catch (error) { stopped = { ok: false, note: error.message }; }
+    try {
+      if (ref) stopped = await codexDriver.stop(ref);
+    } catch (error) {
+      stopped = { ok: false, note: error.message };
+    }
     if (!aborted) finishCleanup(stopped);
   }
 }
