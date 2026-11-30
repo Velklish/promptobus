@@ -726,6 +726,7 @@ test('release guide and workflow retain main/PR coverage and qualify once before
   ])
     assert.ok(workflow.includes(command));
   const guide = read(path.join(repo, 'docs/guides/releasing.md'));
+  assert.match(guide, /The required steps are [^.\n]*Install BB integration dependencies, Check source quality, Test/);
   for (const text of [
     'git push origin HEAD:main',
     'npm run release -- publish --receipt',
