@@ -984,12 +984,10 @@ check(
   approverRecovery,
 );
 check(
-  'docs: manual worktrees restore root readiness before adapter lint; BB still needs its own install',
+  'docs: worktrees restore the root adapters and install both BB packages before source quality checks',
   has(agentsDoc, 'In a checkout you made yourself, run `npm ci` and then `init`') &&
-    has(
-      contributingDoc,
-      'Before running BB integration checks in either a lifted or manually created worktree, run `npm --prefix integrations/bb ci --no-audit --no-fund`',
-    ) &&
+    has(contributingDoc, 'Before running the source quality gate or the BB integration suites') &&
+    has(contributingDoc, 'npm ci --prefix integrations/bb\nnpm ci --prefix integrations/bb-native-observer') &&
     has(
       read('integrations/bb/README.md'),
       'A lifted Promptobus worktree installs root dependencies, not this separately locked package.',

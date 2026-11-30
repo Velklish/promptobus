@@ -229,7 +229,7 @@ test('failure retains exact exit/logs and notRun steps, then retries only failed
   assert.equal(result.status, 1, result.stderr);
   assert.deepEqual(
     f.receipt().steps.map((step) => step.status),
-    ['passed', 'failed', 'notRun', 'notRun', 'notRun', 'notRun'],
+    ['passed', 'failed', ...Array(gates.length - 1).fill('notRun')],
   );
   assert.equal(f.receipt().steps[1].attempts[0].exitCode, 7);
   assert.match(read(f.receipt().steps[1].attempts[0].stdout), /checked test/);
@@ -237,7 +237,7 @@ test('failure retains exact exit/logs and notRun steps, then retries only failed
   passed(f.verify());
   assert.deepEqual(
     f.receipt().steps.map((step) => step.attempts.length),
-    [1, 2, 1, 1, 1, 1],
+    [1, 2, ...Array(gates.length - 1).fill(1)],
   );
   assert.equal(f.trace().filter((entry) => entry.name === 'build').length, 1);
 });
