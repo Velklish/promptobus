@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Check JavaScript and TypeScript source quality with Oxlint, unused modules, exports and dependencies with Knip, and source formatting with Oxfmt in CI and release verification.
+- Managed Cursor participants can use MCP servers supplied by the host.
+- CI and release verification require `npm run lint`. It checks JavaScript and TypeScript with Oxlint, finds unused files, exports, and dependencies with Knip, and checks formatting with Oxfmt.
 
 ### Changed
 
