@@ -5,29 +5,39 @@ const publicEntries = Object.values(manifest.exports)
   .map((target) => (typeof target === 'string' ? target : target.default))
   .concat(Object.values(manifest.bin))
   .map((target) => target.replace(/\.js$/, '.ts'))
-  .filter((target) => /^\.\/(?:bin|lib)\/.*\.ts$/.test(target) && existsSync(new URL(target, import.meta.url)));
+  .filter((target) => target.endsWith('.ts') && existsSync(new URL(target, import.meta.url)));
+const publicExports = Object.fromEntries(
+  publicEntries.map((target) => [target.replace(/^\.\/dist\//, './src/').slice(2), ['exports', 'types']]),
+);
 
 export default {
   exclude: ['duplicates'],
   ignoreBinaries: ['ast-grep'],
   ignore: ['test/fixtures/import-scan/**'],
   ignoreExportsUsedInFile: true,
+  includeEntryExports: true,
+  ignoreIssues: {
+    ...publicExports,
+    'knip.config.mjs': ['exports'],
+    'test/fixtures/host-integration/consumer.ts': ['exports', 'types'],
+  },
   workspaces: {
     '.': {
       entry: [
-        ...publicEntries,
+        ...publicEntries.filter((target) => !target.startsWith('./dist/')),
         'knip.config.mjs',
         'test/*.test.mjs',
-        'scripts/{live-*,integration-preflight,codex-binary-probe,generate-codex-schema-contract}.mjs',
-        'test/fixtures/**/*.{mjs,ts}',
+        'scripts/{live-canary,live-codex,live-cursor,live-e2e,live-mixed,integration-preflight,codex-binary-probe,generate-codex-schema-contract}.mjs',
+        'test/fixtures/bb-reviewer/app-server.mjs',
+        'test/fixtures/codex-app-server/0.170.0/{marker-server,replay-participant}.mjs',
+        'test/fixtures/host-integration/consumer.{mjs,ts}',
+        'test/fixtures/{live-reservation-child,model-routing-lock-handoff,opencode-listen-error}.mjs',
+        'test/fixtures/live-reservation-driver.ts',
       ],
-      project: [
-        '*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}',
-        '{src,lib,bin,scripts,test}/**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}',
-        '!**/*.d.ts',
-      ],
+      project: ['**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}', '!integrations/**', '!**/*.d.ts'],
     },
     'integrations/bb': {
+      ignoreIssues: { 'host.ts': ['exports'], 'server.ts': ['exports'], 'reviewer-bridge.ts': ['exports'] },
       entry: [
         'host.ts',
         'server.ts',
@@ -40,6 +50,7 @@ export default {
       project: ['**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'],
     },
     'integrations/bb-native-observer': {
+      ignoreIssues: { 'app.tsx': ['exports'], 'server.ts': ['exports'] },
       entry: ['app.tsx', 'host.ts', 'server.ts', 'test/*.test.ts'],
       project: ['**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'],
     },

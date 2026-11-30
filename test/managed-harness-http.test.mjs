@@ -393,8 +393,11 @@ try {
   await serviceControl(paths, { operation: 'stop', runtime: runtimeIdentity(host) });
   await serviceRun;
   rmSync(serviceHome, { recursive: true, force: true });
+  if (serviceError) {
+    // oxlint-disable-next-line no-unsafe-finally -- Report the owned service failure even if the fixture body also failed.
+    throw serviceError;
+  }
 }
-if (serviceError) throw serviceError;
 
 const originalFailure = new Error('native API launch failed after confirmation');
 const revokeFailure = new Error('private owner control is unavailable');

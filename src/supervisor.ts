@@ -240,6 +240,9 @@ export function liveParticipant(
 
 /** Whether this is a stall for real: a SILENT end of turn, and `permission` has a check
  * [guides/hooks-and-trust.md#the-warden-state-machine-what-is-here-and-what-is-not](../docs/guides/hooks-and-trust.md#the-warden-state-machine-what-is-here-and-what-is-not) */
+
+// A participant that has never spoken gets a grace window from `justSpawned`:
+// [guides/hooks-and-trust.md#stallstands--the-grace-window-before-a-participant-has-ever-spoken](../docs/guides/hooks-and-trust.md#stallstands--the-grace-window-before-a-participant-has-ever-spoken)
 export function stallStands(
   home: string,
   task: string,
@@ -259,8 +262,6 @@ export function stallStands(
     // A bad participant record has no right to lift the report of their stall.
     return true;
   }
-  // A participant that has never spoken gets a grace window from `justSpawned`:
-  // [guides/hooks-and-trust.md#stallstands--the-grace-window-before-a-participant-has-ever-spoken](../docs/guides/hooks-and-trust.md#stallstands--the-grace-window-before-a-participant-has-ever-spoken)
   if (sent === null) return !justSpawned(participant);
   return sent < since;
 }

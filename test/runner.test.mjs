@@ -751,7 +751,9 @@ check(
 // way hygiene drifted.
 const SERIAL_NAMES = (() => {
   try {
-    return JSON.parse((src.match(/const SERIAL = (\[[^\]]*\]);/)?.[1] ?? '').replace(/'/g, '"'));
+    return JSON.parse(
+      (src.match(/const SERIAL = (\[[^\]]*\]);/)?.[1] ?? '').replace(/,\s*(?=\])/g, '').replace(/'/g, '"'),
+    );
   } catch {
     return null;
   }

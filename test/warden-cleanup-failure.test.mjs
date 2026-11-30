@@ -255,6 +255,7 @@ for (const exited of [true, false]) {
     http: server('http'),
     ipc: server('ipc'),
     release: () => actions.push('release'),
+    cleanupErrors: [],
     serviceFailed: true,
     serviceFailure: primary,
   };

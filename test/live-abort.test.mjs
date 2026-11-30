@@ -388,7 +388,7 @@ for (const script of Object.keys(LIVE).filter((script) => script !== 'live-e2e.m
   const src = sourceOf(script);
   check(
     `wiring: ${script} registers an abort cleanup, marks its sandbox and sweeps only its own prefix`,
-    /\bonAbort\((?:async )?\(signal\) =>/.test(src) &&
+    /\bonAbort\(\s*(?:async )?\(signal\) =>/.test(src) &&
       /markRunOwner\(SB\)/.test(src) &&
       /sweepLiveRuns\((?:os\.)?tmpdir\(\), \{ prefix: RUN_PREFIX, current: SB \}\)/.test(src) &&
       /const SB = makeSandbox\(RUN_PREFIX/.test(src),
@@ -409,9 +409,9 @@ check(
   'wiring: live-e2e awaits owned cleanup and preserves uncertain prior runs',
   /onAbort\(async \(signal\) => \{\s*const result = await cleanup\(\)/.test(e2eSource) &&
     /cleanupResult = await run\.cleanup\(\)/.test(e2eSource) &&
-    /liveRun\(\{ sandbox: SB, socketDir: sockDir/.test(e2eSource) &&
-    /prefix: RUN_PREFIX, current: SB/.test(e2eSource) &&
-    /isLive: priorRunIsLive, held: refusedRuns/.test(e2eSource) &&
+    /liveRun\(\{\s*sandbox: SB,\s*socketDir: sockDir/.test(e2eSource) &&
+    /prefix: RUN_PREFIX,\s*current: SB/.test(e2eSource) &&
+    /isLive: priorRunIsLive,\s*held: refusedRuns/.test(e2eSource) &&
     !/\b(?:makeSandbox|sweepLiveRuns|markRunOwner)\(/.test(e2eSource),
   'live-e2e.mjs',
 );
@@ -420,7 +420,7 @@ check(
 const PORTED = {
   'live-cursor.mjs': {
     'probe marks taken at both lifts':
-      /\?\.sessionId\}`\);\s*rememberProbeMarks\(\);[\s\S]*reviewer reviewer:live started[^\n]*\n\s*rememberProbeMarks\(\);/,
+      /\?\.sessionId\}`,?\s*\);\s*rememberProbeMarks\(\);[\s\S]*reviewer reviewer:live started[^\n]*\n(?:\s*reviewed\.out[^\n]*\n\s*\);\n)?\s*rememberProbeMarks\(\);/,
     'the review subject signed with its own marker': /live-note\.md'\), `# \$\{MARK\.review\}/,
     'a verdict that the report names the round diff':
       /reviewSaid && reportMentionsDiff\(reviewSaid\.body, diffs\[0\]\)/,
@@ -441,13 +441,13 @@ const PORTED = {
     'the reviewer model verified against the binary catalog before the first raise':
       /pickCodexModel\(codexCatalogEntries\(tools\.codex\.path\), LIVE_ARGS\.codexModel, CODEX_DEFAULT\)/,
     'the memoized worker cleanup forwards the original remaining deadline to its native Stop':
-      /const stopWorker = \(deadline\) => workerStopping \?\?= Promise\.resolve\(\)\.then\(\(\) =>\s*cursorDriver\.stop\(workerRef, \{ timeoutMs: Math\.max\(0, deadline - Date\.now\(\)\) \}\)\)/,
+      /const stopWorker = \(deadline\) =>\s*\(?workerStopping \?\?= Promise\.resolve\(\)\.then\(\(\) =>\s*cursorDriver\.stop\(workerRef, \{ timeoutMs: Math\.max\(0, deadline - Date\.now\(\)\) \}\),?\s*\)/,
     'the memoized reviewer cleanup forwards its supplied allowance to its native Stop':
-      /const stopReviewer = \(allowance\) => reviewerStopping \?\?= Promise\.resolve\(\)\.then\(\(\) =>\s*codexDriver\.stop\(reviewerRef, \{ timeoutMs: allowance\(\) \}\)\)/,
+      /const stopReviewer = \(allowance\) =>\s*\(?reviewerStopping \?\?= Promise\.resolve\(\)\.then\(\(\) =>\s*codexDriver\.stop\(reviewerRef, \{ timeoutMs: allowance\(\) \}\)\)/,
     'a cut-off run starts both stops before awaiting either, sharing the remaining deadline':
-      /const stopping = Promise\.all\(\[\s*workerRef \? stopWorker\(deadline\) : null,\s*reviewerRef \? stopReviewer\(\(\) => Math\.max\(0, Math\.floor\(\(deadline - Date\.now\(\)\) \/ 2\)\)\) : null,[\s\S]*await stopping/,
+      /const stopping = Promise\.all\(\s*\[\s*workerRef \? stopWorker\(deadline\) : null,\s*reviewerRef \? stopReviewer\(\(\) => Math\.max\(0, Math\.floor\(\(deadline - Date\.now\(\)\) \/ 2\)\)\) : null,[\s\S]*await stopping/,
     'the pre-exit sample includes the sandbox and each participant identity and stop result':
-      /sandboxPresent: existsSync\(SB\)[\s\S]*worker: \{ ref: workerRef,[\s\S]*stop: workerStopped[\s\S]*reviewer: \{ ref: reviewerRef,[\s\S]*stop: reviewerStopped/,
+      /sandboxPresent: existsSync\(SB\)[\s\S]*worker: \{\s*ref: workerRef,[\s\S]*stop: workerStopped[\s\S]*reviewer: \{\s*ref: reviewerRef,[\s\S]*stop: reviewerStopped/,
   },
   'live-codex.mjs': {
     'the model verified against the binary catalog before the raise':

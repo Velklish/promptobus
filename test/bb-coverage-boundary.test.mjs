@@ -19,7 +19,7 @@ function validatorRequiresCoverage(source) {
   const at = source.indexOf("if (probe.status === 'complete')");
   const end = source.indexOf('const state = manifest.checks.treeState', at);
   if (at < 0 || end < 0) return false;
-  const match = source.slice(at, end).match(/coverage:\s*z\.object\(\{[\s\S]*?\}\)\.strict\(\)/);
+  const match = source.slice(at, end).match(/coverage:\s*z\s*\.object\(\{[\s\S]*?\}\)\s*\.strict\(\)/);
   if (!match) return false;
   return (
     match[0].includes('establishes:') && match[0].includes('doesNotEstablish:') && !match[0].includes('.optional()')

@@ -55,8 +55,8 @@ for (const boundary of [
   const privateBeforeMigration = makeServiceTestDirectory('pbcur-fixture-');
   let source = readFileSync(entry, 'utf8');
   if (pending) {
-    const budget = '}, { waitMs: 30_000 });';
-    if (source.split(budget).length !== 2) throw Error('Cursor abort budget boundary missing');
+    const budget = /\}\s*,\s*\{\s*waitMs: 30_000\s*\}\s*,?\s*\);/g;
+    if ([...source.matchAll(budget)].length !== 1) throw Error('Cursor abort budget boundary missing');
     source = source.replace(budget, '}, { waitMs: 1500 });');
   }
   const anchor =

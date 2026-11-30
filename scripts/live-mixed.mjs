@@ -538,7 +538,6 @@ onAbort(
 const t0 = Date.now();
 let runFailed = false,
   runFailure;
-let cleanupError;
 try {
   assertRunning();
   store.createTask(home, { ...identity, owner: ORCH_SESSION });
@@ -833,18 +832,19 @@ try {
       }
       if (!aborted) {
         if (cleanupErrors.length) {
-          cleanupError = new AggregateError(
+          // oxlint-disable-next-line no-unsafe-finally -- Keep both the failed run and any cleanup failures.
+          throw new AggregateError(
             [...(runFailed ? [runFailure] : []), ...cleanupErrors],
             `live cleanup unconfirmed; sandbox ${sandboxRetained ? 'retained' : 'retention unconfirmed'}: ${SB}`,
           );
-        } else if (checkMachineCleanup()) rmSync(SB, { recursive: true, force: true });
+        }
+        if (checkMachineCleanup()) rmSync(SB, { recursive: true, force: true });
         else process.stdout.write(`▸ cleanup unconfirmed; sandbox retained: ${SB}\n`);
       }
     }
   }
 }
 
-if (cleanupError) throw cleanupError;
 if (!aborted) {
   // --- hygiene: the person home and the machine after the loop ----------------------------------------
 

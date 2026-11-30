@@ -16,6 +16,7 @@ const source = mkdtempSync(join(tmpdir(), 'promptobus-knip-'));
 try {
   // Generated .js files beside .ts sources otherwise win Knip's module resolution.
   for (const file of new Set(files)) {
+    if (file.split('/').includes('node_modules')) continue;
     const target = join(source, file);
     mkdirSync(dirname(target), { recursive: true });
     try {

@@ -63,11 +63,12 @@ async function fixtureOpenFileProof(identity, nativeFile, recordFile, env, crede
   writeFileSync(driverFile, driver);
   const entry = path.join(mechanism, 'scripts', 'live-cursor.mjs');
   let source = readFileSync(entry, 'utf8');
-  const anchor = "  check('step 2: promptobus spawn --harness cursor raised a live participant',";
-  if (source.split(anchor).length !== 2) throw new Error('Cursor spawn receipt boundary changed');
+  const anchor = /^ +check\(\s*'step 2: promptobus spawn --harness cursor raised a live participant',/gm;
+  if ([...source.matchAll(anchor)].length !== 1) throw new Error('Cursor spawn receipt boundary changed');
   source = source.replace(
     anchor,
-    `
+    (match) =>
+      `
   ref = store.participantOf(store.readTask(home,TASK),WORKER)?.sessionRef ?? '';
   const {readPrivate:fixtureRead,requireProcess:fixtureIdentity,processState:fixtureState} = await import('../lib/service-state.js');
   const fixtureProof=existsSync(${JSON.stringify(proofFile)})?JSON.parse(readFileSync(${JSON.stringify(proofFile)},'utf8')):null;
@@ -79,7 +80,7 @@ async function fixtureOpenFileProof(identity, nativeFile, recordFile, env, crede
     turns:fixtureRecord?.turns,last:fixtureRecord?.last,paneState:fixtureProof?fixtureState(fixtureProof.process):'unknown',
     owner:fixtureOwner?.pid?fixtureIdentity(fixtureOwner.pid):null,sandbox:SB}));
   throw new Error('owned admission scheduling fixture complete');
-` + anchor,
+` + match,
   );
   writeFileSync(entry, source);
   const isolated = proveStandIsolation({

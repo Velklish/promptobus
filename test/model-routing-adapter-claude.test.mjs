@@ -1224,7 +1224,7 @@ test('the lift passes the late-start hook down to the launcher and appends what 
   const liftoff = readFileSync(sourceFile(path.join(here, '..', 'lib', 'liftoff.js')), 'utf8');
   assert.equal((liftoff.match(/sayLimit\?\.\(output\)/g) ?? []).length, 2, 'both refusal branches report');
   assert.equal(
-    (liftoff.match(/\$\{limitNote\}|\+ deadNote \+ limitNote/g) ?? []).length,
+    (liftoff.match(/\$\{limitNote\}|\+\s*deadNote\s*\+\s*limitNote/g) ?? []).length,
     2,
     'both branches put the returned line in their refusal',
   );

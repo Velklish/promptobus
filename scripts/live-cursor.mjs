@@ -261,8 +261,7 @@ const PARTICIPANT_STOP_MS = 5_000;
 let aborted = false,
   runFailed = false,
   runFailure,
-  cleanupPromise,
-  cleanupError;
+  cleanupPromise;
 const assertRunning = () => {
   if (aborted) throw new Error('live run aborted');
 };
@@ -857,16 +856,19 @@ try {
   if (!aborted) {
     const result = await cleanupRun();
     if (!aborted) {
-      cleanupError = result.error;
-      if (!cleanupError) {
-        if (checkMachineCleanup()) rmSync(SB, { recursive: true, force: true });
-        else cleanupError = Error(`Cursor cleanup unconfirmed; sandbox retained: ${SB}`);
+      if (result.error) {
+        // oxlint-disable-next-line no-unsafe-finally -- This error already aggregates the run and cleanup failures.
+        throw result.error;
       }
+      if (!checkMachineCleanup()) {
+        // oxlint-disable-next-line no-unsafe-finally -- Refuse to report success or remove the sandbox without cleanup proof.
+        throw Error(`Cursor cleanup unconfirmed; sandbox retained: ${SB}`);
+      }
+      rmSync(SB, { recursive: true, force: true });
     }
   }
 }
 
-if (cleanupError) throw cleanupError;
 if (!aborted) {
   const passed = verdicts.filter((v) => v.ok).length;
   process.stdout.write(`\n${passed}/${verdicts.length} verdicts passed\n`);

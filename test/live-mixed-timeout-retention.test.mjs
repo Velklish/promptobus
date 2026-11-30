@@ -25,7 +25,7 @@ import { cursorDriver } from '../lib/driver-cursor.js';
 import { processState } from '../lib/service-state.js';
 
 const PACKAGE = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const REAL_ABORT_WAIT = '}, { waitMs: 30_000 });';
+const REAL_ABORT_WAIT = /\}\s*,\s*\{\s*waitMs: 30_000\s*\}\s*,?\s*\);/g;
 for (const mode of ['confirmed abort', 'abort cleanup', 'normal cleanup transfer']) {
   const waitMs =
     mode === 'normal cleanup transfer' ? Math.min(30_000, Math.round(5_000 * (await loadScale()))) : 30_000;
@@ -45,7 +45,8 @@ for (const mode of ['confirmed abort', 'abort cleanup', 'normal cleanup transfer
   const source = readFileSync(entry, 'utf8'),
     anchor = "  workerRef = wp?.sessionRef ?? '';";
   if (source.split(anchor).length !== 2) throw new Error('mixed timeout fixture lost the owned worker boundary');
-  if (source.split(REAL_ABORT_WAIT).length !== 2) throw new Error('mixed timeout fixture lost the 30 s abort wait');
+  if ([...source.matchAll(REAL_ABORT_WAIT)].length !== 1)
+    throw new Error('mixed timeout fixture lost the 30 s abort wait');
   writeFileSync(
     entry,
     source.replace(REAL_ABORT_WAIT, `}, { waitMs: ${waitMs} });`).replace(

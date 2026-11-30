@@ -150,7 +150,9 @@ if (gatesPresent) {
       /new Set\(\[realpathSync\('\/tmp'\), realpathSync\(os\.tmpdir\(\)\)\]\)/.test(
         readFileSync(path.join(here, 'run.mjs'), 'utf8'),
       ) &&
-      /flatMap\(parent => sweepTestSockets\(parent,/.test(readFileSync(path.join(here, 'run.mjs'), 'utf8')),
+      /flatMap\(\s*\(?parent\)?\s*=>\s*sweepTestSockets\(parent,/.test(
+        readFileSync(path.join(here, 'run.mjs'), 'utf8'),
+      ),
   );
 }
 
@@ -419,7 +421,7 @@ const runSrc = readFileSync(path.join(here, 'run.mjs'), 'utf8').replace(/^\s*\/\
 check(
   ': the runner sweeps sandboxes and sockets at start, with an owner check',
   /sweepTestSandboxes\(os\.tmpdir\(\),[\s\S]*?current:\s*RUN_TMP[\s\S]*?isLive:\s*runOwnerIsLive/.test(runSrc) &&
-    /flatMap\(parent => sweepTestSockets\(parent,/.test(runSrc),
+    /flatMap\(\s*\(?parent\)?\s*=>\s*sweepTestSockets\(parent,/.test(runSrc),
   `import: ${/from '.\/tmpdir-sweep.mjs'/.test(runSrc)} · sandboxes: ${/sweepTestSandboxes\(/.test(runSrc)} · sockets: ${/sweepTestSockets\(/.test(runSrc)}`,
 );
 
@@ -470,8 +472,8 @@ check(
   ': live-e2e sweeps old sandbox directories with its own prefix',
   /const RUN_PREFIX = ['"]promptobus-live-e2e-['"]/.test(e2eSrc) &&
     /mkdtempSync\(path\.join\(os\.tmpdir\(\), RUN_PREFIX\)\)/.test(e2eSrc) &&
-    /sweepPreviousRuns\(os\.tmpdir\(\), \{\s*prefix: RUN_PREFIX, current: SB/.test(e2eSrc) &&
-    /isLive: priorRunIsLive, held: refusedRuns/.test(e2eSrc),
+    /sweepPreviousRuns\(os\.tmpdir\(\), \{\s*prefix: RUN_PREFIX,\s*current: SB/.test(e2eSrc) &&
+    /isLive: priorRunIsLive,\s*held: refusedRuns/.test(e2eSrc),
   'live-e2e has no sweep for its sandbox prefix',
 );
 check(
@@ -717,7 +719,7 @@ if (gatesPresent) {
 } else {
   check(
     ': the runner sweeps sockets with the shared prefix list and liveness probe',
-    /flatMap\(parent => sweepTestSockets\(parent,/.test(runSrc) &&
+    /flatMap\(\s*\(?parent\)?\s*=>\s*sweepTestSockets\(parent,/.test(runSrc) &&
       /SOCK_PREFIXES/.test(readFileSync(path.join(here, 'sock-prefixes.mjs'), 'utf8')) &&
       /socketDirIsLive/.test(readFileSync(path.join(here, 'tmpdir-sweep.mjs'), 'utf8')),
     'the runner socket sweep or its liveness seam is missing',
