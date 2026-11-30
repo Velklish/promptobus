@@ -57,7 +57,9 @@ const FIXTURES = path.join(here, 'fixtures', 'model-routing');
 const CLI_DOC = path.join(ROOT, 'docs', 'reference', '03-cli.md');
 
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
-const schemaFiles = readdirSync(SCHEMAS).filter((n) => n.endsWith('.schema.json')).sort();
+const schemaFiles = readdirSync(SCHEMAS)
+  .filter((n) => n.endsWith('.schema.json'))
+  .sort();
 
 // `strict: false` for the same reason as the protocol v1 parity file: the own
 // vocabulary (`$defs` cross-references between sibling schemas, `oneOf` beside
@@ -78,8 +80,7 @@ test('every routing schema validates the examples it carries', () => {
     const schema = readJson(path.join(SCHEMAS, name));
     for (const [i, example] of (schema.examples ?? []).entries()) {
       const validate = validatorFor(schema.$id);
-      assert.equal(validate(example), true,
-        `${name} example ${i}: ${ajv.errorsText(validate.errors)}`);
+      assert.equal(validate(example), true, `${name} example ${i}: ${ajv.errorsText(validate.errors)}`);
     }
   }
 });
@@ -96,8 +97,10 @@ test('no routing schema is left without a document that exercises it', () => {
   for (const name of schemaFiles) {
     const schema = readJson(path.join(SCHEMAS, name));
     const examples = (schema.examples ?? []).length;
-    assert.ok(examples > 0 || byFixture[name],
-      `${name} has no examples and no fixture — nothing validates this schema`);
+    assert.ok(
+      examples > 0 || byFixture[name],
+      `${name} has no examples and no fixture — nothing validates this schema`,
+    );
   }
 });
 
@@ -109,8 +112,7 @@ test('the golden fixtures validate against their schemas', () => {
   ];
   for (const [file, id] of pairs) {
     const validate = validatorFor(id);
-    assert.equal(validate(readJson(path.join(FIXTURES, file))), true,
-      `${file}: ${ajv.errorsText(validate.errors)}`);
+    assert.equal(validate(readJson(path.join(FIXTURES, file))), true, `${file}: ${ajv.errorsText(validate.errors)}`);
   }
 });
 
@@ -156,8 +158,11 @@ test('a window states its kind, its length and what it binds — or it is not a 
   // A model scope without its resolved ids is the one case that STAYS: the
   // adapter could not resolve the harness's display name, and the window is
   // printed for a person while binding nothing.
-  assert.equal(validate(withWindow({ ...ok, scope: { model: 'Example Deep' } })), true,
-    ajv.errorsText(validate.errors));
+  assert.equal(
+    validate(withWindow({ ...ok, scope: { model: 'Example Deep' } })),
+    true,
+    ajv.errorsText(validate.errors),
+  );
 });
 
 test('the tier and the flag list are closed vocabularies, not free text', () => {
@@ -168,7 +173,11 @@ test('the tier and the flag list are closed vocabularies, not free text', () => 
   // nothing.
   const validate = validatorFor('urn:promptobus:model-routing:snapshot');
   const doc = readJson(path.join(FIXTURES, 'snapshot.json'));
-  const withTier = (tier) => { const o = structuredClone(doc); o.harnesses.example.tier = tier; return o; };
+  const withTier = (tier) => {
+    const o = structuredClone(doc);
+    o.harnesses.example.tier = tier;
+    return o;
+  };
   assert.equal(validate(withTier({ name: 'plus', source: 'probe' })), true, ajv.errorsText(validate.errors));
   assert.equal(validate(withTier(null)), true, 'a harness that names no plan');
   for (const [why, tier] of [
@@ -176,7 +185,8 @@ test('the tier and the flag list are closed vocabularies, not free text', () => 
     ['a name with a space', { name: 'Team Plan', source: 'user' }],
     ['an address', { name: 'a@example.invalid', source: 'probe' }],
     ['no source', { name: 'plus' }],
-  ]) assert.equal(validate(withTier(tier)), false, `${why}: accepted`);
+  ])
+    assert.equal(validate(withTier(tier)), false, `${why}: accepted`);
 
   const withFlags = (flags) => {
     const o = structuredClone(doc);
@@ -194,7 +204,10 @@ test('the golden decision carries every window of every harness the snapshot hel
   // decision must not summarise the snapshot it was made on.
   const snapshot = readJson(path.join(FIXTURES, 'snapshot.json'));
   const d = readJson(path.join(FIXTURES, 'decision.json'));
-  assert.deepEqual(d.harnesses.map((h) => h.harness), Object.keys(snapshot.harnesses));
+  assert.deepEqual(
+    d.harnesses.map((h) => h.harness),
+    Object.keys(snapshot.harnesses),
+  );
   for (const h of d.harnesses) {
     const entry = snapshot.harnesses[h.harness];
     assert.deepEqual(h.windows ?? [], entry.windows ?? [], `${h.harness}: windows differ from the snapshot`);
@@ -226,9 +239,18 @@ function docSection(from, to) {
 function tableCodes(section, kind = null) {
   const codes = [];
   for (const line of section.split('\n')) {
-    if (!line.startsWith('|') || line.startsWith('|---') || line.startsWith('| Code')
-      || line.startsWith('| Kind') || line.startsWith('| What')) continue;
-    const cells = line.split('|').slice(1, -1).map((c) => c.trim());
+    if (
+      !line.startsWith('|') ||
+      line.startsWith('|---') ||
+      line.startsWith('| Code') ||
+      line.startsWith('| Kind') ||
+      line.startsWith('| What')
+    )
+      continue;
+    const cells = line
+      .split('|')
+      .slice(1, -1)
+      .map((c) => c.trim());
     if (kind !== null && cells[0] !== kind) continue;
     const cell = kind === null ? cells[0] : cells[1];
     const m = cell.match(/^`([^`]+)`$/);
@@ -256,16 +278,24 @@ test('the schema enums and the reference tables are the same lists', () => {
   const snapshot = readJson(path.join(SCHEMAS, 'snapshot.schema.json'));
   const pairs = [
     ['reason', snapshot.$defs.reason.enum, tableCodes(docSection('### Reason codes', '### Exclusion'))],
-    ['exclusion', decision.$defs.exclusionCode.enum,
-      tableCodes(docSection('### Exclusion', '### Error codes'), 'exclusion')],
-    ['adjustment', decision.$defs.adjustmentCode.enum,
-      tableCodes(docSection('### Exclusion', '### Error codes'), 'adjustment')],
-    ['warning', decision.$defs.warningCode.enum,
-      tableCodes(docSection('### Exclusion', '### Error codes'), 'warning')],
+    [
+      'exclusion',
+      decision.$defs.exclusionCode.enum,
+      tableCodes(docSection('### Exclusion', '### Error codes'), 'exclusion'),
+    ],
+    [
+      'adjustment',
+      decision.$defs.adjustmentCode.enum,
+      tableCodes(docSection('### Exclusion', '### Error codes'), 'adjustment'),
+    ],
+    ['warning', decision.$defs.warningCode.enum, tableCodes(docSection('### Exclusion', '### Error codes'), 'warning')],
   ];
   for (const [kind, fromSchema, fromDoc] of pairs) {
-    assert.deepEqual([...fromDoc].sort(), [...fromSchema].sort(),
-      `${kind} codes drifted between the schema and 03-cli.md`);
+    assert.deepEqual(
+      [...fromDoc].sort(),
+      [...fromSchema].sort(),
+      `${kind} codes drifted between the schema and 03-cli.md`,
+    );
   }
 });
 
@@ -278,7 +308,10 @@ test('the golden decision is the ADR arithmetic, not a shape with numbers in it'
   const d = readJson(path.join(FIXTURES, 'decision.json'));
   assert.equal(d.strategy, 'balanced');
   assert.deepEqual(d.weights, { quality: 40, speed: 25, quotaCost: 20, remaining: 15 });
-  assert.equal(Object.values(d.weights).reduce((a, b) => a + b, 0), 100);
+  assert.equal(
+    Object.values(d.weights).reduce((a, b) => a + b, 0),
+    100,
+  );
 
   const scored = d.candidates.filter((c) => c.score);
   assert.ok(scored.length >= 2, 'the golden needs more than one scored candidate to pin an order');
@@ -286,13 +319,23 @@ test('the golden decision is the ADR arithmetic, not a shape with numbers in it'
     const sum = Object.values(c.score.components).reduce((a, b) => a + b, 0);
     assert.equal(c.score.base, Math.round(sum * 100) / 100, `${c.tupleId}: components do not sum to base`);
     const adj = c.score.adjustments.reduce((a, x) => a + x.points, 0);
-    assert.equal(c.score.total, Math.round((c.score.base + adj) * 100) / 100,
-      `${c.tupleId}: base plus adjustments is not the total`);
+    assert.equal(
+      c.score.total,
+      Math.round((c.score.base + adj) * 100) / 100,
+      `${c.tupleId}: base plus adjustments is not the total`,
+    );
   }
   const totals = scored.map((c) => c.score.total);
-  assert.deepEqual(totals, [...totals].sort((a, b) => b - a), 'scored candidates are not in descending order');
-  assert.equal(d.candidates.findIndex((c) => c.excluded) > d.candidates.findLastIndex((c) => c.score), true,
-    'excluded candidates must follow the scored ones');
+  assert.deepEqual(
+    totals,
+    [...totals].sort((a, b) => b - a),
+    'scored candidates are not in descending order',
+  );
+  assert.equal(
+    d.candidates.findIndex((c) => c.excluded) > d.candidates.findLastIndex((c) => c.score),
+    true,
+    'excluded candidates must follow the scored ones',
+  );
 
   const chosen = d.candidates.filter((c) => c.chosen);
   assert.equal(chosen.length, 1);
@@ -317,8 +360,17 @@ test('the golden text output renders the golden decision, same order and same nu
   // what the first run of this check produced.
   const block = text.split('\ncandidates:\n')[1].split('\n\n')[0];
   const rows = block.split('\n').filter(Boolean);
-  assert.deepEqual(rows.map((l) => l.trim().replace(/^[*-] /, '').split(/\s+/)[0]),
-    d.candidates.map((c) => c.tupleId), 'the text prints candidates in a different order than the decision');
+  assert.deepEqual(
+    rows.map(
+      (l) =>
+        l
+          .trim()
+          .replace(/^[*-] /, '')
+          .split(/\s+/)[0],
+    ),
+    d.candidates.map((c) => c.tupleId),
+    'the text prints candidates in a different order than the decision',
+  );
   for (const c of d.candidates.filter((x) => x.score)) {
     assert.ok(text.includes(c.score.total.toFixed(2)), `${c.tupleId}: its score is not in the text output`);
   }
@@ -326,7 +378,7 @@ test('the golden text output renders the golden decision, same order and same nu
 
 // --- legacy behaviour: no new flags, today's path ----------------------------
 
-test('argv with none of the routing flags takes exactly today\'s path', () => {
+test("argv with none of the routing flags takes exactly today's path", () => {
   // `lib/spawn.js` states its gate order — "two gates, both before any write to
   // disk" — and routing joins that order in PB-21. This check is what PB-21
   // must not break: with no flag there is no gate at all, and the values are
@@ -339,21 +391,29 @@ test('argv with none of the routing flags takes exactly today\'s path', () => {
   const poisoned = {
     kind: 'promptobus-host',
     commandName: 'poisoned',
-    declaredTools() { throw new Error('declaredTools consulted without --harness'); },
-    toolsManifestRel() { throw new Error('toolsManifestRel consulted without --harness'); },
+    declaredTools() {
+      throw new Error('declaredTools consulted without --harness');
+    },
+    toolsManifestRel() {
+      throw new Error('toolsManifestRel consulted without --harness');
+    },
   };
 
   const driver = liftHarness(poisoned);
   assert.equal(driver.id, REGISTRY.fallback, 'no --harness must resolve to the registry fallback');
   assert.equal(driver.id, liftDriver().id);
 
-  assert.equal(resolveEffort(undefined, driver), null,
-    'no --effort must stay null — the driver is not given one');
-  assert.equal(resolvePermissionMode(undefined, driver), driver.options.defaultPermissionMode,
-    'no --permission-mode must fall back to the driver default');
+  assert.equal(resolveEffort(undefined, driver), null, 'no --effort must stay null — the driver is not given one');
+  assert.equal(
+    resolvePermissionMode(undefined, driver),
+    driver.options.defaultPermissionMode,
+    'no --permission-mode must fall back to the driver default',
+  );
   assert.equal(typeof driver.options.defaultModel, 'string');
-  assert.ok(driver.options.defaultModel.length,
-    'no --model resolves to driver.options.defaultModel (lib/spawn.js) — it must exist');
+  assert.ok(
+    driver.options.defaultModel.length,
+    'no --model resolves to driver.options.defaultModel (lib/spawn.js) — it must exist',
+  );
 
   // The gates themselves are unchanged: a value outside the driver's list still
   // refuses, and it refuses before anything is written.
@@ -389,7 +449,12 @@ function goldenBox() {
 /** A stream that keeps what the command wrote, so stdout can be compared byte for byte. */
 function sink() {
   const chunks = [];
-  return { write: (c) => chunks.push(c), get text() { return chunks.join(''); } };
+  return {
+    write: (c) => chunks.push(c),
+    get text() {
+      return chunks.join('');
+    },
+  };
 }
 
 /**
@@ -415,8 +480,10 @@ async function atFrozenClock(fn) {
 
 /** The README's two substitutions, longest prefix first. */
 function normalise(box, text) {
-  const pairs = [[box.host.workspaceRoot(), '<workspaceRoot>'], [os.homedir(), '~']]
-    .sort((a, b) => b[0].length - a[0].length);
+  const pairs = [
+    [box.host.workspaceRoot(), '<workspaceRoot>'],
+    [os.homedir(), '~'],
+  ].sort((a, b) => b[0].length - a[0].length);
   let out = text;
   for (const [from, to] of pairs) out = out.split(from).join(to);
   return out;
@@ -435,15 +502,17 @@ async function goldenRun({ json = false } = {}) {
   const box = goldenBox();
   const probes = counter();
   const out = sink();
-  await atFrozenClock(() => models(box.host, {
-    strategy: 'balanced',
-    role: 'worker',
-    noProbe: true,
-    json,
-    catalogFile: path.join(FIXTURES, 'catalog.json'),
-    adapterFor: adapterMap({ example: availableStub(probes), other: availableStub(probes) }),
-    output: out,
-  }));
+  await atFrozenClock(() =>
+    models(box.host, {
+      strategy: 'balanced',
+      role: 'worker',
+      noProbe: true,
+      json,
+      catalogFile: path.join(FIXTURES, 'catalog.json'),
+      adapterFor: adapterMap({ example: availableStub(probes), other: availableStub(probes) }),
+      output: out,
+    }),
+  );
   assert.equal(probes.probes, 0, '`models --no-probe` must ask no harness anything');
   return { box, text: out.text };
 }
@@ -462,7 +531,10 @@ test('the reference error-code table is a subset of ERROR_CODES', async () => {
   const { ERROR_CODES } = await import('../dist/index.js');
   const documented = tableCodes(docSection('### Error codes', '### Files'));
   assert.ok(documented.length, 'the error-code table came back empty');
-  assert.deepEqual(documented.filter((c) => !ERROR_CODES.includes(c)), []);
+  assert.deepEqual(
+    documented.filter((c) => !ERROR_CODES.includes(c)),
+    [],
+  );
 });
 
 test('harness-refused is declared in ERROR_CODES and named in the reference table', async () => {
@@ -480,7 +552,11 @@ test('--help names models, --strategy and --allow-payg', async () => {
   assert.match(text, /--allow-payg/);
   assert.doesNotMatch(text, /Without --strategy\s+nothing\s+is routed and the command takes today's path/);
   assert.doesNotMatch(text, /--strategy defaults to balanced,\s+--role to worker/);
-  assert.doesNotMatch(text, /effectiveStrategy/, 'help must explain the helper behavior without exposing its code identifier');
+  assert.doesNotMatch(
+    text,
+    /effectiveStrategy/,
+    'help must explain the helper behavior without exposing its code identifier',
+  );
   assert.match(text, /recorded\s+workspace default\s+\(promptobus models strategy\) routes\s+the call/);
   assert.match(text, /Without --strategy, models uses the recorded default, balanced when\s+no layer records one/);
 });

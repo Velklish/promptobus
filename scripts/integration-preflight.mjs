@@ -8,7 +8,10 @@ import { REACHABLE_BINARIES } from '../test/hygiene.mjs';
 
 async function socketRoundTrip(file) {
   const server = createServer();
-  let peer, client, timer, operation = 'listen';
+  let peer,
+    client,
+    timer,
+    operation = 'listen';
   try {
     await new Promise((resolve, reject) => {
       const fail = (error) => reject(new Error(`${operation} ${file}: ${error.message}`, { cause: error }));
@@ -44,15 +47,21 @@ async function socketRoundTrip(file) {
 async function inOwnedDirectory(root, prefix, action) {
   const directory = mkdtempSync(path.join(root, prefix));
   const cleanup = () => {
-    try { rmSync(directory, { recursive: true, force: true }); }
-    catch (error) { throw new Error(`remove owned directory ${directory}: ${error.message}`, { cause: error }); }
+    try {
+      rmSync(directory, { recursive: true, force: true });
+    } catch (error) {
+      throw new Error(`remove owned directory ${directory}: ${error.message}`, { cause: error });
+    }
   };
   let result;
   try {
     result = await action(directory);
   } catch (error) {
-    try { cleanup(); }
-    catch (secondary) { throw new AggregateError([error, secondary], `${error.message}\nCleanup: ${secondary.message}`, { cause: error }); }
+    try {
+      cleanup();
+    } catch (secondary) {
+      throw new AggregateError([error, secondary], `${error.message}\nCleanup: ${secondary.message}`, { cause: error });
+    }
     throw error;
   }
   cleanup();
@@ -68,8 +77,15 @@ async function preflight() {
     checks.push({ operation, result });
     return result;
   };
-  const result = { node: process.version, executable: process.execPath, platform: process.platform,
-    arch: process.arch, cwd: process.cwd(), tmpdir: os.tmpdir(), checks };
+  const result = {
+    node: process.version,
+    executable: process.execPath,
+    platform: process.platform,
+    arch: process.arch,
+    cwd: process.cwd(),
+    tmpdir: os.tmpdir(),
+    checks,
+  };
   try {
     let run, wouldResolve, requireProcess;
     await check('load built fixture modules', async () => {
@@ -82,20 +98,25 @@ async function preflight() {
       return 'observable';
     });
     await check(`create suite temporary directory in ${os.tmpdir()}`, () =>
-      inOwnedDirectory(os.tmpdir(), 'promptobus-test-run-', async () => 'writable'));
+      inOwnedDirectory(os.tmpdir(), 'promptobus-test-run-', async () => 'writable'),
+    );
     const socketRoots = await check('resolve suite Unix socket parents', () => {
       const serviceRoot = testSocketParent('pbsvc-', undefined, os.tmpdir());
       return process.platform === 'win32' ? [serviceRoot] : [...new Set([realpathSync('/tmp'), serviceRoot])];
     });
     for (const socketRoot of socketRoots) {
       await check(`round trip over an owned Unix socket under ${socketRoot}`, () =>
-        inOwnedDirectory(socketRoot, 'pb-preflight-', (dir) => socketRoundTrip(path.join(dir, 'probe.sock')))
-          .then(() => 'echo received'));
+        inOwnedDirectory(socketRoot, 'pb-preflight-', (dir) => socketRoundTrip(path.join(dir, 'probe.sock'))).then(
+          () => 'echo received',
+        ),
+      );
     }
     const command = (argv) => {
       const child = run(argv[0], argv.slice(1), { encoding: 'utf8', timeout: 10_000 });
-      if (child.status !== 0) throw new Error(child.error?.message
-        ?? `exit ${child.status}, signal ${child.signal}\n${child.stdout}${child.stderr}`);
+      if (child.status !== 0)
+        throw new Error(
+          child.error?.message ?? `exit ${child.status}, signal ${child.signal}\n${child.stdout}${child.stderr}`,
+        );
       return child.stdout.trim();
     };
     await check('verify executor IDs for PATH access checks', () => {
@@ -121,7 +142,8 @@ async function preflight() {
       return { executable, version };
     });
     await check('npx --no-install backslop lint --require-adapters', () =>
-      command(['npx', '--no-install', 'backslop', 'lint', '--require-adapters']));
+      command(['npx', '--no-install', 'backslop', 'lint', '--require-adapters']),
+    );
     return { ...result, status: 'passed' };
   } catch (error) {
     const primary = error instanceof AggregateError ? error.errors[0] : error;
@@ -152,8 +174,11 @@ async function main(args) {
   if (!args.length) return 0;
   return await new Promise((resolve) => {
     const child = spawn(args[1], args.slice(2), { stdio: 'inherit' });
-    child.once('error', (error) => { console.error(error.message); resolve(1); });
-    child.once('exit', (code, signal) => resolve(code ?? (128 + os.constants.signals[signal])));
+    child.once('error', (error) => {
+      console.error(error.message);
+      resolve(1);
+    });
+    child.once('exit', (code, signal) => resolve(code ?? 128 + os.constants.signals[signal]));
   });
 }
 

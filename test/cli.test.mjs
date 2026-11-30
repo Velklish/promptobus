@@ -53,10 +53,18 @@ test('runPromptobus accepts two different hosts in one process', async () => {
   const hostB = fakeHost('beta', '9.9.9');
 
   const codeA = await runPromptobus(['--help'], {
-    host: hostA, cwd: '.', env: {}, input: null, output: a.stream,
+    host: hostA,
+    cwd: '.',
+    env: {},
+    input: null,
+    output: a.stream,
   });
   const codeB = await runPromptobus(['--version'], {
-    host: hostB, cwd: '.', env: {}, input: null, output: b.stream,
+    host: hostB,
+    cwd: '.',
+    env: {},
+    input: null,
+    output: b.stream,
   });
 
   assert.equal(codeA, 0);
@@ -99,10 +107,18 @@ test('CLI recognizes expected errors by class, not constructor name', async () =
   for (const error of expectedErrors) {
     const root = mkdtempSync(path.join(os.tmpdir(), 'promptobus-test-run-'));
     try {
-      const host = cliHost(root, () => { throw error; });
-      const result = await expectFail(() => runPromptobus(['spawn'], {
-        host, cwd: root, env: {}, input: null, output: collect().stream,
-      }));
+      const host = cliHost(root, () => {
+        throw error;
+      });
+      const result = await expectFail(() =>
+        runPromptobus(['spawn'], {
+          host,
+          cwd: root,
+          env: {},
+          input: null,
+          output: collect().stream,
+        }),
+      );
       assert.equal(result.failed, true);
       assert.equal(result.out, `✖ ${error.message}\n`);
     } finally {
@@ -113,10 +129,18 @@ test('CLI recognizes expected errors by class, not constructor name', async () =
   class GateError extends Error {}
   const root = mkdtempSync(path.join(os.tmpdir(), 'promptobus-test-run-'));
   try {
-    const host = cliHost(root, () => { throw new GateError('name collision'); });
-    const result = await expectFail(() => runPromptobus(['spawn'], {
-      host, cwd: root, env: {}, input: null, output: collect().stream,
-    }));
+    const host = cliHost(root, () => {
+      throw new GateError('name collision');
+    });
+    const result = await expectFail(() =>
+      runPromptobus(['spawn'], {
+        host,
+        cwd: root,
+        env: {},
+        input: null,
+        output: collect().stream,
+      }),
+    );
     assert.equal(result.failed, true);
     assert.match(result.out, /Error: name collision/);
     assert.match(result.out, /at runPromptobus \(.*lib\/cli\.js:/);
@@ -161,12 +185,14 @@ function optionNames(command) {
   }
   assert.notEqual(close, -1, `${command} options object is not closed`);
   const object = body.slice(open + 1, close);
-  return new Set([...object.matchAll(/(?:'([^']+)'|([A-Za-z][\w-]*))\s*:/g)]
-    .filter((match) => {
-      const before = object.slice(0, match.index);
-      return (before.match(/{/g)?.length ?? 0) === (before.match(/}/g)?.length ?? 0);
-    })
-    .map((match) => match[1] ?? match[2]));
+  return new Set(
+    [...object.matchAll(/(?:'([^']+)'|([A-Za-z][\w-]*))\s*:/g)]
+      .filter((match) => {
+        const before = object.slice(0, match.index);
+        return (before.match(/{/g)?.length ?? 0) === (before.match(/}/g)?.length ?? 0);
+      })
+      .map((match) => match[1] ?? match[2]),
+  );
 }
 
 function skillSynopsisFlags() {
@@ -281,7 +307,10 @@ test('the gate above reads a command list that is not empty and holds the real c
   // reason an empty command list reports every one of them.
   const walked = sourceFilesUnder(LIB).map((f) => path.relative(LIB, f));
   assert.ok(walked.includes(path.basename(sourceFile(path.join(LIB, 'cli.js')))), walked.join(', '));
-  assert.ok(walked.some((f) => f.includes(path.sep)), `no subdirectory was walked: ${walked.join(', ')}`);
+  assert.ok(
+    walked.some((f) => f.includes(path.sep)),
+    `no subdirectory was walked: ${walked.join(', ')}`,
+  );
 });
 
 test('the reference command list is the dispatcher, aliases aside', () => {

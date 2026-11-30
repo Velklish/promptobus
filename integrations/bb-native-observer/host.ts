@@ -5,10 +5,13 @@ import { readBoard, readPieceHistory } from './board.js';
 import { readOwnerFeed, readProjection, readTasks } from './projection.js';
 
 const instance = randomUUID();
-export default experimental_defineHostEntry({ contract: hostContract, handlers: {
-  snapshot: selection => readProjection(selection, instance, process.pid),
-  tasks: selection => readTasks(selection),
-  ownerFeed: selection => readOwnerFeed(selection),
-  board: roots => readBoard(roots, instance, process.pid),
-  pieceHistory: selection => readPieceHistory(selection),
-} });
+export default experimental_defineHostEntry({
+  contract: hostContract,
+  handlers: {
+    snapshot: (selection) => readProjection(selection, instance, process.pid),
+    tasks: (selection) => readTasks(selection),
+    ownerFeed: (selection) => readOwnerFeed(selection),
+    board: (roots) => readBoard(roots, instance, process.pid),
+    pieceHistory: (selection) => readPieceHistory(selection),
+  },
+});

@@ -1,9 +1,14 @@
 import { EventEmitter } from 'node:events';
 
-interface RpcStreams { stdout: NodeJS.ReadableStream; stdin: NodeJS.WritableStream }
+interface RpcStreams {
+  stdout: NodeJS.ReadableStream;
+  stdin: NodeJS.WritableStream;
+}
 type RpcIo = RpcStreams | (NodeJS.ReadWriteStream & Partial<RpcStreams>);
 type ServerHandler = (message: unknown) => unknown;
-interface RpcOptions { onLog?: ((direction: 'in' | 'out' | 'orphan' | 'raw', value: unknown) => void) | null }
+interface RpcOptions {
+  onLog?: ((direction: 'in' | 'out' | 'orphan' | 'raw', value: unknown) => void) | null;
+}
 
 function property(value: unknown, key: string): unknown {
   // Keep the native nullish property-access failure.
@@ -41,7 +46,8 @@ export function CodexRpc(io: RpcIo, { onLog = null }: RpcOptions = {}) {
         Promise.resolve(serverHandler ? serverHandler(msg) : defaultDeny(msg))
           .then((result) => {
             if (closed) return;
-            if (result && property(result, '__error')) write({ jsonrpc: '2.0', id: property(msg, 'id'), error: property(result, '__error') });
+            if (result && property(result, '__error'))
+              write({ jsonrpc: '2.0', id: property(msg, 'id'), error: property(result, '__error') });
             else write({ jsonrpc: '2.0', id: property(msg, 'id'), result: result ?? {} });
           })
           .catch((err) => {
@@ -120,7 +126,11 @@ export function CodexRpc(io: RpcIo, { onLog = null }: RpcOptions = {}) {
     onServerRequest(fn: ServerHandler) {
       serverHandler = fn;
     },
-    waitNotification(method: string, pred: (params: unknown, message: unknown) => boolean = () => true, timeoutMs = 30_000) {
+    waitNotification(
+      method: string,
+      pred: (params: unknown, message: unknown) => boolean = () => true,
+      timeoutMs = 30_000,
+    ) {
       return new Promise<unknown>((resolve, reject) => {
         const timer = setTimeout(() => {
           off();

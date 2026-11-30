@@ -15,17 +15,34 @@ export interface RoutingAdapter {
   readsVersion?: boolean;
   probe(request: ProbeRequest): AdapterVerdict | Promise<AdapterVerdict>;
 }
-export interface CaptureError { code?: unknown; message?: unknown }
-export type CaptureResult = {
-  launched: false; error: CaptureError | null | undefined; timedOut?: false;
-  status?: never; signal?: never; stdout?: never;
-} | {
-  launched: true; timedOut: boolean; status: number | null; signal: NodeJS.Signals | null; stdout: string;
-  error?: never;
-};
-export type JsonResponse<T = unknown> = { status: number; doc: T | null; error?: never }
+export interface CaptureError {
+  code?: unknown;
+  message?: unknown;
+}
+export type CaptureResult =
+  | {
+      launched: false;
+      error: CaptureError | null | undefined;
+      timedOut?: false;
+      status?: never;
+      signal?: never;
+      stdout?: never;
+    }
+  | {
+      launched: true;
+      timedOut: boolean;
+      status: number | null;
+      signal: NodeJS.Signals | null;
+      stdout: string;
+      error?: never;
+    };
+export type JsonResponse<T = unknown> =
+  | { status: number; doc: T | null; error?: never }
   | { error: 'timeout' | 'network'; status?: never; doc?: never };
-export interface TokenRequest { token: string; timeoutMs: number }
+export interface TokenRequest {
+  token: string;
+  timeoutMs: number;
+}
 
 /** The credential store on macOS, by absolute path — a `security` off `PATH` is a poor thing to
  * hand a request for a token. */
@@ -60,7 +77,11 @@ export function spawnAndCapture(bin: string, argv: readonly string[], timeoutMs:
     const timer = setTimeout(() => {
       child.kill('SIGKILL');
       done({
-        launched: true, timedOut: true, status: null, signal: 'SIGKILL', stdout,
+        launched: true,
+        timedOut: true,
+        status: null,
+        signal: 'SIGKILL',
+        stdout,
       });
       child.stdout.destroy();
       child.unref();
@@ -68,14 +89,22 @@ export function spawnAndCapture(bin: string, argv: readonly string[], timeoutMs:
     // Decoded before it is concatenated: a multibyte character split across a chunk boundary would
     // become replacement characters.
     child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+    });
     // A stream error is not an adapter failure to report twice: `close` follows
     // and carries the outcome. Unhandled, it would be thrown at the process.
     child.stdout.on('error', () => {});
     child.on('error', (error) => done({ launched: false, error }));
-    child.on('close', (status, signal) => done({
-      launched: true, timedOut: false, status, signal, stdout,
-    }));
+    child.on('close', (status, signal) =>
+      done({
+        launched: true,
+        timedOut: false,
+        status,
+        signal,
+        stdout,
+      }),
+    );
   });
 }
 
@@ -91,14 +120,23 @@ export async function readKeychainSecret(service: string, { timeoutMs }: { timeo
 
 /** One HTTP call, JSON in hand or a word for why not. `timeout` and `network` are different
  * verdicts; the response text is parsed and dropped, never carried past this call. */
-export async function requestJson(url: string, {
-  method = 'GET', headers = {}, body, timeoutMs,
-}: { method?: string; headers?: Record<string, string>; body?: string; timeoutMs: number }): Promise<JsonResponse> {
+export async function requestJson(
+  url: string,
+  {
+    method = 'GET',
+    headers = {},
+    body,
+    timeoutMs,
+  }: { method?: string; headers?: Record<string, string>; body?: string; timeoutMs: number },
+): Promise<JsonResponse> {
   const control = new AbortController();
   const timer = setTimeout(() => control.abort(), Math.max(1, timeoutMs));
   try {
     const res = await fetch(url, {
-      method, headers, ...(body === undefined ? {} : { body }), signal: control.signal,
+      method,
+      headers,
+      ...(body === undefined ? {} : { body }),
+      signal: control.signal,
     });
     const text = await res.text();
     let doc: unknown = null;
@@ -117,7 +155,12 @@ export async function requestJson(url: string, {
 
 /** One verdict, of any adapter or of the preflight itself. `source` is `probe` by default —
  * override it in `extra` for a cache-sourced verdict, along with the `checkedAt` it keeps. */
-export function verdict<T extends Partial<AdapterVerdict> = {}>(state: string, reason: string | null, message: string, extra: T = {} as T): AdapterVerdict & T {
+export function verdict<T extends Partial<AdapterVerdict> = {}>(
+  state: string,
+  reason: string | null,
+  message: string,
+  extra: T = {} as T,
+): AdapterVerdict & T {
   return {
     state,
     reason,

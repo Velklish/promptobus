@@ -25,9 +25,13 @@ function newer(next, prev) {
 }
 
 /** Establish a readable baseline before taking the mailbox; both waits share one deadline. */
-export async function deliveryBarrier(home, task, address, timeoutMs, {
-  clock = Date.now, poll = () => new Promise(r => setTimeout(r, 20)),
-} = {}) {
+export async function deliveryBarrier(
+  home,
+  task,
+  address,
+  timeoutMs,
+  { clock = Date.now, poll = () => new Promise((r) => setTimeout(r, 20)) } = {},
+) {
   const file = home && task ? path.join(home, 'tasks', task, 'health.json') : null;
   const bound = Number(timeoutMs);
   const failure = (note, deliveredAt = null) => ({ ok: false, file, deliveredAt, note });
@@ -39,14 +43,16 @@ export async function deliveryBarrier(home, task, address, timeoutMs, {
     before = deliveredAt(file, address);
   }
   const timeout = `TIMEOUT after ${bound} ms waiting for ${file}`;
-  if (before === undefined || clock() >= deadline) return failure(`${timeout} — no readable deliveredAt baseline before reading mail for ${address}`);
+  if (before === undefined || clock() >= deadline)
+    return failure(`${timeout} — no readable deliveredAt baseline before reading mail for ${address}`);
   async function wait() {
     let latest = before;
     for (;;) {
       const now = deliveredAt(file, address);
       if (newer(now, before)) return { ok: true, file, deliveredAt: now, note: null };
       if (now !== undefined) latest = now;
-      if (clock() >= deadline) return failure(`${timeout} — the warden had not written a newer deliveredAt for ${address}`, latest);
+      if (clock() >= deadline)
+        return failure(`${timeout} — the warden had not written a newer deliveredAt for ${address}`, latest);
       await poll();
     }
   }

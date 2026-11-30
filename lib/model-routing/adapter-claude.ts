@@ -5,9 +5,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { stampAtMs } from './cache.js';
-import {
-  readKeychainSecret, requestJson, spawnAndCapture, verdict,
-} from './adapter-common.js';
+import { readKeychainSecret, requestJson, spawnAndCapture, verdict } from './adapter-common.js';
 
 import type { ProbeRequest } from '../../dist/index.js';
 import type { AvailabilityWindow } from './cache.js';
@@ -15,7 +13,11 @@ import type { AdapterVerdict, CaptureError, JsonResponse, RoutingAdapter, TokenR
 
 type ScopeTable = Record<string, readonly string[]>;
 interface ClaudeLimit {
-  kind?: string; percent?: unknown; resets_at?: unknown; locked_reason?: unknown; is_active?: unknown;
+  kind?: string;
+  percent?: unknown;
+  resets_at?: unknown;
+  locked_reason?: unknown;
+  is_active?: unknown;
   scope?: { model?: { display_name?: unknown } };
 }
 interface ClaudeDocument {
@@ -27,7 +29,9 @@ interface ClaudeDependencies {
   getJson: (url: string, request: TokenRequest) => Promise<JsonResponse<ClaudeDocument>>;
   clearHint?: string;
 }
-interface WiredDependencies extends ClaudeDependencies { scopeIds: ScopeTable | null | undefined }
+interface WiredDependencies extends ClaudeDependencies {
+  scopeIds: ScopeTable | null | undefined;
+}
 
 /** The binary. The same name is what the host is asked to resolve. */
 const TOOL = 'claude';
@@ -78,14 +82,20 @@ export function stampOf(value: unknown) {
 /** The model ids a scope's display name resolves to, or null when it resolves to none.
  * [guides/model-routing.md#scopemodels--resolving-a-scope-display-name-to-model-ids](../../docs/guides/model-routing.md#scopemodels--resolving-a-scope-display-name-to-model-ids) */
 export function scopeModels(displayName: unknown, table: ScopeTable | null | undefined) {
-  const key = String(displayName ?? '').trim().toLowerCase();
+  const key = String(displayName ?? '')
+    .trim()
+    .toLowerCase();
   const ids = table?.[key];
   return Array.isArray(ids) && ids.length ? [...ids] : null;
 }
 
 /** A display name as a window id fragment: lower case, one dash between words. */
-const slug = (name: unknown) => String(name).trim().toLowerCase()
-  .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+const slug = (name: unknown) =>
+  String(name)
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
 
 /** Three fields of the credential record, and no fourth. The shape is the enforcement:
  * `refreshToken` is never read, so it cannot be carried into a message, a log or a cache. */
@@ -98,18 +108,14 @@ export function credentialRecord(text: unknown) {
   }
   const oauth = doc?.claudeAiOauth;
   if (!oauth || typeof oauth !== 'object') return null;
-  const accessToken = typeof oauth.accessToken === 'string' && oauth.accessToken.trim()
-    ? oauth.accessToken.trim()
-    : null;
+  const accessToken =
+    typeof oauth.accessToken === 'string' && oauth.accessToken.trim() ? oauth.accessToken.trim() : null;
   if (!accessToken) return null;
   // `typeof` first: `Number(null)`, `Number('')` and `Number(false)` are all 0, and an absent
   // expiry would read as a token that expired in 1970.
-  const expiresAt = typeof oauth.expiresAt === 'number' && Number.isFinite(oauth.expiresAt)
-    ? oauth.expiresAt
-    : null;
-  const tier = typeof oauth.rateLimitTier === 'string' && oauth.rateLimitTier.trim()
-    ? oauth.rateLimitTier.trim()
-    : null;
+  const expiresAt = typeof oauth.expiresAt === 'number' && Number.isFinite(oauth.expiresAt) ? oauth.expiresAt : null;
+  const tier =
+    typeof oauth.rateLimitTier === 'string' && oauth.rateLimitTier.trim() ? oauth.rateLimitTier.trim() : null;
   return { accessToken, expiresAt, tier };
 }
 
@@ -133,9 +139,7 @@ export function usageWindows(usage: ClaudeDocument | null | undefined, scopeTabl
       scope: null,
     };
     if (row.kind === 'weekly_scoped') {
-      const display = typeof row?.scope?.model?.display_name === 'string'
-        ? row.scope.model.display_name.trim()
-        : '';
+      const display = typeof row?.scope?.model?.display_name === 'string' ? row.scope.model.display_name.trim() : '';
       // A scoped row that does not name its model is not placeable: it would sit as a second
       // `weekly` window covering nothing, and the resolver could not tell which tuples it binds.
       if (!display || !slug(display)) continue;
@@ -183,11 +187,24 @@ function loggedIn(stdout: unknown) {
 
 /** Run a command and hand back what it did, never rejecting: every outcome is data for a verdict.
  * `stderr` is not piped at all, and `timedOut` is set by OUR timer and by nothing else. */
-async function runCapture(bin: string, argv: readonly string[], ms: number): Promise<{ error?: CaptureError | null; timedOut: boolean; stdout?: string; status?: number | null; signal?: NodeJS.Signals | null }> {
+async function runCapture(
+  bin: string,
+  argv: readonly string[],
+  ms: number,
+): Promise<{
+  error?: CaptureError | null;
+  timedOut: boolean;
+  stdout?: string;
+  status?: number | null;
+  signal?: NodeJS.Signals | null;
+}> {
   const r = await spawnAndCapture(bin, argv, ms);
   if (!r.launched) return { error: r.error, timedOut: false };
   return {
-    timedOut: r.timedOut, stdout: r.stdout, status: r.status, signal: r.signal,
+    timedOut: r.timedOut,
+    stdout: r.stdout,
+    status: r.status,
+    signal: r.signal,
   };
 }
 
@@ -225,39 +242,56 @@ const LIVE = { readCredential: liveCredential, getJson: liveGetJson };
 
 /** The probe itself; never throws. The binary arrives already resolved — `resolveToolBin` is
  * synchronous, and an adapter calling it would stop the timer that bounds the preflight. */
-async function probe({ toolBin: tool, timeoutMs }: ProbeRequest, inventoryOf: (version: string | null | undefined) => string[], deps: WiredDependencies) {
+async function probe(
+  { toolBin: tool, timeoutMs }: ProbeRequest,
+  inventoryOf: (version: string | null | undefined) => string[],
+  deps: WiredDependencies,
+) {
   const deadline = Date.now() + timeoutMs;
   if (!tool) {
     return verdict('unknown', 'probe_failed', 'the host resolved no tool binary, so the harness was never asked');
   }
   if (!tool.ok || !tool.bin) {
-    return verdict('unavailable', 'binary_missing',
-      `no ${TOOL} binary on this machine — install it, or stop declaring this harness in the workspace`);
+    return verdict(
+      'unavailable',
+      'binary_missing',
+      `no ${TOOL} binary on this machine — install it, or stop declaring this harness in the workspace`,
+    );
   }
   // The version belongs in the verdict on every branch, logged in or not: it is what a person
   // reads first when the adapter starts answering something new after an update.
-  const version = typeof tool.version === 'string' && tool.version.trim()
-    ? { version: tool.version.trim() }
-    : {};
+  const version = typeof tool.version === 'string' && tool.version.trim() ? { version: tool.version.trim() } : {};
 
   const left = deadline - Date.now();
   if (left <= 0) {
-    return verdict('unknown', 'probe_timeout',
-      'the preflight budget was already spent when this adapter was reached — the auth check was not run', version);
+    return verdict(
+      'unknown',
+      'probe_timeout',
+      'the preflight budget was already spent when this adapter was reached — the auth check was not run',
+      version,
+    );
   }
 
   const answer = await runCapture(tool.bin, AUTH_ARGV, left);
   if (answer.timedOut) {
-    return verdict('unknown', 'probe_timeout',
-      `the auth check did not finish inside the ${timeoutMs} ms left of the preflight budget`, version);
+    return verdict(
+      'unknown',
+      'probe_timeout',
+      `the auth check did not finish inside the ${timeoutMs} ms left of the preflight budget`,
+      version,
+    );
   }
   if (answer.error) {
     const kind = codeOf(answer.error.code);
     // `ETIMEDOUT` from the platform is the same fact our own timer reports, and
     // the cache retries a timeout in five minutes rather than holding it an hour.
     if (kind === 'ETIMEDOUT') {
-      return verdict('unknown', 'probe_timeout',
-        `the auth check did not finish inside the ${timeoutMs} ms left of the preflight budget`, version);
+      return verdict(
+        'unknown',
+        'probe_timeout',
+        `the auth check did not finish inside the ${timeoutMs} ms left of the preflight budget`,
+        version,
+      );
     }
     return verdict('unknown', 'probe_failed', `the auth check could not be run (${kind ?? 'no error code'})`, version);
   }
@@ -265,20 +299,32 @@ async function probe({ toolBin: tool, timeoutMs }: ProbeRequest, inventoryOf: (v
     // A signal we did not send is a crash or a person's `kill`, not the budget: `probe_timeout`
     // would hide a harness that dies on every probe behind "the machine was busy".
     const signal = codeOf(answer.signal);
-    return verdict('unknown', 'probe_failed',
-      `the auth check was killed by ${signal ?? 'a signal'} — this adapter did not send it`, version);
+    return verdict(
+      'unknown',
+      'probe_failed',
+      `the auth check was killed by ${signal ?? 'a signal'} — this adapter did not send it`,
+      version,
+    );
   }
 
   const authenticated = loggedIn(answer.stdout);
   if (authenticated === false) {
-    return verdict('unavailable', 'not_authenticated',
-      'the binary is there and this account is not logged in — sign in with `claude auth login`', version);
+    return verdict(
+      'unavailable',
+      'not_authenticated',
+      'the binary is there and this account is not logged in — sign in with `claude auth login`',
+      version,
+    );
   }
   if (authenticated === null) {
     const code = Number.isInteger(answer.status) ? `exit ${answer.status}` : 'no exit code';
-    return verdict('unknown', 'quota_unknown',
-      `the auth check answered nothing this adapter can read (${code}): auth could not be verified, `
-      + 'and the remaining limit is unknown', version);
+    return verdict(
+      'unknown',
+      'quota_unknown',
+      `the auth check answered nothing this adapter can read (${code}): auth could not be verified, ` +
+        'and the remaining limit is unknown',
+      version,
+    );
   }
   // `rated` is not filled here on purpose: this adapter knows the harness, not
   // the catalog, and the preflight sets it from the predicate its caller supplies.
@@ -291,10 +337,27 @@ async function probe({ toolBin: tool, timeoutMs }: ProbeRequest, inventoryOf: (v
 
 /** The second half of the probe: the tier, the windows, and the states they reach. Its own
  * function because the first half answers about the BINARY and this one about the ACCOUNT. */
-async function limitVerdict({ deadline, timeoutMs, deps, carry, listed }: { deadline: number; timeoutMs: number; deps: WiredDependencies; carry: Partial<AdapterVerdict>; listed: string }) {
+async function limitVerdict({
+  deadline,
+  timeoutMs,
+  deps,
+  carry,
+  listed,
+}: {
+  deadline: number;
+  timeoutMs: number;
+  deps: WiredDependencies;
+  carry: Partial<AdapterVerdict>;
+  listed: string;
+}) {
   const left = () => deadline - Date.now();
-  const spent = (what: string) => verdict('unknown', 'quota_unknown',
-    `authenticated; ${listed}; ${what}, so the remaining limit stays unknown`, carry);
+  const spent = (what: string) =>
+    verdict(
+      'unknown',
+      'quota_unknown',
+      `authenticated; ${listed}; ${what}, so the remaining limit stays unknown`,
+      carry,
+    );
 
   if (left() <= 0) return spent('the preflight budget ran out before the usage endpoint was asked');
 
@@ -308,8 +371,13 @@ async function limitVerdict({ deadline, timeoutMs, deps, carry, listed }: { dead
   // offline, and an expired token or a refused endpoint does not unknow it.
   const tier = record.tier ? { tier: { name: record.tier, source: 'credentials' } } : {};
   const held = { ...carry, ...tier };
-  const stale = (what: string) => verdict('unknown', 'quota_unknown',
-    `authenticated; ${listed}; ${what}, so the remaining limit stays unknown`, held);
+  const stale = (what: string) =>
+    verdict(
+      'unknown',
+      'quota_unknown',
+      `authenticated; ${listed}; ${what}, so the remaining limit stays unknown`,
+      held,
+    );
 
   if (Number.isFinite(record.expiresAt) && record.expiresAt! <= Date.now()) {
     // **Never a refresh.** The refresh endpoint rotates the credentials Claude Code is holding,
@@ -320,15 +388,23 @@ async function limitVerdict({ deadline, timeoutMs, deps, carry, listed }: { dead
   if (left() <= 0) return stale('the preflight budget ran out before the usage endpoint was asked');
   const usage = await deps.getJson(USAGE_URL, { token: record.accessToken, timeoutMs: left() });
   if (usage.error === 'timeout') {
-    return verdict('unknown', 'probe_timeout',
-      `the usage endpoint did not answer within the ${timeoutMs} ms left of the preflight budget`, held);
+    return verdict(
+      'unknown',
+      'probe_timeout',
+      `the usage endpoint did not answer within the ${timeoutMs} ms left of the preflight budget`,
+      held,
+    );
   }
   if (usage.error) return verdict('unknown', 'probe_failed', 'the usage endpoint could not be reached', held);
   if (usage.status === 401 || usage.status === 403) {
     // The binary says logged in and the endpoint refuses its token: an account this run cannot
     // use, and the one HTTP status that is a statement about the account, not the request.
-    return verdict('unavailable', 'not_authenticated',
-      'the stored credentials were refused by the usage endpoint — sign in again with `claude auth login`', held);
+    return verdict(
+      'unavailable',
+      'not_authenticated',
+      'the stored credentials were refused by the usage endpoint — sign in again with `claude auth login`',
+      held,
+    );
   }
   if (usage.status !== 200 || !usage.doc) {
     return stale(`the usage endpoint answered ${usage.status ?? 'nothing'} this adapter cannot read`);
@@ -339,9 +415,10 @@ async function limitVerdict({ deadline, timeoutMs, deps, carry, listed }: { dead
   let carried = held;
   if (!record.tier && left() > 0) {
     const profile = await deps.getJson(PROFILE_URL, { token: record.accessToken, timeoutMs: left() });
-    const named = profile?.status === 200 && typeof profile.doc?.organization?.rate_limit_tier === 'string'
-      ? profile.doc.organization.rate_limit_tier.trim()
-      : '';
+    const named =
+      profile?.status === 200 && typeof profile.doc?.organization?.rate_limit_tier === 'string'
+        ? profile.doc.organization.rate_limit_tier.trim()
+        : '';
     if (named) carried = { ...held, tier: { name: named, source: 'probe' } };
   }
 
@@ -353,30 +430,43 @@ async function limitVerdict({ deadline, timeoutMs, deps, carry, listed }: { dead
     // cases say different things, and the second names the way out rather than a moment.
     const said = reached.resetAt
       ? `the ${reached.id} limit is spent; a turn is refused until it resets`
-      : `the ${reached.id} limit is spent and the harness named no reset — neither time nor a later `
-        + `probe lifts this mark; clear it with \`${deps.clearHint}\``;
+      : `the ${reached.id} limit is spent and the harness named no reset — neither time nor a later ` +
+        `probe lifts this mark; clear it with \`${deps.clearHint}\``;
     return verdict('exhausted', 'subscription_exhausted', said, { ...done, resetAt: reached.resetAt });
   }
   if (!windows.length) {
     // The endpoint answered and named no window this adapter places: the limit is as unknown as
     // before the call, and `available` would claim one was confirmed.
-    return verdict('unknown', 'quota_unknown',
-      `authenticated; ${listed}; the usage endpoint named no limit window`, carried);
+    return verdict(
+      'unknown',
+      'quota_unknown',
+      `authenticated; ${listed}; the usage endpoint named no limit window`,
+      carried,
+    );
   }
-  return verdict('available', null,
-    `authenticated; ${listed}; ${windows.length} limit window${windows.length === 1 ? '' : 's'}`, done);
+  return verdict(
+    'available',
+    null,
+    `authenticated; ${listed}; ${windows.length} limit window${windows.length === 1 ? '' : 's'}`,
+    done,
+  );
 }
 
 /** The adapter a driver declares as `availability`.
  * [guides/model-routing.md#claudeavailability--the-adapter-a-driver-declares-as-availability](../../docs/guides/model-routing.md#claudeavailability--the-adapter-a-driver-declares-as-availability) */
-export function claudeAvailability(inventoryOf: (version: string | null | undefined) => string[], scopeIds?: ScopeTable | null, deps: Partial<ClaudeDependencies> = {}): RoutingAdapter {
+export function claudeAvailability(
+  inventoryOf: (version: string | null | undefined) => string[],
+  scopeIds?: ScopeTable | null,
+  deps: Partial<ClaudeDependencies> = {},
+): RoutingAdapter {
   const wired = { ...LIVE, ...deps, scopeIds };
   return {
     tool: TOOL,
     readsVersion: true,
-    probe: (request) => probe(request, inventoryOf, {
-      ...wired,
-      clearHint: request.host?.busCommand?.(['models', '--clear-exhausted', TOOL]) ?? wired.clearHint,
-    }),
+    probe: (request) =>
+      probe(request, inventoryOf, {
+        ...wired,
+        clearHint: request.host?.busCommand?.(['models', '--clear-exhausted', TOOL]) ?? wired.clearHint,
+      }),
   };
 }

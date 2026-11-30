@@ -12,10 +12,20 @@ const selector = await import('./groups.mjs').catch((error) => {
   if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error;
   return null;
 });
-const files = ['cli.test.mjs', 'model-routing-calibrate.test.mjs',
-  'model-routing-resolver.test.mjs', 'promptobus-review.test.mjs',
-  'lead-lifecycle.test.mjs', 'promptobus-adapter.test.mjs', 'scenario-delivery.test.mjs',
-  'documentation-contract.test.mjs', 'reviewer-files.test.mjs', 'store.test.mjs', 'v1-engine.test.mjs', 'v1-validate.test.mjs'];
+const files = [
+  'cli.test.mjs',
+  'model-routing-calibrate.test.mjs',
+  'model-routing-resolver.test.mjs',
+  'promptobus-review.test.mjs',
+  'lead-lifecycle.test.mjs',
+  'promptobus-adapter.test.mjs',
+  'scenario-delivery.test.mjs',
+  'documentation-contract.test.mjs',
+  'reviewer-files.test.mjs',
+  'store.test.mjs',
+  'v1-engine.test.mjs',
+  'v1-validate.test.mjs',
+];
 const select = (paths) => {
   assert.ok(selector, 'local test selection is unavailable');
   return selector.selectTests(paths, files);
@@ -30,7 +40,12 @@ test('one subsystem selects its group and reports omitted groups and files', () 
   assert.equal(plan.omittedFiles.length, 10);
 });
 
-for (const rel of ['lib/model-routing/calibrate.js', 'lib/model-routing/calibrate.ts', 'lib/fuzzy.ts', 'lib/model-routing/render.ts']) {
+for (const rel of [
+  'lib/model-routing/calibrate.js',
+  'lib/model-routing/calibrate.ts',
+  'lib/fuzzy.ts',
+  'lib/model-routing/render.ts',
+]) {
   test(`known production dependency ${rel} selects routing and CLI integration together`, () => {
     const plan = select([rel]);
     assert.equal(plan.full, false);
@@ -41,14 +56,18 @@ for (const rel of ['lib/model-routing/calibrate.js', 'lib/model-routing/calibrat
   });
 }
 
-
 test('lifecycle paths select the historic failures and neighbouring contracts', () => {
   for (const rel of ['lib/stop.ts', 'lib/codex-retire.ts', 'lib/lead.ts']) {
     const plan = select([rel]);
     assert.equal(plan.full, false, rel);
     assert.deepEqual(plan.selectedGroups, ['lifecycle']);
-    for (const name of ['lead-lifecycle.test.mjs', 'promptobus-adapter.test.mjs',
-      'scenario-delivery.test.mjs', 'documentation-contract.test.mjs']) assert.ok(plan.files.includes(name), name);
+    for (const name of [
+      'lead-lifecycle.test.mjs',
+      'promptobus-adapter.test.mjs',
+      'scenario-delivery.test.mjs',
+      'documentation-contract.test.mjs',
+    ])
+      assert.ok(plan.files.includes(name), name);
     assert.ok(plan.omittedFiles.includes('cli.test.mjs'));
     assert.ok(plan.reasons.some((reason) => reason.includes(rel)));
   }
@@ -64,12 +83,25 @@ test('shared protocol and transport dependencies require the complete suite', ()
 });
 
 test('unmapped production, fixture, runner, config, dependency and documentation changes require full', () => {
-  for (const rel of ['lib/new-module.js', 'test/fixtures/model-routing/catalog.json',
-    'test/home.mjs', 'test/run.mjs', 'test/groups.mjs', 'scripts/test-local.mjs',
-    'package.json', 'package-lock.json', 'backslop.json', 'docs/archive/LOG.md', 'README.md']) {
+  for (const rel of [
+    'lib/new-module.js',
+    'test/fixtures/model-routing/catalog.json',
+    'test/home.mjs',
+    'test/run.mjs',
+    'test/groups.mjs',
+    'scripts/test-local.mjs',
+    'package.json',
+    'package-lock.json',
+    'backslop.json',
+    'docs/archive/LOG.md',
+    'README.md',
+  ]) {
     const plan = select([rel]);
     assert.equal(plan.full, true, rel);
-    assert.ok(plan.reasons.some((reason) => reason.includes(rel)), rel);
+    assert.ok(
+      plan.reasons.some((reason) => reason.includes(rel)),
+      rel,
+    );
   }
 });
 
@@ -129,8 +161,10 @@ test('Git selection includes committed, staged, unstaged and untracked dirty inp
   writeFileSync(path.join(dir, 'unknown file\nwith space.js'), 'export const unknown = true;\n');
   const input = changes(dir, base);
   assert.equal(input.base, base);
-  assert.deepEqual(input.paths, ['lib/fuzzy.js', 'lib/model-routing/calibrate.js',
-    'test/store.test.mjs', 'unknown file\nwith space.js'].sort());
+  assert.deepEqual(
+    input.paths,
+    ['lib/fuzzy.js', 'lib/model-routing/calibrate.js', 'test/store.test.mjs', 'unknown file\nwith space.js'].sort(),
+  );
   assert.equal(select(input.paths).full, true);
 });
 
@@ -144,14 +178,18 @@ function runnerCopy() {
   for (const name of ['run.mjs', 'hygiene.mjs', 'home.mjs', 'check.mjs', 'kernel-read-shapes.mjs', 'ledger.mjs']) {
     copyFileSync(path.join(here, name), path.join(dir, name));
   }
-  const sweep = readFileSync(path.join(here, 'tmpdir-sweep.mjs'), 'utf8')
-    .replace("'../scripts/canary-runs.mjs'", JSON.stringify(pathToFileURL(path.join(here, '..', 'scripts/canary-runs.mjs')).href));
+  const sweep = readFileSync(path.join(here, 'tmpdir-sweep.mjs'), 'utf8').replace(
+    "'../scripts/canary-runs.mjs'",
+    JSON.stringify(pathToFileURL(path.join(here, '..', 'scripts/canary-runs.mjs')).href),
+  );
   writeFileSync(path.join(dir, 'tmpdir-sweep.mjs'), sweep);
   return dir;
 }
 function run(dir, names) {
-  return spawnSync(process.execPath, [path.join(dir, 'run.mjs'), '--files', ...names],
-    { encoding: 'utf8', timeout: 20_000 });
+  return spawnSync(process.execPath, [path.join(dir, 'run.mjs'), '--files', ...names], {
+    encoding: 'utf8',
+    timeout: 20_000,
+  });
 }
 
 test('selected runner files omit unselected failing tests and keep their output counts', () => {
@@ -168,8 +206,10 @@ test('a deliberately broken dependent test is selected and actually reddens its 
   const plan = select(['lib/model-routing/calibrate.js']);
   const dir = runnerCopy();
   for (const name of files) writeFileSync(path.join(dir, name), "console.log('1/1 passed');\n");
-  writeFileSync(path.join(dir, 'promptobus-review.test.mjs'),
-    "import assert from 'node:assert/strict'; import test from 'node:test'; test('dependent review verdict', () => assert.equal(1, 2));\n");
+  writeFileSync(
+    path.join(dir, 'promptobus-review.test.mjs'),
+    "import assert from 'node:assert/strict'; import test from 'node:test'; test('dependent review verdict', () => assert.equal(1, 2));\n",
+  );
   const result = run(dir, plan.files);
   assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.match(result.stdout, /dependent review verdict/);
@@ -209,7 +249,15 @@ test('local command executes its selected scope and propagates the dependent fai
   const dir = runnerCopy();
   mkdirSync(path.join(dir, 'test'));
   mkdirSync(path.join(dir, 'scripts'));
-  for (const name of ['run.mjs', 'hygiene.mjs', 'home.mjs', 'check.mjs', 'tmpdir-sweep.mjs', 'kernel-read-shapes.mjs', 'ledger.mjs']) {
+  for (const name of [
+    'run.mjs',
+    'hygiene.mjs',
+    'home.mjs',
+    'check.mjs',
+    'tmpdir-sweep.mjs',
+    'kernel-read-shapes.mjs',
+    'ledger.mjs',
+  ]) {
     copyFileSync(path.join(dir, name), path.join(dir, 'test', name));
   }
   copyFileSync(path.join(here, 'groups.mjs'), path.join(dir, 'test/groups.mjs'));
@@ -223,10 +271,15 @@ test('local command executes its selected scope and propagates the dependent fai
   git(dir, 'add', '.');
   git(dir, 'commit', '-qm', 'local command base');
   const base = git(dir, 'rev-parse', 'HEAD');
-  writeFileSync(path.join(dir, 'test/model-routing-calibrate.test.mjs'),
-    "import assert from 'node:assert/strict'; import { existsSync } from 'node:fs'; import test from 'node:test'; test('local dependent verdict', () => { assert.ok(existsSync('built')); assert.equal(1, 2); });\n");
-  const invoke = (...args) => spawnSync(process.execPath, [path.join(dir, 'scripts/test-local.mjs'),
-    '--base', base, ...args], { encoding: 'utf8', timeout: 20_000 });
+  writeFileSync(
+    path.join(dir, 'test/model-routing-calibrate.test.mjs'),
+    "import assert from 'node:assert/strict'; import { existsSync } from 'node:fs'; import test from 'node:test'; test('local dependent verdict', () => { assert.ok(existsSync('built')); assert.equal(1, 2); });\n",
+  );
+  const invoke = (...args) =>
+    spawnSync(process.execPath, [path.join(dir, 'scripts/test-local.mjs'), '--base', base, ...args], {
+      encoding: 'utf8',
+      timeout: 20_000,
+    });
   const listed = invoke('--list');
   assert.equal(listed.status, 0, listed.stderr);
   const plan = JSON.parse(listed.stdout);
@@ -234,7 +287,7 @@ test('local command executes its selected scope and propagates the dependent fai
   assert.equal(plan.selectedFileCount, 2);
   assert.equal(plan.omittedFileCount, 10);
   assert.notEqual(plan.dirty, '');
-  assert.equal((existsSync(path.join(dir, 'built'))), false);
+  assert.equal(existsSync(path.join(dir, 'built')), false);
   const result = invoke();
   assert.equal(existsSync(path.join(dir, 'built')), true);
   assert.equal(result.status, 1, result.stdout + result.stderr);

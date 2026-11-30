@@ -2,7 +2,16 @@
 // [reference/01-overview.md#rendering-a-reply-for-a-participant](../../docs/reference/01-overview.md#rendering-a-reply-for-a-participant)
 import path from 'node:path';
 import {
-  addressOf, dismissedOf, FOREIGN_MARK, FOREIGN_ROUTE, GateError, holdsSession, MAILBOX_COPY, nameOf, ORCHESTRATOR, ownerOf,
+  addressOf,
+  dismissedOf,
+  FOREIGN_MARK,
+  FOREIGN_ROUTE,
+  GateError,
+  holdsSession,
+  MAILBOX_COPY,
+  nameOf,
+  ORCHESTRATOR,
+  ownerOf,
 } from '../protocol.js';
 import type { Ownership } from '../protocol.js';
 import { pipelineText } from '../pipeline.js';
@@ -41,7 +50,7 @@ export function summarizeMessages(msgs: MessageV1[], from: (m: MessageV1) => str
   }
   const ordered = [...groups.entries()]
     .map(([key, n], i) => ({ key, n, i }))
-    .sort((a, b) => (b.n - a.n) || (a.i - b.i))
+    .sort((a, b) => b.n - a.n || a.i - b.i)
     .map((g) => ({ text: g.n > 1 ? `${g.key} ×${g.n}` : g.key, n: g.n }));
 
   const shown: { text: string; n: number }[] = [];
@@ -67,7 +76,9 @@ const NAME_STAMP = /\s*\(\d{4}-\d{4}(?:,[^()]*)?\)$/;
 export function readableName(meta: TaskV1 | null | undefined, addr: string, of = false): string {
   if (addr === ORCHESTRATOR) return of ? 'the orchestrator' : 'orchestrator';
   const rec = (meta?.participants ?? []).find((p) => addressOf(p) === addr);
-  const name = String(nameOf(rec) ?? '').replace(NAME_STAMP, '').trim();
+  const name = String(nameOf(rec) ?? '')
+    .replace(NAME_STAMP, '')
+    .trim();
   // Keyed on the shipped step names, not on step kinds: 04-protocol § The role registry.
   return name || withoutStep(SHIPPED_REGISTRY, String(addr ?? ''));
 }
@@ -86,7 +97,11 @@ const BODY_ROUTE = 'a body: the promptobus_mailbox tool with message set to its 
 
 // First non-empty line of a body, cut at a word boundary: a status is often one long paragraph.
 function firstLine(body: string): string {
-  const line = String(body ?? '').split('\n').map((s) => s.trim()).find(Boolean) ?? '';
+  const line =
+    String(body ?? '')
+      .split('\n')
+      .map((s) => s.trim())
+      .find(Boolean) ?? '';
   if (line.length <= FIRST_LINE_MAX) return line;
   const cut = line.slice(0, FIRST_LINE_MAX);
   const space = cut.lastIndexOf(' ');
@@ -129,9 +144,12 @@ export function renderMessages(
   const out = [`${summarizeMessages(msgs, (m) => senderAddress(journalOf(service, home, meta, m), m))} · ${identity}`];
   for (const m of msgs) {
     const first = firstLine(m.body);
-    out.push('', heading(journalOf(service, home, meta, m), m, task),
+    out.push(
+      '',
+      heading(journalOf(service, home, meta, m), m, task),
       `message ${m.id} · ${m.body.length} characters${first ? `: ${first}` : ''}`,
-      ...artifactLine(service, home, task, m));
+      ...artifactLine(service, home, task, m),
+    );
   }
   out.push('', BODY_ROUTE);
   return out.join('\n');
@@ -158,9 +176,11 @@ export function renderMessage(
 
 // A foreign session gets a copy and a path: name your own task, or claim the mailbox with claim.
 export function foreignNote(task: string, { owner, session }: Ownership): string {
-  return `${FOREIGN_MARK}: the orchestrator address of task ${task} is bound to session ${owner}, this one is ${session}. `
-    + `${MAILBOX_COPY}\n`
-    + FOREIGN_ROUTE;
+  return (
+    `${FOREIGN_MARK}: the orchestrator address of task ${task} is bound to session ${owner}, this one is ${session}. ` +
+    `${MAILBOX_COPY}\n` +
+    FOREIGN_ROUTE
+  );
 }
 
 export function renderTask(
@@ -184,14 +204,30 @@ export function renderTask(
   let checkpoint: string | null = null;
   if (checkpointDiff !== undefined) {
     const sender = service.senderFor(home, id, caller);
-    const reviewer = meta.participants.find(p => addressOf(p) === sender && holdsSession(p, session)
-      && steps.some(step => step.name === p.role && step.kind === 'reads-diff'));
+    const reviewer = meta.participants.find(
+      (p) =>
+        addressOf(p) === sender &&
+        holdsSession(p, session) &&
+        steps.some((step) => step.name === p.role && step.kind === 'reads-diff'),
+    );
     const m = reviewer?.metadata;
-    if (!m || meta.status !== 'active' || meta.adapter.bb || m.nativeStop || m.nativeUnlaunched
-      || typeof checkpointDiff !== 'string' || checkpointDiff !== m.diffPath
-      || !['assignmentAfterId', 'diffHead', 'diffBase', 'diffSha256'].every(key => typeof m[key] === 'string'))
+    if (
+      !m ||
+      meta.status !== 'active' ||
+      meta.adapter.bb ||
+      m.nativeStop ||
+      m.nativeUnlaunched ||
+      typeof checkpointDiff !== 'string' ||
+      checkpointDiff !== m.diffPath ||
+      !['assignmentAfterId', 'diffHead', 'diffBase', 'diffSha256'].every((key) => typeof m[key] === 'string')
+    )
       throw new GateError('No current checkpoint subject for this reviewer and opened diff');
-    checkpoint = JSON.stringify({ assignmentAfterId: m.assignmentAfterId, head: m.diffHead, base: m.diffBase, diffSha256: m.diffSha256 });
+    checkpoint = JSON.stringify({
+      assignmentAfterId: m.assignmentAfterId,
+      head: m.diffHead,
+      base: m.diffBase,
+      diffSha256: m.diffSha256,
+    });
   }
   const lines = [
     `task ${meta.id} · ${meta.title}`,
@@ -242,9 +278,16 @@ function participantLine(
 
 /** The unread part of a participant line: the participant's total on its primary address, and on an
  * address alias the slot's own count with where it is counted — ADR-028 § The journal, the mailbox reads. */
-export function mailboxPart(service: Pick<PromptobusService, 'mailboxOf' | 'countMailbox' | 'countInbox'>, home: string, id: string, addr: string): string {
+export function mailboxPart(
+  service: Pick<PromptobusService, 'mailboxOf' | 'countMailbox' | 'countInbox'>,
+  home: string,
+  id: string,
+  addr: string,
+): string {
   const box = service.mailboxOf?.(home, id, addr);
   if (!box?.alias) return `unread ${service.countMailbox?.(home, id, addr) ?? service.countInbox(home, id, addr)}`;
-  return `address alias of ${box.primary.address} of task ${box.primary.task} · `
-    + `unread ${service.countInbox(home, id, addr)} here, counted there`;
+  return (
+    `address alias of ${box.primary.address} of task ${box.primary.task} · ` +
+    `unread ${service.countInbox(home, id, addr)} here, counted there`
+  );
 }

@@ -8,7 +8,9 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], {
   cwd: root,
   encoding: 'utf8',
-}).split('\0').filter(Boolean);
+})
+  .split('\0')
+  .filter(Boolean);
 const source = mkdtempSync(join(tmpdir(), 'promptobus-knip-'));
 
 try {
@@ -28,11 +30,16 @@ try {
   }
   symlinkSync(join(source, 'src'), join(source, 'dist'), 'junction');
   symlinkSync(join(source, 'integrations/bb'), join(source, 'integrations/bb/.test-build'), 'junction');
-  const result = spawnSync(process.execPath, [
-    join(root, 'node_modules/knip/bin/knip.js'),
-    '--config', join(source, 'knip.config.mjs'),
-    ...process.argv.slice(2),
-  ], { cwd: source, stdio: 'inherit' });
+  const result = spawnSync(
+    process.execPath,
+    [
+      join(root, 'node_modules/knip/bin/knip.js'),
+      '--config',
+      join(source, 'knip.config.mjs'),
+      ...process.argv.slice(2),
+    ],
+    { cwd: source, stdio: 'inherit' },
+  );
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
 } finally {

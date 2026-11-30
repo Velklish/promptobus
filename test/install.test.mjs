@@ -4,7 +4,15 @@
 import './home.mjs';
 import assert from 'node:assert/strict';
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -15,8 +23,16 @@ import { fileURLToPath } from 'node:url';
 import { createStandaloneHost } from '../dist/host-index.js';
 import { runPromptobus } from '../lib/cli.js';
 import {
-  CURSOR_HOOK_EVENTS, CURSOR_HOOK_EVENTS_SOURCE_VERSION, CURSOR_PROVEN_HOOK_EVENTS, HOME_HOOK_DIRS,
-  assertCursorHookEvents, cursorUnprovenHookEvents, install, packageSkills, parseHarnessList, uninstall,
+  CURSOR_HOOK_EVENTS,
+  CURSOR_HOOK_EVENTS_SOURCE_VERSION,
+  CURSOR_PROVEN_HOOK_EVENTS,
+  HOME_HOOK_DIRS,
+  assertCursorHookEvents,
+  cursorUnprovenHookEvents,
+  install,
+  packageSkills,
+  parseHarnessList,
+  uninstall,
 } from '../lib/install.js';
 import { CLAUDE_SKILLS_REL } from '../lib/driver-claude.js';
 import { CURSOR_SKILLS_REL } from '../lib/driver-cursor.js';
@@ -63,25 +79,39 @@ test('package CLI refuses unsupported Node before install writes and installs on
   mkdirSync(path.join(dir, '.claude'));
   writeFileSync(path.join(dir, '.claude', 'settings.json'), '{"env":{"FIXTURE":"retained"}}\n');
   writeFileSync(path.join(home, 'retained.txt'), 'owned home sentinel\n');
-  const state = () => [dir, home].map(root => readdirSync(root, { recursive: true }).sort().map(rel => {
-    const file = path.join(root, rel);
-    return [rel, statSync(file).isDirectory() ? 'directory' : readFileSync(file).toString('hex')];
-  }));
+  const state = () =>
+    [dir, home].map((root) =>
+      readdirSync(root, { recursive: true })
+        .sort()
+        .map((rel) => {
+          const file = path.join(root, rel);
+          return [rel, statSync(file).isDirectory() ? 'directory' : readFileSync(file).toString('hex')];
+        }),
+    );
   const before = state();
   for (const version of ['20.20.2', '22.23.4', '25.8.0']) {
     const file = path.join(preload, `${version}.mjs`);
     writeFileSync(file, `Object.defineProperty(process.versions, 'node', { value: ${JSON.stringify(version)} });\n`);
     const result = spawnSync(process.execPath, ['--import', file, BIN, 'install', '--harnesses', 'claude'], {
-      cwd: dir, env: envOf(home), encoding: 'utf8', timeout: 10000,
+      cwd: dir,
+      env: envOf(home),
+      encoding: 'utf8',
+      timeout: 10000,
     });
     assert.equal(result.status, 1, `Node ${version} must refuse before install: ${result.stderr}`);
     assert.match(result.stderr, /Promptobus requires Node\.js >=26/);
     assert.ok(result.stderr.includes(version));
     assert.deepEqual(state(), before, `Node ${version} refusal must preserve all fixture files and directories`);
   }
-  assert.ok(Number(process.versions.node.split('.')[0]) >= 26, 'positive install requires the actual supported runtime');
+  assert.ok(
+    Number(process.versions.node.split('.')[0]) >= 26,
+    'positive install requires the actual supported runtime',
+  );
   const result = spawnSync(process.execPath, [BIN, 'install', '--harnesses', 'claude'], {
-    cwd: dir, env: envOf(home), encoding: 'utf8', timeout: 10000,
+    cwd: dir,
+    env: envOf(home),
+    encoding: 'utf8',
+    timeout: 10000,
   });
   assert.equal(result.status, 0, result.stderr || result.stdout);
   assert.ok(existsSync(path.join(dir, '.promptobus', 'manifest.json')));
@@ -156,8 +186,14 @@ function doUninstall(dir, home, opts = {}) {
 
 test('parseHarnessList keeps canonical order and rejects unknown names', () => {
   assert.deepEqual(parseHarnessList('codex,claude,cursor,claude'), ['claude', 'cursor', 'codex']);
-  assert.throws(() => parseHarnessList('claude,nope'), (e) => e instanceof GateError && /unknown harness/.test(e.message));
-  assert.throws(() => parseHarnessList(''), (e) => e instanceof GateError);
+  assert.throws(
+    () => parseHarnessList('claude,nope'),
+    (e) => e instanceof GateError && /unknown harness/.test(e.message),
+  );
+  assert.throws(
+    () => parseHarnessList(''),
+    (e) => e instanceof GateError,
+  );
 });
 
 test('install each harness alone and all three together; HOME stays empty', () => {
@@ -212,7 +248,8 @@ test('install leaves hand-formatted unselected harness files byte-identical and 
   const { dir, home } = sandbox();
   const cursorRel = path.join('.cursor', 'hooks.json');
   const codexRel = path.join('.codex', 'hooks.json');
-  const cursorBefore = '{\n    "version": 1,\n    "extra": "keep-me",\n    "hooks": {\n        "stop": [{ "command": "echo foreign-cursor" }]\n    }\n}\n';
+  const cursorBefore =
+    '{\n    "version": 1,\n    "extra": "keep-me",\n    "hooks": {\n        "stop": [{ "command": "echo foreign-cursor" }]\n    }\n}\n';
   const codexBefore = '{\n  "notification": [{\n    "command": "echo foreign-codex"\n  }],\n  "keep": true\n}\n';
   mkdirSync(path.dirname(path.join(dir, cursorRel)), { recursive: true });
   mkdirSync(path.dirname(path.join(dir, codexRel)), { recursive: true });
@@ -237,20 +274,35 @@ test('merge keeps foreign settings, hook groups and unknown fields', () => {
   const claude = readJson(dir, path.join('.claude', 'settings.json'));
   assert.equal(claude.customField, true);
   assert.deepEqual(claude.permissions, { allow: ['Bash'] });
-  assert.equal(claude.hooks.PostToolUse.some((g) => g.matcher === 'Bash'), true);
+  assert.equal(
+    claude.hooks.PostToolUse.some((g) => g.matcher === 'Bash'),
+    true,
+  );
   assert.equal(claude.hooks.Notification[0].hooks[0].command, 'echo foreign-note');
   // Nothing of ours joins PostToolUse any more, and the stranger's group is untouched:
   // the event is now theirs alone rather than shared.
-  assert.deepEqual(claude.hooks.PostToolUse.map((g) => g.matcher), ['Bash']);
+  assert.deepEqual(
+    claude.hooks.PostToolUse.map((g) => g.matcher),
+    ['Bash'],
+  );
   assert.ok(claude.hooks.Stop[0].hooks[0].command.includes('promptobus guard'));
   const cursor = readJson(dir, path.join('.cursor', 'hooks.json'));
   assert.equal(cursor.extra, 'keep-me');
   assert.equal(cursor.hooks.sessionStart[0].command, 'echo foreign-start');
-  assert.equal(cursor.hooks.stop.some((g) => g.command === 'echo foreign-cursor-stop'), true);
-  assert.equal(cursor.hooks.stop.some((g) => String(g.command).includes('promptobus guard')), true);
+  assert.equal(
+    cursor.hooks.stop.some((g) => g.command === 'echo foreign-cursor-stop'),
+    true,
+  );
+  assert.equal(
+    cursor.hooks.stop.some((g) => String(g.command).includes('promptobus guard')),
+    true,
+  );
   const codex = readJson(dir, path.join('.codex', 'hooks.json'));
   assert.equal(codex.keep, 1);
-  assert.equal(codex.hooks.PostToolUse.some((g) => g.matcher === 'ApplyPatch'), true);
+  assert.equal(
+    codex.hooks.PostToolUse.some((g) => g.matcher === 'ApplyPatch'),
+    true,
+  );
   assert.deepEqual(homeHits(home), []);
 });
 
@@ -265,12 +317,21 @@ test('a new harness list replaces the previous one and removes only owned record
   const cursor = readJson(dir, path.join('.cursor', 'hooks.json'));
   assert.equal(cursor.extra, 'keep-me');
   assert.equal(cursor.hooks.sessionStart[0].command, 'echo foreign-start');
-  assert.equal((cursor.hooks.stop || []).some((g) => String(g.command).includes('promptobus guard')), false);
-  assert.equal((cursor.hooks.stop || []).some((g) => g.command === 'echo foreign-cursor-stop'), true);
+  assert.equal(
+    (cursor.hooks.stop || []).some((g) => String(g.command).includes('promptobus guard')),
+    false,
+  );
+  assert.equal(
+    (cursor.hooks.stop || []).some((g) => g.command === 'echo foreign-cursor-stop'),
+    true,
+  );
   assert.equal((cursor.hooks.postToolUse || []).length, 0);
   const codex = readJson(dir, path.join('.codex', 'hooks.json'));
   assert.equal(codex.keep, 1);
-  assert.equal(codex.hooks.PostToolUse.every((g) => g.matcher === 'ApplyPatch'), true);
+  assert.equal(
+    codex.hooks.PostToolUse.every((g) => g.matcher === 'ApplyPatch'),
+    true,
+  );
   assert.deepEqual(homeHits(home), []);
 });
 
@@ -322,21 +383,29 @@ test('--dry-run writes nothing; --check reports drift and returns non-zero', asy
   assert.equal(doInstall(dir, home, { harnesses: 'claude' }), 0);
   assert.equal(doInstall(dir, home, { check: true }), 0);
   let dryRunCode;
-  const cleanDryRun = capture(() => { dryRunCode = doInstall(dir, home, { dryRun: true }); });
+  const cleanDryRun = capture(() => {
+    dryRunCode = doInstall(dir, home, { dryRun: true });
+  });
   assert.equal(dryRunCode, 0);
   assert.equal(cleanDryRun, '✔ dry-run: nothing written\n');
   let cleanCheckCode;
-  const cleanCheck = capture(() => { cleanCheckCode = doInstall(dir, home, { check: true }); });
+  const cleanCheck = capture(() => {
+    cleanCheckCode = doInstall(dir, home, { check: true });
+  });
   assert.equal(cleanCheckCode, 0);
   assert.equal(cleanCheck, '✔ configured\n');
 
   rmSync(path.join(dir, '.promptobus', 'manifest.json'));
   let manifestCheckCode;
-  const manifestCheck = capture(() => { manifestCheckCode = doInstall(dir, home, { check: true }); });
+  const manifestCheck = capture(() => {
+    manifestCheckCode = doInstall(dir, home, { check: true });
+  });
   assert.equal(manifestCheckCode, 1);
   assert.match(manifestCheck, /drift: \.promptobus[\\/]manifest\.json/);
   let manifestDryRunCode;
-  const manifestDryRun = capture(() => { manifestDryRunCode = doInstall(dir, home, { dryRun: true }); });
+  const manifestDryRun = capture(() => {
+    manifestDryRunCode = doInstall(dir, home, { dryRun: true });
+  });
   assert.equal(manifestDryRunCode, 0);
   assert.match(manifestDryRun, /dry-run: would write \.promptobus[\\/]manifest\.json/);
   assert.equal((manifestDryRun.match(/dry-run: would /g) ?? []).length, 1);
@@ -350,7 +419,9 @@ test('--dry-run writes nothing; --check reports drift and returns non-zero', asy
   assert.equal(doInstall(dir, home, { check: true }), 1);
   const h = hostOf(dir);
   const code = await runPromptobus(['install', '--check'], {
-    host: h, cwd: dir, env: envOf(home),
+    host: h,
+    cwd: dir,
+    env: envOf(home),
   });
   assert.equal(code, 1);
   assert.deepEqual(homeHits(home), []);
@@ -360,19 +431,21 @@ test('guard hook argv follows a non-default host command name', async () => {
   const { dir, home } = sandbox();
   const host = hostOf(dir, 'bus');
   assert.equal(install(host, { cwd: dir, env: envOf(home), harnesses: 'claude' }), 0);
-  const command = readJson(dir, path.join('.claude', 'settings.json'))
-    .hooks.Stop[0].hooks[0].command;
+  const command = readJson(dir, path.join('.claude', 'settings.json')).hooks.Stop[0].hooks[0].command;
   const prefix = `"${process.execPath}" "${BIN}" `;
   assert.ok(command.startsWith(prefix), command);
   const guardArgv = command.slice(prefix.length).trim().split(/\s+/);
   assert.deepEqual(guardArgv, ['guard']);
-  assert.equal(await runPromptobus(guardArgv, {
-    host,
-    cwd: dir,
-    env: envOf(home),
-    input: Readable.from([]),
-    output: { write() {} },
-  }), 0);
+  assert.equal(
+    await runPromptobus(guardArgv, {
+      host,
+      cwd: dir,
+      env: envOf(home),
+      input: Readable.from([]),
+      output: { write() {} },
+    }),
+    0,
+  );
   assert.deepEqual(homeHits(home), []);
 });
 
@@ -381,7 +454,8 @@ test('guard ownership follows portable argv shape across machines', () => {
   doInstall(dir, home, { harnesses: 'claude' });
   const settingsRel = path.join('.claude', 'settings.json');
   const doc = readJson(dir, settingsRel);
-  doc.hooks.Stop[0].hooks[0].command = '"C:\\foreign\\node.exe" "C:\\foreign\\promptobus.js" promptobus guard --role "worker:api" --task "guard-t20260829-120000" --home "C:\\p"';
+  doc.hooks.Stop[0].hooks[0].command =
+    '"C:\\foreign\\node.exe" "C:\\foreign\\promptobus.js" promptobus guard --role "worker:api" --task "guard-t20260829-120000" --home "C:\\p"';
   doc.hooks.SessionStart[0].hooks[0].command = '"/foreign/node" "/foreign/promptobus.js" promptobus guard';
   writeFileSync(path.join(dir, '.claude', 'settings.json'), `${JSON.stringify(doc, null, 2)}\n`);
   rmSync(path.join(dir, '.promptobus'), { recursive: true, force: true });
@@ -426,7 +500,10 @@ test('guard ownership leaves guard-like foreign commands untouched', () => {
   for (const event of ['Stop', 'SessionStart']) {
     assert.equal(installed.hooks[event].length, commands.length + 1);
     for (const command of commands) {
-      assert.equal(installed.hooks[event].some((group) => group.hooks[0].command === command), true);
+      assert.equal(
+        installed.hooks[event].some((group) => group.hooks[0].command === command),
+        true,
+      );
     }
   }
 
@@ -434,7 +511,10 @@ test('guard ownership leaves guard-like foreign commands untouched', () => {
   assert.equal(doUninstall(dir, home), 0);
   const uninstalled = readJson(dir, path.join('.claude', 'settings.json'));
   for (const event of ['Stop', 'SessionStart']) {
-    assert.deepEqual(uninstalled.hooks[event].map((group) => group.hooks[0].command), commands);
+    assert.deepEqual(
+      uninstalled.hooks[event].map((group) => group.hooks[0].command),
+      commands,
+    );
   }
   assert.deepEqual(homeHits(home), []);
 });
@@ -469,10 +549,14 @@ test('cursor event-name gate matches the driver list and rejects any other name'
   assert.equal(CURSOR_HOOK_EVENTS.length, 21);
   // A misspelling of a real inventory name is the case the gate exists for: `postToolUse` is
   // Cursor's own and passes, and one letter more disables every hook in the file in silence.
-  assert.throws(() => assertCursorHookEvents({ postToolUseFailed: [{}] }), (e) => (
-    e instanceof GateError && /unknown Cursor hook event "postToolUseFailed"/.test(e.message)
-  ));
-  assert.throws(() => assertCursorHookEvents({ invented: [{}] }), (e) => e instanceof GateError);
+  assert.throws(
+    () => assertCursorHookEvents({ postToolUseFailed: [{}] }),
+    (e) => e instanceof GateError && /unknown Cursor hook event "postToolUseFailed"/.test(e.message),
+  );
+  assert.throws(
+    () => assertCursorHookEvents({ invented: [{}] }),
+    (e) => e instanceof GateError,
+  );
   assert.doesNotThrow(() => assertCursorHookEvents({ stop: [{}] }));
   for (const event of [...PROVEN_HOOK_EVENTS, 'postToolUse', 'afterMCPExecution']) {
     assert.doesNotThrow(() => assertCursorHookEvents({ [event]: [{}] }), event);
@@ -510,7 +594,9 @@ test('cursor install warns about a name known only from the bundle inventory, an
   writeFileSync(path.join(dir, rel), `${JSON.stringify(before, null, 2)}\n`);
 
   let code = null;
-  const said = capture(() => { code = doInstall(dir, home, { harnesses: 'cursor' }); });
+  const said = capture(() => {
+    code = doInstall(dir, home, { harnesses: 'cursor' });
+  });
   // Not a refusal: the name is legal on the build the inventory was read from, and the group
   // stays in the file — what the line buys is that a silent kill on another build is not silent here.
   assert.equal(code, 0);
@@ -524,7 +610,9 @@ test('cursor install warns about a name known only from the bundle inventory, an
 test('a cursor install of only proven names says nothing about the inventory', () => {
   const { dir, home } = sandbox();
   let code = null;
-  const said = capture(() => { code = doInstall(dir, home, { harnesses: 'cursor' }); });
+  const said = capture(() => {
+    code = doInstall(dir, home, { harnesses: 'cursor' });
+  });
   assert.equal(code, 0);
   assert.deepEqual(cursorUnprovenHookEvents(readJson(dir, path.join('.cursor', 'hooks.json')).hooks), []);
   assert.doesNotMatch(said, new RegExp(CURSOR_HOOK_EVENTS_SOURCE_VERSION));
@@ -543,7 +631,9 @@ test('uninstall warns about the same inventory-only group, which it does not tou
   capture(() => doInstall(dir, home, { harnesses: 'cursor' }));
 
   let code = null;
-  const said = capture(() => { code = doUninstall(dir, home); });
+  const said = capture(() => {
+    code = doUninstall(dir, home);
+  });
   // `uninstall` shares runPlan with install, so the line is said on the fourth path as well.
   // It is about the FILE and not about what the command wrote: the group is foreign, it stays
   // in the file after the guard is taken out, and a silent kill on another build stays possible.
@@ -576,25 +666,49 @@ test('reinstall strips a leftover Cursor bus-feedback group and keeps foreign st
   mkdirSync(path.dirname(runner), { recursive: true });
   writeFileSync(runner, 'export {}\n');
   mkdirSync(path.join(dir, '.cursor'), { recursive: true });
-  writeFileSync(path.join(dir, '.cursor', 'hooks.json'), `${JSON.stringify({
-    version: 1,
-    hooks: {
-      postToolUse: [{ command: `"${process.execPath}" "${runner}"`, matcher: 'mcp__promptobus__(promptobus_send|promptobus_mailbox)' }],
-      stop: [{ command: 'echo foreign-cursor-stop' }],
-    },
-  }, null, 2)}\n`);
+  writeFileSync(
+    path.join(dir, '.cursor', 'hooks.json'),
+    `${JSON.stringify(
+      {
+        version: 1,
+        hooks: {
+          postToolUse: [
+            {
+              command: `"${process.execPath}" "${runner}"`,
+              matcher: 'mcp__promptobus__(promptobus_send|promptobus_mailbox)',
+            },
+          ],
+          stop: [{ command: 'echo foreign-cursor-stop' }],
+        },
+      },
+      null,
+      2,
+    )}\n`,
+  );
   doInstall(dir, home, { harnesses: 'cursor' });
   const hooks = readJson(dir, path.join('.cursor', 'hooks.json')).hooks;
   assert.equal(Object.hasOwn(hooks, 'postToolUse'), false);
-  assert.equal(hooks.stop.some((g) => g.command === 'echo foreign-cursor-stop'), true);
-  assert.equal(hooks.stop.some((g) => String(g.command).includes('promptobus guard')), true);
+  assert.equal(
+    hooks.stop.some((g) => g.command === 'echo foreign-cursor-stop'),
+    true,
+  );
+  assert.equal(
+    hooks.stop.some((g) => String(g.command).includes('promptobus guard')),
+    true,
+  );
   assert.deepEqual(homeHits(home), []);
 });
 
 test('first install without --harnesses fails; unknown harness does not write', () => {
   const { dir, home } = sandbox();
-  assert.throws(() => doInstall(dir, home, {}), (e) => e instanceof GateError && /first install/.test(e.message));
-  assert.throws(() => doInstall(dir, home, { harnesses: 'nope' }), (e) => e instanceof GateError);
+  assert.throws(
+    () => doInstall(dir, home, {}),
+    (e) => e instanceof GateError && /first install/.test(e.message),
+  );
+  assert.throws(
+    () => doInstall(dir, home, { harnesses: 'nope' }),
+    (e) => e instanceof GateError,
+  );
   assert.equal(existsSync(path.join(dir, '.claude')), false);
   assert.deepEqual(homeHits(home), []);
 });
@@ -693,12 +807,16 @@ test('--check and --dry-run detect modified or missing owned skill files', () =>
   writeFileSync(claudeSkill, '# Hand modified skill content\n<!-- promptobus:owned -->\n');
 
   let checkCode;
-  const checkOutput = capture(() => { checkCode = doInstall(dir, home, { check: true }); });
+  const checkOutput = capture(() => {
+    checkCode = doInstall(dir, home, { check: true });
+  });
   assert.equal(checkCode, 1);
   assert.match(checkOutput, /drift: \.claude[\\/]skills[\\/]orchestrate[\\/]SKILL\.md/);
 
   let dryRunCode;
-  const dryRunOutput = capture(() => { dryRunCode = doInstall(dir, home, { dryRun: true }); });
+  const dryRunOutput = capture(() => {
+    dryRunCode = doInstall(dir, home, { dryRun: true });
+  });
   assert.equal(dryRunCode, 0);
   assert.match(dryRunOutput, /dry-run: would write \.claude[\\/]skills[\\/]orchestrate[\\/]SKILL\.md/);
 
@@ -709,7 +827,9 @@ test('--check and --dry-run detect modified or missing owned skill files', () =>
   // Deleting an owned skill file is also detected as drift
   rmSync(claudeSkill);
   let deleteCheckCode;
-  const deleteCheckOutput = capture(() => { deleteCheckCode = doInstall(dir, home, { check: true }); });
+  const deleteCheckOutput = capture(() => {
+    deleteCheckCode = doInstall(dir, home, { check: true });
+  });
   assert.equal(deleteCheckCode, 1);
   assert.match(deleteCheckOutput, /drift: \.claude[\\/]skills[\\/]orchestrate[\\/]SKILL\.md/);
 
@@ -760,20 +880,29 @@ test('install refuses to silently overwrite foreign skill file at package skill 
 
   assert.throws(
     () => doInstall(dir, home, { harnesses: 'claude' }),
-    (err) => err instanceof GateError && /\.claude[\\/]skills[\\/]orchestrate[\\/]SKILL\.md already exists and is not owned/.test(err.message),
+    (err) =>
+      err instanceof GateError &&
+      /\.claude[\\/]skills[\\/]orchestrate[\\/]SKILL\.md already exists and is not owned/.test(err.message),
   );
 
   // --check with a foreign file names the path and foreign refusal, exits 1 and does not throw (N3, N8)
   let checkCode;
-  const checkOutput = capture(() => { checkCode = doInstall(dir, home, { harnesses: 'claude', check: true }); });
+  const checkOutput = capture(() => {
+    checkCode = doInstall(dir, home, { harnesses: 'claude', check: true });
+  });
   assert.equal(checkCode, 1);
   assert.match(checkOutput, /drift: \.claude[\\/]skills[\\/]orchestrate[\\/]SKILL\.md — not owned by promptobus/);
 
   // --dry-run reports refusal of foreign file and exits 0 (N3, N8)
   let dryRunCode;
-  const dryRunOutput = capture(() => { dryRunCode = doInstall(dir, home, { harnesses: 'claude', dryRun: true }); });
+  const dryRunOutput = capture(() => {
+    dryRunCode = doInstall(dir, home, { harnesses: 'claude', dryRun: true });
+  });
   assert.equal(dryRunCode, 0);
-  assert.match(dryRunOutput, /dry-run: would refuse \.claude[\\/]skills[\\/]orchestrate[\\/]SKILL\.md — not owned by promptobus/);
+  assert.match(
+    dryRunOutput,
+    /dry-run: would refuse \.claude[\\/]skills[\\/]orchestrate[\\/]SKILL\.md — not owned by promptobus/,
+  );
 });
 
 test('install recognizes ownership from in-file marker when manifest is absent', () => {
@@ -781,7 +910,10 @@ test('install recognizes ownership from in-file marker when manifest is absent',
   const skillDir = path.join(dir, '.claude', 'skills', 'orchestrate');
   mkdirSync(skillDir, { recursive: true });
   writeFileSync(path.join(skillDir, '.gitignore'), '*\n');
-  writeFileSync(path.join(skillDir, 'SKILL.md'), '---\nname: orchestrate\n---\n\n<!-- promptobus:owned -->\n\n# Old orchestrate\n');
+  writeFileSync(
+    path.join(skillDir, 'SKILL.md'),
+    '---\nname: orchestrate\n---\n\n<!-- promptobus:owned -->\n\n# Old orchestrate\n',
+  );
 
   // Manifest does not exist (fresh clone)
   assert.equal(existsSync(path.join(dir, '.promptobus', 'manifest.json')), false);
@@ -866,7 +998,13 @@ test('installed skills with self-ignoring .gitignore remain untracked in git', (
   assert.equal(status.status, 0);
   const lines = status.stdout.split('\n').filter(Boolean);
   // Control: .claude/settings.json is seen as an untracked file
-  assert.ok(lines.some((l) => l.includes('.claude/settings.json') || l.includes('.claude\\settings.json')), 'untracked control files must be listed');
+  assert.ok(
+    lines.some((l) => l.includes('.claude/settings.json') || l.includes('.claude\\settings.json')),
+    'untracked control files must be listed',
+  );
   // Assertion: no line in untracked files list contains skills
-  assert.ok(lines.every((l) => !l.includes('skills')), 'laid-out skills must not appear in untracked files');
+  assert.ok(
+    lines.every((l) => !l.includes('skills')),
+    'laid-out skills must not appear in untracked files',
+  );
 });

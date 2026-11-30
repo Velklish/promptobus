@@ -36,7 +36,15 @@ import './home.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
-  existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -52,9 +60,9 @@ ownedServiceFixture();
 mkdirSync(process.env.CLAUDE_CONFIG_DIR, { recursive: true });
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const {
-  models, routeLift, routingContext, routingLine, routingMetadata,
-} = await import(path.join(here, '..', 'lib', 'models.js'));
+const { models, routeLift, routingContext, routingLine, routingMetadata } = await import(
+  path.join(here, '..', 'lib', 'models.js')
+);
 const SCHEMAS = path.join(here, '..', 'schemas', 'model-routing');
 const { planSpawn, spawn: spawnRaw } = await import(path.join(here, '..', 'lib', 'spawn.js'));
 const { planReview, review } = await import(path.join(here, '..', 'lib', 'review.js'));
@@ -101,7 +109,11 @@ writeFileSync(BRIEF, '# Route this worker\n\nA brief.\n');
 const BIN = path.join(SB, 'bin');
 mkdirSync(BIN, { recursive: true });
 process.env.PATH = `${BIN}${path.delimiter}${process.env.PATH}`;
-const claudeSays = (sessions) => stubCommand(BIN, 'claude', `import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+const claudeSays = (sessions) =>
+  stubCommand(
+    BIN,
+    'claude',
+    `import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 const args = process.argv.slice(2);
 const live = ${JSON.stringify(path.join(BIN, 'claude-live.json'))};
 if (args[0] === '--version') { process.stdout.write('2.1.295 (Claude Code)\\n'); process.exit(0); }
@@ -117,7 +129,8 @@ if (args[0] === '--bg') {
   process.exit(0);
 }
 process.stdout.write('backgrounded · sess-0001\\n');
-process.exit(0);`);
+process.exit(0);`,
+  );
 
 const HOST = hostOf(WS);
 const HOME = store.promptobusHome(WS, HOST);
@@ -126,7 +139,12 @@ const CACHE = HOST.routingPaths().cacheFile;
 /** A stream that keeps what a command wrote. */
 function sink() {
   const chunks = [];
-  return { write: (c) => chunks.push(c), get text() { return chunks.join(''); } };
+  return {
+    write: (c) => chunks.push(c),
+    get text() {
+      return chunks.join('');
+    },
+  };
 }
 
 /** One availability entry, stamped now so the cache TTLs count it live. */
@@ -143,14 +161,20 @@ const entry = (state, reason, extra = {}) => ({
 /** Seed the availability cache the host names. Written whole: these checks own the file. */
 function seedCache(harnesses) {
   mkdirSync(path.dirname(CACHE), { recursive: true });
-  writeFileSync(CACHE, `${JSON.stringify({ schemaVersion: 2, takenAt: new Date().toISOString(), harnesses }, null, 2)}\n`,
-    { mode: 0o600 });
+  writeFileSync(
+    CACHE,
+    `${JSON.stringify({ schemaVersion: 2, takenAt: new Date().toISOString(), harnesses }, null, 2)}\n`,
+    { mode: 0o600 },
+  );
 }
 
 /** Every harness authenticated, with a limit window — the ordinary case a pick is made in. */
 const HEALTHY = () => ({
   claude: entry('available', null, {
-    models: [{ model: 'claude-opus-5', rated: true }, { model: 'claude-sonnet-5', rated: true }],
+    models: [
+      { model: 'claude-opus-5', rated: true },
+      { model: 'claude-sonnet-5', rated: true },
+    ],
     windows: [{ id: '5h', kind: 'session', usedPercent: 20, lengthSec: 18000, resetAt: null, scope: null }],
   }),
   cursor: entry('unavailable', 'not_authenticated'),
@@ -166,20 +190,24 @@ const HEALTHY = () => ({
  * invented model names would make every catalog row fall to
  * `model-not-in-inventory` and turn every probing check into a no-candidate one.
  */
-const probeSet = (probes) => adapterMap({
-  claude: answeringStub({
-    state: 'available',
-    reason: null,
-    message: 'stand-in probe',
-    checkedAt: new Date().toISOString(),
-    source: 'probe',
-    resetAt: null,
-    models: [{ model: 'claude-opus-5' }, { model: 'claude-sonnet-5' }],
-    windows: [{ id: '5h', kind: 'session', usedPercent: 20, lengthSec: 18000, resetAt: null, scope: null }],
-  }, probes),
-  cursor: unauthenticatedStub(probes),
-  codex: unauthenticatedStub(probes),
-});
+const probeSet = (probes) =>
+  adapterMap({
+    claude: answeringStub(
+      {
+        state: 'available',
+        reason: null,
+        message: 'stand-in probe',
+        checkedAt: new Date().toISOString(),
+        source: 'probe',
+        resetAt: null,
+        models: [{ model: 'claude-opus-5' }, { model: 'claude-sonnet-5' }],
+        windows: [{ id: '5h', kind: 'session', usedPercent: 20, lengthSec: 18000, resetAt: null, scope: null }],
+      },
+      probes,
+    ),
+    cursor: unauthenticatedStub(probes),
+    codex: unauthenticatedStub(probes),
+  });
 
 /**
  * Compare durable files byte for byte. Only the store's transient task locks are outside the snapshot.
@@ -291,12 +319,16 @@ test('--set keeps every other key of the file, and --clear takes only that one a
 
     const cleared = await captureSplit(() => models(WS, { subcommand: 'strategy', clear: true }));
     assert.match(cleared.out, /strategy default cleared from overlay "workspace"/);
-    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), {
-      schemaVersion: 2,
-      note: 'mine',
-      deny: { tuples: ['cursor-composer-2.5'] },
-      qualityFloor: { reviewer: 4 },
-    }, 'an empty defaults block is removed rather than left as {}');
+    assert.deepEqual(
+      JSON.parse(readFileSync(file, 'utf8')),
+      {
+        schemaVersion: 2,
+        note: 'mine',
+        deny: { tuples: ['cursor-composer-2.5'] },
+        qualityFloor: { reviewer: 4 },
+      },
+      'an empty defaults block is removed rather than left as {}',
+    );
   } finally {
     dropOverlays();
   }
@@ -316,17 +348,26 @@ test('`models` routes with the recorded default, and --strategy still wins over 
       return out.text;
     };
 
-    assert.match(await run(), /strategy: balanced · role: worker/,
-      'no default: balanced, the answer with no thumb on any scale');
+    assert.match(
+      await run(),
+      /strategy: balanced · role: worker/,
+      'no default: balanced, the answer with no thumb on any scale',
+    );
 
     await quiet(() => models(WS, { subcommand: 'strategy', set: 'economy' }));
     assert.match(await run(), /strategy: economy · role: worker/);
     assert.match(await run({ strategy: 'quality' }), /strategy: quality · role: worker/, 'the flag wins here too');
 
-    assert.equal(JSON.parse(await run({ json: true })).strategySource, 'overlay:workspace',
-      'the document says where the strategy came from when it was not typed');
-    assert.equal(JSON.parse(await run({ strategy: 'quality', json: true })).strategySource, undefined,
-      'a flag records no source — there is nowhere else the value could have come from');
+    assert.equal(
+      JSON.parse(await run({ json: true })).strategySource,
+      'overlay:workspace',
+      'the document says where the strategy came from when it was not typed',
+    );
+    assert.equal(
+      JSON.parse(await run({ strategy: 'quality', json: true })).strategySource,
+      undefined,
+      'a flag records no source — there is nowhere else the value could have come from',
+    );
   } finally {
     dropOverlays();
   }
@@ -363,10 +404,14 @@ test('--clear with nothing to clear writes no file, and a shadowing layer is nam
 
 test('`models strategy --set` refuses a value that is not a strategy, and refuses both flags at once', async () => {
   dropOverlays();
-  await assert.rejects(() => quiet(() => models(WS, { subcommand: 'strategy', set: 'auto' })),
-    (e) => e.code === 'strategy-unknown' && /"auto" is not one of them/.test(e.message));
-  await assert.rejects(() => quiet(() => models(WS, { subcommand: 'strategy', set: 'balance', clear: true })),
-    (e) => /opposite things/.test(e.message));
+  await assert.rejects(
+    () => quiet(() => models(WS, { subcommand: 'strategy', set: 'auto' })),
+    (e) => e.code === 'strategy-unknown' && /"auto" is not one of them/.test(e.message),
+  );
+  await assert.rejects(
+    () => quiet(() => models(WS, { subcommand: 'strategy', set: 'balance', clear: true })),
+    (e) => /opposite things/.test(e.message),
+  );
   assert.equal(existsSync(WORKSPACE_OVERLAY()), false, 'a refused write leaves no file behind');
 });
 
@@ -381,8 +426,11 @@ test('models rejects strategy and calibration flags without their subcommand', a
       [{ yes: true }, /models calibrate --write/],
     ];
     for (const [options, expected] of cases) {
-      await assert.rejects(() => quiet(() => models(WS, options)),
-        (error) => expected.test(error.message), JSON.stringify(options));
+      await assert.rejects(
+        () => quiet(() => models(WS, options)),
+        (error) => expected.test(error.message),
+        JSON.stringify(options),
+      );
     }
   } finally {
     dropOverlays();
@@ -394,8 +442,10 @@ test('a host with no writable layer is refused at the write, naming why', async 
   // at all, and then there is nowhere to keep a default. The refusal says that
   // rather than writing somewhere of its own choosing.
   const bare = { ...HOST, routingPaths: () => ({ ...HOST.routingPaths(), overlays: [] }) };
-  await assert.rejects(() => quiet(() => models(bare, { subcommand: 'strategy', set: 'balance' })),
-    (e) => e.code === 'overlay-invalid' && /nowhere to keep a strategy default/.test(e.message));
+  await assert.rejects(
+    () => quiet(() => models(bare, { subcommand: 'strategy', set: 'balance' })),
+    (e) => e.code === 'overlay-invalid' && /nowhere to keep a strategy default/.test(e.message),
+  );
 });
 
 test('`spawn --dry-run` with no --strategy takes the overlay default and records its source', async () => {
@@ -404,15 +454,17 @@ test('`spawn --dry-run` with no --strategy takes the overlay default and records
   const task = freshTask('default-t20260905-090010');
   try {
     await quiet(() => models(WS, { subcommand: 'strategy', set: 'economy' }));
-    const said = await captureSplit(() => spawnRaw(WS, {
-      repo: 'orders-api',
-      brief: BRIEF,
-      task,
-      worker: 'defaulted',
-      dryRun: true,
-      tool: { ok: true, bin: path.join(BIN, process.platform === 'win32' ? 'claude.cmd' : 'claude') },
-      adapterFor: probeSet(counter()),
-    }));
+    const said = await captureSplit(() =>
+      spawnRaw(WS, {
+        repo: 'orders-api',
+        brief: BRIEF,
+        task,
+        worker: 'defaulted',
+        dryRun: true,
+        tool: { ok: true, bin: path.join(BIN, process.platform === 'win32' ? 'claude.cmd' : 'claude') },
+        adapterFor: probeSet(counter()),
+      }),
+    );
     assert.match(said.out, /routing decision:/, 'the default routes the lift, with no flag on the command line');
     assert.match(said.out, /strategy: economy · role: worker/);
   } finally {
@@ -425,9 +477,13 @@ test('a broken overlay warns before an unrouted lift takes the legacy path', asy
   // the broken one. Both failures used to return null with no diagnostic.
   const cases = [
     ['malformed JSON', '{"schemaVersion": 2,'],
-    ['schemaVersion 1 with scaled ratings', JSON.stringify({
-      schemaVersion: 1, ratings: { 'claude-opus-5': { quality: 8 } },
-    })],
+    [
+      'schemaVersion 1 with scaled ratings',
+      JSON.stringify({
+        schemaVersion: 1,
+        ratings: { 'claude-opus-5': { quality: 8 } },
+      }),
+    ],
   ];
   for (const [index, [label, contents]] of cases.entries()) {
     dropOverlays();
@@ -437,26 +493,31 @@ test('a broken overlay warns before an unrouted lift takes the legacy path', asy
     mkdirSync(path.dirname(workspace), { recursive: true });
     writeFileSync(workspace, contents);
     try {
-      const said = await captureSplit(() => spawnRaw(WS, {
-        repo: 'orders-api',
-        brief: BRIEF,
-        task,
-        worker: `broken-default-${index}`,
-        dryRun: true,
-        tool: { ok: true, bin: path.join(BIN, process.platform === 'win32' ? 'claude.cmd' : 'claude') },
-        adapterFor: probeSet(counter()),
-      }));
+      const said = await captureSplit(() =>
+        spawnRaw(WS, {
+          repo: 'orders-api',
+          brief: BRIEF,
+          task,
+          worker: `broken-default-${index}`,
+          dryRun: true,
+          tool: { ok: true, bin: path.join(BIN, process.platform === 'win32' ? 'claude.cmd' : 'claude') },
+          adapterFor: probeSet(counter()),
+        }),
+      );
       assert.match(said.err, /routing layer "workspace"/);
       assert.ok(said.err.includes(workspace), `${label}: warning names the overlay path`);
       assert.match(said.err, /promptobus models validate/);
       assert.match(said.err, /reading the strategy default/);
       assert.equal(/routing decision:/.test(said.out), false, `${label}: broken default is not treated as a route`);
-      await assert.rejects(() => quiet(() => models(WS, {})), (e) => {
-        assert.equal(e.code, 'overlay-invalid', `${label}: models refuses the broken stack`);
-        assert.match(e.message, /routing layer "workspace"/);
-        assert.ok(e.message.includes(workspace), `${label}: models names the overlay path`);
-        return true;
-      });
+      await assert.rejects(
+        () => quiet(() => models(WS, {})),
+        (e) => {
+          assert.equal(e.code, 'overlay-invalid', `${label}: models refuses the broken stack`);
+          assert.match(e.message, /routing layer "workspace"/);
+          assert.ok(e.message.includes(workspace), `${label}: models names the overlay path`);
+          return true;
+        },
+      );
     } finally {
       dropOverlays();
     }
@@ -472,11 +533,22 @@ test('a flag on the command line always wins over the default', async () => {
   const task = freshTask('precedence-t20260905-090011');
   try {
     await quiet(() => models(WS, { subcommand: 'strategy', set: 'economy' }));
-    const said = await captureSplit(() => spawnRaw(WS, routedOpts({
-      task, worker: 'flagged', dryRun: true, strategy: 'quality',
-    })));
-    assert.match(said.out, /strategy: quality · role: worker/,
-      'the flag the person typed is what routed, not the recorded default');
+    const said = await captureSplit(() =>
+      spawnRaw(
+        WS,
+        routedOpts({
+          task,
+          worker: 'flagged',
+          dryRun: true,
+          strategy: 'quality',
+        }),
+      ),
+    );
+    assert.match(
+      said.out,
+      /strategy: quality · role: worker/,
+      'the flag the person typed is what routed, not the recorded default',
+    );
     assert.equal(/strategy: economy/.test(said.out), false);
   } finally {
     dropOverlays();
@@ -488,15 +560,17 @@ test('with no default anywhere, a spawn without --strategy takes the legacy path
   seedCache(HEALTHY());
   const task = freshTask('legacy-t20260905-090012');
   const probes = counter();
-  const said = await captureSplit(() => spawnRaw(WS, {
-    repo: 'orders-api',
-    brief: BRIEF,
-    task,
-    worker: 'legacy',
-    dryRun: true,
-    tool: { ok: true, bin: path.join(BIN, process.platform === 'win32' ? 'claude.cmd' : 'claude') },
-    adapterFor: probeSet(probes),
-  }));
+  const said = await captureSplit(() =>
+    spawnRaw(WS, {
+      repo: 'orders-api',
+      brief: BRIEF,
+      task,
+      worker: 'legacy',
+      dryRun: true,
+      tool: { ok: true, bin: path.join(BIN, process.platform === 'win32' ? 'claude.cmd' : 'claude') },
+      adapterFor: probeSet(probes),
+    }),
+  );
   assert.equal(/routing decision:/.test(said.out), false, 'nothing is routed');
   assert.equal(probes.probes, 0, 'and no harness is asked — the legacy path is unchanged, not merely quiet');
 });
@@ -522,8 +596,7 @@ test('`models` names the one question the tool cannot answer, and no command wri
 test('`models` shows the effective adapter plan and declared capacity by window kind', async () => {
   dropOverlays();
   seedCache(HEALTHY());
-  writeOverlay(WORKSPACE_OVERLAY(), { schemaVersion: 2,
-    account: { codex: { plan: 'pro', capacity: { weekly: 4 } } } });
+  writeOverlay(WORKSPACE_OVERLAY(), { schemaVersion: 2, account: { codex: { plan: 'pro', capacity: { weekly: 4 } } } });
   try {
     const output = sink();
     await quiet(() => models(WS, { noProbe: true, output }));
@@ -543,11 +616,12 @@ test('`models` shows the effective adapter plan and declared capacity by window 
 test('an enormous finite capacity is refused before models can print non-finite score fields', async () => {
   dropOverlays();
   seedCache(HEALTHY());
-  writeOverlay(WORKSPACE_OVERLAY(), { schemaVersion: 2,
-    account: { claude: { capacity: { session: 1e307 } } } });
+  writeOverlay(WORKSPACE_OVERLAY(), { schemaVersion: 2, account: { claude: { capacity: { session: 1e307 } } } });
   try {
-    await assert.rejects(quiet(() => models(WS, { noProbe: true, json: true, output: sink() })),
-      /capacity.*1000000000|maximum/);
+    await assert.rejects(
+      quiet(() => models(WS, { noProbe: true, json: true, output: sink() })),
+      /capacity.*1000000000|maximum/,
+    );
   } finally {
     dropOverlays();
   }
@@ -599,7 +673,9 @@ test('`models validate` prints the layer of a warning that carries one', async (
   // it here rather than in a library call — so the line has to answer it.
   dropOverlays();
   writeOverlay(USER_OVERLAY(), {
-    schemaVersion: 2, reviewerQualityFloor: 2, qualityFloor: { reviewer: 5 },
+    schemaVersion: 2,
+    reviewerQualityFloor: 2,
+    qualityFloor: { reviewer: 5 },
   });
   try {
     const said = await captureSplit(() => models(WS, { subcommand: 'validate' }));
@@ -634,8 +710,10 @@ test('`models --clear-exhausted` drops a reset-less exhaustion and says so, and 
 });
 
 test('`models --clear-exhausted` refuses a harness the workspace does not declare', async () => {
-  await assert.rejects(() => models(WS, { clearExhausted: 'no-such-harness' }),
-    (e) => e.code === 'harness-unknown' && /declares no such harness/.test(e.message));
+  await assert.rejects(
+    () => models(WS, { clearExhausted: 'no-such-harness' }),
+    (e) => e.code === 'harness-unknown' && /declares no such harness/.test(e.message),
+  );
 });
 
 // --- the constraint gate stands before the preflight, hence before resolve ----
@@ -643,29 +721,37 @@ test('`models --clear-exhausted` refuses a harness the workspace does not declar
 test('an undeclared --harness is harness-unknown, and the refusal arrives before any probe', async () => {
   seedCache(HEALTHY());
   const probes = counter();
-  await assert.rejects(() => routingContext(WS, {
-    strategy: 'balanced',
-    role: 'worker',
-    harness: 'no-such-harness',
-    // `--refresh` would probe every harness; the counter staying at zero is what
-    // says the refusal came first — and the preflight is before the resolver, so
-    // it came before that too.
-    refresh: true,
-    adapterFor: probeSet(probes),
-  }), (e) => e.code === 'harness-unknown');
+  await assert.rejects(
+    () =>
+      routingContext(WS, {
+        strategy: 'balanced',
+        role: 'worker',
+        harness: 'no-such-harness',
+        // `--refresh` would probe every harness; the counter staying at zero is what
+        // says the refusal came first — and the preflight is before the resolver, so
+        // it came before that too.
+        refresh: true,
+        adapterFor: probeSet(probes),
+      }),
+    (e) => e.code === 'harness-unknown',
+  );
   assert.equal(probes.probes, 0, 'the constraint gate must refuse before the preflight runs');
 });
 
 test('a --model no tuple names is constraint-unknown, and the refusal lists what is rated', async () => {
   seedCache(HEALTHY());
   const probes = counter();
-  await assert.rejects(() => routingContext(WS, {
-    strategy: 'balanced',
-    role: 'worker',
-    model: 'gpt-nothing',
-    refresh: true,
-    adapterFor: probeSet(probes),
-  }), (e) => e.code === 'constraint-unknown' && /rated models: /.test(e.message));
+  await assert.rejects(
+    () =>
+      routingContext(WS, {
+        strategy: 'balanced',
+        role: 'worker',
+        model: 'gpt-nothing',
+        refresh: true,
+        adapterFor: probeSet(probes),
+      }),
+    (e) => e.code === 'constraint-unknown' && /rated models: /.test(e.message),
+  );
   assert.equal(probes.probes, 0, 'the constraint gate must refuse before the preflight runs');
 });
 
@@ -674,14 +760,16 @@ test('a --model no tuple names is constraint-unknown, and the refusal lists what
 test('a lift context for a --model no tuple names routes nothing, says so, and probes nothing', async () => {
   seedCache(HEALTHY());
   const probes = counter();
-  const said = await captureSplit(() => routingContext(WS, {
-    strategy: 'balanced',
-    role: 'worker',
-    model: 'claude-next-9',
-    refresh: true,
-    adapterFor: probeSet(probes),
-    liftUnrated: true,
-  }));
+  const said = await captureSplit(() =>
+    routingContext(WS, {
+      strategy: 'balanced',
+      role: 'worker',
+      model: 'claude-next-9',
+      refresh: true,
+      adapterFor: probeSet(probes),
+      liftUnrated: true,
+    }),
+  );
   assert.equal(said.value, null, 'an unrated model leaves nothing for the resolver to choose from');
   assert.match(said.err, /--model claude-next-9: no tuple of the merged catalog rates it/);
   assert.match(said.err, /strategy "balanced" routes nothing/);
@@ -695,9 +783,19 @@ test('a routed spawn with an unrated --model lifts that id as typed, without a d
   const task = freshTask('unrated-t20260928-090001');
   const before = treeOf(HOME);
   const probes = counter();
-  const said = await captureSplit(() => spawnRaw(WS, routedOpts({
-    task, worker: 'unrated', dryRun: true, model: 'claude-next-9', refresh: true, adapterFor: probeSet(probes),
-  })));
+  const said = await captureSplit(() =>
+    spawnRaw(
+      WS,
+      routedOpts({
+        task,
+        worker: 'unrated',
+        dryRun: true,
+        model: 'claude-next-9',
+        refresh: true,
+        adapterFor: probeSet(probes),
+      }),
+    ),
+  );
   assert.equal(/routing decision:/.test(said.out), false, 'nothing is routed');
   assert.match(said.out, /model: claude-next-9/, 'the typed id reaches the lift unchanged');
   assert.match(said.err, /--model claude-next-9: no tuple of the merged catalog rates it/);
@@ -714,14 +812,31 @@ test('an unrated --model is still held to the allow and deny lists in force', as
     [{ allow: { models: ['claude-opus-5'] } }, {}, /not named by allow\.models of overlay "user"/],
     [{ deny: { harnesses: ['claude'] } }, {}, /denied by deny\.harnesses of overlay "user"/],
     [{ allow: { tuples: ['claude-opus-high'] } }, {}, /not named by allow\.tuples/],
-    [{ deny: { byRole: { worker: { harnesses: ['codex'] } } } }, { harness: 'codex' }, /rates it on codex, .*denied by deny\.byRole\.worker\.harnesses/],
+    [
+      { deny: { byRole: { worker: { harnesses: ['codex'] } } } },
+      { harness: 'codex' },
+      /rates it on codex, .*denied by deny\.byRole\.worker\.harnesses/,
+    ],
   ];
   try {
     for (const [overlay, extra, pattern] of cases) {
       writeOverlay(USER_OVERLAY(), { schemaVersion: 2, ...overlay });
-      await assert.rejects(() => quiet(() => spawnRaw(WS, routedOpts({
-        task, worker: 'unrated-denied', model: 'claude-next-9', ...extra,
-      }))), (e) => e.code === 'candidates-empty' && pattern.test(e.message), JSON.stringify(overlay));
+      await assert.rejects(
+        () =>
+          quiet(() =>
+            spawnRaw(
+              WS,
+              routedOpts({
+                task,
+                worker: 'unrated-denied',
+                model: 'claude-next-9',
+                ...extra,
+              }),
+            ),
+          ),
+        (e) => e.code === 'candidates-empty' && pattern.test(e.message),
+        JSON.stringify(overlay),
+      );
     }
   } finally {
     dropOverlays();
@@ -734,9 +849,16 @@ async function unratedContext(overlay, extra = {}, probes = counter()) {
   dropOverlays();
   if (overlay) writeOverlay(USER_OVERLAY(), { schemaVersion: 2, ...overlay });
   try {
-    return await captureSplit(() => routingContext(WS, {
-      strategy: 'balanced', role: 'worker', dryRun: true, adapterFor: probeSet(probes), liftUnrated: true, ...extra,
-    }));
+    return await captureSplit(() =>
+      routingContext(WS, {
+        strategy: 'balanced',
+        role: 'worker',
+        dryRun: true,
+        adapterFor: probeSet(probes),
+        liftUnrated: true,
+        ...extra,
+      }),
+    );
   } finally {
     dropOverlays();
   }
@@ -744,8 +866,10 @@ async function unratedContext(overlay, extra = {}, probes = counter()) {
 
 test('an alias is held to the lists under the id it resolves to as well as its own spelling', async () => {
   seedCache(HEALTHY());
-  await assert.rejects(() => unratedContext({ deny: { models: ['claude-opus-5-5'] } }, { model: 'opus' }),
-    (e) => e.code === 'candidates-empty' && /denied by deny\.models/.test(e.message));
+  await assert.rejects(
+    () => unratedContext({ deny: { models: ['claude-opus-5-5'] } }, { model: 'opus' }),
+    (e) => e.code === 'candidates-empty' && /denied by deny\.models/.test(e.message),
+  );
   const admitted = await unratedContext({ allow: { models: ['claude-sonnet-5'] } }, { model: 'sonnet' });
   assert.equal(admitted.value, null, 'an allow list naming the id the alias resolves to admits the alias');
 });
@@ -754,15 +878,22 @@ test('a named --harness is where the lift runs, and a model rated elsewhere is u
   seedCache(HEALTHY());
   const said = await unratedContext(null, { harness: 'codex', model: 'claude-opus-5' });
   assert.equal(said.value, null);
-  assert.match(said.err, /rates it on codex, so strategy "balanced" routes nothing — the lift runs on codex with the id/);
+  assert.match(
+    said.err,
+    /rates it on codex, so strategy "balanced" routes nothing — the lift runs on codex with the id/,
+  );
   assert.doesNotMatch(said.err, /the default harness/);
 });
 
 test('an allow.efforts list refuses a lift that names no --effort, and says which flag admits it', async () => {
   seedCache(HEALTHY());
-  await assert.rejects(() => unratedContext({ allow: { efforts: ['high'] } }, { model: 'claude-next-9' }),
-    (e) => e.code === 'candidates-empty' && /not named by allow\.efforts/.test(e.message)
-      && /An --effort the list names admits it/.test(e.message));
+  await assert.rejects(
+    () => unratedContext({ allow: { efforts: ['high'] } }, { model: 'claude-next-9' }),
+    (e) =>
+      e.code === 'candidates-empty' &&
+      /not named by allow\.efforts/.test(e.message) &&
+      /An --effort the list names admits it/.test(e.message),
+  );
   const named = await unratedContext({ allow: { efforts: ['high'] } }, { model: 'claude-next-9', effort: 'high' });
   assert.equal(named.value, null);
 });
@@ -770,19 +901,28 @@ test('an allow.efforts list refuses a lift that names no --effort, and says whic
 test('a flag rule reads the snapshot row of an unrated model, and says when there is none', async () => {
   seedCache({
     ...HEALTHY(),
-    cursor: entry('available', null, { models: [{ model: 'cursor-next', flags: ['no-zdr'] }, { model: 'cursor-clean' }] }),
+    cursor: entry('available', null, {
+      models: [{ model: 'cursor-next', flags: ['no-zdr'] }, { model: 'cursor-clean' }],
+    }),
   });
   const deny = { deny: { flags: ['no-zdr'] } };
-  await assert.rejects(() => unratedContext(deny, { harness: 'cursor', model: 'cursor-next' }),
-    (e) => e.code === 'candidates-empty' && /denied by deny\.flags/.test(e.message));
+  await assert.rejects(
+    () => unratedContext(deny, { harness: 'cursor', model: 'cursor-next' }),
+    (e) => e.code === 'candidates-empty' && /denied by deny\.flags/.test(e.message),
+  );
   const clean = await unratedContext(deny, { harness: 'cursor', model: 'cursor-clean' });
   assert.equal(clean.value, null);
   assert.doesNotMatch(clean.err, /could not be checked/);
   const unlisted = await unratedContext(deny, { harness: 'cursor', model: 'cursor-unlisted' });
   assert.equal(unlisted.value, null);
-  assert.match(unlisted.err, /lists no such model on cursor, so its marks are unknown and deny\.flags could not be checked/);
-  await assert.rejects(() => unratedContext({ allow: { flags: ['no-zdr'] } }, { harness: 'cursor', model: 'cursor-clean' }),
-    (e) => e.code === 'candidates-empty' && /not named by allow\.flags/.test(e.message));
+  assert.match(
+    unlisted.err,
+    /lists no such model on cursor, so its marks are unknown and deny\.flags could not be checked/,
+  );
+  await assert.rejects(
+    () => unratedContext({ allow: { flags: ['no-zdr'] } }, { harness: 'cursor', model: 'cursor-clean' }),
+    (e) => e.code === 'candidates-empty' && /not named by allow\.flags/.test(e.message),
+  );
 });
 
 test('a flag rule finds the row under the id an alias resolves to', async () => {
@@ -790,8 +930,10 @@ test('a flag rule finds the row under the id an alias resolves to', async () => 
     ...HEALTHY(),
     claude: entry('available', null, { models: [{ model: 'claude-opus-5-5', flags: ['no-zdr'] }] }),
   });
-  await assert.rejects(() => unratedContext({ deny: { flags: ['no-zdr'] } }, { model: 'opus' }),
-    (e) => e.code === 'candidates-empty' && /denied by deny\.flags/.test(e.message));
+  await assert.rejects(
+    () => unratedContext({ deny: { flags: ['no-zdr'] } }, { model: 'opus' }),
+    (e) => e.code === 'candidates-empty' && /denied by deny\.flags/.test(e.message),
+  );
 });
 
 test('a flag rule asks only the harness the lift runs on, and a dry run asks nothing', async () => {
@@ -802,26 +944,38 @@ test('a flag rule asks only the harness the lift runs on, and a dry run asks not
   assert.equal(dry.probes, 0, 'a dry run reads the cache and probes nothing');
   const live = counter();
   await unratedContext(deny, { model: 'claude-next-9', refresh: true, dryRun: false }, live);
-  assert.equal(live.probes, 1, 'only the lift\'s own harness is probed');
+  assert.equal(live.probes, 1, "only the lift's own harness is probed");
   const none = counter();
   await unratedContext(null, { model: 'claude-next-9', refresh: true, dryRun: false }, none);
   assert.equal(none.probes, 0, 'with no flag rule in force nothing is probed');
 });
 
 test('an unrated --model with an undeclared --harness is still harness-unknown', async () => {
-  await assert.rejects(() => routingContext(WS, {
-    strategy: 'balanced', role: 'worker', harness: 'no-such-harness', model: 'claude-next-9', liftUnrated: true,
-  }), (e) => e.code === 'harness-unknown');
+  await assert.rejects(
+    () =>
+      routingContext(WS, {
+        strategy: 'balanced',
+        role: 'worker',
+        harness: 'no-such-harness',
+        model: 'claude-next-9',
+        liftUnrated: true,
+      }),
+    (e) => e.code === 'harness-unknown',
+  );
 });
 
 test('an unknown --strategy is strategy-unknown and says auto is not a value here', async () => {
-  await assert.rejects(() => routingContext(WS, { strategy: 'auto', role: 'worker' }),
-    (e) => e.code === 'strategy-unknown' && /"auto" is not one of them/.test(e.message));
+  await assert.rejects(
+    () => routingContext(WS, { strategy: 'auto', role: 'worker' }),
+    (e) => e.code === 'strategy-unknown' && /"auto" is not one of them/.test(e.message),
+  );
 });
 
 test('an unknown --role is role-unknown', async () => {
-  await assert.rejects(() => routingContext(WS, { strategy: 'balanced', role: 'orchestrator' }),
-    (e) => e.code === 'role-unknown');
+  await assert.rejects(
+    () => routingContext(WS, { strategy: 'balanced', role: 'orchestrator' }),
+    (e) => e.code === 'role-unknown',
+  );
 });
 
 // --- no candidate: the store is exactly as it was -----------------------------
@@ -841,19 +995,25 @@ test('a strategy with no candidate refuses and leaves the store byte for byte as
   const worktrees = path.join(REPO, '.claude', 'worktrees');
   const worktreesBefore = existsSync(worktrees) ? readdirSync(worktrees) : [];
 
-  await assert.rejects(() => quiet(() => spawnRaw(WS, routedOpts({ newTask: true, worker: 'nobody' }))), (e) => {
-    assert.equal(e.code, 'candidates-empty');
-    // The refusal carries the rendered decision — the same lines `models` prints
-    // — so the person sees WHY every candidate fell, not only that one did.
-    assert.match(e.message, /strategy: balanced · role: worker/);
-    assert.match(e.message, /harness-unavailable/);
-    assert.match(e.message, /no task, no worktree and no participant record/);
-    return true;
-  });
+  await assert.rejects(
+    () => quiet(() => spawnRaw(WS, routedOpts({ newTask: true, worker: 'nobody' }))),
+    (e) => {
+      assert.equal(e.code, 'candidates-empty');
+      // The refusal carries the rendered decision — the same lines `models` prints
+      // — so the person sees WHY every candidate fell, not only that one did.
+      assert.match(e.message, /strategy: balanced · role: worker/);
+      assert.match(e.message, /harness-unavailable/);
+      assert.match(e.message, /no task, no worktree and no participant record/);
+      return true;
+    },
+  );
 
   assert.deepEqual(treeOf(HOME), before, 'the store must be untouched after a refused routed spawn');
-  assert.deepEqual(existsSync(worktrees) ? readdirSync(worktrees) : [], worktreesBefore,
-    'no worktree directory may be left behind');
+  assert.deepEqual(
+    existsSync(worktrees) ? readdirSync(worktrees) : [],
+    worktreesBefore,
+    'no worktree directory may be left behind',
+  );
 });
 
 test('an explicit --harness whose account is spent is constraint-unavailable, not candidates-empty', async () => {
@@ -861,12 +1021,16 @@ test('an explicit --harness whose account is spent is constraint-unavailable, no
   // never replaced by a neighbour, so the two refusals must not read the same.
   seedCache({
     claude: entry('exhausted', 'manual_exhaustion'),
-    cursor: entry('available', null, { windows: [{ id: '5h', kind: 'session', usedPercent: 10, lengthSec: 18000, resetAt: null, scope: null }] }),
+    cursor: entry('available', null, {
+      windows: [{ id: '5h', kind: 'session', usedPercent: 10, lengthSec: 18000, resetAt: null, scope: null }],
+    }),
     codex: entry('unavailable', 'not_authenticated'),
   });
   const before = treeOf(HOME);
-  await assert.rejects(() => quiet(() => spawnRaw(WS, routedOpts({ newTask: true, worker: 'spent', harness: 'claude' }))),
-    (e) => e.code === 'constraint-unavailable' && /never replaced by a neighbour/.test(e.message));
+  await assert.rejects(
+    () => quiet(() => spawnRaw(WS, routedOpts({ newTask: true, worker: 'spent', harness: 'claude' }))),
+    (e) => e.code === 'constraint-unavailable' && /never replaced by a neighbour/.test(e.message),
+  );
   assert.deepEqual(treeOf(HOME), before);
 });
 
@@ -879,12 +1043,17 @@ test('a tuple another harness denied by overlay does not turn constraint-unavail
   // and broke the "every one of them is down" test.
   seedCache({
     claude: entry('exhausted', 'manual_exhaustion'),
-    cursor: entry('available', null, { windows: [{ id: '5h', kind: 'session', usedPercent: 10, lengthSec: 18000, resetAt: null, scope: null }] }),
+    cursor: entry('available', null, {
+      windows: [{ id: '5h', kind: 'session', usedPercent: 10, lengthSec: 18000, resetAt: null, scope: null }],
+    }),
     codex: entry('unavailable', 'not_authenticated'),
   });
   const overlay = path.join(HOST.promptobusHome(), 'model-routing.json');
   mkdirSync(path.dirname(overlay), { recursive: true });
-  writeFileSync(overlay, `${JSON.stringify({ schemaVersion: 1, deny: { tuples: ['cursor-composer-2.5'] } }, null, 2)}\n`);
+  writeFileSync(
+    overlay,
+    `${JSON.stringify({ schemaVersion: 1, deny: { tuples: ['cursor-composer-2.5'] } }, null, 2)}\n`,
+  );
   try {
     await assert.rejects(
       () => quiet(() => spawnRaw(WS, routedOpts({ newTask: true, worker: 'denied', harness: 'claude' }))),
@@ -902,12 +1071,17 @@ test('a routed --dry-run prints the decision and writes neither cache nor task s
   const cache = cacheBytes();
   const probes = counter();
 
-  const said = await captureSplit(() => spawnRaw(WS, routedOpts({
-    task,
-    worker: 'dry',
-    dryRun: true,
-    adapterFor: probeSet(probes),
-  })));
+  const said = await captureSplit(() =>
+    spawnRaw(
+      WS,
+      routedOpts({
+        task,
+        worker: 'dry',
+        dryRun: true,
+        adapterFor: probeSet(probes),
+      }),
+    ),
+  );
 
   assert.match(said.out, /routing decision:/);
   assert.match(said.out, /strategy: balanced · role: worker/);
@@ -920,12 +1094,17 @@ test('a routed --dry-run prints the decision and writes neither cache nor task s
 test('models probes by default and --no-probe explicitly reads only the cache', async () => {
   seedCache(HEALTHY());
   const probes = counter();
-  await models(WS, { strategy: 'balanced', role: 'worker', json: true,
-    adapterFor: probeSet(probes), output: sink() });
+  await models(WS, { strategy: 'balanced', role: 'worker', json: true, adapterFor: probeSet(probes), output: sink() });
   assert.equal(probes.probes, 3, 'the default asks every declared harness');
   const before = readFileSync(CACHE, 'utf8');
-  await models(WS, { strategy: 'balanced', role: 'worker', noProbe: true, json: true,
-    adapterFor: probeSet(probes), output: sink() });
+  await models(WS, {
+    strategy: 'balanced',
+    role: 'worker',
+    noProbe: true,
+    json: true,
+    adapterFor: probeSet(probes),
+    output: sink(),
+  });
   assert.equal(probes.probes, 3, '--no-probe asks none');
   assert.equal(readFileSync(CACHE, 'utf8'), before, '--no-probe writes nothing');
 });
@@ -947,13 +1126,18 @@ test('--refresh --dry-run probes and still writes nothing', async () => {
   const cache = cacheBytes();
   const probes = counter();
 
-  await captureSplit(() => spawnRaw(WS, routedOpts({
-    task,
-    worker: 'refreshed',
-    dryRun: true,
-    refresh: true,
-    adapterFor: probeSet(probes),
-  })));
+  await captureSplit(() =>
+    spawnRaw(
+      WS,
+      routedOpts({
+        task,
+        worker: 'refreshed',
+        dryRun: true,
+        refresh: true,
+        adapterFor: probeSet(probes),
+      }),
+    ),
+  );
 
   // Both halves, and each is what the other cannot say: a run that skipped the
   // probe would also write nothing, and a run that wrote would also have probed.
@@ -987,9 +1171,15 @@ test('the decision separates inventory age from the snapshot assembly time', asy
   // The assembly time stays current while the cached inventory keeps its old measurement time.
   const old = new Date(Date.now() - 3600_000).toISOString();
   seedCache({
-    claude: { ...entry('available', null, {
-      models: [{ model: 'claude-opus-5', rated: true }, { model: 'claude-sonnet-5', rated: true }],
-    }), checkedAt: old },
+    claude: {
+      ...entry('available', null, {
+        models: [
+          { model: 'claude-opus-5', rated: true },
+          { model: 'claude-sonnet-5', rated: true },
+        ],
+      }),
+      checkedAt: old,
+    },
     cursor: entry('unavailable', 'not_authenticated'),
     codex: entry('unavailable', 'not_authenticated'),
   });
@@ -1007,13 +1197,24 @@ test('a cold cache marks each harness never checked without ageing the assembly 
   rmSync(CACHE, { force: true });
   try {
     const text = sink();
-    await models(WS, { strategy: 'balanced', role: 'worker', noProbe: true,
-      adapterFor: probeSet(counter()), output: text });
+    await models(WS, {
+      strategy: 'balanced',
+      role: 'worker',
+      noProbe: true,
+      adapterFor: probeSet(counter()),
+      output: text,
+    });
     assert.match(text.text, /availability \d+ s old · source cache · checked 1970-01-01/);
 
     const json = sink();
-    await models(WS, { strategy: 'balanced', role: 'worker', noProbe: true,
-      json: true, adapterFor: probeSet(counter()), output: json });
+    await models(WS, {
+      strategy: 'balanced',
+      role: 'worker',
+      noProbe: true,
+      json: true,
+      adapterFor: probeSet(counter()),
+      output: json,
+    });
     const decision = JSON.parse(json.text);
     assert.ok(decision.snapshot.ageSec < 60);
     assert.ok(decision.snapshot.harnesses.every((h) => h.availability.checkedAt === '1970-01-01T00:00:00.000Z'));
@@ -1028,10 +1229,13 @@ test('a routed owner uses its declared step beside the edits-tree catalog role',
   dropOverlays();
   seedCache(HEALTHY());
   const task = freshTask('declared-owner-t20260905-090004');
-  const namedHost = { ...HOST, pipeline: () => [
-    { name: 'builder', kind: 'edits-tree' },
-    { name: 'approver', kind: 'writes-main-tree' },
-  ] };
+  const namedHost = {
+    ...HOST,
+    pipeline: () => [
+      { name: 'builder', kind: 'edits-tree' },
+      { name: 'approver', kind: 'writes-main-tree' },
+    ],
+  };
   const plan = await planSpawn(namedHost, routedOpts({ task, worker: 'named-owner' }));
   assert.equal(plan.address, 'builder:named-owner');
   assert.equal(plan.routing.step, 'builder');
@@ -1057,8 +1261,14 @@ test('a live-participant cap does not refuse an explicitly named unrouted harnes
   writeOverlay(WORKSPACE_OVERLAY(), { schemaVersion: 2, caps: { liveParticipants: { codex: 0 } } });
   try {
     const task = freshTask('named-cap-t20260905-090012');
-    const plan = await planSpawn(WS, { repo: 'orders-api', brief: BRIEF, task,
-      worker: 'named-cap', harness: 'codex', dryRun: true });
+    const plan = await planSpawn(WS, {
+      repo: 'orders-api',
+      brief: BRIEF,
+      task,
+      worker: 'named-cap',
+      harness: 'codex',
+      dryRun: true,
+    });
     assert.equal(plan.driver.id, 'codex');
     assert.equal(plan.routing, null);
   } finally {
@@ -1099,10 +1309,16 @@ test('status prints review rounds, questions and results before done', async () 
   const task = freshTask('status-rounds-t20260910-010000');
   store.upsertParticipant(HOME, task, store.participantRecord('worker:status-rounds'));
   store.sendMessage(HOME, task, {
-    from: 'orchestrator', to: 'worker:status-rounds', type: 'review', body: 'first review',
+    from: 'orchestrator',
+    to: 'worker:status-rounds',
+    type: 'review',
+    body: 'first review',
   });
   store.sendMessage(HOME, task, {
-    from: 'orchestrator', to: 'worker:status-rounds', type: 'review', body: 'second review',
+    from: 'orchestrator',
+    to: 'worker:status-rounds',
+    type: 'review',
+    body: 'second review',
   });
 
   const said = await captureSplit(() => status(WS, { task, sessions: {} }));
@@ -1132,14 +1348,16 @@ test('a routed review dry run prints the decision, writes nothing, and measures 
   const cache = cacheBytes();
   const probes = counter();
 
-  const said = await captureSplit(() => review(WS, {
-    target: REPO,
-    task: 'routed-t20260905-090006',
-    strategy: 'balanced',
-    dryRun: true,
-    adapterFor: probeSet(probes),
-    tool: { ok: true, bin: path.join(BIN, process.platform === 'win32' ? 'claude.cmd' : 'claude') },
-  }));
+  const said = await captureSplit(() =>
+    review(WS, {
+      target: REPO,
+      task: 'routed-t20260905-090006',
+      strategy: 'balanced',
+      dryRun: true,
+      adapterFor: probeSet(probes),
+      tool: { ok: true, bin: path.join(BIN, process.platform === 'win32' ? 'claude.cmd' : 'claude') },
+    }),
+  );
 
   assert.match(said.out, /routing: balanced · /);
   assert.match(said.out, /routing decision:/);
@@ -1153,15 +1371,17 @@ test('a routed review dry run prints the decision, writes nothing, and measures 
 test('a routed review with an unrated --model lifts that id without a decision', async () => {
   seedCache(HEALTHY());
   const before = treeOf(HOME);
-  const said = await captureSplit(() => review(WS, {
-    target: REPO,
-    task: 'routed-t20260905-090006',
-    strategy: 'balanced',
-    model: 'claude-next-9',
-    dryRun: true,
-    adapterFor: probeSet(counter()),
-    tool: { ok: true, bin: path.join(BIN, process.platform === 'win32' ? 'claude.cmd' : 'claude') },
-  }));
+  const said = await captureSplit(() =>
+    review(WS, {
+      target: REPO,
+      task: 'routed-t20260905-090006',
+      strategy: 'balanced',
+      model: 'claude-next-9',
+      dryRun: true,
+      adapterFor: probeSet(counter()),
+      tool: { ok: true, bin: path.join(BIN, process.platform === 'win32' ? 'claude.cmd' : 'claude') },
+    }),
+  );
   assert.equal(/routing decision:/.test(said.out), false);
   assert.match(said.out, /model: claude-next-9/);
   assert.match(said.err, /--model claude-next-9: no tuple of the merged catalog rates it/);
@@ -1172,9 +1392,17 @@ test('a routed review with no path refuses for the path, not after probing three
   // The path gate of `planReview` is the first thing that stands, and routing
   // must not step in front of it: a forgotten argument is not worth a preflight.
   const probes = counter();
-  await assert.rejects(() => quiet(() => review(WS, {
-    strategy: 'balanced', refresh: true, adapterFor: probeSet(probes),
-  })), /repository path is required|path/i);
+  await assert.rejects(
+    () =>
+      quiet(() =>
+        review(WS, {
+          strategy: 'balanced',
+          refresh: true,
+          adapterFor: probeSet(probes),
+        }),
+      ),
+    /repository path is required|path/i,
+  );
   assert.equal(probes.probes, 0);
 });
 
@@ -1184,33 +1412,60 @@ test('named reviewer and approver Codex tuples dry-run with a role warning and n
     ['approver', 'gpt-6-luna', 'high', 'codex-gpt6-luna-high'],
   ]) {
     const task = freshTask(`named-${role}-t20260905-090000`);
-    store.bus(HOME, { cli: HOST.version }).assignParticipant(task, store.participantRecord('worker:orders-api', {
-      harness: 'codex', repoAbs: REPO, worktree: REPO, started: '2026-09-05T09:00:00.000Z',
-    }));
-    store.sendMessage(HOME, task, { from: 'worker:orders-api', to: store.ORCHESTRATOR,
-      type: 'result', body: 'worker completed' });
+    store.bus(HOME, { cli: HOST.version }).assignParticipant(
+      task,
+      store.participantRecord('worker:orders-api', {
+        harness: 'codex',
+        repoAbs: REPO,
+        worktree: REPO,
+        started: '2026-09-05T09:00:00.000Z',
+      }),
+    );
+    store.sendMessage(HOME, task, {
+      from: 'worker:orders-api',
+      to: store.ORCHESTRATOR,
+      type: 'result',
+      body: 'worker completed',
+    });
     if (role === 'approver') {
-      store.bus(HOME, { cli: HOST.version }).assignParticipant(task, store.participantRecord('reviewer:orders-api', {
-        harness: 'codex', repoAbs: REPO, started: '2026-09-05T09:00:00.000Z',
-      }));
-      store.sendMessage(HOME, task, { from: 'reviewer:orders-api', to: store.ORCHESTRATOR,
-        type: 'result', body: 'review completed' });
+      store.bus(HOME, { cli: HOST.version }).assignParticipant(
+        task,
+        store.participantRecord('reviewer:orders-api', {
+          harness: 'codex',
+          repoAbs: REPO,
+          started: '2026-09-05T09:00:00.000Z',
+        }),
+      );
+      store.sendMessage(HOME, task, {
+        from: 'reviewer:orders-api',
+        to: store.ORCHESTRATOR,
+        type: 'result',
+        body: 'review completed',
+      });
     }
     const healthy = HEALTHY();
     healthy.codex = entry('available', null, {
       models: [{ model }],
-      windows: [{ id: 'primary', kind: 'session', usedPercent: 9, lengthSec: 604800,
-        resetAt: null, scope: null }],
+      windows: [{ id: 'primary', kind: 'session', usedPercent: 9, lengthSec: 604800, resetAt: null, scope: null }],
     });
     seedCache(healthy);
     const before = treeOf(HOME);
     const repository = treeOf(REPO);
     const probes = counter();
-    const said = await captureSplit(() => review(WS, {
-      target: REPO, task, approver: role === 'approver', harness: 'codex', model, effort,
-      strategy: 'balanced', dryRun: true, adapterFor: probeSet(probes),
-      tool: { ok: true, bin: 'codex' },
-    }));
+    const said = await captureSplit(() =>
+      review(WS, {
+        target: REPO,
+        task,
+        approver: role === 'approver',
+        harness: 'codex',
+        model,
+        effort,
+        strategy: 'balanced',
+        dryRun: true,
+        adapterFor: probeSet(probes),
+        tool: { ok: true, bin: 'codex' },
+      }),
+    );
     assert.match(said.out, new RegExp(`chosen: ${tupleId}`));
     assert.match(said.out, /role-not-rated-named/);
     assert.match(said.out, new RegExp(`explicitly named for ${role}.*rated for worker`));
@@ -1234,8 +1489,7 @@ test('a routed review lift keeps its decision on the reviewer record', async () 
   claudeSays([{ id: 'sess-reviewer', name: plan.name, state: 'working', pid: 4343 }]);
   await captureSplit(() => review(WS, opts));
 
-  const record = store.readTask(HOME, opts.task).participants
-    .find((p) => p.metadata.address === plan.address);
+  const record = store.readTask(HOME, opts.task).participants.find((p) => p.metadata.address === plan.address);
   assert.ok(record, `the reviewer ${plan.address} is not in the journal`);
   assert.equal(record.metadata.routing.role, 'reviewer');
   assert.equal(record.metadata.routing.harness, record.harness);
@@ -1250,15 +1504,17 @@ test('a re-review with --strategy --refresh pays no preflight, and still says th
   seedCache(HEALTHY());
   writeFileSync(path.join(REPO, 'a.txt'), 'v4\n');
   const probes = counter();
-  const said = await captureSplit(() => review(WS, {
-    target: REPO,
-    task: 'routed-t20260905-090006',
-    strategy: 'balanced',
-    refresh: true,
-    dryRun: true,
-    adapterFor: probeSet(probes),
-    tool: { ok: true, bin: path.join(BIN, process.platform === 'win32' ? 'claude.cmd' : 'claude') },
-  }));
+  const said = await captureSplit(() =>
+    review(WS, {
+      target: REPO,
+      task: 'routed-t20260905-090006',
+      strategy: 'balanced',
+      refresh: true,
+      dryRun: true,
+      adapterFor: probeSet(probes),
+      tool: { ok: true, bin: path.join(BIN, process.platform === 'win32' ? 'claude.cmd' : 'claude') },
+    }),
+  );
   assert.equal(probes.probes, 0, 'a re-review must not pay a preflight to be told the flag is ignored');
   assert.match(said.err, /--strategy routes a lift/);
   assert.match(said.err, /started by harness /);
@@ -1288,16 +1544,28 @@ const CODEX_RESET = new Date(Date.now() + 4 * HOURS).toISOString();
  * window step rather than falling at the inventory one. `codexResetAt: null`
  * leaves the session window with no reset stamp at all.
  */
-const nearlySpent = (codexUsed, {
-  codexCheckedAt = new Date().toISOString(), codexResetAt = CODEX_RESET, claudeUsed = 30,
-  weeklyUsed = 40, weeklyResetAt = new Date(Date.now() + 72 * HOURS).toISOString(),
-} = {}) => ({
+const nearlySpent = (
+  codexUsed,
+  {
+    codexCheckedAt = new Date().toISOString(),
+    codexResetAt = CODEX_RESET,
+    claudeUsed = 30,
+    weeklyUsed = 40,
+    weeklyResetAt = new Date(Date.now() + 72 * HOURS).toISOString(),
+  } = {},
+) => ({
   claude: entry('available', null, {
     models: [{ model: 'claude-opus-5', rated: true }],
-    windows: [{
-      id: 'weekly', kind: 'weekly', usedPercent: claudeUsed, lengthSec: 604800,
-      resetAt: new Date(Date.now() + 96 * HOURS).toISOString(), scope: null,
-    }],
+    windows: [
+      {
+        id: 'weekly',
+        kind: 'weekly',
+        usedPercent: claudeUsed,
+        lengthSec: 604800,
+        resetAt: new Date(Date.now() + 96 * HOURS).toISOString(),
+        scope: null,
+      },
+    ],
   }),
   cursor: entry('unavailable', 'not_authenticated'),
   codex: entry('available', null, {
@@ -1305,12 +1573,20 @@ const nearlySpent = (codexUsed, {
     models: [{ model: 'gpt-6-astra', rated: true }],
     windows: [
       {
-        id: 'primary', kind: 'session', usedPercent: codexUsed, lengthSec: 18000,
-        ...(codexResetAt === null ? {} : { resetAt: codexResetAt }), scope: null,
+        id: 'primary',
+        kind: 'session',
+        usedPercent: codexUsed,
+        lengthSec: 18000,
+        ...(codexResetAt === null ? {} : { resetAt: codexResetAt }),
+        scope: null,
       },
       {
-        id: 'secondary', kind: 'weekly', usedPercent: weeklyUsed, lengthSec: 604800,
-        resetAt: weeklyResetAt, scope: null,
+        id: 'secondary',
+        kind: 'weekly',
+        usedPercent: weeklyUsed,
+        lengthSec: 604800,
+        resetAt: weeklyResetAt,
+        scope: null,
       },
     ],
   }),
@@ -1321,8 +1597,13 @@ async function reviewerDecision(codexUsed, { now = Date.now(), ...fixture } = {}
   seedCache(nearlySpent(codexUsed, fixture));
   const out = sink();
   await models(WS, {
-    strategy: 'quality', role: 'reviewer', noProbe: true, json: true,
-    adapterFor: probeSet(counter()), output: out, now,
+    strategy: 'quality',
+    role: 'reviewer',
+    noProbe: true,
+    json: true,
+    adapterFor: probeSet(counter()),
+    output: out,
+    now,
   });
   return JSON.parse(out.text);
 }
@@ -1331,7 +1612,11 @@ async function reviewerDecision(codexUsed, { now = Date.now(), ...fixture } = {}
 async function constrainedDecision(codexUsed, constraint = {}) {
   seedCache(nearlySpent(codexUsed));
   const ctx = await routingContext(WS, {
-    strategy: 'quality', role: 'reviewer', dryRun: true, adapterFor: probeSet(counter()), ...constraint,
+    strategy: 'quality',
+    role: 'reviewer',
+    dryRun: true,
+    adapterFor: probeSet(counter()),
+    ...constraint,
   });
   return { decision: ctx.decide(), snapshot: ctx.snapshot };
 }
@@ -1340,13 +1625,23 @@ const codexRows = (decision) => decision.candidates.filter((c) => c.harness === 
 
 test('at 96 % used every codex tuple that would have been scored leaves selection, and a claude tuple is picked', async () => {
   const room = await reviewerDecision(89);
-  const scoredAt89 = codexRows(room).filter((c) => c.score).map((c) => c.tupleId);
-  assert.ok(scoredAt89.length > 0, 'at 89 % some codex reviewer tuple must reach scoring, or this check proves nothing');
+  const scoredAt89 = codexRows(room)
+    .filter((c) => c.score)
+    .map((c) => c.tupleId);
+  assert.ok(
+    scoredAt89.length > 0,
+    'at 89 % some codex reviewer tuple must reach scoring, or this check proves nothing',
+  );
 
   const decision = await reviewerDecision(96);
   assert.equal(decision.chosen?.harness, 'claude', JSON.stringify(decision.chosen));
-  assert.deepEqual(codexRows(decision).filter((c) => c.score).map((c) => c.tupleId), [],
-    'no codex tuple may be scored past the threshold');
+  assert.deepEqual(
+    codexRows(decision)
+      .filter((c) => c.score)
+      .map((c) => c.tupleId),
+    [],
+    'no codex tuple may be scored past the threshold',
+  );
   for (const id of scoredAt89) {
     const row = decision.candidates.find((c) => c.tupleId === id);
     assert.equal(row.excluded?.code, 'window-nearly-spent', `${id}: ${JSON.stringify(row.excluded)}`);
@@ -1363,7 +1658,10 @@ test('at 96 % used every codex tuple that would have been scored leaves selectio
 
 test('at 89 % used the codex tuples are scored and near-limit says so, with nothing excluded for it', async () => {
   const decision = await reviewerDecision(89);
-  assert.equal(decision.candidates.some((c) => c.excluded?.code === 'window-nearly-spent'), false);
+  assert.equal(
+    decision.candidates.some((c) => c.excluded?.code === 'window-nearly-spent'),
+    false,
+  );
   const near = decision.warnings.filter((w) => w.code === 'near-limit' && w.harness === 'codex');
   assert.equal(near.length, 1, decision.warnings.map((w) => w.code).join(' | '));
   assert.equal(near[0].usedPercent, 89);
@@ -1380,7 +1678,10 @@ test('--harness codex spends the nearly spent window with a warning, and --model
   const spent = (await constrainedDecision(96, { model: 'claude-opus-5' })).decision;
   assert.equal(spent.chosen?.tupleId, room.chosen?.tupleId);
   assert.equal(spent.chosen?.model, 'claude-opus-5');
-  assert.equal(spent.warnings.some((w) => w.code === 'window-nearly-spent-named'), false);
+  assert.equal(
+    spent.warnings.some((w) => w.code === 'window-nearly-spent-named'),
+    false,
+  );
   for (const row of codexRows(spent)) assert.equal(row.excluded?.code, 'constraint-mismatch', row.tupleId);
 });
 
@@ -1389,27 +1690,45 @@ test('expired cache windows remain in the resolver with their age and source', a
   seedCache(nearlySpent(40, { codexCheckedAt: new Date(t0 - 150_000).toISOString() }));
   const out = sink();
   await models(WS, {
-    strategy: 'quality', role: 'reviewer', noProbe: true, json: true,
-    adapterFor: probeSet(counter()), output: out, now: t0,
+    strategy: 'quality',
+    role: 'reviewer',
+    noProbe: true,
+    json: true,
+    adapterFor: probeSet(counter()),
+    output: out,
+    now: t0,
   });
   const decision = JSON.parse(out.text);
   const codex = decision.snapshot.harnesses.find((h) => h.harness === 'codex');
   assert.equal(codex.windows[0].ageSec, 150);
   assert.equal(codex.windows[0].source, 'cache');
-  assert.equal(decision.warnings.some((w) => w.code === 'unknown-remaining' && w.message.startsWith('codex ')), false);
+  assert.equal(
+    decision.warnings.some((w) => w.code === 'unknown-remaining' && w.message.startsWith('codex ')),
+    false,
+  );
   for (const row of codexRows(decision).filter((c) => c.score)) {
     assert.equal(row.score.components.remaining, 9);
-    assert.equal(row.score.adjustments.some((a) => a.code === 'unknown-availability'), false, row.tupleId);
+    assert.equal(
+      row.score.adjustments.some((a) => a.code === 'unknown-availability'),
+      false,
+      row.tupleId,
+    );
   }
-  assert.ok(codexRows(decision).some((c) => c.score), 'a codex tuple must be scored for the penalty to be read');
+  assert.ok(
+    codexRows(decision).some((c) => c.score),
+    'a codex tuple must be scored for the penalty to be read',
+  );
 });
 
 test('a failed replacement probe leaves expired windows available to the resolver', async () => {
   const old = new Date(Date.now() - 120_000).toISOString();
   seedCache(nearlySpent(40, { codexCheckedAt: old }));
   const normal = probeSet(counter());
-  const ctx = await routingContext(WS, { strategy: 'quality', role: 'reviewer',
-    adapterFor: (h) => h === 'codex' ? throwingStub() : normal(h) });
+  const ctx = await routingContext(WS, {
+    strategy: 'quality',
+    role: 'reviewer',
+    adapterFor: (h) => (h === 'codex' ? throwingStub() : normal(h)),
+  });
   const decision = ctx.decide();
   const codex = decision.snapshot.harnesses.find((h) => h.harness === 'codex');
   assert.equal(ctx.snapshot.harnesses.codex.reason, 'probe_failed');
@@ -1440,14 +1759,23 @@ test('a reset that has passed is an expired figure and excludes nothing; a windo
   const reset = await reviewerDecision(96, { now: t0, codexResetAt: new Date(t0 - 12_000).toISOString() });
   const scored = codexRows(reset).filter((c) => c.score);
   assert.ok(scored.length > 0, JSON.stringify(codexRows(reset).map((c) => [c.tupleId, c.excluded?.code])));
-  assert.equal(codexRows(reset).some((c) => c.excluded?.code === 'window-nearly-spent'), false);
+  assert.equal(
+    codexRows(reset).some((c) => c.excluded?.code === 'window-nearly-spent'),
+    false,
+  );
   for (const row of scored) {
-    assert.equal(row.score.components.remaining, Math.round(4 * reset.weights.remaining) / 100,
-      `${row.tupleId}: penalised through remaining, not excluded`);
+    assert.equal(
+      row.score.components.remaining,
+      Math.round(4 * reset.weights.remaining) / 100,
+      `${row.tupleId}: penalised through remaining, not excluded`,
+    );
   }
 
   const stampless = await reviewerDecision(96, { now: t0, codexResetAt: null });
-  assert.equal(codexRows(stampless).some((c) => c.score), false);
+  assert.equal(
+    codexRows(stampless).some((c) => c.score),
+    false,
+  );
   const row = codexRows(stampless).find((c) => c.excluded?.code === 'window-nearly-spent');
   assert.ok(row, JSON.stringify(codexRows(stampless).map((c) => [c.tupleId, c.excluded?.code])));
   assert.match(row.excluded.detail, /\(reset time unknown\)/);
@@ -1457,13 +1785,16 @@ test('every account past the threshold refuses the lift, and the refusal names t
   // A soft fallback would spend what the owner said not to spend; naming a tuple is the way through.
   seedCache(nearlySpent(96, { claudeUsed: 95 }));
   const before = treeOf(HOME);
-  await assert.rejects(() => quiet(() => spawnRaw(WS, routedOpts({ newTask: true, worker: 'spent-all' }))), (e) => {
-    assert.equal(e.code, 'candidates-empty');
-    assert.match(e.message, /window-nearly-spent: codex session window "primary" is 96 % used/);
-    assert.match(e.message, /--harness codex or --model gpt-6-astra spends it anyway/);
-    assert.match(e.message, /--harness claude or --model claude-opus-5 spends it anyway/);
-    return true;
-  });
+  await assert.rejects(
+    () => quiet(() => spawnRaw(WS, routedOpts({ newTask: true, worker: 'spent-all' }))),
+    (e) => {
+      assert.equal(e.code, 'candidates-empty');
+      assert.match(e.message, /window-nearly-spent: codex session window "primary" is 96 % used/);
+      assert.match(e.message, /--harness codex or --model gpt-6-astra spends it anyway/);
+      assert.match(e.message, /--harness claude or --model claude-opus-5 spends it anyway/);
+      return true;
+    },
+  );
   assert.deepEqual(treeOf(HOME), before, 'a refused lift writes nothing');
 });
 
@@ -1472,10 +1803,15 @@ test('a session reset does not hide a weekly window past the threshold, and an a
   // the weekly one has not, and it is the weekly one that must decide.
   const t0 = Date.now();
   const weekly = await reviewerDecision(96, {
-    now: t0, codexResetAt: new Date(t0 - 10_000).toISOString(), weeklyUsed: 92,
+    now: t0,
+    codexResetAt: new Date(t0 - 10_000).toISOString(),
+    weeklyUsed: 92,
   });
-  assert.equal(codexRows(weekly).some((c) => c.score), false,
-    JSON.stringify(codexRows(weekly).map((c) => [c.tupleId, c.excluded?.code])));
+  assert.equal(
+    codexRows(weekly).some((c) => c.score),
+    false,
+    JSON.stringify(codexRows(weekly).map((c) => [c.tupleId, c.excluded?.code])),
+  );
   const row = codexRows(weekly).find((c) => c.excluded?.code === 'window-nearly-spent');
   assert.ok(row);
   assert.match(row.excluded.detail, /^codex weekly window "secondary" is 92 % used/);
@@ -1489,6 +1825,12 @@ test('a session reset does not hide a weekly window past the threshold, and an a
     weeklyUsed: 92,
     weeklyResetAt: new Date(t0 - 5_000).toISOString(),
   });
-  assert.equal(codexRows(expired).some((c) => c.excluded?.code === 'window-nearly-spent'), false);
-  assert.ok(codexRows(expired).some((c) => c.score), 'every figure expired: the tuple is scored, not excluded');
+  assert.equal(
+    codexRows(expired).some((c) => c.excluded?.code === 'window-nearly-spent'),
+    false,
+  );
+  assert.ok(
+    codexRows(expired).some((c) => c.score),
+    'every figure expired: the tuple is scored, not excluded',
+  );
 });

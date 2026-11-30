@@ -4,12 +4,17 @@ import path from 'node:path';
 import { fail, info, ok } from './util.js';
 import { hostOf } from './host.js';
 import {
-  addrDir, addressOf, history as historyPage, historyDir, listTasks, mailboxOf, nameOfArtifact, readTask,
+  addrDir,
+  addressOf,
+  history as historyPage,
+  historyDir,
+  listTasks,
+  mailboxOf,
+  nameOfArtifact,
+  readTask,
   taskExists,
 } from './store.js';
-import {
-  addressList, admitsAddress, GateError, registryOf, validate,
-} from '../dist/index.js';
+import { addressList, admitsAddress, GateError, registryOf, validate } from '../dist/index.js';
 
 // Journal of read mail, oldest first; it never looks at the mailbox and marks nothing read.
 // Unit and paging: [03-cli.md](../docs/reference/03-cli.md#status-done-sweep-dismiss-history).
@@ -21,7 +26,11 @@ const BODY_MAX = 120;
 // Body preview — first non-empty line, trimmed at a word boundary. A `result` body can
 // be thousands of characters, and a journal line must stay one line.
 function say(body: unknown) {
-  const line = String(body ?? '').split('\n').map((s) => s.trim()).find(Boolean) ?? '';
+  const line =
+    String(body ?? '')
+      .split('\n')
+      .map((s) => s.trim())
+      .find(Boolean) ?? '';
   if (line.length <= BODY_MAX) return line;
   const cut = line.slice(0, BODY_MAX);
   const space = cut.lastIndexOf(' ');
@@ -66,16 +75,21 @@ function slotHistoryMessage(home: string, task: string, addr: string, id: string
     record = JSON.parse(readFileSync(path.join(historyDir(home, task, addr), `${id}.json`), 'utf8'));
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw new GateError(`history record ${id} of ${addr} does not read: ${(e as NodeJS.ErrnoException).code ?? 'unparsable JSON'}`);
+    throw new GateError(
+      `history record ${id} of ${addr} does not read: ${(e as NodeJS.ErrnoException).code ?? 'unparsable JSON'}`,
+    );
   }
   const verdict = validate('message', record);
   if (!verdict.ok) {
     throw new GateError(`history record ${id} of ${addr} does not read: invalid record at ${verdict.at || 'its root'}`);
   }
-  return (record as MessageV1).id === id ? record as MessageV1 : null;
+  return (record as MessageV1).id === id ? (record as MessageV1) : null;
 }
 
-export function history(rootOrHost: unknown, { task, participant, limit, all }: { task?: string; participant?: string; limit?: unknown; all?: boolean } = {}) {
+export function history(
+  rootOrHost: unknown,
+  { task, participant, limit, all }: { task?: string; participant?: string; limit?: unknown; all?: boolean } = {},
+) {
   const host = hostOf(rootOrHost);
   const cmd = host.commandName;
   if (all && limit !== undefined) {
@@ -91,8 +105,9 @@ export function history(rootOrHost: unknown, { task, participant, limit, all }: 
   const home = host.promptobusHome();
   if (task && !taskExists(home, task)) {
     const known = listTasks(home).map((t) => t.id);
-    fail(`${cmd} history: task "${task}" is not in the journal`
-      + `${known.length ? `. Known: ${known.join(', ')}` : ''}`);
+    fail(
+      `${cmd} history: task "${task}" is not in the journal` + `${known.length ? `. Known: ${known.join(', ')}` : ''}`,
+    );
   }
   let box;
   if (participant !== undefined) {
@@ -125,8 +140,10 @@ export function history(rootOrHost: unknown, { task, participant, limit, all }: 
     // An artifact is named by FILE NAME, as on every other surface: the message carries a
     // metadata-record id, and nobody finds the file in the task folder by that.
     const named = e.message.artifact ? nameOfArtifact(home, e.task, e.message.artifact) : undefined;
-    info(`${e.message.ts} · ${e.task} · ${e.message.type} ${from} → ${to}`
-      + `${named ? ` · artifact ${named}` : ''}`
-      + `${said ? ` — ${said}` : ''}`);
+    info(
+      `${e.message.ts} · ${e.task} · ${e.message.type} ${from} → ${to}` +
+        `${named ? ` · artifact ${named}` : ''}` +
+        `${said ? ` — ${said}` : ''}`,
+    );
   }
 }

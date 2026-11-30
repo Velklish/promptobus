@@ -3,8 +3,19 @@ import type { McpEvent, McpInput, McpJoin, McpOutput } from '../dist/mcp/server.
 import type { PromptobusService } from '../dist/mcp/service.js';
 import type { GuardInput } from './guard.js';
 import {
-  addrDir, bus, busService, contactsLine, journalMessageBody, ORCHESTRATOR, participantOf, participantRecord,
-  readTask, resolveIdentity, sendMessage, strictTaskFacts, upsertParticipant,
+  addrDir,
+  bus,
+  busService,
+  contactsLine,
+  journalMessageBody,
+  ORCHESTRATOR,
+  participantOf,
+  participantRecord,
+  readTask,
+  resolveIdentity,
+  sendMessage,
+  strictTaskFacts,
+  upsertParticipant,
   withIdentityEnvironment,
 } from './store.js';
 import { addressList, admitsAddress, createMcpServer, registryOf } from '../dist/index.js';
@@ -44,10 +55,12 @@ function decorateParticipant(p: ParticipantV1) {
   // and tracked-tree state are the reviewer's blind spots — the orchestrator reads them here.
   if (m.diffAt) {
     const modified = Array.isArray(m.diffModifiedTracked) ? m.diffModifiedTracked : [];
-    const tree = m.diffClean === true ? ', tracked tree clean'
-      : m.diffClean === false
-        ? `, tracked tree dirty${modified.length ? ` (modified tracked paths: ${modified.join(', ')})` : ''}`
-        : '';
+    const tree =
+      m.diffClean === true
+        ? ', tracked tree clean'
+        : m.diffClean === false
+          ? `, tracked tree dirty${modified.length ? ` (modified tracked paths: ${modified.join(', ')})` : ''}`
+          : '';
     parts.push(`diff snapshot ${m.diffAt}${m.diffHead ? ` at ${m.diffHead}` : ''}${tree}`);
   }
   return parts;
@@ -65,15 +78,27 @@ export function stallNote(home: string, task: string, addr: string, host: Prompt
 
 // A participant hands over their contact point and starts a listener if there is none.
 // Only a proven right may: a foreign or no-identity socket would land in another run's wake file.
-function joinBus({ home, task, address, mayRegister, session, host, env }: McpJoin & { host: PromptobusHost; env: NodeJS.ProcessEnv }) {
+function joinBus({
+  home,
+  task,
+  address,
+  mayRegister,
+  session,
+  host,
+  env,
+}: McpJoin & { host: PromptobusHost; env: NodeJS.ProcessEnv }) {
   if (host == null) throw new Error('joinBus: host is required');
   if (!mayRegister || !session) return false;
   const participant = participantOf(readTask(home, task), address);
   if (!participant) return false;
   const driver = driverOrLift(participant);
   const identityVar = driver.options.identityVar;
-  if (identityVar && env[identityVar]?.trim() === session
-    && driver.bindHandshake?.(home, task, address, env, session, 'join') === 'refused') return false;
+  if (
+    identityVar &&
+    env[identityVar]?.trim() === session &&
+    driver.bindHandshake?.(home, task, address, env, session, 'join') === 'refused'
+  )
+    return false;
   const handed = driver.registerWake!(home, task, address, env, session, 'join');
   if (handed !== false) void ensureWarden(home, task, { host, env });
   return handed;
@@ -98,7 +123,8 @@ function errorText(event: McpEvent) {
 
 export function serviceFor(host: PromptobusHost, env: NodeJS.ProcessEnv = process.env): PromptobusService {
   const registry = registryOf(host);
-  const scopedHost = (home: string): PromptobusHost => Object.assign(Object.create(host), { promptobusHome: () => home });
+  const scopedHost = (home: string): PromptobusHost =>
+    Object.assign(Object.create(host), { promptobusHome: () => home });
   const hints = {
     status: host.busCommand(['status']),
     spawnRepo: host.busCommand(['spawn', '--repo', '<name>', '--brief', '<file>']),
@@ -110,9 +136,15 @@ export function serviceFor(host: PromptobusHost, env: NodeJS.ProcessEnv = proces
     const original = { log: console.log, warn: console.warn, error: console.error };
     try {
       forgetSessions();
-      console.log = (line) => { lines.push(String(line)); };
-      console.warn = (line) => { lines.push(String(line)); };
-      console.error = (line) => { lines.push(String(line)); };
+      console.log = (line) => {
+        lines.push(String(line));
+      };
+      console.warn = (line) => {
+        lines.push(String(line));
+      };
+      console.error = (line) => {
+        lines.push(String(line));
+      };
       status(scopedHost(home), { task });
     } finally {
       Object.assign(console, original);
@@ -128,24 +160,46 @@ export function serviceFor(host: PromptobusHost, env: NodeJS.ProcessEnv = proces
       if (!participantOf(readTask(home, task), 'user')) {
         upsertParticipant(home, task, participantRecord('user', {}, registry));
       }
-      const sent = sendMessage(home, task, {
-        from: 'user', to: ORCHESTRATOR, type: 'question', body, session: null,
-      }, hints);
+      const sent = sendMessage(
+        home,
+        task,
+        {
+          from: 'user',
+          to: ORCHESTRATOR,
+          type: 'question',
+          body,
+          session: null,
+        },
+        hints,
+      );
       void ensureWarden(home, task, { host, env });
       return `asked orchestrator · from user · task ${task} · id ${sent.message.id}`;
     },
     reporterAnswers: (home, task, after) => {
       const messages = strictTaskFacts(home, task).messages;
-      const question = messages.find((message) => message.id === after
-        && message.type === 'question' && message.sender === addrDir('user')
-        && message.recipients.includes(addrDir(ORCHESTRATOR)));
+      const question = messages.find(
+        (message) =>
+          message.id === after &&
+          message.type === 'question' &&
+          message.sender === addrDir('user') &&
+          message.recipients.includes(addrDir(ORCHESTRATOR)),
+      );
       if (!question) throw new Error(`promptobus_ask: ${after} is not a user question in task ${task}`);
-      const answers = messages.filter((message) => message.id > after && message.type === 'answer'
-        && message.sender === addrDir(ORCHESTRATOR)
-        && message.recipients.includes(addrDir('user')));
+      const answers = messages.filter(
+        (message) =>
+          message.id > after &&
+          message.type === 'answer' &&
+          message.sender === addrDir(ORCHESTRATOR) &&
+          message.recipients.includes(addrDir('user')),
+      );
       if (!answers.length) return `no answer after ${after} yet · task ${task}`;
-      return answers.map((message) => `answer from orchestrator · message ${message.id} · task ${task}\n`
-        + journalMessageBody(home, task, message.id, 'answer')).join('\n\n');
+      return answers
+        .map(
+          (message) =>
+            `answer from orchestrator · message ${message.id} · task ${task}\n` +
+            journalMessageBody(home, task, message.id, 'answer'),
+        )
+        .join('\n\n');
     },
     contactsLine: (home, task, addr) => contactsLine(home, task, addr, registry),
     resolveTaskId: (home, declared, session) => busService.resolveTaskId(home, declared, session, hints),
@@ -189,11 +243,25 @@ function busServer(host: PromptobusHost, env: NodeJS.ProcessEnv, cwd: string) {
 
 export function busConnection(host: PromptobusHost, env: NodeJS.ProcessEnv, cwd: string) {
   const connection = withIdentityEnvironment(env, () => busServer(host, env, cwd).connect());
-  return { handle: (message: Parameters<typeof connection.handle>[0]) =>
-    withIdentityEnvironment(env, () => connection.handle(message)) };
+  return {
+    handle: (message: Parameters<typeof connection.handle>[0]) =>
+      withIdentityEnvironment(env, () => connection.handle(message)),
+  };
 }
 
-export async function serve({ host, env = process.env, cwd = process.cwd(), input = process.stdin, output = process.stdout }: { host?: PromptobusHost | null; env?: NodeJS.ProcessEnv; cwd?: string; input?: GuardInput; output?: McpOutput } = {}) {
+export async function serve({
+  host,
+  env = process.env,
+  cwd = process.cwd(),
+  input = process.stdin,
+  output = process.stdout,
+}: {
+  host?: PromptobusHost | null;
+  env?: NodeJS.ProcessEnv;
+  cwd?: string;
+  input?: GuardInput;
+  output?: McpOutput;
+} = {}) {
   if (host == null) throw new Error('serve: host is required');
   await withIdentityEnvironment(env, () => busServer(host, env, cwd).serve({ input: input as McpInput, output }));
 }

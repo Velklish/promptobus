@@ -7,8 +7,11 @@ export function messageKey(message) {
 }
 
 export function unseenResult(messages, seen, sender = () => true) {
-  return (messages ?? []).find((message) => message?.type === 'result'
-    && sender(message) && !seen.has(messageKey(message))) ?? null;
+  return (
+    (messages ?? []).find(
+      (message) => message?.type === 'result' && sender(message) && !seen.has(messageKey(message)),
+    ) ?? null
+  );
 }
 
 export function reportMentionsDiff(body, diffPath) {

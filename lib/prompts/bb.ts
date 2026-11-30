@@ -1,41 +1,71 @@
 import { APPROVER, ORCHESTRATOR, REVIEWER, WORKER } from '../../dist/registry.js';
 import { GATE_LINE_COUNTS, GATE_LINE_VERIFICATION, RESULT_BODY_MAX } from '../handoff.js';
 import {
-  renderApproverInstructions, renderOrchestratorInstructions,
-  renderReviewerInstructions, renderReviewProcedure, renderWorkerInstructions, reporterAnswerStyle,
+  renderApproverInstructions,
+  renderOrchestratorInstructions,
+  renderReviewerInstructions,
+  renderReviewProcedure,
+  renderWorkerInstructions,
+  reporterAnswerStyle,
 } from './roles.js';
 
 import type { ParticipantTools } from './roles.js';
 
-export type BbInstructionRole = typeof WORKER | typeof REVIEWER | typeof APPROVER | typeof ORCHESTRATOR | 'teamlead' | 'reporter';
+export type BbInstructionRole =
+  | typeof WORKER
+  | typeof REVIEWER
+  | typeof APPROVER
+  | typeof ORCHESTRATOR
+  | 'teamlead'
+  | 'reporter';
 interface BbInstructionContext {
-  taskId: string; address: string; environmentId: string; workspace: string; assignment: string;
+  taskId: string;
+  address: string;
+  environmentId: string;
+  workspace: string;
+  assignment: string;
   tools: Readonly<Record<string, string>>;
   snapshot?: { head: string; base: string; dirty: boolean; diffPath: string };
-  gateRecords?: readonly string[]; launchContext?: unknown;
+  gateRecords?: readonly string[];
+  launchContext?: unknown;
   commandAdmission?: { format: 'promptobus-bb-command-admission-v1'; role: BbInstructionRole };
-  evidenceManifest?: unknown; bridgeCheck?: string;
+  evidenceManifest?: unknown;
+  bridgeCheck?: string;
 }
 interface BbInstructionDelivery {
-  configuration: { tools: string[]; skills: string[]; instructions: string }; initialPrompt: string;
+  configuration: { tools: string[]; skills: string[]; instructions: string };
+  initialPrompt: string;
 }
 
 export const BB_ROLE_SKILLS: Readonly<Record<BbInstructionRole, string>> = Object.freeze({
-  [WORKER]: 'promptobus-worker', [REVIEWER]: 'promptobus-reviewer', [APPROVER]: 'promptobus-approver',
-  teamlead: 'promptobus-teamlead', reporter: 'promptobus-reporter', [ORCHESTRATOR]: 'promptobus-orchestrator',
+  [WORKER]: 'promptobus-worker',
+  [REVIEWER]: 'promptobus-reviewer',
+  [APPROVER]: 'promptobus-approver',
+  teamlead: 'promptobus-teamlead',
+  reporter: 'promptobus-reporter',
+  [ORCHESTRATOR]: 'promptobus-orchestrator',
 });
 
-const tools = Object.freeze(Object.fromEntries([
-  'promptobus_send', 'promptobus_mailbox', 'promptobus_task', 'promptobus_artifact',
-].map(name => [name, `[${name} binding from initial context]`]))) as Readonly<ParticipantTools & { promptobus_artifact: string }>;
+const tools = Object.freeze(
+  Object.fromEntries(
+    ['promptobus_send', 'promptobus_mailbox', 'promptobus_task', 'promptobus_artifact'].map((name) => [
+      name,
+      `[${name} binding from initial context]`,
+    ]),
+  ),
+) as Readonly<ParticipantTools & { promptobus_artifact: string }>;
 const mailbox = `Call ${tools.promptobus_mailbox} with {"mode":"read"} to take unread messages and use the bodies in the reply. With {"mode":"peek"}, the same unread bodies are returned without marking them read.`;
 const sendExample = (type: string, body: string) => JSON.stringify({ to: ['orchestrator'], type, body });
 const common = {
-  mailbox, sendExample, receivedBodies: 'then read the returned bodies', answerArrival: 'Read the answer from your mailbox.',
+  mailbox,
+  sendExample,
+  receivedBodies: 'then read the returned bodies',
+  answerArrival: 'Read the answer from your mailbox.',
   tools,
   memory: 'Use only the memory reads explicitly supplied by the runtime; do not publish facts from this role.',
   contacts: 'Read the authenticated task contacts before sending. No contact is created by reading this skill.',
-  lease: 'Take a lease for a named resource conflict, publication or controlled measurement only through the operation supplied in the task context.',
+  lease:
+    'Take a lease for a named resource conflict, publication or controlled measurement only through the operation supplied in the task context.',
   communication: 'the authenticated native BB tools named in the initial context',
   repositorySkills: 'Read the repository rules and skills named in the initial context.',
   dependencies: 'Use the supplied repository preparation instructions; do not assume a package manager.',
@@ -77,7 +107,8 @@ Sent Hold and SDK send responses of sent or queued are not acknowledgments that 
 For an idle paused participant with an active unchanged grant and no intentional Stop or pending user protection, a canonical answer ID is only sent evidence. Inspect recovery state, use normal \`bb promptobus participant resume --task TASK --participant PARTICIPANT\`, then check pending sequence/epoch, canonical mailbox consumption and fresh substantive status naming the answer and applied scope within the existing bounded delivery budget. Require the result after the current assignment boundary. Preserve intentional Stop, ended tokens and pending user interactions; an ended grant needs a fresh bounded phase. Missing acknowledgment after that bounded attempt stays blocked, without clearing all pauses or repeating diagnostic turns.
 
 A changed precondition during a running batch takes effect only after acknowledged application. If continuation under the old conditions is unacceptable, use verified official stop/pause. Preserve measured commands and receipt limitations; never claim cached quota was fresh or infer call overlap from commit timestamps. Do not repeat unchanged mandatory suites solely for late Hold delivery without demonstrated interference or an incomplete required receipt.`;
-const evidenceProfile = 'BB evidence travels as UTF-8 opaque `.txt` attachments. Preserve the authenticated participant id from the runtime binding in `by`, including independent ids; do not invent a colon-address alias or substitute the orchestrator for the actor. Attachment acceptance is not schema validation: BB does not apply the native gate/handover schemas to these payloads and does not certify their truth.';
+const evidenceProfile =
+  'BB evidence travels as UTF-8 opaque `.txt` attachments. Preserve the authenticated participant id from the runtime binding in `by`, including independent ids; do not invent a colon-address alias or substitute the orchestrator for the actor. Attachment acceptance is not schema validation: BB does not apply the native gate/handover schemas to these payloads and does not certify their truth.';
 const evidencePreparation = `## Current review evidence
 
 Supply this recipe, the exact input contract and owned paths before the first relevant mechanical check. Record the checked launcher itself through the same immutable generation: \`node <generation>/commands/record-command.js --output /owned/terminal --by ACTOR -- node <generation>/commands/command-runner.js --admission /owned/input.json --output /owned/run --by ACTOR -- EXEC ARGS\`. Run the outer recorder from the exact granted command cwd, using the native execution tool's workdir; both original receipts must retain that cwd and source. Await its return and retain both original receipts and all stdout/stderr, including denial and finalization errors. An inner receipt with \`complete: true\` alone does not prove launcher finalization. The outer receipt is verification evidence, not another gate; bind it and the exact admission input to the admitted command.
@@ -85,7 +116,8 @@ Supply this recipe, the exact input contract and owned paths before the first re
 After originals are finalized, run \`node <generation>/commands/evidence-prepare.js --input /owned/evidence.json --stage /owned/staged\`, upload each staged plan path through the existing \`bb promptobus evidence upload\`, then run \`node <generation>/commands/evidence-prepare.js --input /owned/evidence.json --uploads /owned/uploads.json\`. Keep upload result parts in their returned order and use actual IDs, bytes and hashes. The constructor does not run commands or suites. It refuses incomplete originals; never invent receipts, PASS, notRun executions or upload IDs, and never repeat an unchanged suite to repair evidence formatting.
 
 Current \`artifacts/commands\` retain exact current source/base, producer/relayer, receipt/raw and required-gate checks. Optional \`support\` keeps an immutable multipart history index and explicitly required prior findings and failures, with their original source/base/producer, raw bytes and hashes. Retain indexed originals for on-demand reads; unrelated historical read/status payloads are not mandatory replay. Selected history contributes zero current gates. Selection is an owner/reviewer decision, never inferred from filenames or the latest success. Include exact source/base, changed paths, bounded read roots, the complete current manifest and required history in the initial assignment; assembly does not replace source/diff reads. A same-reviewer closure keeps exact changed paths and relevant prior findings. Preserve owner declaration hash, token/phase freshness, independent review and current acceptance. A changed selection needs a matching exact owner declaration where required. Do not claim cross-pin compatibility, O(current) total I/O, caching or savings from compactness. See the BB integration's compact evidence recipe and protocol for the input schema and example.`;
-const verdictNames = 'Keep complete raw output authoritative. Preserve exact test names, order and repeated occurrences; keep parentheses, punctuation, Unicode and internal spacing. Remove only the terminal numeric duration from a supported verdict line, including when the name itself contains duration-like parentheses. Keep lint and other gate status separate from test names. Compare inventory counts and multiplicities with the complete raw test scope; missing raw, unsupported formats and approximate inventories are explicitly incomplete, never invented PASS or skip entries. The checkout-only reference helper `scripts/bb-evidence-verdict-names.mjs` delegates to `extractNodeTestVerdictNames(raw)` exported by `promptobus/bb-host`, for one flat passing Node spec scope with one complete footer. It does not support nested or concatenated scopes, custom verdict printers, other reporters, failed or skipped output; it cannot certify gates. See `docs/reference/04-protocol.md#bb-evidence-attachments`; manual lossless opaque UTF-8 evidence with retained raw output remains valid. Unsupported complete scope certification is not invented.';
+const verdictNames =
+  'Keep complete raw output authoritative. Preserve exact test names, order and repeated occurrences; keep parentheses, punctuation, Unicode and internal spacing. Remove only the terminal numeric duration from a supported verdict line, including when the name itself contains duration-like parentheses. Keep lint and other gate status separate from test names. Compare inventory counts and multiplicities with the complete raw test scope; missing raw, unsupported formats and approximate inventories are explicitly incomplete, never invented PASS or skip entries. The checkout-only reference helper `scripts/bb-evidence-verdict-names.mjs` delegates to `extractNodeTestVerdictNames(raw)` exported by `promptobus/bb-host`, for one flat passing Node spec scope with one complete footer. It does not support nested or concatenated scopes, custom verdict printers, other reporters, failed or skipped output; it cannot certify gates. See `docs/reference/04-protocol.md#bb-evidence-attachments`; manual lossless opaque UTF-8 evidence with retained raw output remains valid. Unsupported complete scope certification is not invented.';
 const artifactDelivery = `Send an attachment through ${tools.promptobus_send} with {"to":["orchestrator"],"type":"artifact","body":"Gate evidence","artifact":{"filename":"gates.txt","content":"exact UTF-8 evidence"}}. Supply the actual evidence as content and a .txt filename. Read the landed filename from the immediate reply to your own send and cite that returned name in the result; do not infer it from a local path or another participant's reply.`;
 const gateEvidence = `Attach gate evidence before the result, with one entry per command actually run: the exact command, \`exit\`, printed counts, full HEAD sha in \`tree\`, tracked-file \`dirty\` state, timestamp and authenticated actor in \`by\`. Keep raw output, including failing assertions. A command not run has no fabricated execution entry; name it and its reason as not run. ${GATE_LINE_COUNTS} ${GATE_LINE_VERIFICATION}`;
 const evidenceOverflow = `The whole result body is at most ${RESULT_BODY_MAX} characters. Attach overflow before the result and cite its landed filename. Keep gate and handover evidence in separate .txt attachments, with their landed names in the **Gate** line. A filename and successful attachment do not prove a check ran; only an authorized re-run on the same sha can verify the claim.`;
@@ -140,28 +172,50 @@ export function renderBbInstructionSkill(role: BbInstructionRole): string {
   let body;
   switch (role) {
     case WORKER:
-      body = renderWorkerInstructions({ brief, rules, bindings: {
-        ...common, preamble: 'You implement the assignment within the owned BB environment supplied in initial context.',
-        workspace: 'Read and edit only the owned repository roots supplied in initial context.',
-        orchestrator: 'the registered task coordinator',
-        answerDelivery: 'The declared BB continuation route delivers the answer to this participant.',
-        reviewDelivery: 'they arrive through the same declared continuation route',
-        branchDelivery: 'Use only the assigned environment and branch. Report an explicitly authorized branch change before handing off; never infer a branch or environment from a participant name.',
-        artifactDelivery,
-        evidenceInstructions: [evidenceProfile, verdictNames, evidenceOverflow, gateEvidence, handoverEvidence].join('\n\n'),
-        operationalRules: '',
-      } });
+      body = renderWorkerInstructions({
+        brief,
+        rules,
+        bindings: {
+          ...common,
+          preamble: 'You implement the assignment within the owned BB environment supplied in initial context.',
+          workspace: 'Read and edit only the owned repository roots supplied in initial context.',
+          orchestrator: 'the registered task coordinator',
+          answerDelivery: 'The declared BB continuation route delivers the answer to this participant.',
+          reviewDelivery: 'they arrive through the same declared continuation route',
+          branchDelivery:
+            'Use only the assigned environment and branch. Report an explicitly authorized branch change before handing off; never infer a branch or environment from a participant name.',
+          artifactDelivery,
+          evidenceInstructions: [evidenceProfile, verdictNames, evidenceOverflow, gateEvidence, handoverEvidence].join(
+            '\n\n',
+          ),
+          operationalRules: '',
+        },
+      });
       break;
     case REVIEWER:
-      body = renderReviewerInstructions({ taskId: '[task id]', nsPath: '[repository]', repoDir: '[declared review root]',
-        address: '[review participant address]', stepName: '[review step]', rules,
-        reviewSubject: '[immutable diff, snapshot HEAD/base, tree state, attachments and gate/handover records supplied in initial context or a declared artifact]',
-        instructionsSection: 'Use pb_review_read_file, pb_review_read_files, pb_review_list_files and pb_review_search_text for TASK.md, AGENTS.md and source files within the supplied owned review workspace. Use promptobus_host_context only for selected Host rules, skills and exact declared resources. Read required file content completely through bounded ranges. Shell execution and edits remain forbidden.\n\n', procedureText: renderReviewProcedure(null, {} as Parameters<typeof renderReviewProcedure>[1]),
-        bindings: { ...common, mcpBoundary: 'Only declared bounded read tools are available.',
-          externalReads: 'Canonical external tools remain unavailable until the runtime explicitly classifies and delivers them. Read only the declared review roots and evidence.',
-          reviewerCommands: { isolation: 'Shell execution and edits are forbidden. Use declared bounded file reads.',
-            procedureSkip: 'a build, test, analyzer or unavailable tool', record: 'you run no mechanical checks',
-            gate: 'not run, because a reviewer runs no gates or mechanical checks' },
+      body = renderReviewerInstructions({
+        taskId: '[task id]',
+        nsPath: '[repository]',
+        repoDir: '[declared review root]',
+        address: '[review participant address]',
+        stepName: '[review step]',
+        rules,
+        reviewSubject:
+          '[immutable diff, snapshot HEAD/base, tree state, attachments and gate/handover records supplied in initial context or a declared artifact]',
+        instructionsSection:
+          'Use pb_review_read_file, pb_review_read_files, pb_review_list_files and pb_review_search_text for TASK.md, AGENTS.md and source files within the supplied owned review workspace. Use promptobus_host_context only for selected Host rules, skills and exact declared resources. Read required file content completely through bounded ranges. Shell execution and edits remain forbidden.\n\n',
+        procedureText: renderReviewProcedure(null, {} as Parameters<typeof renderReviewProcedure>[1]),
+        bindings: {
+          ...common,
+          mcpBoundary: 'Only declared bounded read tools are available.',
+          externalReads:
+            'Canonical external tools remain unavailable until the runtime explicitly classifies and delivers them. Read only the declared review roots and evidence.',
+          reviewerCommands: {
+            isolation: 'Shell execution and edits are forbidden. Use declared bounded file reads.',
+            procedureSkip: 'a build, test, analyzer or unavailable tool',
+            record: 'you run no mechanical checks',
+            gate: 'not run, because a reviewer runs no gates or mechanical checks',
+          },
           reportInstructions: reviewerReport,
           reportSend: `Finished the review — deliver every numbered status part through ${tools.promptobus_send}, then the single terminal result and release, following the bounded hand-off form above.`,
           evidenceInstructions: `- ${evidenceProfile}
@@ -169,20 +223,36 @@ export function renderBbInstructionSkill(role: BbInstructionRole): string {
 - Read all required current evidence and explicitly required prior findings and failures in \`support\`; verify their declared original source/base/producer and hashes. Historical evidence contributes zero current gates. Unselected indexed history remains available on demand; do not demand unrelated historical payloads as mandatory replay. Keep exact owner declaration, source/token freshness and independent review boundaries.
 - Read the landed gate and handover .txt evidence named in the supplied review subject. Compare \`by\` with the authenticated actor and \`tree\` with the supplied HEAD, and read the disclosed \`dirty\` state and \`exit\` code. The same sha with dirty false and exit 0 is a claim about that commit only. A different sha, dirty tree, non-zero exit or absent evidence must be named in the report, not counted as passing evidence. You run no mechanical checks and cannot prove an author's run happened by reading an attachment. ${GATE_LINE_COUNTS} ${GATE_LINE_VERIFICATION}
 - Read all five pre-handover checks: verdict-name differences, committed mutation probe, tree state at both ends, environmental-red comparisons against base, and gates not run. Missing checks and \`notRun\` checks are not passes. A performed probe carries \`coverage.establishes\` and \`coverage.doesNotEstablish\`. Name a performed probe that lacks them. Do not read \`reddened\` as proof of what \`doesNotEstablish\` names. \`notRun\` is not that boundary. Judge the supplied evidence and disclose those limits; do not require a native-schema record or invent a validation result.`,
-          close: 'BB owns session closure and Stop.', operationalRules: '',
+          close: 'BB owns session closure and Stop.',
+          operationalRules: '',
         },
       });
       break;
     case APPROVER:
-      body = renderApproverInstructions({ taskId: '[task id]', nsPath: '[repository]', address: '[acceptance participant address]', stepName: '[acceptance step]',
+      body = renderApproverInstructions({
+        taskId: '[task id]',
+        nsPath: '[repository]',
+        address: '[acceptance participant address]',
+        stepName: '[acceptance step]',
         reviewAddr: '[preceding participant address]',
-        rules, brief, instructionsSection: '', bindings: { ...common,
+        rules,
+        brief,
+        instructionsSection: '',
+        bindings: {
+          ...common,
           workspace: 'Use the owned acceptance environment and publication target supplied in initial context.',
           workerContext: 'The registered worker is a predecessor, not a direct recipient.',
-          workerContact: "Route all messages, including questions for the worker, through the task orchestrator.",
-          acceptance: 'Perform the repository acceptance procedure and required gates in that environment. Publish only with the supplied authorized operation and its lease. If the target moved, reconcile in the acceptance environment, rerun the required checks and retry; do not edit a shared target directly.',
-          evidenceInstructions: [evidenceProfile, verdictNames, artifactDelivery, evidenceOverflow, gateEvidence,
-            "Read the worker's gate and handover evidence against the commit you accept, including all five checks and every notRun reason. You may cite another participant's landed filename, but record your own authorized gate executions with your own authenticated id. Missing, stale, dirty or failing evidence is not a pass; disclose it and follow the assigned acceptance procedure."].join('\n\n'),
+          workerContact: 'Route all messages, including questions for the worker, through the task orchestrator.',
+          acceptance:
+            'Perform the repository acceptance procedure and required gates in that environment. Publish only with the supplied authorized operation and its lease. If the target moved, reconcile in the acceptance environment, rerun the required checks and retry; do not edit a shared target directly.',
+          evidenceInstructions: [
+            evidenceProfile,
+            verdictNames,
+            artifactDelivery,
+            evidenceOverflow,
+            gateEvidence,
+            "Read the worker's gate and handover evidence against the commit you accept, including all five checks and every notRun reason. You may cite another participant's landed filename, but record your own authorized gate executions with your own authenticated id. Missing, stale, dirty or failing evidence is not a pass; disclose it and follow the assigned acceptance procedure.",
+          ].join('\n\n'),
         },
       });
       break;
@@ -197,10 +267,19 @@ List the rule paths you read in your first status. Report progress with ${tools.
 Cite the source message or artifact when available and distinguish a participant result from acceptance. ${reporterAnswerStyle} The mailbox is not the whole journal and task status is not live session health. If these records do not answer the question, say what is missing and ask the person here. There is no stock bus question or answer lookup, root-tree digest or history replay. Do not send bus messages, write files or run commands.`;
       break;
     case ORCHESTRATOR:
-      body = renderOrchestratorInstructions({ rules, brief, bindings: { tools, mailbox, contactFields: 'the current participant ids and roles',
-        preamble: 'You coordinate this task through its authenticated BB participants. Follow the supplied owner approval boundaries and read the rule paths below.',
-        delivery: 'The declared BB activation route delivers mail to this participant;', operationalRules: '',
-      } });
+      body = renderOrchestratorInstructions({
+        rules,
+        brief,
+        bindings: {
+          tools,
+          mailbox,
+          contactFields: 'the current participant ids and roles',
+          preamble:
+            'You coordinate this task through its authenticated BB participants. Follow the supplied owner approval boundaries and read the rule paths below.',
+          delivery: 'The declared BB activation route delivers mail to this participant;',
+          operationalRules: '',
+        },
+      });
       break;
   }
   if (([WORKER, APPROVER, ORCHESTRATOR] as BbInstructionRole[]).includes(role)) {
@@ -210,11 +289,18 @@ Cite the source message or artifact when available and distinguish a participant
   return preface + body;
 }
 
-export function createBbInstructionDelivery(role: BbInstructionRole, context: BbInstructionContext): BbInstructionDelivery {
+export function createBbInstructionDelivery(
+  role: BbInstructionRole,
+  context: BbInstructionContext,
+): BbInstructionDelivery {
   const skill = BB_ROLE_SKILLS[role];
   if (!Object.hasOwn(BB_ROLE_SKILLS, role)) throw new TypeError(`Unknown instruction role: ${role}`);
   return {
-    configuration: { tools: [], skills: [skill], instructions: `Follow ${skill}. Task, tool, environment, snapshot and gate bindings are supplied in the initial prompt or its declared artifacts; this selection grants no participant rights.` },
+    configuration: {
+      tools: [],
+      skills: [skill],
+      instructions: `Follow ${skill}. Task, tool, environment, snapshot and gate bindings are supplied in the initial prompt or its declared artifacts; this selection grants no participant rights.`,
+    },
     initialPrompt: `## Runtime task context\n\n${JSON.stringify(context, null, 2)}`,
   };
 }

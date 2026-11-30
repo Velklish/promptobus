@@ -22,8 +22,15 @@
 import './home.mjs';
 import assert from 'node:assert/strict';
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync,
-  unlinkSync, writeFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -40,9 +47,12 @@ process.on('exit', () => rmSync(SB, { recursive: true, force: true }));
 // adapter's business: there is no adapter here, and the suite plays it. The
 // example policy ("a worker must not write to a worker") lives in the CLI and
 // is checked there.
-const engineAt = (home, faults) => store.openEngine({
-  home, policy: () => ({ allow: true }), ...(faults ? { faults } : {}),
-});
+const engineAt = (home, faults) =>
+  store.openEngine({
+    home,
+    policy: () => ({ allow: true }),
+    ...(faults ? { faults } : {}),
+  });
 
 // A participant record as the adapter lays it: id is the mailbox-directory
 // name, address is the `metadata` field by which a participant is named to a
@@ -74,8 +84,11 @@ function thrown(fn) {
 // --- bus dictionary: addresses and task identity ------------------------------
 
 test('address: orchestrator and all three participant roles are valid', () => {
-  assert.ok(['orchestrator', 'worker:orders-api', 'reviewer:orders-api', 'approver:orders-api']
-    .every((address) => store.isAddress(address)));
+  assert.ok(
+    ['orchestrator', 'worker:orders-api', 'reviewer:orders-api', 'approver:orders-api'].every((address) =>
+      store.isAddress(address),
+    ),
+  );
 });
 
 test('address: a stranger is rejected', () => {
@@ -120,10 +133,18 @@ test('address with no slug: the participant file name is not assembled, the refu
 // stand-in clock splits the two zones independently of the test machine TZ: on
 // a UTC machine a real Date would have hidden the former implementation.
 const UTC_CLOCK = {
-  getUTCFullYear: () => 2026, getUTCMonth: () => 7, getUTCDate: () => 31,
-  getUTCHours: () => 11, getUTCMinutes: () => 6, getUTCSeconds: () => 52,
-  getFullYear: () => 1999, getMonth: () => 0, getDate: () => 1,
-  getHours: () => 23, getMinutes: () => 59, getSeconds: () => 58,
+  getUTCFullYear: () => 2026,
+  getUTCMonth: () => 7,
+  getUTCDate: () => 31,
+  getUTCHours: () => 11,
+  getUTCMinutes: () => 6,
+  getUTCSeconds: () => 52,
+  getFullYear: () => 1999,
+  getMonth: () => 0,
+  getDate: () => 1,
+  getHours: () => 23,
+  getMinutes: () => 59,
+  getSeconds: () => 58,
 };
 
 test('task id is stamped by UTC, not by local getters', () => {
@@ -150,8 +171,12 @@ test('task id: a path out is rejected', () => {
 // and the check guards that it yields the field its name speaks of.
 test('accessors read adapter fields and stay silent on empty', () => {
   const full = participant('worker:a', {
-    started: '2026-09-03T10:00:00.000Z', repoAbs: '/tmp/repo', dismissed: '2026-09-03T11:00:00.000Z',
-    session: 'bg-1', name: 'Worker: piece (0903-1000)', owner: 'sess-1',
+    started: '2026-09-03T10:00:00.000Z',
+    repoAbs: '/tmp/repo',
+    dismissed: '2026-09-03T11:00:00.000Z',
+    session: 'bg-1',
+    name: 'Worker: piece (0903-1000)',
+    owner: 'sess-1',
   });
   assert.equal(store.addressOf(full), 'worker:a');
   assert.equal(store.startedOf(full), '2026-09-03T10:00:00.000Z');
@@ -161,8 +186,14 @@ test('accessors read adapter fields and stay silent on empty', () => {
   assert.equal(store.nameOf(full), 'Worker: piece (0903-1000)');
   assert.equal(store.ownerOf(full), 'sess-1');
   const bare = participant('worker:b');
-  for (const read of [store.startedOf, store.repoAbsOf, store.dismissedOf, store.sessionOf,
-    store.nameOf, store.ownerOf]) {
+  for (const read of [
+    store.startedOf,
+    store.repoAbsOf,
+    store.dismissedOf,
+    store.sessionOf,
+    store.nameOf,
+    store.ownerOf,
+  ]) {
     assert.equal(read(bare), null);
   }
   assert.equal(store.addressOf(null), null);
@@ -175,12 +206,15 @@ test('task locks: engine and sidecar callers use the same directory', () => {
   const home = path.join(SB, 'lock-parity', '.promptobus');
   const engine = engineAt(home);
   const task = engine.createTask({
-    id: 'lock-parity-t20260912-000000', title: 'lock parity', owner: participant('orchestrator'),
+    id: 'lock-parity-t20260912-000000',
+    title: 'lock parity',
+    owner: participant('orchestrator'),
   });
   const lock = path.join(store.taskDir(home, task.id), '.lock');
-  const seen = () => readdirSync(store.taskDir(home, task.id))
-    .filter((name) => name === '.lock')
-    .map((name) => path.join(store.taskDir(home, task.id), name));
+  const seen = () =>
+    readdirSync(store.taskDir(home, task.id))
+      .filter((name) => name === '.lock')
+      .map((name) => path.join(store.taskDir(home, task.id), name));
   assert.deepEqual(coreStore.withTaskLock(home, task.id, seen), [lock]);
   assert.deepEqual(store.withTaskLock(home, task.id, seen), [lock]);
 });
@@ -189,7 +223,9 @@ test('task journal lock', async (t) => {
   const home = path.join(SB, 'lock', '.promptobus');
   const engine = engineAt(home);
   const heldTask = engine.createTask({
-    id: 't20260827-100004', title: 'held lock', owner: participant('orchestrator'),
+    id: 't20260827-100004',
+    title: 'held lock',
+    owner: participant('orchestrator'),
   });
   const heldLock = path.join(store.taskDir(home, heldTask.id), '.lock');
   const holdLock = (holder) => {
@@ -282,10 +318,13 @@ test('task journal lock', async (t) => {
   // stayed.
   rmSync(heldLock, { recursive: true, force: true });
   holdLock({ pid: 2147483646, session: 'sess-umershaya', since: '2026-08-28T10:00:00.000Z' });
-  await t.test('a dead-process lock is dropped by itself — the write goes through, and the directory does not stay', () => {
-    assert.equal(takeLock(), 'taken');
-    assert.ok(!existsSync(heldLock));
-  });
+  await t.test(
+    'a dead-process lock is dropped by itself — the write goes through, and the directory does not stay',
+    () => {
+      assert.equal(takeLock(), 'taken');
+      assert.ok(!existsSync(heldLock));
+    },
+  );
   // A former-CLI lock holds the bare pid as a string. It is read by the same
   // read: `JSON.parse('999999')` yields a number, not a record, and without
   // the object check such a lock would silently count as unnamed.
@@ -309,11 +348,16 @@ test('task journal lock', async (t) => {
     // `waitMs` and throws. The outcome is checked, not the duration: under
     // load from neighbouring runs the threshold would jitter, the refusal
     // would not.
-    const seen = store.withTaskLock(home, heldTask.id, () => {
-      const outerOwner = ownerFile();
-      const innerOwner = store.withTaskLock(home, heldTask.id, () => ownerFile(), { waitMs: 120 });
-      return { outerOwner, innerOwner, insideExists: existsSync(heldLock) };
-    }, { session: 'sess-vlozhennaya' });
+    const seen = store.withTaskLock(
+      home,
+      heldTask.id,
+      () => {
+        const outerOwner = ownerFile();
+        const innerOwner = store.withTaskLock(home, heldTask.id, () => ownerFile(), { waitMs: 120 });
+        return { outerOwner, innerOwner, insideExists: existsSync(heldLock) };
+      },
+      { session: 'sess-vlozhennaya' },
+    );
     assert.deepEqual(seen.innerOwner, seen.outerOwner, 'the inner call sees the same holder');
     assert.equal(seen.innerOwner.session, 'sess-vlozhennaya', 'the holder is still the outer call');
     assert.equal(seen.insideExists, true);

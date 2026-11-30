@@ -17,7 +17,11 @@ export async function captureRolePrompts() {
   const repo = path.join(root, 'sample');
   mkdirSync(repo);
   const git = (...args) => {
-    const result = spawnSync('git', ['-C', repo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', ...args], { encoding: 'utf8' });
+    const result = spawnSync(
+      'git',
+      ['-C', repo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', ...args],
+      { encoding: 'utf8' },
+    );
     if (result.status !== 0) throw new Error(result.stderr);
   };
   git('init', '-b', 'main');
@@ -35,20 +39,33 @@ export async function captureRolePrompts() {
   const task = 'role-source-t20261008-000001';
   const started = '2026-10-08T00:00:00.000Z';
   bus(home, { cli: host.version }).createTask({
-    id: task, title: 'Role source fixture',
+    id: task,
+    title: 'Role source fixture',
     owner: participantRecord('orchestrator', { harness: 'claude', owner: 'fixture-owner' }),
   });
   for (const address of ['worker:sample', 'reviewer:sample']) {
-    bus(home, { cli: host.version }).assignParticipant(task, participantRecord(address, {
-      harness: 'claude', repo: 'sample', repoAbs: repo, worktree: repo, branch: 'main',
-      started, reviewAssignedAt: started, reviewSubject: repo,
-    }));
+    bus(home, { cli: host.version }).assignParticipant(
+      task,
+      participantRecord(address, {
+        harness: 'claude',
+        repo: 'sample',
+        repoAbs: repo,
+        worktree: repo,
+        branch: 'main',
+        started,
+        reviewAssignedAt: started,
+        reviewSubject: repo,
+      }),
+    );
     sendMessage(home, task, { from: address, to: 'orchestrator', type: 'result', body: 'Fixture result' });
   }
-  const normalize = text => text.replaceAll(root, '<workspace>').replaceAll('\\', '/')
-    .replace(/\b[0-9a-f]{40}\b/g, '<sha>')
-    .replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\b/g, '<timestamp>')
-    .replace(/-t\d{8}-\d{6}/g, '-t<time>');
+  const normalize = (text) =>
+    text
+      .replaceAll(root, '<workspace>')
+      .replaceAll('\\', '/')
+      .replace(/\b[0-9a-f]{40}\b/g, '<sha>')
+      .replace(/\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\b/g, '<timestamp>')
+      .replace(/-t\d{8}-\d{6}/g, '-t<time>');
   const previous = process.env.CLAUDE_CODE_SESSION_ID;
   process.env.CLAUDE_CODE_SESSION_ID = 'fixture-owner';
   try {
@@ -62,7 +79,9 @@ export async function captureRolePrompts() {
           const plan = await prepare();
           prompts[harness][role] = normalize(plan.prompt);
           if (plan.refusal) prompts[harness][`${role}Refusal`] = normalize(plan.refusal);
-        } catch (error) { prompts[harness][`${role}Refusal`] = normalize(error.message); }
+        } catch (error) {
+          prompts[harness][`${role}Refusal`] = normalize(error.message);
+        }
       }
     }
   } finally {

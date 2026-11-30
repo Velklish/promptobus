@@ -6,16 +6,46 @@ import { ok, info, warn, fail, shellQuote } from './util.js';
 import { hostOf } from './host.js';
 import { pipelineOf } from '../dist/pipeline.js';
 import {
-  addrDir, addressesOf, approverHere, artifactsDir, blobsDir, canonicalPath, claimRoute, filesDir,
-  healthFile, messagesDir, ORCHESTRATOR, participantDirs, participantMcpPath, participantOf, participantSessionPath,
-  participantSettingsPath, readTask, resolveTaskId, sameOwnerSession,
-  sessionIdentity, stallsFile, taskDir, taskOwner, wakeFile, wardenLogFile,
+  addrDir,
+  addressesOf,
+  approverHere,
+  artifactsDir,
+  blobsDir,
+  canonicalPath,
+  claimRoute,
+  filesDir,
+  healthFile,
+  messagesDir,
+  ORCHESTRATOR,
+  participantDirs,
+  participantMcpPath,
+  participantOf,
+  participantSessionPath,
+  participantSettingsPath,
+  readTask,
+  resolveTaskId,
+  sameOwnerSession,
+  sessionIdentity,
+  stallsFile,
+  taskDir,
+  taskOwner,
+  wakeFile,
+  wardenLogFile,
   withTaskLockAsync,
 } from './store.js';
 import { inspectWorktree, pruneWorktrees, removeWorktree, worktreeDisposition } from './worktree.js';
 import {
-  blobNamed, EDITS_TREE, harnessOf, listArtifacts, registryOf, roleEntry,
-  sessionRefOf, snapshotSessions, validate, withBlobLock, WRITES_MAIN_TREE,
+  blobNamed,
+  EDITS_TREE,
+  harnessOf,
+  listArtifacts,
+  registryOf,
+  roleEntry,
+  sessionRefOf,
+  snapshotSessions,
+  validate,
+  withBlobLock,
+  WRITES_MAIN_TREE,
 } from '../dist/index.js';
 import { REGISTRY, driverOrLift } from './drivers.js';
 import { participantSession, sessionReportedDead, unknownWhy } from './status.js';
@@ -25,8 +55,15 @@ import { coreRegistry, libDriverFor as driverFor } from './driver-runtime.js';
 import type { LibRegistry } from './driver-runtime.js';
 import type { ArtifactV1, ParticipantV1, PromptobusHost, StepKind, TaskV1 } from '../dist/index.js';
 
-interface ArtifactRemoval extends ArtifactV1 { file: string; blob: string; link: string }
-interface ArtifactPlan { broken: string[]; going: ArtifactRemoval[] }
+interface ArtifactRemoval extends ArtifactV1 {
+  file: string;
+  blob: string;
+  link: string;
+}
+interface ArtifactPlan {
+  broken: string[];
+  going: ArtifactRemoval[];
+}
 
 /** What the piece sweep must never take — the run's telemetry and its mailboxes.
  * [reference/03-cli.md#keptpaths--what-the-piece-sweep-must-never-take](../docs/reference/03-cli.md#keptpaths--what-the-piece-sweep-must-never-take) */
@@ -60,16 +97,17 @@ export function childOf(dir: string, name: unknown) {
   if (typeof name !== 'string' || !name) return null;
   const target = path.join(dir, name);
   const rel = path.relative(dir, target);
-  return rel && !rel.startsWith('..') && !rel.includes(path.sep) && !path.isAbsolute(rel)
-    ? target : null;
+  return rel && !rel.startsWith('..') && !rel.includes(path.sep) && !path.isAbsolute(rel) ? target : null;
 }
 
 // The keep-list as a check and not a comment: a removal aimed inside it throws.
 function takeAway(target: string, kept: readonly string[]) {
   const held = keptBy(target, kept);
   if (held) {
-    throw new Error(`sweep refused to remove ${target}: it lies inside ${held}, `
-      + "which the run's telemetry and mailboxes are read from");
+    throw new Error(
+      `sweep refused to remove ${target}: it lies inside ${held}, ` +
+        "which the run's telemetry and mailboxes are read from",
+    );
   }
   rmSync(target, { recursive: true, force: true });
 }
@@ -93,7 +131,11 @@ function sentArtifacts(home: string, id: string, participantId: string) {
     } catch {
       continue;
     }
-    if ((msg as Record<string, unknown> | null | undefined)?.sender === participantId && typeof (msg as Record<string, unknown>).artifact === 'string') ids.add((msg as { artifact: string }).artifact);
+    if (
+      (msg as Record<string, unknown> | null | undefined)?.sender === participantId &&
+      typeof (msg as Record<string, unknown>).artifact === 'string'
+    )
+      ids.add((msg as { artifact: string }).artifact);
   }
   return ids;
 }
@@ -156,7 +198,13 @@ function inodeOf(file: string) {
  * [reference/03-cli.md#sweepartifacts--the-removals-of-one-piece-under-the-publication-lock](../docs/reference/03-cli.md#sweepartifacts--the-removals-of-one-piece-under-the-publication-lock) */
 export function sweepArtifacts(home: string, id: string, plan: ArtifactPlan, kept: readonly string[]) {
   return withBlobLock(home, id, () => {
-    const swept: { records: number; blobs: number; files: number; unlinked: string[]; busy: string[] } = { records: 0, blobs: 0, files: 0, unlinked: [], busy: [] };
+    const swept: { records: number; blobs: number; files: number; unlinked: string[]; busy: string[] } = {
+      records: 0,
+      blobs: 0,
+      files: 0,
+      unlinked: [],
+      busy: [],
+    };
     const inodes = new Map(plan.going.map((rec) => [rec.sha256, inodeOf(rec.blob)]));
     // Read ONCE, and only after the lock is in hand: no publication can land while it is
     // held, so a record that arrived during the wait is here and the only later change is ours.
@@ -174,7 +222,10 @@ export function sweepArtifacts(home: string, id: string, plan: ArtifactPlan, kep
       swept.records += 1;
       if (!existsSync(rec.blob)) continue;
       // One reading of "nothing names this payload", and it is the engine's own.
-      if (blobNamed(home, id, rec.sha256, live)) { swept.busy.push(rec.filename); continue; }
+      if (blobNamed(home, id, rec.sha256, live)) {
+        swept.busy.push(rec.filename);
+        continue;
+      }
       takeAway(rec.blob, kept);
       swept.blobs += 1;
     }
@@ -201,12 +252,22 @@ function sweepParticipantFiles(home: string, id: string, address: string, kept: 
 }
 
 function treePath(worktree: unknown) {
-  try { return realpathSync(worktree as string); } catch { return path.resolve(worktree as string); }
+  try {
+    return realpathSync(worktree as string);
+  } catch {
+    return path.resolve(worktree as string);
+  }
 }
 
 /** The tree and branch of one piece, on the SAME content measurements `done` uses.
  * [reference/03-cli.md#sweeptree--the-tree-and-branch-of-one-piece](../docs/reference/03-cli.md#sweeptree--the-tree-and-branch-of-one-piece) */
-function sweepTree(p: ParticipantV1, host: PromptobusHost, address: string, kind: StepKind | null | undefined, ownerTrees: unknown[]) {
+function sweepTree(
+  p: ParticipantV1,
+  host: PromptobusHost,
+  address: string,
+  kind: StepKind | null | undefined,
+  ownerTrees: unknown[],
+) {
   if (kind !== EDITS_TREE && kind !== WRITES_MAIN_TREE) return { state: 'none', code: 0 };
   const { worktree, repoAbs } = p.metadata ?? {};
   if (!worktree || !repoAbs) return { state: 'none', code: 0 };
@@ -218,8 +279,10 @@ function sweepTree(p: ParticipantV1, host: PromptobusHost, address: string, kind
   // is not the state "there was no tree": the branch may hold work nobody proved was taken.
   if (!existsSync(worktree as string)) {
     pruneWorktrees(repoAbs as string);
-    warn(`worktree ${worktree} is named by the journal and is not on disk: neither merge `
-      + 'measurement can run, so nothing of this piece is judged taken');
+    warn(
+      `worktree ${worktree} is named by the journal and is not on disk: neither merge ` +
+        'measurement can run, so nothing of this piece is judged taken',
+    );
     info(`orphaned registration pruned in ${repoAbs}; the blobs and files of ${address} stay`);
     return { state: 'vanished', code: 0 };
   }
@@ -236,10 +299,13 @@ function sweepTree(p: ParticipantV1, host: PromptobusHost, address: string, kind
     return { state: 'kept', code: 1 };
   }
   ok(`worktree ${worktree} removed (${reason})${r.branchDeleted ? `, branch ${found.branch} deleted` : ''}`);
-  if (r.branchKept) info(`branch ${r.branchKept} left in place: spawn did not create it — deleting a foreign branch is not our job`);
+  if (r.branchKept)
+    info(`branch ${r.branchKept} left in place: spawn did not create it — deleting a foreign branch is not our job`);
   if (r.branchStuck) {
-    info(`branch ${r.branchStuck} left in place: force deletion failed.`
-      + ` Delete: git -C ${shellQuote(repoAbs as string)} branch -D ${shellQuote(r.branchStuck)}`);
+    info(
+      `branch ${r.branchStuck} left in place: force deletion failed.` +
+        ` Delete: git -C ${shellQuote(repoAbs as string)} branch -D ${shellQuote(r.branchStuck)}`,
+    );
   }
   return { state: 'removed', code: 0 };
 }
@@ -265,25 +331,36 @@ function requireSweeper(host: PromptobusHost, home: string, meta: TaskV1, sessio
     : `this session is ${session}, and the task ${owner ? `mailbox owner is ${owner}` : 'records no mailbox owner'}`;
   // The claim route is for the OWNER whose daemon died, and it is offered only where that
   // is the story: told to a passer-by it would read "the task is yours" about somebody else's.
-  const route = session && owner
-    ? ` ${claimRoute(host.busCommand(['sweep']))}`
-    : ` The owner of this task sweeps it, or the approver it lifted: ${host.busCommand(['status'])} names them.`;
-  fail(`task ${meta.id} («${meta.title}»): a piece is swept by the task mailbox owner or by an approver `
-    + `of this task holding its own recorded session, and the right is proven rather than assumed — ${why}. `
-    + 'The sweep removes a worktree and a branch of one participant, and a foreign hand would cut '
-    + `off live work.${route}`);
+  const route =
+    session && owner
+      ? ` ${claimRoute(host.busCommand(['sweep']))}`
+      : ` The owner of this task sweeps it, or the approver it lifted: ${host.busCommand(['status'])} names them.`;
+  fail(
+    `task ${meta.id} («${meta.title}»): a piece is swept by the task mailbox owner or by an approver ` +
+      `of this task holding its own recorded session, and the right is proven rather than assumed — ${why}. ` +
+      'The sweep removes a worktree and a branch of one participant, and a foreign hand would cut ' +
+      `off live work.${route}`,
+  );
 }
 
 // What a re-lift of this address would change. Read before the lock and again under it:
 // `spawn` replaces the record through that same lock, so a changed field is a new session.
 function liftMark(p: ParticipantV1 | null | undefined) {
-  return JSON.stringify([p?.sessionRef ?? null, p?.metadata?.worktree ?? null,
-    p?.metadata?.repoAbs ?? null, p?.metadata?.started ?? null]);
+  return JSON.stringify([
+    p?.sessionRef ?? null,
+    p?.metadata?.worktree ?? null,
+    p?.metadata?.repoAbs ?? null,
+    p?.metadata?.started ?? null,
+  ]);
 }
 
 /** Clean up after one accepted piece; the task stays active.
  * [reference/03-cli.md#sweep--clean-up-after-one-accepted-piece](../docs/reference/03-cli.md#sweep--clean-up-after-one-accepted-piece) */
-export function sweep(rootOrHost: unknown, { task, address }: { task?: string | null; address?: string } = {}, { registry = REGISTRY }: { registry?: LibRegistry } = {}) {
+export function sweep(
+  rootOrHost: unknown,
+  { task, address }: { task?: string | null; address?: string } = {},
+  { registry = REGISTRY }: { registry?: LibRegistry } = {},
+) {
   const host = hostOf(rootOrHost);
   const home = canonicalPath(host.promptobusHome());
   const id = resolveTaskId(home, task, sessionIdentity(), {
@@ -295,16 +372,20 @@ export function sweep(rootOrHost: unknown, { task, address }: { task?: string | 
   // A closed task has no piece to accept and no run to keep alive, and explicit --task is
   // not a way in. Refused before the right is asked and before any side effect.
   if (meta.status !== 'active') {
-    fail(`task ${id} is closed — a piece is swept mid-run, while the task is still active. What is left `
-      + `of a closed task goes with ${host.busCommand(['done'])}`);
+    fail(
+      `task ${id} is closed — a piece is swept mid-run, while the task is still active. What is left ` +
+        `of a closed task goes with ${host.busCommand(['done'])}`,
+    );
   }
   requireSweeper(host, home, meta, sessionIdentity());
   const known = addressesOf(meta);
   const route = `${host.busCommand(['sweep', '<address>', `--task ${id}`])}. Task participants: ${known.join(', ')}`;
   if (!address) fail(`name the participant address: ${route}`);
   if (address === ORCHESTRATOR) {
-    fail(`${ORCHESTRATOR} has no piece to sweep — it owns the task, and the task is closed by `
-      + `${host.busCommand(['done'])}. Sweep a task participant. ${route}`);
+    fail(
+      `${ORCHESTRATOR} has no piece to sweep — it owns the task, and the task is closed by ` +
+        `${host.busCommand(['done'])}. Sweep a task participant. ${route}`,
+    );
   }
   const p = participantOf(meta, address!);
   if (!p) fail(`task ${id} has no participant "${address}" — nothing to sweep. ${route}`);
@@ -315,48 +396,67 @@ export function sweep(rootOrHost: unknown, { task, address }: { task?: string | 
     // No reference is not a read that may succeed later: only a new lift writes one.
     const next = sessionRefOf(p)
       ? `Repeat it once ${host.busCommand(['status'])} reads the session`
-      : `Repeating will not help: close its session from ${driverAt(p!, registry).phrases.sessions} and remove `
-        + 'its tree by hand, or lift the participant again so its record carries a reference';
-    fail(`participant ${address}: its session state could not be read — ${why}. `
-      + `Nothing was removed: a sweep takes a worktree only from a session known to be dead. ${next}`);
+      : `Repeating will not help: close its session from ${driverAt(p!, registry).phrases.sessions} and remove ` +
+        'its tree by hand, or lift the participant again so its record carries a reference';
+    fail(
+      `participant ${address}: its session state could not be read — ${why}. ` +
+        `Nothing was removed: a sweep takes a worktree only from a session known to be dead. ${next}`,
+    );
   }
   if (state !== 'dead') {
-    fail(`participant ${address} session is still alive — a sweep would `
-      + 'take its worktree from under a running session and its mcp-config from under a live bus. Close it '
-      + `first: ${host.busCommand(['stop', address!, `--task ${id}`])}, or from ${driverAt(p!, registry).phrases.sessions}`);
+    fail(
+      `participant ${address} session is still alive — a sweep would ` +
+        'take its worktree from under a running session and its mcp-config from under a live bus. Close it ' +
+        `first: ${host.busCommand(['stop', address!, `--task ${id}`])}, or from ${driverAt(p!, registry).phrases.sessions}`,
+    );
   }
   // Named before the first removal, as `done` and `stop` name theirs: the sweep is
   // irreversible, and a person must read what is going now rather than what went.
-  info(`sweeping the accepted piece of ${address} in task ${id} — the task stays active and the `
-    + 'other participants are untouched');
+  info(
+    `sweeping the accepted piece of ${address} in task ${id} — the task stays active and the ` +
+      'other participants are untouched',
+  );
   // The destructive stretch runs under the journal lock — `takePiece` says what for.
-  return withTaskLockAsync(home, id, () => takePiece(host, home, id, address!, liftMark(p), registry)).then((outcome) => {
-    if (outcome.refused) fail(outcome.refused);
-    ok(`task ${id} stays active; ${host.busCommand(['status'])} shows who is still in it`);
-    info('telemetry, canonical messages, the warden log, health and the wait sidecars of the run are kept '
-      + `by the sweep — the rows ${host.busCommand(['done'])} writes are read from them`);
-    return outcome.code;
-  });
+  return withTaskLockAsync(home, id, () => takePiece(host, home, id, address!, liftMark(p), registry)).then(
+    (outcome) => {
+      if (outcome.refused) fail(outcome.refused);
+      ok(`task ${id} stays active; ${host.busCommand(['status'])} shows who is still in it`);
+      info(
+        'telemetry, canonical messages, the warden log, health and the wait sidecars of the run are kept ' +
+          `by the sweep — the rows ${host.busCommand(['done'])} writes are read from them`,
+      );
+      return outcome.code;
+    },
+  );
 }
 
 /** The destructive stretch, under the journal lock.
  * [reference/03-cli.md#takepiece--the-destructive-stretch-under-the-journal-lock](../docs/reference/03-cli.md#takepiece--the-destructive-stretch-under-the-journal-lock) */
-async function takePiece(host: PromptobusHost, home: string, id: string, address: string, mark: string, registry: LibRegistry) {
+async function takePiece(
+  host: PromptobusHost,
+  home: string,
+  id: string,
+  address: string,
+  mark: string,
+  registry: LibRegistry,
+) {
   const meta = readTask(home, id);
   const p = participantOf(meta, address!);
   if (!p || liftMark(p) !== mark) {
     return {
       code: 1,
-      refused: `participant ${address} changed between the liveness check and the sweep — it was lifted again, `
-        + 'or its record was rewritten. Nothing was removed; check the session and repeat: '
-        + `${host.busCommand(['sweep', address, `--task ${id}`])}`,
+      refused:
+        `participant ${address} changed between the liveness check and the sweep — it was lifted again, ` +
+        'or its record was rewritten. Nothing was removed; check the session and repeat: ' +
+        `${host.busCommand(['sweep', address, `--task ${id}`])}`,
     };
   }
   if (participantSession(p, snapshotSessions([p!], coreRegistry(registry))) !== 'dead') {
     return {
       code: 1,
-      refused: `participant ${address} has a session again — nothing was removed. Close it first: `
-        + `${host.busCommand(['stop', address!, `--task ${id}`])}`,
+      refused:
+        `participant ${address} has a session again — nothing was removed. Close it first: ` +
+        `${host.busCommand(['stop', address!, `--task ${id}`])}`,
     };
   }
   requireNativeIdle(home, meta, address, { taskLocked: true, sessionDead: sessionReportedDead });
@@ -366,9 +466,10 @@ async function takePiece(host: PromptobusHost, home: string, id: string, address
   if (plan.broken.length) {
     return {
       code: 1,
-      refused: `task ${id} has artifact records this sweep cannot read, and a piece does not leave on a guess: `
-        + `${plan.broken.join('; ')}. Nothing was removed — repair them or move them into `
-        + `${path.join(taskDir(home, id), 'broken', 'artifacts')}, then repeat the sweep`,
+      refused:
+        `task ${id} has artifact records this sweep cannot read, and a piece does not leave on a guess: ` +
+        `${plan.broken.join('; ')}. Nothing was removed — repair them or move them into ` +
+        `${path.join(taskDir(home, id), 'broken', 'artifacts')}, then repeat the sweep`,
     };
   }
   const kept = keptPaths(home, id);
@@ -376,7 +477,8 @@ async function takePiece(host: PromptobusHost, home: string, id: string, address
   const kind = roleEntry(registryOf(host), address.split(':')[0])?.kind;
   const ownerTrees = (meta.participants ?? [])
     .filter((participant) => participant.role === pipeline[0].name)
-    .map((participant) => participant.metadata?.worktree).filter(Boolean);
+    .map((participant) => participant.metadata?.worktree)
+    .filter(Boolean);
   // Harness state can live OUTSIDE the worktree: a Codex reviewer has no worktree at all and
   // still has an isolated home holding a copy of the owner's credentials.
   try {
@@ -387,7 +489,10 @@ async function takePiece(host: PromptobusHost, home: string, id: string, address
       await driver.sweepParticipant?.(p, id);
     }
   } catch (e) {
-    return { code: 1, refused: `could not clear the harness state of participant ${address}: ${(e as Error).message}; participant files retained` };
+    return {
+      code: 1,
+      refused: `could not clear the harness state of participant ${address}: ${(e as Error).message}; participant files retained`,
+    };
   }
   const tree = sweepTree(p, host, address, kind, ownerTrees);
   for (const at of sweepParticipantFiles(home, id, address, kept)) {
@@ -395,4 +500,3 @@ async function takePiece(host: PromptobusHost, home: string, id: string, address
   }
   return { code: tree.code, refused: null };
 }
-

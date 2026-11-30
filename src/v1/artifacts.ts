@@ -2,17 +2,25 @@
 // [reference/04-protocol.md#artifacts-how-a-file-becomes-a-message-attachment](../../docs/reference/04-protocol.md#artifacts-how-a-file-becomes-a-message-attachment)
 import { createHash } from 'node:crypto';
 import {
-  createReadStream, createWriteStream, existsSync, linkSync, mkdirSync, readFileSync, readdirSync,
-  lstatSync, renameSync, rmSync, statSync, writeFileSync,
+  createReadStream,
+  createWriteStream,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  lstatSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { pipeline } from 'node:stream/promises';
 import { writeJsonAtomic } from '../fs/atomic.js';
 import { fail, PromptobusError } from './errors.js';
-import {
-  artifactFile, artifactsDir, blobFile, blobOf, blobRef, blobsDir, brokenArtifactsDir,
-} from './layout.js';
+import { artifactFile, artifactsDir, blobFile, blobOf, blobRef, blobsDir, brokenArtifactsDir } from './layout.js';
 import type { FaultHook } from './messages.js';
 import { FILENAME_RE, SCHEMA_VERSION } from './model.js';
 import type { ArtifactV1 } from './model.js';
@@ -20,9 +28,7 @@ import { requireValid, validate } from './validate.js';
 
 /** Artifact source: a file on disk or a stream. Nothing else — "a string as payload" would invite
  * putting on the bus what already sits in the message body. */
-export type ArtifactSource =
-  | { path: string; filename?: string }
-  | { stream: NodeJS.ReadableStream; filename: string };
+export type ArtifactSource = { path: string; filename?: string } | { stream: NodeJS.ReadableStream; filename: string };
 
 let tmpSeq = 0;
 const NO_FAULT: FaultHook = () => {};
@@ -56,7 +62,11 @@ function inputOf(source: ArtifactSource): NodeJS.ReadableStream {
 
 /** Put the payload into a task blob, returning digest and size. Put in place with `link`: `EEXIST` is
  * dedup, not a refusal. A blob is immutable — a second write would change it for every record. */
-export async function stashBlob(home: string, task: string, source: ArtifactSource): Promise<{ sha256: string; size: number }> {
+export async function stashBlob(
+  home: string,
+  task: string,
+  source: ArtifactSource,
+): Promise<{ sha256: string; size: number }> {
   const dir = blobsDir(home, task);
   mkdirSync(dir, { recursive: true });
   tmpSeq += 1;
@@ -65,14 +75,18 @@ export async function stashBlob(home: string, task: string, source: ArtifactSour
   let size = 0;
   let output: ReturnType<typeof createWriteStream> | undefined;
   try {
-    await pipeline(inputOf(source), async function* count(chunks: AsyncIterable<Buffer | string>) {
-      for await (const chunk of chunks) {
-        const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
-        hash.update(buf);
-        size += buf.length;
-        yield buf;
-      }
-    }, output = createWriteStream(tmp));
+    await pipeline(
+      inputOf(source),
+      async function* count(chunks: AsyncIterable<Buffer | string>) {
+        for await (const chunk of chunks) {
+          const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+          hash.update(buf);
+          size += buf.length;
+          yield buf;
+        }
+      },
+      (output = createWriteStream(tmp)),
+    );
     const sha256 = hash.digest('hex');
     try {
       linkSync(tmp, blobFile(home, task, sha256));
@@ -98,7 +112,8 @@ export async function stashBlob(home: string, task: string, source: ArtifactSour
 /** Putting a file or owned bytes into the task store as an artifact.
  * [reference/04-protocol.md#stashblobsync--the-same-synchronously-from-a-file](../../docs/reference/04-protocol.md#stashblobsync--the-same-synchronously-from-a-file) */
 export function stashBlobSync(home: string, task: string, file: string | Uint8Array): { sha256: string; size: number } {
-  if (!(file instanceof Uint8Array) && (typeof file !== 'string' || !file)) fail('artifact-source', 'artifact path is not named');
+  if (!(file instanceof Uint8Array) && (typeof file !== 'string' || !file))
+    fail('artifact-source', 'artifact path is not named');
   let content: Buffer;
   try {
     content = file instanceof Uint8Array ? Buffer.from(file) : readFileSync(file);
@@ -133,8 +148,10 @@ const LINK_REFUSALS = ['EXDEV', 'ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EACCES', 'EML
 export function linkFailure(e: unknown, target: string): Error {
   const code = (e as NodeJS.ErrnoException).code ?? '';
   if (LINK_REFUSALS.includes(code)) {
-    return new PromptobusError('link-refused',
-      `hard link was not created (${code}): ${target}`, { target, errno: code });
+    return new PromptobusError('link-refused', `hard link was not created (${code}): ${target}`, {
+      target,
+      errno: code,
+    });
   }
   return e as Error;
 }
@@ -177,18 +194,22 @@ export function dirFailure(e: unknown, target: string): Error {
   const errno = (e as NodeJS.ErrnoException).code ?? '';
   if (DIR_BLOCKED.includes(errno)) {
     const when = errno === 'ENOSPC' ? 'the volume has space' : 'the volume is writable again';
-    return new PromptobusError('dir-blocked',
+    return new PromptobusError(
+      'dir-blocked',
       `directory was not created (${errno}) at ${target}. The message is committed; it is delivered once ${when} — do not resend`,
-      { target, errno });
+      { target, errno },
+    );
   }
   if (DIR_OCCUPIED.includes(errno) || DIR_BROKEN_LINK.includes(errno)) {
     const where = occupiedPath(target);
     const lead = DIR_BROKEN_LINK.includes(errno)
       ? `a stray or broken link at ${where} (${errno}): remove or move it`
       : `a file occupies ${where} (${errno}): remove or move that file`;
-    return new PromptobusError('dir-occupied',
+    return new PromptobusError(
+      'dir-occupied',
       `${lead}. The message is committed; it is delivered once the path is clear — do not resend`,
-      { target: where, errno });
+      { target: where, errno },
+    );
   }
   return e as Error;
 }
@@ -218,24 +239,32 @@ export function readArtifact(home: string, task: string, id: string, fault: Faul
       fail('artifact-not-found', `artifact ${id} is not in task ${task}`, { task, artifact: id, file, errno });
     }
     if (typeof errno !== 'string') throw e;
-    fail('artifact-broken', `artifact ${id} metadata could not be read (${errno}): ${(e as Error).message}`,
-      { task, artifact: id, file, errno });
+    fail('artifact-broken', `artifact ${id} metadata could not be read (${errno}): ${(e as Error).message}`, {
+      task,
+      artifact: id,
+      file,
+      errno,
+    });
   }
   let meta: unknown;
   try {
     meta = JSON.parse(raw);
   } catch (e) {
     isolateArtifact(home, task, `${id}.json`);
-    fail('schema-invalid', `artifact ${id} metadata did not parse (${(e as Error).message}) — set aside in broken`,
-      { task, artifact: id });
+    fail('schema-invalid', `artifact ${id} metadata did not parse (${(e as Error).message}) — set aside in broken`, {
+      task,
+      artifact: id,
+    });
   }
   const verdict = validate('artifact', meta);
   if (!verdict.ok) {
     // A record from the future does not go to `broken`: it is not corrupt, there is just nothing to read it with.
     if (verdict.code !== 'schema-version-unsupported') isolateArtifact(home, task, `${id}.json`);
-    fail(verdict.code ?? 'schema-invalid',
+    fail(
+      verdict.code ?? 'schema-invalid',
       `artifact ${id} metadata does not match the schema: ${verdict.at} ${verdict.note}`,
-      { task, artifact: id, at: verdict.at });
+      { task, artifact: id, at: verdict.at },
+    );
   }
   return meta as ArtifactV1;
 }
@@ -262,23 +291,37 @@ export function readBlob(home: string, task: string, meta: ArtifactV1, fault: Fa
   } catch (e) {
     const errno = (e as NodeJS.ErrnoException).code;
     if (errno === 'ENOENT') {
-      fail('artifact-not-found', `blob ${meta.sha256} is not in task ${task}`,
-        { task, artifact: meta.id, sha256: meta.sha256, file, errno });
+      fail('artifact-not-found', `blob ${meta.sha256} is not in task ${task}`, {
+        task,
+        artifact: meta.id,
+        sha256: meta.sha256,
+        file,
+        errno,
+      });
     }
     if (typeof errno !== 'string') throw e;
-    fail('artifact-broken', `blob ${meta.sha256} could not be read (${errno}): ${(e as Error).message}`,
-      { task, artifact: meta.id, sha256: meta.sha256, file, errno });
+    fail('artifact-broken', `blob ${meta.sha256} could not be read (${errno}): ${(e as Error).message}`, {
+      task,
+      artifact: meta.id,
+      sha256: meta.sha256,
+      file,
+      errno,
+    });
   }
   const actual = createHash('sha256').update(content).digest('hex');
   if (actual !== meta.sha256) {
-    fail('artifact-integrity',
+    fail(
+      'artifact-integrity',
       `artifact ${meta.id} blob does not match the digest: declared ${meta.sha256}, computed ${actual}`,
-      { task, artifact: meta.id, declared: meta.sha256, actual });
+      { task, artifact: meta.id, declared: meta.sha256, actual },
+    );
   }
   if (content.length !== meta.size) {
-    fail('artifact-integrity',
+    fail(
+      'artifact-integrity',
       `artifact ${meta.id} size does not match: declared ${meta.size}, on disk ${content.length}`,
-      { task, artifact: meta.id, declared: meta.size, actual: content.length });
+      { task, artifact: meta.id, declared: meta.size, actual: content.length },
+    );
   }
   return content;
 }
@@ -320,8 +363,12 @@ export function orphanBlobs(home: string, task: string): string[] {
 
 /** Whether anything still names this payload — one answer, for the sweep and for `prune`.
  * [reference/04-protocol.md#store-layout](../../docs/reference/04-protocol.md#store-layout) */
-export function blobNamed(home: string, task: string, sha256: string,
-  records: readonly ArtifactV1[] = listArtifacts(home, task).artifacts): boolean {
+export function blobNamed(
+  home: string,
+  task: string,
+  sha256: string,
+  records: readonly ArtifactV1[] = listArtifacts(home, task).artifacts,
+): boolean {
   // The snapshot is the caller's: whoever holds the publication lock reads it once under
   // the lock, and a listing reads it once for every blob it judges.
   if (records.some((a) => a.sha256 === sha256)) return true;

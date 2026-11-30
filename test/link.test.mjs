@@ -32,11 +32,16 @@ function fixture() {
   const b = 'beta-t20260926-120000';
   store.createTask(home, { id: a, title: 'alpha', owner: 'owner-a', adapter: { slug: 'alpha' } });
   store.createTask(home, { id: b, title: 'beta', owner: 'owner-b', adapter: { slug: 'beta' } });
-  const call = (session, argv) => runPromptobus(argv, {
-    host, cwd: root, env: {
-      PROMPTOBUS_HOME: home, PROMPTOBUS_WARDEN: 'off', CLAUDE_CODE_SESSION_ID: session,
-    },
-  });
+  const call = (session, argv) =>
+    runPromptobus(argv, {
+      host,
+      cwd: root,
+      env: {
+        PROMPTOBUS_HOME: home,
+        PROMPTOBUS_WARDEN: 'off',
+        CLAUDE_CODE_SESSION_ID: session,
+      },
+    });
   const run = (session, argv) => capture(() => call(session, argv));
   const refuse = (session, argv) => expectFail(() => call(session, argv));
   const journals = (taskId) => {
@@ -55,7 +60,16 @@ test('peer records bind to the other root owner session', () => {
 
 test('link delivers a peer question into the other root and unlink keeps both journals', async () => {
   const { home, host, a, b, run, refuse, journals } = fixture();
-  const before = await refuse('owner-a', ['send', 'orchestrator', '--task', b, '--type', 'question', '--body', 'before']);
+  const before = await refuse('owner-a', [
+    'send',
+    'orchestrator',
+    '--task',
+    b,
+    '--type',
+    'question',
+    '--body',
+    'before',
+  ]);
   assert.equal(before.failed, true);
   assert.match(before.out, /belongs to session owner-b/);
 
@@ -102,7 +116,12 @@ test('link refuses a stranger and a child before either root gains a peer', asyn
   assert.equal(store.participantOf(store.readTask(home, a), 'peer:beta'), null);
   const child = 'child-t20260926-120000';
   store.createTask(home, {
-    id: child, title: 'child', owner: 'lead', parent: a, teamlead: 'teamlead:child', adapter: { slug: 'child' },
+    id: child,
+    title: 'child',
+    owner: 'lead',
+    parent: a,
+    teamlead: 'teamlead:child',
+    adapter: { slug: 'child' },
   });
   const refusedChild = await refuse('owner-a', ['link', a, child]);
   assert.equal(refusedChild.failed, true);
@@ -116,12 +135,20 @@ test('link refuses a stranger and a child before either root gains a peer', asyn
 
 test('a half-written link refuses both peer routes and a retry restores the pair', async () => {
   const { home, a, b, run, refuse, journals } = fixture();
-  assert.throws(() => store.changePeerLink(home, a, b, {
-    session: 'owner-a', write: interruptAfterFirstWrite(),
-  }), /interrupted after first journal write/);
+  assert.throws(
+    () =>
+      store.changePeerLink(home, a, b, {
+        session: 'owner-a',
+        write: interruptAfterFirstWrite(),
+      }),
+    /interrupted after first journal write/,
+  );
   assert.ok(store.participantOf(store.readTask(home, a), 'peer:beta'));
   assert.equal(store.participantOf(store.readTask(home, b), 'peer:alpha'), null);
-  for (const [session, task, peer] of [['owner-a', a, 'peer:beta'], ['owner-b', b, 'peer:alpha']]) {
+  for (const [session, task, peer] of [
+    ['owner-a', a, 'peer:beta'],
+    ['owner-b', b, 'peer:alpha'],
+  ]) {
     const blocked = await refuse(session, ['send', peer, '--task', task, '--type', 'question', '--body', 'half link']);
     assert.equal(blocked.failed, true);
   }
@@ -139,13 +166,31 @@ test('a half-written unlink refuses both peer routes and a retry keeps earlier m
   await run('owner-a', ['send', 'peer:beta', '--task', a, '--type', 'question', '--body', 'before unlink']);
   await run('owner-b', ['send', 'peer:alpha', '--task', b, '--type', 'answer', '--body', 'before unlink']);
   const kept = [journals(a), journals(b)];
-  assert.throws(() => store.changePeerLink(home, a, b, {
-    session: 'owner-b', unlink: true, write: interruptAfterFirstWrite(),
-  }), /interrupted after first journal write/);
+  assert.throws(
+    () =>
+      store.changePeerLink(home, a, b, {
+        session: 'owner-b',
+        unlink: true,
+        write: interruptAfterFirstWrite(),
+      }),
+    /interrupted after first journal write/,
+  );
   assert.equal(store.participantOf(store.readTask(home, a), 'peer:beta'), null);
   assert.ok(store.participantOf(store.readTask(home, b), 'peer:alpha'));
-  for (const [session, task, peer] of [['owner-a', a, 'peer:beta'], ['owner-b', b, 'peer:alpha']]) {
-    const blocked = await refuse(session, ['send', peer, '--task', task, '--type', 'question', '--body', 'half unlink']);
+  for (const [session, task, peer] of [
+    ['owner-a', a, 'peer:beta'],
+    ['owner-b', b, 'peer:alpha'],
+  ]) {
+    const blocked = await refuse(session, [
+      'send',
+      peer,
+      '--task',
+      task,
+      '--type',
+      'question',
+      '--body',
+      'half unlink',
+    ]);
     assert.equal(blocked.failed, true);
   }
   assert.deepEqual([journals(a), journals(b)], kept);
@@ -187,7 +232,18 @@ test('peer artifact lands in the destination task files', async () => {
   await run('owner-a', ['link', a, b]);
   const file = path.join(root, 'peer-note.txt');
   writeFileSync(file, 'peer note\n');
-  await run('owner-a', ['send', 'peer:beta', '--task', a, '--type', 'artifact', '--body', 'the note', '--artifact', file]);
+  await run('owner-a', [
+    'send',
+    'peer:beta',
+    '--task',
+    a,
+    '--type',
+    'artifact',
+    '--body',
+    'the note',
+    '--artifact',
+    file,
+  ]);
   const incoming = store.readInbox(home, b, 'orchestrator').messages;
   assert.equal(incoming.length, 1);
   assert.equal(incoming[0].sender, 'peer-alpha');
@@ -200,7 +256,10 @@ test('the MCP send service uses the destination journal and the source owner pro
   await run('owner-a', ['link', a, b]);
   const service = serviceFor(host);
   const outgoing = { from: 'orchestrator', to: 'peer:beta', type: 'status', body: 'MCP status' };
-  assert.throws(() => service.send(home, a, { ...outgoing, session: 'stranger' }), /recorded orchestrator owner session/);
+  assert.throws(
+    () => service.send(home, a, { ...outgoing, session: 'stranger' }),
+    /recorded orchestrator owner session/,
+  );
   const sent = service.send(home, a, { ...outgoing, session: 'owner-a' });
   assert.equal(sent.deliveredTask, b);
   assert.equal(journals(a), 0);

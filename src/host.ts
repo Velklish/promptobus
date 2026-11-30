@@ -57,7 +57,9 @@ export interface HostServers {
 }
 
 export const PARTICIPANT_MCP_POLICY_VERSION = 1;
-export interface HostMcpAudience { audience: typeof WORKER | 'control' }
+export interface HostMcpAudience {
+  audience: typeof WORKER | 'control';
+}
 
 export type HostParticipantContextPurpose = 'technical' | 'user-facing' | 'author-voice';
 
@@ -254,9 +256,7 @@ export interface PromptobusHost {
 export function isPromptobusHost(value: unknown): value is PromptobusHost {
   if (!value || typeof value !== 'object') return false;
   const rec = value as { kind?: unknown; workspaceRoot?: unknown; commandName?: unknown };
-  return rec.kind === HOST_KIND
-    && typeof rec.workspaceRoot === 'function'
-    && typeof rec.commandName === 'string';
+  return rec.kind === HOST_KIND && typeof rec.workspaceRoot === 'function' && typeof rec.commandName === 'string';
 }
 
 export function homeOfRoot(root: string, rel = ROOT_DIR): string {

@@ -21,7 +21,13 @@ import path from 'node:path';
 import { check, skip } from './check.mjs';
 import { listenTestSocket, makeSandbox, makeSockPath } from './sandbox.mjs';
 import {
-  diagnoseTrace, installHarness, harnessSessions, pidAlive, planParticipant, readLog, stopAll,
+  diagnoseTrace,
+  installHarness,
+  harnessSessions,
+  pidAlive,
+  planParticipant,
+  readLog,
+  stopAll,
 } from './harness.mjs';
 import { loopTitle, runScenario } from './scenario.mjs';
 
@@ -51,54 +57,72 @@ const harness = {
   reviewFlags: [],
   plan: (address, script) => planParticipant(HARNESS, address, script),
   sessions: () => harnessSessions(HARNESS),
-  liveSessions: (refs) => harnessSessions(HARNESS)
-    .filter((s) => refs.includes(s.name) && pidAlive(s.pid)),
+  liveSessions: (refs) => harnessSessions(HARNESS).filter((s) => refs.includes(s.name) && pidAlive(s.pid)),
   // Session pids are taken BEFORE teardown: the registry is empty after `stop`, and a
   // "no processes left" verdict from it would be green by construction (review note).
-  pidsOf: (refs) => harnessSessions(HARNESS).filter((s) => refs.includes(s.name)).map((s) => s.pid),
+  pidsOf: (refs) =>
+    harnessSessions(HARNESS)
+      .filter((s) => refs.includes(s.name))
+      .map((s) => s.pid),
   pidAlive,
   // A red verdict with no participant trail is a riddle, not a diagnosis: this is where
   // its action journal goes — scenario errors first — and the process log tail.
-  diagnose: (address) => `${diagnoseTrace(HARNESS, address)}`
-    + ` · logs: ${harnessSessions(HARNESS).map((s) => readLog(HARNESS, s.id, 6)).join(' | ')}`,
+  diagnose: (address) =>
+    `${diagnoseTrace(HARNESS, address)}` +
+    ` · logs: ${harnessSessions(HARNESS)
+      .map((s) => readLog(HARNESS, s.id, 6))
+      .join(' | ')}`,
   cleanup: () => {},
 };
 
 const traced = [];
 const startedAt = Date.now();
 const report = await runScenario({
-  check, harness, sandbox: SB, timeouts: { step: 30000, stall: 75000 }, listenSocket: listenTestSocket,
+  check,
+  harness,
+  sandbox: SB,
+  timeouts: { step: 30000, stall: 75000 },
+  listenSocket: listenTestSocket,
   trace: (line) => traced.push(line),
 });
 
 if (report.skipped) {
   skip('the full E2E orchestration loop requires a local Unix socket', report.skipped);
 } else {
-// Step durations are always printed: they show what in the file is waiting, and they also
-// go into the task measurement. This is not a verdict — a number, not a sentence.
-process.stdout.write(`  ⏱ ${report.timings.map((t) => `${t.name} ${(t.ms / 1000).toFixed(1)} s`).join(' · ')}`
-  + ` · total ${(report.totalMs / 1000).toFixed(1)} s\n`);
+  // Step durations are always printed: they show what in the file is waiting, and they also
+  // go into the task measurement. This is not a verdict — a number, not a sentence.
+  process.stdout.write(
+    `  ⏱ ${report.timings.map((t) => `${t.name} ${(t.ms / 1000).toFixed(1)} s`).join(' · ')}` +
+      ` · total ${(report.totalMs / 1000).toFixed(1)} s\n`,
+  );
 
-// One id through the whole run: the trace names it, and both session names, taken before the
-// close, carry its seconds — the readable stamp in a name stops at minutes.
-const names = report.sessionNames ?? [];
-const stamp = /t(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})$/.exec(report.task ?? '');
-const stampedAt = stamp ? Date.UTC(stamp[1], stamp[2] - 1, stamp[3], stamp[4], stamp[5], stamp[6]) : NaN;
-check('identity: the loop task is this run\'s own id, named in the trace and carried by both session names',
-  /^e2ebus-[a-f0-9]{8}-t\d{8}-\d{6}$/.test(report.task ?? '') && stampedAt >= startedAt - 1000 && stampedAt <= Date.now()
-  && traced.includes(`loop task ${report.task}, slice "${loopTitle(report.task)}"`)
-  && names.length === 2 && names.every((n) => String(n).includes(loopTitle(report.task))),
-  `task ${report.task} · names ${JSON.stringify(names)} · trace ${traced.find((l) => l.startsWith('loop task')) ?? 'none'}`);
+  // One id through the whole run: the trace names it, and both session names, taken before the
+  // close, carry its seconds — the readable stamp in a name stops at minutes.
+  const names = report.sessionNames ?? [];
+  const stamp = /t(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})$/.exec(report.task ?? '');
+  const stampedAt = stamp ? Date.UTC(stamp[1], stamp[2] - 1, stamp[3], stamp[4], stamp[5], stamp[6]) : NaN;
+  check(
+    "identity: the loop task is this run's own id, named in the trace and carried by both session names",
+    /^e2ebus-[a-f0-9]{8}-t\d{8}-\d{6}$/.test(report.task ?? '') &&
+      stampedAt >= startedAt - 1000 &&
+      stampedAt <= Date.now() &&
+      traced.includes(`loop task ${report.task}, slice "${loopTitle(report.task)}"`) &&
+      names.length === 2 &&
+      names.every((n) => String(n).includes(loopTitle(report.task))),
+    `task ${report.task} · names ${JSON.stringify(names)} · trace ${traced.find((l) => l.startsWith('loop task')) ?? 'none'}`,
+  );
 
-// Insurance, not a check: the "no processes left" verdict lives in the scenario; this is
-// cleanup after a fallen run, so a red file does not leave live children behind.
-// The insurance must check BOTH halves: that there was nothing to kill (registry empty)
-// and that nothing survived kill. `stopAll` returns only the latter, and a verdict from
-// that answer alone would go green even on a full registry of live sessions (review note).
-const before = harnessSessions(HARNESS);
-const left = await stopAll(HARNESS);
-check('no participant processes left after the run — there was nothing to kill',
-  before.length === 0 && left.length === 0,
-  `left in the registry ${JSON.stringify(before.map((s) => s.name))} · survived kill ${JSON.stringify(left)}`);
+  // Insurance, not a check: the "no processes left" verdict lives in the scenario; this is
+  // cleanup after a fallen run, so a red file does not leave live children behind.
+  // The insurance must check BOTH halves: that there was nothing to kill (registry empty)
+  // and that nothing survived kill. `stopAll` returns only the latter, and a verdict from
+  // that answer alone would go green even on a full registry of live sessions (review note).
+  const before = harnessSessions(HARNESS);
+  const left = await stopAll(HARNESS);
+  check(
+    'no participant processes left after the run — there was nothing to kill',
+    before.length === 0 && left.length === 0,
+    `left in the registry ${JSON.stringify(before.map((s) => s.name))} · survived kill ${JSON.stringify(left)}`,
+  );
 }
 restore();

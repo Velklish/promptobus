@@ -58,21 +58,44 @@ const MATCHER_HOME = path.join(SB, 'matcher', '.promptobus');
 const MATCHER_TASK = 'mixedmatcher-t20260909-000000';
 store.createTask(MATCHER_HOME, { id: MATCHER_TASK, title: 'mixed matcher' });
 for (const sender of [WORKER, REVIEWER]) {
-  store.upsertParticipant(MATCHER_HOME, MATCHER_TASK, store.participantRecord(sender, { dismissed: new Date().toISOString() }));
+  store.upsertParticipant(
+    MATCHER_HOME,
+    MATCHER_TASK,
+    store.participantRecord(sender, { dismissed: new Date().toISOString() }),
+  );
 }
 store.sendMessage(MATCHER_HOME, MATCHER_TASK, {
-  from: WORKER, to: 'orchestrator', type: 'result', body: 'LIVE-MIXED-HELLO: worker reply',
+  from: WORKER,
+  to: 'orchestrator',
+  type: 'result',
+  body: 'LIVE-MIXED-HELLO: worker reply',
 });
 store.sendMessage(MATCHER_HOME, MATCHER_TASK, {
-  from: REVIEWER, to: 'orchestrator', type: 'result', body: 'LIVE-MIXED-REVIEW-A: reviewer reply',
+  from: REVIEWER,
+  to: 'orchestrator',
+  type: 'result',
+  body: 'LIVE-MIXED-REVIEW-A: reviewer reply',
 });
 const matcherMessages = store.glanceInbox(MATCHER_HOME, MATCHER_TASK, 'orchestrator');
-const said = (from, type, mark) => matcherMessages
-  .find((m) => sentBy(m, from) && m.type === type && String(m.body ?? '').trimStart().startsWith(mark)) ?? null;
-check('live-mixed said matcher finds a worker message sent through the v1 store',
-  !!said(WORKER, 'result', 'LIVE-MIXED-HELLO'), JSON.stringify(matcherMessages));
-check('live-mixed reviewer matcher finds a reviewer result sent through the v1 store',
-  !!matcherMessages.find((m) => sentBy(m, REVIEWER) && m.type === 'result'), JSON.stringify(matcherMessages));
+const said = (from, type, mark) =>
+  matcherMessages.find(
+    (m) =>
+      sentBy(m, from) &&
+      m.type === type &&
+      String(m.body ?? '')
+        .trimStart()
+        .startsWith(mark),
+  ) ?? null;
+check(
+  'live-mixed said matcher finds a worker message sent through the v1 store',
+  !!said(WORKER, 'result', 'LIVE-MIXED-HELLO'),
+  JSON.stringify(matcherMessages),
+);
+check(
+  'live-mixed reviewer matcher finds a reviewer result sent through the v1 store',
+  !!matcherMessages.find((m) => sentBy(m, REVIEWER) && m.type === 'result'),
+  JSON.stringify(matcherMessages),
+);
 const binDir = path.join(SB, 'bin');
 // The stand homes are created by the stands themselves and OUTSIDE the file sandbox:
 // the sandbox hook removes its directory before the stand has time to kill its processes.
@@ -81,7 +104,8 @@ const codexHarness = await codexStub.installHarness({ binDir });
 const tmuxPath = cursorSession.tmuxBin();
 if (tmuxPath !== path.join(binDir, 'tmux')) throw new Error(`Mixed fixture did not resolve its own tmux: ${tmuxPath}`);
 const tmuxVersion = spawnSync(tmuxPath, ['-V'], { encoding: 'utf8', timeout: 5000 });
-if (tmuxVersion.status !== 0) throw new Error(`Mixed fixture could not run ${tmuxPath}: ${tmuxVersion.error ?? tmuxVersion.stderr}`);
+if (tmuxVersion.status !== 0)
+  throw new Error(`Mixed fixture could not run ${tmuxPath}: ${tmuxVersion.error ?? tmuxVersion.stderr}`);
 
 // The caller prepares the workspace: `--harness` refuses a tool that is not in
 // `promptobus.json` — `sync` did not lay out adapters for it, and the participant would
@@ -122,13 +146,18 @@ const worker = {
   stalls: false,
   files: false,
   spawnFlags: ['--harness', 'cursor'],
-  plan: (address, script) => cursorStub.planParticipant(cursorHarness.home, address, {
-    ...script,
-    turns: script.turns.map(turn => turn.do?.some(action => action.tool === 'promptobus_send'
-      && action.args.body.startsWith(`${MARK.result2}:`))
-      ? { ...turn, do: turn.do.map(action => action.untilDelivered ? { ...action, proveReviewDelivery: true } : action) }
-      : turn),
-  }),
+  plan: (address, script) =>
+    cursorStub.planParticipant(cursorHarness.home, address, {
+      ...script,
+      turns: script.turns.map((turn) =>
+        turn.do?.some((action) => action.tool === 'promptobus_send' && action.args.body.startsWith(`${MARK.result2}:`))
+          ? {
+              ...turn,
+              do: turn.do.map((action) => (action.untilDelivered ? { ...action, proveReviewDelivery: true } : action)),
+            }
+          : turn,
+      ),
+    }),
   liveSessions: (refs) => alive(cursorDriver, refs),
   pidsOf: (refs) => refs.map(cursorPid).filter((pid) => Number.isInteger(pid)),
   pidAlive: cursorSession.pidAlive,
@@ -136,8 +165,9 @@ const worker = {
   inspect: (ref) => cursorDriver.inspect(ref),
   // A red verdict with no participant trail is a riddle, not a diagnosis: this is where
   // its action journal goes, and the list of live stand panes.
-  diagnose: (address) => `${cursorStub.diagnoseTrace(cursorHarness.home, address)}`
-    + ` · tmux panes: ${JSON.stringify(cursorSession.tmuxSessions().map((s) => [s.name, s.panePid]))}`,
+  diagnose: (address) =>
+    `${cursorStub.diagnoseTrace(cursorHarness.home, address)}` +
+    ` · tmux panes: ${JSON.stringify(cursorSession.tmuxSessions().map((s) => [s.name, s.panePid]))}`,
 };
 
 const reviewer = {
@@ -156,8 +186,9 @@ const reviewer = {
   pidAlive: codexSession.pidAlive,
   idle: (ref) => handedOver(codexDriver, ref),
   inspect: (ref) => codexDriver.inspect(ref),
-  diagnose: (address) => `${codexStub.diagnoseTrace(codexHarness.home, address)}`
-    + ` · threads: ${JSON.stringify(codexSession.registrySessions().map((r) => [r.threadId, r.holderPid, r.state]))}`,
+  diagnose: (address) =>
+    `${codexStub.diagnoseTrace(codexHarness.home, address)}` +
+    ` · threads: ${JSON.stringify(codexSession.registrySessions().map((r) => [r.threadId, r.holderPid, r.state]))}`,
 };
 
 // Lineup: the participants have different harnesses, and the CALLER declares them. Role
@@ -194,61 +225,76 @@ const report = await runScenario({
   // diff at the same address, without a second session.
   reviewRounds: 2,
   listenSocket: listenTestSocket,
-  trace: line => { if (line.startsWith('step 7 evidence:')) console.log(`  ${line}`); },
+  trace: (line) => {
+    if (line.startsWith('step 7 evidence:')) console.log(`  ${line}`);
+  },
 });
 
 if (report.skipped) {
   skip('the mixed-harness orchestration loop requires a local Unix socket', report.skipped);
 } else {
-process.stdout.write(`  ⏱ ${report.timings.map((t) => `${t.name} ${(t.ms / 1000).toFixed(1)} s`).join(' · ')}`
-  + ` · total ${(report.totalMs / 1000).toFixed(1)} s\n`);
+  process.stdout.write(
+    `  ⏱ ${report.timings.map((t) => `${t.name} ${(t.ms / 1000).toFixed(1)} s`).join(' · ')}` +
+      ` · total ${(report.totalMs / 1000).toFixed(1)} s\n`,
+  );
 
-// Both stands PLAYED, they did not merely sit in PATH. We judge by each trail: a turn
-// was played (`turn-end`) and a bus tool was called from it (`tool`). Without that pair
-// the loop could go green on one stand — the second participant would simply stay
-// silent, and its verdicts would go red for another reason; the trail check separates
-// "the lineup came together" from "we got lucky".
-const workerTrace = cursorStub.readTrace(cursorHarness.home, WORKER);
-const reviewerTrace = codexStub.readTrace(codexHarness.home, REVIEWER);
-const evidence = cursorStub.reviewDelivery(workerTrace, report.step7);
-check('step 7: the Cursor stand took the review note and observed delivery before sending its reply',
-  !!evidence, JSON.stringify({ expected: report.step7, observed: evidence }));
-console.log(`  Cursor delivery trace: ${JSON.stringify(evidence)}`);
-const served = (trace) => trace.some((e) => e.kind === 'turn-end') && trace.some((e) => e.kind === 'tool');
-check('both stub stands played turns of one loop — worker with the agent binary, reviewer with the codex binary',
-  served(workerTrace) && served(reviewerTrace),
-  `Cursor turns ${workerTrace.filter((e) => e.kind === 'turn-end').length},`
-  + ` bus calls ${workerTrace.filter((e) => e.kind === 'tool').length}`
-  + ` · Codex turns ${reviewerTrace.filter((e) => e.kind === 'turn-end').length},`
-  + ` bus calls ${reviewerTrace.filter((e) => e.kind === 'tool').length}`);
+  // Both stands PLAYED, they did not merely sit in PATH. We judge by each trail: a turn
+  // was played (`turn-end`) and a bus tool was called from it (`tool`). Without that pair
+  // the loop could go green on one stand — the second participant would simply stay
+  // silent, and its verdicts would go red for another reason; the trail check separates
+  // "the lineup came together" from "we got lucky".
+  const workerTrace = cursorStub.readTrace(cursorHarness.home, WORKER);
+  const reviewerTrace = codexStub.readTrace(codexHarness.home, REVIEWER);
+  const evidence = cursorStub.reviewDelivery(workerTrace, report.step7);
+  check(
+    'step 7: the Cursor stand took the review note and observed delivery before sending its reply',
+    !!evidence,
+    JSON.stringify({ expected: report.step7, observed: evidence }),
+  );
+  console.log(`  Cursor delivery trace: ${JSON.stringify(evidence)}`);
+  const served = (trace) => trace.some((e) => e.kind === 'turn-end') && trace.some((e) => e.kind === 'tool');
+  check(
+    'both stub stands played turns of one loop — worker with the agent binary, reviewer with the codex binary',
+    served(workerTrace) && served(reviewerTrace),
+    `Cursor turns ${workerTrace.filter((e) => e.kind === 'turn-end').length},` +
+      ` bus calls ${workerTrace.filter((e) => e.kind === 'tool').length}` +
+      ` · Codex turns ${reviewerTrace.filter((e) => e.kind === 'turn-end').length},` +
+      ` bus calls ${reviewerTrace.filter((e) => e.kind === 'tool').length}`,
+  );
 
-// Both harness homes were diverted into the stand sandboxes. That is the checkable
-// "the run did not write to the human home": home resolve in the mechanism is one for
-// all its doors, and it is diverted the same way the live run diverts it. Checking
-// mtime of `~/.cursor` would be illegal — a live human session running beside us writes
-// there, and the verdict would go red from it.
-const inside = (p, home) => {
-  const relative = path.relative(realpathSync(home), realpathSync(p));
-  return relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`));
-};
-check('both harness homes were diverted into the stand sandboxes — the run did not write to the human home',
-  inside(cursorSession.cursorStateHome(), cursorHarness.home)
-  && inside(cursorSession.cursorUserHome(), cursorHarness.home)
-  && inside(codexSession.codexStateHome(), codexHarness.home),
-  `Cursor: registry ${cursorSession.cursorStateHome()}, home ${cursorSession.cursorUserHome()}`
-  + ` · Codex: registry ${codexSession.codexStateHome()}`);
+  // Both harness homes were diverted into the stand sandboxes. That is the checkable
+  // "the run did not write to the human home": home resolve in the mechanism is one for
+  // all its doors, and it is diverted the same way the live run diverts it. Checking
+  // mtime of `~/.cursor` would be illegal — a live human session running beside us writes
+  // there, and the verdict would go red from it.
+  const inside = (p, home) => {
+    const relative = path.relative(realpathSync(home), realpathSync(p));
+    return (
+      relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`))
+    );
+  };
+  check(
+    'both harness homes were diverted into the stand sandboxes — the run did not write to the human home',
+    inside(cursorSession.cursorStateHome(), cursorHarness.home) &&
+      inside(cursorSession.cursorUserHome(), cursorHarness.home) &&
+      inside(codexSession.codexStateHome(), codexHarness.home),
+    `Cursor: registry ${cursorSession.cursorStateHome()}, home ${cursorSession.cursorUserHome()}` +
+      ` · Codex: registry ${codexSession.codexStateHome()}`,
+  );
 
-// Insurance, not a check: the "no participant processes left" verdict lives in the
-// scenario; this is cleanup after a fallen run. BOTH halves of each stand are checked:
-// that there was nothing to kill (registry empty) and that no live process was left
-// behind a record.
-const panes = cursorSession.tmuxSessions();
-const threads = codexSession.registrySessions();
-const heldThreads = threads.filter((r) => codexSession.pidAlive(r.holderPid));
-check('no Cursor pane and no Codex thread left after the run — there was nothing to kill',
-  panes.length === 0 && threads.length === 0 && heldThreads.length === 0,
-  `panes ${JSON.stringify(panes.map((s) => s.name))} · threads ${JSON.stringify(threads.map((r) => r.threadId))}`
-  + ` · live holders ${JSON.stringify(heldThreads.map((r) => r.holderPid))}`);
+  // Insurance, not a check: the "no participant processes left" verdict lives in the
+  // scenario; this is cleanup after a fallen run. BOTH halves of each stand are checked:
+  // that there was nothing to kill (registry empty) and that no live process was left
+  // behind a record.
+  const panes = cursorSession.tmuxSessions();
+  const threads = codexSession.registrySessions();
+  const heldThreads = threads.filter((r) => codexSession.pidAlive(r.holderPid));
+  check(
+    'no Cursor pane and no Codex thread left after the run — there was nothing to kill',
+    panes.length === 0 && threads.length === 0 && heldThreads.length === 0,
+    `panes ${JSON.stringify(panes.map((s) => s.name))} · threads ${JSON.stringify(threads.map((r) => r.threadId))}` +
+      ` · live holders ${JSON.stringify(heldThreads.map((r) => r.holderPid))}`,
+  );
 }
 
 // Teardown order is the reverse of install: `withStubPath` restores PATH to the value

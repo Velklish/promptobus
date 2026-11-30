@@ -8,12 +8,16 @@ let atomicSeq = 0;
 
 /** Write a file whole: a temporary neighbour in the same directory, then `rename` over it.
  * `writeFileSync` truncates to zero — a parallel reader finds it empty, and a death leaves it so. */
-export function writeFileAtomic(file: string, content: string, { mode = null, preserveMode = false }: { mode?: number | null; preserveMode?: boolean } = {}): void {
+export function writeFileAtomic(
+  file: string,
+  content: string,
+  { mode = null, preserveMode = false }: { mode?: number | null; preserveMode?: boolean } = {},
+): void {
   const dir = path.dirname(file);
   mkdirSync(dir, { recursive: true });
   atomicSeq += 1;
   const tmp = path.join(dir, `.tmp-${path.basename(file)}-${process.pid}-${atomicSeq}`);
-  const kept = preserveMode && existsSync(file) ? (statSync(file).mode & 0o777) : null;
+  const kept = preserveMode && existsSync(file) ? statSync(file).mode & 0o777 : null;
   const m = kept ?? mode;
   try {
     writeFileSync(tmp, content, m === null ? undefined : { mode: m });

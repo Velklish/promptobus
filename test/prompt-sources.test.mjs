@@ -5,7 +5,9 @@ import test from 'node:test';
 import { capturePrompts, capturePreflightReplies } from './prompt-sources.mjs';
 import { codexDriver } from '../lib/driver-codex.js';
 
-const baseline = JSON.parse(readFileSync(new URL('./fixtures/participant-prompts/native.json', import.meta.url), 'utf8'));
+const baseline = JSON.parse(
+  readFileSync(new URL('./fixtures/participant-prompts/native.json', import.meta.url), 'utf8'),
+);
 const actual = await capturePrompts();
 for (const harness of ['claude', 'cursor', 'opencode']) {
   for (const role of ['worker', 'reviewer', 'orchestratorRefusal']) {
@@ -63,7 +65,8 @@ test('reviewer identity preflight uses bound MCP proof without requiring hidden 
   assert.match(replies.task, /reviewer:source.*owner fixture-reviewer-thread/);
   assert.match(replies.mailbox, /address=reviewer:source/);
   assert.doesNotMatch(replies.mailbox, /fixture-reviewer-thread/);
-  for (const name of ['promptobus_send', 'promptobus_mailbox', 'promptobus_task']) assert.ok(replies.tools.includes(name));
+  for (const name of ['promptobus_send', 'promptobus_mailbox', 'promptobus_task'])
+    assert.ok(replies.tools.includes(name));
   assert.doesNotMatch(replies.tools.join(' '), /identity|session|shell|exec/);
   assert.match(actual.codex.reviewer, /bound MCP identity/);
   assert.match(actual.codex.reviewer, /Native context is optional/);
@@ -72,17 +75,24 @@ test('reviewer identity preflight uses bound MCP proof without requiring hidden 
 });
 test('a Codex worker source edit changes only its worker prompt', async () => {
   const source = readFileSync(new URL('../lib/prompts/codex.js', import.meta.url), 'utf8');
-  const changedSource = source.replace('const workerRules = commonRules + identityRules + participantRoutes + executableRules;',
-    "const workerRules = commonRules + identityRules + participantRoutes + executableRules + '\\nWORKER SOURCE PROBE';");
+  const changedSource = source.replace(
+    'const workerRules = commonRules + identityRules + participantRoutes + executableRules;',
+    "const workerRules = commonRules + identityRules + participantRoutes + executableRules + '\\nWORKER SOURCE PROBE';",
+  );
   assert.notEqual(changedSource, source, 'worker source marker must be present');
-  const importable = changedSource.replace('../../dist/registry.js', new URL('../dist/registry.js', import.meta.url).href);
+  const importable = changedSource.replace(
+    '../../dist/registry.js',
+    new URL('../dist/registry.js', import.meta.url).href,
+  );
   const { codexPrompts } = await import(`data:text/javascript;base64,${Buffer.from(importable).toString('base64')}`);
   const original = codexDriver.phrases.promptRulesFor;
   let changed;
   try {
     codexDriver.phrases.promptRulesFor = codexPrompts.promptRulesFor;
     changed = await capturePrompts();
-  } finally { codexDriver.phrases.promptRulesFor = original; }
+  } finally {
+    codexDriver.phrases.promptRulesFor = original;
+  }
   assert.equal(changed.codex.worker, `${actual.codex.worker}\nWORKER SOURCE PROBE`);
   assert.equal(changed.codex.reviewer, actual.codex.reviewer);
   assert.equal(changed.codex.orchestrator, actual.codex.orchestrator);

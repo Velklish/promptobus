@@ -14,13 +14,17 @@ const paths = { owner: path.join(root, 'owner.json'), controlSocket: sock('contr
 writeFileSync(paths.owner, JSON.stringify({ token: randomBytes(32).toString('hex') }), { mode: 0o600 });
 const sockets = new Set();
 const operations = [];
-let firstSocket, connections = 0, mutations = 0;
+let firstSocket,
+  connections = 0,
+  mutations = 0;
 const previousKeepAlive = http.globalAgent.keepAlive;
 http.globalAgent.keepAlive = true;
 const server = http.createServer((request, response) => {
   let body = '';
   request.setEncoding('utf8');
-  request.on('data', chunk => { body += chunk; });
+  request.on('data', (chunk) => {
+    body += chunk;
+  });
   request.on('end', () => {
     const { operation } = JSON.parse(body);
     operations.push(operation);
@@ -33,7 +37,7 @@ const server = http.createServer((request, response) => {
     response.end(JSON.stringify({ ok: true }));
   });
 });
-server.on('connection', socket => {
+server.on('connection', (socket) => {
   ++connections;
   firstSocket ??= socket;
   sockets.add(socket);
@@ -41,31 +45,47 @@ server.on('connection', socket => {
 });
 
 try {
-  await new Promise(resolve => server.listen(paths.controlSocket, resolve));
+  await new Promise((resolve) => server.listen(paths.controlSocket, resolve));
   const first = await serviceControl(paths, { operation: 'status' });
   check('private control succeeds before its owner closes an idle connection', first.ok === true);
   await immediate();
   firstSocket.destroy();
   let second, secondError;
-  try { second = await serviceControl(paths, { operation: 'revoke' }); }
-  catch (error) { secondError = error; }
-  check('an owner-closed idle connection does not break the next control operation',
-    second?.ok === true, secondError?.code ?? secondError?.message);
-  check('the next operation reaches one fresh physical connection exactly once',
+  try {
+    second = await serviceControl(paths, { operation: 'revoke' });
+  } catch (error) {
+    secondError = error;
+  }
+  check(
+    'an owner-closed idle connection does not break the next control operation',
+    second?.ok === true,
+    secondError?.code ?? secondError?.message,
+  );
+  check(
+    'the next operation reaches one fresh physical connection exactly once',
     connections === 2 && operations.join(',') === 'status,revoke',
-    JSON.stringify({ connections, operations }));
+    JSON.stringify({ connections, operations }),
+  );
 
   let uncertainError;
-  try { await serviceControl(paths, { operation: 'register' }); }
-  catch (error) { uncertainError = error; }
-  check('a control mutation whose response is lost returns its transport error',
-    !!uncertainError?.code, uncertainError?.message);
-  check('an uncertain control mutation is never automatically retried',
-    mutations === 1 && operations.filter(operation => operation === 'register').length === 1,
-    JSON.stringify({ mutations, operations }));
+  try {
+    await serviceControl(paths, { operation: 'register' });
+  } catch (error) {
+    uncertainError = error;
+  }
+  check(
+    'a control mutation whose response is lost returns its transport error',
+    !!uncertainError?.code,
+    uncertainError?.message,
+  );
+  check(
+    'an uncertain control mutation is never automatically retried',
+    mutations === 1 && operations.filter((operation) => operation === 'register').length === 1,
+    JSON.stringify({ mutations, operations }),
+  );
 } finally {
   http.globalAgent.keepAlive = previousKeepAlive;
   http.globalAgent.destroy();
   for (const socket of sockets) socket.destroy();
-  await new Promise(resolve => server.close(resolve));
+  await new Promise((resolve) => server.close(resolve));
 }

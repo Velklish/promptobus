@@ -39,38 +39,70 @@ try {
       calls.push(route);
       if (route === 'POST /api/session' && mode === 'create-reject') throw failure;
       if (route.endsWith('/prompt') && mode === 'prompt-reject') throw failure;
-      const status = (route === 'POST /api/session' && mode === 'create-500')
-        || (route.endsWith('/prompt') && mode === 'prompt-500') ? 500 : 200;
+      const status =
+        (route === 'POST /api/session' && mode === 'create-500') || (route.endsWith('/prompt') && mode === 'prompt-500')
+          ? 500
+          : 200;
       return new Response(JSON.stringify({ data: { id: 'fixture-session' } }), { status });
     };
     let result;
     let error;
     try {
-      result = await opencodeDriver.spawn({
-        argv: ['-e', 'console.log("server listening on http://127.0.0.1:12345"); setInterval(() => {}, 1000);'],
-        cwd: SB, env: { PATH: process.env.PATH }, prompt: 'fixture', holder: { password: 'fixture' },
-        permissionPollMs: 0,
-      }, {
-        tool: { bin: process.execPath }, home, task, address, ref,
-        persist: () => { if (mode === 'persist-reject') throw failure; },
-      });
-    } catch (caught) { error = caught; }
-    const beforePhysicalReap = holderProcess ? { identity: holderProcess, state: processState(holderProcess), alive: pidAlive(pid) } : null;
+      result = await opencodeDriver.spawn(
+        {
+          argv: ['-e', 'console.log("server listening on http://127.0.0.1:12345"); setInterval(() => {}, 1000);'],
+          cwd: SB,
+          env: { PATH: process.env.PATH },
+          prompt: 'fixture',
+          holder: { password: 'fixture' },
+          permissionPollMs: 0,
+        },
+        {
+          tool: { bin: process.execPath },
+          home,
+          task,
+          address,
+          ref,
+          persist: () => {
+            if (mode === 'persist-reject') throw failure;
+          },
+        },
+      );
+    } catch (caught) {
+      error = caught;
+    }
+    const beforePhysicalReap = holderProcess
+      ? { identity: holderProcess, state: processState(holderProcess), alive: pidAlive(pid) }
+      : null;
     if (beforePhysicalReap?.state === 'dead') await waitFor(() => !pidAlive(pid), { timeoutMs: 5000 });
     if (mode === 'success') {
-      check(': successful OpenCode lift registers the holder and sends one first prompt',
-        result?.session === 'fixture-session' && pidAlive(pid) && existsSync(entry)
-        && calls.filter((call) => call.endsWith('/prompt')).length === 1 && terminations === 0,
-        JSON.stringify({ result, calls, terminations }));
+      check(
+        ': successful OpenCode lift registers the holder and sends one first prompt',
+        result?.session === 'fixture-session' &&
+          pidAlive(pid) &&
+          existsSync(entry) &&
+          calls.filter((call) => call.endsWith('/prompt')).length === 1 &&
+          terminations === 0,
+        JSON.stringify({ result, calls, terminations }),
+      );
       await opencodeDriver.stop(ref);
     } else {
-      check(`: OpenCode ${mode} preserves the original lift failure`,
+      check(
+        `: OpenCode ${mode} preserves the original lift failure`,
         mode.endsWith('reject') ? error === failure : /answered 500/.test(error?.message ?? ''),
-        JSON.stringify({ error: error?.message, expected: failure.message }));
-      check(`: OpenCode ${mode} reaps once and removes holder record log and registry`,
+        JSON.stringify({ error: error?.message, expected: failure.message }),
+      );
+      check(
+        `: OpenCode ${mode} reaps once and removes holder record log and registry`,
         !pidAlive(pid) && terminations === 1 && [file, log, entry].every((at) => !existsSync(at)),
-        JSON.stringify({ pid, beforePhysicalReap,
-          alive: pidAlive(pid), terminations, files: [file, log, entry].map(existsSync) }));
+        JSON.stringify({
+          pid,
+          beforePhysicalReap,
+          alive: pidAlive(pid),
+          terminations,
+          files: [file, log, entry].map(existsSync),
+        }),
+      );
     }
     await reapHolder(pid, { identity: holderProcess });
     for (const at of [file, log, entry]) {

@@ -124,8 +124,14 @@ function wallTimeAfter(said: string, seen: number | null): number {
 // The zone's offset from UTC at an instant, read back through `Intl`; an unknown zone throws RangeError.
 function zoneOffset(zone: string): (utc: number) => number {
   const fmt = new Intl.DateTimeFormat('en-US', {
-    timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric',
-    hour: 'numeric', minute: 'numeric', second: 'numeric',
+    timeZone: zone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+    second: 'numeric',
   });
   return (utc: number) => {
     const part = (type: string) => Number(fmt.formatToParts(utc).find((p) => p.type === type)?.value);
@@ -398,8 +404,13 @@ export interface StalledParticipant {
 
 /** Notification: what core asks to deliver. There is no text here on purpose — the driver renders it,
  * because the frame and the words belong to the harness channel, not the bus. */
-export type Notification =
-  { kind: 'unread'; task: string; address: string; unread: number; messages: NotificationMessage[] };
+export type Notification = {
+  kind: 'unread';
+  task: string;
+  address: string;
+  unread: number;
+  messages: NotificationMessage[];
+};
 
 /** Stop outcome. Two flags, not one: `ok` says the operation did not refuse, `stopped` that a session
  * was actually stopped — nothing to stop is success. A deferred self-Stop is accepted but not confirmed. */
@@ -447,14 +458,20 @@ export interface Driver {
   /** Retire only the current proven unstarted record; false or failure retains the reservation. */
   retireUnstarted?(request: UnstartedReservation): boolean;
   /** Validate an inactive retained managed owner before native thread resumption. */
-  resumeState?(ref: string, context: {
-    home: string; cwd: string; task: string; address: string; threadId: string;
-    launcherPid?: number; env?: Record<string, string | undefined>;
-  }): { threadId: string; sandbox: string };
+  resumeState?(
+    ref: string,
+    context: {
+      home: string;
+      cwd: string;
+      task: string;
+      address: string;
+      threadId: string;
+      launcherPid?: number;
+      env?: Record<string, string | undefined>;
+    },
+  ): { threadId: string; sandbox: string };
   /** Refuse live unbound roots and remove dead unbound state before a new root launch. */
-  prepareRootLaunch?(context: {
-    home: string; task: string; env?: Record<string, string | undefined>;
-  }): void;
+  prepareRootLaunch?(context: { home: string; task: string; env?: Record<string, string | undefined> }): void;
   /** Remove the harness state of one closed participant that does NOT live in its worktree — the
    * one leak with no other cleanup path, and it may hold credentials. Must not throw. */
   sweepParticipant?(participant: unknown, taskId: string): unknown;
@@ -476,7 +493,14 @@ export interface Driver {
    * Positive evidence only: anything unread or unrecognised is `false`. */
   awaitsUser?(transcript: string): boolean;
   /** Tell the supervisor journal that a write for a foreign address did not go through. */
-  sayForeignWrite?(home: string, task: string, address: string, held: string, session: string | null, what: string): void;
+  sayForeignWrite?(
+    home: string,
+    task: string,
+    address: string,
+    held: string,
+    session: string | null,
+    what: string,
+  ): void;
   /** Wake-channel smoke for diagnostics: whether a socket was handed over and whether it accepts a connection. */
   checkWake?(env?: unknown): Promise<WakeProbe>;
   /** Environment of the session being launched: the caller's `extra` over the inherited one, with
@@ -487,7 +511,12 @@ export interface Driver {
   optionRefusal?(options: { effort?: string | null }, tool: unknown): string | null;
   /** Throws GateError naming a foreign project file before the first write of this lift. The selected
    * binary is passed at lift, a plan passes none; `guardCommand` is the lift's guard, never trusted. */
-  refuseForeignProjectLayer?(lookupDir: string, writtenDir: string, tool?: HostToolBin | null, guardCommand?: string | null): void;
+  refuseForeignProjectLayer?(
+    lookupDir: string,
+    writtenDir: string,
+    tool?: HostToolBin | null,
+    guardCommand?: string | null,
+  ): void;
   /** Names of delivered MCP servers shadowed by a person's PERSONAL records. Personal config is a
    * harness property; the output line about shadowing is one for all. */
   shadowedUserServers?(names: string[]): string[];
@@ -508,7 +537,10 @@ export interface Registry {
   readonly fallback: string | null;
 }
 
-export function createRegistry({ drivers, fallback = null }: {
+export function createRegistry({
+  drivers,
+  fallback = null,
+}: {
   drivers: Record<string, Driver>;
   fallback?: string | null;
 }): Registry {
@@ -532,11 +564,16 @@ export function harnessOf(participant: ParticipantV1 | null | undefined, registr
 }
 
 /** Driver by harness name. Unknown — refusal, and the refusal is BEFORE any store write. */
-export function driverFor<D>(registry: { readonly drivers: Readonly<Record<string, D>> }, harness: string | null | undefined): D {
+export function driverFor<D>(
+  registry: { readonly drivers: Readonly<Record<string, D>> },
+  harness: string | null | undefined,
+): D {
   const known = Object.keys(registry.drivers);
   if (!harness) {
-    throw new GateError('the participant harness is not named, and the registry declared no fallback — '
-      + `known harnesses: ${known.join(', ') || 'none'}`);
+    throw new GateError(
+      'the participant harness is not named, and the registry declared no fallback — ' +
+        `known harnesses: ${known.join(', ') || 'none'}`,
+    );
   }
   const driver = registry.drivers[harness];
   if (!driver) {
@@ -579,15 +616,25 @@ export function sessionRefOf(participant: ParticipantV1 | null | undefined): str
 
 /** Write a participant the driver launched or attached to. The registry is asked FIRST: a refusal
  * after the write would leave a participant in the journal with nothing to wake it by. */
-export function openParticipant(home: string, task: string, participant: ParticipantV1, registry: Registry, { mode = 'managed' as ParticipantMode, assignment = false } = {}): {
-  driver: Driver; meta: TaskV1; record: ParticipantV1;
+export function openParticipant(
+  home: string,
+  task: string,
+  participant: ParticipantV1,
+  registry: Registry,
+  { mode = 'managed' as ParticipantMode, assignment = false } = {},
+): {
+  driver: Driver;
+  meta: TaskV1;
+  record: ParticipantV1;
 } {
   const driver = driverFor(registry, harnessOf(participant, registry));
   requireCapability(driver, mode === 'managed' ? 'spawn' : 'attach');
   const ref = sessionRefOf(participant);
   if (!ref) {
-    throw new GateError(`participant ${named(participant)}: driver «${driver.id}» received no session reference — `
-      + 'there will be nothing to recognise its session by later');
+    throw new GateError(
+      `participant ${named(participant)}: driver «${driver.id}» received no session reference — ` +
+        'there will be nothing to recognise its session by later',
+    );
   }
   // The record is given to the caller in full: whoever appends a session id must put back THE SAME
   // record. A store refusal becomes a `GateError` — a busy journal is lawful for two lift commands.
@@ -595,7 +642,7 @@ export function openParticipant(home: string, task: string, participant: Partici
   let meta: TaskV1;
   try {
     meta = (assignment ? assignParticipant : putParticipant)(home, task, record, () => new Date());
-    record = meta.participants.find(p => p.id === record.id)!;
+    record = meta.participants.find((p) => p.id === record.id)!;
   } catch (e) {
     if (e instanceof PromptobusError) throw new GateError(e.message);
     throw e;
@@ -622,7 +669,11 @@ export function isManaged(participant: ParticipantV1 | null | undefined): boolea
 
 /** Stop a participant session — a driver operation, not a command. Only `managed` may be stopped, and
  * the refusal is explicit; the outcome is awaited, since the driver may wait for the harness. */
-export async function stopParticipant(participant: ParticipantV1, registry: Registry, options?: { deferSelf?: boolean }): Promise<StopResult> {
+export async function stopParticipant(
+  participant: ParticipantV1,
+  registry: Registry,
+  options?: { deferSelf?: boolean },
+): Promise<StopResult> {
   const driver = driverFor(registry, harnessOf(participant, registry));
   requireCapability(driver, 'stop');
   const mode = modeOf(participant);
@@ -631,8 +682,10 @@ export async function stopParticipant(participant: ParticipantV1, registry: Regi
     // would read as "there is no field", and the two are fixed differently.
     const raw = typeof participant?.mode === 'string' ? participant.mode.trim() : '';
     const said = mode ?? (raw ? `«${raw}» — the contract does not know this mode` : 'there is no session behind it');
-    throw new GateError(`participant ${named(participant)}: mode ${mode ? `«${mode}»` : said} — `
-      + `driver «${driver.id}» did not launch this session and has no right to dispose of it`);
+    throw new GateError(
+      `participant ${named(participant)}: mode ${mode ? `«${mode}»` : said} — ` +
+        `driver «${driver.id}» did not launch this session and has no right to dispose of it`,
+    );
   }
   if (options?.deferSelf) {
     if (!driver.stopSelf) throw new GateError(`driver «${driver.id}» cannot defer a self-Stop`);
@@ -642,10 +695,16 @@ export async function stopParticipant(participant: ParticipantV1, registry: Regi
 }
 
 /** Driver fields in the participant record: harness, mode and the capabilities snapshot. */
-export function participantDriverFields(driver: Driver, { mode, ref }: {
-  mode: ParticipantMode;
-  ref: string;
-}): { harness: string; mode: ParticipantMode; sessionRef: string; capabilities: DriverCapabilities } {
+export function participantDriverFields(
+  driver: Driver,
+  {
+    mode,
+    ref,
+  }: {
+    mode: ParticipantMode;
+    ref: string;
+  },
+): { harness: string; mode: ParticipantMode; sessionRef: string; capabilities: DriverCapabilities } {
   return {
     harness: driver.id,
     mode,
@@ -659,7 +718,10 @@ const UNKNOWN: SessionView = { state: 'unknown', busy: false, stall: null, id: n
 
 /** Snapshot of participant sessions, taken once per heartbeat. One unparsed session drops the whole
  * snapshot; one INVALID record does not — it gets `unknown`, and the walk goes on. */
-export function snapshotSessions(participants: ParticipantV1[] | null | undefined, registry: Registry): SessionSnapshot {
+export function snapshotSessions(
+  participants: ParticipantV1[] | null | undefined,
+  registry: Registry,
+): SessionSnapshot {
   const view: Record<string, SessionView> = {};
   for (const p of participants ?? []) {
     const ref = sessionRefOf(p);
@@ -674,9 +736,7 @@ export function snapshotSessions(participants: ParticipantV1[] | null | undefine
       }
       seen = driver.inspect(ref);
     } catch (e) {
-      view[addr] = e instanceof GateError
-        ? { ...UNKNOWN, stall: { kind: 'unknown', reason: e.message } }
-        : UNKNOWN;
+      view[addr] = e instanceof GateError ? { ...UNKNOWN, stall: { kind: 'unknown', reason: e.message } } : UNKNOWN;
       continue;
     }
     if (seen === null) return null;

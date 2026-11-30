@@ -51,39 +51,51 @@ async function rejection(fn) {
   }
 }
 
-const outsideSpawn = await rejection(() => planSpawn(WS, {
-  repo: outsideAbs, brief: BRIEF, title: 'outside',
-}));
-check('out-of-root clone: spawn refuses the resolved location',
-  outsideSpawn.threw
-  && outsideSpawn.msg.includes(outsideAbs)
-  && outsideSpawn.msg.includes(root)
-  && !/not cloned/.test(outsideSpawn.msg),
-  outsideSpawn.msg);
+const outsideSpawn = await rejection(() =>
+  planSpawn(WS, {
+    repo: outsideAbs,
+    brief: BRIEF,
+    title: 'outside',
+  }),
+);
+check(
+  'out-of-root clone: spawn refuses the resolved location',
+  outsideSpawn.threw &&
+    outsideSpawn.msg.includes(outsideAbs) &&
+    outsideSpawn.msg.includes(root) &&
+    !/not cloned/.test(outsideSpawn.msg),
+  outsideSpawn.msg,
+);
 
 const insideByName = await planSpawn(WS, { repo: 'orders-api', brief: BRIEF, title: 'inside name' });
 const insideByPath = await planSpawn(WS, { repo: insideAbs, brief: BRIEF, title: 'inside path' });
-check('in-root clone: spawn resolves the named clone',
-  insideByName.nsPath === 'orders-api'
-  && insideByName.repoAbs === insideAbs
-  && insideByPath.nsPath === 'orders-api'
-  && insideByPath.repoAbs === insideAbs
-  && insideByName.via === 'path on disk'
-  && insideByPath.via === 'path on disk',
-  `${insideByName.nsPath} ${insideByName.repoAbs} · ${insideByPath.nsPath} ${insideByPath.repoAbs}`);
+check(
+  'in-root clone: spawn resolves the named clone',
+  insideByName.nsPath === 'orders-api' &&
+    insideByName.repoAbs === insideAbs &&
+    insideByPath.nsPath === 'orders-api' &&
+    insideByPath.repoAbs === insideAbs &&
+    insideByName.via === 'path on disk' &&
+    insideByPath.via === 'path on disk',
+  `${insideByName.nsPath} ${insideByName.repoAbs} · ${insideByPath.nsPath} ${insideByPath.repoAbs}`,
+);
 
 const outsideReview = expectThrow(() => planReview(WS, { target: outsideAbs, title: 'outside' }));
-check('out-of-root clone: review refuses outside the workspace',
-  outsideReview.threw
-  && outsideReview.msg.includes(outsideAbs)
-  && /outside the workspace/.test(outsideReview.msg)
-  && !/not cloned/.test(outsideReview.msg),
-  outsideReview.msg);
+check(
+  'out-of-root clone: review refuses outside the workspace',
+  outsideReview.threw &&
+    outsideReview.msg.includes(outsideAbs) &&
+    /outside the workspace/.test(outsideReview.msg) &&
+    !/not cloned/.test(outsideReview.msg),
+  outsideReview.msg,
+);
 
 const insideReview = planReview(WS, { target: insideAbs, title: 'inside' });
-check('in-root clone: review layout names that clone',
+check(
+  'in-root clone: review layout names that clone',
   insideReview.nsPath === 'orders-api' && insideReview.repoDir === insideAbs,
-  `${insideReview.nsPath} · ${insideReview.repoDir}`);
+  `${insideReview.nsPath} · ${insideReview.repoDir}`,
+);
 
 const VIA = path.join(SB, 'via-link');
 symlinkSync(WS, VIA, process.platform === 'win32' ? 'junction' : 'dir');
@@ -97,25 +109,29 @@ async function planOr(opts) {
   }
 }
 const viaPlan = await planOr({ repo: spelled, brief: BRIEF, title: 'spelled' });
-check('in-root clone: spawn accepts a non-canonical spelling',
-  spelled !== insideAbs
-  && (spelledRel === '..' || spelledRel.startsWith(`..${path.sep}`) || path.isAbsolute(spelledRel))
-  && !viaPlan.error
-  && viaPlan.nsPath === 'orders-api'
-  && realpathSync(viaPlan.repoAbs) === insideAbs,
-  viaPlan.error ?? `${spelledRel} · ${viaPlan.nsPath} ${viaPlan.repoAbs}`);
+check(
+  'in-root clone: spawn accepts a non-canonical spelling',
+  spelled !== insideAbs &&
+    (spelledRel === '..' || spelledRel.startsWith(`..${path.sep}`) || path.isAbsolute(spelledRel)) &&
+    !viaPlan.error &&
+    viaPlan.nsPath === 'orders-api' &&
+    realpathSync(viaPlan.repoAbs) === insideAbs,
+  viaPlan.error ?? `${spelledRel} · ${viaPlan.nsPath} ${viaPlan.repoAbs}`,
+);
 
 const DOT = path.join(WS, '..orders-api');
 cloneAt(DOT);
 const dotRel = path.relative(root, DOT);
 const dotPlan = await planOr({ repo: DOT, brief: BRIEF, title: 'dot name' });
 const dotInside = dotRel.startsWith('..') && dotRel !== '..' && !dotRel.startsWith(`..${path.sep}`);
-check('in-root clone: spawn accepts a directory name that starts with ..',
-  dotInside
-  && !dotPlan.error
-  && dotPlan.nsPath === '..orders-api'
-  && realpathSync(dotPlan.repoAbs) === realpathSync(DOT),
-  dotPlan.error ?? `${dotRel} · ${dotPlan.nsPath} ${dotPlan.repoAbs}`);
+check(
+  'in-root clone: spawn accepts a directory name that starts with ..',
+  dotInside &&
+    !dotPlan.error &&
+    dotPlan.nsPath === '..orders-api' &&
+    realpathSync(dotPlan.repoAbs) === realpathSync(DOT),
+  dotPlan.error ?? `${dotRel} · ${dotPlan.nsPath} ${dotPlan.repoAbs}`,
+);
 
 let dotReview;
 try {
@@ -123,22 +139,23 @@ try {
 } catch (e) {
   dotReview = { error: e.message };
 }
-check('in-root clone: review names a directory that starts with ..',
-  dotInside
-  && !dotReview.error
-  && dotReview.nsPath === '..orders-api'
-  && dotReview.repoDir === realpathSync(DOT),
-  dotReview.error ?? `${dotReview.nsPath} · ${dotReview.repoDir}`);
+check(
+  'in-root clone: review names a directory that starts with ..',
+  dotInside && !dotReview.error && dotReview.nsPath === '..orders-api' && dotReview.repoDir === realpathSync(DOT),
+  dotReview.error ?? `${dotReview.nsPath} · ${dotReview.repoDir}`,
+);
 
 const viaHost = hostOf(VIA);
 const viaClone = viaHost.cloneOf(insideAbs);
-check('via-link install root: cloneOf returns the canonical clone',
-  path.resolve(VIA) !== root
-  && viaHost.workspaceRoot() === root
-  && viaClone
-  && viaClone.abs === insideAbs
-  && viaClone.nsPath === 'orders-api',
-  viaClone ? `${viaHost.workspaceRoot()} · ${viaClone.abs}` : 'no clone');
+check(
+  'via-link install root: cloneOf returns the canonical clone',
+  path.resolve(VIA) !== root &&
+    viaHost.workspaceRoot() === root &&
+    viaClone &&
+    viaClone.abs === insideAbs &&
+    viaClone.nsPath === 'orders-api',
+  viaClone ? `${viaHost.workspaceRoot()} · ${viaClone.abs}` : 'no clone',
+);
 
 async function planAt(at, opts) {
   try {
@@ -148,11 +165,11 @@ async function planAt(at, opts) {
   }
 }
 const viaSpawn = await planAt(VIA, { repo: 'orders-api', brief: BRIEF, title: 'via root' });
-check('via-link install root: spawn resolves the clone under the canonical root',
-  !viaSpawn.error
-  && viaSpawn.nsPath === 'orders-api'
-  && viaSpawn.repoAbs === insideAbs,
-  viaSpawn.error ?? `${viaSpawn.nsPath} ${viaSpawn.repoAbs}`);
+check(
+  'via-link install root: spawn resolves the clone under the canonical root',
+  !viaSpawn.error && viaSpawn.nsPath === 'orders-api' && viaSpawn.repoAbs === insideAbs,
+  viaSpawn.error ?? `${viaSpawn.nsPath} ${viaSpawn.repoAbs}`,
+);
 
 let viaMain;
 try {
@@ -160,12 +177,14 @@ try {
 } catch (e) {
   viaMain = { error: e.message };
 }
-check('via-link install root: review of the main checkout is not a worktree',
-  !viaMain.error
-  && viaMain.repoDir === insideAbs
-  && !/merge-base/.test(String(viaMain.baseLine))
-  && !(viaMain.warnings ?? []).some((line) => /HEAD of this branch matches/.test(line)),
-  viaMain.error ?? viaMain.baseLine);
+check(
+  'via-link install root: review of the main checkout is not a worktree',
+  !viaMain.error &&
+    viaMain.repoDir === insideAbs &&
+    !/merge-base/.test(String(viaMain.baseLine)) &&
+    !(viaMain.warnings ?? []).some((line) => /HEAD of this branch matches/.test(line)),
+  viaMain.error ?? viaMain.baseLine,
+);
 
 const WT = path.join(INSIDE, 'worker-tree');
 g(INSIDE, 'worktree', 'add', '-b', 'worker', WT);
@@ -176,9 +195,11 @@ try {
   viaWork = { error: e.message };
 }
 const wtAbs = realpathSync(WT);
-check('via-link install root: review of a worker worktree names that worktree',
-  !viaWork.error
-  && viaWork.repoDir === wtAbs
-  && viaWork.repoDir !== insideAbs
-  && /merge-base/.test(String(viaWork.baseLine)),
-  viaWork.error ?? `${viaWork.repoDir} · ${viaWork.baseLine}`);
+check(
+  'via-link install root: review of a worker worktree names that worktree',
+  !viaWork.error &&
+    viaWork.repoDir === wtAbs &&
+    viaWork.repoDir !== insideAbs &&
+    /merge-base/.test(String(viaWork.baseLine)),
+  viaWork.error ?? `${viaWork.repoDir} · ${viaWork.baseLine}`,
+);

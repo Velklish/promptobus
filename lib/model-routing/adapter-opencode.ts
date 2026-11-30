@@ -8,13 +8,24 @@ import type { PromptobusHost } from '../../dist/index.js';
 import type { AvailabilityWindow } from './cache.js';
 import type { AdapterModel, AdapterVerdict, CaptureResult, RoutingAdapter } from './adapter-common.js';
 
-interface OpenCodeAccount { denySuffixes?: string[]; allowance?: { monthlyTokens?: number } }
+interface OpenCodeAccount {
+  denySuffixes?: string[];
+  allowance?: { monthlyTokens?: number };
+}
 interface OpenCodeDependencies {
   capture?: (bin: string, argv: readonly string[], timeoutMs: number) => Promise<CaptureResult>;
   accountOf?: (host: PromptobusHost) => OpenCodeAccount | Promise<OpenCodeAccount>;
 }
-interface StatsTokens { input?: unknown; output?: unknown; reasoning?: unknown; cache?: { read?: unknown; write?: unknown } }
-interface StatsRow { model?: { providerID?: unknown; id?: unknown }; tokens?: StatsTokens }
+interface StatsTokens {
+  input?: unknown;
+  output?: unknown;
+  reasoning?: unknown;
+  cache?: { read?: unknown; write?: unknown };
+}
+interface StatsRow {
+  model?: { providerID?: unknown; id?: unknown };
+  tokens?: StatsTokens;
+}
 
 /** The binary. The same name is what the host is asked to resolve. */
 const TOOL = 'opencode';
@@ -68,8 +79,7 @@ function tokenPart(value: unknown) {
 /** The stats table's tokens column. A missing or non-numeric part is unreadable, not zero. */
 function tokenTotal(tokens: StatsTokens | null | undefined) {
   if (!tokens || typeof tokens !== 'object' || Array.isArray(tokens)) return null;
-  const cache = tokens.cache && typeof tokens.cache === 'object' && !Array.isArray(tokens.cache)
-    ? tokens.cache : null;
+  const cache = tokens.cache && typeof tokens.cache === 'object' && !Array.isArray(tokens.cache) ? tokens.cache : null;
   if (!cache) return null;
   const parts = [tokens.input, tokens.output, tokens.reasoning, cache.read, cache.write].map(tokenPart);
   if (parts.some((n) => n === null)) return null;
@@ -116,7 +126,12 @@ function usedPercent(tokens: number, monthlyTokens: number, share: number) {
   return Math.min(100, pct);
 }
 
-function windowsFor(models: string[], sessionUsage: Map<string, number>, weeklyUsage: Map<string, number>, monthlyTokens: number | undefined) {
+function windowsFor(
+  models: string[],
+  sessionUsage: Map<string, number>,
+  weeklyUsage: Map<string, number>,
+  monthlyTokens: number | undefined,
+) {
   const allowance = Number.isInteger(monthlyTokens) && monthlyTokens! > 0 ? monthlyTokens! : null;
   const out: AvailabilityWindow[] = [];
   for (const model of models) {
@@ -154,7 +169,12 @@ async function accountOf(host: PromptobusHost, deps: OpenCodeDependencies): Prom
   }
 }
 
-async function captureArgv(capture: typeof spawnAndCapture, bin: string, argv: readonly string[], timeoutMs: number): Promise<CaptureResult | { timedOut: true; status: null; stdout: string; error?: never }> {
+async function captureArgv(
+  capture: typeof spawnAndCapture,
+  bin: string,
+  argv: readonly string[],
+  timeoutMs: number,
+): Promise<CaptureResult | { timedOut: true; status: null; stdout: string; error?: never }> {
   if (!(timeoutMs > 0)) return { timedOut: true, status: null, stdout: '' };
   return capture(bin, argv, timeoutMs);
 }
@@ -170,8 +190,11 @@ export function opencodeAvailability(deps: OpenCodeDependencies = {}): RoutingAd
         return verdict('unknown', 'probe_failed', 'the host resolved no tool binary, so the harness was never asked');
       }
       if (!tool.ok || !tool.bin) {
-        return verdict('unavailable', 'binary_missing',
-          `no ${TOOL} binary on this machine — install it, or stop declaring this harness in the workspace`);
+        return verdict(
+          'unavailable',
+          'binary_missing',
+          `no ${TOOL} binary on this machine — install it, or stop declaring this harness in the workspace`,
+        );
       }
       const deadline = Date.now() + timeoutMs;
       const left = () => deadline - Date.now();
@@ -186,12 +209,11 @@ export function opencodeAvailability(deps: OpenCodeDependencies = {}): RoutingAd
       const version = parsed ? `${parsed.major}.${parsed.minor}.${parsed.patch}` : null;
       const label = version ?? `unknown label ${JSON.stringify((answer.stdout ?? '').trim().split('\n')[0])}`;
       const versionFields = version ? { version } : {};
-      const available = (message: string, extra: Partial<AdapterVerdict> = {}) => verdict('available', null, message, { ...versionFields, ...extra });
+      const available = (message: string, extra: Partial<AdapterVerdict> = {}) =>
+        verdict('available', null, message, { ...versionFields, ...extra });
       const plain = `opencode ${label}; auth is checked by the lift`;
       const listed = await captureArgv(capture, tool.bin, MODELS_ARGV, left());
-      const models = listed.timedOut || listed.error || listed.status !== 0
-        ? []
-        : parseModelList(listed.stdout);
+      const models = listed.timedOut || listed.error || listed.status !== 0 ? [] : parseModelList(listed.stdout);
       if (!models.length) {
         return verdict('unknown', 'probe_failed', `${plain}; the model list was not read`, {
           ...versionFields,
@@ -205,24 +227,22 @@ export function opencodeAvailability(deps: OpenCodeDependencies = {}): RoutingAd
       };
       const session = await captureArgv(capture, tool.bin, OPENCODE_STATS_ARGV.session, left());
       const weekly = await captureArgv(capture, tool.bin, OPENCODE_STATS_ARGV.weekly, left());
-      const sessionUsage = !session.timedOut && !session.error && session.status === 0
-        ? parseStats(session.stdout) : null;
-      const weeklyUsage = !weekly.timedOut && !weekly.error && weekly.status === 0
-        ? parseStats(weekly.stdout) : null;
+      const sessionUsage =
+        !session.timedOut && !session.error && session.status === 0 ? parseStats(session.stdout) : null;
+      const weeklyUsage = !weekly.timedOut && !weekly.error && weekly.status === 0 ? parseStats(weekly.stdout) : null;
       if (!sessionUsage || !weeklyUsage) {
         return verdict('unknown', 'probe_failed', `${plain}; local-estimate windows were not read`, {
-          ...versionFields, ...inventory,
+          ...versionFields,
+          ...inventory,
         });
       }
       const monthlyTokens = account?.allowance?.monthlyTokens;
       const windows = windowsFor(models, sessionUsage, weeklyUsage, monthlyTokens);
-      const allowance = Number.isInteger(monthlyTokens) && monthlyTokens! > 0
-        ? 'against the declared monthly token allowance'
-        : 'with no used percentage until account.opencode.allowance.monthlyTokens is set';
-      return available(
-        `${plain}; local-estimate windows from opencode stats ${allowance}`,
-        { ...inventory, windows },
-      );
+      const allowance =
+        Number.isInteger(monthlyTokens) && monthlyTokens! > 0
+          ? 'against the declared monthly token allowance'
+          : 'with no used percentage until account.opencode.allowance.monthlyTokens is set';
+      return available(`${plain}; local-estimate windows from opencode stats ${allowance}`, { ...inventory, windows });
     },
   };
 }

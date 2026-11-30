@@ -3,17 +3,34 @@ import { execFileSync } from 'node:child_process';
 const STORE = ['store.test.mjs', 'v1-engine.test.mjs', 'v1-validate.test.mjs'];
 const REVIEWER_FILES = ['reviewer-files.test.mjs', 'reviewer-files-race.test.mjs'];
 const LIFECYCLE = [
-  'codex-declined-stop.test.mjs', 'codex-self-stop-finalizer.test.mjs',
-  'codex-stop-accounting.test.mjs', 'codex-stop-deadline.test.mjs', 'codex-stop-recovery.test.mjs',
-  'cursor-stop-bounded.test.mjs', 'cursor-stop-deadline.test.mjs', 'cursor-stop-preflight.test.mjs',
-  'harness-stop-all.test.mjs', 'lead-concurrency.test.mjs', 'lead-empty-recovery.test.mjs',
-  'lead-lifecycle.test.mjs', 'lead-rollback.test.mjs', 'lead-startup-cleanup-race.test.mjs',
-  'lead-startup-ownership.test.mjs', 'lead-unbound-launcher.test.mjs', 'lead.test.mjs',
-  'managed-lead-generation.test.mjs', 'managed-native-retirement.test.mjs',
-  'native-teamlead-stop.test.mjs', 'promptobus-adapter.test.mjs', 'promptobus-stop.test.mjs',
-  'promptobus-codex-teamlead.test.mjs', 'promptobus-teamlead.test.mjs',
-  'scenario-delivery.test.mjs', 'scenario-identity.test.mjs',
-  'shared-service-stop-retirement.test.mjs', 'documentation-contract.test.mjs',
+  'codex-declined-stop.test.mjs',
+  'codex-self-stop-finalizer.test.mjs',
+  'codex-stop-accounting.test.mjs',
+  'codex-stop-deadline.test.mjs',
+  'codex-stop-recovery.test.mjs',
+  'cursor-stop-bounded.test.mjs',
+  'cursor-stop-deadline.test.mjs',
+  'cursor-stop-preflight.test.mjs',
+  'harness-stop-all.test.mjs',
+  'lead-concurrency.test.mjs',
+  'lead-empty-recovery.test.mjs',
+  'lead-lifecycle.test.mjs',
+  'lead-rollback.test.mjs',
+  'lead-startup-cleanup-race.test.mjs',
+  'lead-startup-ownership.test.mjs',
+  'lead-unbound-launcher.test.mjs',
+  'lead.test.mjs',
+  'managed-lead-generation.test.mjs',
+  'managed-native-retirement.test.mjs',
+  'native-teamlead-stop.test.mjs',
+  'promptobus-adapter.test.mjs',
+  'promptobus-stop.test.mjs',
+  'promptobus-codex-teamlead.test.mjs',
+  'promptobus-teamlead.test.mjs',
+  'scenario-delivery.test.mjs',
+  'scenario-identity.test.mjs',
+  'shared-service-stop-retirement.test.mjs',
+  'documentation-contract.test.mjs',
 ];
 const GROUPS = ['integration', 'lifecycle', 'model-routing', 'reviewer-files', 'store'];
 const PRODUCTION = {
@@ -59,21 +76,33 @@ export function selectTests(paths, allFiles, lifecycle = false) {
   const selectedGroups = full ? [...GROUPS] : GROUPS.filter((group) => selected.has(group));
   const files = [...allFiles].sort().filter((name) => selectedGroups.includes(groupOf(name)));
   return {
-    full, reasons: lifecycle ? ['explicit lifecycle contract set'] : reasons.length ? reasons : paths.map((rel) => `mapped input: ${rel}`), selectedGroups,
+    full,
+    reasons: lifecycle
+      ? ['explicit lifecycle contract set']
+      : reasons.length
+        ? reasons
+        : paths.map((rel) => `mapped input: ${rel}`),
+    selectedGroups,
     omittedGroups: GROUPS.filter((group) => !selectedGroups.includes(group)),
-    files, omittedFiles: [...allFiles].sort().filter((name) => !files.includes(name)),
+    files,
+    omittedFiles: [...allFiles].sort().filter((name) => !files.includes(name)),
   };
 }
 
 export function changedPaths(cwd, base) {
   const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' });
   let sha;
-  try { sha = git('rev-parse', '--verify', '--end-of-options', `${base}^{commit}`).trim(); }
-  catch { throw new Error(`invalid explicit Git base: ${base}`); }
+  try {
+    sha = git('rev-parse', '--verify', '--end-of-options', `${base}^{commit}`).trim();
+  } catch {
+    throw new Error(`invalid explicit Git base: ${base}`);
+  }
   const tracked = git('diff', '--name-only', '--no-renames', '-z', sha, '--');
   const untracked = git('ls-files', '--others', '--exclude-standard', '-z');
   return {
-    base: sha, head: git('rev-parse', 'HEAD').trim(), dirty: git('status', '--porcelain'),
+    base: sha,
+    head: git('rev-parse', 'HEAD').trim(),
+    dirty: git('status', '--porcelain'),
     paths: [...new Set((tracked + untracked).split('\0').filter(Boolean))].sort(),
   };
 }

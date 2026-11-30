@@ -125,8 +125,10 @@ export const IDENTITY_VARS = ['PROMPTOBUS_ROLE', 'PROMPTOBUS_TASK', 'PROMPTOBUS_
 // Suite fixtures install their own identity; ambient harness identities would add a
 // second candidate. Live scripts keep theirs through SESSION_LEAK_VARS below.
 export const HARNESS_IDENTITY_VARS = [
-  'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_HOST_SESSION_ID',
-  'CODEX_THREAD_ID', 'CURSOR_CONVERSATION_ID',
+  'CLAUDE_CODE_SESSION_ID',
+  'CLAUDE_CODE_HOST_SESSION_ID',
+  'CODEX_THREAD_ID',
+  'CURSOR_CONVERSATION_ID',
 ];
 // Claude Code config directory: diverted with home, not only dropped
 // — an explicit path is visible to a stub suite file, and the verdict
@@ -142,13 +144,29 @@ const CURSOR_INSTALL_DIRS_SEALED = '~/.local/bin';
 // value cannot point at a person's state, beside it; Windows names are compared case-blind.
 export const INHERITED_VARS = [
   // The platform, not anyone's state: locale, terminal, time zone, the OS user, the temp directory.
-  'LANG', 'LC_ALL', 'LC_COLLATE', 'LC_CTYPE', 'LC_MESSAGES', 'LC_MONETARY', 'LC_NUMERIC', 'LC_TIME',
-  'TERM', 'TZ', 'USER', 'LOGNAME', 'TMPDIR', 'TMP', 'TEMP',
+  'LANG',
+  'LC_ALL',
+  'LC_COLLATE',
+  'LC_CTYPE',
+  'LC_MESSAGES',
+  'LC_MONETARY',
+  'LC_NUMERIC',
+  'LC_TIME',
+  'TERM',
+  'TZ',
+  'USER',
+  'LOGNAME',
+  'TMPDIR',
+  'TMP',
+  'TEMP',
   // macOS writes it into every process it starts, dropped or not: a uid and a text encoding.
   '__CF_USER_TEXT_ENCODING',
   // Windows: a child process needs the system root, and `run` resolves commands through the last two.
   // Not closed: no Windows run has measured what a child needs, so APPDATA, LOCALAPPDATA, SYSTEMDRIVE, USERNAME drop.
-  'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT',
+  'SYSTEMROOT',
+  'WINDIR',
+  'COMSPEC',
+  'PATHEXT',
   // A revision of this checkout: documentation-contract.test.mjs reads its documents from it by hand.
   'PROMPTOBUS_DOCS_REV',
 ];
@@ -186,7 +204,18 @@ export const INHERITED_VARS = [
  * install directories, so `applyHygiene` narrows those to the sandbox `~/.local/bin`.
  */
 export const REACHABLE_BINARIES = [
-  'ast-grep', 'env', 'git', 'gzip', 'mkfifo', 'node', 'npm', 'pgrep', 'ps', 'sh', 'sleep', 'tar',
+  'ast-grep',
+  'env',
+  'git',
+  'gzip',
+  'mkfifo',
+  'node',
+  'npm',
+  'pgrep',
+  'ps',
+  'sh',
+  'sleep',
+  'tar',
 ];
 
 /** Set once the seal is built, so a nested apply keeps the directory instead of rebuilding it. */
@@ -194,8 +223,16 @@ const SEAL_VAR = 'PROMPTOBUS_TEST_PATH_SEAL';
 
 /** Names the run issues itself; a nested apply keeps them, so the runner's per-file values outlive `home.mjs`. */
 export const RUN_VARS = [
-  ...HOME_VARS, 'PATH', CONFIG_DIR_VAR, WARDEN_SWITCH, LEASE_DIR_VAR, CURSOR_INSTALL_DIRS_VAR, SEAL_VAR,
-  'PROMPTOBUS_WARDEN_TRACE', 'PROMPTOBUS_EXEC_TRACE', 'PROMPTOBUS_HOLDER_TRACE',
+  ...HOME_VARS,
+  'PATH',
+  CONFIG_DIR_VAR,
+  WARDEN_SWITCH,
+  LEASE_DIR_VAR,
+  CURSOR_INSTALL_DIRS_VAR,
+  SEAL_VAR,
+  'PROMPTOBUS_WARDEN_TRACE',
+  'PROMPTOBUS_EXEC_TRACE',
+  'PROMPTOBUS_HOLDER_TRACE',
   'PROMPTOBUS_TEST_SOCKET_PARENT',
 ];
 export const envKey = (name) => (process.platform === 'win32' ? name.toUpperCase() : name);
@@ -206,7 +243,7 @@ function firstOnPath(name, pathValue) {
     if (!dir) continue;
     const file = path.join(dir.replace(/^"|"$/g, ''), name);
     try {
-      if (existsSync(file) && (statSync(file).mode & 0o111)) return file;
+      if (existsSync(file) && statSync(file).mode & 0o111) return file;
     } catch {
       // Vanished between the two calls, or unreadable — the next directory answers.
     }
@@ -295,8 +332,11 @@ export function applyHygiene(env, { home, seal } = {}) {
     env[CONFIG_DIR_VAR] = path.join(home, '.claude');
     // The machine lease is shared by design; a suite run under it must not wait on itself.
     env[LEASE_DIR_VAR] = path.join(home, '.promptobus-lease');
-  } else if (!HOME_VARS.some((name) =>
-    env[name] && existsSync(env[name]) && env[CONFIG_DIR_VAR] === path.join(env[name], '.claude'))) {
+  } else if (
+    !HOME_VARS.some(
+      (name) => env[name] && existsSync(env[name]) && env[CONFIG_DIR_VAR] === path.join(env[name], '.claude'),
+    )
+  ) {
     delete env[CONFIG_DIR_VAR];
   }
   // The seal directory is the caller's to place, for the same reason home is: the

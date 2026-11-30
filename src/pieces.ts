@@ -23,20 +23,31 @@ function bySendOrder(a: Pick<MessageV1, 'id'>, b: Pick<MessageV1, 'id'>) {
 
 /** The participant's newest result after its current assignment — the newest task or review sent to it
  * past its recorded boundary — or `null`; a participant without a valid boundary has none. */
-export function currentResult<T extends Header>(participant: ParticipantV1 | null | undefined, messages: readonly T[]): T | null {
+export function currentResult<T extends Header>(
+  participant: ParticipantV1 | null | undefined,
+  messages: readonly T[],
+): T | null {
   const boundary = participant?.metadata?.assignmentAfterId;
   if (typeof boundary !== 'string' || !RECORD_ID_RE.test(boundary)) return null;
-  const assignments = messages.filter((message) => message.recipients.includes(participant!.id)
-    && (message.type === 'task' || message.type === 'review'));
-  const afterId = assignments.reduce((latest, message) => message.id > latest ? message.id : latest, boundary);
-  return messages.filter((message) => message.sender === participant!.id && message.type === 'result'
-    && message.id > afterId).sort(bySendOrder).at(-1) ?? null;
+  const assignments = messages.filter(
+    (message) => message.recipients.includes(participant!.id) && (message.type === 'task' || message.type === 'review'),
+  );
+  const afterId = assignments.reduce((latest, message) => (message.id > latest ? message.id : latest), boundary);
+  return (
+    messages
+      .filter((message) => message.sender === participant!.id && message.type === 'result' && message.id > afterId)
+      .sort(bySendOrder)
+      .at(-1) ?? null
+  );
 }
 
 /** Pieces in step order, done last: held by the first step from the piece's first participant whose
  * participant is missing or has no current result. An address whose prefix is not in `steps` is skipped. */
-export function piecesOf(participants: readonly ParticipantV1[], messages: readonly Header[],
-  steps: readonly string[]): Piece[] {
+export function piecesOf(
+  participants: readonly ParticipantV1[],
+  messages: readonly Header[],
+  steps: readonly string[],
+): Piece[] {
   const bySlug = new Map<string, Map<string, ParticipantV1>>();
   for (const participant of participants) {
     const address = addressOf(participant);
@@ -55,9 +66,12 @@ export function piecesOf(participants: readonly ParticipantV1[], messages: reado
       if (!participant || !currentResult(participant, messages)) break;
       holder = null;
     }
-    pieces.push({ slug, step: holder,
-      participants: steps.filter((step) => held.has(step)).map((step) => ({ step, id: held.get(step)!.id })) });
+    pieces.push({
+      slug,
+      step: holder,
+      participants: steps.filter((step) => held.has(step)).map((step) => ({ step, id: held.get(step)!.id })),
+    });
   }
-  const order = (piece: Piece) => piece.step === null ? steps.length : steps.indexOf(piece.step);
+  const order = (piece: Piece) => (piece.step === null ? steps.length : steps.indexOf(piece.step));
   return pieces.sort((a, b) => order(a) - order(b) || a.slug.localeCompare(b.slug));
 }

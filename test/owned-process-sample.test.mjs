@@ -14,7 +14,10 @@ const sample = (...observations) => summarizeOwnedSample({ roster, observations 
 
 test('restart on the same PID counts only its current owned lifetime; detached child still counts', () => {
   const report = sample(live(next, 12), live(child, 20));
-  assert.deepEqual(report.lifetimes.map(p => p.state), ['replaced', 'live', 'live']);
+  assert.deepEqual(
+    report.lifetimes.map((p) => p.state),
+    ['replaced', 'live', 'live'],
+  );
   assert.deepEqual(report.counts, { service: 1, stdio: 0, warden: 0, provider: 1, other: 0 });
   assert.equal(report.liveProcesses, 2);
   assert.equal(report.rssKiB, 32);
@@ -22,14 +25,21 @@ test('restart on the same PID counts only its current owned lifetime; detached c
 
 test('confirmed absence differs from occupancy by an unowned replacement', () => {
   const report = sample(live({ ...next, birth: '300' }, 40), absent(child));
-  assert.deepEqual(report.lifetimes.map(p => p.state), ['replaced', 'exited', 'replaced']);
+  assert.deepEqual(
+    report.lifetimes.map((p) => p.state),
+    ['replaced', 'exited', 'replaced'],
+  );
   assert.equal(report.liveProcesses, 0);
   assert.equal(report.rssKiB, 0);
 });
 
 test('an unobserved, inaccessible or incomparable detached child prevents a zero total', () => {
-  for (const childRows of [[], [{ pid: child.pid, state: 'unknown' }],
-    [{ ...live(child, 4), clock: 'other-clock' }], [{ ...absent(child), clock: 'other-boot' }]]) {
+  for (const childRows of [
+    [],
+    [{ pid: child.pid, state: 'unknown' }],
+    [{ ...live(child, 4), clock: 'other-clock' }],
+    [{ ...absent(child), clock: 'other-boot' }],
+  ]) {
     const report = sample(absent(first), ...childRows);
     assert.equal(report.lifetimes[1].state, 'unknown');
     assert.deepEqual([report.counts, report.liveProcesses, report.rssKiB], [null, null, null]);

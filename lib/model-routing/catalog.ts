@@ -9,35 +9,92 @@ import type { PromptobusHost } from '../../dist/index.js';
 
 type SelectorKind = 'harnesses' | 'models' | 'efforts' | 'tuples' | 'flags' | 'pools';
 type SelectorMap = Partial<Record<SelectorKind, string[]>>;
-interface RoleRules { allow: SelectorMap; deny: SelectorMap }
-interface AccountPolicy { capacity?: Record<string, number>; denySuffixes?: string[]; [key: string]: unknown }
-export interface RoutingPolicy {
-  weights: Record<string, Record<string, number>>; penalties: Record<string, number>; bonuses: Record<string, number>;
-  caps: Record<string, Record<string, number>>; qualityFloor: Record<string, number>;
-  balance: Record<string, number>; nearLimit: Record<string, number>; defaults: Record<string, string>;
-  account: Record<string, AccountPolicy>; allow: SelectorMap; deny: SelectorMap; byRole: Record<string, RoleRules>;
-  payg: { allow: boolean };
+interface RoleRules {
+  allow: SelectorMap;
+  deny: SelectorMap;
 }
-interface RuleBlock extends SelectorMap { byRole?: Record<string, SelectorMap> }
-interface RoutingOverlay extends Omit<Partial<RoutingPolicy>, 'allow' | 'deny'> {
-  schemaVersion?: number; allow?: RuleBlock; deny?: RuleBlock; reviewerQualityFloor?: number;
-  ratings?: Record<string, Record<string, number>>; priority?: Record<string, number>;
-}
-export interface CatalogTuple {
-  id: string; harness: string; model: string; effort?: string | null; ratings: Record<string, number>;
-  priority?: number; assessedAt?: string;
-  evidence?: { sources?: { rating?: string; validUntil?: string; figure?: unknown; listFigure?: unknown; listBand?: unknown }[]; [key: string]: unknown };
+interface AccountPolicy {
+  capacity?: Record<string, number>;
+  denySuffixes?: string[];
   [key: string]: unknown;
 }
-interface CatalogDocument { schemaVersion: number; updated?: string; tuples?: CatalogTuple[] }
-interface RoutingLayerIdentity { kind: string; id: string }
-interface RoutingLayer { id: string; path?: string; present: boolean; data: unknown }
-interface RoutingRule { layer: string; rule: 'allow' | 'deny'; role: string | null; kind: SelectorKind; names: string[] }
-export interface RoutingSources {
-  weights: Record<string, string>; rules: RoutingRule[]; defaults: Record<string, string>; account: Record<string, string>;
-  ratings: Record<string, Record<string, string>>; priority: Record<string, string>; floorAlias: string[];
+export interface RoutingPolicy {
+  weights: Record<string, Record<string, number>>;
+  penalties: Record<string, number>;
+  bonuses: Record<string, number>;
+  caps: Record<string, Record<string, number>>;
+  qualityFloor: Record<string, number>;
+  balance: Record<string, number>;
+  nearLimit: Record<string, number>;
+  defaults: Record<string, string>;
+  account: Record<string, AccountPolicy>;
+  allow: SelectorMap;
+  deny: SelectorMap;
+  byRole: Record<string, RoleRules>;
+  payg: { allow: boolean };
 }
-interface RoutingConstraints { harness?: string | null; model?: string | null; effort?: string | null; allowPayg?: boolean }
+interface RuleBlock extends SelectorMap {
+  byRole?: Record<string, SelectorMap>;
+}
+interface RoutingOverlay extends Omit<Partial<RoutingPolicy>, 'allow' | 'deny'> {
+  schemaVersion?: number;
+  allow?: RuleBlock;
+  deny?: RuleBlock;
+  reviewerQualityFloor?: number;
+  ratings?: Record<string, Record<string, number>>;
+  priority?: Record<string, number>;
+}
+export interface CatalogTuple {
+  id: string;
+  harness: string;
+  model: string;
+  effort?: string | null;
+  ratings: Record<string, number>;
+  priority?: number;
+  assessedAt?: string;
+  evidence?: {
+    sources?: { rating?: string; validUntil?: string; figure?: unknown; listFigure?: unknown; listBand?: unknown }[];
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}
+interface CatalogDocument {
+  schemaVersion: number;
+  updated?: string;
+  tuples?: CatalogTuple[];
+}
+interface RoutingLayerIdentity {
+  kind: string;
+  id: string;
+}
+interface RoutingLayer {
+  id: string;
+  path?: string;
+  present: boolean;
+  data: unknown;
+}
+interface RoutingRule {
+  layer: string;
+  rule: 'allow' | 'deny';
+  role: string | null;
+  kind: SelectorKind;
+  names: string[];
+}
+export interface RoutingSources {
+  weights: Record<string, string>;
+  rules: RoutingRule[];
+  defaults: Record<string, string>;
+  account: Record<string, string>;
+  ratings: Record<string, Record<string, string>>;
+  priority: Record<string, string>;
+  floorAlias: string[];
+}
+interface RoutingConstraints {
+  harness?: string | null;
+  model?: string | null;
+  effort?: string | null;
+  allowPayg?: boolean;
+}
 type RoutingHost = Pick<PromptobusHost, 'routingPaths'>;
 
 // `MODEL_FLAGS` is NOT re-exported here: it lives with the reader that projects a snapshot's
@@ -62,11 +119,10 @@ export const ROUTED_ROLES = Object.freeze(routedCatalogRoles(SHIPPED_REGISTRY));
 export const RULE_ROLES = ROUTED_ROLES;
 
 /** Return whether a participant role belongs to the routing contract. */
-export const isRoutedRole = (role: string) => ROUTED_ROLES.includes(role as typeof ROUTED_ROLES[number]);
+export const isRoutedRole = (role: string) => ROUTED_ROLES.includes(role as (typeof ROUTED_ROLES)[number]);
 
-const roleMap = <T>(make: (role: string) => T) => Object.freeze(Object.fromEntries(
-  ROUTED_ROLES.map((role) => [role, make(role)]),
-));
+const roleMap = <T>(make: (role: string) => T) =>
+  Object.freeze(Object.fromEntries(ROUTED_ROLES.map((role) => [role, make(role)])));
 const defaultFloorFor = (role: string): number => {
   const floor = defaultFloor(SHIPPED_REGISTRY, role);
   if (!Number.isInteger(floor) || floor! < 1 || floor! > 10) {
@@ -75,10 +131,11 @@ const defaultFloorFor = (role: string): number => {
   return floor!;
 };
 const DEFAULT_QUALITY_FLOORS = roleMap(defaultFloorFor);
-const EMPTY_ROLE_RULES = () => Object.freeze({
-  allow: Object.freeze({}),
-  deny: Object.freeze({}),
-});
+const EMPTY_ROLE_RULES = () =>
+  Object.freeze({
+    allow: Object.freeze({}),
+    deny: Object.freeze({}),
+  });
 const DEFAULT_ROLE_RULES = roleMap(EMPTY_ROLE_RULES);
 
 /** Age at which a rating starts producing a `stale-rating` warning; never an exclusion.
@@ -138,7 +195,6 @@ export const BALANCE_ORDERING = 'balanced';
 export const SELECTOR_KINDS: SelectorKind[] = ['harnesses', 'models', 'efforts', 'tuples', 'flags', 'pools'];
 export const ROUTING_POOLS = ['cursor:auto', 'cursor:api'];
 
-
 /** Layer id a diagnostic names when the value came from `DEFAULT_POLICY` and no overlay wrote it.
  * Not a real layer, and it cannot collide with one. */
 export const DEFAULTS = 'defaults';
@@ -158,8 +214,8 @@ function assertKnownRoleKeys(value: unknown, at: string, layerId: string, stepNa
   const unknown = Object.keys(value).filter((role) => role !== '__proto__' && !allowed.includes(role));
   if (unknown.length) {
     throw gateError(
-      `${at}: unknown role "${unknown.join(', ')}"${stepNames.length ? ' or undeclared step' : ''}`
-      + ` — allowed: ${allowed.join(', ')}`,
+      `${at}: unknown role "${unknown.join(', ')}"${stepNames.length ? ' or undeclared step' : ''}` +
+        ` — allowed: ${allowed.join(', ')}`,
       { kind: 'overlay', id: layerId },
     );
   }
@@ -167,7 +223,10 @@ function assertKnownRoleKeys(value: unknown, at: string, layerId: string, stepNa
 
 /** One JSON file of the routing stack. Absent is a state, not a failure; present and unreadable
  * IS one — ignoring it would apply a policy the person thinks is in force. */
-export function readLayerFile(file: string, layer: RoutingLayerIdentity | null = null): { present: boolean; data: unknown } {
+export function readLayerFile(
+  file: string,
+  layer: RoutingLayerIdentity | null = null,
+): { present: boolean; data: unknown } {
   if (!existsSync(file)) return { present: false, data: null };
   let text;
   try {
@@ -194,10 +253,12 @@ export function readLayers(host: RoutingHost | null | undefined, { catalogFile =
   // (ADR-005 D6): with two, which file the tool writes would depend on iteration order.
   if (declared.length && writable.length !== 1) {
     const named = declared.map((layer) => layer.id).join(', ');
-    throw gateError(writable.length
-      ? `the host declares ${writable.length} writable routing layers (${writable.join(', ')}); exactly one may be writable`
-      : `the host declares routing layers (${named}) and none of them is writable; exactly one must be`,
-    { kind: 'host', id: 'host' });
+    throw gateError(
+      writable.length
+        ? `the host declares ${writable.length} writable routing layers (${writable.join(', ')}); exactly one may be writable`
+        : `the host declares routing layers (${named}) and none of them is writable; exactly one must be`,
+      { kind: 'host', id: 'host' },
+    );
   }
   const overlays = declared.map((layer) => ({
     id: layer.id,
@@ -216,7 +277,7 @@ function mergeWeights(base: RoutingPolicy['weights'], patch: unknown, note: (nam
   const out = { ...base };
   for (const name of Object.keys(patch)) {
     if (name === '__proto__') continue;
-    out[name] = { ...patch[name] as Record<string, number> };
+    out[name] = { ...(patch[name] as Record<string, number>) };
     note(name);
   }
   return out;
@@ -289,7 +350,7 @@ function mergeAccount(base: RoutingPolicy['account'], patch: unknown, sources: R
         merged.capacity = mergeFlat(merged.capacity ?? {}, value);
         for (const kind of Object.keys(value)) sources.account[`${harness}.capacity.${kind}`] = layerId;
       } else if (key === 'denySuffixes' && Array.isArray(value)) {
-        merged.denySuffixes = [...new Set([...(merged.denySuffixes ?? []), ...value as string[]])];
+        merged.denySuffixes = [...new Set([...(merged.denySuffixes ?? []), ...(value as string[])])];
         sources.account[`${harness}.denySuffixes`] = layerId;
       } else {
         merged[key] = value;
@@ -349,11 +410,17 @@ function recordRules(rules: RoutingRule[], layerId: string, overlay: RoutingOver
   }
 }
 
-function applyOverlayToPolicy(policy: RoutingPolicy, overlay: RoutingOverlay, sources: RoutingSources, layerId: string, stepNames: string[]): RoutingPolicy {
+function applyOverlayToPolicy(
+  policy: RoutingPolicy,
+  overlay: RoutingOverlay,
+  sources: RoutingSources,
+  layerId: string,
+  stepNames: string[],
+): RoutingPolicy {
   const byRole = { ...policy.byRole };
-  const scopedNames = [...new Set([
-    ...Object.keys(overlay.allow?.byRole ?? {}), ...Object.keys(overlay.deny?.byRole ?? {}),
-  ])].filter((name) => name !== '__proto__');
+  const scopedNames = [
+    ...new Set([...Object.keys(overlay.allow?.byRole ?? {}), ...Object.keys(overlay.deny?.byRole ?? {})]),
+  ].filter((name) => name !== '__proto__');
   for (const role of scopedNames) {
     assertKnownRoleKeys({ [role]: true }, 'byRole', layerId, stepNames);
     const allowPatch = overlay.allow?.byRole?.[role];
@@ -367,7 +434,9 @@ function applyOverlayToPolicy(policy: RoutingPolicy, overlay: RoutingOverlay, so
   }
   recordRules(sources.rules, layerId, overlay, stepNames);
   return {
-    weights: mergeWeights(policy.weights, overlay.weights, (n) => { sources.weights[n] = layerId; }),
+    weights: mergeWeights(policy.weights, overlay.weights, (n) => {
+      sources.weights[n] = layerId;
+    }),
     penalties: mergeFlat(policy.penalties, overlay.penalties),
     bonuses: mergeFlat(policy.bonuses, overlay.bonuses),
     caps: mergeCaps(policy.caps, overlay.caps),
@@ -388,23 +457,34 @@ function applyOverlayToPolicy(policy: RoutingPolicy, overlay: RoutingOverlay, so
 // --- reading the provenance back ---------------------------------------------
 
 /** How a rule reads in a diagnostic: `deny.models`, or `deny.byRole.reviewer.models`. */
-export const rulePath = (rule: Pick<RoutingRule, 'role' | 'rule' | 'kind'>) => (rule.role
-  ? `${rule.rule}.byRole.${rule.role}.${rule.kind}`
-  : `${rule.rule}.${rule.kind}`);
+export const rulePath = (rule: Pick<RoutingRule, 'role' | 'rule' | 'kind'>) =>
+  rule.role ? `${rule.rule}.byRole.${rule.role}.${rule.kind}` : `${rule.rule}.${rule.kind}`;
 
 /** A layer as a diagnostic names it. `defaults` is a layer id like any other. */
 export const layerLabel = (id: string) => (id === DEFAULTS ? 'the defaults' : `overlay "${id}"`);
 
 /** `deny.models of overlay "user"`, joined for a merged list several layers wrote. */
-export const rulesLabel = (rules: RoutingRule[]) => (rules.length
-  ? rules.map((r) => `${rulePath(r)} of ${layerLabel(r.layer)}`).join(', ')
-  : layerLabel(DEFAULTS));
+export const rulesLabel = (rules: RoutingRule[]) =>
+  rules.length ? rules.map((r) => `${rulePath(r)} of ${layerLabel(r.layer)}`).join(', ') : layerLabel(DEFAULTS);
 
 /** The rules of one kind that apply when routing `role`: the unscoped ones and that role's, in
  * layer order. `role: null` asks for the unscoped rules alone. */
-export function rulesFor(sources: RoutingSources | null | undefined, {
-  rule, kind, role = null, step = role, name = null,
-}: { rule?: 'allow' | 'deny'; kind?: SelectorKind; role?: string | null; step?: string | null; name?: string | null } = {}) {
+export function rulesFor(
+  sources: RoutingSources | null | undefined,
+  {
+    rule,
+    kind,
+    role = null,
+    step = role,
+    name = null,
+  }: {
+    rule?: 'allow' | 'deny';
+    kind?: SelectorKind;
+    role?: string | null;
+    step?: string | null;
+    name?: string | null;
+  } = {},
+) {
   return (sources?.rules ?? [])
     .filter((r) => r.rule === rule && r.kind === kind)
     .filter((r) => r.role === null || r.role === role || r.role === step)
@@ -426,17 +506,23 @@ export function rulesForRole(policy: RoutingPolicy | null | undefined, role: str
     const own = scoped.allow?.[kind];
     const stepAllow = ownStep?.allow?.[kind];
     const lists = [flat, own, stepAllow].filter(Array.isArray);
-    if (lists.length) allow[kind] = lists.slice(1).reduce((names, next) => names.filter((n) => next.includes(n)), [...lists[0]]);
+    if (lists.length)
+      allow[kind] = lists.slice(1).reduce((names, next) => names.filter((n) => next.includes(n)), [...lists[0]]);
 
-    const merged = [...new Set([
-      ...(policy?.deny?.[kind] ?? []), ...(scoped.deny?.[kind] ?? []), ...(ownStep?.deny?.[kind] ?? []),
-    ])];
+    const merged = [
+      ...new Set([...(policy?.deny?.[kind] ?? []), ...(scoped.deny?.[kind] ?? []), ...(ownStep?.deny?.[kind] ?? [])]),
+    ];
     if (merged.length) deny[kind] = merged;
   }
   return { allow, deny };
 }
 
-function applyOverlayToTuples(tuples: CatalogTuple[], overlay: RoutingOverlay, sources: RoutingSources, layerId: string): CatalogTuple[] {
+function applyOverlayToTuples(
+  tuples: CatalogTuple[],
+  overlay: RoutingOverlay,
+  sources: RoutingSources,
+  layerId: string,
+): CatalogTuple[] {
   const ratings = isObject(overlay.ratings) ? overlay.ratings : {};
   const priority = isObject(overlay.priority) ? overlay.priority : {};
   if (!Object.keys(ratings).length && !Object.keys(priority).length) return tuples;
@@ -449,9 +535,7 @@ function applyOverlayToTuples(tuples: CatalogTuple[], overlay: RoutingOverlay, s
     // The same per-rating merge also supplies calibrate's source label. A later
     // layer replaces the provenance of only the keys it names.
     if (isObject(patchedRatings) && sources?.ratings) {
-      const previous = Object.hasOwn(sources.ratings, tuple.id)
-        ? sources.ratings[tuple.id]
-        : Object.create(null);
+      const previous = Object.hasOwn(sources.ratings, tuple.id) ? sources.ratings[tuple.id] : Object.create(null);
       const provenance = { ...previous };
       for (const rating of Object.keys(patchedRatings)) provenance[rating] = layerId;
       sources.ratings[tuple.id] = provenance;
@@ -484,8 +568,9 @@ function staleWarnings(tuples: CatalogTuple[], now: number) {
       // below them is for a caller that wants the facts without parsing prose.
       out.push({
         code: 'stale-rating',
-        message: `the rating of "${tuple.id}" was assessed ${ageDays} days ago, `
-          + `and a rating goes stale after ${STALE_RATING_DAYS} — a warning only, never an exclusion`,
+        message:
+          `the rating of "${tuple.id}" was assessed ${ageDays} days ago, ` +
+          `and a rating goes stale after ${STALE_RATING_DAYS} — a warning only, never an exclusion`,
         tupleId: tuple.id,
         assessedAt: tuple.assessedAt,
         ageDays,
@@ -505,9 +590,10 @@ function promotionWarnings(tuples: CatalogTuple[], now: number) {
       if (!Number.isFinite(validUntil) || validUntil >= now) continue;
       out.push({
         code: 'promotion-expired',
-        message: `the promotion for "${tuple.id}" expired on ${source.validUntil}: `
-          + `promotional figure ${source.figure}; list figure ${source.listFigure} gives band ${source.listBand}`
-          + ' — warning only, the catalog remains loadable',
+        message:
+          `the promotion for "${tuple.id}" expired on ${source.validUntil}: ` +
+          `promotional figure ${source.figure}; list figure ${source.listFigure} gives band ${source.listBand}` +
+          ' — warning only, the catalog remains loadable',
         tupleId: tuple.id,
         validUntil: source.validUntil,
         promotionalFigure: source.figure,
@@ -521,15 +607,27 @@ function promotionWarnings(tuples: CatalogTuple[], now: number) {
 
 /** Merge the whole stack. Pure, and the layer ORDER of `overlays` is the precedence order —
  * swapping two entries changes the result, which is the property the merge test pins. */
-export function mergeRouting({ canonical, overlays = [], constraints = null, stepNames = [], now = Date.now() }: { canonical?: CatalogDocument | null; overlays?: RoutingLayer[]; constraints?: RoutingConstraints | null; stepNames?: string[]; now?: number } = {}) {
+export function mergeRouting({
+  canonical,
+  overlays = [],
+  constraints = null,
+  stepNames = [],
+  now = Date.now(),
+}: {
+  canonical?: CatalogDocument | null;
+  overlays?: RoutingLayer[];
+  constraints?: RoutingConstraints | null;
+  stepNames?: string[];
+  now?: number;
+} = {}) {
   if (!isObject(canonical)) {
     throw gateError('mergeRouting: no canonical catalog', { kind: 'catalog', id: 'catalog' });
   }
   if (canonical.schemaVersion !== CATALOG_SCHEMA_VERSION) {
-    throw gateError(
-      `catalog schemaVersion ${canonical.schemaVersion} is not the supported ${CATALOG_SCHEMA_VERSION}`,
-      { kind: 'catalog', id: 'catalog' },
-    );
+    throw gateError(`catalog schemaVersion ${canonical.schemaVersion} is not the supported ${CATALOG_SCHEMA_VERSION}`, {
+      kind: 'catalog',
+      id: 'catalog',
+    });
   }
   let policy = clone(DEFAULT_POLICY);
   let tuples = clone(canonical.tuples ?? []);
@@ -552,19 +650,24 @@ export function mergeRouting({ canonical, overlays = [], constraints = null, ste
   };
   for (const layer of overlays) {
     if (!layer?.present || !isObject(layer.data)) continue;
-    const scaled = layer.data.schemaVersion === 1
-      ? SCALED_OVERLAY_KEYS.filter((key) => Object.hasOwn(layer.data as object, key))
-      : [];
+    const scaled =
+      layer.data.schemaVersion === 1
+        ? SCALED_OVERLAY_KEYS.filter((key) => Object.hasOwn(layer.data as object, key))
+        : [];
     if (scaled.length) {
-      throw gateError(`overlay "${layer.id}" uses schemaVersion 1 with ${scaled.join(', ')}; `
-        + `rewrite ${scaled.map((key) => `\`${key}\``).join(' and ')} on the 1–10 scale `
-        + `and set \`schemaVersion: 2\` (${layer.path})`,
-      { kind: 'overlay', id: layer.id });
+      throw gateError(
+        `overlay "${layer.id}" uses schemaVersion 1 with ${scaled.join(', ')}; ` +
+          `rewrite ${scaled.map((key) => `\`${key}\``).join(' and ')} on the 1–10 scale ` +
+          `and set \`schemaVersion: 2\` (${layer.path})`,
+        { kind: 'overlay', id: layer.id },
+      );
     }
     if (layer.data.schemaVersion !== OVERLAY_SCHEMA_VERSION && layer.data.schemaVersion !== 1) {
-      throw gateError(`overlay "${layer.id}" schemaVersion ${layer.data.schemaVersion} `
-        + `is not the supported ${OVERLAY_SCHEMA_VERSION} (${layer.path})`,
-      { kind: 'overlay', id: layer.id });
+      throw gateError(
+        `overlay "${layer.id}" schemaVersion ${layer.data.schemaVersion} ` +
+          `is not the supported ${OVERLAY_SCHEMA_VERSION} (${layer.path})`,
+        { kind: 'overlay', id: layer.id },
+      );
     }
     policy = applyOverlayToPolicy(policy, layer.data as RoutingOverlay, sources, layer.id, stepNames);
     tuples = applyOverlayToTuples(tuples, layer.data as RoutingOverlay, sources, layer.id);
@@ -579,10 +682,10 @@ export function mergeRouting({ canonical, overlays = [], constraints = null, ste
     sources,
     constraints: isObject(constraints)
       ? {
-        harness: constraints.harness ?? null,
-        model: constraints.model ?? null,
-        effort: constraints.effort ?? null,
-      }
+          harness: constraints.harness ?? null,
+          model: constraints.model ?? null,
+          effort: constraints.effort ?? null,
+        }
       : null,
     appliedOverlays: applied,
     warnings: [...staleWarnings(tuples, now), ...promotionWarnings(tuples, now)],
@@ -591,10 +694,23 @@ export function mergeRouting({ canonical, overlays = [], constraints = null, ste
 
 /** The whole load in one call. `layers` comes back with the paths and whether each was there:
  * the decision names a layer by `id`, and a person still has to find the file. */
-export function loadCatalog({ host, constraints = null, catalogFile = CATALOG_FILE, now = Date.now() }: { host?: PromptobusHost | null; constraints?: RoutingConstraints | null; catalogFile?: string; now?: number } = {}) {
-  const stepNames = registryOf(host).entries.filter((entry) => entry.layer === 'step').map((entry) => entry.name);
+export function loadCatalog({
+  host,
+  constraints = null,
+  catalogFile = CATALOG_FILE,
+  now = Date.now(),
+}: { host?: PromptobusHost | null; constraints?: RoutingConstraints | null; catalogFile?: string; now?: number } = {}) {
+  const stepNames = registryOf(host)
+    .entries.filter((entry) => entry.layer === 'step')
+    .map((entry) => entry.name);
   const { canonical, overlays } = readLayers(host, { catalogFile });
-  const merged = mergeRouting({ canonical: canonical.data as CatalogDocument | null, overlays, constraints, stepNames, now });
+  const merged = mergeRouting({
+    canonical: canonical.data as CatalogDocument | null,
+    overlays,
+    constraints,
+    stepNames,
+    now,
+  });
   return {
     ...merged,
     layers: [

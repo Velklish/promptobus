@@ -75,10 +75,16 @@ const { preflight } = await import('../../lib/model-routing/preflight.js');
 const view = await preflight({
   host: { routingPaths: () => ({ cacheFile, overlays: [] }) },
   harnesses: [harness],
-  adapterFor: () => ({ probe: () => ({
-    state: 'available', reason: null, message: 'lock handoff fixture',
-    checkedAt: new Date().toISOString(), source: 'probe', resetAt: null,
-  }) }),
+  adapterFor: () => ({
+    probe: () => ({
+      state: 'available',
+      reason: null,
+      message: 'lock handoff fixture',
+      checkedAt: new Date().toISOString(),
+      source: 'probe',
+      resetAt: null,
+    }),
+  }),
 });
 if (view.harnesses[harness]?.state !== 'available') throw new Error('fixture probe did not return available');
 if (scenario === 'stale') signal(harness === 'beta' ? 'beta-at-rename-or-refused' : 'gamma-finished');

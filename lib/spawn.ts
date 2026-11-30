@@ -1,36 +1,99 @@
 import { finalizeManagedServiceLaunch, revokeFailedManagedLaunch } from './service-launch.js';
 import { LiveAdmissionError, liveCapNote, reservedSpawn, withReservationIdle } from './live-reservation.js';
-import { persistLegacyParticipant, persistNativeParticipant, releaseNativeReservation, requireNativeTerminal, reserveNativeParticipant } from './native-lifecycle.js';
+import {
+  persistLegacyParticipant,
+  persistNativeParticipant,
+  releaseNativeReservation,
+  requireNativeTerminal,
+  reserveNativeParticipant,
+} from './native-lifecycle.js';
 import { renderTeamleadInstructions, renderWorkerInstructions } from './prompts/roles.js';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import path from 'node:path';
 import {
-  ok, info, warn, fail, runLogged, runProc, shellQuote,
-  PROC_MAX_OUTPUT, GIT_NET_TIMEOUT_MS, PROC_INSTALL_TIMEOUT_MS, toPosix,
+  ok,
+  info,
+  warn,
+  fail,
+  runLogged,
+  runProc,
+  shellQuote,
+  PROC_MAX_OUTPUT,
+  GIT_NET_TIMEOUT_MS,
+  PROC_INSTALL_TIMEOUT_MS,
+  toPosix,
 } from './util.js';
 import { hostOf, HostResolveError, pipelineSnapshot } from './host.js';
 import { guardHookCommand, managedGuardHookCommand } from '../dist/hooks.js';
 import {
-  activeTasks, addressOf, bindIfOwner, boundTaskId, bus, canonicalPath, claimRoute, contactsOf, contactText, createTask,
-  dropStaleWake, ensureRootRecord, filesDir, inboxDir,
-  foreignTaskLine, GateError, newTaskIdentity, occupyTaskFile, ORCHESTRATOR, ownership,
-  participantFileStem, participantMcpPath,
-  participantOf, participantRecord, participantSettingsPath, readTask, retitleTask, rootAddressOf, taskFile,
-  sessionIdentity, SLUG_MAX, slugify, TASK_TITLE_SEP, taskExists, titleFromLines,
-  upsertParticipant, withTaskLock, workerAddress, writeJsonAtomic,
+  activeTasks,
+  addressOf,
+  bindIfOwner,
+  boundTaskId,
+  bus,
+  canonicalPath,
+  claimRoute,
+  contactsOf,
+  contactText,
+  createTask,
+  dropStaleWake,
+  ensureRootRecord,
+  filesDir,
+  inboxDir,
+  foreignTaskLine,
+  GateError,
+  newTaskIdentity,
+  occupyTaskFile,
+  ORCHESTRATOR,
+  ownership,
+  participantFileStem,
+  participantMcpPath,
+  participantOf,
+  participantRecord,
+  participantSettingsPath,
+  readTask,
+  retitleTask,
+  rootAddressOf,
+  taskFile,
+  sessionIdentity,
+  SLUG_MAX,
+  slugify,
+  TASK_TITLE_SEP,
+  taskExists,
+  titleFromLines,
+  upsertParticipant,
+  withTaskLock,
+  workerAddress,
+  writeJsonAtomic,
 } from './store.js';
 import { participantAudience } from './participant-context.js';
 import { writeTask as writeTaskJournal } from '../dist/v1/store.js';
 import { PROMPTOBUS_SERVER, TEAMLEAD_HARNESSES, harnessName } from './contract.js';
 import {
-  WORKTREE_BRANCH_PREFIX, WORKTREE_DIR_REL, createWorktree, defaultRefs, excludeWorktrees,
-  installWorktreeDeps, npmCiCommand, worktreeDirt, worktreeHasLock,
+  WORKTREE_BRANCH_PREFIX,
+  WORKTREE_DIR_REL,
+  createWorktree,
+  defaultRefs,
+  excludeWorktrees,
+  installWorktreeDeps,
+  npmCiCommand,
+  worktreeDirt,
+  worktreeHasLock,
 } from './worktree.js';
-import {
-  HOST_CONFIG, registryOf, ROUTING_FIELD, stemOwner, WORKER,
-} from '../dist/index.js';
+import { HOST_CONFIG, registryOf, ROUTING_FIELD, stemOwner, WORKER } from '../dist/index.js';
 import { pipelineOf } from '../dist/pipeline.js';
 import { driverOf, liftDriver, REGISTRY } from './drivers.js';
 // The routing gate is one function for both lifts: `review.js` calls the same one,
@@ -44,9 +107,26 @@ import { clearThroughputSidecar, tokenLogHistoryOf } from './model-routing/telem
 // gate and the `promptobus status` line must count the same session as alive.
 import { participantSession } from './status.js';
 import { leaseRule } from './lease.js';
-import { assertNativeContextDriver, assertSelectedNativeFiles, contextRules, nativeContextMetadata, nativeContextPrompt, prepareNativeContext, writeSelectedNativeFile } from './native-participant-context.js';
+import {
+  assertNativeContextDriver,
+  assertSelectedNativeFiles,
+  contextRules,
+  nativeContextMetadata,
+  nativeContextPrompt,
+  prepareNativeContext,
+  writeSelectedNativeFile,
+} from './native-participant-context.js';
 
-import type { HostMcpAudience, PromptobusHost, TaskV1, ParticipantV1, RoleRegistry, LaunchFile, HostModuleNote, SessionSnapshot } from '../dist/index.js';
+import type {
+  HostMcpAudience,
+  PromptobusHost,
+  TaskV1,
+  ParticipantV1,
+  RoleRegistry,
+  LaunchFile,
+  HostModuleNote,
+  SessionSnapshot,
+} from '../dist/index.js';
 import type { LibDriver, LibLaunchPlan, LibToolBin } from './driver-runtime.js';
 import type { CodexDriver } from './drivers.js';
 import type { CatalogTuple } from './model-routing/catalog.js';
@@ -58,63 +138,198 @@ type Contacts = ReturnType<typeof contactsOf>;
 type TaskIdentity = Pick<TaskV1, 'id'> & Partial<Pick<TaskV1, 'adapter'>>;
 type TaskName = TaskIdentity & Pick<TaskV1, 'title'>;
 interface SpawnMetadata {
-  childTask?: string; sessionId?: string; owner?: string; model?: string; effort?: string;
-  name?: string; repo?: string; worktreeName?: string; worktree?: string; baseSha?: string;
-  title?: string; nativeLaunchId?: string;
+  childTask?: string;
+  sessionId?: string;
+  owner?: string;
+  model?: string;
+  effort?: string;
+  name?: string;
+  repo?: string;
+  worktreeName?: string;
+  worktree?: string;
+  baseSha?: string;
+  title?: string;
+  nativeLaunchId?: string;
 }
 type SpawnParticipant = Omit<ParticipantV1, 'metadata'> & { metadata: ParticipantV1['metadata'] & SpawnMetadata };
 export interface SpawnOptions extends NonNullable<Parameters<typeof prepareNativeContext>[1]['options']> {
-  repo?: string; brief?: string; task?: string; newTask?: boolean; title?: string; taskTitle?: string;
-  worker?: string; slug?: string; harness?: string; model?: string; effort?: string; permissionMode?: string;
-  strategy?: string; allowPayg?: boolean; refresh?: boolean; dryRun?: boolean; teamlead?: boolean;
-  tool?: LibToolBin; sessions?: SessionSnapshot; adapterFor?: NonNullable<Parameters<typeof routeLift>[1]>['adapterFor'];
-  awaitOptions?: { tries?: number; delayMs?: number }; fault?: ((point: string) => void) | null;
+  repo?: string;
+  brief?: string;
+  task?: string;
+  newTask?: boolean;
+  title?: string;
+  taskTitle?: string;
+  worker?: string;
+  slug?: string;
+  harness?: string;
+  model?: string;
+  effort?: string;
+  permissionMode?: string;
+  strategy?: string;
+  allowPayg?: boolean;
+  refresh?: boolean;
+  dryRun?: boolean;
+  teamlead?: boolean;
+  tool?: LibToolBin;
+  sessions?: SessionSnapshot;
+  adapterFor?: NonNullable<Parameters<typeof routeLift>[1]>['adapterFor'];
+  awaitOptions?: { tries?: number; delayMs?: number };
+  fault?: ((point: string) => void) | null;
 }
 export interface RepoSkillsState {
-  kind: 'planned' | 'invalid' | 'none' | 'ok' | 'failed' | 'kept'; argv: string[] | null;
-  why?: string | null; ms?: number; code?: number | null; logPath?: string | null;
-  dirt?: string[] | null; missingDeps?: 'refused' | 'absent' | null;
+  kind: 'planned' | 'invalid' | 'none' | 'ok' | 'failed' | 'kept';
+  argv: string[] | null;
+  why?: string | null;
+  ms?: number;
+  code?: number | null;
+  logPath?: string | null;
+  dirt?: string[] | null;
+  missingDeps?: 'refused' | 'absent' | null;
 }
 export interface WorktreeDepsState {
-  ran?: boolean; repeat?: boolean; planned?: boolean; kind?: string; ok?: boolean; ms?: number;
-  why?: string | null; command?: string; logPath?: string; ignored?: boolean | null;
+  ran?: boolean;
+  repeat?: boolean;
+  planned?: boolean;
+  kind?: string;
+  ok?: boolean;
+  ms?: number;
+  why?: string | null;
+  command?: string;
+  logPath?: string;
+  ignored?: boolean | null;
 }
-interface McpConfigView { mcpServers?: Record<string, unknown> }
-interface McpNote { level: string; text: string }
-interface Retitle extends NonNullable<Parameters<typeof retitleTask>[2]> { preview?: string }
+interface McpConfigView {
+  mcpServers?: Record<string, unknown>;
+}
+interface McpNote {
+  level: string;
+  text: string;
+}
+interface Retitle extends NonNullable<Parameters<typeof retitleTask>[2]> {
+  preview?: string;
+}
 interface NewTask extends Pick<TaskV1, 'id' | 'title' | 'status' | 'adapter' | 'participants'> {}
 export interface TeamleadPlan {
-  host: PromptobusHost; home: string; root: string; rootTask: string; childTask: string; rootMeta: TaskV1;
-  childMeta: TaskV1 | null; address: string; slug: string; title: string; brief: string;
-  former: SpawnParticipant | null; pendingRebind: boolean; selectedContext: Selection;
-  driver: LibDriver; name: string; model: string; effort: string | null; permissionMode: string | null;
-  rules: string[]; ruleDirs: string[]; pluginDir: string | null; env: NodeJS.ProcessEnv; commonEnv: NodeJS.ProcessEnv;
-  mcpConfigPath: string; settingsPath: string; guardCommand: string; mcpNote: McpNote;
-  launch: LibLaunchPlan; prompt: string; routing: Routed['metadata'] | null; decision: Routed['decision'] | null;
-  routingSkipped: string | null; briefStem: string; taskId: string;
+  host: PromptobusHost;
+  home: string;
+  root: string;
+  rootTask: string;
+  childTask: string;
+  rootMeta: TaskV1;
+  childMeta: TaskV1 | null;
+  address: string;
+  slug: string;
+  title: string;
+  brief: string;
+  former: SpawnParticipant | null;
+  pendingRebind: boolean;
+  selectedContext: Selection;
+  driver: LibDriver;
+  name: string;
+  model: string;
+  effort: string | null;
+  permissionMode: string | null;
+  rules: string[];
+  ruleDirs: string[];
+  pluginDir: string | null;
+  env: NodeJS.ProcessEnv;
+  commonEnv: NodeJS.ProcessEnv;
+  mcpConfigPath: string;
+  settingsPath: string;
+  guardCommand: string;
+  mcpNote: McpNote;
+  launch: LibLaunchPlan;
+  prompt: string;
+  routing: Routed['metadata'] | null;
+  decision: Routed['decision'] | null;
+  routingSkipped: string | null;
+  briefStem: string;
+  taskId: string;
 }
 export interface SpawnPlan {
-  host: PromptobusHost; home: string; taskId: string; createNew: NewTask | null; participant: ParticipantV1 | null;
-  slug: string; address: string; ownerName: string; nsPath: string; repoAbs: string; via: string;
-  brief: string; selectedContext: Selection; name: string; workTitle: string; wtName: string;
-  worktreePath: string; branch: string; base: string; model: string; effort: string | null;
-  permissionMode: string | null; settingsPath: string; guardCommand: string; projectGuardCommand: string; pluginDir: string | null;
-  mcpConfigPath: string; mcpNote: McpNote; retitle: Retitle | null; titleKept: string | null; driver: LibDriver;
-  routing: Routed['metadata'] | null; decision: Routed['decision'] | null; routingSkipped: string | null;
-  launch: LibLaunchPlan; argv: string[]; mcpConfig: unknown; settings: unknown; rules: string[]; ruleDirs: string[];
-  module: HostModuleNote; prompt: string; env: NodeJS.ProcessEnv; commonEnv: NodeJS.ProcessEnv; repoSkills: RepoSkillsState;
+  host: PromptobusHost;
+  home: string;
+  taskId: string;
+  createNew: NewTask | null;
+  participant: ParticipantV1 | null;
+  slug: string;
+  address: string;
+  ownerName: string;
+  nsPath: string;
+  repoAbs: string;
+  via: string;
+  brief: string;
+  selectedContext: Selection;
+  name: string;
+  workTitle: string;
+  wtName: string;
+  worktreePath: string;
+  branch: string;
+  base: string;
+  model: string;
+  effort: string | null;
+  permissionMode: string | null;
+  settingsPath: string;
+  guardCommand: string;
+  projectGuardCommand: string;
+  pluginDir: string | null;
+  mcpConfigPath: string;
+  mcpNote: McpNote;
+  retitle: Retitle | null;
+  titleKept: string | null;
+  driver: LibDriver;
+  routing: Routed['metadata'] | null;
+  decision: Routed['decision'] | null;
+  routingSkipped: string | null;
+  launch: LibLaunchPlan;
+  argv: string[];
+  mcpConfig: unknown;
+  settings: unknown;
+  rules: string[];
+  ruleDirs: string[];
+  module: HostModuleNote;
+  prompt: string;
+  env: NodeJS.ProcessEnv;
+  commonEnv: NodeJS.ProcessEnv;
+  repoSkills: RepoSkillsState;
   worktreeDeps: WorktreeDepsState;
   rebuild: (repoSkills: RepoSkillsState, worktreeDeps?: WorktreeDepsState) => { prompt: string; launch: LibLaunchPlan };
-  knownBaseSha: string | null; cwd: string;
+  knownBaseSha: string | null;
+  cwd: string;
 }
 interface NativeTeamleadState {
-  id?: unknown; harness?: unknown; mode?: unknown; sessionRef?: unknown;
-  metadata: { [K in 'sessionId' | 'owner' | 'childTask' | 'nativeLaunchId' | 'nativeStop' | 'nativeUnlaunched' | 'nativePendingLaunchId']?: unknown };
+  id?: unknown;
+  harness?: unknown;
+  mode?: unknown;
+  sessionRef?: unknown;
+  metadata: {
+    [
+      K in
+        | 'sessionId'
+        | 'owner'
+        | 'childTask'
+        | 'nativeLaunchId'
+        | 'nativeStop'
+        | 'nativeUnlaunched'
+        | 'nativePendingLaunchId'
+    ]?: unknown;
+  };
 }
-interface NativeTeamleadReservation { launchId: string; oldRoot: NativeTeamleadState; oldChild: NativeTeamleadState }
+interface NativeTeamleadReservation {
+  launchId: string;
+  oldRoot: NativeTeamleadState;
+  oldChild: NativeTeamleadState;
+}
 interface TeamleadRebindIntent {
-  id: unknown; rootTask: unknown; address: unknown; childTask: string; sessionId: string;
-  oldRootSession?: unknown; oldChildSession?: unknown; rootParticipant: ParticipantV1; childParticipant: ParticipantV1;
+  id: unknown;
+  rootTask: unknown;
+  address: unknown;
+  childTask: string;
+  sessionId: string;
+  oldRootSession?: unknown;
+  oldChildSession?: unknown;
+  rootParticipant: ParticipantV1;
+  childParticipant: ParticipantV1;
   native?: NativeTeamleadReservation;
 }
 
@@ -144,7 +359,9 @@ export const SKILL_KEYS = ['skillOverrides'];
 
 export function participantSkillsRoot(rootOrHost: unknown, repoDir?: string) {
   const host = hostOf(rootOrHost);
-  return host.participantLayoutRoot ? host.participantLayoutRoot(repoDir ?? host.workspaceRoot()) : host.workspaceRoot();
+  return host.participantLayoutRoot
+    ? host.participantLayoutRoot(repoDir ?? host.workspaceRoot())
+    : host.workspaceRoot();
 }
 
 export function skillSettings(rootOrHost: unknown, repoDir?: string): Record<string, unknown> {
@@ -157,8 +374,10 @@ export function skillSettings(rootOrHost: unknown, repoDir?: string): Record<str
     const ws = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
     return Object.fromEntries(SKILL_KEYS.filter((k) => ws[k] !== undefined).map((k) => [k, ws[k]]));
   } catch {
-    warn(`${file}: workspace settings could not be parsed — personal copies of same-named skills`
-      + ` are not suppressed for the participant. Fix the file or run ${host.syncHint()}`);
+    warn(
+      `${file}: workspace settings could not be parsed — personal copies of same-named skills` +
+        ` are not suppressed for the participant. Fix the file or run ${host.syncHint()}`,
+    );
     return {};
   }
 }
@@ -175,8 +394,10 @@ export function participantPluginDir(rootOrHost: unknown, repoDir?: string) {
   const layout = participantSkillsRoot(host, repoDir) ?? host.workspaceRoot();
   const manifest = path.resolve(layout, host.pluginManifestRel(repoDir));
   if (existsSync(manifest)) return dir;
-  warn(`${manifest}: plugin directory is missing or has no manifest`
-    + ` — the participant will have no workspace skills. Run ${host.syncHint()}`);
+  warn(
+    `${manifest}: plugin directory is missing or has no manifest` +
+      ` — the participant will have no workspace skills. Run ${host.syncHint()}`,
+  );
   return null;
 }
 
@@ -185,7 +406,25 @@ export { PROMPTOBUS_SERVER } from './contract.js';
 
 // The participant's MCP descriptor: the host's `participantServers()`, then the bus entry, which
 // overrides a same-named one so its `PROMPTOBUS_*` env is the participant's own; the driver writes the file.
-export function participantMcp(rootOrHost: unknown, { address, taskId, home, reportTaskId = null, repoDir, audience = 'control' }: { address: string; taskId: string; home: string; reportTaskId?: string | null; repoDir?: string; audience?: HostMcpAudience['audience'] }, driver: Required<Pick<LibDriver, 'shadowedUserServers'>>) {
+export function participantMcp(
+  rootOrHost: unknown,
+  {
+    address,
+    taskId,
+    home,
+    reportTaskId = null,
+    repoDir,
+    audience = 'control',
+  }: {
+    address: string;
+    taskId: string;
+    home: string;
+    reportTaskId?: string | null;
+    repoDir?: string;
+    audience?: HostMcpAudience['audience'];
+  },
+  driver: Required<Pick<LibDriver, 'shadowedUserServers'>>,
+) {
   const host = hostOf(rootOrHost);
   const { servers, external, isolateProject } = host.participantServers(repoDir, { audience });
   const mcpServers = {
@@ -195,13 +434,21 @@ export function participantMcp(rootOrHost: unknown, { address, taskId, home, rep
       command: host.nodePath(),
       args: host.busArgv(['mcp']),
       env: {
-        PROMPTOBUS_ROLE: address, PROMPTOBUS_TASK: taskId, PROMPTOBUS_HOME: home,
+        PROMPTOBUS_ROLE: address,
+        PROMPTOBUS_TASK: taskId,
+        PROMPTOBUS_HOME: home,
         ...(reportTaskId ? { PROMPTOBUS_ROOT_TASK: reportTaskId } : {}),
       },
     },
   };
   return {
-    descriptor: { address, task: taskId, home, servers: mcpServers, ...(isolateProject ? { isolateProject: true } : {}) },
+    descriptor: {
+      address,
+      task: taskId,
+      home,
+      servers: mcpServers,
+      ...(isolateProject ? { isolateProject: true } : {}),
+    },
     external,
     // Shadowed personal entries are counted by the driver: the harness personal config is its dictionary.
     shadowed: driver.shadowedUserServers(Object.keys(mcpServers)),
@@ -235,9 +482,11 @@ function copyLaunchTree(src: string, dest: string, { wipe = true } = {}): void {
       const mode = statSync(from).mode & 0o777;
       if (mode & 0o111) chmodSync(to, mode);
     } else {
-      warn(`${toPosix(from)} — ${e.isSymbolicLink() ? 'symbolic link' : 'neither a file nor a directory'}, `
-        + `did not travel into the participant directory (source: ${toPosix(src)}); `
-        + 'whatever points at it will arrive incomplete — put the file itself in the source');
+      warn(
+        `${toPosix(from)} — ${e.isSymbolicLink() ? 'symbolic link' : 'neither a file nor a directory'}, ` +
+          `did not travel into the participant directory (source: ${toPosix(src)}); ` +
+          'whatever points at it will arrive incomplete — put the file itself in the source',
+      );
     }
   }
 }
@@ -287,10 +536,15 @@ function warnTrackedLaunchDirs(files: readonly LaunchFile[], launchDirs?: readon
     // Go through runProc so the launch is bounded and the sealed-PATH execution trace
     // sees the same git read as every other process at this boundary.
     const listed = runProc('git', ['-c', 'core.quotePath=false', '-C', dir, 'ls-files', '--', ...written], {
-      encoding: 'utf8', timeout: GIT_NET_TIMEOUT_MS, maxBuffer: PROC_MAX_OUTPUT,
+      encoding: 'utf8',
+      timeout: GIT_NET_TIMEOUT_MS,
+      maxBuffer: PROC_MAX_OUTPUT,
     });
     if (listed.status !== 0) continue;
-    const names = String(listed.stdout ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
+    const names = String(listed.stdout ?? '')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
     if (!names.length) continue;
     warn(`${dir}: git already tracks ${names.join(', ')} — lift will overwrite them and the tree will be dirty`);
   }
@@ -323,16 +577,24 @@ export function writeLaunchFiles(files: LaunchFile[], launchDirs: readonly strin
 
 // A merged launch file over a tracked path stays out of `git status` and out of the worker's commits.
 function hideTrackedLaunchFile(file: string) {
-  const hidden = runProc('git', ['-C', path.dirname(file), 'update-index', '--skip-worktree', '--', path.basename(file)], {
-    encoding: 'utf8', timeout: GIT_NET_TIMEOUT_MS, maxBuffer: PROC_MAX_OUTPUT,
-  });
+  const hidden = runProc(
+    'git',
+    ['-C', path.dirname(file), 'update-index', '--skip-worktree', '--', path.basename(file)],
+    {
+      encoding: 'utf8',
+      timeout: GIT_NET_TIMEOUT_MS,
+      maxBuffer: PROC_MAX_OUTPUT,
+    },
+  );
   if (hidden.status !== 0) warn(`${file}: git update-index --skip-worktree failed — the tree shows it modified`);
 }
 
 // Delivered-server list for `--dry-run`: name and type, no config with tokens.
 export function mcpServerLines(raw: unknown) {
   const mcpConfig = raw as McpConfigView;
-  return Object.entries(mcpConfig.mcpServers ?? {}).map(([name, cfg]) => `${name} · ${(cfg as { type?: unknown } | null)?.type ?? 'stdio'}`);
+  return Object.entries(mcpConfig.mcpServers ?? {}).map(
+    ([name, cfg]) => `${name} · ${(cfg as { type?: unknown } | null)?.type ?? 'stdio'}`,
+  );
 }
 
 // Participant MCP set as an output line: only the UNUSUAL is named; the full list stays
@@ -345,8 +607,10 @@ export function mcpNote(mcp: ReturnType<typeof participantMcp>, who: string) {
     parts.push(`shadowed personal user-scope entries — ${mcp.shadowed.join(', ')}`);
   }
   if (mcp.external.length) {
-    parts.push(`did not travel — ${mcp.external.join(', ')}`
-      + ' (externally authorized: the token is dynamic, an external user-scope skill holds it)');
+    parts.push(
+      `did not travel — ${mcp.external.join(', ')}` +
+        ' (externally authorized: the token is dynamic, an external user-scope skill holds it)',
+    );
   }
   return {
     level: mcp.shadowed.length ? 'warn' : 'info',
@@ -377,7 +641,11 @@ export function sayMcp(plan: { mcpNote: McpNote }, { hint = true } = {}) {
 // ([hooks](../src/hooks.ts)), and the session environment does not carry it at all —
 // putting a value there that neighbors will inherit is exactly handing out a foreign
 // identity.
-export function sessionEnv(driver: Required<Pick<LibDriver, 'sessionEnv'>>, base: NodeJS.ProcessEnv = process.env, host: Pick<PromptobusHost, 'extraEnv'>) {
+export function sessionEnv(
+  driver: Required<Pick<LibDriver, 'sessionEnv'>>,
+  base: NodeJS.ProcessEnv = process.env,
+  host: Pick<PromptobusHost, 'extraEnv'>,
+) {
   return driver.sessionEnv(base, host.extraEnv());
 }
 
@@ -399,7 +667,8 @@ export function memoryRule(driver: Pick<LibDriver, 'phrases'>, host: PromptobusH
 
 // Whom a lift says the participant may write, from `contactsOf` over the records it will hold.
 export function contactsSection(contacts: Contacts, taskTool: string) {
-  const lines = contacts.length ? contacts.map((routes) => `- ${contactText(routes)}`)
+  const lines = contacts.length
+    ? contacts.map((routes) => `- ${contactText(routes)}`)
     : ['- nobody: the bus refuses every send from your address'];
   return `## Whom you may write
 
@@ -412,15 +681,22 @@ The bus refuses a send to any other address. Membership grows during the run: a 
 // version bound and the refusal wording belong to the harness. The gate is shared by
 // the worker and the reviewer: if the refusals diverged, the reviewer would silently
 // start on default effort.
-export function optionRefusal(driver: Required<Pick<LibDriver, 'optionRefusal'>>, effort: string | null, tool: LibToolBin, host: Pick<PromptobusHost, 'busCommand'> | null = null) {
+export function optionRefusal(
+  driver: Required<Pick<LibDriver, 'optionRefusal'>>,
+  effort: string | null,
+  tool: LibToolBin,
+  host: Pick<PromptobusHost, 'busCommand'> | null = null,
+) {
   const statusCommand = host?.busCommand?.(['status']) ?? null;
   return driver.optionRefusal({ effort, statusCommand }, tool);
 }
 
-export function normalizeLaunchTool(driver: Pick<LibDriver, 'id' | 'normalizeTool'>, tool: LibToolBin, env?: NodeJS.ProcessEnv) {
-  return typeof driver?.normalizeTool === 'function'
-    ? driver.normalizeTool(tool, { env })
-    : tool;
+export function normalizeLaunchTool(
+  driver: Pick<LibDriver, 'id' | 'normalizeTool'>,
+  tool: LibToolBin,
+  env?: NodeJS.ProcessEnv,
+) {
+  return typeof driver?.normalizeTool === 'function' ? driver.normalizeTool(tool, { env }) : tool;
 }
 
 // One read per lift, and only when this driver declared it. A filled version is kept.
@@ -447,10 +723,9 @@ export function restampOutcome(current: unknown, wanted: unknown) {
   return current === wanted
     ? { level: 'ok', text: 'title is already that — a neighboring spawn named it, nothing to rename' }
     : {
-      level: 'warn',
-      text: 'title was not restamped — the task mailbox changed owner while spawn ran. '
-        + claimRoute('spawn'),
-    };
+        level: 'warn',
+        text: 'title was not restamped — the task mailbox changed owner while spawn ran. ' + claimRoute('spawn'),
+      };
 }
 
 /**
@@ -484,11 +759,13 @@ export function liftHarness(rootOrHost: unknown, harness: string | null = null):
   const host = hostOf(rootOrHost);
   const tools = host.declaredTools();
   if (!tools.includes(lifter.id)) {
-    throw new GateError(`--harness ${lifter.id}: tool is not declared in ${host.toolsManifestRel()} of the workspace `
-      + `(declared: ${tools.join(', ') || 'none'}) — adapters for it were not laid out, and the participant `
-      + `would have no workspace rules or skills. A successful install does not satisfy this: it writes `
-      + `"harnesses", which records where hooks went, and never "tools", which is this allow-list. Declaring `
-      + `a harness is a hand edit of that file: add "${lifter.id}" to its "tools" array, then ${host.syncHint()}`);
+    throw new GateError(
+      `--harness ${lifter.id}: tool is not declared in ${host.toolsManifestRel()} of the workspace ` +
+        `(declared: ${tools.join(', ') || 'none'}) — adapters for it were not laid out, and the participant ` +
+        `would have no workspace rules or skills. A successful install does not satisfy this: it writes ` +
+        `"harnesses", which records where hooks went, and never "tools", which is this allow-list. Declaring ` +
+        `a harness is a hand edit of that file: add "${lifter.id}" to its "tools" array, then ${host.syncHint()}`,
+    );
   }
   return lifter;
 }
@@ -506,7 +783,11 @@ export function resolveEffort(effort: string | null | undefined, driver: Pick<Li
 // list before lift — an unknown mode would otherwise reach `claude` and drop the session
 // with an opaque refusal. Without the flag — `fallback`: `auto` for the worker, the
 // binary's mode for the reviewer (`null`).
-export function resolvePermissionMode(mode: string | null | undefined, driver: Pick<LibDriver, 'options'>, fallback: string | null | undefined = undefined) {
+export function resolvePermissionMode(
+  mode: string | null | undefined,
+  driver: Pick<LibDriver, 'options'>,
+  fallback: string | null | undefined = undefined,
+) {
   const modes = driver.options.permissionModes;
   if (mode === undefined) return fallback === undefined ? driver.options.defaultPermissionMode : fallback;
   if (!(modes as readonly unknown[]).includes(mode)) {
@@ -516,66 +797,91 @@ export function resolvePermissionMode(mode: string | null | undefined, driver: P
 }
 
 function titleFromBrief(brief: string) {
-  const first = brief.split('\n').map((l) => l.replace(/^#+\s*/, '').trim()).find(Boolean) ?? 'task';
+  const first =
+    brief
+      .split('\n')
+      .map((l) => l.replace(/^#+\s*/, '').trim())
+      .find(Boolean) ?? 'task';
   return first.length > 80 ? `${first.slice(0, 79)}…` : first;
 }
 
 // Declared steps reserve their stems; existing participants keep theirs when a step leaves
 // the current declaration.
-export function refuseParticipantPrefix(slug: string, route: string, registry: RoleRegistry, participants: readonly ParticipantV1[] = [], addressFor: (slug: string) => string = workerAddress) {
+export function refuseParticipantPrefix(
+  slug: string,
+  route: string,
+  registry: RoleRegistry,
+  participants: readonly ParticipantV1[] = [],
+  addressFor: (slug: string) => string = workerAddress,
+) {
   const owner = stemOwner(registry, slug);
-  if (!owner || (owner.layer === 'step' && registry.activeSteps
-    && !registry.activeSteps.includes(owner.name))) {
+  if (!owner || (owner.layer === 'step' && registry.activeSteps && !registry.activeSteps.includes(owner.name))) {
     const address = addressFor(slug);
     const stem = participantFileStem(address);
     const occupied = participants.find((participant) => {
       const other = addressOf(participant);
-      return other !== null && other.includes(':') && other !== address
-        && participantFileStem(other) === stem;
+      return other !== null && other.includes(':') && other !== address && participantFileStem(other) === stem;
     });
     if (occupied) {
-      throw new GateError(`the owner step name "${slug}" shares workers/${stem}.mcp.json `
-        + `with existing participant ${addressOf(occupied)}. ${route}`);
+      throw new GateError(
+        `the owner step name "${slug}" shares workers/${stem}.mcp.json ` +
+          `with existing participant ${addressOf(occupied)}. ${route}`,
+      );
     }
     return slug;
   }
   const role = owner.name;
   if (owner.stem === 'name') {
-    throw new GateError(`the owner step name "${slug}" is taken by the ${role}: it equals "${role}", `
-      + `an address the package reserves without a slug. ${route}`);
+    throw new GateError(
+      `the owner step name "${slug}" is taken by the ${role}: it equals "${role}", ` +
+        `an address the package reserves without a slug. ${route}`,
+    );
   }
-  throw new GateError(`the owner step name "${slug}" starts with "${role}-", and that prefix is taken by the ${role}: `
-    + `its files in workers/ are named the same (${role}-<name>.mcp.json), and one of the two `
-    + `participants' configs would be overwritten in silence. ${route}`);
+  throw new GateError(
+    `the owner step name "${slug}" starts with "${role}-", and that prefix is taken by the ${role}: ` +
+      `its files in workers/ are named the same (${role}-<name>.mcp.json), and one of the two ` +
+      `participants' configs would be overwritten in silence. ${route}`,
+  );
 }
 
-function workerSlug(home: string, taskId: string, nsPath: string, explicit: string | undefined, registry: RoleRegistry, ownerName: string) {
-  const participants = taskExists(home, taskId) ? readTask(home, taskId).participants ?? [] : [];
+function workerSlug(
+  home: string,
+  taskId: string,
+  nsPath: string,
+  explicit: string | undefined,
+  registry: RoleRegistry,
+  ownerName: string,
+) {
+  const participants = taskExists(home, taskId) ? (readTask(home, taskId).participants ?? []) : [];
   const ownerAddress = (slug: string) => `${ownerName}:${slug}`;
   // Both paths go through `slugify`: the address must fit the grammar
   // `<owner>:[a-z0-9][a-z0-9-]*`; the participant record checks the same invariant again.
   if (explicit) {
     const named = slugify(explicit);
     if (!named) {
-      throw new GateError(`--worker "${explicit}" does not yield a worker name: the address is Latin letters, digits, and a hyphen `
-        + `(\`${ownerName}:<name>\`), Cyrillic is transliterated, the rest is dropped. Pick a name that leaves something.`);
+      throw new GateError(
+        `--worker "${explicit}" does not yield a worker name: the address is Latin letters, digits, and a hyphen ` +
+          `(\`${ownerName}:<name>\`), Cyrillic is transliterated, the rest is dropped. Pick a name that leaves something.`,
+      );
     }
     // The task slug may be truncated (it is not an address); the worker name may not.
     const full = slugify(explicit, Number.MAX_SAFE_INTEGER);
     if (named !== full) {
-      throw new GateError(`--worker "${explicit}" is longer than ${SLUG_MAX} significant characters: the address would become `
-        + `"${ownerAddress(named)}", and the name tail would vanish in silence — two different slices of work `
-        + 'would then meet at one address and share one worktree. Pick a shorter name.');
+      throw new GateError(
+        `--worker "${explicit}" is longer than ${SLUG_MAX} significant characters: the address would become ` +
+          `"${ownerAddress(named)}", and the name tail would vanish in silence — two different slices of work ` +
+          'would then meet at one address and share one worktree. Pick a shorter name.',
+      );
     }
     return refuseParticipantPrefix(named, 'Pick another --worker.', registry, participants, ownerAddress);
   }
   // Truncation is not applied to the auto-slug: it would change the address of long
   // repository names, and with it the branch and directory of already lifted tasks.
   const base = slugify(path.basename(nsPath), Number.MAX_SAFE_INTEGER) || 'repo';
-  const route = 'The worker name here is built from the repository name — name the slice of work yourself: --worker <name>.';
+  const route =
+    'The worker name here is built from the repository name — name the slice of work yourself: --worker <name>.';
   if (!participants.length) return refuseParticipantPrefix(base, route, registry, participants, ownerAddress);
-  const taken = new Map(participants
-    .map((p) => [addressOf(p), p.metadata.repo]));
+  const taken = new Map(participants.map((p) => [addressOf(p), p.metadata.repo]));
   let slug = base;
   for (let i = 2; taken.has(ownerAddress(slug)) && taken.get(ownerAddress(slug)) !== nsPath; i += 1) {
     slug = `${base}-${i}`;
@@ -617,11 +923,13 @@ export function machineName(task: TaskIdentity, { slug }: { slug?: string } = {}
   const head = task.adapter?.slug ? slugify(task.adapter.slug as string, Math.max(0, room)) : '';
   const name = ['promptobus', head, tail].filter(Boolean).join('-');
   if (name.length > NAME_MAX) {
-    throw new Error(`worktree name is longer than ${NAME_MAX} characters (${name.length}): "${name}". `
-      + 'The directory path then has no room left for repository files inside it (Windows without '
-      + 'long paths cuts the full path at 260 characters), and there is nothing to shorten: the task slug is already gone, '
-      + 'and the task stamp is not ours. The refusal will take a shorter name: `--worker` if the worker is named explicitly, '
-      + `otherwise the repository directory name — the worker slug is built from those two.`);
+    throw new Error(
+      `worktree name is longer than ${NAME_MAX} characters (${name.length}): "${name}". ` +
+        'The directory path then has no room left for repository files inside it (Windows without ' +
+        'long paths cuts the full path at 260 characters), and there is nothing to shorten: the task slug is already gone, ' +
+        'and the task stamp is not ours. The refusal will take a shorter name: `--worker` if the worker is named explicitly, ' +
+        `otherwise the repository directory name — the worker slug is built from those two.`,
+    );
   }
   return name;
 }
@@ -638,7 +946,10 @@ const TITLE_MAX = 48;
 const INVISIBLE_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
 
 export function shortTitle(title: unknown, max = TITLE_MAX) {
-  const t = String(title ?? '').replace(INVISIBLE_CHARS, ' ').replace(/\s+/g, ' ').trim();
+  const t = String(title ?? '')
+    .replace(INVISIBLE_CHARS, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (!t || t.length <= max) return t;
   const cut = t.slice(0, max);
   const stop = cut.lastIndexOf(' ');
@@ -648,14 +959,27 @@ export function shortTitle(title: unknown, max = TITLE_MAX) {
 // First line of the assembled task title. Sits next to its only consumer: between a
 // foreign comment and its function it would read as a header on someone else's code.
 function firstLine(title: string) {
-  return String(title ?? '').split(TASK_TITLE_SEP)[0].trim() || title;
+  return (
+    String(title ?? '')
+      .split(TASK_TITLE_SEP)[0]
+      .trim() || title
+  );
 }
 
 // `taken` — participant names from the journal: the slug enters the name ONLY when
 // titles collide (a live session name cannot be renamed; `--name` applies only at lift).
 // `title` is the title of the work SLICE, otherwise sessions of one task are
 // indistinguishable in `claude agents`; if unset, the task title is used.
-export function sessionName(task: TaskName, { slug, reviewer = false, approver = false, taken = [], title }: { slug?: string; reviewer?: boolean; approver?: boolean; taken?: readonly unknown[]; title?: string | null } = {}) {
+export function sessionName(
+  task: TaskName,
+  {
+    slug,
+    reviewer = false,
+    approver = false,
+    taken = [],
+    title,
+  }: { slug?: string; reviewer?: boolean; approver?: boolean; taken?: readonly unknown[]; title?: string | null } = {},
+) {
   const head = approver ? 'Accept:' : reviewer ? 'Review:' : 'Worker:';
   // The fallback takes the FIRST line of the task title, not the whole thing: the task
   // title lists the run's tracks, and the session name would get a "Review: A · B · C…" trim.
@@ -666,67 +990,143 @@ export function sessionName(task: TaskName, { slug, reviewer = false, approver =
   return `${head} ${label} (${stamp}, ${slug})`;
 }
 
-function teamleadPrompt({ host, driver, rootTask, childTask, address, rootAddress, brief, siblings, rules, contacts }: Pick<TeamleadPlan, 'host' | 'driver' | 'rootTask' | 'childTask' | 'address' | 'brief' | 'rules'> & { rootAddress: string; siblings: (string | null)[]; contacts: Contacts }) {
+function teamleadPrompt({
+  host,
+  driver,
+  rootTask,
+  childTask,
+  address,
+  rootAddress,
+  brief,
+  siblings,
+  rules,
+  contacts,
+}: Pick<TeamleadPlan, 'host' | 'driver' | 'rootTask' | 'childTask' | 'address' | 'brief' | 'rules'> & {
+  rootAddress: string;
+  siblings: (string | null)[];
+  contacts: Contacts;
+}) {
   const bus = (name: string) => toolName(driver, PROMPTOBUS_SERVER, name, host);
-  return renderTeamleadInstructions({ rootTask, childTask, address, rootAddress, root: host.workspaceRoot(), brief, siblings: siblings as string[], rules, bindings: {
-    tools: Object.fromEntries(['promptobus_send', 'promptobus_mailbox', 'promptobus_task'].map(name => [name, bus(name)])) as Record<keyof ParticipantTools, string>, entry: 'MCP', installationNote: 'where promptobus.json lives',
-    secondaryMailbox: driver.id === 'codex'
-      ? ` Your second entry is bound to ${address} in task ${rootTask}; its ${toolName(driver, `${PROMPTOBUS_SERVER}-root`, 'promptobus_mailbox', host)} returns the same mailbox.` : '',
-    memory: memoryRule(driver, host), lease: leaseRule({ host, taskId: childTask, address }),
-    contacts: contactsSection(contacts, bus('promptobus_task')),
-  } });
+  return renderTeamleadInstructions({
+    rootTask,
+    childTask,
+    address,
+    rootAddress,
+    root: host.workspaceRoot(),
+    brief,
+    siblings: siblings as string[],
+    rules,
+    bindings: {
+      tools: Object.fromEntries(
+        ['promptobus_send', 'promptobus_mailbox', 'promptobus_task'].map((name) => [name, bus(name)]),
+      ) as Record<keyof ParticipantTools, string>,
+      entry: 'MCP',
+      installationNote: 'where promptobus.json lives',
+      secondaryMailbox:
+        driver.id === 'codex'
+          ? ` Your second entry is bound to ${address} in task ${rootTask}; its ${toolName(driver, `${PROMPTOBUS_SERVER}-root`, 'promptobus_mailbox', host)} returns the same mailbox.`
+          : '',
+      memory: memoryRule(driver, host),
+      lease: leaseRule({ host, taskId: childTask, address }),
+      contacts: contactsSection(contacts, bus('promptobus_task')),
+    },
+  });
 }
 
 function teamleadRebindFile(home: string, rootTask: string, address: string) {
   return path.join(path.dirname(taskFile(home, rootTask)), 'rebinds', `${address.slice('teamlead:'.length)}.json`);
 }
 
-const nativeTeamleadState = (p: ParticipantV1 | null | undefined): NativeTeamleadState => JSON.parse(JSON.stringify({
-  id: p?.id, harness: p?.harness, mode: p?.mode, sessionRef: p?.sessionRef,
-  metadata: Object.fromEntries(['sessionId', 'owner', 'childTask', 'nativeLaunchId', 'nativeStop',
-    'nativeUnlaunched', 'nativePendingLaunchId'].map(key => [key, p?.metadata?.[key]])),
-}));
+const nativeTeamleadState = (p: ParticipantV1 | null | undefined): NativeTeamleadState =>
+  JSON.parse(
+    JSON.stringify({
+      id: p?.id,
+      harness: p?.harness,
+      mode: p?.mode,
+      sessionRef: p?.sessionRef,
+      metadata: Object.fromEntries(
+        [
+          'sessionId',
+          'owner',
+          'childTask',
+          'nativeLaunchId',
+          'nativeStop',
+          'nativeUnlaunched',
+          'nativePendingLaunchId',
+        ].map((key) => [key, p?.metadata?.[key]]),
+      ),
+    }),
+  );
 function clearTeamleadReservation(plan: TeamleadPlan, launchId: string | null) {
-  return withTaskLock(plan.home, plan.rootTask, () => withTaskLock(plan.home, plan.childTask, () => {
-    for (const [task, address] of [[plan.rootTask, plan.address], [plan.childTask, ORCHESTRATOR]]) {
-      const p = participantOf(readTask(plan.home, task), address);
-      if (p?.metadata.nativePendingLaunchId !== launchId) continue;
-      const { nativePendingLaunchId, ...metadata } = p.metadata;
-      const prior = task === plan.rootTask ? plan.former : participantOf(plan.childMeta, ORCHESTRATOR);
-      if (!isDeepStrictEqual(nativeTeamleadState({ ...p, metadata }), nativeTeamleadState(prior))) continue;
-      upsertParticipant(plan.home, task, { ...p, metadata });
-    }
-  }));
+  return withTaskLock(plan.home, plan.rootTask, () =>
+    withTaskLock(plan.home, plan.childTask, () => {
+      for (const [task, address] of [
+        [plan.rootTask, plan.address],
+        [plan.childTask, ORCHESTRATOR],
+      ]) {
+        const p = participantOf(readTask(plan.home, task), address);
+        if (p?.metadata.nativePendingLaunchId !== launchId) continue;
+        const { nativePendingLaunchId, ...metadata } = p.metadata;
+        const prior = task === plan.rootTask ? plan.former : participantOf(plan.childMeta, ORCHESTRATOR);
+        if (!isDeepStrictEqual(nativeTeamleadState({ ...p, metadata }), nativeTeamleadState(prior))) continue;
+        upsertParticipant(plan.home, task, { ...p, metadata });
+      }
+    }),
+  );
 }
 function reserveTeamleadRelift(plan: TeamleadPlan, launchId: string) {
-  return withTaskLock(plan.home, plan.rootTask, () => withTaskLock(plan.home, plan.childTask, () => {
-    const root = readTask(plan.home, plan.rootTask), child = readTask(plan.home, plan.childTask);
-    const lead = participantOf(root, plan.address), owner = participantOf(child, ORCHESTRATOR);
-    if (root.status !== 'active' || child.status !== 'active'
-      || !isDeepStrictEqual(nativeTeamleadState(lead), nativeTeamleadState(plan.former))
-      || !isDeepStrictEqual(nativeTeamleadState(owner), nativeTeamleadState(participantOf(plan.childMeta, ORCHESTRATOR))))
-      throw new GateError('native teamlead changed before relift reservation');
-    requireNativeTerminal(plan.home, root, lead!);
-    try {
-      upsertParticipant(plan.home, plan.rootTask, { ...lead!, metadata: { ...lead!.metadata, nativePendingLaunchId: launchId } });
-      upsertParticipant(plan.home, plan.childTask, { ...owner!, metadata: { ...owner!.metadata, nativePendingLaunchId: launchId } });
-    } catch (error) {
-      try { clearTeamleadReservation(plan, launchId); }
-      catch (cleanupError) {
-        const original = error instanceof Error ? error.message : String(error);
-        const cleanup = cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
-        throw new AggregateError([error, cleanupError], `${original}; teamlead reservation cleanup failed: ${cleanup}`,
-          { cause: error });
+  return withTaskLock(plan.home, plan.rootTask, () =>
+    withTaskLock(plan.home, plan.childTask, () => {
+      const root = readTask(plan.home, plan.rootTask),
+        child = readTask(plan.home, plan.childTask);
+      const lead = participantOf(root, plan.address),
+        owner = participantOf(child, ORCHESTRATOR);
+      if (
+        root.status !== 'active' ||
+        child.status !== 'active' ||
+        !isDeepStrictEqual(nativeTeamleadState(lead), nativeTeamleadState(plan.former)) ||
+        !isDeepStrictEqual(nativeTeamleadState(owner), nativeTeamleadState(participantOf(plan.childMeta, ORCHESTRATOR)))
+      )
+        throw new GateError('native teamlead changed before relift reservation');
+      requireNativeTerminal(plan.home, root, lead!);
+      try {
+        upsertParticipant(plan.home, plan.rootTask, {
+          ...lead!,
+          metadata: { ...lead!.metadata, nativePendingLaunchId: launchId },
+        });
+        upsertParticipant(plan.home, plan.childTask, {
+          ...owner!,
+          metadata: { ...owner!.metadata, nativePendingLaunchId: launchId },
+        });
+      } catch (error) {
+        try {
+          clearTeamleadReservation(plan, launchId);
+        } catch (cleanupError) {
+          const original = error instanceof Error ? error.message : String(error);
+          const cleanup = cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
+          throw new AggregateError(
+            [error, cleanupError],
+            `${original}; teamlead reservation cleanup failed: ${cleanup}`,
+            { cause: error },
+          );
+        }
+        throw error;
       }
-      throw error;
-    }
-    return { launchId,
-      oldRoot: nativeTeamleadState(participantOf(readTask(plan.home, plan.rootTask), plan.address)),
-      oldChild: nativeTeamleadState(participantOf(readTask(plan.home, plan.childTask), ORCHESTRATOR)) };
-  }));
+      return {
+        launchId,
+        oldRoot: nativeTeamleadState(participantOf(readTask(plan.home, plan.rootTask), plan.address)),
+        oldChild: nativeTeamleadState(participantOf(readTask(plan.home, plan.childTask), ORCHESTRATOR)),
+      };
+    }),
+  );
 }
 
-export function recoverTeamleadRebind(home: string, rootTask: string, address: string, fault: SpawnOptions['fault'] = null) {
+export function recoverTeamleadRebind(
+  home: string,
+  rootTask: string,
+  address: string,
+  fault: SpawnOptions['fault'] = null,
+) {
   const file = teamleadRebindFile(home, rootTask, address);
   if (!existsSync(file)) return false;
   const observed = readFileSync(file, 'utf8');
@@ -736,60 +1136,96 @@ export function recoverTeamleadRebind(home: string, rootTask: string, address: s
     const current = readFileSync(file, 'utf8');
     if (current !== observed) return false;
     let intent: TeamleadRebindIntent;
-    try { intent = JSON.parse(current) as TeamleadRebindIntent; } catch (error) {
+    try {
+      intent = JSON.parse(current) as TeamleadRebindIntent;
+    } catch (error) {
       throw new GateError(`teamlead rebind ${file} cannot be read: ${(error as Error).message}`);
     }
-    if (intent.rootTask !== rootTask || intent.address !== address || !intent.childTask
-      || !intent.sessionId || addressOf(intent.rootParticipant) !== address
-      || intent.childParticipant?.id !== ORCHESTRATOR
-      || intent.rootParticipant.metadata?.sessionId !== intent.sessionId
-      || intent.childParticipant.metadata?.owner !== intent.sessionId
-      || intent.childParticipant.metadata?.sessionId !== intent.sessionId) {
-      throw new GateError(`teamlead rebind ${file} has mismatched addresses or session; repair the intent before retrying`);
+    if (
+      intent.rootTask !== rootTask ||
+      intent.address !== address ||
+      !intent.childTask ||
+      !intent.sessionId ||
+      addressOf(intent.rootParticipant) !== address ||
+      intent.childParticipant?.id !== ORCHESTRATOR ||
+      intent.rootParticipant.metadata?.sessionId !== intent.sessionId ||
+      intent.childParticipant.metadata?.owner !== intent.sessionId ||
+      intent.childParticipant.metadata?.sessionId !== intent.sessionId
+    ) {
+      throw new GateError(
+        `teamlead rebind ${file} has mismatched addresses or session; repair the intent before retrying`,
+      );
     }
     const publish = () => {
       const root = readTask(home, rootTask);
       const child = readTask(home, intent.childTask);
       const lead = participantOf(root, address);
       const owner = participantOf(child, ORCHESTRATOR);
-      if (child.parent !== rootTask || lead?.metadata?.childTask !== intent.childTask || !owner
-        || ![intent.oldRootSession, intent.sessionId].includes(lead.metadata.sessionId)
-        || ![intent.oldChildSession, intent.sessionId].includes(owner.metadata.owner)) {
-        throw new GateError(`teamlead rebind ${file} no longer matches the root and child journals; repair them before retrying`);
+      if (
+        child.parent !== rootTask ||
+        lead?.metadata?.childTask !== intent.childTask ||
+        !owner ||
+        ![intent.oldRootSession, intent.sessionId].includes(lead.metadata.sessionId) ||
+        ![intent.oldChildSession, intent.sessionId].includes(owner.metadata.owner)
+      ) {
+        throw new GateError(
+          `teamlead rebind ${file} no longer matches the root and child journals; repair them before retrying`,
+        );
       }
       if (intent.native) {
-        const nextRoot = nativeTeamleadState(intent.rootParticipant), nextChild = nativeTeamleadState(intent.childParticipant);
-        const validNext = (p: NativeTeamleadState) => p.harness === 'codex' && p.metadata.nativeLaunchId === intent.native!.launchId
-          && !p.metadata.nativeStop && !p.metadata.nativePendingLaunchId && !p.metadata.nativeUnlaunched;
-        const same = (p: ParticipantV1 | null, expected: NativeTeamleadState) => isDeepStrictEqual(nativeTeamleadState(p), expected);
+        const nextRoot = nativeTeamleadState(intent.rootParticipant),
+          nextChild = nativeTeamleadState(intent.childParticipant);
+        const validNext = (p: NativeTeamleadState) =>
+          p.harness === 'codex' &&
+          p.metadata.nativeLaunchId === intent.native!.launchId &&
+          !p.metadata.nativeStop &&
+          !p.metadata.nativePendingLaunchId &&
+          !p.metadata.nativeUnlaunched;
+        const same = (p: ParticipantV1 | null, expected: NativeTeamleadState) =>
+          isDeepStrictEqual(nativeTeamleadState(p), expected);
         if (!intent.native!.launchId || !validNext(nextRoot) || !validNext(nextChild))
           throw new GateError('native teamlead rebind has invalid new launch metadata');
-        if (!(same(lead, intent.native.oldRoot) || same(lead, nextRoot))
-          || !(same(owner, intent.native.oldChild) || same(owner, nextChild))) {
-          const withoutStop = (p: ParticipantV1 | null) => { const state = nativeTeamleadState(p); delete state.metadata.nativeStop; return state; };
+        if (
+          !(same(lead, intent.native.oldRoot) || same(lead, nextRoot)) ||
+          !(same(owner, intent.native.oldChild) || same(owner, nextChild))
+        ) {
+          const withoutStop = (p: ParticipantV1 | null) => {
+            const state = nativeTeamleadState(p);
+            delete state.metadata.nativeStop;
+            return state;
+          };
           if (!isDeepStrictEqual(withoutStop(lead), nextRoot) || !isDeepStrictEqual(withoutStop(owner), nextChild))
             throw new GateError('native teamlead generation changed during rebind recovery');
           requireNativeTerminal(home, root, lead);
           unlinkSync(file);
           return true;
         }
-      } else if ([lead, owner].some(p => p.harness === 'codex')) {
+      } else if ([lead, owner].some((p) => p.harness === 'codex')) {
         throw new GateError('native teamlead rebind needs its reserved launch identity');
       }
       dropStaleWake(home, intent.childTask, ORCHESTRATOR, intent.sessionId);
       dropStaleWake(home, rootTask, address, intent.sessionId);
       if (owner.metadata.owner !== intent.sessionId || owner.metadata.sessionId !== intent.sessionId) {
-        upsertParticipant(home, intent.childTask, { ...intent.childParticipant, metadata: {
-          ...intent.childParticipant.metadata, healthGeneration: intent.native?.launchId ?? intent.sessionId,
-        } });
+        upsertParticipant(home, intent.childTask, {
+          ...intent.childParticipant,
+          metadata: {
+            ...intent.childParticipant.metadata,
+            healthGeneration: intent.native?.launchId ?? intent.sessionId,
+          },
+        });
         fault?.('teamlead-rebind-after-child');
       }
       if (lead.metadata.sessionId !== intent.sessionId) {
-        writeTaskJournal(home, {
-          ...root,
-          participants: root.participants.map((participant) => addressOf(participant) === address
-            ? intent.rootParticipant : participant),
-        }, () => new Date());
+        writeTaskJournal(
+          home,
+          {
+            ...root,
+            participants: root.participants.map((participant) =>
+              addressOf(participant) === address ? intent.rootParticipant : participant,
+            ),
+          },
+          () => new Date(),
+        );
       }
       const latest = JSON.parse(readFileSync(file, 'utf8')) as { id?: unknown };
       if (latest.id !== intent.id) return false;
@@ -805,7 +1241,9 @@ export async function planTeamlead(rootOrHost: unknown, opts: SpawnOptions): Pro
   const home = canonicalPath(host.promptobusHome());
   const rootTask = opts.task;
   if (!rootTask || opts.newTask || opts.repo || opts.worker || opts.title || opts.taskTitle) {
-    throw new GateError('--teamlead needs --task <root> and --brief <file>; --repo, --worker, --title, --task-title and --new-task belong to worker spawn');
+    throw new GateError(
+      '--teamlead needs --task <root> and --brief <file>; --repo, --worker, --title, --task-title and --new-task belong to worker spawn',
+    );
   }
   const brief = readBrief(opts.brief);
   if (!taskExists(home, rootTask)) throw new GateError(`root task ${rootTask} does not exist`);
@@ -814,17 +1252,21 @@ export async function planTeamlead(rootOrHost: unknown, opts: SpawnOptions): Pro
     throw new GateError(`task ${rootTask} is not an active root task`);
   }
   const own = ownership(home, rootTask, ORCHESTRATOR, sessionIdentity());
-  if (!own.allowed) throw new GateError(`${foreignTaskLine(rootMeta, own)} — only the root orchestrator lifts a teamlead`);
+  if (!own.allowed)
+    throw new GateError(`${foreignTaskLine(rootMeta, own)} — only the root orchestrator lifts a teamlead`);
   const title = titleFromBrief(brief);
   const slug = slugify(opts.slug ?? title);
   if (!slug || (opts.slug && slug !== slugify(opts.slug, Number.MAX_SAFE_INTEGER))) {
     throw new GateError(`--slug must yield at most ${SLUG_MAX} significant characters for teamlead:<slug>`);
   }
   const address = `teamlead:${slug}`;
-  const cursorRefusal = 'A Cursor teamlead at the install root is refused: ADR-024 found that Cursor reads its project layer from the selected cwd, where placing it would mutate the shared tree. The refusal stands until that project layer can be seated without writing the shared install root.';
+  const cursorRefusal =
+    'A Cursor teamlead at the install root is refused: ADR-024 found that Cursor reads its project layer from the selected cwd, where placing it would mutate the shared tree. The refusal stands until that project layer can be seated without writing the shared install root.';
   if (opts.harness === 'cursor') throw new GateError(`--harness cursor: ${cursorRefusal}`);
   if (opts.harness && !TEAMLEAD_HARNESSES.includes(opts.harness)) {
-    throw new GateError(`--harness ${opts.harness}: teamlead lift is supported only on ${TEAMLEAD_HARNESSES.map(harnessName).join(' and ')}`);
+    throw new GateError(
+      `--harness ${opts.harness}: teamlead lift is supported only on ${TEAMLEAD_HARNESSES.map(harnessName).join(' and ')}`,
+    );
   }
   let modelHarness = null;
   let modelMatches: CatalogTuple[] = [];
@@ -837,21 +1279,32 @@ export async function planTeamlead(rootOrHost: unknown, opts: SpawnOptions): Pro
     if (opts.harness && modelMatches.length && !modelMatches.some((tuple) => tuple.harness === opts.harness)) {
       throw new GateError(`--model ${opts.model} has no tuple on --harness ${opts.harness}`);
     }
-    if (modelMatches.some((tuple) => tuple.harness === 'codex')
-      && !modelMatches.some((tuple) => tuple.harness === 'claude')) modelHarness = 'codex';
+    if (
+      modelMatches.some((tuple) => tuple.harness === 'codex') &&
+      !modelMatches.some((tuple) => tuple.harness === 'claude')
+    )
+      modelHarness = 'codex';
   }
   const pendingRebind = existsSync(teamleadRebindFile(home, rootTask, address));
   const former = participantOf(rootMeta, address) as SpawnParticipant | null;
   const requestedHarness = opts.harness ?? modelHarness ?? former?.harness ?? null;
   if (former && requestedHarness && requestedHarness !== former.harness) {
-    throw new GateError(`${address} was lifted by harness ${former.harness}; a relift cannot change its harness to ${requestedHarness}`);
+    throw new GateError(
+      `${address} was lifted by harness ${former.harness}; a relift cannot change its harness to ${requestedHarness}`,
+    );
   }
   if (former && modelMatches.length && !modelMatches.some((tuple) => tuple.harness === former.harness)) {
     throw new GateError(`--model ${opts.model} has no tuple on ${address}'s harness ${former.harness}`);
   }
   const childTask = former?.metadata?.childTask ?? newTaskIdentity(slug).id;
   const root = canonicalPath(host.workspaceRoot());
-  const selectedContext = prepareNativeContext(host, { root, role: 'teamlead', taskId: childTask, options: opts, participant: former });
+  const selectedContext = prepareNativeContext(host, {
+    root,
+    role: 'teamlead',
+    taskId: childTask,
+    options: opts,
+    participant: former,
+  });
   if (requestedHarness) assertNativeContextDriver(selectedContext, liftHarness(host, requestedHarness));
   if (former && !former.metadata?.childTask) {
     throw new GateError(`${address} has no child task in root ${rootTask}; the address cannot be relifted safely`);
@@ -860,86 +1313,195 @@ export async function planTeamlead(rootOrHost: unknown, opts: SpawnOptions): Pro
   if (childMeta && (childMeta.parent !== rootTask || childMeta.status !== 'active')) {
     throw new GateError(`child task ${childTask} is not active under root ${rootTask}`);
   }
-  if (former && !pendingRebind
-    && participantOf(childMeta, ORCHESTRATOR)?.metadata.owner !== former.metadata.sessionId) {
-    throw new GateError(`${address} and child task ${childTask} are bound to different sessions without a pending rebind; repair their journals before relifting`);
+  if (
+    former &&
+    !pendingRebind &&
+    participantOf(childMeta, ORCHESTRATOR)?.metadata.owner !== former.metadata.sessionId
+  ) {
+    throw new GateError(
+      `${address} and child task ${childTask} are bound to different sessions without a pending rebind; repair their journals before relifting`,
+    );
   }
   if (former && !pendingRebind && participantSession(former, opts.sessions) === 'alive') {
-    throw new GateError(`${address} is already running in root task ${rootTask}; stop that session before relifting it`);
+    throw new GateError(
+      `${address} is already running in root task ${rootTask}; stop that session before relifting it`,
+    );
   }
   const routingHost: PromptobusHost = Object.create(host);
   routingHost.declaredTools = () => host.declaredTools().filter((harness) => harness !== 'cursor');
-  const routed = former ? null : await routeLift(routingHost, {
-    role: WORKER, strategy: opts.strategy, harness: requestedHarness, model: opts.model, effort: opts.effort,
-    allowPayg: opts.allowPayg, refresh: opts.refresh, dryRun: opts.dryRun,
-    taskMeta: childMeta ?? rootMeta, address, adapterFor: opts.adapterFor,
-  });
+  const routed = former
+    ? null
+    : await routeLift(routingHost, {
+        role: WORKER,
+        strategy: opts.strategy,
+        harness: requestedHarness,
+        model: opts.model,
+        effort: opts.effort,
+        allowPayg: opts.allowPayg,
+        refresh: opts.refresh,
+        dryRun: opts.dryRun,
+        taskMeta: childMeta ?? rootMeta,
+        address,
+        adapterFor: opts.adapterFor,
+      });
   const driver = liftHarness(host, routed?.harness ?? requestedHarness ?? 'claude');
   assertNativeContextDriver(selectedContext, driver);
   const model = opts.model ?? former?.metadata?.model ?? routed?.model ?? driver.options.defaultModel;
   const effort = resolveEffort(opts.effort ?? former?.metadata?.effort ?? routed?.effort, driver);
-  const permissionMode = driver.id === 'codex' && opts.permissionMode === 'full-access'
-    ? 'full-access' : resolvePermissionMode(opts.permissionMode, driver);
+  const permissionMode =
+    driver.id === 'codex' && opts.permissionMode === 'full-access'
+      ? 'full-access'
+      : resolvePermissionMode(opts.permissionMode, driver);
   const name = `Teamlead: ${shortTitle(title) || slug} (${rootTask}, ${slug})`;
   const rules = contextRules(selectedContext, () => host.collectRules(root));
   const ruleDirs = [...new Set(rules.filter((file) => !file.startsWith(root + path.sep)).map(path.dirname))];
   const mcpConfigPath = participantMcpPath(home, rootTask, address);
   const settingsPath = participantSettingsPath(home, rootTask, address);
-  const guardIdentity = driver.id === 'claude'
-    ? { address: ORCHESTRATOR, taskId: childTask, home }
-    : { address, taskId: rootTask, home };
+  const guardIdentity =
+    driver.id === 'claude' ? { address: ORCHESTRATOR, taskId: childTask, home } : { address, taskId: rootTask, home };
   const guardCommand = managedGuardHookCommand(host, guardIdentity, process.platform);
   const projectGuardCommand = guardHookCommand(host, { address, taskId: rootTask, home }, process.platform);
   const pluginDir = selectedContext ? null : participantPluginDir(host);
   const commonEnv = { ...process.env, ...host.extraEnv() };
   const env = driver.sessionEnv(commonEnv);
   const mcp = participantMcp(host, { address: ORCHESTRATOR, taskId: childTask, home, reportTaskId: rootTask }, driver);
-  const siblings = (rootMeta.participants ?? []).filter((p) => p.role === 'teamlead' && addressOf(p) !== address)
+  const siblings = (rootMeta.participants ?? [])
+    .filter((p) => p.role === 'teamlead' && addressOf(p) !== address)
     .map(addressOf);
   const rootAddress = rootAddressOf(rootMeta, childMeta);
   const registry = registryOf(host);
   const childSeat = childMeta ?? {
-    id: childTask, parent: rootTask,
+    id: childTask,
+    parent: rootTask,
     participants: [participantRecord(ORCHESTRATOR), participantRecord(rootAddress, { rootTask }, registry)],
   };
-  const contacts = contactsOf(home, childTask, ORCHESTRATOR, { registry, seats: [
-    { meta: childSeat, sender: participantOf(childSeat, ORCHESTRATOR) },
-    { meta: rootMeta, sender: former ?? participantRecord(address, { childTask }, registry) },
-  ] });
-  const prompt = teamleadPrompt({ host, driver, rootTask, childTask, address, rootAddress, brief, siblings, rules, contacts }) + nativeContextPrompt(selectedContext);
+  const contacts = contactsOf(home, childTask, ORCHESTRATOR, {
+    registry,
+    seats: [
+      { meta: childSeat, sender: participantOf(childSeat, ORCHESTRATOR) },
+      { meta: rootMeta, sender: former ?? participantRecord(address, { childTask }, registry) },
+    ],
+  });
+  const prompt =
+    teamleadPrompt({ host, driver, rootTask, childTask, address, rootAddress, brief, siblings, rules, contacts }) +
+    nativeContextPrompt(selectedContext);
   const launch = driver.prepare!({
-    ref: name, role: 'teamlead', mcp: mcp.descriptor, prompt, model, effort, permissionMode,
-    addDirs: ruleDirs, pluginDir, mcpConfigPath, settingsPath, guardCommand, projectGuardCommand,
-    extraSettings: selectedContext ? {} : skillSettings(host), selectedContext,
-    cwd: root, root, home, task: childTask, address: ORCHESTRATOR, rootTask, rootAddress: address, env,
+    ref: name,
+    role: 'teamlead',
+    mcp: mcp.descriptor,
+    prompt,
+    model,
+    effort,
+    permissionMode,
+    addDirs: ruleDirs,
+    pluginDir,
+    mcpConfigPath,
+    settingsPath,
+    guardCommand,
+    projectGuardCommand,
+    extraSettings: selectedContext ? {} : skillSettings(host),
+    selectedContext,
+    cwd: root,
+    root,
+    home,
+    task: childTask,
+    address: ORCHESTRATOR,
+    rootTask,
+    rootAddress: address,
+    env,
   });
   return {
-    host, home, root, rootTask, childTask, rootMeta, childMeta, address, slug, title, brief, former, pendingRebind, selectedContext,
-    driver, name, model, effort, permissionMode, rules, ruleDirs, pluginDir, env, commonEnv, mcpConfigPath,
-    settingsPath, guardCommand, mcpNote: mcpNote(mcp, 'teamlead'), launch, prompt,
-    routing: routed?.metadata ?? null, decision: routed?.decision ?? null,
+    host,
+    home,
+    root,
+    rootTask,
+    childTask,
+    rootMeta,
+    childMeta,
+    address,
+    slug,
+    title,
+    brief,
+    former,
+    pendingRebind,
+    selectedContext,
+    driver,
+    name,
+    model,
+    effort,
+    permissionMode,
+    rules,
+    ruleDirs,
+    pluginDir,
+    env,
+    commonEnv,
+    mcpConfigPath,
+    settingsPath,
+    guardCommand,
+    mcpNote: mcpNote(mcp, 'teamlead'),
+    launch,
+    prompt,
+    routing: routed?.metadata ?? null,
+    decision: routed?.decision ?? null,
     routingSkipped: former && opts.strategy ? `${address}: --strategy is ignored on a relift` : null,
-    briefStem: `brief-teamlead-${slug}`, taskId: childTask,
+    briefStem: `brief-teamlead-${slug}`,
+    taskId: childTask,
   };
 }
 
-function buildPrompt({ taskId, nsPath, brief, rules, branch, worktreePath, ruleDirs, driver, host, repoSkills, worktreeDeps, address, contacts }: Pick<SpawnPlan, 'taskId' | 'nsPath' | 'brief' | 'rules' | 'branch' | 'worktreePath' | 'ruleDirs' | 'driver' | 'host' | 'repoSkills' | 'worktreeDeps' | 'address'> & { contacts: Contacts }) {
+function buildPrompt({
+  taskId,
+  nsPath,
+  brief,
+  rules,
+  branch,
+  worktreePath,
+  ruleDirs,
+  driver,
+  host,
+  repoSkills,
+  worktreeDeps,
+  address,
+  contacts,
+}: Pick<
+  SpawnPlan,
+  | 'taskId'
+  | 'nsPath'
+  | 'brief'
+  | 'rules'
+  | 'branch'
+  | 'worktreePath'
+  | 'ruleDirs'
+  | 'driver'
+  | 'host'
+  | 'repoSkills'
+  | 'worktreeDeps'
+  | 'address'
+> & { contacts: Contacts }) {
   const bus = (name: string) => toolName(driver, PROMPTOBUS_SERVER, name, host);
-  return renderWorkerInstructions({ brief, rules, bindings: {
-    tools: Object.fromEntries(['promptobus_send', 'promptobus_mailbox', 'promptobus_task'].map(name => [name, bus(name)])) as Record<keyof ParticipantTools, string>,
-    preamble: host.workerPreamble({ taskId, nsPath, branch, worktreePath }) + host.liveRunNote(nsPath),
-    workspace: `Allowed roots (session cwd and addDirs): ${[worktreePath, ...ruleDirs].join(', ')}. The first root is your worktree; make repository edits there.`,
-    repositorySkills: repoSkillsLine(repoSkills), dependencies: worktreeDepsLine(worktreeDeps),
-    lease: leaseRule({ host, taskId, address }), memory: memoryRule(driver, host),
-    contacts: contactsSection(contacts, bus('promptobus_task')),
-    orchestrator: driver.phrases.workerOrchestrator ?? 'a separate Claude Code session',
-    communication: `the ${PROMPTOBUS_SERVER} MCP-server tools (already attached to this session): ${bus('promptobus_send')}, ${bus('promptobus_mailbox')}, ${bus('promptobus_task')}`,
-    wait: "To wait for a message (a reply, review notes) — just end the turn. There is nothing to wait with and no need: the task mailboxes are listened to by the bus warden, and it wakes you with a postcard when someone writes to you.",
-    answerDelivery: 'The reply (type=answer) arrives as a warden postcard, as in step 3.',
-    branchDelivery: `Do not move the branch of your own will: the orchestrator takes the result from this worktree's branch. If the assignment explicitly asks for another branch — create it, but in the same turn tell the orchestrator with a status which branch now carries the result. A silently changed branch sends its publication into a void: it will publish the one spawn created, and that one will still sit on the original commit.`,
-    reviewDelivery: 'they arrive on the same postcard',
-    operationalRules: driver.phrases.promptRulesFor?.(WORKER) ?? driver.phrases.promptRules,
-  } });
+  return renderWorkerInstructions({
+    brief,
+    rules,
+    bindings: {
+      tools: Object.fromEntries(
+        ['promptobus_send', 'promptobus_mailbox', 'promptobus_task'].map((name) => [name, bus(name)]),
+      ) as Record<keyof ParticipantTools, string>,
+      preamble: host.workerPreamble({ taskId, nsPath, branch, worktreePath }) + host.liveRunNote(nsPath),
+      workspace: `Allowed roots (session cwd and addDirs): ${[worktreePath, ...ruleDirs].join(', ')}. The first root is your worktree; make repository edits there.`,
+      repositorySkills: repoSkillsLine(repoSkills),
+      dependencies: worktreeDepsLine(worktreeDeps),
+      lease: leaseRule({ host, taskId, address }),
+      memory: memoryRule(driver, host),
+      contacts: contactsSection(contacts, bus('promptobus_task')),
+      orchestrator: driver.phrases.workerOrchestrator ?? 'a separate Claude Code session',
+      communication: `the ${PROMPTOBUS_SERVER} MCP-server tools (already attached to this session): ${bus('promptobus_send')}, ${bus('promptobus_mailbox')}, ${bus('promptobus_task')}`,
+      wait: 'To wait for a message (a reply, review notes) — just end the turn. There is nothing to wait with and no need: the task mailboxes are listened to by the bus warden, and it wakes you with a postcard when someone writes to you.',
+      answerDelivery: 'The reply (type=answer) arrives as a warden postcard, as in step 3.',
+      branchDelivery: `Do not move the branch of your own will: the orchestrator takes the result from this worktree's branch. If the assignment explicitly asks for another branch — create it, but in the same turn tell the orchestrator with a status which branch now carries the result. A silently changed branch sends its publication into a void: it will publish the one spawn created, and that one will still sit on the original commit.`,
+      reviewDelivery: 'they arrive on the same postcard',
+      operationalRules: driver.phrases.promptRulesFor?.(WORKER) ?? driver.phrases.promptRules,
+    },
+  });
 }
 
 // Spawn plan: everything is computed, nothing is written to disk. The same plan prints
@@ -947,12 +1509,11 @@ function buildPrompt({ taskId, nsPath, brief, rules, branch, worktreePath, ruleD
 export async function planSpawn(rootOrHost: unknown, opts: SpawnOptions): Promise<SpawnPlan> {
   const host = hostOf(rootOrHost);
   const root = canonicalPath(host.workspaceRoot());
-  const {
-    repo, brief: briefFile, task, newTask = false, title, taskTitle: explicitTaskTitle,
-  } = opts;
+  const { repo, brief: briefFile, task, newTask = false, title, taskTitle: explicitTaskTitle } = opts;
   if (task && newTask) {
-    throw new GateError('--new-task is incompatible with --task: one flag opens a new task, '
-      + 'the other selects an existing one');
+    throw new GateError(
+      '--new-task is incompatible with --task: one flag opens a new task, ' + 'the other selects an existing one',
+    );
   }
   const home = canonicalPath(host.promptobusHome());
   const brief = readBrief(briefFile);
@@ -968,9 +1529,11 @@ export async function planSpawn(rootOrHost: unknown, opts: SpawnOptions): Promis
   // The group gate stands before the clone check: first "what was named", then "does it
   // exist" — otherwise the "not cloned" diagnosis is about something that was not named.
   if (resolved.group) {
-    throw new Error(`${repo} is a group address (${nsPath}), not a repository: a worker needs one. `
-      + `Name a repository: --repo ${nsPath}/<name>. `
-      + `Name one repository of the group (a \`${nsPath}/<name>\` address): a whole group is not a spawn target, and this command does not clone one.`);
+    throw new Error(
+      `${repo} is a group address (${nsPath}), not a repository: a worker needs one. ` +
+        `Name a repository: --repo ${nsPath}/<name>. ` +
+        `Name one repository of the group (a \`${nsPath}/<name>\` address): a whole group is not a spawn target, and this command does not clone one.`,
+    );
   }
   const repoAbs = canonicalPath(host.repoAbsPath(nsPath));
   // A clone, not just a directory: `repos/` also holds group directories with no `.git` of
@@ -986,17 +1549,21 @@ export async function planSpawn(rootOrHost: unknown, opts: SpawnOptions): Promis
   // bind mean opening a new one.
   const bound = boundTaskId(home);
   if (newTask && bound) {
-    throw new GateError(`--new-task does not open a second run from a session bound to the active task ${bound}: `
-      + `finish the current run (${host.busCommand(['done', `--task ${bound}`])}) or run spawn from another session`);
+    throw new GateError(
+      `--new-task does not open a second run from a session bound to the active task ${bound}: ` +
+        `finish the current run (${host.busCommand(['done', `--task ${bound}`])}) or run spawn from another session`,
+    );
   }
   const existing = newTask ? null : (task ?? bound ?? (active.length === 1 ? active[0].id : null));
   if (task && !taskExists(home, task)) throw new GateError(`task ${task} does not exist`);
   if (task && readTask(home, task).status === 'done') {
-    throw new GateError(`task ${task} is closed — nobody sees a worker lifted in it: `
-      + `\`${host.busCommand(['status'])}\` lists active ones, and \`${host.busCommand(['done'])}\` cleanup sweeps worktree directories of every closed task, `
-      + 'so the next close would pull the worktree out from under a live session. '
-      + `A new run is lifted by spawn WITHOUT --task — it will open the task itself; `
-      + `there is no way to continue work in a closed task: ${host.busCommand(['done'])} has no reverse.`);
+    throw new GateError(
+      `task ${task} is closed — nobody sees a worker lifted in it: ` +
+        `\`${host.busCommand(['status'])}\` lists active ones, and \`${host.busCommand(['done'])}\` cleanup sweeps worktree directories of every closed task, ` +
+        'so the next close would pull the worktree out from under a live session. ' +
+        `A new run is lifted by spawn WITHOUT --task — it will open the task itself; ` +
+        `there is no way to continue work in a closed task: ${host.busCommand(['done'])} has no reverse.`,
+    );
   }
   // Attaching to a FOREIGN task: without `--task` spawn sits in the single active one,
   // and the originals of its worker's messages would go to the owner of a foreign mailbox.
@@ -1005,12 +1572,14 @@ export async function planSpawn(rootOrHost: unknown, opts: SpawnOptions): Promis
   if (!task && existing) {
     const own = ownership(home, existing, ORCHESTRATOR, sessionIdentity());
     if (own.gated) {
-      throw new GateError(`${foreignTaskLine(readTask(home, existing), own)}: `
-        + `spawn without --task would attach a worker to a foreign run, and that track's messages would go to a foreign orchestrator. `
-        + `If the attach is intentional — attach with an explicit --task ${existing}. `
-        + `${claimRoute(host.busCommand(['spawn']))} `
-        + 'Need a separate run — repeat spawn with --new-task. '
-        + `No route fits — the run is finished by its owner: a foreign hand running ${host.busCommand(['done'])} would cut live work.`);
+      throw new GateError(
+        `${foreignTaskLine(readTask(home, existing), own)}: ` +
+          `spawn without --task would attach a worker to a foreign run, and that track's messages would go to a foreign orchestrator. ` +
+          `If the attach is intentional — attach with an explicit --task ${existing}. ` +
+          `${claimRoute(host.busCommand(['spawn']))} ` +
+          'Need a separate run — repeat spawn with --new-task. ' +
+          `No route fits — the run is finished by its owner: a foreign hand running ${host.busCommand(['done'])} would cut live work.`,
+      );
     }
   }
   // There are two titles: `piece` is the title of the participant's work SLICE (`--title`,
@@ -1024,18 +1593,20 @@ export async function planSpawn(rootOrHost: unknown, opts: SpawnOptions): Promis
   // Plan shape is the journal shape, the same `readTask` returns: slug, stamp, and the
   // explicit-title mark live in `adapter`; the task's own fields are title, status, and
   // participants.
-  const createNew: NewTask | null = existing ? null : {
-    id: taskId,
-    title: taskTitle,
-    status: 'active',
-    adapter: {
-      ...pipelineSnapshot(host),
-      ...(identity.slug ? { slug: identity.slug } : {}),
-      ...(identity.stamp ? { stamp: identity.stamp } : {}),
-      ...(explicitTaskTitle ? { titleExplicit: true } : {}),
-    },
-    participants: [],
-  };
+  const createNew: NewTask | null = existing
+    ? null
+    : {
+        id: taskId,
+        title: taskTitle,
+        status: 'active',
+        adapter: {
+          ...pipelineSnapshot(host),
+          ...(identity.slug ? { slug: identity.slug } : {}),
+          ...(identity.stamp ? { stamp: identity.stamp } : {}),
+          ...(explicitTaskTitle ? { titleExplicit: true } : {}),
+        },
+        participants: [],
+      };
   // The session name is assembled from the journal: for a new task — from the create
   // plan, for an existing one — from its task.json.
   const taskMeta = createNew ?? readTask(home, taskId);
@@ -1049,47 +1620,65 @@ export async function planSpawn(rootOrHost: unknown, opts: SpawnOptions): Promis
   const was = (participant?.metadata as SpawnMetadata | undefined) ?? {};
   // Automatic slugs split cross-repository collisions; explicit names must refuse.
   if (opts.worker && was.repo && was.repo !== nsPath) {
-    throw new Error(`${address} in task ${taskId} is the worker of repository ${was.repo}, `
-      + `and spawn is going to ${nsPath}. The worker name is one per task: pick another --worker.`);
+    throw new Error(
+      `${address} in task ${taskId} is the worker of repository ${was.repo}, ` +
+        `and spawn is going to ${nsPath}. The worker name is one per task: pick another --worker.`,
+    );
   }
-  const selectedContext = prepareNativeContext(host, { root: repoAbs, role: ownerName, taskId, options: opts, participant });
+  const selectedContext = prepareNativeContext(host, {
+    root: repoAbs,
+    role: ownerName,
+    taskId,
+    options: opts,
+    participant,
+  });
   assertNativeContextDriver(selectedContext, participant ? driverOf(participant) : liftHarness(host, opts.harness));
-  const contacts = contactsOf(home, taskId, address, { registry: registryOf(host), seats: [{
-    meta: createNew ? { ...createNew, participants: [participantRecord(ORCHESTRATOR)] } : taskMeta,
-    sender: participant ?? participantRecord(address, {}, registryOf(host)),
-  }] });
+  const contacts = contactsOf(home, taskId, address, {
+    registry: registryOf(host),
+    seats: [
+      {
+        meta: createNew ? { ...createNew, participants: [participantRecord(ORCHESTRATOR)] } : taskMeta,
+        sender: participant ?? participantRecord(address, {}, registryOf(host)),
+      },
+    ],
+  });
   // A fresh lift resolves the strategy flag or host overlay before writing any state. With neither source it stays unrouted.
   // A relift keeps the harness and model recorded at first launch.
-  const routed = participant ? null : await routeLift(host, {
-    role: ownerName,
-    strategy: opts.strategy,
-    harness: opts.harness,
-    model: opts.model,
-    effort: opts.effort,
-    allowPayg: opts.allowPayg,
-    refresh: opts.refresh,
-    dryRun: opts.dryRun,
-    taskMeta,
-    address,
-    // Test seam, like `opts.tool` and `opts.sessions` below: the suite routes
-    // against stand-in adapters, because no test run may start a harness binary
-    // to find out whether an account is logged in. The CLI never sets it.
-    adapterFor: opts.adapterFor,
-  });
-  const routingSkipped = participant && opts.strategy
-    ? `${address} in task ${taskId} is already in the journal, lifted by harness ${participant.harness}: `
-      + '--strategy routes a lift, and a repeat spawn restarts a participant whose harness and worktree '
-      + 'are already fixed. The flag is ignored here — for a routed lift take another name: --worker <name>.'
-    : null;
+  const routed = participant
+    ? null
+    : await routeLift(host, {
+        role: ownerName,
+        strategy: opts.strategy,
+        harness: opts.harness,
+        model: opts.model,
+        effort: opts.effort,
+        allowPayg: opts.allowPayg,
+        refresh: opts.refresh,
+        dryRun: opts.dryRun,
+        taskMeta,
+        address,
+        // Test seam, like `opts.tool` and `opts.sessions` below: the suite routes
+        // against stand-in adapters, because no test run may start a harness binary
+        // to find out whether an account is logged in. The CLI never sets it.
+        adapterFor: opts.adapterFor,
+      });
+  const routingSkipped =
+    participant && opts.strategy
+      ? `${address} in task ${taskId} is already in the journal, lifted by harness ${participant.harness}: ` +
+        '--strategy routes a lift, and a repeat spawn restarts a participant whose harness and worktree ' +
+        'are already fixed. The flag is ignored here — for a routed lift take another name: --worker <name>.'
+      : null;
   const driver = participant ? driverOf(participant) : liftHarness(host, routed?.harness ?? opts.harness);
   assertNativeContextDriver(selectedContext, driver);
   // Restart with a foreign harness is a refusal, not a silent swap: the participant
   // session is already started in another tool, its worktree and branch stayed with it,
   // and the task record would name one harness while the session was another's.
   if (participant && opts.harness && opts.harness !== driver.id) {
-    throw new GateError(`${address} in task ${taskId} was lifted by harness ${driver.id}, and --harness asks for `
-      + `${opts.harness}: a repeat spawn restarts an ALREADY STARTED participant, and there is no way to change `
-      + `its tool mid-flight — its worktree and branch stayed with it. For a second tool pick another name: --worker <name>.`);
+    throw new GateError(
+      `${address} in task ${taskId} was lifted by harness ${driver.id}, and --harness asks for ` +
+        `${opts.harness}: a repeat spawn restarts an ALREADY STARTED participant, and there is no way to change ` +
+        `its tool mid-flight — its worktree and branch stayed with it. For a second tool pick another name: --worker <name>.`,
+    );
   }
   // Spawn at a live participant's address is a refusal: a repeat spawn routinely
   // restarts a DEAD one in its worktree and branch, and on a live one would send a
@@ -1102,13 +1691,15 @@ export async function planSpawn(rootOrHost: unknown, opts: SpawnOptions): Promis
       const restart = driver.capabilities.stop
         ? host.busCommand(['stop', address, `--task ${taskId}`])
         : driver.phrases.stop('<id>');
-      throw new Error(`task ${taskId} already has ${address} running: session "${was.name}" is alive. `
-        + `A repeat spawn at this address would restart it in the same worktree (${was.worktree}) `
-        + 'and the same branch. '
-        + (opts.worker
-          ? 'Pick another --worker for the second slice of work.'
-          : 'A second slice of work in this same repository is lifted under its own name: --worker <name>.')
-        + ` If you need a restart — close the session first: ${restart}.`);
+      throw new Error(
+        `task ${taskId} already has ${address} running: session "${was.name}" is alive. ` +
+          `A repeat spawn at this address would restart it in the same worktree (${was.worktree}) ` +
+          'and the same branch. ' +
+          (opts.worker
+            ? 'Pick another --worker for the second slice of work.'
+            : 'A second slice of work in this same repository is lifted under its own name: --worker <name>.') +
+          ` If you need a restart — close the session first: ${restart}.`,
+      );
     }
   }
   // The work-slice title comes from the NEW brief, including for an existing address:
@@ -1136,8 +1727,9 @@ export async function planSpawn(rootOrHost: unknown, opts: SpawnOptions): Promis
           if (task && !own.gated) {
             retitle = { title: explicitTaskTitle, explicit: true, restamp: true, session: own.session };
           } else {
-            titleKept = `task ${taskId}: the task title is already set explicitly ("${taskMeta.title}"), --task-title ignored. `
-              + (own.gated
+            titleKept =
+              `task ${taskId}: the task title is already set explicitly ("${taskMeta.title}"), --task-title ignored. ` +
+              (own.gated
                 ? `The mailbox owner can restamp it: ${foreignTaskLine(taskMeta, own)}. ${claimRoute('spawn')}`
                 : `Restamp needs double explicitness — repeat spawn with --task ${taskId}.`);
           }
@@ -1161,12 +1753,15 @@ export async function planSpawn(rootOrHost: unknown, opts: SpawnOptions): Promis
       // new one has already overwritten it, and a prediction with both lines would
       // diverge from the live run. The line then travels to the end of the list — the
       // under-lock recalculation will see it there too.
-      const lines = titleFromLines({
-        participants: [
-          ...(taskMeta.participants ?? []).filter((p) => addressOf(p) !== address),
-          { metadata: { address, title: workTitle } },
-        ],
-      }, registryOf(host));
+      const lines = titleFromLines(
+        {
+          participants: [
+            ...(taskMeta.participants ?? []).filter((p) => addressOf(p) !== address),
+            { metadata: { address, title: workTitle } },
+          ],
+        },
+        registryOf(host),
+      );
       if (lines && lines !== taskMeta.title) retitle = { fromLines: true, preview: lines, explicit: false };
     }
   }
@@ -1177,8 +1772,10 @@ export async function planSpawn(rootOrHost: unknown, opts: SpawnOptions): Promis
   const name = sessionName(taskMeta, {
     slug,
     title: workTitle,
-    taken: (taskMeta.participants ?? []).filter((p) => addressOf(p) !== address)
-      .map((p) => p.metadata.name).filter(Boolean),
+    taken: (taskMeta.participants ?? [])
+      .filter((p) => addressOf(p) !== address)
+      .map((p) => p.metadata.name)
+      .filter(Boolean),
   });
   // The machine name of a recorded participant is taken from the journal: a recompute
   // would send a restart onto a new branch. An old record has no `worktreeName` field —
@@ -1190,10 +1787,12 @@ export async function planSpawn(rootOrHost: unknown, opts: SpawnOptions): Promis
   // Directory is taken and the journal has no participant: the name collided with a
   // foreign one — refuse loudly.
   if (!known && existsSync(worktreePath)) {
-    throw new Error(`${worktreePath}: worktree directory is already taken, and task ${taskId} journal has no such worker — `
-      + 'the name collided with a foreign one, and the worker would sit in a foreign working tree, on a foreign branch. '
-      + `Take or remove the previous worker's work (git -C ${shellQuote(repoAbs)} worktree remove ${shellQuote(worktreePath)}), `
-      + `or pick another name for this worker: --worker <name>.`);
+    throw new Error(
+      `${worktreePath}: worktree directory is already taken, and task ${taskId} journal has no such worker — ` +
+        'the name collided with a foreign one, and the worker would sit in a foreign working tree, on a foreign branch. ' +
+        `Take or remove the previous worker's work (git -C ${shellQuote(repoAbs)} worktree remove ${shellQuote(worktreePath)}), ` +
+        `or pick another name for this worker: --worker <name>.`,
+    );
   }
   // Base of a new worktree is the LOCAL default branch: the worker must see the person's
   // unpushed commits. Preference order comes from `defaultRefs` — the same ladder
@@ -1222,21 +1821,25 @@ export async function planSpawn(rootOrHost: unknown, opts: SpawnOptions): Promis
   const commonEnv = { ...process.env, ...host.extraEnv() };
   const env = driver.sessionEnv(commonEnv);
   const mcpConfigPath = participantMcpPath(home, taskId, address);
-  const mcp = participantMcp(host, { address, taskId, home, repoDir: repoAbs, audience: participantAudience(host, ownerName) }, driver);
+  const mcp = participantMcp(
+    host,
+    { address, taskId, home, repoDir: repoAbs, audience: participantAudience(host, ownerName) },
+    driver,
+  );
 
   const collected = contextRules(selectedContext, () => host.collectRules(repoAbs));
   const module = host.moduleNote(repoAbs);
   // The worker reads the repository AGENTS.md in its own copy: the main tree is not
   // in --add-dir and stays unwritable — exactly as the prompt promises.
-  const rules = collected.map((f) => (f.startsWith(repoAbs + path.sep)
-    ? path.join(worktreePath, path.relative(repoAbs, f))
-    : f));
+  const rules = collected.map((f) =>
+    f.startsWith(repoAbs + path.sep) ? path.join(worktreePath, path.relative(repoAbs, f)) : f,
+  );
   // Claude Code asks permission to read outside the working directory: without --add-dir
   // the worker would stall on the first "read these files". Permission mode is irrelevant
   // — it is about what may be done, not what is visible.
-  const ruleDirs = [...new Set(rules
-    .filter((f) => !f.startsWith(worktreePath + path.sep))
-    .map((f) => path.dirname(f)))];
+  const ruleDirs = [
+    ...new Set(rules.filter((f) => !f.startsWith(worktreePath + path.sep)).map((f) => path.dirname(f))),
+  ];
   // The lift plan is assembled by the driver: translating a harness-neutral context into
   // argv, config, and a settings file is its job, and it also knows the binary's
   // prompt representation. Model is opus by default: the user's session default
@@ -1262,12 +1865,14 @@ export async function planSpawn(rootOrHost: unknown, opts: SpawnOptions): Promis
     pluginDir: pluginDirPath,
     mcpConfigPath,
     settingsPath,
-    guardCommand, projectGuardCommand,
+    guardCommand,
+    projectGuardCommand,
     extraSettings: selectedContext ? {} : skillSettings(host, repoAbs),
     root,
-    skillsRoot: selectedContext ? null : participantSkillsRoot(host, repoAbs), selectedContext,
-    readFiles: selectedContext ? [...rules, ...selectedContext.resources.map(resource => resource.path)] : undefined,
-    readSkillDirs: selectedContext ? selectedContext.skills.map(skill => skill.root) : undefined,
+    skillsRoot: selectedContext ? null : participantSkillsRoot(host, repoAbs),
+    selectedContext,
+    readFiles: selectedContext ? [...rules, ...selectedContext.resources.map((resource) => resource.path)] : undefined,
+    readSkillDirs: selectedContext ? selectedContext.skills.map((skill) => skill.root) : undefined,
   };
   // Assembled through a closure rather than once, because two lines of the preamble are not
   // knowable here: whether the repository's generator laid its process skills out in the
@@ -1282,10 +1887,32 @@ export async function planSpawn(rootOrHost: unknown, opts: SpawnOptions): Promis
       : { ran: false };
   const buildLaunch = (repoSkills: RepoSkillsState, worktreeDeps: WorktreeDepsState = plannedWorktreeDeps) => {
     if (selectedContext) {
-      prepareNativeContext(host, { root: repoAbs, role: ownerName, taskId, options: opts, participant, preparedSelection: selectedContext });
+      prepareNativeContext(host, {
+        root: repoAbs,
+        role: ownerName,
+        taskId,
+        options: opts,
+        participant,
+        preparedSelection: selectedContext,
+      });
       contextRules(selectedContext, () => [], repoAbs, worktreePath, existsSync(worktreePath));
     }
-    const prompt = buildPrompt({ taskId, nsPath, brief, rules, branch, worktreePath, ruleDirs, driver, host, repoSkills, worktreeDeps, address, contacts }) + nativeContextPrompt(selectedContext);
+    const prompt =
+      buildPrompt({
+        taskId,
+        nsPath,
+        brief,
+        rules,
+        branch,
+        worktreePath,
+        ruleDirs,
+        driver,
+        host,
+        repoSkills,
+        worktreeDeps,
+        address,
+        contacts,
+      }) + nativeContextPrompt(selectedContext);
     return { prompt, launch: driver.prepare!({ ...launchContext, prompt }) };
   };
   // The plan reads the CLONE's file: the worktree does not exist yet. The run reads the
@@ -1296,30 +1923,75 @@ export async function planSpawn(rootOrHost: unknown, opts: SpawnOptions): Promis
   const declaredGenerator = repoGenerator(repoAbs);
   const plannedSkills: RepoSkillsState = declaredGenerator
     ? {
-      kind: declaredGenerator.argv ? 'planned' : 'invalid',
-      argv: declaredGenerator.argv,
-      why: declaredGenerator.why,
-    }
+        kind: declaredGenerator.argv ? 'planned' : 'invalid',
+        argv: declaredGenerator.argv,
+        why: declaredGenerator.why,
+      }
     : { kind: 'none', argv: null };
   const { prompt, launch } = buildLaunch(plannedSkills, plannedWorktreeDeps);
   // A missing worktree is read as the main checkout. The refusal stands here,
   // before the first write of this lift, and `--dry-run` takes the same plan.
   if (typeof driver.refuseForeignProjectLayer === 'function') {
-    driver.refuseForeignProjectLayer(existsSync(worktreePath) ? worktreePath : repoAbs, worktreePath, null, guardCommand, projectGuardCommand);
+    driver.refuseForeignProjectLayer(
+      existsSync(worktreePath) ? worktreePath : repoAbs,
+      worktreePath,
+      null,
+      guardCommand,
+      projectGuardCommand,
+    );
   }
 
   return {
-    home, taskId, createNew, participant, slug, address, ownerName, nsPath, repoAbs, via: resolved.via, brief, selectedContext,
-    name, workTitle, wtName, worktreePath, branch, base, model, effort, permissionMode,
-    settingsPath, guardCommand, projectGuardCommand, pluginDir: pluginDirPath,
-    mcpConfigPath, mcpNote: mcpNote(mcp, 'participant'), retitle, titleKept, driver,
-    routing: routed?.metadata ?? null, decision: routed?.decision ?? null, routingSkipped,
-    launch, argv: launch.argv, mcpConfig: launch.mcpConfig, settings: launch.settings,
-    rules, ruleDirs, module, prompt, env, commonEnv, host,
+    home,
+    taskId,
+    createNew,
+    participant,
+    slug,
+    address,
+    ownerName,
+    nsPath,
+    repoAbs,
+    via: resolved.via,
+    brief,
+    selectedContext,
+    name,
+    workTitle,
+    wtName,
+    worktreePath,
+    branch,
+    base,
+    model,
+    effort,
+    permissionMode,
+    settingsPath,
+    guardCommand,
+    projectGuardCommand,
+    pluginDir: pluginDirPath,
+    mcpConfigPath,
+    mcpNote: mcpNote(mcp, 'participant'),
+    retitle,
+    titleKept,
+    driver,
+    routing: routed?.metadata ?? null,
+    decision: routed?.decision ?? null,
+    routingSkipped,
+    launch,
+    argv: launch.argv,
+    mcpConfig: launch.mcpConfig,
+    settings: launch.settings,
+    rules,
+    ruleDirs,
+    module,
+    prompt,
+    env,
+    commonEnv,
+    host,
     // The repository's generator and dependency install: what was declared, their
     // forecasts, and the door for `spawn` to put the real outcomes into the preamble once
     // the worktree exists.
-    repoSkills: plannedSkills, worktreeDeps: plannedWorktreeDeps, rebuild: buildLaunch,
+    repoSkills: plannedSkills,
+    worktreeDeps: plannedWorktreeDeps,
+    rebuild: buildLaunch,
     // A recorded branch point is not recomputed: on a branch the worker already worked
     // on, HEAD is not the branch point. A former-CLI record has no field.
     knownBaseSha: was.baseSha ?? null,
@@ -1335,7 +2007,11 @@ export async function planSpawn(rootOrHost: unknown, opts: SpawnOptions): Promis
  * otherwise Cursor would read "not attached" after already receiving the canon in the
  * worktree `.cursor/skills`.
  */
-export function skillsNote(plan: { launch?: Pick<LibLaunchPlan, 'skillsNote'>; pluginDir?: string | null; driver: Pick<LibDriver, 'options'> }) {
+export function skillsNote(plan: {
+  launch?: Pick<LibLaunchPlan, 'skillsNote'>;
+  pluginDir?: string | null;
+  driver: Pick<LibDriver, 'options'>;
+}) {
   if (plan.launch?.skillsNote) return plan.launch.skillsNote;
   if (plan.pluginDir) return plan.pluginDir;
   if (!plan.driver.options.skillsDir) {
@@ -1386,8 +2062,9 @@ export function repoGenerator(repoAbs: string): { argv: string[] | null; why: st
   if (!Array.isArray(declared) || !declared.every((a) => typeof a === 'string' && a.length > 0)) {
     return {
       argv: null,
-      why: `is declared wrongly: "${GENERATOR_FIELD}" in ${file} must be a non-empty array of strings `
-        + '— the command and its arguments, not a shell line',
+      why:
+        `is declared wrongly: "${GENERATOR_FIELD}" in ${file} must be a non-empty array of strings ` +
+        '— the command and its arguments, not a shell line',
     };
   }
   return { argv: declared as string[], why: null };
@@ -1408,8 +2085,7 @@ function terminalNodeException(output: string): string | undefined {
   while (requireStack >= 0 && lines[requireStack].startsWith('- ')) requireStack--;
   if (requireStack < at && lines[requireStack] === 'Require stack:') at = requireStack - 1;
   const exception = lines[at] ?? '';
-  return /^(?:[\w$]*Error|Error \[\w+\]):[ \t]+\S/.test(exception)
-    ? exception.slice(0, 400) : undefined;
+  return /^(?:[\w$]*Error|Error \[\w+\]):[ \t]+\S/.test(exception) ? exception.slice(0, 400) : undefined;
 }
 
 /**
@@ -1425,7 +2101,14 @@ function terminalNodeException(output: string): string | undefined {
  *
  * `exec` is the test seam, as in `installWorktreeDeps`.
  */
-export function runRepoGenerator({ worktreePath }: { worktreePath: string }, { fresh = true, exec = runProc, depsRefused = false }: { fresh?: boolean; exec?: NonNullable<Parameters<typeof runLogged>[1]>['exec']; depsRefused?: boolean } = {}): RepoSkillsState {
+export function runRepoGenerator(
+  { worktreePath }: { worktreePath: string },
+  {
+    fresh = true,
+    exec = runProc,
+    depsRefused = false,
+  }: { fresh?: boolean; exec?: NonNullable<Parameters<typeof runLogged>[1]>['exec']; depsRefused?: boolean } = {},
+): RepoSkillsState {
   // Read from the WORKTREE, not from the clone: the worktree is checked out from the
   // base branch and is the file the participant will actually see. The plan reads the
   // clone because the worktree does not exist yet at plan time, so the two can disagree
@@ -1441,7 +2124,10 @@ export function runRepoGenerator({ worktreePath }: { worktreePath: string }, { f
   const missingDeps = depsRefused ? 'refused' : existsSync(path.join(worktreePath, 'node_modules')) ? null : 'absent';
   const before = new Set(worktreeDirt(worktreePath) ?? []);
   const result = runLogged(declared.argv, {
-    cwd: worktreePath, timeout: PROC_INSTALL_TIMEOUT_MS, logPath, exec,
+    cwd: worktreePath,
+    timeout: PROC_INSTALL_TIMEOUT_MS,
+    logPath,
+    exec,
     summarize: terminalNodeException,
   });
   // What the generator leaves is checked only after a successful run, net of what the install left.
@@ -1450,21 +2136,32 @@ export function runRepoGenerator({ worktreePath }: { worktreePath: string }, { f
     return { kind: 'ok', argv: declared.argv, ms: result.ms, logPath, dirt, missingDeps };
   }
   return {
-    kind: 'failed', argv: declared.argv, why: result.why, code: result.status, ms: result.ms, logPath, missingDeps,
+    kind: 'failed',
+    argv: declared.argv,
+    why: result.why,
+    code: result.status,
+    ms: result.ms,
+    logPath,
+    missingDeps,
   };
 }
 
-const trackedDirt = (state: RepoSkillsState | null | undefined) => state?.dirt?.filter((line) => !line.startsWith('??')) ?? [];
-const dirtPaths = (lines: readonly string[]) => `${lines.slice(0, 3).map((line) => line.slice(3)).join(', ')}`
-  + `${lines.length > 3 ? ', …' : ''}`;
+const trackedDirt = (state: RepoSkillsState | null | undefined) =>
+  state?.dirt?.filter((line) => !line.startsWith('??')) ?? [];
+const dirtPaths = (lines: readonly string[]) =>
+  `${lines
+    .slice(0, 3)
+    .map((line) => line.slice(3))
+    .join(', ')}` + `${lines.length > 3 ? ', …' : ''}`;
 const MISSING_DEPS = {
   refused: 'the dependency install refused before it, so this worktree has no complete node_modules',
   absent: 'this worktree had no node_modules when it started',
 };
 const FIRST_STEP = {
   refused: 'The dependency install refused before it: get npm ci working first, then run the command yourself',
-  absent: 'This worktree had no node_modules when it ran: if the command needs installed tools, install them '
-    + 'first, then run it yourself',
+  absent:
+    'This worktree had no node_modules when it ran: if the command needs installed tools, install them ' +
+    'first, then run it yourself',
 };
 
 /**
@@ -1477,36 +2174,54 @@ export function repoSkillsLine(state: RepoSkillsState | null | undefined) {
   const cmd = state?.argv?.length ? `\`${state.argv.join(' ')}\`` : 'the command it declares';
   switch (state?.kind) {
     case 'planned':
-      return `Repository process skills: this repository declares a generator (${cmd}) in its ${HOST_CONFIG}, `
-        + 'and spawn runs it in the fresh worktree after the checkout and any dependency install.';
+      return (
+        `Repository process skills: this repository declares a generator (${cmd}) in its ${HOST_CONFIG}, ` +
+        'and spawn runs it in the fresh worktree after the checkout and any dependency install.'
+      );
     case 'invalid':
-      return `Repository process skills will NOT be laid out: the repository's ${HOST_CONFIG} declares a `
-        + `"${GENERATOR_FIELD}" field, but it ${state.why}, so there is nothing spawn can run. Whatever that `
-        + 'command was meant to generate is missing here.';
+      return (
+        `Repository process skills will NOT be laid out: the repository's ${HOST_CONFIG} declares a ` +
+        `"${GENERATOR_FIELD}" field, but it ${state.why}, so there is nothing spawn can run. Whatever that ` +
+        'command was meant to generate is missing here.'
+      );
     case 'ok':
-      return `Repository process skills were laid out in this worktree: the repository declares a generator `
-        + `(${cmd}) in its ${HOST_CONFIG}, and spawn ran it here after the checkout and any dependency install.`
-        + (state.missingDeps ? ` But ${MISSING_DEPS[state.missingDeps]}: a tool it resolves through node_modules `
-          + 'may have come from an enclosing directory, such as the clone root, at another version — check what it '
-          + 'wrote before you rely on it.' : '')
-        + (trackedDirt(state).length ? ` It also changed tracked files (${dirtPaths(trackedDirt(state))}) — do not `
-          + 'commit those changes; restore them with git checkout before you work.' : '')
-        + (state.dirt === null ? ' What it left was not checked: git did not answer in this worktree — run git '
-          + 'status before you commit.' : '');
+      return (
+        `Repository process skills were laid out in this worktree: the repository declares a generator ` +
+        `(${cmd}) in its ${HOST_CONFIG}, and spawn ran it here after the checkout and any dependency install.` +
+        (state.missingDeps
+          ? ` But ${MISSING_DEPS[state.missingDeps]}: a tool it resolves through node_modules ` +
+            'may have come from an enclosing directory, such as the clone root, at another version — check what it ' +
+            'wrote before you rely on it.'
+          : '') +
+        (trackedDirt(state).length
+          ? ` It also changed tracked files (${dirtPaths(trackedDirt(state))}) — do not ` +
+            'commit those changes; restore them with git checkout before you work.'
+          : '') +
+        (state.dirt === null
+          ? ' What it left was not checked: git did not answer in this worktree — run git ' +
+            'status before you commit.'
+          : '')
+      );
     case 'failed':
-      return `Repository process skills were NOT laid out. The repository declares a generator (${cmd}) in its `
-        + `${HOST_CONFIG}; spawn ran it in this worktree and it ${state.why}. Whatever that command generates — `
-        + 'process skills, rules — is missing here. '
-        + (FIRST_STEP[state.missingDeps!] ?? 'Run it yourself before you work')
-        + '; if it refuses again, say so in your first status instead of working without them silently.';
+      return (
+        `Repository process skills were NOT laid out. The repository declares a generator (${cmd}) in its ` +
+        `${HOST_CONFIG}; spawn ran it in this worktree and it ${state.why}. Whatever that command generates — ` +
+        'process skills, rules — is missing here. ' +
+        (FIRST_STEP[state.missingDeps!] ?? 'Run it yourself before you work') +
+        '; if it refuses again, say so in your first status instead of working without them silently.'
+      );
     case 'kept':
-      return `Repository process skills were not regenerated on this lift: the worktree already existed (a repeat `
-        + `spawn at the same address), and the repository's generator (${cmd}) runs only in a fresh one. Whether `
-        + 'what a previous session generated is still there was not checked — look before you rely on it, and run '
-        + 'the command yourself if it is gone.';
+      return (
+        `Repository process skills were not regenerated on this lift: the worktree already existed (a repeat ` +
+        `spawn at the same address), and the repository's generator (${cmd}) runs only in a fresh one. Whether ` +
+        'what a previous session generated is still there was not checked — look before you rely on it, and run ' +
+        'the command yourself if it is gone.'
+      );
     default:
-      return `Repository process skills: this repository declares no generator in a ${HOST_CONFIG} of its own, so `
-        + 'whatever process skills it has travel with the checkout and are already here.';
+      return (
+        `Repository process skills: this repository declares no generator in a ${HOST_CONFIG} of its own, so ` +
+        'whatever process skills it has travel with the checkout and are already here.'
+      );
   }
 }
 
@@ -1518,24 +2233,32 @@ export function repoSkillsLine(state: RepoSkillsState | null | undefined) {
  */
 export function worktreeDepsLine(state: WorktreeDepsState | null | undefined) {
   if (state?.repeat || state?.kind === 'kept') {
-    return 'Worktree dependencies were not re-run or checked: this is a repeat spawn into an existing worktree. '
-      + `Look before relying on node_modules; run ${npmCiCommand()} yourself if needed.`;
+    return (
+      'Worktree dependencies were not re-run or checked: this is a repeat spawn into an existing worktree. ' +
+      `Look before relying on node_modules; run ${npmCiCommand()} yourself if needed.`
+    );
   }
   if (state?.planned || state?.kind === 'planned') {
-    return `Worktree dependencies: package-lock.json is present; a fresh spawn will run ${state.command ?? npmCiCommand()} `
-      + 'before writing launch files.';
+    return (
+      `Worktree dependencies: package-lock.json is present; a fresh spawn will run ${state.command ?? npmCiCommand()} ` +
+      'before writing launch files.'
+    );
   }
   if (!state?.ran) {
     return 'Worktree dependencies: no package-lock.json was found, so there is nothing to install.';
   }
   const command = state.command ?? npmCiCommand();
   if (state.ok) {
-    return `Worktree dependencies were installed in this worktree: ${command} already ran; `
-      + 'you do not need to run it again at the root before you work. '
-      + 'Separately locked packages may need their own setup; follow the repository instructions.';
+    return (
+      `Worktree dependencies were installed in this worktree: ${command} already ran; ` +
+      'you do not need to run it again at the root before you work. ' +
+      'Separately locked packages may need their own setup; follow the repository instructions.'
+    );
   }
-  return `Worktree dependencies were NOT installed: ${state.why ?? 'the install was refused'}; run ${command} by hand `
-    + 'before you work, and say so in your first status.';
+  return (
+    `Worktree dependencies were NOT installed: ${state.why ?? 'the install was refused'}; run ${command} by hand ` +
+    'before you work, and say so in your first status.'
+  );
 }
 
 /**
@@ -1545,12 +2268,16 @@ export function worktreeDepsLine(state: WorktreeDepsState | null | undefined) {
  */
 export function repoSkillsPlanNote(state: RepoSkillsState | null | undefined) {
   if (state?.kind === 'invalid') {
-    return `the repository declares "${GENERATOR_FIELD}" in its ${HOST_CONFIG}, but it ${state.why}`
-      + ' — nothing will be run, and the participant is told so';
+    return (
+      `the repository declares "${GENERATOR_FIELD}" in its ${HOST_CONFIG}, but it ${state.why}` +
+      ' — nothing will be run, and the participant is told so'
+    );
   }
   if (state?.argv?.length) {
-    return `generator ${state.argv.join(' ')} — runs in the fresh worktree, after the checkout `
-      + 'and any dependency install';
+    return (
+      `generator ${state.argv.join(' ')} — runs in the fresh worktree, after the checkout ` +
+      'and any dependency install'
+    );
   }
   return `no generator declared in a ${HOST_CONFIG} of the repository — they travel with the checkout`;
 }
@@ -1565,30 +2292,38 @@ export function sayRepoSkills(state: RepoSkillsState | null | undefined) {
   if (state?.kind === 'ok') {
     const done = `repository skills generated in the worktree (${cmd}, ${(state.ms! / 1000).toFixed(1)} s)`;
     if (state.missingDeps === 'refused') {
-      warn(`${done}, but the dependency install refused before it: a tool the generator names may have come `
-        + 'from an enclosing directory, such as the clone root, rather than from this worktree\'s lock');
+      warn(
+        `${done}, but the dependency install refused before it: a tool the generator names may have come ` +
+          "from an enclosing directory, such as the clone root, rather than from this worktree's lock",
+      );
     } else {
       ok(done);
     }
     const tracked = trackedDirt(state);
     const untracked = state.dirt?.filter((line) => line.startsWith('??')) ?? [];
     if (tracked.length) {
-      warn(`the generator changed ${tracked.length} tracked file(s) in the worktree (${dirtPaths(tracked)}) — `
-        + 'do not commit them: the worker branch starts dirty, and the participant is told to restore those files');
+      warn(
+        `the generator changed ${tracked.length} tracked file(s) in the worktree (${dirtPaths(tracked)}) — ` +
+          'do not commit them: the worker branch starts dirty, and the participant is told to restore those files',
+      );
     }
     if (state.dirt === null) warn('what the generator left was not checked: git did not answer in the worktree');
     if (untracked.length) {
-      warn(`the generator left ${untracked.length} change(s) git can see in the worktree (${dirtPaths(untracked)}) `
-        + '— the repository does not ignore what it generates, so the worker branch starts dirty and done will '
-        + 'never sweep the directory. Add those paths to the repository .gitignore');
+      warn(
+        `the generator left ${untracked.length} change(s) git can see in the worktree (${dirtPaths(untracked)}) ` +
+          '— the repository does not ignore what it generates, so the worker branch starts dirty and done will ' +
+          'never sweep the directory. Add those paths to the repository .gitignore',
+      );
     }
     return;
   }
   if (state?.kind !== 'failed') return;
-  warn(`repository skills NOT generated: ${cmd ? `${cmd} ` : ''}${state.why}`
-    + `${state.missingDeps === 'refused' ? ' — the dependency install refused before it' : ''}`
-    + `${state.logPath ? ` · log ${state.logPath}` : ''} — the participant is told this in its preamble, `
-    + 'and spawn is not rolled back for it');
+  warn(
+    `repository skills NOT generated: ${cmd ? `${cmd} ` : ''}${state.why}` +
+      `${state.missingDeps === 'refused' ? ' — the dependency install refused before it' : ''}` +
+      `${state.logPath ? ` · log ${state.logPath}` : ''} — the participant is told this in its preamble, ` +
+      'and spawn is not rolled back for it',
+  );
 }
 
 // Outcome of install in a just-created worktree. A refusal is a warning with a command,
@@ -1625,16 +2360,22 @@ export function opencodeGuardNote(plan: { mcpConfigPath: string }) {
 // Stop-hook command arguments in the settings file, and the line about that file prints it.
 export function sessionEnvNote(driver: Pick<LibDriver, 'options'>, host: Pick<PromptobusHost, 'extraEnv'>) {
   const extra = host.extraEnv();
-  return `session environment: ${Object.entries(extra).map(([k, v]) => `${k}=${v}`).join(' ')}`
-    + ' — the memory gate does not hold a background session; '
-    + `dropped from the parent: ${driver.options.envDrop!.join(', ')} — these variables leak foreign values`;
+  return (
+    `session environment: ${Object.entries(extra)
+      .map(([k, v]) => `${k}=${v}`)
+      .join(' ')}` +
+    ' — the memory gate does not hold a background session; ' +
+    `dropped from the parent: ${driver.options.envDrop!.join(', ')} — these variables leak foreign values`
+  );
 }
 
 // How `--dry-run` explains silence about the binary version — the same words for spawn
 // and review. The driver names the binary: the command has none of its own.
 export function dryRunToolNote(driver: Pick<LibDriver, 'options'>) {
-  return `version was not checked: dry-run — ${driver.options.tool} --version is not run,`
-    + ' the binary is resolved on the real run';
+  return (
+    `version was not checked: dry-run — ${driver.options.tool} --version is not run,` +
+    ' the binary is resolved on the real run'
+  );
 }
 
 // About the binary — only when there is something to say. `reason: false` is for the
@@ -1663,7 +2404,9 @@ export function sayTool(tool: LibToolBin, { reason = true } = {}) {
 export function keepBrief(plan: { home: string; taskId: string; slug: string; brief: string; briefStem?: string }) {
   const stem = plan.briefStem ?? `brief-${plan.slug}`;
   try {
-    ok(`brief kept in the task files: ${occupyTaskFile(filesDir(plan.home, plan.taskId), stem, '.md', `${plan.brief}\n`)}`);
+    ok(
+      `brief kept in the task files: ${occupyTaskFile(filesDir(plan.home, plan.taskId), stem, '.md', `${plan.brief}\n`)}`,
+    );
   } catch (e) {
     warn(`the brief was not kept: ${(e as Error).message}; the participant is up, spawn is not rolled back for this`);
   }
@@ -1676,17 +2419,20 @@ export async function spawnTeamlead(rootOrHost: unknown, opts: SpawnOptions): Pr
   if (opts.dryRun) {
     const cap = liveCapNote(plan.host, plan.home, plan.rootTask, plan.driver.id, plan.address);
     if (cap) info(cap);
-    info(`root task: ${plan.rootTask} · child task: ${plan.childTask}${plan.childMeta ? ' (relift)' : ' (will be created)'}`);
-    info(`teamlead address: ${plan.address} · session: "${plan.name}" · harness: ${harnessName(plan.driver.id)} · model: ${plan.model}`
-      + `${plan.effort ? ` · requested effort: ${plan.effort}` : ''}`);
+    info(
+      `root task: ${plan.rootTask} · child task: ${plan.childTask}${plan.childMeta ? ' (relift)' : ' (will be created)'}`,
+    );
+    info(
+      `teamlead address: ${plan.address} · session: "${plan.name}" · harness: ${harnessName(plan.driver.id)} · model: ${plan.model}` +
+        `${plan.effort ? ` · requested effort: ${plan.effort}` : ''}`,
+    );
     if (plan.decision) sayDecision(plan.decision);
     info(`install root: ${plan.root}`);
     info(`mcp-config: ${plan.mcpConfigPath} · default task ${plan.childTask} · reports to ${plan.rootTask}`);
     if (plan.driver.id === 'codex') {
       info('teamlead thread: features.hooks=false · holder completion and wake provide the loop guard');
       info(`Codex sandbox: ${(plan.launch.settings as { sandbox?: unknown }).sandbox}`);
-    }
-    else if (plan.driver.id === 'opencode') info(opencodeGuardNote(plan));
+    } else if (plan.driver.id === 'opencode') info(opencodeGuardNote(plan));
     else info(guardHookNote(plan));
     info(sessionEnvNote(plan.driver, plan.host));
     if (plan.launch.envNote) info(plan.launch.envNote);
@@ -1697,8 +2443,9 @@ export async function spawnTeamlead(rootOrHost: unknown, opts: SpawnOptions): Pr
     for (const file of plan.rules) console.log(`  ${file}`);
     info(dryRunToolNote(plan.driver));
     info('command:');
-    const command = plan.launch.dryRunCommand
-      ?? `${plan.driver.options.tool} ${plan.launch.argv.slice(0, -1).map(shellQuote).join(' ')} <prompt>`;
+    const command =
+      plan.launch.dryRunCommand ??
+      `${plan.driver.options.tool} ${plan.launch.argv.slice(0, -1).map(shellQuote).join(' ')} <prompt>`;
     console.log(`  cd ${shellQuote(plan.root)} && ${command}`);
     info('prompt:');
     console.log(plan.prompt);
@@ -1707,7 +2454,9 @@ export async function spawnTeamlead(rootOrHost: unknown, opts: SpawnOptions): Pr
   }
   if (plan.pendingRebind) {
     if (!recoverTeamleadRebind(plan.home, plan.rootTask, plan.address)) {
-      throw new GateError(`${plan.address} rebind changed while this lift was planned; retry spawn to recover the current intent`);
+      throw new GateError(
+        `${plan.address} rebind changed while this lift was planned; retry spawn to recover the current intent`,
+      );
     }
     plan = await planTeamlead(rootOrHost, opts);
   }
@@ -1727,113 +2476,215 @@ export async function spawnTeamlead(rootOrHost: unknown, opts: SpawnOptions): Pr
   const nativeReservation = nativeLaunchId && plan.former ? reserveTeamleadRelift(plan, nativeLaunchId) : null;
   if (nativeLaunchId) plan.launch.launchId = nativeLaunchId;
   try {
-    plan.env = (await finalizeManagedServiceLaunch(plan.host, {
-      ...plan, task: plan.childTask, address: ORCHESTRATOR, ref: plan.name, cwd: plan.root,
-      env: { ...plan.env, PROMPTOBUS_ROOT_TASK: plan.rootTask }, deferTaskBinding: true,
-    })).env;
+    plan.env = (
+      await finalizeManagedServiceLaunch(plan.host, {
+        ...plan,
+        task: plan.childTask,
+        address: ORCHESTRATOR,
+        ref: plan.name,
+        cwd: plan.root,
+        env: { ...plan.env, PROMPTOBUS_ROOT_TASK: plan.rootTask },
+        deferTaskBinding: true,
+      })
+    ).env;
     writeLaunchFiles(plan.launch.files, plan.driver.options.launchDirs, plan.launch.prepareMcpRoot);
-  }
-  catch (error) {
+  } catch (error) {
     return revokeFailedManagedLaunch(plan.launch, error, () => {
       if (nativeReservation) clearTeamleadReservation(plan, nativeLaunchId);
     });
   }
   const formerTokenLogs = tokenLogHistoryOf(plan.host, plan.home, plan.rootTask, plan.former);
   const formerChildTokenLogs = plan.childMeta
-    ? tokenLogHistoryOf(plan.host, plan.home, plan.childTask, participantOf(plan.childMeta, ORCHESTRATOR)) : [];
-  const { output, session, seen } = await reservedSpawn(plan.driver, plan.launch, {
-    tool: tool as LibToolBin & { bin: string }, host: plan.host, home: plan.home, task: plan.childTask, address: ORCHESTRATOR,
-    cwd: plan.root, env: plan.env, ref: plan.name, role: 'teamlead', noun: 'teamlead',
-    requireFullSession: true, requireLaunchMatch: true,
-    launchFailNote: ` Repeat spawn --teamlead --task ${plan.rootTask} --slug ${plan.slug} after fixing the launch.`,
-    deadNote: ` Repeat spawn --teamlead --task ${plan.rootTask} --slug ${plan.slug}.`,
-    unboundNote: plan.driver.id === 'codex'
-      ? ' Stop the unbound Codex thread before repeating the lift.'
-      : ' Stop the unbound Claude session by name before repeating the lift.',
-    awaitOptions: opts.awaitOptions,
-    persist: (id, state, full) => {
-      if (state === 'dead' || !full) return;
-      const nextLead = participantRecord(plan.address, {
-        ...nativeContextMetadata(plan.selectedContext),
-        childTask: plan.childTask, harness: plan.driver.id, mode: 'managed',
-        ...(plan.launch.service ? { sessionRecord: plan.launch.rootSessionRecord ?? plan.launch.sessionRecord } : {}),
-        ...(nativeLaunchId ? { nativeLaunchId } : {}),
-        name: plan.name, sessionRef: plan.name, session: id ?? null, sessionId: full,
-        model: plan.model, ...(plan.effort ? { effort: plan.effort } : {}),
-        ...(plan.routing ? { [ROUTING_FIELD]: plan.routing } : {}),
-        title: plan.title, started: new Date().toISOString(),
-        ...(plan.former ? { tokenLogHistory: formerTokenLogs } : {}),
-        mechanismPath: provenance.mechanismPath, mechanismPathIssue: provenance.mechanismPathIssue,
-        mechanismVersion: plan.host.version, packagePath: provenance.packagePath,
-        packageVersion: provenance.packageVersion, packageIssue: provenance.packageIssue,
-        hostVersion: provenance.hostVersion, binaryPath: provenance.binaryPath,
-        binaryVersion: provenance.binaryVersion,
-        capabilities: plan.driver.capabilities,
-      }, registryOf(plan.host));
-      if (!plan.childMeta) {
-        const firstOwner = participantRecord(ORCHESTRATOR, {
-          ...nativeContextMetadata(plan.selectedContext),
-          owner: full, sessionId: full, session: id ?? null, name: plan.name, sessionRef: plan.name,
-          ...(plan.launch.service ? { sessionRecord: plan.launch.sessionRecord } : {}),
-          harness: plan.driver.id, mode: 'attached', mechanismVersion: plan.host.version,
-          ...(nativeLaunchId ? { nativeLaunchId } : {}),
-        }, registryOf(plan.host));
-        bus(plan.home, { cli: plan.host.version }).createTask({
-          id: plan.childTask, title: plan.title,
-          adapter: { ...pipelineSnapshot(plan.host), slug: plan.slug, stamp: plan.childTask.match(/(t\d{8}-\d{6})$/)?.[1] },
-          owner: firstOwner, parent: plan.rootTask, teamlead: nextLead,
-        });
-        opts.fault?.('teamlead-first-after-link');
-        mkdirSync(inboxDir(plan.home, plan.childTask, ORCHESTRATOR), { recursive: true });
-        mkdirSync(filesDir(plan.home, plan.childTask), { recursive: true });
-        return;
-      }
-      const childOwner = participantOf(readTask(plan.home, plan.childTask), ORCHESTRATOR)!;
-      const { nativeLaunchId: previousLaunch, nativeStop: previousStop, nativeUnlaunched,
-        nativePendingLaunchId, ...childMetadata } = childOwner.metadata;
-      const nextChild = participantRecord(ORCHESTRATOR, {
-        ...nativeContextMetadata(plan.selectedContext),
-        ...(nativeLaunchId ? childMetadata : childOwner.metadata), owner: full, sessionId: full, mode: 'attached',
-        ...(nativeLaunchId ? { nativeLaunchId } : {}),
-        session: id ?? null, name: plan.name, sessionRef: plan.name,
-        ...(plan.launch.service ? { sessionRecord: plan.launch.sessionRecord } : {}),
-        tokenLogHistory: formerChildTokenLogs,
-      }, registryOf(plan.host));
-      const file = teamleadRebindFile(plan.home, plan.rootTask, plan.address);
-      withTaskLock(plan.home, plan.rootTask, () => {
-        const currentLead = participantOf(readTask(plan.home, plan.rootTask), plan.address);
-        if (currentLead?.metadata.sessionId !== plan.former!.metadata.sessionId) {
-          throw new GateError(`${plan.address} changed session while this lift started; stop the extra session before retrying`);
+    ? tokenLogHistoryOf(plan.host, plan.home, plan.childTask, participantOf(plan.childMeta, ORCHESTRATOR))
+    : [];
+  const { output, session, seen } = await reservedSpawn(
+    plan.driver,
+    plan.launch,
+    {
+      tool: tool as LibToolBin & { bin: string },
+      host: plan.host,
+      home: plan.home,
+      task: plan.childTask,
+      address: ORCHESTRATOR,
+      cwd: plan.root,
+      env: plan.env,
+      ref: plan.name,
+      role: 'teamlead',
+      noun: 'teamlead',
+      requireFullSession: true,
+      requireLaunchMatch: true,
+      launchFailNote: ` Repeat spawn --teamlead --task ${plan.rootTask} --slug ${plan.slug} after fixing the launch.`,
+      deadNote: ` Repeat spawn --teamlead --task ${plan.rootTask} --slug ${plan.slug}.`,
+      unboundNote:
+        plan.driver.id === 'codex'
+          ? ' Stop the unbound Codex thread before repeating the lift.'
+          : ' Stop the unbound Claude session by name before repeating the lift.',
+      awaitOptions: opts.awaitOptions,
+      persist: (id, state, full) => {
+        if (state === 'dead' || !full) return;
+        const nextLead = participantRecord(
+          plan.address,
+          {
+            ...nativeContextMetadata(plan.selectedContext),
+            childTask: plan.childTask,
+            harness: plan.driver.id,
+            mode: 'managed',
+            ...(plan.launch.service
+              ? { sessionRecord: plan.launch.rootSessionRecord ?? plan.launch.sessionRecord }
+              : {}),
+            ...(nativeLaunchId ? { nativeLaunchId } : {}),
+            name: plan.name,
+            sessionRef: plan.name,
+            session: id ?? null,
+            sessionId: full,
+            model: plan.model,
+            ...(plan.effort ? { effort: plan.effort } : {}),
+            ...(plan.routing ? { [ROUTING_FIELD]: plan.routing } : {}),
+            title: plan.title,
+            started: new Date().toISOString(),
+            ...(plan.former ? { tokenLogHistory: formerTokenLogs } : {}),
+            mechanismPath: provenance.mechanismPath,
+            mechanismPathIssue: provenance.mechanismPathIssue,
+            mechanismVersion: plan.host.version,
+            packagePath: provenance.packagePath,
+            packageVersion: provenance.packageVersion,
+            packageIssue: provenance.packageIssue,
+            hostVersion: provenance.hostVersion,
+            binaryPath: provenance.binaryPath,
+            binaryVersion: provenance.binaryVersion,
+            capabilities: plan.driver.capabilities,
+          },
+          registryOf(plan.host),
+        );
+        if (!plan.childMeta) {
+          const firstOwner = participantRecord(
+            ORCHESTRATOR,
+            {
+              ...nativeContextMetadata(plan.selectedContext),
+              owner: full,
+              sessionId: full,
+              session: id ?? null,
+              name: plan.name,
+              sessionRef: plan.name,
+              ...(plan.launch.service ? { sessionRecord: plan.launch.sessionRecord } : {}),
+              harness: plan.driver.id,
+              mode: 'attached',
+              mechanismVersion: plan.host.version,
+              ...(nativeLaunchId ? { nativeLaunchId } : {}),
+            },
+            registryOf(plan.host),
+          );
+          bus(plan.home, { cli: plan.host.version }).createTask({
+            id: plan.childTask,
+            title: plan.title,
+            adapter: {
+              ...pipelineSnapshot(plan.host),
+              slug: plan.slug,
+              stamp: plan.childTask.match(/(t\d{8}-\d{6})$/)?.[1],
+            },
+            owner: firstOwner,
+            parent: plan.rootTask,
+            teamlead: nextLead,
+          });
+          opts.fault?.('teamlead-first-after-link');
+          mkdirSync(inboxDir(plan.home, plan.childTask, ORCHESTRATOR), { recursive: true });
+          mkdirSync(filesDir(plan.home, plan.childTask), { recursive: true });
+          return;
         }
-        if (nativeReservation && (!isDeepStrictEqual(nativeTeamleadState(currentLead), nativeReservation.oldRoot)
-          || !isDeepStrictEqual(nativeTeamleadState(participantOf(readTask(plan.home, plan.childTask), ORCHESTRATOR)), nativeReservation.oldChild)))
-          throw new GateError('native teamlead reservation changed before rebind publication');
-        if (existsSync(file)) throw new GateError(`teamlead rebind ${file} is already pending; retry spawn to recover it`);
-        mkdirSync(path.dirname(file), { recursive: true });
-        writeJsonAtomic(file, {
-          id: randomUUID(),
-          rootTask: plan.rootTask, childTask: plan.childTask, address: plan.address,
-          oldRootSession: plan.former!.metadata.sessionId, oldChildSession: childOwner.metadata.owner,
-          sessionId: full, rootParticipant: nextLead, childParticipant: nextChild,
-          ...(nativeReservation ? { native: nativeReservation } : {}),
+        const childOwner = participantOf(readTask(plan.home, plan.childTask), ORCHESTRATOR)!;
+        const {
+          nativeLaunchId: previousLaunch,
+          nativeStop: previousStop,
+          nativeUnlaunched,
+          nativePendingLaunchId,
+          ...childMetadata
+        } = childOwner.metadata;
+        const nextChild = participantRecord(
+          ORCHESTRATOR,
+          {
+            ...nativeContextMetadata(plan.selectedContext),
+            ...(nativeLaunchId ? childMetadata : childOwner.metadata),
+            owner: full,
+            sessionId: full,
+            mode: 'attached',
+            ...(nativeLaunchId ? { nativeLaunchId } : {}),
+            session: id ?? null,
+            name: plan.name,
+            sessionRef: plan.name,
+            ...(plan.launch.service ? { sessionRecord: plan.launch.sessionRecord } : {}),
+            tokenLogHistory: formerChildTokenLogs,
+          },
+          registryOf(plan.host),
+        );
+        const file = teamleadRebindFile(plan.home, plan.rootTask, plan.address);
+        withTaskLock(plan.home, plan.rootTask, () => {
+          const currentLead = participantOf(readTask(plan.home, plan.rootTask), plan.address);
+          if (currentLead?.metadata.sessionId !== plan.former!.metadata.sessionId) {
+            throw new GateError(
+              `${plan.address} changed session while this lift started; stop the extra session before retrying`,
+            );
+          }
+          if (
+            nativeReservation &&
+            (!isDeepStrictEqual(nativeTeamleadState(currentLead), nativeReservation.oldRoot) ||
+              !isDeepStrictEqual(
+                nativeTeamleadState(participantOf(readTask(plan.home, plan.childTask), ORCHESTRATOR)),
+                nativeReservation.oldChild,
+              ))
+          )
+            throw new GateError('native teamlead reservation changed before rebind publication');
+          if (existsSync(file))
+            throw new GateError(`teamlead rebind ${file} is already pending; retry spawn to recover it`);
+          mkdirSync(path.dirname(file), { recursive: true });
+          writeJsonAtomic(file, {
+            id: randomUUID(),
+            rootTask: plan.rootTask,
+            childTask: plan.childTask,
+            address: plan.address,
+            oldRootSession: plan.former!.metadata.sessionId,
+            oldChildSession: childOwner.metadata.owner,
+            sessionId: full,
+            rootParticipant: nextLead,
+            childParticipant: nextChild,
+            ...(nativeReservation ? { native: nativeReservation } : {}),
+          });
         });
-      });
-      if (!recoverTeamleadRebind(plan.home, plan.rootTask, plan.address, opts.fault)) {
-        throw new GateError(`${plan.address} rebind changed while this lift started; retry spawn to recover the current intent`);
-      }
+        if (!recoverTeamleadRebind(plan.home, plan.rootTask, plan.address, opts.fault)) {
+          throw new GateError(
+            `${plan.address} rebind changed while this lift started; retry spawn to recover the current intent`,
+          );
+        }
+      },
     },
-  }, { task: plan.rootTask, address: plan.address, previous: plan.former }).catch(error => revokeFailedManagedLaunch(plan.launch, error, () => {
-    if (error instanceof LiveAdmissionError && nativeReservation) clearTeamleadReservation(plan, nativeLaunchId);
-  }));
+    { task: plan.rootTask, address: plan.address, previous: plan.former },
+  ).catch((error) =>
+    revokeFailedManagedLaunch(plan.launch, error, () => {
+      if (error instanceof LiveAdmissionError && nativeReservation) clearTeamleadReservation(plan, nativeLaunchId);
+    }),
+  );
   if (plan.driver.id === 'codex' && plan.launch.rootSessionRecord && !plan.launch.service) {
-    writeJsonAtomic(plan.launch.rootSessionRecord, {
-      home: plan.home, task: plan.rootTask, address: plan.address, threadId: session,
-    }, { mode: 0o600 });
+    writeJsonAtomic(
+      plan.launch.rootSessionRecord,
+      {
+        home: plan.home,
+        task: plan.rootTask,
+        address: plan.address,
+        threadId: session,
+      },
+      { mode: 0o600 },
+    );
   }
   if (plan.driver.id === 'codex' && plan.launch.sessionRecord) {
-    plan.driver.registerWake!(plan.home, plan.rootTask, plan.address, {
-      ...plan.env, [plan.driver.options.mcpIdentity!.recordVar]: plan.launch.rootSessionRecord ?? plan.launch.sessionRecord,
-    }, session);
+    plan.driver.registerWake!(
+      plan.home,
+      plan.rootTask,
+      plan.address,
+      {
+        ...plan.env,
+        [plan.driver.options.mcpIdentity!.recordVar]: plan.launch.rootSessionRecord ?? plan.launch.sessionRecord,
+      },
+      session,
+    );
   }
   ensureRootRecord(plan.home, plan.childTask);
   bindIfOwner(plan.home, plan.rootTask);
@@ -1841,7 +2692,9 @@ export async function spawnTeamlead(rootOrHost: unknown, opts: SpawnOptions): Pr
   await ensureWarden(plan.home, plan.rootTask, { host: plan.host });
   await ensureWarden(plan.home, plan.childTask, { host: plan.host });
   keepBrief(plan);
-  ok(`${plan.address} lifted at ${plan.root} for child task ${plan.childTask}${session ? ` (session ${session})` : ''}`);
+  ok(
+    `${plan.address} lifted at ${plan.root} for child task ${plan.childTask}${session ? ` (session ${session})` : ''}`,
+  );
   plan.driver.saidLiftoff!({ name: plan.name, seen, session, output });
   return plan;
 }
@@ -1860,9 +2713,13 @@ export async function spawn(rootOrHost: unknown, opts: SpawnOptions): Promise<Sp
     const cap = liveCapNote(plan.host, plan.home, plan.taskId, plan.driver.id, plan.address);
     if (cap) info(cap);
     info(`repository: ${plan.nsPath} (source: ${plan.via}) → ${plan.repoAbs}`);
-    info(`task: ${plan.taskId}${plan.createNew ? ` (will be created: ${plan.createNew.title})` : ''}`
-      + `${plan.retitle ? ` (will be renamed: ${plan.retitle.preview ?? plan.retitle.title})` : ''}`);
-    info(`worker address: ${plan.address} · session: "${plan.name}" · model: ${plan.model}${plan.effort ? ` · requested effort: ${plan.effort}` : ''}${plan.permissionMode !== plan.driver.options.defaultPermissionMode ? ` · permission mode: ${plan.permissionMode}` : ''}${opts.harness ? ` · harness: ${plan.driver.id}` : ''}`);
+    info(
+      `task: ${plan.taskId}${plan.createNew ? ` (will be created: ${plan.createNew.title})` : ''}` +
+        `${plan.retitle ? ` (will be renamed: ${plan.retitle.preview ?? plan.retitle.title})` : ''}`,
+    );
+    info(
+      `worker address: ${plan.address} · session: "${plan.name}" · model: ${plan.model}${plan.effort ? ` · requested effort: ${plan.effort}` : ''}${plan.permissionMode !== plan.driver.options.defaultPermissionMode ? ` · permission mode: ${plan.permissionMode}` : ''}${opts.harness ? ` · harness: ${plan.driver.id}` : ''}`,
+    );
     if (plan.decision) sayDecision(plan.decision);
     info(`worktree: ${plan.worktreePath} (branch ${plan.branch}, from ${plan.base})`);
     // The directory is not there yet — look at the lock in the clone: after `worktree add`
@@ -1882,7 +2739,9 @@ export async function spawn(rootOrHost: unknown, opts: SpawnOptions): Promise<Sp
     // What this output does NOT have and why: a harness that invents the session name
     // itself cannot have it printed in advance, and silence about that would read as a skip.
     if (plan.driver.phrases.naming) info(`harness session name: ${plan.driver.phrases.naming}`);
-    info(`participant MCP (${(plan.mcpConfig as McpConfigView).mcpServers ? Object.keys((plan.mcpConfig as McpConfigView).mcpServers!).length : 0}):`);
+    info(
+      `participant MCP (${(plan.mcpConfig as McpConfigView).mcpServers ? Object.keys((plan.mcpConfig as McpConfigView).mcpServers!).length : 0}):`,
+    );
     for (const line of mcpServerLines(plan.mcpConfig)) console.log(`  ${line}`);
     sayMcp(plan, { hint: false });
     info(`workspace skills: ${skillsNote(plan)}`);
@@ -1895,8 +2754,9 @@ export async function spawn(rootOrHost: unknown, opts: SpawnOptions): Promise<Sp
     info('command:');
     // A driver may describe a non-argv prompt channel; ordinary drivers keep the
     // existing runnable argv template.
-    const command = plan.launch.dryRunCommand
-      ?? `${plan.driver.options.tool} ${plan.argv.slice(0, -1).map(shellQuote).join(' ')} <prompt>`;
+    const command =
+      plan.launch.dryRunCommand ??
+      `${plan.driver.options.tool} ${plan.argv.slice(0, -1).map(shellQuote).join(' ')} <prompt>`;
     console.log(`  cd ${shellQuote(plan.cwd)} && ${command}`);
     info('prompt:');
     console.log(plan.prompt);
@@ -1907,9 +2767,7 @@ export async function spawn(rootOrHost: unknown, opts: SpawnOptions): Promise<Sp
   // The binary is resolved HERE, not in the plan: a declared driver reads `--version`,
   // and the plan promises it does nothing. `opts.tool` is a test seam.
   const rawTool = opts.tool ?? plan.host.resolveToolBin(plan.driver.options.tool);
-  const tool = withToolVersion(
-    plan.driver, plan.host, normalizeLaunchTool(plan.driver, rawTool, plan.env),
-  );
+  const tool = withToolVersion(plan.driver, plan.host, normalizeLaunchTool(plan.driver, rawTool, plan.env));
 
   // Binary refusal is BEFORE the first write to disk: otherwise a worktree, a branch, and
   // a participant record would remain. `sayTool` stands BEFORE the refusal: the "version
@@ -1919,7 +2777,13 @@ export async function spawn(rootOrHost: unknown, opts: SpawnOptions): Promise<Sp
   if (!tool.ok) fail(tool.reason);
   const ultra = optionRefusal(plan.driver, plan.effort, tool, plan.host);
   if (ultra) fail(ultra);
-  plan.driver.refuseForeignProjectLayer?.(plan.repoAbs, plan.worktreePath, tool, plan.guardCommand, plan.projectGuardCommand);
+  plan.driver.refuseForeignProjectLayer?.(
+    plan.repoAbs,
+    plan.worktreePath,
+    tool,
+    plan.guardCommand,
+    plan.projectGuardCommand,
+  );
   const provenance = launchProvenance(plan.host, tool);
   info(provenanceLine(provenance));
 
@@ -1934,42 +2798,55 @@ export async function spawn(rootOrHost: unknown, opts: SpawnOptions): Promise<Sp
   for (const f of plan.rules) console.log(`  ${f}`);
 
   let baseSha = plan.knownBaseSha;
-  const reserve = () => withReservationIdle(plan.home, plan.taskId, plan.address, () => reserveNativeParticipant(plan.home, plan.taskId, participantRecord(plan.address, {
-    ...nativeContextMetadata(plan.selectedContext),
-    // Record harness is the one that lifts it. Without it the registry would assign
-    // the participant `fallback`, and all further work with its session — state, stop,
-    // routes — would go through a FOREIGN harness's driver.
-    harness: plan.driver.id,
-    repo: plan.nsPath,
-    repoAbs: plan.repoAbs,
-    worktree: plan.worktreePath,
-    branch: plan.branch,
-    // Branch point was not found — no field at all, review stays on the previous behavior.
-    ...(baseSha ? { baseSha } : {}),
-    model: plan.model,
-    ...(plan.effort ? { effort: plan.effort } : {}),
-    // The routing decision rides in `metadata` and nowhere else: the field is opaque
-    // to the core by construction, so a record carrying one is readable by a
-    // mechanism of any version, and `promptobus status` reads it back through the
-    // accessor rather than by reaching into the map.
-    ...(plan.routing ? { [ROUTING_FIELD]: plan.routing } : {}),
-    name: plan.name,
-    sessionRef: plan.name,
-    session: null,
-    ...plan.launch.prelaunchBinding,
-    ...(plan.workTitle ? { title: plan.workTitle } : {}),
-    worktreeName: plan.wtName,
-    started: new Date().toISOString(),
-    mechanismPath: provenance.mechanismPath,
-    mechanismPathIssue: provenance.mechanismPathIssue,
-    mechanismVersion: plan.host.version,
-    packagePath: provenance.packagePath,
-    packageVersion: provenance.packageVersion,
-    packageIssue: provenance.packageIssue,
-    hostVersion: provenance.hostVersion,
-    binaryPath: provenance.binaryPath,
-    binaryVersion: provenance.binaryVersion,
-  }, registryOf(plan.host)), plan.participant, REGISTRY));
+  const reserve = () =>
+    withReservationIdle(plan.home, plan.taskId, plan.address, () =>
+      reserveNativeParticipant(
+        plan.home,
+        plan.taskId,
+        participantRecord(
+          plan.address,
+          {
+            ...nativeContextMetadata(plan.selectedContext),
+            // Record harness is the one that lifts it. Without it the registry would assign
+            // the participant `fallback`, and all further work with its session — state, stop,
+            // routes — would go through a FOREIGN harness's driver.
+            harness: plan.driver.id,
+            repo: plan.nsPath,
+            repoAbs: plan.repoAbs,
+            worktree: plan.worktreePath,
+            branch: plan.branch,
+            // Branch point was not found — no field at all, review stays on the previous behavior.
+            ...(baseSha ? { baseSha } : {}),
+            model: plan.model,
+            ...(plan.effort ? { effort: plan.effort } : {}),
+            // The routing decision rides in `metadata` and nowhere else: the field is opaque
+            // to the core by construction, so a record carrying one is readable by a
+            // mechanism of any version, and `promptobus status` reads it back through the
+            // accessor rather than by reaching into the map.
+            ...(plan.routing ? { [ROUTING_FIELD]: plan.routing } : {}),
+            name: plan.name,
+            sessionRef: plan.name,
+            session: null,
+            ...plan.launch.prelaunchBinding,
+            ...(plan.workTitle ? { title: plan.workTitle } : {}),
+            worktreeName: plan.wtName,
+            started: new Date().toISOString(),
+            mechanismPath: provenance.mechanismPath,
+            mechanismPathIssue: provenance.mechanismPathIssue,
+            mechanismVersion: plan.host.version,
+            packagePath: provenance.packagePath,
+            packageVersion: provenance.packageVersion,
+            packageIssue: provenance.packageIssue,
+            hostVersion: provenance.hostVersion,
+            binaryPath: provenance.binaryPath,
+            binaryVersion: provenance.binaryVersion,
+          },
+          registryOf(plan.host),
+        ),
+        plan.participant,
+        REGISTRY,
+      ),
+    );
   let reserved: ReturnType<typeof reserve> | undefined;
   if (plan.driver.id === 'codex') {
     if (plan.createNew) createTask(plan.home, plan.createNew);
@@ -1983,11 +2860,15 @@ export async function spawn(rootOrHost: unknown, opts: SpawnOptions): Promise<Sp
     // dirty tree — the default branch would not be pulled.
     const excluded = excludeWorktrees(plan.repoAbs);
     if (excluded.status === 'added') {
-      info(`${plan.nsPath}: service worktrees excluded from git status (.git/info/exclude) — otherwise the clone stays dirty forever`);
+      info(
+        `${plan.nsPath}: service worktrees excluded from git status (.git/info/exclude) — otherwise the clone stays dirty forever`,
+      );
     } else if (excluded.status === 'failed') {
-      warn(`${plan.nsPath}: service worktrees NOT excluded from git status (${excluded.error}) — the clone will stay`
-        + ' dirty, and fresh will stop pulling its default branch. Add the line yourself:'
-        + ' **/.claude/worktrees/ in .git/info/exclude');
+      warn(
+        `${plan.nsPath}: service worktrees NOT excluded from git status (${excluded.error}) — the clone will stay` +
+          ' dirty, and fresh will stop pulling its default branch. Add the line yourself:' +
+          ' **/.claude/worktrees/ in .git/info/exclude',
+      );
     }
 
     plan.host.reportFresh(plan.host.freshenRepo(plan.repoAbs), plan.nsPath);
@@ -2008,7 +2889,10 @@ export async function spawn(rootOrHost: unknown, opts: SpawnOptions): Promise<Sp
         if (plan.driver.id === 'codex') throw new GateError(reason);
         fail(reason);
       }
-      if (made.reused) ok(`worktree ${plan.wtName} created on the surviving branch ${plan.branch} — previous worker's work is in place`);
+      if (made.reused)
+        ok(
+          `worktree ${plan.wtName} created on the surviving branch ${plan.branch} — previous worker's work is in place`,
+        );
       else ok(`worktree ${plan.wtName} created from ${plan.base} (branch ${plan.branch})`);
       baseSha ??= made.baseSha;
       freshWorktree = true;
@@ -2052,7 +2936,8 @@ export async function spawn(rootOrHost: unknown, opts: SpawnOptions): Promise<Sp
       worktreeDeps = { ran: false, repeat: true };
     }
     const repoSkills = runRepoGenerator(plan, {
-      fresh: freshWorktree, depsRefused: worktreeDeps.ran === true && !worktreeDeps.ok,
+      fresh: freshWorktree,
+      depsRefused: worktreeDeps.ran === true && !worktreeDeps.ok,
     });
     sayRepoSkills(repoSkills);
     const rebuilt = plan.rebuild(repoSkills, worktreeDeps);
@@ -2061,9 +2946,14 @@ export async function spawn(rootOrHost: unknown, opts: SpawnOptions): Promise<Sp
     plan.prompt = rebuilt.prompt;
     plan.launch = rebuilt.launch;
     if (plan.driver.id === 'codex') plan.launch.launchId = record.metadata.nativeLaunchId as string;
-    plan.env = (await finalizeManagedServiceLaunch(plan.host, {
-      ...plan, task: plan.taskId, ref: plan.name, cwd: plan.cwd,
-    })).env;
+    plan.env = (
+      await finalizeManagedServiceLaunch(plan.host, {
+        ...plan,
+        task: plan.taskId,
+        ref: plan.name,
+        cwd: plan.cwd,
+      })
+    ).env;
     plan.argv = rebuilt.launch.argv;
     plan.mcpConfig = rebuilt.launch.mcpConfig;
     plan.settings = rebuilt.launch.settings;
@@ -2081,7 +2971,6 @@ export async function spawn(rootOrHost: unknown, opts: SpawnOptions): Promise<Sp
         else warn(`task ${plan.taskId}: ${outcome.text}`);
       }
     }
-
   } catch (error) {
     return revokeFailedManagedLaunch(plan.launch, error, () => {
       if (reserved) releaseNativeReservation(plan.home, plan.taskId, reserved.record);
@@ -2108,26 +2997,39 @@ export async function spawn(rootOrHost: unknown, opts: SpawnOptions): Promise<Sp
     env: plan.env,
     ref: plan.name,
     role: plan.ownerName,
-    launchFailNote: ` Task ${plan.taskId} and participant record ${plan.address} are in place: `
-      + 'repeat spawn with the same command — the worker will sit in its directory, no need to create it again.',
-    deadNote: ` Task ${plan.taskId} and participant record ${plan.address} are in place: repeat spawn with the same command.`
-      + ' There will be no messages from this address — waiting for them is pointless.',
-    unboundNote: ` Stop it — its record is the only handle: ${plan.host.busCommand(['stop', plan.address, `--task ${plan.taskId}`])},`
-      + ' then repeat spawn with the same command.',
+    launchFailNote:
+      ` Task ${plan.taskId} and participant record ${plan.address} are in place: ` +
+      'repeat spawn with the same command — the worker will sit in its directory, no need to create it again.',
+    deadNote:
+      ` Task ${plan.taskId} and participant record ${plan.address} are in place: repeat spawn with the same command.` +
+      ' There will be no messages from this address — waiting for them is pointless.',
+    unboundNote:
+      ` Stop it — its record is the only handle: ${plan.host.busCommand(['stop', plan.address, `--task ${plan.taskId}`])},` +
+      ' then repeat spawn with the same command.',
     persist: (id, _state, sessionId) => {
-      if (plan.driver.id === 'codex') return persistNativeParticipant(plan.home, plan.taskId, record, {
-        session: id ?? null, ...(sessionId ? { sessionId } : {}),
-      });
+      if (plan.driver.id === 'codex')
+        return persistNativeParticipant(plan.home, plan.taskId, record, {
+          session: id ?? null,
+          ...(sessionId ? { sessionId } : {}),
+        });
       const sessionRecord = participantOf(readTask(plan.home, plan.taskId), plan.address)?.metadata.sessionRecord;
-      return persistLegacyParticipant(plan.home, plan.taskId, { ...record, metadata: {
-        ...record.metadata, session: id ?? null, ...(sessionId ? { sessionId } : {}),
-        ...(sessionRecord ? { sessionRecord } : {}),
-      } });
+      return persistLegacyParticipant(plan.home, plan.taskId, {
+        ...record,
+        metadata: {
+          ...record.metadata,
+          session: id ?? null,
+          ...(sessionId ? { sessionId } : {}),
+          ...(sessionRecord ? { sessionRecord } : {}),
+        },
+      });
     },
     awaitOptions: opts.awaitOptions,
-  }).catch(error => revokeFailedManagedLaunch(plan.launch, error, () => {
-    if (error instanceof LiveAdmissionError && reserved) releaseNativeReservation(plan.home, plan.taskId, reserved.record);
-  }));
+  }).catch((error) =>
+    revokeFailedManagedLaunch(plan.launch, error, () => {
+      if (error instanceof LiveAdmissionError && reserved)
+        releaseNativeReservation(plan.home, plan.taskId, reserved.record);
+    }),
+  );
   ok(`worker ${plan.address} lifted in ${plan.nsPath}, branch ${plan.branch}${session ? ` (session ${session})` : ''}`);
   // The warden is lifted right after the participant. Spawn does not hand over its own
   // contact point — each participant hands it over itself, from its own bus process.

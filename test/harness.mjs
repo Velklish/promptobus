@@ -21,7 +21,15 @@
 // the three processes; separate files give each writer its own name, and no lock is
 // needed at all.
 import {
-  existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
 } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -107,7 +115,9 @@ export function harnessSessions(home) {
   } catch {
     return [];
   }
-  return names.map((n) => readSession(home, n.slice(0, -'.json'.length))).filter(Boolean)
+  return names
+    .map((n) => readSession(home, n.slice(0, -'.json'.length)))
+    .filter(Boolean)
     .sort((a, b) => startedAtOrder(a.startedAt) - startedAtOrder(b.startedAt));
 }
 
@@ -119,8 +129,16 @@ export function sessionByName(home, name) {
 /** Participant trace: one line per action. Empty — the participant did nothing. */
 export function readTrace(home, address) {
   try {
-    return readFileSync(traceFile(home, address), 'utf8').split('\n').filter(Boolean)
-      .map((l) => { try { return JSON.parse(l); } catch { return { raw: l }; } });
+    return readFileSync(traceFile(home, address), 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => {
+        try {
+          return JSON.parse(l);
+        } catch {
+          return { raw: l };
+        }
+      });
   } catch {
     return [];
   }
@@ -186,8 +204,12 @@ export async function installHarness({ binDir, sock, env = process.env }) {
   // copy of the scenario: the registry, the record form and the directory layout are needed
   // by both the test and the binary, and they can only stay in sync while they share one
   // home.
-  stubCommand(binDir, 'claude', `import { claudeMain } from ${JSON.stringify(path.join(here, 'harness.mjs'))};\n`
-    + `await claudeMain(process.argv.slice(2), { ...process.env, ${HARNESS_HOME_VAR}: ${JSON.stringify(home)}, ${SOCK_BASE_VAR}: ${JSON.stringify(sock('@'))} });\n`);
+  stubCommand(
+    binDir,
+    'claude',
+    `import { claudeMain } from ${JSON.stringify(path.join(here, 'harness.mjs'))};\n` +
+      `await claudeMain(process.argv.slice(2), { ...process.env, ${HARNESS_HOME_VAR}: ${JSON.stringify(home)}, ${SOCK_BASE_VAR}: ${JSON.stringify(sock('@'))} });\n`,
+  );
   const restore = withStubPath(binDir);
   env[HARNESS_HOME_VAR] = home;
   env[SOCK_BASE_VAR] = sock('@');
@@ -226,7 +248,11 @@ export function setHarnessMode(home, mode) {
 }
 
 function harnessMode(home) {
-  try { return JSON.parse(readFileSync(path.join(home, 'mode.json'), 'utf8')); } catch { return {}; }
+  try {
+    return JSON.parse(readFileSync(path.join(home, 'mode.json'), 'utf8'));
+  } catch {
+    return {};
+  }
 }
 
 /** The mark the scripted participant leaves once its `initialize` was answered. */
@@ -235,8 +261,9 @@ export function handshakeMark(home, id) {
 }
 
 // The warning claude 2.1.284 prints on every `--bg` that passes `--session-id`.
-export const BG_SESSION_ID_WARNING = 'warning: --bg manages the session id; ignoring --session-id '
-  + '(use --resume <id> to continue an existing session)';
+export const BG_SESSION_ID_WARNING =
+  'warning: --bg manages the session id; ignoring --session-id ' +
+  '(use --resume <id> to continue an existing session)';
 
 // --- the binary itself ----------------------------------------------------------
 
@@ -327,54 +354,103 @@ function killSession(record) {
 }
 
 async function settle(ms) {
-  await new Promise((r) => { setTimeout(r, ms); });
+  await new Promise((r) => {
+    setTimeout(r, ms);
+  });
 }
 
 // Verified UNIT producer for scripted launch/HTTP wiring; this is not evidence of real Claude creation.
 export async function publishOwnedClaudeFixtureStart({ nativeId, argv, env = process.env, pid = process.pid }) {
   if (!env.PROMPTOBUS_CLIENT_FILE) return { published: false };
-  const [{ bindManagedNativeStart }, { observeRootProcess, processExecutable },
-    { readPrivate, recordVersion, sameRecordVersion }, { taskExists, withTaskLock, writeJsonAtomic }] = await Promise.all([
-    import('../lib/drivers.js'), import('../lib/root-process.js'), import('../lib/service-state.js'), import('../lib/store.js'),
+  const [
+    { bindManagedNativeStart },
+    { observeRootProcess, processExecutable },
+    { readPrivate, recordVersion, sameRecordVersion },
+    { taskExists, withTaskLock, writeJsonAtomic },
+  ] = await Promise.all([
+    import('../lib/drivers.js'),
+    import('../lib/root-process.js'),
+    import('../lib/service-state.js'),
+    import('../lib/store.js'),
   ]);
   const client = readPrivate(env.PROMPTOBUS_CLIENT_FILE);
-  const context = readPrivate(path.join(path.dirname(path.dirname(env.PROMPTOBUS_CLIENT_FILE)), `launch-${client.id}.json`));
-  if (context.runtime !== client.runtime || context.harness !== 'claude' || context.home !== client.env.PROMPTOBUS_HOME
-    || context.task !== client.env.PROMPTOBUS_TASK || context.address !== client.env.PROMPTOBUS_ROLE
-    || !['managed', 'reservation'].includes(client.lifetime.kind)
-    || (client.lifetime.kind === 'reservation' && context.deferTaskBinding !== true)
-    || (client.lifetime.kind === 'managed' && (client.lifetime.record !== context.record
-      || client.lifetime.ref !== context.ref || client.lifetime.launchId !== context.launchId))) {
+  const context = readPrivate(
+    path.join(path.dirname(path.dirname(env.PROMPTOBUS_CLIENT_FILE)), `launch-${client.id}.json`),
+  );
+  if (
+    context.runtime !== client.runtime ||
+    context.harness !== 'claude' ||
+    context.home !== client.env.PROMPTOBUS_HOME ||
+    context.task !== client.env.PROMPTOBUS_TASK ||
+    context.address !== client.env.PROMPTOBUS_ROLE ||
+    !['managed', 'reservation'].includes(client.lifetime.kind) ||
+    (client.lifetime.kind === 'reservation' && context.deferTaskBinding !== true) ||
+    (client.lifetime.kind === 'managed' &&
+      (client.lifetime.record !== context.record ||
+        client.lifetime.ref !== context.ref ||
+        client.lifetime.launchId !== context.launchId))
+  ) {
     throw new Error('Owned Claude unit producer has no exact staged client context');
   }
-  const file = context.record, before = recordVersion(file), record = readPrivate(file);
-  const nativeStore = realpathSync(env.CLAUDE_CONFIG_DIR), process = await observeRootProcess(pid);
-  const image = process && await processExecutable(process);
-  if (!image || typeof nativeId !== 'string' || !/^[0-9a-f-]{36}$/i.test(nativeId)
-    || record.ref !== context.ref || record.home !== context.home || record.task !== context.task
-    || record.address !== context.address || record.launchId !== context.launchId || record.nativeCommand?.nativeStore !== nativeStore
-    || record.nativeLaunchProvenance?.state !== 'candidate' || record.nativeLaunchProvenance.nativeStore !== nativeStore
-    || argv[0] !== '--bg' || JSON.stringify(record.nativeCommand.argv) !== JSON.stringify(argv)) {
+  const file = context.record,
+    before = recordVersion(file),
+    record = readPrivate(file);
+  const nativeStore = realpathSync(env.CLAUDE_CONFIG_DIR),
+    process = await observeRootProcess(pid);
+  const image = process && (await processExecutable(process));
+  if (
+    !image ||
+    typeof nativeId !== 'string' ||
+    !/^[0-9a-f-]{36}$/i.test(nativeId) ||
+    record.ref !== context.ref ||
+    record.home !== context.home ||
+    record.task !== context.task ||
+    record.address !== context.address ||
+    record.launchId !== context.launchId ||
+    record.nativeCommand?.nativeStore !== nativeStore ||
+    record.nativeLaunchProvenance?.state !== 'candidate' ||
+    record.nativeLaunchProvenance.nativeStore !== nativeStore ||
+    argv[0] !== '--bg' ||
+    JSON.stringify(record.nativeCommand.argv) !== JSON.stringify(argv)
+  ) {
     throw new Error('Owned Claude unit producer lacks its observed process and exact launch tuple');
   }
-  const executable = recordVersion(image), transcript = path.join(nativeStore, `${nativeId}.jsonl`);
+  const executable = recordVersion(image),
+    transcript = path.join(nativeStore, `${nativeId}.jsonl`);
   writeFileSync(transcript, JSON.stringify({ sessionId: nativeId }) + '\n', { mode: 0o600 });
   const publish = () => {
-    if (!sameRecordVersion(before) || !sameRecordVersion(executable)) throw new Error('Owned Claude unit producer generation changed');
+    if (!sameRecordVersion(before) || !sameRecordVersion(executable))
+      throw new Error('Owned Claude unit producer generation changed');
     writeJsonAtomic(file, { ...record, nativeCommand: { ...record.nativeCommand, executable } }, { mode: 0o600 });
     const binding = { harness: 'claude', nativeStore, nativeId, process };
-    return bindManagedNativeStart({ harness: 'claude', home: record.home, task: record.task, address: record.address,
-      ref: record.ref, record: file, launchId: record.launchId, nativeId, transcript, deferTaskBinding: context.deferTaskBinding,
-      nativeProof: { version: recordVersion(file), binding,
-        evidence: { kind: 'native-session-start', source: 'startup', ...binding, transcript, executable } } });
+    return bindManagedNativeStart({
+      harness: 'claude',
+      home: record.home,
+      task: record.task,
+      address: record.address,
+      ref: record.ref,
+      record: file,
+      launchId: record.launchId,
+      nativeId,
+      transcript,
+      deferTaskBinding: context.deferTaskBinding,
+      nativeProof: {
+        version: recordVersion(file),
+        binding,
+        evidence: { kind: 'native-session-start', source: 'startup', ...binding, transcript, executable },
+      },
+    });
   };
   return taskExists(record.home, record.task) ? withTaskLock(record.home, record.task, publish) : publish();
 }
 
 export async function startOwnedClaudeFixtureSession(argv) {
-  const owner = await new Promise(resolve => process.once('message', resolve));
-  await publishOwnedClaudeFixtureStart({ nativeId: process.env.CLAUDE_CODE_SESSION_ID, argv,
-    env: { ...process.env, PROMPTOBUS_CLIENT_FILE: owner.clientFile, CLAUDE_CONFIG_DIR: owner.nativeStore } });
+  const owner = await new Promise((resolve) => process.once('message', resolve));
+  await publishOwnedClaudeFixtureStart({
+    nativeId: process.env.CLAUDE_CODE_SESSION_ID,
+    argv,
+    env: { ...process.env, PROMPTOBUS_CLIENT_FILE: owner.clientFile, CLAUDE_CONFIG_DIR: owner.nativeStore },
+  });
   process.send({ published: true });
   process.disconnect();
   process.argv = [process.execPath, path.join(here, 'participant.mjs'), ...argv];
@@ -417,12 +493,13 @@ export const REAP_DELAY_MS = 300;
  */
 function reapSession(home, record) {
   const file = sessionFile(home, record.id);
-  const code = 'const {rmSync}=require("node:fs");'
-    + `const pid=${Number(record.pid)},file=${JSON.stringify(file)},delay=${REAP_DELAY_MS};`
-    + 'const alive=()=>{try{process.kill(pid,0);return true}catch(e){return e.code==="EPERM"}};'
-    + 'const wait=(ms)=>new Promise(r=>setTimeout(r,ms));'
-    + '(async()=>{for(let i=0;i<400&&alive();i+=1)await wait(25);'
-    + 'await wait(delay);rmSync(file,{force:true});})();';
+  const code =
+    'const {rmSync}=require("node:fs");' +
+    `const pid=${Number(record.pid)},file=${JSON.stringify(file)},delay=${REAP_DELAY_MS};` +
+    'const alive=()=>{try{process.kill(pid,0);return true}catch(e){return e.code==="EPERM"}};' +
+    'const wait=(ms)=>new Promise(r=>setTimeout(r,ms));' +
+    '(async()=>{for(let i=0;i<400&&alive();i+=1)await wait(25);' +
+    'await wait(delay);rmSync(file,{force:true});})();';
   const child = spawn(process.execPath, ['-e', code], { detached: true, stdio: 'ignore' });
   child.unref();
 }
@@ -446,8 +523,9 @@ export async function claudeMain(argv, env = process.env) {
   }
   const mode = harnessMode(home);
   if (argv[0] === 'agents') {
-    const listed = harnessSessions(home)
-      .map((s) => (mode.listsNoSessionId ? Object.fromEntries(Object.entries(s).filter(([k]) => k !== 'sessionId')) : s));
+    const listed = harnessSessions(home).map((s) =>
+      mode.listsNoSessionId ? Object.fromEntries(Object.entries(s).filter(([k]) => k !== 'sessionId')) : s,
+    );
     process.stdout.write(`${JSON.stringify(listed)}\n`);
     return;
   }
@@ -495,27 +573,43 @@ export async function claudeMain(argv, env = process.env) {
   // command that the start wrote into its settings file: there is nothing to trust in
   // the session environment here.
   const managed = !!env.PROMPTOBUS_CLIENT_FILE;
-  const child = spawn(process.execPath, managed ? ['--input-type=module', '-e',
-    `import {startOwnedClaudeFixtureSession} from ${JSON.stringify(path.join(here, 'harness.mjs'))};await startOwnedClaudeFixtureSession(process.argv.slice(1));`, '--', ...argv]
-    : [path.join(here, 'participant.mjs'), ...argv], {
-    cwd: process.cwd(),
-    detached: true,
-    stdio: managed ? ['ignore', fd, fd, 'ipc'] : ['ignore', fd, fd],
-    env: {
-      ...daemonEnv(home, env),
-      CLAUDE_CODE_SESSION_ID: sessionId,
-      CLAUDE_CODE_MESSAGING_SOCKET: socket,
-      CLAUDE_CODE_MESSAGING_TOKEN: token,
-      PROMPTOBUS_E2E_SESSION: id,
+  const child = spawn(
+    process.execPath,
+    managed
+      ? [
+          '--input-type=module',
+          '-e',
+          `import {startOwnedClaudeFixtureSession} from ${JSON.stringify(path.join(here, 'harness.mjs'))};await startOwnedClaudeFixtureSession(process.argv.slice(1));`,
+          '--',
+          ...argv,
+        ]
+      : [path.join(here, 'participant.mjs'), ...argv],
+    {
+      cwd: process.cwd(),
+      detached: true,
+      stdio: managed ? ['ignore', fd, fd, 'ipc'] : ['ignore', fd, fd],
+      env: {
+        ...daemonEnv(home, env),
+        CLAUDE_CODE_SESSION_ID: sessionId,
+        CLAUDE_CODE_MESSAGING_SOCKET: socket,
+        CLAUDE_CODE_MESSAGING_TOKEN: token,
+        PROMPTOBUS_E2E_SESSION: id,
+      },
     },
-  });
+  );
   child.unref();
-  const published = managed ? new Promise((resolve, reject) => {
-    child.once('message', value => value?.published === true ? resolve() : reject(new Error('Owned Claude unit producer did not publish')));
-    child.once('error', reject);
-    child.once('exit', code => reject(new Error(`Owned Claude unit producer exited ${code} before its startup acknowledgement`)));
-    child.send({ clientFile: env.PROMPTOBUS_CLIENT_FILE, nativeStore: env.CLAUDE_CONFIG_DIR });
-  }) : null;
+  const published = managed
+    ? new Promise((resolve, reject) => {
+        child.once('message', (value) =>
+          value?.published === true ? resolve() : reject(new Error('Owned Claude unit producer did not publish')),
+        );
+        child.once('error', reject);
+        child.once('exit', (code) =>
+          reject(new Error(`Owned Claude unit producer exited ${code} before its startup acknowledgement`)),
+        );
+        child.send({ clientFile: env.PROMPTOBUS_CLIENT_FILE, nativeStore: env.CLAUDE_CONFIG_DIR });
+      })
+    : null;
   // Record form taken from `claude agents --json` 2.1.251 (measurement in
   // [12], «Test coverage boundary»), re-read unchanged on 2.1.263 (PB-34, a live
   // background participant): a bare array, fields
@@ -576,7 +670,10 @@ function armCleanup(home) {
   };
   process.on('exit', clean);
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-    process.on(sig, () => { clean(); exit0.call(process, 130); });
+    process.on(sig, () => {
+      clean();
+      exit0.call(process, 130);
+    });
   }
 }
 
@@ -588,7 +685,7 @@ export async function stopAll(home, { timeoutMs = 10_000, now = Date.now, waitFo
   const edge = now() + timeoutMs;
   const left = [];
   for (const record of records) {
-    if (!await waitForDeath(record.pid, Math.max(0, edge - now()))) left.push(record.id);
+    if (!(await waitForDeath(record.pid, Math.max(0, edge - now())))) left.push(record.id);
     rmSync(sessionFile(home, record.id), { force: true });
   }
   return left;
@@ -616,5 +713,9 @@ export async function waitFor(probe, { timeoutMs, stepMs = 100 } = {}) {
 /** Read a JSON file another process writes: a missing or unfinished file reads as null,
  * so a waitFor probe retries instead of throwing out of the wait. */
 export function readCompleteJson(file) {
-  try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; }
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
 }

@@ -20,9 +20,7 @@
 import './home.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import {
-  chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync,
-} from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { afterEach } from 'node:test';
@@ -31,8 +29,17 @@ import { sourceFile } from './source-files.mjs';
 import Ajv2020 from 'ajv/dist/2020.js';
 
 import {
-  authState, autoPoolModels, autoTierModels, backendUrlOf, connectHeaders, cursorAvailability,
-  derivedTier, nudgeNote, parseModels, periodWindows, sanitizeMessage,
+  authState,
+  autoPoolModels,
+  autoTierModels,
+  backendUrlOf,
+  connectHeaders,
+  cursorAvailability,
+  derivedTier,
+  nudgeNote,
+  parseModels,
+  periodWindows,
+  sanitizeMessage,
 } from '../lib/model-routing/adapter-cursor.js';
 import { CURSOR, CURSOR_TOOL, cursorDriver } from '../lib/driver-cursor.js';
 import { adapterOf } from '../lib/drivers.js';
@@ -50,15 +57,11 @@ const SNAPSHOT_SCHEMA = path.join(ROOT, 'schemas', 'model-routing', 'snapshot.sc
 
 const ajv = new Ajv2020({ strict: false, allErrors: true });
 const validSnapshot = ajv.compile(JSON.parse(readFileSync(SNAPSHOT_SCHEMA, 'utf8')));
-ajv.addSchema(JSON.parse(readFileSync(
-  path.join(ROOT, 'schemas', 'model-routing', 'catalog.schema.json'), 'utf8',
-)));
-ajv.addSchema(JSON.parse(readFileSync(
-  path.join(ROOT, 'schemas', 'model-routing', 'overlay.schema.json'), 'utf8',
-)));
-const validDecision = ajv.compile(JSON.parse(readFileSync(
-  path.join(ROOT, 'schemas', 'model-routing', 'decision.schema.json'), 'utf8',
-)));
+ajv.addSchema(JSON.parse(readFileSync(path.join(ROOT, 'schemas', 'model-routing', 'catalog.schema.json'), 'utf8')));
+ajv.addSchema(JSON.parse(readFileSync(path.join(ROOT, 'schemas', 'model-routing', 'overlay.schema.json'), 'utf8')));
+const validDecision = ajv.compile(
+  JSON.parse(readFileSync(path.join(ROOT, 'schemas', 'model-routing', 'decision.schema.json'), 'utf8')),
+);
 
 /** The account line the real `status` prints. Handed to the stub, expected nowhere else. */
 const STUB_ACCOUNT = 'probe-account@example.invalid';
@@ -142,9 +145,7 @@ if (args[0] === 'status') {
  * asks for — `resolveToolBin` and nothing else — so a module reaching for anything
  * more would be visible here rather than hidden behind a full stand-in host.
  */
-function machine({
-  mode = 'ok', version = STUB_VERSION, bin = true, executable = true,
-} = {}) {
+function machine({ mode = 'ok', version = STUB_VERSION, bin = true, executable = true } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'promptobus-adapter-cursor-'));
   const binDir = path.join(dir, 'bin');
   if (bin) {
@@ -201,7 +202,9 @@ afterEach(() => {
 const NO_ACCOUNT = {
   readToken: async () => null,
   readBackendUrl: async () => 'https://backend.invalid',
-  postJson: async () => { throw new Error('the suite never calls the Cursor dashboard'); },
+  postJson: async () => {
+    throw new Error('the suite never calls the Cursor dashboard');
+  },
 };
 
 /**
@@ -280,13 +283,16 @@ test('the model id is taken whole, effort suffix included', async () => {
   // suffix would name a model the binary does not have, and the tuple would be
   // excluded as `model-not-in-inventory` for a reason nobody could find.
   const verdict = await ask(machine());
-  assert.deepEqual(verdict.models.map((m) => m.model), [
-    'auto',
-    'gpt-5.3-codex-low',
-    'claude-opus-5-thinking-max',
-    'cursor-grok-4.6-xhigh-fast',
-    'claude-fable-5-thinking-high',
-  ]);
+  assert.deepEqual(
+    verdict.models.map((m) => m.model),
+    [
+      'auto',
+      'gpt-5.3-codex-low',
+      'claude-opus-5-thinking-max',
+      'cursor-grok-4.6-xhigh-fast',
+      'claude-fable-5-thinking-high',
+    ],
+  );
 });
 
 test('a NO ZDR mark travels as a flag on that row and on no other', async () => {
@@ -294,7 +300,10 @@ test('a NO ZDR mark travels as a flag on that row and on no other', async () => 
   // model denies it in an overlay, and it can only do that if the mark arrived.
   const verdict = await ask(machine());
   const flagged = verdict.models.filter((m) => m.flags?.includes('no-zdr'));
-  assert.deepEqual(flagged.map((m) => m.model), ['claude-fable-5-thinking-high']);
+  assert.deepEqual(
+    flagged.map((m) => m.model),
+    ['claude-fable-5-thinking-high'],
+  );
   for (const m of verdict.models) {
     if (m.model !== 'claude-fable-5-thinking-high') assert.equal(m.flags, undefined, m.model);
   }
@@ -304,13 +313,15 @@ test('the listing header and its trailing tip are not models', () => {
   // Both lines sit in every real listing, and neither is a model. A looser row
   // pattern — any line with two fields in it — reads the header as a model
   // called `Available`, and the tip as one called `Tip:`.
-  const models = parseModels([
-    '\u001b[2mAvailable models\u001b[22m',
-    '',
-    '\u001b[36mauto\u001b[39m \u001b[2m- Auto\u001b[22m',
-    "Tip: use --model <id> (or /model <id> in interactive mode) to switch. Parameterized models also "
-      + "accept quoted overrides, e.g. --model 'claude-opus-4-8[context=1m,effort=high,fast=false]'.",
-  ].join('\n'));
+  const models = parseModels(
+    [
+      '\u001b[2mAvailable models\u001b[22m',
+      '',
+      '\u001b[36mauto\u001b[39m \u001b[2m- Auto\u001b[22m',
+      'Tip: use --model <id> (or /model <id> in interactive mode) to switch. Parameterized models also ' +
+        "accept quoted overrides, e.g. --model 'claude-opus-4-8[context=1m,effort=high,fast=false]'.",
+    ].join('\n'),
+  );
   assert.deepEqual(models, [{ model: 'auto' }]);
 });
 
@@ -414,7 +425,9 @@ test('the probe does not block the event loop, so the preflight budget can still
   const host = machine({ mode: 'event-loop-probe' });
   const started = Date.now();
   let ticks = 0;
-  const beat = setInterval(() => { ticks += 1; }, 20);
+  const beat = setInterval(() => {
+    ticks += 1;
+  }, 20);
   const verdict = await ask(host);
   clearInterval(beat);
   const took = Date.now() - started;
@@ -441,7 +454,10 @@ test('the deadline holds when a grandchild keeps the output pipe open, and the p
   // handle goes within ~50 ms, so the settle is a short timer rather than
   // `setImmediate`. A pipe a grandchild still holds is there for five seconds and
   // no settle hides it.
-  const settled = () => new Promise((r) => { setTimeout(r, 150); });
+  const settled = () =>
+    new Promise((r) => {
+      setTimeout(r, 150);
+    });
   await settled();
   // `PipeWrap` is what libuv calls a child's stdio pipe in this list; a stream
   // destroyed and unref'd leaves none behind, an unread one that a grandchild still
@@ -471,7 +487,10 @@ test('a timed-out child is actually killed, not just outlived by the verdict', a
   // `echo`/`>>` are shell builtins, not `seq`: the suite's PATH is sealed to a fixed
   // binary allowlist (sh, sleep, ... — see hygiene.mjs) and neither `seq` nor `touch`
   // is on it.
-  writeFileSync(bin, `#!/bin/sh\nfor i in 1 2 3 4 5 6 7 8 9 10; do echo . >> ${JSON.stringify(marker)}; sleep 1; done\n`);
+  writeFileSync(
+    bin,
+    `#!/bin/sh\nfor i in 1 2 3 4 5 6 7 8 9 10; do echo . >> ${JSON.stringify(marker)}; sleep 1; done\n`,
+  );
   chmodSync(bin, 0o755);
   const host = {
     routingPaths: () => ({ cacheFile: path.join(dir, 'model-routing', 'cache.json'), overlays: [] }),
@@ -483,9 +502,10 @@ test('a timed-out child is actually killed, not just outlived by the verdict', a
   const before = sizeOf();
   // 2.5 loop steps, not 1: a wait equal to one step could land right after a write
   // and see none of the mutation's own — an unkilled child would still read as killed.
-  await new Promise((r) => { setTimeout(r, 2500); });
-  assert.equal(sizeOf(), before,
-    'the marker kept growing past the deadline — the child was not actually killed');
+  await new Promise((r) => {
+    setTimeout(r, 2500);
+  });
+  assert.equal(sizeOf(), before, 'the marker kept growing past the deadline — the child was not actually killed');
 });
 
 test('the binary comes from the request: this adapter resolves none of its own', async () => {
@@ -501,10 +521,16 @@ test('the binary comes from the request: this adapter resolves none of its own',
   const resolved = host.resolveToolBin(CURSOR_TOOL);
   const hostile = {
     ...host,
-    resolveToolBin: () => { throw new Error('the preflight resolved this already'); },
+    resolveToolBin: () => {
+      throw new Error('the preflight resolved this already');
+    },
   };
-  const verdict = await stubAdapter()
-    .probe({ host: hostile, toolBin: resolved, timeoutMs: VERDICT_BUDGET_MS, refresh: false });
+  const verdict = await stubAdapter().probe({
+    host: hostile,
+    toolBin: resolved,
+    timeoutMs: VERDICT_BUDGET_MS,
+    refresh: false,
+  });
   assert.equal(verdict.reason, 'quota_unknown', verdict.message);
   assert.equal(verdict.version, STUB_VERSION);
 });
@@ -553,8 +579,10 @@ test('the verdict survives the preflight contract gate and reaches the snapshot 
   assert.equal(entry.models.length, 5);
   // `rated` is the preflight's to fill, and its default with no catalog in hand
   // is `false`; the flag beside it is the adapter's and travelled untouched.
-  assert.deepEqual(entry.models.find((m) => m.model === 'claude-fable-5-thinking-high'),
-    { model: 'claude-fable-5-thinking-high', rated: false, flags: ['no-zdr'] });
+  assert.deepEqual(
+    entry.models.find((m) => m.model === 'claude-fable-5-thinking-high'),
+    { model: 'claude-fable-5-thinking-high', rated: false, flags: ['no-zdr'] },
+  );
   assert.equal(validSnapshot(snapshot) ? true : ajv.errorsText(validSnapshot.errors), true);
 });
 
@@ -610,11 +638,20 @@ test('the auto pool names inventory ids, by exact name or by family prefix', () 
   // so the inference happens in the adapter, which holds both lists.
   const bucket = ['composer-2.5', 'cursor-grok-4.6', 'vega', 'default'];
   const inventory = [
-    'composer-2.5', 'composer-2.5-fast', 'cursor-grok-4.6-xhigh-fast', 'cursor-grok-4.6-low',
-    'claude-opus-5-thinking-high', 'gpt-5.6-sol-high', 'vegabond-3', 'auto',
+    'composer-2.5',
+    'composer-2.5-fast',
+    'cursor-grok-4.6-xhigh-fast',
+    'cursor-grok-4.6-low',
+    'claude-opus-5-thinking-high',
+    'gpt-5.6-sol-high',
+    'vegabond-3',
+    'auto',
   ];
   assert.deepEqual(autoPoolModels(inventory, bucket), [
-    'composer-2.5', 'composer-2.5-fast', 'cursor-grok-4.6-xhigh-fast', 'cursor-grok-4.6-low',
+    'composer-2.5',
+    'composer-2.5-fast',
+    'cursor-grok-4.6-xhigh-fast',
+    'cursor-grok-4.6-low',
   ]);
   // The hyphen is the whole of the prefix rule: without it `vega` would claim
   // `vegabond-3`, and the api pool would silently lose a model to the auto one.
@@ -637,8 +674,7 @@ test('a family the bucket list omits joins the auto pool when the aggregation bi
   // `tier: 2`, which is the Auto bucket — so the pool is read from the row and the
   // bucket list is no longer the only source.
   const billed = autoTierModels(AGGREGATED);
-  assert.deepEqual([...billed].sort(),
-    ['composer-2.5', 'cursor-grok-4.6-medium', 'cursor-grok-4.6-xhigh-fast']);
+  assert.deepEqual([...billed].sort(), ['composer-2.5', 'cursor-grok-4.6-medium', 'cursor-grok-4.6-xhigh-fast']);
   // `tier: 1` is the api pool and stays out of it.
   assert.equal(billed.has('claude-opus-5-thinking-max'), false);
   // A row with no tier, or one that is not a number, is not a pool anybody named.
@@ -650,8 +686,7 @@ test('a family the bucket list omits joins the auto pool when the aggregation bi
   // family: `cursor-grok-4.6-medium` is billed and is not in this inventory, and it
   // does not drag `cursor-grok-4.6-low` in with it.
   const inventory = ['composer-2.5', 'cursor-grok-4.6-xhigh-fast', 'cursor-grok-4.6-low', 'gpt-5.6-sol-high'];
-  assert.deepEqual(autoPoolModels(inventory, ['composer-2.5'], billed),
-    ['composer-2.5', 'cursor-grok-4.6-xhigh-fast']);
+  assert.deepEqual(autoPoolModels(inventory, ['composer-2.5'], billed), ['composer-2.5', 'cursor-grok-4.6-xhigh-fast']);
   // A model the bucket list names keeps its place with no event this cycle: an
   // absent row is an absent measurement, not a denial.
   assert.deepEqual(autoPoolModels(inventory, ['gpt-5.6-sol'], new Set()), ['gpt-5.6-sol-high']);
@@ -666,24 +701,45 @@ test('the auto window of a lagging bucket list is drawn from the aggregation, an
   // The whole PB-38 claim in two calls on the measured pair: the same payload,
   // with and without the aggregation the adapter now asks for.
   const withEvents = periodWindows(BUCKET_LAG, STUB_IDS, AGGREGATED);
-  assert.deepEqual(withEvents.map((w) => w.id), ['monthly-auto', 'monthly-api']);
+  assert.deepEqual(
+    withEvents.map((w) => w.id),
+    ['monthly-auto', 'monthly-api'],
+  );
   assert.deepEqual(withEvents[0].scope, { pool: 'auto', models: ['cursor-grok-4.6-xhigh-fast'] });
   assert.equal(withEvents[0].usedPercent, 86.105);
 
   // Without it the bucket list is the whole answer, and on this inventory it names
   // nothing — which is the state the live acceptance run of 2026-09-06 reported.
-  assert.deepEqual(periodWindows(BUCKET_LAG, STUB_IDS, null).map((w) => w.id), ['monthly-api']);
+  assert.deepEqual(
+    periodWindows(BUCKET_LAG, STUB_IDS, null).map((w) => w.id),
+    ['monthly-api'],
+  );
 });
 
 test('one billing cycle becomes two windows of the same length, one per pool', () => {
   // ADR-005: `kind` is a name and `lengthSec` is the number, and a billing cycle
   // is `monthly` and is not thirty days — the length is the one the answer states.
   const windows = periodWindows(PERIOD_USAGE, STUB_IDS);
-  assert.deepEqual(windows.map((w) => w.id), ['monthly-auto', 'monthly-api']);
-  assert.deepEqual(windows.map((w) => w.kind), ['monthly', 'monthly']);
-  assert.deepEqual(windows.map((w) => w.lengthSec), [2_592_000, 2_592_000]);
-  assert.deepEqual(windows.map((w) => w.usedPercent), [86.1025, 98.4]);
-  assert.deepEqual(windows.map((w) => w.resetAt), ['2030-01-04T00:00:00.000Z', '2030-01-04T00:00:00.000Z']);
+  assert.deepEqual(
+    windows.map((w) => w.id),
+    ['monthly-auto', 'monthly-api'],
+  );
+  assert.deepEqual(
+    windows.map((w) => w.kind),
+    ['monthly', 'monthly'],
+  );
+  assert.deepEqual(
+    windows.map((w) => w.lengthSec),
+    [2_592_000, 2_592_000],
+  );
+  assert.deepEqual(
+    windows.map((w) => w.usedPercent),
+    [86.1025, 98.4],
+  );
+  assert.deepEqual(
+    windows.map((w) => w.resetAt),
+    ['2030-01-04T00:00:00.000Z', '2030-01-04T00:00:00.000Z'],
+  );
   // The auto pool names the ids it covers; the api pool names none, being the
   // complement — ADR-005 refuses a list there rather than letting a second,
   // quieter claim ride along.
@@ -705,7 +761,10 @@ test('a cycle that does not read yields no window at all, and a percentage past 
   const over = { ...PERIOD_USAGE, planUsage: { ...PERIOD_USAGE.planUsage, apiPercentUsed: 140 } };
   assert.equal(periodWindows(over, STUB_IDS).find((w) => w.id === 'monthly-api').usedPercent, 100);
   const missing = { ...PERIOD_USAGE, planUsage: { ...PERIOD_USAGE.planUsage, autoPercentUsed: null } };
-  assert.deepEqual(periodWindows(missing, STUB_IDS).map((w) => w.id), ['monthly-api']);
+  assert.deepEqual(
+    periodWindows(missing, STUB_IDS).map((w) => w.id),
+    ['monthly-api'],
+  );
 });
 
 test('the tier is the plan included amount, marked derived, and never the account spend', () => {
@@ -732,8 +791,10 @@ test('the near-limit nudge is rewritten, never quoted', () => {
   assert.equal(nudgeNote({}), null);
   assert.equal(nudgeNote({ thirdPartyUsageNudge: { targetModel: 'x' } }), null);
   // A target that is not shaped like a model id is left out rather than carried.
-  assert.equal(nudgeNote({ thirdPartyUsageNudge: { threshold: 90, targetModel: 'a b@c' } }),
-    'Cursor warns that the api pool is past 90 %');
+  assert.equal(
+    nudgeNote({ thirdPartyUsageNudge: { threshold: 90, targetModel: 'a b@c' } }),
+    'Cursor warns that the api pool is past 90 %',
+  );
 });
 
 test('harness prose is bounded before it reaches a message, and an address is refused outright', () => {
@@ -771,14 +832,20 @@ test('a logged-in account whose dashboard answers is available, with two pool wi
   assert.equal(verdict.state, 'available', verdict.message);
   assert.equal(verdict.reason, null);
   assert.deepEqual(verdict.tier, { name: 'included:7000', source: 'derived' });
-  assert.deepEqual(verdict.windows.map((w) => w.id), ['monthly-auto', 'monthly-api']);
+  assert.deepEqual(
+    verdict.windows.map((w) => w.id),
+    ['monthly-auto', 'monthly-api'],
+  );
   assert.equal(verdict.version, STUB_VERSION);
   // The nudge is in the message, rewritten. The harness's own `displayMessage` is
   // NOT: it is written for a person who is out of usage, and the check below on the
   // exhausted branch is where it belongs.
   assert.match(verdict.message, /api pool is past 90 %/);
   assert.equal(/the harness says/.test(verdict.message), false, verdict.message);
-  assert.deepEqual(wired.asked.map((a) => a.url), [USAGE_CALL, EVENTS_CALL, POLICY_CALL]);
+  assert.deepEqual(
+    wired.asked.map((a) => a.url),
+    [USAGE_CALL, EVENTS_CALL, POLICY_CALL],
+  );
 });
 
 test('the snapshot paces a grok-4.6 tuple against the auto pool the aggregation named', async () => {
@@ -803,14 +870,19 @@ test('the snapshot paces a grok-4.6 tuple against the auto pool the aggregation 
 
 test('partial Cursor usage keeps pool membership through the adapter, cache and resolver', async () => {
   const host = machine();
-  const usage = { ...PERIOD_USAGE,
-    planUsage: { ...PERIOD_USAGE.planUsage, autoPercentUsed: null } };
+  const usage = { ...PERIOD_USAGE, planUsage: { ...PERIOD_USAGE.planUsage, autoPercentUsed: null } };
   const wired = account({ replies: { [USAGE_CALL]: ok(usage), [EVENTS_CALL]: ok(AGGREGATED) } });
   const snapshot = await preflight({
-    host, harnesses: [CURSOR], adapterFor: () => stubAdapter(wired.deps), rated: () => true,
+    host,
+    harnesses: [CURSOR],
+    adapterFor: () => stubAdapter(wired.deps),
+    rated: () => true,
   });
   const entry = snapshot.harnesses[CURSOR];
-  assert.deepEqual(entry.windows.map((w) => w.id), ['monthly-api']);
+  assert.deepEqual(
+    entry.windows.map((w) => w.id),
+    ['monthly-api'],
+  );
   assert.deepEqual(entry.autoPoolModels, ['cursor-grok-4.6-xhigh-fast']);
   assert.deepEqual(readSnapshot(host).harnesses[CURSOR].autoPoolModels, entry.autoPoolModels);
   assert.equal(validSnapshot(snapshot) ? true : ajv.errorsText(validSnapshot.errors), true);
@@ -822,25 +894,39 @@ test('partial Cursor usage keeps pool membership through the adapter, cache and 
   catalog.tuples[1].ratings.quotaCost = 1;
   const policy = mergeRouting({
     canonical: catalog,
-    overlays: [{ id: 'workspace', path: '/workspace/model-routing.json', present: true,
-      data: { schemaVersion: 2, deny: { pools: ['cursor:api'] } } }],
+    overlays: [
+      {
+        id: 'workspace',
+        path: '/workspace/model-routing.json',
+        present: true,
+        data: { schemaVersion: 2, deny: { pools: ['cursor:api'] } },
+      },
+    ],
     now: Date.parse('2026-09-05T09:00:12.000Z'),
   });
-  const choose = (constraints = {}) => resolve({
-    role: 'worker', strategy: 'balanced', policy, snapshot, constraints,
-    strategyCommands: { economy: 'promptobus models strategy --set economy',
-      balance: 'promptobus models strategy --set balance' },
-    now: Date.parse('2026-09-05T09:00:12.000Z'),
-  });
+  const choose = (constraints = {}) =>
+    resolve({
+      role: 'worker',
+      strategy: 'balanced',
+      policy,
+      snapshot,
+      constraints,
+      strategyCommands: {
+        economy: 'promptobus models strategy --set economy',
+        balance: 'promptobus models strategy --set balance',
+      },
+      now: Date.parse('2026-09-05T09:00:12.000Z'),
+    });
   const automatic = choose();
   assert.equal(automatic.chosen.model, 'cursor-grok-4.6-xhigh-fast');
   assert.equal(automatic.candidates.find((c) => c.model === 'cursor-grok-4.6-xhigh-fast').excluded, null);
-  assert.match(automatic.candidates.find((c) => c.model === 'claude-opus-5-thinking-max').excluded.detail,
-    /deny\.pools/);
+  assert.match(
+    automatic.candidates.find((c) => c.model === 'claude-opus-5-thinking-max').excluded.detail,
+    /deny\.pools/,
+  );
   const named = choose({ model: 'claude-opus-5-thinking-max' });
   assert.equal(named.chosen.model, 'claude-opus-5-thinking-max');
-  assert.equal(named.candidates.find((c) => c.model === 'claude-opus-5-thinking-max')
-    .score.components.quotaCost, 0);
+  assert.equal(named.candidates.find((c) => c.model === 'claude-opus-5-thinking-max').score.components.quotaCost, 0);
   assert.ok(named.warnings.some((w) => w.code === 'pool-denied-named'));
 });
 
@@ -848,24 +934,41 @@ test('a changed Cursor auto list retains old windows without binding their old p
   const host = machine();
   const first = account({ replies: { [USAGE_CALL]: ok(PERIOD_USAGE), [EVENTS_CALL]: ok(AGGREGATED) } });
   const old = await preflight({
-    host, harnesses: [CURSOR], adapterFor: () => stubAdapter(first.deps), rated: () => true,
+    host,
+    harnesses: [CURSOR],
+    adapterFor: () => stubAdapter(first.deps),
+    rated: () => true,
   });
   const oldEntry = old.harnesses[CURSOR];
-  assert.deepEqual(oldEntry.windows.map((w) => w.id), ['monthly-auto', 'monthly-api']);
+  assert.deepEqual(
+    oldEntry.windows.map((w) => w.id),
+    ['monthly-auto', 'monthly-api'],
+  );
 
-  const usage = { ...PERIOD_USAGE, billingCycleStart: 'unreadable',
-    autoBucketModels: ['claude-opus-5-thinking-max'] };
+  const usage = { ...PERIOD_USAGE, billingCycleStart: 'unreadable', autoBucketModels: ['claude-opus-5-thinking-max'] };
   const second = account({ replies: { [USAGE_CALL]: ok(usage) } });
   const refreshed = await preflight({
-    host, harnesses: [CURSOR], adapterFor: () => stubAdapter(second.deps),
-    rated: () => true, refresh: true,
+    host,
+    harnesses: [CURSOR],
+    adapterFor: () => stubAdapter(second.deps),
+    rated: () => true,
+    refresh: true,
   });
   const entry = refreshed.harnesses[CURSOR];
   assert.equal(entry.state, 'unknown');
   assert.deepEqual(entry.autoPoolModels, ['claude-opus-5-thinking-max']);
-  assert.deepEqual(entry.windows.map((w) => w.id), ['monthly-auto', 'monthly-api']);
-  assert.deepEqual(entry.windows.map((w) => w.checkedAt), oldEntry.windows.map((w) => w.checkedAt));
-  assert.deepEqual(entry.windows.map((w) => w.source), ['cache', 'cache']);
+  assert.deepEqual(
+    entry.windows.map((w) => w.id),
+    ['monthly-auto', 'monthly-api'],
+  );
+  assert.deepEqual(
+    entry.windows.map((w) => w.checkedAt),
+    oldEntry.windows.map((w) => w.checkedAt),
+  );
+  assert.deepEqual(
+    entry.windows.map((w) => w.source),
+    ['cache', 'cache'],
+  );
   assert.equal(entry.poolWindowsUnbound, true);
   assert.deepEqual(applicableWindows(entry, 'cursor-grok-4.6-xhigh-fast'), []);
   assert.deepEqual(applicableWindows(entry, 'claude-opus-5-thinking-max'), []);
@@ -880,15 +983,23 @@ test('a changed Cursor auto list retains old windows without binding their old p
   const now = Date.now();
   const policy = mergeRouting({ canonical: catalog, overlays: [], now });
   const decision = resolve({
-    role: 'worker', strategy: 'balanced', policy, snapshot: refreshed, now,
-    strategyCommands: { economy: 'promptobus models strategy --set economy',
-      balance: 'promptobus models strategy --set balance' },
+    role: 'worker',
+    strategy: 'balanced',
+    policy,
+    snapshot: refreshed,
+    now,
+    strategyCommands: {
+      economy: 'promptobus models strategy --set economy',
+      balance: 'promptobus models strategy --set balance',
+    },
   });
   const document = { ...decision, harnesses: availabilityOf(refreshed) };
   assert.equal(validDecision(document) ? true : ajv.errorsText(validDecision.errors), true);
   assert.equal(document.harnesses[0].poolWindowsUnbound, true);
-  assert.match(document.warnings.find((w) => w.code === 'unknown-remaining').message,
-    /retained pool windows.*prior model membership/);
+  assert.match(
+    document.warnings.find((w) => w.code === 'unknown-remaining').message,
+    /retained pool windows.*prior model membership/,
+  );
   const output = render(document);
   assert.match(output, /monthly-auto[^\n]*pool auto[^\n]*unbound: membership changed/);
   assert.match(output, /monthly-api[^\n]*pool api[^\n]*unbound: membership changed/);
@@ -896,15 +1007,22 @@ test('a changed Cursor auto list retains old windows without binding their old p
   const recoveredUsage = { ...PERIOD_USAGE, autoBucketModels: ['claude-opus-5-thinking-max'] };
   const third = account({ replies: { [USAGE_CALL]: ok(recoveredUsage) } });
   const recovered = await preflight({
-    host, harnesses: [CURSOR], adapterFor: () => stubAdapter(third.deps),
-    rated: () => true, refresh: true,
+    host,
+    harnesses: [CURSOR],
+    adapterFor: () => stubAdapter(third.deps),
+    rated: () => true,
+    refresh: true,
   });
   const current = recovered.harnesses[CURSOR];
   assert.equal(current.poolWindowsUnbound, undefined);
-  assert.deepEqual(applicableWindows(current, 'claude-opus-5-thinking-max').map((w) => w.id),
-    ['monthly-auto']);
-  assert.deepEqual(applicableWindows(current, 'cursor-grok-4.6-xhigh-fast').map((w) => w.id),
-    ['monthly-api']);
+  assert.deepEqual(
+    applicableWindows(current, 'claude-opus-5-thinking-max').map((w) => w.id),
+    ['monthly-auto'],
+  );
+  assert.deepEqual(
+    applicableWindows(current, 'cursor-grok-4.6-xhigh-fast').map((w) => w.id),
+    ['monthly-api'],
+  );
 });
 
 test('the aggregation call is optional: a refusal costs the second pool route and nothing else', async () => {
@@ -921,7 +1039,10 @@ test('the aggregation call is optional: a refusal costs the second pool route an
     const wired = account({ replies: { [USAGE_CALL]: ok(PERIOD_USAGE), [EVENTS_CALL]: reply } });
     const verdict = await ask(machine(), VERDICT_BUDGET_MS, wired.deps);
     assert.equal(verdict.state, 'available', verdict.message);
-    assert.deepEqual(verdict.windows.map((w) => w.id), ['monthly-auto', 'monthly-api']);
+    assert.deepEqual(
+      verdict.windows.map((w) => w.id),
+      ['monthly-auto', 'monthly-api'],
+    );
     assert.deepEqual(verdict.windows[0].scope, { pool: 'auto', models: ['cursor-grok-4.6-xhigh-fast'] });
   }
 });
@@ -934,7 +1055,9 @@ test('the token reaches one header and nothing else — not the verdict, not the
   assert.equal(JSON.stringify(verdict).includes(FAKE_TOKEN), false, 'the token is in the verdict');
 
   const snapshot = await preflight({
-    host, harnesses: [CURSOR], adapterFor: () => stubAdapter(wired.deps),
+    host,
+    harnesses: [CURSOR],
+    adapterFor: () => stubAdapter(wired.deps),
   });
   assert.equal(snapshot.harnesses[CURSOR].state, 'available');
   assert.equal(validSnapshot(snapshot) ? true : ajv.errorsText(validSnapshot.errors), true);
@@ -1085,30 +1208,78 @@ process.stdout.write(JSON.stringify({ calls, backendReads, requests, state: verd
 `;
 
 for (const fixture of [
-  { name: 'macOS keychain wins over an exported environment key', platform: 'darwin', keychain: 'K', env: 'E', token: 'K', state: 'unavailable', reason: 'not_authenticated' },
-  { name: 'empty macOS keychain falls back to the trimmed environment key', platform: 'darwin', keychain: '', env: ' E ', token: 'E', state: 'unknown', reason: 'quota_unknown' },
-  { name: 'no token skips the backend and the usage call', platform: 'darwin', keychain: '', env: '', token: null, state: 'unknown', reason: 'quota_unknown' },
-  { name: 'non-macOS uses the environment without asking security', platform: 'linux', keychain: 'K', env: 'E', token: 'E', state: 'unknown', reason: 'quota_unknown' },
-]) test(`live credentials: ${fixture.name}`, () => {
-  const child = spawnSync(process.execPath, ['--input-type=module', '-e', CREDENTIAL_FIXTURE, JSON.stringify(fixture)], {
-    encoding: 'utf8', timeout: 15_000, env: { ...process.env, CURSOR_API_KEY: fixture.env },
+  {
+    name: 'macOS keychain wins over an exported environment key',
+    platform: 'darwin',
+    keychain: 'K',
+    env: 'E',
+    token: 'K',
+    state: 'unavailable',
+    reason: 'not_authenticated',
+  },
+  {
+    name: 'empty macOS keychain falls back to the trimmed environment key',
+    platform: 'darwin',
+    keychain: '',
+    env: ' E ',
+    token: 'E',
+    state: 'unknown',
+    reason: 'quota_unknown',
+  },
+  {
+    name: 'no token skips the backend and the usage call',
+    platform: 'darwin',
+    keychain: '',
+    env: '',
+    token: null,
+    state: 'unknown',
+    reason: 'quota_unknown',
+  },
+  {
+    name: 'non-macOS uses the environment without asking security',
+    platform: 'linux',
+    keychain: 'K',
+    env: 'E',
+    token: 'E',
+    state: 'unknown',
+    reason: 'quota_unknown',
+  },
+])
+  test(`live credentials: ${fixture.name}`, () => {
+    const child = spawnSync(
+      process.execPath,
+      ['--input-type=module', '-e', CREDENTIAL_FIXTURE, JSON.stringify(fixture)],
+      {
+        encoding: 'utf8',
+        timeout: 15_000,
+        env: { ...process.env, CURSOR_API_KEY: fixture.env },
+      },
+    );
+    assert.ifError(child.error);
+    assert.equal(child.status, 0, child.stderr);
+    const observed = JSON.parse(child.stdout);
+    assert.deepEqual(observed.calls, [
+      ['/synthetic/cursor-agent', ['status']],
+      ['/synthetic/cursor-agent', ['models']],
+      ...(fixture.platform === 'darwin'
+        ? [['/usr/bin/security', ['find-generic-password', '-s', 'cursor-access-token', '-w']]]
+        : []),
+    ]);
+    assert.equal(observed.backendReads, fixture.token ? 1 : 0);
+    assert.deepEqual(
+      observed.requests,
+      fixture.token
+        ? [
+            {
+              url: 'https://backend.invalid/aiserver.v1.DashboardService/GetCurrentPeriodUsage',
+              token: fixture.token,
+            },
+          ]
+        : [],
+    );
+    assert.equal(observed.state, fixture.state);
+    assert.equal(observed.reason, fixture.reason);
   });
-  assert.ifError(child.error);
-  assert.equal(child.status, 0, child.stderr);
-  const observed = JSON.parse(child.stdout);
-  assert.deepEqual(observed.calls, [
-    ['/synthetic/cursor-agent', ['status']],
-    ['/synthetic/cursor-agent', ['models']],
-    ...(fixture.platform === 'darwin'
-      ? [['/usr/bin/security', ['find-generic-password', '-s', 'cursor-access-token', '-w']]] : []),
-  ]);
-  assert.equal(observed.backendReads, fixture.token ? 1 : 0);
-  assert.deepEqual(observed.requests, fixture.token ? [{
-    url: 'https://backend.invalid/aiserver.v1.DashboardService/GetCurrentPeriodUsage', token: fixture.token,
-  }] : []);
-  assert.equal(observed.state, fixture.state);
-  assert.equal(observed.reason, fixture.reason);
-});
 
 test('a refused environment key is quota_unknown; a refused keychain token is not_authenticated', async () => {
   // A 401 on the credential the spike measured means the login is no longer good.
@@ -1143,7 +1314,10 @@ test('one window read is never both pools spent', async () => {
   };
   const wired = account({ replies: { [USAGE_CALL]: ok(apiOnly) } });
   const verdict = await ask(machine(), VERDICT_BUDGET_MS, wired.deps);
-  assert.deepEqual(verdict.windows.map((w) => w.id), ['monthly-api']);
+  assert.deepEqual(
+    verdict.windows.map((w) => w.id),
+    ['monthly-api'],
+  );
   assert.equal(verdict.state, 'available', verdict.message);
   assert.equal(/both usage pools/.test(verdict.message), false);
 });
@@ -1197,8 +1371,10 @@ test("runOut's stdout guard now lives in the shared spawnAndCapture, once, ahead
   const dataAt = shared.indexOf("child.stdout.on('data'");
   const guardAt = shared.indexOf("child.stdout.on('error'");
   const closeAt = shared.indexOf("child.on('close'");
-  assert.ok(dataAt > 0 && guardAt > dataAt && closeAt > guardAt,
-    `the stdout error guard is not installed between the data listener and close: ${dataAt}, ${guardAt}, ${closeAt}`);
+  assert.ok(
+    dataAt > 0 && guardAt > dataAt && closeAt > guardAt,
+    `the stdout error guard is not installed between the data listener and close: ${dataAt}, ${guardAt}, ${closeAt}`,
+  );
   const cursorSource = readFileSync(sourceFile(path.join(ROOT, 'lib', 'model-routing', 'adapter-cursor.js')), 'utf8');
   assert.match(cursorSource, /await spawnAndCapture\(cmd, args, timeoutMs\)/);
 });

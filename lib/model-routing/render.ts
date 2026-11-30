@@ -3,32 +3,74 @@
 import { GateError } from '../../dist/index.js';
 import type { AvailabilityTier, AvailabilityWindow, WindowScope } from './cache.js';
 
-interface TupleDescription { harness: string; model: string; effort?: string | null }
+interface TupleDescription {
+  harness: string;
+  model: string;
+  effort?: string | null;
+}
 interface Pace {
-  window?: Pick<AvailabilityWindow, 'id' | 'kind' | 'scope'> | null; eligible: boolean; representative?: boolean; note?: string | null;
-  usedShare?: number | null; elapsedShare?: number | null; underspend?: number | null; spendPenalty?: number | null; effective?: number | null; atCap?: boolean;
+  window?: Pick<AvailabilityWindow, 'id' | 'kind' | 'scope'> | null;
+  eligible: boolean;
+  representative?: boolean;
+  note?: string | null;
+  usedShare?: number | null;
+  elapsedShare?: number | null;
+  underspend?: number | null;
+  spendPenalty?: number | null;
+  effective?: number | null;
+  atCap?: boolean;
 }
 interface Candidate extends TupleDescription {
-  tupleId: string; chosen: boolean; availability: { state: string };
+  tupleId: string;
+  chosen: boolean;
+  availability: { state: string };
   score?: { total: number; adjustments: { points: number; code: string }[] } | null;
-  excluded?: { code: string; detail: string } | null; pace?: Pace | null;
+  excluded?: { code: string; detail: string } | null;
+  pace?: Pace | null;
 }
 type PacedCandidate = Candidate & { pace: Pace };
-interface RuntimeModel extends TupleDescription { flags?: string[] }
-interface AgeRecord { ageSec: number; source: string; checkedAt: string }
+interface RuntimeModel extends TupleDescription {
+  flags?: string[];
+}
+interface AgeRecord {
+  ageSec: number;
+  source: string;
+  checkedAt: string;
+}
 interface HarnessAvailability {
-  harness: string; state: string; tier?: AvailabilityTier | null; plan?: { name: unknown; source: string } | null;
+  harness: string;
+  state: string;
+  tier?: AvailabilityTier | null;
+  plan?: { name: unknown; source: string } | null;
   capacity?: Record<string, { value: number; source: string }>;
-  credits?: { available: boolean; unlimited: boolean }; resetCredits?: { available: number };
-  poolWindowsUnbound?: boolean; windows?: AvailabilityWindow[];
+  credits?: { available: boolean; unlimited: boolean };
+  resetCredits?: { available: number };
+  poolWindowsUnbound?: boolean;
+  windows?: AvailabilityWindow[];
 }
 export interface RoutingDecision {
-  strategy: string; role: string; step?: string; qualityFloor?: number;
-  candidates: Candidate[]; runtime: RuntimeModel[]; warnings: { code: string; message: string }[];
-  overlays: { id: string; applied: boolean }[]; chosen?: (TupleDescription & { tupleId: string }) | null;
-  snapshot: { takenAt: string; ageSec: number; source: string;
-    harnesses?: { harness: string; availability: AgeRecord; inventory?: AgeRecord | null; windows: (AgeRecord & { id: string })[] }[] };
-  balance?: { band: number; spendUnit: number }; harnesses?: HarnessAvailability[];
+  strategy: string;
+  role: string;
+  step?: string;
+  qualityFloor?: number;
+  candidates: Candidate[];
+  runtime: RuntimeModel[];
+  warnings: { code: string; message: string }[];
+  overlays: { id: string; applied: boolean }[];
+  chosen?: (TupleDescription & { tupleId: string }) | null;
+  snapshot: {
+    takenAt: string;
+    ageSec: number;
+    source: string;
+    harnesses?: {
+      harness: string;
+      availability: AgeRecord;
+      inventory?: AgeRecord | null;
+      windows: (AgeRecord & { id: string })[];
+    }[];
+  };
+  balance?: { band: number; spendUnit: number };
+  harnesses?: HarnessAvailability[];
 }
 
 /** The state column fits the longest word of a closed vocabulary — `unavailable`. */
@@ -73,8 +115,10 @@ function windowRow(w: AvailabilityWindow, idWidth: number, poolWindowsUnbound = 
   const unbound = poolWindowsUnbound && w.scope?.pool ? ' · unbound: membership changed' : '';
   const pct = typeof w.usedPercent === 'number' ? `${w.usedPercent.toFixed(1)}% used` : 'percentage unset';
   const estimate = w.estimate === 'local-estimate' ? ' · local-estimate' : '';
-  return `      ${w.id.padEnd(idWidth)}${String(w.kind).padEnd(KIND_WIDTH)}`
-    + `${pct}${estimate} · ${w.lengthSec} s · ${scopeText(w.scope)} · ${reset}${unbound}`;
+  return (
+    `      ${w.id.padEnd(idWidth)}${String(w.kind).padEnd(KIND_WIDTH)}` +
+    `${pct}${estimate} · ${w.lengthSec} s · ${scopeText(w.scope)} · ${reset}${unbound}`
+  );
 }
 
 /** The tier as a person reads it: the plan and where the value came from, or that the harness names none. */
@@ -91,9 +135,14 @@ function availabilityLines(harnesses: HarnessAvailability[] | null | undefined) 
   for (const h of harnesses) {
     const extras = [tierText(h.tier)];
     if ('plan' in h) extras.push(h.plan ? `plan ${h.plan.name} (${h.plan.source})` : 'plan unknown');
-    if (h.capacity) extras.push(`capacity ${Object.entries(h.capacity)
-      .map(([kind, setting]) => `${kind} ${setting.value} (${setting.source})`).join(', ')}`);
-    if (h.credits) extras.push(h.credits.unlimited ? 'credits unlimited' : `credits ${h.credits.available ? 'available' : 'none'}`);
+    if (h.capacity)
+      extras.push(
+        `capacity ${Object.entries(h.capacity)
+          .map(([kind, setting]) => `${kind} ${setting.value} (${setting.source})`)
+          .join(', ')}`,
+      );
+    if (h.credits)
+      extras.push(h.credits.unlimited ? 'credits unlimited' : `credits ${h.credits.available ? 'available' : 'none'}`);
     if (h.resetCredits) extras.push(`reset credits ${h.resetCredits.available}`);
     if (h.poolWindowsUnbound) extras.push('pool windows unbound');
     lines.push(`  ${h.harness.padEnd(nameWidth)}${h.state.padEnd(STATE_WIDTH)}${extras.join(' · ')}`);
@@ -116,8 +165,12 @@ function paceLines(decision: RoutingDecision) {
   if (!scored.length) return [];
   const band = decision.balance?.band;
   const spendUnit = decision.balance?.spendUnit;
-  const lines = ['', `pace — percentage points of each binding window${
-    Number.isFinite(band) ? ` · band ${band!.toFixed(1)} · spend unit ${spendUnit!.toFixed(1)}` : ''}:`];
+  const lines = [
+    '',
+    `pace — percentage points of each binding window${
+      Number.isFinite(band) ? ` · band ${band!.toFixed(1)} · spend unit ${spendUnit!.toFixed(1)}` : ''
+    }:`,
+  ];
   const groups = new Map<string, { harness: string; rows: PacedCandidate[] }>();
   const unpaced = new Map<string, PacedCandidate[]>();
   const harnessesWithWindow = new Set<string>();
@@ -147,40 +200,44 @@ function paceLines(decision: RoutingDecision) {
     const pool = pace.window?.scope?.pool;
     const poolText = pool ? `pool ${pool} · ` : '';
     if (!pace.eligible) {
-      const why = pace.note === 'window-spent'
-        ? `${pace.window!.id} is spent — ${(pace.usedShare! * 100).toFixed(1)}% used`
-        : 'no window that can be paced';
+      const why =
+        pace.note === 'window-spent'
+          ? `${pace.window!.id} is spent — ${(pace.usedShare! * 100).toFixed(1)}% used`
+          : 'no window that can be paced';
       lines.push(`${head}${poolText}${pace.note}: ${why}`);
       continue;
     }
-    lines.push(`${head}${poolText}${rep.tupleId} · ${pace.window!.id} ${pace.window!.kind} · `
-      + `${(pace.usedShare! * 100).toFixed(1)}% used · ${(pace.elapsedShare! * 100).toFixed(1)}% elapsed · `
-      + `underspend ${points(pace.underspend!)} · penalty ${points(0 - pace.spendPenalty!)} · `
-      + `effective ${points(pace.effective!)}`
-      // The number is still printed at the cap: the row says what the account has room for.
-      // A row silently missing it would read as an unpaceable window, a different fact.
-      + (pace.atCap ? ' · at its live-participant cap' : ''));
+    lines.push(
+      `${head}${poolText}${rep.tupleId} · ${pace.window!.id} ${pace.window!.kind} · ` +
+        `${(pace.usedShare! * 100).toFixed(1)}% used · ${(pace.elapsedShare! * 100).toFixed(1)}% elapsed · ` +
+        `underspend ${points(pace.underspend!)} · penalty ${points(0 - pace.spendPenalty!)} · ` +
+        `effective ${points(pace.effective!)}` +
+        // The number is still printed at the cap: the row says what the account has room for.
+        // A row silently missing it would read as an unpaceable window, a different fact.
+        (pace.atCap ? ' · at its live-participant cap' : ''),
+    );
   }
   return lines;
 }
 
 function candidateRow(c: Candidate, { idWidth, descWidth }: { idWidth: number; descWidth: number }) {
-  const marker = c.chosen ? MARKERS.chosen : (c.score ? MARKERS.scored : MARKERS.excluded);
+  const marker = c.chosen ? MARKERS.chosen : c.score ? MARKERS.scored : MARKERS.excluded;
   const state = c.availability.state.padEnd(STATE_WIDTH);
   const score = (c.score ? c.score.total.toFixed(2) : '--').padStart(SCORE_WIDTH);
   const tail = c.score
-    ? (c.score.adjustments.length
+    ? c.score.adjustments.length
       ? `  (${c.score.adjustments.map((a) => `${signed(a.points)} ${a.code}`).join(', ')})`
-      : '')
+      : ''
     : `  ${c.excluded!.code}: ${c.excluded!.detail}`;
   return `  ${marker} ${c.tupleId.padEnd(idWidth)}${describe(c).padEnd(descWidth)}${state}${score}${tail}`;
 }
 
 // Printed once under the heading rather than repeated in every `near-limit` line: the
 // signal is per harness, and this answers the two questions a reader has about all of them.
-const NEAR_LIMIT_NOTE = '  near-limit is measured from pace, not from a missing limit source — that one is '
-  + '`unknown-remaining` — and it is not raised at all under the strategy it would propose, so one snapshot '
-  + 'names it under one strategy and not under another.';
+const NEAR_LIMIT_NOTE =
+  '  near-limit is measured from pace, not from a missing limit source — that one is ' +
+  '`unknown-remaining` — and it is not raised at all under the strategy it would propose, so one snapshot ' +
+  'names it under one strategy and not under another.';
 
 /** The fields this renderer reads. `chosen` is not among them: `null` there is the empty-candidate case. */
 /** Unrated rows the text form prints per harness before it counts the rest. */
@@ -214,18 +271,23 @@ export function render(decision: RoutingDecision | null | undefined) {
   const descWidth = Math.max(DESC_MIN, widest(candidates.map(describe)) + 1);
 
   const lines = [
-    `strategy: ${decision.strategy} · role: ${decision.role}`
-      + `${decision.step && decision.step !== decision.role
-        ? ` · step: ${decision.step} · quality floor: ${decision.qualityFloor}` : ''}`,
+    `strategy: ${decision.strategy} · role: ${decision.role}` +
+      `${
+        decision.step && decision.step !== decision.role
+          ? ` · step: ${decision.step} · quality floor: ${decision.qualityFloor}`
+          : ''
+      }`,
     neverChecked(decision.snapshot.takenAt)
       ? `snapshot: never checked · source ${decision.snapshot.source}`
       : `snapshot: ${decision.snapshot.takenAt} · ${decision.snapshot.ageSec} s old · source ${decision.snapshot.source}`,
-    `overlays: ${decision.overlays.length
-      ? decision.overlays.map((o) => `${o.id} (${o.applied ? 'applied' : 'absent'})`).join(' · ')
-      : 'none'}`,
+    `overlays: ${
+      decision.overlays.length
+        ? decision.overlays.map((o) => `${o.id} (${o.applied ? 'applied' : 'absent'})`).join(' · ')
+        : 'none'
+    }`,
     decision.chosen
-      ? `chosen: ${decision.chosen.tupleId} · ${describe(decision.chosen)} · `
-        + `score ${candidates.find((c) => c.chosen)!.score!.total.toFixed(2)}`
+      ? `chosen: ${decision.chosen.tupleId} · ${describe(decision.chosen)} · ` +
+        `score ${candidates.find((c) => c.chosen)!.score!.total.toFixed(2)}`
       : 'chosen: none · nothing survived filtering',
     '',
   ];

@@ -1,20 +1,45 @@
 // Process launch inside the bus boundary: past `run` it does not go outside.
 
 import { spawnSync } from 'node:child_process';
-import type { SpawnOptions, SpawnSyncOptions, SpawnSyncOptionsWithStringEncoding, SpawnSyncReturns } from 'node:child_process';
+import type {
+  SpawnOptions,
+  SpawnSyncOptions,
+  SpawnSyncOptionsWithStringEncoding,
+  SpawnSyncReturns,
+} from 'node:child_process';
 import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import process from 'node:process';
 
-interface ProcessEnvironment { platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv }
-interface RunPlan { ok: true; file: string; args: readonly string[]; verbatim: boolean }
-interface RunRefusal { ok: false; code: string; message: string }
-interface AsyncRunOptions extends SpawnOptions { timeoutMs?: number; encoding?: BufferEncoding | 'buffer' | null }
+interface ProcessEnvironment {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+}
+interface RunPlan {
+  ok: true;
+  file: string;
+  args: readonly string[];
+  verbatim: boolean;
+}
+interface RunRefusal {
+  ok: false;
+  code: string;
+  message: string;
+}
+interface AsyncRunOptions extends SpawnOptions {
+  timeoutMs?: number;
+  encoding?: BufferEncoding | 'buffer' | null;
+}
 export interface AsyncRunResult<T extends string | Buffer = string | Buffer> {
-  error: Error | null; status: number | null; signal: NodeJS.Signals | null;
-  stdout: T; stderr: T; pid: number | undefined; output: [null, T, T];
+  error: Error | null;
+  status: number | null;
+  signal: NodeJS.Signals | null;
+  stdout: T;
+  stderr: T;
+  pid: number | undefined;
+  output: [null, T, T];
 }
 
 // Process-wide output budget; Node's own default is smaller. A lost process result reads
@@ -46,7 +71,10 @@ function pathExtensions(env: NodeJS.ProcessEnv) {
 
 // Search PATH only: CreateProcess starts with the current directory, and a `claude.exe`
 // planted in a repository would beat the system one. The `;` separator is a literal.
-export function resolveCommand(cmd: string, { platform = process.platform, env = process.env }: ProcessEnvironment = {}): string | null {
+export function resolveCommand(
+  cmd: string,
+  { platform = process.platform, env = process.env }: ProcessEnvironment = {},
+): string | null {
   if (platform !== 'win32') return cmd;
   const exts = pathExtensions(env);
   const hasKnownExt = (p: string) => exts.some((e) => p.toLowerCase().endsWith(e));
@@ -69,8 +97,15 @@ export function quoteCmdArg(arg: unknown) {
   let out = '"';
   let slashes = 0;
   for (const ch of s) {
-    if (ch === '\\') { slashes += 1; continue; }
-    if (ch === '"') { out += '\\'.repeat(slashes * 2) + '""'; slashes = 0; continue; }
+    if (ch === '\\') {
+      slashes += 1;
+      continue;
+    }
+    if (ch === '"') {
+      out += '\\'.repeat(slashes * 2) + '""';
+      slashes = 0;
+      continue;
+    }
     out += '\\'.repeat(slashes) + ch;
     slashes = 0;
   }
@@ -91,7 +126,11 @@ function comSpec(env: NodeJS.ProcessEnv) {
 }
 
 // Plan separate from launch: Windows branches can then be unit-tested on any platform.
-export function planRun(cmd: string, args: readonly string[] = [], { platform = process.platform, env = process.env }: ProcessEnvironment = {}): RunPlan | RunRefusal {
+export function planRun(
+  cmd: string,
+  args: readonly string[] = [],
+  { platform = process.platform, env = process.env }: ProcessEnvironment = {},
+): RunPlan | RunRefusal {
   if (platform !== 'win32') return { ok: true, file: cmd, args, verbatim: false };
 
   const file = resolveCommand(cmd, { platform, env });
@@ -105,8 +144,9 @@ export function planRun(cmd: string, args: readonly string[] = [], { platform = 
     return {
       ok: false,
       code: 'ERR_UNCARRIABLE_ARG',
-      message: `${cmd}: ${path.basename(file)} is a Windows command file, and the argument contains a newline or "%";`
-        + ' such an argument does not ride through cmd.exe. Put a native binary (.exe) in place of the npm wrapper.',
+      message:
+        `${cmd}: ${path.basename(file)} is a Windows command file, and the argument contains a newline or "%";` +
+        ' such an argument does not ride through cmd.exe. Put a native binary (.exe) in place of the npm wrapper.',
     };
   }
   return { ok: true, file: comSpec(env), args: [buildCmdLine(file, args)], verbatim: true };
@@ -132,7 +172,7 @@ export function wouldResolve(cmd: string, env: NodeJS.ProcessEnv, cwd = process.
     if (!dir) continue;
     const file = path.resolve(cwd, dir.replace(/^"|"$/g, ''), cmd);
     try {
-      if (existsSync(file) && statSync(file).isFile() && (statSync(file).mode & 0o111)) return file;
+      if (existsSync(file) && statSync(file).isFile() && statSync(file).mode & 0o111) return file;
     } catch {
       // Vanished between the two calls, or unreadable — the next directory answers.
     }
@@ -141,23 +181,55 @@ export function wouldResolve(cmd: string, env: NodeJS.ProcessEnv, cwd = process.
 }
 
 const DARWIN_IMAGE_SHA256 = '0eb8dd0083cd4f8eb379f99f891ccb87783fc4fd412ab412ca8da323d61778a1';
-const kernelPid = (value: string | undefined) => typeof value === 'string' && /^[1-9]\d{0,9}$/.test(value) && Number(value) <= 0x7fffffff;
+const kernelPid = (value: string | undefined) =>
+  typeof value === 'string' && /^[1-9]\d{0,9}$/.test(value) && Number(value) <= 0x7fffffff;
 
 function kernelReadMetadata(cmd: string, args: readonly string[], resolved: string | null) {
   if (process.platform !== 'darwin' || cmd !== resolved || !Array.isArray(args)) return null;
   const base = { version: 1, platform: 'darwin' };
-  if (cmd === '/usr/bin/osascript' && args.length === 5 && args[0] === '-l' && args[1] === 'JavaScript' && args[2] === '-e'
-    && typeof args[3] === 'string' && Buffer.byteLength(args[3]) <= 4096
-    && kernelPid(args[4]) && createHash('sha256').update(args[3]).digest('hex') === DARWIN_IMAGE_SHA256) {
+  if (
+    cmd === '/usr/bin/osascript' &&
+    args.length === 5 &&
+    args[0] === '-l' &&
+    args[1] === 'JavaScript' &&
+    args[2] === '-e' &&
+    typeof args[3] === 'string' &&
+    Buffer.byteLength(args[3]) <= 4096 &&
+    kernelPid(args[4]) &&
+    createHash('sha256').update(args[3]).digest('hex') === DARWIN_IMAGE_SHA256
+  ) {
     return { ...base, shape: 'process-image', pid: args[4], bodySha256: DARWIN_IMAGE_SHA256 };
   }
-  if (cmd === '/bin/ps' && args.length === 4 && args[0] === '-p' && kernelPid(args[1]) && args[2] === '-o' && args[3] === 'ppid=') {
+  if (
+    cmd === '/bin/ps' &&
+    args.length === 4 &&
+    args[0] === '-p' &&
+    kernelPid(args[1]) &&
+    args[2] === '-o' &&
+    args[3] === 'ppid='
+  ) {
     return { ...base, shape: 'process-parent', pid: args[1] };
   }
-  if (cmd === '/bin/ps' && args.length === 6 && args[0] === '-p' && kernelPid(args[1]) && args[2] === '-o' && args[3] === 'stat='
-    && args[4] === '-o' && args[5] === 'lstart=') return { ...base, shape: 'process-lifetime', pid: args[1] };
-  if (cmd === '/usr/sbin/lsof' && args.length === 4 && args[0] === '-b' && args[1] === '-p' && kernelPid(args[2])
-    && args[3] === '-FpiD') return { ...base, shape: 'process-files', pid: args[2] };
+  if (
+    cmd === '/bin/ps' &&
+    args.length === 6 &&
+    args[0] === '-p' &&
+    kernelPid(args[1]) &&
+    args[2] === '-o' &&
+    args[3] === 'stat=' &&
+    args[4] === '-o' &&
+    args[5] === 'lstart='
+  )
+    return { ...base, shape: 'process-lifetime', pid: args[1] };
+  if (
+    cmd === '/usr/sbin/lsof' &&
+    args.length === 4 &&
+    args[0] === '-b' &&
+    args[1] === '-p' &&
+    kernelPid(args[2]) &&
+    args[3] === '-FpiD'
+  )
+    return { ...base, shape: 'process-files', pid: args[2] };
   return null;
 }
 
@@ -166,15 +238,24 @@ function trace(cmd: string, args: readonly string[], options: { env?: NodeJS.Pro
   if (!file) return;
   const env = options.env ?? process.env;
   try {
-    const resolved = wouldResolve(String(cmd), env), metadata = kernelReadMetadata(cmd, args, resolved);
+    const resolved = wouldResolve(String(cmd), env),
+      metadata = kernelReadMetadata(cmd, args, resolved);
     appendFileSync(file, `${cmd}\t${resolved ?? '(unresolved)'}${metadata ? `\t${JSON.stringify(metadata)}` : ''}\n`);
   } catch {
     // No trace file, or it went with the run directory — tracing is never a refusal.
   }
 }
 
-export function run(cmd: string, args: readonly string[] | undefined, options: SpawnSyncOptionsWithStringEncoding): SpawnSyncReturns<string> | AsyncRunResult<string>;
-export function run(cmd: string, args?: readonly string[], options?: SpawnSyncOptions): SpawnSyncReturns<string | Buffer> | AsyncRunResult<string>;
+export function run(
+  cmd: string,
+  args: readonly string[] | undefined,
+  options: SpawnSyncOptionsWithStringEncoding,
+): SpawnSyncReturns<string> | AsyncRunResult<string>;
+export function run(
+  cmd: string,
+  args?: readonly string[],
+  options?: SpawnSyncOptions,
+): SpawnSyncReturns<string | Buffer> | AsyncRunResult<string>;
 export function run(cmd: string, args: readonly string[] = [], options: SpawnSyncOptions = {}) {
   trace(cmd, args, options);
   const plan = planRun(cmd, args, { env: options.env ?? process.env });
@@ -190,16 +271,27 @@ export function run(cmd: string, args: readonly string[] = [], options: SpawnSyn
 
 // The awaited twin of `run`, refusing Windows batch wrappers whose descendants cannot be
 // cancelled by killing the wrapper. Native binaries keep the plan and output ceiling.
-export function runAsync(cmd: string, args: readonly string[] | undefined, options: AsyncRunOptions & { encoding: BufferEncoding }): Promise<AsyncRunResult<string>>;
+export function runAsync(
+  cmd: string,
+  args: readonly string[] | undefined,
+  options: AsyncRunOptions & { encoding: BufferEncoding },
+): Promise<AsyncRunResult<string>>;
 export function runAsync(cmd: string, args?: readonly string[], options?: AsyncRunOptions): Promise<AsyncRunResult>;
-export function runAsync(cmd: string, args: readonly string[] = [], options: AsyncRunOptions = {}): Promise<AsyncRunResult> {
+export function runAsync(
+  cmd: string,
+  args: readonly string[] = [],
+  options: AsyncRunOptions = {},
+): Promise<AsyncRunResult> {
   trace(cmd, args, options);
   const plan = planRun(cmd, args, { env: options.env ?? process.env });
   if (!plan.ok) return Promise.resolve(failure(plan));
-  if (plan.verbatim) return Promise.resolve(failure({
-    code: 'ERR_ASYNC_BATCH',
-    message: `${cmd}: cancellable execution of a Windows command file is unsupported; use a native binary (.exe).`,
-  }));
+  if (plan.verbatim)
+    return Promise.resolve(
+      failure({
+        code: 'ERR_ASYNC_BATCH',
+        message: `${cmd}: cancellable execution of a Windows command file is unsupported; use a native binary (.exe).`,
+      }),
+    );
   const { timeoutMs = PROC_TIMEOUT_MS, ...rest } = options;
   return new Promise((resolve) => {
     const child = spawn(plan.file, plan.args, {
@@ -224,12 +316,15 @@ export function runAsync(cmd: string, args: readonly string[] = [], options: Asy
         }
       });
     }
-    const timer = setTimeout(() => {
-      error = Object.assign(new Error(`${cmd}: timed out after ${timeoutMs} ms`), { code: 'ETIMEDOUT' });
-      child.kill('SIGKILL');
-      child.stdout?.destroy();
-      child.stderr?.destroy();
-    }, Math.max(0, timeoutMs));
+    const timer = setTimeout(
+      () => {
+        error = Object.assign(new Error(`${cmd}: timed out after ${timeoutMs} ms`), { code: 'ETIMEDOUT' });
+        child.kill('SIGKILL');
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      },
+      Math.max(0, timeoutMs),
+    );
     const settle = (status: number | null, signal: NodeJS.Signals | null) => {
       if (settled) return;
       settled = true;
@@ -238,10 +333,14 @@ export function runAsync(cmd: string, args: readonly string[] = [], options: Asy
         const bytes = Buffer.concat(out[name]);
         return rest.encoding && rest.encoding !== 'buffer' ? bytes.toString(rest.encoding) : bytes;
       };
-      const stdout = decode('stdout'), stderr = decode('stderr');
+      const stdout = decode('stdout'),
+        stderr = decode('stderr');
       resolve({ error, status, signal, stdout, stderr, pid: child.pid, output: [null, stdout, stderr] });
     };
-    child.on('error', (e) => { error = e; settle(null, null); });
+    child.on('error', (e) => {
+      error = e;
+      settle(null, null);
+    });
     child.on('close', (status, signal) => settle(status, signal));
   });
 }

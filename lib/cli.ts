@@ -6,9 +6,7 @@ import path from 'node:path';
 import { openEngine, GateError, PromptobusError, registryOf, routedCatalogRoles } from '../dist/index.js';
 import { HostResolveError } from '../dist/host.js';
 import { fail } from './util.js';
-import {
-  KNOCK_TEXT_MAX, PRUNE_DEFAULT_DAYS, TEAMLEAD_HARNESSES, harnessName,
-} from './contract.js';
+import { KNOCK_TEXT_MAX, PRUNE_DEFAULT_DAYS, TEAMLEAD_HARNESSES, harnessName } from './contract.js';
 import { LEASE_WAIT_SEC } from './lease.js';
 import { bindHarnessBins, bindHarnessHomes } from './harness-home.js';
 import { resolveSessionIdentity } from './drivers.js';
@@ -21,18 +19,66 @@ import type { PromptobusHost } from '../dist/index.js';
 import type { GuardInput } from './guard.js';
 import type { ServiceHostFactory } from './service.js';
 
-interface CommandOutput { write?(chunk: string): unknown }
+interface CommandOutput {
+  write?(chunk: string): unknown;
+}
 type CliHost = Pick<PromptobusHost, 'kind' | 'commandName' | 'version'>;
-interface RunOptions { host?: CliHost | null; cwd?: string; env?: NodeJS.ProcessEnv; input?: GuardInput; output?: CommandOutput; createHost?: ServiceHostFactory }
+interface RunOptions {
+  host?: CliHost | null;
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  input?: GuardInput;
+  output?: CommandOutput;
+  createHost?: ServiceHostFactory;
+}
 
 // The command vocabulary, exported so a host's passthrough and refusal read it rather than a copy.
 export const COMMANDS = Object.freeze([
-  'lead', 'spawn', 'step', 'review', 'report', 'models', 'status', 'digest', 'observe', 'send', 'ask', 'link', 'unlink',
-  'message-order', 'done', 'abandon', 'stop', 'sweep', 'dismiss', 'history', 'guard', 'warden', 'service', 'mcp', 'install', 'uninstall', 'lease', 'stats',
+  'lead',
+  'spawn',
+  'step',
+  'review',
+  'report',
+  'models',
+  'status',
+  'digest',
+  'observe',
+  'send',
+  'ask',
+  'link',
+  'unlink',
+  'message-order',
+  'done',
+  'abandon',
+  'stop',
+  'sweep',
+  'dismiss',
+  'history',
+  'guard',
+  'warden',
+  'service',
+  'mcp',
+  'install',
+  'uninstall',
+  'lease',
+  'stats',
 ]);
 // `send` and `ask` are not store commands on purpose: each resolves its own home and primes the store
 // after the resolve, so priming the host's here would open a second one for nothing.
-const STORE_COMMANDS = new Set(['spawn', 'step', 'review', 'report', 'status', 'digest', 'done', 'abandon', 'stop', 'sweep', 'dismiss', 'history']);
+const STORE_COMMANDS = new Set([
+  'spawn',
+  'step',
+  'review',
+  'report',
+  'status',
+  'digest',
+  'done',
+  'abandon',
+  'stop',
+  'sweep',
+  'dismiss',
+  'history',
+]);
 
 export function helpText(host: Pick<PromptobusHost, 'commandName'>) {
   const cmd = host.commandName;
@@ -275,13 +321,20 @@ Participant launch options: --context-purpose technical|user-facing|author-voice
 `;
 }
 
-function parse<const O extends ParseArgsOptionsConfig = {}>(name: string, args: string[], { options = {} as O, positionals = 0 }: { options?: O; positionals?: number } = {}) {
-  const known = Object.keys(options).map((f) => `--${f}`).join(', ');
+function parse<const O extends ParseArgsOptionsConfig = {}>(
+  name: string,
+  args: string[],
+  { options = {} as O, positionals = 0 }: { options?: O; positionals?: number } = {},
+) {
+  const known = Object.keys(options)
+    .map((f) => `--${f}`)
+    .join(', ');
   try {
     const parsed = parseArgs({ args, options, allowPositionals: true });
     if (parsed.positionals.length > positionals) {
-      const limit = ['takes no arguments', 'takes at most one argument', 'takes at most two arguments'][positionals]
-        ?? `takes at most ${positionals} arguments`;
+      const limit =
+        ['takes no arguments', 'takes at most one argument', 'takes at most two arguments'][positionals] ??
+        `takes at most ${positionals} arguments`;
       fail(`${name}: extra argument "${parsed.positionals[positionals]}" — the command ${limit}`);
     }
     return parsed;
@@ -297,7 +350,10 @@ function writeLine(stream: CommandOutput, text: string) {
   else console.log(text);
 }
 
-export async function runPromptobus(argv: readonly string[] | null | undefined, { host: suppliedHost, cwd, env, input, output, createHost }: RunOptions = {}) {
+export async function runPromptobus(
+  argv: readonly string[] | null | undefined,
+  { host: suppliedHost, cwd, env, input, output, createHost }: RunOptions = {},
+) {
   const host = suppliedHost as PromptobusHost | null | undefined;
   if (!host || typeof host.commandName !== 'string') {
     throw new TypeError('runPromptobus: host is required');
@@ -334,13 +390,17 @@ export async function runPromptobus(argv: readonly string[] | null | undefined, 
         return 0;
       case 'mcp': {
         parse(at('mcp'), rest);
-        await (await import('./server.js')).serve({ host, env, cwd, input, output: output as { write(chunk: string): unknown } });
+        await (
+          await import('./server.js')
+        ).serve({ host, env, cwd, input, output: output as { write(chunk: string): unknown } });
         return 0;
       }
       case 'service': {
         const [operation, ...flags] = rest;
         if (operation === 'close-task') {
-          const { values } = parse(at('service close-task'), flags, { options: { task: { type: 'string' }, json: { type: 'boolean' } } });
+          const { values } = parse(at('service close-task'), flags, {
+            options: { task: { type: 'string' }, json: { type: 'boolean' } },
+          });
           if (!values.task) throw new GateError('service close-task requires --task');
           const result = await (await import('./service-client.js')).closeServiceTask(host, values.task, { cwd, env });
           writeLine(output, values.json ? JSON.stringify(result) : JSON.stringify(result, null, 2));
@@ -348,85 +408,177 @@ export async function runPromptobus(argv: readonly string[] | null | undefined, 
         }
         if (operation === 'exec-plan') {
           const separator = flags.indexOf('--');
-          if (separator < 0 || !flags[separator + 1]) throw new GateError('service exec-plan requires -- before the native command');
-          const { values } = parse(at('service exec-plan'), flags.slice(0, separator), { options: {
-            profile: { type: 'string' }, 'service-home': { type: 'string' }, 'dry-run': { type: 'boolean' }, 'launcher-pid': { type: 'string' },
-          } });
+          if (separator < 0 || !flags[separator + 1])
+            throw new GateError('service exec-plan requires -- before the native command');
+          const { values } = parse(at('service exec-plan'), flags.slice(0, separator), {
+            options: {
+              profile: { type: 'string' },
+              'service-home': { type: 'string' },
+              'dry-run': { type: 'boolean' },
+              'launcher-pid': { type: 'string' },
+            },
+          });
           if (!values.profile) throw new GateError('service exec-plan requires an approved --profile');
-          if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(values.profile)) throw new GateError('Root profile requires a scoped ID');
+          if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(values.profile))
+            throw new GateError('Root profile requires a scoped ID');
           const launchEnv = values['service-home'] ? { ...env, PROMPTOBUS_SERVICE_HOME: values['service-home'] } : env;
           const { readPrivate, servicePaths } = await import('./service-state.js');
-          const profile = readPrivate(path.join(servicePaths(host, launchEnv).directory, `root-profile-${values.profile}.json`));
-          const standalone = profile && typeof profile === 'object' && 'mode' in profile && profile.mode === 'standalone';
+          const profile = readPrivate(
+            path.join(servicePaths(host, launchEnv).directory, `root-profile-${values.profile}.json`),
+          );
+          const standalone =
+            profile && typeof profile === 'object' && 'mode' in profile && profile.mode === 'standalone';
           const command = { file: flags[separator + 1]!, args: flags.slice(separator + 2) };
-          const result = standalone ? await (await import('./standalone-root.js')).standaloneRootExecPlan(host, values.profile, command,
-            { env: launchEnv, dryRun: values['dry-run'], launcherPid: Number(values['launcher-pid']), cwd })
-            : await (await import('./root-launch.js')).codexRootExecPlan(host, values.profile, command, { env: launchEnv, dryRun: values['dry-run'] });
+          const result = standalone
+            ? await (
+                await import('./standalone-root.js')
+              ).standaloneRootExecPlan(host, values.profile, command, {
+                env: launchEnv,
+                dryRun: values['dry-run'],
+                launcherPid: Number(values['launcher-pid']),
+                cwd,
+              })
+            : await (
+                await import('./root-launch.js')
+              ).codexRootExecPlan(host, values.profile, command, { env: launchEnv, dryRun: values['dry-run'] });
           writeLine(output, typeof result === 'string' ? result : JSON.stringify(result));
           return 0;
         }
         if (operation === 'profile') {
-          const { values } = parse(at('service profile'), flags, { options: {
-            id: { type: 'string' }, 'native-store': { type: 'string' }, standalone: { type: 'boolean' },
-            harness: { type: 'string' }, executable: { type: 'string' },
-          } });
-          if (!values.id || !values['native-store']) throw new GateError('service profile requires --id and --native-store');
+          const { values } = parse(at('service profile'), flags, {
+            options: {
+              id: { type: 'string' },
+              'native-store': { type: 'string' },
+              standalone: { type: 'boolean' },
+              harness: { type: 'string' },
+              executable: { type: 'string' },
+            },
+          });
+          if (!values.id || !values['native-store'])
+            throw new GateError('service profile requires --id and --native-store');
           if (values.standalone && (!values.executable || !['codex', 'claude'].includes(values.harness ?? ''))) {
-            throw new GateError('Standalone profile requires --harness codex|claude and an absolute --executable; other native chains are not implemented');
+            throw new GateError(
+              'Standalone profile requires --harness codex|claude and an absolute --executable; other native chains are not implemented',
+            );
           }
-          if (!values.standalone && (values.harness || values.executable)) throw new GateError('--harness and --executable require --standalone');
-          const result = values.standalone ? await (await import('./standalone-root.js')).approveStandaloneRootProfile(host,
-            { id: values.id, harness: values.harness as 'codex' | 'claude', nativeStore: values['native-store'], executable: values.executable! }, env)
-            : await (await import('./root-launch.js')).approveCodexRootProfile(host, { id: values.id, nativeStore: values['native-store'] }, env);
+          if (!values.standalone && (values.harness || values.executable))
+            throw new GateError('--harness and --executable require --standalone');
+          const result = values.standalone
+            ? await (
+                await import('./standalone-root.js')
+              ).approveStandaloneRootProfile(
+                host,
+                {
+                  id: values.id,
+                  harness: values.harness as 'codex' | 'claude',
+                  nativeStore: values['native-store'],
+                  executable: values.executable!,
+                },
+                env,
+              )
+            : await (
+                await import('./root-launch.js')
+              ).approveCodexRootProfile(host, { id: values.id, nativeStore: values['native-store'] }, env);
           writeLine(output, JSON.stringify(result));
           return 0;
         }
         if (operation === 'preflight') {
-          const { values } = parse(at('service preflight'), flags, { options: {
-            standalone: { type: 'boolean' }, profile: { type: 'string' }, 'native-id': { type: 'string' }, 'service-home': { type: 'string' },
-          } });
-          if (!values.standalone || !values.profile || !values['native-id']) throw new GateError('service preflight requires --standalone, --profile and --native-id');
-          const helperEnv = { ...env, ...(values['service-home'] ? { PROMPTOBUS_SERVICE_HOME: values['service-home'] } : {}) };
-          writeLine(output, JSON.stringify(await (await import('./standalone-root.js')).preflightStandaloneRoot(host, values.profile, values['native-id'], helperEnv)));
+          const { values } = parse(at('service preflight'), flags, {
+            options: {
+              standalone: { type: 'boolean' },
+              profile: { type: 'string' },
+              'native-id': { type: 'string' },
+              'service-home': { type: 'string' },
+            },
+          });
+          if (!values.standalone || !values.profile || !values['native-id'])
+            throw new GateError('service preflight requires --standalone, --profile and --native-id');
+          const helperEnv = {
+            ...env,
+            ...(values['service-home'] ? { PROMPTOBUS_SERVICE_HOME: values['service-home'] } : {}),
+          };
+          writeLine(
+            output,
+            JSON.stringify(
+              await (
+                await import('./standalone-root.js')
+              ).preflightStandaloneRoot(host, values.profile, values['native-id'], helperEnv),
+            ),
+          );
           return 0;
         }
         if (operation === 'headers') {
-          const { values } = parse(at('service headers'), flags, { options: { profile: { type: 'string' }, 'client-file': { type: 'string' }, 'service-home': { type: 'string' }, standalone: { type: 'boolean' } } });
-          if ((!values.profile && !values['client-file']) || (values['client-file'] && (values.profile || values.standalone))) {
+          const { values } = parse(at('service headers'), flags, {
+            options: {
+              profile: { type: 'string' },
+              'client-file': { type: 'string' },
+              'service-home': { type: 'string' },
+              standalone: { type: 'boolean' },
+            },
+          });
+          if (
+            (!values.profile && !values['client-file']) ||
+            (values['client-file'] && (values.profile || values.standalone))
+          ) {
             throw new GateError('service headers requires either --profile or --client-file');
           }
           const helperEnv = values['service-home'] ? { ...env, PROMPTOBUS_SERVICE_HOME: values['service-home'] } : env;
-          const headers = values['client-file'] ? (await import('./service-launch.js')).managedServiceHeaders(host, values['client-file'], { env: helperEnv })
-            : values.standalone ? await (await import('./standalone-root.js')).standaloneRootHeaders(host, values.profile!, helperEnv)
-            : await (await import('./root-launch.js')).codexRootHeaders(host, values.profile!, helperEnv);
+          const headers = values['client-file']
+            ? (await import('./service-launch.js')).managedServiceHeaders(host, values['client-file'], {
+                env: helperEnv,
+              })
+            : values.standalone
+              ? await (await import('./standalone-root.js')).standaloneRootHeaders(host, values.profile!, helperEnv)
+              : await (await import('./root-launch.js')).codexRootHeaders(host, values.profile!, helperEnv);
           writeLine(output, JSON.stringify(headers));
           return 0;
         }
-        if (!['ensure', 'run', 'status', 'stop'].includes(operation ?? '')) throw new GateError('service requires ensure, run, status, stop, close-task, profile, headers, exec-plan or preflight');
+        if (!['ensure', 'run', 'status', 'stop'].includes(operation ?? ''))
+          throw new GateError(
+            'service requires ensure, run, status, stop, close-task, profile, headers, exec-plan or preflight',
+          );
         const { values } = parse(at(`service ${operation}`), flags, { options: { json: { type: 'boolean' } } });
         if (operation === 'run') {
-          if (!createHost) throw new GateError('Shared service requires the consumer-owned createHost({cwd, env}) option');
+          if (!createHost)
+            throw new GateError('Shared service requires the consumer-owned createHost({cwd, env}) option');
           await (await import('./service.js')).runWorkspaceService({ host, createHost, env });
           return 0;
         }
         const client = await import('./service-client.js');
-        const result = operation === 'ensure' ? await client.ensureWorkspaceService(host, { cwd, env })
-          : operation === 'status' ? await client.workspaceServiceStatus(host, { env }) : await client.stopWorkspaceService(host, { env });
+        const result =
+          operation === 'ensure'
+            ? await client.ensureWorkspaceService(host, { cwd, env })
+            : operation === 'status'
+              ? await client.workspaceServiceStatus(host, { env })
+              : await client.stopWorkspaceService(host, { env });
         writeLine(output, values.json ? JSON.stringify(result) : JSON.stringify(result, null, 2));
         return 0;
       }
       case 'lead': {
-        const { values } = parse(at('lead'), rest, { options: {
-          ...CONTEXT_FLAGS,
-          brief: { type: 'string' }, task: { type: 'string' }, title: { type: 'string' },
-          resume: { type: 'boolean' },
-          harness: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' },
-          'permission-mode': { type: 'string' }, strategy: { type: 'string' },
-          'allow-payg': { type: 'boolean' }, refresh: { type: 'boolean' }, 'dry-run': { type: 'boolean' },
-        } });
-        await (await import('./lead.js')).lead(host, {
+        const { values } = parse(at('lead'), rest, {
+          options: {
+            ...CONTEXT_FLAGS,
+            brief: { type: 'string' },
+            task: { type: 'string' },
+            title: { type: 'string' },
+            resume: { type: 'boolean' },
+            harness: { type: 'string' },
+            model: { type: 'string' },
+            effort: { type: 'string' },
+            'permission-mode': { type: 'string' },
+            strategy: { type: 'string' },
+            'allow-payg': { type: 'boolean' },
+            refresh: { type: 'boolean' },
+            'dry-run': { type: 'boolean' },
+          },
+        });
+        await (
+          await import('./lead.js')
+        ).lead(host, {
           ...contextCliOptions(values, cwd),
-          ...values, permissionMode: values['permission-mode'], allowPayg: values['allow-payg'],
+          ...values,
+          permissionMode: values['permission-mode'],
+          allowPayg: values['allow-payg'],
           dryRun: values['dry-run'],
         });
         return 0;
@@ -438,11 +590,31 @@ export async function runPromptobus(argv: readonly string[] | null | undefined, 
       }
       case 'guard': {
         const { values } = parse(at('guard'), rest, {
-          options: { role: { type: 'string' }, task: { type: 'string' }, home: { type: 'string' }, 'root-profile': { type: 'string' },
-            'standalone-profile': { type: 'string' }, 'service-home': { type: 'string' }, 'client-file': { type: 'string' } },
+          options: {
+            role: { type: 'string' },
+            task: { type: 'string' },
+            home: { type: 'string' },
+            'root-profile': { type: 'string' },
+            'standalone-profile': { type: 'string' },
+            'service-home': { type: 'string' },
+            'client-file': { type: 'string' },
+          },
         });
-        await (await import('./guard.js')).guard({ ...values, rootProfile: values['root-profile'], standaloneProfile: values['standalone-profile'],
-          serviceHome: values['service-home'], clientFile: values['client-file'], host }, env, cwd, input);
+        await (
+          await import('./guard.js')
+        ).guard(
+          {
+            ...values,
+            rootProfile: values['root-profile'],
+            standaloneProfile: values['standalone-profile'],
+            serviceHome: values['service-home'],
+            clientFile: values['client-file'],
+            host,
+          },
+          env,
+          cwd,
+          input,
+        );
         return 0;
       }
       case 'review': {
@@ -465,7 +637,9 @@ export async function runPromptobus(argv: readonly string[] | null | undefined, 
           },
           positionals: 1,
         });
-        await (await import('./review.js')).review(host, {
+        await (
+          await import('./review.js')
+        ).review(host, {
           ...contextCliOptions(values, cwd),
           target: positionals[0],
           base: values.base,
@@ -502,13 +676,23 @@ export async function runPromptobus(argv: readonly string[] | null | undefined, 
           },
           positionals: 2,
         });
-        await (await import('./review.js')).step(host, {
+        await (
+          await import('./review.js')
+        ).step(host, {
           ...contextCliOptions(values, cwd),
-          stepName: positionals[0], target: positionals[1],
-          base: values.base, task: values.task, brief: values.brief,
-          model: values.model, effort: values.effort, permissionMode: values['permission-mode'],
-          harness: values.harness, strategy: values.strategy, allowPayg: values['allow-payg'],
-          refresh: values.refresh, dryRun: values['dry-run'],
+          stepName: positionals[0],
+          target: positionals[1],
+          base: values.base,
+          task: values.task,
+          brief: values.brief,
+          model: values.model,
+          effort: values.effort,
+          permissionMode: values['permission-mode'],
+          harness: values.harness,
+          strategy: values.strategy,
+          allowPayg: values['allow-payg'],
+          refresh: values.refresh,
+          dryRun: values['dry-run'],
         });
         return 0;
       }
@@ -530,7 +714,9 @@ export async function runPromptobus(argv: readonly string[] | null | undefined, 
         });
         // `return await`, not a bare `return`: the refusal must land in the catch
         // below, which turns a routing code into one line instead of a stack.
-        return await (await import('./models.js')).models(host, {
+        return await (
+          await import('./models.js')
+        ).models(host, {
           // The flag defaults live with the command, not here: `models` is not the
           // only caller of the routing gate, and a default spelled twice drifts.
           ...(values.strategy === undefined ? {} : { strategy: values.strategy }),
@@ -557,19 +743,41 @@ export async function runPromptobus(argv: readonly string[] | null | undefined, 
         if (values.task) {
           const { readTask, addressOf } = await import('./store.js');
           try {
-            for (const p of readTask(host.promptobusHome(), values.task).participants) names.set(taskHash(p.id), addressOf(p));
+            for (const p of readTask(host.promptobusHome(), values.task).participants)
+              names.set(taskHash(p.id), addressOf(p));
           } catch {
             // Journals may have been pruned; opaque participant keys remain readable.
           }
         }
-        writeLine(output, 'task\tparticipant\tgeneration\trole\tharness\tmodel\twall-seconds\tinput\tcache-read\tcache-write\toutput\tmessages\treviews\tquestions\tresults\treason');
+        writeLine(
+          output,
+          'task\tparticipant\tgeneration\trole\tharness\tmodel\twall-seconds\tinput\tcache-read\tcache-write\toutput\tmessages\treviews\tquestions\tresults\treason',
+        );
         for (const row of stats?.participants ?? []) {
-          const cells = [row.task, names.get(row.participant) ?? row.participant, row.generation,
-            row.role, row.harness, row.model, row.durationSec,
-            row.tokens?.input, row.tokens?.cacheRead, row.tokens?.cacheWrite, row.tokens?.output,
-            row.turns, row.reviewRounds, row.questions, row.resultCount,
-            row.tokens ? row.tokens.reason : 'legacy_record_without_token_usage'];
-          writeLine(output, cells.map((cell) => cell === null || cell === undefined ? '?' : String(cell).replace(/[\t\r\n]/g, ' ')).join('\t'));
+          const cells = [
+            row.task,
+            names.get(row.participant) ?? row.participant,
+            row.generation,
+            row.role,
+            row.harness,
+            row.model,
+            row.durationSec,
+            row.tokens?.input,
+            row.tokens?.cacheRead,
+            row.tokens?.cacheWrite,
+            row.tokens?.output,
+            row.turns,
+            row.reviewRounds,
+            row.questions,
+            row.resultCount,
+            row.tokens ? row.tokens.reason : 'legacy_record_without_token_usage',
+          ];
+          writeLine(
+            output,
+            cells
+              .map((cell) => (cell === null || cell === undefined ? '?' : String(cell).replace(/[\t\r\n]/g, ' ')))
+              .join('\t'),
+          );
         }
         return 0;
       }
@@ -590,7 +798,9 @@ export async function runPromptobus(argv: readonly string[] | null | undefined, 
       case 'unlink': {
         const { positionals } = parse(at(cmd), rest, { positionals: 2 });
         return (await import('./link.js')).link(host, positionals[0], positionals[1], {
-          unlink: cmd === 'unlink', cwd, env,
+          unlink: cmd === 'unlink',
+          cwd,
+          env,
         });
       }
       case 'ask': {
@@ -598,31 +808,54 @@ export async function runPromptobus(argv: readonly string[] | null | undefined, 
           options: { task: { type: 'string' }, to: { type: 'string' }, answers: { type: 'boolean' } },
           positionals: 1,
         });
-        return await (await import('./send.js')).ask(host, {
-          task: values.task, to: values.to, answers: values.answers, body: positionals[0],
-        }, { cwd, env });
+        return await (
+          await import('./send.js')
+        ).ask(
+          host,
+          {
+            task: values.task,
+            to: values.to,
+            answers: values.answers,
+            body: positionals[0],
+          },
+          { cwd, env },
+        );
       }
       case 'report': {
         const { values } = parse(at('report'), rest, {
           options: {
             ...CONTEXT_FLAGS,
-            task: { type: 'string' }, question: { type: 'string' }, strategy: { type: 'string' },
-            harness: { type: 'string' }, model: { type: 'string' },
-            effort: { type: 'string' }, 'permission-mode': { type: 'string' },
-            'allow-payg': { type: 'boolean' }, refresh: { type: 'boolean' },
+            task: { type: 'string' },
+            question: { type: 'string' },
+            strategy: { type: 'string' },
+            harness: { type: 'string' },
+            model: { type: 'string' },
+            effort: { type: 'string' },
+            'permission-mode': { type: 'string' },
+            'allow-payg': { type: 'boolean' },
+            refresh: { type: 'boolean' },
             'dry-run': { type: 'boolean' },
           },
         });
         if (values.question !== undefined) {
           const incompatible = Object.keys(values).filter((key) => !['task', 'question'].includes(key));
-          if (incompatible.length) throw new GateError(`report --question cannot use launch options: ${incompatible.map((key) => `--${key}`).join(', ')}`);
-          await (await import('./report.js')).reportQuestion(host, { task: values.task, question: values.question }, { cwd, env });
+          if (incompatible.length)
+            throw new GateError(
+              `report --question cannot use launch options: ${incompatible.map((key) => `--${key}`).join(', ')}`,
+            );
+          await (
+            await import('./report.js')
+          ).reportQuestion(host, { task: values.task, question: values.question }, { cwd, env });
           return 0;
         }
-        await (await import('./report.js')).report(host, {
+        await (
+          await import('./report.js')
+        ).report(host, {
           ...contextCliOptions(values, cwd),
-          ...values, permissionMode: values['permission-mode'],
-          allowPayg: values['allow-payg'], dryRun: values['dry-run'],
+          ...values,
+          permissionMode: values['permission-mode'],
+          allowPayg: values['allow-payg'],
+          dryRun: values['dry-run'],
         });
         return 0;
       }
@@ -660,7 +893,11 @@ export async function runPromptobus(argv: readonly string[] | null | undefined, 
       case 'message-order': {
         if (rest[0] !== 'rebuild') throw new GateError(`${at('message-order')} requires rebuild`);
         parse(at('message-order rebuild'), rest.slice(1));
-        const engine = openEngine({ home: host.promptobusHome(), recover: false, policy: () => ({ deny: true, reason: 'ordering maintenance only' }) });
+        const engine = openEngine({
+          home: host.promptobusHome(),
+          recover: false,
+          policy: () => ({ deny: true, reason: 'ordering maintenance only' }),
+        });
         writeLine(output, JSON.stringify(engine.rebuildMessageOrder()));
         return 0;
       }
@@ -699,7 +936,9 @@ export async function runPromptobus(argv: readonly string[] | null | undefined, 
             teamlead: { type: 'boolean' },
           },
         });
-        await (await import('./spawn.js')).spawn(host, {
+        await (
+          await import('./spawn.js')
+        ).spawn(host, {
           ...contextCliOptions(values, cwd),
           ...values,
           dryRun: values['dry-run'],
@@ -712,7 +951,12 @@ export async function runPromptobus(argv: readonly string[] | null | undefined, 
       }
       case 'lease': {
         const { values, positionals } = parse(at('lease'), rest, {
-          options: { as: { type: 'string' }, task: { type: 'string' }, key: { type: 'string' }, wait: { type: 'string' } },
+          options: {
+            as: { type: 'string' },
+            task: { type: 'string' },
+            key: { type: 'string' },
+            wait: { type: 'string' },
+          },
           positionals: Infinity,
         });
         return await (await import('./lease.js')).lease(host, { ...values, command: positionals, env, cwd });
@@ -793,12 +1037,13 @@ export async function runPromptobus(argv: readonly string[] | null | undefined, 
         fail(`${host.commandName}: unknown command "${cmd ?? ''}" — ${COMMANDS.join(', ')}`);
     }
   } catch (e) {
-    const expected = (e as { status?: unknown } | null | undefined)?.status !== undefined
-      || e instanceof GateError
+    const expected =
+      (e as { status?: unknown } | null | undefined)?.status !== undefined ||
+      e instanceof GateError ||
       // A routing refusal is a `PromptobusError`: its message is the whole diagnosis, and
       // a stack under it would bury the part a person reads.
-      || e instanceof PromptobusError
-      || e instanceof HostResolveError;
+      e instanceof PromptobusError ||
+      e instanceof HostResolveError;
     if (!expected && (e as Error | null | undefined)?.stack) console.error((e as Error).stack);
     fail((e as Error).message ?? String(e));
   }

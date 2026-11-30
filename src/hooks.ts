@@ -14,9 +14,7 @@ export const GUARD_HOOK_EVENT = 'Stop';
 export const GUARD_START_EVENT = 'SessionStart';
 
 function quoteFlag(value: string, platform: string): string {
-  return platform === 'win32'
-    ? `"${String(value).replace(/"/g, '""')}"`
-    : shellQuote(value);
+  return platform === 'win32' ? `"${String(value).replace(/"/g, '""')}"` : shellQuote(value);
 }
 
 export interface GuardIdentity {
@@ -41,19 +39,23 @@ export function managedGuardHookCommand(
   return renderGuardCommand(host.nodePath(), host.busArgv(['guard']), identity, platform);
 }
 
-function renderGuardCommand(nodePath: string, argv: string[], identity: GuardIdentity | null, platform: string): string {
+function renderGuardCommand(
+  nodePath: string,
+  argv: string[],
+  identity: GuardIdentity | null,
+  platform: string,
+): string {
   const identityFlags = identity
     ? [
-      '--role', quoteFlag(identity.address, platform),
-      '--task', quoteFlag(identity.taskId, platform),
-      '--home', quoteFlag(identity.home, platform),
-    ]
+        '--role',
+        quoteFlag(identity.address, platform),
+        '--task',
+        quoteFlag(identity.taskId, platform),
+        '--home',
+        quoteFlag(identity.home, platform),
+      ]
     : [];
-  return [
-    `"${nodePath}"`,
-    ...argv.map((arg, index) => index === 0 ? `"${arg}"` : arg),
-    ...identityFlags,
-  ].join(' ');
+  return [`"${nodePath}"`, ...argv.map((arg, index) => (index === 0 ? `"${arg}"` : arg)), ...identityFlags].join(' ');
 }
 
 export function guardHookSettings(

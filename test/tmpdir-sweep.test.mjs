@@ -20,7 +20,14 @@
 // sweep calls are checked against source, so removing one cannot make this
 // fixture file paint green while the production cleanup disappears.
 import {
-  chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import net from 'node:net';
@@ -34,7 +41,12 @@ import { listenTestSocket, makeSandbox, makeSockDir } from './sandbox.mjs';
 import { SOCK_PREFIXES } from './sock-prefixes.mjs';
 import { SUITE_PREFIXES, sweepTestSandboxes, sweepTestSockets } from './tmpdir-sweep.mjs';
 import {
-  KEEP_RUNS, RUN_OWNER_FILE, runOwnerIsLive, socketDirIsLive, sweepPreviousRuns, sweptLine,
+  KEEP_RUNS,
+  RUN_OWNER_FILE,
+  runOwnerIsLive,
+  socketDirIsLive,
+  sweepPreviousRuns,
+  sweptLine,
 } from '../scripts/canary-runs.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -63,8 +75,14 @@ const listOf = (dir) => readdirSync(dir).sort();
 // from the same number it checks passes at any value of it.
 const GATES_PREFIX = 'promptobus-release-gates-';
 const TMP = makeSandbox('promptobus-sweep-tmp-');
-for (const [name, age] of [['keep-2h', 2 * HOUR], ['keep-3h', 3 * HOUR], ['keep-4h', 4 * HOUR],
-  ['gone-5h', 5 * HOUR], ['gone-3d', 3 * DAY]]) plant(TMP, `${GATES_PREFIX}${name}`, age);
+for (const [name, age] of [
+  ['keep-2h', 2 * HOUR],
+  ['keep-3h', 3 * HOUR],
+  ['keep-4h', 4 * HOUR],
+  ['gone-5h', 5 * HOUR],
+  ['gone-3d', 3 * DAY],
+])
+  plant(TMP, `${GATES_PREFIX}${name}`, age);
 // Current gates-run directory: by mtime it is the newest, but the
 // sweep does not count it at all.
 const CURRENT = plant(TMP, `${GATES_PREFIX}current`, 0);
@@ -74,20 +92,36 @@ const CANARY = plant(TMP, 'promptobus-canary-abc123', 3 * DAY);
 
 const sweptGates = sweepPreviousRuns(TMP, { prefix: GATES_PREFIX, current: CURRENT });
 
-check(`: the gates sweep keeps ${KEEP_RUNS} newest run directories and its own current`,
-  listOf(TMP).join(',') === ['promptobus-canary-abc123', `${GATES_PREFIX}current`,
-    `${GATES_PREFIX}keep-2h`, `${GATES_PREFIX}keep-3h`, `${GATES_PREFIX}keep-4h`].join(','),
-  `left: ${listOf(TMP).join(', ')}`);
+check(
+  `: the gates sweep keeps ${KEEP_RUNS} newest run directories and its own current`,
+  listOf(TMP).join(',') ===
+    [
+      'promptobus-canary-abc123',
+      `${GATES_PREFIX}current`,
+      `${GATES_PREFIX}keep-2h`,
+      `${GATES_PREFIX}keep-3h`,
+      `${GATES_PREFIX}keep-4h`,
+    ].join(','),
+  `left: ${listOf(TMP).join(', ')}`,
+);
 
-check(': the oldest gates directories were swept, and the swept are returned as a list',
+check(
+  ': the oldest gates directories were swept, and the swept are returned as a list',
   sweptGates.join(',') === [`${GATES_PREFIX}gone-5h`, `${GATES_PREFIX}gone-3d`].join(','),
-  `swept: ${sweptGates.join(', ') || 'none'}`);
+  `swept: ${sweptGates.join(', ') || 'none'}`,
+);
 
-check(': the current gates-run directory the sweep does not touch',
-  existsSync(CURRENT) && !sweptGates.includes(path.basename(CURRENT)), CURRENT);
+check(
+  ': the current gates-run directory the sweep does not touch',
+  existsSync(CURRENT) && !sweptGates.includes(path.basename(CURRENT)),
+  CURRENT,
+);
 
-check(': a canary directory the gates sweep does not touch',
-  existsSync(CANARY) && !sweptGates.includes(path.basename(CANARY)), CANARY);
+check(
+  ': a canary directory the gates sweep does not touch',
+  existsSync(CANARY) && !sweptGates.includes(path.basename(CANARY)),
+  CANARY,
+);
 
 // The sweep call in the script itself — against the source: it cannot
 // be imported, and without this check a removed call would paint no
@@ -99,17 +133,25 @@ const gatesPresent = existsSync(gatesFile);
 const gatesSrc = gatesPresent ? readFileSync(gatesFile, 'utf8') : '';
 if (gatesPresent) {
   const literals = gatesSrc.split(`'${GATES_PREFIX}'`).length - 1;
-  check(': release-gates sweeps previous directories, and its prefix has one home',
-    /const RUN_PREFIX = 'promptobus-release-gates-';/.test(gatesSrc)
-    && /mkdtempSync\(path\.join\(os\.tmpdir\(\), RUN_PREFIX\)\)/.test(gatesSrc)
-    && /sweepPreviousRuns\(os\.tmpdir\(\), \{ prefix: RUN_PREFIX[^)]*\)/.test(gatesSrc)
-    && literals === 1,
-    `prefix literals: ${literals} · sweep: ${/sweepPreviousRuns/.test(gatesSrc)}`);
+  check(
+    ': release-gates sweeps previous directories, and its prefix has one home',
+    /const RUN_PREFIX = 'promptobus-release-gates-';/.test(gatesSrc) &&
+      /mkdtempSync\(path\.join\(os\.tmpdir\(\), RUN_PREFIX\)\)/.test(gatesSrc) &&
+      /sweepPreviousRuns\(os\.tmpdir\(\), \{ prefix: RUN_PREFIX[^)]*\)/.test(gatesSrc) &&
+      literals === 1,
+    `prefix literals: ${literals} · sweep: ${/sweepPreviousRuns/.test(gatesSrc)}`,
+  );
 } else {
-  check(': release-gates.mjs is not in this repository — suite sweep is owned by run.mjs',
-    /sweepTestSandboxes\(os\.tmpdir\(\),[\s\S]*?current:\s*RUN_TMP/.test(readFileSync(path.join(here, 'run.mjs'), 'utf8'))
-    && /new Set\(\[realpathSync\('\/tmp'\), realpathSync\(os\.tmpdir\(\)\)\]\)/.test(readFileSync(path.join(here, 'run.mjs'), 'utf8'))
-    && /flatMap\(parent => sweepTestSockets\(parent,/.test(readFileSync(path.join(here, 'run.mjs'), 'utf8')));
+  check(
+    ': release-gates.mjs is not in this repository — suite sweep is owned by run.mjs',
+    /sweepTestSandboxes\(os\.tmpdir\(\),[\s\S]*?current:\s*RUN_TMP/.test(
+      readFileSync(path.join(here, 'run.mjs'), 'utf8'),
+    ) &&
+      /new Set\(\[realpathSync\('\/tmp'\), realpathSync\(os\.tmpdir\(\)\)\]\)/.test(
+        readFileSync(path.join(here, 'run.mjs'), 'utf8'),
+      ) &&
+      /flatMap\(parent => sweepTestSockets\(parent,/.test(readFileSync(path.join(here, 'run.mjs'), 'utf8')),
+  );
 }
 
 // The summary line is one for every caller, and its empty case must
@@ -118,11 +160,13 @@ if (gatesPresent) {
 // count — i.e. it lies in exactly half the cases. Thresholds in the
 // verdict are given as numbers, not derived from constants: otherwise
 // it would pass at any value of them.
-check(': an empty sweep summary names both thresholds, and at keep = 0 — only age',
-  /nothing to sweep: everything is within 3 kept or younger than 60 minutes/.test(sweptLine('a', [], { keep: 3 }))
-  && /nothing to sweep: everything is younger than 60 minutes/.test(sweptLine('b', [], { keep: 0 }))
-  && !/kept/.test(sweptLine('b', [], { keep: 0 })),
-  `${sweptLine('a', [], { keep: 3 })} · ${sweptLine('b', [], { keep: 0 })}`);
+check(
+  ': an empty sweep summary names both thresholds, and at keep = 0 — only age',
+  /nothing to sweep: everything is within 3 kept or younger than 60 minutes/.test(sweptLine('a', [], { keep: 3 })) &&
+    /nothing to sweep: everything is younger than 60 minutes/.test(sweptLine('b', [], { keep: 0 })) &&
+    !/kept/.test(sweptLine('b', [], { keep: 0 })),
+  `${sweptLine('a', [], { keep: 3 })} · ${sweptLine('b', [], { keep: 0 })}`,
+);
 
 // ── Suite sandboxes: everything of ours older than the cut-off is swept ────────────────────────────────
 //
@@ -132,12 +176,18 @@ check(': an empty sweep summary names both thresholds, and at keep = 0 — only 
 // would be green; without the old — a sweep that removed nothing
 // at all.
 const BOXES = makeSandbox('promptobus-sweep-tmp-');
-const OLD = ['promptobus-telemetry-old', 'promptobus-promptobus spawn-old', 'promptobus-ambient-old',
-  'promptobus-cursor-wake-old', 'promptobus-test-run-old', 'promptobus-test-canary-abort-runs-old',
+const OLD = [
+  'promptobus-telemetry-old',
+  'promptobus-promptobus spawn-old',
+  'promptobus-ambient-old',
+  'promptobus-cursor-wake-old',
+  'promptobus-test-run-old',
+  'promptobus-test-canary-abort-runs-old',
   // Nested-package suite sandbox: a hand `npm test --prefix` pours
   // it into the same system `$TMPDIR`, and it is swept on a par with
   // our own.
-  'promptobus-store-old'];
+  'promptobus-store-old',
+];
 for (const name of OLD) plant(BOXES, name, 3 * DAY);
 // Young: a neighbouring file's own sandbox and the run directory of
 // a parallel `npm test`.
@@ -146,13 +196,30 @@ for (const name of FRESH) plant(BOXES, name, 5 * MIN);
 // Foreign: live runs, release gates, canary, and production CLI code.
 // All old — i.e. they would have been swept if it were about age,
 // not prefix.
-const FOREIGN = ['promptobus-canary-old', 'promptobus-release-gates-old', 'promptobus-live-e2e-old',
-  'promptobus-live-cursor-logs-42', 'agents-review-old', 'promptobus-testimonial-old'];
+const FOREIGN = [
+  'promptobus-canary-old',
+  'promptobus-release-gates-old',
+  'promptobus-live-e2e-old',
+  'promptobus-live-cursor-logs-42',
+  'agents-review-old',
+  'promptobus-testimonial-old',
+];
 for (const name of FOREIGN) plant(BOXES, name, 3 * DAY);
-const LEGACY = ['pb-digest-', 'pb-acquisition-', 'pb-owner-proof-', 'pb-native-fifo-', 'pb-checkpoint-',
-  'canary-abort-fixture-', 'canary-abort-runs-', 'codex-capture-contract-', 'review-reuse-',
-  'promptobus-canonical-skills-', 'promptobus-integration-preflight-', 'promptobus-observe-', 'promptobus-request-']
-  .map(prefix => `${prefix}outside`);
+const LEGACY = [
+  'pb-digest-',
+  'pb-acquisition-',
+  'pb-owner-proof-',
+  'pb-native-fifo-',
+  'pb-checkpoint-',
+  'canary-abort-fixture-',
+  'canary-abort-runs-',
+  'codex-capture-contract-',
+  'review-reuse-',
+  'promptobus-canonical-skills-',
+  'promptobus-integration-preflight-',
+  'promptobus-observe-',
+  'promptobus-request-',
+].map((prefix) => `${prefix}outside`);
 for (const name of LEGACY) plant(BOXES, name, 3 * DAY);
 // Directory of THIS run: old by mtime, but the runner itself created
 // it — the sweep does not count it.
@@ -162,8 +229,14 @@ const RUN_TMP = plant(BOXES, 'promptobus-test-run-current', 3 * DAY);
 // the four Codex holders and two Claude reviewers that must remain together.
 const LIVE_RUN = plant(BOXES, 'promptobus-test-run-live', 3 * DAY);
 writeFileSync(path.join(LIVE_RUN, RUN_OWNER_FILE), `${JSON.stringify({ pid: process.pid, path: LIVE_RUN })}\n`);
-for (const holder of ['codex-holder-1', 'codex-holder-2', 'codex-holder-3', 'codex-holder-4',
-  'claude-reviewer-1', 'claude-reviewer-2']) {
+for (const holder of [
+  'codex-holder-1',
+  'codex-holder-2',
+  'codex-holder-3',
+  'codex-holder-4',
+  'claude-reviewer-1',
+  'claude-reviewer-2',
+]) {
   mkdirSync(path.join(LIVE_RUN, holder), { recursive: true });
   writeFileSync(path.join(LIVE_RUN, holder, 'live'), 'held\n');
 }
@@ -172,42 +245,64 @@ utimesSync(LIVE_RUN, new Date(NOW - 3 * DAY), new Date(NOW - 3 * DAY));
 const heldRuns = [];
 const swept = sweepTestSandboxes(BOXES, { current: RUN_TMP, isLive: runOwnerIsLive, held: heldRuns });
 
-check(': suite sandboxes older than the cut-off were swept — all own prefixes, including a space in the name',
+check(
+  ': suite sandboxes older than the cut-off were swept — all own prefixes, including a space in the name',
   swept.join(',') === [...OLD].sort().join(','),
-  `swept: ${swept.join(', ') || 'none'}`);
+  `swept: ${swept.join(', ') || 'none'}`,
+);
 
-check(': a fresh sandbox is not swept — the age cut-off holds it, not the count',
+check(
+  ': a fresh sandbox is not swept — the age cut-off holds it, not the count',
   FRESH.every((n) => existsSync(path.join(BOXES, n))),
-  `left: ${listOf(BOXES).join(', ')}`);
+  `left: ${listOf(BOXES).join(', ')}`,
+);
 
-check(': directories of foreign prefixes the suite sweep does not touch',
+check(
+  ': directories of foreign prefixes the suite sweep does not touch',
   FOREIGN.every((n) => existsSync(path.join(BOXES, n))),
-  `swept: ${swept.join(', ') || 'none'}`);
+  `swept: ${swept.join(', ') || 'none'}`,
+);
 
 const legacyChanges = LEGACY.filter((name) => {
   const file = path.join(BOXES, name, 'run.md');
   return !existsSync(file) || readFileSync(file, 'utf8') !== `# ${name}\n`;
 });
-check(': old directories with former fixture prefixes keep their contents',
-  legacyChanges.length === 0, `changed: ${legacyChanges.join(', ') || 'none'}`);
+check(
+  ': old directories with former fixture prefixes keep their contents',
+  legacyChanges.length === 0,
+  `changed: ${legacyChanges.join(', ') || 'none'}`,
+);
 
-check(': the current run directory is not swept, even though it is old',
-  existsSync(RUN_TMP) && !swept.includes(path.basename(RUN_TMP)), RUN_TMP);
+check(
+  ': the current run directory is not swept, even though it is old',
+  existsSync(RUN_TMP) && !swept.includes(path.basename(RUN_TMP)),
+  RUN_TMP,
+);
 
-check(': a live neighbouring run keeps its owner tree and all six live holders',
-  existsSync(LIVE_RUN)
-  && ['codex-holder-1', 'codex-holder-2', 'codex-holder-3', 'codex-holder-4',
-    'claude-reviewer-1', 'claude-reviewer-2'].every((holder) => existsSync(path.join(LIVE_RUN, holder)))
-  && heldRuns.join(',') === path.basename(LIVE_RUN),
-  `held: ${heldRuns.join(', ') || 'none'}`);
+check(
+  ': a live neighbouring run keeps its owner tree and all six live holders',
+  existsSync(LIVE_RUN) &&
+    [
+      'codex-holder-1',
+      'codex-holder-2',
+      'codex-holder-3',
+      'codex-holder-4',
+      'claude-reviewer-1',
+      'claude-reviewer-2',
+    ].every((holder) => existsSync(path.join(LIVE_RUN, holder))) &&
+    heldRuns.join(',') === path.basename(LIVE_RUN),
+  `held: ${heldRuns.join(', ') || 'none'}`,
+);
 
 // A second pass over the same directory: there is nothing more to
 // sweep, and the sweep says so with an empty list, not by sweeping
 // the remainder.
-check(': a second pass has nothing to sweep — the remainder is not touched',
-  sweepTestSandboxes(BOXES, { current: RUN_TMP, isLive: runOwnerIsLive }).length === 0
-  && listOf(BOXES).length === FRESH.length + FOREIGN.length + LEGACY.length + 2,
-  listOf(BOXES).join(', '));
+check(
+  ': a second pass has nothing to sweep — the remainder is not touched',
+  sweepTestSandboxes(BOXES, { current: RUN_TMP, isLive: runOwnerIsLive }).length === 0 &&
+    listOf(BOXES).length === FRESH.length + FOREIGN.length + LEGACY.length + 2,
+  listOf(BOXES).join(', '),
+);
 
 // The marker's path is resolved before it is compared: a realpath spelling
 // difference is harmless, but a dead pid or a different existing directory
@@ -217,7 +312,10 @@ const DEAD_OWNER = plant(OWNER_FIXTURE, 'dead', 3 * DAY);
 writeFileSync(path.join(DEAD_OWNER, RUN_OWNER_FILE), `${JSON.stringify({ pid: 2147483647, path: DEAD_OWNER })}\n`);
 const MISMATCH_OWNER = plant(OWNER_FIXTURE, 'mismatch', 3 * DAY);
 const MISMATCH_TARGET = plant(OWNER_FIXTURE, 'other', 3 * DAY);
-writeFileSync(path.join(MISMATCH_OWNER, RUN_OWNER_FILE), `${JSON.stringify({ pid: process.pid, path: MISMATCH_TARGET })}\n`);
+writeFileSync(
+  path.join(MISMATCH_OWNER, RUN_OWNER_FILE),
+  `${JSON.stringify({ pid: process.pid, path: MISMATCH_TARGET })}\n`,
+);
 check(': a dead owner pid is not live', !runOwnerIsLive(DEAD_OWNER), DEAD_OWNER);
 check(': an owner path mismatch is not live', !runOwnerIsLive(MISMATCH_OWNER), MISMATCH_TARGET);
 rmSync(OWNER_FIXTURE, { recursive: true, force: true });
@@ -238,37 +336,47 @@ const sweptWithLiveness = sweepTestSockets(LIVE_FIXTURE, {
   held: heldLive,
 });
 
-check(': liveness evidence preserves a live neighbouring socket directory',
-  existsSync(LIVE_NEIGHBOUR) && existsSync(CURRENT_SOCKET_RUN)
-  && !existsSync(STALE_SOCKET_RUN)
-  && sweptWithLiveness.join(',') === path.basename(STALE_SOCKET_RUN)
-  && heldLive.join(',') === path.basename(LIVE_NEIGHBOUR),
-  `swept: ${sweptWithLiveness.join(', ') || 'none'} · held: ${heldLive.join(', ') || 'none'}`);
+check(
+  ': liveness evidence preserves a live neighbouring socket directory',
+  existsSync(LIVE_NEIGHBOUR) &&
+    existsSync(CURRENT_SOCKET_RUN) &&
+    !existsSync(STALE_SOCKET_RUN) &&
+    sweptWithLiveness.join(',') === path.basename(STALE_SOCKET_RUN) &&
+    heldLive.join(',') === path.basename(LIVE_NEIGHBOUR),
+  `swept: ${sweptWithLiveness.join(', ') || 'none'} · held: ${heldLive.join(', ') || 'none'}`,
+);
 
 // Exercise the default probe, not only the injected predicate above. The
 // fixture uses a short relative root so the Unix socket path stays below
 // sun_path even when the runner diverts the suite's normal TMPDIR.
 const fakeListenError = (code) => {
   const server = new EventEmitter();
-  server.listen = () => queueMicrotask(() => {
-    const error = Object.assign(new Error(`listen ${code}: probe`), { code, syscall: 'listen' });
-    server.emit('error', error);
-  });
+  server.listen = () =>
+    queueMicrotask(() => {
+      const error = Object.assign(new Error(`listen ${code}: probe`), { code, syscall: 'listen' });
+      server.emit('error', error);
+    });
   return server;
 };
-const permissionRefusals = await Promise.all(['EACCES', 'EPERM']
-  .map((code) => listenTestSocket(fakeListenError(code), 'ignored')));
-check(': the socket skip primitive recognizes only measured permission refusals',
+const permissionRefusals = await Promise.all(
+  ['EACCES', 'EPERM'].map((code) => listenTestSocket(fakeListenError(code), 'ignored')),
+);
+check(
+  ': the socket skip primitive recognizes only measured permission refusals',
   permissionRefusals.every((result) => result.ok === false && /listen E(?:ACCES|PERM)/.test(result.reason)),
-  JSON.stringify(permissionRefusals));
+  JSON.stringify(permissionRefusals),
+);
 let ordinaryBindError = null;
 try {
   await listenTestSocket(fakeListenError('EINVAL'), 'ignored');
 } catch (error) {
   ordinaryBindError = error;
 }
-check(': the socket skip primitive rejects a non-permission listen error',
-  ordinaryBindError?.code === 'EINVAL', ordinaryBindError?.message ?? '(no error)');
+check(
+  ': the socket skip primitive rejects a non-permission listen error',
+  ordinaryBindError?.code === 'EINVAL',
+  ordinaryBindError?.message ?? '(no error)',
+);
 
 if (process.platform !== 'win32') {
   const socketFixture = makeSockDir('a2s-');
@@ -308,10 +416,12 @@ if (process.platform !== 'win32') {
 // would paint nothing — the sweeps themselves are checked by fixture
 // scenes, and the runner is their only production call site.
 const runSrc = readFileSync(path.join(here, 'run.mjs'), 'utf8').replace(/^\s*\/\/.*$/gm, '');
-check(': the runner sweeps sandboxes and sockets at start, with an owner check',
-  /sweepTestSandboxes\(os\.tmpdir\(\),[\s\S]*?current:\s*RUN_TMP[\s\S]*?isLive:\s*runOwnerIsLive/.test(runSrc)
-  && /flatMap\(parent => sweepTestSockets\(parent,/.test(runSrc),
-  `import: ${/from '.\/tmpdir-sweep.mjs'/.test(runSrc)} · sandboxes: ${/sweepTestSandboxes\(/.test(runSrc)} · sockets: ${/sweepTestSockets\(/.test(runSrc)}`);
+check(
+  ': the runner sweeps sandboxes and sockets at start, with an owner check',
+  /sweepTestSandboxes\(os\.tmpdir\(\),[\s\S]*?current:\s*RUN_TMP[\s\S]*?isLive:\s*runOwnerIsLive/.test(runSrc) &&
+    /flatMap\(parent => sweepTestSockets\(parent,/.test(runSrc),
+  `import: ${/from '.\/tmpdir-sweep.mjs'/.test(runSrc)} · sandboxes: ${/sweepTestSandboxes\(/.test(runSrc)} · sockets: ${/sweepTestSockets\(/.test(runSrc)}`,
+);
 
 // Live scripts refuse an import. Read their source, and keep their cleanup
 // checks next to the suite sentinel so a new prefix cannot hide from every sweep.
@@ -323,45 +433,62 @@ const codexSrc = sourceOf('live-codex.mjs');
 const e2eSrc = sourceOf('live-e2e.mjs');
 const canarySrc = sourceOf('live-canary.mjs');
 const LIVE_PREFIXES = [
-  'promptobus-live-codex-', 'promptobus-live-cursor-', 'promptobus-live-e2e-', 'promptobus-live-mixed-',
+  'promptobus-live-codex-',
+  'promptobus-live-cursor-',
+  'promptobus-live-e2e-',
+  'promptobus-live-mixed-',
 ];
 
-check(': live-canary narrates only current checks and keeps its whole-run home snapshot',
-  !/\bsync\b|\bdoctor\b/.test(canarySrc)
-  && !/release-gates\.mjs|base\.js/.test(canarySrc)
-  && !/homeAfterSync|syncDiff/.test(canarySrc)
-  && /homeBefore/.test(canarySrc)
-  && /homeAfterRun/.test(canarySrc),
-  'live-canary still names a removed command/file or its redundant intermediate snapshot');
+check(
+  ': live-canary narrates only current checks and keeps its whole-run home snapshot',
+  !/\bsync\b|\bdoctor\b/.test(canarySrc) &&
+    !/release-gates\.mjs|base\.js/.test(canarySrc) &&
+    !/homeAfterSync|syncDiff/.test(canarySrc) &&
+    /homeBefore/.test(canarySrc) &&
+    /homeAfterRun/.test(canarySrc),
+  'live-canary still names a removed command/file or its redundant intermediate snapshot',
+);
 
-check(': live-mixed ignores run directories older than this run',
+check(
+  ': live-mixed ignores run directories older than this run',
   /const tmpLeft[\s\S]*?bornAfter\(path\.join\(tmpdir\(\), n\)\)/.test(mixedSrc),
-  'the run-directory verdict has no birth-time cutoff');
+  'the run-directory verdict has no birth-time cutoff',
+);
 
 // An options object may follow RUN_PREFIX (the awaited abort cleanup opts its sandbox out of
 // the sandbox helper's signal cleanup); anything else is not a sandbox this list can sweep.
-const ownSweep = (src, prefix) => new RegExp(`const RUN_PREFIX = ['"]${prefix}['"]`).test(src)
-  && /const SB = makeSandbox\(RUN_PREFIX(?:, \{[^}]*\})?\);\s*markRunOwner\(SB\);/.test(src)
-  && /sweepLiveRuns\((?:os\.)?tmpdir\(\), \{ prefix: RUN_PREFIX, current: SB \}\)/.test(src);
-check(': live-codex sweeps old sandbox directories with its own prefix',
+const ownSweep = (src, prefix) =>
+  new RegExp(`const RUN_PREFIX = ['"]${prefix}['"]`).test(src) &&
+  /const SB = makeSandbox\(RUN_PREFIX(?:, \{[^}]*\})?\);\s*markRunOwner\(SB\);/.test(src) &&
+  /sweepLiveRuns\((?:os\.)?tmpdir\(\), \{ prefix: RUN_PREFIX, current: SB \}\)/.test(src);
+check(
+  ': live-codex sweeps old sandbox directories with its own prefix',
   ownSweep(codexSrc, 'promptobus-live-codex-'),
-  'live-codex has no sweep for its sandbox prefix');
-check(': live-e2e sweeps old sandbox directories with its own prefix',
-  /const RUN_PREFIX = ['"]promptobus-live-e2e-['"]/.test(e2eSrc)
-  && /mkdtempSync\(path\.join\(os\.tmpdir\(\), RUN_PREFIX\)\)/.test(e2eSrc)
-  && /sweepPreviousRuns\(os\.tmpdir\(\), \{\s*prefix: RUN_PREFIX, current: SB/.test(e2eSrc)
-  && /isLive: priorRunIsLive, held: refusedRuns/.test(e2eSrc),
-  'live-e2e has no sweep for its sandbox prefix');
-check(': live-cursor sweeps old sandbox directories with its own prefix',
+  'live-codex has no sweep for its sandbox prefix',
+);
+check(
+  ': live-e2e sweeps old sandbox directories with its own prefix',
+  /const RUN_PREFIX = ['"]promptobus-live-e2e-['"]/.test(e2eSrc) &&
+    /mkdtempSync\(path\.join\(os\.tmpdir\(\), RUN_PREFIX\)\)/.test(e2eSrc) &&
+    /sweepPreviousRuns\(os\.tmpdir\(\), \{\s*prefix: RUN_PREFIX, current: SB/.test(e2eSrc) &&
+    /isLive: priorRunIsLive, held: refusedRuns/.test(e2eSrc),
+  'live-e2e has no sweep for its sandbox prefix',
+);
+check(
+  ': live-cursor sweeps old sandbox directories with its own prefix',
   ownSweep(cursorSrc, 'promptobus-live-cursor-run-'),
-  'live-cursor has no sweep for its sandbox prefix');
-check(': live-mixed sweeps old sandbox directories with its own prefix',
+  'live-cursor has no sweep for its sandbox prefix',
+);
+check(
+  ': live-mixed sweeps old sandbox directories with its own prefix',
   ownSweep(mixedSrc, 'promptobus-live-mixed-run-'),
-  'live-mixed has no sweep for its sandbox prefix');
+  'live-mixed has no sweep for its sandbox prefix',
+);
 
-const refusedSweep = (src) => /const refused\w*\s*=\s*\[\]/.test(src)
-  && /sweepPreviousRuns\([\s\S]*?refused:\s*refused\w*/.test(src)
-  && /sweep refused/.test(src);
+const refusedSweep = (src) =>
+  /const refused\w*\s*=\s*\[\]/.test(src) &&
+  /sweepPreviousRuns\([\s\S]*?refused:\s*refused\w*/.test(src) &&
+  /sweep refused/.test(src);
 check(': live-mixed reports refused log sweeps', refusedSweep(mixedSrc), 'live-mixed drops refused names');
 check(': live-cursor reports refused log sweeps', refusedSweep(cursorSrc), 'live-cursor drops refused names');
 
@@ -409,19 +536,30 @@ if (process.platform !== 'win32' && process.getuid?.() !== 0) {
   let threw = null;
   let sweptLocked = [];
   const refused = [];
-  try { sweptLocked = sweepTestSandboxes(LOCKED, { refused }); } catch (e) { threw = e; }
+  try {
+    sweptLocked = sweepTestSandboxes(LOCKED, { refused });
+  } catch (e) {
+    threw = e;
+  }
   chmodSync(lock, 0o755);
 
-  check(': a sweep refusal the sweep swallows — the suite does not fail from it',
-    threw === null, `threw: ${threw?.message ?? '—'}`);
+  check(
+    ': a sweep refusal the sweep swallows — the suite does not fail from it',
+    threw === null,
+    `threw: ${threw?.message ?? '—'}`,
+  );
 
-  check(': a refusal does not take the name of a swept neighbour — the list names it',
+  check(
+    ': a refusal does not take the name of a swept neighbour — the list names it',
     sweptLocked.join(',') === 'promptobus-telemetry-doomed' && !existsSync(doomed),
-    `swept: ${sweptLocked.join(', ') || 'none'}`);
+    `swept: ${sweptLocked.join(', ') || 'none'}`,
+  );
 
-  check(': the unyielding directory is named in a separate list and stayed in place',
+  check(
+    ': the unyielding directory is named in a separate list and stayed in place',
     refused.join(',') === 'promptobus-telemetry-locked' && existsSync(stuck),
-    `refused: ${refused.join(', ') || 'none'} · ${existsSync(stuck)}`);
+    `refused: ${refused.join(', ') || 'none'} · ${existsSync(stuck)}`,
+  );
 }
 
 // ── Prefix-list sentinel ──────────────────────────────────────────────────────────
@@ -464,8 +602,7 @@ const literalMkdtemps = (text) => [...text.matchAll(BARE_MKDTEMP)].map((m) => m[
 const isBare = (pre) => !pre.startsWith('/');
 const SCAN = [here, scriptsDir];
 for (const dir of SCAN) {
-  for (const file of readdirSync(dir).filter((n) => n.endsWith('.mjs')
-    && (dir === here || n.startsWith('live-')))) {
+  for (const file of readdirSync(dir).filter((n) => n.endsWith('.mjs') && (dir === here || n.startsWith('live-')))) {
     // Comment lines are stripped: prose quotes the same calls in
     // this file and in [tmpdir-sweep.mjs](tmpdir-sweep.mjs) itself,
     // and a quoted sandbox does not create one.
@@ -490,41 +627,49 @@ for (const dir of SCAN) {
   }
 }
 declared.push(...runPrefixes);
-const uncovered = declared.filter(([, pre]) => !SUITE_PREFIXES.some((known) => pre.startsWith(known))
-  && !LIVE_PREFIXES.some((known) => pre.startsWith(known)));
+const uncovered = declared.filter(
+  ([, pre]) =>
+    !SUITE_PREFIXES.some((known) => pre.startsWith(known)) && !LIVE_PREFIXES.some((known) => pre.startsWith(known)),
+);
 
-check(': the sweep prefix list covers every suite sandbox',
+check(
+  ': the sweep prefix list covers every suite sandbox',
   declared.length > 0 && uncovered.length === 0,
-  `literals found: ${declared.length} · uncovered: `
-  + `${uncovered.map(([f, p]) => `${p} (${f})`).join(', ') || '—'}`);
+  `literals found: ${declared.length} · uncovered: ` + `${uncovered.map(([f, p]) => `${p} (${f})`).join(', ') || '—'}`,
+);
 
-check(': every live script that names its sandbox prefix by variable declares it as a literal RUN_PREFIX',
+check(
+  ': every live script that names its sandbox prefix by variable declares it as a literal RUN_PREFIX',
   undeclaredRun.length === 0 && runPrefixes.length > 0,
-  `undeclared: ${undeclaredRun.join(', ') || '—'} · declared: `
-  + `${runPrefixes.map(([f, p]) => `${p} (${f})`).join(', ') || '—'}`);
+  `undeclared: ${undeclaredRun.join(', ') || '—'} · declared: ` +
+    `${runPrefixes.map(([f, p]) => `${p} (${f})`).join(', ') || '—'}`,
+);
 
 // Three, the samples: assembled from fragments, because this file is inside the walk.
 const call = (arg) => `mkdtemp${'Sync'}(${arg})`;
 const bare = literalMkdtemps(call("'pb-x-'"));
 const absolute = literalMkdtemps(call("'/tmp/pb-x-'"));
 const joined = literalMkdtemps(call('path.join(os.tmpdir(), "pb-x-")'));
-check(': the bare-prefix detector fires on a relative literal and on neither of the sound forms',
-  bare.join(',') === 'pb-x-' && isBare(bare[0])
-  && absolute.join(',') === '/tmp/pb-x-' && !isBare(absolute[0])
-  && joined.length === 0,
-  `relative: ${JSON.stringify(bare)} · absolute: ${JSON.stringify(absolute)}`
-  + ` · joined: ${JSON.stringify(joined)}`);
+check(
+  ': the bare-prefix detector fires on a relative literal and on neither of the sound forms',
+  bare.join(',') === 'pb-x-' &&
+    isBare(bare[0]) &&
+    absolute.join(',') === '/tmp/pb-x-' &&
+    !isBare(absolute[0]) &&
+    joined.length === 0,
+  `relative: ${JSON.stringify(bare)} · absolute: ${JSON.stringify(absolute)}` + ` · joined: ${JSON.stringify(joined)}`,
+);
 
 // Counted by THIS detector, and with no floor of its own: zero is the lawful answer today.
-check(': no suite or live file builds a temp directory from a bare prefix',
+check(
+  ': no suite or live file builds a temp directory from a bare prefix',
   relative.length === 0,
-  `mkdtemp calls with a literal first argument: ${literalArgs} · bare prefixes: `
-  + `${relative.map(([f, p]) => `${p} (${f})`).join(', ') || '—'}`);
+  `mkdtemp calls with a literal first argument: ${literalArgs} · bare prefixes: ` +
+    `${relative.map(([f, p]) => `${p} (${f})`).join(', ') || '—'}`,
+);
 
 const dead = SUITE_PREFIXES.filter((known) => !declared.some(([, pre]) => pre.startsWith(known)));
-check(': the sweep prefix list has no dead entries',
-  dead.length === 0,
-  `dead: ${dead.join(', ') || '—'}`);
+check(': the sweep prefix list has no dead entries', dead.length === 0, `dead: ${dead.join(', ') || '—'}`);
 
 // ── Socket-prefix sentinel of the runner sweep ────────────────────────────
 //
@@ -554,26 +699,29 @@ for (const dir of SOCK_SCAN) {
 const sockUncovered = sockDeclared.filter(([, pre]) => !SOCK_PREFIXES.some((known) => pre.startsWith(known)));
 const sockDead = SOCK_PREFIXES.filter((known) => !sockDeclared.some(([, pre]) => pre.startsWith(known)));
 
-check(': the socket-prefix list covers every makeSockPath/makeSockDir',
+check(
+  ': the socket-prefix list covers every makeSockPath/makeSockDir',
   sockDeclared.length > 0 && sockUncovered.length === 0,
-  `literals found: ${sockDeclared.length} · uncovered: `
-  + `${sockUncovered.map(([f, p]) => `${p} (${f})`).join(', ') || '—'}`);
+  `literals found: ${sockDeclared.length} · uncovered: ` +
+    `${sockUncovered.map(([f, p]) => `${p} (${f})`).join(', ') || '—'}`,
+);
 
-check(': the socket-prefix list has no dead entries',
-  sockDead.length === 0,
-  `dead: ${sockDead.join(', ') || '—'}`);
+check(': the socket-prefix list has no dead entries', sockDead.length === 0, `dead: ${sockDead.join(', ') || '—'}`);
 
 if (gatesPresent) {
-  check(': release-gates looks at sockets by SOCK_PREFIXES, not by a literal',
-    /from '\.\.\/test\/sock-prefixes\.mjs'/.test(gatesSrc)
-    && /younger\('\/tmp',\s*SOCK_PREFIXES\)/.test(gatesSrc),
-    `import: ${/sock-prefixes/.test(gatesSrc)} · younger: ${/younger\('\/tmp'/.test(gatesSrc)}`);
+  check(
+    ': release-gates looks at sockets by SOCK_PREFIXES, not by a literal',
+    /from '\.\.\/test\/sock-prefixes\.mjs'/.test(gatesSrc) && /younger\('\/tmp',\s*SOCK_PREFIXES\)/.test(gatesSrc),
+    `import: ${/sock-prefixes/.test(gatesSrc)} · younger: ${/younger\('\/tmp'/.test(gatesSrc)}`,
+  );
 } else {
-  check(': the runner sweeps sockets with the shared prefix list and liveness probe',
-    /flatMap\(parent => sweepTestSockets\(parent,/.test(runSrc)
-    && /SOCK_PREFIXES/.test(readFileSync(path.join(here, 'sock-prefixes.mjs'), 'utf8'))
-    && /socketDirIsLive/.test(readFileSync(path.join(here, 'tmpdir-sweep.mjs'), 'utf8')),
-    'the runner socket sweep or its liveness seam is missing');
+  check(
+    ': the runner sweeps sockets with the shared prefix list and liveness probe',
+    /flatMap\(parent => sweepTestSockets\(parent,/.test(runSrc) &&
+      /SOCK_PREFIXES/.test(readFileSync(path.join(here, 'sock-prefixes.mjs'), 'utf8')) &&
+      /socketDirIsLive/.test(readFileSync(path.join(here, 'tmpdir-sweep.mjs'), 'utf8')),
+    'the runner socket sweep or its liveness seam is missing',
+  );
 }
 
 // ── Home-diversion sentinel ───────────────────────────────────────────────
@@ -599,16 +747,21 @@ const suiteFiles = readdirSync(here).filter((n) => n.endsWith('.test.mjs'));
 // Every static import of a file, in source order, with what it names. Comment
 // lines are stripped first: prose in this repository quotes these imports, and a
 // quoted import diverts nothing.
-const importsOf = (name) => [...readFileSync(path.join(here, name), 'utf8')
-  .replace(/^\s*\/\/.*$/gm, '')
-  .matchAll(/^import\s+(?:[^;]*?\s+from\s+)?'([^']+)';/gm)].map((m) => m[1]);
+const importsOf = (name) =>
+  [
+    ...readFileSync(path.join(here, name), 'utf8')
+      .replace(/^\s*\/\/.*$/gm, '')
+      .matchAll(/^import\s+(?:[^;]*?\s+from\s+)?'([^']+)';/gm),
+  ].map((m) => m[1]);
 const APPLY = ['./home.mjs', './check.mjs'];
 const placed = suiteFiles.map((name) => [name, importsOf(name)]);
 const noApply = placed.filter(([, imports]) => !imports.some((i) => APPLY.includes(i))).map(([n]) => n);
 
-check(': every suite file reaches the home diversion — by home.mjs or by check.mjs',
+check(
+  ': every suite file reaches the home diversion — by home.mjs or by check.mjs',
   suiteFiles.length > 20 && noApply.length === 0,
-  `suite files: ${suiteFiles.length} · with no apply: ${noApply.join(', ') || '—'}`);
+  `suite files: ${suiteFiles.length} · with no apply: ${noApply.join(', ') || '—'}`,
+);
 
 // Reaching it is not enough — it has to be reached FIRST. A module that resolved a
 // home path at load would capture the real one, and an import placed after such a
@@ -620,15 +773,28 @@ const tooLate = placed
     const at = imports.findIndex((i) => APPLY.includes(i));
     return at >= 0 && imports.slice(0, at).some((i) => !i.startsWith('node:'));
   })
-  .map(([name, imports]) => `${name} (${imports.slice(0, imports.findIndex((i) => APPLY.includes(i)))
-    .filter((i) => !i.startsWith('node:')).join(', ')})`);
+  .map(
+    ([name, imports]) =>
+      `${name} (${imports
+        .slice(
+          0,
+          imports.findIndex((i) => APPLY.includes(i)),
+        )
+        .filter((i) => !i.startsWith('node:'))
+        .join(', ')})`,
+  );
 
-check(': the apply point is imported before any module that is not a Node built-in',
+check(
+  ': the apply point is imported before any module that is not a Node built-in',
   placed.length > 20 && tooLate.length === 0,
-  `late in: ${tooLate.join(' · ') || '—'}`);
+  `late in: ${tooLate.join(' · ') || '—'}`,
+);
 
-check(': check.mjs reaches the diversion by importing home.mjs, so naming the helper is enough',
-  importsOf('check.mjs')[0] === './home.mjs', importsOf('check.mjs').join(', '));
+check(
+  ': check.mjs reaches the diversion by importing home.mjs, so naming the helper is enough',
+  importsOf('check.mjs')[0] === './home.mjs',
+  importsOf('check.mjs').join(', '),
+);
 
 // And `home.mjs` itself borrows nothing that could read home before it runs. It is
 // the first thing every suite file loads, so its own imports are evaluated before
@@ -637,8 +803,10 @@ check(': check.mjs reaches the diversion by importing home.mjs, so naming the he
 // forbids — sandbox.mjs statically imports three package modules.
 const homeImports = importsOf('home.mjs');
 const hygieneImports = importsOf('hygiene.mjs');
-check(': home.mjs imports only built-ins and hygiene.mjs, which imports only built-ins',
-  homeImports.length > 0
-  && homeImports.every((i) => i.startsWith('node:') || i === './hygiene.mjs')
-  && hygieneImports.every((i) => i.startsWith('node:')),
-  `home.mjs: ${homeImports.join(', ')} · hygiene.mjs: ${hygieneImports.join(', ')}`);
+check(
+  ': home.mjs imports only built-ins and hygiene.mjs, which imports only built-ins',
+  homeImports.length > 0 &&
+    homeImports.every((i) => i.startsWith('node:') || i === './hygiene.mjs') &&
+    hygieneImports.every((i) => i.startsWith('node:')),
+  `home.mjs: ${homeImports.join(', ')} · hygiene.mjs: ${hygieneImports.join(', ')}`,
+);

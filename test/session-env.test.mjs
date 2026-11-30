@@ -46,9 +46,18 @@ const drivers = {
 
 for (const [name, driver] of Object.entries(drivers)) {
   test(`${name}: a managed child drops every root launch key and retains the private owner bootstrap reference`, () => {
-    const output = driver.sessionEnv({ PROMPTOBUS_ROOT_LAUNCH_FILE: '/private/root-launch', PROMPTOBUS_ROOT_PROFILE: 'parent-profile',
-      PROMPTOBUS_OWNER_ENV_FILE: '/private/owner-environment' }, { PROMPTOBUS_ROOT_FUTURE_KEY: 'caller-root-only' });
-    assert.deepEqual(Object.keys(output).filter(key => key.startsWith('PROMPTOBUS_ROOT_')), []);
+    const output = driver.sessionEnv(
+      {
+        PROMPTOBUS_ROOT_LAUNCH_FILE: '/private/root-launch',
+        PROMPTOBUS_ROOT_PROFILE: 'parent-profile',
+        PROMPTOBUS_OWNER_ENV_FILE: '/private/owner-environment',
+      },
+      { PROMPTOBUS_ROOT_FUTURE_KEY: 'caller-root-only' },
+    );
+    assert.deepEqual(
+      Object.keys(output).filter((key) => key.startsWith('PROMPTOBUS_ROOT_')),
+      [],
+    );
     assert.equal(output.PROMPTOBUS_OWNER_ENV_FILE, '/private/owner-environment');
   });
 }
@@ -66,31 +75,44 @@ const OPENCODE_PARENT = {
 const PARENT = Object.fromEntries([
   ...PARENT_SESSION_ENV.map((name) => [name, `PARENT-${name}`]),
   ...Object.entries(OPENCODE_PARENT),
-  ['PATH', '/usr/bin'], ['HOME', '/home/parent'], ['PROMPTOBUS_HOME', '/home/parent/.promptobus'],
+  ['PATH', '/usr/bin'],
+  ['HOME', '/home/parent'],
+  ['PROMPTOBUS_HOME', '/home/parent/.promptobus'],
 ]);
 
 // A name still PRESENT counts as survived whatever its value: comparing to the parent's
 // value would let a mutation that overwrites instead of deleting pass both checks here.
 const survivors = (driver) => {
   const out = driver.sessionEnv(PARENT, {});
-  return [...new Set([...PARENT_SESSION_ENV, ...Object.keys(OPENCODE_PARENT)])]
-    .filter((name) => Object.hasOwn(out, name));
+  return [...new Set([...PARENT_SESSION_ENV, ...Object.keys(OPENCODE_PARENT)])].filter((name) =>
+    Object.hasOwn(out, name),
+  );
 };
 
 function pinsDropAndOrder(name) {
   const driver = drivers[name];
-  assert.deepEqual(survivors(driver), [],
-    `${name}: these parent variables reached the participant`);
-  assert.equal(sessionIdentity(driver.sessionEnv(PARENT, {})), null,
-    `${name}: sessionIdentity() still answers from the parent's environment`);
+  assert.deepEqual(survivors(driver), [], `${name}: these parent variables reached the participant`);
+  assert.equal(
+    sessionIdentity(driver.sessionEnv(PARENT, {})),
+    null,
+    `${name}: sessionIdentity() still answers from the parent's environment`,
+  );
   // `extra` on top of the drop, not under it: a caller that names a dropped variable wins.
-  const extra = { CLAUDE_CODE_SESSION_ID: 'SET-BY-THE-CALLER',
-    ...Object.fromEntries(Object.keys(OPENCODE_PARENT).map((key) => [key, `CHILD-${key}`])) };
-  assert.equal(driver.sessionEnv(PARENT, extra).CLAUDE_CODE_SESSION_ID, 'SET-BY-THE-CALLER',
-    `${name}: the drop list deleted a value the caller set deliberately`);
+  const extra = {
+    CLAUDE_CODE_SESSION_ID: 'SET-BY-THE-CALLER',
+    ...Object.fromEntries(Object.keys(OPENCODE_PARENT).map((key) => [key, `CHILD-${key}`])),
+  };
+  assert.equal(
+    driver.sessionEnv(PARENT, extra).CLAUDE_CODE_SESSION_ID,
+    'SET-BY-THE-CALLER',
+    `${name}: the drop list deleted a value the caller set deliberately`,
+  );
   for (const key of Object.keys(OPENCODE_PARENT)) {
-    assert.equal(driver.sessionEnv(PARENT, extra)[key], extra[key],
-      `${name}: the drop list deleted the child's ${key}`);
+    assert.equal(
+      driver.sessionEnv(PARENT, extra)[key],
+      extra[key],
+      `${name}: the drop list deleted the child's ${key}`,
+    );
   }
   // What the mechanism and the shell legitimately need is untouched.
   const kept = driver.sessionEnv(PARENT, {});
@@ -116,9 +138,16 @@ test('opencode: no parent identity or messaging variable reaches a lifted partic
 
 test('opencode: the child launch plan keeps its own contact, password and config', () => {
   const config = '/child/opencode.json';
-  const plan = drivers.opencode.prepare({ ref: 'worker:child', home: '/child/home',
-    task: 'child-task', address: 'worker:child', mcp: { servers: {} }, prompt: 'work',
-    mcpConfigPath: config, env: drivers.opencode.sessionEnv(PARENT, {}) });
+  const plan = drivers.opencode.prepare({
+    ref: 'worker:child',
+    home: '/child/home',
+    task: 'child-task',
+    address: 'worker:child',
+    mcp: { servers: {} },
+    prompt: 'work',
+    mcpConfigPath: config,
+    env: drivers.opencode.sessionEnv(PARENT, {}),
+  });
   for (const [key, parent] of Object.entries(OPENCODE_PARENT)) {
     assert.notEqual(plan.env[key], parent, `${key} retained parent state in the launch plan`);
   }
@@ -140,10 +169,18 @@ test('the isolation reference and shipped process instructions name every OpenCo
 });
 
 test('native children drop literal BB parent identity and retain connection configuration', () => {
-  const parent = { BB_THREAD_ID: 'parent-thread', BB_ENVIRONMENT_ID: 'parent-env',
-    BB_PROJECT_ID: 'parent-project', BB_THREAD_STORAGE: '/parent/thread-storage',
-    BB_CLI: '/bin/bb', BB_SERVER_URL: 'http://localhost:1234', BB_HOST_DAEMON_PORT: '1235',
-    BB_CUSTOM_CONFIG: 'keep', PATH: '/usr/bin', CUSTOM_CONFIG: 'keep' };
+  const parent = {
+    BB_THREAD_ID: 'parent-thread',
+    BB_ENVIRONMENT_ID: 'parent-env',
+    BB_PROJECT_ID: 'parent-project',
+    BB_THREAD_STORAGE: '/parent/thread-storage',
+    BB_CLI: '/bin/bb',
+    BB_SERVER_URL: 'http://localhost:1234',
+    BB_HOST_DAEMON_PORT: '1235',
+    BB_CUSTOM_CONFIG: 'keep',
+    PATH: '/usr/bin',
+    CUSTOM_CONFIG: 'keep',
+  };
   for (const [name, driver] of Object.entries(drivers)) {
     const child = driver.sessionEnv(parent, {});
     for (const key of ['BB_THREAD_ID', 'BB_ENVIRONMENT_ID', 'BB_PROJECT_ID', 'BB_THREAD_STORAGE']) {
@@ -152,7 +189,10 @@ test('native children drop literal BB parent identity and retain connection conf
     for (const key of ['BB_CLI', 'BB_SERVER_URL', 'BB_HOST_DAEMON_PORT', 'BB_CUSTOM_CONFIG', 'PATH', 'CUSTOM_CONFIG']) {
       assert.equal(child[key], parent[key], `${name}: ${key} configuration lost`);
     }
-    assert.equal(driver.sessionEnv(parent, { BB_THREAD_ID: 'authenticated-child' }).BB_THREAD_ID, 'authenticated-child');
+    assert.equal(
+      driver.sessionEnv(parent, { BB_THREAD_ID: 'authenticated-child' }).BB_THREAD_ID,
+      'authenticated-child',
+    );
   }
 });
 
@@ -163,14 +203,19 @@ test('the shared list still names the parent identity and messaging variables', 
     assert.ok(PARENT_SESSION_ENV.includes(name), `${name} left the shared list`);
   }
   assert.ok(PARENT_SESSION_ENV.length >= 12, `the shared list shrank to ${PARENT_SESSION_ENV.length}`);
-  assert.ok(survivors(drivers.claude).length === 0 && Object.keys(PARENT).length > PARENT_SESSION_ENV.length,
-    'the parent fixture must carry more than the list, or "nothing survived" proves nothing');
+  assert.ok(
+    survivors(drivers.claude).length === 0 && Object.keys(PARENT).length > PARENT_SESSION_ENV.length,
+    'the parent fixture must carry more than the list, or "nothing survived" proves nothing',
+  );
 });
 
 // Positive control for the identity assertion above. An unbound core answers `null` for
 // everything, so without this the four checks would hold with the drop lists emptied.
 test('the identity reader used above can answer, so its null means the drop and not an unbound core', () => {
-  assert.equal(sessionIdentity({ CLAUDE_CODE_SESSION_ID: 'x' }), 'x',
-    'sessionIdentity() answered null for an environment that names a session — the registry is not bound, '
-    + 'and every `null` asserted in this file proves nothing');
+  assert.equal(
+    sessionIdentity({ CLAUDE_CODE_SESSION_ID: 'x' }),
+    'x',
+    'sessionIdentity() answered null for an environment that names a session — the registry is not bound, ' +
+      'and every `null` asserted in this file proves nothing',
+  );
 });

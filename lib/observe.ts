@@ -2,7 +2,18 @@ import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { addressOf, GateError, ORCHESTRATOR, ownerOf, PromptobusError, readStalls, requireTaskId, sessionIdOf, type PromptobusHost, type TaskV1 } from '../dist/index.js';
+import {
+  addressOf,
+  GateError,
+  ORCHESTRATOR,
+  ownerOf,
+  PromptobusError,
+  readStalls,
+  requireTaskId,
+  sessionIdOf,
+  type PromptobusHost,
+  type TaskV1,
+} from '../dist/index.js';
 import { OwnedReadChanged, ownedReader, type OwnedReader } from '../dist/fs/owned-reader.js';
 import { taskFile } from '../dist/v1/layout.js';
 import { readMessageFence, strictCommittedMessages, validOrderId } from '../dist/v1/message-order.js';
@@ -26,10 +37,20 @@ function decode(token: string | undefined): Cursor | null {
     const bytes = Buffer.from(token, 'base64url');
     if (bytes.toString('base64url') !== token) throw new Error();
     const c = JSON.parse(bytes.toString('utf8')) as Cursor;
-    if (c.v === 1 && typeof c.scope === 'string' && (c.last === null || validOrderId(c.last))
-      && typeof c.closed === 'boolean' && c.stalls && typeof c.stalls === 'object' && !Array.isArray(c.stalls)
-      && Object.values(c.stalls).every((value) => typeof value === 'string')) return c;
-  } catch { /* invalid cursor */ }
+    if (
+      c.v === 1 &&
+      typeof c.scope === 'string' &&
+      (c.last === null || validOrderId(c.last)) &&
+      typeof c.closed === 'boolean' &&
+      c.stalls &&
+      typeof c.stalls === 'object' &&
+      !Array.isArray(c.stalls) &&
+      Object.values(c.stalls).every((value) => typeof value === 'string')
+    )
+      return c;
+  } catch {
+    /* invalid cursor */
+  }
   throw new GateError('observe: invalid cursor; use the exact nextCursor from the last successful page');
 }
 
@@ -39,15 +60,23 @@ function identityFor(env: NodeJS.ProcessEnv) {
   if (identity.reason !== 'resolved' || !identity.id || !candidate?.harness || candidate.id !== identity.id) {
     throw new GateError(IDENTITY);
   }
-  return { id: identity.id, harness: candidate.harness,
-    task: env.PROMPTOBUS_TASK?.trim() || null, role: env.PROMPTOBUS_ROLE?.trim() || null };
+  return {
+    id: identity.id,
+    harness: candidate.harness,
+    task: env.PROMPTOBUS_TASK?.trim() || null,
+    role: env.PROMPTOBUS_ROLE?.trim() || null,
+  };
 }
 
 function readTask(reader: OwnedReader, home: string, id: string) {
   const text = reader.text(taskFile(home, id));
   if (text === null) throw new GateError(`task ${id} journal is unavailable`);
   let value: unknown;
-  try { value = JSON.parse(text); } catch { throw new GateError(`task ${id} journal is malformed`); }
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new GateError(`task ${id} journal is malformed`);
+  }
   requireValid('task', value, { task: id });
   return value as TaskV1;
 }
@@ -55,7 +84,8 @@ function readTask(reader: OwnedReader, home: string, id: string) {
 // A teamlead may declare its parent task and teamlead address; that parent record must link this child to the same session.
 function declaredByOwner(reader: OwnedReader, home: string, meta: TaskV1, identity: ReturnType<typeof identityFor>) {
   if ((!identity.task || identity.task === meta.id) && (!identity.role || identity.role === ORCHESTRATOR)) return true;
-  if (!identity.role?.startsWith('teamlead:') || !meta.parent || (identity.task && identity.task !== meta.parent)) return false;
+  if (!identity.role?.startsWith('teamlead:') || !meta.parent || (identity.task && identity.task !== meta.parent))
+    return false;
   const lead = readTask(reader, home, meta.parent).participants.find((p) => addressOf(p) === identity.role);
   return lead?.role === 'teamlead' && lead.metadata.childTask === meta.id && sessionIdOf(lead) === identity.id;
 }
@@ -63,8 +93,15 @@ function declaredByOwner(reader: OwnedReader, home: string, meta: TaskV1, identi
 function authorizedTask(reader: OwnedReader, home: string, id: string, identity: ReturnType<typeof identityFor>) {
   const meta = readTask(reader, home, id);
   const owner = meta.participants.find((p) => p.id === meta.owner && p.role === ORCHESTRATOR);
-  if (meta.id !== id || !owner || addressOf(owner) !== ORCHESTRATOR || owner.harness !== identity.harness
-    || ownerOf(owner) !== identity.id || !declaredByOwner(reader, home, meta, identity)) throw new GateError(IDENTITY);
+  if (
+    meta.id !== id ||
+    !owner ||
+    addressOf(owner) !== ORCHESTRATOR ||
+    owner.harness !== identity.harness ||
+    ownerOf(owner) !== identity.id ||
+    !declaredByOwner(reader, home, meta, identity)
+  )
+    throw new GateError(IDENTITY);
   return { meta, owner };
 }
 
@@ -75,8 +112,9 @@ function sample(reader: OwnedReader, home: string, task: TaskV1, before: Cursor)
     changes.push({ kind: 'task-state', task: task.id, at: task.updated, status: task.status });
   }
   let marks;
-  try { marks = readStalls(home, task.id, { read: reader.text }); }
-  catch (error) {
+  try {
+    marks = readStalls(home, task.id, { read: reader.text });
+  } catch (error) {
     if (error instanceof OwnedReadChanged) throw error;
     throw new GateError(`task ${task.id} stall marks cannot be read as an owned valid record`);
   }
@@ -93,7 +131,13 @@ function sample(reader: OwnedReader, home: string, task: TaskV1, before: Cursor)
   return { stalls, changes, closed: task.status === 'done' };
 }
 
-function page(reader: OwnedReader, home: string, id: string, identity: ReturnType<typeof identityFor>, cursor: Cursor | null) {
+function page(
+  reader: OwnedReader,
+  home: string,
+  id: string,
+  identity: ReturnType<typeof identityFor>,
+  cursor: Cursor | null,
+) {
   reader.resetBudget();
   const { meta: task, owner } = authorizedTask(reader, home, id, identity);
   const scope = hash([home, id, task.created, identity.harness, identity.id]);
@@ -102,34 +146,68 @@ function page(reader: OwnedReader, home: string, id: string, identity: ReturnTyp
   const fence = readMessageFence(home, reader);
   if (fence.busy) return BUSY;
   let records;
-  try { records = strictCommittedMessages(home, id, reader); }
-  catch (error) {
+  try {
+    records = strictCommittedMessages(home, id, reader);
+  } catch (error) {
     if (error instanceof PromptobusError && error.context.pending === 'fan-out') return INCOMPLETE;
     throw new GateError(`task ${id} canonical mail: ${(error as Error).message}`);
   }
   const after = readMessageFence(home, reader);
   if (after.busy || after.head !== fence.head) return BUSY;
-  if (records.some((m) => !fence.head || m.id > fence.head)) throw new GateError('selected journal is incomplete: canonical mail exceeds the message-order head');
+  if (records.some((m) => !fence.head || m.id > fence.head))
+    throw new GateError('selected journal is incomplete: canonical mail exceeds the message-order head');
 
-  const visible = records.filter((m) => MAIL_TYPES.has(m.type) && (m.sender === owner.id || m.recipients.includes(owner.id)));
-  if (before.last && !visible.some((m) => m.id === before.last)) throw new GateError('cursor message is no longer visible in the selected mailbox');
+  const visible = records.filter(
+    (m) => MAIL_TYPES.has(m.type) && (m.sender === owner.id || m.recipients.includes(owner.id)),
+  );
+  if (before.last && !visible.some((m) => m.id === before.last))
+    throw new GateError('cursor message is no longer visible in the selected mailbox');
   const fresh = visible.filter((m) => !before.last || m.id > before.last);
   const addresses = new Map(task.participants.map((p) => [p.id, addressOf(p) ?? p.id]));
-  const messages = fresh.slice(0, PAGE_SIZE).map((m) => ({ kind: 'message', id: m.id, task: id, at: m.ts, type: m.type,
-    from: addresses.get(m.sender) ?? m.sender, to: m.recipients.map((to) => addresses.get(to) ?? to),
+  const messages = fresh.slice(0, PAGE_SIZE).map((m) => ({
+    kind: 'message',
+    id: m.id,
+    task: id,
+    at: m.ts,
+    type: m.type,
+    from: addresses.get(m.sender) ?? m.sender,
+    to: m.recipients.map((to) => addresses.get(to) ?? to),
     ...(m.originTask ? { originTask: m.originTask } : {}),
-    body: m.body.slice(0, BODY_LIMIT), ...(m.body.length > BODY_LIMIT ? { truncated: true } : {}) }));
+    body: m.body.slice(0, BODY_LIMIT),
+    ...(m.body.length > BODY_LIMIT ? { truncated: true } : {}),
+  }));
   const more = fresh.length > messages.length;
-  const { stalls, changes, closed } = more ? { stalls: before.stalls, changes: [], closed: false } : sample(reader, home, task, before);
+  const { stalls, changes, closed } = more
+    ? { stalls: before.stalls, changes: [], closed: false }
+    : sample(reader, home, task, before);
   const rechecked = authorizedTask(reader, home, id, identity);
-  if (rechecked.meta.created !== task.created || rechecked.owner.id !== owner.id) throw new GateError('selected task binding changed during observation');
-  const next: Cursor = { v: 1, scope, last: messages.at(-1)?.id ?? before.last, closed: more ? before.closed : closed, stalls };
-  return { schemaVersion: 1, task: id, observedAt: new Date().toISOString(),
+  if (rechecked.meta.created !== task.created || rechecked.owner.id !== owner.id)
+    throw new GateError('selected task binding changed during observation');
+  const next: Cursor = {
+    v: 1,
+    scope,
+    last: messages.at(-1)?.id ?? before.last,
+    closed: more ? before.closed : closed,
+    stalls,
+  };
+  return {
+    schemaVersion: 1,
+    task: id,
+    observedAt: new Date().toISOString(),
     status: messages.length || changes.length ? 'activity' : closed ? 'closed' : 'idle',
-    closed, more, messages, changes, nextCursor: Buffer.from(JSON.stringify(next)).toString('base64url') };
+    closed,
+    more,
+    messages,
+    changes,
+    nextCursor: Buffer.from(JSON.stringify(next)).toString('base64url'),
+  };
 }
 
-export async function observe(host: PromptobusHost, opts: { task?: string; after?: string; wait?: string }, env = process.env) {
+export async function observe(
+  host: PromptobusHost,
+  opts: { task?: string; after?: string; wait?: string },
+  env = process.env,
+) {
   if (!opts.task) throw new GateError('observe requires --task <id>');
   const id = requireTaskId(opts.task);
   const wait = opts.wait ?? '0';
@@ -140,12 +218,17 @@ export async function observe(host: PromptobusHost, opts: { task?: string; after
     const identity = identityFor(env);
     const reader = ownedReader(host.promptobusHome());
     const home = reader.root;
-    if (env.PROMPTOBUS_HOME?.trim() && realpathSync(env.PROMPTOBUS_HOME.trim()) !== home) throw new GateError('declared store scope differs from the workspace store');
+    if (env.PROMPTOBUS_HOME?.trim() && realpathSync(env.PROMPTOBUS_HOME.trim()) !== home)
+      throw new GateError('declared store scope differs from the workspace store');
     let rereads = 0;
     for (;;) {
       let result;
-      try { result = page(reader, home, id, identity, cursor); }
-      catch (error) { if (!(error instanceof OwnedReadChanged)) throw error; result = REPLACED; }
+      try {
+        result = page(reader, home, id, identity, cursor);
+      } catch (error) {
+        if (!(error instanceof OwnedReadChanged)) throw error;
+        result = REPLACED;
+      }
       if (result === REPLACED && rereads++ < REPLACED_REREADS) continue;
       if (typeof result !== 'string' && result.status !== 'idle') return result;
       const remaining = deadline - performance.now();

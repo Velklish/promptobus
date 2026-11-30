@@ -56,19 +56,40 @@ const after = (v, cb) => (isThenable(v) ? v.then(cb) : cb(v));
 
 // Capture stdout separately from warnings and errors.
 function withConsole(fn, onLog, onErr) {
-  const log = console.log, warn = console.warn, error = console.error;
+  const log = console.log,
+    warn = console.warn,
+    error = console.error;
   const seen = [];
-  const restore = () => { console.log = log; console.warn = warn; console.error = error; };
+  const restore = () => {
+    console.log = log;
+    console.warn = warn;
+    console.error = error;
+  };
   // Bail-out: diagnostics beat a clean stdout. The hook is removed
   // with the capture — otherwise output of a long-ago call would
   // reprint on process exit, whenever that happened, already as a
   // stray line.
-  const bail = () => { restore(); if (seen.length) writeErr(seen.join('\n')); };
-  const done = () => { restore(); process.off('exit', bail); };
+  const bail = () => {
+    restore();
+    if (seen.length) writeErr(seen.join('\n'));
+  };
+  const done = () => {
+    restore();
+    process.off('exit', bail);
+  };
   process.once('exit', bail);
-  console.log = (m) => { seen.push(String(m)); onLog(String(m)); };
-  console.warn = (m) => { seen.push(String(m)); onErr(String(m)); };
-  console.error = (m) => { seen.push(String(m)); onErr(String(m)); };
+  console.log = (m) => {
+    seen.push(String(m));
+    onLog(String(m));
+  };
+  console.warn = (m) => {
+    seen.push(String(m));
+    onErr(String(m));
+  };
+  console.error = (m) => {
+    seen.push(String(m));
+    onErr(String(m));
+  };
   let value;
   try {
     value = fn();
@@ -76,8 +97,20 @@ function withConsole(fn, onLog, onErr) {
     done();
     throw e;
   }
-  if (!isThenable(value)) { done(); return value; }
-  return value.then((v) => { done(); return v; }, (e) => { done(); throw e; });
+  if (!isThenable(value)) {
+    done();
+    return value;
+  }
+  return value.then(
+    (v) => {
+      done();
+      return v;
+    },
+    (e) => {
+      done();
+      throw e;
+    },
+  );
 }
 
 // `process.exit()` inside the code under test is `fail()`. The test
@@ -88,8 +121,14 @@ function withConsole(fn, onLog, onErr) {
 // everything below.
 function withExit(fn) {
   const before = process.exit;
-  process.exit = (code) => { const e = new Error(`EXIT:${code ?? ''}`); e.exitCode = code; throw e; };
-  const back = () => { process.exit = before; };
+  process.exit = (code) => {
+    const e = new Error(`EXIT:${code ?? ''}`);
+    e.exitCode = code;
+    throw e;
+  };
+  const back = () => {
+    process.exit = before;
+  };
   let value;
   try {
     value = fn();
@@ -97,10 +136,19 @@ function withExit(fn) {
     back();
     return { failed: true, value: undefined };
   }
-  if (!isThenable(value)) { back(); return { failed: false, value }; }
+  if (!isThenable(value)) {
+    back();
+    return { failed: false, value };
+  }
   return value.then(
-    (v) => { back(); return { failed: false, value: v }; },
-    (_e) => { back(); return { failed: true, value: undefined }; },
+    (v) => {
+      back();
+      return { failed: false, value: v };
+    },
+    (_e) => {
+      back();
+      return { failed: true, value: undefined };
+    },
   );
 }
 
@@ -108,7 +156,9 @@ function withExit(fn) {
 // is the subject of the check.
 export function capture(fn) {
   let out = '';
-  const sink = (m) => { out += `${m}\n`; };
+  const sink = (m) => {
+    out += `${m}\n`;
+  };
   return after(withConsole(fn, sink, sink), () => out);
 }
 
@@ -116,8 +166,17 @@ export function capture(fn) {
 // itself: diagnostics must not enter a substituted value (`a2a path`),
 // and merging them would mean not checking at all.
 export function captureSplit(fn) {
-  let out = '', err = '';
-  const ran = withConsole(fn, (m) => { out += `${m}\n`; }, (m) => { err += `${m}\n`; });
+  let out = '',
+    err = '';
+  const ran = withConsole(
+    fn,
+    (m) => {
+      out += `${m}\n`;
+    },
+    (m) => {
+      err += `${m}\n`;
+    },
+  );
   return after(ran, (value) => ({ out, err, value }));
 }
 
@@ -125,7 +184,11 @@ export function captureSplit(fn) {
 // still kept: the bail-out prints it if the code under test took the
 // process.
 export function quiet(fn) {
-  return withConsole(fn, () => {}, () => {});
+  return withConsole(
+    fn,
+    () => {},
+    () => {},
+  );
 }
 
 // Refusal of the code under test: `{ failed, out, value }`, where
@@ -133,9 +196,13 @@ export function quiet(fn) {
 // there.
 export function expectFail(fn) {
   let out = '';
-  const sink = (m) => { out += `${m}\n`; };
-  return after(withConsole(() => withExit(fn), sink, sink),
-    (r) => ({ failed: r.failed, out, value: r.value }));
+  const sink = (m) => {
+    out += `${m}\n`;
+  };
+  return after(
+    withConsole(() => withExit(fn), sink, sink),
+    (r) => ({ failed: r.failed, out, value: r.value }),
+  );
 }
 
 // A throw with no console at all: `planSpawn`/`planReview` refusals
@@ -150,5 +217,10 @@ export function expectFail(fn) {
 // the expected error with the same expression — that is the subject
 // of the check, so it stands here too.
 export function expectThrow(fn) {
-  try { fn(); return { threw: false, name: '', msg: '' }; } catch (e) { return { threw: true, name: e?.constructor?.name, msg: e.message }; }
+  try {
+    fn();
+    return { threw: false, name: '', msg: '' };
+  } catch (e) {
+    return { threw: true, name: e?.constructor?.name, msg: e.message };
+  }
 }

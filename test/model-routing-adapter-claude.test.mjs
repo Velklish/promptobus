@@ -27,12 +27,25 @@ import { sourceFile } from './source-files.mjs';
 import Ajv2020 from 'ajv/dist/2020.js';
 
 import {
-  CLAUDE, DEFAULT_MODEL, MODEL_ALIASES, MODEL_IDS, MODEL_SCOPE_IDS, claudeDriver, inventoryFor, markLimitAtStart,
+  CLAUDE,
+  DEFAULT_MODEL,
+  MODEL_ALIASES,
+  MODEL_IDS,
+  MODEL_SCOPE_IDS,
+  claudeDriver,
+  inventoryFor,
+  markLimitAtStart,
 } from '../lib/driver-claude.js';
 import { liftoffParticipant } from '../lib/liftoff.js';
 import {
-  claudeAvailability, credentialFile, credentialRecord, oauthHeaders, scopeModels, spentWindow,
-  stampOf, usageWindows,
+  claudeAvailability,
+  credentialFile,
+  credentialRecord,
+  oauthHeaders,
+  scopeModels,
+  spentWindow,
+  stampOf,
+  usageWindows,
 } from '../lib/model-routing/adapter-claude.js';
 import { entryLive, readSnapshot, stickyExhaustion } from '../lib/model-routing/cache.js';
 import { preflight } from '../lib/model-routing/preflight.js';
@@ -56,15 +69,16 @@ const FAKE_EMAIL = 'someone@example.invalid';
 const FAKE_ORG = 'promptobus-fake-org-4c1b7e';
 
 /** The auth answer in the shape the real binary prints, with the fields that must not travel. */
-const AUTH_JSON = (loggedIn) => JSON.stringify({
-  loggedIn,
-  authMethod: 'claude.ai',
-  apiProvider: 'firstParty',
-  email: FAKE_EMAIL,
-  orgId: FAKE_ORG,
-  orgName: `${FAKE_EMAIL}'s Organization`,
-  subscriptionType: 'max',
-});
+const AUTH_JSON = (loggedIn) =>
+  JSON.stringify({
+    loggedIn,
+    authMethod: 'claude.ai',
+    apiProvider: 'firstParty',
+    email: FAKE_EMAIL,
+    orgId: FAKE_ORG,
+    orgName: `${FAKE_EMAIL}'s Organization`,
+    subscriptionType: 'max',
+  });
 
 /**
  * A sandbox with a stub `claude` and a host that resolves to it.
@@ -78,17 +92,20 @@ const AUTH_JSON = (loggedIn) => JSON.stringify({
 function sandbox(body, { version = '2.1.251', ok = true } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'promptobus-adapter-claude-'));
   const argvFile = path.join(dir, 'argv.json');
-  stubCommand(dir, CLAUDE, `import { writeFileSync } from 'node:fs';\n`
-    + `writeFileSync(${JSON.stringify(argvFile)}, JSON.stringify(process.argv.slice(2)));\n${body}`);
+  stubCommand(
+    dir,
+    CLAUDE,
+    `import { writeFileSync } from 'node:fs';\n` +
+      `writeFileSync(${JSON.stringify(argvFile)}, JSON.stringify(process.argv.slice(2)));\n${body}`,
+  );
   return {
     dir,
     argv: () => JSON.parse(readFileSync(argvFile, 'utf8')),
     host: {
       kind: 'promptobus-host',
       busCommand: (argv) => `promptobus ${argv.join(' ')}`,
-      resolveToolBin: (name) => (ok
-        ? { ok: true, bin: path.join(dir, name), version }
-        : { ok: false, reason: 'not found' }),
+      resolveToolBin: (name) =>
+        ok ? { ok: true, bin: path.join(dir, name), version } : { ok: false, reason: 'not found' },
       routingPaths: () => ({ cacheFile: path.join(dir, 'model-routing', 'cache.json'), overlays: [] }),
     },
   };
@@ -126,7 +143,9 @@ function shellSandbox(body) {
  */
 const NO_ACCOUNT = {
   readCredential: async () => null,
-  getJson: async () => { throw new Error('the suite never calls the usage endpoint'); },
+  getJson: async () => {
+    throw new Error('the suite never calls the usage endpoint');
+  },
 };
 
 /**
@@ -146,12 +165,13 @@ const adapter = (deps = {}) => claudeAvailability(inventoryFor, MODEL_SCOPE_IDS,
  * A host with no `resolveToolBin` resolves to nothing, which is the `null` the
  * preflight hands over for a host that cannot answer.
  */
-const ask = (adapterObj, host, timeoutMs) => adapterObj.probe({
-  host,
-  toolBin: typeof host?.resolveToolBin === 'function' ? host.resolveToolBin(adapterObj.tool) : null,
-  timeoutMs,
-  refresh: false,
-});
+const ask = (adapterObj, host, timeoutMs) =>
+  adapterObj.probe({
+    host,
+    toolBin: typeof host?.resolveToolBin === 'function' ? host.resolveToolBin(adapterObj.tool) : null,
+    timeoutMs,
+    refresh: false,
+  });
 const probe = (host, timeoutMs = 15_000, deps = {}) => ask(adapter(deps), host, timeoutMs);
 
 // --- the states --------------------------------------------------------------
@@ -209,7 +229,7 @@ test('an answer this adapter cannot read is quota_unknown, never a guessed logou
   // The shape of an older build: no `auth` subcommand at all. A refusal to parse
   // must not become `not_authenticated` — that would take every tuple of the
   // harness out of routing on the strength of a guess.
-  const box = sandbox("process.stderr.write(\"error: unknown command 'auth'\");\nprocess.exit(1);");
+  const box = sandbox('process.stderr.write("error: unknown command \'auth\'");\nprocess.exit(1);');
   const verdict = await probe(box.host);
   assert.equal(verdict.state, 'unknown');
   assert.equal(verdict.reason, 'quota_unknown');
@@ -266,11 +286,14 @@ test('the probe does not block the event loop, so the preflight budget can still
   // interval once, however long the block (node coalesces the missed periods into
   // one callback); a probe that yields lets it tick on every turn. Five is a fifth
   // of what an unloaded run counts here.
-  const box = sandbox(`await new Promise((r) => setTimeout(r, 400));\n`
-    + `process.stdout.write(${JSON.stringify(AUTH_JSON(true))});`);
+  const box = sandbox(
+    `await new Promise((r) => setTimeout(r, 400));\n` + `process.stdout.write(${JSON.stringify(AUTH_JSON(true))});`,
+  );
   const started = Date.now();
   let ticks = 0;
-  const beat = setInterval(() => { ticks += 1; }, 20);
+  const beat = setInterval(() => {
+    ticks += 1;
+  }, 20);
   const verdict = await probe(box.host, 15_000);
   clearInterval(beat);
   assert.equal(verdict.reason, 'quota_unknown', verdict.message);
@@ -290,7 +313,9 @@ test('the binary comes from the request: this adapter resolves none of its own',
   const box = sandbox(`process.stdout.write(${JSON.stringify(AUTH_JSON(true))});`);
   const resolved = box.host.resolveToolBin(CLAUDE);
   const hostile = {
-    resolveToolBin: () => { throw new Error('the preflight resolved this already'); },
+    resolveToolBin: () => {
+      throw new Error('the preflight resolved this already');
+    },
     routingPaths: box.host.routingPaths,
   };
   const verdict = await adapter().probe({ host: hostile, toolBin: resolved, timeoutMs: 15_000, refresh: false });
@@ -302,7 +327,7 @@ test('a signal this adapter did not send is probe_failed, not probe_timeout', as
   // Only our own kill is the budget. A harness that dies on every probe would
   // otherwise hide behind a code that reads as "the machine was busy", and the
   // cache would keep retrying it as a transient.
-  const box = sandbox('process.kill(process.pid, \'SIGTERM\');\nawait new Promise(() => {});');
+  const box = sandbox("process.kill(process.pid, 'SIGTERM');\nawait new Promise(() => {});");
   const verdict = await probe(box.host, 15_000);
   assert.equal(verdict.state, 'unknown');
   assert.equal(verdict.reason, 'probe_failed');
@@ -343,15 +368,33 @@ test('the inventory is the pinned ids and the alias set the binary publishes, pl
   // `model-not-in-inventory`.
   const box = sandbox(`process.stdout.write(${JSON.stringify(AUTH_JSON(true))});`, { version: '2.1.280' });
   const verdict = await probe(box.host);
-  assert.deepEqual(verdict.models.map((m) => m.model),
-    ['claude-fable-5-1', 'claude-fable-5', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5',
-      'claude-haiku-4-5', 'fable', 'opus', 'sonnet', 'haiku']);
+  assert.deepEqual(
+    verdict.models.map((m) => m.model),
+    [
+      'claude-fable-5-1',
+      'claude-fable-5',
+      'claude-opus-5-5',
+      'claude-opus-5',
+      'claude-sonnet-5',
+      'claude-haiku-4-5',
+      'fable',
+      'opus',
+      'sonnet',
+      'haiku',
+    ],
+  );
   // And the default is in there whatever the alias set says: it is the model every
   // spawn without a `--model` flag asks for.
-  assert.ok(verdict.models.some((m) => m.model === DEFAULT_MODEL), DEFAULT_MODEL);
+  assert.ok(
+    verdict.models.some((m) => m.model === DEFAULT_MODEL),
+    DEFAULT_MODEL,
+  );
   // `rated` belongs to the catalog, and this adapter knows the harness. The
   // preflight fills it from the predicate its caller supplies.
-  assert.ok(verdict.models.every((m) => m.rated === undefined), JSON.stringify(verdict.models));
+  assert.ok(
+    verdict.models.every((m) => m.rated === undefined),
+    JSON.stringify(verdict.models),
+  );
 });
 
 test('the account fields of the auth answer reach neither the verdict nor the cache', async () => {
@@ -383,16 +426,40 @@ test('the inventory the driver hands over is what the adapter reports, not a lis
   // and the default model stay in one file — the driver's. A copy inside the
   // adapter would drift, and this is what would notice.
   const box = sandbox(`process.stdout.write(${JSON.stringify(AUTH_JSON(true))});`);
-  const verdict = await ask(claudeAvailability(() => ['only-this-one'], MODEL_SCOPE_IDS, NO_ACCOUNT), box.host, 15_000);
+  const verdict = await ask(
+    claudeAvailability(() => ['only-this-one'], MODEL_SCOPE_IDS, NO_ACCOUNT),
+    box.host,
+    15_000,
+  );
   assert.deepEqual(verdict.models, [{ model: 'only-this-one' }]);
 });
 
 test('the static Claude inventory is unchanged across old future and unreadable labels', async () => {
-  const expected = ['claude-fable-5-1', 'claude-fable-5', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5',
-    'claude-haiku-4-5', 'fable', 'opus', 'sonnet', 'haiku'];
-  for (const version of ['2.1.263 (Claude Code)', '2.1.279', '2.1.280 (Claude Code)', '99.0.0', 'a build that names no version']) {
+  const expected = [
+    'claude-fable-5-1',
+    'claude-fable-5',
+    'claude-opus-5-5',
+    'claude-opus-5',
+    'claude-sonnet-5',
+    'claude-haiku-4-5',
+    'fable',
+    'opus',
+    'sonnet',
+    'haiku',
+  ];
+  for (const version of [
+    '2.1.263 (Claude Code)',
+    '2.1.279',
+    '2.1.280 (Claude Code)',
+    '99.0.0',
+    'a build that names no version',
+  ]) {
     const verdict = await probe(sandbox(`process.stdout.write(${JSON.stringify(AUTH_JSON(true))});`, { version }).host);
-    assert.deepEqual(verdict.models.map(m => m.model), expected, version);
+    assert.deepEqual(
+      verdict.models.map((m) => m.model),
+      expected,
+      version,
+    );
   }
 });
 
@@ -422,10 +489,11 @@ const CREDENTIALS = fixture('claude-credentials.json');
 const PROFILE = fixture('claude-profile.json');
 
 /** The credential record as text, the way both platforms hand it over. */
-const credentialText = (patch = {}) => JSON.stringify({
-  ...CREDENTIALS,
-  claudeAiOauth: { ...CREDENTIALS.claudeAiOauth, ...patch },
-});
+const credentialText = (patch = {}) =>
+  JSON.stringify({
+    ...CREDENTIALS,
+    claudeAiOauth: { ...CREDENTIALS.claudeAiOauth, ...patch },
+  });
 
 /**
  * A token no live endpoint would take, shaped like one so a grep can find it. The
@@ -510,18 +578,29 @@ test('the usage answer becomes three windows: a session, a weekly, and a model-s
   // requires `lengthSec` on every window, because a pace cannot be computed
   // without one.
   const windows = usageWindows(USAGE, MODEL_SCOPE_IDS);
-  assert.deepEqual(windows.map((w) => w.id), ['session', 'weekly', 'weekly-fable']);
-  assert.deepEqual(windows.map((w) => w.kind), ['session', 'weekly', 'weekly']);
-  assert.deepEqual(windows.map((w) => w.lengthSec), [18_000, 604_800, 604_800]);
-  assert.deepEqual(windows.map((w) => w.usedPercent), [8, 44, 38]);
+  assert.deepEqual(
+    windows.map((w) => w.id),
+    ['session', 'weekly', 'weekly-fable'],
+  );
+  assert.deepEqual(
+    windows.map((w) => w.kind),
+    ['session', 'weekly', 'weekly'],
+  );
+  assert.deepEqual(
+    windows.map((w) => w.lengthSec),
+    [18_000, 604_800, 604_800],
+  );
+  assert.deepEqual(
+    windows.map((w) => w.usedPercent),
+    [8, 44, 38],
+  );
   assert.equal(windows[0].resetAt, '2030-01-01T00:00:00.000Z');
   assert.equal(windows[1].resetAt, '2030-01-04T13:00:00.000Z');
   // The two account-wide rows carry no scope; the scoped one names its model the
   // way the harness does and the ids the driver's table resolves it to.
   assert.equal(windows[0].scope, null);
   assert.equal(windows[1].scope, null);
-  assert.deepEqual(windows[2].scope,
-    { model: 'Fable', models: ['claude-fable-5-1', 'claude-fable-5'] });
+  assert.deepEqual(windows[2].scope, { model: 'Fable', models: ['claude-fable-5-1', 'claude-fable-5'] });
   // And the model's own id in the payload is never read: the fixture holds
   // `<redacted>` there and the window is complete anyway.
   assert.equal(JSON.stringify(windows).includes('<redacted>'), false);
@@ -532,12 +611,14 @@ test('a scope this adapter cannot resolve keeps its window and binds nothing', (
   // the window stays in the snapshot and is printed for a person, and it binds no
   // tuple. Dropping it would lose a limit the harness stated.
   const doc = {
-    limits: [{
-      kind: 'weekly_scoped',
-      percent: 12,
-      resets_at: '2030-01-04T13:00:00+00:00',
-      scope: { model: { id: '<redacted>', display_name: 'Astra 6' } },
-    }],
+    limits: [
+      {
+        kind: 'weekly_scoped',
+        percent: 12,
+        resets_at: '2030-01-04T13:00:00+00:00',
+        scope: { model: { id: '<redacted>', display_name: 'Astra 6' } },
+      },
+    ],
   };
   const [window] = usageWindows(doc, MODEL_SCOPE_IDS);
   assert.equal(window.id, 'weekly-astra-6');
@@ -550,28 +631,50 @@ test('rows this adapter cannot place are left out rather than guessed at', () =>
   // cannot state a length reports no window. A percentage that is not a number is
   // not a window either — the projection would drop it, and dropping it here is
   // what keeps the count in the message honest.
-  const windows = usageWindows({
-    limits: [
-      { kind: 'monthly_all', percent: 10, resets_at: '2030-01-04T13:00:00+00:00', scope: null },
-      { kind: 'session', percent: 'lots', resets_at: '2030-01-01T00:00:00+00:00', scope: null },
-      { kind: 'weekly_scoped', percent: 4, resets_at: '2030-01-04T13:00:00+00:00', scope: null },
-      { kind: 'weekly_all', percent: 140, resets_at: '2030-01-04T13:00:00+00:00', scope: null },
-    ],
-  }, MODEL_SCOPE_IDS);
+  const windows = usageWindows(
+    {
+      limits: [
+        { kind: 'monthly_all', percent: 10, resets_at: '2030-01-04T13:00:00+00:00', scope: null },
+        { kind: 'session', percent: 'lots', resets_at: '2030-01-01T00:00:00+00:00', scope: null },
+        { kind: 'weekly_scoped', percent: 4, resets_at: '2030-01-04T13:00:00+00:00', scope: null },
+        { kind: 'weekly_all', percent: 140, resets_at: '2030-01-04T13:00:00+00:00', scope: null },
+      ],
+    },
+    MODEL_SCOPE_IDS,
+  );
   // Only the last survives, and its percentage is capped rather than dropped: the
   // schema's range ends at 100 and "spent" is what a value past the end means.
-  assert.deepEqual(windows.map((w) => w.id), ['weekly']);
+  assert.deepEqual(
+    windows.map((w) => w.id),
+    ['weekly'],
+  );
   assert.equal(windows[0].usedPercent, 100);
 });
 
 test('two rows that would share an id do not: the second is not silently lost', () => {
-  const windows = usageWindows({
-    limits: [
-      { kind: 'weekly_scoped', percent: 10, resets_at: '2030-01-04T13:00:00+00:00', scope: { model: { display_name: 'Fable' } } },
-      { kind: 'weekly_scoped', percent: 20, resets_at: '2030-01-04T13:00:00+00:00', scope: { model: { display_name: 'Opus' } } },
-    ],
-  }, MODEL_SCOPE_IDS);
-  assert.deepEqual(windows.map((w) => w.id), ['weekly-fable', 'weekly-opus']);
+  const windows = usageWindows(
+    {
+      limits: [
+        {
+          kind: 'weekly_scoped',
+          percent: 10,
+          resets_at: '2030-01-04T13:00:00+00:00',
+          scope: { model: { display_name: 'Fable' } },
+        },
+        {
+          kind: 'weekly_scoped',
+          percent: 20,
+          resets_at: '2030-01-04T13:00:00+00:00',
+          scope: { model: { display_name: 'Opus' } },
+        },
+      ],
+    },
+    MODEL_SCOPE_IDS,
+  );
+  assert.deepEqual(
+    windows.map((w) => w.id),
+    ['weekly-fable', 'weekly-opus'],
+  );
 });
 
 test('only an account-wide window spends the harness; a spent model scope does not', () => {
@@ -580,10 +683,14 @@ test('only an account-wide window spends the harness; a spent model scope does n
   // the account runs. The spent scope travels as its own `usedPercent`, which is
   // where the resolver reads it per tuple (ADR-005, binding window).
   const scoped = {
-    limits: [{
-      kind: 'weekly_scoped', percent: 100, resets_at: '2030-01-04T13:00:00+00:00',
-      scope: { model: { display_name: 'Fable' } },
-    }],
+    limits: [
+      {
+        kind: 'weekly_scoped',
+        percent: 100,
+        resets_at: '2030-01-04T13:00:00+00:00',
+        scope: { model: { display_name: 'Fable' } },
+      },
+    ],
   };
   assert.equal(spentWindow(scoped), null);
 
@@ -593,7 +700,15 @@ test('only an account-wide window spends the harness; a spent model scope does n
   // `locked_reason` is the same fact stated another way: a row the account may not
   // spend at all.
   const locked = {
-    limits: [{ kind: 'weekly_all', percent: 3, locked_reason: 'plan_paused', resets_at: '2030-01-04T13:00:00+00:00', scope: null }],
+    limits: [
+      {
+        kind: 'weekly_all',
+        percent: 3,
+        locked_reason: 'plan_paused',
+        resets_at: '2030-01-04T13:00:00+00:00',
+        scope: null,
+      },
+    ],
   };
   assert.deepEqual(spentWindow(locked), { id: 'weekly', resetAt: '2030-01-04T13:00:00.000Z' });
   assert.equal(spentWindow(USAGE), null);
@@ -608,20 +723,26 @@ test('a spent row the harness marks inactive does not exhaust the account, and a
   //
   // Mutation probe: drop the `is_active !== false` clause and this reddens.
   const inactive = {
-    limits: [{ kind: 'weekly_all', percent: 100, is_active: false, resets_at: '2030-01-04T13:00:00+00:00', scope: null }],
+    limits: [
+      { kind: 'weekly_all', percent: 100, is_active: false, resets_at: '2030-01-04T13:00:00+00:00', scope: null },
+    ],
   };
   assert.equal(spentWindow(inactive), null);
 
   // The same row marked active, and the same row with no flag at all: both spend.
   const active = { limits: [{ ...inactive.limits[0], is_active: true }] };
   assert.deepEqual(spentWindow(active), { id: 'weekly', resetAt: '2030-01-04T13:00:00.000Z' });
-  const unflagged = { limits: [{ kind: 'weekly_all', percent: 100, resets_at: '2030-01-04T13:00:00+00:00', scope: null }] };
+  const unflagged = {
+    limits: [{ kind: 'weekly_all', percent: 100, resets_at: '2030-01-04T13:00:00+00:00', scope: null }],
+  };
   assert.deepEqual(spentWindow(unflagged), { id: 'weekly', resetAt: '2030-01-04T13:00:00.000Z' });
 
   // `locked_reason` is a state rather than a moment, so the flag does not qualify
   // it: an inactive locked row is still locked.
   const locked = {
-    limits: [{ kind: 'session', percent: 3, locked_reason: 'plan_paused', is_active: false, resets_at: null, scope: null }],
+    limits: [
+      { kind: 'session', percent: 3, locked_reason: 'plan_paused', is_active: false, resets_at: null, scope: null },
+    ],
   };
   assert.deepEqual(spentWindow(locked), { id: 'session', resetAt: null });
 });
@@ -637,11 +758,17 @@ test('logged in with a readable record and a usage answer is available: auth, mo
   assert.equal(verdict.state, 'available');
   assert.equal(verdict.reason, null);
   assert.deepEqual(verdict.tier, { name: 'default_claude_max_20x', source: 'credentials' });
-  assert.deepEqual(verdict.windows.map((w) => w.id), ['session', 'weekly', 'weekly-fable']);
+  assert.deepEqual(
+    verdict.windows.map((w) => w.id),
+    ['session', 'weekly', 'weekly-fable'],
+  );
   assert.equal(verdict.version, '2.1.251');
   // One request, and it is the usage endpoint: the tier came off the record with
   // no request at all, so the profile is not asked.
-  assert.deepEqual(wired.asked.map((a) => a.url), [USAGE_URL]);
+  assert.deepEqual(
+    wired.asked.map((a) => a.url),
+    [USAGE_URL],
+  );
 });
 
 test('the token reaches one header and nothing else — not the verdict, not the cache', async () => {
@@ -656,7 +783,9 @@ test('the token reaches one header and nothing else — not the verdict, not the
   assert.ok(!JSON.stringify(verdict).includes(FAKE_TOKEN), 'the token is in the verdict');
 
   const snapshot = await preflight({
-    host: box.host, harnesses: [CLAUDE], adapterFor: () => adapter(wired.deps),
+    host: box.host,
+    harnesses: [CLAUDE],
+    adapterFor: () => adapter(wired.deps),
   });
   assert.equal(snapshot.harnesses[CLAUDE].state, 'available');
   const written = readFileSync(box.host.routingPaths().cacheFile, 'utf8');
@@ -704,9 +833,21 @@ test('no credential record is quota_unknown, and nothing is claimed about the lo
   assert.match(verdict.message, /credential record could not be read/);
   assert.equal(verdict.tier, undefined);
   // The inventory is still reported: it is the driver's fact, not the account's.
-  assert.deepEqual(verdict.models.map((m) => m.model),
-    ['claude-fable-5-1', 'claude-fable-5', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5',
-      'claude-haiku-4-5', 'fable', 'opus', 'sonnet', 'haiku']);
+  assert.deepEqual(
+    verdict.models.map((m) => m.model),
+    [
+      'claude-fable-5-1',
+      'claude-fable-5',
+      'claude-opus-5-5',
+      'claude-opus-5',
+      'claude-sonnet-5',
+      'claude-haiku-4-5',
+      'fable',
+      'opus',
+      'sonnet',
+      'haiku',
+    ],
+  );
 });
 
 test('a usage endpoint that refuses the token is not_authenticated, not a quota mystery', async () => {
@@ -762,7 +903,10 @@ test('an account-wide window at 100 % is exhausted, and it carries the reset it 
   assert.equal(verdict.resetAt, '2030-01-01T00:00:00.000Z');
   // The windows are still reported: an exhausted harness is the one a person most
   // wants the numbers for.
-  assert.deepEqual(verdict.windows.map((w) => w.usedPercent), [100, 44, 38]);
+  assert.deepEqual(
+    verdict.windows.map((w) => w.usedPercent),
+    [100, 44, 38],
+  );
 });
 
 test('the profile is asked for the tier only when the record names none, and then the source says probe', async () => {
@@ -776,7 +920,10 @@ test('the profile is asked for the tier only when the record names none, and the
   });
   const verdict = await probe(box.host, 15_000, wired.deps);
   assert.deepEqual(verdict.tier, { name: 'default_claude_max_20x', source: 'probe' });
-  assert.deepEqual(wired.asked.map((a) => a.url), [USAGE_URL, PROFILE_URL]);
+  assert.deepEqual(
+    wired.asked.map((a) => a.url),
+    [USAGE_URL, PROFILE_URL],
+  );
 });
 
 test('a profile that refuses costs the tier and nothing else', async () => {
@@ -791,7 +938,7 @@ test('a profile that refuses costs the tier and nothing else', async () => {
   assert.equal(verdict.windows.length, 3);
 });
 
-test('the scope table is the driver\'s, and every name in it is one the driver publishes', () => {
+test("the scope table is the driver's, and every name in it is one the driver publishes", () => {
   // The table used to be a copy inside the adapter, which is a copy of a
   // dictionary that gets repinned: a scope resolving to a stale id binds no row
   // and prints no complaint, so nothing would have gone red. It travels as an
@@ -834,7 +981,9 @@ test('a spent window the harness gave no reset for says so, and names the way ou
   // And the cache really does treat it as sticky, which is what the message is
   // about: the entry outlives every TTL there is.
   const snapshot = await preflight({
-    host: box.host, harnesses: [CLAUDE], adapterFor: () => adapter(wired.deps),
+    host: box.host,
+    harnesses: [CLAUDE],
+    adapterFor: () => adapter(wired.deps),
   });
   const entry = snapshot.harnesses[CLAUDE];
   assert.equal(stickyExhaustion(entry), true);
@@ -846,10 +995,14 @@ test('the credentials file follows CLAUDE_CONFIG_DIR, which is what moves the ha
   // `~/.claude` on a machine where the harness does not would report
   // `quota_unknown` for an account that is perfectly fine.
   assert.equal(credentialFile({}, '/home/someone'), path.join('/home/someone', '.claude', '.credentials.json'));
-  assert.equal(credentialFile({ CLAUDE_CONFIG_DIR: '/elsewhere/claude' }, '/home/someone'),
-    path.join('/elsewhere/claude', '.credentials.json'));
-  assert.equal(credentialFile({ CLAUDE_CONFIG_DIR: '   ' }, '/home/someone'),
-    path.join('/home/someone', '.claude', '.credentials.json'));
+  assert.equal(
+    credentialFile({ CLAUDE_CONFIG_DIR: '/elsewhere/claude' }, '/home/someone'),
+    path.join('/elsewhere/claude', '.credentials.json'),
+  );
+  assert.equal(
+    credentialFile({ CLAUDE_CONFIG_DIR: '   ' }, '/home/someone'),
+    path.join('/home/someone', '.claude', '.credentials.json'),
+  );
 });
 
 test('a record with no expiry is not an expired token', async () => {
@@ -900,7 +1053,9 @@ test('a budget spent inside the account half asks no endpoint at all', async () 
     // raced against that spawn, and under a loaded pool the race went the other
     // way.
     readCredential: async ({ timeoutMs: leftMs }) => {
-      await new Promise((r) => { setTimeout(r, Math.max(0, leftMs) + 50); });
+      await new Promise((r) => {
+        setTimeout(r, Math.max(0, leftMs) + 50);
+      });
       return credentialText({ accessToken: FAKE_TOKEN });
     },
   };
@@ -918,7 +1073,10 @@ test('the driver wires the live keychain read and the live endpoint, and hands o
   // driver derives, and the declaration that hands it over with no `deps`, which
   // is what leaves the live implementations in place.
   const driver = readFileSync(sourceFile(path.join(here, '..', 'lib', 'driver-claude.js')), 'utf8');
-  assert.match(driver, /const PROBE_MODELS = \[\.\.\.new Set\(\[\.\.\.MODEL_IDS, \.\.\.MODEL_ALIASES, DEFAULT_MODEL\]\)\];/);
+  assert.match(
+    driver,
+    /const PROBE_MODELS = \[\.\.\.new Set\(\[\.\.\.MODEL_IDS, \.\.\.MODEL_ALIASES, DEFAULT_MODEL\]\)\];/,
+  );
   assert.match(driver, /availability: claudeAvailability\(inventoryFor, MODEL_SCOPE_IDS\),/);
 });
 
@@ -991,7 +1149,11 @@ test('the hook survives a host that cannot be written to, and says so by adding 
   // A cache failure must not replace the refusal the person is about to read: the
   // lift is already going to end with "your participant did not start", and losing
   // that diagnosis to a write error would leave them with nothing.
-  const broken = { routingPaths: () => { throw new Error('no paths'); } };
+  const broken = {
+    routingPaths: () => {
+      throw new Error('no paths');
+    },
+  };
   assert.equal(markLimitAtStart(broken, "you've hit your limit"), '');
   assert.equal(markLimitAtStart(null, "you've hit your limit"), '');
 });
@@ -1019,8 +1181,9 @@ test('a lift refused on a spent limit leaves as a typed limit-hit-at-start', asy
   // `fail` is `process.exit(1)`, so the run dies inside this check instead of a
   // refusal reaching it, which is the same reason the classification cannot live in
   // a caller.
-  const box = sandbox('process.stderr.write("Claude usage limit reached — you\'ve hit your weekly limit.");\n'
-    + 'process.exit(1);');
+  const box = sandbox(
+    'process.stderr.write("Claude usage limit reached — you\'ve hit your weekly limit.");\n' + 'process.exit(1);',
+  );
   const refusal = await liftoffParticipant({
     tool: box.host.resolveToolBin(CLAUDE),
     argv: ['--bg', 'prompt'],
@@ -1031,7 +1194,10 @@ test('a lift refused on a spent limit leaves as a typed limit-hit-at-start', asy
     persist: () => {},
     awaitOptions: { tries: 1, delayMs: 0, sessions: () => [] },
     sayLimit: (output) => markLimitAtStart(box.host, output),
-  }).then(() => null, (e) => e);
+  }).then(
+    () => null,
+    (e) => e,
+  );
 
   assert.ok(refusal, 'the lift did not refuse at all');
   assert.equal(refusal.constructor.name, 'PromptobusError');
@@ -1057,12 +1223,18 @@ test('the lift passes the late-start hook down to the launcher and appends what 
   assert.match(driver, /sayLimit: \(output\) => markLimitAtStart\(host, output\)/);
   const liftoff = readFileSync(sourceFile(path.join(here, '..', 'lib', 'liftoff.js')), 'utf8');
   assert.equal((liftoff.match(/sayLimit\?\.\(output\)/g) ?? []).length, 2, 'both refusal branches report');
-  assert.equal((liftoff.match(/\$\{limitNote\}|\+ deadNote \+ limitNote/g) ?? []).length, 2,
-    'both branches put the returned line in their refusal');
+  assert.equal(
+    (liftoff.match(/\$\{limitNote\}|\+ deadNote \+ limitNote/g) ?? []).length,
+    2,
+    'both branches put the returned line in their refusal',
+  );
   // And both leave with the code when there was something to mark: a published
   // routing code nothing raises is a vocabulary a consumer cannot branch on
   // (PB-21.1). The refusal a person reads is unchanged — the CLI catch prints a
   // `PromptobusError` as one line and exits 1, exactly as `fail` does.
-  assert.equal((liftoff.match(/if \(limitNote\) throw new PromptobusError\('limit-hit-at-start', said\);/g) ?? []).length, 2,
-    'both branches raise the code when the hook marked something');
+  assert.equal(
+    (liftoff.match(/if \(limitNote\) throw new PromptobusError\('limit-hit-at-start', said\);/g) ?? []).length,
+    2,
+    'both branches raise the code when the hook marked something',
+  );
 });

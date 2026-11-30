@@ -10,7 +10,7 @@ import semver from 'semver';
 import { z } from 'zod';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const read = file => JSON.parse(readFileSync(path.join(root, file), 'utf8'));
+const read = (file) => JSON.parse(readFileSync(path.join(root, file), 'utf8'));
 
 const SDK = '0.6.157';
 const ENGINES = { bb: '>=0.50.1 <0.51', bbPluginSdk: `>=${SDK}`, node: '>=26' };
@@ -18,8 +18,11 @@ const ENGINES = { bb: '>=0.50.1 <0.51', bbPluginSdk: `>=${SDK}`, node: '>=26' };
 test('both packages declare the BB 0.50 line from 0.50.1 and the SDK floor they build with', () => {
   const manifest = read('package.json');
   const panel = JSON.parse(readFileSync(path.join(root, '../bb-native-observer/package.json'), 'utf8'));
-  assert.deepEqual(manifest.engines, ENGINES,
-    'a BB patch release keeps the plugin; a new minor line needs a qualified release');
+  assert.deepEqual(
+    manifest.engines,
+    ENGINES,
+    'a BB patch release keeps the plugin; a new minor line needs a qualified release',
+  );
   assert.deepEqual(panel.engines, manifest.engines);
   assert.equal(panel.devDependencies['@get-bb/plugin-sdk'], SDK);
   assert.equal(panel.dependencies.zod, '4.6.7');
@@ -33,18 +36,25 @@ test('both packages declare the BB 0.50 line from 0.50.1 and the SDK floor they 
 test('by semver rules both plugins load on BB 0.50.1 to 0.50.x and SDK 0.6.157 up, and refuse anything older or BB 0.51', () => {
   for (const file of ['package.json', '../bb-native-observer/package.json']) {
     const { bb, bbPluginSdk } = read(file).engines;
-    for (const version of ['0.50.1', '0.50.2', '0.50.99']) assert.ok(semver.satisfies(version, bb), `${file} refuses BB ${version}`);
+    for (const version of ['0.50.1', '0.50.2', '0.50.99'])
+      assert.ok(semver.satisfies(version, bb), `${file} refuses BB ${version}`);
     for (const version of ['0.49.0', '0.50.0', '0.50.1-rc.1', '0.51.0', '1.0.0'])
       assert.ok(!semver.satisfies(version, bb), `${file} accepts BB ${version}`);
-    for (const version of [SDK, '0.6.200', '0.7.0']) assert.ok(semver.satisfies(version, bbPluginSdk), `${file} refuses SDK ${version}`);
-    for (const version of ['0.6.132', '0.6.156']) assert.ok(!semver.satisfies(version, bbPluginSdk), `${file} accepts SDK ${version}`);
+    for (const version of [SDK, '0.6.200', '0.7.0'])
+      assert.ok(semver.satisfies(version, bbPluginSdk), `${file} refuses SDK ${version}`);
+    for (const version of ['0.6.132', '0.6.156'])
+      assert.ok(!semver.satisfies(version, bbPluginSdk), `${file} accepts SDK ${version}`);
   }
-  assert.equal(read('package.json').engines.bbPluginSdk, `>=${read('package.json').devDependencies['@get-bb/plugin-sdk']}`,
-    'the SDK floor is the SDK the bundle is built with');
+  assert.equal(
+    read('package.json').engines.bbPluginSdk,
+    `>=${read('package.json').devDependencies['@get-bb/plugin-sdk']}`,
+    'the SDK floor is the SDK the bundle is built with',
+  );
 });
 
 test('current public provider bridge SDK is exactly pinned as a build dependency', () => {
-  const manifest = read('package.json'), lock = read('package-lock.json');
+  const manifest = read('package.json'),
+    lock = read('package-lock.json');
   assert.equal(manifest.devDependencies['@get-bb/plugin-sdk'], SDK);
   assert.equal(manifest.dependencies['@get-bb/plugin-sdk'], undefined);
   assert.equal(lock.packages[''].devDependencies['@get-bb/plugin-sdk'], SDK);
@@ -58,19 +68,27 @@ test('current public provider bridge SDK is exactly pinned as a build dependency
 });
 
 test('runtime schemas and SDK share the exact patched Zod dependency', () => {
-  const manifest = read('package.json'), lock = read('package-lock.json');
+  const manifest = read('package.json'),
+    lock = read('package-lock.json');
   assert.equal(manifest.dependencies.zod, '4.6.7');
   assert.equal(lock.packages[''].dependencies.zod, '4.6.7');
   const installed = JSON.parse(readFileSync(path.join(root, 'node_modules/zod/package.json'), 'utf8'));
   assert.equal(installed.version, '4.6.7');
-  assert.deepEqual(Object.entries(lock.packages).filter(([name]) => /(?:^|\/)node_modules\/zod$/.test(name))
-    .map(([name, dependency]) => [name, dependency.version]), [['node_modules/zod', '4.6.7']]);
+  assert.deepEqual(
+    Object.entries(lock.packages)
+      .filter(([name]) => /(?:^|\/)node_modules\/zod$/.test(name))
+      .map(([name, dependency]) => [name, dependency.version]),
+    [['node_modules/zod', '4.6.7']],
+  );
 });
 
 test('oversized runtime arrays refuse before validating their items', () => {
   const result = z.array(z.string()).max(1).safeParse([1, 2, 3]);
   assert.equal(result.success, false);
-  assert.deepEqual(result.error.issues.map(issue => issue.code), ['too_big']);
+  assert.deepEqual(
+    result.error.issues.map((issue) => issue.code),
+    ['too_big'],
+  );
 });
 
 test('setup and package overview name the current floor separately from historical observations', () => {
@@ -101,13 +119,32 @@ function assertPublicSdkImports(packageRoot) {
     ['test/runtime-identity.test.mjs', 'pathToFileURL(file).href'],
   ];
   const fixtures = dynamicFixtures.map(([file, specifier]) => ({ file, specifier, reason: 'dynamic-specifier' }));
-  fixtures.push({ file: 'test/message-order.test.mjs', specifier: '../../../lib/review.js', reason: 'outside-package' });
+  fixtures.push({
+    file: 'test/message-order.test.mjs',
+    specifier: '../../../lib/review.js',
+    reason: 'outside-package',
+  });
   fixtures.push({ file: 'test/compatibility.test.mjs', specifier: 'semver', reason: 'outside-allowlist' });
-  const packagedEntry = row => row.reason === 'dynamic-specifier'
-    && /^(?:runtime-package\.ts|\.test-build\/runtime-package\.js|\.runtime\/[a-f0-9-]+\/(?:source|inputs)\/runtime-package\.ts)$/.test(row.file)
-    && ["pathToFileURL(path.join(root, 'dist/host-index.js')).href", "pathToFileURL(path.join(root, 'lib/bb-host.js')).href"].includes(row.specifier);
-  assert.deepEqual(scan.violations.filter(row => !packagedEntry(row) && !fixtures.some(fixture =>
-    row.reason === fixture.reason && row.file === fixture.file && row.specifier === fixture.specifier)), []);
+  const packagedEntry = (row) =>
+    row.reason === 'dynamic-specifier' &&
+    /^(?:runtime-package\.ts|\.test-build\/runtime-package\.js|\.runtime\/[a-f0-9-]+\/(?:source|inputs)\/runtime-package\.ts)$/.test(
+      row.file,
+    ) &&
+    [
+      "pathToFileURL(path.join(root, 'dist/host-index.js')).href",
+      "pathToFileURL(path.join(root, 'lib/bb-host.js')).href",
+    ].includes(row.specifier);
+  assert.deepEqual(
+    scan.violations.filter(
+      (row) =>
+        !packagedEntry(row) &&
+        !fixtures.some(
+          (fixture) =>
+            row.reason === fixture.reason && row.file === fixture.file && row.specifier === fixture.specifier,
+        ),
+    ),
+    [],
+  );
   assert.deepEqual(scan.privateDependencies, []);
 }
 
@@ -115,7 +152,7 @@ test('integration public SDK scan rejects imports outside its explicit public co
   assertPublicSdkImports(root);
 });
 
-test('public SDK scan admits the exact legacy test import and refuses its copy in production source', t => {
+test('public SDK scan admits the exact legacy test import and refuses its copy in production source', (t) => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'pb-bb-sdk-imports-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   writeFileSync(path.join(directory, 'package.json'), '{"name":"sdk-import-fixture"}');
@@ -124,13 +161,20 @@ test('public SDK scan admits the exact legacy test import and refuses its copy i
   writeFileSync(legacyTest, "import { requireStepResults } from '../../../lib/review.js';\n");
   assertPublicSdkImports(directory);
   copyFileSync(legacyTest, path.join(directory, 'production.ts'));
-  assert.throws(() => assertPublicSdkImports(directory), { code: 'ERR_ASSERTION', expected: [], actual: [{
-    file: 'production.ts', specifier: '../../../lib/review.js', reason: 'outside-package',
-  }] });
+  assert.throws(() => assertPublicSdkImports(directory), {
+    code: 'ERR_ASSERTION',
+    expected: [],
+    actual: [
+      {
+        file: 'production.ts',
+        specifier: '../../../lib/review.js',
+        reason: 'outside-package',
+      },
+    ],
+  });
 });
 
-
-test('public SDK scan admits only the two verified packaged core entries in their loader', t => {
+test('public SDK scan admits only the two verified packaged core entries in their loader', (t) => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'pb-bb-core-imports-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   writeFileSync(path.join(directory, 'package.json'), '{"name":"core-import-fixture"}');

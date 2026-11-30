@@ -9,7 +9,8 @@ import { createHarnessRegistry } from '../lib/harness-registry.js';
 
 const root = fs.mkdtempSync(path.join(tmpdir(), 'promptobus-codex-registry-observation-'));
 const registry = createHarnessRegistry({ harness: 'codex' });
-const savedRead = fs.readFileSync, savedList = fs.readdirSync;
+const savedRead = fs.readFileSync,
+  savedList = fs.readdirSync;
 let serial = 0;
 function fixture() {
   const env = { PROMPTOBUS_CODEX_HOME: path.join(root, String(++serial)) };
@@ -21,19 +22,39 @@ function fixture() {
 }
 function retained(f) {
   let swept, error;
-  const warnings = [], warn = console.warn;
-  console.warn = message => warnings.push(String(message));
-  try { swept = sweepParticipantHomes(f.env); } catch (e) { error = e.message; }
-  finally { console.warn = warn; }
-  return { ok: fs.existsSync(f.live) && fs.existsSync(f.orphan) && !swept?.length
-    && warnings.some(w => w.includes('incomplete')), swept, error, warnings };
+  const warnings = [],
+    warn = console.warn;
+  console.warn = (message) => warnings.push(String(message));
+  try {
+    swept = sweepParticipantHomes(f.env);
+  } catch (e) {
+    error = e.message;
+  } finally {
+    console.warn = warn;
+  }
+  return {
+    ok:
+      fs.existsSync(f.live) &&
+      fs.existsSync(f.orphan) &&
+      !swept?.length &&
+      warnings.some((w) => w.includes('incomplete')),
+    swept,
+    error,
+    warnings,
+  };
 }
 try {
   const complete = fixture();
   const swept = sweepParticipantHomes(complete.env);
-  check('complete Codex registry preserves live homes and removes synthetic orphans',
-    fs.existsSync(complete.live) && !fs.existsSync(complete.orphan) && swept.includes(complete.orphan));
-  for (const [label, content] of [['corrupt JSON', '{'], ['malformed record', '{}'], ['missing home', '{"ref":"synthetic-live"}']]) {
+  check(
+    'complete Codex registry preserves live homes and removes synthetic orphans',
+    fs.existsSync(complete.live) && !fs.existsSync(complete.orphan) && swept.includes(complete.orphan),
+  );
+  for (const [label, content] of [
+    ['corrupt JSON', '{'],
+    ['malformed record', '{}'],
+    ['missing home', '{"ref":"synthetic-live"}'],
+  ]) {
     const f = fixture();
     fs.writeFileSync(registry.sessionFile('synthetic-live', f.env), content);
     const result = retained(f);
@@ -57,8 +78,10 @@ try {
   const absent = fixture();
   fs.rmSync(registry.sessionsDir(absent.env), { recursive: true });
   const absentSweep = sweepParticipantHomes(absent.env);
-  check('absent Codex registry keeps the established empty-state orphan sweep',
-    absentSweep.length === 2 && !fs.existsSync(absent.live) && !fs.existsSync(absent.orphan));
+  check(
+    'absent Codex registry keeps the established empty-state orphan sweep',
+    absentSweep.length === 2 && !fs.existsSync(absent.live) && !fs.existsSync(absent.orphan),
+  );
 } finally {
   fs.readFileSync = savedRead;
   fs.readdirSync = savedList;

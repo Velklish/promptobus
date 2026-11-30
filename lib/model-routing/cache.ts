@@ -8,30 +8,75 @@ import type { PromptobusHost } from '../../dist/index.js';
 
 type CacheHost = Pick<PromptobusHost, 'routingPaths'>;
 type UnknownRecord = Record<string, unknown>;
-export type WindowScope = { model: string; models?: string[]; pool?: never }
+export type WindowScope =
+  | { model: string; models?: string[]; pool?: never }
   | { pool: 'auto'; models: string[]; model?: never }
-  | { pool: 'api'; models?: never; model?: never } | null;
-export interface InventoryModel { model: string; rated: boolean; hidden?: true; flags?: string[] }
-export interface AvailabilityWindow {
-  id: string; kind: string; lengthSec: number; scope: WindowScope;
-  usedPercent?: number; estimate?: 'local-estimate'; resetAt?: string | null;
-  checkedAt?: string; source?: string;
+  | { pool: 'api'; models?: never; model?: never }
+  | null;
+export interface InventoryModel {
+  model: string;
+  rated: boolean;
+  hidden?: true;
+  flags?: string[];
 }
-export interface AvailabilityTier { name: string; source: string }
+export interface AvailabilityWindow {
+  id: string;
+  kind: string;
+  lengthSec: number;
+  scope: WindowScope;
+  usedPercent?: number;
+  estimate?: 'local-estimate';
+  resetAt?: string | null;
+  checkedAt?: string;
+  source?: string;
+}
+export interface AvailabilityTier {
+  name: string;
+  source: string;
+}
 export interface SnapshotEntry {
-  state: string; reason: string | null; message: string; checkedAt: string; source: string; resetAt: string | null;
-  version?: string; tier?: AvailabilityTier | null; spendControlReached?: boolean;
-  credits?: { available: boolean; unlimited: boolean }; resetCredits?: { available: number };
-  models?: InventoryModel[]; autoPoolModels?: string[]; poolWindowsUnbound?: true;
-  inventoryCheckedAt?: string; inventorySource?: string; windows?: AvailabilityWindow[];
+  state: string;
+  reason: string | null;
+  message: string;
+  checkedAt: string;
+  source: string;
+  resetAt: string | null;
+  version?: string;
+  tier?: AvailabilityTier | null;
+  spendControlReached?: boolean;
+  credits?: { available: boolean; unlimited: boolean };
+  resetCredits?: { available: number };
+  models?: InventoryModel[];
+  autoPoolModels?: string[];
+  poolWindowsUnbound?: true;
+  inventoryCheckedAt?: string;
+  inventorySource?: string;
+  windows?: AvailabilityWindow[];
 }
 export interface SnapshotEntryInput {
-  state: string; reason?: string | null; message?: unknown; checkedAt?: unknown; source: string; resetAt?: unknown;
-  version?: unknown; tier?: unknown; spendControlReached?: unknown; credits?: unknown; resetCredits?: unknown;
-  models?: unknown; autoPoolModels?: unknown; poolWindowsUnbound?: unknown;
-  inventoryCheckedAt?: unknown; inventorySource?: unknown; windows?: unknown;
+  state: string;
+  reason?: string | null;
+  message?: unknown;
+  checkedAt?: unknown;
+  source: string;
+  resetAt?: unknown;
+  version?: unknown;
+  tier?: unknown;
+  spendControlReached?: unknown;
+  credits?: unknown;
+  resetCredits?: unknown;
+  models?: unknown;
+  autoPoolModels?: unknown;
+  poolWindowsUnbound?: unknown;
+  inventoryCheckedAt?: unknown;
+  inventorySource?: unknown;
+  windows?: unknown;
 }
-export interface SnapshotDocument { schemaVersion: number; takenAt: string; harnesses: Record<string, SnapshotEntry> }
+export interface SnapshotDocument {
+  schemaVersion: number;
+  takenAt: string;
+  harnesses: Record<string, SnapshotEntry>;
+}
 
 /** Snapshot document version, pinned by the schema and its golden fixture. A document of any
  * other version is DISCARDED, never migrated (ADR-005 D): this is a cache, not a store. */
@@ -60,9 +105,7 @@ export function isTimestamp(value: unknown): value is string {
 
 /** ISO-8601 with milliseconds — the one timestamp form the snapshot schema accepts. */
 export function isoStamp(value: string | number | null | undefined = null) {
-  const ms = value === null || value === undefined
-    ? Date.now()
-    : (typeof value === 'number' ? value : Date.parse(value));
+  const ms = value === null || value === undefined ? Date.now() : typeof value === 'number' ? value : Date.parse(value);
   return new Date(Number.isFinite(ms) ? ms : Date.now()).toISOString();
 }
 
@@ -100,7 +143,9 @@ function sleepSync(ms: number) {
 function takeCacheLock(file: string, lock: string): boolean {
   try {
     mkdirSync(path.dirname(file), { recursive: true });
-  } catch { return false; }
+  } catch {
+    return false;
+  }
   const deadline = Date.now() + LOCK_WAIT_MS;
   for (;;) {
     try {
@@ -110,7 +155,9 @@ function takeCacheLock(file: string, lock: string): boolean {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return false;
     }
     let age: number;
-    try { age = Date.now() - statSync(lock).mtimeMs; } catch (error) {
+    try {
+      age = Date.now() - statSync(lock).mtimeMs;
+    } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT' && Date.now() < deadline) continue;
       return false;
     }
@@ -129,7 +176,11 @@ function withCacheLock<T>(file: string, body: (held: boolean) => T): T {
     return body(held);
   } finally {
     if (held) {
-      try { rmSync(lock, { force: true }); } catch { /* a later writer reports a stale lock */ }
+      try {
+        rmSync(lock, { force: true });
+      } catch {
+        /* a later writer reports a stale lock */
+      }
     }
   }
 }
@@ -200,8 +251,11 @@ function windowOf(value: unknown): AvailabilityWindow | null {
   const raw = value as UnknownRecord | null | undefined;
   const id = typeof raw?.id === 'string' ? raw!.id.trim() : '';
   const estimate = raw?.estimate === 'local-estimate' ? 'local-estimate' : null;
-  const hasPercent = typeof raw?.usedPercent === 'number'
-    && Number.isFinite(raw!.usedPercent) && raw!.usedPercent >= 0 && raw!.usedPercent <= 100;
+  const hasPercent =
+    typeof raw?.usedPercent === 'number' &&
+    Number.isFinite(raw!.usedPercent) &&
+    raw!.usedPercent >= 0 &&
+    raw!.usedPercent <= 100;
   if (!id || !WINDOW_KINDS.includes(raw!.kind as string)) return null;
   if (!hasPercent && !estimate) return null;
   if (raw!.usedPercent != null && !hasPercent) return null;
@@ -277,8 +331,12 @@ export function snapshotEntry(entry: SnapshotEntryInput): SnapshotEntry {
   if (entry.inventorySource === 'probe' || entry.inventorySource === 'cache' || entry.inventorySource === 'manual') {
     out.inventorySource = entry.inventorySource;
   }
-  if (Array.isArray(entry.windows)) out.windows = (entry.windows.map(windowOf).filter(Boolean) as AvailabilityWindow[])
-    .map((w) => ({ ...w, checkedAt: w.checkedAt ?? out.checkedAt, source: w.source ?? out.source }));
+  if (Array.isArray(entry.windows))
+    out.windows = (entry.windows.map(windowOf).filter(Boolean) as AvailabilityWindow[]).map((w) => ({
+      ...w,
+      checkedAt: w.checkedAt ?? out.checkedAt,
+      source: w.source ?? out.source,
+    }));
   return out;
 }
 
@@ -341,13 +399,18 @@ export function entryLive(entry: SnapshotEntry, at = Date.now()) {
 
 /** Entries reused without asking the harness. `refresh` drops every live one except a sticky
  * exhaustion; a reused entry says `source: 'cache'` whatever first wrote it. */
-export function heldOf(doc: SnapshotDocument | null | undefined, { refresh = false, recheckTimedExhaustion = false, at = Date.now() } = {}) {
+export function heldOf(
+  doc: SnapshotDocument | null | undefined,
+  { refresh = false, recheckTimedExhaustion = false, at = Date.now() } = {},
+) {
   const held: Record<string, SnapshotEntry> = {};
   for (const [harness, entry] of Object.entries(doc?.harnesses ?? {})) {
     if (refresh && !stickyExhaustion(entry)) continue;
     if (recheckTimedExhaustion && entry.state === 'exhausted' && entry.resetAt) continue;
     if (!entryLive(entry, at)) continue;
-    held[harness] = { ...entry, source: 'cache',
+    held[harness] = {
+      ...entry,
+      source: 'cache',
       ...(entry.models ? { inventorySource: 'cache' } : {}),
       ...(entry.windows ? { windows: entry.windows.map((w) => ({ ...w, source: 'cache' })) } : {}),
     };
@@ -357,7 +420,11 @@ export function heldOf(doc: SnapshotDocument | null | undefined, { refresh = fal
 
 /** Merge entries into the stored snapshot and write it. Merge, not replace: the late-start
  * hook writes ONE harness. `dryRun` makes the whole call a no-op in both modes. */
-export function writeEntries(host: CacheHost, entries: Record<string, SnapshotEntryInput>, { at = Date.now(), dryRun = false } = {}) {
+export function writeEntries(
+  host: CacheHost,
+  entries: Record<string, SnapshotEntryInput>,
+  { at = Date.now(), dryRun = false } = {},
+) {
   if (dryRun) return null;
   const file = cacheFileOf(host);
   // The read is inside the lock, not before it. Merging what was on disk a moment
@@ -410,28 +477,49 @@ export function clearExhausted(host: CacheHost, harness: string, { dryRun = fals
 
 // Marking a harness exhausted when a lift fails on a spent limit.
 // [guides/model-routing.md#markexhausted--marking-a-harness-exhausted-when-a-lift-fails-on-a-spent-limit](../../docs/guides/model-routing.md#markexhausted--marking-a-harness-exhausted-when-a-lift-fails-on-a-spent-limit)
-export function markExhausted(host: CacheHost, harness: string, {
-  resetAt = null, reason = null, message = null, at = Date.now(), dryRun = false,
-}: { resetAt?: string | null; reason?: string | null; message?: string | null; at?: number; dryRun?: boolean } = {}) {
+export function markExhausted(
+  host: CacheHost,
+  harness: string,
+  {
+    resetAt = null,
+    reason = null,
+    message = null,
+    at = Date.now(),
+    dryRun = false,
+  }: { resetAt?: string | null; reason?: string | null; message?: string | null; at?: number; dryRun?: boolean } = {},
+) {
   const previous = readSnapshot(host)?.harnesses?.[harness];
   const known = isTimestamp(resetAt);
   const derived = known ? 'subscription_exhausted' : 'manual_exhaustion';
   const entry = snapshotEntry({
     state: 'exhausted',
     reason: reason === 'subscription_exhausted' || reason === 'manual_exhaustion' ? reason : derived,
-    message: message ?? (known
-      ? 'limit hit at start; the harness named a reset time'
-      : 'limit hit at start; no reset time given — clear it with --clear-exhausted'),
+    message:
+      message ??
+      (known
+        ? 'limit hit at start; the harness named a reset time'
+        : 'limit hit at start; no reset time given — clear it with --clear-exhausted'),
     checkedAt: isoStamp(at),
     source: 'probe',
     resetAt: known ? resetAt : null,
-    ...(previous?.models ? { models: previous.models,
-      inventoryCheckedAt: previous.inventoryCheckedAt ?? previous.checkedAt, inventorySource: 'cache' } : {}),
+    ...(previous?.models
+      ? {
+          models: previous.models,
+          inventoryCheckedAt: previous.inventoryCheckedAt ?? previous.checkedAt,
+          inventorySource: 'cache',
+        }
+      : {}),
     ...(previous?.autoPoolModels ? { autoPoolModels: previous.autoPoolModels } : {}),
     ...(previous?.poolWindowsUnbound === true ? { poolWindowsUnbound: true } : {}),
-    ...(previous?.windows ? { windows: previous.windows.map((w) => ({
-      ...w, checkedAt: w.checkedAt ?? previous.checkedAt, source: 'cache',
-    })) } : {}),
+    ...(previous?.windows
+      ? {
+          windows: previous.windows.map((w) => ({
+            ...w,
+            checkedAt: w.checkedAt ?? previous.checkedAt,
+            source: 'cache',
+          })),
+        }
+      : {}),
   });
   writeEntries(host, { [harness]: entry }, { at, dryRun });
   return entry;

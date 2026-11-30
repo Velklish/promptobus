@@ -17,25 +17,37 @@ function compileConsumer(t, source) {
   cpSync(path.join(ROOT, 'package.json'), path.join(pkg, 'package.json'));
   cpSync(path.join(ROOT, 'dist'), path.join(pkg, 'dist'), { recursive: true });
   cpSync(path.join(ROOT, 'lib'), path.join(pkg, 'lib'), {
-    recursive: true, filter: file => !file.endsWith('.ts') || file.endsWith('.d.ts'),
+    recursive: true,
+    filter: (file) => !file.endsWith('.ts') || file.endsWith('.d.ts'),
   });
   symlinkSync(path.join(ROOT, 'node_modules', '@types'), path.join(dir, 'node_modules', '@types'), 'junction');
   writeFileSync(path.join(dir, 'consumer.mts'), `${source}\n`);
-  writeFileSync(path.join(dir, 'tsconfig.json'), JSON.stringify({
-    compilerOptions: {
-      target: 'ES2023', module: 'NodeNext', moduleResolution: 'NodeNext', strict: true, noEmit: true,
-      types: ['node'],
-    },
-    files: ['consumer.mts'],
-  }));
-  const compiled = spawnSync(process.execPath, [
-    path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc'), '--project', path.join(dir, 'tsconfig.json'),
-  ], { encoding: 'utf8' });
+  writeFileSync(
+    path.join(dir, 'tsconfig.json'),
+    JSON.stringify({
+      compilerOptions: {
+        target: 'ES2023',
+        module: 'NodeNext',
+        moduleResolution: 'NodeNext',
+        strict: true,
+        noEmit: true,
+        types: ['node'],
+      },
+      files: ['consumer.mts'],
+    }),
+  );
+  const compiled = spawnSync(
+    process.execPath,
+    [path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc'), '--project', path.join(dir, 'tsconfig.json')],
+    { encoding: 'utf8' },
+  );
   assert.equal(compiled.status, 0, `public declaration consumer compile failed:\n${compiled.stdout}${compiled.stderr}`);
 }
 
-test('public driverFor preserves declarations options and full driver operations', t => {
-  compileConsumer(t, `
+test('public driverFor preserves declarations options and full driver operations', (t) => {
+  compileConsumer(
+    t,
+    `
 import { driverFor } from 'promptobus/driver';
 import type { Driver, DriverOptions, Registry, SpawnContext, LaunchPlan } from 'promptobus/driver';
 import { DRIVER_DECLARATIONS } from 'promptobus/integration';
@@ -58,11 +70,14 @@ driver.spawn?.(plan, context);
 driver.inspect?.('session');
 driver.stop?.('session');
 void options;
-`);
+`,
+  );
 });
 
-test('public HostToolBin accepts unread null, raw string and omitted versions', t => {
-  compileConsumer(t, `
+test('public HostToolBin accepts unread null, raw string and omitted versions', (t) => {
+  compileConsumer(
+    t,
+    `
 import type { HostToolBin } from 'promptobus/host';
 
 const unread: HostToolBin = { ok: true, bin: 'harness', version: null };
@@ -74,5 +89,6 @@ const numeric: HostToolBin = { ok: true, version: 123 };
 // @ts-expect-error: a version is a string or unread, never a boolean.
 const boolean: HostToolBin = { ok: true, version: false };
 void [read, omitted, version, numeric, boolean];
-`);
+`,
+  );
 });

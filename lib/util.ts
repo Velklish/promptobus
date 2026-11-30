@@ -12,25 +12,43 @@ import { PROC_MAX_OUTPUT, PROC_TIMEOUT_MS, run } from './exec.js';
 export { PROC_MAX_OUTPUT, PROC_MAX_OUTPUT as GIT_MAX_OUTPUT, PROC_TIMEOUT_MS };
 
 export interface ProcessResult {
-  status?: number | null; signal?: string | null; error?: NodeJS.ErrnoException | null;
-  stdout?: string | Buffer | null; stderr?: string | Buffer | null;
+  status?: number | null;
+  signal?: string | null;
+  error?: NodeJS.ErrnoException | null;
+  stdout?: string | Buffer | null;
+  stderr?: string | Buffer | null;
 }
 interface LoggedRunOptions {
-  cwd?: string; timeout?: number; logPath?: string; env?: NodeJS.ProcessEnv;
+  cwd?: string;
+  timeout?: number;
+  logPath?: string;
+  env?: NodeJS.ProcessEnv;
   exec?: (cmd: string, args: readonly string[], options: SpawnSyncOptions) => ProcessResult;
   summarize?: (output: string) => string | undefined;
 }
 
-const paintOn = (stream: { isTTY?: boolean }, code: number, s: string) => (stream.isTTY ? `\x1b[${code}m${s}\x1b[0m` : s);
+const paintOn = (stream: { isTTY?: boolean }, code: number, s: string) =>
+  stream.isTTY ? `\x1b[${code}m${s}\x1b[0m` : s;
 const out = (code: number, s: string) => paintOn(process.stdout, code, s);
 const err = (code: number, s: string) => paintOn(process.stderr, code, s);
 
-export function ok(msg: unknown) { console.log(`${out(32, '✔')} ${msg}`); }
-export function info(msg: unknown) { console.log(`  ${msg}`); }
-export function warn(msg: unknown) { console.warn(`${err(33, '⚠')} ${msg}`); }
-export function fail(msg: unknown): never { console.error(`${err(31, '✖')} ${msg}`); process.exit(1); }
+export function ok(msg: unknown) {
+  console.log(`${out(32, '✔')} ${msg}`);
+}
+export function info(msg: unknown) {
+  console.log(`  ${msg}`);
+}
+export function warn(msg: unknown) {
+  console.warn(`${err(33, '⚠')} ${msg}`);
+}
+export function fail(msg: unknown): never {
+  console.error(`${err(31, '✖')} ${msg}`);
+  process.exit(1);
+}
 // Same level as fail, but without exit: diagnostics list EVERYTHING found.
-export function bad(msg: unknown) { console.error(`${err(31, '✖')} ${msg}`); }
+export function bad(msg: unknown) {
+  console.error(`${err(31, '✖')} ${msg}`);
+}
 
 // Network wait ceiling for git, shared by every caller: drifting would mean two different
 // waits on one dropped VPN (in worktree.js the calls are local — a stuck index.lock).
@@ -38,14 +56,13 @@ export const GIT_NET_TIMEOUT_MS = 30_000;
 
 // Git is deliberately direct rather than routed through `run`: Windows needs the native
 // executable, not a possible `.cmd` wrapper. Output, wait and path contract are the same.
-export const gitIn = (dir: string, args: readonly string[], input?: string | Buffer) => spawnSync('git', [
-  '-c', 'core.quotePath=false', '-C', dir, ...args,
-], {
-  encoding: 'utf8',
-  maxBuffer: PROC_MAX_OUTPUT,
-  timeout: GIT_NET_TIMEOUT_MS,
-  ...(input === undefined ? {} : { input }),
-});
+export const gitIn = (dir: string, args: readonly string[], input?: string | Buffer) =>
+  spawnSync('git', ['-c', 'core.quotePath=false', '-C', dir, ...args], {
+    encoding: 'utf8',
+    maxBuffer: PROC_MAX_OUTPUT,
+    timeout: GIT_NET_TIMEOUT_MS,
+    ...(input === undefined ? {} : { input }),
+  });
 
 // Package install gets its own timeout, ten times larger than the shared process
 // ceiling.
@@ -72,16 +89,25 @@ export function procTimedOut(r: ProcessResult | null | undefined) {
 // Output tail as the last `n` lines: npm and claude put the diagnosis second-to-last and
 // advice last. The separator includes `\r\n`, or a Windows tail glues `\r` into a line.
 export function lastLines(text: unknown, n = 2) {
-  return String(text ?? '').trim().split(/\r?\n/).slice(-n).join(' ');
+  return String(text ?? '')
+    .trim()
+    .split(/\r?\n/)
+    .slice(-n)
+    .join(' ');
 }
 
-export function runLogged(argv: readonly string[], { cwd, timeout = PROC_TIMEOUT_MS, logPath, exec = runProc, env, summarize }: LoggedRunOptions = {}) {
+export function runLogged(
+  argv: readonly string[],
+  { cwd, timeout = PROC_TIMEOUT_MS, logPath, exec = runProc, env, summarize }: LoggedRunOptions = {},
+) {
   const started = Date.now();
   const r = exec(argv[0], argv.slice(1), { cwd, timeout, ...(env ? { env } : {}) });
   const ms = Date.now() - started;
   try {
     writeFileSync(logPath!, `${r.stdout ?? ''}${r.stderr ?? ''}${r.error ? `\n${r.error.message}` : ''}`);
-  } catch { /* the log is convenience; a write refusal does not roll back the run */ }
+  } catch {
+    /* the log is convenience; a write refusal does not roll back the run */
+  }
   if (r.status === 0) return { status: r.status, ms, logPath, why: null };
   let why;
   if (r.error?.code === 'ENOENT') why = `was not found in PATH (${argv[0]})`;
@@ -99,7 +125,9 @@ export function runLogged(argv: readonly string[], { cwd, timeout = PROC_TIMEOUT
 // belongs to the package source.
 export { shellQuote } from '../dist/fs/shell.js';
 
-export function toPosix(p: string) { return p.split(path.sep).join('/'); }
+export function toPosix(p: string) {
+  return p.split(path.sep).join('/');
+}
 
 const ENV_NAME = '[A-Za-z_][A-Za-z0-9_]*';
 
@@ -114,6 +142,7 @@ export function envPlaceholderRe() {
 export function substituteEnvVars<T>(obj: T): T {
   return JSON.parse(
     JSON.stringify(obj).replace(envPlaceholderRe(), (m, name) =>
-      (process.env[name] ? JSON.stringify(process.env[name]).slice(1, -1) : m)),
+      process.env[name] ? JSON.stringify(process.env[name]).slice(1, -1) : m,
+    ),
   ) as T;
 }

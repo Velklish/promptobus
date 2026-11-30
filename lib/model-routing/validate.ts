@@ -7,10 +7,22 @@ import { pipelineVerdict } from '../../dist/pipeline.js';
 import { REGISTRY } from '../drivers.js';
 import { HARNESS_RE, MODEL_FLAGS } from './cache.js';
 import {
-  CATALOG_FILE, CATALOG_SCHEMA_VERSION, DEFAULT_POLICY, DEFAULTS as DEFAULTS_LAYER, OVERLAY_SCHEMA_VERSION,
-  ROUTED_ROLES, ROUTING_POOLS,
+  CATALOG_FILE,
+  CATALOG_SCHEMA_VERSION,
+  DEFAULT_POLICY,
+  DEFAULTS as DEFAULTS_LAYER,
+  OVERLAY_SCHEMA_VERSION,
+  ROUTED_ROLES,
+  ROUTING_POOLS,
   SCALED_OVERLAY_KEYS,
-  SELECTOR_KINDS, STRATEGIES, WEIGHT_STRATEGIES, mergeRouting, rulePath, rulesFor, rulesForRole, rulesLabel,
+  SELECTOR_KINDS,
+  STRATEGIES,
+  WEIGHT_STRATEGIES,
+  mergeRouting,
+  rulePath,
+  rulesFor,
+  rulesForRole,
+  rulesLabel,
 } from './catalog.js';
 import { ratingsFor } from './resolver.js';
 
@@ -20,35 +32,95 @@ import type { CatalogTuple, RoutingPolicy, RoutingSources } from './catalog.js';
 type ValidationCode = 'catalog-invalid' | 'overlay-invalid' | 'pipeline-invalid';
 type RawObject = Record<string, unknown>;
 type Push = (at: string, note: string) => number;
-type SelectorKind = typeof SELECTOR_KINDS[number];
+type SelectorKind = (typeof SELECTOR_KINDS)[number];
 type Rule = RoutingSources['rules'][number];
 type MergeOptions = NonNullable<Parameters<typeof mergeRouting>[0]>;
-export interface ValidationFinding { code: ValidationCode; layer: string; at: string; message: string; rule?: string; line?: string }
-export interface ValidationWarning { code: string; message: string; layer?: string; at?: string; [key: string]: unknown }
-interface ShapeFinding { at: string; note: string }
+export interface ValidationFinding {
+  code: ValidationCode;
+  layer: string;
+  at: string;
+  message: string;
+  rule?: string;
+  line?: string;
+}
+export interface ValidationWarning {
+  code: string;
+  message: string;
+  layer?: string;
+  at?: string;
+  [key: string]: unknown;
+}
+interface ShapeFinding {
+  at: string;
+  note: string;
+}
 interface ValidationLayer {
-  id: string; path?: string; present: boolean; data: unknown; writable?: boolean;
+  id: string;
+  path?: string;
+  present: boolean;
+  data: unknown;
+  writable?: boolean;
   failure?: { code: ValidationCode; note: string };
 }
-interface ReadValidationLayer extends ValidationLayer { path: string }
-interface ValidationVerdict { ok: boolean; errors: ValidationFinding[]; warnings: ValidationWarning[]; rules?: RoutingSources['rules'] }
-interface StackVerdict extends ValidationVerdict { layers: { id: string; path: string; present: boolean; writable: boolean }[] }
-interface Evidence { sources?: { rating?: string }[]; hypothesis?: string[]; interpolatedFrom?: string }
-interface ValidatedTuple extends Omit<CatalogTuple, 'evidence' | 'priority'> {
-  id: string; harness: string; model: string; effort: string | null; ratings: Record<string, number>;
-  roles: string[]; evidence?: string | Evidence; priority: number;
+interface ReadValidationLayer extends ValidationLayer {
+  path: string;
 }
-interface ValidatedCatalog { tuples: ValidatedTuple[] }
+interface ValidationVerdict {
+  ok: boolean;
+  errors: ValidationFinding[];
+  warnings: ValidationWarning[];
+  rules?: RoutingSources['rules'];
+}
+interface StackVerdict extends ValidationVerdict {
+  layers: { id: string; path: string; present: boolean; writable: boolean }[];
+}
+interface Evidence {
+  sources?: { rating?: string }[];
+  hypothesis?: string[];
+  interpolatedFrom?: string;
+}
+interface ValidatedTuple extends Omit<CatalogTuple, 'evidence' | 'priority'> {
+  id: string;
+  harness: string;
+  model: string;
+  effort: string | null;
+  ratings: Record<string, number>;
+  roles: string[];
+  evidence?: string | Evidence;
+  priority: number;
+}
+interface ValidatedCatalog {
+  tuples: ValidatedTuple[];
+}
 interface ValidationLayersOptions {
-  canonical?: ValidationLayer; overlays?: ValidationLayer[]; constraints?: MergeOptions['constraints'];
-  steps?: readonly DeclaredStep[]; now?: number;
+  canonical?: ValidationLayer;
+  overlays?: ValidationLayer[];
+  constraints?: MergeOptions['constraints'];
+  steps?: readonly DeclaredStep[];
+  now?: number;
 }
 export interface ValidationOptions {
-  host?: PromptobusHost | null; constraints?: MergeOptions['constraints']; catalogFile?: string; now?: number;
+  host?: PromptobusHost | null;
+  constraints?: MergeOptions['constraints'];
+  catalogFile?: string;
+  now?: number;
 }
-interface CatalogFacts { ids: Set<string>; models: Set<string>; harnesses: Set<string>; efforts: Set<string> }
-interface SelectorBlock { tuples?: string[]; harnesses?: string[]; models?: string[]; efforts?: string[]; pools?: string[] }
-interface SelectorDocument extends SelectorBlock { byRole?: Record<string, SelectorBlock> }
+interface CatalogFacts {
+  ids: Set<string>;
+  models: Set<string>;
+  harnesses: Set<string>;
+  efforts: Set<string>;
+}
+interface SelectorBlock {
+  tuples?: string[];
+  harnesses?: string[];
+  models?: string[];
+  efforts?: string[];
+  pools?: string[];
+}
+interface SelectorDocument extends SelectorBlock {
+  byRole?: Record<string, SelectorBlock>;
+}
 
 const TIMESTAMP_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$/;
 const TUPLE_ID_RE = /^[a-z0-9][a-z0-9.-]{0,63}$/;
@@ -61,17 +133,52 @@ const PRICE_KEYS = ['inputPerMTok', 'cachedInputPerMTok', 'outputPerMTok'];
 const BILLING = ['subscription', 'payg'];
 
 const TUPLE_KEYS = [
-  'id', 'harness', 'model', 'effort', 'roles', 'ratings', 'roleRatings',
-  'prices', 'billing', 'priority', 'assessedAt', 'source', 'evidence',
+  'id',
+  'harness',
+  'model',
+  'effort',
+  'roles',
+  'ratings',
+  'roleRatings',
+  'prices',
+  'billing',
+  'priority',
+  'assessedAt',
+  'source',
+  'evidence',
 ];
 const TUPLE_REQUIRED = [
-  'id', 'harness', 'model', 'effort', 'roles', 'ratings', 'prices',
-  'billing', 'priority', 'assessedAt', 'source',
+  'id',
+  'harness',
+  'model',
+  'effort',
+  'roles',
+  'ratings',
+  'prices',
+  'billing',
+  'priority',
+  'assessedAt',
+  'source',
 ];
 const CATALOG_KEYS = ['schemaVersion', 'updated', 'tuples'];
 const OVERLAY_KEYS = [
-  'schemaVersion', 'note', 'weights', 'penalties', 'bonuses', 'reviewerQualityFloor', 'qualityFloor',
-  'balance', 'nearLimit', 'defaults', 'account', 'caps', 'allow', 'deny', 'ratings', 'priority', 'payg',
+  'schemaVersion',
+  'note',
+  'weights',
+  'penalties',
+  'bonuses',
+  'reviewerQualityFloor',
+  'qualityFloor',
+  'balance',
+  'nearLimit',
+  'defaults',
+  'account',
+  'caps',
+  'allow',
+  'deny',
+  'ratings',
+  'priority',
+  'payg',
 ];
 const BALANCE_KEYS = ['band', 'spendUnit'];
 const NEAR_LIMIT_KEYS = ['usedPercent', 'underspend', 'excludeAtUsedPercent'];
@@ -83,8 +190,17 @@ const PENALTY_KEYS = ['unknownAvailability', 'liveParticipantPerHarness', 'liveP
 const BONUS_KEYS = ['reviewerDiversity'];
 const EVIDENCE_KEYS = ['text', 'sources', 'interpolatedFrom', 'hypothesis'];
 const CITATION_KEYS = [
-  'rating', 'basis', 'version', 'agentHarness', 'provenance', 'figure', 'url', 'date',
-  'validUntil', 'listFigure', 'listBand',
+  'rating',
+  'basis',
+  'version',
+  'agentHarness',
+  'provenance',
+  'figure',
+  'url',
+  'date',
+  'validUntil',
+  'listFigure',
+  'listBand',
 ];
 const CITATION_REQUIRED = ['rating', 'basis', 'version', 'agentHarness', 'figure', 'url', 'date'];
 const PROMOTION_KEYS = ['validUntil', 'listFigure', 'listBand'];
@@ -170,7 +286,8 @@ function checkCitation(citation: unknown, at: string, push: Push) {
 // The object form of `evidence` (ADR-005). The string form is the v1 shape and
 // is still lawful; a row that is neither is a shape error here.
 function checkCitedEvidence(evidence: unknown, at: string, push: Push) {
-  if (!isObject(evidence)) return push(at, 'expected a string, or an object of { text, sources, interpolatedFrom, hypothesis }');
+  if (!isObject(evidence))
+    return push(at, 'expected a string, or an object of { text, sources, interpolatedFrom, hypothesis }');
   const unknown = extras(evidence, EVIDENCE_KEYS);
   if (unknown.length) push(at, `unknown field ${unknown.join(', ')}`);
   if (!isText(evidence.text)) push(`${at}.text`, 'is required and non-empty');
@@ -181,8 +298,10 @@ function checkCitedEvidence(evidence: unknown, at: string, push: Push) {
       (evidence.sources as unknown[]).forEach((citation, i) => checkCitation(citation, `${at}.sources[${i}]`, push));
     }
   }
-  if (evidence.interpolatedFrom !== undefined
-    && !(isText(evidence.interpolatedFrom) && TUPLE_ID_RE.test(evidence.interpolatedFrom))) {
+  if (
+    evidence.interpolatedFrom !== undefined &&
+    !(isText(evidence.interpolatedFrom) && TUPLE_ID_RE.test(evidence.interpolatedFrom))
+  ) {
     push(`${at}.interpolatedFrom`, `does not match ${TUPLE_ID_RE.source}`);
   }
   if (evidence.hypothesis !== undefined) {
@@ -224,7 +343,8 @@ function checkTuple(tuple: unknown, at: string, push: Push) {
     else {
       if (new Set(tuple.roles).size !== tuple.roles.length) push(`${at}.roles`, 'repeats a role');
       for (const role of tuple.roles as unknown[]) {
-        if (!(ROLES as readonly unknown[]).includes(role)) push(`${at}.roles`, `unknown role "${role}" — allowed: ${ROLES.join(', ')}`);
+        if (!(ROLES as readonly unknown[]).includes(role))
+          push(`${at}.roles`, `unknown role "${role}" — allowed: ${ROLES.join(', ')}`);
       }
     }
   }
@@ -247,7 +367,8 @@ function checkTuple(tuple: unknown, at: string, push: Push) {
       if (unknownPrices.length) push(`${at}.prices`, `unknown price ${unknownPrices.join(', ')}`);
       for (const key of PRICE_KEYS) {
         const price = tuple.prices[key];
-        if (price === undefined) push(`${at}.prices.${key}`, 'is required — write null when there is no published price');
+        if (price === undefined)
+          push(`${at}.prices.${key}`, 'is required — write null when there is no published price');
         else if (price !== null && !(typeof price === 'number' && price >= 0)) {
           push(`${at}.prices.${key}`, 'expected a number not below zero, or null');
         }
@@ -332,7 +453,8 @@ function checkFlatSelectors(value: unknown, at: string, push: Push, allowed: rea
     else if (kind === 'pools') {
       if (checkNameList(value[kind], `${at}.${kind}`, push) === undefined) {
         for (const name of value[kind] as unknown[]) {
-          if (!(ROUTING_POOLS as readonly unknown[]).includes(name)) push(`${at}.${kind}`, `unknown pool "${name}" — allowed: ${ROUTING_POOLS.join(', ')}`);
+          if (!(ROUTING_POOLS as readonly unknown[]).includes(name))
+            push(`${at}.${kind}`, `unknown pool "${name}" — allowed: ${ROUTING_POOLS.join(', ')}`);
         }
       }
     } else checkNameList(value[kind], `${at}.${kind}`, push);
@@ -381,13 +503,12 @@ export function checkOverlayShape(doc: unknown, stepNames: readonly string[] = [
   }
   const unknown = extras(doc, OVERLAY_KEYS);
   if (unknown.length) push('', `unknown field ${unknown.join(', ')}`);
-  const scaled = doc.schemaVersion === 1
-    ? SCALED_OVERLAY_KEYS.filter((key) => Object.hasOwn(doc, key))
-    : [];
+  const scaled = doc.schemaVersion === 1 ? SCALED_OVERLAY_KEYS.filter((key) => Object.hasOwn(doc, key)) : [];
   if (scaled.length) {
-    push('schemaVersion',
-      `rewrite ${scaled.map((key) => `\`${key}\``).join(' and ')} on the 1–10 scale `
-      + 'and set `schemaVersion: 2`');
+    push(
+      'schemaVersion',
+      `rewrite ${scaled.map((key) => `\`${key}\``).join(' and ')} on the 1–10 scale ` + 'and set `schemaVersion: 2`',
+    );
   } else if (doc.schemaVersion !== OVERLAY_SCHEMA_VERSION && doc.schemaVersion !== 1) {
     push('schemaVersion', `expected ${OVERLAY_SCHEMA_VERSION}`);
   }
@@ -418,7 +539,10 @@ export function checkOverlayShape(doc: unknown, stepNames: readonly string[] = [
       }
     }
   }
-  for (const [field, keys] of [['penalties', PENALTY_KEYS], ['bonuses', BONUS_KEYS]] as const) {
+  for (const [field, keys] of [
+    ['penalties', PENALTY_KEYS],
+    ['bonuses', BONUS_KEYS],
+  ] as const) {
     if (doc[field] === undefined) continue;
     if (!isObject(doc[field])) {
       push(field, 'expected an object');
@@ -490,8 +614,11 @@ export function checkOverlayShape(doc: unknown, stepNames: readonly string[] = [
       const unknownKeys = extras(doc.defaults, DEFAULTS_KEYS);
       if (unknownKeys.length) push('defaults', `unknown key ${unknownKeys.join(', ')}`);
       if (doc.defaults.strategy !== undefined && !(STRATEGIES as readonly unknown[]).includes(doc.defaults.strategy)) {
-        push('defaults.strategy', `expected one of ${STRATEGIES.join(', ')} — `
-          + '"auto" is not one of them: classifying a task into a strategy is the agent\'s decision');
+        push(
+          'defaults.strategy',
+          `expected one of ${STRATEGIES.join(', ')} — ` +
+            '"auto" is not one of them: classifying a task into a strategy is the agent\'s decision',
+        );
       }
     }
   }
@@ -514,7 +641,10 @@ export function checkOverlayShape(doc: unknown, stepNames: readonly string[] = [
           // Zero is lawful and is why the minimum is zero: it is a person saying "never this
           // harness", and demanding a positive number would refuse the clearest thing said.
           if (!(Number.isInteger(value) && (value as number) >= 0)) {
-            push(`caps.${kind}.${harness}`, 'expected an integer not below zero — a count of participants, and 0 means never');
+            push(
+              `caps.${kind}.${harness}`,
+              'expected an integer not below zero — a count of participants, and 0 means never',
+            );
           }
         }
       }
@@ -542,7 +672,8 @@ export function checkOverlayShape(doc: unknown, stepNames: readonly string[] = [
             push(at, 'expected a non-empty object keyed by window kind');
           } else {
             for (const [kind, value] of Object.entries(block.capacity)) {
-              if (!WINDOW_KINDS.includes(kind)) push(`${at}.${kind}`, `unknown window kind — allowed: ${WINDOW_KINDS.join(', ')}`);
+              if (!WINDOW_KINDS.includes(kind))
+                push(`${at}.${kind}`, `unknown window kind — allowed: ${WINDOW_KINDS.join(', ')}`);
               if (!(Number.isFinite(value) && (value as number) > 0 && (value as number) <= 1e9))
                 push(`${at}.${kind}`, 'expected a positive finite capacity at most 1000000000');
             }
@@ -555,8 +686,13 @@ export function checkOverlayShape(doc: unknown, stepNames: readonly string[] = [
           const at = `account.${harness}.allowance`;
           const allowance = block.allowance;
           const monthly = (allowance as { monthlyTokens?: unknown } | null)?.monthlyTokens;
-          if (!isObject(allowance) || extras(allowance, ['monthlyTokens']).length
-            || !Number.isInteger(monthly) || (monthly as number) < 1 || (monthly as number) > 1e15) {
+          if (
+            !isObject(allowance) ||
+            extras(allowance, ['monthlyTokens']).length ||
+            !Number.isInteger(monthly) ||
+            (monthly as number) < 1 ||
+            (monthly as number) > 1e15
+          ) {
             push(at, 'expected { monthlyTokens }: a positive integer of tokens, at most 1000000000000000');
           }
         }
@@ -564,8 +700,12 @@ export function checkOverlayShape(doc: unknown, stepNames: readonly string[] = [
           const at = `account.${harness}.denySuffixes`;
           const suffixes = block.denySuffixes;
           const shape = /^-[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-          if (!Array.isArray(suffixes) || !suffixes.length || new Set(suffixes).size !== suffixes.length
-            || suffixes.some((suffix) => typeof suffix !== 'string' || !shape.test(suffix))) {
+          if (
+            !Array.isArray(suffixes) ||
+            !suffixes.length ||
+            new Set(suffixes).size !== suffixes.length ||
+            suffixes.some((suffix) => typeof suffix !== 'string' || !shape.test(suffix))
+          ) {
             push(at, 'expected a non-empty list of unique suffixes such as "-preview"');
           }
         }
@@ -605,14 +745,25 @@ function collector() {
     warnings,
     // `message`, not the internal `note`: the verdict shares a vocabulary with the decision
     // document. `rule` names the CHECK that fired and is not a second error code.
-    error: (code: ValidationCode, layer: string, at: string, message: string, rule: string | null = null) => errors.push({
-      code, layer, at, message, ...(rule ? { rule } : {}),
-    }),
+    error: (code: ValidationCode, layer: string, at: string, message: string, rule: string | null = null) =>
+      errors.push({
+        code,
+        layer,
+        at,
+        message,
+        ...(rule ? { rule } : {}),
+      }),
     warn: (entry: ValidationWarning) => warnings.push(entry),
   };
 }
 
-function referenceChecks(out: ReturnType<typeof collector>, layer: ValidationLayer, doc: RawObject, catalogFacts: CatalogFacts, stepNames: readonly string[]) {
+function referenceChecks(
+  out: ReturnType<typeof collector>,
+  layer: ValidationLayer,
+  doc: RawObject,
+  catalogFacts: CatalogFacts,
+  stepNames: readonly string[],
+) {
   const { ids, models, harnesses, efforts } = catalogFacts;
   const bad = (at: string, note: string) => out.error('overlay-invalid', layer.id, at, note);
   for (const field of ['ratings', 'priority']) {
@@ -629,7 +780,8 @@ function referenceChecks(out: ReturnType<typeof collector>, layer: ValidationLay
     const blocks: [SelectorBlock, string][] = [[selectors as SelectorDocument, `${rule}`]];
     if (isObject(selectors.byRole)) {
       for (const role of [...new Set([...ROUTED_ROLES, ...stepNames])]) {
-        if (isObject(selectors.byRole[role])) blocks.push([selectors.byRole[role] as SelectorBlock, `${rule}.byRole.${role}`]);
+        if (isObject(selectors.byRole[role]))
+          blocks.push([selectors.byRole[role] as SelectorBlock, `${rule}.byRole.${role}`]);
       }
     }
     for (const [block, at] of blocks) {
@@ -660,7 +812,12 @@ function referenceChecks(out: ReturnType<typeof collector>, layer: ValidationLay
 
 /** A name one layer allows and another denies, over rule PAIRS: only a rule that is in a file
  * gives an `at` that exists. `layer` is the DENY half, because deny is applied last. */
-function shadowChecks(out: ReturnType<typeof collector>, sources: RoutingSources, kind: SelectorKind, stepRoles: Record<string, string | null>) {
+function shadowChecks(
+  out: ReturnType<typeof collector>,
+  sources: RoutingSources,
+  kind: SelectorKind,
+  stepRoles: Record<string, string | null>,
+) {
   const allowRules = rulesFor(sources, { rule: 'allow', kind, role: null });
   const denyRules = rulesFor(sources, { rule: 'deny', kind, role: null });
   allowRules.push(...(sources.rules ?? []).filter((r) => r.rule === 'allow' && r.kind === kind && r.role !== null));
@@ -669,8 +826,14 @@ function shadowChecks(out: ReturnType<typeof collector>, sources: RoutingSources
     for (const d of denyRules) {
       // Rules scoped to different roles never both apply, so a name in both is
       // not a contradiction — it is two policies for two roles.
-      if (a.role !== null && d.role !== null && a.role !== d.role
-        && stepRoles[a.role] !== d.role && stepRoles[d.role] !== a.role) continue;
+      if (
+        a.role !== null &&
+        d.role !== null &&
+        a.role !== d.role &&
+        stepRoles[a.role] !== d.role &&
+        stepRoles[d.role] !== a.role
+      )
+        continue;
       const role = d.role ?? a.role;
       const scope = role ? ` when routing the ${role}` : '';
       for (const name of a.names) {
@@ -678,9 +841,13 @@ function shadowChecks(out: ReturnType<typeof collector>, sources: RoutingSources
         if (a.layer === d.layer && a.role === d.role) {
           // One file that both allows and denies a name at the same scope. Nobody writes that
           // on purpose, and under union there is no reading of it that helps.
-          out.error('overlay-invalid', d.layer, rulePath(d),
-            `"${name}" is both allowed and denied in "${d.layer}"${scope} — deny is applied after allow, `
-            + 'so the allow rule can never take effect');
+          out.error(
+            'overlay-invalid',
+            d.layer,
+            rulePath(d),
+            `"${name}" is both allowed and denied in "${d.layer}"${scope} — deny is applied after allow, ` +
+              'so the allow rule can never take effect',
+          );
         } else if (a.layer === d.layer) {
           // Allowed here, denied FOR ONE ROLE: a deliberate narrowing, which is what `byRole`
           // was added to make writable. Neither error nor warning.
@@ -692,9 +859,10 @@ function shadowChecks(out: ReturnType<typeof collector>, sources: RoutingSources
             code: 'allow-shadowed-by-deny',
             layer: d.layer,
             at: rulePath(d),
-            message: `"${name}" is allowed by ${rulePath(a)} of "${a.layer}" and denied by `
-              + `${rulePath(d)} of "${d.layer}"${scope} — lawful, and deny wins: no allow list anywhere `
-              + `reaches a ban, because deny is applied after allow. Lifting it means editing "${d.layer}"`,
+            message:
+              `"${name}" is allowed by ${rulePath(a)} of "${a.layer}" and denied by ` +
+              `${rulePath(d)} of "${d.layer}"${scope} — lawful, and deny wins: no allow list anywhere ` +
+              `reaches a ban, because deny is applied after allow. Lifting it means editing "${d.layer}"`,
           });
         }
       }
@@ -704,10 +872,16 @@ function shadowChecks(out: ReturnType<typeof collector>, sources: RoutingSources
 
 /** The two set-level checks, over the lists in force. `at` is the path of the last rule that
  * made up the half being reported, so it names a line that exists. */
-function setChecksForKind(out: ReturnType<typeof collector>, policy: RoutingPolicy, sources: RoutingSources, kind: SelectorKind, role: string | null, step = role) {
-  const effective = role === null
-    ? { allow: policy.allow ?? {}, deny: policy.deny ?? {} }
-    : rulesForRole(policy, role, step!);
+function setChecksForKind(
+  out: ReturnType<typeof collector>,
+  policy: RoutingPolicy,
+  sources: RoutingSources,
+  kind: SelectorKind,
+  role: string | null,
+  step = role,
+) {
+  const effective =
+    role === null ? { allow: policy.allow ?? {}, deny: policy.deny ?? {} } : rulesForRole(policy, role, step!);
   const allow = effective.allow?.[kind];
   const deny = effective.deny?.[kind] ?? [];
   const allowRules = rulesFor(sources, { rule: 'allow', kind, role, step });
@@ -718,24 +892,36 @@ function setChecksForKind(out: ReturnType<typeof collector>, policy: RoutingPoli
   // Two layers narrowing different ways intersect to nothing, and every tuple is then denied
   // by files that both say "allow". Without this the symptom is an unexplained empty set.
   if (Array.isArray(allow) && !allow.length && allowRules.length > 1) {
-    out.error('overlay-invalid', allowRules[allowRules.length - 1].layer, at(allowRules, `allow.${kind}`),
-      `the allow lists of ${rulesLabel(allowRules)} intersect to nothing${scope}, so no tuple is admitted `
-      + '— an allow list is narrowed by every layer that states one and widened by none',
-      'allow-intersection-empty');
+    out.error(
+      'overlay-invalid',
+      allowRules[allowRules.length - 1].layer,
+      at(allowRules, `allow.${kind}`),
+      `the allow lists of ${rulesLabel(allowRules)} intersect to nothing${scope}, so no tuple is admitted ` +
+        '— an allow list is narrowed by every layer that states one and widened by none',
+      'allow-intersection-empty',
+    );
   }
 
   if (Array.isArray(allow) && allow.length && deny.length && allow.every((n) => deny.includes(n))) {
-    out.error('overlay-invalid', denyRules[denyRules.length - 1]?.layer ?? allowRules[0].layer,
+    out.error(
+      'overlay-invalid',
+      denyRules[denyRules.length - 1]?.layer ?? allowRules[0].layer,
       at(denyRules, `deny.${kind}`),
-      `every name the merged allow list admits is denied${scope}: ${rulesLabel(allowRules)} allow `
-      + `${allow.map((n) => `"${n}"`).join(', ')}, and ${rulesLabel(denyRules)} deny all of them`,
-      'deny-covers-allow');
+      `every name the merged allow list admits is denied${scope}: ${rulesLabel(allowRules)} allow ` +
+        `${allow.map((n) => `"${n}"`).join(', ')}, and ${rulesLabel(denyRules)} deny all of them`,
+      'deny-covers-allow',
+    );
   }
 }
 
 /** The allow and deny lists of the merged policy under ADR-005's merge: the pairwise check per
  * kind over the rules, the set-level ones over the lists in force, per role where scoped. */
-function contradictionChecks(out: ReturnType<typeof collector>, policy: RoutingPolicy, sources: RoutingSources, stepRoles: Record<string, string | null>) {
+function contradictionChecks(
+  out: ReturnType<typeof collector>,
+  policy: RoutingPolicy,
+  sources: RoutingSources,
+  stepRoles: Record<string, string | null>,
+) {
   const scoped = new Set((sources.rules ?? []).filter((r) => r.role !== null).map((r) => r.kind));
   for (const kind of SELECTOR_KINDS) {
     shadowChecks(out, sources, kind, stepRoles);
@@ -770,21 +956,33 @@ function catalogSemantics(out: ReturnType<typeof collector>, tuples: ValidatedTu
   for (const tuple of tuples) {
     if (!isText(tuple?.id)) continue;
     if (seen.has(tuple.id)) {
-      out.error('catalog-invalid', 'catalog', `tuples.${tuple.id}`,
-        'duplicate tuple id — the resolver\'s last tie-break is the id, and a duplicate makes the pick order-dependent');
+      out.error(
+        'catalog-invalid',
+        'catalog',
+        `tuples.${tuple.id}`,
+        "duplicate tuple id — the resolver's last tie-break is the id, and a duplicate makes the pick order-dependent",
+      );
     }
     seen.add(tuple.id);
     if (!isText(tuple.harness)) continue;
     if (!knownHarnesses().includes(tuple.harness)) {
-      out.error('catalog-invalid', 'catalog', `tuples.${tuple.id}.harness`,
-        `unknown harness "${tuple.harness}" — this CLI drives ${knownHarnesses().join(', ')}`);
+      out.error(
+        'catalog-invalid',
+        'catalog',
+        `tuples.${tuple.id}.harness`,
+        `unknown harness "${tuple.harness}" — this CLI drives ${knownHarnesses().join(', ')}`,
+      );
       continue;
     }
     if (tuple.effort === null || tuple.effort === undefined) continue;
     const levels = effortLevelsOf(tuple.harness);
     if (!levels.includes(tuple.effort)) {
-      out.error('catalog-invalid', 'catalog', `tuples.${tuple.id}.effort`,
-        `"${tuple.effort}" is not an effort level of ${tuple.harness} — allowed: ${levels.join(', ')}`);
+      out.error(
+        'catalog-invalid',
+        'catalog',
+        `tuples.${tuple.id}.effort`,
+        `"${tuple.effort}" is not an effort level of ${tuple.harness} — allowed: ${levels.join(', ')}`,
+      );
     }
   }
 }
@@ -804,34 +1002,54 @@ function citationChecks(out: ReturnType<typeof collector>, tuples: ValidatedTupl
     if (interpolated) {
       const origin = byId.get(evidence.interpolatedFrom as string);
       if (!origin) {
-        out.error('catalog-invalid', 'catalog', `tuples.${tuple.id}.evidence.interpolatedFrom`,
-          `no tuple with id "${evidence.interpolatedFrom}" — an interpolated row is exempt from citing `
-          + 'its own figures because the base row carries them, so a base row that is not there '
-          + 'leaves the ladder with no source at all');
+        out.error(
+          'catalog-invalid',
+          'catalog',
+          `tuples.${tuple.id}.evidence.interpolatedFrom`,
+          `no tuple with id "${evidence.interpolatedFrom}" — an interpolated row is exempt from citing ` +
+            'its own figures because the base row carries them, so a base row that is not there ' +
+            'leaves the ladder with no source at all',
+        );
       } else if (isObject(origin.evidence) && isText(origin.evidence.interpolatedFrom)) {
         // One hop and no more: a chain would let a ladder cite itself in a ring, every rung
         // exempt and no row naming a page. ADR-005 puts the figures on THE base row.
-        out.error('catalog-invalid', 'catalog', `tuples.${tuple.id}.evidence.interpolatedFrom`,
-          `"${evidence.interpolatedFrom}" is itself interpolated (from `
-          + `"${origin.evidence.interpolatedFrom}") — a base row carries the figures, so the `
-          + 'exemption is one hop; a chain of them can close into a ring that cites nothing');
+        out.error(
+          'catalog-invalid',
+          'catalog',
+          `tuples.${tuple.id}.evidence.interpolatedFrom`,
+          `"${evidence.interpolatedFrom}" is itself interpolated (from ` +
+            `"${origin.evidence.interpolatedFrom}") — a base row carries the figures, so the ` +
+            'exemption is one hop; a chain of them can close into a ring that cites nothing',
+        );
       } else if (origin.id === tuple.id) {
-        out.error('catalog-invalid', 'catalog', `tuples.${tuple.id}.evidence.interpolatedFrom`,
-          'a row cannot be interpolated from itself');
+        out.error(
+          'catalog-invalid',
+          'catalog',
+          `tuples.${tuple.id}.evidence.interpolatedFrom`,
+          'a row cannot be interpolated from itself',
+        );
       }
       continue;
     }
     for (const rating of RATING_KEYS) {
       if (cited.has(rating) || supposed.has(rating)) continue;
-      out.error('catalog-invalid', 'catalog', `tuples.${tuple.id}.evidence`,
-        `"${rating}" is rated ${tuple.ratings?.[rating]} with nothing behind it — name a source in `
-        + '`sources`, mark the row `interpolatedFrom` a base row that has one, or say in '
-        + '`hypothesis` that no figure is published for this exact model');
+      out.error(
+        'catalog-invalid',
+        'catalog',
+        `tuples.${tuple.id}.evidence`,
+        `"${rating}" is rated ${tuple.ratings?.[rating]} with nothing behind it — name a source in ` +
+          '`sources`, mark the row `interpolatedFrom` a base row that has one, or say in ' +
+          '`hypothesis` that no figure is published for this exact model',
+      );
     }
     for (const rating of supposed) {
       if (!cited.has(rating)) continue;
-      out.error('catalog-invalid', 'catalog', `tuples.${tuple.id}.evidence.hypothesis`,
-        `"${rating}" is named a hypothesis and also carries a source — it is one or the other`);
+      out.error(
+        'catalog-invalid',
+        'catalog',
+        `tuples.${tuple.id}.evidence.hypothesis`,
+        `"${rating}" is named a hypothesis and also carries a source — it is one or the other`,
+      );
     }
   }
 }
@@ -841,12 +1059,12 @@ function citationChecks(out: ReturnType<typeof collector>, tuples: ValidatedTupl
 function provenanceOf(sources: RoutingSources, appliedOverlays: string[]) {
   const rank = new Map([[CATALOG_LAYER, 0]]);
   appliedOverlays.forEach((id, index) => rank.set(id, index + 1));
-  const top = (ids: string[]) => ids.reduce(
-    (best, id) => ((rank.get(id) ?? 0) > (rank.get(best) ?? 0) ? id : best), CATALOG_LAYER,
-  );
+  const top = (ids: string[]) =>
+    ids.reduce((best, id) => ((rank.get(id) ?? 0) > (rank.get(best) ?? 0) ? id : best), CATALOG_LAYER);
   // `Object.hasOwn` for the reason the merge writes these maps with it: the
   // tuple-id grammar admits `constructor`.
-  const ofPriority = (id: string | null) => (Object.hasOwn(sources?.priority ?? {}, id as PropertyKey) ? sources.priority[id as string] : CATALOG_LAYER);
+  const ofPriority = (id: string | null) =>
+    Object.hasOwn(sources?.priority ?? {}, id as PropertyKey) ? sources.priority[id as string] : CATALOG_LAYER;
   const ofRating = (id: string, rating: string) => {
     const row = Object.hasOwn(sources?.ratings ?? {}, id) ? sources.ratings[id] : null;
     return row && Object.hasOwn(row, rating) ? row[rating] : CATALOG_LAYER;
@@ -861,7 +1079,11 @@ function provenanceOf(sources: RoutingSources, appliedOverlays: string[]) {
 
 // Canonical priority is a documented convention, not a schema rule, and a catalog that breaks
 // it still routes — [guides/model-routing.md](../../docs/guides/model-routing.md#canonical-priority).
-function priorityChecks(out: ReturnType<typeof collector>, tuples: ValidatedTuple[], layers: ReturnType<typeof provenanceOf>) {
+function priorityChecks(
+  out: ReturnType<typeof collector>,
+  tuples: ValidatedTuple[],
+  layers: ReturnType<typeof provenanceOf>,
+) {
   const byPriority = new Map<number, string>();
   for (const tuple of tuples) {
     if (!Number.isInteger(tuple?.priority)) continue;
@@ -871,8 +1093,9 @@ function priorityChecks(out: ReturnType<typeof collector>, tuples: ValidatedTupl
         priority: tuple.priority,
         tupleIds: [byPriority.get(tuple.priority), tuple.id],
         layer: layers.priority(byPriority.get(tuple.priority)!, tuple.id),
-        message: `tuples "${byPriority.get(tuple.priority)}" and "${tuple.id}" share canonical priority `
-          + `${tuple.priority}, so the tie-break falls through to the tuple id`,
+        message:
+          `tuples "${byPriority.get(tuple.priority)}" and "${tuple.id}" share canonical priority ` +
+          `${tuple.priority}, so the tie-break falls through to the tuple id`,
       });
     } else byPriority.set(tuple.priority, tuple.id);
   }
@@ -895,8 +1118,9 @@ function priorityChecks(out: ReturnType<typeof collector>, tuples: ValidatedTupl
         code: 'priority-not-canonical',
         harness,
         layer: layers.priority(sorted[0].id, ceilingId),
-        message: `the ${harness} block starts at ${sorted[0].priority}, inside the block above it — `
-          + `harness blocks run in the order the driver registry lists them: ${order.join(', ')}`,
+        message:
+          `the ${harness} block starts at ${sorted[0].priority}, inside the block above it — ` +
+          `harness blocks run in the order the driver registry lists them: ${order.join(', ')}`,
       });
     }
     ceiling = sorted[sorted.length - 1].priority;
@@ -913,8 +1137,9 @@ function priorityChecks(out: ReturnType<typeof collector>, tuples: ValidatedTupl
             layers.priority(sorted[i - 1].id, sorted[i].id),
             layers.rating('quality', sorted[i - 1].id, sorted[i].id),
           ),
-          message: `inside a harness block priority rises as quality falls; "${sorted[i].id}" `
-            + `rates higher than "${sorted[i - 1].id}" but sits below it`,
+          message:
+            `inside a harness block priority rises as quality falls; "${sorted[i].id}" ` +
+            `rates higher than "${sorted[i - 1].id}" but sits below it`,
         });
       }
     }
@@ -923,10 +1148,16 @@ function priorityChecks(out: ReturnType<typeof collector>, tuples: ValidatedTupl
 
 /** Keep launchable effort rungs even when the 1–10 bands cannot tell them apart, but make the
  * tie visible. `interpolatedFrom` is the ladder identity — Cursor puts effort in the id. */
-function ladderChecks(out: ReturnType<typeof collector>, tuples: ValidatedTuple[], layers: ReturnType<typeof provenanceOf>) {
+function ladderChecks(
+  out: ReturnType<typeof collector>,
+  tuples: ValidatedTuple[],
+  layers: ReturnType<typeof provenanceOf>,
+) {
   const groups = new Map<string, ValidatedTuple[]>();
   for (const tuple of tuples) {
-    const root = isText((tuple?.evidence as Evidence | undefined)?.interpolatedFrom) ? (tuple.evidence as Evidence).interpolatedFrom! : tuple?.id;
+    const root = isText((tuple?.evidence as Evidence | undefined)?.interpolatedFrom)
+      ? (tuple.evidence as Evidence).interpolatedFrom!
+      : tuple?.id;
     if (!isText(root)) continue;
     if (!groups.has(root)) groups.set(root, []);
     groups.get(root)!.push(tuple);
@@ -946,8 +1177,9 @@ function ladderChecks(out: ReturnType<typeof collector>, tuples: ValidatedTuple[
         // The signature is ratings and roles, and no overlay may patch roles:
         // the collision is attributable to the ratings alone.
         layer: layers.ratings(first.id, tuple.id),
-        message: `ladder rungs "${first.id}" and "${tuple.id}" coincide on all ratings and roles; `
-          + 'both remain because effort is still a launchable choice',
+        message:
+          `ladder rungs "${first.id}" and "${tuple.id}" coincide on all ratings and roles; ` +
+          'both remain because effort is still a launchable choice',
       });
     }
   }
@@ -960,15 +1192,21 @@ function assessedRoleChecks(out: ReturnType<typeof collector>, tuples: Validated
     for (const role of ASSESSED_ROLES) {
       if (!tuple?.roles?.includes(role)) continue;
       const floor = DEFAULT_POLICY.qualityFloor[role];
-      const baseId = isText((tuple.evidence as Evidence | undefined)?.interpolatedFrom) ? (tuple.evidence as Evidence).interpolatedFrom! : tuple.id;
+      const baseId = isText((tuple.evidence as Evidence | undefined)?.interpolatedFrom)
+        ? (tuple.evidence as Evidence).interpolatedFrom!
+        : tuple.id;
       const base = byId.get(baseId);
       const tupleQuality = ratingsFor(tuple as CatalogTuple, role).quality ?? 0;
       const baseQuality = base ? (ratingsFor(base as CatalogTuple, role).quality ?? 0) : 0;
       if (baseQuality < floor || tupleQuality < floor) {
-        out.error('catalog-invalid', 'catalog', `tuples.${tuple.id}.roles`,
-          `${role} requires this tuple (effective quality ${tupleQuality}) and its assessed base row "${baseId}" `
-          + `(effective quality ${baseQuality}) to have quality ${floor} or above; `
-          + `upward interpolation never confers the ${role} role`);
+        out.error(
+          'catalog-invalid',
+          'catalog',
+          `tuples.${tuple.id}.roles`,
+          `${role} requires this tuple (effective quality ${tupleQuality}) and its assessed base row "${baseId}" ` +
+            `(effective quality ${baseQuality}) to have quality ${floor} or above; ` +
+            `upward interpolation never confers the ${role} role`,
+        );
       }
     }
   }
@@ -976,12 +1214,21 @@ function assessedRoleChecks(out: ReturnType<typeof collector>, tuples: Validated
 
 /** Validate a stack already in memory. Pure. The grammar gate is deliberate: semantic checks
  * run only on layers whose shape held, or a broken file answers with a stack trace. */
-export function validateLayers({ canonical, overlays = [], constraints = null, steps = [], now = Date.now() }: ValidationLayersOptions = {}): ValidationVerdict {
+export function validateLayers({
+  canonical,
+  overlays = [],
+  constraints = null,
+  steps = [],
+  now = Date.now(),
+}: ValidationLayersOptions = {}): ValidationVerdict {
   const out = collector();
   const registry = withSteps(SHIPPED_REGISTRY, steps);
   const stepNames = registry.entries.filter((entry) => entry.layer === 'step').map((entry) => entry.name);
-  const stepRoles = Object.fromEntries(registry.entries.filter((entry) => entry.layer === 'step'
-    && !(ROUTED_ROLES as readonly string[]).includes(entry.name)).map((entry) => [entry.name, entry.catalogRole]));
+  const stepRoles = Object.fromEntries(
+    registry.entries
+      .filter((entry) => entry.layer === 'step' && !(ROUTED_ROLES as readonly string[]).includes(entry.name))
+      .map((entry) => [entry.name, entry.catalogRole]),
+  );
   const catalogShape = checkCatalogShape(canonical?.data);
   for (const { at, note } of catalogShape) {
     out.error('catalog-invalid', 'catalog', at, note);
@@ -1003,7 +1250,13 @@ export function validateLayers({ canonical, overlays = [], constraints = null, s
 
   let merged;
   try {
-    merged = mergeRouting({ canonical: canonical!.data as MergeOptions['canonical'], overlays: sound, constraints, stepNames, now });
+    merged = mergeRouting({
+      canonical: canonical!.data as MergeOptions['canonical'],
+      overlays: sound,
+      constraints,
+      stepNames,
+      now,
+    });
   } catch (err) {
     out.error('overlay-invalid', 'merge', '', (err as Error).message);
     return { ok: false, errors: out.errors, warnings: out.warnings };
@@ -1024,8 +1277,12 @@ export function validateLayers({ canonical, overlays = [], constraints = null, s
   for (const layer of sound) {
     for (const harness of Object.keys(isObject(layer.data.account) ? layer.data.account : {})) {
       if (knownHarnesses().includes(harness)) continue;
-      out.error('overlay-invalid', layer.id, `account.${harness}`,
-        `unknown harness "${harness}" — this CLI drives ${knownHarnesses().join(', ')}`);
+      out.error(
+        'overlay-invalid',
+        layer.id,
+        `account.${harness}`,
+        `unknown harness "${harness}" — this CLI drives ${knownHarnesses().join(', ')}`,
+      );
     }
     // A ceiling on a harness this CLI does not drive, and an error for the same reason: a
     // misspelt name is a cap that bounds nothing while its author believes it holds.
@@ -1033,8 +1290,12 @@ export function validateLayers({ canonical, overlays = [], constraints = null, s
       const block = isObject(layer.data.caps) ? layer.data.caps[kind] : null;
       for (const harness of Object.keys(isObject(block) ? block : {})) {
         if (knownHarnesses().includes(harness)) continue;
-        out.error('overlay-invalid', layer.id, `caps.${kind}.${harness}`,
-          `unknown harness "${harness}" — this CLI drives ${knownHarnesses().join(', ')}`);
+        out.error(
+          'overlay-invalid',
+          layer.id,
+          `caps.${kind}.${harness}`,
+          `unknown harness "${harness}" — this CLI drives ${knownHarnesses().join(', ')}`,
+        );
       }
     }
   }
@@ -1046,8 +1307,9 @@ export function validateLayers({ canonical, overlays = [], constraints = null, s
       code: 'quality-floor-alias',
       layer,
       at: 'reviewerQualityFloor',
-      message: `"${layer}" states both qualityFloor.reviewer and the reviewerQualityFloor alias — `
-        + 'the explicit key wins and the alias does nothing in this layer',
+      message:
+        `"${layer}" states both qualityFloor.reviewer and the reviewerQualityFloor alias — ` +
+        'the explicit key wins and the alias does nothing in this layer',
     });
   }
   contradictionChecks(out, merged.policy, merged.sources, stepRoles);
@@ -1059,7 +1321,10 @@ export function validateLayers({ canonical, overlays = [], constraints = null, s
   // `rules` travels with the verdict because `models validate` prints the bans in force and
   // who may lift each one, and the merge is the only place that knows.
   return {
-    ok: out.errors.length === 0, errors: out.errors, warnings: out.warnings, rules: merged.sources.rules,
+    ok: out.errors.length === 0,
+    errors: out.errors,
+    warnings: out.warnings,
+    rules: merged.sources.rules,
   };
 }
 
@@ -1074,7 +1339,13 @@ export function validate(options: ValidationOptions = {}): StackVerdict & { pipe
 
 /** Read the shipped catalog and every overlay the host names, then validate. Unreadable JSON is
  * a finding, not a throw: this is the command a person runs when a file is broken. */
-function validateStack({ host, constraints = null, catalogFile = CATALOG_FILE, steps = [], now = Date.now() }: ValidationOptions & { steps?: readonly DeclaredStep[] } = {}): StackVerdict {
+function validateStack({
+  host,
+  constraints = null,
+  catalogFile = CATALOG_FILE,
+  steps = [],
+  now = Date.now(),
+}: ValidationOptions & { steps?: readonly DeclaredStep[] } = {}): StackVerdict {
   const read = (file: string, id: string, code: ValidationCode): ReadValidationLayer => {
     if (!existsSync(file)) return { id, path: file, present: false, data: null };
     try {
@@ -1092,8 +1363,12 @@ function validateStack({ host, constraints = null, catalogFile = CATALOG_FILE, s
   }));
   // `writable` travels with the layer because `models validate` is where a person asks which
   // file the tool writes — the one layer whose content is not theirs alone (ADR-005).
-  const layers = [canonical, ...overlays]
-    .map(({ id, path: file, present, writable }) => ({ id, path: file, present, writable: writable === true }));
+  const layers = [canonical, ...overlays].map(({ id, path: file, present, writable }) => ({
+    id,
+    path: file,
+    present,
+    writable: writable === true,
+  }));
 
   // The same rule `readLayers` refuses on, reported as a FINDING: otherwise `models validate`
   // would say the stack holds while `models` says it does not.
@@ -1102,14 +1377,16 @@ function validateStack({ host, constraints = null, catalogFile = CATALOG_FILE, s
     return {
       ok: false,
       layers,
-      errors: [{
-        code: 'overlay-invalid',
-        layer: 'host',
-        at: 'routingPaths().overlays',
-        message: writable.length
-          ? `${writable.length} layers are writable (${writable.join(', ')}); exactly one may be`
-          : `no declared layer is writable (${declared.map((l) => l.id).join(', ')}); exactly one must be`,
-      }],
+      errors: [
+        {
+          code: 'overlay-invalid',
+          layer: 'host',
+          at: 'routingPaths().overlays',
+          message: writable.length
+            ? `${writable.length} layers are writable (${writable.join(', ')}); exactly one may be`
+            : `no declared layer is writable (${declared.map((l) => l.id).join(', ')}); exactly one must be`,
+        },
+      ],
       warnings: [],
     };
   }
@@ -1119,7 +1396,14 @@ function validateStack({ host, constraints = null, catalogFile = CATALOG_FILE, s
     return {
       ok: false,
       layers,
-      errors: [{ code: 'catalog-invalid', layer: 'catalog', at: '', message: `the shipped catalog is missing: ${catalogFile}` }],
+      errors: [
+        {
+          code: 'catalog-invalid',
+          layer: 'catalog',
+          at: '',
+          message: `the shipped catalog is missing: ${catalogFile}`,
+        },
+      ],
       warnings: [],
     };
   }
@@ -1127,7 +1411,12 @@ function validateStack({ host, constraints = null, catalogFile = CATALOG_FILE, s
     return {
       ok: false,
       layers,
-      errors: broken.map((l) => ({ code: l.failure!.code, layer: l.id, at: '', message: `not valid JSON: ${l.failure!.note}` })),
+      errors: broken.map((l) => ({
+        code: l.failure!.code,
+        layer: l.id,
+        at: '',
+        message: `not valid JSON: ${l.failure!.note}`,
+      })),
       warnings: [],
     };
   }

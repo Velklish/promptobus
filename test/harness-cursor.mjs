@@ -35,8 +35,18 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  appendFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync,
-  renameSync, rmSync, symlinkSync, writeFileSync,
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -179,13 +189,16 @@ function listSess(home, server) {
   } catch {
     return [];
   }
-  return files.filter((f) => f.endsWith('.json')).map((f) => {
-    try {
-      return JSON.parse(readFileSync(path.join(dir, f), 'utf8'));
-    } catch {
-      return null;
-    }
-  }).filter(Boolean);
+  return files
+    .filter((f) => f.endsWith('.json'))
+    .map((f) => {
+      try {
+        return JSON.parse(readFileSync(path.join(dir, f), 'utf8'));
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
 }
 
 function dropSess(home, server, name) {
@@ -204,7 +217,10 @@ function queueFile(home, name) {
  * enough for the stand.
  */
 export function transcriptFile(userHome, workspace, chatId) {
-  const slug = `${String(workspace).replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+/, '').slice(-60)}`;
+  const slug = `${String(workspace)
+    .replace(/[^A-Za-z0-9]+/g, '-')
+    .replace(/^-+/, '')
+    .slice(-60)}`;
   return path.join(userHome, 'projects', slug, 'agent-transcripts', chatId, `${chatId}.jsonl`);
 }
 
@@ -229,20 +245,36 @@ export function addrKey(address) {
 
 export function readTrace(home, address) {
   try {
-    return readFileSync(traceFile(home, address), 'utf8').split('\n').filter(Boolean)
-      .map((l) => { try { return JSON.parse(l); } catch { return { raw: l }; } });
+    return readFileSync(traceFile(home, address), 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => {
+        try {
+          return JSON.parse(l);
+        } catch {
+          return { raw: l };
+        }
+      });
   } catch {
     return [];
   }
 }
 
 export function cursorToolTrace(tool, args, result) {
-  const text = result?.content?.map(c => c.text).join('\n') ?? '';
+  const text = result?.content?.map((c) => c.text).join('\n') ?? '';
   const entry = { kind: 'tool', tool, isError: !!result?.isError };
-  if (!entry.isError && tool === 'promptobus_mailbox' && args?.message === undefined && !args?.claim
-    && !text.split('\n').some(line => line === MAILBOX_COPY || line.startsWith(`${FOREIGN_MARK}: `))) {
-    entry.takenReviewIds = [...text.matchAll(/^### review from [^\n]+ · address orchestrator · [^\n]+\nmessage (\S+) · \d+ characters(?:: [^\n]*)?$/gm)]
-      .map(match => match[1]);
+  if (
+    !entry.isError &&
+    tool === 'promptobus_mailbox' &&
+    args?.message === undefined &&
+    !args?.claim &&
+    !text.split('\n').some((line) => line === MAILBOX_COPY || line.startsWith(`${FOREIGN_MARK}: `))
+  ) {
+    entry.takenReviewIds = [
+      ...text.matchAll(
+        /^### review from [^\n]+ · address orchestrator · [^\n]+\nmessage (\S+) · \d+ characters(?:: [^\n]*)?$/gm,
+      ),
+    ].map((match) => match[1]);
   }
   if (!entry.isError && tool === 'promptobus_send') {
     entry.sentResultId = /^sent result → [^\n]+? · address orchestrator · id (\S+)(?: · |$)/.exec(text)?.[1];
@@ -252,22 +284,42 @@ export function cursorToolTrace(tool, args, result) {
 
 export function reviewDelivery(trace, { reviewId, resultId } = {}) {
   if (!reviewId || !resultId) return null;
-  const tookAt = trace.findIndex(entry => entry.kind === 'tool' && entry.tool === 'promptobus_mailbox'
-    && !entry.isError && entry.takenReviewIds?.includes(reviewId));
+  const tookAt = trace.findIndex(
+    (entry) =>
+      entry.kind === 'tool' &&
+      entry.tool === 'promptobus_mailbox' &&
+      !entry.isError &&
+      entry.takenReviewIds?.includes(reviewId),
+  );
   if (tookAt < 0) return null;
   let delivery;
   for (const entry of trace.slice(tookAt + 1)) {
     if (entry.kind === 'turn-end' || entry.kind === 'turn-start' || entry.tool === 'promptobus_mailbox') break;
     if (entry.kind === 'untilDelivered') delivery = entry;
-    if (entry.kind === 'tool' && entry.tool === 'promptobus_send' && !entry.isError && entry.sentResultId === resultId) {
+    if (
+      entry.kind === 'tool' &&
+      entry.tool === 'promptobus_send' &&
+      !entry.isError &&
+      entry.sentResultId === resultId
+    ) {
       const proof = delivery?.review;
       const at = Date.parse(delivery?.deliveredAt);
-      return !delivery?.timeout && proof?.knockedFirst === reviewId
-        && proof.takenIds.length === 1 && proof.takenIds[0] === reviewId && proof.drainedAt === delivery.deliveredAt
-        && (proof.previousDeliveryAt === null || at > Date.parse(proof.previousDeliveryAt))
-        && Date.parse(proof.readStartedAt) <= at && at <= Date.parse(entry.at)
-        ? { reviewId, resultId, readStartedAt: proof.readStartedAt, mailbox: trace[tookAt].at,
-          deliveredAt: delivery.deliveredAt, reply: entry.at }
+      return !delivery?.timeout &&
+        proof?.knockedFirst === reviewId &&
+        proof.takenIds.length === 1 &&
+        proof.takenIds[0] === reviewId &&
+        proof.drainedAt === delivery.deliveredAt &&
+        (proof.previousDeliveryAt === null || at > Date.parse(proof.previousDeliveryAt)) &&
+        Date.parse(proof.readStartedAt) <= at &&
+        at <= Date.parse(entry.at)
+        ? {
+            reviewId,
+            resultId,
+            readStartedAt: proof.readStartedAt,
+            mailbox: trace[tookAt].at,
+            deliveredAt: delivery.deliveredAt,
+            reply: entry.at,
+          }
         : null;
     }
   }
@@ -280,20 +332,35 @@ function pendingReviewKnock(home, task, address) {
   const [coveredTask, coveredAddress, coveredId] = mark.coveredUnread[0];
   if (coveredTask !== task || coveredAddress !== addrDir(address) || coveredId !== mark.knockedFirst) return null;
   const unread = glanceInbox(home, task, address);
-  if (unread.length !== 1 || unread[0].id !== coveredId || unread[0].type !== 'review'
-    || unread[0].sender !== addrDir(ORCHESTRATOR)) return null;
-  const previousIds = historyHeaders(home, task, address).map(message => message.id);
+  if (
+    unread.length !== 1 ||
+    unread[0].id !== coveredId ||
+    unread[0].type !== 'review' ||
+    unread[0].sender !== addrDir(ORCHESTRATOR)
+  )
+    return null;
+  const previousIds = historyHeaders(home, task, address).map((message) => message.id);
   if (previousIds.includes(coveredId)) return null;
   return { knockedFirst: coveredId, previousIds, previousDeliveryAt: mark.deliveredAt ?? null };
 }
 
 function observedReviewTake(home, task, address, knock, readStartedAt) {
   const mark = readHealth(home, task)[address];
-  const takenIds = historyHeaders(home, task, address).map(message => message.id).filter(id => !knock.previousIds.includes(id));
-  const drained = mark?.unread === 0 && mark.knockedFirst === null && mark.coveredUnread?.length === 0
-    && glanceInbox(home, task, address).length === 0;
-  return { knockedFirst: knock.knockedFirst, previousDeliveryAt: knock.previousDeliveryAt, readStartedAt,
-    takenIds, drainedAt: drained ? mark.deliveredAt : null };
+  const takenIds = historyHeaders(home, task, address)
+    .map((message) => message.id)
+    .filter((id) => !knock.previousIds.includes(id));
+  const drained =
+    mark?.unread === 0 &&
+    mark.knockedFirst === null &&
+    mark.coveredUnread?.length === 0 &&
+    glanceInbox(home, task, address).length === 0;
+  return {
+    knockedFirst: knock.knockedFirst,
+    previousDeliveryAt: knock.previousDeliveryAt,
+    readStartedAt,
+    takenIds,
+    drainedAt: drained ? mark.deliveredAt : null,
+  };
 }
 
 export function planParticipant(home, address, script) {
@@ -338,8 +405,9 @@ export async function installHarness({ binDir, env = process.env, bundledRuntime
   for (const dir of ['scripts', 'trace', 'turns', 'approvals', 'state', 'queue', 'tmux', 'cursor']) {
     mkdirSync(path.join(home, dir), { recursive: true });
   }
-  const agentStub = `import { agentMain } from ${JSON.stringify(path.join(here, 'harness-cursor.mjs'))};\n`
-    + `await agentMain(process.argv.slice(2), { ...process.env, ${CURSOR_HOME_VAR}: ${JSON.stringify(home)} });\n`;
+  const agentStub =
+    `import { agentMain } from ${JSON.stringify(path.join(here, 'harness-cursor.mjs'))};\n` +
+    `await agentMain(process.argv.slice(2), { ...process.env, ${CURSOR_HOME_VAR}: ${JSON.stringify(home)} });\n`;
   // `cursorDriver.options.tool` says `cursor-agent`, and the host's resolveToolBin
   // returns `{ ok: true, bin: name }` with no PATH search, so spawn runs that name.
   // All three lookup names are stubbed anyway: the driver's own `CURSOR_BINS`
@@ -353,15 +421,30 @@ export async function installHarness({ binDir, env = process.env, bundledRuntime
   if (bundledRuntime) {
     symlinkSync(realpathSync(process.execPath), path.join(binDir, 'node'));
     writeFileSync(path.join(binDir, 'package.json'), '{"type":"module"}\n');
-    writeFileSync(path.join(binDir, 'index.js'), `import { agentMain } from ${JSON.stringify(path.join(here, 'harness-cursor.mjs'))};\n`
-      + `await agentMain(process.argv.slice(2), { ...process.env, ${CURSOR_HOME_VAR}: ${JSON.stringify(home)}, PROMPTOBUS_E2E_CURSOR_BUNDLED: ${JSON.stringify(home)} });\n`);
-    for (const name of ['agent', 'cursor', 'cursor-agent']) writeFileSync(path.join(binDir, name),
-      '#!/bin/bash\nSCRIPT_DIR="${0%/*}"\nNODE_BIN="$SCRIPT_DIR/node"\nexec -a "$0" "$NODE_BIN" "$SCRIPT_DIR/index.js" "$@"\n', { mode: 0o755 });
+    writeFileSync(
+      path.join(binDir, 'index.js'),
+      `import { agentMain } from ${JSON.stringify(path.join(here, 'harness-cursor.mjs'))};\n` +
+        `await agentMain(process.argv.slice(2), { ...process.env, ${CURSOR_HOME_VAR}: ${JSON.stringify(home)}, PROMPTOBUS_E2E_CURSOR_BUNDLED: ${JSON.stringify(home)} });\n`,
+    );
+    for (const name of ['agent', 'cursor', 'cursor-agent'])
+      writeFileSync(
+        path.join(binDir, name),
+        '#!/bin/bash\nSCRIPT_DIR="${0%/*}"\nNODE_BIN="$SCRIPT_DIR/node"\nexec -a "$0" "$NODE_BIN" "$SCRIPT_DIR/index.js" "$@"\n',
+        { mode: 0o755 },
+      );
   }
-  stubCommand(binDir, 'tmux', `import { tmuxMain } from ${JSON.stringify(path.join(here, 'harness-cursor.mjs'))};\n`
-    + `await tmuxMain(process.argv.slice(2), { ...process.env, ${CURSOR_HOME_VAR}: ${JSON.stringify(home)} });\n`);
+  stubCommand(
+    binDir,
+    'tmux',
+    `import { tmuxMain } from ${JSON.stringify(path.join(here, 'harness-cursor.mjs'))};\n` +
+      `await tmuxMain(process.argv.slice(2), { ...process.env, ${CURSOR_HOME_VAR}: ${JSON.stringify(home)} });\n`,
+  );
   const restore = withStubPath(binDir);
-  const was = { state: env.PROMPTOBUS_CURSOR_HOME, user: env.PROMPTOBUS_CURSOR_USER_HOME, native: env.CURSOR_CONFIG_DIR };
+  const was = {
+    state: env.PROMPTOBUS_CURSOR_HOME,
+    user: env.PROMPTOBUS_CURSOR_USER_HOME,
+    native: env.CURSOR_CONFIG_DIR,
+  };
   env[CURSOR_HOME_VAR] = home;
   env.PROMPTOBUS_CURSOR_HOME = path.join(home, 'state');
   env.PROMPTOBUS_CURSOR_USER_HOME = path.join(home, 'cursor');
@@ -374,8 +457,11 @@ export async function installHarness({ binDir, env = process.env, bundledRuntime
       restore();
       serviceFixture?.restore();
       delete env[CURSOR_HOME_VAR];
-      for (const [name, value] of [['PROMPTOBUS_CURSOR_HOME', was.state], ['PROMPTOBUS_CURSOR_USER_HOME', was.user],
-        ['CURSOR_CONFIG_DIR', was.native]]) {
+      for (const [name, value] of [
+        ['PROMPTOBUS_CURSOR_HOME', was.state],
+        ['PROMPTOBUS_CURSOR_USER_HOME', was.user],
+        ['CURSOR_CONFIG_DIR', was.native],
+      ]) {
         if (value === undefined) delete env[name];
         else env[name] = value;
       }
@@ -406,7 +492,10 @@ function armCleanup(home) {
   };
   process.on('exit', clean);
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-    process.on(sig, () => { clean(); exit0.call(process, 130); });
+    process.on(sig, () => {
+      clean();
+      exit0.call(process, 130);
+    });
   }
 }
 
@@ -453,8 +542,15 @@ export async function tmuxMain(argv, env = process.env) {
   const rest = [];
   let server = 'default';
   for (let i = 0; i < argv.length; i += 1) {
-    if (argv[i] === '-L') { server = argv[i + 1]; i += 1; continue; }
-    if (argv[i] === '-f') { i += 1; continue; }
+    if (argv[i] === '-L') {
+      server = argv[i + 1];
+      i += 1;
+      continue;
+    }
+    if (argv[i] === '-f') {
+      i += 1;
+      continue;
+    }
     if (argv[i] === '-u') continue;
     rest.push(...argv.slice(i));
     break;
@@ -483,7 +579,10 @@ function tmuxNewSession(home, server, args, env) {
   const command = [];
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === '-d') continue;
-    if (flags.has(args[i])) { i += 1; continue; }
+    if (flags.has(args[i])) {
+      i += 1;
+      continue;
+    }
     command.push(...args.slice(i));
     break;
   }
@@ -568,7 +667,10 @@ function tmuxShowOptions(home, server, args) {
   const name = argValue(args, '-t');
   const positional = [];
   for (let i = 0; i < args.length; i += 1) {
-    if (args[i] === '-t') { i += 1; continue; }
+    if (args[i] === '-t') {
+      i += 1;
+      continue;
+    }
     if (String(args[i]).startsWith('-')) continue;
     positional.push(args[i]);
   }
@@ -778,7 +880,10 @@ export async function agentMain(argv, env = process.env) {
     return;
   }
   if (argv[0] === 'mcp' && argv[1] === 'enable') {
-    appendFileSync(path.join(home, 'trace', 'mcp-enable.jsonl'), `${JSON.stringify({ argv: argv.slice(0, 3), cwd: process.cwd() })}\n`);
+    appendFileSync(
+      path.join(home, 'trace', 'mcp-enable.jsonl'),
+      `${JSON.stringify({ argv: argv.slice(0, 3), cwd: process.cwd() })}\n`,
+    );
     if (env.CURSOR_STUB_ENABLE_FAIL === argv[2]) {
       process.stderr.write(`enable failed ${argv[2]}\n`);
       process.exitCode = 1;
@@ -792,7 +897,10 @@ export async function agentMain(argv, env = process.env) {
   }
   if (argv[0] !== 'persist') {
     if (argv[0] === 'create-chat') {
-      appendFileSync(path.join(home, 'trace', 'native-start.jsonl'), `${JSON.stringify({ command: 'create-chat', cwd: process.cwd() })}\n`);
+      appendFileSync(
+        path.join(home, 'trace', 'native-start.jsonl'),
+        `${JSON.stringify({ command: 'create-chat', cwd: process.cwd() })}\n`,
+      );
       process.stdout.write(`${randomUUID()}\n`);
       return;
     }
@@ -813,7 +921,10 @@ export async function agentMain(argv, env = process.env) {
   // detached child — the same way the live one does: the session pane lives on ITS OWN
   // server and outlives the client that created it.
   if (argv[1] === '__session') return sessionMain(JSON.parse(Buffer.from(argv[2], 'base64').toString('utf8')), env);
-  appendFileSync(path.join(home, 'trace', 'native-start.jsonl'), `${JSON.stringify({ command: 'persist', cwd: process.cwd() })}\n`);
+  appendFileSync(
+    path.join(home, 'trace', 'native-start.jsonl'),
+    `${JSON.stringify({ command: 'persist', cwd: process.cwd() })}\n`,
+  );
   return persistUp(home, argv.slice(1), env);
 }
 
@@ -825,12 +936,17 @@ function persistList(home) {
     process.stdout.write('No Cursor-managed persistent sessions.\n');
     return;
   }
-  const body = sessions.map((s) => `Task: ${s.options?.['@promptobus_address'] ?? 'session'}\n`
-    + `  Status: Detached (running in background)\n`
-    + `  Session: ${s.name}\n`
-    + `  Chat ID: ${s.options?.['@cursor_chat_id'] ?? '-'}\n`
-    + `  Workspace: ${s.cwd}\n`
-    + `  Attach: agent persist attach ${s.name}`).join('\n\n');
+  const body = sessions
+    .map(
+      (s) =>
+        `Task: ${s.options?.['@promptobus_address'] ?? 'session'}\n` +
+        `  Status: Detached (running in background)\n` +
+        `  Session: ${s.name}\n` +
+        `  Chat ID: ${s.options?.['@cursor_chat_id'] ?? '-'}\n` +
+        `  Workspace: ${s.cwd}\n` +
+        `  Attach: agent persist attach ${s.name}`,
+    )
+    .join('\n\n');
   process.stdout.write(`${sessions.length} persistent session${sessions.length > 1 ? 's' : ''}:\n\n${body}\n`);
 }
 
@@ -887,7 +1003,10 @@ function workspaceHash(cwd) {
 
 /** Session name — the same form as the live one: `cursor-<slug>-<hash>-<n>-<rand6>`. */
 function sessionName(cwd) {
-  const slug = path.basename(cwd).replace(/[^A-Za-z0-9]+/g, '-').toLowerCase();
+  const slug = path
+    .basename(cwd)
+    .replace(/[^A-Za-z0-9]+/g, '-')
+    .toLowerCase();
   return `cursor-${slug}-${workspaceHash(cwd)}-1-${randomUUID().slice(0, 6)}`;
 }
 
@@ -898,13 +1017,17 @@ function sessionName(cwd) {
  */
 async function persistUp(home, argv, env) {
   if (argv.includes('--approve-mcps')) {
-    process.stderr.write('stub agent: --approve-mcps approves foreign workspace servers — the driver does not pass it\n');
+    process.stderr.write(
+      'stub agent: --approve-mcps approves foreign workspace servers — the driver does not pass it\n',
+    );
     process.exitCode = 1;
     return;
   }
   const workspace = argValue(argv, '--workspace');
   if (!workspace) {
-    process.stderr.write('stub agent: persist without --workspace — the chat store would be keyed by the launch directory\n');
+    process.stderr.write(
+      'stub agent: persist without --workspace — the chat store would be keyed by the launch directory\n',
+    );
     process.exitCode = 1;
     return;
   }
@@ -915,7 +1038,14 @@ async function persistUp(home, argv, env) {
   const chatId = argValue(argv, '--resume') ?? randomUUID();
   const name = sessionName(workspace);
   const plan = {
-    home, workspace, chatId, model, name, address, prompt, nativeCwd: process.cwd(),
+    home,
+    workspace,
+    chatId,
+    model,
+    name,
+    address,
+    prompt,
+    nativeCwd: process.cwd(),
     userHome: env.PROMPTOBUS_CURSOR_USER_HOME ?? path.join(home, 'cursor'),
   };
   // **The `TMUX` trap** (REPORT §4.2): inside a foreign tmux session `persist` SILENTLY
@@ -929,13 +1059,16 @@ async function persistUp(home, argv, env) {
     await playTurn({ ...plan, transcript, text: prompt, persistent: false, env });
     return;
   }
-  const child = spawn(process.execPath, [process.argv[1], 'persist', '__session',
-    Buffer.from(JSON.stringify(plan)).toString('base64')], {
-    cwd: workspace,
-    detached: true,
-    stdio: 'ignore',
-    env: process.env,
-  });
+  const child = spawn(
+    process.execPath,
+    [process.argv[1], 'persist', '__session', Buffer.from(JSON.stringify(plan)).toString('base64')],
+    {
+      cwd: workspace,
+      detached: true,
+      stdio: 'ignore',
+      env: process.env,
+    },
+  );
   child.unref();
   writeSess(home, STUB_SERVER, {
     name,
@@ -955,19 +1088,24 @@ async function persistUp(home, argv, env) {
     busy: true,
   });
   note(home, address, { kind: 'session-up', chatId, model, name, argv });
-  process.stderr.write(`Started persistent session ${name}. Use /detach to leave it running; reconnect with agent persist list.\n`);
+  process.stderr.write(
+    `Started persistent session ${name}. Use /detach to leave it running; reconnect with agent persist list.\n`,
+  );
 }
 
 /** The persist session itself: first turn from the start prompt, then the message queue. */
 async function sessionMain(plan, env = process.env) {
-  const {
-    home, workspace, chatId, model, name, address, prompt, userHome,
-  } = plan;
+  const { home, workspace, chatId, model, name, address, prompt, userHome } = plan;
   const cfg = readBusConfig(workspace);
   const transcript = transcriptFile(userHome, workspace, chatId);
   if (env.PROMPTOBUS_E2E_CURSOR_BUNDLED === home && env.CURSOR_CONFIG_DIR && plan.nativeCwd) {
-    const database = path.join(env.CURSOR_CONFIG_DIR, 'chats',
-      createHash('md5').update(path.resolve(plan.nativeCwd)).digest('hex'), chatId, 'store.db');
+    const database = path.join(
+      env.CURSOR_CONFIG_DIR,
+      'chats',
+      createHash('md5').update(path.resolve(plan.nativeCwd)).digest('hex'),
+      chatId,
+      'store.db',
+    );
     mkdirSync(path.dirname(database), { recursive: true, mode: 0o700 });
     writeFileSync(database, 'SQLite format 3\0', { mode: 0o600 });
     // The owned unit pane keeps its exact native-store file open through the real hook/admission check.
@@ -975,7 +1113,16 @@ async function sessionMain(plan, env = process.env) {
   }
   mkdirSync(path.dirname(transcript), { recursive: true });
   const ctx = {
-    home, address, cfg, chatId, workspace, transcript, model, name, env, busState: {},
+    home,
+    address,
+    cfg,
+    chatId,
+    workspace,
+    transcript,
+    model,
+    name,
+    env,
+    busState: {},
   };
   const start = fireStopHook(workspace, { chatId, model, outcome: 'started', transcript }, 'sessionStart');
   if (cfg?.url && start?.status !== 0) {
@@ -1014,23 +1161,41 @@ async function serveQueue(ctx) {
       await playTurn({ ...ctx, text, persistent: true });
       continue;
     }
-    await new Promise((r) => { setTimeout(r, 100); });
+    await new Promise((r) => {
+      setTimeout(r, 100);
+    });
   }
 }
 
 function setBusy(home, name, busy) {
-  withSession(home, STUB_SERVER, name, (sess) => { sess.busy = busy; });
+  withSession(home, STUB_SERVER, name, (sess) => {
+    sess.busy = busy;
+  });
 }
 
 /** Turn: user message into the transcript, actions from the script, `turn_ended` and the hook. */
 async function playTurn({
-  home, address, cfg, chatId, workspace, transcript, model, text, name, persistent, env, busState,
+  home,
+  address,
+  cfg,
+  chatId,
+  workspace,
+  transcript,
+  model,
+  text,
+  name,
+  persistent,
+  env,
+  busState,
 }) {
   if (persistent) setBusy(home, name, true);
-  appendFileSync(transcript, `${JSON.stringify({
-    role: 'user',
-    message: { content: [{ type: 'text', text: `<user_query>\n${String(text).slice(0, 400)}\n</user_query>` }] },
-  })}\n`);
+  appendFileSync(
+    transcript,
+    `${JSON.stringify({
+      role: 'user',
+      message: { content: [{ type: 'text', text: `<user_query>\n${String(text).slice(0, 400)}\n</user_query>` }] },
+    })}\n`,
+  );
   const turn = nextTurn(home, address);
   note(home, address, { kind: 'turn-start', turn, text: String(text).slice(0, 120) });
   // The pane runtime (`worker-server`) is alive even on a clean hang — like
@@ -1053,22 +1218,31 @@ async function playTurn({
     // transcript stays silent and nothing is spawned.
     const writing = env[HANG_WRITE_VAR]
       ? setInterval(() => {
-        try {
-          writeFileSync(path.join(workspace, HANG_WRITE_FILE), `${Date.now()}\n`);
-        } catch {
-          // The worktree went away under a `done` — the hang is being torn down anyway.
-        }
-      }, HANG_WRITE_STEP_MS)
+          try {
+            writeFileSync(path.join(workspace, HANG_WRITE_FILE), `${Date.now()}\n`);
+          } catch {
+            // The worktree went away under a `done` — the hang is being torn down anyway.
+          }
+        }, HANG_WRITE_STEP_MS)
       : null;
     if (writing) note(home, address, { kind: 'hang-write', file: HANG_WRITE_FILE });
-    await new Promise((r) => { setTimeout(r, 600_000); });
+    await new Promise((r) => {
+      setTimeout(r, 600_000);
+    });
     if (writing) clearInterval(writing);
     return;
   }
-  appendFileSync(transcript, `${JSON.stringify({
-    role: 'assistant', message: { content: [{ type: 'text', text: `turn ${turn} played (${outcome})` }] },
-  })}\n`);
-  appendFileSync(transcript, `${JSON.stringify({ type: 'turn_ended', status: outcome === 'error' ? 'error' : 'success' })}\n`);
+  appendFileSync(
+    transcript,
+    `${JSON.stringify({
+      role: 'assistant',
+      message: { content: [{ type: 'text', text: `turn ${turn} played (${outcome})` }] },
+    })}\n`,
+  );
+  appendFileSync(
+    transcript,
+    `${JSON.stringify({ type: 'turn_ended', status: outcome === 'error' ? 'error' : 'success' })}\n`,
+  );
   if (persistent) setBusy(home, name, false);
   note(home, address, { kind: 'turn-end', turn, outcome });
   fireStopHook(workspace, { chatId, model, outcome, transcript });
@@ -1122,45 +1296,74 @@ async function runScript({ home, address, cfg, turn, chatId, workspace, env, bus
     return 'error';
   }
   const firstConnection = !busState?.client;
-  const bus = await (busState ? busState.client ??= openBus(cfg, env) : openBus(cfg, env));
+  const bus = await (busState ? (busState.client ??= openBus(cfg, env)) : openBus(cfg, env));
   if (cfg.url) note(home, address, { kind: 'mcp-session', turn, sessionId: bus.sessionId });
   if (cfg.url && firstConnection && env.PROMPTOBUS_E2E_CURSOR_BUNDLED === home) {
-    const file = env[SESSION_ENV_VAR], clientFile = env.PROMPTOBUS_CLIENT_FILE;
-    const expected = readPrivate(file), credential = readPrivate(clientFile);
-    const started = Date.parse(expected.startedAt), edge = started + LIFT_TRIES * LIFT_STEP_MS;
-    if (!Number.isFinite(started) || expected.nativeStartEvidence?.nativeId !== chatId || !expected.launchId) throw new Error('Cursor fixture has no exact owned startup tuple');
+    const file = env[SESSION_ENV_VAR],
+      clientFile = env.PROMPTOBUS_CLIENT_FILE;
+    const expected = readPrivate(file),
+      credential = readPrivate(clientFile);
+    const started = Date.parse(expected.startedAt),
+      edge = started + LIFT_TRIES * LIFT_STEP_MS;
+    if (!Number.isFinite(started) || expected.nativeStartEvidence?.nativeId !== chatId || !expected.launchId)
+      throw new Error('Cursor fixture has no exact owned startup tuple');
     for (;;) {
-      const record = readPrivate(file), client = readPrivate(clientFile), lifetime = client.lifetime;
-      if (record.ref !== expected.ref || record.launchId !== expected.launchId || record.home !== expected.home
-        || record.task !== expected.task || record.address !== expected.address || record.nativeStartEvidence?.nativeId !== chatId
-        || (record.chatId !== null && record.chatId !== chatId)
-        || record.nativeStartEvidence?.process?.pid !== process.pid || client.id !== credential.id
-        || client.runtime !== credential.runtime || client.token !== credential.token || client.env.PROMPTOBUS_HOME !== record.home
-        || lifetime.kind !== 'managed' || lifetime.ref !== record.ref || lifetime.launchId !== record.launchId
-        || lifetime.task !== record.task || lifetime.address !== record.address || lifetime.record !== file
-        || client.nativeBinding?.kind !== 'cursor') throw new Error('Cursor fixture owner realization changed its exact startup scope');
+      const record = readPrivate(file),
+        client = readPrivate(clientFile),
+        lifetime = client.lifetime;
+      if (
+        record.ref !== expected.ref ||
+        record.launchId !== expected.launchId ||
+        record.home !== expected.home ||
+        record.task !== expected.task ||
+        record.address !== expected.address ||
+        record.nativeStartEvidence?.nativeId !== chatId ||
+        (record.chatId !== null && record.chatId !== chatId) ||
+        record.nativeStartEvidence?.process?.pid !== process.pid ||
+        client.id !== credential.id ||
+        client.runtime !== credential.runtime ||
+        client.token !== credential.token ||
+        client.env.PROMPTOBUS_HOME !== record.home ||
+        lifetime.kind !== 'managed' ||
+        lifetime.ref !== record.ref ||
+        lifetime.launchId !== record.launchId ||
+        lifetime.task !== record.task ||
+        lifetime.address !== record.address ||
+        lifetime.record !== file ||
+        client.nativeBinding?.kind !== 'cursor'
+      )
+        throw new Error('Cursor fixture owner realization changed its exact startup scope');
       // Pacing after the actual hook/initialize; this ACK never replaces authenticated HTTP admission.
       if (client.nativeBinding.state === 'bound' && client.nativeBinding.sessionId === chatId) break;
       const remaining = edge - Date.now();
-      if (client.nativeBinding.state !== 'pending' || remaining <= 0) throw new Error('Cursor fixture owner realization was not acknowledged within its launch allowance');
-      await new Promise(resolve => setTimeout(resolve, Math.min(20, remaining)));
+      if (client.nativeBinding.state !== 'pending' || remaining <= 0)
+        throw new Error('Cursor fixture owner realization was not acknowledged within its launch allowance');
+      await new Promise((resolve) => setTimeout(resolve, Math.min(20, remaining)));
     }
     note(home, address, { kind: 'native-ready', turn, chatId, clientId: credential.id });
   }
   const actions = plan.do ?? [];
-  const gate = actions.find(action => action.untilDelivered);
+  const gate = actions.find((action) => action.untilDelivered);
   const busHome = cfg.env?.PROMPTOBUS_HOME ?? env.PROMPTOBUS_HOME;
   const task = cfg.env?.PROMPTOBUS_TASK ?? env.PROMPTOBUS_TASK;
   let delivery, reviewKnock, readStartedAt;
   if (gate) {
     const deadline = Date.now() + gate.untilDelivered;
     if (gate.proveReviewDelivery) {
-      reviewKnock = await waitFor(() => pendingReviewKnock(busHome, task, address),
-        { timeoutMs: gate.untilDelivered, stepMs: 20 });
+      reviewKnock = await waitFor(() => pendingReviewKnock(busHome, task, address), {
+        timeoutMs: gate.untilDelivered,
+        stepMs: 20,
+      });
     }
-    delivery = gate.proveReviewDelivery && !reviewKnock
-      ? { ok: false, note: 'No outstanding knock covering exactly one unread review' }
-      : await deliveryBarrier(busHome, task, address, gate.proveReviewDelivery ? deadline - Date.now() : gate.untilDelivered);
+    delivery =
+      gate.proveReviewDelivery && !reviewKnock
+        ? { ok: false, note: 'No outstanding knock covering exactly one unread review' }
+        : await deliveryBarrier(
+            busHome,
+            task,
+            address,
+            gate.proveReviewDelivery ? deadline - Date.now() : gate.untilDelivered,
+          );
   }
   let outcome = delivery?.ok === false ? 'error' : 'done';
   if (outcome === 'error') note(home, address, { kind: 'action-failed', action: gate, error: delivery.note });
@@ -1168,9 +1371,17 @@ async function runScript({ home, address, cfg, turn, chatId, workspace, env, bus
     if (action.untilDelivered) {
       const marked = await delivery.wait();
       const review = reviewKnock && marked.ok && observedReviewTake(busHome, task, address, reviewKnock, readStartedAt);
-      note(home, address, { kind: 'untilDelivered', ms: action.untilDelivered, deliveredAt: marked.deliveredAt,
-        timeout: marked.note, ...(review ? { review } : {}) });
-      if (!marked.ok) { outcome = 'error'; break; }
+      note(home, address, {
+        kind: 'untilDelivered',
+        ms: action.untilDelivered,
+        deliveredAt: marked.deliveredAt,
+        timeout: marked.note,
+        ...(review ? { review } : {}),
+      });
+      if (!marked.ok) {
+        outcome = 'error';
+        break;
+      }
     } else {
       if (reviewKnock && action.tool === 'promptobus_mailbox') readStartedAt = new Date().toISOString();
       await act({ home, address, bus, action, workspace });
@@ -1213,18 +1424,30 @@ async function openBus(cfg, env) {
     const rid = (seq += 1);
     const answer = new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error(`no reply to ${method}`)), 30000);
-      pending.set(rid, (m) => { clearTimeout(timer); resolve(m); });
+      pending.set(rid, (m) => {
+        clearTimeout(timer);
+        resolve(m);
+      });
     });
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: rid, method, params })}\n`);
     return answer;
   };
-  await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'cursor-stub', version: '1' } });
-  return { rpc, close: () => new Promise((r) => { child.on('close', r); child.stdin.end(); }) };
+  await rpc('initialize', {
+    protocolVersion: '2025-06-18',
+    capabilities: {},
+    clientInfo: { name: 'cursor-stub', version: '1' },
+  });
+  return {
+    rpc,
+    close: () =>
+      new Promise((r) => {
+        child.on('close', r);
+        child.stdin.end();
+      }),
+  };
 }
 
-async function act({
-  home, address, bus, action, workspace,
-}) {
+async function act({ home, address, bus, action, workspace }) {
   if (action.untilFile) {
     const released = await waitFor(() => existsSync(action.untilFile), { timeoutMs: 30000 });
     note(home, address, { kind: 'release-file', released });
@@ -1232,7 +1455,9 @@ async function act({
     return;
   }
   if (action.wait) {
-    await new Promise((r) => { setTimeout(r, action.wait); });
+    await new Promise((r) => {
+      setTimeout(r, action.wait);
+    });
     note(home, address, { kind: 'wait', ms: action.wait });
     return;
   }
@@ -1244,10 +1469,26 @@ async function act({
     return;
   }
   if (action.commit) {
-    const r = spawnSync('git', ['-C', workspace, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid',
-      'add', '-A'], { encoding: 'utf8' });
-    const c = spawnSync('git', ['-C', workspace, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid',
-      'commit', '-m', action.commit.message], { encoding: 'utf8' });
+    const r = spawnSync(
+      'git',
+      ['-C', workspace, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', 'add', '-A'],
+      { encoding: 'utf8' },
+    );
+    const c = spawnSync(
+      'git',
+      [
+        '-C',
+        workspace,
+        '-c',
+        'user.name=e2e',
+        '-c',
+        'user.email=e2e@example.invalid',
+        'commit',
+        '-m',
+        action.commit.message,
+      ],
+      { encoding: 'utf8' },
+    );
     note(home, address, { kind: 'commit', status: `${r.status}/${c.status}` });
     return;
   }
@@ -1304,43 +1545,84 @@ function fireStopHook(workspace, { chatId, model, outcome, transcript }, event =
   // `shell: true` — the hooks file holds a STRING of the command, and the shell parses
   // it: that is how the real binary runs it, and the quotes around paths are for it.
   return spawnSync(command, {
-    cwd: workspace, env: process.env, shell: true, input: JSON.stringify(payload), encoding: 'utf8',
+    cwd: workspace,
+    env: process.env,
+    shell: true,
+    input: JSON.stringify(payload),
+    encoding: 'utf8',
   });
 }
 
 export async function openHttpBus(cfg, env) {
   const authorization = cfg.headers?.Authorization?.replace(/\$\{env:([^}]+)\}/g, (_, key) => env[key] ?? '');
-  if (!authorization?.startsWith('Bearer ') || authorization.includes('${')) throw new Error('Cursor fixture HTTP MCP requires its own resolved bearer');
-  let session = null, sequence = 0;
+  if (!authorization?.startsWith('Bearer ') || authorization.includes('${'))
+    throw new Error('Cursor fixture HTTP MCP requires its own resolved bearer');
+  let session = null,
+    sequence = 0;
   const rpc = async (method, params, notify = false) => {
     const url = cfg.url;
-    const retryStage = method === 'initialize' ? 'authenticate' : method === 'notifications/initialized' ? 'body' : null;
-    const request = { method: 'POST', headers: {
-      authorization, accept: 'application/json, text/event-stream', 'content-type': 'application/json',
-      ...(session ? { 'mcp-session-id': session, 'mcp-protocol-version': '2025-06-18' } : {}),
-    }, body: JSON.stringify({ jsonrpc: '2.0', ...(notify ? {} : { id: ++sequence }), method, params }) };
+    const retryStage =
+      method === 'initialize' ? 'authenticate' : method === 'notifications/initialized' ? 'body' : null;
+    const request = {
+      method: 'POST',
+      headers: {
+        authorization,
+        accept: 'application/json, text/event-stream',
+        'content-type': 'application/json',
+        ...(session ? { 'mcp-session-id': session, 'mcp-protocol-version': '2025-06-18' } : {}),
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', ...(notify ? {} : { id: ++sequence }), method, params }),
+    };
     for (let attempt = 0; ; attempt += 1) {
       const response = await fetch(url, { ...request, signal: AbortSignal.timeout(30000) });
       if (!response.ok) {
         const text = await response.text();
         let reason = null;
-        try { reason = JSON.parse(text)?.error; } catch { /* A non-JSON refusal is terminal. */ }
-        if (attempt === 0 && retryStage !== null && response.status === 409
-          && cfg.url === url && cfg.headers?.Authorization?.replace(/\$\{env:([^}]+)\}/g, (_, key) => env[key] ?? '') === authorization
-          && reason === `Managed lifetime changed after observation; retry with current owner proof [stage: returned fence: ${retryStage}]`) continue;
+        try {
+          reason = JSON.parse(text)?.error;
+        } catch {
+          /* A non-JSON refusal is terminal. */
+        }
+        if (
+          attempt === 0 &&
+          retryStage !== null &&
+          response.status === 409 &&
+          cfg.url === url &&
+          cfg.headers?.Authorization?.replace(/\$\{env:([^}]+)\}/g, (_, key) => env[key] ?? '') === authorization &&
+          reason ===
+            `Managed lifetime changed after observation; retry with current owner proof [stage: returned fence: ${retryStage}]`
+        )
+          continue;
         throw new Error(`Cursor fixture HTTP MCP ${method}: ${response.status} ${text}`);
       }
       session = response.headers.get('mcp-session-id') ?? session;
       return response.status === 202 ? null : response.json();
     }
   };
-  await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'cursor-stub', version: '1' } });
+  await rpc('initialize', {
+    protocolVersion: '2025-06-18',
+    capabilities: {},
+    clientInfo: { name: 'cursor-stub', version: '1' },
+  });
   await rpc('notifications/initialized', {}, true);
-  return { rpc, get sessionId() { return session; }, close: async () => {
-    if (!session) return;
-    const response = await fetch(cfg.url, { method: 'DELETE', signal: AbortSignal.timeout(5000), headers: {
-      authorization, 'mcp-session-id': session, 'mcp-protocol-version': '2025-06-18',
-    } });
-    if (!response.ok && response.status !== 404 && response.status !== 401) throw new Error(`Cursor fixture HTTP MCP close: ${response.status}`);
-  } };
+  return {
+    rpc,
+    get sessionId() {
+      return session;
+    },
+    close: async () => {
+      if (!session) return;
+      const response = await fetch(cfg.url, {
+        method: 'DELETE',
+        signal: AbortSignal.timeout(5000),
+        headers: {
+          authorization,
+          'mcp-session-id': session,
+          'mcp-protocol-version': '2025-06-18',
+        },
+      });
+      if (!response.ok && response.status !== 404 && response.status !== 401)
+        throw new Error(`Cursor fixture HTTP MCP close: ${response.status}`);
+    },
+  };
 }

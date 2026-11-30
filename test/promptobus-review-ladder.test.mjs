@@ -84,12 +84,16 @@ g(WT, 'commit', '-m', 'work', '-q');
 
 const heads = g(REPO, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/').split('\n');
 const remotes = g(REPO, 'for-each-ref', '--format=%(refname:short)', 'refs/remotes/');
-check('fixture: the clone has both local branches and no origin ref — the fallback is reachable',
+check(
+  'fixture: the clone has both local branches and no origin ref — the fallback is reachable',
   heads.includes('master') && heads.includes('main') && remotes === '',
-  `${heads.join(',')} · remotes=[${remotes}]`);
-check('fixture: the branch was founded from master, and its branch point differs from main — the miss is visible',
-  FORK !== OLD && g(WT, 'merge-base', 'master', 'HEAD') === FORK
-  && g(WT, 'merge-base', 'main', 'HEAD') === OLD, `master=${FORK} main=${OLD}`);
+  `${heads.join(',')} · remotes=[${remotes}]`,
+);
+check(
+  'fixture: the branch was founded from master, and its branch point differs from main — the miss is visible',
+  FORK !== OLD && g(WT, 'merge-base', 'master', 'HEAD') === FORK && g(WT, 'merge-base', 'main', 'HEAD') === OLD,
+  `master=${FORK} main=${OLD}`,
+);
 
 // --- the check itself ------------------------------------------------------------
 // Standalone defaultBranch falls back to HEAD when origin refs are absent, which would
@@ -98,9 +102,18 @@ check('fixture: the branch was founded from master, and its branch point differs
 const host = createStandaloneHost({ cwd: WS });
 host.defaultBranch = () => null;
 const plan = planReview(host, { target: WT, title: 'ladder' });
-check(': the review base is the commit worktree add founded the branch from',
-  plan.baseRef === FORK, `${plan.baseRef} · founded from ${FORK}, main is at ${OLD}`);
-check(': reordering the ladder would bring the orchestrator\'s work back into the diff — it is not there',
-  plan.diff.includes('rabota.txt') && !plan.diff.includes('orkestrator.txt'), plan.stat);
-check(': the guessed branch is named out loud, and it is master — a direct read of the ladder order',
-  /merge-base with master /.test(String(plan.baseLine)), String(plan.baseLine));
+check(
+  ': the review base is the commit worktree add founded the branch from',
+  plan.baseRef === FORK,
+  `${plan.baseRef} · founded from ${FORK}, main is at ${OLD}`,
+);
+check(
+  ": reordering the ladder would bring the orchestrator's work back into the diff — it is not there",
+  plan.diff.includes('rabota.txt') && !plan.diff.includes('orkestrator.txt'),
+  plan.stat,
+);
+check(
+  ': the guessed branch is named out loud, and it is master — a direct read of the ladder order',
+  /merge-base with master /.test(String(plan.baseLine)),
+  String(plan.baseLine),
+);

@@ -15,7 +15,8 @@ function optionalProperty(value: unknown, key: string): unknown {
  * token. [05-drivers.md](../docs/reference/05-drivers.md#codex-participant-authentication) */
 export function participantAuthSnapshot(source: string, ownerHome: string, now = Date.now()) {
   const value: unknown = JSON.parse(source);
-  if (property(value, 'auth_mode') !== 'chatgpt' && !optionalProperty(property(value, 'tokens'), 'refresh_token')) return source;
+  if (property(value, 'auth_mode') !== 'chatgpt' && !optionalProperty(property(value, 'tokens'), 'refresh_token'))
+    return source;
   let expires: unknown = null;
   try {
     const accessToken = property(property(value, 'tokens'), 'access_token');
@@ -26,8 +27,10 @@ export function participantAuthSnapshot(source: string, ownerHome: string, now =
     expires = null;
   }
   if (typeof expires !== 'number' || !Number.isFinite(expires) || expires * 1000 <= now + 600_000) {
-    throw new GateError(`Codex owner's access token has unknown expiry or expires within 10 minutes — `
-      + `sign in again in the owner's Codex home ${ownerHome} before lifting a participant; no model turn started`);
+    throw new GateError(
+      `Codex owner's access token has unknown expiry or expires within 10 minutes — ` +
+        `sign in again in the owner's Codex home ${ownerHome} before lifting a participant; no model turn started`,
+    );
   }
   Reflect.set(Object(property(value, 'tokens')), 'refresh_token', '');
   return JSON.stringify(value);
@@ -54,9 +57,16 @@ function authValue(source: string, home: string) {
 }
 
 const authMode = (value: object) => property(value, 'auth_mode') ?? (property(value, 'tokens') ? 'chatgpt' : 'apikey');
-const accountId = (value: object) => optionalProperty(property(value, 'tokens'), 'account_id') ?? property(value, 'account_id');
+const accountId = (value: object) =>
+  optionalProperty(property(value, 'tokens'), 'account_id') ?? property(value, 'account_id');
 
-export function createParticipantAuthGuard({ ownerHome, participantHome }: { ownerHome: string; participantHome: string }) {
+export function createParticipantAuthGuard({
+  ownerHome,
+  participantHome,
+}: {
+  ownerHome: string;
+  participantHome: string;
+}) {
   const initialSource = authSource(participantHome);
   const original = initialSource === null ? null : authValue(initialSource, participantHome);
   const loadedSnapshot = JSON.stringify(original);
@@ -75,9 +85,13 @@ export function createParticipantAuthGuard({ ownerHome, participantHome }: { own
       const value = authValue(source, ownerHome);
       const snapshot = participantAuthSnapshot(source, ownerHome);
       const normalized = JSON.stringify(authValue(snapshot, ownerHome));
-      if (original && (authMode(original) !== authMode(value)
-        || (authMode(value) === 'chatgpt' && (accountId(original) !== accountId(value)
-          || (loadedSnapshot !== normalized && (!accountId(original) || !accountId(value))))))) {
+      if (
+        original &&
+        (authMode(original) !== authMode(value) ||
+          (authMode(value) === 'chatgpt' &&
+            (accountId(original) !== accountId(value) ||
+              (loadedSnapshot !== normalized && (!accountId(original) || !accountId(value))))))
+      ) {
         throw new GateError('Codex owner authentication identity changed or is unknown');
       }
       if (loadedSnapshot !== normalized) {
@@ -89,8 +103,10 @@ export function createParticipantAuthGuard({ ownerHome, participantHome }: { own
       }
     } catch (caught) {
       const error = caught as Error;
-      refused = new GateError(`${error.message}${busy ? ' during an active turn' : ''}; `
-        + 'a fresh lift is required from the owner sign-in/access snapshot before another model turn; no model turn started');
+      refused = new GateError(
+        `${error.message}${busy ? ' during an active turn' : ''}; ` +
+          'a fresh lift is required from the owner sign-in/access snapshot before another model turn; no model turn started',
+      );
       throw refused;
     }
   };

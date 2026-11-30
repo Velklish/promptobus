@@ -6,7 +6,17 @@ import { isDeepStrictEqual } from 'node:util';
 import path from 'node:path';
 import { PROMPTOBUS_SERVER } from './contract.js';
 import { selectedNativeFiles } from './native-participant-context.js';
-import { addressOf, canonicalPath, participantOf, participantSessionPath, readTask, taskExists, withTaskLock, workersDir, writeJsonAtomic } from './store.js';
+import {
+  addressOf,
+  canonicalPath,
+  participantOf,
+  participantSessionPath,
+  readTask,
+  taskExists,
+  withTaskLock,
+  workersDir,
+  writeJsonAtomic,
+} from './store.js';
 import { PARENT_SESSION_ENV } from './session-env.js';
 import { harnessBin } from './harness-home.js';
 import { run, wouldResolve } from './exec.js';
@@ -15,54 +25,137 @@ import { createHarnessRegistry } from './harness-registry.js';
 import { orderBody as commonOrderBody } from './notification.js';
 import { opencodeAvailability } from './model-routing/adapter-opencode.js';
 import { GateError } from '../dist/index.js';
-import { processIdentity, processState, readPrivate, recordOf, recordVersion, sameRecordVersion } from './service-state.js';
+import {
+  processIdentity,
+  processState,
+  readPrivate,
+  recordOf,
+  recordVersion,
+  sameRecordVersion,
+} from './service-state.js';
 import { processExecutable } from './root-process.js';
 import type { ProcessIdentity, RecordVersion } from './service-state.js';
+import { foreignSession, wakeAddressOf, writeWake } from './store.js';
 import {
-  foreignSession, wakeAddressOf, writeWake,
-} from './store.js';
-import { bindBeforeLaunch, joinWakeSession, readRecordAt, revokeFailedPointerLaunch, sayForeignWrite as commonSayForeignWrite, sessionEnvFor } from './driver-common.js';
+  bindBeforeLaunch,
+  joinWakeSession,
+  readRecordAt,
+  revokeFailedPointerLaunch,
+  sayForeignWrite as commonSayForeignWrite,
+  sessionEnvFor,
+} from './driver-common.js';
 import {
-  createSession, deleteSession, holderPassword, holderRequestSync, holderUrl, idleOutcome,
-  listPermissions, parsePermissionList, pidAlive, portOfLog, readMessages, reapHolder,
-  replyPermission, sendPrompt, startHolder, waitReady,
+  createSession,
+  deleteSession,
+  holderPassword,
+  holderRequestSync,
+  holderUrl,
+  idleOutcome,
+  listPermissions,
+  parsePermissionList,
+  pidAlive,
+  portOfLog,
+  readMessages,
+  reapHolder,
+  replyPermission,
+  sendPrompt,
+  startHolder,
+  waitReady,
 } from './opencode-session.js';
 
-import type { ActivationTarget, HostMcpTool, HostToolBin, Notification, ParticipantV1, SessionView } from '../dist/index.js';
-import type { LibDriver, LibLaunchPlan, LibMcpServer, LibPrepareContext, LibSpawnContext, LibSpawnResult, LibStall } from './driver-runtime.js';
+import type {
+  ActivationTarget,
+  HostMcpTool,
+  HostToolBin,
+  Notification,
+  ParticipantV1,
+  SessionView,
+} from '../dist/index.js';
+import type {
+  LibDriver,
+  LibLaunchPlan,
+  LibMcpServer,
+  LibPrepareContext,
+  LibSpawnContext,
+  LibSpawnResult,
+  LibStall,
+} from './driver-runtime.js';
 import type { HarnessSessionRecord } from './harness-registry.js';
 
 type PermissionAsk = NonNullable<ReturnType<typeof parsePermissionList>>[number];
 type HolderFetch = NonNullable<Parameters<typeof listPermissions>[3]>;
 type OpenCodeLaunchResult = LibSpawnResult<{
-  state: 'alive'; session: { id: string; sessionId: string }; ghost: null;
+  state: 'alive';
+  session: { id: string; sessionId: string };
+  ghost: null;
 }>;
 interface OpenCodeRecord {
-  url: string | null; password: string | null; sessionId: string | null; holderPid?: number;
+  url: string | null;
+  password: string | null;
+  sessionId: string | null;
+  holderPid?: number;
   holderProcess?: ProcessIdentity | null;
   launcherProcess?: ProcessIdentity | null;
   nativeAdmissionUnknown?: { harness: 'opencode'; nativeId: string; reason: string };
-  nativeCommand?: { executable: RecordVersion; argv: string[]; nativeEnvironment: { XDG_DATA_HOME: string; OPENCODE_DB: string; OPENCODE_SIMULATE?: string } };
+  nativeCommand?: {
+    executable: RecordVersion;
+    argv: string[];
+    nativeEnvironment: { XDG_DATA_HOME: string; OPENCODE_DB: string; OPENCODE_SIMULATE?: string };
+  };
   nativeCreationPending?: { endpoint: string };
   nativeAdmission?: { harness: 'opencode'; nativeStore: string; nativeId: string; process: ProcessIdentity };
-  nativeAdmissionEvidence?: { kind: 'opencode-session-api'; method: 'session/create'; nativeStore: string; nativeId: string;
-    process: ProcessIdentity; endpoint: string; executable: RecordVersion };
+  nativeAdmissionEvidence?: {
+    kind: 'opencode-session-api';
+    method: 'session/create';
+    nativeStore: string;
+    nativeId: string;
+    process: ProcessIdentity;
+    endpoint: string;
+    executable: RecordVersion;
+  };
 
-
-  log?: string | null; cwd?: string; roots?: string[]; started: string;
-  home?: string | null; task?: string | null; address?: string | null; ref?: string; launchId?: string;
+  log?: string | null;
+  cwd?: string;
+  roots?: string[];
+  started: string;
+  home?: string | null;
+  task?: string | null;
+  address?: string | null;
+  ref?: string;
+  launchId?: string;
 }
-interface OpenCodeEntry extends HarnessSessionRecord { recordPath?: string | null; sessionId?: string; home?: string; task?: string; address?: string; launchId?: string }
+interface OpenCodeEntry extends HarnessSessionRecord {
+  recordPath?: string | null;
+  sessionId?: string;
+  home?: string;
+  task?: string;
+  address?: string;
+  launchId?: string;
+}
 interface OpenCodePlan extends LibLaunchPlan {
-  prompt?: string; env?: NodeJS.ProcessEnv; roots?: string[]; addDirs?: string[];
-  holder?: { password?: string; title?: string }; permissionPollMs?: number;
+  prompt?: string;
+  env?: NodeJS.ProcessEnv;
+  roots?: string[];
+  addDirs?: string[];
+  holder?: { password?: string; title?: string };
+  permissionPollMs?: number;
 }
-interface OpenCodeSession { id?: unknown; time?: { idle?: unknown } }
-type McpEntry = { type: 'remote'; url: string; headers?: Record<string, string>; oauth?: false }
+interface OpenCodeSession {
+  id?: unknown;
+  time?: { idle?: unknown };
+}
+type McpEntry =
+  | { type: 'remote'; url: string; headers?: Record<string, string>; oauth?: false }
   | { type: 'local'; command: string[]; environment?: NodeJS.ProcessEnv };
 interface PermissionOptions {
-  url: string; password: string; sessionId: string; roots: readonly unknown[];
-  pollMs?: number; stepMs?: number; fetchFn?: HolderFetch; sleepFn?: (ms: number) => Promise<unknown>;
+  url: string;
+  password: string;
+  sessionId: string;
+  roots: readonly unknown[];
+  pollMs?: number;
+  stepMs?: number;
+  fetchFn?: HolderFetch;
+  sleepFn?: (ms: number) => Promise<unknown>;
 }
 
 // OpenCode harness driver: EVERYTHING that knows about opencode lives here — the engine
@@ -99,8 +192,13 @@ export const REVIEWER_DENY = ['edit', 'write', 'bash', 'webfetch', 'websearch'];
 
 // Bus deny names in Claude spelling into opencode permission keys. Unmapped names pass lowercased.
 const DENY_NAME_MAP: Record<string, string> = {
-  Edit: 'edit', Write: 'write', NotebookEdit: 'edit', Bash: 'bash', Read: 'read',
-  WebFetch: 'webfetch', WebSearch: 'websearch',
+  Edit: 'edit',
+  Write: 'write',
+  NotebookEdit: 'edit',
+  Bash: 'bash',
+  Read: 'read',
+  WebFetch: 'webfetch',
+  WebSearch: 'websearch',
 };
 export function permissionDeny(denyTools: readonly unknown[] | null | undefined) {
   const out: Record<string, 'deny' | Record<string, 'allow'>> = {};
@@ -113,7 +211,10 @@ export function permissionDeny(denyTools: readonly unknown[] | null | undefined)
 
 // 2.0.20 types external_directory as an action or a pattern-to-action map. A filesystem
 // root is not expanded: that pattern would allow the whole disk.
-export function permissionGrant(denyTools: readonly unknown[] | null | undefined, roots: readonly unknown[] | null | undefined) {
+export function permissionGrant(
+  denyTools: readonly unknown[] | null | undefined,
+  roots: readonly unknown[] | null | undefined,
+) {
   const permission = permissionDeny(denyTools);
   const external: Record<string, 'allow'> = {};
   for (const root of roots ?? []) {
@@ -153,7 +254,8 @@ export const PHRASES = {
   logs: () => 'the holder log beside the session record',
   // MCP tools register as `mcp__server__tool`, the same convention as Claude Code.
   tool: (_server: string, name: string) => name,
-  mcpBoundary: '**Host-classified MCP write tools are denied by the harness config; the remaining external MCP surface is read-only under this prompt, the second layer.**',
+  mcpBoundary:
+    '**Host-classified MCP write tools are denied by the harness config; the remaining external MCP surface is read-only under this prompt, the second layer.**',
   reviewerCommands: {
     isolation: 'File edits and command starts are disabled for you by the mechanism.',
     procedureSkip: 'a command start',
@@ -172,7 +274,9 @@ function mcpConfig({ servers }: Pick<LibPrepareContext['mcp'], 'servers'>, point
     if (!entry || typeof entry !== 'object') continue;
     if (typeof entry.url === 'string' && entry.url) {
       mcp[name] = {
-        type: 'remote', url: entry.url, ...(entry.headers ? { headers: entry.headers } : {}),
+        type: 'remote',
+        url: entry.url,
+        ...(entry.headers ? { headers: entry.headers } : {}),
         ...(entry.oauth === false ? { oauth: false } : {}),
       };
     } else if (typeof entry.command === 'string' && entry.command) {
@@ -226,8 +330,10 @@ export function declaredRoots(cwd: unknown, addDirs: readonly unknown[] = []) {
 export function resourceInRoots(resource: unknown, roots: readonly unknown[] | null | undefined) {
   if (typeof resource !== 'string') return false;
   const trimmed = resource.trim();
-  const pattern = trimmed.endsWith('/**') ? trimmed.slice(0, -3)
-    : trimmed.endsWith('/*') ? trimmed.slice(0, -2)
+  const pattern = trimmed.endsWith('/**')
+    ? trimmed.slice(0, -3)
+    : trimmed.endsWith('/*')
+      ? trimmed.slice(0, -2)
       : trimmed;
   if (!pattern || pattern.includes('*') || !path.isAbsolute(pattern)) return false;
   const abs = path.resolve(pattern);
@@ -252,7 +358,10 @@ export function askResources(ask: Partial<PermissionAsk> | null | undefined) {
 }
 
 /** An external_directory ask whose every resource is a declared root or inside one. */
-export function coveredExternalDirectory(ask: Partial<PermissionAsk> | null | undefined, roots: readonly unknown[] | null | undefined) {
+export function coveredExternalDirectory(
+  ask: Partial<PermissionAsk> | null | undefined,
+  roots: readonly unknown[] | null | undefined,
+) {
   if (ask?.action !== 'external_directory') return false;
   const resources = askResources(ask);
   return resources.length > 0 && resources.every((resource) => resourceInRoots(resource, roots));
@@ -269,7 +378,10 @@ export function pendingPermissionNote(asks: readonly Partial<PermissionAsk>[] | 
   return note.length > 400 ? `${note.slice(0, 397)}...` : note;
 }
 
-const pause = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms); });
+const pause = (ms: number) =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 
 async function readPermissionAsks(url: string, password: string, sessionId: string, fetchFn?: HolderFetch) {
   const res = await listPermissions(url, password, sessionId, fetchFn);
@@ -279,14 +391,22 @@ async function readPermissionAsks(url: string, password: string, sessionId: stri
 
 /** Reply for declared-root external_directory asks. Any ask still listed fails the lift. */
 export async function settlePermissionAsks({
-  url, password, sessionId, roots, pollMs = PERMISSION_POLL_MS, stepMs = PERMISSION_POLL_STEP_MS,
-  fetchFn, sleepFn = pause,
+  url,
+  password,
+  sessionId,
+  roots,
+  pollMs = PERMISSION_POLL_MS,
+  stepMs = PERMISSION_POLL_STEP_MS,
+  fetchFn,
+  sleepFn = pause,
 }: PermissionOptions) {
   const deadline = Date.now() + Math.max(0, pollMs);
   for (;;) {
     let asks = await readPermissionAsks(url, password, sessionId, fetchFn);
     if (Array.isArray(asks)) {
-      const answerable = asks.filter((ask) => coveredExternalDirectory(ask, roots) && typeof ask.id === 'string' && ask.id);
+      const answerable = asks.filter(
+        (ask) => coveredExternalDirectory(ask, roots) && typeof ask.id === 'string' && ask.id,
+      );
       for (const ask of answerable) {
         await replyPermission(url, password, sessionId, ask.id as string, fetchFn);
       }
@@ -302,10 +422,30 @@ export async function settlePermissionAsks({
 
 /** Lift plan from harness-neutral context. Writes nothing and starts nothing. */
 export function prepare({
-  ref, role: _role = null, mcp, prompt, model, effort = null, permissionMode: _permissionMode = null,
-  mcpConfigPath, env = {}, denyTools = null, root = null, skillsRoot = root, selectedContext = null, home = null, task = null, address = null,
-  cwd = null, addDirs = [],
-}: Omit<LibPrepareContext, 'role' | 'task' | 'address' | 'cwd'> & { role?: string | null; task?: string | null; address?: string | null; cwd?: string | null }): OpenCodePlan {
+  ref,
+  role: _role = null,
+  mcp,
+  prompt,
+  model,
+  effort = null,
+  permissionMode: _permissionMode = null,
+  mcpConfigPath,
+  env = {},
+  denyTools = null,
+  root = null,
+  skillsRoot = root,
+  selectedContext = null,
+  home = null,
+  task = null,
+  address = null,
+  cwd = null,
+  addDirs = [],
+}: Omit<LibPrepareContext, 'role' | 'task' | 'address' | 'cwd'> & {
+  role?: string | null;
+  task?: string | null;
+  address?: string | null;
+  cwd?: string | null;
+}): OpenCodePlan {
   if (effort !== null && effort !== undefined) {
     throw new GateError(`--effort ${effort}: opencode maps no effort level — omit it`);
   }
@@ -368,7 +508,9 @@ function optionRefusal() {
 function opencodeUserMcp(canonServerNames: readonly string[]) {
   let names: string[] = [];
   try {
-    const doc: { mcp?: unknown } | null = JSON.parse(readFileSync(path.join(homedir(), '.config', 'opencode', 'opencode.json'), 'utf8'));
+    const doc: { mcp?: unknown } | null = JSON.parse(
+      readFileSync(path.join(homedir(), '.config', 'opencode', 'opencode.json'), 'utf8'),
+    );
     names = Object.keys(doc?.mcp ?? {}).sort();
   } catch {
     names = [];
@@ -382,11 +524,34 @@ function shadowedUserServers(names: readonly string[]) {
 }
 
 // The holder record before the first holder call: pid first, then url, then session id.
-export function holderRecord({ home, task, address, password, pid, log, cwd }: { home?: string | null; task?: string | null; address?: string | null; password?: string | null; pid?: number; log?: string | null; cwd?: string }): OpenCodeRecord {
+export function holderRecord({
+  home,
+  task,
+  address,
+  password,
+  pid,
+  log,
+  cwd,
+}: {
+  home?: string | null;
+  task?: string | null;
+  address?: string | null;
+  password?: string | null;
+  pid?: number;
+  log?: string | null;
+  cwd?: string;
+}): OpenCodeRecord {
   return {
-    url: null, password: password ?? null,
-    sessionId: null, holderPid: pid, log, cwd, started: new Date().toISOString(),
-    home, task, address,
+    url: null,
+    password: password ?? null,
+    sessionId: null,
+    holderPid: pid,
+    log,
+    cwd,
+    started: new Date().toISOString(),
+    home,
+    task,
+    address,
   };
 }
 // The harness session registry: ref → record path for ref-only `inspect` and `stop`.
@@ -395,7 +560,12 @@ const opencodeRegistry = createHarnessRegistry<OpenCodeEntry>({ harness: OPENCOD
 /** Registry file key of a ref — the name `writeSession` files it under. */
 export const registrySessionKey = (ref: string) => opencodeRegistry.sessionKey(ref);
 
-function recordPath(home: string | null | undefined, task: string | null | undefined, address: string | null | undefined, ref: string | null = null) {
+function recordPath(
+  home: string | null | undefined,
+  task: string | null | undefined,
+  address: string | null | undefined,
+  ref: string | null = null,
+) {
   try {
     return participantSessionPath(home!, task!, address!);
   } catch {
@@ -403,7 +573,10 @@ function recordPath(home: string | null | undefined, task: string | null | undef
     // lift ref: same file for every relift of it, and never a shared one.
     if (!home || !task || !ref) return null;
     try {
-      const stem = String(ref).replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'session';
+      const stem =
+        String(ref)
+          .replace(/[^A-Za-z0-9._-]+/g, '-')
+          .replace(/^-+|-+$/g, '') || 'session';
       return path.join(workersDir(home, task), `${stem}.session.json`);
     } catch {
       return null;
@@ -412,11 +585,15 @@ function recordPath(home: string | null | undefined, task: string | null | undef
 }
 
 /** The pointer a lift binds before launch, or null outside a task store. */
-function safeRecordPath(home: string | null | undefined, task: string | null | undefined, address: string | null | undefined, ref: string | null = null) {
+function safeRecordPath(
+  home: string | null | undefined,
+  task: string | null | undefined,
+  address: string | null | undefined,
+  ref: string | null = null,
+) {
   if (!home || !task || !address) return null;
   return recordPath(home, task, address, ref);
 }
-
 
 function opencodeBin(tool?: Pick<HostToolBin, 'bin'> | null) {
   if (tool?.bin) return tool.bin;
@@ -426,48 +603,105 @@ function opencodeBin(tool?: Pick<HostToolBin, 'bin'> | null) {
 
 const APPEAR_TIMEOUT_MS = 30_000;
 
-function underRecordTask<T>(record: Pick<OpenCodeRecord, 'home' | 'task'>, fn: () => T, taskLocked?: { home: string; task: string }): T {
+function underRecordTask<T>(
+  record: Pick<OpenCodeRecord, 'home' | 'task'>,
+  fn: () => T,
+  taskLocked?: { home: string; task: string },
+): T {
   const home = record.home ? canonicalPath(record.home) : null;
   if (taskLocked && home === canonicalPath(taskLocked.home) && taskLocked.task === record.task) return fn();
   return home && record.task && taskExists(home, record.task) ? withTaskLock(home, record.task, fn) : fn();
 }
 
-function captureRetirement(ref: string, file: string, record: OpenCodeRecord, env = process.env, taskLocked?: { home: string; task: string }) {
-  return underRecordTask(record, () => {
-    const version = recordVersion(file), entry = opencodeRegistry.readSession(ref, env);
-    const entryVersion = entry ? recordVersion(opencodeRegistry.sessionFile(ref, env)) : null;
-    const participantState = () => {
-      const p = record.home && record.task && taskExists(record.home, record.task) ? participantOf(readTask(record.home, record.task), record.address!) : null;
-      return [p?.harness, p?.sessionRef, p?.metadata.sessionRecord, p?.metadata.nativeLaunchId, p?.metadata.sessionId];
-    };
-    const participant = participantState();
-    const current = readRecordAt<OpenCodeRecord>(file);
-    if (!current || current.ref !== record.ref || current.launchId !== record.launchId || current.sessionId !== record.sessionId
-      || current.holderPid !== record.holderPid || !isDeepStrictEqual(current.holderProcess, record.holderProcess)
-      || current.home !== record.home || current.task !== record.task || current.address !== record.address
-      || (entry && (entry.recordPath !== file || entry.launchId !== record.launchId || entry.sessionId !== record.sessionId))
-      || (participant[0] !== undefined && (participant[0] !== OPENCODE || participant[1] !== ref
-        || (participant[2] !== undefined && participant[2] !== file)
-        || (record.sessionId && participant[4] !== undefined && participant[4] !== record.sessionId)))
-      || !sameRecordVersion(version) || (entryVersion && !sameRecordVersion(entryVersion))) {
-      throw new GateError(`OpenCode launch ${ref} changed ownership before native cleanup: ${file}`);
-    }
-    return (cleanup: () => void) => underRecordTask(record, () => {
-      if (!sameRecordVersion(version) || !isDeepStrictEqual(participantState(), participant)
-        || (entryVersion ? !sameRecordVersion(entryVersion) : existsSync(opencodeRegistry.sessionFile(ref, env)))) {
-        throw new GateError(`OpenCode launch ${ref} changed ownership during native cleanup; replacement retained: ${file}`);
+function captureRetirement(
+  ref: string,
+  file: string,
+  record: OpenCodeRecord,
+  env = process.env,
+  taskLocked?: { home: string; task: string },
+) {
+  return underRecordTask(
+    record,
+    () => {
+      const version = recordVersion(file),
+        entry = opencodeRegistry.readSession(ref, env);
+      const entryVersion = entry ? recordVersion(opencodeRegistry.sessionFile(ref, env)) : null;
+      const participantState = () => {
+        const p =
+          record.home && record.task && taskExists(record.home, record.task)
+            ? participantOf(readTask(record.home, record.task), record.address!)
+            : null;
+        return [
+          p?.harness,
+          p?.sessionRef,
+          p?.metadata.sessionRecord,
+          p?.metadata.nativeLaunchId,
+          p?.metadata.sessionId,
+        ];
+      };
+      const participant = participantState();
+      const current = readRecordAt<OpenCodeRecord>(file);
+      if (
+        !current ||
+        current.ref !== record.ref ||
+        current.launchId !== record.launchId ||
+        current.sessionId !== record.sessionId ||
+        current.holderPid !== record.holderPid ||
+        !isDeepStrictEqual(current.holderProcess, record.holderProcess) ||
+        current.home !== record.home ||
+        current.task !== record.task ||
+        current.address !== record.address ||
+        (entry &&
+          (entry.recordPath !== file || entry.launchId !== record.launchId || entry.sessionId !== record.sessionId)) ||
+        (participant[0] !== undefined &&
+          (participant[0] !== OPENCODE ||
+            participant[1] !== ref ||
+            (participant[2] !== undefined && participant[2] !== file) ||
+            (record.sessionId && participant[4] !== undefined && participant[4] !== record.sessionId))) ||
+        !sameRecordVersion(version) ||
+        (entryVersion && !sameRecordVersion(entryVersion))
+      ) {
+        throw new GateError(`OpenCode launch ${ref} changed ownership before native cleanup: ${file}`);
       }
-      cleanup();
-    }, taskLocked);
-  }, taskLocked);
+      return (cleanup: () => void) =>
+        underRecordTask(
+          record,
+          () => {
+            if (
+              !sameRecordVersion(version) ||
+              !isDeepStrictEqual(participantState(), participant) ||
+              (entryVersion ? !sameRecordVersion(entryVersion) : existsSync(opencodeRegistry.sessionFile(ref, env)))
+            ) {
+              throw new GateError(
+                `OpenCode launch ${ref} changed ownership during native cleanup; replacement retained: ${file}`,
+              );
+            }
+            cleanup();
+          },
+          taskLocked,
+        );
+    },
+    taskLocked,
+  );
 }
 
 // Lift a worker session from its plan: holder up, session created, first turn sent. The record
 // binds holder port, password, holder pid and session id before the turn runs.
-async function spawn(rawPlan: LibLaunchPlan, {
-  tool, home, task, address, cwd, env, ref, role,
-  launchFailNote = '', persist = null,
-}: Omit<LibSpawnContext, 'persist'> & { persist?: LibSpawnContext['persist'] | null }): Promise<OpenCodeLaunchResult> {
+async function spawn(
+  rawPlan: LibLaunchPlan,
+  {
+    tool,
+    home,
+    task,
+    address,
+    cwd,
+    env,
+    ref,
+    role,
+    launchFailNote = '',
+    persist = null,
+  }: Omit<LibSpawnContext, 'persist'> & { persist?: LibSpawnContext['persist'] | null },
+): Promise<OpenCodeLaunchResult> {
   const plan = rawPlan as OpenCodePlan;
   const bin = opencodeBin(tool);
   const file = recordPath(home, task, address, ref);
@@ -476,25 +710,44 @@ async function spawn(rawPlan: LibLaunchPlan, {
   const log = file ? `${file}.holder.log` : null;
   const runEnv = { ...(plan.env ?? env ?? {}) };
   const record: OpenCodeRecord = {
-    ...holderRecord({ home, task, address, password: plan.holder?.password ?? runEnv.OPENCODE_SERVER_PASSWORD ?? null,
-      log, cwd: plan.cwd ?? cwd }),
-    ref, launchId: plan.service?.launchId ?? plan.launchId ?? randomUUID(),
+    ...holderRecord({
+      home,
+      task,
+      address,
+      password: plan.holder?.password ?? runEnv.OPENCODE_SERVER_PASSWORD ?? null,
+      log,
+      cwd: plan.cwd ?? cwd,
+    }),
+    ref,
+    launchId: plan.service?.launchId ?? plan.launchId ?? randomUUID(),
     launcherProcess: processIdentity(process.pid),
   };
   if (file) underRecordTask(record, () => writeJsonAtomic(file, record, { mode: 0o600 }));
   if (file) plan.liveSeat?.staged(file, record.launchId!);
-  const ownsRecord = () => !file || (() => {
-    const current = readRecordAt<OpenCodeRecord>(file);
-    return current?.ref === ref && current.launchId === record.launchId
-      && current.home === home && current.task === task && current.address === address;
-  })();
-  const publishRecord = (expected?: RecordVersion | null) => underRecordTask(record, () => {
-    if (!ownsRecord() || (expected && !sameRecordVersion(expected))) throw new GateError(`OpenCode launch ${ref} changed its owned record`);
-    if (file) writeJsonAtomic(file, record, { mode: 0o600 });
-  });
+  const ownsRecord = () =>
+    !file ||
+    (() => {
+      const current = readRecordAt<OpenCodeRecord>(file);
+      return (
+        current?.ref === ref &&
+        current.launchId === record.launchId &&
+        current.home === home &&
+        current.task === task &&
+        current.address === address
+      );
+    })();
+  const publishRecord = (expected?: RecordVersion | null) =>
+    underRecordTask(record, () => {
+      if (!ownsRecord() || (expected && !sameRecordVersion(expected)))
+        throw new GateError(`OpenCode launch ${ref} changed its owned record`);
+      if (file) writeJsonAtomic(file, record, { mode: 0o600 });
+    });
   const initialVersion = file ? recordVersion(file) : null;
   if (plan.service) plan.sessionRecord = file;
-  const undo = plan.service && file && role !== 'teamlead' ? bindBeforeLaunch(home, task, address, { sessionRecord: file }) : () => {};
+  const undo =
+    plan.service && file && role !== 'teamlead'
+      ? bindBeforeLaunch(home, task, address, { sessionRecord: file })
+      : () => {};
   let child: ReturnType<typeof startHolder> | null = null;
   let admitted = !plan.service;
   let nativeBin = bin;
@@ -505,20 +758,31 @@ async function spawn(rawPlan: LibLaunchPlan, {
       if (!selected || !isDeepStrictEqual(plan.argv, ['serve', '--port', '0', '--hostname', '127.0.0.1'])) {
         throw new GateError('OpenCode shared launch requires its owned local serve command');
       }
-      if (runEnv.OPENCODE_SIMULATE) throw new GateError('OpenCode managed native admission does not support simulation');
+      if (runEnv.OPENCODE_SIMULATE)
+        throw new GateError('OpenCode managed native admission does not support simulation');
       const dataHome = runEnv.XDG_DATA_HOME || (runEnv.HOME ? path.join(runEnv.HOME, '.local', 'share') : null);
-      if (!dataHome || !path.isAbsolute(dataHome)) throw new GateError('OpenCode managed launch requires its actual absolute native data root');
+      if (!dataHome || !path.isAbsolute(dataHome))
+        throw new GateError('OpenCode managed launch requires its actual absolute native data root');
       const nativeDataHome = realpathSync(dataHome);
       const database = runEnv.OPENCODE_DB ?? path.join(nativeDataHome, 'opencode', 'opencode.db');
-      if (!path.isAbsolute(database) || database === ':memory:') throw new GateError('OpenCode managed native admission requires an absolute filesystem database');
+      if (!path.isAbsolute(database) || database === ':memory:')
+        throw new GateError('OpenCode managed native admission requires an absolute filesystem database');
       const databaseParent = path.dirname(database);
-      const nativeDatabase = existsSync(databaseParent) ? path.join(realpathSync(databaseParent), path.basename(database)) : database;
+      const nativeDatabase = existsSync(databaseParent)
+        ? path.join(realpathSync(databaseParent), path.basename(database))
+        : database;
       runEnv.XDG_DATA_HOME = nativeDataHome;
       runEnv.OPENCODE_DB = nativeDatabase;
       nativeBin = realpathSync(selected);
-      record.nativeCommand = { executable: recordVersion(nativeBin), argv: [...plan.argv],
-        nativeEnvironment: { XDG_DATA_HOME: nativeDataHome, OPENCODE_DB: nativeDatabase,
-          ...(runEnv.OPENCODE_SIMULATE !== undefined ? { OPENCODE_SIMULATE: runEnv.OPENCODE_SIMULATE } : {}) } };
+      record.nativeCommand = {
+        executable: recordVersion(nativeBin),
+        argv: [...plan.argv],
+        nativeEnvironment: {
+          XDG_DATA_HOME: nativeDataHome,
+          OPENCODE_DB: nativeDatabase,
+          ...(runEnv.OPENCODE_SIMULATE !== undefined ? { OPENCODE_SIMULATE: runEnv.OPENCODE_SIMULATE } : {}),
+        },
+      };
       publishRecord(initialVersion);
       await plan.service.beforeStart(file);
     }
@@ -535,65 +799,119 @@ async function spawn(rawPlan: LibLaunchPlan, {
     record.holderProcess = processIdentity(child.pid);
     publishRecord(stagedVersion);
     const holderVersion = plan.service && file ? recordVersion(file) : null;
-    const fail: (note: string) => never = note => { throw new GateError(`${note}.${launchFailNote}`); };
+    const fail: (note: string) => never = (note) => {
+      throw new GateError(`${note}.${launchFailNote}`);
+    };
     const url = await waitHolderUrl(child.pid, log);
     if (!url) fail('the holder never printed its listening port');
     const password = record.password!;
-    if (!await waitReady(url, password, { timeoutMs: APPEAR_TIMEOUT_MS })) {
+    if (!(await waitReady(url, password, { timeoutMs: APPEAR_TIMEOUT_MS }))) {
       fail('the holder never answered its session list');
     }
     record.url = url;
     publishRecord(holderVersion);
     const endpointVersion = plan.service && file ? recordVersion(file) : null;
-    if (plan.service && (!record.holderProcess || processState(record.holderProcess) !== 'alive'
-      || !record.nativeCommand || await processExecutable(record.holderProcess) !== record.nativeCommand.executable.file
-      || !sameRecordVersion(record.nativeCommand.executable))) fail('the owned serve process/image is not current');
-    if (plan.service) { record.nativeCreationPending = { endpoint: url }; publishRecord(endpointVersion); }
+    if (
+      plan.service &&
+      (!record.holderProcess ||
+        processState(record.holderProcess) !== 'alive' ||
+        !record.nativeCommand ||
+        (await processExecutable(record.holderProcess)) !== record.nativeCommand.executable.file ||
+        !sameRecordVersion(record.nativeCommand.executable))
+    )
+      fail('the owned serve process/image is not current');
+    if (plan.service) {
+      record.nativeCreationPending = { endpoint: url };
+      publishRecord(endpointVersion);
+    }
     const creationVersion = plan.service && file ? recordVersion(file) : null;
     const created = await createSession(url, password, plan.holder?.title ?? ref);
     const sessionId = (created?.data as { data?: { id?: string } } | null)?.data?.id ?? null;
-    if (created?.status !== 200 || typeof sessionId !== 'string' || !/^\S+$/u.test(sessionId)) fail(`session create answered ${created?.status ?? 'nothing'} without its actual native ID`);
-    if (!ownsRecord() || (creationVersion && !sameRecordVersion(creationVersion))
-      || (record.holderProcess && processState(record.holderProcess) !== 'alive')) fail('the owned session creation record or process changed before publication');
+    if (created?.status !== 200 || typeof sessionId !== 'string' || !/^\S+$/u.test(sessionId))
+      fail(`session create answered ${created?.status ?? 'nothing'} without its actual native ID`);
+    if (
+      !ownsRecord() ||
+      (creationVersion && !sameRecordVersion(creationVersion)) ||
+      (record.holderProcess && processState(record.holderProcess) !== 'alive')
+    )
+      fail('the owned session creation record or process changed before publication');
     const roots = declaredRoots(plan.cwd ?? cwd, [...(plan.roots ?? []), ...(plan.addDirs ?? [])]);
     record.sessionId = sessionId;
     record.roots = roots;
     delete record.nativeCreationPending;
     if (plan.service) {
-      record.nativeAdmissionUnknown = { harness: 'opencode', nativeId: sessionId, reason: 'native store/process admission proof is pending' };
+      record.nativeAdmissionUnknown = {
+        harness: 'opencode',
+        nativeId: sessionId,
+        reason: 'native store/process admission proof is pending',
+      };
       publishRecord(creationVersion);
     }
     const proofVersion = plan.service && file ? recordVersion(file) : null;
     if (plan.service) {
-      const command = record.nativeCommand!, process = record.holderProcess!, nativeStore = command.nativeEnvironment.OPENCODE_DB;
+      const command = record.nativeCommand!,
+        process = record.holderProcess!,
+        nativeStore = command.nativeEnvironment.OPENCODE_DB;
       const database = lstatSync(nativeStore);
-      if (!database.isFile() || database.isSymbolicLink() || (globalThis.process.getuid && database.uid !== globalThis.process.getuid())
-        || (database.mode & 0o022) !== 0 || realpathSync(nativeStore) !== nativeStore || database.size === 0
-        || processState(process) !== 'alive' || await processExecutable(process) !== command.executable.file
-        || !sameRecordVersion(command.executable) || (proofVersion && !sameRecordVersion(proofVersion))) {
+      if (
+        !database.isFile() ||
+        database.isSymbolicLink() ||
+        (globalThis.process.getuid && database.uid !== globalThis.process.getuid()) ||
+        (database.mode & 0o022) !== 0 ||
+        realpathSync(nativeStore) !== nativeStore ||
+        database.size === 0 ||
+        processState(process) !== 'alive' ||
+        (await processExecutable(process)) !== command.executable.file ||
+        !sameRecordVersion(command.executable) ||
+        (proofVersion && !sameRecordVersion(proofVersion))
+      ) {
         fail('the actual filesystem database or owned serve generation is unavailable after create');
       }
       record.nativeAdmission = { harness: 'opencode', nativeStore, nativeId: sessionId, process };
-      record.nativeAdmissionEvidence = { kind: 'opencode-session-api', method: 'session/create', nativeStore, nativeId: sessionId,
-        process, endpoint: url, executable: command.executable };
+      record.nativeAdmissionEvidence = {
+        kind: 'opencode-session-api',
+        method: 'session/create',
+        nativeStore,
+        nativeId: sessionId,
+        process,
+        endpoint: url,
+        executable: command.executable,
+      };
       delete record.nativeAdmissionUnknown;
-    } else record.nativeAdmissionUnknown = { harness: 'opencode', nativeId: sessionId,
-      reason: 'this legacy launch has no managed native-store publication' };
+    } else
+      record.nativeAdmissionUnknown = {
+        harness: 'opencode',
+        nativeId: sessionId,
+        reason: 'this legacy launch has no managed native-store publication',
+      };
     publishRecord(proofVersion);
     if (plan.service) {
-      underRecordTask(record, () => opencodeRegistry.writeSession({ ref, recordPath: file, sessionId, home, task, address, launchId: record.launchId }, env));
+      underRecordTask(record, () =>
+        opencodeRegistry.writeSession(
+          { ref, recordPath: file, sessionId, home, task, address, launchId: record.launchId },
+          env,
+        ),
+      );
       persist?.(sessionId, 'alive', sessionId);
       await plan.service.realize(sessionId);
       const client = readPrivate(plan.service.credentialFile);
-      admitted = recordOf(client) && recordOf(client.nativeBinding) && client.nativeBinding.kind === 'opencode'
-        && client.nativeBinding.state === 'bound' && client.nativeBinding.sessionId === sessionId;
+      admitted =
+        recordOf(client) &&
+        recordOf(client.nativeBinding) &&
+        client.nativeBinding.kind === 'opencode' &&
+        client.nativeBinding.state === 'bound' &&
+        client.nativeBinding.sessionId === sessionId;
       if (!admitted) fail('the exact native grant remains pending; the first prompt was not sent');
     }
     const sent = await sendPrompt(url, password, sessionId, plan.prompt!);
     if (sent?.status !== 200) fail(`the first turn answered ${sent?.status ?? 'nothing'}`);
     try {
       await settlePermissionAsks({
-        url, password, sessionId, roots, pollMs: plan.permissionPollMs ?? PERMISSION_POLL_MS,
+        url,
+        password,
+        sessionId,
+        roots,
+        pollMs: plan.permissionPollMs ?? PERMISSION_POLL_MS,
       });
     } catch (caught) {
       const error = caught as Error;
@@ -601,16 +919,27 @@ async function spawn(rawPlan: LibLaunchPlan, {
       throw error;
     }
     if (!plan.service) {
-      underRecordTask(record, () => opencodeRegistry.writeSession({ ref, recordPath: file, sessionId, home, task, address, launchId: record.launchId }, env));
+      underRecordTask(record, () =>
+        opencodeRegistry.writeSession(
+          { ref, recordPath: file, sessionId, home, task, address, launchId: record.launchId },
+          env,
+        ),
+      );
       persist?.(sessionId, 'alive', sessionId);
     }
-    return { output: '', session: sessionId, seen: { state: 'alive', session: { id: sessionId, sessionId }, ghost: null } };
+    return {
+      output: '',
+      session: sessionId,
+      seen: { state: 'alive', session: { id: sessionId, sessionId }, ghost: null },
+    };
   } catch (caught) {
     const error = caught as Error;
     const owned = { sessionId: record.sessionId, session: record.sessionId };
     return revokeFailedPointerLaunch(plan, error, owned, undo, async () => {
       if (record.nativeCreationPending || (plan.service && record.sessionId && !admitted)) {
-        throw new GateError(`OpenCode native creation/admission is unresolved; retained its primary record and owned holder: ${file}`);
+        throw new GateError(
+          `OpenCode native creation/admission is unresolved; retained its primary record and owned holder: ${file}`,
+        );
       }
       if (!ownsRecord()) throw new GateError(`OpenCode launch ${ref} changed ownership before cleanup`);
       const retire = file ? captureRetirement(ref, file, record, env) : (cleanup: () => void) => cleanup();
@@ -636,9 +965,13 @@ async function waitHolderUrl(pid: number, log: string | null, { timeoutMs = APPE
     try {
       const port = portOfLog(log ? readFileSync(log, 'utf8') : '');
       if (port) return holderUrl(port);
-    } catch { /* log not written yet */ }
+    } catch {
+      /* log not written yet */
+    }
     if (Date.now() >= edge) return null;
-    await new Promise((r) => { setTimeout(r, stepMs); });
+    await new Promise((r) => {
+      setTimeout(r, stepMs);
+    });
   }
 }
 
@@ -665,7 +998,12 @@ function inspect(ref: string): SessionView | null {
 export function remainingPermissionAsks(record: OpenCodeRecord, runFn = run): PermissionAsk[] | null {
   const read = () => {
     const res = holderRequestSync(
-      record.url!, record.password!, 'GET', `/api/session/${record.sessionId}/permission`, undefined, runFn,
+      record.url!,
+      record.password!,
+      'GET',
+      `/api/session/${record.sessionId}/permission`,
+      undefined,
+      runFn,
     );
     if (res?.status !== 200) return null;
     return parsePermissionList(res.data);
@@ -673,13 +1011,19 @@ export function remainingPermissionAsks(record: OpenCodeRecord, runFn = run): Pe
   const first = read();
   if (!Array.isArray(first)) return null;
   const roots = Array.isArray(record.roots) && record.roots.length ? record.roots : declaredRoots(record.cwd);
-  const answerable = first.filter((ask) => coveredExternalDirectory(ask, roots) && typeof ask.id === 'string' && ask.id);
+  const answerable = first.filter(
+    (ask) => coveredExternalDirectory(ask, roots) && typeof ask.id === 'string' && ask.id,
+  );
   if (!answerable.length) return first;
   let repliedAll = true;
   for (const ask of answerable) {
     const replied = holderRequestSync(
-      record.url!, record.password!, 'POST',
-      `/api/session/${record.sessionId}/permission/${ask.id}/reply`, { decision: 'once' }, runFn,
+      record.url!,
+      record.password!,
+      'POST',
+      `/api/session/${record.sessionId}/permission/${ask.id}/reply`,
+      { decision: 'once' },
+      runFn,
     );
     if (replied?.status !== 200 && replied?.status !== 204) repliedAll = false;
   }
@@ -690,7 +1034,9 @@ export function remainingPermissionAsks(record: OpenCodeRecord, runFn = run): Pe
 
 export function listSessionsSync(record: OpenCodeRecord, runFn = run) {
   const r = runFn(opencodeBin(), apiArgv(record), {
-    cwd: record.cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: record.cwd,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, OPENCODE_SERVER_PASSWORD: record.password! },
   });
   if (r.error || r.status !== 0) return null;
@@ -713,7 +1059,11 @@ export function parseSessionList(text: unknown): unknown[] | null {
 }
 
 /** The snapshot view off a list the holder answered. A pending ask is not a model call. */
-export function viewOf(record: OpenCodeRecord, list: readonly unknown[] | null | undefined, asks: PermissionAsk[] | null | undefined = undefined): SessionView {
+export function viewOf(
+  record: OpenCodeRecord,
+  list: readonly unknown[] | null | undefined,
+  asks: PermissionAsk[] | null | undefined = undefined,
+): SessionView {
   const hit = (list ?? []).find((raw) => (raw as { id?: unknown } | null)?.id === record.sessionId);
   if (!hit) {
     return { state: 'gone', busy: false, stall: null, id: record.sessionId!, note: 'session left the holder list' };
@@ -746,8 +1096,12 @@ async function stop(ref: string) {
     if (entry) {
       const version = recordVersion(opencodeRegistry.sessionFile(ref));
       underRecordTask(entry, () => {
-        if (!sameRecordVersion(version) || !isDeepStrictEqual(opencodeRegistry.readSession(ref), entry)
-          || (entry.recordPath && existsSync(entry.recordPath))) throw new GateError(`OpenCode launch ${ref} changed before empty retirement`);
+        if (
+          !sameRecordVersion(version) ||
+          !isDeepStrictEqual(opencodeRegistry.readSession(ref), entry) ||
+          (entry.recordPath && existsSync(entry.recordPath))
+        )
+          throw new GateError(`OpenCode launch ${ref} changed before empty retirement`);
         opencodeRegistry.dropSession(ref);
       });
     }
@@ -757,7 +1111,9 @@ async function stop(ref: string) {
   if (record.url && record.sessionId) {
     try {
       await deleteSession(record.url!, record.password!, record.sessionId);
-    } catch { /* holder already gone; the reap below is the cleanup */ }
+    } catch {
+      /* holder already gone; the reap below is the cleanup */
+    }
   }
   await reapHolder(record.holderPid!, { identity: record.holderProcess });
   retire(() => {
@@ -770,54 +1126,84 @@ async function stop(ref: string) {
 
 // Sweep only this participant's harness state; done walks a closed task participant by participant.
 // The task and address must both match before a holder, record, log or registry entry is removed.
-export async function sweepParticipant(participant: ParticipantV1, taskId: string, env = process.env,
-  context?: { home: string; task: string; taskLocked?: true }) {
+export async function sweepParticipant(
+  participant: ParticipantV1,
+  taskId: string,
+  env = process.env,
+  context?: { home: string; task: string; taskLocked?: true },
+) {
   const address = addressOf(participant);
   if (!address || !taskId) return { swept: 0 };
   const scope = context ? { home: canonicalPath(context.home), task: context.task } : null;
   if (scope && scope.task !== taskId) throw new GateError('OpenCode cleanup context names a different task');
   const taskLocked = context?.taskLocked ? scope! : undefined;
-  const records = opencodeRegistry.registrySessions(env)
-    .filter((r) => r?.task === taskId && r?.address === address);
+  const records = opencodeRegistry.registrySessions(env).filter((r) => r?.task === taskId && r?.address === address);
   if (!records.length) {
-    if (!scope) throw new GateError(`OpenCode cleanup cannot prove the owned primary record absent without its task scope: ${participant.sessionRef}`);
-    return underRecordTask(scope, () => {
-      const current = participantOf(readTask(scope.home, taskId), address);
-      if (!current || current.harness !== OPENCODE || current.sessionRef !== participant.sessionRef
-        || current.metadata.sessionId !== participant.metadata.sessionId
-        || current.metadata.sessionRecord !== participant.metadata.sessionRecord
-        || current.metadata.nativeLaunchId !== participant.metadata.nativeLaunchId) {
-        throw new GateError(`OpenCode cleanup selected participant changed before proving absence: ${participant.sessionRef}`);
-      }
-      const primary = safeRecordPath(scope.home, taskId, address, participant.sessionRef ?? null);
-      if (!primary) throw new GateError(`OpenCode cleanup has no exact owned primary path: ${participant.sessionRef}`);
-      const selected = participant.sessionRef ? opencodeRegistry.sessionFile(participant.sessionRef, env) : null;
-      for (const file of new Set([selected, primary, participant.metadata.sessionRecord].filter(Boolean))) {
-        try { lstatSync(file as string); }
-        catch (error) {
-          if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
-          throw new GateError(`OpenCode cleanup cannot read its selected record; cleanup is unknown: ${file}`);
+    if (!scope)
+      throw new GateError(
+        `OpenCode cleanup cannot prove the owned primary record absent without its task scope: ${participant.sessionRef}`,
+      );
+    return underRecordTask(
+      scope,
+      () => {
+        const current = participantOf(readTask(scope.home, taskId), address);
+        if (
+          !current ||
+          current.harness !== OPENCODE ||
+          current.sessionRef !== participant.sessionRef ||
+          current.metadata.sessionId !== participant.metadata.sessionId ||
+          current.metadata.sessionRecord !== participant.metadata.sessionRecord ||
+          current.metadata.nativeLaunchId !== participant.metadata.nativeLaunchId
+        ) {
+          throw new GateError(
+            `OpenCode cleanup selected participant changed before proving absence: ${participant.sessionRef}`,
+          );
         }
-        throw new GateError(`OpenCode cleanup has a selected record without a matching registry entry; retained: ${file}`);
-      }
-      return { swept: 0 };
-    }, taskLocked);
+        const primary = safeRecordPath(scope.home, taskId, address, participant.sessionRef ?? null);
+        if (!primary)
+          throw new GateError(`OpenCode cleanup has no exact owned primary path: ${participant.sessionRef}`);
+        const selected = participant.sessionRef ? opencodeRegistry.sessionFile(participant.sessionRef, env) : null;
+        for (const file of new Set([selected, primary, participant.metadata.sessionRecord].filter(Boolean))) {
+          try {
+            lstatSync(file as string);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+            throw new GateError(`OpenCode cleanup cannot read its selected record; cleanup is unknown: ${file}`);
+          }
+          throw new GateError(
+            `OpenCode cleanup has a selected record without a matching registry entry; retained: ${file}`,
+          );
+        }
+        return { swept: 0 };
+      },
+      taskLocked,
+    );
   }
   let swept = 0;
   for (const r of records) {
     const record = r.recordPath ? readRecordAt<OpenCodeRecord>(r.recordPath) : null;
-    if (!record || !r.recordPath) throw new GateError(`OpenCode launch ${r.ref} has no readable owned record; cleanup is unknown: ${r.recordPath}`);
+    if (!record || !r.recordPath)
+      throw new GateError(`OpenCode launch ${r.ref} has no readable owned record; cleanup is unknown: ${r.recordPath}`);
     if (scope && (!record.home || canonicalPath(record.home) !== scope.home || record.task !== scope.task)) {
       throw new GateError(`OpenCode launch ${r.ref} belongs to another task scope; retained: ${r.recordPath}`);
     }
-    if (participant.sessionRef !== r.ref || participant.metadata.sessionId !== record.sessionId
-      || record.launchId !== r.launchId || record.sessionId !== r.sessionId) {
-      throw new GateError(`OpenCode launch ${r.ref} changed its selected native identity before cleanup: ${r.recordPath}`);
+    if (
+      participant.sessionRef !== r.ref ||
+      participant.metadata.sessionId !== record.sessionId ||
+      record.launchId !== r.launchId ||
+      record.sessionId !== r.sessionId
+    ) {
+      throw new GateError(
+        `OpenCode launch ${r.ref} changed its selected native identity before cleanup: ${r.recordPath}`,
+      );
     }
     const retire = captureRetirement(r.ref, r.recordPath, record, env, taskLocked);
     if (record.url && record.sessionId) {
-      try { await deleteSession(record.url, record.password!, record.sessionId); }
-      catch { /* The captured holder still requires confirmed reap. */ }
+      try {
+        await deleteSession(record.url, record.password!, record.sessionId);
+      } catch {
+        /* The captured holder still requires confirmed reap. */
+      }
     }
     await reapHolder(record.holderPid!, { identity: record.holderProcess });
     retire(() => {
@@ -832,15 +1218,24 @@ export async function sweepParticipant(participant: ParticipantV1, taskId: strin
 
 /** Contact point of an opencode participant: the session-record path. The record holds url,
  * password and session id behind mode 0600 — no secret travels the journal. */
-export function registerWake(home: string, task: string, addr: string, env = process.env, session: string | null = null, origin?: 'join') {
+export function registerWake(
+  home: string,
+  task: string,
+  addr: string,
+  env = process.env,
+  session: string | null = null,
+  origin?: 'join',
+) {
   try {
     const file = String(env?.[SESSION_RECORD_VAR] ?? '').trim();
     if (!file) return null;
     if (origin === 'join' && !path.isAbsolute(file)) return false;
     const record = readRecordAt<OpenCodeRecord>(file);
     const at = wakeAddressOf(home, task, addr);
-    const who = origin === 'join' ? record && joinWakeSession(home, { task, address: addr }, at, session, record, record.sessionId, file)
-      : session ?? record?.sessionId ?? null;
+    const who =
+      origin === 'join'
+        ? record && joinWakeSession(home, { task, address: addr }, at, session, record, record.sessionId, file)
+        : (session ?? record?.sessionId ?? null);
     if (origin === 'join' && !who) return false;
     if (!who || (origin !== 'join' && record?.sessionId && record.sessionId !== who)) return null;
     const held = foreignSession(home, task, addr, who);
@@ -858,9 +1253,11 @@ export function registerWake(home: string, task: string, addr: string, env = pro
  * turn state — an optimistic smoke for doctor/integration; `activate` is the real gate. */
 export function checkWake(env = process.env) {
   const file = String(env?.[SESSION_RECORD_VAR] ?? '').trim();
-  if (!file) return { endpoint: null, ok: false, error: `${SESSION_RECORD_VAR} is empty — not an opencode participant session` };
+  if (!file)
+    return { endpoint: null, ok: false, error: `${SESSION_RECORD_VAR} is empty — not an opencode participant session` };
   const record = readRecordAt<OpenCodeRecord>(file);
-  if (!record?.url || !record?.sessionId) return { endpoint: file, ok: false, error: 'no holder url or session id at this path — lift is not confirmed' };
+  if (!record?.url || !record?.sessionId)
+    return { endpoint: file, ok: false, error: 'no holder url or session id at this path — lift is not confirmed' };
   if (!pidAlive(record.holderPid!)) return { endpoint: file, ok: false, error: 'holder process is gone' };
   return { endpoint: file, ok: true, error: null };
 }
@@ -900,7 +1297,9 @@ export async function activate(target: ActivationTarget, notification: Notificat
   if (sent?.status !== 200) return { ok: false, error: `the follow-up turn answered ${sent?.status ?? 'nothing'}` };
   try {
     await settlePermissionAsks({
-      url: record.url, password: record.password!, sessionId: record.sessionId!,
+      url: record.url,
+      password: record.password!,
+      sessionId: record.sessionId!,
       roots: Array.isArray(record.roots) && record.roots.length ? record.roots : declaredRoots(record.cwd),
       pollMs: 0,
     });
@@ -914,15 +1313,21 @@ export async function activate(target: ActivationTarget, notification: Notificat
 /** Recovery instructions for a holder-backed session; no interactive attach is advertised. */
 function stallRoute({ kind }: Pick<LibStall, 'kind'>) {
   if (kind === 'gone' || kind === 'stale') {
-    return 'the holder or its session is gone — nobody to wake. Work delivered — a normal end; '
-      + 'otherwise repeat the original lift with --harness opencode';
+    return (
+      'the holder or its session is gone — nobody to wake. Work delivered — a normal end; ' +
+      'otherwise repeat the original lift with --harness opencode'
+    );
   }
   if (kind === 'wake-taken') {
-    return 'the session is alive, but another session holds its contact point. Check the session record '
-      + `and ${PHRASES.logs()}; the bound session restores its contact point on its next bus call`;
+    return (
+      'the session is alive, but another session holds its contact point. Check the session record ' +
+      `and ${PHRASES.logs()}; the bound session restores its contact point on its next bus call`
+    );
   }
-  return `inspect the session record and ${PHRASES.logs()}. A follow-up prompt runs when the session `
-    + 'is idle; a running turn holds queued mail until it ends';
+  return (
+    `inspect the session record and ${PHRASES.logs()}. A follow-up prompt runs when the session ` +
+    'is idle; a running turn holds queued mail until it ends'
+  );
 }
 
 /** OpenCode driver — worker, reviewer and approver lifts through a per-participant holder. */

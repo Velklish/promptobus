@@ -4,16 +4,23 @@
 import { existsSync, readFileSync } from 'node:fs';
 import * as contract from './contract.js';
 import { REGISTRY, liftDriver } from './drivers.js';
-import {
-  INSTALL_TARGETS, SKILL_OWNERSHIP_MARKER, packageSkills, planHookInstall as planInstall,
-} from './install.js';
+import { INSTALL_TARGETS, SKILL_OWNERSHIP_MARKER, packageSkills, planHookInstall as planInstall } from './install.js';
 import { MAILBOX_UNREAD_MARK } from './status.js';
 import { BRANCH_CHANGED_MARK, WORKTREE_BRANCH_TEMPLATE, npmCiCommand } from './worktree.js';
 
 import type { DriverCapabilities, DriverOptions, PromptobusHost } from '../dist/index.js';
 import type { InstallPlan, InstallPlanHost, InstallHarness, InstallPlanOptions } from './install.js';
 import type { AvailabilityWindow } from './model-routing/cache.js';
-export type { InstallHarness, InstallTarget, PackageSkillFile, PackageSkill, InstallPlanHost, InstallWrite, InstallPlan, InstallPlanOptions } from './install.js';
+export type {
+  InstallHarness,
+  InstallTarget,
+  PackageSkillFile,
+  PackageSkill,
+  InstallPlanHost,
+  InstallWrite,
+  InstallPlan,
+  InstallPlanOptions,
+} from './install.js';
 export { approveCodexRootProfile } from './root-launch.js';
 export { approveStandaloneRootProfile } from './standalone-root.js';
 export type { StandaloneRootProfileInput, StandaloneRootProfileDescriptor } from './standalone-root.js';
@@ -66,22 +73,40 @@ export interface RoutingDiagnosis {
   skipped: 'layer-errors' | 'no-declared-harness' | null;
   failure: string | null;
 }
-interface RuntimeRoutingWindow extends Omit<RoutingWindow, 'usedPercent'> { usedPercent: number | undefined }
-interface RuntimeRoutingHarness extends Omit<RoutingHarness, 'windows'> { windows: RuntimeRoutingWindow[] }
-interface RuntimeFinding { code?: string; layer?: string; at?: string; rule?: string; message: string }
+interface RuntimeRoutingWindow extends Omit<RoutingWindow, 'usedPercent'> {
+  usedPercent: number | undefined;
+}
+interface RuntimeRoutingHarness extends Omit<RoutingHarness, 'windows'> {
+  windows: RuntimeRoutingWindow[];
+}
+interface RuntimeFinding {
+  code?: string;
+  layer?: string;
+  at?: string;
+  rule?: string;
+  message: string;
+}
 interface RuntimeDiagnosis extends Omit<RoutingDiagnosis, 'harnesses' | 'errors' | 'warnings'> {
   harnesses: RuntimeRoutingHarness[];
-  errors: RuntimeFinding[]; warnings: RuntimeFinding[];
+  errors: RuntimeFinding[];
+  warnings: RuntimeFinding[];
 }
 
-export const PACKAGE_VERSION: string = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
+export const PACKAGE_VERSION: string = (
+  JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
+).version;
 
 export const PROMPTOBUS_TOOLS = Object.freeze([...contract.PROMPTOBUS_TOOLS]);
 export const PROTOCOL_VERSIONS = Object.freeze([...contract.PROTOCOL_VERSIONS]);
 export const { KNOCK_TEXT_MAX, PRUNE_DEFAULT_DAYS }: { KNOCK_TEXT_MAX: number; PRUNE_DEFAULT_DAYS: number } = contract;
 export {
-  BRANCH_CHANGED_MARK, INSTALL_TARGETS, MAILBOX_UNREAD_MARK, SKILL_OWNERSHIP_MARKER, WORKTREE_BRANCH_TEMPLATE,
-  npmCiCommand, packageSkills,
+  BRANCH_CHANGED_MARK,
+  INSTALL_TARGETS,
+  MAILBOX_UNREAD_MARK,
+  SKILL_OWNERSHIP_MARKER,
+  WORKTREE_BRANCH_TEMPLATE,
+  npmCiCommand,
+  packageSkills,
 };
 
 function deepFreeze<T>(value: T): T {
@@ -95,9 +120,12 @@ function deepFreeze<T>(value: T): T {
 // Data only: a copy of each shipped driver's id, capabilities and options, never the driver itself.
 export const DRIVER_DECLARATIONS: DriverDeclarations = deepFreeze({
   fallback: REGISTRY.fallback!,
-  drivers: Object.fromEntries(Object.entries(REGISTRY.drivers).map(([harness, driver]) => [
-    harness, structuredClone({ id: driver.id, capabilities: driver.capabilities, options: driver.options }),
-  ])),
+  drivers: Object.fromEntries(
+    Object.entries(REGISTRY.drivers).map(([harness, driver]) => [
+      harness,
+      structuredClone({ id: driver.id, capabilities: driver.capabilities, options: driver.options }),
+    ]),
+  ),
 });
 
 export async function checkWake(harness: string | null = null, env = process.env) {
@@ -108,12 +136,22 @@ export async function checkWake(harness: string | null = null, env = process.env
   return { harness: driver.id, ...(await driver.checkWake(env)) };
 }
 
-export function planHookInstall(host: InstallPlanHost, root: string, harnesses: readonly InstallHarness[], options?: InstallPlanOptions): InstallPlan {
+export function planHookInstall(
+  host: InstallPlanHost,
+  root: string,
+  harnesses: readonly InstallHarness[],
+  options?: InstallPlanOptions,
+): InstallPlan {
   const { writes, owned, ownedSkills, unproven } = planInstall(host, root, harnesses, options);
   return { writes, owned, ownedSkills, unproven };
 }
 
-const windowOf = ({ kind, id, usedPercent, resetAt }: AvailabilityWindow): RuntimeRoutingWindow => ({ kind, id, usedPercent, resetAt: resetAt ?? null });
+const windowOf = ({ kind, id, usedPercent, resetAt }: AvailabilityWindow): RuntimeRoutingWindow => ({
+  kind,
+  id,
+  usedPercent,
+  resetAt: resetAt ?? null,
+});
 
 // The routing modules load on the call, not with the entry: most host commands never diagnose routing.
 export function routingDiagnosis(host: PromptobusHost, options?: { now?: number }): Promise<RoutingDiagnosis>;
@@ -141,7 +179,11 @@ export async function routingDiagnosis(host: PromptobusHost, { now = Date.now() 
   try {
     report.strategy = effectiveStrategy(host, { now }) ?? { strategy: DEFAULT_STRATEGY, source: null };
     const ctx = await routingContext(host, {
-      strategy: report.strategy.strategy, refresh: false, dryRun: true, now, permitEmptyCandidates: true,
+      strategy: report.strategy.strategy,
+      refresh: false,
+      dryRun: true,
+      now,
+      permitEmptyCandidates: true,
     });
     report.harnesses = Object.entries(ctx!.snapshot.harnesses ?? {}).map(([harness, entry]) => ({
       harness,
@@ -151,7 +193,10 @@ export async function routingDiagnosis(host: PromptobusHost, { now = Date.now() 
       tier: entry.tier ? { name: entry.tier.name, source: entry.tier.source } : null,
       windows: (entry.windows ?? []).map(windowOf),
     }));
-    report.nearLimit = ctx!.decide().warnings.filter((w) => w.code === 'near-limit').map((w) => w.message);
+    report.nearLimit = ctx!
+      .decide()
+      .warnings.filter((w) => w.code === 'near-limit')
+      .map((w) => w.message);
   } catch (e) {
     report.failure = (e as Error).message;
   }

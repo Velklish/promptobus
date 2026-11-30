@@ -1,7 +1,5 @@
 import type { MessageV1, ParticipantV1 } from '../dist/index.js';
-import {
-  addrDir, historyHeaders, lastSentAt, lastTurnAt, ORCHESTRATOR, outboundMessages, startedOf,
-} from './store.js';
+import { addrDir, historyHeaders, lastSentAt, lastTurnAt, ORCHESTRATOR, outboundMessages, startedOf } from './store.js';
 
 // Which message types ask their recipient for an answer.
 // [04-protocol.md § Message types](../docs/reference/04-protocol.md)
@@ -23,11 +21,13 @@ export function unansweredUserQuestions(home: string, task: string) {
   const orchestrator = addrDir(ORCHESTRATOR);
   const lastAnswer = outboundMessages(home, task, orchestrator)
     .filter((m) => m.type === 'answer' && m.recipients.includes(user))
-    .sort((a, b) => sentBefore(a, b) ? -1 : 1).at(-1);
+    .sort((a, b) => (sentBefore(a, b) ? -1 : 1))
+    .at(-1);
   return outboundMessages(home, task, user)
-    .filter((m) => m.type === 'question' && m.recipients.includes(orchestrator)
-      && (!lastAnswer || sentBefore(lastAnswer, m)))
-    .sort((a, b) => sentBefore(a, b) ? -1 : 1);
+    .filter(
+      (m) => m.type === 'question' && m.recipients.includes(orchestrator) && (!lastAnswer || sentBefore(lastAnswer, m)),
+    )
+    .sort((a, b) => (sentBefore(a, b) ? -1 : 1));
 }
 
 // Newest of the given stamps, as it was written; unparsable ones are not stamps.
@@ -55,7 +55,12 @@ function lastInbound(home: string, task: string, addr: string) {
 
 /** Since when this address owes an answer, or `null` when the debt is even.
  * [03-cli.md § Guard and warden](../docs/reference/03-cli.md#guard-and-warden) */
-export function answerOwedSince(home: string, task: string, addr: string, participant: ParticipantV1 | null | undefined) {
+export function answerOwedSince(
+  home: string,
+  task: string,
+  addr: string,
+  participant: ParticipantV1 | null | undefined,
+) {
   if (addr === 'reporter') return null;
   if (addr === ORCHESTRATOR) return unansweredUserQuestions(home, task).at(-1)?.ts ?? null;
   const anchor = newest([startedOf(participant), lastInbound(home, task, addr)]);
@@ -66,7 +71,12 @@ export function answerOwedSince(home: string, task: string, addr: string, partic
 
 /** The `UNANSWERED` state: a debt stands AND a turn has ended since it began — a reply
  * still being composed, and a death mid-turn, are not this. */
-export function unansweredSince(home: string, task: string, addr: string, participant: ParticipantV1 | null | undefined) {
+export function unansweredSince(
+  home: string,
+  task: string,
+  addr: string,
+  participant: ParticipantV1 | null | undefined,
+) {
   const owed = answerOwedSince(home, task, addr, participant);
   if (!owed) return null;
   const turn = lastTurnAt(home, task, addr);

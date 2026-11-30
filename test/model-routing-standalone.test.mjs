@@ -59,41 +59,73 @@ async function exercise(t, isolated) {
   assert.equal(existsSync(userRouting), false);
   assert.equal(existsSync(routingStateDir), false);
   t.diagnostic(`before: neither ${userRouting} nor ${routingStateDir} exists`);
-  await preflight({ host, harnesses: ['claude'], adapterFor: () => ({ probe: () => ({
-    state: 'available', reason: null, message: 'fixture', source: 'probe',
-    checkedAt: new Date().toISOString(), resetAt: null,
-  }) }) });
+  await preflight({
+    host,
+    harnesses: ['claude'],
+    adapterFor: () => ({
+      probe: () => ({
+        state: 'available',
+        reason: null,
+        message: 'fixture',
+        source: 'probe',
+        checkedAt: new Date().toISOString(),
+        resetAt: null,
+      }),
+    }),
+  });
   assert.equal(readSnapshot(host).harnesses.claude.state, 'available');
 
-  await assert.rejects(liftoffParticipant({
-    tool: { bin: 'node' }, argv: ['-e', 'console.error("You hit your fixture limit"); process.exit(7)'],
-    cwd: workspace, env: process.env, name: 'fixture', role: 'worker',
-    sayLimit: (output) => markLimitAtStart(host, output),
-  }), /exited with code 7.*now marked exhausted/);
+  await assert.rejects(
+    liftoffParticipant({
+      tool: { bin: 'node' },
+      argv: ['-e', 'console.error("You hit your fixture limit"); process.exit(7)'],
+      cwd: workspace,
+      env: process.env,
+      name: 'fixture',
+      role: 'worker',
+      sayLimit: (output) => markLimitAtStart(host, output),
+    }),
+    /exited with code 7.*now marked exhausted/,
+  );
   assert.equal(readSnapshot(host).harnesses.claude.state, 'exhausted');
 
   const id = 'routing-fixture';
   const owner = 'fixture-owner';
   store.createTask(home, { id, title: 'Fixture', owner });
-  store.upsertParticipant(home, id, store.participantRecord('worker:fixture', {
-    harness: 'claude', model: 'fake-model', sessionId: 'fixture-session',
-  }));
+  store.upsertParticipant(
+    home,
+    id,
+    store.participantRecord('worker:fixture', {
+      harness: 'claude',
+      model: 'fake-model',
+      sessionId: 'fixture-session',
+    }),
+  );
   const env = { ...process.env, CLAUDE_CODE_SESSION_ID: owner, CODEX_HOME: path.join(userHome, 'codex-auth') };
   const isolatedEnv = liveRoutingEnv(root, { ...env, PROMPTOBUS_ROUTING_STATE_DIR: path.join(root, 'foreign') });
   assert.deepEqual(isolatedEnv, { ...env, PROMPTOBUS_ROUTING_STATE_DIR: routingStateDir });
   const closed = spawnSync(process.execPath, [bin, 'done', '--task', id, '--keep-sessions'], {
-    cwd: workspace, encoding: 'utf8', timeout: 5000,
+    cwd: workspace,
+    encoding: 'utf8',
+    timeout: 5000,
     env: isolated ? isolatedEnv : env,
   });
   assert.equal(closed.status, 0, `${closed.error ?? ''}\n${closed.stdout}${closed.stderr}`);
   t.diagnostic(`done CLI exited ${closed.status}: ${closed.stdout.trim()}`);
   assert.equal(host.routingPaths().cacheFile, path.join(stateDir, 'cache.json'));
   assert.equal(path.dirname(telemetryFileOf(host)), stateDir);
-  assert.deepEqual(readTelemetry(host).records.filter((row) => row.role === 'worker').map((row) => row.model), ['fake-model']);
+  assert.deepEqual(
+    readTelemetry(host)
+      .records.filter((row) => row.role === 'worker')
+      .map((row) => row.model),
+    ['fake-model'],
+  );
   assert.deepEqual(readdirSync(stateDir).sort(), ['cache.json', 'telemetry.jsonl']);
   assert.equal(existsSync(isolated ? userRouting : routingStateDir), false);
-  assert.deepEqual(readdirSync(path.dirname(userOverlay)).sort(), isolated
-    ? ['model-routing.json'] : ['model-routing', 'model-routing.json']);
+  assert.deepEqual(
+    readdirSync(path.dirname(userOverlay)).sort(),
+    isolated ? ['model-routing.json'] : ['model-routing', 'model-routing.json'],
+  );
   assert.equal(readFileSync(userOverlay, 'utf8'), overlay('economy'));
   assert.equal(readFileSync(workspaceOverlay, 'utf8'), overlay('speed'));
   t.diagnostic(`after: cache.json and telemetry.jsonl in ${stateDir}; fixture overlay unchanged`);

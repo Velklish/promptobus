@@ -17,7 +17,7 @@ test('existing path setup documents provisioning timing, refusal and fixture-onl
   assert.ok(readme.includes('existing-path registration has not been measured'));
 });
 
-test('consumer generator builds a fresh packed Host integration without generated developer files', t => {
+test('consumer generator builds a fresh packed Host integration without generated developer files', (t) => {
   const source = fileURLToPath(new URL('..', import.meta.url));
   const root = mkdtempSync(path.join(os.tmpdir(), 'pb-bb-engine-setup-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -26,14 +26,18 @@ test('consumer generator builds a fresh packed Host integration without generate
   const run = (command, args, cwd) => execFileSync(command, args, { cwd, env, stdio: 'pipe', timeout: 120_000 });
   const effectiveCache = run('npm', ['config', 'get', 'cache'], root).toString().trim();
   assert.ok(effectiveCache.startsWith(root + path.sep), 'npm cache must belong to the setup fixture');
-  const packed = JSON.parse(run('npm', ['pack', '--json', '--pack-destination', root], path.resolve(source, '../..')))[0];
+  const packed = JSON.parse(
+    run('npm', ['pack', '--json', '--pack-destination', root], path.resolve(source, '../..')),
+  )[0];
   const core = JSON.parse(readFileSync(path.resolve(source, '../../package.json'), 'utf8'));
   assert.equal(packed.name, core.name);
   assert.equal(packed.version, core.version);
   const helper = path.join(root, 'consumer-helper.mjs');
   writeFileSync(helper, "export const description = 'GRAPH_ORIGINAL';\n");
   const integration = path.join(root, 'consumer.mjs');
-  writeFileSync(integration, `import path from 'node:path';
+  writeFileSync(
+    integration,
+    `import path from 'node:path';
 import {description} from './consumer-helper.mjs';
 export default {
   resolveHost(root) { return {
@@ -44,19 +48,48 @@ export default {
   }; },
   async listTools() { return ['read','write'].map(name => ({name, description:description+':'+name, inputSchema:{type:'object'}, access:name})); },
   async invokeTool(input) { return {role:input.role, tool:input.tool, actor:input.actor}; },
-};\n`);
+};\n`,
+  );
   const directory = path.join(root, 'plugin');
-  run(process.execPath, [path.join(source, 'scripts/create-host-plugin.mjs'), '--directory', directory,
-    '--integration', integration, '--promptobus', `file:${path.join(root, packed.filename)}`], source);
+  run(
+    process.execPath,
+    [
+      path.join(source, 'scripts/create-host-plugin.mjs'),
+      '--directory',
+      directory,
+      '--integration',
+      integration,
+      '--promptobus',
+      `file:${path.join(root, packed.filename)}`,
+    ],
+    source,
+  );
   assert.equal(existsSync(path.join(directory, '.test-build')), false);
   assert.equal(existsSync(path.join(directory, 'node_modules')), false);
   assert.equal(existsSync(path.join(directory, 'dist')), false);
   assert.equal(existsSync(path.join(directory, '.runtime')), false);
   assert.equal(existsSync(path.join(directory, 'test')), false);
-  assert.equal(readFileSync(path.join(directory, 'skills/promptobus-worker/SKILL.md'), 'utf8'),
-    readFileSync(path.join(source, 'skills/promptobus-worker/SKILL.md'), 'utf8'));
-  assert.throws(() => run(process.execPath, [path.join(source, 'scripts/create-host-plugin.mjs'), '--directory', directory,
-    '--integration', integration, '--promptobus', 'unused'], source), /existing files are never overwritten/);
+  assert.equal(
+    readFileSync(path.join(directory, 'skills/promptobus-worker/SKILL.md'), 'utf8'),
+    readFileSync(path.join(source, 'skills/promptobus-worker/SKILL.md'), 'utf8'),
+  );
+  assert.throws(
+    () =>
+      run(
+        process.execPath,
+        [
+          path.join(source, 'scripts/create-host-plugin.mjs'),
+          '--directory',
+          directory,
+          '--integration',
+          integration,
+          '--promptobus',
+          'unused',
+        ],
+        source,
+      ),
+    /existing files are never overwritten/,
+  );
   run('npm', ['install', '--no-audit', '--no-fund'], directory);
   const installedCore = JSON.parse(readFileSync(path.join(directory, 'node_modules/promptobus/package.json'), 'utf8'));
   assert.equal(installedCore.version, core.version);
@@ -73,15 +106,29 @@ export default {
   assert.ok(captured.includes('GRAPH_ORIGINAL'));
   assert.doesNotMatch(captured, /from\s*['"](?:\.{1,2}\/|\/|promptobus|zod)/);
   assert.doesNotMatch(captured, /\bimport\s*\(/);
-  for (const entry of ['server.js', 'host.js']) assert.equal(build.artifacts[entry],
-    createHash('sha256').update(readFileSync(path.join(installed, 'dist', entry))).digest('hex'));
-  assert.ok(build.identity.inputs.dependencies.some(input => input.name === 'promptobus' && input.version === core.version));
+  for (const entry of ['server.js', 'host.js'])
+    assert.equal(
+      build.artifacts[entry],
+      createHash('sha256')
+        .update(readFileSync(path.join(installed, 'dist', entry)))
+        .digest('hex'),
+    );
+  assert.ok(
+    build.identity.inputs.dependencies.some((input) => input.name === 'promptobus' && input.version === core.version),
+  );
   assert.equal(JSON.stringify(build).includes(root), false);
-  assert.ok(readFileSync(path.join(directory, 'build-identity.ts'), 'utf8').includes('__PROMPTOBUS_BUILD_IDENTITY_UNBUILT_V1__'));
-  const fixture = path.join(root, 'fixture'); mkdirSync(fixture);
+  assert.ok(
+    readFileSync(path.join(directory, 'build-identity.ts'), 'utf8').includes(
+      '__PROMPTOBUS_BUILD_IDENTITY_UNBUILT_V1__',
+    ),
+  );
+  const fixture = path.join(root, 'fixture');
+  mkdirSync(fixture);
   writeFileSync(path.join(fixture, 'AGENTS.md'), 'FICTION_RULE_FROM_PACKED_HOST');
   const probe = path.join(directory, 'probe.mjs');
-  writeFileSync(probe, `import assert from 'node:assert/strict';
+  writeFileSync(
+    probe,
+    `import assert from 'node:assert/strict';
 import entry from ${JSON.stringify(pathToFileURL(path.join(installed, 'dist/host.js')).href)};
 import {createBbHostIntegration} from 'promptobus/bb-host';
 import options from ${JSON.stringify(pathToFileURL(integration).href)};
@@ -96,7 +143,8 @@ assert.equal(collected.tools[0].description,'GRAPH_ORIGINAL:read');
 const host=createBbHostIntegration(options);
 const input={root:${JSON.stringify(fixture)},role:'reviewer',server:'canonical',tool:'write',args:{},actor:{task:'fiction',participant:'reviewer'}};
 await assert.rejects(host.invoke(input),/not admitted/);
-assert.equal((await host.invoke({...input,role:'worker'})).tool,'write');\n`);
+assert.equal((await host.invoke({...input,role:'worker'})).tool,'write');\n`,
+  );
   run(process.execPath, [probe], directory);
   writeFileSync(helper, "export const description = 'GRAPH_EDITED';\n");
   run(process.env.BB_CLI || 'bb', ['plugin', 'build'], installed);
@@ -108,8 +156,13 @@ assert.equal((await host.invoke({...input,role:'worker'})).tool,'write');\n`);
   assert.notEqual(next.identity.inputSha256, build.identity.inputSha256);
   assert.notEqual(next.identity.buildId, build.identity.buildId);
   run(process.execPath, [probe], directory);
-  writeFileSync(probe, readFileSync(probe, 'utf8').replaceAll(build.identity.buildId, next.identity.buildId)
-    .replaceAll(build.identity.inputSha256, next.identity.inputSha256).replaceAll('GRAPH_ORIGINAL', 'GRAPH_EDITED'));
+  writeFileSync(
+    probe,
+    readFileSync(probe, 'utf8')
+      .replaceAll(build.identity.buildId, next.identity.buildId)
+      .replaceAll(build.identity.inputSha256, next.identity.inputSha256)
+      .replaceAll('GRAPH_ORIGINAL', 'GRAPH_EDITED'),
+  );
   run(process.execPath, [probe], directory);
 });
 

@@ -23,17 +23,20 @@ const specs = [
 for (const spec of specs) {
   for (const action of ['install', 'uninstall', 'drop']) {
     test(`${spec.harness}: ${action} removes only the legacy runner through a root alias`, () => {
-      const root = path.join(sandbox, `${spec.harness}-${action}`), alias = `${root}-alias`;
+      const root = path.join(sandbox, `${spec.harness}-${action}`),
+        alias = `${root}-alias`;
       mkdirSync(root);
       symlinkSync(root, alias, 'dir');
-      const host = createStandaloneHost({ cwd: root, nodePath: action === 'uninstall' ? path.basename(nodeAlias) : process.execPath });
+      const host = createStandaloneHost({
+        cwd: root,
+        nodePath: action === 'uninstall' ? path.basename(nodeAlias) : process.execPath,
+      });
       const runner = path.join(alias, host.busHookRel());
       const foreignRoot = path.join(sandbox, 'foreign');
       mkdirSync(foreignRoot, { recursive: true });
       const command = `"${process.execPath}" "${runner}"`;
-      const group = (value) => spec.nested
-        ? { matcher, hooks: [{ type: 'command', command: value }] }
-        : { command: value, matcher };
+      const group = (value) =>
+        spec.nested ? { matcher, hooks: [{ type: 'command', command: value }] } : { command: value, matcher };
       const foreign = [
         group(`"${foreignExecutable}" "${runner}"`),
         group(`echo "${runner}"`),
@@ -42,9 +45,14 @@ for (const spec of specs) {
         group(`"${process.execPath}" "${runner}.backup"`),
         group(`"${process.execPath}" "${path.join(foreignRoot, host.busHookRel())}"`),
       ];
-      if (spec.nested) foreign.push({ matcher, hooks: [
-        { type: 'command', command }, { type: 'command', command: 'echo foreign-handler' },
-      ] });
+      if (spec.nested)
+        foreign.push({
+          matcher,
+          hooks: [
+            { type: 'command', command },
+            { type: 'command', command: 'echo foreign-handler' },
+          ],
+        });
       const foreignStop = spec.nested
         ? { hooks: [{ type: 'command', command: 'echo foreign-stop' }], keep: 'unchanged' }
         : { command: 'echo foreign-stop', keep: 'unchanged' };
@@ -52,12 +60,29 @@ for (const spec of specs) {
       mkdirSync(path.dirname(file), { recursive: true });
       mkdirSync(path.dirname(runner), { recursive: true });
       writeFileSync(runner, 'export {};\n');
-      writeFileSync(path.join(root, 'promptobus.json'), JSON.stringify({
-        tools: ['claude', 'cursor', 'codex'], harnesses: [spec.harness],
-      }));
-      writeFileSync(file, JSON.stringify({ ...(spec.nested ? {} : { version: 1 }), keep: 'foreign-setting',
-        hooks: { [spec.event]: [group(command), group(`"${nodeAlias}" "${runner}"`),
-          group(`"${path.basename(nodeAlias)}" "${runner}"`), ...foreign], [spec.stop]: [foreignStop] } }));
+      writeFileSync(
+        path.join(root, 'promptobus.json'),
+        JSON.stringify({
+          tools: ['claude', 'cursor', 'codex'],
+          harnesses: [spec.harness],
+        }),
+      );
+      writeFileSync(
+        file,
+        JSON.stringify({
+          ...(spec.nested ? {} : { version: 1 }),
+          keep: 'foreign-setting',
+          hooks: {
+            [spec.event]: [
+              group(command),
+              group(`"${nodeAlias}" "${runner}"`),
+              group(`"${path.basename(nodeAlias)}" "${runner}"`),
+              ...foreign,
+            ],
+            [spec.stop]: [foreignStop],
+          },
+        }),
+      );
 
       const options = { harnesses: spec.harness, cwd: root };
       if (action === 'install') assert.equal(install(host, options), 0);
@@ -65,8 +90,10 @@ for (const spec of specs) {
       else assert.equal(install(host, { ...options, harnesses: spec.harness === 'claude' ? 'codex' : 'claude' }), 0);
 
       const after = JSON.parse(readFileSync(file, 'utf8'));
-      assert.ok(after.hooks[spec.event].some((record) => JSON.stringify(record) === JSON.stringify(foreign[0])),
-        'the quoted absolute foreign executable remains');
+      assert.ok(
+        after.hooks[spec.event].some((record) => JSON.stringify(record) === JSON.stringify(foreign[0])),
+        'the quoted absolute foreign executable remains',
+      );
       assert.equal(JSON.stringify(after.hooks[spec.event]), JSON.stringify(foreign));
       assert.equal(JSON.stringify(after.hooks[spec.stop][0]), JSON.stringify(foreignStop));
       assert.equal(after.keep, 'foreign-setting');

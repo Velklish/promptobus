@@ -64,7 +64,10 @@ function sandboxHome() {
   const clean = () => rmSync(dir, { recursive: true, force: true });
   process.on('exit', clean);
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-    process.on(sig, () => { clean(); exit0.call(process, 130); });
+    process.on(sig, () => {
+      clean();
+      exit0.call(process, 130);
+    });
   }
   return dir;
 }
@@ -157,11 +160,13 @@ setTimeout(() => {
   // Both readings, in this order, because the watchdog cannot tell them apart and an
   // accusation it cannot support is worse than no message. Unfinished work comes
   // first: it is the one a person can act on by reading the file's own output above.
-  out(`\n✖ watchdog: still alive ${WATCHDOG_MS / 1000} s after start, and the event loop is not empty.`
-    + ' Either the work is not done — then this file needs splitting, the serial group, or a'
-    + ' larger WATCHDOG_MS in test/home.mjs — or the work IS done and something holds the loop'
-    + ' open, in which case the file would outlive the session that started it.\n'
-    + `  what holds the loop: ${held.length ? held.join(', ') : '(nothing named)'}\n`
-    + '  the file\'s own verdicts above say which of the two this is.\n');
+  out(
+    `\n✖ watchdog: still alive ${WATCHDOG_MS / 1000} s after start, and the event loop is not empty.` +
+      ' Either the work is not done — then this file needs splitting, the serial group, or a' +
+      ' larger WATCHDOG_MS in test/home.mjs — or the work IS done and something holds the loop' +
+      ' open, in which case the file would outlive the session that started it.\n' +
+      `  what holds the loop: ${held.length ? held.join(', ') : '(nothing named)'}\n` +
+      "  the file's own verdicts above say which of the two this is.\n",
+  );
   exit0.call(process, 1);
 }, WATCHDOG_MS).unref();

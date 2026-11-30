@@ -3,7 +3,12 @@
 import { spawn } from 'node:child_process';
 import { CodexRpc } from '../codex-rpc.js';
 import {
-  INIT_TIMEOUT_MS, MODEL_LIST_TIMEOUT_MS, codexInitParams, limitWaitMs, listedModels, rateLimitReached,
+  INIT_TIMEOUT_MS,
+  MODEL_LIST_TIMEOUT_MS,
+  codexInitParams,
+  limitWaitMs,
+  listedModels,
+  rateLimitReached,
 } from '../codex-session.js';
 import { stampAtMs } from './cache.js';
 import { verdict } from './adapter-common.js';
@@ -13,8 +18,15 @@ import type { AdapterModel, AdapterVerdict } from './adapter-common.js';
 import type { AvailabilityWindow } from './cache.js';
 import type { CodexRateLimits } from '../codex-session.js';
 
-interface ProbeReply { gone?: string; error?: { message?: unknown }; result?: unknown }
-interface ProbeRuntime { tool: string; env: NodeJS.ProcessEnv }
+interface ProbeReply {
+  gone?: string;
+  error?: { message?: unknown };
+  result?: unknown;
+}
+interface ProbeRuntime {
+  tool: string;
+  env: NodeJS.ProcessEnv;
+}
 
 /** Ceiling for one `account/rateLimits/read`. The whole budget still caps it. */
 export const LIMIT_READ_TIMEOUT_MS = 10_000;
@@ -27,20 +39,21 @@ const NO_START = { gone: 'nostart' };
 
 /** Which of the two a rejected request was. Telling them apart matters: a spent budget and a dead
  * pipe ask a person for different things. The text is read here and never travels. */
-const rejection = (e: { message?: unknown } | null | undefined) => (/^no reply to /.test(String(e?.message ?? '')) ? TIMED_OUT : BROKEN);
+const rejection = (e: { message?: unknown } | null | undefined) =>
+  /^no reply to /.test(String(e?.message ?? '')) ? TIMED_OUT : BROKEN;
 
 /** The limit snapshot inside whatever carried it: the request wraps it in `rateLimits`, the
  * notification carries it flat. */
 export function rateLimitSnapshot(payload: unknown) {
   if (!payload || typeof payload !== 'object') return null;
   const snap = (payload as { rateLimits?: unknown }).rateLimits ?? payload;
-  return snap && typeof snap === 'object' ? snap as CodexRateLimits : null;
+  return snap && typeof snap === 'object' ? (snap as CodexRateLimits) : null;
 }
 
 /** A reset moment as ISO-8601; Codex names it in unix SECONDS on the request and as a string on
  * the notification. Nothing is repaired: a divided millisecond value would be an invented time. */
 export function resetIso(value: unknown) {
-  const ms = typeof value === 'number' ? value * 1000 : (typeof value === 'string' ? Date.parse(value) : NaN);
+  const ms = typeof value === 'number' ? value * 1000 : typeof value === 'string' ? Date.parse(value) : NaN;
   return stampAtMs(ms);
 }
 
@@ -64,7 +77,8 @@ export function accountCredits(snap: CodexRateLimits | null | undefined) {
 /** How many "full reset" credits the account may spend, or `null`. It sits at the TOP level of the
  * result, not inside `rateLimits`. **The adapter never spends one** (ADR-005). */
 export function resetCreditCount(payload: unknown) {
-  const count = (payload as { rateLimitResetCredits?: { availableCount?: unknown } } | null | undefined)?.rateLimitResetCredits?.availableCount;
+  const count = (payload as { rateLimitResetCredits?: { availableCount?: unknown } } | null | undefined)
+    ?.rateLimitResetCredits?.availableCount;
   return typeof count === 'number' && Number.isInteger(count) && count >= 0 ? { available: count } : null;
 }
 
@@ -79,7 +93,10 @@ export function windowKind(id: string, lengthSec: number | null | undefined) {
 
 export function rateLimitWindows(snap: CodexRateLimits | null | undefined) {
   const out: AvailabilityWindow[] = [];
-  const sources: [string, CodexRateLimits | null | undefined][] = [['primary', snap?.primary], ['secondary', snap?.secondary]];
+  const sources: [string, CodexRateLimits | null | undefined][] = [
+    ['primary', snap?.primary],
+    ['secondary', snap?.secondary],
+  ];
   if (!snap?.primary && !snap?.secondary) sources[0] = ['primary', snap];
   for (const [id, w] of sources) {
     if (!w || typeof w !== 'object') continue;
@@ -87,8 +104,12 @@ export function rateLimitWindows(snap: CodexRateLimits | null | undefined) {
     if (!Number.isFinite(usedPercent)) continue;
     const mins = w.windowDurationMins == null ? NaN : Number(w.windowDurationMins);
     const seconds = w.lengthSec == null ? NaN : Number(w.lengthSec);
-    const lengthSec = Number.isFinite(mins) && mins >= 1 ? Math.round(mins * 60)
-      : Number.isFinite(seconds) && seconds >= 1 ? Math.round(seconds) : null;
+    const lengthSec =
+      Number.isFinite(mins) && mins >= 1
+        ? Math.round(mins * 60)
+        : Number.isFinite(seconds) && seconds >= 1
+          ? Math.round(seconds)
+          : null;
     if (lengthSec === null) continue;
     out.push({
       id,
@@ -125,7 +146,11 @@ export function unsupportedMethod(error: { message?: unknown } | null | undefine
 
 /** What the account holds beside its windows, as a tail on the diagnosis. Unused reset credits
  * beside a spent window are worth knowing, and **this adapter never spends one**. */
-function creditNote(credits: ReturnType<typeof accountCredits>, resetCredits: ReturnType<typeof resetCreditCount>, spendControlReached: unknown) {
+function creditNote(
+  credits: ReturnType<typeof accountCredits>,
+  resetCredits: ReturnType<typeof resetCreditCount>,
+  spendControlReached: unknown,
+) {
   const parts = [];
   if (resetCredits?.available) {
     parts.push(`${resetCredits.available} reset credit${resetCredits.available === 1 ? '' : 's'} available`);
@@ -146,7 +171,10 @@ function inventoryNote(windows: readonly AvailabilityWindow[] | null, models: re
 
 /** Ask Codex about the account. The driver's launch context comes in so the probe runs under the
  * same isolated config a lift would use. Never throws: a throw loses the text with it. */
-export async function probeCodex({ toolBin: bin, timeoutMs }: ProbeRequest, { tool, env }: ProbeRuntime): Promise<AdapterVerdict> {
+export async function probeCodex(
+  { toolBin: bin, timeoutMs }: ProbeRequest,
+  { tool, env }: ProbeRuntime,
+): Promise<AdapterVerdict> {
   // The binary arrives already resolved: `resolveToolBin` is synchronous and would stop the timer
   // that bounds the preflight. A host with no such method reaches here as `null`.
   if (!bin) {
@@ -193,15 +221,22 @@ export async function probeCodex({ toolBin: bin, timeoutMs }: ProbeRequest, { to
   };
   const stopped = (answer: ProbeReply) => {
     if (answer.gone === 'timeout') {
-      return verdict('unknown', 'probe_timeout',
-        `app-server did not answer within the ${timeoutMs} ms left of the preflight budget`, version);
+      return verdict(
+        'unknown',
+        'probe_timeout',
+        `app-server did not answer within the ${timeoutMs} ms left of the preflight budget`,
+        version,
+      );
     }
-    const why = ({
-      broken: 'the app-server channel broke before it answered',
-      // The shipped standalone host says `ok` about any name, so this is also
-      // where a `codex` that is not installed at all arrives.
-      nostart: `app-server could not be started — there may be no ${tool} binary at that path`,
-    } as Record<string, string>)[answer.gone!] ?? 'app-server exited before it answered';
+    const why =
+      (
+        {
+          broken: 'the app-server channel broke before it answered',
+          // The shipped standalone host says `ok` about any name, so this is also
+          // where a `codex` that is not installed at all arrives.
+          nostart: `app-server could not be started — there may be no ${tool} binary at that path`,
+        } as Record<string, string>
+      )[answer.gone!] ?? 'app-server exited before it answered';
     return verdict('unknown', 'probe_failed', why, version);
   };
 
@@ -220,10 +255,14 @@ export async function probeCodex({ toolBin: bin, timeoutMs }: ProbeRequest, { to
       payload = limits.result;
       snap = rateLimitSnapshot(payload);
     } else if (!unsupportedMethod(limits.error)) {
-      return verdict('unavailable', 'not_authenticated',
-        'the binary is there; this account is not logged into Codex', version);
+      return verdict(
+        'unavailable',
+        'not_authenticated',
+        'the binary is there; this account is not logged into Codex',
+        version,
+      );
     } else {
-      payload = notified ?? await waitForNotification(rpc, Math.min(limitWaitMs(), left()));
+      payload = notified ?? (await waitForNotification(rpc, Math.min(limitWaitMs(), left())));
       snap = rateLimitSnapshot(payload);
     }
 
@@ -235,35 +274,63 @@ export async function probeCodex({ toolBin: bin, timeoutMs }: ProbeRequest, { to
     // Inventory retains the model/list protocol's string model-id assumption, without validation.
     const models = listed.error
       ? null
-      : listedModels(listed.result).map((m) => (m.hidden ? { model: m.model as string, hidden: true as const } : { model: m.model as string }));
+      : listedModels(listed.result).map((m) =>
+          m.hidden ? { model: m.model as string, hidden: true as const } : { model: m.model as string },
+        );
 
     return limitVerdict({
-      snap, payload, models, version,
+      snap,
+      payload,
+      models,
+      version,
     });
   } catch (caught) {
     const e = caught as { constructor?: { name?: unknown } } | null;
     // The contract's channel is a verdict, so even a bug in this file answers one.
-    return verdict('unknown', 'probe_failed',
-      `the Codex probe failed with ${e?.constructor?.name ?? typeof e}`, version);
+    return verdict(
+      'unknown',
+      'probe_failed',
+      `the Codex probe failed with ${e?.constructor?.name ?? typeof e}`,
+      version,
+    );
   } finally {
     rpc.close();
-    try { child.kill('SIGKILL'); } catch { /* already gone */ }
+    try {
+      child.kill('SIGKILL');
+    } catch {
+      /* already gone */
+    }
     // The kill does not release the pipes, and the verdict is already written — this is about the
     // process: [guides/model-routing.md](../../docs/guides/model-routing.md#killing-a-probes-child-why-three-lines-and-not-one).
-    try { child.stdout.destroy(); child.stdin.destroy(); child.unref(); } catch { /* already gone */ }
+    try {
+      child.stdout.destroy();
+      child.stdin.destroy();
+      child.unref();
+    } catch {
+      /* already gone */
+    }
   }
 }
 
 /** The second half of the probe: what the account holds, purely from what the lifecycle above
  * already fetched — no further call leaves the process, unlike the other two adapters' own. */
 function limitVerdict({
-  snap, payload, models, version,
-}: { snap: CodexRateLimits | null; payload: unknown; models: AdapterModel[] | null; version: { version?: string } }): AdapterVerdict {
+  snap,
+  payload,
+  models,
+  version,
+}: {
+  snap: CodexRateLimits | null;
+  payload: unknown;
+  models: AdapterModel[] | null;
+  version: { version?: string };
+}): AdapterVerdict {
   const inventory = models ? { models } : {};
   if (!snap) {
-    return verdict('unknown', 'quota_unknown',
-      `app-server named no limit window; ${inventoryNote(null, models)}`,
-      { ...version, ...inventory });
+    return verdict('unknown', 'quota_unknown', `app-server named no limit window; ${inventoryNote(null, models)}`, {
+      ...version,
+      ...inventory,
+    });
   }
   // What the account says about itself beside its windows, all of it
   // informational: nothing here is scored, and nothing spends a credit.
@@ -276,29 +343,31 @@ function limitVerdict({
     ...(tier ? { tier } : {}),
     ...(credits ? { credits } : {}),
     ...(resetCredits ? { resetCredits } : {}),
-    ...(typeof snap.spendControlReached === 'boolean'
-      ? { spendControlReached: snap.spendControlReached }
-      : {}),
+    ...(typeof snap.spendControlReached === 'boolean' ? { spendControlReached: snap.spendControlReached } : {}),
   };
   const note = creditNote(credits, resetCredits, snap.spendControlReached);
 
   const windows = rateLimitWindows(snap);
   if (rateLimitReached(snap)) {
-    const which = snap.rateLimitReachedType === 'primary' || snap.rateLimitReachedType === 'secondary'
-      ? ` (${snap.rateLimitReachedType} window)`
-      : '';
-    return verdict('exhausted', 'subscription_exhausted',
+    const which =
+      snap.rateLimitReachedType === 'primary' || snap.rateLimitReachedType === 'secondary'
+        ? ` (${snap.rateLimitReachedType} window)`
+        : '';
+    return verdict(
+      'exhausted',
+      'subscription_exhausted',
       `the Codex limit is spent${which}; a turn is refused until it resets${note}`,
-      { ...said, windows, resetAt: reachedResetAt(snap) });
+      { ...said, windows, resetAt: reachedResetAt(snap) },
+    );
   }
-  return verdict('available', null, `authenticated; ${inventoryNote(windows, models)}${note}`,
-    { ...said, windows });
+  return verdict('available', null, `authenticated; ${inventoryNote(windows, models)}${note}`, { ...said, windows });
 }
 
 /** The bounded wait the start path does: a notification that does not come is not a refusal. */
 function waitForNotification(rpc: ReturnType<typeof CodexRpc>, ms: number) {
   if (!(ms > 0)) return Promise.resolve(null);
-  return rpc.waitNotification('account/rateLimits/updated', () => true, ms)
+  return rpc
+    .waitNotification('account/rateLimits/updated', () => true, ms)
     .then((msg) => (msg as { params?: unknown }).params ?? null)
     .catch(() => null);
 }

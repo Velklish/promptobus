@@ -4,7 +4,9 @@ import { fileURLToPath } from 'node:url';
 
 const nodeMajor = Number(process.versions.node.split('.')[0]);
 if (!Number.isInteger(nodeMajor) || nodeMajor < 26) {
-  process.stderr.write(`Promptobus requires Node.js >=26; current runtime is ${process.versions.node}. No configuration was changed.\n`);
+  process.stderr.write(
+    `Promptobus requires Node.js >=26; current runtime is ${process.versions.node}. No configuration was changed.\n`,
+  );
   process.exit(1);
 }
 const { runPromptobus } = await import('../lib/cli.js');
@@ -23,9 +25,14 @@ function helpHost() {
 
 function isHelpish(args: readonly string[]) {
   const first = args[0];
-  return first === undefined
-    || first === 'help' || first === '--help' || first === '-h'
-    || first === '--version' || first === '-v';
+  return (
+    first === undefined ||
+    first === 'help' ||
+    first === '--help' ||
+    first === '-h' ||
+    first === '--version' ||
+    first === '-v'
+  );
 }
 
 async function loadHost(cwd = process.cwd()) {

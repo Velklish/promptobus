@@ -40,7 +40,7 @@ test('BB verdict names: remove only the final duration, keeping duration-like na
 test('BB verdict names: common prefixes and repeated exact names remain separate occurrences', () => {
   const { names } = extractNodeTestVerdictNames(raw);
   assert.deepEqual(names.slice(1, 5), expected.slice(1, 5));
-  assert.equal(names.filter(name => name === 'repeated name (same)').length, 2);
+  assert.equal(names.filter((name) => name === 'repeated name (same)').length, 2);
 });
 
 test('BB verdict names: nested parentheses, Unicode, punctuation and internal spaces stay exact', () => {
@@ -54,7 +54,11 @@ test('BB verdict names: separate lint gate status contributes no test name', () 
   assert.equal(result.names.includes('lint: no errors'), false);
 });
 
-for (const [label, input] of [['absent', undefined], ['null', null], ['empty', '']]) {
+for (const [label, input] of [
+  ['absent', undefined],
+  ['null', null],
+  ['empty', ''],
+]) {
   test(`BB verdict names: ${label} raw output is explicitly incomplete without invented verdicts`, () => {
     assert.deepEqual(incomplete(input).names, []);
   });
@@ -89,17 +93,18 @@ test('BB verdict names: concatenated runs with multiple footers require an expli
   incomplete(raw + raw);
 });
 
-const singleScope = [
-  '✔ name (1ms)',
-  'ℹ tests 1',
-  'ℹ suites 0',
-  'ℹ pass 1',
-  'ℹ fail 0',
-  'ℹ cancelled 0',
-  'ℹ skipped 0',
-  'ℹ todo 0',
-  'ℹ duration_ms 1',
-].join('\n') + '\n';
+const singleScope =
+  [
+    '✔ name (1ms)',
+    'ℹ tests 1',
+    'ℹ suites 0',
+    'ℹ pass 1',
+    'ℹ fail 0',
+    'ℹ cancelled 0',
+    'ℹ skipped 0',
+    'ℹ todo 0',
+    'ℹ duration_ms 1',
+  ].join('\n') + '\n';
 
 test('BB verdict names: mixed TAP scope after a complete Node fixture is explicitly incomplete', () => {
   const result = incomplete(raw + 'TAP version 13\nok 1 - extra\n1..1\n');

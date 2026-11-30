@@ -12,6 +12,8 @@ export function authorErrors(trace) {
 
 export function diagnoseTrace(trace, address, tail) {
   const errs = authorErrors(trace);
-  const head = errs.length ? `scenario errors for ${address} (the cause is usually here): ${JSON.stringify(errs)} · ` : '';
+  const head = errs.length
+    ? `scenario errors for ${address} (the cause is usually here): ${JSON.stringify(errs)} · `
+    : '';
   return `${head}trace for ${address}: ${JSON.stringify(trace.slice(-tail))}`;
 }

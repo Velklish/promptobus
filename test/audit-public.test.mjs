@@ -34,7 +34,10 @@ write(repo, 'tracked.txt', 'clean\n');
 execFileSync('git', ['init', '-q'], { cwd: repo });
 execFileSync('git', ['add', '--', 'src', 'docs', 'tracked.txt'], { cwd: repo });
 
-stubCommand(bin, 'npm', `
+stubCommand(
+  bin,
+  'npm',
+  `
 import { copyFileSync } from 'node:fs';
 import path from 'node:path';
 const args = process.argv.slice(2);
@@ -42,7 +45,8 @@ if (args.join(' ') === 'run build') process.exit(0);
 if (args.length !== 3 || args[0] !== 'pack' || args[1] !== '--pack-destination') process.exit(2);
 copyFileSync(${JSON.stringify(tarball)}, path.join(args[2], 'fixture.tgz'));
 console.log('fixture.tgz');
-`);
+`,
+);
 
 function runAudit(tracked, packed) {
   write(repo, 'tracked.txt', tracked);

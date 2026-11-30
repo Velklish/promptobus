@@ -22,10 +22,20 @@ const SIBLING = 'beta-t20261004-120002';
 store.createTask(home, { id: ROOT, title: 'Root', owner: 'owner-r', adapter: { slug: 'root-r' } });
 store.createTask(home, { id: PEER, title: 'Peer', owner: 'owner-p', adapter: { slug: 'root-p' } });
 store.createTask(home, {
-  id: CHILD, title: 'Alpha', owner: 'lead-a', parent: ROOT, teamlead: 'teamlead:alpha', adapter: { slug: 'alpha' },
+  id: CHILD,
+  title: 'Alpha',
+  owner: 'lead-a',
+  parent: ROOT,
+  teamlead: 'teamlead:alpha',
+  adapter: { slug: 'alpha' },
 });
 store.createTask(home, {
-  id: SIBLING, title: 'Beta', owner: 'lead-b', parent: ROOT, teamlead: 'teamlead:beta', adapter: { slug: 'beta' },
+  id: SIBLING,
+  title: 'Beta',
+  owner: 'lead-b',
+  parent: ROOT,
+  teamlead: 'teamlead:beta',
+  adapter: { slug: 'beta' },
 });
 store.ensureRootRecord(home, CHILD);
 store.upsertParticipant(home, ROOT, store.participantRecord('peer:root-p', { peerTask: PEER, sessionId: 'owner-p' }));
@@ -44,7 +54,8 @@ const SESSION = {
   [ROOT]: { orchestrator: 'owner-r', 'teamlead:alpha': 'lead-a', 'teamlead:beta': 'lead-b', 'peer:root-p': 'owner-p' },
   [CHILD]: { orchestrator: 'lead-a' },
 };
-const sessionOf = (task, address) => SESSION[task][address] ?? (address.endsWith(':w') ? `${address.split(':')[0]}-${task}` : null);
+const sessionOf = (task, address) =>
+  SESSION[task][address] ?? (address.endsWith(':w') ? `${address.split(':')[0]}-${task}` : null);
 
 const ALL = store.MESSAGE_TYPES;
 const FOUR = ['question', 'answer', 'status', 'artifact'];
@@ -55,7 +66,17 @@ const NO = [];
 // 04-protocol § Addresses, read row by row. Each row is a sender; the columns follow `of`.
 const TABLE = {
   [ROOT]: {
-    of: ['orchestrator', 'teamlead:alpha', 'teamlead:beta', 'peer:root-p', 'reporter', 'user', 'worker:w', 'reviewer:w', 'approver:w'],
+    of: [
+      'orchestrator',
+      'teamlead:alpha',
+      'teamlead:beta',
+      'peer:root-p',
+      'reporter',
+      'user',
+      'worker:w',
+      'reviewer:w',
+      'approver:w',
+    ],
     orchestrator: [null, ALL, ALL, FOUR, ALL, AS, ALL, ALL, ALL],
     'teamlead:alpha': [ALL, null, FOUR, NO, NO, NO, NO, NO, NO],
     'teamlead:beta': [ALL, FOUR, null, NO, NO, NO, NO, NO, NO],
@@ -94,7 +115,8 @@ function teamleadLine() {
   return [`${said(toRoot)} or ${said(toRootOrchestrator)}`, ...child.map(said), ...root.map(said)].join('; ');
 }
 function expectedLine(task, sender) {
-  if ((task === CHILD && sender === 'orchestrator') || (task === ROOT && sender === 'teamlead:alpha')) return teamleadLine();
+  if ((task === CHILD && sender === 'orchestrator') || (task === ROOT && sender === 'teamlead:alpha'))
+    return teamleadLine();
   return row(task, sender).map(said).join('; ') || 'nobody';
 }
 
@@ -104,16 +126,31 @@ function send(task, from, to, type) {
   if (type === 'artifact' && from === 'reviewer:w') {
     const snapshot = { head: '1'.repeat(40), base: '2'.repeat(40), diffSha256: '3'.repeat(64) };
     store.stampSnapshot(home, task, from, {
-      ...snapshot, at: new Date().toISOString(), clean: true, modifiedTracked: [],
+      ...snapshot,
+      at: new Date().toISOString(),
+      clean: true,
+      modifiedTracked: [],
     });
     const { assignmentAfterId } = store.participantOf(store.readTask(home, task), from).metadata;
-    return store.sendMessage(home, task, {
-      ...message, artifact: { content: body, subject: { ...snapshot, assignmentAfterId } },
-    }, HINTS);
+    return store.sendMessage(
+      home,
+      task,
+      {
+        ...message,
+        artifact: { content: body, subject: { ...snapshot, assignmentAfterId } },
+      },
+      HINTS,
+    );
   }
-  return store.sendMessage(home, task, {
-    ...message, ...(type === 'artifact' ? { artifactPath } : {}),
-  }, HINTS);
+  return store.sendMessage(
+    home,
+    task,
+    {
+      ...message,
+      ...(type === 'artifact' ? { artifactPath } : {}),
+    },
+    HINTS,
+  );
 }
 
 for (const task of [ROOT, CHILD]) {
@@ -138,18 +175,22 @@ for (const task of [ROOT, CHILD]) {
             });
             continue;
           }
-          assert.throws(() => send(task, sender, recipient, type), (e) => {
-            assert.match(e.message, new RegExp(`route through the root orchestrator of task ${ROOT}`));
-            assert.ok(e.message.endsWith(` · you may write: ${expectedLine(task, sender)}`), e.message);
-            return true;
-          }, `${type} was delivered`);
+          assert.throws(
+            () => send(task, sender, recipient, type),
+            (e) => {
+              assert.match(e.message, new RegExp(`route through the root orchestrator of task ${ROOT}`));
+              assert.ok(e.message.endsWith(` · you may write: ${expectedLine(task, sender)}`), e.message);
+              return true;
+            },
+            `${type} was delivered`,
+          );
         }
       });
     }
   }
 }
 
-test('contactsOf names exactly the allowed cells of every sender\'s rows', () => {
+test("contactsOf names exactly the allowed cells of every sender's rows", () => {
   for (const task of [ROOT, CHILD]) {
     for (const sender of TABLE[task].of) {
       const listed = store.contactsOf(home, task, sender).map(store.contactText).join('; ') || 'nobody';
@@ -158,16 +199,27 @@ test('contactsOf names exactly the allowed cells of every sender\'s rows', () =>
   }
 });
 
-test('a recipient the task does not list is refused with the sender\'s list', () => {
-  assert.throws(() => send(ROOT, 'worker:w', 'worker:nobody', 'status'),
-    (e) => e.message.endsWith(` · you may write: ${expectedLine(ROOT, 'worker:w')}`) || assert.fail(e.message));
+test("a recipient the task does not list is refused with the sender's list", () => {
+  assert.throws(
+    () => send(ROOT, 'worker:w', 'worker:nobody', 'status'),
+    (e) => e.message.endsWith(` · you may write: ${expectedLine(ROOT, 'worker:w')}`) || assert.fail(e.message),
+  );
 });
 
 test('a lift states its list before its records exist, its own binding taken as held', () => {
   const childTask = 'gamma-t20261004-120003';
   const seats = [
-    { meta: { id: childTask, parent: ROOT, participants: [store.participantRecord('orchestrator'),
-      store.participantRecord('root:root-r', { rootTask: ROOT })] }, sender: store.participantRecord('orchestrator') },
+    {
+      meta: {
+        id: childTask,
+        parent: ROOT,
+        participants: [
+          store.participantRecord('orchestrator'),
+          store.participantRecord('root:root-r', { rootTask: ROOT }),
+        ],
+      },
+      sender: store.participantRecord('orchestrator'),
+    },
     { meta: store.readTask(home, ROOT), sender: store.participantRecord('teamlead:gamma', { childTask }) },
   ];
   const listed = store.contactsOf(home, childTask, 'orchestrator', { seats }).map(store.contactText);

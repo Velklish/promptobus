@@ -18,6 +18,5 @@ test('the repository-local mutation rule names npm run probe outside the generat
   const next = local.indexOf('\n## ', heading + 1);
   const sectionEnd = next === -1 ? local.length : next;
   const section = local.slice(heading, sectionEnd);
-  assert.match(section, /\bnpm run probe\b/,
-    'the local mutation section must name npm run probe');
+  assert.match(section, /\bnpm run probe\b/, 'the local mutation section must name npm run probe');
 });

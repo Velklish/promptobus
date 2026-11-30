@@ -14,11 +14,19 @@ function fixture() {
   for (const dir of ['lib', 'docs', 'node_modules', '.private-state', '.claude/worktrees/private']) {
     mkdirSync(path.join(root, dir), { recursive: true });
   }
-  writeFileSync(path.join(root, 'package.json'), JSON.stringify({
-    name: 'pack-isolation-fixture', version: '1.0.0', files: ['lib', 'docs'],
-    scripts: { prepare: 'node prepare.cjs' },
-  }) + '\n');
-  writeFileSync(path.join(root, 'prepare.cjs'), "require('node:fs').writeFileSync('lib/runtime.js', 'prepared runtime\\n');\n");
+  writeFileSync(
+    path.join(root, 'package.json'),
+    JSON.stringify({
+      name: 'pack-isolation-fixture',
+      version: '1.0.0',
+      files: ['lib', 'docs'],
+      scripts: { prepare: 'node prepare.cjs' },
+    }) + '\n',
+  );
+  writeFileSync(
+    path.join(root, 'prepare.cjs'),
+    "require('node:fs').writeFileSync('lib/runtime.js', 'prepared runtime\\n');\n",
+  );
   writeFileSync(path.join(root, '.gitignore'), 'lib/runtime.js\nnode_modules/\n.private-state/\n.claude/\n');
   writeFileSync(path.join(root, 'lib/.npmignore'), '*.ts\n');
   writeFileSync(path.join(root, 'lib/runtime.ts'), 'export const runtime = true;\n');
@@ -89,13 +97,29 @@ test('snapshot paths cannot escape or copy reserved trees', (t) => {
   writeFileSync(path.join(root, 'node_modules/dependency.txt'), 'A dependency file.\n');
   const manifest = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
   for (const relative of [
-    `../${outsideName}`, `nested/../../${outsideName}`, `..\\${outsideName}`, outside,
-    'C:\\owned\\outside.txt', '.', '', '.git/config', 'nested/../.git/config', 'node_modules/dependency.txt',
+    `../${outsideName}`,
+    `nested/../../${outsideName}`,
+    `..\\${outsideName}`,
+    outside,
+    'C:\\owned\\outside.txt',
+    '.',
+    '',
+    '.git/config',
+    'nested/../.git/config',
+    'node_modules/dependency.txt',
   ]) {
     writeFileSync(path.join(root, 'package.json'), JSON.stringify({ ...manifest, files: [relative] }) + '\n');
     let refusal;
-    try { withPackageSnapshot(root, () => {}); } catch (error) { refusal = error; }
-    assert.deepEqual({ bytes: readFileSync(outside), mtimeNs: statSync(outside, { bigint: true }).mtimeNs }, before, relative);
+    try {
+      withPackageSnapshot(root, () => {});
+    } catch (error) {
+      refusal = error;
+    }
+    assert.deepEqual(
+      { bytes: readFileSync(outside), mtimeNs: statSync(outside, { bigint: true }).mtimeNs },
+      before,
+      relative,
+    );
     assert.match(refusal?.message ?? '', /package snapshot path/, relative);
   }
 });

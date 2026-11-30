@@ -9,43 +9,94 @@ import { commonPollEnvironment } from './harness-home.js';
 import { PROMPTOBUS_SERVER } from './contract.js';
 import { assertNativePluginManifest, selectedNativeFiles, selectedNativePrompt } from './native-participant-context.js';
 import {
-  canonicalPath, foreignSession, participantOf, participantSessionPath, readTask, readWake, upsertParticipant, wakeAddressOf,
-  taskExists, withTaskLock, workersDir, writeJsonAtomic, writeWake,
+  canonicalPath,
+  foreignSession,
+  participantOf,
+  participantSessionPath,
+  readTask,
+  readWake,
+  upsertParticipant,
+  wakeAddressOf,
+  taskExists,
+  withTaskLock,
+  workersDir,
+  writeJsonAtomic,
+  writeWake,
 } from './store.js';
 import { wouldResolve } from './exec.js';
 import { readPrivate, recordOf, recordVersion } from './service-state.js';
 import { PARENT_SESSION_ENV } from './session-env.js';
 import {
-  findSession, liftoffParticipant, readBgSessions, resetBgSessionsCache, runClaude, sayLiftoff,
+  findSession,
+  liftoffParticipant,
+  readBgSessions,
+  resetBgSessionsCache,
+  runClaude,
+  sayLiftoff,
   sessionLiveness,
 } from './liftoff.js';
 import { claudeAvailability } from './model-routing/adapter-claude.js';
 import { markExhausted } from './model-routing/cache.js';
 import { GUARD_HOOK_EVENT } from '../dist/hooks.js';
-import {
-  APPROVER, GateError, KNOCK_RETRY_SEC, namedReset, registryOf, resetAhead, REVIEWER,
-} from '../dist/index.js';
+import { APPROVER, GateError, KNOCK_RETRY_SEC, namedReset, registryOf, resetAhead, REVIEWER } from '../dist/index.js';
 import { orderBody as commonOrderBody } from './notification.js';
 import {
-  parseVersion, readRecordAt, revokeFailedManagedLaunch, sayForeignWrite as commonSayForeignWrite, sessionEnvFor, versionLess,
+  parseVersion,
+  readRecordAt,
+  revokeFailedManagedLaunch,
+  sayForeignWrite as commonSayForeignWrite,
+  sessionEnvFor,
+  versionLess,
 } from './driver-common.js';
 
 import type { Socket } from 'node:net';
-import type { DriverPhrases, HostMcpTool, Notification, NotificationMessage, SessionView, SessionStall, WakeProbe, ActivateResult, ActivationTarget, PromptobusHost } from '../dist/index.js';
+import type {
+  DriverPhrases,
+  HostMcpTool,
+  Notification,
+  NotificationMessage,
+  SessionView,
+  SessionStall,
+  WakeProbe,
+  ActivateResult,
+  ActivationTarget,
+  PromptobusHost,
+} from '../dist/index.js';
 import type { RawBgSession } from './liftoff.js';
-import type { LibDriver, LibLaunchPlan, LibPrepareContext, LibSpawnContext, LibStall, LibMcpConfig, LibMcpServer } from './driver-runtime.js';
+import type {
+  LibDriver,
+  LibLaunchPlan,
+  LibPrepareContext,
+  LibSpawnContext,
+  LibStall,
+  LibMcpConfig,
+  LibMcpServer,
+} from './driver-runtime.js';
 
-interface ClaudeLaunchPlan extends LibLaunchPlan { claudeStartHook: { command: string | null | undefined; settingsPath: string } }
+interface ClaudeLaunchPlan extends LibLaunchPlan {
+  claudeStartHook: { command: string | null | undefined; settingsPath: string };
+}
 
 interface ClaudePrepareContext extends Omit<LibPrepareContext, 'role'> {
   role?: string | null;
 }
 interface ClaudeBindingRecord {
   [key: string]: unknown;
-  home?: string; task?: string; address?: string; ref?: string; launchId?: string;
-  sessionId?: string | null; expectedSessionId?: string | null; refused?: { session?: string }[];
+  home?: string;
+  task?: string;
+  address?: string;
+  ref?: string;
+  launchId?: string;
+  sessionId?: string | null;
+  expectedSessionId?: string | null;
+  refused?: { session?: string }[];
 }
-interface TranscriptBlock { type?: unknown; name?: unknown; id?: unknown; tool_use_id?: unknown }
+interface TranscriptBlock {
+  type?: unknown;
+  name?: unknown;
+  id?: unknown;
+  tool_use_id?: unknown;
+}
 
 // Claude Code harness driver: EVERYTHING that knows about Claude lives here, and nothing outside
 // imports this file — the engine reaches it through the registry ([drivers.js](drivers.js)).
@@ -55,7 +106,6 @@ export const CLAUDE = 'claude';
 
 /** Project skills directory relative to project root: `.claude/skills` (https://docs.claude.com/en/docs/claude-code/skills). */
 export const CLAUDE_SKILLS_REL = path.join('.claude', 'skills');
-
 
 function claudeUserMcp(canonServerNames: string[]) {
   const file = path.join(homedir(), '.claude.json');
@@ -104,7 +154,12 @@ export const MODEL_ALIASES = ['fable', 'opus', 'sonnet', 'haiku'];
 // Full model names this driver accepts under `--model` verbatim — the RATED half of the inventory.
 // A name here the catalog stops rating shows up in `models` as an unrated runtime row.
 export const MODEL_IDS = [
-  'claude-fable-5-1', 'claude-fable-5', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5', 'claude-haiku-4-5',
+  'claude-fable-5-1',
+  'claude-fable-5',
+  'claude-opus-5-5',
+  'claude-opus-5',
+  'claude-sonnet-5',
+  'claude-haiku-4-5',
 ];
 
 // Display names on a model-scoped limit row, and the ids each resolves to. A scope names a FAMILY,
@@ -161,7 +216,8 @@ export const PHRASES = {
   // MCP tool name as the Claude Code session calls it: the client namespaces it itself, and the
   // short name is enough. A second harness writes it differently, so this is a driver word.
   tool: (_server: string, name: string) => name,
-  mcpBoundary: '**Host-classified MCP write tools are mechanically denied by the harness; the remaining external MCP surface is read-only under this prompt, the second layer.**',
+  mcpBoundary:
+    '**Host-classified MCP write tools are mechanically denied by the harness; the remaining external MCP surface is read-only under this prompt, the second layer.**',
   reviewerCommands: {
     isolation: 'File edits and command starts are disabled for you by the mechanism.',
     procedureSkip: 'a command start',
@@ -204,7 +260,9 @@ function oneLine(text: unknown) {
 export function sessionDetail(id: unknown, home = claudeHome()) {
   if (!id) return null;
   try {
-    const raw: { detail?: unknown } | null = JSON.parse(readFileSync(path.join(home, 'jobs', String(id), 'state.json'), 'utf8'));
+    const raw: { detail?: unknown } | null = JSON.parse(
+      readFileSync(path.join(home, 'jobs', String(id), 'state.json'), 'utf8'),
+    );
     return (typeof raw?.detail === 'string' ? oneLine(raw.detail) : '') || null;
   } catch {
     return null;
@@ -230,7 +288,7 @@ export function sessionDetailAt(id: unknown, detail: string | null | undefined, 
     if (fd !== undefined) closeSync(fd);
   }
   for (const line of text.split('\n').reverse()) {
-    let row: { detail?: unknown; at?: unknown } | null; 
+    let row: { detail?: unknown; at?: unknown } | null;
     try {
       row = JSON.parse(line);
     } catch {
@@ -283,11 +341,15 @@ function openQuestion(lines: string[]) {
     const content = row?.message?.content;
     if (row?.type === 'user') {
       if (!Array.isArray(content)) return false;
-      const results = (content as (TranscriptBlock | null)[]).filter((b): b is TranscriptBlock => b?.type === 'tool_result');
+      const results = (content as (TranscriptBlock | null)[]).filter(
+        (b): b is TranscriptBlock => b?.type === 'tool_result',
+      );
       if (!results.length) return false;
       for (const b of results) answered.add(b.tool_use_id);
     } else if (row?.type === 'assistant' && Array.isArray(content)) {
-      const ask = (content as (TranscriptBlock | null)[]).find((b) => b?.type === 'tool_use' && b.name === ASK_TOOL && typeof b.id === 'string');
+      const ask = (content as (TranscriptBlock | null)[]).find(
+        (b) => b?.type === 'tool_use' && b.name === ASK_TOOL && typeof b.id === 'string',
+      );
       if (ask) return !answered.has(ask.id);
     }
   }
@@ -301,7 +363,10 @@ const LIMIT_DETAIL = new RegExp(`\\bhit your\\b[^\\n]*\\blimit\\b|${LIMIT_RESETS
 
 // A lift refused on a spent limit marks the harness exhausted and returns the line the
 // refusal appends. Which code, why resetAt stays null: [reference/05-drivers.md#a-lift-that-fails-on-a-spent-limit](../docs/reference/05-drivers.md#a-lift-that-fails-on-a-spent-limit).
-export function markLimitAtStart(host: Pick<PromptobusHost, 'routingPaths' | 'busCommand'> | null | undefined, output: unknown) {
+export function markLimitAtStart(
+  host: Pick<PromptobusHost, 'routingPaths' | 'busCommand'> | null | undefined,
+  output: unknown,
+) {
   const said = String(output ?? '');
   const hit = host ? LIMIT_DETAIL.test(said) : false;
   if (!hit) return '';
@@ -315,9 +380,11 @@ export function markLimitAtStart(host: Pick<PromptobusHost, 'routingPaths' | 'bu
         ? 'limit hit at start; the harness said the limit resets but named no time to parse'
         : 'limit hit at start; the harness named no reset time',
     });
-    return ` The account limit was spent, so harness "${CLAUDE}" is now marked exhausted in ${cacheFile}:`
-      + ` neither time nor a later probe lifts that mark. Clear it with \`${clearCommand}\``
-      + ', or delete that harness entry from the file.';
+    return (
+      ` The account limit was spent, so harness "${CLAUDE}" is now marked exhausted in ${cacheFile}:` +
+      ` neither time nor a later probe lifts that mark. Clear it with \`${clearCommand}\`` +
+      ', or delete that harness entry from the file.'
+    );
   } catch {
     return '';
   }
@@ -325,7 +392,11 @@ export function markLimitAtStart(host: Pick<PromptobusHost, 'routingPaths' | 'bu
 
 // Stall of a session: null, or { kind, reason }. Where the reason's halves come from:
 // [05-drivers.md § sessionStall](../docs/reference/05-drivers.md#sessionstall--sessionstall-answers-null-for-no-stall-otherwise--kind-reason--kind-is-permission).
-export function sessionStall(session: RawBgSession | null | undefined, detail: unknown = undefined, seen: number | null | undefined = undefined): SessionStall | null {
+export function sessionStall(
+  session: RawBgSession | null | undefined,
+  detail: unknown = undefined,
+  seen: number | null | undefined = undefined,
+): SessionStall | null {
   if (!session) return null;
   // The dialog mark is checked first and the file is not read for it: the warden polls state every
   // heartbeat, and `waitingFor` is issued only to a session standing at a dialog.
@@ -335,7 +406,10 @@ export function sessionStall(session: RawBgSession | null | undefined, detail: u
   if (!blocked && !idle) return null;
   const said = detail === undefined ? sessionDetail(session.id) : oneLine(detail ?? '') || null;
   if (said && LIMIT_DETAIL.test(said)) {
-    const reset = namedReset(said, seen === undefined && detail === undefined ? sessionDetailAt(session.id, said) : seen ?? null);
+    const reset = namedReset(
+      said,
+      seen === undefined && detail === undefined ? sessionDetailAt(session.id, said) : (seen ?? null),
+    );
     return reset ? { kind: 'limit', reason: said, reset } : { kind: 'limit', reason: said };
   }
   // No reason — name the mark we entered the parse on, do not invent a state.
@@ -344,56 +418,75 @@ export function sessionStall(session: RawBgSession | null | undefined, detail: u
 
 // What to do with this stall — one line for every consumer. The routes are Claude-specific, so they
 // live on the driver, and the commands come from `PHRASES`: a second home would drift.
-export function stallRoute({ kind, address, repoAbs: _repoAbs, task: _task, reviewCommand, reset }: LibStall, id: string | null, name: string | null) {
+export function stallRoute(
+  { kind, address, repoAbs: _repoAbs, task: _task, reviewCommand, reset }: LibStall,
+  id: string | null,
+  name: string | null,
+) {
   const review = reviewCommand;
   // A reviewer has a package command; an approver is lifted with review --approver.
-  const relift = () => (address?.startsWith(`${REVIEWER}:`)
-    ? `lift the reviewer again: ${review}`
-    : (address?.startsWith(`${APPROVER}:`)
-      ? `lift the approver again: ${review}`
-      : address === 'reporter'
-        ? `lift the reporter again: ${review}`
-      : `lift the worker again with the same spawn — it will sit in its own worktree and branch`));
+  const relift = () =>
+    address?.startsWith(`${REVIEWER}:`)
+      ? `lift the reviewer again: ${review}`
+      : address?.startsWith(`${APPROVER}:`)
+        ? `lift the approver again: ${review}`
+        : address === 'reporter'
+          ? `lift the reporter again: ${review}`
+          : `lift the worker again with the same spawn — it will sit in its own worktree and branch`;
   if (kind === 'stale') {
-    return `nobody to wake — no process behind the record. Check: ${PHRASES.logs(id)} (a «job not found» reply confirms), `
-      + `and ${relift()}`;
+    return (
+      `nobody to wake — no process behind the record. Check: ${PHRASES.logs(id)} (a «job not found» reply confirms), ` +
+      `and ${relift()}`
+    );
   }
   // No record at all: nothing to check with. Softer words than `stale` — `claude stop` drops the
   // record entirely after delivered work.
   if (kind === 'gone') {
-    return `the session is not in the list — nobody to wake. A person may have removed it: ${PHRASES.stop(null)} drops `
-      + `the record entirely. Work delivered — that is a normal end, nothing to do; not delivered — ${relift()}`;
+    return (
+      `the session is not in the list — nobody to wake. A person may have removed it: ${PHRASES.stop(null)} drops ` +
+      `the record entirely. Work delivered — that is a normal end, nothing to do; not delivered — ${relift()}`
+    );
   }
   // Contact point taken: the session is alive and working, deaf only to notifications. The record
   // repairs itself, but a person must know the addressee has not seen the messages.
   if (kind === 'wake-taken') {
-    return 'the session is alive; only the channel is deaf: the contact point returns to it on its next '
-      + `turn end. Until then deliver the message yourself — ${PHRASES.enter(id)}; if another session `
-      + 'keeps rewriting the channel, it has an old bus release — update the workspace';
+    return (
+      'the session is alive; only the channel is deaf: the contact point returns to it on its next ' +
+      `turn end. Until then deliver the message yourself — ${PHRASES.enter(id)}; if another session ` +
+      'keeps rewriting the channel, it has an old bus release — update the workspace'
+    );
   }
   // One field, three readings, and it says which of none: own prompt, held peer message,
   // a refusal that already returned. 03-cli § Status, done… carries why.
   if (kind === 'permission') {
-    return 'a dialog mark, and the record does not say which of three things stands behind it. '
-      + `A prompt of the session's own work — ${PHRASES.enter(id)} answers it, ${PHRASES.stop(id)} drops the session. `
-      + 'A held message from another session — the participant was lifted without this mechanism\'s participant '
-      + `settings file; deliver it at the session, and the next lift with \`--permission-mode ${PROMPT_BYPASS_MODES[0]}\` `
-      + 'will carry "crossSessionInbound": "accept" and hold nothing. '
-      + 'A refusal that has already returned — then nothing is standing, the session is working, and only a '
-      + `permission rule decided outside it changes anything. Read ${PHRASES.logs(id)} before calling a person`;
+    return (
+      'a dialog mark, and the record does not say which of three things stands behind it. ' +
+      `A prompt of the session's own work — ${PHRASES.enter(id)} answers it, ${PHRASES.stop(id)} drops the session. ` +
+      "A held message from another session — the participant was lifted without this mechanism's participant " +
+      `settings file; deliver it at the session, and the next lift with \`--permission-mode ${PROMPT_BYPASS_MODES[0]}\` ` +
+      'will carry "crossSessionInbound": "accept" and hold nothing. ' +
+      'A refusal that has already returned — then nothing is standing, the session is working, and only a ' +
+      `permission rule decided outside it changes anything. Read ${PHRASES.logs(id)} before calling a person`
+    );
   }
   if (kind === 'limit' && resetAhead(reset)) {
     const probe = reset!.at === null ? ` and probes it every ${KNOCK_RETRY_SEC} s, since that time does not parse` : '';
-    return `no person needed: the limit resets on its own, and the warden holds its knocks until the time named here${probe}; `
-      + `after it you can wake the session with a message (in Claude Code — SendMessage to session «${name}»). `
-      + `If the run cannot wait that long, ${relift()}`;
+    return (
+      `no person needed: the limit resets on its own, and the warden holds its knocks until the time named here${probe}; ` +
+      `after it you can wake the session with a message (in Claude Code — SendMessage to session «${name}»). ` +
+      `If the run cannot wait that long, ${relift()}`
+    );
   }
   if (kind === 'limit') {
-    return 'no person needed: the limit resets on its own, and you can wake the session with a message '
-      + `(in Claude Code — SendMessage to session «${name}»)`;
+    return (
+      'no person needed: the limit resets on its own, and you can wake the session with a message ' +
+      `(in Claude Code — SendMessage to session «${name}»)`
+    );
   }
-  return `no route for this reason — see ${PHRASES.logs(id)}: `
-    + `next either answer the session (${PHRASES.enter(id)}) or wake it with a message`;
+  return (
+    `no route for this reason — see ${PHRASES.logs(id)}: ` +
+    `next either answer the session (${PHRASES.enter(id)}) or wake it with a message`
+  );
 }
 
 // --- notification text ------------------------------------------------------
@@ -455,18 +548,26 @@ function authLine(token: unknown) {
   return JSON.stringify({ type: 'auth', token: token ?? '' });
 }
 
-export function knockSocket(endpoint: ActivationTarget['endpoint'], body: string, { timeoutMs = KNOCK_TIMEOUT_MS } = {}) {
-  return dial(endpoint!.socket!, [
-    authLine(endpoint!.token),
-    JSON.stringify({
-      msgV: 1,
-      msg_id: randomUUID(),
-      type: 'user',
-      message: { role: 'user', content: body },
-      priority: 'next',
-      from: KNOCK_FROM,
-    }),
-  ], timeoutMs);
+export function knockSocket(
+  endpoint: ActivationTarget['endpoint'],
+  body: string,
+  { timeoutMs = KNOCK_TIMEOUT_MS } = {},
+) {
+  return dial(
+    endpoint!.socket!,
+    [
+      authLine(endpoint!.token),
+      JSON.stringify({
+        msgV: 1,
+        msg_id: randomUUID(),
+        type: 'user',
+        message: { role: 'user', content: body },
+        priority: 'next',
+        from: KNOCK_FROM,
+      }),
+    ],
+    timeoutMs,
+  );
 }
 
 // Channel smoke for `doctor`: a connection and one auth line, no message. A connection without a
@@ -486,10 +587,21 @@ export async function checkWake(env = process.env): Promise<WakeProbe> {
 
 // Hand off this session's contact point. **A write for a foreign address is refused**, here rather
 // than on the two callers; the session arrives as an ARGUMENT, since a Stop hook may lack the variable.
-export function registerWake(home: string, task: string, addr: string, env = process.env, session: string | null = null, origin?: 'join') {
+export function registerWake(
+  home: string,
+  task: string,
+  addr: string,
+  env = process.env,
+  session: string | null = null,
+  origin?: 'join',
+) {
   try {
-    if (origin === 'join' && env.CLAUDE_CODE_MESSAGING_SOCKET?.trim()
-      && (!session || env.CLAUDE_CODE_SESSION_ID?.trim() !== session)) return false;
+    if (
+      origin === 'join' &&
+      env.CLAUDE_CODE_MESSAGING_SOCKET?.trim() &&
+      (!session || env.CLAUDE_CODE_SESSION_ID?.trim() !== session)
+    )
+      return false;
     const who = session ?? env.CLAUDE_CODE_SESSION_ID?.trim() ?? null;
     const held = foreignSession(home, task, addr, who);
     if (held) {
@@ -502,7 +614,8 @@ export function registerWake(home: string, task: string, addr: string, env = pro
     const previous = readWake(home, at.task, at.address);
     if (!socket || (!token && previous?.token && previous.session === who)) return null;
     return writeWake(home, at.task, at.address, {
-      socket, token,
+      socket,
+      token,
       session: who || null,
     });
   } catch {
@@ -513,21 +626,47 @@ export function registerWake(home: string, task: string, addr: string, env = pro
 
 // The handshake binds the session's own id once through the lift's pointer; a later id is refused
 // and kept in the session record. `bound`, `refused` or `null`: 02-host § Session identity.
-export function bindHandshake(home: string, task: string, addr: string, env = process.env, session: string | null = null,
-  expected: { ref: string; launchId: string } | 'join' | null = null) {
+export function bindHandshake(
+  home: string,
+  task: string,
+  addr: string,
+  env = process.env,
+  session: string | null = null,
+  expected: { ref: string; launchId: string } | 'join' | null = null,
+) {
   try {
     const file = String(env?.[SESSION_RECORD_VAR] ?? '').trim();
     const who = session ?? env?.CLAUDE_CODE_SESSION_ID?.trim() ?? null;
     if (!file || !path.isAbsolute(file) || !who) return null;
     return withTaskLock(home, task, () => {
-      const meta = readTask(home, task), participant = participantOf(meta, addr);
-      if (!participant || participant.harness === 'codex' || participant.metadata?.nativeLaunchId
-        || participant.metadata?.nativeStop || participant.metadata?.sessionRecord !== file) return null;
+      const meta = readTask(home, task),
+        participant = participantOf(meta, addr);
+      if (
+        !participant ||
+        participant.harness === 'codex' ||
+        participant.metadata?.nativeLaunchId ||
+        participant.metadata?.nativeStop ||
+        participant.metadata?.sessionRecord !== file
+      )
+        return null;
       const record = readRecordAt<ClaudeBindingRecord>(file);
-      if (typeof record?.home !== 'string' || canonicalPath(record.home) !== canonicalPath(home)
-        || record.task !== task || record.address !== addr) return expected === 'join' ? 'refused' : null;
-      if (expected && expected !== 'join' && (meta.status !== 'active' || record.ref !== expected.ref || record.launchId !== expected.launchId
-        || participant.harness !== CLAUDE || participant.sessionRef !== expected.ref)) return 'refused';
+      if (
+        typeof record?.home !== 'string' ||
+        canonicalPath(record.home) !== canonicalPath(home) ||
+        record.task !== task ||
+        record.address !== addr
+      )
+        return expected === 'join' ? 'refused' : null;
+      if (
+        expected &&
+        expected !== 'join' &&
+        (meta.status !== 'active' ||
+          record.ref !== expected.ref ||
+          record.launchId !== expected.launchId ||
+          participant.harness !== CLAUDE ||
+          participant.sessionRef !== expected.ref)
+      )
+        return 'refused';
       const at = new Date().toISOString();
       if (record.sessionId && record.sessionId !== who) {
         if (expected === 'join') return 'refused';
@@ -557,13 +696,18 @@ export { sayForeignWrite };
 // Participant MCP config: a harness-neutral server list into the form the binary reads. Which
 // servers is the lift's decision; how they sit in the file is this driver's.
 function mcpConfig({ servers }: LibPrepareContext['mcp'], pointer: string | null = null): LibMcpConfig {
-  const bus = pointer ? servers[PROMPTOBUS_SERVER] as LibMcpServer : null;
+  const bus = pointer ? (servers[PROMPTOBUS_SERVER] as LibMcpServer) : null;
   if (!bus) return { mcpServers: { ...servers } as Record<string, LibMcpServer> };
-  return { mcpServers: { ...servers, [PROMPTOBUS_SERVER]: { ...bus, env: { ...bus.env, [SESSION_RECORD_VAR]: pointer! } } } };
+  return {
+    mcpServers: { ...servers, [PROMPTOBUS_SERVER]: { ...bus, env: { ...bus.env, [SESSION_RECORD_VAR]: pointer! } } },
+  };
 }
 
 // A lift that binds before launch points its bus entry at a fresh session record; a teamlead gets none.
-function sessionRecordFor(role: string | null | undefined, { home, task, address, servers }: Partial<LibPrepareContext['mcp']> = {}) {
+function sessionRecordFor(
+  role: string | null | undefined,
+  { home, task, address, servers }: Partial<LibPrepareContext['mcp']> = {},
+) {
   if (role === 'teamlead' || !home || !task || !address || !servers?.[PROMPTOBUS_SERVER]) return null;
   return participantSessionPath(home, task, address);
 }
@@ -584,24 +728,43 @@ export function mcpDenyTools(tools: readonly HostMcpTool[]) {
 // Binary argv from the lift context. `--mcp-config` and `--allowedTools` are variadic and eat
 // positionals, so the prompt sits only after a non-variadic option and always last.
 function spawnArgv({
-  ref, mcpConfigPath, mcpConfig: cfg, addDirs = [], pluginDir = null, settingsPath,
-  model, effort = null, permissionMode = null, prompt, sessionId, isolateProject,
-}: Pick<ClaudePrepareContext, 'ref' | 'mcpConfigPath' | 'addDirs' | 'pluginDir' | 'settingsPath' | 'model' | 'effort' | 'permissionMode' | 'prompt'> & { mcpConfig: LibMcpConfig; sessionId: string; isolateProject?: boolean }) {
+  ref,
+  mcpConfigPath,
+  mcpConfig: cfg,
+  addDirs = [],
+  pluginDir = null,
+  settingsPath,
+  model,
+  effort = null,
+  permissionMode = null,
+  prompt,
+  sessionId,
+  isolateProject,
+}: Pick<
+  ClaudePrepareContext,
+  'ref' | 'mcpConfigPath' | 'addDirs' | 'pluginDir' | 'settingsPath' | 'model' | 'effort' | 'permissionMode' | 'prompt'
+> & { mcpConfig: LibMcpConfig; sessionId: string; isolateProject?: boolean }) {
   return [
     '--bg',
-    '--name', ref,
+    '--name',
+    ref,
     ...(isolateProject ? ['--strict-mcp-config'] : []),
-    '--mcp-config', mcpConfigPath,
-    '--allowedTools', ...mcpAllowedTools(cfg),
+    '--mcp-config',
+    mcpConfigPath,
+    '--allowedTools',
+    ...mcpAllowedTools(cfg),
     ...(addDirs.length ? ['--add-dir', ...addDirs] : []),
     ...(pluginDir ? ['--plugin-dir', pluginDir] : []),
-    '--settings', settingsPath,
-    '--model', model,
+    '--settings',
+    settingsPath,
+    '--model',
+    model,
     // --effort — only when set explicitly: without the flag the session lifts on
     // the binary default.
     ...(effort ? ['--effort', effort] : []),
     ...(permissionMode ? ['--permission-mode', permissionMode] : []),
-    '--session-id', sessionId,
+    '--session-id',
+    sessionId,
     prompt,
   ];
 }
@@ -612,7 +775,11 @@ function spawnArgv({
 /** Participant settings file; every key of it and why, including the server-choice dialog a
  * background session cannot answer: [03-cli.md § Spawn](../docs/reference/03-cli.md#spawn). */
 function settingsFile({
-  role: _role = null, denyTools, guardCommand, permissionMode = null, extraSettings,
+  role: _role = null,
+  denyTools,
+  guardCommand,
+  permissionMode = null,
+  extraSettings,
 }: Pick<ClaudePrepareContext, 'role' | 'denyTools' | 'guardCommand' | 'permissionMode' | 'extraSettings'>) {
   return {
     ...(denyTools?.length ? { permissions: { deny: denyTools } } : {}),
@@ -620,7 +787,12 @@ function settingsFile({
     disableRemoteControl: true,
     ...(bypassesPrompts(permissionMode) ? { crossSessionInbound: 'accept' } : {}),
     viewMode: 'focus',
-    hooks: Object.fromEntries([GUARD_HOOK_EVENT, 'SessionStart'].map(event => [event, [{ hooks: [{ type: 'command', command: guardCommand }] }]])),
+    hooks: Object.fromEntries(
+      [GUARD_HOOK_EVENT, 'SessionStart'].map((event) => [
+        event,
+        [{ hooks: [{ type: 'command', command: guardCommand }] }],
+      ]),
+    ),
     ...extraSettings,
   };
 }
@@ -628,26 +800,60 @@ function settingsFile({
 /** Lift plan from harness-neutral context. Writes nothing and starts nothing: `--dry-run` prints
  * exactly this object and the real lift executes it, so print and deed cannot split. */
 function prepare({
-  ref, role = null, mcp, prompt, model, effort = null, permissionMode = null,
-  addDirs = [], pluginDir = null, selectedContext = null, mcpConfigPath, settingsPath,
-  guardCommand, denyTools = null, extraSettings = {}, sessionId = randomUUID(),
+  ref,
+  role = null,
+  mcp,
+  prompt,
+  model,
+  effort = null,
+  permissionMode = null,
+  addDirs = [],
+  pluginDir = null,
+  selectedContext = null,
+  mcpConfigPath,
+  settingsPath,
+  guardCommand,
+  denyTools = null,
+  extraSettings = {},
+  sessionId = randomUUID(),
 }: ClaudePrepareContext): ClaudeLaunchPlan {
   const pointer = sessionRecordFor(role, mcp);
   const cfg = mcpConfig(mcp, pointer);
   const settings = settingsFile({
-    role, denyTools, guardCommand, permissionMode, extraSettings,
+    role,
+    denyTools,
+    guardCommand,
+    permissionMode,
+    extraSettings,
   });
   const record = pointer ? { home: mcp.home, task: mcp.task, address: mcp.address, sessionId: null } : null;
-  const selectedPlugin = selectedContext ? path.join(path.dirname(settingsPath), `${path.basename(settingsPath)}-context`) : null;
+  const selectedPlugin = selectedContext
+    ? path.join(path.dirname(settingsPath), `${path.basename(settingsPath)}-context`)
+    : null;
   const manifestText = `${JSON.stringify({ name: 'participant-context', version: '1.0.0' })}\n`;
   if (selectedPlugin) assertNativePluginManifest(selectedPlugin, selectedContext!, manifestText);
-  const selectedFiles = selectedContext ? selectedNativeFiles(selectedContext, path.join(selectedPlugin!, 'skills')) : [];
-  const bootstrap = selectedNativePrompt(selectedContext, prompt, selectedPlugin ? path.join(selectedPlugin, 'bootstrap') : null!);
+  const selectedFiles = selectedContext
+    ? selectedNativeFiles(selectedContext, path.join(selectedPlugin!, 'skills'))
+    : [];
+  const bootstrap = selectedNativePrompt(
+    selectedContext,
+    prompt,
+    selectedPlugin ? path.join(selectedPlugin, 'bootstrap') : null!,
+  );
   return {
     argv: spawnArgv({
-      ref, mcpConfigPath, mcpConfig: cfg, addDirs: [...new Set([...addDirs, ...bootstrap.addDirs])], pluginDir: selectedPlugin ?? pluginDir, settingsPath,
-      model, effort, permissionMode, prompt: bootstrap.argument,
-      sessionId, isolateProject: mcp.isolateProject,
+      ref,
+      mcpConfigPath,
+      mcpConfig: cfg,
+      addDirs: [...new Set([...addDirs, ...bootstrap.addDirs])],
+      pluginDir: selectedPlugin ?? pluginDir,
+      settingsPath,
+      model,
+      effort,
+      permissionMode,
+      prompt: bootstrap.argument,
+      sessionId,
+      isolateProject: mcp.isolateProject,
     }),
     claudeStartHook: { command: guardCommand, settingsPath },
     prelaunchBinding: { sessionId, ...(pointer ? { sessionRecord: pointer } : {}) },
@@ -660,7 +866,16 @@ function prepare({
     // placing it at `0600` is the caller's job, and the harness need not know about `chmod`.
     files: [
       ...selectedFiles,
-      ...(selectedPlugin ? [{ path: path.join(selectedPlugin, '.claude-plugin', 'plugin.json'), text: manifestText, selectedContext: selectedContext!, secret: false }] : []),
+      ...(selectedPlugin
+        ? [
+            {
+              path: path.join(selectedPlugin, '.claude-plugin', 'plugin.json'),
+              text: manifestText,
+              selectedContext: selectedContext!,
+              secret: false,
+            },
+          ]
+        : []),
       ...bootstrap.files,
       { path: mcpConfigPath, text: `${JSON.stringify(cfg, null, 2)}\n`, secret: true },
       { path: settingsPath, text: `${JSON.stringify(settings, null, 2)}\n`, secret: false },
@@ -674,17 +889,24 @@ function replaceMcpServers(plan: LibLaunchPlan, servers: Record<string, LibMcpSe
     const owned = (plan as ClaudeLaunchPlan).claudeStartHook;
     const settings = plan.settings as ReturnType<typeof settingsFile>;
     const groups = settings.hooks?.SessionStart;
-    const file = owned && plan.files.find(entry => entry.path === owned.settingsPath);
-    const hooks = groups?.flatMap(group => group.hooks).filter(hook => hook.type === 'command' && hook.command === owned?.command);
+    const file = owned && plan.files.find((entry) => entry.path === owned.settingsPath);
+    const hooks = groups
+      ?.flatMap((group) => group.hooks)
+      .filter((hook) => hook.type === 'command' && hook.command === owned?.command);
     if (!owned?.command || !file || hooks?.length !== 1 || !plan.env?.PROMPTOBUS_SERVICE_HOME) {
       throw new Error('Managed Claude launch requires its owned SessionStart hook');
     }
-    hooks[0]!.command += ' ' + ['--client-file', plan.service.credentialFile,
-      '--service-home', plan.env.PROMPTOBUS_SERVICE_HOME].map(shellQuote).join(' ');
+    hooks[0]!.command +=
+      ' ' +
+      ['--client-file', plan.service.credentialFile, '--service-home', plan.env.PROMPTOBUS_SERVICE_HOME]
+        .map(shellQuote)
+        .join(' ');
     const executionHook = { type: 'command', command: hooks[0]!.command, onFailure: 'block' };
     for (const event of ['UserPromptSubmit', 'PreToolUse']) {
-      settings.hooks = { ...settings.hooks, [event]: [...(settings.hooks?.[event as keyof typeof settings.hooks] ?? []),
-        { hooks: [executionHook] }] };
+      settings.hooks = {
+        ...settings.hooks,
+        [event]: [...(settings.hooks?.[event as keyof typeof settings.hooks] ?? []), { hooks: [executionHook] }],
+      };
     }
     file.text = `${JSON.stringify(settings, null, 2)}\n`;
   }
@@ -707,10 +929,17 @@ function shadowedUserServers(names: string[]) {
 
 // --- driver operations ----------------------------------------------------------
 
-export function readClaudeStartupSession(source: { executable: string; nativeStore: string }, sessionId: string, name: string, cwd: string) {
+export function readClaudeStartupSession(
+  source: { executable: string; nativeStore: string },
+  sessionId: string,
+  name: string,
+  cwd: string,
+) {
   const { list } = readBgSessions({ fresh: true, source });
-  const matches = list?.filter(raw => recordOf(raw) && raw.sessionId === sessionId
-    && raw.name === name && raw.cwd === cwd && raw.state === 'working');
+  const matches = list?.filter(
+    (raw) =>
+      recordOf(raw) && raw.sessionId === sessionId && raw.name === name && raw.cwd === cwd && raw.state === 'working',
+  );
   return matches?.length === 1 ? { sessionId, name, cwd } : null;
 }
 
@@ -754,64 +983,152 @@ function inspect(ref: string, sessions: unknown[] | null | undefined = undefined
 
 // Lift a background session from its plan. Start and the lifted check are shared with the reviewer
 // role ([liftoff.js](liftoff.js)); argv comes from the plan, because the plan is what runs.
-async function spawn(plan: LibLaunchPlan, { tool, ref, role, cwd, env, home, task, address, launchFailNote, deadNote, unboundNote,
-  persist, awaitOptions, host, noun, requireFullSession, requireLaunchMatch }: LibSpawnContext) {
-  const pointer = plan.service ? plan.prelaunchBinding?.sessionRecord ?? path.join(workersDir(home, task), 'orchestrator.session.json') : null;
+async function spawn(
+  plan: LibLaunchPlan,
+  {
+    tool,
+    ref,
+    role,
+    cwd,
+    env,
+    home,
+    task,
+    address,
+    launchFailNote,
+    deadNote,
+    unboundNote,
+    persist,
+    awaitOptions,
+    host,
+    noun,
+    requireFullSession,
+    requireLaunchMatch,
+  }: LibSpawnContext,
+) {
+  const pointer = plan.service
+    ? (plan.prelaunchBinding?.sessionRecord ?? path.join(workersDir(home, task), 'orchestrator.session.json'))
+    : null;
   let launchTool = tool;
   let actualId: string | null = null;
   try {
     if (plan.service && (!parseVersion(tool.version) || versionLess(tool.version, '2.1.295'))) {
-      throw new GateError(`Managed Claude launch requires Claude Code >=2.1.295 for fail-closed prompt and tool hooks; found ${tool.version?.trim() || 'unknown'}`);
+      throw new GateError(
+        `Managed Claude launch requires Claude Code >=2.1.295 for fail-closed prompt and tool hooks; found ${tool.version?.trim() || 'unknown'}`,
+      );
     }
-    const previousParticipant = role === 'teamlead' && taskExists(home, task)
-      ? withTaskLock(home, task, () => structuredClone(participantOf(readTask(home, task), address) ?? null)) : undefined;
+    const previousParticipant =
+      role === 'teamlead' && taskExists(home, task)
+        ? withTaskLock(home, task, () => structuredClone(participantOf(readTask(home, task), address) ?? null))
+        : undefined;
     if (pointer) {
       const previous = readRecordAt<ClaudeBindingRecord>(pointer);
       if (previous) delete previous.expectedSessionId;
       if (previous) {
-        for (const key of ['nativeAdmission', 'nativeAdmissionEvidence', 'nativeStartEvidence', 'nativeAdmissionUnknown', 'nativeStartupCandidate']) delete (previous as Record<string, unknown>)[key];
+        for (const key of [
+          'nativeAdmission',
+          'nativeAdmissionEvidence',
+          'nativeStartEvidence',
+          'nativeAdmissionUnknown',
+          'nativeStartupCandidate',
+        ])
+          delete (previous as Record<string, unknown>)[key];
       }
       const selected = wouldResolve(tool.bin!, env, cwd);
       if (!selected) throw new GateError('Claude managed launch has no resolved native executable');
       const store = claudeHome(env);
       if (!path.isAbsolute(store)) throw new GateError('Claude managed native account store must be absolute');
-      const executable = realpathSync(selected), nativeStore = realpathSync(store);
+      const executable = realpathSync(selected),
+        nativeStore = realpathSync(store);
       launchTool = { ...tool, bin: executable };
-      writeJsonAtomic(pointer, { ...previous, ref, home, task, address, launchId: plan.service!.launchId,
-        sessionId: null, nativeCommand: { executable: recordVersion(executable), argv: [...plan.argv], nativeStore, cwd: realpathSync(cwd) } }, { mode: 0o600 });
+      writeJsonAtomic(
+        pointer,
+        {
+          ...previous,
+          ref,
+          home,
+          task,
+          address,
+          launchId: plan.service!.launchId,
+          sessionId: null,
+          nativeCommand: {
+            executable: recordVersion(executable),
+            argv: [...plan.argv],
+            nativeStore,
+            cwd: realpathSync(cwd),
+          },
+        },
+        { mode: 0o600 },
+      );
       plan.sessionRecord = pointer;
     }
     return await liftoffParticipant({
-      tool: launchTool, argv: plan.argv, cwd, env, name: ref, role, registry: registryOf(host), launchFailNote, deadNote, unboundNote, persist,
-      awaitOptions, home, task, address,
+      tool: launchTool,
+      argv: plan.argv,
+      cwd,
+      env,
+      name: ref,
+      role,
+      registry: registryOf(host),
+      launchFailNote,
+      deadNote,
+      unboundNote,
+      persist,
+      awaitOptions,
+      home,
+      task,
+      address,
       launch: plan,
       preboundSessionId: role === 'teamlead' ? null : plan.prelaunchBinding?.sessionId,
-      preboundSessionRecord: role === 'teamlead' ? null : plan.prelaunchBinding?.sessionRecord ?? null,
-      noun, requireFullSession, requireLaunchMatch,
-      ...(plan.service ? {
-        expectedBinding: { ref, record: pointer!, launchId: plan.service.launchId, deferTaskBinding: role === 'teamlead',
-          ...(previousParticipant !== undefined ? { previousParticipant } : {}) },
-        beforeStart: () => plan.service!.beforeStart(pointer!),
-        afterBind: async (id: string) => {
-          actualId = id;
-          if (bindHandshake(home, task, address, { ...env, [SESSION_RECORD_VAR]: pointer! }, id,
-            { ref, launchId: plan.service!.launchId }) !== 'bound') {
-            throw new GateError('Claude native session did not bind its owned launch record');
+      preboundSessionRecord: role === 'teamlead' ? null : (plan.prelaunchBinding?.sessionRecord ?? null),
+      noun,
+      requireFullSession,
+      requireLaunchMatch,
+      ...(plan.service
+        ? {
+            expectedBinding: {
+              ref,
+              record: pointer!,
+              launchId: plan.service.launchId,
+              deferTaskBinding: role === 'teamlead',
+              ...(previousParticipant !== undefined ? { previousParticipant } : {}),
+            },
+            beforeStart: () => plan.service!.beforeStart(pointer!),
+            afterBind: async (id: string) => {
+              actualId = id;
+              if (
+                bindHandshake(home, task, address, { ...env, [SESSION_RECORD_VAR]: pointer! }, id, {
+                  ref,
+                  launchId: plan.service!.launchId,
+                }) !== 'bound'
+              ) {
+                throw new GateError('Claude native session did not bind its owned launch record');
+              }
+              const deadline = Date.now() + 10_000;
+              for (;;) {
+                const record = readPrivate(pointer!);
+                if (
+                  !recordOf(record) ||
+                  record.launchId !== plan.service!.launchId ||
+                  record.ref !== ref ||
+                  record.sessionId !== id
+                ) {
+                  throw new GateError('Claude launch changed before its verified native startup completed');
+                }
+                if (
+                  recordOf(record.nativeAdmission) &&
+                  record.nativeAdmission.nativeId === id &&
+                  recordOf(record.nativeAdmissionEvidence) &&
+                  record.nativeAdmissionEvidence.source === 'startup'
+                )
+                  break;
+                if (Date.now() >= deadline)
+                  throw new GateError('Claude native startup admission did not complete before the launch deadline');
+                await new Promise((resolve) => setTimeout(resolve, 25));
+              }
+              await plan.service!.realize(id);
+            },
           }
-          const deadline = Date.now() + 10_000;
-          for (;;) {
-            const record = readPrivate(pointer!);
-            if (!recordOf(record) || record.launchId !== plan.service!.launchId || record.ref !== ref || record.sessionId !== id) {
-              throw new GateError('Claude launch changed before its verified native startup completed');
-            }
-            if (recordOf(record.nativeAdmission) && record.nativeAdmission.nativeId === id
-              && recordOf(record.nativeAdmissionEvidence) && record.nativeAdmissionEvidence.source === 'startup') break;
-            if (Date.now() >= deadline) throw new GateError('Claude native startup admission did not complete before the launch deadline');
-            await new Promise(resolve => setTimeout(resolve, 25));
-          }
-          await plan.service!.realize(id);
-        },
-      } : {}),
+        : {}),
       // The late-start hook. `host` names the availability cache; a caller that hands none simply
       // gets no mark, and the lift behaves exactly as before.
       sayLimit: (output) => markLimitAtStart(host, output),
@@ -820,20 +1137,30 @@ async function spawn(plan: LibLaunchPlan, { tool, ref, role, cwd, env, home, tas
     return revokeFailedManagedLaunch(plan, error, async () => {
       if (!actualId || !pointer) return;
       const record = readPrivate(pointer);
-      if (!recordOf(record) || record.launchId !== plan.service?.launchId || record.ref !== ref || record.sessionId !== actualId) {
+      if (
+        !recordOf(record) ||
+        record.launchId !== plan.service?.launchId ||
+        record.ref !== ref ||
+        record.sessionId !== actualId
+      ) {
         throw new GateError('Failed Claude launch changed ownership before native stop; retain it for inspection');
       }
       const listed = readBgSessions({ fresh: true, requireSessionIds: true });
-      if (listed.missing || listed.list === null) throw new GateError('Failed Claude launch has no readable native registry for stop');
+      if (listed.missing || listed.list === null)
+        throw new GateError('Failed Claude launch has no readable native registry for stop');
       const owned = findSession(listed.list, ref, actualId);
       if (!owned) {
-        if (listed.list.some(row => recordOf(row) && (row.sessionId === actualId || row.id === actualId))) {
+        if (listed.list.some((row) => recordOf(row) && (row.sessionId === actualId || row.id === actualId))) {
           throw new GateError('Failed Claude launch changed ownership before native stop; retain it for inspection');
         }
         return;
       }
       const stopped = runClaude(['stop', String(owned.id ?? actualId)]);
-      if (stopped.missing || stopped.r?.status !== 0 || await awaitSessionGone(ref, { sessionId: String(owned.sessionId) }) !== 'gone') {
+      if (
+        stopped.missing ||
+        stopped.r?.status !== 0 ||
+        (await awaitSessionGone(ref, { sessionId: String(owned.sessionId) })) !== 'gone'
+      ) {
         throw new GateError('Failed Claude native admission could not confirm its owned session stopped');
       }
       plan.liveSeat?.stopped();
@@ -848,19 +1175,32 @@ const STOP_GONE_STEP_MS = 100;
 
 // Wait until the session record is gone. A tristate — `gone`, `timeout`, `unreadable` — because
 // saying "closed" on an unreadable registry asserts the unchecked. The list is taken fresh each probe.
-async function awaitSessionGone(ref: string, { timeoutMs = STOP_GONE_TIMEOUT_MS, stepMs = STOP_GONE_STEP_MS, sessionId }: {
-  timeoutMs?: number; stepMs?: number; sessionId?: string;
-} = {}) {
+async function awaitSessionGone(
+  ref: string,
+  {
+    timeoutMs = STOP_GONE_TIMEOUT_MS,
+    stepMs = STOP_GONE_STEP_MS,
+    sessionId,
+  }: {
+    timeoutMs?: number;
+    stepMs?: number;
+    sessionId?: string;
+  } = {},
+) {
   const edge = Date.now() + timeoutMs;
   for (;;) {
     const { list } = readBgSessions({ fresh: true, requireSessionIds: !!sessionId });
     // No point repeating on an unreadable reply: a parse refusal is not cached, and the next probe
     // would ask the same external process with the same outcome until the ceiling.
     if (list === null) return 'unreadable';
-    const present = sessionId ? list.some(row => recordOf(row) && row.sessionId === sessionId) : findSession(list, ref);
+    const present = sessionId
+      ? list.some((row) => recordOf(row) && row.sessionId === sessionId)
+      : findSession(list, ref);
     if (!present) return 'gone';
     if (Date.now() >= edge) return 'timeout';
-    await new Promise((r) => { setTimeout(r, stepMs); });
+    await new Promise((r) => {
+      setTimeout(r, stepMs);
+    });
   }
 }
 
@@ -871,7 +1211,8 @@ async function stop(ref: string, waitOptions: { timeoutMs?: number; stepMs?: num
   if (read.missing) return { ok: false, stopped: false, note: read.missing };
   const { list } = read;
   // Not "nothing to stop": an unread registry says nothing about the session, and it may run on.
-  if (list === null) return { ok: false, stopped: false, note: `${PHRASES.unreadable} — session «${ref}» was not stopped` };
+  if (list === null)
+    return { ok: false, stopped: false, note: `${PHRASES.unreadable} — session «${ref}» was not stopped` };
   const hit = findSession(list, ref);
   const id = hit?.id ?? null;
   if (!hit) return { ok: true, stopped: false, note: `session «${ref}» is not in the list` };
@@ -883,7 +1224,11 @@ async function stop(ref: string, waitOptions: { timeoutMs?: number; stepMs?: num
   if (r!.error) return { ok: false, stopped: false, note: `claude stop ${id}: ${r!.error.message}` };
   if (r!.status !== 0) {
     const said = `${r!.stdout ?? ''}\n${r!.stderr ?? ''}`.trim().split('\n')[0] ?? '';
-    return { ok: false, stopped: false, note: `claude stop ${id} exited with code ${r!.status}${said ? `: ${said}` : ''}` };
+    return {
+      ok: false,
+      stopped: false,
+      note: `claude stop ${id} exited with code ${r!.status}${said ? `: ${said}` : ''}`,
+    };
   }
   // The list changes after `stop` — without a reset the next reader would see a
   // closed session as alive.
@@ -896,10 +1241,11 @@ async function stop(ref: string, waitOptions: { timeoutMs?: number; stepMs?: num
       ok: true,
       stopped: false,
       attempted: true,
-      note: seen === 'unreadable'
-        ? `claude stop ${id} ran, the registry after it is unreadable — stop not confirmed`
-        : `claude stop ${id} ran, but the session record did not leave claude agents in `
-          + `${Math.round(STOP_GONE_TIMEOUT_MS / 1000)} s — the harness has not finished stopping it`,
+      note:
+        seen === 'unreadable'
+          ? `claude stop ${id} ran, the registry after it is unreadable — stop not confirmed`
+          : `claude stop ${id} ran, but the session record did not leave claude agents in ` +
+            `${Math.round(STOP_GONE_TIMEOUT_MS / 1000)} s — the harness has not finished stopping it`,
     };
   }
   return { ok: true, stopped: true, note: `session ${id} closed` };
@@ -965,7 +1311,8 @@ export const claudeDriver = {
   inspect,
   forgetSessions: resetBgSessionsCache,
   stop,
-  activate: (target: ActivationTarget, notification: Notification) => knockSocket(target.endpoint, renderNotification(notification)),
+  activate: (target: ActivationTarget, notification: Notification) =>
+    knockSocket(target.endpoint, renderNotification(notification)),
   renderNotification,
   stallRoute,
   registerWake,

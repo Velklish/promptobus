@@ -33,7 +33,16 @@
 // what it applies; the sentinel in tmpdir-sweep.test.mjs keeps the order.
 import './home.mjs';
 import assert from 'node:assert/strict';
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
@@ -59,9 +68,11 @@ const rec = (address, fields = {}) => ({
   capabilities: null, metadata: { address, ...fields },
 });
 `;
-const { at, rec } = await import(`data:text/javascript,${encodeURIComponent(
-  `const m = await import(${JSON.stringify(DIST)});\n${RECIPE}export { at, rec };`,
-)}`);
+const { at, rec } = await import(
+  `data:text/javascript,${encodeURIComponent(
+    `const m = await import(${JSON.stringify(DIST)});\n${RECIPE}export { at, rec };`,
+  )}`
+);
 
 const SB = mkdtempSync(path.join(os.tmpdir(), 'promptobus-races-'));
 process.on('exit', () => rmSync(SB, { recursive: true, force: true }));
@@ -91,8 +102,9 @@ const READY = '__ready__';
 function child(body, { ready = null } = {}) {
   const code = `const m = await import(${J(DIST)});\n${RECIPE}${body}`;
   return new Promise((resolve) => {
-    const ch = spawn(process.execPath, ['--input-type=module', '-e', code],
-      { stdio: [ready ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
+    const ch = spawn(process.execPath, ['--input-type=module', '-e', code], {
+      stdio: [ready ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+    });
     let out = '';
     let err = '';
     let pending = ready;
@@ -102,8 +114,13 @@ function child(body, { ready = null } = {}) {
       pending = null;
       hook(stdin);
     };
-    ch.stdout.on('data', (d) => { out += d; if (out.startsWith(`${READY}\n`)) arrive(ch.stdin); });
-    ch.stderr.on('data', (d) => { err += d; });
+    ch.stdout.on('data', (d) => {
+      out += d;
+      if (out.startsWith(`${READY}\n`)) arrive(ch.stdin);
+    });
+    ch.stderr.on('data', (d) => {
+      err += d;
+    });
     ch.on('close', (c) => {
       arrive(null);
       resolve({ code: c, out: (ready ? out.slice(out.indexOf('\n') + 1) : out).trim(), err: err.trim() });
@@ -116,8 +133,11 @@ function child(body, { ready = null } = {}) {
 // diagnosis lives there, not in the number of missing items.
 function exitedZero(kids, who = (i) => `#${i}`) {
   const dead = kids.map((k, i) => ({ ...k, who: who(i) })).filter((k) => k.code !== 0);
-  assert.equal(dead.length, 0, dead
-    .map((k) => `child ${k.who} exited with code ${k.code}: ${k.err || 'stderr empty'}`).join('\n'));
+  assert.equal(
+    dead.length,
+    0,
+    dead.map((k) => `child ${k.who} exited with code ${k.code}: ${k.err || 'stderr empty'}`).join('\n'),
+  );
 }
 
 // Barrier for races: children report readiness and sleep on a stdin read, and
@@ -142,7 +162,9 @@ function racers(n, body) {
   const doors = [];
   let seen = 0;
   let gathered = null;
-  const all = new Promise((r) => { gathered = r; });
+  const all = new Promise((r) => {
+    gathered = r;
+  });
   const arrive = (stdin) => {
     if (stdin) {
       // The error listener is attached as soon as the door is laid, not at
@@ -154,12 +176,14 @@ function racers(n, body) {
     seen += 1;
     if (seen === n) gathered();
   };
-  const kids = Array.from({ length: n }, (_, i) => child(
-    `const i = ${i};\nconsole.log(${J(READY)});\n`
-    + "await new Promise((r) => process.stdin.once('data', r));\nprocess.stdin.pause();\n"
-    + body,
-    { ready: arrive },
-  ));
+  const kids = Array.from({ length: n }, (_, i) =>
+    child(
+      `const i = ${i};\nconsole.log(${J(READY)});\n` +
+        "await new Promise((r) => process.stdin.once('data', r));\nprocess.stdin.pause();\n" +
+        body,
+      { ready: arrive },
+    ),
+  );
   return all.then(() => {
     // A child could die between the report and the release: EPIPE here is not
     // a stand refusal, and the error listener on the door stands from the
@@ -179,18 +203,25 @@ test('two processes write participants — no record is lost', async () => {
   const home = path.join(SB, 'race-participants');
   const RACE_N = 120;
   const raceTask = at(home).createTask({
-    id: 't20260827-100003', title: 'participant race', owner: rec(store.ORCHESTRATOR),
+    id: 't20260827-100003',
+    title: 'participant race',
+    owner: rec(store.ORCHESTRATOR),
   });
-  const joiner = (prefix) => child(`const e = at(${J(home)});\n`
-    + `for (let i = 0; i < ${RACE_N}; i += 1) e.putParticipant(${J(raceTask.id)}, `
-    + `rec('worker:${prefix}' + i, { repo: 'ns/repo' }));`);
+  const joiner = (prefix) =>
+    child(
+      `const e = at(${J(home)});\n` +
+        `for (let i = 0; i < ${RACE_N}; i += 1) e.putParticipant(${J(raceTask.id)}, ` +
+        `rec('worker:${prefix}' + i, { repo: 'ns/repo' }));`,
+    );
   const joiners = await Promise.all([joiner('a'), joiner('b')]);
   const joined = at(home).readTask(raceTask.id).participants;
   exitedZero(joiners, (i) => ['a', 'b'][i]);
   assert.equal(joined.length, RACE_N * 2 + 1, `participants ${joined.length} of ${RACE_N * 2 + 1}`);
   assert.ok(!existsSync(path.join(store.taskDir(home, raceTask.id), '.lock')), 'lock released');
-  assert.ok(readdirSync(store.taskDir(home, raceTask.id)).every((n) => !n.startsWith('.tmp-')),
-    'no temporary files left');
+  assert.ok(
+    readdirSync(store.taskDir(home, raceTask.id)).every((n) => !n.startsWith('.tmp-')),
+    'no temporary files left',
+  );
 });
 
 // --- atomicity and "the first one wins" -------------------------------
@@ -207,10 +238,12 @@ test('message names are unique on disk, not in process memory', async (t) => {
   engine.putParticipant(NAME_TASK, rec('worker:a'));
   const WRITERS = 6;
   const PER_WRITER = 30;
-  const kids = await racers(WRITERS,
-    `const e = at(${J(atomicHome)});\n`
-    + `for (let k = 0; k < ${PER_WRITER}; k += 1) e.sendSync(${J(NAME_TASK)}, `
-    + "{ from: 'worker-a', to: ['orchestrator'], type: 'status', body: i + '#' + k });");
+  const kids = await racers(
+    WRITERS,
+    `const e = at(${J(atomicHome)});\n` +
+      `for (let k = 0; k < ${PER_WRITER}; k += 1) e.sendSync(${J(NAME_TASK)}, ` +
+      "{ from: 'worker-a', to: ['orchestrator'], type: 'status', body: i + '#' + k });",
+  );
   const { messages: sameFrom } = engine.peek(NAME_TASK, 'orchestrator');
   await t.test('senders under one address — no message is overwritten', () => {
     exitedZero(kids);
@@ -218,8 +251,10 @@ test('message names are unique on disk, not in process memory', async (t) => {
   });
   await t.test('no temporary files left after the name race', () => {
     exitedZero(kids);
-    assert.equal(readdirSync(engine.inboxPath(NAME_TASK, 'orchestrator'))
-      .filter((n) => n.startsWith('.tmp-')).length, 0);
+    assert.equal(
+      readdirSync(engine.inboxPath(NAME_TASK, 'orchestrator')).filter((n) => n.startsWith('.tmp-')).length,
+      0,
+    );
   });
 });
 
@@ -236,11 +271,13 @@ test('parallel senders of the same content do not lose records', async (t) => {
   engine.putParticipant(ART_TASK, rec('worker:a'));
   const artRace = path.join(SB, 'race-artifact.json');
   writeFileSync(artRace, '{"event":"OrderCreated"}\n');
-  const kids = await racers(6,
-    `const e = at(${J(atomicHome)});\n`
-    + `for (let k = 0; k < 5; k += 1) e.sendSync(${J(ART_TASK)}, `
-    + "{ from: 'worker-a', to: ['orchestrator'], type: 'artifact', body: 'a' + i + k, "
-    + `artifact: { path: ${J(artRace)} } });`);
+  const kids = await racers(
+    6,
+    `const e = at(${J(atomicHome)});\n` +
+      `for (let k = 0; k < 5; k += 1) e.sendSync(${J(ART_TASK)}, ` +
+      "{ from: 'worker-a', to: ['orchestrator'], type: 'artifact', body: 'a' + i + k, " +
+      `artifact: { path: ${J(artRace)} } });`,
+  );
   await t.test('parallel senders — as many metadata records as sends', () => {
     exitedZero(kids);
     const { artifacts, broken } = engine.listArtifacts(ART_TASK);
@@ -269,7 +306,9 @@ test('the warden mark is not written over itself', async () => {
   const heldBeat = JSON.parse(readFileSync(heldMark, 'utf8')).beat;
   // The heartbeat carries time: without a pause both writes would land in one
   // millisecond, and there would be nothing to compare.
-  await new Promise((r) => { setTimeout(r, 5); });
+  await new Promise((r) => {
+    setTimeout(r, 5);
+  });
   const beaten = store.beatWarden(atomicHome, MARK_TASK);
   assert.equal(JSON.parse(readFileSync(heldMark, 'utf8')).beat, heldBeat);
   assert.equal(JSON.parse(readFileSync(store.wardenMarkFile(atomicHome, MARK_TASK), 'utf8')).beat, beaten.beat);
@@ -282,7 +321,11 @@ test('exactly one of eight takes the warden place', async () => {
   // lift eight processes: one task would be watched by eight delivery loops,
   // and every message would go to the recipient eight times.
   const CLAIM_TASK = 'nadziratel-t20260829-030400';
-  at(atomicHome).createTask({ id: CLAIM_TASK, title: 'the first one wins the warden seat', owner: rec(store.ORCHESTRATOR) });
+  at(atomicHome).createTask({
+    id: CLAIM_TASK,
+    title: 'the first one wins the warden seat',
+    owner: rec(store.ORCHESTRATOR),
+  });
   // The mark is set on the PARENT pid, not one of its own per child. The
   // place is held by the owner being alive: `liveWarden` asks `pidAlive`, and
   // an exited winner frees it for real. While the children marked themselves,
@@ -295,9 +338,11 @@ test('exactly one of eight takes the warden place', async () => {
   // no longer needed at all — and what is checked is exactly what the title
   // names: the decision under the lock, not the lifetime of a foreign
   // process.
-  const kids = await racers(8,
-    `const r = m.claimWarden(${J(atomicHome)}, ${J(CLAIM_TASK)}, { pid: ${process.pid} });\n`
-    + "console.log(r.busy ? 'busy' : 'mark');");
+  const kids = await racers(
+    8,
+    `const r = m.claimWarden(${J(atomicHome)}, ${J(CLAIM_TASK)}, { pid: ${process.pid} });\n` +
+      "console.log(r.busy ? 'busy' : 'mark');",
+  );
   exitedZero(kids);
   const claims = kids.map((k) => k.out);
   assert.equal(claims.filter((r) => r === 'mark').length, 1, claims.join(', '));
@@ -316,10 +361,16 @@ test('clearing the mark goes under the task lock', async (t) => {
   const clearLock = path.join(store.taskDir(atomicHome, LOCK_TASK), '.lock');
   mkdirSync(clearLock, { recursive: true });
   writeFileSync(path.join(clearLock, 'owner'), `${JSON.stringify({ pid: process.pid, session: null, since: null })}\n`);
-  const releaser = spawn(process.execPath, ['--input-type=module', '-e',
-    'await new Promise((r) => setTimeout(r, 400));\n'
-    + `(await import('node:fs')).rmSync(${J(clearLock)}, { recursive: true, force: true });`],
-  { stdio: ['ignore', 'ignore', 'inherit'] });
+  const releaser = spawn(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      'await new Promise((r) => setTimeout(r, 400));\n' +
+        `(await import('node:fs')).rmSync(${J(clearLock)}, { recursive: true, force: true });`,
+    ],
+    { stdio: ['ignore', 'ignore', 'inherit'] },
+  );
   const clearStart = Date.now();
   const cleared = store.clearWarden(atomicHome, LOCK_TASK);
   const clearMs = Date.now() - clearStart;
@@ -335,7 +386,11 @@ test('clearing the mark goes under the task lock', async (t) => {
   rmSync(store.taskDir(atomicHome, LOCK_TASK), { recursive: true, force: true });
   await t.test('a task wiped from disk — clear stays silent, it does not fail on the lock', () => {
     let threw = false;
-    try { store.clearWarden(atomicHome, LOCK_TASK); } catch { threw = true; }
+    try {
+      store.clearWarden(atomicHome, LOCK_TASK);
+    } catch {
+      threw = true;
+    }
     assert.ok(!threw);
   });
 });

@@ -9,7 +9,15 @@ import { makeServiceTestDirectory } from './service-test-directory.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
-  appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync,
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -43,14 +51,18 @@ const approvalResponseNames = {
   'item/tool/requestUserInput': 'ToolRequestUserInput',
   execCommandApproval: 'ExecCommandApproval',
 };
-const validateApprovalResponse = new Map(Object.entries(approvalResponseNames).map(([method, name]) => [
-  method,
-  codexFixtureAjv.compile(JSON.parse(readFileSync(path.join(codexFixtureDir, `${name}Response.json`), 'utf8'))),
-]));
+const validateApprovalResponse = new Map(
+  Object.entries(approvalResponseNames).map(([method, name]) => [
+    method,
+    codexFixtureAjv.compile(JSON.parse(readFileSync(path.join(codexFixtureDir, `${name}Response.json`), 'utf8'))),
+  ]),
+);
 
 function validateCodexFixture(label, validate, value) {
   if (validate(value)) return;
-  throw new Error(`${label} does not match the codex-cli ${PROVEN_CODEX_VERSION} fixture: ${codexFixtureAjv.errorsText(validate.errors)}`);
+  throw new Error(
+    `${label} does not match the codex-cli ${PROVEN_CODEX_VERSION} fixture: ${codexFixtureAjv.errorsText(validate.errors)}`,
+  );
 }
 
 export const CODEX_HOME_VAR = 'PROMPTOBUS_E2E_CODEX';
@@ -101,11 +113,18 @@ export const HARNESS_VERSION = `codex-cli ${PROVEN_CODEX_VERSION}`;
 //                     does not recreate the tree that was just removed
 export const PROBE_VAR = 'CODEX_STUB_PROBE';
 
-const probesOf = (env = process.env) => new Set(String(env[PROBE_VAR] ?? '').split(',').map((s) => s.trim()).filter(Boolean));
+const probesOf = (env = process.env) =>
+  new Set(
+    String(env[PROBE_VAR] ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
 
 // Verbatim from codex-cli 0.146.0 on a run that then answered everything correctly.
-export const STDERR_NOISE = 'ERROR codex_models_manager::cache: failed to load models cache: '
-  + 'missing field `base_instructions` at line 132 column 5';
+export const STDERR_NOISE =
+  'ERROR codex_models_manager::cache: failed to load models cache: ' +
+  'missing field `base_instructions` at line 132 column 5';
 
 // The limit snapshot `account/rateLimits/read` answers, in the shape measured on
 // codex-cli 0.146.0: the snapshot under `rateLimits`, `resetsAt` in unix SECONDS,
@@ -138,8 +157,16 @@ export function planParticipant(home, address, script) {
 
 export function readTrace(home, address) {
   try {
-    return readFileSync(traceFile(home, address), 'utf8').split('\n').filter(Boolean)
-      .map((l) => { try { return JSON.parse(l); } catch { return { raw: l }; } });
+    return readFileSync(traceFile(home, address), 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => {
+        try {
+          return JSON.parse(l);
+        } catch {
+          return { raw: l };
+        }
+      });
   } catch {
     return [];
   }
@@ -184,13 +211,15 @@ function listThreads(home) {
   } catch {
     return [];
   }
-  return names.map((n) => {
-    try {
-      return JSON.parse(readFileSync(path.join(threadsDir(home), n), 'utf8'));
-    } catch {
-      return null;
-    }
-  }).filter(Boolean);
+  return names
+    .map((n) => {
+      try {
+        return JSON.parse(readFileSync(path.join(threadsDir(home), n), 'utf8'));
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
 }
 
 function newId() {
@@ -239,7 +268,10 @@ export function pidAlive(pid) {
 export async function installHarness({ binDir, env = process.env, scopePgrep = false } = {}) {
   const { stubCommand, withStubPath } = await import('./sandbox.mjs');
   if (scopePgrep) {
-    stubCommand(binDir, 'pgrep', `import { spawnSync } from 'node:child_process';
+    stubCommand(
+      binDir,
+      'pgrep',
+      `import { spawnSync } from 'node:child_process';
 const ps = spawnSync('ps', ['-Ao', 'pid=,command='], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
 if (ps.status !== 0) process.exit(2);
 const ownBinary = ${JSON.stringify(path.join(binDir, 'codex'))};
@@ -248,7 +280,8 @@ const rows = ps.stdout.split('\\n').map(line => line.trim().match(/^(\\d+)\\s+(.
 if (!rows.some(row => Number(row[1]) === process.pid)) process.exit(2);
 const owned = rows.filter(row => row[2].includes(ownBinary) && row[2].includes(pattern));
 if (owned.length) console.log(owned.map(row => row[1]).join('\\n'));
-else process.exitCode = 1;`);
+else process.exitCode = 1;`,
+    );
   }
   const home = mkdtempSync(path.join(os.tmpdir(), 'promptobus-codex-'));
   armCleanup(home);
@@ -261,8 +294,12 @@ else process.exitCode = 1;`);
   for (const dir of ['scripts', 'trace', 'threads', 'state']) {
     mkdirSync(path.join(home, dir), { recursive: true });
   }
-  stubCommand(binDir, 'codex', `import { codexMain } from ${JSON.stringify(path.join(here, 'harness-codex.mjs'))};\n`
-    + 'await codexMain(process.argv.slice(2));\n');
+  stubCommand(
+    binDir,
+    'codex',
+    `import { codexMain } from ${JSON.stringify(path.join(here, 'harness-codex.mjs'))};\n` +
+      'await codexMain(process.argv.slice(2));\n',
+  );
   const restore = withStubPath(binDir);
   const was = env.PROMPTOBUS_CODEX_HOME;
   env[CODEX_HOME_VAR] = home;
@@ -307,7 +344,11 @@ function armCleanup(home) {
           const rec = JSON.parse(readFileSync(path.join(state, f), 'utf8'));
           for (const pid of [rec.holderPid, rec.appPid]) {
             if (pidAlive(pid)) {
-              try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ }
+              try {
+                process.kill(pid, 'SIGKILL');
+              } catch {
+                /* already gone */
+              }
             }
           }
         } catch {
@@ -317,16 +358,27 @@ function armCleanup(home) {
       rmSync(dir, { recursive: true, force: true });
     }
     for (const base of serviceHomes) {
-      const stopped = spawnSync(process.execPath, [path.join(here, 'owned-service-cleanup.mjs'), base], { encoding: 'utf8', timeout: 15000 });
+      const stopped = spawnSync(process.execPath, [path.join(here, 'owned-service-cleanup.mjs'), base], {
+        encoding: 'utf8',
+        timeout: 15000,
+      });
       if (stopped.status !== 0) {
-        process.stderr.write(`owned shared-service cleanup refused: ${stopped.stderr || stopped.error?.message || stopped.status}\n`);
+        process.stderr.write(
+          `owned shared-service cleanup refused: ${stopped.stderr || stopped.error?.message || stopped.status}\n`,
+        );
         process.exitCode = 1;
-      } else { rmSync(base, { recursive: true, force: true }); serviceHomes.delete(base); }
+      } else {
+        rmSync(base, { recursive: true, force: true });
+        serviceHomes.delete(base);
+      }
     }
   };
   process.on('exit', clean);
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-    process.on(sig, () => { clean(); exit0.call(process, 130); });
+    process.on(sig, () => {
+      clean();
+      exit0.call(process, 130);
+    });
   }
 }
 
@@ -402,12 +454,21 @@ async function appServer() {
   process.stdin.once('end', async () => {
     const clients = [...nativeClients.entries()];
     nativeClients.clear();
-    await Promise.all(clients.map(async ([thread, entry]) => {
-      const client = await entry.client;
-      try { await client.close(); } catch (error) {
-        note(home, entry.address, { kind: 'native-mcp-close-failed', thread, status: error.status ?? null, error: error.message });
-      }
-    }));
+    await Promise.all(
+      clients.map(async ([thread, entry]) => {
+        const client = await entry.client;
+        try {
+          await client.close();
+        } catch (error) {
+          note(home, entry.address, {
+            kind: 'native-mcp-close-failed',
+            thread,
+            status: error.status ?? null,
+            error: error.message,
+          });
+        }
+      }),
+    );
   });
   if (probe.has('stderr')) process.stderr.write(`${STDERR_NOISE}\n`);
   // `unref` so the noise is never the reason this process is alive: stdin is.
@@ -473,8 +534,13 @@ async function appServer() {
       // on a reply. The stand does not close stdin either — a closed stream is a
       // different failure and has its own case.
       if (probe.has('hang')) return;
-      reply(id, { userAgent: 'codex-stub', platformOs: process.platform,
-        platformFamily: 'unix', codexHome: process.env.CODEX_HOME ?? home, experimentalApi: true });
+      reply(id, {
+        userAgent: 'codex-stub',
+        platformOs: process.platform,
+        platformFamily: 'unix',
+        codexHome: process.env.CODEX_HOME ?? home,
+        experimentalApi: true,
+      });
       if (process.env[ORPHAN_VAR] === '1') {
         emit({ jsonrpc: '2.0', id: 999001, result: { unexpected: true } });
       }
@@ -482,25 +548,35 @@ async function appServer() {
       if (probe.has('no-notify')) return;
       setTimeout(() => {
         const used = exhausted ? 100 : 12;
-        notify('account/rateLimits/updated', probe.has('flat')
-          ? { usedPercent: used, resetsAt: '2099-01-01T00:00:00Z', planType: 'plus' }
-          : {
-            usedPercent: used,
-            primary: { usedPercent: used, resetsAt: '2099-01-01T00:00:00Z' },
-            planType: 'plus',
-            rateLimitReachedType: exhausted ? 'primary' : null,
-          });
+        notify(
+          'account/rateLimits/updated',
+          probe.has('flat')
+            ? { usedPercent: used, resetsAt: '2099-01-01T00:00:00Z', planType: 'plus' }
+            : {
+                usedPercent: used,
+                primary: { usedPercent: used, resetsAt: '2099-01-01T00:00:00Z' },
+                planType: 'plus',
+                rateLimitReachedType: exhausted ? 'primary' : null,
+              },
+        );
       }, 20);
       return;
     }
     if (method === 'account/read') {
-      reply(id, { account: { type: 'chatgpt', email: 'fixture@example.invalid', planType: 'plus' }, requiresOpenaiAuth: true });
+      reply(id, {
+        account: { type: 'chatgpt', email: 'fixture@example.invalid', planType: 'plus' },
+        requiresOpenaiAuth: true,
+      });
       return;
     }
     if (method === 'account/rateLimits/read') {
       if (probe.has('unsupported')) {
-        fail(id, -32600, 'Invalid request: unknown variant `account/rateLimits/read`, '
-          + 'expected one of `initialize`, `thread/start`, `model/list`');
+        fail(
+          id,
+          -32600,
+          'Invalid request: unknown variant `account/rateLimits/read`, ' +
+            'expected one of `initialize`, `thread/start`, `model/list`',
+        );
         return;
       }
       if (probe.has('unauthenticated')) {
@@ -532,14 +608,16 @@ async function appServer() {
         },
         rateLimitResetCredits: {
           availableCount: STUB_RESET_CREDITS,
-          credits: [{
-            id: 'fixture-reset-credit',
-            resetType: 'codexRateLimits',
-            status: 'available',
-            title: 'Full reset (Weekly + 5 hr)',
-            grantedAt: 1788489076,
-            expiresAt: 1791081076,
-          }],
+          credits: [
+            {
+              id: 'fixture-reset-credit',
+              resetType: 'codexRateLimits',
+              status: 'available',
+              title: 'Full reset (Weekly + 5 hr)',
+              grantedAt: 1788489076,
+              expiresAt: 1791081076,
+            },
+          ],
         },
       });
       return;
@@ -554,14 +632,25 @@ async function appServer() {
         ];
         for (const [root, scope] of roots) {
           let names = [];
-          try { names = readdirSync(root); } catch { continue; }
+          try {
+            names = readdirSync(root);
+          } catch {
+            continue;
+          }
           for (const name of names) {
             const file = path.join(root, name, 'SKILL.md');
             try {
               const text = readFileSync(file, 'utf8');
-              skills.push({ name: text.match(/^name:\s*(.+)$/m)?.[1] ?? name, path: file, scope,
-              description: text.match(/^description:\s*(.+)$/m)?.[1] ?? '', enabled: true });
-            } catch { /* not a skill directory */ }
+              skills.push({
+                name: text.match(/^name:\s*(.+)$/m)?.[1] ?? name,
+                path: file,
+                scope,
+                description: text.match(/^description:\s*(.+)$/m)?.[1] ?? '',
+                enabled: true,
+              });
+            } catch {
+              /* not a skill directory */
+            }
           }
         }
         return { cwd, skills, errors: [] };
@@ -598,11 +687,21 @@ async function appServer() {
           additionalSpeedTiers: ['fast'],
         });
       }
-      reply(id, { data: data.map(row => ({
-        ...row, model: row.id, displayName: row.id, description: 'Fixture model',
-        hidden: row.hidden ?? false, isDefault: row.isDefault ?? false, defaultReasoningEffort: 'medium',
-        supportedReasoningEfforts: row.supportedReasoningEfforts.map(reasoningEffort => ({ reasoningEffort, description: reasoningEffort })),
-      })) });
+      reply(id, {
+        data: data.map((row) => ({
+          ...row,
+          model: row.id,
+          displayName: row.id,
+          description: 'Fixture model',
+          hidden: row.hidden ?? false,
+          isDefault: row.isDefault ?? false,
+          defaultReasoningEffort: 'medium',
+          supportedReasoningEfforts: row.supportedReasoningEfforts.map((reasoningEffort) => ({
+            reasoningEffort,
+            description: reasoningEffort,
+          })),
+        })),
+      });
       return;
     }
     if (method === 'thread/items/list') {
@@ -611,7 +710,11 @@ async function appServer() {
     }
     if (method === 'thread/start') {
       if (probe.has('thread-start-error') || probe.has('thread-start-null')) {
-        note(home, process.env.PROMPTOBUS_ROLE, { kind: 'native-api-refusal', method, response: probe.has('thread-start-error') ? 'error' : 'null' });
+        note(home, process.env.PROMPTOBUS_ROLE, {
+          kind: 'native-api-refusal',
+          method,
+          response: probe.has('thread-start-error') ? 'error' : 'null',
+        });
         if (probe.has('thread-start-error')) fail(id, -32000, 'fixture native thread/start refused');
         else reply(id, { thread: null, id: 'unowned-null-thread-envelope-id' });
         return;
@@ -645,11 +748,13 @@ async function appServer() {
       if (probe.has('profile-effort-mismatch')) response.reasoningEffort = 'xhigh';
       reply(id, response);
       notify('hook/started', {
-        threadId: t.id, turnId: null,
+        threadId: t.id,
+        turnId: null,
         run: { eventName: 'sessionStart', status: 'running', sourcePath: '/hooks.json' },
       });
       notify('hook/completed', {
-        threadId: t.id, turnId: null,
+        threadId: t.id,
+        turnId: null,
         run: { eventName: 'sessionStart', status: 'completed', sourcePath: '/hooks.json' },
       });
       notify('thread/status/changed', { type: 'idle' });
@@ -668,9 +773,13 @@ async function appServer() {
       }
       if (probe.has('thread-resume-held')) {
         note(home, process.env.PROMPTOBUS_ROLE, { kind: 'native-api-held', method, threadId: t.id });
-        const release = path.join(home, 'resume-release', t.id), deadline = Date.now() + 15000;
-        while (!existsSync(release) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
-        if (!existsSync(release)) { fail(id, -32000, 'fixture native resume barrier was not released'); return; }
+        const release = path.join(home, 'resume-release', t.id),
+          deadline = Date.now() + 15000;
+        while (!existsSync(release) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+        if (!existsSync(release)) {
+          fail(id, -32000, 'fixture native resume barrier was not released');
+          return;
+        }
       }
       if (probe.has('thread-resume-wrong-id')) {
         note(home, process.env.PROMPTOBUS_ROLE, { kind: 'native-api-refusal', method, response: 'wrong-id' });
@@ -680,7 +789,10 @@ async function appServer() {
     }
     if (method === 'thread/inject_items') {
       const t = readThread(home, params.threadId);
-      if (!t || !params.items?.length) { fail(id, -32600, 'items must not be empty'); return; }
+      if (!t || !params.items?.length) {
+        fail(id, -32600, 'items must not be empty');
+        return;
+      }
       t.injectedItems = [...(t.injectedItems ?? []), ...params.items];
       t.rollout = true;
       writeThread(home, t);
@@ -709,7 +821,12 @@ async function appServer() {
         reply(id, { thread: protocolThread(t, params.includeTurns === true) });
         return;
       }
-      reply(id, method === 'thread/loaded/list' ? { data: all.map(t => t.id) } : { data: all.map(t => protocolThread(t, false)) });
+      reply(
+        id,
+        method === 'thread/loaded/list'
+          ? { data: all.map((t) => t.id) }
+          : { data: all.map((t) => protocolThread(t, false)) },
+      );
       return;
     }
     if (method === 'turn/start' || method === 'review/start') {
@@ -728,8 +845,10 @@ async function appServer() {
       if (t.busy) {
         t.pending = [...(t.pending ?? []), { turnId, params }];
         writeThread(home, t);
-        reply(id, { turn: protocolTurn({ id: turnId, status: 'inProgress' }),
-          ...(method === 'review/start' ? { reviewThreadId: threadId } : {}) });
+        reply(id, {
+          turn: protocolTurn({ id: turnId, status: 'inProgress' }),
+          ...(method === 'review/start' ? { reviewThreadId: threadId } : {}),
+        });
         return;
       }
       t.busy = true;
@@ -739,8 +858,10 @@ async function appServer() {
       t.firstRpc ??= { method, params };
       t.turns = [...(t.turns ?? []), { id: turnId, items: [{ type: 'userMessage', content: params.input ?? [] }] }];
       writeThread(home, t);
-      reply(id, { turn: protocolTurn({ id: turnId, status: 'inProgress' }),
-          ...(method === 'review/start' ? { reviewThreadId: threadId } : {}) });
+      reply(id, {
+        turn: protocolTurn({ id: turnId, status: 'inProgress' }),
+        ...(method === 'review/start' ? { reviewThreadId: threadId } : {}),
+      });
       setTimeout(() => playTurn(home, t, turnId, params, ask, notify, nativeClients), 40);
       return;
     }
@@ -848,8 +969,11 @@ function mechanismServerKey(configText) {
   }
   for (const [name, cfg] of Object.entries(servers)) {
     const env = cfg?.env;
-    if ((env && typeof env === 'object' && (env.PROMPTOBUS_ROLE || env.PROMPTOBUS_ADDRESS))
-      || (cfg?.url && cfg.bearer_token_env_var === 'PROMPTOBUS_CLIENT_TOKEN')) return name;
+    if (
+      (env && typeof env === 'object' && (env.PROMPTOBUS_ROLE || env.PROMPTOBUS_ADDRESS)) ||
+      (cfg?.url && cfg.bearer_token_env_var === 'PROMPTOBUS_CLIENT_TOKEN')
+    )
+      return name;
   }
   return '';
 }
@@ -865,8 +989,11 @@ function busServer(thread) {
   if (!servers || typeof servers !== 'object') return null;
   for (const cfg of Object.values(servers)) {
     const env = cfg?.env;
-    if ((env && typeof env === 'object' && (env.PROMPTOBUS_ROLE || env.PROMPTOBUS_ADDRESS))
-      || (cfg?.url && cfg.bearer_token_env_var === 'PROMPTOBUS_CLIENT_TOKEN')) return cfg;
+    if (
+      (env && typeof env === 'object' && (env.PROMPTOBUS_ROLE || env.PROMPTOBUS_ADDRESS)) ||
+      (cfg?.url && cfg.bearer_token_env_var === 'PROMPTOBUS_CLIENT_TOKEN')
+    )
+      return cfg;
   }
   return null;
 }
@@ -881,7 +1008,9 @@ async function playTurn(home, started, turnId, params, ask, notify, nativeClient
   const hang = process.env[HANG_FIRST_VAR] === '1';
   const delay = Number(process.env[FIRST_DELAY_VAR]);
   if (Number.isFinite(delay) && delay > 0) {
-    await new Promise((r) => { setTimeout(r, delay); });
+    await new Promise((r) => {
+      setTimeout(r, delay);
+    });
   }
   if (hang) {
     await new Promise(() => {});
@@ -983,8 +1112,14 @@ async function playTurn(home, started, turnId, params, ask, notify, nativeClient
       turnId,
     });
     t.humanApproval = await ask('item/commandExecution/requestApproval', {
-      approvalId: randomUUID(), command: 'true', cwd: t.cwd, kind: 'humanCommand',
-      itemId: randomUUID(), startedAtMs, threadId: t.id, turnId,
+      approvalId: randomUUID(),
+      command: 'true',
+      cwd: t.cwd,
+      kind: 'humanCommand',
+      itemId: randomUUID(),
+      startedAtMs,
+      threadId: t.id,
+      turnId,
     });
     writeThread(home, t);
     await ask('item/permissions/requestApproval', {
@@ -992,10 +1127,12 @@ async function playTurn(home, started, turnId, params, ask, notify, nativeClient
       itemId: randomUUID(),
       permissions: {
         fileSystem: {
-          entries: [{
-            access: 'write',
-            path: { type: 'path', path: path.join(t.cwd, 'approval-extra') },
-          }],
+          entries: [
+            {
+              access: 'write',
+              path: { type: 'path', path: path.join(t.cwd, 'approval-extra') },
+            },
+          ],
           read: [],
           write: [],
         },
@@ -1025,7 +1162,9 @@ async function playTurn(home, started, turnId, params, ask, notify, nativeClient
   }
   if (process.env[CURRENT_TIME_VAR] === '1') {
     const first = await ask('currentTime/read', {});
-    await new Promise((r) => { setTimeout(r, 5); });
+    await new Promise((r) => {
+      setTimeout(r, 5);
+    });
     const second = await ask('currentTime/read', {});
     t.currentTimes = [first?.currentTime, second?.currentTime];
     writeThread(home, t);
@@ -1049,10 +1188,16 @@ async function playTurn(home, started, turnId, params, ask, notify, nativeClient
   }
   if (process.env[ELICIT_OVERLAP_VAR] === '1') {
     const first = ask('mcpServer/elicitation/request', {
-      serverName: 'probe-a', threadId: t.id, mode: 'form', message: 'SECRET-PROMPT-DO-NOT-LOG',
+      serverName: 'probe-a',
+      threadId: t.id,
+      mode: 'form',
+      message: 'SECRET-PROMPT-DO-NOT-LOG',
     });
     ask('mcpServer/elicitation/request', {
-      serverName: 'probe-b', threadId: t.id, mode: 'form', message: 'SECRET-PROMPT-DO-NOT-LOG',
+      serverName: 'probe-b',
+      threadId: t.id,
+      mode: 'form',
+      message: 'SECRET-PROMPT-DO-NOT-LOG',
     });
     await first;
     notify('serverRequest/resolved', { requestId: first.requestId, threadId: t.id });
@@ -1075,16 +1220,17 @@ async function playTurn(home, started, turnId, params, ask, notify, nativeClient
       asked.push(await pending);
       notify('serverRequest/resolved', { requestId: pending.requestId, threadId: t.id });
     }
-    appendFileSync(path.join(process.env.CODEX_HOME, 'config.toml'), `\n[mcp_servers.${ELICIT_TOOL_LATE}]\ncommand = "x"\n`);
+    appendFileSync(
+      path.join(process.env.CODEX_HOME, 'config.toml'),
+      `\n[mcp_servers.${ELICIT_TOOL_LATE}]\ncommand = "x"\n`,
+    );
     const late = ask('mcpServer/elicitation/request', { ...toolCall, serverName: ELICIT_TOOL_LATE, threadId: t.id });
     asked.push(await late);
     notify('serverRequest/resolved', { requestId: late.requestId, threadId: t.id });
     t.toolCallApprovals = asked;
     writeThread(home, t);
   }
-  const input = params.input?.[0]?.text
-    ?? params.target?.instructions
-    ?? '';
+  const input = params.input?.[0]?.text ?? params.target?.instructions ?? '';
   note(home, address, { kind: 'turn-start', turnId, text: String(input).slice(0, 80), sandbox });
   await runScript({ home, address, thread: t, sandbox, nativeClients, turnStartedAt });
   const live = readThread(home, t.id) ?? t;
@@ -1118,7 +1264,7 @@ async function playTurn(home, started, turnId, params, ask, notify, nativeClient
 
 async function awaitRelease(file) {
   const end = performance.now() + 10000;
-  while (!existsSync(file) && performance.now() < end) await new Promise(r => setTimeout(r, 10));
+  while (!existsSync(file) && performance.now() < end) await new Promise((r) => setTimeout(r, 10));
   if (!existsSync(file)) throw new Error(`fixture never released turn: ${file}`);
 }
 
@@ -1145,24 +1291,39 @@ async function runScript({ home, address, thread, sandbox, nativeClients, turnSt
   let bus = null;
   if (cfg && (plan.do ?? []).some((a) => a.tool)) {
     if (cfg.url && process.env.PROMPTOBUS_CLIENT_FILE) {
-      const client = readPrivate(process.env.PROMPTOBUS_CLIENT_FILE), proof = client.lifetime;
-      const expected = readPrivate(proof.record), edge = turnStartedAt + TURN_STARTED_TIMEOUT_MS;
+      const client = readPrivate(process.env.PROMPTOBUS_CLIENT_FILE),
+        proof = client.lifetime;
+      const expected = readPrivate(proof.record),
+        edge = turnStartedAt + TURN_STARTED_TIMEOUT_MS;
       for (;;) {
         const record = readPrivate(proof.record);
-        if (proof.kind !== 'managed' || record.launchId !== proof.launchId || record.ref !== proof.ref
-          || record.threadId !== thread.id || record.home !== expected.home
-          || record.task !== proof.task || record.address !== proof.address) throw new Error('Codex fixture turn changed its owned native generation');
+        if (
+          proof.kind !== 'managed' ||
+          record.launchId !== proof.launchId ||
+          record.ref !== proof.ref ||
+          record.threadId !== thread.id ||
+          record.home !== expected.home ||
+          record.task !== proof.task ||
+          record.address !== proof.address
+        )
+          throw new Error('Codex fixture turn changed its owned native generation');
         // The scripted model follows its own holder notification; authenticated HTTP remains the authority.
         if (record.currentTurnId === thread.turnId && record.busy === true && record.state === 'alive') break;
         const remaining = edge - Date.now();
-        if (remaining <= 0) throw new Error('Codex fixture holder did not acknowledge its own turn within the existing start allowance');
-        await new Promise(resolve => setTimeout(resolve, Math.min(10, remaining)));
+        if (remaining <= 0)
+          throw new Error('Codex fixture holder did not acknowledge its own turn within the existing start allowance');
+        await new Promise((resolve) => setTimeout(resolve, Math.min(10, remaining)));
       }
     }
-    const scope = JSON.stringify([cfg, process.env.CODEX_HOME, process.env.PROMPTOBUS_CLIENT_FILE,
-      cfg.bearer_token_env_var ? process.env[cfg.bearer_token_env_var] : null]);
+    const scope = JSON.stringify([
+      cfg,
+      process.env.CODEX_HOME,
+      process.env.PROMPTOBUS_CLIENT_FILE,
+      cfg.bearer_token_env_var ? process.env[cfg.bearer_token_env_var] : null,
+    ]);
     let entry = nativeClients.get(thread.id);
-    if (entry && entry.scope !== scope) throw new Error('Codex fixture native MCP client changed its exact launch scope');
+    if (entry && entry.scope !== scope)
+      throw new Error('Codex fixture native MCP client changed its exact launch scope');
     if (!entry) {
       entry = { scope, address, client: openBus(cfg, thread.id) };
       nativeClients.set(thread.id, entry);
@@ -1170,23 +1331,39 @@ async function runScript({ home, address, thread, sandbox, nativeClients, turnSt
     bus = await entry.client;
   }
   const actions = plan.do ?? [];
-  const gate = actions.find(action => action.untilDelivered);
-  const delivery = gate && await deliveryBarrier(cfg?.env?.PROMPTOBUS_HOME ?? process.env.PROMPTOBUS_HOME,
-    cfg?.env?.PROMPTOBUS_TASK ?? process.env.PROMPTOBUS_TASK, address, gate.untilDelivered);
+  const gate = actions.find((action) => action.untilDelivered);
+  const delivery =
+    gate &&
+    (await deliveryBarrier(
+      cfg?.env?.PROMPTOBUS_HOME ?? process.env.PROMPTOBUS_HOME,
+      cfg?.env?.PROMPTOBUS_TASK ?? process.env.PROMPTOBUS_TASK,
+      address,
+      gate.untilDelivered,
+    ));
   if (delivery?.ok === false) {
     note(home, address, { kind: 'action-failed', action: gate, error: delivery.note });
     return;
   }
   for (const action of actions) {
-    if (action.untilFile) { await awaitRelease(action.untilFile); continue; }
+    if (action.untilFile) {
+      await awaitRelease(action.untilFile);
+      continue;
+    }
     if (action.untilDelivered) {
       const marked = await delivery.wait();
-      note(home, address, { kind: 'untilDelivered', ms: action.untilDelivered, deliveredAt: marked.deliveredAt, timeout: marked.note });
+      note(home, address, {
+        kind: 'untilDelivered',
+        ms: action.untilDelivered,
+        deliveredAt: marked.deliveredAt,
+        timeout: marked.note,
+      });
       if (!marked.ok) break;
       continue;
     }
     if (action.wait) {
-      await new Promise((r) => { setTimeout(r, action.wait); });
+      await new Promise((r) => {
+        setTimeout(r, action.wait);
+      });
       note(home, address, { kind: 'wait', ms: action.wait });
       continue;
     }
@@ -1203,8 +1380,17 @@ async function runScript({ home, address, thread, sandbox, nativeClients, turnSt
     }
     if (action.commit) {
       spawnSync('git', ['-C', thread.cwd, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', 'add', '-A']);
-      spawnSync('git', ['-C', thread.cwd, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid',
-        'commit', '-m', action.commit.message]);
+      spawnSync('git', [
+        '-C',
+        thread.cwd,
+        '-c',
+        'user.name=e2e',
+        '-c',
+        'user.email=e2e@example.invalid',
+        'commit',
+        '-m',
+        action.commit.message,
+      ]);
       note(home, address, { kind: 'commit' });
       continue;
     }
@@ -1212,7 +1398,12 @@ async function runScript({ home, address, thread, sandbox, nativeClients, turnSt
       try {
         const answer = await bus.rpc('tools/call', { name: action.tool, arguments: action.args ?? {} });
         const text = answer?.result?.content?.map((c) => c.text).join('\n') ?? '';
-        note(home, address, { kind: 'tool', tool: action.tool, isError: !!answer?.result?.isError, text: text.slice(0, 400) });
+        note(home, address, {
+          kind: 'tool',
+          tool: action.tool,
+          isError: !!answer?.result?.isError,
+          text: text.slice(0, 400),
+        });
       } catch (e) {
         note(home, address, { kind: 'action-failed', tool: action.tool, error: e.message });
       }
@@ -1251,38 +1442,77 @@ async function openBus(cfg, nativeId) {
     const rid = (seq += 1);
     const answer = new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error(`no reply to ${method}`)), 30000);
-      pending.set(rid, (m) => { clearTimeout(timer); resolve(m); });
+      pending.set(rid, (m) => {
+        clearTimeout(timer);
+        resolve(m);
+      });
     });
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: rid, method, params })}\n`);
     return answer;
   };
-  await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'codex-stub', version: '1' } });
-  return { rpc, close: () => new Promise((r) => { child.on('close', r); child.stdin.end(); }) };
+  await rpc('initialize', {
+    protocolVersion: '2025-06-18',
+    capabilities: {},
+    clientInfo: { name: 'codex-stub', version: '1' },
+  });
+  return {
+    rpc,
+    close: () =>
+      new Promise((r) => {
+        child.on('close', r);
+        child.stdin.end();
+      }),
+  };
 }
 
 async function openHttpBus(cfg, nativeId) {
   const token = process.env[cfg.bearer_token_env_var];
   if (!token || !nativeId) throw new Error('codex-stub HTTP MCP requires its own bearer and actual thread id');
-  let session = null, sequence = 0;
+  let session = null,
+    sequence = 0;
   const rpc = async (method, params, notify = false) => {
-    const response = await fetch(cfg.url, { method: 'POST', signal: AbortSignal.timeout(30000), headers: {
-      authorization: `Bearer ${token}`, accept: 'application/json, text/event-stream', 'content-type': 'application/json',
-      ...(session ? { 'mcp-session-id': session, 'mcp-protocol-version': '2025-06-18' } : {}),
-    }, body: JSON.stringify({ jsonrpc: '2.0', ...(notify ? {} : { id: ++sequence }), method,
-      params: method === 'tools/call' ? { ...params, _meta: { ...params?._meta, threadId: nativeId } } : params }) });
+    const response = await fetch(cfg.url, {
+      method: 'POST',
+      signal: AbortSignal.timeout(30000),
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: 'application/json, text/event-stream',
+        'content-type': 'application/json',
+        ...(session ? { 'mcp-session-id': session, 'mcp-protocol-version': '2025-06-18' } : {}),
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        ...(notify ? {} : { id: ++sequence }),
+        method,
+        params: method === 'tools/call' ? { ...params, _meta: { ...params?._meta, threadId: nativeId } } : params,
+      }),
+    });
     if (!response.ok) throw new Error(`codex-stub HTTP MCP ${method}: ${response.status} ${await response.text()}`);
     session = response.headers.get('mcp-session-id') ?? session;
     return response.status === 202 ? null : response.json();
   };
-  await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'codex-stub', version: '1' } });
+  await rpc('initialize', {
+    protocolVersion: '2025-06-18',
+    capabilities: {},
+    clientInfo: { name: 'codex-stub', version: '1' },
+  });
   await rpc('notifications/initialized', {}, true);
-  return { rpc, close: async () => {
-    if (!session) return;
-    const response = await fetch(cfg.url, { method: 'DELETE', signal: AbortSignal.timeout(5000), headers: {
-      authorization: `Bearer ${token}`, 'mcp-session-id': session, 'mcp-protocol-version': '2025-06-18',
-    } });
-    if (!response.ok && response.status !== 404 && response.status !== 401) {
-      throw Object.assign(new Error(`codex-stub HTTP MCP close: ${response.status}`), { status: response.status });
-    }
-  } };
+  return {
+    rpc,
+    close: async () => {
+      if (!session) return;
+      const response = await fetch(cfg.url, {
+        method: 'DELETE',
+        signal: AbortSignal.timeout(5000),
+        headers: {
+          authorization: `Bearer ${token}`,
+          'mcp-session-id': session,
+          'mcp-protocol-version': '2025-06-18',
+        },
+      });
+      if (!response.ok && response.status !== 404 && response.status !== 401) {
+        throw Object.assign(new Error(`codex-stub HTTP MCP close: ${response.status}`), { status: response.status });
+      }
+    },
+  };
 }

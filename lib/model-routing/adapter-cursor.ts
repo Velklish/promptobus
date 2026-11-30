@@ -5,9 +5,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { stampAtMs } from './cache.js';
-import {
-  readKeychainSecret, requestJson, spawnAndCapture, verdict,
-} from './adapter-common.js';
+import { readKeychainSecret, requestJson, spawnAndCapture, verdict } from './adapter-common.js';
 
 import type { ProbeRequest } from '../../dist/index.js';
 import type { AvailabilityWindow } from './cache.js';
@@ -15,7 +13,9 @@ import type { AdapterModel, AdapterVerdict, JsonResponse, RoutingAdapter, TokenR
 
 interface CursorDocument {
   autoBucketModels?: unknown;
-  billingCycleStart?: unknown; billingCycleEnd?: unknown; displayMessage?: unknown;
+  billingCycleStart?: unknown;
+  billingCycleEnd?: unknown;
+  displayMessage?: unknown;
   planUsage?: { autoPercentUsed?: unknown; apiPercentUsed?: unknown; limit?: unknown };
   aggregations?: { tier?: unknown; modelIntent?: unknown }[];
   thirdPartyUsageNudge?: { threshold?: unknown; targetModel?: unknown };
@@ -25,7 +25,8 @@ interface CursorDependencies {
   readBackendUrl: () => Promise<string>;
   postJson: (url: string, request: TokenRequest) => Promise<JsonResponse<CursorDocument>>;
 }
-type CommandAnswer = { ok: false; missing?: boolean; timedOut?: boolean }
+type CommandAnswer =
+  | { ok: false; missing?: boolean; timedOut?: boolean }
   | { ok: true; status: number | null; out: string };
 
 /** Subcommands, as they were measured. `status` exits 0 in both the logged-in and the logged-out
@@ -80,7 +81,7 @@ const AUTO_TIER = 2;
 /** The cycle boundaries arrive as epoch milliseconds IN A STRING, which is how Connect carries a
  * 64-bit integer. The UNIT is this adapter's fact; the range check is shared. */
 function epochMs(value: unknown) {
-  const ms = typeof value === 'number' ? value : (/^\d{1,15}$/.test(String(value ?? '')) ? Number(value) : NaN);
+  const ms = typeof value === 'number' ? value : /^\d{1,15}$/.test(String(value ?? '')) ? Number(value) : NaN;
   return Number.isFinite(ms) && ms > 0 ? ms : null;
 }
 
@@ -97,7 +98,11 @@ function percentOf(value: unknown) {
 // [guides/model-routing.md#autopoolmodels--the-inventory-ids-the-auto-pool-covers](../../docs/guides/model-routing.md#autopoolmodels--the-inventory-ids-the-auto-pool-covers)
 export function autoPoolModels(inventory: readonly unknown[] | null | undefined, bucket: unknown, tiered: unknown) {
   const names = Array.isArray(bucket)
-    ? [...new Set((bucket as unknown[]).filter((b) => typeof b === 'string' && b.trim()).map((b) => (b as string).trim()))]
+    ? [
+        ...new Set(
+          (bucket as unknown[]).filter((b) => typeof b === 'string' && b.trim()).map((b) => (b as string).trim()),
+        ),
+      ]
     : [];
   const billed = tiered instanceof Set ? tiered : new Set(Array.isArray(tiered) ? tiered : []);
   if (!names.length && !billed.size) return [];
@@ -127,9 +132,12 @@ export function autoTierModels(events: CursorDocument | null | undefined) {
 
 /** The billing cycle as ADR-005 windows: one length, two pools. `lengthSec` is the cycle the answer
  * states, not thirty days; unreadable boundaries yield no window, since a pace needs a length. */
-export function periodWindows(usage: CursorDocument | null | undefined, inventory: readonly unknown[] | null | undefined, events: CursorDocument | null | undefined, autoModels = autoPoolModels(
-  inventory, usage?.autoBucketModels, autoTierModels(events),
-)) {
+export function periodWindows(
+  usage: CursorDocument | null | undefined,
+  inventory: readonly unknown[] | null | undefined,
+  events: CursorDocument | null | undefined,
+  autoModels = autoPoolModels(inventory, usage?.autoBucketModels, autoTierModels(events)),
+) {
   const start = epochMs(usage?.billingCycleStart);
   const end = epochMs(usage?.billingCycleEnd);
   if (start === null || end === null || end <= start) return [];
@@ -155,7 +163,12 @@ export function periodWindows(usage: CursorDocument | null | undefined, inventor
     // The `api` pool carries no list: it is the complement, and ADR-005 refuses
     // one there rather than letting a second, quieter claim ride along.
     out.push({
-      id: API_WINDOW, kind: 'monthly', lengthSec, usedPercent: apiPercent, resetAt, scope: { pool: 'api' },
+      id: API_WINDOW,
+      kind: 'monthly',
+      lengthSec,
+      usedPercent: apiPercent,
+      resetAt,
+      scope: { pool: 'api' },
     });
   }
   return out;
@@ -175,7 +188,10 @@ export function derivedTier(usage: CursorDocument | null | undefined) {
  * collapsed, 120 characters, and any `@` refused — an address is what the cache never holds. */
 export function sanitizeMessage(text: unknown) {
   if (typeof text !== 'string') return null;
-  const clean = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const clean = text
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (!clean || clean.includes('@')) return null;
   return clean.length > 120 ? `${clean.slice(0, 119)}…` : clean;
 }
@@ -191,9 +207,8 @@ export function nudgeNote(policy: CursorDocument | null | undefined) {
   // nudge with no threshold would warn that the pool is "past 0 %".
   const threshold = nudge?.threshold;
   if (!nudge || typeof threshold !== 'number' || !Number.isFinite(threshold)) return null;
-  const target = typeof nudge.targetModel === 'string' && MODEL_ID.test(nudge.targetModel.trim())
-    ? nudge.targetModel.trim()
-    : null;
+  const target =
+    typeof nudge.targetModel === 'string' && MODEL_ID.test(nudge.targetModel.trim()) ? nudge.targetModel.trim() : null;
   const where = target ? ` and points at ${target}` : '';
   return `Cursor warns that the api pool is past ${threshold} %${where}`;
 }
@@ -228,7 +243,6 @@ async function runOut(cmd: string, args: readonly string[], timeoutMs: number): 
   return { ok: true, status: r.status, out: r.stdout };
 }
 
-
 /** The bearer, or `null` when neither route has one. The answer says WHICH of the two it found,
  * because that decides what a refusal means one floor up. `cursor-refresh-token` is never asked. */
 async function liveToken({ timeoutMs }: { timeoutMs: number }) {
@@ -255,7 +269,10 @@ async function liveBackendUrl() {
  * verdicts; the token appears in one header only, and the response text is parsed and dropped. */
 async function livePostJson(url: string, { token, timeoutMs }: TokenRequest): Promise<JsonResponse<CursorDocument>> {
   return requestJson(url, {
-    method: 'POST', headers: connectHeaders(token), body: '{}', timeoutMs,
+    method: 'POST',
+    headers: connectHeaders(token),
+    body: '{}',
+    timeoutMs,
   }) as Promise<JsonResponse<CursorDocument>>;
 }
 
@@ -295,14 +312,22 @@ export function authState(stdout: unknown) {
 
 /** The verdict for a call that came back with no output, by the way it failed. Three different
  * facts about the machine, and only the last is a timeout. */
-function noAnswer(which: string, answer: Extract<CommandAnswer, { ok: false }>, timeoutMs: number, carry: Partial<AdapterVerdict>) {
+function noAnswer(
+  which: string,
+  answer: Extract<CommandAnswer, { ok: false }>,
+  timeoutMs: number,
+  carry: Partial<AdapterVerdict>,
+) {
   if (answer.missing) {
-    return verdict('unavailable', 'binary_missing',
-      'the Cursor binary the host named could not be started', carry);
+    return verdict('unavailable', 'binary_missing', 'the Cursor binary the host named could not be started', carry);
   }
   if (answer.timedOut) {
-    return verdict('unknown', 'probe_timeout',
-      `cursor ${which} did not answer within the ${timeoutMs} ms left of the preflight budget`, carry);
+    return verdict(
+      'unknown',
+      'probe_timeout',
+      `cursor ${which} did not answer within the ${timeoutMs} ms left of the preflight budget`,
+      carry,
+    );
   }
   return verdict('unknown', 'probe_failed', `cursor ${which} did not start`, carry);
 }
@@ -315,30 +340,29 @@ async function probe({ toolBin: found, timeoutMs }: ProbeRequest, deps: CursorDe
   const deadline = Date.now() + Math.max(0, timeoutMs);
   const left = () => deadline - Date.now();
   if (!found) {
-    return verdict('unknown', 'probe_failed',
-      'the host resolved no Cursor binary, so the account was never asked');
+    return verdict('unknown', 'probe_failed', 'the host resolved no Cursor binary, so the account was never asked');
   }
   if (!found.ok || !found.bin) {
-    return verdict('unavailable', 'binary_missing',
-      'no Cursor binary on this machine — the host resolved none');
+    return verdict('unavailable', 'binary_missing', 'no Cursor binary on this machine — the host resolved none');
   }
   // The version the host read while resolving; nothing is asked for it. Absent means the field is
   // left out, which is what the contract says about a version the probe did not read.
-  const version = typeof found.version === 'string' && found.version.trim()
-    ? found.version.trim()
-    : null;
+  const version = typeof found.version === 'string' && found.version.trim() ? found.version.trim() : null;
   const carry = version ? { version } : {};
 
   const status = await runOut(found.bin, STATUS_ARGS, left());
   if (!status.ok) return noAnswer('status', status, timeoutMs, carry);
   const auth = authState(status.out);
   if (auth === 'out') {
-    return verdict('unavailable', 'not_authenticated',
-      'the Cursor binary is there; this account is not logged in — run cursor-agent login', carry);
+    return verdict(
+      'unavailable',
+      'not_authenticated',
+      'the Cursor binary is there; this account is not logged in — run cursor-agent login',
+      carry,
+    );
   }
   if (auth === 'unreadable') {
-    return verdict('unknown', 'probe_failed',
-      'the status line came back in a shape this adapter does not read', carry);
+    return verdict('unknown', 'probe_failed', 'the status line came back in a shape this adapter does not read', carry);
   }
 
   const listed = await runOut(found.bin, MODELS_ARGS, left());
@@ -347,26 +371,52 @@ async function probe({ toolBin: found, timeoutMs }: ProbeRequest, deps: CursorDe
   if (!models.length) {
     // Logged in with an unreadable inventory is not an account with no models: the listing is ~210
     // rows on any account. An empty inventory would blame the catalog for a parse.
-    return verdict('unknown', 'probe_failed', listed.status === 0
-      ? 'logged in, but the model listing came back in a shape this adapter does not read'
-      : 'logged in, but the model listing refused', carry);
+    return verdict(
+      'unknown',
+      'probe_failed',
+      listed.status === 0
+        ? 'logged in, but the model listing came back in a shape this adapter does not read'
+        : 'logged in, but the model listing refused',
+      carry,
+    );
   }
 
   // Authenticated and the inventory in hand. What the BINARY can say ends here; the limit comes
   // from the dashboard's own call, the account half of this probe (ADR-005).
   const inventory = { models };
   return limitVerdict({
-    deadline, timeoutMs, deps, carry: { ...carry, ...inventory }, inventory: models.map((m) => m.model),
+    deadline,
+    timeoutMs,
+    deps,
+    carry: { ...carry, ...inventory },
+    inventory: models.map((m) => m.model),
   });
 }
 
 /** The second half of the probe: the billing cycle, the two pools, the tier. `inventory` is the ids
  * the binary just printed — the `auto` pool's scope is drawn from it. */
-async function limitVerdict({ deadline, timeoutMs, deps, carry, inventory }: { deadline: number; timeoutMs: number; deps: CursorDependencies; carry: Partial<AdapterVerdict>; inventory: string[] }) {
+async function limitVerdict({
+  deadline,
+  timeoutMs,
+  deps,
+  carry,
+  inventory,
+}: {
+  deadline: number;
+  timeoutMs: number;
+  deps: CursorDependencies;
+  carry: Partial<AdapterVerdict>;
+  inventory: string[];
+}) {
   const left = () => deadline - Date.now();
   const listed = `${inventory.length} models listed`;
-  const unknown = (what: string) => verdict('unknown', 'quota_unknown',
-    `authenticated; ${listed}; ${what}, so the remaining limit stays unknown`, carry);
+  const unknown = (what: string) =>
+    verdict(
+      'unknown',
+      'quota_unknown',
+      `authenticated; ${listed}; ${what}, so the remaining limit stays unknown`,
+      carry,
+    );
 
   if (left() <= 0) return unknown('the preflight budget ran out before the usage call was made');
 
@@ -383,8 +433,12 @@ async function limitVerdict({ deadline, timeoutMs, deps, carry, inventory }: { d
 
   const usage = await deps.postJson(`${backend}/${USAGE_METHOD}`, { token, timeoutMs: left() });
   if (usage.error === 'timeout') {
-    return verdict('unknown', 'probe_timeout',
-      `the usage call did not answer within the ${timeoutMs} ms left of the preflight budget`, carry);
+    return verdict(
+      'unknown',
+      'probe_timeout',
+      `the usage call did not answer within the ${timeoutMs} ms left of the preflight budget`,
+      carry,
+    );
   }
   if (usage.error) return verdict('unknown', 'probe_failed', 'the usage call could not be reached', carry);
   if (usage.status === 401 || usage.status === 403) {
@@ -393,8 +447,12 @@ async function limitVerdict({ deadline, timeoutMs, deps, carry, inventory }: { d
     if (fromEnv) {
       return unknown(`the ${TOKEN_ENV} key was refused by the usage endpoint, and that path is not measured`);
     }
-    return verdict('unavailable', 'not_authenticated',
-      'the stored Cursor token was refused — sign in again with cursor-agent login', carry);
+    return verdict(
+      'unavailable',
+      'not_authenticated',
+      'the stored Cursor token was refused — sign in again with cursor-agent login',
+      carry,
+    );
   }
   if (usage.status !== 200 || !usage.doc) {
     return unknown(`the usage call answered ${usage.status ?? 'nothing'} this adapter cannot read`);
@@ -414,8 +472,12 @@ async function limitVerdict({ deadline, timeoutMs, deps, carry, inventory }: { d
   const withPoolModels = autoModels.length ? { ...tiered, autoPoolModels: autoModels } : tiered;
   const windows = periodWindows(usage.doc, inventory, events, autoModels);
   if (!windows.length) {
-    return verdict('unknown', 'quota_unknown',
-      `authenticated; ${listed}; the usage call named no billing cycle this adapter can place`, withPoolModels);
+    return verdict(
+      'unknown',
+      'quota_unknown',
+      `authenticated; ${listed}; the usage call named no billing cycle this adapter can place`,
+      withPoolModels,
+    );
   }
 
   // The policy call is optional and asked last on purpose: it carries a WARNING and the windows are
@@ -438,9 +500,11 @@ async function limitVerdict({ deadline, timeoutMs, deps, carry, inventory }: { d
     // reads as a contradiction.
     const said = sanitizeMessage(usage.doc.displayMessage);
     const tail = [count, ...(note ? [note] : []), ...(said ? [`the harness says: ${said}`] : [])].join('; ');
-    return verdict('exhausted', 'subscription_exhausted',
-      `both usage pools are spent; ${tail}`,
-      { ...withPoolModels, windows, resetAt: windows[0].resetAt ?? null });
+    return verdict('exhausted', 'subscription_exhausted', `both usage pools are spent; ${tail}`, {
+      ...withPoolModels,
+      windows,
+      resetAt: windows[0].resetAt ?? null,
+    });
   }
   const tail = [count, ...(note ? [note] : [])].join('; ');
   return verdict('available', null, `authenticated; ${listed}; ${tail}`, { ...withPoolModels, windows });

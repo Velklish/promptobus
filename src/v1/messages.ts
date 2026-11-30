@@ -1,7 +1,21 @@
 // Messages: names, order and what a read marks.
 // [reference/04-protocol.md#messages-names-order-and-what-a-read-marks](../../docs/reference/04-protocol.md#messages-names-order-and-what-a-read-marks)
 import {
-  closeSync, constants, existsSync, fstatSync, linkSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync,
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  linkSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,8 +26,18 @@ import { pidAlive } from '../fs/proc.js';
 import { dirFailure, linkFailure } from './artifacts.js';
 import { fail, PromptobusError } from './errors.js';
 import {
-  brokenInboxDir, brokenMessagesDir, historyDir, historyRef, historyRoot, inboxDir, inboxRef, intentFile,
-  intentsDir, messageFile, messagesDir, ownerOfIntent,
+  brokenInboxDir,
+  brokenMessagesDir,
+  historyDir,
+  historyRef,
+  historyRoot,
+  inboxDir,
+  inboxRef,
+  intentFile,
+  intentsDir,
+  messageFile,
+  messagesDir,
+  ownerOfIntent,
 } from './layout.js';
 import { compactStamp, MESSAGE_PROTOCOL_VERSION } from './model.js';
 import type { MessageV1, ParticipantV1, TaskV1 } from './model.js';
@@ -22,9 +46,24 @@ import { validate } from './validate.js';
 
 /** Durable steps the suite can crash after. `mkdir` fires before the directory is created. */
 export type FanoutStep =
-  | 'validate' | 'blob' | 'artifact' | 'intent' | 'canonical' | 'mkdir' | 'ref' | 'close' | 'read'
-  | 'task-read' | 'artifact-read' | 'intent-read' | 'intent-materialize' | 'inbox-read' | 'history-ref'
-  | 'task-link' | 'task-link-publish' | 'order-reserved';
+  | 'validate'
+  | 'blob'
+  | 'artifact'
+  | 'intent'
+  | 'canonical'
+  | 'mkdir'
+  | 'ref'
+  | 'close'
+  | 'read'
+  | 'task-read'
+  | 'artifact-read'
+  | 'intent-read'
+  | 'intent-materialize'
+  | 'inbox-read'
+  | 'history-ref'
+  | 'task-link'
+  | 'task-link-publish'
+  | 'order-reserved';
 
 /** Fault seam. Durable steps fire after the write; reads and `mkdir` fire immediately before
  * their filesystem call. Not supplied in production. */
@@ -88,8 +127,9 @@ function linkOnce(from: string, to: string, fault: FaultHook = NO_FAULT): boolea
 
 /** Whether the recipient has a ref — in the inbox or already in history. */
 function delivered(home: string, task: string, participant: string, message: string): boolean {
-  return existsSync(inboxRef(home, task, participant, message))
-    || existsSync(historyRef(home, task, participant, message));
+  return (
+    existsSync(inboxRef(home, task, participant, message)) || existsSync(historyRef(home, task, participant, message))
+  );
 }
 
 /** Threshold after which an unclosed intent is treated as abandoned.
@@ -100,8 +140,9 @@ export const INTENT_STALE_MS = 30_000;
  * [reference/04-protocol.md#leaseintent--lease-who-is-writing-this-fan-out-right-now](../../docs/reference/04-protocol.md#leaseintent--lease-who-is-writing-this-fan-out-right-now) */
 function leaseIntent(intent: string): void {
   try {
-    writeFileSync(ownerOfIntent(intent),
-      `${JSON.stringify({ pid: process.pid, host: os.hostname() })}\n`, { flag: 'w' });
+    writeFileSync(ownerOfIntent(intent), `${JSON.stringify({ pid: process.pid, host: os.hostname() })}\n`, {
+      flag: 'w',
+    });
   } catch {
     // No lease — recovery will pick the intent up by age, not by owner liveness.
   }
@@ -154,8 +195,12 @@ function materialize(home: string, task: string, message: string, fault: FaultHo
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
     if (existsSync(canonical)) return false;
-    return fail('link-refused', `intent is gone and there is no canon: ${canonical}`,
-      { task, message, target: canonical, errno: 'ENOENT' });
+    return fail('link-refused', `intent is gone and there is no canon: ${canonical}`, {
+      task,
+      message,
+      target: canonical,
+      errno: 'ENOENT',
+    });
   }
 }
 
@@ -168,8 +213,10 @@ export function completeFanout(home: string, task: string, message: MessageV1, f
   for (const [index, recipient] of message.recipients.entries()) {
     // Fresh — those who must be woken: a recipient is counted for the process whose ref landed, or
     // two recoverers would both name it fresh and send two activation events for one message.
-    if (!delivered(home, task, recipient, message.id)
-      && linkOnce(messageFile(home, task, message.id), inboxRef(home, task, recipient, message.id), fault)) {
+    if (
+      !delivered(home, task, recipient, message.id) &&
+      linkOnce(messageFile(home, task, message.id), inboxRef(home, task, recipient, message.id), fault)
+    ) {
       fresh.push(recipient);
     }
     fault('ref', { task, message: message.id, recipient, index });
@@ -191,13 +238,21 @@ export function countInbox(home: string, task: string, participant: string): num
 }
 
 export function inboxIdentity(home: string, task: string, participant: string): { ids: string[]; complete: boolean } {
-  try { return { ids: inboxNames(inboxDir(home, task, participant), true).map(name => name.slice(0, -5)), complete: true }; }
-  catch { return { ids: [], complete: false }; }
+  try {
+    return {
+      ids: inboxNames(inboxDir(home, task, participant), true).map((name) => name.slice(0, -5)),
+      complete: true,
+    };
+  } catch {
+    return { ids: [], complete: false };
+  }
 }
 
 function inboxNames(dir: string, strict = false): string[] {
   try {
-    return readdirSync(dir).filter((n) => n.endsWith('.json') && !n.startsWith('.')).sort();
+    return readdirSync(dir)
+      .filter((n) => n.endsWith('.json') && !n.startsWith('.'))
+      .sort();
   } catch (e) {
     if (strict && (e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
     return [];
@@ -205,7 +260,12 @@ function inboxNames(dir: string, strict = false): string[] {
 }
 
 /** Assemble the activation event for a participant: what sits with them and how to wake them. */
-export function eventFor(home: string, task: string, participant: ParticipantV1, messages: MessageV1[]): ActivationEvent {
+export function eventFor(
+  home: string,
+  task: string,
+  participant: ParticipantV1,
+  messages: MessageV1[],
+): ActivationEvent {
   return {
     kind: 'unread',
     task,
@@ -217,8 +277,16 @@ export function eventFor(home: string, task: string, participant: ParticipantV1,
 }
 
 /** Assemble a canonical message. Validation is on the caller's side, before the first write. */
-export function newMessage(task: string, sender: string, recipients: string[], type: string, body: string,
-  artifact: string | null, now: Date, originTask?: string): MessageV1 {
+export function newMessage(
+  task: string,
+  sender: string,
+  recipients: string[],
+  type: string,
+  body: string,
+  artifact: string | null,
+  now: Date,
+  originTask?: string,
+): MessageV1 {
   return {
     protocolVersion: MESSAGE_PROTOCOL_VERSION,
     id: newRecordId(now),
@@ -234,7 +302,13 @@ export function newMessage(task: string, sender: string, recipients: string[], t
 }
 
 /** Reserve store order under the message-commit lock, then publish the intent. */
-export function commitIntent(home: string, task: string, message: MessageV1, now: Date, fault: FaultHook = NO_FAULT): MessageV1 {
+export function commitIntent(
+  home: string,
+  task: string,
+  message: MessageV1,
+  now: Date,
+  fault: FaultHook = NO_FAULT,
+): MessageV1 {
   return withMessageCommit(home, () => {
     const current = { ...message, id: reserveMessageId(home, now) };
     fault('order-reserved', { task, message: current.id });
@@ -290,9 +364,10 @@ function readRecord(file: string, name: string, attic: string | null): ReadRecor
   }
   if (code) {
     // A future schema stays in place: it is unsupported, not corrupt.
-    const where = code === 'schema-version-unsupported' || attic === null
-      ? { attic: null, failure: null }
-      : isolate(file, attic, name);
+    const where =
+      code === 'schema-version-unsupported' || attic === null
+        ? { attic: null, failure: null }
+        : isolate(file, attic, name);
     return { broken: { name, code, note, ...where } };
   }
   return { message: parsed as MessageV1 };
@@ -300,8 +375,14 @@ function readRecord(file: string, name: string, attic: string | null): ReadRecor
 
 /** Take incoming and move the refs to history. No processing ack and no exactly-once: the mailbox
  * keeps a message until read, and that is all. Order is by file name, which is send order. */
-export function readInbox(home: string, task: string, participant: string, fault: FaultHook = NO_FAULT): {
-  messages: MessageV1[]; broken: BrokenNote[];
+export function readInbox(
+  home: string,
+  task: string,
+  participant: string,
+  fault: FaultHook = NO_FAULT,
+): {
+  messages: MessageV1[];
+  broken: BrokenNote[];
 } {
   const dir = inboxDir(home, task, participant);
   const messages: MessageV1[] = [];
@@ -358,7 +439,8 @@ export function acknowledgedMessage(home: string, task: string, participant: str
   const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.size > 16 * 1024) throw new Error('Acknowledged message exceeds bounded regular-file read');
+    if (!opened.isFile() || opened.size > 16 * 1024)
+      throw new Error('Acknowledged message exceeds bounded regular-file read');
     const bytes = Buffer.alloc(opened.size);
     for (let offset = 0; offset < bytes.length;) {
       const count = readSync(fd, bytes, offset, bytes.length - offset, offset);
@@ -366,13 +448,21 @@ export function acknowledgedMessage(home: string, task: string, participant: str
       offset += count;
     }
     const after = fstatSync(fd);
-    if (after.size !== opened.size || after.ctimeMs !== opened.ctimeMs) throw new Error('Acknowledged message changed during read');
+    if (after.size !== opened.size || after.ctimeMs !== opened.ctimeMs)
+      throw new Error('Acknowledged message changed during read');
     const record: MessageV1 = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-    if (!validate('message', record).ok || record.id !== id || record.task !== task || !record.recipients.includes(participant)) {
+    if (
+      !validate('message', record).ok ||
+      record.id !== id ||
+      record.task !== task ||
+      !record.recipients.includes(participant)
+    ) {
       throw new Error('Acknowledged message missing or mismatched');
     }
     return record;
-  } finally { closeSync(fd); }
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** History query. `all` lifts the limit whole; `before` — a cursor for paged reading. */
@@ -418,7 +508,11 @@ function byKey(a: string, b: string): number {
 
 /** Task history: what was read, old to new, last 50 records by default. Unread is not here — it sits
  * in the mailbox, and fan-out recovery stands on telling delivered from read. */
-export function history(home: string, tasks: string[], { participant, limit = 50, before, all = false, strict = false }: HistoryQuery): HistoryPage {
+export function history(
+  home: string,
+  tasks: string[],
+  { participant, limit = 50, before, all = false, strict = false }: HistoryQuery,
+): HistoryPage {
   const refs: { key: string; task: string; participant: string; file: string }[] = [];
   for (const task of tasks) {
     const root = historyRoot(home, task);
@@ -449,7 +543,13 @@ export function history(home: string, tasks: string[], { participant, limit = 50
     try {
       record = readRecord(ref.file, path.basename(ref.file), null);
     } catch (e) {
-      broken.push({ name: path.basename(ref.file), code: 'schema-invalid', note: (e as Error).message, attic: null, failure: null });
+      broken.push({
+        name: path.basename(ref.file),
+        code: 'schema-invalid',
+        note: (e as Error).message,
+        attic: null,
+        failure: null,
+      });
       continue;
     }
     if ('broken' in record) {
@@ -483,8 +583,16 @@ export interface RecoverFailure {
 
 /** Recover fan-out of one task: walk unclosed intents and write what is missing. Idempotent by
  * construction; a classified refusal for one message does not stop recovery of its neighbours. */
-export function recoverTask(home: string, task: string, meta: TaskV1, fault: FaultHook = NO_FAULT): {
-  repairs: Repair[]; events: ActivationEvent[]; broken: BrokenNote[]; failed: RecoverFailure[];
+export function recoverTask(
+  home: string,
+  task: string,
+  meta: TaskV1,
+  fault: FaultHook = NO_FAULT,
+): {
+  repairs: Repair[];
+  events: ActivationEvent[];
+  broken: BrokenNote[];
+  failed: RecoverFailure[];
 } {
   const repairs: Repair[] = [];
   const events: ActivationEvent[] = [];
@@ -532,14 +640,15 @@ export function recoverTask(home: string, task: string, meta: TaskV1, fault: Fau
     if (code) {
       // A torn intent record is the only corruption a crash inside the commit point produces: the
       // send did not return then, and there was no message for the sender.
-      const where = code === 'schema-version-unsupported'
-        ? { attic: null, failure: null }
-        : withMessageCommit(home, () => {
-          const isolated = isolate(file, brokenMessagesDir(home, task), name);
-          // Quarantine and lease removal cannot disappear between strict snapshot listings.
-          if (isolated.attic) rmSync(ownerOfIntent(file), { force: true });
-          return isolated;
-        });
+      const where =
+        code === 'schema-version-unsupported'
+          ? { attic: null, failure: null }
+          : withMessageCommit(home, () => {
+              const isolated = isolate(file, brokenMessagesDir(home, task), name);
+              // Quarantine and lease removal cannot disappear between strict snapshot listings.
+              if (isolated.attic) rmSync(ownerOfIntent(file), { force: true });
+              return isolated;
+            });
       broken.push({ name, code, note, ...where });
       continue;
     }
@@ -584,21 +693,40 @@ export { messagesDir };
 
 /** Look into the mailbox without touching anything: refs stay and do not go to history. Broken ones
  * are still set aside, or one unreadable record would return to the reader on every visit. */
-export function peekInbox(home: string, task: string, participant: string, fault: FaultHook = NO_FAULT): {
-  messages: MessageV1[]; broken: BrokenNote[];
+export function peekInbox(
+  home: string,
+  task: string,
+  participant: string,
+  fault: FaultHook = NO_FAULT,
+): {
+  messages: MessageV1[];
+  broken: BrokenNote[];
 } {
   return inspectRefs(home, task, participant, fault, 'peek');
 }
 
 /** Validate unread records without consuming or isolating their refs. */
-export function inspectInbox(home: string, task: string, participant: string, fault: FaultHook = NO_FAULT): {
-  messages: MessageV1[]; broken: BrokenNote[];
+export function inspectInbox(
+  home: string,
+  task: string,
+  participant: string,
+  fault: FaultHook = NO_FAULT,
+): {
+  messages: MessageV1[];
+  broken: BrokenNote[];
 } {
   return inspectRefs(home, task, participant, fault, 'inspect');
 }
 
-function inspectRefs(home: string, task: string, participant: string, fault: FaultHook, mode: 'peek' | 'inspect'): {
-  messages: MessageV1[]; broken: BrokenNote[];
+function inspectRefs(
+  home: string,
+  task: string,
+  participant: string,
+  fault: FaultHook,
+  mode: 'peek' | 'inspect',
+): {
+  messages: MessageV1[];
+  broken: BrokenNote[];
 } {
   const dir = inboxDir(home, task, participant);
   const messages: MessageV1[] = [];
@@ -630,8 +758,14 @@ function inspectRefs(home: string, task: string, participant: string, fault: Fau
 
 /** Glance without consuming: no refs moved. A refusal or a record that does not parse is named
  * in `broken` and left in place — setting it aside would vanish into ignored supervisor diagnostics. */
-export function glanceInbox(home: string, task: string, participant: string, fault: FaultHook = NO_FAULT): {
-  messages: MessageV1[]; broken: BrokenNote[];
+export function glanceInbox(
+  home: string,
+  task: string,
+  participant: string,
+  fault: FaultHook = NO_FAULT,
+): {
+  messages: MessageV1[];
+  broken: BrokenNote[];
 } {
   const dir = inboxDir(home, task, participant);
   const messages: MessageV1[] = [];
@@ -654,8 +788,11 @@ export function glanceInbox(home: string, task: string, participant: string, fau
     } catch (e) {
       // Named, not set aside: the consuming read is what isolates it.
       broken.push({
-        name, code: 'schema-invalid', note: `did not parse (${(e as Error).message})`,
-        attic: null, failure: null,
+        name,
+        code: 'schema-invalid',
+        note: `did not parse (${(e as Error).message})`,
+        attic: null,
+        failure: null,
       });
     }
   }
