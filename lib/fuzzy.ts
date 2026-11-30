@@ -3,8 +3,3 @@
 export function normalize(name: unknown) {
   return String(name).trim().toLowerCase().replace(/[.\-_\s]+/g, '-').replace(/^-+|-+$/g, '');
 }
-
-export function tokens(name: unknown) {
-  const n = normalize(name);
-  return n ? n.split('-') : [];
-}

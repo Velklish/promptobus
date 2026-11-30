@@ -188,39 +188,40 @@ try {
         await ensureTaskWarden(host, home, routeTask, options);
         if (!await waitFor(async () => (await workspaceServiceStatus(host, options)).warden.tasks
           .some(row => row.task === routeTask && row.state === 'running'), { timeoutMs: 5000 })) {
+          // oxlint-disable-next-line no-unsafe-finally -- A failed fixture reset prevents the next case from using this state.
           throw new Error('Missing-root fixture watch did not become running');
         }
       }
     }
   }
   const malformedRoutes = [
-    ['foreign parent target', (child, root, route) => { route.metadata.rootTask = unrelated; }],
-    ['missing parent target', (child, root, route) => { delete route.metadata.rootTask; }],
+    ['foreign parent target', (_child, _root, route) => { route.metadata.rootTask = unrelated; }],
+    ['missing parent target', (_child, _root, route) => { delete route.metadata.rootTask; }],
     ['foreign child parent', child => { child.parent = unrelated; }],
-    ['noncanonical route address', (child, root, route) => { route.metadata.address = 'root:foreign'; }],
-    ['noncanonical route id', (child, root, route) => { route.id = 'root-foreign'; }],
-    ['unknown route harness', (child, root, route) => { route.harness = 'opencode'; }],
-    ['managed routing actor', (child, root, route) => { route.mode = 'managed'; }],
-    ['routing actor session', (child, root, route) => { route.sessionRef = 'foreign-session'; }],
-    ['routing actor identity', (child, root, route) => { route.metadata.sessionId = 'foreign-thread'; }],
-    ['routing actor proof claim', (child, root, route) => { route.metadata.nativeStop = {}; }],
+    ['noncanonical route address', (_child, _root, route) => { route.metadata.address = 'root:foreign'; }],
+    ['noncanonical route id', (_child, _root, route) => { route.id = 'root-foreign'; }],
+    ['unknown route harness', (_child, _root, route) => { route.harness = 'opencode'; }],
+    ['managed routing actor', (_child, _root, route) => { route.mode = 'managed'; }],
+    ['routing actor session', (_child, _root, route) => { route.sessionRef = 'foreign-session'; }],
+    ['routing actor identity', (_child, _root, route) => { route.metadata.sessionId = 'foreign-thread'; }],
+    ['routing actor proof claim', (_child, _root, route) => { route.metadata.nativeStop = {}; }],
     ['duplicate root route', child => { child.participants.push(participantRecord('root:duplicate', { rootTask: parent })); }],
-    ['nested parent', (child, root) => { root.parent = unrelated; }],
-    ['BB parent', (child, root) => { root.adapter.bb = { threadId: 'foreign-bb' }; }],
-    ['foreign current parent owner', (child, root) => { participantOf(root, 'orchestrator').metadata.owner = 'foreign-owner'; }],
-    ['wrong parent owner slot', (child, root) => { root.owner = participantOf(root, 'teamlead:lead0').id; }],
-    ['unknown parent Stop', (child, root) => { delete participantOf(root, 'orchestrator').metadata.nativeStop; }],
-    ['pending parent generation', (child, root) => { participantOf(root, 'orchestrator').metadata.nativePendingLaunchId = 'next-launch'; }],
-    ['changed parent generation', (child, root) => { participantOf(root, 'orchestrator').metadata.nativeLaunchId = 'next-launch'; }],
+    ['nested parent', (_child, root) => { root.parent = unrelated; }],
+    ['BB parent', (_child, root) => { root.adapter.bb = { threadId: 'foreign-bb' }; }],
+    ['foreign current parent owner', (_child, root) => { participantOf(root, 'orchestrator').metadata.owner = 'foreign-owner'; }],
+    ['wrong parent owner slot', (_child, root) => { root.owner = participantOf(root, 'teamlead:lead0').id; }],
+    ['unknown parent Stop', (_child, root) => { delete participantOf(root, 'orchestrator').metadata.nativeStop; }],
+    ['pending parent generation', (_child, root) => { participantOf(root, 'orchestrator').metadata.nativePendingLaunchId = 'next-launch'; }],
+    ['changed parent generation', (_child, root) => { participantOf(root, 'orchestrator').metadata.nativeLaunchId = 'next-launch'; }],
     ['changed attached child generation', child => { participantOf(child, 'orchestrator').metadata.nativeLaunchId = 'next-child-launch'; }],
-    ['changed parent lead generation', (child, root) => { participantOf(root, 'teamlead:lead0').metadata.nativeLaunchId = 'next-lead-launch'; }],
-    ['unlaunched parent alias', (child, root) => { const lead = participantOf(root, 'teamlead:lead0'); lead.metadata.nativeUnlaunched = lead.metadata.nativeLaunchId; }],
-    ['missing native parent alias', (child, root) => { const lead = participantOf(root, 'teamlead:lead0'); delete lead.metadata.nativeStop; lead.metadata.nativeUnlaunched = lead.metadata.nativeLaunchId; }],
-    ['foreign parent lead target', (child, root) => { participantOf(root, 'teamlead:lead0').metadata.childTask = children[1]; }],
-    ['duplicate native parent link', (child, root) => { root.participants.push(participantRecord('teamlead:duplicate', {
+    ['changed parent lead generation', (_child, root) => { participantOf(root, 'teamlead:lead0').metadata.nativeLaunchId = 'next-lead-launch'; }],
+    ['unlaunched parent alias', (_child, root) => { const lead = participantOf(root, 'teamlead:lead0'); lead.metadata.nativeUnlaunched = lead.metadata.nativeLaunchId; }],
+    ['missing native parent alias', (_child, root) => { const lead = participantOf(root, 'teamlead:lead0'); delete lead.metadata.nativeStop; lead.metadata.nativeUnlaunched = lead.metadata.nativeLaunchId; }],
+    ['foreign parent lead target', (_child, root) => { participantOf(root, 'teamlead:lead0').metadata.childTask = children[1]; }],
+    ['duplicate native parent link', (_child, root) => { root.participants.push(participantRecord('teamlead:duplicate', {
       ...participantOf(root, 'teamlead:lead0').metadata, childTask: routeTask, harness: 'codex', mode: 'managed',
     })); }],
-    ['wrong attached child owner slot', (child, root, route) => { child.owner = route.id; }],
+    ['wrong attached child owner slot', (child, _root, route) => { child.owner = route.id; }],
   ];
   for (const [name, mutate] of malformedRoutes) {
     const child = structuredClone(routeMeta), root = structuredClone(parentMeta);

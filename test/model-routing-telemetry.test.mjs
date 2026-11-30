@@ -44,7 +44,7 @@ const store = await import(path.join(ROOT, 'lib', 'store.js'));
 const { done } = await import(path.join(ROOT, 'lib', 'done.js'));
 const { models, routingContext, routingMetadata } = await import(path.join(ROOT, 'lib', 'models.js'));
 const { hostOf } = await import(path.join(ROOT, 'lib', 'host.js'));
-const telemetry = await import(path.join(ROOT, 'lib', 'model-routing', 'telemetry.js'));
+const telemetry = await import('../lib/model-routing/telemetry.js');
 const { ROUTED_ROLES } = await import(path.join(ROOT, 'lib', 'model-routing', 'catalog.js'));
 const publicTelemetry = await import(path.join(ROOT, 'dist', 'telemetry.js'));
 

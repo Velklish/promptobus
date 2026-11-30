@@ -1,5 +1,4 @@
 import { realpathSync, rmSync } from 'node:fs';
-import path from 'node:path';
 import { check, skip } from './check.mjs';
 import { makeServiceTestDirectory } from './service-test-directory.mjs';
 import { makeSandbox, writeHostConfig } from './sandbox.mjs';

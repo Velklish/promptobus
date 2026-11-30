@@ -9,7 +9,7 @@ const root = realpathSync(process.cwd());
 const links = ['README.md', 'docs/guides/install.md', 'skills/orchestrate/SKILL.md'];
 const metadata = ['package.json', 'package-lock.json', 'CHANGELOG.md', 'docs/reference/01-overview.md', ...links];
 const commands = [['npm', 'run', 'build'], ['npm', 'test'], ['npx', '--no-install', 'backslop', 'lint'],
-  ['npm', 'run', 'audit'], ['npm', 'run', 'pins'], ['npm', 'run', 'codex-schema']];
+  ['npm', 'run', 'audit'], ['npm', 'run', 'pins'], ['npm', 'run', 'codex-schema'], ['npm', 'run', 'lint']];
 const preflightArgv = (executable) => [executable, 'scripts/integration-preflight.mjs'];
 const blob = /https:\/\/github\.com\/Velklish\/promptobus\/blob\/v\d+\.\d+\.\d+\//g;
 const install = /github:Velklish\/promptobus#v\d+\.\d+\.\d+/g;
@@ -31,7 +31,8 @@ const source = () => ({ commit: git('rev-parse', 'HEAD'), tree: git('rev-parse',
 const clean = () => requireThat(!git('status', '--porcelain', '--untracked-files=all'), 'Release requires a clean committed tree');
 const repository = 'Velklish/promptobus';
 const remote = `https://github.com/${repository}.git`;
-const requiredSteps = ['Install and check tmux', 'Install dependencies', 'Install ast-grep', 'Build', 'Test',
+const requiredSteps = ['Install and check tmux', 'Install dependencies', 'Install ast-grep', 'Build',
+  'Install BB integration dependencies', 'Check source quality', 'Test',
   'Publicity audit', 'Pin gate', 'backslop init', 'backslop lint'];
 
 export function checkMetadata(version, date, readMetadata = read) {
@@ -409,6 +410,7 @@ function smoke(file) {
   save(file, receipt);
   const out = openSync(attempt.stdout, 'wx', 0o600);
   const err = openSync(attempt.stderr, 'wx', 0o600);
+  let failure;
   try {
     const result = launch('npm', ['install', '--prefix', temporary, '--no-audit', '--no-fund',
       `git+${remote}#v${receipt.version}`], { cwd: temporary, stdio: ['ignore', out, err], timeout: 0 });
@@ -431,7 +433,7 @@ function smoke(file) {
   } catch (error) {
     attempt.status = 'failed';
     attempt.reason = error.message;
-    throw error;
+    failure = error;
   } finally {
     closeSync(out);
     closeSync(err);
@@ -439,9 +441,10 @@ function smoke(file) {
     try { checkRef(); } catch (error) {
       attempt.status = 'failed';
       attempt.reason = error.message;
-      throw error;
+      failure = error;
     } finally { save(file, receipt); }
   }
+  if (attempt.status === 'failed') throw failure;
   console.log(`Installed public v${receipt.version} at ${receipt.source.commit}; immutable tag preserved`);
   return 0;
 }

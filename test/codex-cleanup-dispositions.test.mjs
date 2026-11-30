@@ -127,7 +127,7 @@ try {
     launched.push({ ...f, env });
     await codexDriver.spawn(plan, { tool: { bin: path.join(root, 'bin', 'codex') }, host, home, task: f.task, address,
       ref: f.ref, role: 'worker', cwd: root, env,
-      persist: (id, state, full) => persistNativeParticipant(home, f.task, f.reserved,
+      persist: (_id, state, full) => persistNativeParticipant(home, f.task, f.reserved,
         { sessionId: full, sessionRecord: sessionFile(f.ref), sessionState: state }) });
     const readyDeadline = Date.now() + 15000;
     const native = await waitFor(() => {
@@ -175,11 +175,15 @@ try {
       process.kill(native.nativeAdmission.process.pid, 'SIGTERM');
     }
     if (!await waitFor(() => !holderAlive(f.ref, f.env) && !pidAlive(readSession(f.ref, f.env)?.appPid), { timeoutMs: 10000 })) {
+      // oxlint-disable-next-line no-unsafe-finally -- Unknown process lifetime keeps the fixture files intact.
       throw new Error(`Owned fixture cleanup remains unknown: ${f.ref}`);
     }
     // The private registry and home belong only to this fixture. Explicit teardown after
     // assertions does not turn abandonment or PID disappearance into a native Stop.
-    if (readSession(f.ref, f.env)?.launchId !== f.reserved.metadata.nativeLaunchId) throw new Error('Fixture generation changed before teardown');
+    if (readSession(f.ref, f.env)?.launchId !== f.reserved.metadata.nativeLaunchId) {
+      // oxlint-disable-next-line no-unsafe-finally -- A changed generation must stop teardown before touching its files.
+      throw new Error('Fixture generation changed before teardown');
+    }
     dropSession(f.ref, f.env);
   }
   for (const f of fixtures) if (!existsSync(sessionFile(f.ref))) removeParticipantHome(f.nativeHome);

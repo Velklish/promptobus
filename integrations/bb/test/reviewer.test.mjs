@@ -66,7 +66,7 @@ test('reviewer bridge correlates final text with its BB turn', async () => {
 
 test('reviewer bridge reserves an opening session and cancels it on close', async () => {
   let signal;
-  const h = harness(options => { signal = options.signal; return new Promise((resolve, reject) => {
+  const h = harness(options => { signal = options.signal; return new Promise((_resolve, reject) => {
     signal.addEventListener('abort', () => reject(new Error('cancelled')), { once: true });
   }); });
   h.bridge.handleLine(JSON.stringify({ jsonrpc: '2.0', id: 'pending', method: 'thread/start', params: start }));

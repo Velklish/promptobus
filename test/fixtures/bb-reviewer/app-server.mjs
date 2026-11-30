@@ -24,7 +24,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (message.method === 'initialize') reply(message.id, { codexHome: control === 'home' ? '/' : process.env.CODEX_HOME,
     userAgent: `promptobus_bb_reviewer/${process.env.PB_TEST_CODEX_VERSION ?? '0.162.0-alpha.17.2'} fixture` });
   else if (message.method === 'config/read') reply(message.id, { config: {
-    features: Object.fromEntries(process.argv.filter((arg, i) => process.argv[i - 1] === '--disable').map(name => [name, control === 'feature' && name === 'apps'])),
+    features: Object.fromEntries(process.argv.filter((_arg, i) => process.argv[i - 1] === '--disable').map(name => [name, control === 'feature' && name === 'apps'])),
     web_search: process.argv.includes('web_search="disabled"') ? 'disabled' : null,
     mcp_servers: process.env.PB_TEST_MCP ? { canonical: { command: 'untrusted' } } : {},
   } });

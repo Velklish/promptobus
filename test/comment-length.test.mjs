@@ -74,9 +74,9 @@ test('the walk includes the authored scripts', () => {
 test('the pending list only ever shrinks', () => {
   // Ceilings as literals, lowered BY HAND as debt is paid: without them a new run plus its id
   // in the fixture passes every other check here, and raising one is an edit review can see.
-  assert.ok(PENDING.size <= 10, `the pending list names ${PENDING.size} files, and the ceiling is 10`);
+  assert.ok(PENDING.size <= 9, `the pending list names ${PENDING.size} files, and the ceiling is 9`);
   const ids = [...PENDING.values()].flat().length;
-  assert.ok(ids <= 162, `the pending list owes ${ids} runs, and the ceiling is 162`);
+  assert.ok(ids <= 161, `the pending list owes ${ids} runs, and the ceiling is 161`);
 });
 
 /** The walk, with a count of what it actually read and judged beside its three verdict lists. */
@@ -109,7 +109,7 @@ test('the walk says how much it read, because an empty one gives the same green 
   // Measured before this floor existed: emptying the walk outright left 11 of 11 verdicts green,
   // since every list it fills is asserted EMPTY and an empty walk fills them all with nothing.
   assert.equal(walk.judged, tracked.length, `the walk judged ${walk.judged} of ${tracked.length} tracked files`);
-  assert.equal(walk.seen, 162, `the walk saw ${walk.seen} long runs, and the tree is known to carry 162`);
+  assert.equal(walk.seen, 161, `the walk saw ${walk.seen} long runs, and the tree is known to carry 161`);
 });
 
 test('the walk refuses each of the four shapes it exists to catch', () => {

@@ -78,7 +78,7 @@ for (const [role, file, planner, oldCitation] of [
   const body = read(`lib/${file}.ts`).split(`export async function ${planner}(`)[1]?.split('\nexport ', 1)[0] ?? '';
   check(`docs: ${role} install-root citation identifies the planner that supplies launch cwd`,
     /const root = canonicalPath\(host\.workspaceRoot\(\)\)/.test(body)
-    && /driver\.prepare!\(\{[\s\S]*?cwd: root, root,/.test(body)
+    && /driver\.prepare!\(\{[\s\S]*?cwd: root,\s*root,/.test(body)
     && launchDocs.every(doc => has(read(doc), `[\`${planner}\`](../../lib/${file}.ts)`)
       && has(read(doc), 'both pass the canonical `host.workspaceRoot()` as the launch `cwd`')
       && !has(read(doc), oldCitation)));

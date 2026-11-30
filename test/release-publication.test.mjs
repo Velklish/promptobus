@@ -73,11 +73,11 @@ function fixture({ viaNpm = false } = {}) {
 function prepare({ root, bare, put, git, command, state }) {
   put('package.json', JSON.stringify({ name: 'promptobus', type: 'module', version: '1.0.0',
     scripts: { release: 'node scripts/release.mjs', prepare: 'node build.cjs', build: 'node build.cjs',
-      test: 'node build.cjs', audit: 'node build.cjs', pins: 'node build.cjs', 'codex-schema': 'node build.cjs' },
+      test: 'node build.cjs', audit: 'node build.cjs', pins: 'node build.cjs', 'codex-schema': 'node build.cjs', lint: 'node build.cjs' },
     bin: { promptobus: 'bin/promptobus.js' }, files: ['bin', 'build.cjs'] }, null, 2) + '\n');
   put('package-lock.json', JSON.stringify({ version: '1.0.0', lockfileVersion: 3, packages: { '': { version: '1.0.0' } } }, null, 2) + '\n');
   put('backslop.json', JSON.stringify({ gates: ['npm test', 'npx --no-install backslop lint',
-    'npm run audit', 'npm run pins', 'npm run codex-schema'] }));
+    'npm run audit', 'npm run pins', 'npm run codex-schema', 'npm run lint'] }));
   put('CHANGELOG.md', '## [Unreleased]\n\n- New behavior.\n\n## [1.0.0] — 2026-01-01\n');
   put('docs/reference/01-overview.md', 'Version in `package.json` is `1.0.0`.\n');
   for (const name of ['README.md', 'docs/guides/install.md', 'skills/orchestrate/SKILL.md']) {
@@ -105,7 +105,7 @@ const ci = { id:123,workflow_id:7,path:'.github/workflows/ci.yml',name:'ci',
   repository:{full_name:'Velklish/promptobus'},head_repository:{full_name:'Velklish/promptobus'},
   event:'push',head_branch:'main',head_sha:head,status:'completed',conclusion:'success',run_attempt:1,
   html_url:'https://github.com/Velklish/promptobus/actions/runs/123',...state.run };
-const steps = ['Install and check tmux','Install dependencies','Install ast-grep','Build','Test',
+const steps = ['Install and check tmux','Install dependencies','Install ast-grep','Build','Install BB integration dependencies','Check source quality','Test',
   'Publicity audit','Pin gate','backslop init','backslop lint']
   .map(name=>({name,status:'completed',conclusion:name===state.badStep ? state.stepConclusion : 'success'}));
 const job = {id:456,name:'Node 26 / ubuntu-latest',head_sha:head,run_id:123,status:'completed',conclusion:'success',
@@ -281,7 +281,7 @@ test('CI run and Linux job matrices reject invalid publication proof', () => {
     assert.throws(() => run(patch), /Linux CI repository\/workflow\/main candidate SHA mismatch/, JSON.stringify(patch));
   }
   assert.throws(() => run({}, {state:'disabled_manually'}), /Linux CI repository\/workflow\/main candidate SHA mismatch/);
-  const steps = ['Install and check tmux','Install dependencies','Install ast-grep','Build','Test',
+  const steps = ['Install and check tmux','Install dependencies','Install ast-grep','Build','Install BB integration dependencies','Check source quality','Test',
     'Publicity audit','Pin gate','backslop init','backslop lint'].map(name => ({ name, status: 'completed', conclusion: 'success' }));
   const job = { id: 456, name: 'Node 26 / ubuntu-latest', head_sha: commit, run_id: 123,
     status: 'completed', conclusion: 'success', labels: ['ubuntu-latest'], steps };
@@ -522,7 +522,7 @@ test('release guide and workflow retain main/PR coverage and qualify once before
   assert.doesNotMatch(workflow, /\btags:|workflow_dispatch:|gh run list|if:.*success/);
   assert.match(workflow, /- name: Test\n\s+env:\n\s+TMPDIR: [^\n]+\n\s+run: npm test\n/);
   assert.equal([...workflow.matchAll(/^\s+run: npm test$/gm)].length, 1);
-  for(const command of ['npm run build','npm test','npm run audit','npm run pins',
+  for(const command of ['npm run build','npm run lint','npm test','npm run audit','npm run pins',
     'npx --no-install backslop init --hooks claude','npx --no-install backslop lint']) assert.ok(workflow.includes(command));
   const guide = read(path.join(repo,'docs/guides/releasing.md'));
   for(const text of ['git push origin HEAD:main','npm run release -- publish --receipt', '--run',

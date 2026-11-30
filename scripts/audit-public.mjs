@@ -96,7 +96,7 @@ const FORBIDDEN = [
 // The organization's identity is read in every tracked text file and packed entry alike:
 // tests, docs, the changelog and tracker records answer to it as runtime does, and no path is exempt.
 const ORGANIZATION = [
-  ['organization brand', (name, text) => [BRAND_WORD, BRAND_CAMEL, BRAND_SNAKE].some((re) => re.test(text))],
+  ['organization brand', (_name, text) => [BRAND_WORD, BRAND_CAMEL, BRAND_SNAKE].some((re) => re.test(text))],
   ['organization namespace', new RegExp(['\\bloads', '[_-]search\\b'].join(''), 'iu')],
   ['organization service', ['cargos', '-api'].join('')],
   ['organization forge group', ['agent', '-workspace'].join('')],

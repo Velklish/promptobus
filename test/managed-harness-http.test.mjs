@@ -144,7 +144,7 @@ const futureTask = 'future-owner-t20261101-000001', futureRef = 'Future OpenCode
 let futureFile = null;
 const futureEvents = [];
 let futurePid = null, futureLaunch, futureError;
-globalThis.fetch = async (url, options) => {
+globalThis.fetch = async (url, _options) => {
   const record = JSON.parse(readFileSync(futureFile, 'utf8'));
   futurePid = record.holderPid;
   if (new URL(url).pathname.endsWith('/prompt')) {
@@ -177,7 +177,7 @@ try {
         revoke: async () => { futureEvents.push('revoke'); },
       },
     }, futureTask, 'orchestrator', futureRef), { tool: { bin: process.execPath }, host, home, task: futureTask, address: 'orchestrator', ref: futureRef, role: 'teamlead',
-      persist: (id, state, full) => {
+      persist: (id, _state, full) => {
         futureEvents.push('persist');
         createTask(home, { id: futureTask, title: 'actual native owner', owner: id });
         upsertParticipant(home, futureTask, participantRecord('orchestrator', {
@@ -200,8 +200,8 @@ try {
   for (const service of services) await service.revoke();
   await serviceControl(paths, { operation: 'stop', runtime: runtimeIdentity(host) });
   await serviceRun; rmSync(serviceHome, { recursive: true, force: true });
-  if (serviceError) throw serviceError;
 }
+if (serviceError) throw serviceError;
 
 const originalFailure = new Error('native API launch failed after confirmation');
 const revokeFailure = new Error('private owner control is unavailable');
@@ -297,7 +297,7 @@ check(': successful revocation precedes native record cleanup and preserves the 
 const asyncRecord = path.join(scratch, 'async-failed-cleanup.json');
 writeFileSync(asyncRecord, JSON.stringify({ ref: 'owned-async-failure', sessionId: 'actual-native-id' }));
 let rejectCleanup;
-const asynchronousCleanup = new Promise((resolve, reject) => { rejectCleanup = reject; });
+const asynchronousCleanup = new Promise((_resolve, reject) => { rejectCleanup = reject; });
 asynchronousCleanup.catch(() => {});
 let asyncFailure, asyncRevokes = 0;
 const asyncPlan = { argv: [], files: [], sessionRecord: asyncRecord, service: { revoke: async () => { asyncRevokes += 1; } } };

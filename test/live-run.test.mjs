@@ -410,7 +410,10 @@ process.stdout.write('ready\\n');
     parent.kill('SIGKILL');
     if (descendant && processTable().some((p) => p.pid === descendant.pid && p.birth === descendant.birth)) process.kill(descendant.pid, 'SIGKILL');
     const dead = await waitFor(() => (!descendant || !samePid(descendant.pid)) && (parent.exitCode !== null || parent.signalCode !== null), { timeoutMs: 10_000 });
-    if (!dead) throw new Error('stop fixture process death unconfirmed');
+    if (!dead) {
+      // oxlint-disable-next-line no-unsafe-finally -- A fixture with live descendants must fail teardown.
+      throw new Error('stop fixture process death unconfirmed');
+    }
   }
 }
 

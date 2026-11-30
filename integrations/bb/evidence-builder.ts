@@ -15,11 +15,9 @@ export const evidencePreparationSchema = z.object({
   support: z.object({ index: absolute, required: z.array(z.object({ id: z.string().min(1), reason: z.string().min(1) }).strict()),
     originals: z.array(absolute) }).strict().optional(),
 }).strict();
-export type EvidencePreparation = z.infer<typeof evidencePreparationSchema>;
 export const uploadResultSchema = z.object({ parts: z.array(z.object({ id: z.string().min(1), filename: z.string().endsWith('.txt'),
   size: z.number().int().min(0).max(900_000), sha256: z.string().regex(/^[a-f0-9]{64}$/), sender: z.string().min(1),
 }).passthrough()).min(1), bytes: z.number().int().min(0).max(64 * 1024 * 1024), sha256: z.string().regex(/^[a-f0-9]{64}$/) }).strict();
-export type EvidenceUploadResult = z.infer<typeof uploadResultSchema>;
 type Originals = { readOriginal: (file: string) => Promise<string> };
 
 export async function currentEvidenceFiles(input: unknown, io: Originals) {

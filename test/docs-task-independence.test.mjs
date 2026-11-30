@@ -173,7 +173,7 @@ const artifacts = [...texts.entries()].flatMap(([file, text]) => {
   return hits.map((name) => ({ file, line: 0, name }));
 });
 
-const show = (rows, extra = (row) => '') => rows
+const show = (rows, extra = (_row) => '') => rows
   .map((row) => `${row.file}:${row.line}${extra(row)}`)
   .join('; ');
 

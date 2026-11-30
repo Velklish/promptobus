@@ -297,7 +297,10 @@ export async function underLease<T>(root: string, me: LeaseParty, fn: (lock?: st
       await new Promise((resolve) => { setTimeout(resolve, retryMs); });
     }
   } catch (error) { failed = true; throw error; } finally {
-    try { rmSync(waiterFile, { force: true }); } catch (error) { if (!failed) throw error; }
+    try { rmSync(waiterFile, { force: true }); } catch (error) {
+      // oxlint-disable-next-line no-unsafe-finally -- Fail a successful lease if cleanup failed. Keep any original error.
+      if (!failed) throw error;
+    }
   }
 }
 

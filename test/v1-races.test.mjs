@@ -902,7 +902,7 @@ test('asynchronous holders of one lock path queue inside the process', async () 
   mkdirSync(path.dirname(lock), { recursive: true });
   const words = {
     onMissing: () => new Error('missing'),
-    onBusy: (h, ms) => new Error(`busy ${ms}`),
+    onBusy: (_h, ms) => new Error(`busy ${ms}`),
   };
   const order = [];
   const hold = (who) => withDirLockAsync(lock, async () => {

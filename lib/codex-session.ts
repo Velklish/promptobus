@@ -1654,7 +1654,7 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
     receipts.append('stop/requested', { threadId: state.threadId, deadlineAt: deadline });
     if (appClose !== null) return unresolved('app-server already closed before this Stop request; no fresh confirmation issued');
     let requestsSettled = false;
-    turnRequests.then(() => { requestsSettled = true; });
+    void turnRequests.then(() => { requestsSettled = true; });
     if (!await waitUntil(() => requestsSettled || !!receipts.snapshot().error))
       return unresolved('in-flight turn request did not settle before the Stop deadline');
     if (receipts.snapshot().error) {

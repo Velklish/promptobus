@@ -254,6 +254,7 @@ export async function runTaskWarden({ home, task, host, session, signal, registr
   let watcher: ReturnType<typeof watchInboxes> | null = null;
   let why: string | null = null;
   let failed = false, failure: unknown;
+  const cleanupErrors: unknown[] = [];
   try {
     ok(`warden of task ${task}: pid ${process.pid} · CLI ${cli}`);
     logWarden(home, task, `warden started · pid ${process.pid} · CLI ${cli}`);
@@ -314,14 +315,13 @@ export async function runTaskWarden({ home, task, host, session, signal, registr
     why = `warden task failed: ${error instanceof Error ? error.message : String(error)}`;
     failed = true; failure = error;
   } finally {
-    const cleanupErrors: unknown[] = [];
     try { await watcher?.close(); } catch (error) { cleanupErrors.push(error); }
     try { if (why) writeWardenExit(home, task, { reason: why, at: new Date().toISOString() }); }
     catch (error) { cleanupErrors.push(error); }
     try { clearWarden(home, task, process.pid, { session }); } catch (error) { cleanupErrors.push(error); }
     if (readWardenMark(home, task)?.pid === process.pid) cleanupErrors.push(new Error(`Task ${task} retained its own warden seat`));
-    if (cleanupErrors.length) throw new AggregateError([...(failed ? [failure] : []), ...cleanupErrors], `Task ${task} warden cleanup failed`);
   }
+  if (cleanupErrors.length) throw new AggregateError([...(failed ? [failure] : []), ...cleanupErrors], `Task ${task} warden cleanup failed`);
   if (failed) throw failure;
   logWarden(home, task, `warden exited · ${why}`);
   info(`warden of task ${task} exited: ${why}`);

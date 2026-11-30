@@ -335,7 +335,10 @@ try {
     const deadline = Date.now() + 5000;
     let status = await serviceControl(paths, { operation: 'status', runtime: runtimeIdentity(host) });
     while (status.warden.observations > 0) {
-      if (Date.now() >= deadline) throw new Error('Owned admission observations did not drain');
+      if (Date.now() >= deadline) {
+        // oxlint-disable-next-line no-unsafe-finally -- Refuse to stop the service while owned observations are in flight.
+        throw new Error('Owned admission observations did not drain');
+      }
       await new Promise(resolve => setTimeout(resolve, 10));
       status = await serviceControl(paths, { operation: 'status', runtime: runtimeIdentity(host) });
     }

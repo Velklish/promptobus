@@ -35,7 +35,6 @@ const MODELS_ARGS = ['models'];
 
 /** ANSI colour. `models` wraps every id and display name in escapes and `status` colours its tick;
  * a parse that did not strip these would see no line it recognises. */
-// eslint-disable-next-line no-control-regex
 const ANSI = /\x1B\[[0-9;]*[A-Za-z]/g;
 
 /** The logged-in line, and the trap under it: "not logged in" CONTAINS "logged in", so a single
@@ -176,7 +175,6 @@ export function derivedTier(usage: CursorDocument | null | undefined) {
  * collapsed, 120 characters, and any `@` refused — an address is what the cache never holds. */
 export function sanitizeMessage(text: unknown) {
   if (typeof text !== 'string') return null;
-  // eslint-disable-next-line no-control-regex
   const clean = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
   if (!clean || clean.includes('@')) return null;
   return clean.length > 120 ? `${clean.slice(0, 119)}…` : clean;
@@ -430,7 +428,7 @@ async function limitVerdict({ deadline, timeoutMs, deps, carry, inventory }: { d
 
   // The HARNESS is exhausted only when BOTH pools were read and both are spent: one spent pool
   // leaves the other running, and a list of one window is no evidence about the one missing.
-  const spentPool = (id: string) => windows.find((w) => w.id === id)?.usedPercent! >= 100;
+  const spentPool = (id: string) => (windows.find((w) => w.id === id)?.usedPercent ?? 0) >= 100;
   const bothRead = windows.length === 2;
   const spent = bothRead && spentPool(AUTO_WINDOW) && spentPool(API_WINDOW);
 

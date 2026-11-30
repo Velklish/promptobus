@@ -9,7 +9,7 @@ import { checkMetadata } from '../scripts/release.mjs';
 import { makeSandbox, stubCommand } from './sandbox.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const gates = ['npm test', 'npx --no-install backslop lint', 'npm run audit', 'npm run pins', 'npm run codex-schema'];
+const gates = ['npm test', 'npx --no-install backslop lint', 'npm run audit', 'npm run pins', 'npm run codex-schema', 'npm run lint'];
 const metadata = ['package.json', 'package-lock.json', 'CHANGELOG.md', 'docs/reference/01-overview.md',
   'README.md', 'docs/guides/install.md', 'skills/orchestrate/SKILL.md'];
 const read = (file) => readFileSync(file, 'utf8');
@@ -23,7 +23,7 @@ function fixture({ viaNpm = false } = {}) {
     writeFileSync(path.join(root, name), text);
   };
   put('package.json', JSON.stringify({ name: 'release-fixture', type: 'module', version: '1.0.0', scripts: {
-    release: 'node scripts/release.mjs', ...Object.fromEntries(['build', 'test', 'audit', 'pins', 'codex-schema']
+    release: 'node scripts/release.mjs', ...Object.fromEntries(['build', 'test', 'audit', 'pins', 'codex-schema', 'lint']
       .map((name) => [name, `node check.cjs ${name}`])),
   } }, null, 2) + '\n');
   put('package-lock.json', JSON.stringify({ version: '1.0.0', packages: { '': { version: '1.0.0' } } }, null, 2) + '\n');
@@ -107,7 +107,7 @@ test('guide commands repair stale metadata over an exact previous tag, commit fi
   assert.ok(f.trace().filter((entry) => entry.head).every((entry) => entry.head === candidate && entry.version === '1.1.0'));
   const receipt = f.receipt();
   assert.deepEqual(receipt.source, { commit: candidate, tree: f.git('rev-parse', 'HEAD^{tree}') });
-  assert.equal(receipt.steps.length, 6);
+  assert.equal(receipt.steps.length, gates.length + 1);
   assert.ok(receipt.steps.every((step) => step.status === 'passed' && step.attempts.length === 1
     && step.attempts[0].exitCode === 0 && step.attempts[0].elapsedMs >= 0 && existsSync(step.attempts[0].stdout)));
   assert.equal(receipt.skips.length, 1);
@@ -254,12 +254,12 @@ test('changed command or required runtime invalidates reuse, while a fresh recei
   const temporary = path.join(f.owner, 'another-temporary-directory');
   mkdirSync(temporary);
   refused(f.verify({ TMPDIR: temporary, TMP: temporary, TEMP: temporary }), /runtime\/environment mismatch/);
-  assert.equal(f.trace().length, 6);
+  assert.equal(f.trace().length, gates.length + 1);
   const head = f.git('rev-parse', 'HEAD');
   const fresh = path.join(f.owner, 'receipts', 'fresh.json');
   passed(f.prepare(fresh));
   passed(f.command(['verify', '--receipt', fresh]));
-  assert.equal(f.trace().length, 12);
+  assert.equal(f.trace().length, 2 * (gates.length + 1));
   assert.equal(f.git('rev-parse', 'HEAD'), head);
 });
 

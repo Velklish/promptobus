@@ -1148,7 +1148,6 @@ export async function runScenario({
     const fanned = [];
     for (const addr of [WORKER, REVIEWER]) {
       harness.assertRunning?.();
-      // eslint-disable-next-line no-await-in-loop
       const r = await mcp.tool('promptobus_send', {
         to: addr, type: 'artifact', body: `${MARK.fan}: the same file to both`, artifactPath: artifact,
       });

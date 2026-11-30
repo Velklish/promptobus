@@ -225,7 +225,10 @@ await verdict('host integration: root profile API and CLI agree with the default
     );
   } finally {
     const stop = await command(['service', 'stop', '--json']);
-    if (stop.code !== 0) throw new Error(`Packed root service cleanup failed: ${stop.text}`);
+    if (stop.code !== 0) {
+      // oxlint-disable-next-line no-unsafe-finally -- An unverified service Stop invalidates the packed fixture verdict.
+      throw new Error(`Packed root service cleanup failed: ${stop.text}`);
+    }
   }
 });
 
@@ -251,7 +254,13 @@ await verdict('host integration: installed standalone API CLI and pure supplied-
       same(hooks.SessionStart[0].hooks[0].command, api.startHook.command),
       same([api.mode, api.harness, api.server.type, api.server.headersHelper.includes('--standalone'), api.execPlanCommand.includes('service exec-plan'),
         JSON.stringify(api).includes('Bearer')], ['standalone', 'claude', 'http', true, true, false]));
-  } finally { const stopped = await command(['service', 'stop', '--json']); if (stopped.code !== 0) throw new Error('Packed standalone cleanup failed'); }
+  } finally {
+    const stopped = await command(['service', 'stop', '--json']);
+    if (stopped.code !== 0) {
+      // oxlint-disable-next-line no-unsafe-finally -- An unverified service Stop invalidates the packed fixture verdict.
+      throw new Error('Packed standalone cleanup failed');
+    }
+  }
 });
 
 await verdict('host integration: installed recovery CLI refuses native-id without a trusted actual binding', async () => {
@@ -273,7 +282,10 @@ await verdict('host integration: installed recovery CLI refuses native-id withou
     same(/not approved|Bearer|credentialFile|PROMPTOBUS_ROOT_LAUNCH_FILE/.test(`${child.stdout}${child.stderr}`), false));
   } finally {
     const code = await runPromptobus(['service', 'stop', '--json'], { host, cwd: root, env, output });
-    if (code !== 0) throw new Error('Packed recovery refusal cleanup failed');
+    if (code !== 0) {
+      // oxlint-disable-next-line no-unsafe-finally -- An unverified service Stop invalidates the packed fixture verdict.
+      throw new Error('Packed recovery refusal cleanup failed');
+    }
   }
 });
 

@@ -2864,11 +2864,11 @@ test('orphan recovery reports persisted effort and explicitly unknown legacy eff
 
 test('dispatch bounds stalled SDK validation, waits on temporary loss and rejects a permanent mismatch', async t => {
   let stall = false, temporary = false, observed;
-  const s = await stand(t, { async beforeGet(id, signal) {
+  const s = await stand(t, { async beforeGet(_id, signal) {
     if (temporary) throw new Error('Host temporarily offline');
     if (stall) {
       observed = signal;
-      await new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+      await new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
     }
   } });
   await s.create(); const hook = s.host.harness.inspection.registrations.hooks['message.dispatch'];
@@ -2940,7 +2940,7 @@ test('stalled host validation shares the dispatch abort budget and rechecks afte
   const s = await stand(t, { async beforeCheck(signal) {
     if (!stall) return;
     observed = signal;
-    await new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    await new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
   } });
   await s.create();
   const hook = s.host.harness.inspection.registrations.hooks['message.dispatch'];

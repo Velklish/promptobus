@@ -1,5 +1,4 @@
 import { readFileSync, realpathSync, rmSync } from 'node:fs';
-import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { check, skip } from './check.mjs';
 import { makeServiceTestDirectory } from './service-test-directory.mjs';

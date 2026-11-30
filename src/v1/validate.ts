@@ -1,6 +1,6 @@
 // Validation of a v1 record.
 // [reference/04-protocol.md#validation-of-a-v1-record](../../docs/reference/04-protocol.md#validation-of-a-v1-record)
-import { ERROR_CODES, PromptobusError } from './errors.js';
+import { PromptobusError } from './errors.js';
 import type { ErrorCode } from './errors.js';
 import {
   BLOB_PATH_RE, FILENAME_RE, HARNESS_RE, MESSAGE_PROTOCOL_VERSION, MESSAGE_TYPES_V1,
@@ -252,5 +252,3 @@ export function requireValid(model: ModelName, value: unknown, context: Record<s
     `${model}${verdict.at ? `.${verdict.at}` : ''}: ${verdict.note}`,
     { ...context, model, at: verdict.at });
 }
-
-export { ERROR_CODES };

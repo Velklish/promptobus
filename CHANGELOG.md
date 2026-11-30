@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Check JavaScript and TypeScript source quality with Oxlint, unused modules, exports and dependencies with Knip, and source formatting with Oxfmt in CI and release verification.
+
 ### Changed
 
 - Managed Cursor starts a fresh `persist` session and matches its private start receipt to the new pane, native hook process and open workspace database before binding the service client.

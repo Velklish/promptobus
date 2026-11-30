@@ -54,17 +54,11 @@ function writeErr(text) {
 const isThenable = (v) => !!v && typeof v.then === 'function';
 const after = (v, cb) => (isThenable(v) ? v.then(cb) : cb(v));
 
-// Core. `onLog` — where `console.log` goes, `onErr` — `console.warn`
-// and `console.error` (both stderr: a warning is the same kind of
-// diagnostic as a refusal). `onErr === null` means "do not touch
-// those two at all": warnings are sometimes the subject of a check,
-// and muting them with the work log is pointless (`quietLog`).
+// Capture stdout separately from warnings and errors.
 function withConsole(fn, onLog, onErr) {
   const log = console.log, warn = console.warn, error = console.error;
   const seen = [];
-  const restore = onErr
-    ? () => { console.log = log; console.warn = warn; console.error = error; }
-    : () => { console.log = log; };
+  const restore = () => { console.log = log; console.warn = warn; console.error = error; };
   // Bail-out: diagnostics beat a clean stdout. The hook is removed
   // with the capture — otherwise output of a long-ago call would
   // reprint on process exit, whenever that happened, already as a
@@ -73,10 +67,8 @@ function withConsole(fn, onLog, onErr) {
   const done = () => { restore(); process.off('exit', bail); };
   process.once('exit', bail);
   console.log = (m) => { seen.push(String(m)); onLog(String(m)); };
-  if (onErr) {
-    console.warn = (m) => { seen.push(String(m)); onErr(String(m)); };
-    console.error = (m) => { seen.push(String(m)); onErr(String(m)); };
-  }
+  console.warn = (m) => { seen.push(String(m)); onErr(String(m)); };
+  console.error = (m) => { seen.push(String(m)); onErr(String(m)); };
   let value;
   try {
     value = fn();
@@ -108,7 +100,7 @@ function withExit(fn) {
   if (!isThenable(value)) { back(); return { failed: false, value }; }
   return value.then(
     (v) => { back(); return { failed: false, value: v }; },
-    (e) => { back(); return { failed: true, value: undefined }; },
+    (_e) => { back(); return { failed: true, value: undefined }; },
   );
 }
 
@@ -134,13 +126,6 @@ export function captureSplit(fn) {
 // process.
 export function quiet(fn) {
   return withConsole(fn, () => {}, () => {});
-}
-
-// Like `quiet`, but `console.warn` and `console.error` stay with the
-// caller: warnings are sometimes the subject of a check, and muting
-// them with the work log is pointless.
-export function quietLog(fn) {
-  return withConsole(fn, () => {}, null);
 }
 
 // Refusal of the code under test: `{ failed, out, value }`, where

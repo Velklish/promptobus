@@ -30,7 +30,7 @@ const cases = [
 try {
   for (const [name, status, body, admitted] of cases) {
     let posts = 0;
-    globalThis.fetch = async (url, options) => {
+    globalThis.fetch = async (_url, options) => {
       if (options.method === 'GET') {
         if (name === 'rejected state request') throw new Error('connection rejected');
         return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });

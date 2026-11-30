@@ -180,7 +180,10 @@ try {
       if (owned && processTable().some(row => row.pid === owned.pid && row.birth === owned.birth)) {
         process.kill(owned.pid, 'SIGKILL');
         if (!await waitFor(() => !processTable().some(row => row.pid === owned.pid && row.birth === owned.birth),
-          { timeoutMs: 2000 })) throw Error('owned canary child death unconfirmed');
+          { timeoutMs: 2000 })) {
+          // oxlint-disable-next-line no-unsafe-finally -- A fixture with an unconfirmed child exit must fail teardown.
+          throw Error('owned canary child death unconfirmed');
+        }
       }
     }
   }

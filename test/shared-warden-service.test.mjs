@@ -56,7 +56,7 @@ else {
   console.log(readFileSync(${JSON.stringify(LIST)},'utf8'));
 }
 `, { mode: 0o755 });
-  writeFileSync(LIST, JSON.stringify(TASKS.map((task, index) => ({ name: `ref-${index}`, id: `native-${index}`, sessionId: `native-${index}`, pid: process.pid, state: 'idle' }))));
+  writeFileSync(LIST, JSON.stringify(TASKS.map((_task, index) => ({ name: `ref-${index}`, id: `native-${index}`, sessionId: `native-${index}`, pid: process.pid, state: 'idle' }))));
   writeFileSync(ENTRY, `import {isMainThread,Worker} from 'node:worker_threads';
 import {appendFileSync,existsSync,writeFileSync} from 'node:fs';
 import childProcess from 'node:child_process';

@@ -76,6 +76,7 @@ async function failedLaunch(driver, stage) {
     let cleanupFailure;
     if (held?.holderPid) {
       const deadline = Date.now() + STOP_TIMEOUT_MS;
+      /* oxlint-disable no-unsafe-finally -- The inner catch records cleanup failures for the fixture verdict. */
       try {
         if (held.holderProcess?.pid !== held.holderPid) throw new Error('Fixture holder lifetime is unknown');
         let settled = false;
@@ -110,6 +111,7 @@ async function failedLaunch(driver, stage) {
           throw new Error('Fixture app-server exit is unconfirmed');
         }
       } catch (error) { cleanupFailure = error; }
+      /* oxlint-enable no-unsafe-finally */
       check(`codex ${stage} cleanup confirms the owned holder exit before removing retained resources`, !cleanupFailure, cleanupFailure?.stack);
     }
     if (!cleanupFailure) {

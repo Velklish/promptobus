@@ -59,7 +59,7 @@ async function run(probe, work) {
 const skill = path.join(root, '.codex', 'skills', 'positive');
 mkdirSync(skill, { recursive: true });
 writeFileSync(path.join(skill, 'SKILL.md'), '---\nname: positive\ndescription: Fixture skill\n---\nRead.\n');
-await run('hidden', async ({ rpc, request, events }) => {
+await run('hidden', async ({ _rpc, request, events }) => {
   await request('initialize', 'initialize', { clientInfo: { name: 'fixture', version: '1.0' } }, 'v1/InitializeResponse');
   await request('account/read', 'account/read', { refreshToken: false }, 'v2/GetAccountResponse');
   await request('model/list visible', 'model/list', {}, 'v2/ModelListResponse');

@@ -209,14 +209,6 @@ export function commentBlocks(text) {
   return blocks;
 }
 
-/** The prose of a region, one entry per line, markers stripped and blanks dropped. */
-export function proseOf(region) {
-  return region.lines
-    .map((l) => l.replace(/^\s*\/\*\*?/, '').replace(/\*\/\s*$/, '')
-      .replace(/^\s*\*\s?/, '').replace(/^\s*\/\/ ?/, '').trim())
-    .filter(Boolean);
-}
-
 /** The tracked code of the named trees, with any tree that holds none named beside it. */
 export function trackedCode(root, trees) {
   const files = execFileSync('git', ['ls-files', ...trees], { cwd: root, encoding: 'utf8' })

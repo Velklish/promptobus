@@ -41,7 +41,7 @@ function statsDoc(rows) {
   });
 }
 
-function captureOf({ models, session, weekly, account }) {
+function captureOf({ models, session, weekly, _account }) {
   return async (_bin, argv) => {
     const key = argv.join(' ');
     if (key === '--version') return { status: 0, stdout: 'opencode v2.0.20\n' };

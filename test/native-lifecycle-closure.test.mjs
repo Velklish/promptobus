@@ -185,7 +185,7 @@ for(const command of ['spawn','review','approver']) {
     const f=fixture(),r=repository(f),address=command==='spawn'?'worker:one':command==='approver'?'approver:fixture':'reviewer:fixture';
     if(command==='approver') approvalResults(f,r.repo);
     const oldSpawn=claudeDriver.spawn;let before,invoked=0;
-    claudeDriver.spawn=async(plan,ctx)=>{
+    claudeDriver.spawn=async(_plan,ctx)=>{
       invoked++;
       await Promise.resolve();
       const {record}=reserveNativeParticipant(f.home,f.task,seat(address),current(f,address),REGISTRY);
@@ -368,7 +368,7 @@ test('known reporter config failure can retry while the caller process remains a
   const f=fixture(),r=repository(f),oldPrepare=codexDriver.prepare,oldSpawn=codexDriver.spawn;
   const blocked=path.join(f.root,'blocked-file');mkdirSync(blocked);let invoked=0;
   codexDriver.prepare=ctx=>({...oldPrepare(ctx),files:[{path:blocked,text:'cannot write a directory'}]});
-  codexDriver.spawn=async(plan,ctx)=>{invoked++;ctx.persist('new-thread','alive','new-thread');return {output:'fixture',session:'new-thread',seen:{}};};
+  codexDriver.spawn=async(_plan,ctx)=>{invoked++;ctx.persist('new-thread','alive','new-thread');return {output:'fixture',session:'new-thread',seen:{}};};
   try {
     const opts={task:f.task,harness:'codex',sessions:{reporter:{state:'gone'}},tool:r.tool('codex')};
     await expectFail(()=>report(r.host,opts));assert.equal(invoked,0);

@@ -59,7 +59,6 @@ const rec = (address, fields = {}) => ({
   capabilities: null, metadata: { address, ...fields },
 });
 `;
-// eslint-disable-next-line no-new-func
 const { at, rec } = await import(`data:text/javascript,${encodeURIComponent(
   `const m = await import(${JSON.stringify(DIST)});\n${RECIPE}export { at, rec };`,
 )}`);

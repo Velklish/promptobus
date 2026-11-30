@@ -69,7 +69,7 @@ const run = liveRun({ sandbox: SB, socketDir: sockDir,
     if (missing) throw new Error('Claude session registry unavailable');
     return parseLiveSessions(r);
   },
-  stopSession: (sessionId, id) => {
+  stopSession: (_sessionId, id) => {
     const { r, missing } = runClaude(['stop', id]);
     return { ok: !missing && !r?.error && r?.status === 0, attempted: true };
   },

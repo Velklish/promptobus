@@ -235,8 +235,8 @@ try {
   try {
     const { runClaude } = await import(path.join(PKG, 'lib', 'liftoff.js'));
     const { r, missing } = runClaude(['agents', '--json']);
-    if (missing) throw Error(missing);
-    sessions = parseLiveSessions(r);
+    if (missing) registryError = missing;
+    else sessions = parseLiveSessions(r);
   } catch (error) { registryError = error.message; }
   // Session cwd belongs to the installed run tree; a shared title prefix
   // also matches other runs and cannot establish ownership.

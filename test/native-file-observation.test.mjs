@@ -35,7 +35,7 @@ for (const [name, result, expected, initialInode = 2n, finalInode = initialInode
   const calls = [], statOptions = [];
   const observe = await new AsyncFunction('path', 'process', 'stat', 'runAsync', 'processStateAsync',
     `${observerSource}; return processHasOpenFile;`)(path, { platform: 'darwin' },
-    async (file, options) => { statOptions.push(options); return { dev: 1n, ino: statOptions.length === 1 ? initialInode : finalInode }; },
+    async (_file, options) => { statOptions.push(options); return { dev: 1n, ino: statOptions.length === 1 ? initialInode : finalInode }; },
     async (command, args, options) => { calls.push({ command, args, options }); return result; }, async () => 'alive');
   check(`Darwin file proof: ${name} ${expected ? 'establishes' : 'cannot establish'} admission`,
     await observe(observedProcess, observedFile) === expected && calls.length === 1

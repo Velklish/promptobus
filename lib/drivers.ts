@@ -202,9 +202,6 @@ export function eligibleHarnessesForRole(host: Pick<PromptobusHost, 'declaredToo
   return declared.filter((h) => hasFeature(coreDriver(driverByHarness(h)), 'approverLift'));
 }
 
-/** @deprecated use eligibleHarnessesForRole — name kept for callers that mean the eligible set */
-export const declaredHarnessesForRole = eligibleHarnessesForRole;
-
 /** Refusal when a declared harness cannot lift the role — explicit `--harness` and routing diagnostics. */
 export function roleHarnessRefusal(driver: LibDriver, role: string) {
   if (role !== APPROVER) return null;

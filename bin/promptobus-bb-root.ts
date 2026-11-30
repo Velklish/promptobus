@@ -207,8 +207,13 @@ export async function inspectHookTrust(profile: RootConfiguration, nativeStore: 
     rpc.close(); child.stdin.end();
     if (!await waitClosed()) {
       child.kill('SIGTERM');
-      if (!await waitClosed()) { child.kill('SIGKILL'); if (!await waitClosed()) throw new Error('Owned hook-status process exit is unconfirmed'); }
+      if (!await waitClosed()) {
+        child.kill('SIGKILL');
+        // oxlint-disable-next-line no-unsafe-finally -- Unconfirmed child exit makes the hook trust observation unusable.
+        if (!await waitClosed()) throw new Error('Owned hook-status process exit is unconfirmed');
+      }
     }
+    // oxlint-disable-next-line no-unsafe-finally -- A transport failure invalidates any returned trust observation.
     if (transportError) throw new Error('Codex hook-status transport failed', { cause: transportError });
   }
 }

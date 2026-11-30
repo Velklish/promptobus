@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Live Cursor worker and Codex reviewer scenario; see docs/guides/contributing.md#live-harness-scenarios.
 import {
-  copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, writeSync,
+  copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, writeSync,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { homedir, tmpdir } from 'node:os';
@@ -420,6 +420,7 @@ onAbort(async (signal) => {
 
 const t0 = Date.now();
 let runFailed = false, runFailure;
+let cleanupError;
 try {
   assertRunning();
   store.createTask(home, { ...identity, owner: ORCH_SESSION });
@@ -598,16 +599,16 @@ try {
       } catch (error) { if (!aborted) cleanupErrors.push(error); }
       if (!aborted) {
         if (cleanupErrors.length) {
-          throw new AggregateError([...(runFailed ? [runFailure] : []), ...cleanupErrors],
+          cleanupError = new AggregateError([...(runFailed ? [runFailure] : []), ...cleanupErrors],
             `live cleanup unconfirmed; sandbox ${sandboxRetained ? 'retained' : 'retention unconfirmed'}: ${SB}`);
-        }
-        if (checkMachineCleanup()) rmSync(SB, { recursive: true, force: true });
+        } else if (checkMachineCleanup()) rmSync(SB, { recursive: true, force: true });
         else process.stdout.write(`▸ cleanup unconfirmed; sandbox retained: ${SB}\n`);
       }
     }
   }
 }
 
+if (cleanupError) throw cleanupError;
 if (!aborted) {
   // --- hygiene: the person home and the machine after the loop ----------------------------------------
 

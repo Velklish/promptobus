@@ -104,6 +104,7 @@ export async function runWorkspaceService({ host, createHost, env = process.env,
   let ipc: ReturnType<typeof createServer> | null = null;
   const pendingObservations = new Set<Promise<unknown>>();
   let serviceFailed = false, serviceFailure: unknown;
+  const cleanupErrors: unknown[] = [];
   try {
     const prior = readDiscovery(paths);
     const ownerValue = readPrivate(paths.owner);
@@ -613,9 +614,7 @@ export async function runWorkspaceService({ host, createHost, env = process.env,
     });
   } catch (error) {
     serviceFailed = true; serviceFailure = error;
-    throw error;
   } finally {
-    const cleanupErrors: unknown[] = [];
     try { if (timer) clearInterval(timer); } catch (error) { cleanupErrors.push(error); }
     try { lifecycle.stop?.(); } catch (error) { cleanupErrors.push(error); }
     try { releaseWardenBinding?.(); } catch (error) { cleanupErrors.push(error); }
@@ -630,9 +629,10 @@ export async function runWorkspaceService({ host, createHost, env = process.env,
     if (!sharedWarden || sharedWarden.hasExited()) {
       try { release(); } catch (error) { cleanupErrors.push(error); }
     } else cleanupErrors.push(new Error('Shared task Worker exit unconfirmed; owner lock retained'));
-    if (cleanupErrors.length) {
-      const errors = [...(serviceFailed ? [serviceFailure] : []), ...cleanupErrors];
-      throw new AggregateError(errors, `Shared service cleanup failed: ${errors.map(error => error instanceof Error ? error.message : String(error)).join('; ')}`);
-    }
   }
+  if (cleanupErrors.length) {
+    const errors = [...(serviceFailed ? [serviceFailure] : []), ...cleanupErrors];
+    throw new AggregateError(errors, `Shared service cleanup failed: ${errors.map(error => error instanceof Error ? error.message : String(error)).join('; ')}`);
+  }
+  if (serviceFailed) throw serviceFailure;
 }

@@ -90,7 +90,8 @@ async function connect({ directory, tools = [], invoke, notify = () => {}, execu
   const allowed = new Set(reviewerTools(tools).map(tool => tool.name));
   rpc.onServerRequest(async value => {
     const message = value as { method?: unknown; params?: { tool?: string } };
-    if (message.method !== 'item/tool/call' || !allowed.has(message.params?.tool!)) {
+    const tool = message.params?.tool;
+    if (message.method !== 'item/tool/call' || !tool || !allowed.has(tool)) {
       return { __error: { code: -32000, message: 'Codex reviewer operation denied' } };
     }
     return invoke!(message.params as ToolCall);

@@ -401,7 +401,10 @@ owner:process.env.PROMPTOBUS_OWNER_ENV_FILE,plans:readdirSync(process.env.PROMPT
       const cleanup = spawn(process.execPath, [binPath, 'service', 'stop', '--json'], { cwd: root, env, stdio: ['ignore', 'ignore', 'pipe'] });
       let err = ''; cleanup.stderr.on('data', chunk => { err += chunk; });
       const code = await new Promise(resolve => cleanup.once('close', resolve));
-      if (code !== 0) throw new Error(`Owned root fixture cleanup failed (${code}): ${err}`);
+      if (code !== 0) {
+        // oxlint-disable-next-line no-unsafe-finally -- Do not remove the workspace when its service failed to stop.
+        throw new Error(`Owned root fixture cleanup failed (${code}): ${err}`);
+      }
     }
     rmSync(serviceHome, { recursive: true, force: true });
   }

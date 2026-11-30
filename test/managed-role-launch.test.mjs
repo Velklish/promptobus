@@ -103,7 +103,10 @@ async function readGrantedFile(plan, nativeId, copied) {
       const response = await fetch(server.url, { method: 'DELETE', signal: AbortSignal.timeout(5000), headers: {
         authorization: `Bearer ${token}`, 'mcp-session-id': session, 'mcp-protocol-version': '2025-06-18',
       } });
-      if (!response.ok && response.status !== 404 && response.status !== 401) throw new Error(`Fixture files MCP close: ${response.status}`);
+      if (!response.ok && response.status !== 404 && response.status !== 401) {
+        // oxlint-disable-next-line no-unsafe-finally -- The fixture must refuse an unverified session close.
+        throw new Error(`Fixture files MCP close: ${response.status}`);
+      }
     }
   }
 }

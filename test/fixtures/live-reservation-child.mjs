@@ -41,7 +41,7 @@ try {
   } };
   await reservedSpawn(driver, { argv: [], files: [], mcpConfig: null, settings: null, launchId: 'synthetic-launch' }, {
     host, home, task, address, ref, role, cwd: root, env, tool: { ok: true, bin: 'synthetic-only' },
-    persist: (id, state, full) => {
+    persist: (_id, _state, full) => {
       if (fault === 'kill-before-link') process.kill(process.pid, 'SIGKILL');
       return store.upsertParticipant(home, task, store.participantRecord(address, {
         harness, mode: 'managed', sessionRef: ref, sessionId: full, childTask: role === 'teamlead' ? 'synthetic-child' : undefined,

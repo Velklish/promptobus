@@ -63,7 +63,7 @@ async function runCase(failure, order = 'AB') {
   }
   writeFileSync(FAKE, `#!${process.execPath}
 if (process.argv.includes('--version')) console.log('2.1.284');
-else console.log(${JSON.stringify(JSON.stringify(TASKS.map((task, index) => ({ name: `ref-${index}`, id: `native-${index}`, sessionId: `native-${index}`, pid: process.pid, state: 'idle' }))))});
+else console.log(${JSON.stringify(JSON.stringify(TASKS.map((_task, index) => ({ name: `ref-${index}`, id: `native-${index}`, sessionId: `native-${index}`, pid: process.pid, state: 'idle' }))))});
 `, { mode: 0o755 });
   writeFileSync(ENTRY, `import { Worker } from 'node:worker_threads';
 import fs, { existsSync, writeFileSync, readFileSync, appendFileSync } from 'node:fs';

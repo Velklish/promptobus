@@ -162,10 +162,12 @@ for (const kind of ['default','selected','selected-recovery','missing-original']
       // Missing command output deliberately prevents native Stop; fixture teardown confirms only owned physical exit.
       if (processState(ownedApp) === 'alive') process.kill(ownedApp.pid, 'SIGTERM');
       if (!await waitFor(() => processState(ownedApp) === 'dead', { timeoutMs: 10000 })) {
+        // oxlint-disable-next-line no-unsafe-finally -- Keep fixture ownership evidence until child exit is known.
         throw new Error('Raw receipt fixture could not confirm its exact owned app-server exit');
       }
       if (processState(ownedHolder) === 'alive') process.kill(ownedHolder.pid, 'SIGKILL');
       if (!await waitFor(() => processState(ownedApp) === 'dead' && processState(ownedHolder) === 'dead', { timeoutMs: 10000 })) {
+        // oxlint-disable-next-line no-unsafe-finally -- Keep fixture ownership evidence until process exit is known.
         throw new Error('Raw receipt fixture could not confirm its exact owned process exit');
       }
     } else await reapHolder(ref, env);

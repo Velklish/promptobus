@@ -161,7 +161,7 @@ async function openCode(ref, fail = null, beforeAdmission = false, fault = null)
   let error;
   try {
     await opencodeDriver.spawn(plan, { tool: { bin: process.execPath }, host: serviceHost, home, task, address, ref, role, cwd: root,
-      env: serviceEnv, persist: injected?.persist ?? ((id, _state, full) => {
+      env: serviceEnv, persist: injected?.persist ?? ((_id, _state, full) => {
         const p = participantOf(readTask(home, task), address);
         upsertParticipant(home, task, { ...p, metadata: { ...p.metadata, sessionRecord: file, sessionId: full } });
       }) });

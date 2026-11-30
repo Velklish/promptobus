@@ -1,0 +1,22 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "categories": { "correctness": "off" },
+  "options": { "typeAware": true },
+  "rules": {
+    "typescript/await-thenable": "error",
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": "error"
+  },
+  "overrides": [
+    {
+      "files": ["integrations/bb-native-observer/test/**/*.test.ts"],
+      "rules": {
+        "typescript/no-floating-promises": [
+          "error",
+          { "allowForKnownSafeCalls": [{ "from": "package", "package": "node:test", "name": "test" }] }
+        ]
+      }
+    }
+  ],
+  "ignorePatterns": ["*.js", "*.jsx", "*.mjs", "*.cjs", "**/.test-build/**", "test/fixtures/import-scan/**"]
+}

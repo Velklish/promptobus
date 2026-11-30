@@ -6,7 +6,6 @@ import { z } from 'zod';
 import { BB_ROLE_SKILLS, renderBbInstructionSkill } from 'promptobus/instructions';
 import type { Binding } from './protocol.js';
 import { commandGrantSchema, controlReferenceSchema } from './control-schema.js';
-export { commandGrantSchema } from './control-schema.js';
 
 const text = z.string().trim().min(1);
 const absolute = text.refine(value => path.isAbsolute(value) && path.dirname(value) !== value, 'requires a bounded absolute path');

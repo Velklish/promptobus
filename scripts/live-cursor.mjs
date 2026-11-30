@@ -224,7 +224,7 @@ function checkMachineCleanup() {
   return !stateLeft.length && processes.ok && panes.ok;
 }
 const PARTICIPANT_STOP_MS = 5_000;
-let aborted = false, runFailed = false, runFailure, cleanupPromise;
+let aborted = false, runFailed = false, runFailure, cleanupPromise, cleanupError;
 const assertRunning = () => { if (aborted) throw new Error('live run aborted'); };
 async function waitForRunning(probe, options) {
   assertRunning();
@@ -546,13 +546,16 @@ try {
   if (!aborted) {
     const result = await cleanupRun();
     if (!aborted) {
-      if (result.error) throw result.error;
-      if (!checkMachineCleanup()) throw Error(`Cursor cleanup unconfirmed; sandbox retained: ${SB}`);
-      rmSync(SB, { recursive: true, force: true });
+      cleanupError = result.error;
+      if (!cleanupError) {
+        if (checkMachineCleanup()) rmSync(SB, { recursive: true, force: true });
+        else cleanupError = Error(`Cursor cleanup unconfirmed; sandbox retained: ${SB}`);
+      }
     }
   }
 }
 
+if (cleanupError) throw cleanupError;
 if (!aborted) {
 const passed = verdicts.filter((v) => v.ok).length;
 process.stdout.write(`\n${passed}/${verdicts.length} verdicts passed\n`);

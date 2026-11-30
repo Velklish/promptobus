@@ -78,7 +78,10 @@ async function readOwnTask(server, env, nativeId, expectedTask) {
       const closed = await fetch(server.url, { method: 'DELETE', signal: AbortSignal.timeout(5000), headers: {
         authorization: `Bearer ${token}`, 'mcp-session-id': session, 'mcp-protocol-version': '2025-06-18',
       } });
-      if (!closed.ok && closed.status !== 404 && closed.status !== 401) throw new Error(`Fixture alias MCP close: ${closed.status}`);
+      if (!closed.ok && closed.status !== 404 && closed.status !== 401) {
+        // oxlint-disable-next-line no-unsafe-finally -- The fixture must refuse an unverified session close.
+        throw new Error(`Fixture alias MCP close: ${closed.status}`);
+      }
     }
   }
 }

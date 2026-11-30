@@ -7,7 +7,8 @@
     "npx --no-install backslop lint",
     "npm run audit",
     "npm run pins",
-    "npm run codex-schema"
+    "npm run codex-schema",
+    "npm run lint"
   ],
   "probe": "npm run probe",
   "writer": {

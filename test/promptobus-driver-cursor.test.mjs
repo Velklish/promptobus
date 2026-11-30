@@ -54,7 +54,7 @@ check(': Cursor diagnosis surfaces scenario errors before the later red verdict'
     && diagnosis.includes('unknown-action') && diagnosis.includes('later-red-verdict'),
   diagnosis);
 
-const cursorModule = await import(path.join(here, '..', 'lib', 'driver-cursor.js'));
+const cursorModule = await import('../lib/driver-cursor.js');
 const {
   cursorDriver, normalizeTool, reviewSandbox, PROVEN_CURSOR_VERSION, PHRASES, KNOWN_HOOK_EVENTS,
   PROVEN_HOOK_EVENTS, HOOK_EVENTS_SOURCE_VERSION, skillsNoteOf,

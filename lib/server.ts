@@ -75,7 +75,7 @@ function joinBus({ home, task, address, mayRegister, session, host, env }: McpJo
   if (identityVar && env[identityVar]?.trim() === session
     && driver.bindHandshake?.(home, task, address, env, session, 'join') === 'refused') return false;
   const handed = driver.registerWake!(home, task, address, env, session, 'join');
-  if (handed !== false) ensureWarden(home, task, { host, env });
+  if (handed !== false) void ensureWarden(home, task, { host, env });
   return handed;
 }
 
@@ -131,7 +131,7 @@ export function serviceFor(host: PromptobusHost, env: NodeJS.ProcessEnv = proces
       const sent = sendMessage(home, task, {
         from: 'user', to: ORCHESTRATOR, type: 'question', body, session: null,
       }, hints);
-      ensureWarden(home, task, { host, env });
+      void ensureWarden(home, task, { host, env });
       return `asked orchestrator · from user · task ${task} · id ${sent.message.id}`;
     },
     reporterAnswers: (home, task, after) => {
@@ -154,8 +154,8 @@ export function serviceFor(host: PromptobusHost, env: NodeJS.ProcessEnv = proces
         throw new Error(`unknown recipient address "${outgoing.to}" — ${addressList(registry)}`);
       }
       const sent = busService.send(home, task, outgoing, hints);
-      ensureWarden(home, sent.deliveredTask ?? task, { host, env });
-      if (sent.mailboxTask) ensureWarden(home, sent.mailboxTask, { host, env });
+      void ensureWarden(home, sent.deliveredTask ?? task, { host, env });
+      if (sent.mailboxTask) void ensureWarden(home, sent.mailboxTask, { host, env });
       return sent;
     },
   };
