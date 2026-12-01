@@ -740,7 +740,7 @@ check(
 
 check(
   ': the runner sends both socket roots through the guarded service fixture sweep',
-  /\[\.\.\.socketParents\]\.flatMap\(parent => sweepTestServiceHomes\(parent,/.test(runSrc),
+  /\[\.\.\.socketParents\]\.flatMap\(\s*(?:parent|\(parent\))\s*=>\s*sweepTestServiceHomes\(parent,/.test(runSrc),
 );
 
 if (gatesPresent) {
