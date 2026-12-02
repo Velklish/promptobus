@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The mixed cancellation test now verifies each driver's remaining time from one Stop deadline without relying on wall-clock timing.
 - Require the Codex and Cursor timeout tests to confirm that a fixture descendant holds stdout before checking pipe cleanup.
 - The Codex holder admission fixture reads complete socket replies, including replies split across writes.
+- Managed Claude launch rollback uses the launch's own registry for Stop and its confirmation, even when the default registry has changed. A replaced store directory leaves cleanup unresolved.
 
 ## [0.35.0] — 2026-11-30
 

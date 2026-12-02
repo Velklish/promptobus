@@ -1,7 +1,7 @@
 import { shellQuote } from '../dist/fs/shell.js';
 import { replaceLaunchMcpConfig } from './driver-runtime.js';
 import { randomUUID } from 'node:crypto';
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
 import { connect } from 'node:net';
 import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
@@ -24,7 +24,7 @@ import {
   writeWake,
 } from './store.js';
 import { wouldResolve } from './exec.js';
-import { readPrivate, recordOf, recordVersion } from './service-state.js';
+import { readPrivate, recordOf, recordVersion, sameRecordVersion } from './service-state.js';
 import { PARENT_SESSION_ENV } from './session-env.js';
 import {
   findSession,
@@ -1009,6 +1009,9 @@ async function spawn(
     ? (plan.prelaunchBinding?.sessionRecord ?? path.join(workersDir(home, task), 'orchestrator.session.json'))
     : null;
   let launchTool = tool;
+  let launchSource:
+    | { executable: string; nativeStore: string; binary: ReturnType<typeof recordVersion>; dev: bigint; ino: bigint }
+    | undefined;
   let actualId: string | null = null;
   try {
     if (plan.service && (!parseVersion(tool.version) || versionLess(tool.version, '2.1.295'))) {
@@ -1039,6 +1042,15 @@ async function spawn(
       if (!path.isAbsolute(store)) throw new GateError('Claude managed native account store must be absolute');
       const executable = realpathSync(selected),
         nativeStore = realpathSync(store);
+      const directory = statSync(nativeStore, { bigint: true });
+      if (!directory.isDirectory()) throw new GateError('Claude managed native account store must be a directory');
+      launchSource = {
+        executable,
+        nativeStore,
+        binary: recordVersion(executable),
+        dev: directory.dev,
+        ino: directory.ino,
+      };
       launchTool = { ...tool, bin: executable };
       writeJsonAtomic(
         pointer,
@@ -1051,7 +1063,7 @@ async function spawn(
           launchId: plan.service!.launchId,
           sessionId: null,
           nativeCommand: {
-            executable: recordVersion(executable),
+            executable: launchSource.binary,
             argv: [...plan.argv],
             nativeStore,
             cwd: realpathSync(cwd),
@@ -1145,22 +1157,42 @@ async function spawn(
       ) {
         throw new GateError('Failed Claude launch changed ownership before native stop; retain it for inspection');
       }
-      const listed = readBgSessions({ fresh: true, requireSessionIds: true });
-      if (listed.missing || listed.list === null)
-        throw new GateError('Failed Claude launch has no readable native registry for stop');
-      const owned = findSession(listed.list, ref, actualId);
+      const source = launchSource!;
+      const { executable, nativeStore } = source;
+      const registrySource = { executable, nativeStore };
+      const sourceAvailable = () => {
+        try {
+          const current = statSync(nativeStore, { bigint: true });
+          return (
+            current.isDirectory() &&
+            current.dev === source.dev &&
+            current.ino === source.ino &&
+            sameRecordVersion(source.binary) &&
+            realpathSync(nativeStore) === nativeStore
+          );
+        } catch {
+          return false;
+        }
+      };
+      const sessions = () => {
+        if (!sourceAvailable()) return null;
+        const { list } = readBgSessions({ fresh: true, requireSessionIds: true, source: registrySource });
+        return sourceAvailable() ? list : null;
+      };
+      const listed = sessions();
+      if (listed === null) throw new GateError('Failed Claude launch has no readable native registry for stop');
+      const owned = findSession(
+        listed.filter((row) => recordOf(row) && row.sessionId === actualId),
+        ref,
+      );
       if (!owned) {
-        if (listed.list.some((row) => recordOf(row) && (row.sessionId === actualId || row.id === actualId))) {
+        if (listed.some((row) => recordOf(row) && (row.sessionId === actualId || row.id === actualId))) {
           throw new GateError('Failed Claude launch changed ownership before native stop; retain it for inspection');
         }
         return;
       }
-      const stopped = runClaude(['stop', String(owned.id ?? actualId)]);
-      if (
-        stopped.missing ||
-        stopped.r?.status !== 0 ||
-        (await awaitSessionGone(ref, { sessionId: String(owned.sessionId) })) !== 'gone'
-      ) {
+      const stopped = sourceAvailable() ? runClaude(['stop', actualId], registrySource) : null;
+      if (stopped?.r?.status !== 0 || (await awaitSessionGone(ref, { sessionId: actualId, sessions })) !== 'gone') {
         throw new GateError('Failed Claude native admission could not confirm its owned session stopped');
       }
       plan.liveSeat?.stopped();
@@ -1181,15 +1213,17 @@ async function awaitSessionGone(
     timeoutMs = STOP_GONE_TIMEOUT_MS,
     stepMs = STOP_GONE_STEP_MS,
     sessionId,
+    sessions = () => readBgSessions({ fresh: true, requireSessionIds: !!sessionId }).list,
   }: {
     timeoutMs?: number;
     stepMs?: number;
     sessionId?: string;
+    sessions?: () => unknown[] | null;
   } = {},
 ) {
   const edge = Date.now() + timeoutMs;
   for (;;) {
-    const { list } = readBgSessions({ fresh: true, requireSessionIds: !!sessionId });
+    const list = sessions();
     // No point repeating on an unreadable reply: a parse refusal is not cached, and the next probe
     // would ask the same external process with the same outcome until the ceiling.
     if (list === null) return 'unreadable';

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import cp from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
@@ -24,7 +24,7 @@ const { guardHookCommand, managedGuardHookCommand, guardHookSettings } = await i
   new URL('dist/hooks.js', runtime)
 );
 const { shellQuote } = await import(new URL('dist/fs/shell.js', runtime));
-const { claudeDriver } = await import(new URL('lib/driver-claude.js', runtime));
+const { claudeDriver, readClaudeStartupSession } = await import(new URL('lib/driver-claude.js', runtime));
 const { createOwnerEnvironment, finalizeManagedServiceLaunch } = await import(
   new URL('lib/service-launch.js', runtime)
 );
@@ -61,12 +61,14 @@ const serviceHome = path.join(makeSockDir('a2h-').dir, 'service'),
   nativeStore = path.join(root, 'native');
 const bin = path.join(root, 'bin'),
   home = path.join(root, '.promptobus');
+const defaultRegistry = path.join(root, 'sessions.json'),
+  ownedRegistry = path.join(nativeStore, 'sessions.json');
 mkdirSync(nativeStore);
 mkdirSync(bin);
 stubCommand(
   bin,
   'claude',
-  `import{readFileSync}from'node:fs';if(process.argv[2]==='agents')console.log(readFileSync(${JSON.stringify(path.join(root, 'sessions.json'))},'utf8'));else process.exitCode=1;`,
+  `import{readFileSync}from'node:fs';if(process.argv[2]==='agents')console.log(readFileSync(${JSON.stringify(defaultRegistry)},'utf8'));else process.exitCode=1;`,
 );
 writeFileSync(path.join(root, 'sessions.json'), '[]');
 const restorePath = withStubPath(bin);
@@ -227,6 +229,7 @@ const fresh = async (name, ownedNative = false) => {
   createTask(home, { id: task, title: 'Owned Claude admission fixture' });
   const plan = claudeDriver.prepare({
     ref,
+    sessionId: nativeId,
     role: 'worker',
     model: 'fixture',
     prompt: 'fixture',
@@ -610,12 +613,17 @@ try {
   );
   for (const outcome of [
     'gone',
+    'empty-default',
     'still-listed',
     'unreadable',
+    'unavailable-source',
     'bad-initial-envelope',
     'bad-final-envelope',
     'renamed-before',
     'replaced',
+    'store-replaced-before-stop',
+    'store-replaced-during-stop',
+    'store-replaced-during-confirmation',
   ]) {
     const replace = outcome === 'replaced',
       ref = `failed-${outcome}`;
@@ -630,13 +638,38 @@ try {
     };
     writeFileSync(failed.transcript, '{}\n', { mode: 0o600 });
     const stops = [],
+      registryCalls = [],
       error = new Error('fixture first realization refused');
-    let startup, failure;
+    const target = sessions.find((row) => row.sessionId === failed.nativeId);
+    Object.assign(target, { cwd: root, state: 'working' });
+    writeFileSync(defaultRegistry, JSON.stringify(sessions));
+    writeFileSync(ownedRegistry, JSON.stringify(sessions));
+    const retiredStore = path.join(root, `${ref}-retired-store`);
+    const originalStore = statSync(nativeStore, { bigint: true });
+    const replaceStore = () => {
+      renameSync(nativeStore, retiredStore);
+      mkdirSync(nativeStore);
+      writeFileSync(ownedRegistry, '[]');
+    };
+    let startup,
+      startupRegistry,
+      failure,
+      diverged = false;
     failed.service.realize = async () => {
+      const { nativeCommand } = readPrivate(failed.record);
+      startupRegistry = readClaudeStartupSession(
+        { executable: nativeCommand.executable.file, nativeStore: nativeCommand.nativeStore },
+        failed.nativeId,
+        ref,
+        root,
+      );
+      diverged = true;
       if (outcome === 'renamed-before') sessions.find((row) => row.sessionId === failed.nativeId).name = 'foreign-name';
-      sessions.unshift({ name: ref, sessionId: other, id: other.slice(0, 8), status: 'idle', pid: process.pid });
+      const namesake = { name: ref, sessionId: other, id: other.slice(0, 8), status: 'idle', pid: process.pid };
+      sessions.unshift(namesake);
+      writeFileSync(defaultRegistry, JSON.stringify(outcome === 'empty-default' ? [] : [namesake]));
       writeFileSync(
-        path.join(root, 'sessions.json'),
+        ownedRegistry,
         outcome === 'bad-initial-envelope' ? '{"unexpected":true}' : JSON.stringify({ agents: sessions }),
       );
       if (replace)
@@ -645,6 +678,7 @@ try {
           { ...readPrivate(failed.record), launchId: 'replacement-launch' },
           { mode: 0o600 },
         );
+      if (outcome === 'store-replaced-before-stop') replaceStore();
       throw error;
     };
     cp.spawnSync = function (file, argv, ...rest) {
@@ -652,10 +686,27 @@ try {
         startup = phase(failed, failed.event);
         return { status: 0, stdout: `backgrounded · ${failed.nativeId.slice(0, 8)} · ${ref}`, stderr: '' };
       }
-      if (argv[0] === 'stop') {
+      if (
+        diverged &&
+        ['agents', 'stop'].includes(argv[0]) &&
+        [nativeExecutable, path.join(bin, 'claude'), 'claude'].includes(file)
+      )
+        registryCalls.push({ file, op: argv[0], store: rest[0]?.env?.CLAUDE_CONFIG_DIR });
+      const ownedSource = file === nativeExecutable && rest[0]?.env?.CLAUDE_CONFIG_DIR === nativeStore;
+      if (ownedSource && argv[0] === 'agents') {
+        if (diverged && outcome === 'unavailable-source') return { status: 1, stdout: '', stderr: 'unavailable' };
+        if (stops.length && outcome === 'store-replaced-during-confirmation' && !existsSync(retiredStore))
+          replaceStore();
+        return { status: 0, stdout: readFileSync(ownedRegistry, 'utf8'), stderr: '' };
+      }
+      if (ownedSource && argv[0] === 'stop') {
         stops.push(argv[1]);
-        if (argv[1] === failed.nativeId.slice(0, 8)) failed.nativeParent.child.kill('SIGTERM');
-        const index = sessions.findIndex((value) => value.id === argv[1]);
+        if (outcome.startsWith('store-replaced-')) {
+          if (outcome === 'store-replaced-during-stop') replaceStore();
+          return { status: 0, stdout: 'fixture stop acknowledged without removing original session', stderr: '' };
+        }
+        if (argv[1] === failed.nativeId) failed.nativeParent.child.kill('SIGTERM');
+        const index = sessions.findIndex((value) => value.sessionId === argv[1]);
         if (index >= 0 && outcome !== 'still-listed') sessions.splice(index, 1);
         if (outcome === 'still-listed') sessions[index].name = 'renamed-native-session';
         const response =
@@ -664,7 +715,7 @@ try {
             : outcome === 'bad-final-envelope'
               ? '{"agents":null}'
               : JSON.stringify({ sessions });
-        writeFileSync(path.join(root, 'sessions.json'), response);
+        writeFileSync(ownedRegistry, response);
         return { status: 0, stdout: 'owned fixture stop acknowledged', stderr: '' };
       }
       return originalSpawnSync.call(this, file, argv, ...rest);
@@ -682,7 +733,9 @@ try {
         cwd: root,
         env: failed.env,
         persist() {},
-        awaitOptions: { sessions: () => sessions, tries: 1 },
+        awaitOptions: { tries: 1 },
+        requireLaunchMatch: true,
+        requireFullSession: true,
       });
     } catch (caught) {
       failure = caught;
@@ -692,7 +745,7 @@ try {
       await startup;
     }
     let stoppedParent = false;
-    if (!replace && stops.length === 1) {
+    if (!replace && !outcome.startsWith('store-replaced-') && stops.length === 1) {
       let timer;
       stoppedParent = await Promise.race([
         failed.nativeParent.closed.then(() => true),
@@ -702,8 +755,42 @@ try {
       ]);
       clearTimeout(timer);
     }
-    const detail = JSON.stringify({ error: failure?.stack, startup, stops, seatStopped });
-    if (replace || outcome === 'renamed-before') {
+    const detail = JSON.stringify({
+      error: failure?.stack,
+      startup,
+      startupRegistry,
+      stops,
+      registryCalls,
+      seatStopped,
+    });
+    check(
+      `startup sees the exact launch ID and rollback never queries the divergent default registry (${outcome})`,
+      startupRegistry?.sessionId === failed.nativeId &&
+        registryCalls.every(({ file, store }) => file === nativeExecutable && store === nativeStore),
+      detail,
+    );
+    if (outcome.startsWith('store-replaced-')) {
+      const current = statSync(nativeStore, { bigint: true });
+      const before = outcome === 'store-replaced-before-stop';
+      const retained = JSON.parse(readFileSync(path.join(retiredStore, 'sessions.json'), 'utf8'));
+      check(
+        `rollback refuses a different directory at the same native store path (${outcome})`,
+        realpathSync(nativeStore) === nativeStore &&
+          current.ino !== originalStore.ino &&
+          JSON.parse(readFileSync(ownedRegistry, 'utf8')).length === 0 &&
+          retained.agents.some((row) => row.sessionId === failed.nativeId) &&
+          JSON.stringify(stops) === JSON.stringify(before ? [] : [failed.nativeId]) &&
+          failure instanceof AggregateError &&
+          (before ? /no readable native registry/ : /could not confirm its owned session stopped/).test(
+            failure.message,
+          ) &&
+          readPrivate(failed.record).sessionId === failed.nativeId &&
+          !seatStopped,
+        detail,
+      );
+      renameSync(nativeStore, `${retiredStore}-replacement`);
+      renameSync(retiredStore, nativeStore);
+    } else if (replace || outcome === 'renamed-before') {
       check(
         `failed admission preserves changed ownership and reports unresolved cleanup (${outcome})`,
         failure instanceof AggregateError &&
@@ -712,9 +799,9 @@ try {
           !seatStopped,
         detail,
       );
-    } else if (outcome === 'bad-initial-envelope') {
+    } else if (['bad-initial-envelope', 'unavailable-source'].includes(outcome)) {
       check(
-        'malformed initial registry reports unresolved cleanup without issuing Stop',
+        `malformed or unavailable launch registry reports unresolved cleanup without issuing Stop (${outcome})`,
         failure instanceof AggregateError &&
           /no readable native registry/.test(failure.message) &&
           !stops.length &&
@@ -722,7 +809,7 @@ try {
         detail,
       );
     } else {
-      const targetStopped = stoppedParent && stops.length === 1 && stops[0] === failed.nativeId.slice(0, 8);
+      const targetStopped = stoppedParent && stops.length === 1 && stops[0] === failed.nativeId;
       check(
         `failed admission targets its own session despite the namesake (${outcome})`,
         targetStopped && sessions.some((row) => row.sessionId === other) && !existsSync(failed.service.credentialFile),
@@ -730,7 +817,7 @@ try {
       );
       check(
         `rollback confirms the seat only on observed disappearance of the target (${outcome})`,
-        outcome === 'gone'
+        ['gone', 'empty-default'].includes(outcome)
           ? failure === error && seatStopped
           : failure instanceof AggregateError &&
               /could not confirm its owned session stopped/.test(failure.message) &&

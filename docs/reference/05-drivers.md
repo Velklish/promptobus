@@ -869,7 +869,14 @@ The launcher waits up to 10 seconds for verified startup publication before its
 own grant realization; a listed background session alone cannot trigger first
 admission. On failure after an actual ID was confirmed, cleanup revokes the grant
 and stops only the matching owned native session. Confirmation waits for that
-session ID to disappear from the registry, including under another name. An
+session ID to disappear from the registry, including under another name. The
+initial rollback read, Stop by full session ID and confirmation all use the
+executable and native store captured for that launch. The default registry can
+change independently after the initial launch observation; an empty default list
+is not proof of cleanup. Rollback rechecks the store directory's device and inode
+around each registry read and before Stop. A different directory at the same path,
+including one observed after Stop, leaves cleanup unresolved.
+Ordinary Claude Stop still uses the default registry. An
 older namesake can remain. Rollback accepts an array or an `agents` or `sessions`
 array whose rows have native session IDs. A different envelope or an unidentified
 row leaves the observation unknown. Changed ownership or an
