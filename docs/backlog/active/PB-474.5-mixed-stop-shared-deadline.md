@@ -4,6 +4,7 @@
 - **Created:** 2026-12-01
 - **Dependencies:** none
 - **Cost:** major
+- **Taken:** 2026-12-03
 
 ## Context
 
