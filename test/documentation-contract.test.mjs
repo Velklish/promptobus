@@ -1372,6 +1372,45 @@ check(
     !has(toolBinDocs, 'the rest are read to talk to a person'),
 );
 
+check(
+  'docs: Cursor deny preflight and the final executable check are distinct',
+  has(
+    toolBinDocs,
+    'deny preflight uses a nonblank `tool.version` on the descriptor it receives, otherwise it probes `<bin> --version`',
+  ) &&
+    has(toolBinDocs, "replaces the Host's version hint with its own read") &&
+    has(
+      toolBinDocs,
+      'Before pointwise enable, the driver probes the selected executable again without trusting the preflight version',
+    ) &&
+    has(toolBinDocs, 'Bus-only launches skip this deny check because they enable no classified host MCP server'),
+);
+const cursorDenyDocs = section(drivers, '## Cursor: reviewer deny layer');
+check(
+  'docs: the measured Cursor managed round trip does not qualify ordinary installed profiles',
+  has(cursorDenyDocs, 'on macOS arm64 used the official `cursor-agent` build `2026.11.22-e9042b2`') &&
+    has(cursorDenyDocs, 'The permitted `read_probe` reached the fixture and returned `pb875-read-ok`') &&
+    has(
+      cursorDenyDocs,
+      '`Error: Permission denied` for `write_probe`, with zero write-handler calls and no sink file',
+    ) &&
+    has(cursorDenyDocs, '`type=result` message with the exact marker and both observations') &&
+    has(cursorDenyDocs, 'confirmed Stop, the temporary service exited, and no new native session remained') &&
+    has(
+      cursorDenyDocs,
+      "that managed fixture's round trip on that build, not ordinary installed-profile qualification",
+    ) &&
+    has(drivers, 'producer and first-tool/order guarantees still require ordinary installed-profile verification') &&
+    has(
+      readme,
+      '[recorded managed Cursor run](https://github.com/Velklish/promptobus/commit/048443066baf4824a4112189bc8dcb090fc2daf0) confirmed the round trip on one build, not ordinary installed-profile qualification.',
+    ) &&
+    has(
+      readSource('lib/cursor-persist.js'),
+      "Managed selection also requires a fresh start receipt, a new chat ID and the caller's ownership check",
+    ),
+);
+
 const soloReview = read('skills/solo-review/SKILL.md');
 check(
   'docs: solo review explains routing, recorded branch points and orphan pickup',

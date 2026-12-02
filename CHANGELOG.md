@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Feed Codex app-server notifications and OpenCode holder updates through BB's provider event translators. Opening assignments appear at the start of the turn with Native Panel attribution. Reconnecting preserves the same child and resumes from the committed source position.
 - The installed orchestration skill distinguishes a Stop request from confirmed record retirement and tells callers to keep unresolved Stop evidence.
+- Documented Cursor's classified MCP version checks and the scope of the measured managed reviewer round trip.
 
 ### Fixed
 

@@ -285,6 +285,16 @@ Cursor's stop path re-resolves its binary with the preference `cursor-agent`, th
 
 `HostToolBin` answers `ok`, `bin`, `version`, `note`, `warn` and `reason`. The launcher executes `bin`. A real managed Claude launch also uses `version` for admission. If the Host supplies no version, the lift asks `readToolVersion`. Admission requires a parseable Claude version of at least 2.1.295, as specified in the [driver contract](05-drivers.md). Unmanaged launches do not require that managed-service threshold. Dry runs do not probe the binary. **`version` is optional, accepts `string | null`, and absent or `null` means UNREAD, never "old".** A string holds the binary's own version as the host read it — the raw `--version` line — and a host that does not probe versions may omit it or return `null`.
 
+For Cursor, the classified host-MCP deny preflight uses a nonblank
+`tool.version` on the descriptor it receives, otherwise it probes
+`<bin> --version`. The normal `review` path normalizes the descriptor first:
+it resolves Cursor's executable and replaces the Host's version hint with its
+own read. Before pointwise enable, the driver probes the selected executable
+again without trusting the preflight version. Bus-only launches skip this deny
+check because they enable no classified host MCP server; ordinary executable
+resolution and version reporting are separate. See the
+[Cursor reviewer deny contract](05-drivers.md#cursor-reviewer-deny-layer).
+
 The [Host suite](../../test/host.test.mjs) dynamically discovers driver and availability adapter source files, adds `lib/harness-home.ts`, deduplicates source paths and scans for `HostToolBin` readers. It currently asserts 5 source readers, not a fixed number of drivers or adapters. A changed count calls for investigating which reader was added, removed or missed by the scan, and whether its field accesses are covered, before adjusting the assertion. The lift's own reader (`sayTool` and the refusal in `lib/spawn.ts`) is outside that scan.
 
 **The standalone host does not start a binary inside `resolveToolBin`.** That member stays synchronous and returns the name at once. A `spawnSync` there would block every caller — a lift, a review, a stop, a state query — and, if an adapter called it during the race, it would stop the single budget timer that caps the whole probe. The version read is the optional `readToolVersion(name, bin)`, and it does not switch on the name: it runs `<bin> --version` with a 5 s ceiling and returns the raw stdout line, or nothing. The package asks it only for a tool whose driver and adapter declare `readsVersion`. Claude declares it. The preflight asks before the probe race, and a real lift asks once when the resolved bin still has no version, before option validation and provenance reporting. `--dry-run` does not ask. A usable line is remembered for that host; a timeout, a non-zero exit, or an empty answer is not, so the next ask tries again. Cursor and Codex do not declare the read, so their proven-version warnings stay silent under this host — the boundary of the decision that named `claude --version`. A consumer host that fills `version` from its own `resolveToolBin` is not asked.

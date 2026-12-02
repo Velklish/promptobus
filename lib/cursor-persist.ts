@@ -606,8 +606,8 @@ export function persistStartedName(fd: number): string | null {
   return [...names][0] ?? null;
 }
 
-/** Lift a persist session. The binary chooses the name, so it is learned AFTER start; ours is
- * recognised by three marks at once — directory hash, non-empty chat id, and creation time. */
+/** Legacy selection uses the workspace hash, new pane name, non-empty chat ID and creation time.
+ * Managed selection also requires a fresh start receipt, a new chat ID and the caller's ownership check. */
 export async function liftSession({
   ref,
   bin,

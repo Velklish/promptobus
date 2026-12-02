@@ -396,6 +396,16 @@ review stops before the diff is sent: stop the reviewer and start a new lift.
 Missing files are not treated as an old bus-only launch.
 [03-cli § Review](03-cli.md#review) states the same boundary.
 
+The 2026-11-25 managed reviewer run on macOS arm64 used the official
+`cursor-agent` build `2026.11.22-e9042b2` and one explicitly enabled fixture
+server. The permitted `read_probe` reached the fixture and returned
+`pb875-read-ok`. Cursor reported `Error: Permission denied` for `write_probe`,
+with zero write-handler calls and no sink file. The orchestrator received a
+`type=result` message with the exact marker and both observations. The driver
+confirmed Stop, the temporary service exited, and no new native session remained.
+This establishes that managed fixture's round trip on that build, not ordinary
+installed-profile qualification.
+
 A Cursor reviewer also sees MCP servers named in the person's own
 `~/.cursor/mcp.json`: Cursor merges the project and home MCP files, the nearer entry
 winning a shared name (`lib/driver-cursor.ts`). Measured on 2026-09-27 with a live `cursor-agent`
