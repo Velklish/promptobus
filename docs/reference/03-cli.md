@@ -624,6 +624,10 @@ The tier is dropped to `null` rather than costing the verdict, for the same reas
 
 **The preflight** (`lib/model-routing/preflight.js`) runs every adapter at once under one total budget of 15 s (`PREFLIGHT_BUDGET_MS`). A harness that has not answered by then is `unknown` / `probe_timeout` and does not hold the command: the person waits once for the slowest harness, never three times in a row. The result is the availability snapshot, valid against `schemas/model-routing/snapshot.schema.json`.
 
+The Codex and Cursor timeout fixtures require a descendant's readiness receipt
+after a successful write to inherited stdout and before advancing the adapter's
+deadline.
+
 **It resolves the binaries first, once each, and the budget covers that too.** Every adapter's `tool` is resolved before the race — one call per binary name, so two harnesses naming one binary cost one resolve — and each probe is handed its answer. A host that has no `resolveToolBin`, or whose call throws, yields `null` for that harness, and the adapter says in its own words what a missing binary means. The resolve runs under the same deadline as the probes: when it is spent, no further binary is resolved and the harnesses that were never reached report `probe_timeout` saying the budget went on resolving — a slow harness and a slow host send a person to different places. A synchronous call cannot be interrupted, so a run may outlive its budget by the one resolve already in flight, and by no more.
 
 What is asked, and what is taken from the cache:

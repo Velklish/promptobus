@@ -789,6 +789,20 @@ A signal the mechanism did not send is a different fact again: a crash or a pers
 dies on every probe behind a code that reads as "the machine was busy", so the
 adapters carry their own `timedOut` flag, set by their own timer and by nothing else.
 
+<!-- quote:../reference/03-cli.md -->
+The Codex and Cursor timeout fixtures require a descendant's readiness receipt
+after a successful write to inherited stdout and before advancing the adapter's
+deadline.
+<!-- /quote -->
+
+Each fixture bounds readiness on a real clock. Its negative control confirms that
+the descendant started but withholds the receipt from the same readiness gate.
+After advancing the 700 ms adapter budget on a controlled clock, the test gives the
+caller the remaining time under its 2000 ms ceiling on a real clock. It samples
+pipe handles before releasing the descendant. Teardown waits up to 10 seconds for
+the descendant to confirm that it closed stdout, even if readiness failed. This
+checks the adapter's timeout and cleanup paths, not provider startup speed.
+
 ### The availability cache: the first disk boundary of routing
 
 Source: `lib/model-routing/cache.ts`.
