@@ -5,7 +5,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import net from 'node:net';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { makeSandbox, stubCommand } from './sandbox.mjs';
+import { makeSandbox, makeSockDir, stubCommand } from './sandbox.mjs';
 import { waitFor } from './harness.mjs';
 import {
   dropSession,
@@ -18,6 +18,72 @@ import {
   withSessionLaunch,
   writeSession,
 } from '../lib/codex-session.js';
+
+function readReply(socket, { token, timeoutMs = 3000 } = {}) {
+  return new Promise((resolve, reject) => {
+    let text = '';
+    const timer = setTimeout(() => finish(new Error('missing reply: deadline expired')), timeoutMs);
+    function finish(error, reply) {
+      clearTimeout(timer);
+      socket.off('data', onData).off('close', onClose).off('error', finish);
+      socket.destroy();
+      if (error) reject(error);
+      else resolve(reply);
+    }
+    function onClose() {
+      finish(new Error(text ? 'short reply before EOF' : 'EOF before reply'));
+    }
+    function onData(chunk) {
+      text += chunk;
+      if (token !== undefined) {
+        if (!token.startsWith(text)) finish(new Error('malformed echo token'));
+        else if (text === token) finish(null, text);
+        return;
+      }
+      const newline = text.indexOf('\n');
+      if (newline < 0) return;
+      try {
+        finish(null, JSON.parse(text.slice(0, newline)));
+      } catch (error) {
+        finish(error);
+      }
+    }
+    socket.setEncoding('utf8').on('data', onData).once('close', onClose).once('error', finish);
+  });
+}
+
+for (const [label, { writes, token, reply, error, hold }] of Object.entries({
+  'split echo': { writes: ['for', 'eign'], token: 'foreign', reply: 'foreign' },
+  'split Stop': { writes: ['{"result":{"ok":', 'true}}\n'], reply: { result: { ok: true } } },
+  'malformed echo': { writes: ['wrong'], token: 'foreign', error: /malformed echo token/ },
+  'malformed Stop': { writes: ['{\n'], error: SyntaxError },
+  'short echo': { writes: ['for'], token: 'foreign', error: /short reply before EOF/ },
+  'short Stop': { writes: ['{"result":{"ok":true}}'], error: /short reply before EOF/ },
+  'empty EOF': { writes: [], error: /EOF before reply/ },
+  'missing reply': { writes: [], hold: true, error: /deadline expired/ },
+})) {
+  test(`fixture reads complete frames: ${label}`, async () => {
+    const sock = makeSockDir('a2s-').sock('reply');
+    let peer;
+    const server = net.createServer((socket) => {
+      peer = socket;
+      if (writes.length === 2 || hold) socket.write(writes[0] ?? '');
+      else socket.end(writes[0]);
+    });
+    await new Promise((resolve, reject) => server.once('error', reject).listen(sock, resolve));
+    const client = net.connect(sock);
+    try {
+      if (writes.length === 2) client.once('data', () => peer.end(writes[1]));
+      const reading = readReply(client, { token, timeoutMs: hold ? 100 : 3000 });
+      if (error) await assert.rejects(reading, error);
+      else assert.deepEqual(await reading, reply);
+    } finally {
+      client.destroy();
+      peer?.destroy();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+}
 
 for (const change of ['ownership', 'stopping', 'enqueue-lock', 'foreign', 'stale', 'replacement', 'cleanup']) {
   test(
@@ -116,7 +182,7 @@ for await (const line of readline.createInterface({input:process.stdin})) {
         stdio: 'ignore',
       });
       const closed = new Promise((resolve) => holder.once('close', resolve));
-      let original;
+      let original, control;
       try {
         const ready = await waitReady(ref, env, 5000);
         if (change === 'foreign' || change === 'stale') {
@@ -124,14 +190,8 @@ for await (const line of readline.createInterface({input:process.stdin})) {
           assert.match(ready.error, /EADDRINUSE/);
           assert.equal(existsSync(sock), true);
           if (other) {
-            const reply = await new Promise((resolve, reject) => {
-              const client = net.connect(sock, () => client.write('foreign'));
-              client.on('error', reject);
-              client.on('data', (data) => {
-                client.end();
-                resolve(data.toString());
-              });
-            });
+            const client = net.connect(sock, () => client.write('foreign'));
+            const reply = await readReply(client, { token: 'foreign' });
             assert.equal(reply, 'foreign');
           }
           dropSession(ref, env);
@@ -155,7 +215,7 @@ for await (const line of readline.createInterface({input:process.stdin})) {
           return;
         }
         if (change === 'replacement') {
-          const control = net.connect(sock);
+          control = net.connect(sock);
           await new Promise((resolve, reject) => {
             control.once('connect', resolve);
             control.once('error', reject);
@@ -163,10 +223,7 @@ for await (const line of readline.createInterface({input:process.stdin})) {
           rmSync(sock);
           other = net.createServer((c) => c.on('data', (data) => c.write(data)));
           await new Promise((resolve, reject) => other.once('error', reject).listen(sock, resolve));
-          const stopped = new Promise((resolve, reject) => {
-            control.once('data', (data) => resolve(JSON.parse(data.toString())));
-            control.once('error', reject);
-          });
+          const stopped = readReply(control);
           control.write(
             JSON.stringify({
               id: 'replacement',
@@ -176,8 +233,8 @@ for await (const line of readline.createInterface({input:process.stdin})) {
             }) + '\n',
           );
           const [, answer] = await Promise.all([closed, stopped]);
+          assert.equal(answer.id, 'replacement');
           assert.equal(answer.result.ok, true, JSON.stringify(answer));
-          control.end();
           assert.equal(existsSync(sock), true, 'cleanup must retain the replacement');
           return;
         }
@@ -265,6 +322,7 @@ for await (const line of readline.createInterface({input:process.stdin})) {
           );
         }
       } finally {
+        control?.destroy();
         if (pidAlive(holder.pid)) holder.kill('SIGKILL');
         if (pidAlive(original?.appPid)) {
           try {
