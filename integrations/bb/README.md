@@ -6,10 +6,9 @@ The native Promptobus CLI and harness registry keep their existing entry points.
 
 ## Setup
 
-Use BB 0.50.1 or a later 0.50 patch with Plugin SDK 0.6.157 or newer on one
-local host. The manifest declares `bb: ">=0.50.1 <0.51"` and
-`bbPluginSdk: ">=0.6.157"`: a BB patch release keeps the plugin running, while
-a new minor line requires a separate compatibility check and release. The build
+Use BB 0.50.1 or newer with Plugin SDK 0.6.157 or newer and Node 26 or newer on
+one local host. The manifest declares minimums with no upper bound. These
+declarations do not establish live loading on every admitted version. The build
 pins SDK 0.6.157 exactly. Older live profiles below remain historical observations.
 The runtime schema dependency is pinned to patched Zod 4.6.7; the SDK's declared
 range uses that same resolved version. Security auditing remains a separate
@@ -48,6 +47,7 @@ turns, so remembered project Fast preferences do not select another tier.
 ## Release delivery
 
 Install the versioned collection described in [BB plugin delivery](../../docs/guides/bb-plugins.md). `bb promptobus doctor` reports both plugin versions, release-tracking sources and SDK compatibility without changing installation. `runtime describe` separately checks the executing server and Host identities.
+The release server entry is checked against both BB's ESM build and its CommonJS path loader.
 
 ## Executing runtime identity
 
@@ -559,7 +559,7 @@ account caches and defaults are unchanged.
 | `acp-cursor` | worker, approver | SDK host/provider account windows, or unknown |
 | `acp-opencode` | worker | SDK host/provider account windows, or unknown |
 
-The manifest requires BB `>=0.50.1 <0.51` with Plugin SDK 0.6.157 or newer. The historical native
+The manifest requires BB `>=0.50.1` with Plugin SDK 0.6.157 or newer. The historical native
 permission proof measured Codex CLI 0.162.0-alpha.17.2. Cursor/OpenCode selection,
 worker provisioning, authenticated tools and recovery, and Cursor acceptance
 predecessors have SDK fixture coverage. This is separate from a measured live

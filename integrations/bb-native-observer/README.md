@@ -2,7 +2,7 @@
 
 An optional experimental BB dashboard for native Promptobus tasks. It shows a board of active runs: each run is a lane, each step of the pipeline is a column, and each piece of work is a card in the column of the step that holds it. A card opens the piece's history and, for a participant that runs in BB, its thread. Raw JSON is available under Diagnostics. The no-argument `bb promptobus-native-panel` command still returns the snapshot. Native execution, mailbox consumption, ACK, recovery, bus send, Stop and cleanup remain with Promptobus.
 
-The plugin requires BB 0.50 from 0.50.1, Plugin SDK 0.6.157 or newer and Node 26 or newer. It is separate from the Promptobus BB adapter and does not migrate its settings or install it. Review, live installation and release acceptance are separate steps.
+The plugin declares BB 0.50.1, Plugin SDK 0.6.157 and Node 26 as minimums, not as evidence of live loading. Its build pins SDK 0.6.157 exactly. It is separate from the Promptobus BB adapter and does not migrate its settings or install it. Review, live installation and release acceptance are separate steps.
 
 ## Native session threads
 
@@ -108,4 +108,4 @@ Source tests and synthetic fixtures do not close visual acceptance. After source
 4. During active work, disconnect/reconnect observation, remount the page, and reload only the approved isolated plugin. Verify the selected identity persists, late samples are discarded, entries catch up without duplication, and the same native launch continues. Capture connection status, the last-success timestamp and stale/error recovery.
 5. Compare canonical inbox consumption, outgoing messages and actor launches before/after observation. Attribute concurrent worker changes by actor; observation must contribute no ACK/send/launch/Stop. Missing registry data and recorded idle must remain unknown process-liveness evidence.
 
-Runtime prerequisites are Node 26 or newer, BB 0.50 from 0.50.1, SDK 0.6.157 or newer, a readable owned canonical store/native registry and an enrolled host. The managed collection includes production dependencies and app/server/host bundles; use the [delivery guide](../../docs/guides/bb-plugins.md). Building from source requires the full repository checkout because the host imports `../../src/index.ts`. Installation and settings changes require the controller's authorization.
+Runtime prerequisites are Node 26 or newer, BB 0.50.1 or newer, SDK 0.6.157 or newer, a readable owned canonical store/native registry and an enrolled host. The managed collection includes production dependencies and app/server/host bundles; use the [delivery guide](../../docs/guides/bb-plugins.md). Building from source requires the full repository checkout because the host imports `../../src/index.ts`. Installation and settings changes require the controller's authorization.

@@ -2,13 +2,18 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { inspectInstallation } from '../.test-build/installation.js';
 
-function fixture() {
+const SDK = '0.6.157';
+
+function fixture(sdk = SDK) {
   const plugins = ['promptobus', 'promptobus-native-panel'].map((id) => ({
     id,
     status: 'running',
-    version: '0.2.0',
+    version: '0.2.2',
     rootDir: `/owned/cache/${id}`,
-    app: { bundle: id === 'promptobus' ? null : { sdkVersion: '0.6.104' } },
+    app: {
+      hasApp: id === 'promptobus-native-panel',
+      bundle: id === 'promptobus' ? null : { sdkVersion: '0.6.216', compatible: true },
+    },
   }));
   const sources = Object.fromEntries(
     plugins.map((plugin) => [
@@ -17,32 +22,74 @@ function fixture() {
         requested: 'git:https://github.com/Velklish/promptobus.git@^0.2.0',
         resolved: 'git:https://github.com/Velklish/promptobus.git@abc',
         range: '^0.2.0',
-        resolvedTag: 'bb/v0.2.0',
-        engines: { bbPluginSdk: '0.6.104' },
+        resolvedTag: 'bb/v0.2.2',
+        engines: { bb: '>=0.50.1', bbPluginSdk: `>=${SDK}` },
       },
     ]),
   );
   const identity = {
     buildId: 'fixture',
-    pluginVersion: '0.2.0',
+    pluginVersion: '0.2.2',
     inputs: {
       dependencies: [
         { name: 'promptobus', version: '0.32.3' },
-        { name: '@get-bb/plugin-sdk', version: '0.6.104' },
+        { name: '@get-bb/plugin-sdk', version: sdk },
       ],
     },
   };
   return { plugins, sources, identity };
 }
 
+test('real SDK engine range admits its exact pin and a newer compatible build SDK for both components', () => {
+  for (const sdk of [SDK, '0.6.200']) {
+    const f = fixture(sdk);
+    const report = inspectInstallation(f.plugins, f.sources, f.identity);
+    assert.equal(report.sdkVersion, sdk);
+    assert.equal(report.components[1].bundleSdkVersion, '0.6.216');
+    assert.deepEqual(
+      report.components.map(({ issues }) => issues),
+      [[], []],
+    );
+    assert.equal(report.status, 'complete');
+  }
+});
+
+test('missing, malformed and incompatible SDK ranges fail closed for both components', () => {
+  const f = fixture();
+  for (const bbPluginSdk of [undefined, '', 'not semver', '0.6.156', '>=0.6.200']) {
+    for (const source of Object.values(f.sources)) source.engines.bbPluginSdk = bbPluginSdk;
+    const report = inspectInstallation(f.plugins, f.sources, f.identity);
+    assert(report.components.every(({ issues }) => issues.includes('sdk-version-mismatch')));
+    assert.equal(report.status, 'incomplete');
+  }
+});
+
+test('a panel app bundle must satisfy the source SDK range and be compatible according to BB', () => {
+  for (const delta of [{ sdkVersion: '0.6.156' }, { compatible: false }]) {
+    const f = fixture();
+    Object.assign(f.plugins[1].app.bundle, delta);
+    const report = inspectInstallation(f.plugins, f.sources, f.identity);
+    assert.deepEqual(report.components[1].issues, ['sdk-bundle-incompatible']);
+    assert.equal(report.status, 'incomplete');
+  }
+});
+
+test('doctor requires the running panel app bundle but not an adapter app bundle', () => {
+  const f = fixture();
+  assert.equal(inspectInstallation(f.plugins, f.sources, f.identity).status, 'complete');
+  f.plugins[1].app.bundle = null;
+  const report = inspectInstallation(f.plugins, f.sources, f.identity);
+  assert.equal(report.status, 'incomplete');
+  assert.deepEqual(
+    report.components.map(({ issues }) => issues),
+    [[], ['app-bundle-missing']],
+  );
+});
+
 test('installation diagnostics require matching running releases and a tracking Git tag', () => {
   const f = fixture();
   assert.equal(inspectInstallation(f.plugins, f.sources, f.identity).status, 'complete');
-  for (const delta of [
-    { status: 'incompatible' },
-    { version: '0.1.0' },
-    { app: { bundle: { sdkVersion: '0.6.79' } } },
-  ]) {
+  for (const delta of [{ status: 'incompatible' }, { version: '0.1.0' }]) {
     assert.equal(
       inspectInstallation([{ ...f.plugins[0], ...delta }, f.plugins[1]], f.sources, f.identity).status,
       'incomplete',

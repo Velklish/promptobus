@@ -13,17 +13,13 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const read = (file) => JSON.parse(readFileSync(path.join(root, file), 'utf8'));
 
 const SDK = '0.6.157';
-const ENGINES = { bb: '>=0.50.1 <0.51', bbPluginSdk: `>=${SDK}`, node: '>=26' };
+const ENGINES = { bb: '>=0.50.1', bbPluginSdk: `>=${SDK}`, node: '>=26' };
 
-test('both packages declare the BB 0.50 line from 0.50.1 and the SDK floor they build with', () => {
+test('both packages declare only the BB, SDK and Node minimums', () => {
   const manifest = read('package.json');
   const panel = JSON.parse(readFileSync(path.join(root, '../bb-native-observer/package.json'), 'utf8'));
-  assert.deepEqual(
-    manifest.engines,
-    ENGINES,
-    'a BB patch release keeps the plugin; a new minor line needs a qualified release',
-  );
-  assert.deepEqual(panel.engines, manifest.engines);
+  assert.deepEqual(manifest.engines, ENGINES);
+  assert.deepEqual(panel.engines, ENGINES);
   assert.equal(panel.devDependencies['@get-bb/plugin-sdk'], SDK);
   assert.equal(panel.dependencies.zod, '4.6.7');
   const panelLock = JSON.parse(readFileSync(path.join(root, '../bb-native-observer/package-lock.json'), 'utf8'));
@@ -33,17 +29,19 @@ test('both packages declare the BB 0.50 line from 0.50.1 and the SDK floor they 
   assert.equal(panelLock.packages['node_modules/@get-bb/plugin-sdk/node_modules/zod'], undefined);
 });
 
-test('by semver rules both plugins load on BB 0.50.1 to 0.50.x and SDK 0.6.157 up, and refuse anything older or BB 0.51', () => {
+test('both engine declarations admit stable BB 0.50.1 and newer, but not versions below the floor', () => {
   for (const file of ['package.json', '../bb-native-observer/package.json']) {
-    const { bb, bbPluginSdk } = read(file).engines;
-    for (const version of ['0.50.1', '0.50.2', '0.50.99'])
+    const { bb, bbPluginSdk, node } = read(file).engines;
+    for (const version of ['0.50.1', '0.50.2', '0.51.0', '1.0.0'])
       assert.ok(semver.satisfies(version, bb), `${file} refuses BB ${version}`);
-    for (const version of ['0.49.0', '0.50.0', '0.50.1-rc.1', '0.51.0', '1.0.0'])
+    for (const version of ['0.49.0', '0.50.0', '0.50.1-rc.1', '0.51.0-rc.1'])
       assert.ok(!semver.satisfies(version, bb), `${file} accepts BB ${version}`);
     for (const version of [SDK, '0.6.200', '0.7.0'])
       assert.ok(semver.satisfies(version, bbPluginSdk), `${file} refuses SDK ${version}`);
     for (const version of ['0.6.132', '0.6.156'])
       assert.ok(!semver.satisfies(version, bbPluginSdk), `${file} accepts SDK ${version}`);
+    assert.ok(semver.satisfies('26.0.0', node));
+    assert.ok(!semver.satisfies('25.9.0', node));
   }
   assert.equal(
     read('package.json').engines.bbPluginSdk,
@@ -94,12 +92,13 @@ test('oversized runtime arrays refuse before validating their items', () => {
 test('setup and package overview name the current floor separately from historical observations', () => {
   const readme = readFileSync(path.join(root, 'README.md'), 'utf8');
   const overview = readFileSync(path.join(root, 'PLUGIN_OVERVIEW.md'), 'utf8');
-  assert.match(readme, /Use BB 0\.50\.1 or a later 0\.50 patch with Plugin SDK 0\.6\.157 or newer/);
-  assert.match(readme, /a new minor line requires a separate compatibility check and release/);
-  assert.match(overview, /BB 0\.50 from 0\.50\.1, Plugin SDK 0\.6\.157 or newer/);
-  assert.match(overview, /historical profiles do not\nadmit other versions/);
+  assert.match(readme, /Use BB 0\.50\.1 or newer with Plugin SDK 0\.6\.157 or newer/);
+  assert.match(readme, /do not establish live loading on every admitted version/);
+  assert.match(overview, /BB 0\.50\.1 or newer, Plugin SDK 0\.6\.157 or newer/);
   const reference = readFileSync(path.join(root, '../../docs/reference/05-drivers.md'), 'utf8');
-  assert.match(reference, /declares BB `>=0\.50\.1 <0\.51` with SDK `>=0\.6\.157`/);
+  assert.match(reference, /declares BB `>=0\.50\.1` with SDK `>=0\.6\.157`/);
+  const delivery = readFileSync(path.join(root, '../../docs/guides/bb-plugins.md'), 'utf8');
+  assert.match(delivery, /declared minimums, not evidence that a specific BB version/);
   for (const text of [readme, overview, reference]) {
     assert.doesNotMatch(text, /exact BB 0\.49\.0 \/ SDK 0\.6\.132 pair|Use BB 0\.49\.0 and Plugin SDK 0\.6\.132/);
   }
@@ -108,10 +107,11 @@ test('setup and package overview name the current floor separately from historic
 });
 
 function assertPublicSdkImports(packageRoot) {
-  const scan = experimental_scanPublicSdkOnly(packageRoot, { allow: [/^promptobus(?:\/|$)/] });
+  const scan = experimental_scanPublicSdkOnly(packageRoot, { allow: [/^promptobus(?:\/|$)/, /^semver$/] });
   const dynamicFixtures = [
     ['test/activation.test.mjs', 'pathToFileURL(serverFile).href'],
     ['test/runtime-package.test.mjs', 'pathToFileURL(artifact).href'],
+    ['test/release-package.test.mjs', 'outfile'],
     ['test/activation.test.mjs', "pathToFileURL(path.join(root, 'dist/host.js')).href + `?activation=${generation}`"],
     ['test/evidence-prepare.test.mjs', 'pathToFileURL(process.env.PB_BASE_REVIEW_EVIDENCE)'],
     ['test/runtime-identity.test.mjs', "pathToFileURL(path.join(directory, 'server.js')).href"],
@@ -124,7 +124,7 @@ function assertPublicSdkImports(packageRoot) {
     specifier: '../../../lib/review.js',
     reason: 'outside-package',
   });
-  fixtures.push({ file: 'test/compatibility.test.mjs', specifier: 'semver', reason: 'outside-allowlist' });
+  fixtures.push({ file: 'test/release-package.test.mjs', specifier: 'esbuild', reason: 'outside-allowlist' });
   const packagedEntry = (row) =>
     row.reason === 'dynamic-specifier' &&
     /^(?:runtime-package\.ts|\.test-build\/runtime-package\.js|\.runtime\/[a-f0-9-]+\/(?:source|inputs)\/runtime-package\.ts)$/.test(

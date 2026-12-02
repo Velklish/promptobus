@@ -1,8 +1,10 @@
 # BB plugin delivery
 
 The adapter and native dashboard ship together as a versioned Git collection.
-The current profile requires BB 0.50 from 0.50.1, Plugin SDK 0.6.157 or newer
-and Node 26 or newer. A new BB minor line needs a new plugin release.
+Both plugins declare BB `>=0.50.1`, Plugin SDK `>=0.6.157` and Node `>=26`.
+These are declared minimums, not evidence that a specific BB version can load
+both plugins. Record the BB and SDK versions observed in live checks separately.
+The build still pins SDK 0.6.157 exactly.
 The core package alone does not install either plugin. Existing task bindings
 from an older plugin are not migrated; qualify each release with new tasks.
 
@@ -20,8 +22,12 @@ bb promptobus runtime describe
 A range tracks compatible releases; an exact tag or commit remains pinned.
 Check updates with `bb plugin outdated`, then apply them with
 `bb plugin update promptobus` and `bb plugin update promptobus-native-panel`.
-Run both diagnostic commands again. Matching manifests alone do not establish
-executing server/Host identity or a working model workflow.
+Run both diagnostic commands again. `doctor` checks that each source's SDK
+range admits the exact SDK dependency recorded in the adapter's build identity.
+It requires the panel app bundle and checks its builder SDK against the source
+range and BB's compatibility verdict. The builder SDK can differ from the pinned SDK
+dependency. Matching manifests alone do not establish executing server/Host
+identity or a working model workflow.
 
 ### Replace an older path installation
 
@@ -66,6 +72,8 @@ The adapter's frozen source identity remains embedded in its server and Host.
 The Host carries its exact public core package for package-relative root admission;
 command modules retain a collection-local core dependency. Bundles live in
 `bundle/`, outside the `dist/` directory BB replaces during a Git installation.
+The server entries must also bundle as CommonJS for BB's local path loader;
+standalone `bb plugin build` produces ESM and does not check this second route.
 No installation, tag or push is performed by the build command.
 Packaged documentation links to repository guides and scripts are pinned to that
 source commit, so they resolve outside the installed plugin directory.

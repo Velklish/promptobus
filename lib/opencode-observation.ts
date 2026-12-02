@@ -614,5 +614,5 @@ async function capture(file: string, launchId: string, holderPid: number) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const [, , file, launchId, pid] = process.argv;
-  if (file && launchId && Number(pid) > 0) await capture(file, launchId, Number(pid));
+  if (file && launchId && Number(pid) > 0) void capture(file, launchId, Number(pid));
 }

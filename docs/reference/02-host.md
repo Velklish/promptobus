@@ -1062,9 +1062,18 @@ remain generated from the core instruction renderer.
 with `promptobus` and `native-panel` entries. Release tags use `bb/vX.Y.Z`; a Git
 semver range with `--tag-prefix bb/` enables normal `bb plugin update`. The
 collection retains bundle inputs outside `dist`, because BB rebuilds `dist` on
-Git installation. The adapter retains its executing build identity and embeds
+Git installation. The same server entry must work with BB's CommonJS path
+loader, so the importable OpenCode observation module has no top-level await.
+The adapter retains its executing build identity and embeds
 its core package; command modules use the collection-local core dependency.
-`bb promptobus doctor` checks both running versions, source tags and SDK pins.
+Both packages declare minimums: BB `>=0.50.1`, SDK `>=0.6.157`, Node `>=26`.
+`bb promptobus doctor` checks both running versions and tracking source tags.
+Each source's declared SDK range must admit the exact SDK dependency recorded
+in the adapter's build identity. `doctor` requires the panel app bundle, but
+not an adapter app bundle. The app bundle's SDK identifies the BB builder
+and can differ from the pinned dependency; `doctor` checks it against the
+range and BB's compatibility verdict. The source range does not establish
+executing server/Host identity.
 Replacing a `path:` installation with Git requires backing up private plugin
 state and removing the old registration first. Canonical journals remain outside
 that plugin state. New tasks receive fresh bindings; the old database is not

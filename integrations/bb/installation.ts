@@ -1,4 +1,5 @@
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
+import semver from 'semver';
 import type { BuildIdentity } from './build-identity.js';
 
 type Plugins = Awaited<ReturnType<BbPluginApi['sdk']['plugins']['list']>>['plugins'];
@@ -18,8 +19,12 @@ export function inspectInstallation(plugins: Plugins, sources: Record<string, So
       if (source && source.resolvedTag !== `bb/v${plugin.version}`) issues.push('release-tag-mismatch');
       if (/\.claude[\\/]worktrees|[\\/](?:sandbox|tmp|var[\\/]folders)[\\/]/.test(source?.requested ?? plugin.rootDir))
         issues.push('disposable-install-source');
-      if (!sdk || source?.engines.bbPluginSdk !== sdk || (plugin.app.bundle && plugin.app.bundle.sdkVersion !== sdk))
-        issues.push('sdk-version-mismatch');
+      const sdkRange = source?.engines.bbPluginSdk;
+      const bundle = plugin.app.bundle;
+      if (!sdk || !sdkRange || !semver.satisfies(sdk, sdkRange)) issues.push('sdk-version-mismatch');
+      if (id === 'promptobus-native-panel' && !bundle) issues.push('app-bundle-missing');
+      else if (bundle && (!bundle.compatible || !sdkRange || !semver.satisfies(bundle.sdkVersion, sdkRange)))
+        issues.push('sdk-bundle-incompatible');
     }
     return {
       id,
@@ -27,6 +32,7 @@ export function inspectInstallation(plugins: Plugins, sources: Record<string, So
       source: source?.requested ?? null,
       resolved: source?.resolved ?? null,
       tag: source?.resolvedTag ?? null,
+      bundleSdkVersion: plugin?.app.bundle?.sdkVersion ?? null,
       issues,
     };
   });

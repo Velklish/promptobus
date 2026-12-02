@@ -6,9 +6,9 @@ tools and refuses shell execution, source edits and unclassified external tools.
 
 ## Requirements
 
-BB 0.50 from 0.50.1, Plugin SDK 0.6.157 or newer and a signed-in Codex account
-are required. A new BB minor line needs a new plugin release; historical profiles do not
-admit other versions through its manifest.
+BB 0.50.1 or newer, Plugin SDK 0.6.157 or newer and Node 26 or newer are the
+declared minimums, not a record of live loading. The reviewer also requires a
+signed-in Codex account.
 The reviewer admits Codex by its effective restrictions and supported protocol capabilities, without a numeric version bound. Execution and file reads use one local host. Each reviewer receives a
 private Codex home and an empty project sandbox. Existing native providers keep
 their own behavior.

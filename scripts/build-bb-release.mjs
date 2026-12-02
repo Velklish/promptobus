@@ -66,7 +66,7 @@ for (const [name, source, manifest] of [
     license: 'MIT',
     engines: manifest.engines,
     bb,
-    dependencies: { zod: manifest.dependencies.zod, ...(name === 'promptobus' ? { promptobus: 'file:./core' } : {}) },
+    dependencies: { ...manifest.dependencies, ...(name === 'promptobus' ? { promptobus: 'file:./core' } : {}) },
     devDependencies: { '@get-bb/plugin-sdk': manifest.devDependencies['@get-bb/plugin-sdk'] },
   });
 }

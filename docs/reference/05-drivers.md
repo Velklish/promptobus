@@ -2360,13 +2360,12 @@ the command starts no actors. See [message-order maintenance](../../integrations
 
 These adapter commands use public `threads.storageLocation`, `environments.get`
 and `system.config` contracts. The source package pins SDK 0.6.157 for its build and
-declares BB `>=0.50.1 <0.51` with SDK `>=0.6.157` in its app/SDK engine
-declarations, so a BB patch release keeps the plugin while a new minor line
-needs a new release.
+declares BB `>=0.50.1` with SDK `>=0.6.157` in its app/SDK engine
+declarations, with no upper bound.
 The build freezes the SDK and bundles the public Host provider bridge. Historical
 BB 0.45.0 / SDK 0.6.15 observations do not extend this current manifest's range.
 Public type compatibility does not
-establish a live acceptance run on BB 0.50.1 or upgrade the historical readiness
+establish a live acceptance run on any admitted version or upgrade the historical readiness
 matrix. Real worker-native checked add, commit, final test, independent review,
 approver integration, logical acceptance and Stop require their original receipts
 on the exact executing generation.

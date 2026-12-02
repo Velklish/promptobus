@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Both BB plugins declare BB `>=0.50.1` without an upper bound. `bb promptobus doctor` checks SDK ranges and BB's app bundle compatibility without confusing the builder SDK with the exact dependency pin (`0.6.157`). A declared minimum is not evidence of live loading on a specific version.
+- The adapter's release bundle can be rebuilt by BB's CommonJS path loader. Importing the OpenCode observation module no longer makes the server bundle depend on top-level await.
+- `bb promptobus doctor` reports an incomplete installation when the running Native Panel has no app bundle.
 - Feed Codex app-server notifications and OpenCode holder updates through BB's provider event translators. Opening assignments appear at the start of the turn with Native Panel attribution. Reconnecting preserves the same child and resumes from the committed source position.
 - The installed orchestration skill distinguishes a Stop request from confirmed record retirement and tells callers to keep unresolved Stop evidence.
 - Documented Cursor's classified MCP version checks and the scope of the measured managed reviewer round trip.

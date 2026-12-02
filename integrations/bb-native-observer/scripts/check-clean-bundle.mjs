@@ -44,10 +44,13 @@ try {
   run(process.env.BB_CLI || 'bb', ['plugin', 'build', plugin]);
   const metadata = JSON.parse(readFileSync(path.join(plugin, 'dist/host.meta.json'), 'utf8'));
   assert.equal(metadata.pluginId, 'promptobus-native-panel');
-  assert.equal(
-    metadata.sdkVersion,
-    JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).devDependencies['@get-bb/plugin-sdk'],
-  );
+  assert.match(metadata.sdkVersion, /^\d+\.\d+\.\d+/);
+  assert.equal(metadata.sdkVersion, metadata.builtWith.pluginSdkVersion);
+  const manifest = JSON.parse(readFileSync(path.join(plugin, 'package.json'), 'utf8'));
+  const lock = JSON.parse(readFileSync(path.join(plugin, 'package-lock.json'), 'utf8'));
+  const sdkPin = manifest.devDependencies['@get-bb/plugin-sdk'];
+  assert.match(sdkPin, /^\d+\.\d+\.\d+$/);
+  assert.equal(lock.packages['node_modules/@get-bb/plugin-sdk'].version, sdkPin);
   const sources = JSON.parse(readFileSync(path.join(plugin, 'dist/host.js.map'), 'utf8')).sources;
   assert(sources.some((source) => source.endsWith('/src/v1/validate.ts')));
   const isolated = path.join(area, 'isolated');
@@ -84,6 +87,7 @@ try {
       extraFieldsRejected: true,
       actors: snapshot.actors.length,
       task: snapshot.task.id,
+      sdkPin,
       metadata,
       complete: true,
     }),

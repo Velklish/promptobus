@@ -11,13 +11,34 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+import semver from 'semver';
 
 const source = fileURLToPath(new URL('../../..', import.meta.url));
+const require = createRequire(import.meta.url);
 
-test('release collection pins external documentation to its clean source and refuses dirty input', (t) => {
+async function checkServerCacheEntry(plugin, sdkFixture) {
+  const manifest = JSON.parse(readFileSync(path.join(plugin, 'package.json'), 'utf8'));
+  const outfile = path.join(plugin, 'server-cache.cjs');
+  symlinkSync(sdkFixture, path.join(plugin, 'node_modules'), 'dir');
+  await build({
+    entryPoints: [path.join(plugin, manifest.bb.server)],
+    outfile,
+    bundle: true,
+    format: 'cjs',
+    platform: 'node',
+    target: 'node22',
+    external: ['@get-bb/plugin-sdk', 'better-sqlite3'],
+    define: { 'import.meta.url': JSON.stringify(pathToFileURL(path.join(plugin, 'bundle/server.js')).href) },
+  });
+  assert.equal(typeof require(outfile).default, 'function', `${manifest.name} CJS default server export`);
+}
+
+test('release collection loads CommonJS server factories, pins documentation to its clean source, and refuses dirty input', async (t) => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'pb-bb-release-package-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const fixture = path.join(directory, 'source'),
@@ -65,10 +86,24 @@ if (process.env.PB_BB_TEST_CHANGE_SOURCE === '1') {
   const release = JSON.parse(readFileSync(path.join(collection, 'release.json'), 'utf8'));
   assert.equal(release.sourceRevision, revision);
   assert.equal(release.adapterIdentity.inputs.sourceDirty, false);
+  assert.equal(
+    release.adapterIdentity.inputs.dependencies.find((dep) => dep.name === '@get-bb/plugin-sdk').version,
+    '0.6.157',
+  );
+  const catalog = JSON.parse(readFileSync(path.join(collection, '.bb/plugins.json'), 'utf8'));
+  assert.deepEqual(catalog.plugins, [
+    { name: 'promptobus', source: './plugins/promptobus' },
+    { name: 'native-panel', source: './plugins/native-panel' },
+  ]);
   for (const [component, folder] of [
     ['promptobus', 'bb'],
     ['native-panel', 'bb-native-observer'],
   ]) {
+    const manifest = JSON.parse(readFileSync(path.join(collection, 'plugins', component, 'package.json'), 'utf8'));
+    assert.deepEqual(manifest.engines, { bb: '>=0.50.1', bbPluginSdk: '>=0.6.157', node: '>=26' });
+    assert.equal(manifest.devDependencies['@get-bb/plugin-sdk'], '0.6.157');
+    for (const version of ['0.50.1', '0.51.0', '1.0.0']) assert(semver.satisfies(version, manifest.engines.bb));
+    for (const version of ['0.50.0', '0.51.0-rc.1']) assert(!semver.satisfies(version, manifest.engines.bb));
     for (const file of ['README.md', 'PLUGIN_OVERVIEW.md']) {
       const text = readFileSync(path.join(collection, 'plugins', component, file), 'utf8');
       assert.doesNotMatch(text, /\]\(\.\.\/\.\.\/(?:docs|scripts)\//);
@@ -79,6 +114,10 @@ if (process.env.PB_BB_TEST_CHANGE_SOURCE === '1') {
     }
     assert(existsSync(path.join(collection, 'plugins', component, 'host.mjs')));
     assert(existsSync(path.join(collection, 'plugins', component, 'bundle/host.js')));
+    await checkServerCacheEntry(
+      path.join(collection, 'plugins', component),
+      path.join(source, 'integrations', folder, 'node_modules'),
+    );
   }
   assert.equal(git(['tag', '--list']), '', 'building performs no release publication');
   writeFileSync(
