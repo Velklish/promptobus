@@ -506,12 +506,14 @@ for (const [abortDuringClose, failClose, seatState = 'absent'] of cleanupCases) 
     reviewerStarted = deferred(),
     released = deferred();
   const actions = [],
-    budgets = [],
+    budgets = {},
     lines = [];
-  let abort,
+  let now = 10_000,
+    abort,
     workerStops = 0,
     reviewerStops = 0;
   const context = {
+    Date: { now: () => now },
     onAbort: (fn) => {
       abort = fn;
     },
@@ -527,7 +529,8 @@ for (const [abortDuringClose, failClose, seatState = 'absent'] of cleanupCases) 
     cursorDriver: {
       stop: async (_ref, options) => {
         workerStops += 1;
-        budgets.push(options.timeoutMs);
+        budgets.cursor = options.timeoutMs;
+        now += 1_500;
         workerStarted.resolve();
         await released.promise;
         return { ok: true, stopped: true };
@@ -536,7 +539,7 @@ for (const [abortDuringClose, failClose, seatState = 'absent'] of cleanupCases) 
     codexDriver: {
       stop: async (_ref, options) => {
         reviewerStops += 1;
-        budgets.push(options.timeoutMs);
+        budgets.codex = options.timeoutMs;
         reviewerStarted.resolve();
         return { ok: true, stopped: true };
       },
@@ -550,7 +553,10 @@ for (const [abortDuringClose, failClose, seatState = 'absent'] of cleanupCases) 
     checkRegistries: () => {},
     checkMachineCleanup: () => true,
     rmSync: () => actions.push('remove sandbox'),
-    retainSandbox: () => actions.push('retain sandbox'),
+    retainSandbox: () => {
+      actions.push('retain sandbox');
+      now += 1_250;
+    },
   };
   const hygiene = source.indexOf('if (!aborted) {\n  // --- hygiene:');
   const cleanupBlock = source.slice(source.lastIndexOf('} finally {', hygiene) + 2, hygiene);
@@ -561,15 +567,18 @@ for (const [abortDuringClose, failClose, seatState = 'absent'] of cleanupCases) 
   const normal = cleanup();
   await Promise.all([workerStarted.promise, reviewerStarted.promise]);
   check(
-    'mixed normal cleanup: both native Stops start within one 5s allowance while Cursor remains held',
+    'mixed normal cleanup: both native Stops start while Cursor remains held',
     workerStops === 1 &&
       reviewerStops === 1 &&
-      budgets.length === 2 &&
-      budgets.every((ms) => ms > 4000 && ms <= 5000) &&
       actions.includes('retain sandbox') &&
       !actions.includes('service close') &&
       !actions.includes('remove sandbox'),
     JSON.stringify({ workerStops, reviewerStops, budgets, actions }),
+  );
+  check(
+    'mixed normal cleanup: Cursor and Codex receive the exact remaining budgets from one 5s deadline',
+    budgets.cursor === 3_750 && budgets.codex === 2_250,
+    JSON.stringify({ budgets, expected: { cursor: 3_750, codex: 2_250 } }),
   );
   const cancelling = abort('SIGTERM');
   await Promise.resolve();

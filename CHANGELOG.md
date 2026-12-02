@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Cursor live verification requires `agent persist list` to succeed before reporting that the run's sessions are absent. It reports command failures instead of treating them as empty lists.
+- The mixed cancellation test now verifies each driver's remaining time from one Stop deadline without relying on wall-clock timing.
 
 ## [0.35.0] — 2026-11-30
 

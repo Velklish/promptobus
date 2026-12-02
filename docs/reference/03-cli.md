@@ -46,6 +46,10 @@ this run stopped. The pre-start sweep of previous stands follows separate
 [ownership rules](../guides/contributing.md#sweeping-run-directories). Session
 registry names are a separate observation from directory cleanup.
 
+Normal mixed cleanup starts both native Stops before awaiting either, with one
+5000 ms deadline established at cleanup entry. Each driver receives the remaining
+allowance from that same deadline. Service closure has a separate boundary.
+
 ## Claude package canary verification
 
 The canary compares only the marketplace names in two snapshots of

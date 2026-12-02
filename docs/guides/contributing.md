@@ -574,13 +574,22 @@ Codex command JSONL is copied with the turn logs before sandbox cleanup and afte
 Stop, including unresolved outcomes. Failure details retain that fixture JSONL so a
 later missing PID cannot replace the native lifecycle evidence.
 
+<!-- quote:../reference/03-cli.md -->
 Normal mixed cleanup starts both native Stops before awaiting either, with one
 5000 ms deadline established at cleanup entry. Each driver receives the remaining
-allowance from that same deadline. Service closure keeps its separate existing
-boundary; the whole cleanup is not claimed to finish in five seconds. The abort
+allowance from that same deadline. Service closure has a separate boundary.
+<!-- /quote -->
+
+The whole cleanup is not claimed to finish in five seconds. The abort
 caller's 5000 ms allowance and its Codex share are unchanged. Normal and abort
 cleanup reuse each participant's first Stop promise, including refusal or rejection;
 a signal cannot initiate a concurrent Stop or renew the existing allowance.
+
+The [mixed cancellation fixture](../../test/live-mixed-cancel.test.mjs) injects a
+clock into the production cleanup block. Retaining the sandbox advances it by
+1250 ms; entering Cursor Stop advances it by another 1500 ms before Cursor is
+held. The fixture checks that Cursor receives 3750 ms and Codex receives 2250 ms,
+and separately checks that both drivers enter before Cursor is released.
 
 Cursor and mixed transfer their registered sandbox out of exit cleanup and mark
 it unresolved before the first cleanup await. A signal-handler timeout therefore
