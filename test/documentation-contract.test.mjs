@@ -890,6 +890,21 @@ check(
     has(orchestrateSkill, 'check the retained Stop proof from another authorized session'),
 );
 check(
+  'skills: Stop retires a session record only after confirmation, without changing ownership or watch',
+  has(
+    orchestrateSkill,
+    'Only confirmed Stop retires its disposable session record; the task, participant and mailbox stay.',
+  ) &&
+    has(orchestrateSkill, 'Across harnesses, an unresolved Stop retains the session record.') &&
+    !has(orchestrateSkill, "closes one participant's session and retires the harness's record of it") &&
+    has(orchestrateSkill, 'check the retained Stop proof from another authorized session') &&
+    has(orchestrateSkill, '`dismiss <address>` only stops watching.') &&
+    has(
+      orchestrateSkill,
+      "The task mailbox owner or an approver of this task in its own recorded session may call these; `done` is the owner's alone",
+    ),
+);
+check(
   'docs: live-cap admission applies across strategies and explicit model choices',
   has(orchestrateSkill, 'live-cap admission enforces it for every strategy and explicit model choice'),
 );
