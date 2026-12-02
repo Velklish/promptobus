@@ -2360,7 +2360,9 @@ async function stop(ref: string, { timeoutMs = STOP_TIMEOUT_MS, deferSelf = fals
     note: `thread ${id}: ${note}; record/home retained; command receipts ${record.commandReceiptFile ?? 'not established'}`,
   });
   if (!Number.isFinite(timeoutMs) || timeoutMs < 0) return unresolved('invalid Stop timeout; no shutdown issued');
-  const deadline = Date.now() + Math.min(STOP_TIMEOUT_MS, timeoutMs);
+  const budgetMs = Math.min(STOP_TIMEOUT_MS, timeoutMs);
+  const deadline = Date.now() + budgetMs;
+  const holderDeadline = deadline - Math.min(250, Math.floor(budgetMs / 5));
   if (!record.launchId) return unresolved('launch identity is missing; no shutdown issued');
   if (Date.now() >= deadline) return unresolved('Stop deadline elapsed before shutdown or recovery');
   if (deferSelf) {
@@ -2426,7 +2428,7 @@ async function stop(ref: string, { timeoutMs = STOP_TIMEOUT_MS, deferSelf = fals
       const answer = await holderAsk(
         ref,
         'shutdown',
-        { launchId: record.launchId, deadlineAt: deadline, deferSelf: true, requesterThreadId },
+        { launchId: record.launchId, deadlineAt: holderDeadline, deferSelf: true, requesterThreadId },
         process.env,
         Math.max(1, deadline - Date.now()),
       );
@@ -2449,7 +2451,7 @@ async function stop(ref: string, { timeoutMs = STOP_TIMEOUT_MS, deferSelf = fals
       answer = await holderAsk(
         ref,
         'shutdown',
-        { launchId: record.launchId, deadlineAt: deadline },
+        { launchId: record.launchId, deadlineAt: holderDeadline },
         process.env,
         Math.max(1, deadline - Date.now()),
       );

@@ -19,6 +19,7 @@ import {
 } from '../lib/codex-session.js';
 import { codexDriver, MIN_CODEX_VERSION, PROVEN_CODEX_VERSION } from '../lib/driver-codex.js';
 import { readStopConfirmation } from '../lib/codex-command-receipts.js';
+import { openObservedSession } from '../lib/observed-session.js';
 import { requireNativeTerminal } from '../lib/native-lifecycle.js';
 import { taskServiceFixture } from './task-service-fixture.mjs';
 import { makeSockDir } from './sandbox.mjs';
@@ -75,6 +76,8 @@ for await (const line of readline.createInterface({input:process.stdin})) {
     {method:'hook/completed',params:{threadId:'thread',run:{eventName:'sessionStart',status:'completed',sourcePath:'/hooks.json'}}}
   ]);
   else if(method==='thread/name/set') reply(id,{});
+  else if(method==='thread/inject_items') reply(id,{});
+  else if(method==='turn/steer') reply(id,{turnId:params.expectedTurnId});
   else if(method==='turn/start') {
     if(first) { first=false; reply(id,{turn:{id:'A',status:'inProgress',items:[]}}); emit({method:'turn/started',params:{id:'A'}}); }
     else if(params.input[0].text==='error') emit({id,error:{code:-32000,message:'fixture request rejected'}});
@@ -85,7 +88,7 @@ for await (const line of readline.createInterface({input:process.stdin})) {
     interrupt=params.interrupt ?? interrupt;
     for(const event of params.events??[]) emit({method:event.method,params:event.params??{id:event.id,status:event.status??'completed'}});
     for(const request of params.requests??[]) emit(request);
-    for(const turn of params.release??[]) { reply(pending.get(turn),{turn:{id:turn,status:'inProgress',items:[]}}); pending.delete(turn); }
+    for(const turn of params.release??[]) { reply(pending.get(turn),{turn:{id:params.acceptAs?.[turn]??turn,status:'inProgress',items:[]}}); pending.delete(turn); }
     reply(id,{});
     if(params.endOutput) setTimeout(()=>process.stdout.end(params.partial??''),10);
   }
@@ -117,6 +120,9 @@ async function scenario(
     rawTools = false,
     rawResume = false,
     selfStop = false,
+    observe = false,
+    observationVersion = 2,
+    observedOriginalAssignment = false,
   } = {},
 ) {
   if (selfOnly && name !== 'self-stop-e2e') return;
@@ -142,6 +148,18 @@ async function scenario(
   const ref = name,
     task = 'self-stop-t20261110-000000',
     home = path.join(dir, '.promptobus');
+  if (observe) {
+    const storage = path.join(dir, 'thr_observation');
+    mkdirSync(storage);
+    createTask(home, {
+      id: task,
+      title: 'Observation fixture',
+      owner: 'thread',
+      adapter: {
+        bbObservation: { threadId: 'thr_observation', storage, protocol: 'native', nativeVersion: observationVersion },
+      },
+    });
+  }
   if (selfStop) {
     writeHostConfig(dir, { tools: ['codex'] });
     env.PROMPTOBUS_HOME = home;
@@ -160,10 +178,19 @@ async function scenario(
     {
       ref,
       launchId: 'launch-' + name,
-      ...(selfStop ? { home, task, address: 'orchestrator' } : {}),
+      ...(selfStop
+        ? { home, task, address: 'orchestrator' }
+        : observe
+          ? {
+              home,
+              task,
+              initialAssignmentInjected: !observedOriginalAssignment,
+              initialPrompt: observedOriginalAssignment ? 'Original assignment' : 'First',
+            }
+          : {}),
       bin: path.join(binDir, 'codex'),
       cwd: dir,
-      role: 'worker',
+      role: observedOriginalAssignment ? 'orchestrator' : 'worker',
       state: 'starting',
       ...(rawTools ? { codexHome } : {}),
       ...(rawResume ? { resumeThreadId: 'existing-thread' } : {}),
@@ -649,6 +676,253 @@ await scenario(
     },
   },
 );
+
+await scenario(
+  'observed-command-timeout-and-retry',
+  async ({ control, shutdown, messages, ref, env, holder, home, task }) => {
+    await control({ events: [command('item/started'), output('first\n')] });
+    const first = await shutdown();
+    const record = readSession(ref, env);
+    const journal = openObservedSession(home, task, 'codex', 'thread', 'Fixture');
+    check(
+      'driver Stop: deadline returns the holder refusal and retains both processes and the journal',
+      !first.ok &&
+        first.note.includes(
+          'active command outcomes were not confirmed before the Stop deadline; no interrupt issued',
+        ) &&
+        pidAlive(holder.pid) &&
+        pidAlive(record.appPid) &&
+        existsSync(record.rpcSocket) &&
+        [...journal.history()].some((event) => event.params?.delta === 'first\n') &&
+        !messages().some((event) => event.method === 'turn/interrupt'),
+      JSON.stringify(first),
+    );
+    await control({ events: [output('last\n'), command('item/completed', 0)] });
+    const retry = await shutdown();
+    check(
+      'driver Stop: retry succeeds after the same command has a terminal receipt and saves the observed terminal',
+      retry.ok &&
+        retry.stopped &&
+        [...journal.history()].some((event) => event.method === 'turn/completed' && event.params.id === 'A') &&
+        readStopConfirmation(record.commandReceiptFile, record).ok,
+      JSON.stringify(retry),
+    );
+  },
+  { expected: ['A'], budget: 1200, driver: true, observe: true },
+);
+
+await scenario(
+  'observed-v1-claim-before-child',
+  async ({ control, start, messages, home, task }) => {
+    const turn = (method, id, threadId, status) => ({ method, params: { threadId, turn: { id, status } } });
+    const wake = start('B');
+    await waitFor(() => messages().some((event) => event.params?.input?.[0]?.text === 'B'), { timeoutMs: 3000 });
+    const wire = [
+      turn('turn/started', 'B', 'thread', 'inProgress'),
+      {
+        method: 'item/completed',
+        params: {
+          threadId: 'thread',
+          turnId: 'B',
+          item: {
+            type: 'subAgentActivity',
+            id: 'claim',
+            kind: 'started',
+            agentThreadId: 'child',
+            agentPath: '/root/child',
+          },
+        },
+      },
+      turn('turn/started', 'C', 'child', 'inProgress'),
+      {
+        method: 'item/completed',
+        params: {
+          threadId: 'child',
+          turnId: 'C',
+          item: { type: 'agentMessage', id: 'answer', text: 'child answer' },
+        },
+      },
+      turn('turn/completed', 'C', 'child', 'completed'),
+    ];
+    await control({ events: wire, release: ['B'] });
+    await wake;
+    const records = [...openObservedSession(home, task, 'codex', 'thread', 'Fixture').history()].slice(1);
+    check(
+      'v1 preserves the recorded claim before its dependent descendant notifications',
+      JSON.stringify(records.map(({ method, params }) => [method, params])) ===
+        JSON.stringify(wire.map(({ method, params }) => [method, params])),
+      JSON.stringify(records),
+    );
+  },
+  { expected: ['A', 'B'], observe: true, observationVersion: 1 },
+);
+
+await scenario(
+  'observed-v1-accepted-steer',
+  async ({ control, start, messages, home, task }) => {
+    const wake = start('Follow-up accepted into A');
+    await waitFor(() => messages().some((event) => event.params?.input?.[0]?.text === 'Follow-up accepted into A'), {
+      timeoutMs: 3000,
+    });
+    await control({ release: ['Follow-up accepted into A'], acceptAs: { 'Follow-up accepted into A': 'A' } });
+    await wake;
+    const records = [...openObservedSession(home, task, 'codex', 'thread', 'Fixture').history()];
+    check(
+      'v1 uses an ordinary steer when an accepted request joins an already opened turn',
+      records.filter(
+        (event) => event.type === 'codex/steer' && event.turnId === 'A' && event.text === 'Follow-up accepted into A',
+      ).length === 1,
+      JSON.stringify(records),
+    );
+  },
+  { expected: ['A'], observe: true, observationVersion: 1 },
+);
+
+await scenario(
+  'observed-v1-steer-before-native-start',
+  async ({ control, start, rpc, messages, home, task }) => {
+    const wake = start('open B');
+    await waitFor(() => messages().some((event) => event.params?.input?.[0]?.text === 'open B'), { timeoutMs: 3000 });
+    await control({ release: ['open B'], acceptAs: { 'open B': 'B' } });
+    await wake;
+    const journal = openObservedSession(home, task, 'codex', 'thread', 'Fixture');
+    await rpc('turn/steer', {
+      threadId: 'thread',
+      expectedTurnId: 'B',
+      input: [{ type: 'text', text: 'Steer after acceptance' }],
+    });
+    check(
+      'v1 leaves a steer unpublished until the accepted turn starts',
+      ![...journal.history()].some((event) => event.type === 'codex/steer' && event.turnId === 'B'),
+    );
+    await control({
+      events: [
+        {
+          method: 'turn/started',
+          params: { threadId: 'thread', turn: { id: 'B', status: 'inProgress' } },
+        },
+      ],
+    });
+    const tail = [...journal.history()].slice(-2);
+    check(
+      'v1 writes the opening and the explicit accepted steer in order',
+      tail[0]?.method === 'turn/started' &&
+        tail[0].params.turn.id === 'B' &&
+        tail[0].assignment === 'open B' &&
+        tail[1]?.type === 'codex/steer' &&
+        tail[1].turnId === 'B' &&
+        tail[1].text === 'Steer after acceptance',
+      JSON.stringify(tail),
+    );
+  },
+  { expected: ['A', 'B'], observe: true, observationVersion: 1 },
+);
+
+await scenario(
+  'observed-injected-opening',
+  async ({ control, messages, home, task }) => {
+    await control({});
+    const injected = messages().find((event) => event.method === 'thread/inject_items')?.params.items[0].content[0]
+      .text;
+    const records = [...openObservedSession(home, task, 'codex', 'thread', 'Fixture').history()];
+    const opened = records.find((event) => event.type === 'codex/turn/response' && event.turn?.id === 'A');
+    check(
+      'holder observes the original assignment injected during first-turn setup',
+      injected === 'Original assignment' && opened?.assignment === injected,
+      JSON.stringify(opened),
+    );
+  },
+  { expected: ['A'], observe: true, observedOriginalAssignment: true },
+);
+
+for (const [nestedThreadId, observationVersion] of [
+  ['thread', 1],
+  ['thread', 2],
+  ['descendant', 2],
+]) {
+  await scenario(
+    `observed-nested-v${observationVersion}-${nestedThreadId}`,
+    async ({ start, control, messages, home, task }) => {
+      const turn = (method, id, threadId, status) => ({ method, params: { threadId, turn: { id, status } } });
+      const accepted = start('B');
+      await waitFor(() => messages().some((message) => message.params?.input?.[0]?.text === 'B'), { timeoutMs: 3000 });
+      const journal = openObservedSession(home, task, 'codex', 'thread', 'Fixture');
+      await control({
+        events: [
+          {
+            method: 'item/completed',
+            params: {
+              threadId: 'thread',
+              turnId: 'A',
+              item: { type: 'agentMessage', id: 'ongoing', text: 'still working' },
+            },
+          },
+        ],
+      });
+      check(
+        'holder saves an ongoing turn notification before a pending wake replies',
+        [...journal.history()].some((event) => event.params?.item?.id === 'ongoing'),
+      );
+      await control({
+        events: [
+          {
+            method: 'item/completed',
+            params: {
+              threadId: 'thread',
+              turnId: 'A',
+              item: {
+                type: 'subAgentActivity',
+                id: 'spawn',
+                kind: 'started',
+                agentThreadId: 'descendant',
+                agentPath: '/root/demo',
+              },
+            },
+          },
+          turn('turn/started', 'foreign', 'unrelated', 'inProgress'),
+          turn('turn/started', 'child-turn', nestedThreadId, 'inProgress'),
+          turn('turn/completed', 'child-turn', nestedThreadId, 'completed'),
+          turn('turn/started', 'B', 'thread', 'inProgress'),
+        ],
+        release: ['B'],
+      });
+      await accepted;
+      const records = [...journal.history()];
+      const relevant = records.filter((event) =>
+        ['spawn', 'child-turn', 'B', 'foreign'].includes(
+          event.params?.item?.id ?? event.params?.turn?.id ?? event.turn?.id,
+        ),
+      );
+      check(
+        'holder observes only linked nested turns and attaches the opening assignment to the accepted root turn',
+        JSON.stringify(
+          relevant.map((event) => [
+            event.method ?? event.type,
+            event.params?.threadId ?? null,
+            event.assignment ?? null,
+          ]),
+        ) ===
+          JSON.stringify([
+            ['item/completed', 'thread', null],
+            ['turn/started', nestedThreadId, null],
+            ['turn/completed', nestedThreadId, null],
+            ['turn/started', 'thread', observationVersion === 1 ? 'B' : null],
+            ...(observationVersion === 2 ? [['codex/turn/response', null, 'B']] : []),
+          ]),
+        JSON.stringify(relevant),
+      );
+      if (observationVersion === 2) {
+        const reply = relevant.at(-1);
+        check(
+          'holder records the root thread and a launch-scoped request ID in the accepted input',
+          reply?.threadId === 'thread' && reply?.requestId?.startsWith('launch-'),
+          JSON.stringify(reply),
+        );
+      }
+    },
+    { expected: ['A', 'B'], observe: true, observationVersion },
+  );
+}
 
 await scenario(
   'self-stop-e2e',

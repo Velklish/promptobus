@@ -1,4 +1,5 @@
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
+import { registerSessionFeed } from './session-feed-server.js';
 import { z } from 'zod';
 import {
   configurationSchema,
@@ -46,6 +47,7 @@ export default function plugin(bb: BbPluginApi) {
     return result;
   };
   const host = bb.hosts.experimental_client({ contract: hostContract });
+  registerSessionFeed(bb, (hostId, input) => host.call('sessionFeed', input, { hostId, timeoutMs: 2000 }));
   const configuration = async () => {
     const parsed = configurationSchema.safeParse(await settings.get());
     if (!parsed.success)

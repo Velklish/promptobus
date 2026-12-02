@@ -185,6 +185,7 @@ export const SUITE_PREFIXES = [
   'promptobus-native-admission-',
   'promptobus-managed-transition-',
   'promptobus-native-resume-',
+  'promptobus-observation-',
   'promptobus-bb-successor-',
   'promptobus-root-process-',
   'promptobus-service-stores-',

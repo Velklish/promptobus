@@ -1148,12 +1148,38 @@ export function registerRuntime(bb: BbPluginApi) {
               boundedJson(options['launch-context'], 'launch context'),
               participantTools(b),
             );
+            const origin =
+              'experimental_openObservedNativeThread' in bb &&
+              typeof bb.experimental_openObservedNativeThread === 'function'
+                ? context.threadId
+                : undefined;
+            const nativeVersion =
+              'experimental_observedNativeProtocolVersion' in bb && bb.experimental_observedNativeProtocolVersion === 2
+                ? 2
+                : 1;
+            const location = origin
+              ? await bb.sdk.threads.storageLocation({ threadId: origin, signal: context.signal })
+              : null;
             await admit(b, context.signal);
             store.reserve(b, true);
             try {
               const result = (await onHost(
                 b,
-                { operation: 'reserve', create: true, title: options.title },
+                {
+                  operation: 'reserve',
+                  create: true,
+                  title: options.title,
+                  ...(origin && location?.hostId === b.hostId
+                    ? {
+                        bbObservation: {
+                          threadId: origin,
+                          storage: location.storageRootPath,
+                          protocol: 'native',
+                          nativeVersion,
+                        },
+                      }
+                    : {}),
+                },
                 context.signal,
               )) as { root: string };
               b.root = result.root;

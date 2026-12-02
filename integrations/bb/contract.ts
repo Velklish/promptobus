@@ -15,7 +15,22 @@ import {
 
 const bound = { binding: bindingSchema };
 export const engineInput = z.discriminatedUnion('operation', [
-  z.object({ ...bound, operation: z.literal('reserve'), title: z.string().min(1), create: z.boolean() }).strict(),
+  z
+    .object({
+      ...bound,
+      operation: z.literal('reserve'),
+      title: z.string().min(1),
+      create: z.boolean(),
+      bbObservation: z
+        .object({
+          threadId: z.string().regex(/^thr_[a-z0-9]+$/),
+          storage: z.string().min(1),
+          protocol: z.enum(['native', 'legacy']).optional(),
+          nativeVersion: z.union([z.literal(1), z.literal(2)]).optional(),
+        })
+        .optional(),
+    })
+    .strict(),
   z.object({ ...bound, operation: z.literal('finalize') }).strict(),
   z.object({ ...bound, operation: z.literal('check') }).strict(),
   z.object({ ...bound, operation: z.literal('assignment') }).strict(),

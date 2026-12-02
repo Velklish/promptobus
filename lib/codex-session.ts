@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { bufferObservation, openObservedSession } from './observed-session.js';
 import {
   appendFileSync,
   chmodSync,
@@ -1701,7 +1702,53 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
   let unresolvedStart: string | null = null;
   const interruptedTurns = new Map<string, string | null>();
   let requestCompletions: Set<string | null | undefined> | null = null;
-  const requestTurn = (method: string, params: CodexParams, timeoutMs: number) => {
+  let observed: ReturnType<typeof bufferObservation> | undefined;
+  let observationRequest = 0;
+  let observedJournal: ReturnType<typeof openObservedSession> | undefined;
+  const observedThreads = new Set<string>();
+  const observedStarts = new Set<string>();
+  const v1AcceptedInputs = new Map<string, { opening: string | undefined; steers: string[] }>();
+  let v1Pending: { notifications: { method: string; params: CodexParams }[]; descendants: Set<string> } | undefined;
+  const observationTurnId = (method: string, params: CodexParams): string | undefined =>
+    params.turn?.id ??
+    (typeof params.turnId === 'string' ? params.turnId : undefined) ??
+    (method.startsWith('turn/') ? params.id : undefined);
+  const observeNotification = (method: string, params: CodexParams) => {
+    const turnId = observationTurnId(method, params);
+    const root = !params.threadId || params.threadId === state.threadId;
+    let input: { opening: string | undefined; steers: string[] } | undefined;
+    if (method === 'turn/started' && turnId) {
+      observedStarts.add(turnId);
+      if (root) {
+        input = v1AcceptedInputs.get(turnId);
+        v1AcceptedInputs.delete(turnId);
+      }
+    }
+    observed?.([
+      { type: 'codex/notification', method, params, ...(input?.opening ? { assignment: input.opening } : {}) },
+      ...(input?.steers ?? []).map((text) => ({ type: 'codex/steer', turnId, text })),
+    ]);
+  };
+  const drainV1Pending = () => {
+    const pending = v1Pending;
+    v1Pending = undefined;
+    for (const { method, params } of pending?.notifications ?? []) observeNotification(method, params);
+  };
+  const loadObservedJournal = (threadId: string) => {
+    if (observedJournal === undefined) {
+      observedJournal = openObservedSession(record.home, record.task, 'codex', threadId, `Codex · ${ref}`);
+      if (observedJournal?.protocol === 'legacy') {
+        log('The legacy Codex observation ends here. This origin did not negotiate native observation.');
+      }
+    }
+    return observedJournal;
+  };
+  const observationInput = (params: CodexParams) =>
+    (Array.isArray(params.input) ? params.input : [])
+      .filter((entry) => entry?.type === 'text' && typeof entry.text === 'string')
+      .map((entry) => entry.text)
+      .join('\n');
+  const requestTurn = (method: string, params: CodexParams, timeoutMs: number, injectedAssignment?: string) => {
     if (stopping) return Promise.reject(new Error('Codex holder is stopping'));
     const next = turnRequests.then(async () => {
       if (!ownsLaunch()) throw new Error('Codex launch ownership changed before model input');
@@ -1709,6 +1756,7 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
       if (receipts.snapshot().error) throw new Error(receipts.snapshot().error!);
       if (checkAuth) await checkAuth({ busy: state.busy });
       if (stopping) throw new Error('Codex holder is stopping');
+      let opening: { threadId: string; requestId: string; assignment: string | undefined } | undefined;
       const request = withSessionLaunch(ref, env, () => {
         if (!ownsLaunch()) throw new Error('Codex launch ownership changed before model input');
         if (stopping || readSession(ref, env)?.stopping) throw new Error('Codex holder is stopping');
@@ -1718,14 +1766,70 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
           Object.keys(params).some((key) => !['threadId', 'input', 'effort'].includes(key))
         )
           receipts.context('invalidated', { launchId: record.launchId, threadId: state.threadId });
+        if (state.threadId && params.threadId === state.threadId && method === 'turn/start') {
+          if (observed === undefined) {
+            const threadId = state.threadId;
+            observed = bufferObservation((events) => {
+              try {
+                const journal = loadObservedJournal(threadId);
+                if (journal?.protocol !== 'native') return true;
+                return journal(
+                  journal.nativeVersion === 2 ? events : events.filter((event) => event.type !== 'codex/turn/response'),
+                );
+              } catch (error) {
+                log(`Codex observation could not open its journal: ${String(error)}`);
+                return false;
+              }
+            });
+          }
+          try {
+            const journal = loadObservedJournal(state.threadId);
+            if (journal?.protocol === 'native' && journal.nativeVersion === 1) {
+              v1Pending = { notifications: [], descendants: new Set() };
+            }
+          } catch (error) {
+            log(`Codex observation will retry opening its journal: ${String(error)}`);
+          }
+          observedThreads.add(state.threadId);
+          const assignment = injectedAssignment ?? observationInput(params);
+          opening = { threadId: state.threadId, requestId: `${record.launchId}:${++observationRequest}`, assignment };
+        }
         return rpc.request(method, params, timeoutMs) as Promise<CodexRpcMessage>;
       });
       requestCompletions = new Set();
       try {
         const response = await request;
+        if (
+          method === 'turn/steer' &&
+          params.threadId === state.threadId &&
+          !response.error &&
+          typeof params.expectedTurnId === 'string'
+        ) {
+          const text = observationInput(params);
+          if (text) {
+            const openingInput = v1AcceptedInputs.get(params.expectedTurnId);
+            if (openingInput) openingInput.steers.push(text);
+            else observed?.([{ type: 'codex/steer', turnId: params.expectedTurnId, text }]);
+          }
+        }
         const turnId = response.result?.turn?.id ?? response.result?.id;
-        if (!response.error && method === 'turn/start' && typeof turnId === 'string' && turnId)
+        if (!response.error && method === 'turn/start' && typeof turnId === 'string' && turnId) {
+          if (opening && v1Pending) {
+            if (observedStarts.has(turnId)) {
+              if (opening.assignment) observed?.([{ type: 'codex/steer', turnId, text: opening.assignment }]);
+            } else {
+              const accepted = v1AcceptedInputs.get(turnId);
+              if (!accepted) v1AcceptedInputs.set(turnId, { opening: opening.assignment, steers: [] });
+              else if (opening.assignment) accepted.steers.push(opening.assignment);
+            }
+            drainV1Pending();
+          }
+          const turn = response.result?.turn;
+          if (opening && turn?.id && ['inProgress', 'completed', 'interrupted', 'failed'].includes(turn.status ?? '')) {
+            observed?.([{ type: 'codex/turn/response', turn, ...opening }]);
+          }
           receipts.context('turn/accepted', { launchId: record.launchId, threadId: state.threadId, turnId });
+        }
         const completedId = state.lastTurn?.turn?.id ?? state.lastTurn?.id;
         if (
           !response.error &&
@@ -1746,6 +1850,7 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
         unresolvedStart = `${method} outcome unknown: ${error.message}`;
         throw error;
       } finally {
+        drainV1Pending();
         requestCompletions = null;
       }
     });
@@ -1766,6 +1871,40 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
     const msg = raw as CodexRpcMessage;
     if (!ownsLaunch()) return;
     const p = msg.params ?? {};
+    if (
+      observed &&
+      (!p.threadId || observedThreads.has(p.threadId)) &&
+      (/^(turn|item)\//.test(msg.method) ||
+        ['error', 'rawResponseItem/completed', 'thread/compacted', 'thread/tokenUsage/updated'].includes(msg.method))
+    ) {
+      const pending = v1Pending;
+      const turnId = observationTurnId(msg.method, p);
+      const defer =
+        pending !== undefined &&
+        ((p.threadId !== undefined && pending.descendants.has(p.threadId)) ||
+          ((!p.threadId || p.threadId === state.threadId) && turnId !== undefined && !observedStarts.has(turnId)));
+      const item = p.item as (CodexItem & { kind?: string; agentThreadId?: string; agentPath?: string }) | undefined;
+      if (
+        msg.method === 'item/completed' &&
+        item?.type === 'subAgentActivity' &&
+        item.kind === 'started' &&
+        p.threadId &&
+        typeof p.turnId === 'string' &&
+        typeof item.id === 'string' &&
+        typeof item.agentPath === 'string' &&
+        typeof item.agentThreadId === 'string'
+      ) {
+        observedThreads.add(item.agentThreadId);
+        if (defer) pending.descendants.add(item.agentThreadId);
+      }
+      if (defer) {
+        // V1 carries opening input on turn/started. Keep a deferred claim
+        // ahead of all records that rely on it, including descendant claims.
+        pending.notifications.push({ method: msg.method, params: p });
+      } else {
+        observeNotification(msg.method, p);
+      }
+    }
     if (state.threadId && p.threadId && p.threadId !== state.threadId) return;
     receipts.observe(msg, state.threadId!);
     const lastEventAt = new Date().toISOString();
@@ -1984,6 +2123,7 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
   server = net.createServer((conn) => {
     let buf = '';
     conn.setEncoding('utf8');
+    conn.on('error', () => conn.destroy());
     conn.on('data', async (chunk) => {
       buf += chunk;
       const nl = buf.indexOf('\n');
@@ -1993,19 +2133,17 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
         req = JSON.parse(buf.slice(0, nl));
       } catch (caught) {
         const err = caught as NodeJS.ErrnoException;
-        conn.write(`${JSON.stringify({ id: null, error: err.message })}\n`);
-        conn.end();
+        conn.end(`${JSON.stringify({ id: null, error: err.message })}\n`);
         return;
       }
       buf = buf.slice(nl + 1);
       try {
         const result = await handleOp(req);
-        conn.write(`${JSON.stringify({ id: req.id, result })}\n`);
+        if (!conn.destroyed) conn.end(`${JSON.stringify({ id: req.id, result })}\n`);
       } catch (caught) {
         const err = caught as NodeJS.ErrnoException;
-        conn.write(`${JSON.stringify({ id: req.id, error: err.message })}\n`);
+        if (!conn.destroyed) conn.end(`${JSON.stringify({ id: req.id, error: err.message })}\n`);
       }
-      conn.end();
     });
   });
 
@@ -2321,6 +2459,8 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
     )
       return unresolved(snapshot.error ?? 'app-server closure did not preserve terminal command accounting');
     if (!ownsLaunch()) return unresolved('Codex launch ownership changed before Stop confirmation');
+    if (observed && !(await waitUntil(() => observed!.flush())))
+      return unresolved('Codex observation history could not be saved before Stop confirmation');
     if (
       !receipts.append('stop/confirmed', {
         threadId: state.threadId,
@@ -2583,12 +2723,12 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
       log('bus owner bound; starting first turn');
     }
 
-    const firstPrompt =
-      record.initialAssignmentInjected && !record.resumeThreadId
-        ? 'Begin the original assignment already recorded in this conversation. Read the mailbox before doing its work and follow its approval boundaries.'
-        : record.resumeThreadId && record.initialPrompt
-          ? recoveryPrompt(record, started.result)
-          : record.prompt;
+    const originalAssignmentInjected = record.initialAssignmentInjected && !record.resumeThreadId;
+    const firstPrompt = originalAssignmentInjected
+      ? 'Begin the original assignment already recorded in this conversation. Read the mailbox before doing its work and follow its approval boundaries.'
+      : record.resumeThreadId && record.initialPrompt
+        ? recoveryPrompt(record, started.result)
+        : record.prompt;
     const firstRequestAt = Date.now();
     // Both roles use turn/start so bus tools stay on the participant thread; read-only is the
     // sandbox, and effort rides on thread/start config and here.
@@ -2600,6 +2740,7 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
         input: [{ type: 'text', text: firstPrompt }],
       },
       TURN_STARTED_TIMEOUT_MS,
+      originalAssignmentInjected ? (record.initialPrompt ?? record.prompt) : undefined,
     );
     if (first.error) throw new Error(first.error.message ?? JSON.stringify(first.error));
     state.currentTurnId = first.result?.turn?.id ?? first.result?.id ?? state.currentTurnId;

@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync } 
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { finishOpenCodeObservation, startOpenCodeObservation } from './opencode-observation.js';
 import path from 'node:path';
 import { PROMPTOBUS_SERVER } from './contract.js';
 import { selectedNativeFiles } from './native-participant-context.js';
@@ -994,6 +995,7 @@ async function spawn(
       delete record.nativeMcpPending;
       publishRecord();
     }
+    if (file) startOpenCodeObservation(file, record);
     const sent = await sendPrompt(url, password, sessionId, plan.prompt!);
     if (sent?.status !== 200) fail(`the first turn answered ${sent?.status ?? 'nothing'}`);
     try {
@@ -1250,6 +1252,7 @@ async function stop(ref: string) {
   }
   const retire = captureRetirement(ref, entry!.recordPath!, record);
   if (record.url && record.sessionId) {
+    await finishOpenCodeObservation(record);
     try {
       await deleteSession(record.url!, record.password!, record.sessionId);
     } catch {
@@ -1364,6 +1367,7 @@ export async function sweepParticipant(
     }
     const retire = captureRetirement(r.ref, r.recordPath, record, env, taskLocked);
     if (record.url && record.sessionId) {
+      await finishOpenCodeObservation(record);
       try {
         await deleteSession(record.url, record.password!, record.sessionId);
       } catch {

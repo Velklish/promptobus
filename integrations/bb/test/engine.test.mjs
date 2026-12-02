@@ -212,7 +212,7 @@ async function stand(t, options = {}) {
       hosts: { get: async () => ({ id: 'local', status: 'connected', lifecycle: { phase: 'active' } }) },
       threads: {
         storageLocation: async ({ threadId }) => {
-          assert.equal(threadId, 'controller');
+          assert.equal(threadId, options.originThreadId ?? 'controller');
           return (
             options.storageLocation ?? {
               hostId: environment.hostId,
@@ -502,28 +502,31 @@ async function stand(t, options = {}) {
     result[i + 1] = JSON.stringify(launch);
     return result;
   };
-  const create = async (extra = []) => {
+  const create = async (extra = [], context) => {
     const launch = launchFixture(task, 'orchestrator', 'orchestrator', root);
     if (!options.noLaunchContext && !extra.includes('--launch-context')) await publish(launch);
-    return host.harness.behavior.runCli([
-      'task',
-      'create',
-      '--task',
-      task,
-      '--title',
-      'Engine test',
-      '--project',
-      'project',
-      '--environment',
-      'env',
-      '--model',
-      'test-model',
-      ...(extra.includes('--assignment') ? [] : ['--assignment', 'Read mailbox, then stop.']),
-      ...(options.noLaunchContext || extra.includes('--launch-context')
-        ? []
-        : ['--launch-context', JSON.stringify(launch)]),
-      ...(await supplied(extra)),
-    ]);
+    return host.harness.behavior.runCli(
+      [
+        'task',
+        'create',
+        '--task',
+        task,
+        '--title',
+        'Engine test',
+        '--project',
+        'project',
+        '--environment',
+        'env',
+        '--model',
+        'test-model',
+        ...(extra.includes('--assignment') ? [] : ['--assignment', 'Read mailbox, then stop.']),
+        ...(options.noLaunchContext || extra.includes('--launch-context')
+          ? []
+          : ['--launch-context', JSON.stringify(launch)]),
+        ...(await supplied(extra)),
+      ],
+      context,
+    );
   };
   const add = async (id, role = 'worker', extra = []) => {
     const envId = extra.includes('--environment') ? extra[extra.indexOf('--environment') + 1] : 'env';
@@ -638,6 +641,34 @@ async function stand(t, options = {}) {
     },
   };
 }
+
+test('task create stores the calling BB thread for native lifts only when the observation API exists', async (t) => {
+  for (const protocol of ['no-api', 'legacy', 'native-v1', 'native-v2']) {
+    const originThreadId = 'thr_controller';
+    const s = await stand(t, { originThreadId });
+    if (protocol !== 'no-api')
+      s.host.bb.experimental_publishObservedThread = () => ({ threadId: 'thr_observed', cursor: 0 });
+    if (protocol.startsWith('native-'))
+      s.host.bb.experimental_openObservedNativeThread = () => () => ({ threadId: 'thr_observed', cursor: 0 });
+    if (protocol === 'native-v2') s.host.bb.experimental_observedNativeProtocolVersion = 2;
+    const result = await s.create([], { threadId: originThreadId });
+    assert.equal(result.exitCode, 0, result.stderr);
+    const adapter = openEngine({ root: s.root, recover: false, policy: () => ({ allow: true }) }).readTask(
+      s.task,
+    ).adapter;
+    assert.deepEqual(
+      adapter.bbObservation,
+      protocol.startsWith('native-')
+        ? {
+            threadId: originThreadId,
+            storage: path.join(s.root, 'thread-storage', originThreadId),
+            protocol: 'native',
+            nativeVersion: protocol === 'native-v2' ? 2 : 1,
+          }
+        : undefined,
+    );
+  }
+});
 
 test('managed admission precedes SDK spawn and publishes its actual thread before readiness', async (t) => {
   const s = await stand(t);

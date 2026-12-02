@@ -2794,6 +2794,8 @@ can delay the next observation.
 
 ## BB participant lifecycle
 
+A new run started by a BB thread can expose its native Codex and OpenCode sessions as read-only children of that thread. The origin belongs to the root task and applies to its nested tasks. The [Native Panel plugin](../../integrations/bb-native-observer/README.md#native-session-threads) feeds recorded native output to BB's provider event translators when BB advertises passive observation. Promptobus retains execution and Stop ownership.
+
 `bb promptobus recovery inspect --task <id> --participant <id>` reports durable
 launch intent and delivery state. Candidate threads for a lost spawn reply are
 diagnostic only; the command does not bind them or spawn replacements. Explicit

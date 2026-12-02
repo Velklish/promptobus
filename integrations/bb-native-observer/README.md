@@ -4,6 +4,16 @@ An optional experimental BB dashboard for native Promptobus tasks. It shows a bo
 
 The plugin requires BB 0.50 from 0.50.1, Plugin SDK 0.6.157 or newer and Node 26 or newer. It is separate from the Promptobus BB adapter and does not migrate its settings or install it. Review, live installation and release acceptance are separate steps.
 
+## Native session threads
+
+On BB builds that expose `experimental_openObservedNativeThread`, the installed plugin subscribes to Codex and OpenCode sessions under the BB thread that started their Promptobus run. This works independently of the selected board and its Settings. Child tasks inherit the run's originating BB thread. The plugin replays earlier canonical histories in the same child. On a BB build with the earlier observed-thread API alone, it delivers the legacy prefix and parks a source at its first native record. A BB build with the native API can replay that frame.
+
+The recorder writes Codex app-server notifications and OpenCode holder observations to the originating thread's storage. BB translates them through its Codex and ACP event handlers and displays them in the ordinary read-only Timeline. Promptobus owns the native lifecycle and mailbox. The same native session continues the same history. A new native ID creates a separate child.
+
+The Promptobus command inherits its origin from a BB runtime that advertises `BB_NATIVE_OBSERVATION=1`. The BB adapter records the calling thread when its storage is on the coordinator host. OpenCode 2.3.2 supplies message history through its holder API and live command output through the holder's read-only shell output endpoint. Standalone invocations run without an observation.
+
+Each journal frame is written atomically and read in bounded chunks. BB advances the durable source cursor together with its Timeline writes. Reconnecting replays the source prefix to restore BB's translator state. Already committed events remain available after Stop or restart. If a final OpenCode snapshot is unavailable, Promptobus reports `Stop` as pending and retains the native session for retry. See [the architecture decision](../../docs/adr/adr-043-native-session-timelines.md) for wire and lifecycle differences.
+
 ## Settings
 
 Configure these fields in the plugin Settings. An incomplete selection refuses before a host call.
@@ -45,7 +55,7 @@ A writer can expose an intent filename before its JSON is complete. If the conte
 
 A card names the holding participant's role and model, the first line of its latest status and that status's age. Its signals are a stall the bus recorded, an open question and the number of unread inbox messages. The panel does not decide that a participant is stuck.
 
-Clicking a card opens a side panel with the holder's identity and up to 64 messages to or from the piece's participants, filtered by kind. History uses the same newest-reference window with its own 8 MiB budget, independent of the board sample, and says when those limits omit data. **Open thread** appears for a participant whose harness is `bb`; it opens the BB thread recorded as its session reference. A native CLI participant has no BB thread, so the panel shows its session reference instead; a BB participant whose thread is not recorded yet gets no button and a note saying so. **Esc** closes the side panel and returns focus to the card. The board and each history read name the host, store and native root they came from; the panel opens only on a board from the source the piece was chosen on, a history from any other source is discarded, and the panel closes when the board changes source or no longer shows the piece, which also stops its history reads.
+Clicking a card opens a side panel with the holder's identity and up to 64 messages to or from the piece's participants, filtered by kind. History uses the same newest-reference window with its own 8 MiB budget, independent of the board sample, and says when those limits omit data. **Open thread** appears for a participant whose harness is `bb`; it opens the BB thread recorded as its session reference. The panel shows the native session reference for CLI participants. Open their observed conversations from **Threads**. A BB participant whose thread is not recorded yet gets a note. **Esc** closes the side panel and returns focus to the card. The board and each history read name the host, store and native root they came from; the panel opens only on a board from the source the piece was chosen on, a history from any other source is discarded, and the panel closes when the board changes source or no longer shows the piece, which also stops its history reads.
 
 ## Observer boundary
 

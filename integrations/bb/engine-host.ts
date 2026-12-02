@@ -67,7 +67,14 @@ export async function engineOperation(input: unknown) {
         id: b.task,
         title: request.title,
         owner: participant,
-        adapter: { bb: { hostId: b.hostId, root, currentControl: b.launchContext.control.reference } },
+        adapter: {
+          bb: { hostId: b.hostId, root, currentControl: b.launchContext.control.reference },
+          ...(request.bbObservation &&
+          path.isAbsolute(request.bbObservation.storage) &&
+          path.basename(request.bbObservation.storage) === request.bbObservation.threadId
+            ? { bbObservation: request.bbObservation }
+            : {}),
+        },
       });
       engine.assignParticipant(b.task, participant);
     } else {

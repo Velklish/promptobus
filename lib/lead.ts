@@ -4,6 +4,7 @@ import { mkdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { hostOf, pipelineSnapshot } from './host.js';
 import { info, ok } from './util.js';
+import { bbObservationFields } from './observed-session.js';
 import {
   bus,
   canonicalPath,
@@ -442,7 +443,7 @@ async function startLead(
             bus(plan.home, { cli: plan.host.version }).createTask({
               id: plan.task,
               title: plan.title!,
-              adapter: { ...pipelineSnapshot(plan.host), slug: plan.slug },
+              adapter: { ...pipelineSnapshot(plan.host), slug: plan.slug, ...bbObservationFields() },
               owner,
             });
           }

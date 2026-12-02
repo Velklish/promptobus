@@ -238,3 +238,9 @@ coverage/
 /lib/service-launch.d.ts
 /lib/live-reservation.js
 /lib/live-reservation.d.ts
+/lib/codex-observation.js
+/lib/codex-observation.d.ts
+/lib/observed-session.js
+/lib/observed-session.d.ts
+/lib/opencode-observation.js
+/lib/opencode-observation.d.ts

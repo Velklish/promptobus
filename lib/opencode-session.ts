@@ -280,10 +280,36 @@ export const readMessages = (
   sessionId: string,
   limit = 5,
   fetchFn: HolderFetch = call,
-) => fetchFn(url, password, 'GET', `/api/session/${sessionId}/message?limit=${limit}`);
+  cursor?: string,
+) =>
+  fetchFn(
+    url,
+    password,
+    'GET',
+    `/api/session/${sessionId}/message?limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+  );
+
+export const readShellOutput = (url: string, password: string, id: string, cursor: number) =>
+  call(
+    url,
+    password,
+    'GET',
+    `/api/shell/${encodeURIComponent(id)}/output?cursor=${cursor}&limit=65536`,
+    undefined,
+    1500,
+  );
+
+export const readShellProgress = (url: string, password: string, signal: AbortSignal) =>
+  fetch(`${url}/api/event?types=session.tool.progress`, {
+    headers: { Authorization: authHeader(password) },
+    signal,
+  });
 
 export const deleteSession = (url: string, password: string, sessionId: string, fetchFn: HolderFetch = call) =>
   fetchFn(url, password, 'DELETE', `/api/session/${sessionId}`);
+
+export const interruptSession = (url: string, password: string, sessionId: string) =>
+  call(url, password, 'POST', `/api/session/${encodeURIComponent(sessionId)}/interrupt?resume=false`);
 
 /** The trailing idle outcome of a message list, newest first, or null while the turn runs. */
 export function idleOutcome(value: unknown): unknown {

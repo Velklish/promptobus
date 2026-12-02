@@ -153,7 +153,7 @@ test('real typed host boundary admits snapshot only and preserves the fixture', 
     await assert.rejects(() => harness.experimental_call('stop' as never, f.selection as never));
     assert.deepEqual(
       new Set(Object.keys(hostEntry.contract)),
-      new Set(['snapshot', 'tasks', 'ownerFeed', 'board', 'pieceHistory']),
+      new Set(['snapshot', 'tasks', 'ownerFeed', 'board', 'pieceHistory', 'sessionFeed']),
     );
   } finally {
     await harness.experimental_dispose();

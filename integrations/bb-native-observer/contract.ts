@@ -1,5 +1,6 @@
 import { defineRpcContract } from '@get-bb/plugin-sdk';
 import { z } from 'zod';
+import { sessionFeedInput, sessionFeedOutput } from './session-feed.js';
 
 const absolutePath = z
   .string()
@@ -226,6 +227,7 @@ export const rpcContract = defineRpcContract({
   },
 });
 export const hostContract = defineRpcContract({
+  sessionFeed: { input: sessionFeedInput, output: sessionFeedOutput },
   snapshot: { input: selectionSchema, output: snapshotSchema },
   tasks: { input: rootsSchema, output: catalogueSchema },
   ownerFeed: { input: selectionSchema, output: ownerFeedSchema },

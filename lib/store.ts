@@ -15,6 +15,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { artifactClaimsInResult, recordRefusal } from './handoff.js';
 import { warn } from './util.js';
+import { bbObservationFields } from './observed-session.js';
 import {
   addrDir,
   addressOf,
@@ -867,7 +868,11 @@ export function createTask(
   // The stamp is always written: without it `readableTail` falls back to the full id — a
   // human reads `(t20260827-175756)` instead of `(0827-1757)`.
   const taskStamp = fields.stamp ?? stampOfId(id);
-  const adapter = { ...fields, ...(taskStamp ? { stamp: taskStamp } : {}) };
+  const adapter = {
+    ...fields,
+    ...(parent === undefined ? bbObservationFields() : {}),
+    ...(taskStamp ? { stamp: taskStamp } : {}),
+  };
   const leadAddress = parent === undefined ? null : (teamlead ?? `teamlead:${slugify(fields.slug ?? id)}`);
   if (parent !== undefined && (!owner || !leadAddress?.startsWith('teamlead:') || !isAddress(leadAddress))) {
     throw new GateError(`child task ${id} needs a session owner and a teamlead:<slug> address in parent ${parent}`);
