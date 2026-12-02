@@ -428,6 +428,12 @@ options (`@cursor_managed`, `@cursor_workspace_hash`, `@cursor_session_version`,
 session server of its own — everything the mechanism needs from a “session server”
 is given by tmux: list, input, output, stop.
 
+The Cursor live scenario checks `agent persist list` separately from tmux and the
+mechanism registry. After `done`, only a successful list that contains neither the
+task ID nor the recorded session name proves absence for this verdict. A nonzero
+exit, spawn error or signal fails the verdict even when stdout is empty. The
+failure reports the exit status, signal, spawn error and stderr when available.
+
 **The mechanism's own marks, and a lift that refuses when one does not take.**
 After the session is seen, and before the launch pane is stopped, `liftSession` sets
 `@promptobus_task` and `@promptobus_address`. Each `set-option` is checked by its exit

@@ -839,11 +839,16 @@ try {
     finalList.detail,
   );
   const persistOut = spawnSync(tool.path, ['persist', 'list'], { encoding: 'utf8' });
+  const persistObserved = persistOut.status === 0 && !persistOut.error && !persistOut.signal;
+  const persistList = String(persistOut.stdout ?? '');
   check(
     'step 6: agent persist list does not show the run — the list is clean for the person',
-    !String(persistOut.stdout ?? '').includes(TASK) &&
-      !String(persistOut.stdout ?? '').includes(record?.sessionName || 'no-name'),
-    String(persistOut.stdout ?? '').slice(-400),
+    persistObserved && !persistList.includes(TASK) && !persistList.includes(record?.sessionName || 'no-name'),
+    persistObserved
+      ? persistList.slice(-400)
+      : `observation unavailable: status=${persistOut.status} · signal=${persistOut.signal ?? '(none)'} · ` +
+          `error=${persistOut.error ? String(persistOut.error).slice(0, 180) : '(none)'} · ` +
+          `stderr=${persistOut.stderr?.trim().slice(-300) || '(empty)'}`,
   );
   at_('stop and cleanup', Date.now() - t6);
 } catch (e) {

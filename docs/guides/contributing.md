@@ -616,6 +616,11 @@ if a final read fails or finds an additional record. See
 [Live Codex and mixed verification](../reference/03-cli.md#live-codex-and-mixed-verification)
 for the three mixed registry verdicts.
 
+The Cursor-only fixture in [promptobus-live-cursor.test.mjs](../../test/promptobus-live-cursor.test.mjs)
+executes the startup list check and the final scenario verdict with injected
+command results. Only a successful final list can establish absence; the tmux
+and registry verdicts are independent. The fixture starts no Cursor session.
+
 <!-- quote:../reference/03-cli.md -->
 A failed registry baseline read stops the mixed run before it creates the stand.
 A failed final registry verdict leaves the stand available for inspection.

@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Feed Codex app-server notifications and OpenCode holder updates through BB's provider event translators. Opening assignments appear at the start of the turn with Native Panel attribution. Reconnecting preserves the same child and resumes from the committed source position.
 
+### Fixed
+
+- Cursor live verification requires `agent persist list` to succeed before reporting that the run's sessions are absent. It reports command failures instead of treating them as empty lists.
+
 ## [0.35.0] — 2026-11-30
 
 ### Added
