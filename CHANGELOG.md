@@ -10,12 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - On a BB build with observed thread support, Native Panel renders Codex and OpenCode sessions launched by a BB-originated Promptobus run as read-only children in Threads.
+- Apply `--effort xhigh` through OpenCode's session model API. The holder must advertise and confirm the selection before re-review or the first prompt; managed wakes check it again. After a confirmed Stop, a replacement can request a different model.
 
 ### Changed
 
 - Update the development dependency to Backslop v1.1.0 and refresh the archive verification instructions. Keep the existing workflow and hook selection.
-- Both BB plugins declare BB `>=0.50.1` without an upper bound. `bb promptobus doctor` checks SDK ranges and BB's app bundle compatibility without confusing the builder SDK with the exact dependency pin (`0.6.157`). A declared minimum is not evidence of live loading on a specific version.
-- The adapter's release bundle can be rebuilt by BB's CommonJS path loader. Importing the OpenCode observation module no longer makes the server bundle depend on top-level await.
+- Both BB plugins at version `0.2.3` declare BB `>=0.50.1` without an upper bound. `bb promptobus doctor` checks SDK ranges and BB's app bundle compatibility without confusing the builder SDK with the exact dependency pin (`0.6.157`). A declared minimum is not evidence of live loading on a specific version.
+- BB's CommonJS path loader can rebuild the adapter's release bundle. Importing the OpenCode observation module no longer makes the server bundle depend on top-level await.
 - `bb promptobus doctor` reports an incomplete installation when the running Native Panel has no app bundle.
 - Feed Codex app-server notifications and OpenCode holder updates through BB's provider event translators. Opening assignments appear at the start of the turn with Native Panel attribution. Reconnecting preserves the same child and resumes from the committed source position.
 - The installed orchestration skill distinguishes a Stop request from confirmed record retirement and tells callers to keep unresolved Stop evidence.
@@ -31,6 +32,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The standalone hook contention fixture waits for native observation and confirms contention against the original lock holder.
 - The standalone deferred-start fixture refuses publication on missing or invalid readiness, bounds completion after release, and closes its guard through the launcher's private pipe.
 - Keep an interrupted or refused OpenCode model selection recoverable until the exact native grant is bound. Retry Stop at the same reviewer address before reviewing with a corrected selection. Stop rechecks the selected launch and caller before interrupting, deleting, or signaling it, including after a wait.
+- Sweep abandoned staging allocations from the harness temporary directory and `/tmp` only if the allocator exited before publication. Report unreadable roots and retain published homes without containment proof. The opt-in Linux test job can remove its own published fixture after confirming the whole namespace has exited and the directory generation still matches.
+- Managed OpenCode participants verify their own MCP connections before their first prompt, even when an ancestor project config defines the same server name.
+- BB release source maps use relative names for virtual Zod locale sources.
+- The install guide points to the release preparation step that updates and checks both installation pins automatically.
+- Mixed live verification detects removed names in the personal Codex registry and reports `added` and `removed` names separately.
+- The Claude package canary reports that its marketplace verdict compares names only.
+- Mixed live verification no longer lets a neighboring stand in a shared `TMPDIR` block confirmed cleanup of the current stand.
 
 ## [0.35.0] — 2026-11-30
 
@@ -38,19 +46,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Managed Cursor participants can use MCP servers supplied by the host.
 - CI and release verification require `npm run lint`. It checks JavaScript and TypeScript with Oxlint, finds unused files, exports, and dependencies with Knip, and checks formatting with Oxfmt.
-
-### Added
-
-- Apply `--effort xhigh` through OpenCode's session model API. The holder must advertise and confirm the selection before re-review or the first prompt; managed wakes check it again. After a confirmed Stop, a replacement can request a different model.
-
-### Fixed
-
-- Sweep abandoned staging allocations from the harness temporary directory and `/tmp` only if the allocator exited before publication. Report unreadable roots and retain published homes without containment proof. The opt-in Linux test job can remove its own published fixture after confirming the whole namespace has exited and the directory generation still matches.
-- Managed OpenCode participants verify their own MCP connections before their first prompt, even when an ancestor project config defines the same server name.
-- The install guide points to the release preparation step that updates and checks both installation pins automatically.
-- Mixed live verification detects removed names in the personal Codex registry and reports `added` and `removed` names separately.
-- The Claude package canary reports that its marketplace verdict compares names only.
-- Mixed live verification no longer lets a neighboring stand in a shared `TMPDIR` block confirmed cleanup of the current stand.
 
 ### Changed
 
