@@ -7,7 +7,7 @@ The native Promptobus CLI and harness registry keep their existing entry points.
 ## Setup
 
 Use BB 0.50.1 or newer with Plugin SDK 0.6.157 or newer and Node 26 or newer on
-one local host. The manifest declares minimums with no upper bound. These
+one local host. The manifest declares BB `>=0.50.1` with no upper bound. These
 declarations do not establish live loading on every admitted version. The build
 pins SDK 0.6.157 exactly. Older live profiles below remain historical observations.
 The runtime schema dependency is pinned to patched Zod 4.6.7; the SDK's declared
