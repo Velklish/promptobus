@@ -298,7 +298,7 @@ const loadLine = () =>
 //   cut-off run inside 10 s — a 5 s stop budget plus a 5 s allowance,
 //   measured with `Date.now()` around the signal;
 // - `shared-service-standalone-root.test.mjs`: its native fixtures
-//   hold cross-process barriers of 1000 ms;
+//   observe cross-process contention and run a bounded missing-receipt control;
 // - `cursor-stop-bounded.test.mjs`: Cursor Stop checks a 1500 ms
 //   cross-process deadline, stretched by the load factor of the machine.
 // - `model-routing-preflight.test.mjs`: its wall-clock guards cover a

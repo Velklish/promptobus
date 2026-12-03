@@ -2,6 +2,7 @@ import { check } from './check.mjs';
 import { makeServiceTestDirectory } from './service-test-directory.mjs';
 import { randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
+import { isDeepStrictEqual } from 'node:util';
 import {
   chmodSync,
   existsSync,
@@ -30,9 +31,11 @@ const { approveStandaloneRootProfile, authorizeStandaloneRootStart, standaloneRo
 const { planHookInstall } = await import(new URL('lib/integration.js', selectedRuntime));
 const { runWorkspaceService } = await import(new URL('lib/service.js', selectedRuntime));
 const { serviceControl } = await import(new URL('lib/service-client.js', selectedRuntime));
-const { processState, readDiscovery, readPrivate, runtimeIdentity, servicePaths, writePrivate } = await import(
-  new URL('lib/service-state.js', selectedRuntime)
+const { readStandaloneLaunch, readStandaloneProfile, standaloneProfileFile } = await import(
+  new URL('lib/standalone-root-state.js', selectedRuntime)
 );
+const { processState, readDiscovery, readPrivate, runtimeIdentity, sameRecordVersion, servicePaths, writePrivate } =
+  await import(new URL('lib/service-state.js', selectedRuntime));
 const { copyNodeExecutable, makeSandbox, writeHostConfig } = await import(new URL('test/sandbox.mjs', selectedRuntime));
 
 const root = realpathSync(makeSandbox('promptobus-standalone-root-'));
@@ -70,7 +73,7 @@ const actualId = randomUUID(),
   unknownId = randomUUID(),
   unknownNative = path.join(root, 'unknown-native.mjs');
 const children = new Set();
-const run = (file, args, extra = {}, input) => {
+const startFixture = (file, args, extra = {}, input) => {
   const child = spawn(file, args, {
     cwd: root,
     env: { ...env, ...extra },
@@ -86,13 +89,15 @@ const run = (file, args, extra = {}, input) => {
   child.stderr.on('data', (bytes) => {
     err += bytes;
   });
-  return new Promise((resolve) =>
+  const closed = new Promise((resolve) =>
     child.once('close', (code, signal) => {
       children.delete(child);
       resolve({ code, signal, pid: child.pid, out, err });
     }),
   );
+  return { child, closed };
 };
+const run = (...args) => startFixture(...args).closed;
 const refused = async (action) => {
   try {
     await action();
@@ -334,19 +339,19 @@ syncBuiltinESMExports();
     hookProbe,
     `import fs from 'node:fs';
 import cp from 'node:child_process';
-import {syncBuiltinESMExports} from 'node:module';
+import {registerHooks,syncBuiltinESMExports} from 'node:module';
 const role=process.env.PB_HOOK_ROLE,launch=process.env.PROMPTOBUS_ROOT_LAUNCH_FILE;
-const observed=launch+'.observed',released=launch+'.released',timedOut=launch+'.timed-out';
-const release=value=>{if(!fs.existsSync(released))fs.writeFileSync(released,JSON.stringify(value));};
+const observed=launch+'.observed',released=launch+'.released';
+const publish=(file,value)=>{const temporary=file+'.'+process.pid;fs.writeFileSync(temporary,JSON.stringify(value));fs.renameSync(temporary,file);};
 if(role==='fast'){
  const lstat=fs.lstatSync,rename=fs.renameSync;
  fs.lstatSync=function(file,...args){const entry=lstat.call(this,file,...args);
-  if(file===launch+'.lock'&&entry?.isDirectory()&&fs.existsSync(observed)){
+  if(file===launch+'.lock'&&entry?.isDirectory()&&fs.existsSync(observed)&&!fs.existsSync(released)){
    const owner=JSON.parse(fs.readFileSync(file+'/owner.json','utf8'));
-   if(owner.pid!==process.pid)release({kind:'lock-contention',ownerPid:owner.pid});
+   if(owner.pid===JSON.parse(fs.readFileSync(observed)).hookPid)publish(released,{kind:'lock-contention',ownerPid:owner.pid});
   }return entry;};
  fs.renameSync=function(from,to,...args){const value=rename.call(this,from,to,...args);
-  if(to===launch){const current=JSON.parse(fs.readFileSync(launch));release({kind:'launch-published',nativeId:current.nativeId});
+  if(to===launch){const current=JSON.parse(fs.readFileSync(launch));
    if(current.revoked&&current.identityInvalid&&!fs.existsSync(launch+'.sweep')){
     const status=cp.spawnSync(process.execPath,[process.argv[1],'service','status','--json'],{env:process.env,encoding:'utf8'});
     const directory=launch.replace(/[^/]+$/,'');
@@ -354,26 +359,25 @@ if(role==='fast'){
      revocationMarker:fs.existsSync(directory+'standalone-revoked-'+current.clientId+'.json')}));
    }}return value;};
 }
-let held=false;
-const pause=async image=>{
- if(held)return;held=true;fs.writeFileSync(observed,JSON.stringify({nativePid:process.ppid,hookPid:process.pid,image}));
- const deadline=Date.now()+1000;
- while(!fs.existsSync(released)&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,5));
- if(!fs.existsSync(released))fs.writeFileSync(timedOut,'timeout');
-};
-if(role==='slow'&&process.platform==='darwin'){
- const spawn=cp.spawn;
- cp.spawn=function(file,args,...rest){const child=spawn.call(this,file,args,...rest);
-  if(file==='/usr/bin/osascript'&&args.at(-1)===String(process.ppid)&&!held){
-   let image='';child.stdout.on('data',bytes=>{image+=bytes});const emit=child.emit;
-   child.emit=function(event,...values){if(event==='close'&&values[0]===0&&!held){
-    void pause(image.trim()).then(()=>emit.call(this,event,...values));return true;}return emit.call(this,event,...values);};
-  }return child;};
-}
-if(role==='slow'&&process.platform==='linux'){
- const readlink=fs.promises.readlink;
- fs.promises.readlink=async function(file,...args){const value=await readlink.call(this,file,...args);
-  if(file==='/proc/'+process.ppid+'/exe')await pause(String(value));return value;};
+if(role==='slow'){
+ globalThis.pauseOwnedHookObservation=async(identity,observe)=>{
+  const image=await observe(identity);
+  if(image&&identity.pid===process.ppid&&!fs.existsSync(observed)){
+   const owner=JSON.parse(fs.readFileSync(launch+'.lock/owner.json','utf8'));
+   if(owner.pid!==process.pid)throw new Error('First hook does not hold the generation lock');
+   publish(observed,{nativePid:identity.pid,hookPid:process.pid,image});
+   while(!fs.existsSync(released))await new Promise(resolve=>setTimeout(resolve,5));
+  }
+  return image;
+ };
+ registerHooks({load(url,context,nextLoad){
+  const loaded=nextLoad(url,context);
+  if(url!==${JSON.stringify(new URL('lib/standalone-root-state.js', selectedRuntime).href)})return loaded;
+  const source=typeof loaded.source==='string'?loaded.source:Buffer.from(loaded.source).toString('utf8');
+  const call='await processExecutable(launch.process)';
+  if(source.split(call).length!==2)throw new Error('Standalone hook observation seam changed');
+  return {...loaded,source:source.replace(call,'await globalThis.pauseOwnedHookObservation(launch.process, processExecutable)')};
+ }});
 }
 syncBuiltinESMExports();
 `,
@@ -387,6 +391,7 @@ import {spawn} from 'node:child_process';
 import {serviceControl} from ${JSON.stringify(fileURLToPath(new URL('lib/service-client.js', selectedRuntime)))};
 import {readPrivate,writePrivate} from ${JSON.stringify(fileURLToPath(new URL('lib/service-state.js', selectedRuntime)))};
 const [output,bin,profile,actualId,...literal]=process.argv.slice(2);
+const missingContention=literal[0]==='--missing-contention';
 const launch=JSON.parse(readFileSync(process.env.PROMPTOBUS_ROOT_LAUNCH_FILE));
 const directory=process.env.PROMPTOBUS_ROOT_LAUNCH_FILE.replace(/[^/]+$/,'');
 const headerEnv=Object.fromEntries(['HOME','LOGNAME','PATH','SHELL','USER','__CF_USER_TEXT_ENCODING','LANG','LC_ALL','TERM','TMPDIR','TZ']
@@ -411,7 +416,7 @@ const cleanHeaders=(extra={},route='default')=>new Promise(resolve=>{
 });
 const sanitizedHeaders=await cleanHeaders();
 const headerControls=[];
-if(literal.length){
+if(literal.length&&!missingContention){
  for(const route of ['direct','shell','nested-shell','foreign-parent'])headerControls.push({name:route,...await cleanHeaders({},route)});
  for(const [name,reference] of [['explicit-empty',''],['explicit-missing',directory+'standalone-launch-'+randomUUID()+'.json'],['explicit-foreign','/outside/standalone-launch-'+randomUUID()+'.json']])
   headerControls.push({name,...await cleanHeaders({PROMPTOBUS_ROOT_LAUNCH_FILE:reference})});
@@ -435,7 +440,7 @@ if(literal.length){
  }finally{unlinkSync(credential);unlinkSync(file);}
 }
 const ledgerFile=directory+'native-admission.json',ledger=readPrivate(ledgerFile);
-writePrivate(ledgerFile,{...ledger,bindings:[...ledger.bindings,{harness:'claude',nativeStore:${JSON.stringify(nativeStore)},nativeId:actualId,
+if(!missingContention)writePrivate(ledgerFile,{...ledger,bindings:[...ledger.bindings,{harness:'claude',nativeStore:${JSON.stringify(nativeStore)},nativeId:actualId,
  source:'standalone',runtime:launch.runtime,ownerKey:launch.nonce,process:launch.process,nonce:launch.nonce,profile,phase:'pending'}]});
 let grant=JSON.parse(readFileSync(directory+'clients/'+launch.clientId+'.json'));
 const oldGrant=grant;
@@ -462,18 +467,44 @@ const corruptHeaders=[];
 for(const state of [['pending'],['bound'],{value:'pending'},null]){
  corruptHeaders.push({...await headers(state),retained:readFileSync(credential,'utf8')===originalCredential});
 }
-const hook=(role)=>new Promise(resolve=>{
+const hook=(role)=>{
  const child=spawn(${JSON.stringify(process.execPath)},['--import',${JSON.stringify(hookProbe)},bin,'guard','--standalone-profile',profile,'--service-home',process.env.PROMPTOBUS_SERVICE_HOME],{env:{...process.env,PB_HOOK_ROLE:role},stdio:['pipe','ignore','pipe']});
- let error='';child.stderr.on('data',bytes=>{error+=bytes});child.once('close',code=>resolve({code,error}));
+ let error='';child.stderr.on('data',bytes=>{error+=bytes});
+ child.once('error',cause=>{error+=cause.message;});child.stdin.once('error',cause=>{error+=cause.message;});
+ const closed=new Promise(resolve=>child.once('close',(code,signal)=>resolve({code,signal,error})));
  child.stdin.end(JSON.stringify({hook_event_name:'SessionStart',session_id:actualId,cwd:process.cwd()}));
-});
-const slowHook=hook('slow'),observedFile=process.env.PROMPTOBUS_ROOT_LAUNCH_FILE+'.observed';
-const observationDeadline=Date.now()+1000;
-while(!existsSync(observedFile)&&Date.now()<observationDeadline)await new Promise(resolve=>setTimeout(resolve,5));
-const hooks=await Promise.all([slowHook,hook('fast')]);
-const race={observed:existsSync(observedFile)?JSON.parse(readFileSync(observedFile)):null,
- released:existsSync(process.env.PROMPTOBUS_ROOT_LAUNCH_FILE+'.released')?JSON.parse(readFileSync(process.env.PROMPTOBUS_ROOT_LAUNCH_FILE+'.released')):null,
- timedOut:existsSync(process.env.PROMPTOBUS_ROOT_LAUNCH_FILE+'.timed-out')};
+ return {child,closed};
+};
+const deadline=performance.now()+15000;
+const observedFile=process.env.PROMPTOBUS_ROOT_LAUNCH_FILE+'.observed',releasedFile=process.env.PROMPTOBUS_ROOT_LAUNCH_FILE+'.released';
+const delay=(ms)=>new Promise(resolve=>setTimeout(resolve,ms));
+const exited=({child})=>child.exitCode!==null||child.signalCode!==null;
+const waitForFile=async(file,...participants)=>{
+ while(!existsSync(file)&&performance.now()<deadline&&!participants.some(exited))await delay(5);
+ return existsSync(file)?JSON.parse(readFileSync(file)):null;
+};
+const slowHook=hook('slow'),race={observed:null,released:null,failure:null,secondDelayMs:null};
+let fastHook;
+race.observed=await waitForFile(observedFile,slowHook);
+if(!race.observed)race.failure='first hook did not report native observation';
+else{
+ const observedAt=performance.now();
+ await delay(1250);
+ race.secondDelayMs=performance.now()-observedAt;
+ fastHook=hook(missingContention?'unobserved':'fast');
+ race.released=await waitForFile(releasedFile,fastHook,slowHook);
+ if(race.released?.kind!=='lock-contention'||race.released.ownerPid!==race.observed.hookPid)
+  race.failure='second hook did not report contention with the original holder';
+}
+const hookChildren=[slowHook,...(fastHook?[fastHook]:[])];
+if(race.failure){
+ for(const entry of hookChildren)if(!exited(entry))entry.child.kill('SIGKILL');
+}
+const hooks=await Promise.all(hookChildren.map(entry=>entry.closed));
+if(race.failure){
+ writeFileSync(output,JSON.stringify({hooks,race,clientId:launch.clientId}));
+ process.exit(1);
+}
 const cliPreflight=()=>new Promise(resolve=>{
  const child=spawn(${JSON.stringify(process.execPath)},[bin,'service','preflight','--standalone','--profile',profile,'--native-id',actualId,'--service-home',process.env.PROMPTOBUS_SERVICE_HOME],{stdio:['ignore','pipe','pipe']});
  let out='',error='';child.stdout.on('data',bytes=>{out+=bytes});child.stderr.on('data',bytes=>{error+=bytes});
@@ -537,7 +568,7 @@ result=$?
 exit "$result"
 `,
   );
-  for (const file of [headerProbe, headerSecurityProbe, native, unknownNative, lookup]) {
+  for (const file of [headerProbe, headerSecurityProbe, hookProbe, native, unknownNative, lookup]) {
     check(
       'every generated native/helper JavaScript variant parses before use',
       spawnSync(process.execPath, ['--check', file]).status === 0,
@@ -699,11 +730,11 @@ process.stdout.write(JSON.stringify({exact,neighbor,owned}));
     JSON.stringify(result.corruptHeaders),
   );
   check(
-    'concurrent hooks cross an actual native-image observation and owned publication or lock boundary',
+    'concurrent hooks cross an actual native-image observation before starting the delayed contender',
     result.race?.observed?.nativePid === result.pid &&
       result.race.observed.image === realpathSync(nativeExecutable) &&
-      result.race.timedOut === false &&
-      ['lock-contention', 'launch-published'].includes(result.race.released?.kind),
+      result.race.failure === null &&
+      result.race.secondDelayMs > 1000,
     JSON.stringify(result.race),
   );
   check(
@@ -798,6 +829,34 @@ writeFileSync(output,JSON.stringify({hooks,race,clientId:retained.clientId,oldTo
     'an owner revoke of the exact already removed client returns the usual acknowledgement',
     repeatedRevoke.clientId === conflict.clientId && repeatedRevoke.operation === 'revoke',
   );
+  const missingOutput = path.join(root, 'missing-contention.json');
+  const missingRun = await run('/bin/sh', [
+    wrapper,
+    '--profile',
+    input.id,
+    '--service-home',
+    base,
+    '--',
+    nativeExecutable,
+    native,
+    missingOutput,
+    bin,
+    input.id,
+    randomUUID(),
+    '--missing-contention',
+  ]);
+  const missing = existsSync(missingOutput) ? JSON.parse(readFileSync(missingOutput)) : null;
+  check(
+    'missing contention fails within the fixture deadline and both hook children exit',
+    missingRun.code === 1 &&
+      missing?.race.observed?.nativePid === missingRun.pid &&
+      missing.race.released === null &&
+      missing.race.failure === 'second hook did not report contention with the original holder' &&
+      missing.hooks.length === 2 &&
+      missing.hooks[0].signal === 'SIGKILL' &&
+      missing.hooks[1].code !== 0,
+    JSON.stringify({ missing, error: missingRun.err }),
+  );
   const deniedControl = async (input) => {
     try {
       await serviceControl(paths, input);
@@ -820,21 +879,53 @@ writeFileSync(output,JSON.stringify({hooks,race,clientId:retained.clientId,oldTo
       'Owner request belongs to a different shared service runtime' &&
       (await deniedControl({ operation: 'revoke', runtime, clientId: '../foreign' })) === 'Invalid client id',
   );
-  const deferredStart = async (mode) => {
+  // Six cases can spend at most half of the 240 s file watchdog waiting for setup.
+  const deferredSetupMs = 20_000;
+  const deferredFinishMs = 12_000;
+  const missingReadyReason = 'owned pending startup did not publish its ready receipt before release';
+  const deferredGuard = path.join(root, 'deferred-guard-lifetime.mjs');
+  writeFileSync(
+    deferredGuard,
+    `import {Socket} from 'node:net';
+import {writeFileSync,renameSync} from 'node:fs';
+const output=process.env.PB_DEFERRED_OUTPUT, launcherPid=process.ppid;
+const publish=(suffix)=>{const file=output+suffix;writeFileSync(file+'.tmp',JSON.stringify({launcherPid,guardPid:process.pid}));renameSync(file+'.tmp',file);};
+const lifetime=new Socket({fd:3,readable:true,writable:false});
+lifetime.once('end',()=>{publish('.guard-eof');process.exit(0);});
+lifetime.unref();lifetime.resume();publish('.guard-ready');
+`,
+  );
+  const deferredStart = async (
+    mode,
+    setupDeadline = performance.now() + deferredSetupMs,
+    finishMs = deferredFinishMs,
+  ) => {
     const deferredId = randomUUID(),
       deferredOutput = path.join(root, `deferred-start-${mode}.json`);
     const deferredTranscript = path.join(nativeStore, 'projects', `future-${mode}`, `${deferredId}.jsonl`);
     const deferredNative = `(async()=>{
 const {spawn}=await import('node:child_process');
-const {existsSync,readFileSync,writeFileSync,mkdirSync,symlinkSync}=await import('node:fs');
+const {existsSync,readFileSync,writeFileSync,mkdirSync,renameSync,symlinkSync}=await import('node:fs');
 const launchFile=process.env.PROMPTOBUS_ROOT_LAUNCH_FILE;
 const launch=JSON.parse(readFileSync(launchFile)),directory=launchFile.replace(/[^/]+$/,'');
 const grant=JSON.parse(readFileSync(directory+'clients/'+launch.clientId+'.json'));
 const discovery=JSON.parse(readFileSync(directory+'service.json'));
 const transcript=${JSON.stringify(deferredTranscript)},nativeId=${JSON.stringify(deferredId)},output=${JSON.stringify(deferredOutput)},mode=${JSON.stringify(mode)};
+const publishRaw=(destination,text)=>{const temporary=destination+'.tmp';writeFileSync(temporary,text);renameSync(temporary,destination);};
+const publish=(destination,value)=>publishRaw(destination,JSON.stringify(value));
+const spawnGuard=(argv,stdio)=>spawn(${JSON.stringify(process.execPath)},['--import',${JSON.stringify(deferredGuard)},...argv],
+ {stdio:[...stdio,'pipe'],env:{...process.env,PB_DEFERRED_OUTPUT:output}});
+if(mode==='early-close'){
+ const child=spawnGuard(['-e','setTimeout(()=>{},3000)'],['ignore','ignore','ignore']);
+ const deadline=Date.now()+5000;
+ while(!existsSync(output+'.guard-ready')&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,5));
+ if(!existsSync(output+'.guard-ready'))throw new Error('Deferred guard stand-in did not become ready');
+ publish(output+'.early',{launcherPid:process.pid,guardPid:child.pid});
+ process.exit(0);
+}
 if(mode==='symlink'){const link=transcript.replace(/[^/]+$/,'').slice(0,-1);mkdirSync(link.replace(/[^/]+$/,''),{recursive:true});symlinkSync(${JSON.stringify(path.join(root, 'foreign-future'))},link);}
 const hook=await new Promise(resolve=>{
- const child=spawn(${JSON.stringify(process.execPath)},[${JSON.stringify(bin)},'guard','--standalone-profile','ordinary','--service-home',process.env.PROMPTOBUS_SERVICE_HOME],{stdio:['pipe','ignore','pipe']});
+ const child=spawnGuard([${JSON.stringify(bin)},'guard','--standalone-profile','ordinary','--service-home',process.env.PROMPTOBUS_SERVICE_HOME],['pipe','ignore','pipe']);
  let error='';child.stderr.on('data',bytes=>{error+=bytes});child.once('close',code=>resolve({code,error}));
  child.stdin.end(JSON.stringify({hook_event_name:'SessionStart',source:'startup',session_id:nativeId,transcript_path:transcript,cwd:process.cwd()}));
 });
@@ -855,51 +946,189 @@ if(hook.code===0){
  result.initialize=initialized.status;result.list=(await rpc('tools/list')).status;
  result.before=await rpc('tools/call',{name:'promptobus_status',arguments:{}});
  result.pending=JSON.parse(readFileSync(launchFile));result.binding=binding();result.ledger=ledger().length;
- writeFileSync(output+'.ready',JSON.stringify(result));
+ if(mode==='malformed-ready')publishRaw(output+'.ready','{');
+ else if(mode==='bad-revisions')publish(output+'.ready',{...result,pending:{...result.pending,startupCandidate:{...result.pending.startupCandidate,revisions:'xx'}}});
+ else publish(output+(mode==='missing-ready'?'.held':'.ready'),result);
  const deadline=Date.now()+5000;
  while(!existsSync(output+'.release')&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,5));
  if(!existsSync(output+'.release'))throw new Error('Deferred fixture publication was not released');
+ publish(output+'.released',{pid:process.pid});
+ if(mode==='stalled-after-release')await new Promise(resolve=>setTimeout(resolve,3000));
  result.expiredList=(await rpc('tools/list')).status;
  result.expiredBefore=await rpc('tools/call',{name:'promptobus_status',arguments:{}});
  mkdirSync(transcript.replace(/[^/]+$/,''),{recursive:true});writeFileSync(transcript,JSON.stringify({sessionId:nativeId})+'\\n',{mode:0o600});
  result.after=await rpc('tools/call',{name:'promptobus_status',arguments:{}});
  result.final=JSON.parse(readFileSync(launchFile));result.finalBinding=binding();result.finalLedger=ledger();
 }
-writeFileSync(output,JSON.stringify(result));
+publish(output,result);
 })().catch(error=>{process.stderr.write(error.stack);process.exitCode=1});`;
     const deferredFactories = factories.length,
       deferredLedger = readPrivate(path.join(paths.directory, 'native-admission.json')).bindings.length;
-    const deferredRun = run(
+    const deferredRun = startFixture(
       '/bin/sh',
       [wrapper, '--profile', input.id, '--service-home', base, '--', nativeExecutable],
       {},
       deferredNative,
     );
-    const deferredDeadline = Date.now() + 5000;
-    while (!existsSync(deferredOutput + '.ready') && !existsSync(deferredOutput) && Date.now() < deferredDeadline) {
-      await new Promise((resolve) => setTimeout(resolve, 5));
+    const readyFile = deferredOutput + '.ready',
+      heldFile = deferredOutput + '.held',
+      releaseFile = deferredOutput + '.release';
+    const readReceipt = (file) => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null);
+    let before = null,
+      held = null,
+      candidate = null,
+      setupFailure = null,
+      launch = null,
+      finishFailure = null,
+      exit;
+    const waitForExit = async (ms) => {
+      let timer;
+      try {
+        return await Promise.race([
+          deferredRun.closed,
+          new Promise((resolve) => {
+            timer = setTimeout(resolve, ms, null);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    const cleanupDeferred = async () => {
+      const { child } = deferredRun;
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      exit ??= await waitForExit(2000);
+      if (!exit) {
+        finishFailure = 'owned deferred launcher did not close after cleanup';
+        children.delete(child);
+        child.stdin?.destroy();
+        child.stdout.destroy();
+        child.stderr.destroy();
+        child.unref();
+      }
+    };
+    try {
+      let deadline = setupDeadline;
+      while (!existsSync(readyFile) && !existsSync(deferredOutput) && children.has(deferredRun.child)) {
+        if (mode === 'missing-ready' && !held && (held = readReceipt(heldFile)))
+          deadline = Math.min(deadline, performance.now() + 125);
+        if (performance.now() >= deadline) break;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      try {
+        before = readReceipt(readyFile);
+      } catch (error) {
+        setupFailure = `invalid deferred ready JSON: ${error.message}`;
+      }
+      const expectedRefusal = mode === 'symlink' && readReceipt(deferredOutput)?.hook.code > 0;
+      if (!setupFailure && !expectedRefusal) {
+        if (!existsSync(readyFile)) setupFailure = missingReadyReason;
+        else {
+          try {
+            const pending = before?.pending;
+            candidate = pending?.startupCandidate;
+            const pid = deferredRun.child.pid;
+            if (
+              !children.has(deferredRun.child) ||
+              before?.pid !== pid ||
+              before.launcherPid !== pid ||
+              pending?.process?.pid !== pid ||
+              pending.phase !== 'pending' ||
+              pending.nativeId !== null ||
+              pending.profile !== input.id ||
+              candidate?.sessionId !== deferredId ||
+              candidate.transcript !== deferredTranscript ||
+              !Number.isSafeInteger(candidate.capturedAt) ||
+              !Number.isSafeInteger(pending.expiresAt) ||
+              candidate.capturedAt >= pending.expiresAt ||
+              !Array.isArray(candidate.revisions) ||
+              candidate.revisions.length !== 2
+            )
+              throw new Error('pending launch identity, transcript or revision array did not match');
+            const profileFile = standaloneProfileFile(paths, input.id);
+            const profile = readStandaloneProfile(paths, runtime, input.id);
+            if (
+              !candidate.revisions.every(
+                (revision, index) =>
+                  revision?.file === [profileFile, profile.ownerEnvironment][index] &&
+                  typeof revision.version === 'string' &&
+                  sameRecordVersion(revision),
+              )
+            )
+              throw new Error('pending launch revision entries did not match the owned files');
+            const durable = readStandaloneLaunch(paths, runtime, { file: before.launchFile, nonce: pending.nonce });
+            if (!isDeepStrictEqual(durable, pending)) throw new Error('ready receipt did not match the durable launch');
+          } catch (error) {
+            setupFailure = `invalid deferred ready receipt: ${error.message}`;
+          }
+        }
+        if (!setupFailure)
+          try {
+            if (['positive', 'forged'].includes(mode)) {
+              launch = readPrivate(before.launchFile);
+              const expiresAt = candidate.capturedAt + (mode === 'forged' ? -1 : 1);
+              writePrivate(before.launchFile, {
+                ...launch,
+                expiresAt,
+              });
+              if (readPrivate(before.launchFile).expiresAt !== expiresAt) throw new Error('expiry edit did not take');
+              while (Date.now() <= candidate.capturedAt + 1) await new Promise((resolve) => setTimeout(resolve, 5));
+            }
+            const drifted = { 'owner-drift': candidate.revisions[1], 'profile-drift': candidate.revisions[0] }[mode];
+            if (drifted) {
+              writePrivate(drifted.file, readPrivate(drifted.file));
+              if (sameRecordVersion(drifted)) throw new Error('revision drift did not take');
+            }
+            writeFileSync(releaseFile, 'publish');
+          } catch (error) {
+            setupFailure = `deferred startup control could not run: ${error.message}`;
+          }
+      }
+      if (!setupFailure && existsSync(releaseFile)) {
+        const deadline = performance.now() + deferredFinishMs;
+        while (
+          !existsSync(deferredOutput + '.released') &&
+          children.has(deferredRun.child) &&
+          performance.now() < deadline
+        )
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        exit = await waitForExit(Math.min(finishMs, Math.max(0, deadline - performance.now())));
+      } else if (!setupFailure) exit = await waitForExit(finishMs);
+      if (!setupFailure && !exit) finishFailure = 'owned deferred launcher did not close after release';
+    } finally {
+      if (!exit || setupFailure) await cleanupDeferred();
+      if (mode === 'forged' && launch) writePrivate(before.launchFile, launch);
     }
-    const before = existsSync(deferredOutput + '.ready') ? JSON.parse(readFileSync(deferredOutput + '.ready')) : null;
-    const candidate = before?.pending?.startupCandidate;
-    let launch = null;
-    if (candidate && ['positive', 'forged'].includes(mode)) {
-      launch = readPrivate(before.launchFile);
-      writePrivate(
-        before.launchFile,
-        mode === 'forged'
-          ? { ...launch, expiresAt: candidate.capturedAt - 1 }
-          : { ...launch, expiresAt: candidate.capturedAt + 1 },
-      );
-      while (Date.now() <= candidate.capturedAt + 1) await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-    const drifted = { 'owner-drift': candidate?.revisions[1].file, 'profile-drift': candidate?.revisions[0].file }[
-      mode
-    ];
-    if (drifted) writePrivate(drifted, readPrivate(drifted));
-    writeFileSync(deferredOutput + '.release', 'publish');
-    const exit = await deferredRun;
     const result = existsSync(deferredOutput) ? JSON.parse(readFileSync(deferredOutput)) : null;
-    if (mode === 'forged' && launch) writePrivate(before.launchFile, launch);
+    const released = existsSync(releaseFile),
+      transcriptPublished = existsSync(deferredTranscript);
+    const early = readReceipt(deferredOutput + '.early');
+    const acknowledged = readReceipt(deferredOutput + '.released');
+    const guardReady = readReceipt(deferredOutput + '.guard-ready');
+    if (early && guardReady) {
+      const deadline = performance.now() + 2000;
+      while (!existsSync(deferredOutput + '.guard-eof') && performance.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const guardEof = readReceipt(deferredOutput + '.guard-eof');
+    const evidence = JSON.stringify({
+      before,
+      held,
+      setupFailure,
+      released,
+      transcriptPublished,
+      result,
+      exit,
+      early,
+      guardReady,
+      guardEof,
+      finishFailure,
+      acknowledged,
+    });
+    if (setupFailure && !['missing-ready', 'malformed-ready', 'bad-revisions', 'early-close'].includes(mode))
+      check(`deferred startup (${mode}): ${setupFailure}`, false, evidence);
+    if (finishFailure && mode !== 'stalled-after-release')
+      check(`deferred startup (${mode}): ${finishFailure}`, false, evidence);
     return {
       deferredId,
       deferredFactories,
@@ -908,9 +1137,71 @@ writeFileSync(output,JSON.stringify(result));
       candidate,
       exit,
       result,
-      evidence: JSON.stringify({ before, result, error: exit.err }),
+      held,
+      setupFailure,
+      released,
+      transcriptPublished,
+      early,
+      guardReady,
+      guardEof,
+      finishFailure,
+      acknowledged,
+      evidence,
     };
   };
+  const missingReady = await deferredStart('missing-ready');
+  check(
+    'missing deferred ready refuses release and reaps the owned launcher without publishing',
+    missingReady.held?.pending.startupCandidate?.sessionId === missingReady.deferredId &&
+      missingReady.held?.pid === missingReady.exit.pid &&
+      missingReady.setupFailure === 'owned pending startup did not publish its ready receipt before release' &&
+      missingReady.exit.signal === 'SIGKILL' &&
+      missingReady.result === null &&
+      !missingReady.released &&
+      !missingReady.transcriptPublished &&
+      factories.length === missingReady.deferredFactories,
+    missingReady.evidence,
+  );
+  const invalidSetupDeadline = performance.now() + deferredSetupMs;
+  for (const [mode, reason] of [
+    ['malformed-ready', /^invalid deferred ready JSON:/],
+    ['bad-revisions', /^invalid deferred ready receipt:.*revision array/],
+  ]) {
+    const invalid = await deferredStart(mode, invalidSetupDeadline);
+    check(
+      `${mode}: invalid deferred ready refuses release and does not publish`,
+      reason.test(invalid.setupFailure ?? '') &&
+        invalid.exit.signal === 'SIGKILL' &&
+        invalid.result === null &&
+        !invalid.released &&
+        !invalid.transcriptPublished &&
+        factories.length === invalid.deferredFactories,
+      invalid.evidence,
+    );
+  }
+  const earlyClose = await deferredStart('early-close', invalidSetupDeadline);
+  check(
+    'early deferred launcher close still stops its exact remaining owned guard',
+    earlyClose.exit.code === 0 &&
+      earlyClose.early?.launcherPid === earlyClose.exit.pid &&
+      isDeepStrictEqual(earlyClose.guardReady, earlyClose.early) &&
+      earlyClose.setupFailure === missingReadyReason &&
+      isDeepStrictEqual(earlyClose.guardEof, earlyClose.early) &&
+      !earlyClose.released &&
+      !earlyClose.transcriptPublished,
+    earlyClose.evidence,
+  );
+  const stalled = await deferredStart('stalled-after-release', undefined, 125);
+  check(
+    'deferred launcher that stalls after acknowledging release is stopped within the fixture deadline',
+    stalled.acknowledged?.pid === stalled.exit?.pid &&
+      stalled.finishFailure === 'owned deferred launcher did not close after release' &&
+      stalled.exit?.signal === 'SIGKILL' &&
+      stalled.released &&
+      !stalled.transcriptPublished &&
+      stalled.result === null,
+    stalled.evidence,
+  );
   const positive = await deferredStart('positive');
   check(
     'actual fresh Claude startup before transcript publication stays pending without actor or native admission',

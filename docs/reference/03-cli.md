@@ -2013,6 +2013,22 @@ The service prepares its lock directory and owner record inside the startup gate
 Pending lifetime observations remain active work after client revocation.
 The owner refuses shutdown until those observations settle.
 
+The standalone hook contention fixture starts its second hook only after the
+first reports native-image observation while holding the generation lock. The
+first stays paused until contention names its exact PID. A missing receipt fails
+the fixture and both hook children are reaped; publication alone is not evidence
+that the hooks contended.
+
+The deferred startup fixture releases transcript publication only after its
+owned launcher publishes a complete pending receipt that matches the durable
+launch, transcript and scoped file revisions, and the parent applies the case's
+expiry or revision control. Missing or invalid readiness fails setup without
+publishing. Cleanup stops the fixture launcher through its child handle; its
+guard exits when the private pipe to that launcher closes. A separate deadline
+bounds the wait after release and cleanup does not renew a timed-out close.
+A terminal startup refusal does not
+require or receive a publication release.
+
 The suite's abandoned-fixture sweep is separate from `service stop`. It only
 handles private, unpublished staging directories marked by the suite allocator.
 It never moves published service homes or signals a service process. See
