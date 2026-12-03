@@ -1,5 +1,8 @@
 import { coreRegistry, libDriverFor as driverFor } from './driver-runtime.js';
-import { recoverLiveSeat } from './live-reservation.js';
+import { liveReservations, prepareRefusedOpenCodeSeatRetirement, recoverLiveSeat } from './live-reservation.js';
+import type { LiveSeat } from './live-reservation.js';
+import { opencodeDriver, prepareRefusedOpenCodeReviewRecoveryLocked, stopOpenCodeSession } from './driver-opencode.js';
+import { isDeepStrictEqual } from 'node:util';
 import type { LibRegistry } from './driver-runtime.js';
 // Stop ONE participant's session and leave the task open. Why a verb of its own rather
 // than a flag on `done` or `dismiss`: ADR-012, and 03-cli § Status, done, dismiss…
@@ -9,6 +12,7 @@ import {
   addressesOf,
   approverHere,
   canonicalPath,
+  GateError,
   ORCHESTRATOR,
   ownerRoute,
   ownership,
@@ -18,6 +22,7 @@ import {
   sessionIdentity,
   unprovenApproverLine,
   unprovenOwnerLine,
+  withTaskLock,
 } from './store.js';
 import { harnessOf, isManaged, snapshotSessions, stopParticipant } from '../dist/index.js';
 import { REGISTRY, driverOrLift } from './drivers.js';
@@ -50,11 +55,62 @@ export async function stop(
   const known = addressesOf(meta);
   const route = `${host.busCommand(['stop', '<address>', `--task ${id}`])}. Task participants: ${known.join(', ')}`;
   if (!address) fail(`name the participant address: ${route}`);
-  if (await recoverLiveSeat(host, home, id, address!)) {
-    ok(`reservation for ${address} recovered after verified launcher and session exit; the task stays open`);
+  const p = participantOf(meta, address!);
+  const selectedSeat = liveReservations(home, id).find((seat) => seat.address === address);
+  const seatIdentity = (seat?: LiveSeat) => seat && [seat.token, seat.harness, seat.ref, seat.launchId, seat.nativeId];
+  const verifyAuthority = () => {
+    const current = readTask(home, id);
+    if (!ownership(home, id, ORCHESTRATOR, session).allowed && !approverHere(current, session))
+      throw new GateError('Stop authority changed; retry as the current task owner or approver');
+    return participantOf(current, address!);
+  };
+  const generation = (actor: typeof p) =>
+    actor && [
+      actor.harness,
+      actor.mode,
+      actor.sessionRef,
+      actor.metadata.reviewLaunchId,
+      actor.metadata.nativeLaunchId,
+      actor.metadata.sessionId,
+    ];
+  const verifySelection = () => {
+    const current = verifyAuthority();
+    if (!isDeepStrictEqual(generation(current), generation(p)))
+      throw new GateError('Participant generation changed before Stop; repeat Stop to select it again');
+    return current;
+  };
+  let refusedReview = false;
+  if (
+    await recoverLiveSeat(
+      host,
+      home,
+      id,
+      address!,
+      process.env,
+      (seat) => {
+        const current = verifySelection();
+        if (!isDeepStrictEqual(seatIdentity(seat), seatIdentity(selectedSeat)))
+          throw new GateError('Reservation generation changed before Stop; repeat Stop to select it again');
+        const selectedReview = [p, current].some(
+          (actor) => actor?.harness === 'opencode' && actor.metadata.reviewLaunchId,
+        );
+        if (!selectedReview && seat?.harness !== 'opencode') return null;
+        const recover = prepareRefusedOpenCodeReviewRecoveryLocked(host, home, id, address!, verifySelection, (proof) =>
+          prepareRefusedOpenCodeSeatRetirement(home, id, address!, proof),
+        );
+        if (recover) refusedReview = true;
+        return recover;
+      },
+      verifySelection,
+    )
+  ) {
+    ok(
+      refusedReview
+        ? `refused OpenCode review at ${address} recovered after confirmed holder exit; the task stays open`
+        : `reservation for ${address} recovered after verified launcher and session exit; the task stays open`,
+    );
     return 0;
   }
-  const p = participantOf(meta, address!);
   if (!p) fail(`task ${id} has no participant "${address}" — nobody to stop. ${route}`);
   // A session the mechanism did not start is not the mechanism's to close: an attached
   // participant is a person's own window, and `spawn` never promised to own it.
@@ -72,7 +128,10 @@ export async function stop(
       return driverOrLift(p);
     }
   })();
-  const sessions = snapshotSessions([p!], coreRegistry(registry));
+  const sessions = withTaskLock(home, id, () => {
+    verifySelection();
+    return snapshotSessions([p!], coreRegistry(registry));
+  });
   const state = participantSession(p, sessions);
   if (state === 'unknown') {
     fail(
@@ -80,7 +139,8 @@ export async function stop(
         `Nothing was stopped, and the session may still be running — check ${driver.phrases.sessions}`,
     );
   }
-  if (state !== 'alive' && address !== ORCHESTRATOR && driver.id !== 'codex') {
+  const boundOpenCodeReview = driver === opencodeDriver && p!.metadata.reviewLaunchId && p!.metadata.sessionId;
+  if (state !== 'alive' && address !== ORCHESTRATOR && driver.id !== 'codex' && !boundOpenCodeReview) {
     ok(`participant ${address} has no live session — nothing to stop; the task stays open`);
     info(`the watch is a separate thing: ${host.busCommand(['dismiss', address!, `--task ${id}`])} stops the reports`);
     return 0;
@@ -95,7 +155,18 @@ export async function stop(
     typeof session === 'string' &&
     session !== '' &&
     session === p!.metadata.sessionId;
-  const r = await stopParticipant(p!, coreRegistry(registry), deferSelf ? { deferSelf: true } : undefined);
+  const r = await withTaskLock(home, id, () => {
+    verifySelection();
+    return driver === opencodeDriver && p!.sessionRef
+      ? stopOpenCodeSession(p!.sessionRef, {
+          home,
+          task: id,
+          address: address!,
+          sessionId: p!.metadata.sessionId,
+          verify: verifySelection,
+        })
+      : stopParticipant(p!, coreRegistry(registry), deferSelf ? { deferSelf: true } : undefined);
+  });
   if (r?.ok && r.deferred && !r.stopped) {
     info(
       `self-Stop requested for participant ${address}; completion is pending: ${r.note}; check status and retained Stop proof from another authorized session`,

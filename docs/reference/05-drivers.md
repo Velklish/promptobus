@@ -1827,6 +1827,23 @@ model and variant. The driver applies and reads back the selection before publis
 re-review or sending the first prompt. A refusal or a different selection sends no turn. Wakes check the
 same selection again. Other effort values refuse. Without `--effort` a fresh lift uses the holder
 default, except for a [replacement that keeps its recorded selection](03-cli.md#review).
+A managed reviewer records its selection attempt before sending it to the holder. A failed or
+interrupted attempt retains the exact launch and pending grant until the task journal records the
+Stop receipt. If a journal write fails, repair it and retry `stop <reviewer-address> --task <task>`
+as the task owner or an authorized approver.
+Stop requires the same revoked review generation and confirmed holder exit. It makes no native API
+call on this retry. Once Stop succeeds, repeat `review` at the same address with the desired selection.
+Stop classifies the latest journal under the reservation lock and rechecks the caller's authority
+and the originally selected generation before mutation, including an ordinary Stop that reuses a
+reviewer's reference. Selection intent stays until both registry and participant identity have been
+published; if only the exact registry entry exists, refused-launch recovery still owns it.
+After confirmed launcher exit, Stop can revoke the exact pending local service grant and reap
+the still-running holder only if its recorded process identity matches native admission. If the launcher exited before
+releasing its reservation, Stop verifies the reservation belongs to the retained launch and removes
+it after the receipt. An unconfirmed exit, changed owner binding or foreign reservation is not a Stop.
+Ordinary task-scoped OpenCode Stop checks the selected launch and caller again inside the observation
+writer boundary and before each native delete or signal, including escalation after the grace wait.
+It does not wait on a busy task lock while holding the observation writer lock; retry Stop instead.
 OpenCode 2.0.20 is the historical baseline for launches without a variant.
 Version labels are telemetry; actual command, auth and holder failures still refuse.
 The availability adapter accepts successful old, future or unparseable version output, retaining a

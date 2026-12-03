@@ -1,20 +1,25 @@
 import { check } from './check.mjs';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import fs, { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { execFile, spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { makeSandbox, makeSockDir, stubCommand, writeHostConfig } from './sandbox.mjs';
 import { bindHandshake, claudeDriver, SESSION_RECORD_VAR } from '../lib/driver-claude.js';
 import { cursorDriver } from '../lib/driver-cursor.js';
 import { codexDriver } from '../lib/driver-codex.js';
-import { opencodeDriver } from '../lib/driver-opencode.js';
+import { opencodeDriver, registrySessionKey } from '../lib/driver-opencode.js';
 import {
   createTask,
+  canonicalPath,
   participantOf,
   participantSessionPath,
   participantRecord,
   readTask,
   taskExists,
+  taskFile,
   upsertParticipant,
 } from '../lib/store.js';
 import {
@@ -26,10 +31,12 @@ import { reapHolder } from '../lib/opencode-session.js';
 import { sessionFile as cursorSessionFile } from '../lib/cursor-persist.js';
 import { createStandaloneHost } from '../dist/host-index.js';
 import { runWorkspaceService } from '../lib/service.js';
-import { serviceControl } from '../lib/service-client.js';
-import { readDiscovery, runtimeIdentity, servicePaths } from '../lib/service-state.js';
+import { revokeServiceClient, serviceControl } from '../lib/service-client.js';
+import { processIdentity, processState, readDiscovery, runtimeIdentity, servicePaths } from '../lib/service-state.js';
 import { persistLegacyParticipant } from '../lib/native-lifecycle.js';
-import { planReview } from '../lib/review.js';
+import { planReview, review } from '../lib/review.js';
+import { liveReservations, reservationFile, reservedSpawn } from '../lib/live-reservation.js';
+import { lockDir } from '../dist/v1/layout.js';
 
 const scratch = makeSandbox('promptobus-harness-');
 writeHostConfig(scratch, { tools: ['claude', 'cursor', 'codex', 'opencode'] });
@@ -356,141 +363,669 @@ try {
     if (existsSync(file)) await opencodeDriver.stop(ref);
   }
 
-  const variantAddress = 'reviewer:variant-refused',
-    variantRef = 'Refused OpenCode variant';
-  const variantFile = participantSessionPath(home, task, variantAddress);
-  upsertParticipant(
-    home,
-    task,
-    participantRecord(variantAddress, {
-      name: variantRef,
-      sessionRef: variantRef,
-      harness: 'opencode',
-      mode: 'managed',
-      pending: true,
-      reviewLaunchId: 'variant-review-launch',
-    }),
-  );
-  let variantPersisted = false,
-    variantRealized = false,
-    variantPrompted = false,
-    variantRetained,
-    variantError;
-  globalThis.fetch = async (url, options) => {
-    const route = `${options.method} ${new URL(url).pathname}`;
-    if (route === 'GET /api/model')
-      return Response.json({ data: [{ ...modelSelection, variants: [{ id: 'xhigh' }] }] });
-    if (route === 'POST /api/session/refused-native-session/model') {
-      await new Promise((resolve) => setImmediate(resolve));
-      const reviewer = participantOf(readTask(home, task), variantAddress);
-      check(
-        ': a pending OpenCode reviewer exposes no reusable identity while the variant request is outstanding',
-        reviewer?.metadata.pending === true && !reviewer.metadata.sessionId && !variantPersisted,
-        JSON.stringify(reviewer?.metadata),
-      );
-      return new Response(null, { status: 400 });
+  for (const failReceipt of [false, true]) {
+    const slug = failReceipt ? 'variant-recovery' : 'variant-refused';
+    const { id: task } = createTask(home, { id: slug, title: 'OpenCode variant refusal', owner: 'fixture-owner' });
+    const variantAddress = `reviewer:${slug}`,
+      variantRef = `Refused OpenCode ${slug}`;
+    const variantFile = participantSessionPath(home, task, variantAddress);
+    upsertParticipant(
+      home,
+      task,
+      participantRecord(variantAddress, {
+        name: variantRef,
+        sessionRef: variantRef,
+        harness: 'opencode',
+        mode: 'managed',
+        pending: true,
+        reviewLaunchId: 'variant-review-launch',
+      }),
+    );
+    let faultCount = 0,
+      exitAtFault,
+      reservationsAtFault,
+      variantPersisted = false,
+      variantRealized = false,
+      variantPrompted = false,
+      retiredBeforeUnlink = false,
+      variantError,
+      refusedHolder,
+      refusalCheckpoint;
+    const rename = fs.renameSync;
+    const remove = fs.rmSync;
+    const journal = taskFile(home, task);
+    if (failReceipt) {
+      fs.renameSync = (from, to) => {
+        if (
+          to === journal &&
+          faultCount === 0 &&
+          JSON.parse(readFileSync(from, 'utf8')).participants.some(
+            (p) => p.metadata.openCodeReviewStop?.refusedBeforeAdmission === true,
+          )
+        ) {
+          faultCount += 1;
+          exitAtFault = processState(refusedHolder);
+          reservationsAtFault = liveReservations(home, task);
+          throw Object.assign(new Error('fixture Stop receipt write failure'), { code: 'EIO' });
+        }
+        return rename(from, to);
+      };
+      syncBuiltinESMExports();
+    } else {
+      fs.rmSync = (file, ...args) => {
+        if (file === variantFile) {
+          retiredBeforeUnlink =
+            liveReservations(home, task).length === 0 &&
+            participantOf(readTask(home, task), variantAddress).metadata.openCodeReviewStop?.refusedBeforeAdmission ===
+              true;
+        }
+        return remove(file, ...args);
+      };
+      syncBuiltinESMExports();
     }
-    if (route.endsWith('/prompt')) variantPrompted = true;
-    return Response.json({ data: { id: 'refused-native-session' } });
-  };
-  try {
-    await opencodeDriver.spawn(
-      await managedOpenCode(
-        {
-          argv: ['serve', '--port', '0', '--hostname', '127.0.0.1'],
-          cwd: scratch,
-          env: { ...process.env, XDG_DATA_HOME: scratch, OPENCODE_DB: path.join(scratch, 'refused-variant.db') },
-          prompt: 'fixture',
-          holder: { password: 'fixture' },
-          modelSelection,
-          permissionPollMs: 0,
-          service: {
-            launchId: 'refused-variant-launch',
-            beforeStart: async () => {},
-            realize: async () => {
-              variantRealized = true;
+    globalThis.fetch = async (url, options) => {
+      const route = `${options.method} ${new URL(url).pathname}`;
+      if (route === 'GET /api/model')
+        return Response.json({ data: [{ ...modelSelection, variants: [{ id: 'xhigh' }] }] });
+      if (route === 'POST /api/session/refused-native-session/model') {
+        await new Promise((resolve) => setImmediate(resolve));
+        const reviewer = participantOf(readTask(home, task), variantAddress);
+        const record = JSON.parse(readFileSync(variantFile, 'utf8'));
+        refusedHolder = record.holderProcess;
+        const grantFile = services.at(-1).credentialFile;
+        const stageFile = path.join(paths.directory, `launch-${services.at(-1).clientId}.json`);
+        refusalCheckpoint = {
+          record,
+          journal: readFileSync(journal, 'utf8'),
+          files: [grantFile, stageFile].map((file) => [file, readFileSync(file, 'utf8')]),
+        };
+        check(
+          ': a pending OpenCode reviewer exposes no reusable identity while the variant request is outstanding',
+          reviewer?.metadata.pending === true && !reviewer.metadata.sessionId && !variantPersisted,
+          JSON.stringify(reviewer?.metadata),
+        );
+        return new Response(null, { status: 400 });
+      }
+      if (route.endsWith('/prompt')) variantPrompted = true;
+      return Response.json({ data: { id: 'refused-native-session' } });
+    };
+    try {
+      await reservedSpawn(
+        opencodeDriver,
+        await managedOpenCode(
+          {
+            argv: ['serve', '--port', '0', '--hostname', '127.0.0.1'],
+            cwd: scratch,
+            env: { ...process.env, XDG_DATA_HOME: scratch, OPENCODE_DB: path.join(scratch, 'refused-variant.db') },
+            prompt: 'fixture',
+            holder: { password: 'fixture' },
+            modelSelection,
+            permissionPollMs: 0,
+            service: {
+              launchId: 'refused-variant-launch',
+              beforeStart: async () => {},
+              realize: async () => {
+                variantRealized = true;
+              },
             },
           },
+          task,
+          variantAddress,
+          variantRef,
+        ),
+        {
+          tool: { bin: process.execPath },
+          host,
+          home,
+          task,
+          env: process.env,
+          address: variantAddress,
+          ref: variantRef,
+          role: 'reviewer',
+          persist: () => {
+            variantPersisted = true;
+          },
         },
-        task,
-        variantAddress,
-        variantRef,
-      ),
-      {
-        tool: { bin: process.execPath },
-        host,
-        home,
-        task,
-        address: variantAddress,
-        ref: variantRef,
-        role: 'reviewer',
-        persist: () => {
-          variantPersisted = true;
-        },
-      },
+      );
+    } catch (error) {
+      variantError = error;
+    } finally {
+      globalThis.fetch = originalFetch;
+      fs.renameSync = rename;
+      fs.rmSync = remove;
+      syncBuiltinESMExports();
+      if (refusedHolder && processState(refusedHolder) === 'alive') {
+        await reapHolder(refusedHolder.pid, { identity: refusedHolder });
+      }
+    }
+    check(
+      `: ${slug} sends no prompt and publishes no reusable binding`,
+      /selection answered 400/.test(variantError?.message ?? '') &&
+        !variantPersisted &&
+        !variantRealized &&
+        !variantPrompted,
+      variantError?.message,
     );
-  } catch (error) {
-    variantError = error;
-  } finally {
-    globalThis.fetch = originalFetch;
-    variantRetained = existsSync(variantFile);
-    if (variantRetained) await opencodeDriver.stop(variantRef);
+    check(
+      `: ${slug} persists exact refusal intent before selection, grant revocation or reap`,
+      refusalCheckpoint?.record.refusedReviewLaunchId === 'variant-review-launch' &&
+        refusalCheckpoint.record.refusedReviewGrant?.file === refusalCheckpoint.files[0][0] &&
+        participantOf(JSON.parse(refusalCheckpoint.journal), variantAddress).metadata.sessionRecord === variantFile,
+      JSON.stringify(refusalCheckpoint?.record.refusedReviewLaunchId),
+    );
+    if (!failReceipt)
+      check(
+        ': refusal records Stop and retires the reservation before unlinking the launch',
+        retiredBeforeUnlink,
+        variantError?.message,
+      );
+    const retryRepo = path.join(scratch, slug);
+    mkdirSync(retryRepo);
+    for (const args of [
+      ['init', '-q', '-b', 'main'],
+      ['commit', '--allow-empty', '-qm', 'seed'],
+    ]) {
+      const git = spawnSync('git', [
+        '-C',
+        retryRepo,
+        '-c',
+        'user.name=Fixture',
+        '-c',
+        'user.email=fixture@example.invalid',
+        ...args,
+      ]);
+      if (git.status !== 0) throw new Error(String(git.stderr));
+    }
+    writeFileSync(path.join(retryRepo, 'review.txt'), 'fixture diff\n');
+    const reviewAgain = () =>
+      planReview(host, {
+        target: retryRepo,
+        base: 'HEAD',
+        task,
+        dryRun: true,
+        harness: 'opencode',
+        model: 'fixture-provider/corrected',
+        effort: 'xhigh',
+      });
+    const reviewer = () => participantOf(readTask(home, task), variantAddress);
+    if (failReceipt) {
+      const retained = existsSync(variantFile) ? readFileSync(variantFile, 'utf8') : null;
+      const before = readFileSync(journal, 'utf8');
+      const unchanged = (record = retained) =>
+        existsSync(variantFile) &&
+        readFileSync(variantFile, 'utf8') === record &&
+        readFileSync(journal, 'utf8') === before;
+      let blocked;
+      try {
+        reviewAgain();
+      } catch (error) {
+        blocked = error.message;
+      }
+      check(
+        ': receipt write failure after confirmed reap retains recovery evidence and blocks review',
+        faultCount === 1 &&
+          exitAtFault === 'dead' &&
+          /fixture Stop receipt write failure/.test(variantError?.message) &&
+          retained !== null &&
+          liveReservations(home, task).length === 0 &&
+          !reviewer().metadata.openCodeReviewStop &&
+          /no active sender binding/.test(blocked),
+        JSON.stringify({ faultCount, exitAtFault, retained: retained !== null, blocked, error: variantError?.message }),
+      );
+      const stopReview = (owner = 'fixture-owner', preload = []) =>
+        spawnSync(process.execPath, [...preload, binPath, 'stop', variantAddress, '--task', task], {
+          cwd: scratch,
+          env: { ...process.env, CLAUDE_CODE_SESSION_ID: owner },
+          encoding: 'utf8',
+          timeout: 5000,
+        });
+      const swapAtStopLock = (swap) => {
+        const source = `import fs from 'node:fs'; import {syncBuiltinESMExports} from 'node:module';
+          const make = fs.mkdirSync; let changed = false;
+          fs.mkdirSync = (file, ...args) => {
+            if (!changed && file === ${JSON.stringify(lockDir(host.promptobusHome(), task))}) {
+              changed = true;
+              for (const [file, text] of ${JSON.stringify(swap)}) {
+                fs.writeFileSync(file + '.swap', text, {mode: 0o600}); fs.renameSync(file + '.swap', file);
+              }
+            }
+            return make(file, ...args);
+          }; syncBuiltinESMExports();`;
+        return ['--import', `data:text/javascript,${encodeURIComponent(source)}`];
+      };
+      const wrongOwner = stopReview('fixture-stranger');
+      check(
+        ': a different task owner cannot recover the refused OpenCode review',
+        wrongOwner.status === 1 && /task mailbox owner/.test(wrongOwner.stderr) && unchanged(),
+        wrongOwner.stderr,
+      );
+      let unconfirmed, unconfirmedRetained;
+      if (retained) {
+        const altered = JSON.parse(retained);
+        altered.holderProcess.birth = 'unknown';
+        const unknown = JSON.stringify(altered);
+        writeFileSync(variantFile, unknown);
+        try {
+          unconfirmed = stopReview();
+          unconfirmedRetained = unchanged(unknown);
+        } finally {
+          writeFileSync(variantFile, retained);
+        }
+      }
+      check(
+        ': Stop keeps the refused review blocked when holder exit cannot be confirmed',
+        unconfirmed?.status === 1 && /holder exit is unconfirmed/.test(unconfirmed.stderr) && unconfirmedRetained,
+        unconfirmed?.stderr ?? 'no retained record to test',
+      );
+      let changedGeneration, changedRetained;
+      if (retained) {
+        const foreign = JSON.stringify({ ...JSON.parse(retained), refusedReviewLaunchId: 'other-review-launch' });
+        writeFileSync(variantFile, foreign);
+        try {
+          changedGeneration = stopReview();
+          changedRetained = unchanged(foreign);
+        } finally {
+          writeFileSync(variantFile, retained);
+        }
+      }
+      check(
+        ': Stop cannot publish a refused review receipt for another review generation',
+        changedGeneration?.status === 1 && /ownership changed/.test(changedGeneration.stderr) && changedRetained,
+        changedGeneration?.stderr ?? 'no retained record to test',
+      );
+      for (const change of ['authority', 'generation', 'unmarked generation']) {
+        let raced, preserved;
+        if (retained) {
+          const next = JSON.parse(before);
+          const record = JSON.parse(retained);
+          if (change === 'authority')
+            next.participants.find((p) => p.id === 'orchestrator').metadata.owner = 'successor';
+          else {
+            const { metadata } = participantOf(next, variantAddress);
+            metadata.reviewLaunchId =
+              metadata.revokedReviewLaunchId =
+              record.refusedReviewLaunchId =
+                'replacement-review';
+            record.launchId = 'replacement-native-launch';
+          }
+          const swap = [
+            [journal, JSON.stringify(next)],
+            [variantFile, JSON.stringify(record)],
+          ];
+          let replacementRegistry;
+          if (change === 'unmarked generation') {
+            const { metadata } = participantOf(next, variantAddress);
+            delete metadata.revokedReviewLaunchId;
+            delete record.refusedReviewLaunchId;
+            delete record.refusedReviewGrant;
+            metadata.sessionId = metadata.session = record.sessionId = 'unmarked-replacement-session';
+            metadata.sessionRecord = variantFile;
+            replacementRegistry = path.join(
+              process.env.PROMPTOBUS_OPENCODE_HOME,
+              'sessions',
+              `${registrySessionKey(variantRef)}.json`,
+            );
+            swap[0][1] = JSON.stringify(next);
+            swap[1][1] = JSON.stringify(record);
+            swap.push([
+              replacementRegistry,
+              JSON.stringify({
+                ref: variantRef,
+                recordPath: variantFile,
+                home,
+                task,
+                address: variantAddress,
+                launchId: record.launchId,
+                sessionId: record.sessionId,
+              }),
+            ]);
+          }
+          try {
+            raced = stopReview('fixture-owner', swapAtStopLock(swap));
+            preserved = swap.every(([file, text]) => existsSync(file) && readFileSync(file, 'utf8') === text);
+          } finally {
+            writeFileSync(journal, before);
+            writeFileSync(variantFile, retained, { mode: 0o600 });
+            if (replacementRegistry) rmSync(replacementRegistry, { force: true });
+          }
+        }
+        check(
+          `: refused review recovery revalidates ${change} under the Stop lock`,
+          raced?.status === 1 &&
+            raced.stderr.includes(`${change === 'authority' ? 'authority' : 'generation'} changed`) &&
+            preserved,
+          raced?.stderr ?? 'no retained launch to test',
+        );
+      }
+      const reservationPath = reservationFile(home, task);
+      const seat = reservationsAtFault?.[0];
+      let neighboringSeat, crashedLaunch, crashedSeats;
+      if (retained && seat) {
+        writeFileSync(reservationPath, JSON.stringify([seat]));
+        const stillLaunching = stopReview();
+        check(
+          ': refused review Stop does not retire a reservation owned by a live launcher',
+          stillLaunching.status === 1 &&
+            /launcher exit is unconfirmed/.test(stillLaunching.stderr) &&
+            unchanged() &&
+            liveReservations(home, task)[0]?.token === seat.token,
+          stillLaunching.stderr,
+        );
+        const observer = new URL('../lib/service-state.js', import.meta.url).href;
+        const launcher = spawnSync(
+          process.execPath,
+          [
+            '--input-type=module',
+            '-e',
+            `import {processIdentity} from ${JSON.stringify(observer)}; console.log(JSON.stringify(processIdentity(process.pid)));`,
+          ],
+          { encoding: 'utf8', timeout: 5000 },
+        );
+        if (launcher.status !== 0) throw new Error(`Could not measure fixture launcher: ${launcher.stderr}`);
+        const exitedLauncher = JSON.parse(launcher.stdout);
+        if (!exitedLauncher || processState(exitedLauncher) !== 'dead')
+          throw new Error('Fixture launcher exit is unconfirmed');
+        const crashed = { ...JSON.parse(retained), launcherProcess: exitedLauncher };
+        const crashRecord = JSON.stringify(crashed);
+        writeFileSync(variantFile, crashRecord);
+        const deadLauncherSeat = { ...seat, owner: exitedLauncher };
+        const foreignSeat = { ...deadLauncherSeat, launchId: 'foreign-launch' };
+        writeFileSync(reservationPath, JSON.stringify([foreignSeat]));
+        const foreign = stopReview();
+        check(
+          ': refused review Stop does not retire a foreign reservation at the same address',
+          foreign.status === 1 &&
+            /reservation changed/.test(foreign.stderr) &&
+            unchanged(crashRecord) &&
+            liveReservations(home, task)[0]?.launchId === foreignSeat.launchId,
+          foreign.stderr,
+        );
+        neighboringSeat = { ...deadLauncherSeat, token: randomUUID(), address: 'reviewer:neighbor' };
+        crashedLaunch = { ...refusalCheckpoint.record, launcherProcess: exitedLauncher };
+        crashedSeats = JSON.stringify([deadLauncherSeat, neighboringSeat]);
+        writeFileSync(reservationPath, crashedSeats);
+      }
+      if (crashedLaunch) writeFileSync(journal, refusalCheckpoint.journal);
+      const recovered = crashedLaunch ? stopReview('fixture-owner', swapAtStopLock([[journal, before]])) : stopReview();
+      check(
+        ': Stop reclassifies a newly revoked review under the claim lock and retires only its exact reservation',
+        recovered.status === 0 &&
+          /recovered after confirmed holder exit/.test(recovered.stdout) &&
+          reviewer().metadata.openCodeReviewStop?.launchId === 'variant-review-launch' &&
+          reviewer().metadata.openCodeReviewStop?.sessionId === 'refused-native-session' &&
+          !existsSync(variantFile) &&
+          neighboringSeat &&
+          JSON.stringify(liveReservations(home, task)) === JSON.stringify([neighboringSeat]),
+        `${recovered.stdout}${recovered.stderr}`,
+      );
+      let preRevokeStop, preRevokeError, stoppedHandoffHolder;
+      const partialRegistry = path.join(
+        process.env.PROMPTOBUS_OPENCODE_HOME,
+        'sessions',
+        `${registrySessionKey(variantRef)}.json`,
+      );
+      if (crashedLaunch) {
+        const holder = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+          detached: true,
+          stdio: 'ignore',
+        });
+        await once(holder, 'spawn');
+        const identity = processIdentity(holder.pid);
+        if (!identity) {
+          holder.kill();
+          throw new Error('Could not measure the owned handoff holder');
+        }
+        try {
+          crashedLaunch.holderPid = identity.pid;
+          crashedLaunch.holderProcess = identity;
+          crashedLaunch.nativeAdmission.process = identity;
+          crashedLaunch.nativeAdmissionEvidence.process = identity;
+          writeFileSync(journal, refusalCheckpoint.journal);
+          writeFileSync(variantFile, JSON.stringify(crashedLaunch), { mode: 0o600 });
+          const [launching, neighbor] = JSON.parse(crashedSeats);
+          writeFileSync(
+            reservationPath,
+            JSON.stringify([{ ...launching, phase: 'registered', nativeId: crashedLaunch.sessionId }, neighbor]),
+          );
+          writeFileSync(
+            partialRegistry,
+            JSON.stringify({
+              ref: variantRef,
+              recordPath: variantFile,
+              home,
+              task,
+              address: variantAddress,
+              launchId: crashedLaunch.launchId,
+              sessionId: crashedLaunch.sessionId,
+            }),
+            { mode: 0o600 },
+          );
+          for (const [file, bytes] of refusalCheckpoint.files) writeFileSync(file, bytes, { mode: 0o600 });
+          preRevokeStop = await promisify(execFile)(
+            process.execPath,
+            [binPath, 'stop', variantAddress, '--task', task],
+            {
+              cwd: scratch,
+              env: { ...process.env, CLAUDE_CODE_SESSION_ID: 'fixture-owner' },
+              encoding: 'utf8',
+              timeout: 15_000,
+            },
+          );
+        } catch (error) {
+          preRevokeError = error;
+        } finally {
+          stoppedHandoffHolder = processState(identity) === 'dead';
+          if (!stoppedHandoffHolder) await reapHolder(holder.pid, { identity });
+        }
+      }
+      check(
+        ': Stop recovers a registry-only handoff, reaps its owned holder and retires its exact grant',
+        /recovered after confirmed holder exit/.test(preRevokeStop?.stdout) &&
+          stoppedHandoffHolder &&
+          !existsSync(partialRegistry) &&
+          !existsSync(variantFile) &&
+          refusalCheckpoint.files.every(([file]) => !existsSync(file)) &&
+          reviewer().metadata.revokedReviewLaunchId === 'variant-review-launch' &&
+          !reviewer().metadata.sessionRecord &&
+          reviewer().metadata.openCodeReviewStop?.sessionId === 'refused-native-session' &&
+          JSON.stringify(liveReservations(home, task)) === JSON.stringify([neighboringSeat]),
+        JSON.stringify({
+          stdout: preRevokeStop?.stdout ?? preRevokeError?.stdout,
+          stderr: preRevokeError?.stderr,
+          message: preRevokeError?.message,
+        }),
+      );
+      if (preRevokeError) await revokeServiceClient(host, services.at(-1).clientId, { env: serviceEnv });
+    }
+    const retiredVariant = reviewer();
+    let retry, retryError;
+    try {
+      retry = reviewAgain();
+    } catch (error) {
+      retryError = error;
+    }
+    check(
+      `: ${slug} can review again at the same address with the requested model and effort`,
+      !existsSync(variantFile) &&
+        retiredVariant?.metadata.openCodeReviewStop?.refusedBeforeAdmission === true &&
+        retry?.address === variantAddress &&
+        retry.sessionState === 'dead' &&
+        !retry.reuse &&
+        retry.model === 'fixture-provider/corrected' &&
+        retry.effort === 'xhigh' &&
+        retry.launch.modelSelection?.providerID === 'fixture-provider' &&
+        retry.launch.modelSelection?.id === 'corrected' &&
+        retry.launch.modelSelection?.variant === 'xhigh',
+      JSON.stringify({
+        receipt: retiredVariant?.metadata.openCodeReviewStop,
+        state: retry?.sessionState,
+        error: retryError?.message,
+      }),
+    );
+    if (failReceipt) {
+      const savedEnv = process.env;
+      process.env = {
+        ...serviceEnv,
+        CLAUDE_CODE_SESSION_ID: 'fixture-owner',
+        PROMPTOBUS_OWNER_ENV_FILE: ownerEnvironment,
+        XDG_DATA_HOME: scratch,
+        OPENCODE_DB: path.join(scratch, 'replacement-variant.db'),
+      };
+      const nativeId = 'replacement-review-session';
+      const requestedModel = { ...modelSelection, id: 'corrected' };
+      let appliedModel,
+        confirmed = false,
+        promptedAfterConfirmation = false,
+        prompted = 0,
+        replacement,
+        replacementError,
+        attemptedHolder;
+      const replacementRegistry = path.join(
+        process.env.PROMPTOBUS_OPENCODE_HOME,
+        'sessions',
+        `${registrySessionKey(variantRef)}.json`,
+      );
+      const replacementClients = new Set();
+      writeFileSync(path.join(retryRepo, 'serve'), readFileSync(path.join(scratch, 'serve')));
+      globalThis.fetch = async (url, options) => {
+        const route = `${options.method} ${new URL(url).pathname}`;
+        if (route === 'GET /api/model')
+          return Response.json({ data: [{ ...requestedModel, variants: [{ id: 'xhigh' }] }] });
+        if (route === `POST /api/session/${nativeId}/model`) {
+          const current = JSON.parse(readFileSync(variantFile, 'utf8'));
+          attemptedHolder = current.holderProcess;
+          const grantFile = current.refusedReviewGrant?.file;
+          if (grantFile && path.dirname(grantFile) === paths.clients)
+            replacementClients.add(path.basename(grantFile, '.json'));
+          appliedModel = JSON.parse(options.body).model;
+          return new Response(null, { status: 204 });
+        }
+        if (route === `GET /api/session/${nativeId}`) confirmed = true;
+        if (route === 'GET /api/mcp') {
+          const names = ['promptobus', 'reviewer_files'];
+          for (const name of readdirSync(paths.clients)) {
+            const client = JSON.parse(readFileSync(path.join(paths.clients, name), 'utf8'));
+            if (client.nativeBinding?.sessionId !== nativeId) continue;
+            replacementClients.add(client.id);
+            for (const endpoint of ['bus', 'reviewer_files']) {
+              const id = randomUUID();
+              writeFileSync(
+                path.join(paths.sessions, `${id}.json`),
+                JSON.stringify({
+                  id,
+                  client: client.id,
+                  endpoint,
+                  protocol: '2025-06-18',
+                  initialized: true,
+                }),
+                { mode: 0o600 },
+              );
+            }
+          }
+          return Response.json({ data: names.map((name) => ({ name, status: { status: 'connected' } })) });
+        }
+        if (route === `POST /api/session/${nativeId}/prompt`) {
+          prompted += 1;
+          promptedAfterConfirmation = confirmed;
+        }
+        if (route.endsWith('/permission')) return Response.json({ data: [] });
+        return Response.json({ data: { id: nativeId, model: requestedModel } });
+      };
+      const startReplacement = () =>
+        review(host, {
+          target: retryRepo,
+          base: 'HEAD',
+          task,
+          harness: 'opencode',
+          model: 'fixture-provider/corrected',
+          effort: 'xhigh',
+          tool: { ok: true, bin: process.execPath, version: '2.0.20' },
+        });
+      try {
+        for (const phase of ['registry publication', 'participant binding', 'intent clearance']) {
+          if (!retiredVariant?.metadata.openCodeReviewStop) break;
+          let hit = false,
+            overlap = false,
+            handoffError;
+          const promptCount = prompted;
+          fs.renameSync = (from, to) => {
+            if (
+              !hit &&
+              [replacementRegistry, variantFile, journal].some((file) => canonicalPath(to) === canonicalPath(file))
+            ) {
+              const next = JSON.parse(readFileSync(from, 'utf8'));
+              const prior = existsSync(variantFile) ? JSON.parse(readFileSync(variantFile, 'utf8')) : null;
+              const target = canonicalPath(to);
+              const registry = existsSync(replacementRegistry)
+                ? JSON.parse(readFileSync(replacementRegistry, 'utf8'))
+                : null;
+              const newBinding =
+                target === canonicalPath(journal) &&
+                participantOf(next, variantAddress)?.metadata.sessionId === nativeId;
+              const clearing =
+                target === canonicalPath(variantFile) && prior?.refusedReviewLaunchId && !next.refusedReviewLaunchId;
+              if (
+                (phase === 'registry publication' && target === canonicalPath(replacementRegistry)) ||
+                (phase === 'participant binding' && newBinding) ||
+                (phase === 'intent clearance' && clearing)
+              ) {
+                hit = true;
+                overlap = Boolean(
+                  prior?.refusedReviewLaunchId &&
+                  (phase === 'registry publication' || registry?.launchId === prior.launchId) &&
+                  (phase !== 'intent clearance' || reviewer()?.metadata.sessionId === nativeId),
+                );
+                throw Object.assign(new Error(`fixture ${phase} failure`), { code: 'EIO' });
+              }
+            }
+            return rename(from, to);
+          };
+          syncBuiltinESMExports();
+          try {
+            await startReplacement();
+          } catch (error) {
+            handoffError = error;
+          } finally {
+            fs.renameSync = rename;
+            syncBuiltinESMExports();
+          }
+          const recoveredHandoff =
+            !existsSync(variantFile) &&
+            !existsSync(replacementRegistry) &&
+            reviewer()?.metadata.openCodeReviewStop?.sessionId === nativeId &&
+            prompted === promptCount;
+          check(
+            `: OpenCode ${phase} failure retains proof through Stop without a prompt`,
+            hit && overlap && recoveredHandoff && handoffError?.message.includes(`fixture ${phase} failure`),
+            JSON.stringify({ hit, overlap, recoveredHandoff, error: handoffError?.message }),
+          );
+          if (!recoveredHandoff) break;
+        }
+        replacement = await startReplacement();
+      } catch (error) {
+        replacementError = error;
+      } finally {
+        try {
+          if (readTask(home, task).participants.some((p) => p.metadata.sessionId === nativeId))
+            await opencodeDriver.stop(variantRef);
+          if (attemptedHolder && processState(attemptedHolder) === 'alive')
+            await reapHolder(attemptedHolder.pid, { identity: attemptedHolder });
+          for (const id of replacementClients) await revokeServiceClient(host, id, { env: serviceEnv });
+        } finally {
+          globalThis.fetch = originalFetch;
+          process.env = savedEnv;
+        }
+      }
+      check(
+        ': replacement review at the recovered address applies the requested model before its first prompt',
+        replacement?.address === variantAddress &&
+          prompted === 1 &&
+          promptedAfterConfirmation &&
+          JSON.stringify(appliedModel) === JSON.stringify(requestedModel),
+        JSON.stringify({ appliedModel, prompted, error: replacementError?.message }),
+      );
+    }
   }
-  check(
-    ': refused OpenCode variant leaves no native record, no reusable binding and no prompt',
-    /selection answered 400/.test(variantError?.message ?? '') &&
-      !variantRetained &&
-      !variantPersisted &&
-      !variantRealized &&
-      !variantPrompted,
-    variantError?.message,
-  );
-  const retryRepo = path.join(scratch, 'variant-refused');
-  mkdirSync(retryRepo);
-  for (const args of [
-    ['init', '-q', '-b', 'main'],
-    ['commit', '--allow-empty', '-qm', 'seed'],
-  ]) {
-    const git = spawnSync('git', [
-      '-C',
-      retryRepo,
-      '-c',
-      'user.name=Fixture',
-      '-c',
-      'user.email=fixture@example.invalid',
-      ...args,
-    ]);
-    if (git.status !== 0) throw new Error(String(git.stderr));
-  }
-  writeFileSync(path.join(retryRepo, 'review.txt'), 'fixture diff\n');
-  const retiredVariant = participantOf(readTask(home, task), variantAddress);
-  let retry, retryError;
-  try {
-    retry = planReview(host, {
-      target: retryRepo,
-      base: 'HEAD',
-      task,
-      dryRun: true,
-      harness: 'opencode',
-      model: 'fixture-provider/corrected',
-      effort: 'xhigh',
-    });
-  } catch (error) {
-    retryError = error;
-  }
-  check(
-    ': a clean variant refusal can retry the same reviewer address with a corrected selection',
-    retiredVariant?.metadata.openCodeReviewStop?.refusedBeforeAdmission === true &&
-      retry?.address === variantAddress &&
-      retry.sessionState === 'dead' &&
-      !retry.reuse &&
-      retry.model === 'fixture-provider/corrected',
-    JSON.stringify({
-      receipt: retiredVariant?.metadata.openCodeReviewStop,
-      state: retry?.sessionState,
-      error: retryError?.message,
-    }),
-  );
 
   const futureTask = 'future-owner-t20261101-000001',
     futureRef = 'Future OpenCode owner';

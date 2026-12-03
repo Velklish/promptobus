@@ -279,6 +279,56 @@ export function readManagedServiceHookContext(
   };
 }
 
+export async function revokeRefusedOpenCodeGrant(
+  host: PromptobusHost,
+  file: string,
+  expected: Pick<ManagedHookContext, 'home' | 'task' | 'address' | 'ref' | 'launchId' | 'record'>,
+  options: ServiceCallOptions,
+) {
+  const paths = servicePaths(host, options.env);
+  const id = path.basename(file, '.json');
+  if (!CLIENT_ID.test(id) || file !== path.join(paths.clients, `${id}.json`) || paths.home !== expected.home)
+    throw new Error('Refused OpenCode grant belongs to another service');
+  const grant = readPrivate(file);
+  if (grant !== null) {
+    const staged = readManagedServiceHookContext(host, file, options);
+    if (
+      !recordOf(grant) ||
+      !recordOf(grant.nativeBinding) ||
+      grant.nativeBinding.state !== 'pending' ||
+      staged.harness !== 'opencode' ||
+      staged.deferTaskBinding ||
+      staged.home !== expected.home ||
+      staged.task !== expected.task ||
+      staged.address !== expected.address ||
+      staged.ref !== expected.ref ||
+      staged.launchId !== expected.launchId ||
+      canonicalPath(staged.record) !== canonicalPath(expected.record)
+    )
+      throw new Error('Refused OpenCode grant does not match the retained launch');
+    await revokeServiceClient(host, id, options);
+    if (readPrivate(file) !== null) throw new Error('Refused OpenCode grant revocation is unconfirmed');
+  }
+  const stageFile = stagedLaunchFile(paths.directory, id);
+  const stage = readPrivate(stageFile);
+  if (stage !== null) {
+    if (
+      !recordOf(stage) ||
+      stage.runtime !== runtimeIdentity(host) ||
+      stage.harness !== 'opencode' ||
+      stage.home !== expected.home ||
+      stage.task !== expected.task ||
+      stage.address !== expected.address ||
+      stage.ref !== expected.ref ||
+      stage.launchId !== expected.launchId ||
+      typeof stage.record !== 'string' ||
+      canonicalPath(stage.record) !== canonicalPath(expected.record)
+    )
+      throw new Error('Refused OpenCode staged grant belongs to another launch');
+    rmSync(stageFile, { force: true });
+  }
+}
+
 /** Read only the exact staged launch capability; this helper never starts the service. */
 export function managedServiceHeaders(host: PromptobusHost, file: string, options: ServiceCallOptions = {}) {
   const { value } = managedCredential(host, file, options);

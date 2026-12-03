@@ -11,6 +11,7 @@ import {
   readShellOutput,
   readShellProgress,
 } from './opencode-session.js';
+import type { HolderActionFence } from './opencode-session.js';
 import { openObservedSession, type ObservationEvent, type ObservationProtocol } from './observed-session.js';
 
 type NativeRow = {
@@ -478,7 +479,7 @@ export function startOpenCodeObservation(file: string, source: Source) {
   child.unref();
 }
 
-export async function finishOpenCodeObservation(source: Source) {
+export async function finishOpenCodeObservation(source: Source, perform: HolderActionFence = (action) => action()) {
   if (
     !source.sessionId ||
     !source.launchId ||
@@ -502,7 +503,7 @@ export async function finishOpenCodeObservation(source: Source) {
     observed.file,
     async () => {
       if (observed.isFinished(launchId)) return;
-      const interrupted = await interruptSession(url, password, sessionId);
+      const interrupted = await perform(() => interruptSession(url, password, sessionId));
       if (interrupted.status !== 200)
         throw new Error(`OpenCode interrupt returned HTTP ${interrupted.status}. The native session was retained.`);
       const journal = openObservedSession(home, task, 'opencode', sessionId, `OpenCode · ${sessionId}`);

@@ -147,6 +147,8 @@ export function startHolder(
   return child;
 }
 
+export type HolderActionFence = <T>(action: () => T) => T;
+
 /** Stop an owned holder and confirm exit within the existing cleanup budget. */
 export async function reapHolder(
   pid: number,
@@ -154,26 +156,28 @@ export async function reapHolder(
     graceMs = 5000,
     stepMs = 100,
     identity = ownedHolders.get(pid),
-  }: { graceMs?: number; stepMs?: number; identity?: ProcessIdentity | null } = {},
+    perform = (action) => action(),
+  }: { graceMs?: number; stepMs?: number; identity?: ProcessIdentity | null; perform?: HolderActionFence } = {},
 ) {
   if (!Number.isInteger(pid) || pid <= 0) throw new Error('OpenCode holder pid is missing; cleanup is unknown');
   if (!pidAlive(pid)) return;
   if (!identity || identity.pid !== pid)
     throw new Error(`OpenCode holder ${pid} has no owned process birth identity; cleanup is unknown`);
   const state = () => processState(identity);
-  const signal = (name: NodeJS.Signals) => {
-    const current = state();
-    if (current === 'dead') return;
-    if (current !== 'alive')
-      throw new Error(`OpenCode holder ${pid} process identity is unreadable; no ${name} issued`);
-    try {
-      process.kill(-pid, name);
-    } catch {
-      if (state() === 'dead') return;
-      if (state() !== 'alive') throw new Error(`OpenCode holder ${pid} process identity changed before ${name}`);
-      process.kill(pid, name);
-    }
-  };
+  const signal = (name: NodeJS.Signals) =>
+    perform(() => {
+      const current = state();
+      if (current === 'dead') return;
+      if (current !== 'alive')
+        throw new Error(`OpenCode holder ${pid} process identity is unreadable; no ${name} issued`);
+      try {
+        process.kill(-pid, name);
+      } catch {
+        if (state() === 'dead') return;
+        if (state() !== 'alive') throw new Error(`OpenCode holder ${pid} process identity changed before ${name}`);
+        process.kill(pid, name);
+      }
+    });
   const edge = Date.now() + graceMs;
   signal('SIGTERM');
   const termEdge = edge - Math.min(stepMs, graceMs / 2);

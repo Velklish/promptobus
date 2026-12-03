@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Codex holder admission fixture reads complete socket replies, including replies split across writes.
 - Managed Claude launch rollback uses the launch's own registry for Stop and its confirmation, even when the default registry has changed. A replaced store directory leaves cleanup unresolved.
 
+### Fixed
+
+- Keep an interrupted or refused OpenCode model selection recoverable until ordinary Stop can identify the launch. Retry Stop at the same reviewer address before reviewing with a corrected selection. Stop checks the selected launch and caller again after a wait before interrupting, deleting, or signaling it.
+
 ## [0.35.0] — 2026-11-30
 
 ### Added

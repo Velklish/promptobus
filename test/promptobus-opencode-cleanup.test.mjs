@@ -9,8 +9,11 @@ import { makeSandbox, writeHostConfig } from './sandbox.mjs';
 import { capture, expectFail } from './console.mjs';
 import * as store from '../lib/store.js';
 import { createRegistry } from '../dist/index.js';
-import { opencodeDriver, registrySessionKey } from '../lib/driver-opencode.js';
+import { opencodeDriver, registrySessionKey, stopOpenCodeSession } from '../lib/driver-opencode.js';
 import { pidAlive, reapHolder } from '../lib/opencode-session.js';
+import { openObservedSession } from '../lib/observed-session.js';
+import { withDirLockAsync } from '../dist/fs/lock.js';
+import { writeTask } from '../dist/v1/store.js';
 import { processIdentity } from '../lib/service-state.js';
 import { sweep } from '../lib/sweep.js';
 import { done } from '../lib/done.js';
@@ -30,8 +33,10 @@ store.createTask(HOME, { id: TASK, title: 'participant cleanup', owner: OWNER })
 store.createTask(HOME, { id: OTHER, title: 'another task', owner: OWNER });
 
 const deleted = [];
+const interrupted = [];
 const server = createServer((req, res) => {
   if (req.method === 'DELETE') deleted.push(req.url);
+  if (req.method === 'POST' && req.url.includes('/interrupt?')) interrupted.push(req.url);
   res.writeHead(200, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({ data: [] }));
 });
@@ -83,6 +88,41 @@ const preserved = (f, before) =>
   pidAlive(f.child.pid) && files(f).every((p, i) => existsSync(p) && readFileSync(p, 'utf8') === before[i]);
 const removed = (f) => !pidAlive(f.child.pid) && files(f).every((p) => !existsSync(p));
 const registry = createRegistry({ drivers: { opencode: opencodeDriver }, fallback: 'opencode' });
+
+async function scopedStopFixture(task, observed = false) {
+  store.createTask(HOME, { id: task, title: 'Scoped Stop fixture', owner: OWNER });
+  if (observed) {
+    const storage = path.join(SB, 'thr_scoped');
+    mkdirSync(storage, { recursive: true });
+    writeTask(
+      HOME,
+      { ...store.readTask(HOME, task), adapter: { bbObservation: { threadId: 'thr_scoped', storage } } },
+      () => new Date(),
+    );
+  }
+  const address = 'reviewer:scoped';
+  const f = fixture(task, address, await holder(), task);
+  const ref = f.participant.sessionRef;
+  const launchId = `${task}-launch`;
+  for (const [file, extra] of [
+    [f.record, { ref, launchId }],
+    [f.registry, { home: HOME, launchId }],
+  ]) {
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), ...extra }));
+  }
+  const selected = {
+    home: HOME,
+    task,
+    address,
+    launchId,
+    sessionId: f.session,
+    verify: () => {
+      if (!store.ownership(HOME, task, 'orchestrator', OWNER).allowed)
+        throw new Error('fixture Stop authority changed');
+    },
+  };
+  return { ...f, task, ref, selected };
+}
 
 const driverDoc = readFileSync(new URL('../docs/reference/05-drivers.md', import.meta.url), 'utf8');
 const cliDoc = readFileSync(new URL('../docs/reference/03-cli.md', import.meta.url), 'utf8');
@@ -507,6 +547,80 @@ try {
         );
       }
     }
+  const observing = await scopedStopFixture('opencode-stop-writer', true);
+  const observed = openObservedSession(HOME, observing.task, 'opencode', observing.session, 'Scoped Stop');
+  const entered = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  const writer = withDirLockAsync(
+    `${observed.file}.writer`,
+    async () => {
+      entered.resolve();
+      await release.promise;
+    },
+    { waitMs: 1000 },
+  );
+  await entered.promise;
+  const beforeWriter = snapshot(observing);
+  const beforeInterrupts = interrupted.length,
+    beforeDeletes = deleted.length;
+  const waitingStop = stopOpenCodeSession(observing.ref, observing.selected).catch((error) => error);
+  try {
+    store.claimOwnership(HOME, observing.task, 'writer-successor');
+  } finally {
+    release.resolve();
+    await writer;
+  }
+  const writerResult = await waitingStop;
+  check(
+    ': scoped OpenCode Stop rechecks ownership after the observation writer wait and sends zero interrupts',
+    /Stop authority changed/.test(writerResult?.message) &&
+      interrupted.length === beforeInterrupts &&
+      deleted.length === beforeDeletes &&
+      preserved(observing, beforeWriter),
+    JSON.stringify({
+      error: writerResult?.message,
+      interrupts: interrupted.slice(beforeInterrupts),
+      deletes: deleted.slice(beforeDeletes),
+    }),
+  );
+
+  const duringGrace = await scopedStopFixture('opencode-stop-grace');
+  const graceBefore = snapshot(duringGrace);
+  const signals = [];
+  const kill = process.kill;
+  let graceResult;
+  try {
+    process.kill = (pid, signal) => {
+      if (Math.abs(pid) !== duringGrace.child.pid || (signal !== 'SIGTERM' && signal !== 'SIGKILL'))
+        return kill(pid, signal);
+      signals.push(signal);
+      if (signal === 'SIGTERM') store.claimOwnership(HOME, duringGrace.task, 'grace-successor');
+      return true;
+    };
+    graceResult = await stopOpenCodeSession(duringGrace.ref, duringGrace.selected).catch((error) => error);
+  } finally {
+    process.kill = kill;
+  }
+  check(
+    ': scoped OpenCode Stop rechecks ownership after SIGTERM grace and sends no stale SIGKILL',
+    /Stop authority changed/.test(graceResult?.message) &&
+      signals.join(',') === 'SIGTERM' &&
+      preserved(duringGrace, graceBefore),
+    JSON.stringify({ error: graceResult?.message, signals }),
+  );
+  store.claimOwnership(HOME, duringGrace.task, OWNER);
+  const graceHolderExit = once(duringGrace.child, 'exit');
+  const scopedRetry = await stopOpenCodeSession(duringGrace.ref, duringGrace.selected);
+  if (scopedRetry.stopped) await graceHolderExit;
+  check(
+    ': the current owner can still stop the exact scoped holder',
+    scopedRetry.stopped && removed(duringGrace),
+    JSON.stringify({
+      outcome: scopedRetry,
+      holderAlive: pidAlive(duringGrace.child.pid),
+      remaining: files(duringGrace).filter(existsSync),
+    }),
+  );
 } finally {
   for (const child of children) await reapHolder(child.pid, { identity: child.ownedIdentity });
   await new Promise((resolve) => server.close(resolve));

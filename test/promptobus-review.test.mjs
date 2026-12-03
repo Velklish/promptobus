@@ -169,8 +169,7 @@ check(
 );
 
 // The name gate doesn't take away the command's cheapest move: on a clean clone the
-// "no changes — nothing to review" answer comes before any requirement for a name,
-// because in this case no task is opened at all (review note on ).
+// "no changes — nothing to review" comes before the name requirement because no task is opened.
 const CLEAN = path.join(WS, 'repos', 'demo_team', 'clean-api');
 mkdirSync(CLEAN, { recursive: true });
 g(CLEAN, 'init', '-b', 'main');
@@ -1271,11 +1270,7 @@ check(
   liveForeign.msg,
 );
 
-// A record made BEFORE the launch does not count as a reviewer: a failed launch leaves
-// it in place, and there's nothing to confirm liveness with — `claude agents --json`
-// isn't obtainable exactly where there's no binary at all. Without the mark, a repeat
-// would go into re-review and send `type=task` to an inbox behind which there's nobody
-// (review note on , a  class bug).
+// A pending reviewer with unconfirmed liveness must not receive a re-review assignment.
 const pendingTask = store.createTask(home, { id: 't20260827-230000', title: 'a review with a failed launch' });
 store.upsertParticipant(
   home,

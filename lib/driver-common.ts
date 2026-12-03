@@ -25,10 +25,18 @@ export function revokeFailedPointerLaunch(
   owned: ObservedSession,
   undo: ReturnType<typeof bindBeforeLaunch>,
   retireNative: () => Promise<void>,
+  beforeRevoke?: () => void,
 ) {
-  return revokeFailedManagedLaunch(plan, error, retireNative, undefined, () => {
-    undo(owned, 'revoke-reviewer');
-  });
+  return revokeFailedManagedLaunch(
+    plan,
+    error,
+    retireNative,
+    undefined,
+    () => {
+      undo(owned, 'revoke-reviewer');
+    },
+    beforeRevoke,
+  );
 }
 
 export async function revokeFailedManagedLaunch(
@@ -37,19 +45,27 @@ export async function revokeFailedManagedLaunch(
   afterRevoke?: () => void | Promise<void>,
   revokeRegistered?: () => Promise<void>,
   revokeReviewer?: () => void,
+  beforeRevoke?: () => void,
 ): Promise<never> {
   const handled = managedCleanupFailures.get(launch);
   if (handled && error === handled) throw error;
   const failures: { stage: string; cause: unknown }[] = [];
   try {
-    revokeReviewer?.();
+    beforeRevoke?.();
   } catch (cause) {
-    failures.push({ stage: 'reviewer binding revocation', cause });
+    failures.push({ stage: 'cleanup intent publication', cause });
   }
-  try {
-    await (revokeRegistered ? revokeRegistered() : launch.service?.revoke());
-  } catch (cause) {
-    failures.push({ stage: 'credential revocation', cause });
+  if (!failures.length) {
+    try {
+      revokeReviewer?.();
+    } catch (cause) {
+      failures.push({ stage: 'reviewer binding revocation', cause });
+    }
+    try {
+      await (revokeRegistered ? revokeRegistered() : launch.service?.revoke());
+    } catch (cause) {
+      failures.push({ stage: 'credential revocation', cause });
+    }
   }
   if (!failures.length) {
     try {
