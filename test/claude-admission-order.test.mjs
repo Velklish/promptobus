@@ -772,13 +772,13 @@ try {
     if (outcome.startsWith('store-replaced-')) {
       const current = statSync(nativeStore, { bigint: true });
       const before = outcome === 'store-replaced-before-stop';
-      const retained = JSON.parse(readFileSync(path.join(retiredStore, 'sessions.json'), 'utf8'));
+      const { agents: retainedAgents } = JSON.parse(readFileSync(path.join(retiredStore, 'sessions.json'), 'utf8'));
       check(
         `rollback refuses a different directory at the same native store path (${outcome})`,
         realpathSync(nativeStore) === nativeStore &&
           current.ino !== originalStore.ino &&
           JSON.parse(readFileSync(ownedRegistry, 'utf8')).length === 0 &&
-          retained.agents.some((row) => row.sessionId === failed.nativeId) &&
+          retainedAgents.some((row) => row.sessionId === failed.nativeId) &&
           JSON.stringify(stops) === JSON.stringify(before ? [] : [failed.nativeId]) &&
           failure instanceof AggregateError &&
           (before ? /no readable native registry/ : /could not confirm its owned session stopped/).test(
