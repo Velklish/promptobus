@@ -91,7 +91,7 @@
   "devDependencies": {
     "@types/node": "20.19.43",
     "ajv": "8.20.0",
-    "backslop": "github:Velklish/backslop#v1.0.0",
+    "backslop": "github:Velklish/backslop#v1.1.0",
     "knip": "6.49.0",
     "oxfmt": "0.80.0",
     "oxlint": "1.95.0",
