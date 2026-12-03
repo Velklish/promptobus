@@ -846,3 +846,5 @@ An `—` outcome means that `result.md` did not name one. An `—` commit means 
 - <a id="pb-474.3"></a>`PB-474.3-claude-rollback-registry-source` · 2026-12-03 · batch PB-477 · — · Determine which registry managed Claude rollback observes
 - <a id="pb-478"></a>`PB-478-audit-codex-holder-batch` · 2026-12-03 · completed · — · Resolve the Codex holder stream-framing finding
 - <a id="pb-474.4"></a>`PB-474.4-codex-admission-stream-framing` · 2026-12-03 · batch PB-478 · — · Read complete frames in the Codex holder admission fixture
+- <a id="pb-479"></a>`PB-479-audit-shared-service-batch` · 2026-12-03 · completed · — · Resolve the standalone hook contention finding
+- <a id="pb-474.6"></a>`PB-474.6-standalone-hook-contention-barrier` · 2026-12-03 · batch PB-479 · — · Synchronize the standalone hook contention fixture on observed events
