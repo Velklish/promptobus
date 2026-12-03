@@ -839,3 +839,4 @@ An `—` outcome means that `result.md` did not name one. An `—` commit means 
 - <a id="pb-373.15"></a>`PB-373.15-owned-exit-fixture-barrier` · 2026-12-03 · completed · — · Wait for owned parent exit in the detached cleanup fixture
 - <a id="pb-474.1"></a>`PB-474.1-opencode-refusal-recovery` · 2026-12-03 · completed · — · Keep OpenCode refusal recoverable until its Stop receipt is durable
 - <a id="pb-474.2"></a>`PB-474.2-cursor-final-persist-observation` · 2026-12-03 · completed · — · Require a successful final Cursor persist-list observation
+- <a id="pb-474.5"></a>`PB-474.5-mixed-stop-shared-deadline` · 2026-12-03 · completed · — · Verify the shared Stop deadline with a controlled clock
