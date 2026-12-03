@@ -15,7 +15,7 @@ The 1 December audit reported 18 findings on `cfce4d2375b69ee723cc6e158fc234f751
 Triage the two P1 findings first: the missing OpenCode recovery receipt and the final Cursor observation that can pass on command failure. The Claude rollback card is an investigation. Each child records the controls needed to accept its own work.
 
 - PQA-7102, PQA-7204 — [PB-474.1 · Keep OpenCode refusal recoverable until its Stop receipt is durable](../../archive/LOG.md#pb-474.1).
-- PQA-7401, PQA-7402 — [PB-474.2 · Require a successful final Cursor persist-list observation](PB-474.2-cursor-final-persist-observation.md).
+- PQA-7401, PQA-7402 — [PB-474.2 · Require a successful final Cursor persist-list observation](../../archive/LOG.md#pb-474.2).
 - PQA-7101 — [PB-474.3 · Determine which registry managed Claude rollback observes](../minor/PB-474.3-claude-rollback-registry-source.md).
 - PQA-7201 — [PB-474.4 · Read complete frames in the Codex holder admission fixture](../minor/PB-474.4-codex-admission-stream-framing.md).
 - PQA-7202 — [PB-474.5 · Verify the shared Stop deadline with a controlled clock](PB-474.5-mixed-stop-shared-deadline.md).
