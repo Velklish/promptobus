@@ -20,26 +20,30 @@ export const HANDOVER_RECORD_SCHEMA = 'schemas/v1/handover-record.schema.json';
 export const HANDOVER_RECORD_STEM = 'handover';
 /** The five checks the record is defined by, in the order the preambles name them. */
 export const HANDOVER_CHECKS = Object.freeze([
-    'verdictNames', 'mutationProbe', 'treeState', 'environmentalRed', 'gatesNotRun',
+    'verdictNames',
+    'mutationProbe',
+    'treeState',
+    'environmentalRed',
+    'gatesNotRun',
 ]);
 /** The attachment contract, quoted WORD FOR WORD by the worker, approver and reviewer
  * preambles: one constant is why the sides cannot drift apart on it. */
-export const ATTACHMENT_CONTRACT = 'Every file an address attaches to this task with `artifactPath` '
-    + 'before `review` runs is listed in the review subject of that address — name, type and time — '
-    + 'and not only the records a schema shapes.';
+export const ATTACHMENT_CONTRACT = 'Every file an address attaches to this task with `artifactPath` ' +
+    'before `review` runs is listed in the review subject of that address — name, type and time — ' +
+    'and not only the records a schema shapes.';
 /** "gates N, green M", quoted word for word. One constant, so the preambles cannot drift. */
-export const GATE_LINE_COUNTS = 'The line "gates N, green M" counts by command, and only the entries whose `tree` and `dirty` match the tree the line is about — a worker\'s clean HEAD, an approver\'s merged tree. '
-    + 'Entries on other trees are history and are not counted. '
-    + 'N is the number of distinct `command` values among those gate entries — an entry with no `kind`, or `kind` `gate`. '
-    + 'Different spellings of one command are different commands; keep one spelling. '
-    + 'M is how many of those have a latest entry that exits 0. '
-    + 'An entry whose `counts` carry `gates` and `green` is the aggregate itself, not a gate, and is not counted in N. '
-    + 'When the record has no per-command gate entries, the runner entry\'s own `gates` and `green` are the line. '
-    + 'When per-command entries exist, they are counted by command and must agree with the runner entry when the record has one. '
-    + 'An entry with `kind` `verification` is a card\'s own run and is left out of both.';
+export const GATE_LINE_COUNTS = 'The line "gates N, green M" counts by command, and only the entries whose `tree` and `dirty` match the tree the line is about — a worker\'s clean HEAD, an approver\'s merged tree. ' +
+    'Entries on other trees are history and are not counted. ' +
+    'N is the number of distinct `command` values among those gate entries — an entry with no `kind`, or `kind` `gate`. ' +
+    'Different spellings of one command are different commands; keep one spelling. ' +
+    'M is how many of those have a latest entry that exits 0. ' +
+    'An entry whose `counts` carry `gates` and `green` is the aggregate itself, not a gate, and is not counted in N. ' +
+    "When the record has no per-command gate entries, the runner entry's own `gates` and `green` are the line. " +
+    'When per-command entries exist, they are counted by command and must agree with the runner entry when the record has one. ' +
+    "An entry with `kind` `verification` is a card's own run and is left out of both.";
 /** Where a verification outcome shows, quoted the same way. */
-export const GATE_LINE_VERIFICATION = 'After the aggregate, the Gate line names each verification run with its exit code, '
-    + 'or says "verification K, green L".';
+export const GATE_LINE_VERIFICATION = 'After the aggregate, the Gate line names each verification run with its exit code, ' +
+    'or says "verification K, green L".';
 const GATE_RECORD_RE = new RegExp(`^${GATE_RECORD_STEM}-[^/\\\\]+\\.json$`);
 const HANDOVER_RECORD_RE = new RegExp(`^${HANDOVER_RECORD_STEM}-[^/\\\\]+\\.json$`);
 const GATE_HEADER = {
@@ -67,9 +71,8 @@ export function recordSchemaOf(filename) {
 const say = (names) => names.map((n) => `«${n}»`).join(', ');
 /** Why the declared target is not among the names the probe reddened, or `null` — two fields of
  * one document, which no schema keyword compares. [reference/04-protocol.md#the-handover-record](../docs/reference/04-protocol.md#the-handover-record) */
-function probeIntentRefusal(document) {
-    const probe = document?.checks?.mutationProbe;
-    if (!Array.isArray(probe?.expected))
+function probeIntentRefusal(probe) {
+    if (!Array.isArray(probe.expected))
         return null;
     const reddened = new Set(probe.reddened);
     const absent = probe.expected.filter((name) => !reddened.has(name));
@@ -77,20 +80,19 @@ function probeIntentRefusal(document) {
         return null;
     // Both lists in full, not the missing part alone: with one target of two hit, the hit one
     // read as a stray while the record said it was declared.
-    const head = `the mutation probe declared ${say(probe.expected)} and \`reddened\` names `
-        + `${say(probe.reddened)}, so ${say(absent)} never turned red`;
+    const head = `the mutation probe declared ${say(probe.expected)} and \`reddened\` names ` +
+        `${say(probe.reddened)}, so ${say(absent)} never turned red`;
     // The diagnosis differs by branch, and this message is read by whoever comes to fix the
     // probe: «reddened other things» sends them looking the wrong way when some target did hit.
     return absent.length === probe.expected.length
         ? `${head} — a probe that reddened other things measured something other than the change under it`
-        : `${head} — the mutation reached part of what it was declared against and not the rest, `
-            + 'so either those verdicts do not cover the line it broke or they were the wrong targets to declare';
+        : `${head} — the mutation reached part of what it was declared against and not the rest, ` +
+            'so either those verdicts do not cover the line it broke or they were the wrong targets to declare';
 }
 /** Why the stated remainder is not the counts' subtraction, or `null` — two sides,
  * which no schema keyword compares. [reference/04-protocol.md#the-handover-record](../docs/reference/04-protocol.md#the-handover-record) */
-function probeCountsRefusal(document) {
-    const probe = document?.checks?.mutationProbe;
-    const verdicts = probe?.verdicts;
+function probeCountsRefusal(probe) {
+    const verdicts = probe.verdicts;
     if (!verdicts)
         return null;
     const { baseTotal, passed, unaccounted } = verdicts;
@@ -98,8 +100,8 @@ function probeCountsRefusal(document) {
     const remainder = baseTotal - passed - probe.reddened.length;
     if (remainder === unaccounted)
         return null;
-    const head = `\`baseTotal\` ${baseTotal} − \`passed\` ${passed} − \`reddened.length\` ${probe.reddened.length} is ${remainder}, `
-        + `and \`unaccounted\` states ${unaccounted}`;
+    const head = `\`baseTotal\` ${baseTotal} − \`passed\` ${passed} − \`reddened.length\` ${probe.reddened.length} is ${remainder}, ` +
+        `and \`unaccounted\` states ${unaccounted}`;
     // The sign is the diagnosis. One sentence for both sends a positive remainder's author
     // to rewrite the numbers until they agree, which is the consistent wrong capture.
     if (remainder > 0) {
@@ -108,8 +110,7 @@ function probeCountsRefusal(document) {
     return `${head} — more verdicts than the base run has — numbers from another invocation`;
 }
 /** Why the two coverage claims are one claim, or `null` — they differ, or this is not a performed probe. */
-function probeCoverageRefusal(document) {
-    const coverage = document?.checks?.mutationProbe?.coverage;
+function probeCoverageRefusal({ coverage }) {
     if (typeof coverage?.establishes !== 'string' || typeof coverage?.doesNotEstablish !== 'string')
         return null;
     if (coverage.establishes.trim() !== coverage.doesNotEstablish.trim())
@@ -117,16 +118,15 @@ function probeCoverageRefusal(document) {
     return '`coverage.establishes` and `coverage.doesNotEstablish` are the same claim — a boundary that names no exclusion';
 }
 /** Why the probe sha is not the tree being handed over, or `null` — they agree, or `treeLag` says why. */
-function probeTreeRefusal(document) {
-    const probe = document?.checks?.mutationProbe;
-    if (typeof probe?.tree !== 'string' || typeof document?.tree !== 'string')
+function probeTreeRefusal(probe, document, field) {
+    if (!document.tree)
         return null;
     if (probe.tree === document.tree || typeof probe.treeLag === 'string')
         return null;
-    return `the handover \`tree\` is \`${document.tree}\` and the probe ran on \`${probe.tree}\`, `
-        + 'with no `treeLag` to say why — re-run the probe on `tree`, or state in '
-        + `\`checks.mutationProbe.treeLag\` why the commits since \`${probe.tree}\` reach neither `
-        + 'the mutated line nor its verdicts';
+    return (`the handover \`tree\` is \`${document.tree}\` and the probe ran on \`${probe.tree}\`, ` +
+        'with no `treeLag` to say why — re-run the probe on `tree`, or state in ' +
+        `\`${field}.treeLag\` why the commits since \`${probe.tree}\` reach neither ` +
+        'the mutated line nor its verdicts');
 }
 /** Why this file is not the record its name claims, or `null` — it is one, or claims none.
  * [reference/04-protocol.md#the-gate-record](../docs/reference/04-protocol.md#the-gate-record) */
@@ -151,28 +151,43 @@ export function recordRefusal(filename, file, registry) {
         return `«${filename}» is named as a record of ${schemaPath} and did not parse as JSON: ${e.message}`;
     }
     const schema = JSON.parse(readFileSync(path.join(SCHEMA_ROOT, schemaPath), 'utf8'));
+    const document = parsed;
     const errors = schemaErrors(schema, parsed);
     if (errors.length) {
-        return `«${filename}» does not match ${schemaPath}, so it is not the evidence its name claims: ${sayErrors(errors)}`;
+        const entries = document?.checks?.mutationProbe;
+        const faults = Array.isArray(entries)
+            ? errors.map((fault) => {
+                const index = /^\/checks\/mutationProbe\/(\d+)(?:\/|$)/.exec(fault.at)?.[1];
+                const name = index === undefined ? undefined : entries[Number(index)]?.mutated;
+                return typeof name === 'string' && name.length <= 512
+                    ? { ...fault, note: `${fault.note} (probe ${JSON.stringify(name)})` }
+                    : fault;
+            })
+            : errors;
+        return `«${filename}» does not match ${schemaPath}, so it is not the evidence its name claims: ${sayErrors(faults)}`;
     }
-    const document = parsed;
-    const addresses = schemaPath === GATE_RECORD_SCHEMA
-        ? document.records.map((record) => record.by) : [document.by];
+    const record = parsed;
+    const addresses = schemaPath === GATE_RECORD_SCHEMA ? record.records.map((gate) => gate.by) : [record.by];
     const unknown = addresses.find((address) => !admitsAddress(registry, address));
     if (unknown)
         return `«${filename}» names by address «${unknown}», which this task's registry does not admit`;
     // After the shape and only then: the fields must exist before they can be compared.
-    const intent = probeIntentRefusal(document);
-    if (intent)
-        return `«${filename}» contradicts itself: ${intent}`;
-    const counts = probeCountsRefusal(document);
-    if (counts)
-        return `«${filename}» contradicts itself: ${counts}`;
-    const trees = probeTreeRefusal(document);
-    if (trees)
-        return `«${filename}» contradicts itself: ${trees}`;
-    const coverage = probeCoverageRefusal(document);
-    return coverage ? `«${filename}» contradicts itself: ${coverage}` : null;
+    const entry = record.checks?.mutationProbe;
+    if (!entry || 'notRun' in entry)
+        return null;
+    const isList = Array.isArray(entry);
+    for (const [index, probe] of (isList ? entry : [entry]).entries()) {
+        const field = isList ? `checks.mutationProbe[${index}]` : 'checks.mutationProbe';
+        const refusal = probeIntentRefusal(probe) ??
+            probeCountsRefusal(probe) ??
+            probeTreeRefusal(probe, record, field) ??
+            probeCoverageRefusal(probe);
+        if (refusal) {
+            const label = isList ? `\`${field}\` (${JSON.stringify(probe.mutated)}): ` : '';
+            return `«${filename}» contradicts itself: ${label}${refusal}`;
+        }
+    }
+    return null;
 }
 function headerLine(body, patterns) {
     for (const line of String(body ?? '').split('\n')) {

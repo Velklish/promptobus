@@ -1,25 +1,56 @@
 import { readFileSync } from 'node:fs';
 import process from 'node:process';
-import { dropStaleWake, logWarden, participantOf, readTask, upsertParticipant, withTaskLock } from './store.js';
+import { dropStaleWake, GateError, holdsSession, logWarden, participantOf, readTask, sameStoreHome, upsertParticipant, withTaskLock, } from './store.js';
 import { requireCurrentNativeLaunch } from './native-lifecycle.js';
 import { fail } from './util.js';
 const managedCleanupFailures = new WeakMap();
-export async function revokeFailedManagedLaunch(launch, error, afterRevoke, revokeRegistered) {
+export function revokeFailedPointerLaunch(plan, error, owned, undo, retireNative, beforeRevoke) {
+    return revokeFailedManagedLaunch(plan, error, retireNative, undefined, () => {
+        undo(owned, 'revoke-reviewer');
+    }, beforeRevoke);
+}
+export async function revokeFailedManagedLaunch(launch, error, afterRevoke, revokeRegistered, revokeReviewer, beforeRevoke) {
     const handled = managedCleanupFailures.get(launch);
     if (handled && error === handled)
         throw error;
-    let stage = 'credential revocation';
+    const failures = [];
     try {
-        await (revokeRegistered ? revokeRegistered() : launch.service?.revoke());
-        stage = 'native launch cleanup';
-        await afterRevoke?.();
+        beforeRevoke?.();
     }
-    catch (cleanupError) {
+    catch (cause) {
+        failures.push({ stage: 'cleanup intent publication', cause });
+    }
+    if (!failures.length) {
+        try {
+            revokeReviewer?.();
+        }
+        catch (cause) {
+            failures.push({ stage: 'reviewer binding revocation', cause });
+        }
+        try {
+            await (revokeRegistered ? revokeRegistered() : launch.service?.revoke());
+        }
+        catch (cause) {
+            failures.push({ stage: 'credential revocation', cause });
+        }
+    }
+    if (!failures.length) {
+        try {
+            await afterRevoke?.();
+        }
+        catch (cause) {
+            failures.push({ stage: 'native launch cleanup', cause });
+        }
+    }
+    if (failures.length) {
         const first = error instanceof Error ? error.message : String(error);
-        const second = cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
+        const details = failures
+            .map(({ stage, cause }) => `${stage} failed: ${cause instanceof Error ? cause.message : String(cause)}`)
+            .join('; ');
+        const causes = failures.flatMap(({ cause }) => (cause instanceof AggregateError ? cause.errors : [cause]));
         const record = launch.sessionRecord ?? launch.prelaunchBinding?.sessionRecord;
-        const failure = new AggregateError([error, ...(cleanupError instanceof AggregateError ? cleanupError.errors : [cleanupError])], `${first}; ${stage} failed: ${second}. Native launch state is unknown; `
-            + `inspect ${record ?? 'the retained native launch record'} before retrying`, { cause: error });
+        const failure = new AggregateError([error, ...causes], `${first}; ${details}. Native launch state is unknown; ` +
+            `inspect ${record ?? 'the retained native launch record'} before retrying`, { cause: error });
         managedCleanupFailures.set(launch, failure);
         throw failure;
     }
@@ -65,14 +96,27 @@ export function readRecordAt(file) {
         return null;
     }
 }
+export function joinWakeSession(home, declared, primary, session, record, nativeId, file) {
+    if (!session ||
+        typeof nativeId !== 'string' ||
+        !nativeId ||
+        nativeId !== nativeId.trim() ||
+        !sameStoreHome(record.home, home) ||
+        ![declared, primary].some((slot) => slot.task === record.task && slot.address === record.address))
+        return null;
+    if (session === nativeId)
+        return nativeId;
+    const participant = participantOf(readTask(home, declared.task), declared.address);
+    return file && session === file && participant?.metadata?.sessionRecord === file ? nativeId : null;
+}
 const foreignWrites = new Set();
 export function sayForeignWrite(home, task, addr, held, session, what) {
     const key = [home, task, addr, held, session, what].join('\u0000');
     if (foreignWrites.has(key))
         return;
     foreignWrites.add(key);
-    logWarden(home, task, `${what} for address ${addr} is refused: the address is bound to session ${held}, `
-        + `and ${session} is writing — the owner's records were left untouched`);
+    logWarden(home, task, `${what} for address ${addr} is refused: the address is bound to session ${held}, ` +
+        `and ${session} is writing — the owner's records were left untouched`);
 }
 export function bindBeforeLaunch(home, task, address, binding = {}, expected = null) {
     if (!home || !task || !address || !Object.keys(binding).length)
@@ -81,6 +125,8 @@ export function bindBeforeLaunch(home, task, address, binding = {}, expected = n
         const found = participantOf(readTask(home, task), address);
         if (!found)
             return null;
+        if (found.metadata.reviewLaunchId && found.metadata.revokedReviewLaunchId === found.metadata.reviewLaunchId)
+            throw new GateError(`reviewer ${address}: launch binding was revoked`);
         requireCurrentNativeLaunch(found, expected);
         upsertParticipant(home, task, { ...found, metadata: { ...found.metadata, ...binding } });
         dropStaleWake(home, task, address, binding.sessionId);
@@ -88,21 +134,76 @@ export function bindBeforeLaunch(home, task, address, binding = {}, expected = n
     });
     if (!record)
         fail(`participant ${address} of task ${task} disappeared before its session launch`);
-    return () => withTaskLock(home, task, () => {
+    const pointerReviewer = !!record.metadata.reviewLaunchId &&
+        (record.harness === 'cursor' || record.harness === 'opencode') &&
+        typeof binding.sessionRecord === 'string' &&
+        !binding.sessionId;
+    let revokedHere = false;
+    const rollback = (owned, action) => {
         const current = participantOf(readTask(home, task), address);
-        if (!current)
-            return;
-        try {
+        if (pointerReviewer) {
+            const m = current?.metadata;
+            const retired = revokedHere &&
+                m?.revokedReviewLaunchId === record.metadata.reviewLaunchId &&
+                m?.sessionRecord == null &&
+                m?.sessionId == null &&
+                m?.session == null;
+            if (!owned ||
+                !current ||
+                !m ||
+                current.harness !== record.harness ||
+                current.sessionRef !== record.sessionRef ||
+                m.reviewLaunchId !== record.metadata.reviewLaunchId ||
+                m.assignmentAfterId !== record.metadata.assignmentAfterId ||
+                (!retired && m.sessionRecord !== binding.sessionRecord) ||
+                (m.sessionId != null && m.sessionId !== owned.sessionId) ||
+                (m.session != null && (!owned.sessionId || m.session !== owned.session)))
+                throw new GateError(`reviewer ${address}: assignment or native session changed before binding rollback`);
             requireCurrentNativeLaunch(current, record);
+            if (retired)
+                return true;
         }
-        catch {
+        if (action === 'check' || !current)
             return;
+        if (!pointerReviewer) {
+            if (record.metadata.reviewLaunchId && current.metadata.reviewLaunchId !== record.metadata.reviewLaunchId)
+                return;
+            try {
+                requireCurrentNativeLaunch(current, record);
+            }
+            catch {
+                return;
+            }
         }
         const metadata = { ...current.metadata };
+        if (record.metadata.reviewLaunchId) {
+            const { assignmentAfterId, session, sessionId, sessionRecord, findingCheckpoints } = current.metadata;
+            const last = Array.isArray(findingCheckpoints) ? findingCheckpoints.at(-1) : null;
+            if (last?.subject?.assignmentAfterId === assignmentAfterId &&
+                typeof last?.messageId === 'string' &&
+                holdsSession(current, last.session))
+                metadata.retiredCheckpointBinding = {
+                    assignmentAfterId,
+                    through: last.messageId,
+                    session,
+                    sessionId,
+                    sessionRecord,
+                };
+            if (pointerReviewer) {
+                metadata.revokedReviewLaunchId = record.metadata.reviewLaunchId;
+                delete metadata.sessionId;
+            }
+            if (pointerReviewer || (binding.sessionId && binding.sessionId === sessionId))
+                delete metadata.session;
+        }
         for (const [key, value] of Object.entries(binding)) {
             if (metadata[key] === value || metadata[key] === record.metadata?.[key])
                 delete metadata[key];
         }
         upsertParticipant(home, task, { ...current, metadata });
-    });
+        revokedHere = pointerReviewer;
+    };
+    return (owned, action = 'revoke') => action === 'revoke-reviewer' && !pointerReviewer
+        ? undefined
+        : withTaskLock(home, task, () => rollback(owned, action));
 }

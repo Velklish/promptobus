@@ -167,7 +167,7 @@ export declare function rulesForRole(policy: RoutingPolicy | null | undefined, r
 };
 /** Merge the whole stack. Pure, and the layer ORDER of `overlays` is the precedence order —
  * swapping two entries changes the result, which is the property the merge test pins. */
-export declare function mergeRouting({ canonical, overlays, constraints, stepNames, now }?: {
+export declare function mergeRouting({ canonical, overlays, constraints, stepNames, now, }?: {
     canonical?: CatalogDocument | null;
     overlays?: RoutingLayer[];
     constraints?: RoutingConstraints | null;
@@ -204,7 +204,7 @@ export declare function mergeRouting({ canonical, overlays, constraints, stepNam
 };
 /** The whole load in one call. `layers` comes back with the paths and whether each was there:
  * the decision names a layer by `id`, and a person still has to find the file. */
-export declare function loadCatalog({ host, constraints, catalogFile, now }?: {
+export declare function loadCatalog({ host, constraints, catalogFile, now, }?: {
     host?: PromptobusHost | null;
     constraints?: RoutingConstraints | null;
     catalogFile?: string;

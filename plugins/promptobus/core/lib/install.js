@@ -11,7 +11,7 @@ import { GateError } from './store.js';
 import { resolveCommand } from './exec.js';
 import { HOST_CONFIG } from '../dist/host-index.js';
 import { findHostRoot } from '../dist/standalone.js';
-import { BUS_HOOK_EVENT, GUARD_HOOK_EVENT, GUARD_START_EVENT, guardHookCommand, } from '../dist/hooks.js';
+import { BUS_HOOK_EVENT, GUARD_HOOK_EVENT, GUARD_START_EVENT, guardHookCommand } from '../dist/hooks.js';
 import { CLAUDE_SKILLS_REL, CURSOR_SKILLS_REL, CODEX_SKILLS_REL } from './drivers.js';
 export const INSTALL_HARNESSES = ['claude', 'cursor', 'codex'];
 export const HOME_HOOK_DIRS = ['.claude', '.cursor', '.codex'];
@@ -22,10 +22,26 @@ const GITIGNORE_BUFFER = Buffer.from('*\n');
 // The same names as driver-cursor `KNOWN_HOOK_EVENTS`, held equal by the suite rather than
 // imported: an unknown name in `.cursor/hooks.json` silently disables every hook in the file.
 export const CURSOR_HOOK_EVENTS = [
-    'beforeShellExecution', 'beforeMCPExecution', 'afterShellExecution', 'afterMCPExecution',
-    'beforeReadFile', 'afterFileEdit', 'beforeTabFileRead', 'afterTabFileEdit', 'stop',
-    'beforeSubmitPrompt', 'afterAgentResponse', 'afterAgentThought', 'sessionStart', 'sessionEnd',
-    'preCompact', 'subagentStart', 'subagentStop', 'preToolUse', 'postToolUse', 'postToolUseFailure',
+    'beforeShellExecution',
+    'beforeMCPExecution',
+    'afterShellExecution',
+    'afterMCPExecution',
+    'beforeReadFile',
+    'afterFileEdit',
+    'beforeTabFileRead',
+    'afterTabFileEdit',
+    'stop',
+    'beforeSubmitPrompt',
+    'afterAgentResponse',
+    'afterAgentThought',
+    'sessionStart',
+    'sessionEnd',
+    'preCompact',
+    'subagentStart',
+    'subagentStop',
+    'preToolUse',
+    'postToolUse',
+    'postToolUseFailure',
     'workspaceOpen',
 ];
 // The five names a live spike drove, and the build the list above was read from — the same values
@@ -35,20 +51,19 @@ export const CURSOR_HOOK_EVENTS_SOURCE_VERSION = '2026.09.10-fd3934a';
 const TRUST_NOTE = 'Review: Codex requires /hooks; project hooks also depend on workspace trust.';
 // `harnesses` records where hooks went; `tools` is the spawn allow-list and install never
 // writes it. Said here because the next command otherwise refuses ([guides/install.md#2-workspace-file](../docs/guides/install.md#2-workspace-file)).
-const declareNote = (missing) => `Spawn allow-list: "tools" in ${HOST_CONFIG} does not list ${missing.join(', ')}, and install does not write it`
-    + ` — "harnesses" only records where hooks went. spawn and review refuse an undeclared harness;`
-    + ` add ${missing.map((name) => `"${name}"`).join(', ')} to the "tools" array by hand.`;
+const declareNote = (missing) => `Spawn allow-list: "tools" in ${HOST_CONFIG} does not list ${missing.join(', ')}, and install does not write it` +
+    ` — "harnesses" only records where hooks went. spawn and review refuse an undeclared harness;` +
+    ` add ${missing.map((name) => `"${name}"`).join(', ')} to the "tools" array by hand.`;
 const CURSOR_NOTE = 'Cursor: the stop guard only, with no SessionStart. Bus text reaches a Cursor participant by driver injection.';
 // Names the gate lets through on the inventory of ONE build, with no spike behind them.
 export function cursorUnprovenHookEvents(hooks) {
-    return Object.keys(hooks ?? {}).filter((event) => CURSOR_HOOK_EVENTS.includes(event)
-        && !CURSOR_PROVEN_HOOK_EVENTS.includes(event));
+    return Object.keys(hooks ?? {}).filter((event) => CURSOR_HOOK_EVENTS.includes(event) && !CURSOR_PROVEN_HOOK_EVENTS.includes(event));
 }
 // A warning and never a refusal: the name is legal on the build the inventory was read from, and
 // refusing it would refuse a hooks file that works today.
-const unprovenNote = (names) => `Cursor: ${names.map((event) => `"${event}"`).join(', ')} in .cursor/hooks.json — known from the`
-    + ` ${CURSOR_HOOK_EVENTS_SOURCE_VERSION} bundle inventory and never seen firing here. The gate reads that one`
-    + ' build: on a build that does not know the name, every hook in the file is disabled in silence.';
+const unprovenNote = (names) => `Cursor: ${names.map((event) => `"${event}"`).join(', ')} in .cursor/hooks.json — known from the` +
+    ` ${CURSOR_HOOK_EVENTS_SOURCE_VERSION} bundle inventory and never seen firing here. The gate reads that one` +
+    ' build: on a build that does not know the name, every hook in the file is disabled in silence.';
 export function assertCursorHookEvents(hooks) {
     const unknown = Object.keys(hooks ?? {}).filter((event) => !CURSOR_HOOK_EVENTS.includes(event));
     if (unknown.length) {
@@ -174,8 +189,14 @@ function legacyExecutable(command) {
     const resolved = resolveCommand(command);
     if (!resolved)
         return null;
-    const candidates = path.isAbsolute(resolved) ? [resolved] : resolved === path.basename(resolved)
-        ? String(process.env.PATH ?? '').split(path.delimiter).filter(Boolean).map(dir => path.join(dir, resolved)) : [];
+    const candidates = path.isAbsolute(resolved)
+        ? [resolved]
+        : resolved === path.basename(resolved)
+            ? String(process.env.PATH ?? '')
+                .split(path.delimiter)
+                .filter(Boolean)
+                .map((dir) => path.join(dir, resolved))
+            : [];
     for (const file of candidates) {
         try {
             accessSync(file, constants.X_OK);
@@ -183,19 +204,23 @@ function legacyExecutable(command) {
             if (entry.isFile())
                 return entry;
         }
-        catch { /* An unresolved executable supplies no ownership evidence. */ }
+        catch {
+            /* An unresolved executable supplies no ownership evidence. */
+        }
     }
     return null;
 }
 function isLegacyFeedback(group, ctx) {
     if (ctx.style === 'nested') {
-        if (!isPlainObject(group) || !Array.isArray(group.hooks) || group.hooks.length !== 1
-            || !isPlainObject(group.hooks[0]) || group.hooks[0].type !== 'command')
+        if (!isPlainObject(group) ||
+            !Array.isArray(group.hooks) ||
+            group.hooks.length !== 1 ||
+            !isPlainObject(group.hooks[0]) ||
+            group.hooks[0].type !== 'command')
             return false;
     }
     const match = /^"([^"]+)" "([^"]+)"$/.exec(groupCommand(group, ctx.style));
-    if (!match || !path.isAbsolute(match[2])
-        || !match[2].endsWith(path.sep + ctx.runnerRel))
+    if (!match || !path.isAbsolute(match[2]) || !match[2].endsWith(path.sep + ctx.runnerRel))
         return false;
     const executable = legacyExecutable(match[1]), node = legacyExecutable(ctx.nodePath);
     if (!executable || !node || executable.dev !== node.dev || executable.ino !== node.ino)
@@ -219,8 +244,7 @@ function isOwnedGroup(event, group, ctx) {
     if (event === ctx.busEvent)
         return isLegacyFeedback(group, ctx);
     if (ctx.guardEvents.includes(event)) {
-        return cmd === ctx.guardCommand
-            || isGuardCommand(cmd);
+        return cmd === ctx.guardCommand || isGuardCommand(cmd);
     }
     return false;
 }
@@ -363,7 +387,8 @@ const SPECS = {
 };
 // Where each harness's hook file and package skills land, relative to the project root.
 export const INSTALL_TARGETS = Object.freeze(Object.fromEntries(INSTALL_HARNESSES.map((name) => [
-    name, Object.freeze({ hooksRel: SPECS[name].rel, skillsRel: SPECS[name].skillsRel }),
+    name,
+    Object.freeze({ hooksRel: SPECS[name].rel, skillsRel: SPECS[name].skillsRel }),
 ])));
 // Read, never written here: the two keys stay two, and writing a hook file must not imply
 // permission to spawn.
@@ -451,7 +476,9 @@ function applyWrites(writes) {
             try {
                 rmSync(item.tmp, { force: true, recursive: true });
             }
-            catch { /* leftover tmp */ }
+            catch {
+                /* leftover tmp */
+            }
         }
         throw e;
     }
@@ -502,10 +529,13 @@ function isSkillFileOwned(abs, rel, prevOwnedSet) {
     }
     return false;
 }
-export function planHookInstall(host, root, wanted, { check = false, dryRun = false, skillsDir = PACKAGE_SKILLS_DIR, rootProfile } = {}) {
+export function planHookInstall(host, root, wanted, { check = false, dryRun = false, skillsDir = PACKAGE_SKILLS_DIR, rootProfile, } = {}) {
     const rootHarness = rootProfile && 'harness' in rootProfile ? rootProfile.harness : 'codex';
-    if (rootProfile && (!wanted.includes(rootHarness) || !rootProfile.profile
-        || rootProfile.startHook.type !== 'command' || !rootProfile.startHook.command.trim())) {
+    if (rootProfile &&
+        (!wanted.includes(rootHarness) ||
+            !rootProfile.profile ||
+            rootProfile.startHook.type !== 'command' ||
+            !rootProfile.startHook.command.trim())) {
         throw new GateError('Root hook planning requires the supplied approved profile and its selected native harness');
     }
     const unproven = [];

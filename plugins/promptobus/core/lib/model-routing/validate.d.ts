@@ -71,7 +71,7 @@ export declare function checkCatalogShape(doc: unknown): ShapeFinding[];
 export declare function checkOverlayShape(doc: unknown, stepNames?: readonly string[]): ShapeFinding[];
 /** Validate a stack already in memory. Pure. The grammar gate is deliberate: semantic checks
  * run only on layers whose shape held, or a broken file answers with a stack trace. */
-export declare function validateLayers({ canonical, overlays, constraints, steps, now }?: ValidationLayersOptions): ValidationVerdict;
+export declare function validateLayers({ canonical, overlays, constraints, steps, now, }?: ValidationLayersOptions): ValidationVerdict;
 /** The routing stack and the host's pipeline declaration, each finding in one list; `pipeline` is the
  * steps in order, `null` when the declaration is refused. */
 export declare function validate(options?: ValidationOptions): StackVerdict & {

@@ -84,4 +84,4 @@ export interface RunServiceOptions {
     env?: NodeJS.ProcessEnv;
     activeWork?: () => boolean;
 }
-export declare function runWorkspaceService({ host, createHost, env, activeWork: additionalWork }: RunServiceOptions): Promise<void>;
+export declare function runWorkspaceService({ host, createHost, env, activeWork: additionalWork, }: RunServiceOptions): Promise<void>;

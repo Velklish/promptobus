@@ -131,8 +131,11 @@ export function writeWake(home, id, addr, { socket, token = null, pid = process.
         at: new Date().toISOString(),
     };
     const was = readWake(home, id, addr);
-    if (was && was.socket === next.socket && was.token === next.token
-        && was.pid === next.pid && was.session === next.session)
+    if (was &&
+        was.socket === next.socket &&
+        was.token === next.token &&
+        was.pid === next.pid &&
+        was.session === next.session)
         return was;
     writeFileAtomic(wakeFile(home, id, addr), JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
     return next;
@@ -150,14 +153,27 @@ export function writeHealth(home, id, health) {
     writeJsonAtomic(healthFile(home, id), health);
     return health;
 }
-export function readStalls(home, id) {
+export function readStalls(home, id, { read } = {}) {
     try {
-        const raw = JSON.parse(readFileSync(stallsFile(home, id), 'utf8'));
-        return Object.fromEntries(Object.entries(raw).map(([addr, v]) => [
-            addr, typeof v === 'string' ? { reason: v, at: null } : v,
+        const file = stallsFile(home, id);
+        const text = read ? read(file, 256 * 1024) : readFileSync(file, 'utf8');
+        if (text === null)
+            return {};
+        const raw = JSON.parse(text);
+        if (read && (!raw || typeof raw !== 'object' || Array.isArray(raw)))
+            throw new Error('expected a stall map');
+        const stalls = Object.fromEntries(Object.entries(raw).map(([addr, v]) => [
+            addr,
+            typeof v === 'string' ? { reason: v, at: null } : v,
         ]));
+        if (read &&
+            Object.values(stalls).some((v) => !v || typeof v.reason !== 'string' || (v.at !== null && typeof v.at !== 'string')))
+            throw new Error('invalid stall mark');
+        return stalls;
     }
-    catch {
+    catch (e) {
+        if (read)
+            throw e;
         return {};
     }
 }
@@ -259,7 +275,9 @@ export function bindingNames(home) {
     const dir = sessionsDir(home);
     if (!existsSync(dir))
         return [];
-    return readdirSync(dir).filter((n) => n.endsWith('.json')).map((n) => n.slice(0, -'.json'.length));
+    return readdirSync(dir)
+        .filter((n) => n.endsWith('.json'))
+        .map((n) => n.slice(0, -'.json'.length));
 }
 export function dropBinding(home, session) {
     const file = sessionFile(home, session);
@@ -274,20 +292,21 @@ export function onTaskLock(suspend) {
 // by `dropDeadLock`.
 export function lockBusyError(id, lock, held, waitedMs) {
     const who = held?.pid
-        ? `Held by a live process ${held.pid}${held.session ? ` (session ${held.session})` : ''}`
-            + `${held.since ? `, since ${held.since}` : ''} — wait for it and retry the command;`
-            + ` to see what it is doing: ps -p ${held.pid}`
-        : 'Who holds it, the lock did not name: the owner file was not written — that is how a process looks that died'
-            + ' between creating the directory and the write. Delete the lock directory if the writing process is already gone from the system';
+        ? `Held by a live process ${held.pid}${held.session ? ` (session ${held.session})` : ''}` +
+            `${held.since ? `, since ${held.since}` : ''} — wait for it and retry the command;` +
+            ` to see what it is doing: ps -p ${held.pid}`
+        : 'Who holds it, the lock did not name: the owner file was not written — that is how a process looks that died' +
+            ' between creating the directory and the write. Delete the lock directory if the writing process is already gone from the system';
     return new GateError(`task ${id} journal is busy: waited ${waitedMs} ms, lock ${lock}. ${who}`);
 }
 // Task lock, exported for journal read-modify-write on the adapter side and for the test, whose seam
 // is `waitMs`. Session identity arrives as an ARGUMENT and only for busy-lock diagnosis.
-export function withTaskLock(home, id, fn, { waitMs = LOCK_WAIT_MS, session = null, } = {}) {
+export function withTaskLock(home, id, fn, { waitMs = LOCK_WAIT_MS, session = null, requireRelease = false, } = {}) {
     const task = requireTaskId(id);
     const lock = lockDir(home, task);
     const guarded = suspenders.reduce((inner, suspend) => () => suspend(inner), fn);
     return withDirLock(lock, guarded, {
+        requireRelease,
         waitMs,
         session,
         // No task directory at all is not a busy lock: we speak with the words and the CLASS of
@@ -297,7 +316,7 @@ export function withTaskLock(home, id, fn, { waitMs = LOCK_WAIT_MS, session = nu
     });
 }
 /** The journal lock and cache suspension held until asynchronous work settles. */
-export function withTaskLockAsync(home, id, fn, { waitMs = LOCK_WAIT_MS, session = null, } = {}) {
+export function withTaskLockAsync(home, id, fn, { waitMs = LOCK_WAIT_MS, session = null } = {}) {
     const task = requireTaskId(id);
     const lock = lockDir(home, task);
     const guarded = suspenders.reduce((inner, suspend) => () => suspend(inner), fn);
@@ -310,7 +329,7 @@ export function withTaskLockAsync(home, id, fn, { waitMs = LOCK_WAIT_MS, session
 }
 /** Publication lock, adapter side: a sweep judges a payload under the lock a send names one in.
  * [reference/04-protocol.md#store-layout](../docs/reference/04-protocol.md#store-layout) */
-export function withBlobLock(home, id, fn, { waitMs = LOCK_WAIT_MS, session = null, } = {}) {
+export function withBlobLock(home, id, fn, { waitMs = LOCK_WAIT_MS, session = null } = {}) {
     const task = requireTaskId(id);
     const lock = blobLockDir(home, task);
     return withDirLock(lock, fn, {
@@ -318,9 +337,9 @@ export function withBlobLock(home, id, fn, { waitMs = LOCK_WAIT_MS, session = nu
         session,
         onMissing: () => new GateError(`task ${id} is not in ${tasksDir(home)}`),
         onBusy: (held, waitedMs) => lockBusyError(id, lock, held, waitedMs),
-        onSelfAsync: () => new GateError(`task ${id} payloads are held by an asynchronous publication `
-            + `of this process (lock ${lock}) — waiting for it here would block the loop that has to `
-            + 'release it, so there is nothing to wait for'),
+        onSelfAsync: () => new GateError(`task ${id} payloads are held by an asynchronous publication ` +
+            `of this process (lock ${lock}) — waiting for it here would block the loop that has to ` +
+            'release it, so there is nothing to wait for'),
     });
 }
 // Claim the warden place first-wins — one decision under the lock: a check
@@ -331,7 +350,13 @@ export function claimWarden(home, id, { pid = process.pid, cli = null, harness =
         if (busy)
             return { busy };
         const now = new Date().toISOString();
-        const mark = { pid, started: now, beat: now, ...(cli ? { cli } : {}), ...(harness ? { harness } : {}) };
+        const mark = {
+            pid,
+            started: now,
+            beat: now,
+            ...(cli ? { cli } : {}),
+            ...(harness ? { harness } : {}),
+        };
         writeWardenMark(home, id, mark);
         bumpWardenGeneration(home, id);
         return { mark };
@@ -339,7 +364,7 @@ export function claimWarden(home, id, { pid = process.pid, cli = null, harness =
 }
 // Heartbeat: only OUR own mark is extended, and only an existing one. The place was taken — `null`,
 // and the process exits on that: two must not watch the same task.
-export function beatWarden(home, id, { pid = process.pid, session = null, } = {}) {
+export function beatWarden(home, id, { pid = process.pid, session = null } = {}) {
     return withTaskLock(home, id, () => {
         const mark = readWardenMark(home, id);
         if (!mark || mark.pid !== pid)
@@ -351,7 +376,7 @@ export function beatWarden(home, id, { pid = process.pid, session = null, } = {}
 }
 // Only our own mark is cleared: a process whose place was taken would carry off a foreign record,
 // and the next reader would see "no warden" while one is live.
-export function clearWarden(home, id, pid = process.pid, { session = null, } = {}) {
+export function clearWarden(home, id, pid = process.pid, { session = null } = {}) {
     if (!existsSync(taskDir(home, id)))
         return false;
     return withTaskLock(home, id, () => {

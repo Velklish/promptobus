@@ -56,7 +56,7 @@ interface LiftoffInput {
 }
 export { bindBeforeLaunch } from './driver-common.js';
 export declare function liftoffParticipant({ tool, argv, cwd, env, name, role, registry, launchFailNote, deadNote, unboundNote, persist, awaitOptions, sayLimit, home, task, address, preboundSessionId, preboundSessionRecord, noun, requireFullSession, requireLaunchMatch, beforeStart, afterBind, launch, expectedBinding, }: LiftoffInput): Promise<LaunchResult>;
-export declare function sayLiftoff({ name, seen, session, output }: {
+export declare function sayLiftoff({ name, seen, session, output, }: {
     name: string;
     output: string;
     session: string | null;
@@ -74,9 +74,10 @@ interface ClaudeRegistrySource {
     executable: string;
     nativeStore: string;
 }
-export declare function readBgSessions({ fresh, source }?: {
+export declare function readBgSessions({ fresh, source, requireSessionIds, }?: {
     fresh?: boolean;
     source?: ClaudeRegistrySource;
+    requireSessionIds?: boolean;
 }): {
     list: unknown[] | null;
     missing: string | null;

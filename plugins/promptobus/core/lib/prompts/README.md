@@ -24,8 +24,8 @@ limit; role or model changes use a supported fresh session setup.
 The returned configuration is SDK-compatible and selects no tools (`tools: []`).
 The caller replaces that list with its authenticated, registered tool selection
 before `agents.configure`; tool names in prompt context alone expose no tool.
-The standing approver contract follows supplied worker contacts and assignment
-authorization rather than assuming a worker is present or absent.
+BB supplies its own mailbox examples and single-task reporter and teamlead duties.
+The BB approver sends through the orchestrator, even when its worker is registered.
 
 The BB plugin ships six generated skills. Its constrained reviewer supplies the
 complete reviewer contract before the first native turn, alongside runtime
@@ -62,3 +62,6 @@ against the pre-extraction fixture, checks BB contracts and preserves long conte
 The package test installs a fresh tarball, imports this entry and compiles an
 external TypeScript consumer. The BB bridge test verifies complete instruction
 delivery before the first native turn; it does not establish model compliance.
+
+The native reviewer can send a complete finding checkpoint through its existing bus tool before terminal handover. It requests the subject for the exact diff path it opened. The replacement prompt directs it to read every numbered report beside its new diff, including each original subject and artifact reference.
+The last terminal result has its own numbered pages. Only the path to the first page travels in the prompt.

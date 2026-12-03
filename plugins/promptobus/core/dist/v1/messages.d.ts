@@ -59,6 +59,7 @@ export declare function readInbox(home: string, task: string, participant: strin
     broken: BrokenNote[];
 };
 export declare function ensureHistoryDir(home: string, task: string, participant: string): void;
+export declare function acknowledgedMessage(home: string, task: string, participant: string, id: string): MessageV1;
 /** History query. `all` lifts the limit whole; `before` — a cursor for paged reading. */
 export interface HistoryQuery {
     task?: string;

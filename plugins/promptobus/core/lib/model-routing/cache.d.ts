@@ -110,8 +110,7 @@ export declare function cacheFileOf(host: CacheHost): string;
 export declare const LOCK_SUFFIX = ".lock";
 /** How long a writer waits for somebody else's lock before writing anyway. */
 export declare const LOCK_WAIT_MS = 2000;
-/** When a lock stops being somebody's and becomes litter: a holder keeps it for microseconds,
- * and waiting the full window on every later command would tax one crash forever. */
+/** Age after which a writer refuses instead of falling through. Age does not prove abandonment. */
 export declare const LOCK_STALE_MS = 15000;
 /** Resolver deny with no overlay rule. The OpenCode adapter marks model ids with it. */
 export declare const OFF_ALLOWANCE_FLAG = "off-allowance";

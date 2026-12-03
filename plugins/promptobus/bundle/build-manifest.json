@@ -1,9 +1,9 @@
 {
   "identity": {
     "format": 1,
-    "buildId": "1b943450-d176-4675-9d2c-12b11f1f936d",
-    "pluginVersion": "0.2.2",
-    "inputSha256": "7b38f5bda894f0987bc6a37bbb398c050287b7e14337c122cfbe5f87666cb53f",
+    "buildId": "52541579-09ca-4a1d-80be-654d6c26bea4",
+    "pluginVersion": "0.2.3",
+    "inputSha256": "8d8e572100aa5451f1f5113e9adf78d66af6ddb65c3b4327dcd7eb8deaa0c08f",
     "inputs": {
       "commandCompiler": [
         {
@@ -27,11 +27,11 @@
           "sha256": "4fb1814c23602191fc5e48f576555e9978e554a2053708368bc632bcb1402f34"
         }
       ],
-      "sourceSha256": "16c4d6ff0d3a0e5f79a5714306c91b1670529cb28bf755881ff7ca7048feceb4",
-      "sourceRevision": "97e06b4224197e60696d91ddf965ac9f7296dbc6",
+      "sourceSha256": "781f91569013b6067408bf044ff23f6d91d7563551d01d4180f3eafa2e7ba513",
+      "sourceRevision": "d011fab6c8ccb3ef33b0b702c6bd001f44c193d9",
       "sourceDirty": false,
-      "lockSha256": "db31babd3e974008b23fba1f46d27a86fa883831a13c5ec3009a58049f2deebf",
-      "builderVersion": "0.50.1",
+      "lockSha256": "b643bed8014adebb1adbe39330ebaf3159b2743561d1be0d624cb8dcdb9b3c22",
+      "builderVersion": "0.51.0",
       "dependencies": [
         {
           "name": "@get-bb/plugin-sdk",
@@ -65,8 +65,13 @@
         },
         {
           "name": "promptobus",
-          "version": "0.33.1",
-          "sha256": "e53990535f3855009fbaadf21e92418db45d68712086ed3ae07f1eab1c5444b6"
+          "version": "0.35.0",
+          "sha256": "4268c12de3fa97a8a453754e6c2fe8ffac11e0e57a4f518b04743ee047686106"
+        },
+        {
+          "name": "semver",
+          "version": "7.8.5",
+          "sha256": "9b9e1d77f16cf8d3bf9bc936cd845545ce10d340fcf551361b900764801349f8"
         },
         {
           "name": "shebang-command",
@@ -93,9 +98,9 @@
       "consumerBundleSha256": null
     }
   },
-  "installationDirectory": ".runtime/1b943450-d176-4675-9d2c-12b11f1f936d",
+  "installationDirectory": ".runtime/52541579-09ca-4a1d-80be-654d6c26bea4",
   "snapshot": {
-    "sha256": "c7516705b0516b5f35a1025c16e0a9eb7aebe82d1e39c1dd97785d948175e476",
+    "sha256": "0c45680b24e1eb343f2a05d0d43e93036a5d58b1064d5156deeb5462b3ca21e4",
     "entries": [
       "inputs",
       "source",
@@ -137,22 +142,22 @@
   "commandRecorder": "commands/record-command.js",
   "evidencePreparer": "commands/evidence-prepare.js",
   "artifacts": {
-    "commands/build-identity.js": "bad3ed8028a97ff2a6d6c7736bfd73e53baeb34685630b1ee96c986360624c66",
-    "commands/command-admission.js": "8bb0f5cbf10a76768041b83e82050eda79781fec1b4a9b358ad7f49da8cfdc8f",
-    "commands/command-runner.js": "7a4d0d611331b7804cdeece93059557c573807b6d2882aa21c6cc188a5960aa6",
-    "commands/control-schema.js": "335633b40962d965f3d4ad6eaf3ce616bf193a16409782dac39cd73a86216d2b",
-    "commands/control.js": "c6443e07e8af653ea515bcadd24f77a6688dc4f2ecaf6200fc371730e283f55c",
-    "commands/evidence-builder.js": "7e358c838694b34640e0bd8e550d1610928313ced1df291fbdc06846d1e91bec",
-    "commands/evidence-prepare.js": "b4c03b57bcaf9d4ff493e927c420e20974139d3af02694d92e263a0ab6ebae6f",
-    "commands/launch-context.js": "4456b253706e867f947c696e5f9c7aab698df05b3ad063164b3c708b462a8318",
-    "commands/protocol.js": "1207963d1d945cb29be1611339f25c251792767fa26f6a87b8a4640e6c933d56",
+    "commands/build-identity.js": "6c5c02ada0538f5888fb1bd245b7cb37eb36413e1e12a1e23f76667e840128c5",
+    "commands/command-admission.js": "5bf77d587aad6e8db8d5d8c21dbadfbdc1827cf3bbdea2cb1936cbe2ae840a89",
+    "commands/command-runner.js": "24dd958ac4f0c69893998b52f0b90f406d9bb4aec5d42960ebaa2211e02790a2",
+    "commands/control-schema.js": "ac347041ffc37b048c45cb35afd66d94c267adf0ba5c7c0e5558201cc186db4f",
+    "commands/control.js": "21ccb6354fa74473f1e8b3fdebb47b3844dfed847cf2d037b2b1da63803a9f59",
+    "commands/evidence-builder.js": "6e9da9a5ef1983a78ae50827a04425fb1b5c5a03ce8065805c9480e0a84c824b",
+    "commands/evidence-prepare.js": "b2f4e69a1cfdc8e5460f2d4ba29a654336a32a16717aa33c81f0cc65ff2aab45",
+    "commands/launch-context.js": "af01e0785b02690e2181dd9f08b98c25e873802f1a519779b64ff38557a6f122",
+    "commands/protocol.js": "e37e3e8c709e64f393a57281aae5491c77f4cd9bbd0b2b091ea4e2c5cc062456",
     "commands/record-command.js": "67f05958d5d8f2badb99a987946ae37411298acfd96f89ac1213a11ff81b0b21",
-    "commands/review-evidence.js": "c13e6884bb2e18fa0b04127e4dde9d60b6a5291265053d9e8e6c48eda4745c97",
-    "server.js": "f9f025c8a6744abe817fc55d6cf5c3491c196f05f62e3e3dd58cd7260c5b68b3",
-    "host.js": "0da1f6d51f19bb9dc9516bb41abcec3f6a15bcf043275bede83e9cfd12abc76a"
+    "commands/review-evidence.js": "9e438c304ae2c42674e834299d3a359c287574ec8f7af40d99dcbb75bd70dc12",
+    "server.js": "545b2529e817cc22d12ce1afcf71ad59302a0c88b0b875ac9608b78cf6882827",
+    "host.js": "bb4bdd3dd9688ccd16431241d1325a70e0a1e43dc0f8bca3f5f054509292b6e5"
   },
   "builtWith": {
-    "bbVersion": "0.50.1",
-    "pluginSdkVersion": "0.6.157"
+    "bbVersion": "0.51.0",
+    "pluginSdkVersion": "0.6.216"
   }
 }

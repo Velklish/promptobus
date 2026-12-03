@@ -26,9 +26,9 @@ export function abandon(rootOrHost, { task, address } = {}) {
     const own = ownership(home, id, ORCHESTRATOR, session);
     const meta = readTask(home, id);
     if (!own.allowed) {
-        fail(`${unprovenOwnerLine(home, meta, own)}: a participant is abandoned by the task mailbox owner. `
-            + `${host.busCommand(['abandon'])} records that the session is already dead and lets ${host.busCommand(['done'])} close the task — `
-            + `a foreign hand would cut off live work. ${ownerRoute(home, meta, own, host.busCommand(['abandon']))}`);
+        fail(`${unprovenOwnerLine(home, meta, own)}: a participant is abandoned by the task mailbox owner. ` +
+            `${host.busCommand(['abandon'])} records that the session is already dead and lets ${host.busCommand(['done'])} close the task — ` +
+            `a foreign hand would cut off live work. ${ownerRoute(home, meta, own, host.busCommand(['abandon']))}`);
     }
     if (meta.adapter?.bb) {
         fail(`task ${id} uses BB lifecycle; abandon cannot retire its participants`);
@@ -59,8 +59,8 @@ export function abandon(rootOrHost, { task, address } = {}) {
         }
         if (state !== 'dead') {
             if (address) {
-                fail(`participant ${addr}: its session state could not be read — ${whyUnknown(participant)}. `
-                    + `Nothing was abandoned. ${route}`);
+                fail(`participant ${addr}: its session state could not be read — ${whyUnknown(participant)}. ` +
+                    `Nothing was abandoned. ${route}`);
             }
             skipped.push(addr);
             continue;
@@ -89,8 +89,8 @@ export function abandon(rootOrHost, { task, address } = {}) {
             alive.push(addr);
     }
     if (alive.length) {
-        fail(`abandon refused live sessions: ${alive.join(', ')}. Nothing was written for them. `
-            + `Retired: ${retired.join(', ') || 'none'}. A live session is closed with ${host.busCommand(['stop'])} first.`);
+        fail(`abandon refused live sessions: ${alive.join(', ')}. Nothing was written for them. ` +
+            `Retired: ${retired.join(', ') || 'none'}. A live session is closed with ${host.busCommand(['stop'])} first.`);
     }
     if (!retired.length && address) {
         ok(`${address} was already abandoned or already has a Stop receipt — journal untouched`);

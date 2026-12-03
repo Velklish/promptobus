@@ -4,11 +4,11 @@ import { existsSync } from 'node:fs';
 import { APPROVER, GateError, PromptobusError, registryOf, roleEntry, WORKER } from '../dist/index.js';
 import { writeFileAtomic } from '../dist/fs/atomic.js';
 import { PIPELINE_INVALID, pipelineText } from '../dist/pipeline.js';
-import { adapterOf, driverByHarness, eligibleHarnessesForRole, liftDriver, roleHarnessRefusal, } from './drivers.js';
+import { adapterOf, driverByHarness, eligibleHarnessesForRole, liftDriver, roleHarnessRefusal } from './drivers.js';
 import { hostOf } from './host.js';
-import { bad, info, ok, warn, } from './util.js';
+import { bad, info, ok, warn } from './util.js';
 import { CATALOG_FILE, OVERLAY_SCHEMA_VERSION, ROUTED_ROLES, STRATEGIES, loadCatalog, readLayerFile, readLayers, rulesForRole, } from './model-routing/catalog.js';
-import { clearExhausted, readSnapshot, snapshotEntry, windowsExpiry, } from './model-routing/cache.js';
+import { clearExhausted, readSnapshot, snapshotEntry, windowsExpiry } from './model-routing/cache.js';
 import { preflight } from './model-routing/preflight.js';
 import { render } from './model-routing/render.js';
 import { readTelemetry, telemetryLine } from './model-routing/telemetry.js';
@@ -46,9 +46,9 @@ function known(tuples, field) {
 }
 function checkHarness(declared, harness) {
     if (harness && !declared.includes(harness)) {
-        throw new PromptobusError('harness-unknown', `--harness ${harness}: this workspace declares no such harness `
-            + `(declared: ${declared.join(', ') || 'none'}) — routing asks only the harnesses it declared, `
-            + 'and a tuple of an undeclared one is never in the snapshot to be chosen from');
+        throw new PromptobusError('harness-unknown', `--harness ${harness}: this workspace declares no such harness ` +
+            `(declared: ${declared.join(', ') || 'none'}) — routing asks only the harnesses it declared, ` +
+            'and a tuple of an undeclared one is never in the snapshot to be chosen from');
     }
 }
 /** Explicit constraints against the merged catalog and the workspace declaration, each value
@@ -56,16 +56,20 @@ function checkHarness(declared, harness) {
 function checkConstraints(policy, declared, { harness, model, effort }) {
     checkHarness(declared, harness);
     const tuples = policy.tuples ?? [];
-    const pairs = [['harness', harness], ['model', model], ['effort', effort]];
+    const pairs = [
+        ['harness', harness],
+        ['model', model],
+        ['effort', effort],
+    ];
     for (const [field, value] of pairs) {
         if (!value)
             continue;
         if (tuples.some((t) => (t[field] ?? null) === value))
             continue;
-        throw new PromptobusError('constraint-unknown', `--${field} ${value}: no tuple of the merged catalog names it `
-            + `(rated ${field}s: ${known(tuples, field).join(', ') || 'none'}). `
-            + 'An explicit value is a constraint on the resolver, never a wish — the command does not '
-            + 'replace it with a neighbour');
+        throw new PromptobusError('constraint-unknown', `--${field} ${value}: no tuple of the merged catalog names it ` +
+            `(rated ${field}s: ${known(tuples, field).join(', ') || 'none'}). ` +
+            'An explicit value is a constraint on the resolver, never a wish — the command does not ' +
+            'replace it with a neighbour');
     }
 }
 /** A lift whose `--model` no tuple names routes nothing, once the policy lists admit it.
@@ -88,33 +92,43 @@ async function unratedLift(host, policy, declared, eligible, constraints, { cata
     let entry = null;
     if ((flagRule || poolRule) && declared.includes(lifted)) {
         const snapshot = await preflight({
-            host, harnesses: [lifted], adapterFor, refresh, dryRun,
+            host,
+            harnesses: [lifted],
+            adapterFor,
+            refresh,
+            dryRun,
         });
         entry = snapshot.harnesses?.[lifted] ?? null;
         row = (entry?.models ?? []).find((m) => models.includes(m.model)) ?? null;
     }
     const pool = poolOf(entry, row?.model ?? model, lifted);
     const excluded = unratedExclusion({
-        harness: lifted, models, effort, flags: row?.flags ?? [], pool,
+        harness: lifted,
+        models,
+        effort,
+        flags: row?.flags ?? [],
+        pool,
     }, policy, catalogRole, step);
     if (excluded) {
         const hint = rules.allow.efforts && !effort ? ' An --effort the list names admits it.' : '';
-        throw new PromptobusError('candidates-empty', `--model ${model}: no tuple of the merged catalog rates it on ${lifted}, and the policy in force for ${step} `
-            + `refuses the lift — ${excluded.detail}.${hint} Nothing was written`);
+        throw new PromptobusError('candidates-empty', `--model ${model}: no tuple of the merged catalog rates it on ${lifted}, and the policy in force for ${step} ` +
+            `refuses the lift — ${excluded.detail}.${hint} Nothing was written`);
     }
     if (rules.deny.flags && !row) {
         const refresh = typeof host.busCommand === 'function' ? host.busCommand(['models', '--refresh']) : null;
-        warn(`--model ${model}: the availability snapshot lists no such model on ${lifted}, so its marks are unknown `
-            + `and deny.flags could not be checked${refresh ? ` — \`${refresh}\` asks the harness` : ''}`);
+        warn(`--model ${model}: the availability snapshot lists no such model on ${lifted}, so its marks are unknown ` +
+            `and deny.flags could not be checked${refresh ? ` — \`${refresh}\` asks the harness` : ''}`);
     }
-    if (poolRule && (pool ? rules.deny.pools?.includes(`${lifted}:${pool}`)
-        : rules.deny.pools?.some((name) => name.startsWith('cursor:')))) {
-        warn(`pool-denied-named: --model ${model} ${pool ? `uses ${lifted}:${pool}` : 'has no known Cursor pool'}; `
-            + 'the explicit model waives deny.pools for this lift');
+    if (poolRule &&
+        (pool
+            ? rules.deny.pools?.includes(`${lifted}:${pool}`)
+            : rules.deny.pools?.some((name) => name.startsWith('cursor:')))) {
+        warn(`pool-denied-named: --model ${model} ${pool ? `uses ${lifted}:${pool}` : 'has no known Cursor pool'}; ` +
+            'the explicit model waives deny.pools for this lift');
     }
-    warn(`--model ${model}: no tuple of the merged catalog rates it on ${lifted}, so strategy "${strategy}" routes nothing — `
-        + `the lift runs on ${lifted}${harness ? '' : ' (the default harness; --harness names another)'} with the id as typed, `
-        + 'and the harness binary accepts or refuses it');
+    warn(`--model ${model}: no tuple of the merged catalog rates it on ${lifted}, so strategy "${strategy}" routes nothing — ` +
+        `the lift runs on ${lifted}${harness ? '' : ' (the default harness; --harness names another)'} with the id as typed, ` +
+        'and the harness binary accepts or refuses it');
     return null;
 }
 /** The merged catalog, refusing on a layer it cannot read or a `schemaVersion` it does not know.
@@ -133,7 +147,7 @@ function routingLayerOf(error, host, catalogFile) {
             : 'routing policy';
     return { kind: layer?.kind ?? null, id: layer?.id ?? null, path, subject };
 }
-function mergedCatalog({ host, constraints, catalogFile, now }) {
+function mergedCatalog({ host, constraints, catalogFile, now, }) {
     try {
         return loadCatalog({ host, constraints, catalogFile, now });
     }
@@ -141,10 +155,9 @@ function mergedCatalog({ host, constraints, catalogFile, now }) {
         if (!(e instanceof GateError))
             throw e;
         const layer = routingLayerOf(e, host, catalogFile);
-        const validateCommand = typeof host.busCommand === 'function'
-            ? host.busCommand(['models', 'validate']) : null;
-        throw new PromptobusError(layer.kind === 'catalog' ? 'catalog-invalid' : 'overlay-invalid', `${layer.subject} cannot be used: ${e.message}`
-            + (validateCommand ? `. The whole picture is one command away: \`${validateCommand}\`` : ''));
+        const validateCommand = typeof host.busCommand === 'function' ? host.busCommand(['models', 'validate']) : null;
+        throw new PromptobusError(layer.kind === 'catalog' ? 'catalog-invalid' : 'overlay-invalid', `${layer.subject} cannot be used: ${e.message}` +
+            (validateCommand ? `. The whole picture is one command away: \`${validateCommand}\`` : ''));
     }
 }
 /** Everything a routed call needs, with the harnesses already asked, or `null` for an unrated lift. The
@@ -152,9 +165,9 @@ function mergedCatalog({ host, constraints, catalogFile, now }) {
 export async function routingContext(rootOrHost, { strategy, role = DEFAULT_ROLE, harness = null, model = null, effort = null, allowPayg = false, refresh = false, dryRun = false, recheckTimedExhaustion = false, strategySource = null, catalogFile = CATALOG_FILE, adapterFor = adapterOf, now = Date.now(), permitEmptyCandidates = false, liftUnrated = false, } = {}) {
     const host = hostOf(rootOrHost);
     if (!STRATEGIES.includes(strategy)) {
-        throw new PromptobusError('strategy-unknown', `--strategy: unknown value "${strategy ?? ''}" — allowed: ${STRATEGIES.join(', ')}. `
-            + '"auto" is not one of them: classifying a task into a strategy is the orchestrating '
-            + 'agent\'s decision, and the CLI is called with the concrete one');
+        throw new PromptobusError('strategy-unknown', `--strategy: unknown value "${strategy ?? ''}" — allowed: ${STRATEGIES.join(', ')}. ` +
+            '"auto" is not one of them: classifying a task into a strategy is the orchestrating ' +
+            "agent's decision, and the CLI is called with the concrete one");
     }
     const registry = registryOf(host);
     const entry = roleEntry(registry, role);
@@ -165,7 +178,10 @@ export async function routingContext(rootOrHost, { strategy, role = DEFAULT_ROLE
     const catalogRole = entry.catalogRole;
     const qualityFloor = host.pipeline?.().find((step) => step.name === role)?.qualityFloor ?? null;
     const constraints = {
-        harness: harness ?? null, model: model ?? null, effort: effort ?? null, allowPayg: allowPayg === true,
+        harness: harness ?? null,
+        model: model ?? null,
+        effort: effort ?? null,
+        allowPayg: allowPayg === true,
     };
     const declared = host.declaredTools();
     const eligible = eligibleHarnessesForRole(host, catalogRole);
@@ -173,7 +189,12 @@ export async function routingContext(rootOrHost, { strategy, role = DEFAULT_ROLE
     const rates = (t) => t.model === constraints.model && (!constraints.harness || t.harness === constraints.harness);
     if (liftUnrated && constraints.model && !(policy.tuples ?? []).some(rates)) {
         return unratedLift(host, policy, declared, eligible, constraints, {
-            catalogRole, step: role, strategy: strategy, adapterFor, refresh, dryRun,
+            catalogRole,
+            step: role,
+            strategy: strategy,
+            adapterFor,
+            refresh,
+            dryRun,
         });
     }
     checkConstraints(policy, declared, constraints);
@@ -185,15 +206,21 @@ export async function routingContext(rootOrHost, { strategy, role = DEFAULT_ROLE
     if (!eligible.length) {
         if (!permitEmptyCandidates) {
             throw new PromptobusError('candidates-empty', catalogRole === APPROVER && declared.length
-                ? `this workspace declares ${declared.join(', ')}, but none can lift an approver — `
-                    + 'routing asks only harnesses with approver lift, and the declared set leaves no tuple at all'
-                : `this workspace declares no harness (${host.toolsManifestRel()}), so there is nothing to route to: `
-                    + 'the catalog is filtered by the declaration, and an empty declaration leaves no tuple at all');
+                ? `this workspace declares ${declared.join(', ')}, but none can lift an approver — ` +
+                    'routing asks only harnesses with approver lift, and the declared set leaves no tuple at all'
+                : `this workspace declares no harness (${host.toolsManifestRel()}), so there is nothing to route to: ` +
+                    'the catalog is filtered by the declaration, and an empty declaration leaves no tuple at all');
         }
     }
     const rated = (h, m) => (policy.tuples ?? []).some((t) => t.harness === h && t.model === m);
     const snapshot = await preflight({
-        host, harnesses: eligible, adapterFor, refresh, dryRun, rated, recheckTimedExhaustion,
+        host,
+        harnesses: eligible,
+        adapterFor,
+        refresh,
+        dryRun,
+        rated,
+        recheckTimedExhaustion,
     });
     // The stored entry identifies when its window TTL expired for the warning.
     const stored = readSnapshot(host)?.harnesses ?? {};
@@ -202,8 +229,7 @@ export async function routingContext(rootOrHost, { strategy, role = DEFAULT_ROLE
         .map(([harness]) => [harness, windowsExpiry(stored[harness])])
         .filter(([, at]) => at !== null));
     const strategyCommands = typeof host.busCommand === 'function'
-        ? Object.fromEntries(['economy', 'balance']
-            .map((name) => [name, host.busCommand(['models', 'strategy', '--set', name])]))
+        ? Object.fromEntries(['economy', 'balance'].map((name) => [name, host.busCommand(['models', 'strategy', '--set', name])]))
         : {};
     return {
         host,
@@ -214,8 +240,17 @@ export async function routingContext(rootOrHost, { strategy, role = DEFAULT_ROLE
         strategyCommands,
         decide: (liveParticipants = []) => {
             const decision = resolve({
-                role: catalogRole, step: role, qualityFloor,
-                strategy: strategy, constraints, policy, snapshot, liveParticipants, strategyCommands, expiredWindows, now,
+                role: catalogRole,
+                step: role,
+                qualityFloor,
+                strategy: strategy,
+                constraints,
+                policy,
+                snapshot,
+                liveParticipants,
+                strategyCommands,
+                expiredWindows,
+                now,
             });
             // Only when the strategy was NOT named on the command line: a flag always wins, and the
             // absence of the field is what says the value came from the person.
@@ -230,16 +265,14 @@ export function noCandidate(decision) {
     // an overlay deny — never carries `constraint-mismatch`, and the codes let neighbours in.
     const { harness, model, effort } = decision.constraints;
     const named = harness || model || effort;
-    const selected = decision.candidates.filter((c) => (!harness || c.harness === harness)
-        && (!model || c.model === model)
-        && (!effort || c.effort === effort));
-    const down = selected.length > 0
-        && selected.every((c) => c.excluded?.code === 'harness-unavailable' || c.excluded?.code === 'harness-exhausted');
+    const selected = decision.candidates.filter((c) => (!harness || c.harness === harness) && (!model || c.model === model) && (!effort || c.effort === effort));
+    const down = selected.length > 0 &&
+        selected.every((c) => c.excluded?.code === 'harness-unavailable' || c.excluded?.code === 'harness-exhausted');
     const code = named && down ? 'constraint-unavailable' : 'candidates-empty';
     const tail = code === 'constraint-unavailable'
-        ? 'The named combination is rated, but the harness that runs it is unavailable or exhausted, and an '
-            + 'explicit value is never replaced by a neighbour. Drop the constraint to let the resolver choose, '
-            + 'or clear the exhaustion once the account is back.'
+        ? 'The named combination is rated, but the harness that runs it is unavailable or exhausted, and an ' +
+            'explicit value is never replaced by a neighbour. Drop the constraint to let the resolver choose, ' +
+            'or clear the exhaustion once the account is back.'
         : 'Nothing survived filtering. Nothing was written: no task, no worktree and no participant record.';
     return new PromptobusError(code, `${render(decision)}\n${tail}`);
 }
@@ -252,7 +285,10 @@ export function routingMetadata(decision, snapshot = null) {
         ? applicableWindows(entry, decision.chosen.model)
             .filter((w) => typeof w.usedPercent === 'number')
             .map((w) => ({
-            id: w.id, kind: w.kind, scope: w.scope ?? null, usedPercent: w.usedPercent,
+            id: w.id,
+            kind: w.kind,
+            scope: w.scope ?? null,
+            usedPercent: w.usedPercent,
         }))
         : [];
     const nearLimit = decision.warnings
@@ -297,7 +333,8 @@ export function liveTuples(taskMeta, { exclude = null, registry = null } = {}) {
         .filter((p) => !p.metadata?.dismissed)
         .filter((p) => typeof p.metadata?.model === 'string' && p.metadata.model)
         .map((p) => ({
-        harness: p.harness, model: p.metadata.model,
+        harness: p.harness,
+        model: p.metadata.model,
         role: registry ? roleEntry(registry, p.role).catalogRole : p.role,
     }));
 }
@@ -389,17 +426,17 @@ export function sayDecision(decision) {
 function clearCommand(host, harness) {
     const declared = host.declaredTools();
     if (!declared.includes(harness)) {
-        throw new PromptobusError('harness-unknown', `--clear-exhausted ${harness}: this workspace declares no such harness `
-            + `(declared: ${declared.join(', ') || 'none'})`);
+        throw new PromptobusError('harness-unknown', `--clear-exhausted ${harness}: this workspace declares no such harness ` +
+            `(declared: ${declared.join(', ') || 'none'})`);
     }
     const { cacheFile } = host.routingPaths();
     if (clearExhausted(host, harness)) {
         ok(`${harness}: the exhaustion mark is cleared — the harness counts as unknown until the next --refresh probes it again (${cacheFile})`);
         return 0;
     }
-    info(`${harness}: nothing to clear — the cache holds no exhaustion without a reset for it. `
-        + 'An exhaustion that names its reset expires by itself and this flag leaves it alone'
-        + `${existsSync(cacheFile) ? '' : `; there is no cache file yet (${cacheFile})`}`);
+    info(`${harness}: nothing to clear — the cache holds no exhaustion without a reset for it. ` +
+        'An exhaustion that names its reset expires by itself and this flag leaves it alone' +
+        `${existsSync(cacheFile) ? '' : `; there is no cache file yet (${cacheFile})`}`);
     return 0;
 }
 /** The bans in force, and who can lift each one. A deny rule is lifted in the layer that wrote it
@@ -417,7 +454,7 @@ function sayDenyRules(verdict) {
 // --- the strategy default ----------------------------------------------------
 /** The strategy a routed call will use, and where it came from: `--strategy`, then the merged
  * default, then `null` — the legacy path. Reading it costs the overlay files and nothing else. */
-export function effectiveStrategy(host, { strategy, catalogFile = CATALOG_FILE, now = Date.now() } = {}) {
+export function effectiveStrategy(host, { strategy, catalogFile = CATALOG_FILE, now = Date.now(), } = {}) {
     if (strategy !== undefined && strategy !== null)
         return { strategy, source: 'flag' };
     let merged;
@@ -427,10 +464,9 @@ export function effectiveStrategy(host, { strategy, catalogFile = CATALOG_FILE, 
     catch (e) {
         if (e instanceof GateError) {
             const layer = routingLayerOf(e, host, catalogFile);
-            const validateCommand = typeof host.busCommand === 'function'
-                ? host.busCommand(['models', 'validate']) : null;
-            warn(`${layer.subject} could not be used while reading the strategy default: ${e.message}`
-                + (validateCommand ? `. Run \`${validateCommand}\` to inspect the routing stack` : ''));
+            const validateCommand = typeof host.busCommand === 'function' ? host.busCommand(['models', 'validate']) : null;
+            warn(`${layer.subject} could not be used while reading the strategy default: ${e.message}` +
+                (validateCommand ? `. Run \`${validateCommand}\` to inspect the routing stack` : ''));
             return null;
         }
         throw e;
@@ -447,19 +483,17 @@ function writableLayer(host) {
     if (writable)
         return writable;
     throw new PromptobusError('overlay-invalid', declared.length
-        ? `this host declares routing layers (${declared.map((l) => l.id).join(', ')}) and none of them is writable, `
-            + 'so there is nowhere to keep a strategy default. Exactly one layer must be marked writable'
-        : 'this host declares no routing overlay at all, so there is nowhere to keep a strategy default. '
-            + 'A host that means the tool to write one declares a layer and marks it writable');
+        ? `this host declares routing layers (${declared.map((l) => l.id).join(', ')}) and none of them is writable, ` +
+            'so there is nowhere to keep a strategy default. Exactly one layer must be marked writable'
+        : 'this host declares no routing overlay at all, so there is nowhere to keep a strategy default. ' +
+            'A host that means the tool to write one declares a layer and marks it writable');
 }
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 /** Read a writable overlay without turning a non-object JSON value into an object of junk keys. */
 function writableDocument(layer) {
     const file = readLayerFile(layer.path);
     if (file.present && !isObject(file.data)) {
-        const found = Array.isArray(file.data) ? 'an array'
-            : file.data === null ? 'null'
-                : `a ${typeof file.data}`;
+        const found = Array.isArray(file.data) ? 'an array' : file.data === null ? 'null' : `a ${typeof file.data}`;
         throw new GateError(`routing layer ${layer.path} is not a JSON object: found ${found}`);
     }
     return (file.data ?? { schemaVersion: OVERLAY_SCHEMA_VERSION });
@@ -474,8 +508,8 @@ function strategyCommand(host, { set: setTo, clear, catalogFile, now }) {
         if (current)
             info(`strategy default: ${current} · set by overlay "${from}"`);
         else {
-            info('strategy default: none — `spawn` and `review` without --strategy route nothing and take '
-                + `today\'s path. \`${host.busCommand(['models', 'strategy', '--set', '<name>'])}\` records one`);
+            info('strategy default: none — `spawn` and `review` without --strategy route nothing and take ' +
+                `today\'s path. \`${host.busCommand(['models', 'strategy', '--set', '<name>'])}\` records one`);
         }
         sayAccountAnswers(host, merged);
         return 0;
@@ -484,23 +518,24 @@ function strategyCommand(host, { set: setTo, clear, catalogFile, now }) {
         throw new GateError('models strategy: --set and --clear ask for opposite things; pass one');
     }
     if (setTo && !STRATEGIES.includes(setTo)) {
-        throw new PromptobusError('strategy-unknown', `models strategy --set: unknown value "${setTo}" — allowed: ${STRATEGIES.join(', ')}. `
-            + '"auto" is not one of them: classifying a task into a strategy is the orchestrating agent\'s '
-            + 'decision, and the recorded default is the concrete one');
+        throw new PromptobusError('strategy-unknown', `models strategy --set: unknown value "${setTo}" — allowed: ${STRATEGIES.join(', ')}. ` +
+            '"auto" is not one of them: classifying a task into a strategy is the orchestrating agent\'s ' +
+            'decision, and the recorded default is the concrete one');
     }
     const layer = writableLayer(host);
     const doc = writableDocument(layer);
     // Nothing to clear is not a write: creating a file to record the absence of a key would leave
     // an overlay that says nothing, and `--clear` twice would look like it did something.
     if (clear && doc.defaults?.strategy === undefined) {
-        info(`no strategy default is set in overlay "${layer.id}" (${layer.path}) — nothing to clear`
-            + `${current ? `. The effective default of ${current} comes from overlay "${from}"` : ''}`);
+        info(`no strategy default is set in overlay "${layer.id}" (${layer.path}) — nothing to clear` +
+            `${current ? `. The effective default of ${current} comes from overlay "${from}"` : ''}`);
         return 0;
     }
     // The whole stack is read BEFORE anything is written: a broken layer above the writable one must
     // refuse while the file on disk is still the person's. It also catches a mis-marked writable layer.
     const declared = host.routingPaths?.()?.overlays ?? [];
-    const above = declared.slice(declared.findIndex((l) => l.id === layer.id) + 1)
+    const above = declared
+        .slice(declared.findIndex((l) => l.id === layer.id) + 1)
         .filter((l) => readLayerFile(l.path).data?.defaults?.strategy !== undefined);
     const defaults = { ...(doc.defaults ?? {}) };
     if (setTo)
@@ -517,8 +552,8 @@ function strategyCommand(host, { set: setTo, clear, catalogFile, now }) {
     else
         ok(`strategy default set to ${setTo} in overlay "${layer.id}" (${layer.path})`);
     if (above.length && setTo) {
-        warn(`what was just written is shadowed: overlay "${above[above.length - 1].id}" sits above `
-            + `"${layer.id}" and names a strategy default of its own, so that one is what takes effect`);
+        warn(`what was just written is shadowed: overlay "${above[above.length - 1].id}" sits above ` +
+            `"${layer.id}" and names a strategy default of its own, so that one is what takes effect`);
     }
     return 0;
 }
@@ -530,17 +565,17 @@ function sayAccountAnswers(host, merged) {
     const answers = merged.policy?.account ?? {};
     const named = Object.entries(answers).filter(([, block]) => block?.plan);
     for (const [harness, block] of named) {
-        info(`account.${harness}.plan: "${block.plan}" · from overlay `
-            + `"${merged.sources?.account?.[`${harness}.plan`] ?? 'unknown'}" · a person's answer, displayed and scored by nothing`);
+        info(`account.${harness}.plan: "${block.plan}" · from overlay ` +
+            `"${merged.sources?.account?.[`${harness}.plan`] ?? 'unknown'}" · a person's answer, displayed and scored by nothing`);
     }
     if (!user)
         return;
     const missing = host.declaredTools().filter((h) => !answers[h]?.plan);
     if (!missing.length)
         return;
-    info(`no plan name recorded for ${missing.join(', ')}. No command writes it: add `
-        + `\`"account": { "<harness>": { "plan": "<name>" } }\` to ${user.path} (layer "${user.id}") `
-        + 'if you want it displayed. It is display only and enters no score');
+    info(`no plan name recorded for ${missing.join(', ')}. No command writes it: add ` +
+        `\`"account": { "<harness>": { "plan": "<name>" } }\` to ${user.path} (layer "${user.id}") ` +
+        'if you want it displayed. It is display only and enters no score');
 }
 /** The alias dictionaries of the declared harnesses, through the registry and never by importing a
  * driver. A driver publishing no aliases contributes nothing, which is the honest answer. */
@@ -570,8 +605,8 @@ function userLayer(host) {
     if (layer)
         return layer;
     throw new PromptobusError('overlay-invalid', declared.length
-        ? `this host declares routing layers (${declared.map((l) => l.id).join(', ')}) and none of them `
-            + 'is the account-scoped "user" layer, which is the only file calibrate may write'
+        ? `this host declares routing layers (${declared.map((l) => l.id).join(', ')}) and none of them ` +
+            'is the account-scoped "user" layer, which is the only file calibrate may write'
         : 'this host declares no routing overlay at all, so there is nowhere to write calibrated ratings');
 }
 /** The proposed tuple/rating pairs named by the layers above `user`, with the highest writer kept. */
@@ -616,8 +651,8 @@ async function calibrateCommand(host, { json, write, yes, catalogFile, now, outp
     // `--yes` is the record of an agreement to a WRITE. On its own it agrees to nothing, and
     // ignoring it would let `calibrate --yes` read as "applied" in a script that lost `--write`.
     if (yes && !write) {
-        throw new GateError('models calibrate: --yes records agreement to a write and there is no write to '
-            + 'agree to. Pass --write with it, or drop it — without --write the command only prints');
+        throw new GateError('models calibrate: --yes records agreement to a write and there is no write to ' +
+            'agree to. Pass --write with it, or drop it — without --write the command only prints');
     }
     // The SHIPPED catalog and the merged stack, separately: comparing against the merged one would
     // make a person's own override the base of the next comparison and walk the rating (ADR-005).
@@ -640,16 +675,15 @@ async function calibrateCommand(host, { json, write, yes, catalogFile, now, outp
         emit(output, renderCalibration(report));
     }
     if (write && !yes && !stdin?.isTTY) {
-        throw new GateError('models calibrate --write: stdin is not a terminal, so there is nobody to ask. '
-            + 'Pass --yes to record that the person already agreed to exactly these lines, '
-            + 'or run the command in a terminal');
+        throw new GateError('models calibrate --write: stdin is not a terminal, so there is nobody to ask. ' +
+            'Pass --yes to record that the person already agreed to exactly these lines, ' +
+            'or run the command in a terminal');
     }
     let agreed = !write || Boolean(yes);
     if (write && !yes && moved) {
         // The prompt goes to stderr (`defaultAsk`), so it never lands in the
         // document `--json` puts on stdout.
-        const answer = await ask(`merge ${moved} rating override(s) `
-            + `into overlay "${layer.id}" (${layer.path})? [y/N] `);
+        const answer = await ask(`merge ${moved} rating override(s) ` + `into overlay "${layer.id}" (${layer.path})? [y/N] `);
         agreed = /^y(es)?$/i.test(String(answer ?? '').trim());
     }
     // Read, merge, write — and only `ratings`. The merge is per tuple and per rating, so a tuple a
@@ -669,14 +703,13 @@ async function calibrateCommand(host, { json, write, yes, catalogFile, now, outp
     }
     if (applied && shadowedBy.length) {
         const declared = host.routingPaths?.()?.overlays ?? [];
-        const highest = shadowedBy.reduce((current, item) => (declared.findIndex((layerItem) => layerItem.id === item.layer)
-            > declared.findIndex((layerItem) => layerItem.id === current.layer)
-            ? item : current), shadowedBy[0]).layer;
-        const pairs = shadowedBy
-            .map(({ tuple, ratings }) => `"${tuple}" (${ratings.join(', ')})`)
-            .join(', ');
-        warn(`what was just written is shadowed: overlay "${highest}" sits above `
-            + `"${layer.id}" and names ratings for ${pairs}, so those values are what take effect`);
+        const highest = shadowedBy.reduce((current, item) => declared.findIndex((layerItem) => layerItem.id === item.layer) >
+            declared.findIndex((layerItem) => layerItem.id === current.layer)
+            ? item
+            : current, shadowedBy[0]).layer;
+        const pairs = shadowedBy.map(({ tuple, ratings }) => `"${tuple}" (${ratings.join(', ')})`).join(', ');
+        warn(`what was just written is shadowed: overlay "${highest}" sits above ` +
+            `"${layer.id}" and names ratings for ${pairs}, so those values are what take effect`);
     }
     // One document on stdout under `--json` and nothing else: `ok` and `info` go to the console, so
     // a machine reading stdout would get the document with a sentence glued to its end.
@@ -685,9 +718,7 @@ async function calibrateCommand(host, { json, write, yes, catalogFile, now, outp
             ...report,
             file,
             skipped,
-            write: write
-                ? { layer: layer.id, path: layer.path, tuples: moved, applied, shadowedBy }
-                : null,
+            write: write ? { layer: layer.id, path: layer.path, tuples: moved, applied, shadowedBy } : null,
         }, null, 2));
         return 0;
     }
@@ -704,8 +735,8 @@ async function calibrateCommand(host, { json, write, yes, catalogFile, now, outp
         info('nothing written');
         return 0;
     }
-    ok(`merged ${moved} rating override(s) into overlay `
-        + `"${layer.id}" (${layer.path}); every other key of that file is unchanged`);
+    ok(`merged ${moved} rating override(s) into overlay ` +
+        `"${layer.id}" (${layer.path}); every other key of that file is unchanged`);
     return 0;
 }
 /** `models validate`: the catalog and every overlay, with the layers named. */
@@ -722,8 +753,8 @@ function validateCommand(host, { catalogFile, now }) {
     for (const w of verdict.warnings)
         warn(`${w.code}${w.layer ? ` · ${w.layer}` : ''}: ${w.message}`);
     if (verdict.ok) {
-        ok(`the catalog and ${verdict.layers.length - 1} overlay layer(s) hold`
-            + `${verdict.warnings.length ? ` · ${verdict.warnings.length} warning(s)` : ''}`);
+        ok(`the catalog and ${verdict.layers.length - 1} overlay layer(s) hold` +
+            `${verdict.warnings.length ? ` · ${verdict.warnings.length} warning(s)` : ''}`);
         return 0;
     }
     for (const e of verdict.errors) {
@@ -732,8 +763,10 @@ function validateCommand(host, { catalogFile, now }) {
     // The refusal carries the code of the FIRST finding, already printed above it: this is the
     // command that validates, so this is where `catalog-invalid` and `overlay-invalid` are raised.
     const piped = verdict.errors.filter((e) => e.code === PIPELINE_INVALID).length;
-    const what = piped === verdict.errors.length ? 'the pipeline declaration does not hold'
-        : piped ? 'the routing catalog stack and the pipeline declaration do not hold'
+    const what = piped === verdict.errors.length
+        ? 'the pipeline declaration does not hold'
+        : piped
+            ? 'the routing catalog stack and the pipeline declaration do not hold'
             : 'the routing catalog stack does not hold';
     throw new PromptobusError(verdict.errors[0].code, `${what}: ${verdict.errors.length} finding(s) above`);
 }
@@ -758,12 +791,18 @@ export function availabilityOf(snapshot, policy = null) {
             const source = policy.sources?.account?.[`${harness}.plan`];
             row.plan = account.plan
                 ? { name: account.plan, source: `overlay:${source}` }
-                : e.tier ? { name: e.tier.name, source: e.tier.source } : null;
-            row.capacity = Object.fromEntries(['session', 'weekly', 'monthly'].map((kind) => [kind, {
+                : e.tier
+                    ? { name: e.tier.name, source: e.tier.source }
+                    : null;
+            row.capacity = Object.fromEntries(['session', 'weekly', 'monthly'].map((kind) => [
+                kind,
+                {
                     value: account.capacity?.[kind] ?? 1,
                     source: account.capacity?.[kind] === undefined
-                        ? 'default' : `overlay:${policy.sources?.account?.[`${harness}.capacity.${kind}`]}`,
-                }]));
+                        ? 'default'
+                        : `overlay:${policy.sources?.account?.[`${harness}.capacity.${kind}`]}`,
+                },
+            ]));
         }
         if ('spendControlReached' in e)
             row.spendControlReached = e.spendControlReached;
@@ -809,22 +848,33 @@ ask = defaultAsk, stdin = process.stdin, catalogFile = CATALOG_FILE, adapterFor 
         return validateCommand(host, { catalogFile, now });
     if (subcommand === 'calibrate') {
         return calibrateCommand(host, {
-            json, write, yes, catalogFile, now, output, ask, stdin,
+            json,
+            write,
+            yes,
+            catalogFile,
+            now,
+            output,
+            ask,
+            stdin,
         });
     }
     if (subcommand === 'strategy') {
         return strategyCommand(host, {
-            set: setStrategy, clear: clearStrategy, catalogFile, now,
+            set: setStrategy,
+            clear: clearStrategy,
+            catalogFile,
+            now,
         });
     }
     if (subcommand) {
-        throw new GateError(`models: unknown subcommand "${subcommand}" — `
-            + 'the three are "validate", "strategy" and "calibrate"');
+        throw new GateError(`models: unknown subcommand "${subcommand}" — ` + 'the three are "validate", "strategy" and "calibrate"');
     }
     // `models` answers what the resolver would pick right now, so it reads the same default `spawn`
     // and `review` do. Below a recorded default sits `balanced`, not nothing.
-    const wanted = effectiveStrategy(host, { strategy, catalogFile, now })
-        ?? { strategy: DEFAULT_STRATEGY, source: null };
+    const wanted = effectiveStrategy(host, { strategy, catalogFile, now }) ?? {
+        strategy: DEFAULT_STRATEGY,
+        source: null,
+    };
     const ctx = await routingContext(host, {
         strategy: wanted.strategy,
         strategySource: wanted.source === 'flag' ? null : wanted.source,

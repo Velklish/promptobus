@@ -1,6 +1,6 @@
 // Validation of a v1 record.
 // [reference/04-protocol.md#validation-of-a-v1-record](../../docs/reference/04-protocol.md#validation-of-a-v1-record)
-import { ERROR_CODES, PromptobusError } from './errors.js';
+import { PromptobusError } from './errors.js';
 import { BLOB_PATH_RE, FILENAME_RE, HARNESS_RE, MESSAGE_PROTOCOL_VERSION, MESSAGE_TYPES_V1, PARTICIPANT_ID_RE, RECORD_ID_RE, ROLE_RE, SCHEMA_VERSION, SHA256_RE, TASK_ID_RE, TIMESTAMP_RE, } from './model.js';
 const OK = { ok: true, code: null, at: '', note: '', extra: [] };
 function bad(at, note, code = 'schema-invalid', extra = []) {
@@ -34,13 +34,51 @@ function version(value, at, expected) {
 // Five required and six optional: a contract extension must not make a
 // record written before it unreadable — those sit in live task journals.
 const CAPABILITY_KEYS = [
-    'spawn', 'attach', 'activation', 'inspect', 'stop',
-    'denyTools', 'mcpDenyTools', 'systemPrompt', 'sessionList', 'enter', 'approverLift',
+    'spawn',
+    'attach',
+    'activation',
+    'inspect',
+    'stop',
+    'denyTools',
+    'mcpDenyTools',
+    'systemPrompt',
+    'sessionList',
+    'enter',
+    'approverLift',
 ];
-const CAPABILITY_OPTIONAL = ['denyTools', 'mcpDenyTools', 'systemPrompt', 'sessionList', 'enter', 'approverLift'];
+const CAPABILITY_OPTIONAL = [
+    'denyTools',
+    'mcpDenyTools',
+    'systemPrompt',
+    'sessionList',
+    'enter',
+    'approverLift',
+];
 const PARTICIPANT_KEYS = ['id', 'role', 'harness', 'mode', 'sessionRef', 'capabilities', 'metadata'];
-const TASK_KEYS = ['schemaVersion', 'id', 'title', 'status', 'parent', 'owner', 'created', 'updated', 'participants', 'adapter'];
-const MESSAGE_KEYS = ['protocolVersion', 'id', 'task', 'originTask', 'sender', 'recipients', 'type', 'body', 'artifact', 'ts'];
+const TASK_KEYS = [
+    'schemaVersion',
+    'id',
+    'title',
+    'status',
+    'parent',
+    'owner',
+    'created',
+    'updated',
+    'participants',
+    'adapter',
+];
+const MESSAGE_KEYS = [
+    'protocolVersion',
+    'id',
+    'task',
+    'originTask',
+    'sender',
+    'recipients',
+    'type',
+    'body',
+    'artifact',
+    'ts',
+];
 const ARTIFACT_KEYS = ['schemaVersion', 'id', 'sha256', 'filename', 'size', 'blob'];
 function capabilities(value, at) {
     if (value === null)
@@ -147,8 +185,7 @@ function task(value) {
             return p;
     }
     if (Object.hasOwn(value, 'parent')) {
-        const teamlead = value.participants.findIndex((p) => p.role === 'teamlead'
-            || (typeof p.metadata.address === 'string' && p.metadata.address.startsWith('teamlead:')));
+        const teamlead = value.participants.findIndex((p) => p.role === 'teamlead' || (typeof p.metadata.address === 'string' && p.metadata.address.startsWith('teamlead:')));
         if (teamlead !== -1)
             return bad(`participants[${teamlead}]`, 'a child task cannot carry a teamlead participant');
     }
@@ -271,4 +308,3 @@ export function requireValid(model, value, context = {}) {
         return;
     throw new PromptobusError(verdict.code ?? 'schema-invalid', `${model}${verdict.at ? `.${verdict.at}` : ''}: ${verdict.note}`, { ...context, model, at: verdict.at });
 }
-export { ERROR_CODES };

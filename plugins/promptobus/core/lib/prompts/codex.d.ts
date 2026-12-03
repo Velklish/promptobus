@@ -1,6 +1,6 @@
 export declare const codexPrompts: {
     workerOrchestrator: string;
-    rootPreamble: ({ task, root }: {
+    rootPreamble: ({ task, root, }: {
         task: string;
         root: string;
     }) => string;

@@ -25,9 +25,12 @@ function bootstrapOf(value) {
 if (!parentPort)
     throw new Error('The task warden entry requires its private worker channel');
 const port = parentPort, context = bootstrapOf(workerData);
-bindHarnessHomes({ harnessStateHome: harness => context.homes[harness] ?? null });
-bindHarnessBins({ resolveToolBin: tool => context.bins[tool] ? { ok: true, bin: context.bins[tool] }
-        : { ok: false, reason: `Shared poll context has no binary for ${tool}` } });
+bindHarnessHomes({ harnessStateHome: (harness) => context.homes[harness] ?? null });
+bindHarnessBins({
+    resolveToolBin: (tool) => context.bins[tool]
+        ? { ok: true, bin: context.bins[tool] }
+        : { ok: false, reason: `Shared poll context has no binary for ${tool}` },
+});
 bindPollEnvironment(process.env);
 const loops = new Map();
 const formatting = new Map();
@@ -70,22 +73,34 @@ port.on('message', (message) => {
     }
     else if (message.kind === 'start') {
         if (loops.has(message.task)) {
-            send({ kind: 'failed', task: message.task, generation: message.generation, error: 'The previous task warden has not settled' });
+            send({
+                kind: 'failed',
+                task: message.task,
+                generation: message.generation,
+                error: 'The previous task warden has not settled',
+            });
             return;
         }
         const controller = new AbortController(), before = readWardenGeneration(context.home, message.task);
         forgetSessions();
-        const promise = runTaskWarden({ home: context.home, task: message.task, host: { version: context.version, formatStalls }, session: null, signal: controller.signal });
+        const promise = runTaskWarden({
+            home: context.home,
+            task: message.task,
+            host: { version: context.version, formatStalls },
+            session: null,
+            signal: controller.signal,
+        });
         const entry = { generation: message.generation, controller, promise };
         loops.set(message.task, entry);
-        if (readWardenGeneration(context.home, message.task) > before && readWardenMark(context.home, message.task)?.pid === process.pid) {
+        if (readWardenGeneration(context.home, message.task) > before &&
+            readWardenMark(context.home, message.task)?.pid === process.pid) {
             send({ kind: 'started', task: message.task, generation: message.generation });
         }
-        void promise.then(result => {
+        void promise.then((result) => {
             if (loops.get(message.task) === entry)
                 loops.delete(message.task);
             send({ kind: 'settled', task: message.task, generation: message.generation, result });
-        }, error => {
+        }, (error) => {
             if (loops.get(message.task) === entry)
                 loops.delete(message.task);
             send({ kind: 'failed', task: message.task, generation: message.generation, error: failureMessage(error) });
@@ -94,7 +109,7 @@ port.on('message', (message) => {
     else if (message.kind === 'close') {
         for (const entry of loops.values())
             entry.controller.abort();
-        void Promise.allSettled([...loops.values()].map(entry => entry.promise)).then(() => port.close());
+        void Promise.allSettled([...loops.values()].map((entry) => entry.promise)).then(() => port.close());
     }
 });
 port.once('close', () => {

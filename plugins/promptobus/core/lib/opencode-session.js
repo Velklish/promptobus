@@ -6,7 +6,9 @@ import { processIdentity, processState } from './service-state.js';
 // Per-participant `opencode serve` holder: raw HTTP with basic auth (05-drivers).
 /** A holder password — 43 base62 chars, the shape the binary prints itself. */
 export function holderPassword(random = randomBytes) {
-    const raw = random(32).toString('base64').replace(/[^A-Za-z0-9]/g, 'x');
+    const raw = random(32)
+        .toString('base64')
+        .replace(/[^A-Za-z0-9]/g, 'x');
     return (raw + 'x'.repeat(43)).slice(0, 43);
 }
 /** The listening port off the holder log line, case-insensitive — the binary owns the words. */
@@ -55,10 +57,14 @@ export async function waitReady(url, password, { timeoutMs = 30_000, stepMs = 25
             if (res.status === 200)
                 return true;
         }
-        catch { /* not up yet */ }
+        catch {
+            /* not up yet */
+        }
         if (Date.now() >= edge)
             return false;
-        await new Promise((r) => { setTimeout(r, stepMs); });
+        await new Promise((r) => {
+            setTimeout(r, stepMs);
+        });
     }
 }
 const ownedHolders = new Map();
@@ -74,7 +80,9 @@ export function startHolder(bin, argv, { cwd, env, log }) {
             try {
                 closeSync(out);
             }
-            catch { /* nothing to close */ }
+            catch {
+                /* nothing to close */
+            }
         }
         throw error;
     }
@@ -82,7 +90,9 @@ export function startHolder(bin, argv, { cwd, env, log }) {
         try {
             closeSync(out);
         }
-        catch { /* the child holds its own copy */ }
+        catch {
+            /* the child holds its own copy */
+        }
     }
     child.unref();
     child.once('spawn', () => {
@@ -93,7 +103,7 @@ export function startHolder(bin, argv, { cwd, env, log }) {
     return child;
 }
 /** Stop an owned holder and confirm exit within the existing cleanup budget. */
-export async function reapHolder(pid, { graceMs = 5000, stepMs = 100, identity = ownedHolders.get(pid) } = {}) {
+export async function reapHolder(pid, { graceMs = 5000, stepMs = 100, identity = ownedHolders.get(pid), perform = (action) => action(), } = {}) {
     if (!Number.isInteger(pid) || pid <= 0)
         throw new Error('OpenCode holder pid is missing; cleanup is unknown');
     if (!pidAlive(pid))
@@ -101,7 +111,7 @@ export async function reapHolder(pid, { graceMs = 5000, stepMs = 100, identity =
     if (!identity || identity.pid !== pid)
         throw new Error(`OpenCode holder ${pid} has no owned process birth identity; cleanup is unknown`);
     const state = () => processState(identity);
-    const signal = (name) => {
+    const signal = (name) => perform(() => {
         const current = state();
         if (current === 'dead')
             return;
@@ -117,17 +127,21 @@ export async function reapHolder(pid, { graceMs = 5000, stepMs = 100, identity =
                 throw new Error(`OpenCode holder ${pid} process identity changed before ${name}`);
             process.kill(pid, name);
         }
-    };
+    });
     const edge = Date.now() + graceMs;
     signal('SIGTERM');
     const termEdge = edge - Math.min(stepMs, graceMs / 2);
     while (state() === 'alive' && Date.now() < termEdge) {
-        await new Promise((r) => { setTimeout(r, Math.min(stepMs, Math.max(1, termEdge - Date.now()))); });
+        await new Promise((r) => {
+            setTimeout(r, Math.min(stepMs, Math.max(1, termEdge - Date.now())));
+        });
     }
     if (state() !== 'dead')
         signal('SIGKILL');
     while (state() === 'alive' && Date.now() < edge) {
-        await new Promise((r) => { setTimeout(r, Math.min(stepMs, Math.max(1, edge - Date.now()))); });
+        await new Promise((r) => {
+            setTimeout(r, Math.min(stepMs, Math.max(1, edge - Date.now())));
+        });
     }
     if (state() !== 'dead')
         throw new Error(`OpenCode holder ${pid} exit is unconfirmed; cleanup is unknown`);
@@ -145,6 +159,27 @@ export function pidAlive(pid) {
     }
 }
 export const createSession = (url, password, title, fetchFn = call) => fetchFn(url, password, 'POST', '/api/session', { title });
+export const listMcpServers = (url, password, fetchFn = call) => fetchFn(url, password, 'GET', '/api/mcp');
+export async function holderOffersModelVariant(url, password, expected) {
+    const { status, data } = await call(url, password, 'GET', '/api/model');
+    const models = data?.data;
+    return (status === 200 &&
+        Array.isArray(models) &&
+        models.some((model) => model?.providerID === expected.providerID &&
+            model.id === expected.id &&
+            Array.isArray(model.variants) &&
+            model.variants.some((variant) => variant?.id === expected.variant)));
+}
+export const selectSessionModel = (url, password, sessionId, model) => call(url, password, 'POST', `/api/session/${sessionId}/model`, { model });
+export async function sessionHasModel(url, password, sessionId, expected) {
+    const { status, data } = await call(url, password, 'GET', `/api/session/${sessionId}`);
+    const session = data?.data;
+    return (status === 200 &&
+        session?.id === sessionId &&
+        session.model?.providerID === expected.providerID &&
+        session.model.id === expected.id &&
+        session.model.variant === expected.variant);
+}
 export const sendPrompt = (url, password, sessionId, text, fetchFn = call) => fetchFn(url, password, 'POST', `/api/session/${sessionId}/prompt`, { text });
 export const listPermissions = (url, password, sessionId, fetchFn = call) => fetchFn(url, password, 'GET', `/api/session/${sessionId}/permission`);
 // `once` answers this ask and does not save a rule. The route is session.permission.reply.
@@ -160,12 +195,22 @@ export function parsePermissionList(value) {
         return null;
     return asks;
 }
-export const readMessages = (url, password, sessionId, limit = 5, fetchFn = call) => fetchFn(url, password, 'GET', `/api/session/${sessionId}/message?limit=${limit}`);
+export const readMessages = (url, password, sessionId, limit = 5, fetchFn = call, cursor) => fetchFn(url, password, 'GET', `/api/session/${sessionId}/message?limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+export const readShellOutput = (url, password, id, cursor) => call(url, password, 'GET', `/api/shell/${encodeURIComponent(id)}/output?cursor=${cursor}&limit=65536`, undefined, 1500);
+export const readShellProgress = (url, password, signal) => fetch(`${url}/api/event?types=session.tool.progress`, {
+    headers: { Authorization: authHeader(password) },
+    signal,
+});
 export const deleteSession = (url, password, sessionId, fetchFn = call) => fetchFn(url, password, 'DELETE', `/api/session/${sessionId}`);
+export const interruptSession = (url, password, sessionId) => call(url, password, 'POST', `/api/session/${encodeURIComponent(sessionId)}/interrupt?resume=false`);
 /** The trailing idle outcome of a message list, newest first, or null while the turn runs. */
 export function idleOutcome(value) {
     const messages = value;
-    const items = Array.isArray(messages?.data) ? messages.data : (Array.isArray(messages) ? messages : []);
+    const items = Array.isArray(messages?.data)
+        ? messages.data
+        : Array.isArray(messages)
+            ? messages
+            : [];
     if (!items.length)
         return null;
     const last = items[0];

@@ -168,7 +168,7 @@ export declare function identityLabel(home: string, task: string, addr: string, 
  * to the former one, including the dismissed-from-watch mark.
  */
 export declare function upsertParticipant(home: string, id: string, participant: ParticipantV1): TaskV1;
-export declare function changePeerLink(home: string, aId: string, bId: string, { session, unlink, write }?: {
+export declare function changePeerLink(home: string, aId: string, bId: string, { session, unlink, write, }?: {
     session?: string | null;
     unlink?: boolean;
     write?: typeof writeTask;
@@ -201,9 +201,12 @@ export declare function watchParticipant(home: string, id: string, address: stri
  * this diff was never taken from. The path list is always replaced too: otherwise a
  * clean re-review would keep reporting the prior dirty paths.
  */
-export declare function stampSnapshot(home: string, id: string, address: string, { at, head, clean, modifiedTracked }: {
+export declare function stampSnapshot(home: string, id: string, address: string, { at, head, base, diffSha256, diffPath, clean, modifiedTracked, }: {
     at: string;
     head?: string | null;
+    base?: string | null;
+    diffSha256?: string | null;
+    diffPath?: string | null;
     clean: boolean;
     modifiedTracked: string[];
 }): {
@@ -218,7 +221,7 @@ export declare function titleFromLines(meta: {
         metadata: Record<string, unknown>;
     }[];
 } | null | undefined, registry?: RoleRegistry): string | null;
-export declare function retitleTask(home: string, id: string, { title, fromLines, explicit, restamp, session, }?: RetitleOptions, registry?: RoleRegistry): string | null;
+export declare function retitleTask(home: string, id: string, { title, fromLines, explicit, restamp, session }?: RetitleOptions, registry?: RoleRegistry): string | null;
 export declare function taskOwner(home: string, id: string): string | null;
 /**
  * Two answers about the `orchestrator` mailbox, and they are not each other's negation:
@@ -290,7 +293,7 @@ export declare function participantSlots(home: string, id: string): (p: Particip
 export declare function mailboxAddress(home: string, id: string, role: string, session: string | null): string | null;
 /** Whom a participant may write: per participant reached, its addresses with the types the routing
  * policy allows and their tasks. `seats` state a lift's tasks and records before they are written. */
-export declare function contactsOf(home: string, id: string, addr: string, { registry, seats }?: {
+export declare function contactsOf(home: string, id: string, addr: string, { registry, seats, }?: {
     registry?: RoleRegistry;
     seats?: {
         meta: ContactTask;
@@ -324,7 +327,7 @@ export declare function strictTaskFacts(home: string, id: string, options?: Head
     task: TaskV1;
     messages: MessageHeader[];
 };
-export declare function currentResult<T extends MessageHeader>(participant: ParticipantV1 | null | undefined, messages: readonly T[]): T | null;
+export { currentResult } from '../dist/index.js';
 export declare function historyHeaders(home: string, id: string, addr: string): MessageHeader[];
 export declare function journalMessageBody(home: string, id: string, messageId: string, purpose: string): string;
 /** Files one address attached to the task, in send order, and the records that could not be read.
@@ -353,7 +356,17 @@ export declare function occupyTaskFile(dir: string, stem: string, ext: string, c
  * talk, and the participant id stays inside the store. Returns the v1 outcome: the canon
  * and the artifact metadata, if there was one.
  */
-export declare function sendMessage(home: string, id: string, { from, to, type, body, artifactPath, session, }: OutgoingMessage, hints: SendHints): SentMessage;
+export declare function sendMessage(home: string, id: string, { from, to, type, body, artifactPath, artifact, session }: OutgoingMessage, hints: SendHints): SentMessage;
+export declare function retainedReviewerCheckpoints(home: string, id: string, participant: ParticipantV1): {
+    messageId: string;
+    artifactId: string;
+    filename: string;
+    sha256: string;
+    size: number;
+    session: string;
+    subject: import("./reviewer-checkpoint.js").Subject;
+    report: string;
+}[];
 /** Fetch incoming mail: what was read moves to history, in the slot it was read from. */
 export declare function readInbox(home: string, id: string, addr: string): {
     messages: MessageV1[];

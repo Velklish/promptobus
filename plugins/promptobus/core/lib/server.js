@@ -38,7 +38,8 @@ function decorateParticipant(p) {
     // and tracked-tree state are the reviewer's blind spots — the orchestrator reads them here.
     if (m.diffAt) {
         const modified = Array.isArray(m.diffModifiedTracked) ? m.diffModifiedTracked : [];
-        const tree = m.diffClean === true ? ', tracked tree clean'
+        const tree = m.diffClean === true
+            ? ', tracked tree clean'
             : m.diffClean === false
                 ? `, tracked tree dirty${modified.length ? ` (modified tracked paths: ${modified.join(', ')})` : ''}`
                 : '';
@@ -59,19 +60,23 @@ export function stallNote(home, task, addr, host = null) {
 }
 // A participant hands over their contact point and starts a listener if there is none.
 // Only a proven right may: a foreign or no-identity socket would land in another run's wake file.
-function joinBus({ home, task, address, mayRegister, host, env }) {
+function joinBus({ home, task, address, mayRegister, session, host, env, }) {
     if (host == null)
         throw new Error('joinBus: host is required');
-    // The contact point is handed over by this participant's own driver; the fallback to the
-    // lift driver is deliberate — a refusal here would leave the session without the bus.
-    const driver = driverOrLift(participantOf(readTask(home, task), address));
-    // `false` is a gate refusal, which `join` retries; `null` is nothing to hand over.
-    let handed = null;
-    if (mayRegister) {
-        driver.bindHandshake?.(home, task, address, env);
-        handed = driver.registerWake(home, task, address, env);
-    }
-    ensureWarden(home, task, { host, env });
+    if (!mayRegister || !session)
+        return false;
+    const participant = participantOf(readTask(home, task), address);
+    if (!participant)
+        return false;
+    const driver = driverOrLift(participant);
+    const identityVar = driver.options.identityVar;
+    if (identityVar &&
+        env[identityVar]?.trim() === session &&
+        driver.bindHandshake?.(home, task, address, env, session, 'join') === 'refused')
+        return false;
+    const handed = driver.registerWake(home, task, address, env, session, 'join');
+    if (handed !== false)
+        void ensureWarden(home, task, { host, env });
     return handed;
 }
 // Human text of a protocol event; the package names the event and sets the JSON-RPC code.
@@ -104,9 +109,15 @@ export function serviceFor(host, env = process.env) {
         const original = { log: console.log, warn: console.warn, error: console.error };
         try {
             forgetSessions();
-            console.log = (line) => { lines.push(String(line)); };
-            console.warn = (line) => { lines.push(String(line)); };
-            console.error = (line) => { lines.push(String(line)); };
+            console.log = (line) => {
+                lines.push(String(line));
+            };
+            console.warn = (line) => {
+                lines.push(String(line));
+            };
+            console.error = (line) => {
+                lines.push(String(line));
+            };
             status(scopedHost(home), { task });
         }
         finally {
@@ -124,25 +135,33 @@ export function serviceFor(host, env = process.env) {
                 upsertParticipant(home, task, participantRecord('user', {}, registry));
             }
             const sent = sendMessage(home, task, {
-                from: 'user', to: ORCHESTRATOR, type: 'question', body, session: null,
+                from: 'user',
+                to: ORCHESTRATOR,
+                type: 'question',
+                body,
+                session: null,
             }, hints);
-            ensureWarden(home, task, { host, env });
+            void ensureWarden(home, task, { host, env });
             return `asked orchestrator · from user · task ${task} · id ${sent.message.id}`;
         },
         reporterAnswers: (home, task, after) => {
             const messages = strictTaskFacts(home, task).messages;
-            const question = messages.find((message) => message.id === after
-                && message.type === 'question' && message.sender === addrDir('user')
-                && message.recipients.includes(addrDir(ORCHESTRATOR)));
+            const question = messages.find((message) => message.id === after &&
+                message.type === 'question' &&
+                message.sender === addrDir('user') &&
+                message.recipients.includes(addrDir(ORCHESTRATOR)));
             if (!question)
                 throw new Error(`promptobus_ask: ${after} is not a user question in task ${task}`);
-            const answers = messages.filter((message) => message.id > after && message.type === 'answer'
-                && message.sender === addrDir(ORCHESTRATOR)
-                && message.recipients.includes(addrDir('user')));
+            const answers = messages.filter((message) => message.id > after &&
+                message.type === 'answer' &&
+                message.sender === addrDir(ORCHESTRATOR) &&
+                message.recipients.includes(addrDir('user')));
             if (!answers.length)
                 return `no answer after ${after} yet · task ${task}`;
-            return answers.map((message) => `answer from orchestrator · message ${message.id} · task ${task}\n`
-                + journalMessageBody(home, task, message.id, 'answer')).join('\n\n');
+            return answers
+                .map((message) => `answer from orchestrator · message ${message.id} · task ${task}\n` +
+                journalMessageBody(home, task, message.id, 'answer'))
+                .join('\n\n');
         },
         contactsLine: (home, task, addr) => contactsLine(home, task, addr, registry),
         resolveTaskId: (home, declared, session) => busService.resolveTaskId(home, declared, session, hints),
@@ -151,9 +170,9 @@ export function serviceFor(host, env = process.env) {
                 throw new Error(`unknown recipient address "${outgoing.to}" — ${addressList(registry)}`);
             }
             const sent = busService.send(home, task, outgoing, hints);
-            ensureWarden(home, sent.deliveredTask ?? task, { host, env });
+            void ensureWarden(home, sent.deliveredTask ?? task, { host, env });
             if (sent.mailboxTask)
-                ensureWarden(home, sent.mailboxTask, { host, env });
+                void ensureWarden(home, sent.mailboxTask, { host, env });
             return sent;
         },
     };
@@ -186,9 +205,11 @@ function busServer(host, env, cwd) {
 }
 export function busConnection(host, env, cwd) {
     const connection = withIdentityEnvironment(env, () => busServer(host, env, cwd).connect());
-    return { handle: (message) => withIdentityEnvironment(env, () => connection.handle(message)) };
+    return {
+        handle: (message) => withIdentityEnvironment(env, () => connection.handle(message)),
+    };
 }
-export async function serve({ host, env = process.env, cwd = process.cwd(), input = process.stdin, output = process.stdout } = {}) {
+export async function serve({ host, env = process.env, cwd = process.cwd(), input = process.stdin, output = process.stdout, } = {}) {
     if (host == null)
         throw new Error('serve: host is required');
     await withIdentityEnvironment(env, () => busServer(host, env, cwd).serve({ input: input, output }));

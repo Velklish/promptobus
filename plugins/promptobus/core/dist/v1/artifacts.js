@@ -7,7 +7,7 @@ import process from 'node:process';
 import { pipeline } from 'node:stream/promises';
 import { writeJsonAtomic } from '../fs/atomic.js';
 import { fail, PromptobusError } from './errors.js';
-import { artifactFile, artifactsDir, blobFile, blobOf, blobRef, blobsDir, brokenArtifactsDir, } from './layout.js';
+import { artifactFile, artifactsDir, blobFile, blobOf, blobRef, blobsDir, brokenArtifactsDir } from './layout.js';
 import { FILENAME_RE, SCHEMA_VERSION } from './model.js';
 import { requireValid, validate } from './validate.js';
 let tmpSeq = 0;
@@ -59,7 +59,7 @@ export async function stashBlob(home, task, source) {
                 size += buf.length;
                 yield buf;
             }
-        }, output = createWriteStream(tmp));
+        }, (output = createWriteStream(tmp)));
         const sha256 = hash.digest('hex');
         try {
             linkSync(tmp, blobFile(home, task, sha256));
@@ -84,14 +84,14 @@ export async function stashBlob(home, task, source) {
         rmSync(tmp, { force: true });
     }
 }
-/** Putting a file into the task store as an artifact.
+/** Putting a file or owned bytes into the task store as an artifact.
  * [reference/04-protocol.md#stashblobsync--the-same-synchronously-from-a-file](../../docs/reference/04-protocol.md#stashblobsync--the-same-synchronously-from-a-file) */
 export function stashBlobSync(home, task, file) {
-    if (typeof file !== 'string' || !file)
+    if (!(file instanceof Uint8Array) && (typeof file !== 'string' || !file))
         fail('artifact-source', 'artifact path is not named');
     let content;
     try {
-        content = readFileSync(file);
+        content = file instanceof Uint8Array ? Buffer.from(file) : readFileSync(file);
     }
     catch {
         fail('artifact-source', `artifact is missing: ${file}`, { path: file });
@@ -125,7 +125,10 @@ const LINK_REFUSALS = ['EXDEV', 'ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'EACCES', 'EML
 export function linkFailure(e, target) {
     const code = e.code ?? '';
     if (LINK_REFUSALS.includes(code)) {
-        return new PromptobusError('link-refused', `hard link was not created (${code}): ${target}`, { target, errno: code });
+        return new PromptobusError('link-refused', `hard link was not created (${code}): ${target}`, {
+            target,
+            errno: code,
+        });
     }
     return e;
 }
@@ -206,7 +209,12 @@ export function readArtifact(home, task, id, fault = NO_FAULT) {
         }
         if (typeof errno !== 'string')
             throw e;
-        fail('artifact-broken', `artifact ${id} metadata could not be read (${errno}): ${e.message}`, { task, artifact: id, file, errno });
+        fail('artifact-broken', `artifact ${id} metadata could not be read (${errno}): ${e.message}`, {
+            task,
+            artifact: id,
+            file,
+            errno,
+        });
     }
     let meta;
     try {
@@ -214,7 +222,10 @@ export function readArtifact(home, task, id, fault = NO_FAULT) {
     }
     catch (e) {
         isolateArtifact(home, task, `${id}.json`);
-        fail('schema-invalid', `artifact ${id} metadata did not parse (${e.message}) — set aside in broken`, { task, artifact: id });
+        fail('schema-invalid', `artifact ${id} metadata did not parse (${e.message}) — set aside in broken`, {
+            task,
+            artifact: id,
+        });
     }
     const verdict = validate('artifact', meta);
     if (!verdict.ok) {
@@ -248,11 +259,23 @@ export function readBlob(home, task, meta, fault = NO_FAULT) {
     catch (e) {
         const errno = e.code;
         if (errno === 'ENOENT') {
-            fail('artifact-not-found', `blob ${meta.sha256} is not in task ${task}`, { task, artifact: meta.id, sha256: meta.sha256, file, errno });
+            fail('artifact-not-found', `blob ${meta.sha256} is not in task ${task}`, {
+                task,
+                artifact: meta.id,
+                sha256: meta.sha256,
+                file,
+                errno,
+            });
         }
         if (typeof errno !== 'string')
             throw e;
-        fail('artifact-broken', `blob ${meta.sha256} could not be read (${errno}): ${e.message}`, { task, artifact: meta.id, sha256: meta.sha256, file, errno });
+        fail('artifact-broken', `blob ${meta.sha256} could not be read (${errno}): ${e.message}`, {
+            task,
+            artifact: meta.id,
+            sha256: meta.sha256,
+            file,
+            errno,
+        });
     }
     const actual = createHash('sha256').update(content).digest('hex');
     if (actual !== meta.sha256) {

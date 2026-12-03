@@ -2,7 +2,7 @@ import { runLogged } from './util.js';
 import { contactsOf, retitleTask } from './store.js';
 import { routeLift } from './models.js';
 import { prepareNativeContext } from './native-participant-context.js';
-import type { PromptobusHost, TaskV1, ParticipantV1, RoleRegistry, LaunchFile, HostModuleNote, SessionSnapshot } from '../dist/index.js';
+import type { HostMcpAudience, PromptobusHost, TaskV1, ParticipantV1, RoleRegistry, LaunchFile, HostModuleNote, SessionSnapshot } from '../dist/index.js';
 import type { LibDriver, LibLaunchPlan, LibToolBin } from './driver-runtime.js';
 import type { CodexDriver } from './drivers.js';
 type Selection = ReturnType<typeof prepareNativeContext>;
@@ -182,12 +182,13 @@ export declare function participantSkillsRoot(rootOrHost: unknown, repoDir?: str
 export declare function skillSettings(rootOrHost: unknown, repoDir?: string): Record<string, unknown>;
 export declare function participantPluginDir(rootOrHost: unknown, repoDir?: string): string | null;
 export { PROMPTOBUS_SERVER } from './contract.js';
-export declare function participantMcp(rootOrHost: unknown, { address, taskId, home, reportTaskId, repoDir }: {
+export declare function participantMcp(rootOrHost: unknown, { address, taskId, home, reportTaskId, repoDir, audience, }: {
     address: string;
     taskId: string;
     home: string;
     reportTaskId?: string | null;
     repoDir?: string;
+    audience?: HostMcpAudience['audience'];
 }, driver: Required<Pick<LibDriver, 'shadowedUserServers'>>): {
     descriptor: {
         address: string;
@@ -206,6 +207,7 @@ export declare function participantMcp(rootOrHost: unknown, { address, taskId, h
                 };
             };
         };
+        isolateProject?: boolean | undefined;
     };
     external: string[];
     shadowed: string[];
@@ -222,7 +224,7 @@ export declare function writeSecret(file: string, text: string): void;
  * than the whole driver, because this function writes files and asks nothing else of the
  * harness.
  */
-export declare function writeLaunchFiles(files: LaunchFile[], launchDirs?: readonly string[]): void;
+export declare function writeLaunchFiles(files: LaunchFile[], launchDirs?: readonly string[], prepareMcpRoot?: () => void): void;
 export declare function mcpServerLines(raw: unknown): string[];
 export declare function mcpNote(mcp: ReturnType<typeof participantMcp>, who: string): {
     level: string;
@@ -284,7 +286,7 @@ export declare function machineName(task: TaskIdentity, { slug }?: {
     slug?: string;
 }): string;
 export declare function shortTitle(title: unknown, max?: number): string;
-export declare function sessionName(task: TaskName, { slug, reviewer, approver, taken, title }?: {
+export declare function sessionName(task: TaskName, { slug, reviewer, approver, taken, title, }?: {
     slug?: string;
     reviewer?: boolean;
     approver?: boolean;
@@ -349,7 +351,7 @@ export declare function repoGenerator(repoAbs: string): {
  */
 export declare function runRepoGenerator({ worktreePath }: {
     worktreePath: string;
-}, { fresh, exec, depsRefused }?: {
+}, { fresh, exec, depsRefused, }?: {
     fresh?: boolean;
     exec?: NonNullable<Parameters<typeof runLogged>[1]>['exec'];
     depsRefused?: boolean;

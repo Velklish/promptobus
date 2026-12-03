@@ -18,9 +18,9 @@ export declare function stashBlob(home: string, task: string, source: ArtifactSo
     sha256: string;
     size: number;
 }>;
-/** Putting a file into the task store as an artifact.
+/** Putting a file or owned bytes into the task store as an artifact.
  * [reference/04-protocol.md#stashblobsync--the-same-synchronously-from-a-file](../../docs/reference/04-protocol.md#stashblobsync--the-same-synchronously-from-a-file) */
-export declare function stashBlobSync(home: string, task: string, file: string): {
+export declare function stashBlobSync(home: string, task: string, file: string | Uint8Array): {
     sha256: string;
     size: number;
 };

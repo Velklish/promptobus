@@ -3,8 +3,11 @@
 import { isPromptobusHost } from '../dist/host.js';
 import { createStandaloneHost } from '../dist/host-index.js';
 import { bindHarnessBins, bindHarnessHomes } from './harness-home.js';
-export { HOST_KIND, HostResolveError, homeOfRoot, isPromptobusHost, } from '../dist/host.js';
+export { HOST_KIND, HostResolveError, homeOfRoot, isPromptobusHost } from '../dist/host.js';
 export { createStandaloneHost } from '../dist/host-index.js';
+export function pipelineSnapshot(host) {
+    return host.pipeline ? { pipelineSteps: host.pipeline().map((step) => step.name) } : {};
+}
 // Also binds the host that answers `harnessStateHome` and `resolveToolBin` for this process,
 // and the FIRST binding wins: [02-host.md § The harness session registry](../docs/reference/02-host.md#the-harness-session-registry-and-the-refusal-when-nobody-says).
 export function hostOf(rootOrHost, options = {}) {

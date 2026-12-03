@@ -50,20 +50,20 @@ export interface SendInput {
     originTask?: string;
     artifact?: ArtifactSource;
 }
-/**
- * The same, synchronously. The artifact source here is a file only, and the
- * adapter names it — the callback is called AFTER the blob is on disk and
- * receives its digest: the adapter lays its human names next to it, and name
- * dedup without a digest is impossible.
- */
+/** Synchronous send from a file or owned bytes.
+ * The adapter's naming callback receives the persisted blob's digest and size. */
 export interface SendSyncInput {
     from: string;
     to: string[];
     type: string;
     body: string;
     originTask?: string;
-    artifact?: {
+    artifact?: ({
         path: string;
+    } | {
+        content: Uint8Array;
+        filename: string;
+    }) & {
         name?: (sha256: string, size: number) => string;
     };
     /** Metadata id of a prior artifact message; sets `message.artifact` without a new attachment. */
@@ -178,6 +178,7 @@ export interface Engine {
      */
     linkBlob(task: string, sha256: string, target: string): boolean;
     history(query?: HistoryQuery): HistoryPage;
+    acknowledgedMessage(task: string, participant: string, id: string): MessageV1;
     recover(task?: string): RecoverResult;
     readArtifact(task: string, id: string): ArtifactV1;
     readArtifactContent(task: string, id: string): Buffer;

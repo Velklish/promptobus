@@ -1,4 +1,3 @@
-import { ERROR_CODES } from './errors.js';
 import type { ErrorCode } from './errors.js';
 import type { ModelName } from './model.js';
 /** Validator verdict: where the refusal is and why. The code is required — the consumer branches on it. */
@@ -16,4 +15,3 @@ export interface Verdict {
 export declare function validate(model: ModelName, value: unknown): Verdict;
 /** The same as a throw — for writes: the bad never enters the store. */
 export declare function requireValid(model: ModelName, value: unknown, context?: Record<string, unknown>): void;
-export { ERROR_CODES };

@@ -9,9 +9,7 @@ export { BUS_SERVER };
 export const GUARD_HOOK_EVENT = 'Stop';
 export const GUARD_START_EVENT = 'SessionStart';
 function quoteFlag(value, platform) {
-    return platform === 'win32'
-        ? `"${String(value).replace(/"/g, '""')}"`
-        : shellQuote(value);
+    return platform === 'win32' ? `"${String(value).replace(/"/g, '""')}"` : shellQuote(value);
 }
 export function guardHookCommand(host, identity = null, platform = 'posix') {
     return renderGuardCommand(host.nodePath(), host.guardArgv(['guard']), identity, platform);
@@ -22,16 +20,15 @@ export function managedGuardHookCommand(host, identity, platform = 'posix') {
 function renderGuardCommand(nodePath, argv, identity, platform) {
     const identityFlags = identity
         ? [
-            '--role', quoteFlag(identity.address, platform),
-            '--task', quoteFlag(identity.taskId, platform),
-            '--home', quoteFlag(identity.home, platform),
+            '--role',
+            quoteFlag(identity.address, platform),
+            '--task',
+            quoteFlag(identity.taskId, platform),
+            '--home',
+            quoteFlag(identity.home, platform),
         ]
         : [];
-    return [
-        `"${nodePath}"`,
-        ...argv.map((arg, index) => index === 0 ? `"${arg}"` : arg),
-        ...identityFlags,
-    ].join(' ');
+    return [`"${nodePath}"`, ...argv.map((arg, index) => (index === 0 ? `"${arg}"` : arg)), ...identityFlags].join(' ');
 }
 export function guardHookSettings(host, identity = null, platform = 'posix') {
     const command = guardHookCommand(host, identity, platform);

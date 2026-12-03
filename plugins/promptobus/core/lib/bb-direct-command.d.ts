@@ -18,7 +18,7 @@ export interface DirectCommandInput {
     cwd?: string;
     env?: NodeJS.ProcessEnv;
     beforeSpawn?: (start: () => DirectChild) => unknown;
-    onReceipt?: (receipt: DirectCommandReceipt) => unknown;
+    onReceipt?: (receipt: DirectCommandReceipt, publishedSha256: string) => unknown;
     receiptFields?: Record<string, unknown>;
     spawnPlan?: {
         file: string;
@@ -26,8 +26,17 @@ export interface DirectCommandInput {
         verbatim?: boolean;
     };
 }
+export declare function digestRegularEvidence(file: string, maximum: number, budgetMs?: number): {
+    bytes: number;
+    sha256: string;
+};
+export declare function publishCommandEvidence(file: string, content: string): void;
+export declare function capturedStreamMatches(captured: {
+    bytes: number;
+    sha256: string;
+}, stored: ReturnType<typeof digestRegularEvidence>): boolean;
 export declare function assertBbDirectCommand(command: readonly string[]): void;
-export declare function recordBbDirectCommand({ command, stem, by, cwd, env, beforeSpawn, onReceipt, receiptFields, spawnPlan }: DirectCommandInput): Promise<{
+export declare function recordBbDirectCommand({ command, stem, by, cwd, env, beforeSpawn, onReceipt, receiptFields, spawnPlan, }: DirectCommandInput): Promise<{
     receipt: {
         command: readonly string[];
         by: string;
@@ -39,14 +48,14 @@ export declare function recordBbDirectCommand({ command, stem, by, cwd, env, bef
         finalizationComplete?: boolean | undefined;
         finalizationError?: string | undefined;
         stdout: {
-            file: string;
             bytes: number;
             sha256: string;
+            file: string;
         };
         stderr: {
-            file: string;
             bytes: number;
             sha256: string;
+            file: string;
         };
     };
     exitCode: number;

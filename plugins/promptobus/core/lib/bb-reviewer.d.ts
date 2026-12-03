@@ -13,7 +13,7 @@ export declare const BB_REVIEWER_TOOLS: string[];
 export declare const BB_REVIEWER_PROTOCOL_TOOLS: string[];
 export declare const BB_REVIEWER_HOST_TOOLS: string[];
 export declare function reviewerTools(tools?: ReviewerTool[]): ReviewerTool[];
-export declare function reviewerProfile({ cwd, model, effort, instructions, tools }: {
+export declare function reviewerProfile({ cwd, model, effort, instructions, tools, }: {
     cwd: string;
     model: string;
     effort?: string;

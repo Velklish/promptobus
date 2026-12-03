@@ -58,7 +58,9 @@ export type Stalls = Record<string, {
     at: string | null;
     tries?: number;
 }>;
-export declare function readStalls(home: string, id: string): Stalls;
+export declare function readStalls(home: string, id: string, { read }?: {
+    read?: (file: string, max: number) => string | null;
+}): Stalls;
 /** Atomic: a truncated file would be read as "never reported". */
 export declare function writeStalls(home: string, id: string, stalls: Stalls): Stalls;
 export declare function logWarden(home: string, id: string, line: string): boolean;
@@ -93,18 +95,19 @@ export declare function onTaskLock(suspend: Suspend): void;
 /** Who holds the task lock. */
 export type { LockHolder };
 export declare function lockBusyError(id: string, lock: string, held: LockHolder | null, waitedMs: number): GateError;
-export declare function withTaskLock<T>(home: string, id: string, fn: () => T, { waitMs, session, }?: {
+export declare function withTaskLock<T>(home: string, id: string, fn: () => T, { waitMs, session, requireRelease, }?: {
     waitMs?: number;
     session?: string | null;
+    requireRelease?: boolean;
 }): T;
 /** The journal lock and cache suspension held until asynchronous work settles. */
-export declare function withTaskLockAsync<T>(home: string, id: string, fn: () => Promise<T>, { waitMs, session, }?: {
+export declare function withTaskLockAsync<T>(home: string, id: string, fn: () => Promise<T>, { waitMs, session }?: {
     waitMs?: number;
     session?: string | null;
 }): Promise<T>;
 /** Publication lock, adapter side: a sweep judges a payload under the lock a send names one in.
  * [reference/04-protocol.md#store-layout](../docs/reference/04-protocol.md#store-layout) */
-export declare function withBlobLock<T>(home: string, id: string, fn: () => T, { waitMs, session, }?: {
+export declare function withBlobLock<T>(home: string, id: string, fn: () => T, { waitMs, session }?: {
     waitMs?: number;
     session?: string | null;
 }): T;
@@ -117,10 +120,10 @@ export declare function claimWarden(home: string, id: string, { pid, cli, harnes
     busy?: WardenMark;
     mark?: WardenMark;
 };
-export declare function beatWarden(home: string, id: string, { pid, session, }?: {
+export declare function beatWarden(home: string, id: string, { pid, session }?: {
     pid?: number;
     session?: string | null;
 }): WardenMark | null;
-export declare function clearWarden(home: string, id: string, pid?: number, { session, }?: {
+export declare function clearWarden(home: string, id: string, pid?: number, { session }?: {
     session?: string | null;
 }): boolean;

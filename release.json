@@ -1,12 +1,12 @@
 {
   "format": 1,
-  "version": "0.2.2",
-  "sourceRevision": "97e06b4224197e60696d91ddf965ac9f7296dbc6",
+  "version": "0.2.3",
+  "sourceRevision": "d011fab6c8ccb3ef33b0b702c6bd001f44c193d9",
   "adapterIdentity": {
     "format": 1,
-    "buildId": "1b943450-d176-4675-9d2c-12b11f1f936d",
-    "pluginVersion": "0.2.2",
-    "inputSha256": "7b38f5bda894f0987bc6a37bbb398c050287b7e14337c122cfbe5f87666cb53f",
+    "buildId": "52541579-09ca-4a1d-80be-654d6c26bea4",
+    "pluginVersion": "0.2.3",
+    "inputSha256": "8d8e572100aa5451f1f5113e9adf78d66af6ddb65c3b4327dcd7eb8deaa0c08f",
     "inputs": {
       "commandCompiler": [
         {
@@ -30,11 +30,11 @@
           "sha256": "4fb1814c23602191fc5e48f576555e9978e554a2053708368bc632bcb1402f34"
         }
       ],
-      "sourceSha256": "16c4d6ff0d3a0e5f79a5714306c91b1670529cb28bf755881ff7ca7048feceb4",
-      "sourceRevision": "97e06b4224197e60696d91ddf965ac9f7296dbc6",
+      "sourceSha256": "781f91569013b6067408bf044ff23f6d91d7563551d01d4180f3eafa2e7ba513",
+      "sourceRevision": "d011fab6c8ccb3ef33b0b702c6bd001f44c193d9",
       "sourceDirty": false,
-      "lockSha256": "db31babd3e974008b23fba1f46d27a86fa883831a13c5ec3009a58049f2deebf",
-      "builderVersion": "0.50.1",
+      "lockSha256": "b643bed8014adebb1adbe39330ebaf3159b2743561d1be0d624cb8dcdb9b3c22",
+      "builderVersion": "0.51.0",
       "dependencies": [
         {
           "name": "@get-bb/plugin-sdk",
@@ -68,8 +68,13 @@
         },
         {
           "name": "promptobus",
-          "version": "0.33.1",
-          "sha256": "e53990535f3855009fbaadf21e92418db45d68712086ed3ae07f1eab1c5444b6"
+          "version": "0.35.0",
+          "sha256": "4268c12de3fa97a8a453754e6c2fe8ffac11e0e57a4f518b04743ee047686106"
+        },
+        {
+          "name": "semver",
+          "version": "7.8.5",
+          "sha256": "9b9e1d77f16cf8d3bf9bc936cd845545ce10d340fcf551361b900764801349f8"
         },
         {
           "name": "shebang-command",
@@ -107,31 +112,31 @@
     ],
     [
       "plugins/native-panel/bundle/app.css",
-      "9be1a4b799dc466b90ded737de73c7e89f0a60d1c063c568b44ccc64f491f7be"
+      "87c70027aae8982cfdb1e7e6b14b2781013d938d0a57949656db5aed83e2e2b2"
     ],
     [
       "plugins/native-panel/bundle/app.js",
-      "8a5fd995fe309458c1f26c3217ed0a4c32a9f4e0aaddcf10c7b965a5bc03f264"
+      "757a2b18acc02a9ceb908ad02b695276075cec1b5086508443602846e6a6b506"
     ],
     [
       "plugins/native-panel/bundle/app.meta.json",
-      "ec046b40f2605a43bda1c1e39f8a93094534708defdc5706ce88cbf5a6d97d58"
+      "8a7e3d9b5f87169a6d2effeb705623648e3e9d43c3c73e759c27ead0827cbe96"
     ],
     [
       "plugins/native-panel/bundle/build-provenance.json",
-      "a1ad897c8615edd490dbfda14f528d257a8e9cdd5d92768606de446c7a5806dc"
+      "921219482c6751f25b5d5323efd180854754e599ce468c634a7c3fb7800985ad"
     ],
     [
       "plugins/native-panel/bundle/host.js",
-      "ca0d4b698d0bfdd9f9dd4baa67b3b98ffe3aac01baa017d313dbb3b9b1fb0580"
+      "5f2212c7dbe9808f05347f338f3fd54a2dfd319d353d6ee70fde7524fce09f0f"
     ],
     [
       "plugins/native-panel/bundle/host.js.map",
-      "54cddfe720562d4dda074fdfe2fa2af4dc16376a72a383a4e80cd1891f84fb04"
+      "856cd6d716c5e6807bbf18ff986cfccfeeffb48332a0584ff0bbf81497711ed0"
     ],
     [
       "plugins/native-panel/bundle/host.meta.json",
-      "53ec7cef8d7477b41aad9da7ab584b5a588b009e152828a258ee269519872f12"
+      "87381d46083a2c051c19a3cbee066f2fea623bb11b1e945467d0b201324e262f"
     ],
     [
       "plugins/native-panel/bundle/package.json",
@@ -139,15 +144,15 @@
     ],
     [
       "plugins/native-panel/bundle/server.js",
-      "5c36bf6645559f120eb01521cb411ef255283c368c315b1f3b4fa1b3f5f98acb"
+      "8f96a4ab65fdaf219f1f8525b2f02970f530fef98c8543f2945aaa81b5bd08e1"
     ],
     [
       "plugins/native-panel/bundle/server.js.map",
-      "25f444e17c04324c6f291a53522550661ca6bbfabf9dbfbc54377301d5d8e804"
+      "0877f98469a24ffe70495eb454ea96266bc8c7f83f3fc3db7ba8d2a0b00e20ec"
     ],
     [
       "plugins/native-panel/bundle/server.meta.json",
-      "d5be41e8ea115279d95362629e05947917099cb2114bdf13d15111ec00b537b8"
+      "5da67053211672fb81cbbfc6ec2b939e19a84aab5c4cf157a6a468393bbe278c"
     ],
     [
       "plugins/native-panel/host.mjs",
@@ -159,15 +164,15 @@
     ],
     [
       "plugins/native-panel/package.json",
-      "2ae2773268098e6ddf00d31cd53f03abe7cb4be77bedffd81a5d745de28fae1e"
+      "eeadf2bb00d669006f4d560a30ba346f97d6d74d4b7845f9a6fb08ac4f0fb62f"
     ],
     [
       "plugins/native-panel/PLUGIN_OVERVIEW.md",
-      "9036dc12352821f088d775ee36b35241ccb0787bdda0285a22752863e1bc5a99"
+      "2ec66368973d5dc2689a06cfe3e5197ce4797a3547ebbb05ad65c9c11310bfbe"
     ],
     [
       "plugins/native-panel/README.md",
-      "ad5f6771d1ef42d2d469e80f9d247f2f247b078e4c6460b8635de3a177b59e4a"
+      "8eb24b67544a68e65c0551e04268d40f13beee9b2a77377e71ec481c9f4f2c28"
     ],
     [
       "plugins/native-panel/server.mjs",
@@ -179,19 +184,19 @@
     ],
     [
       "plugins/promptobus/bundle/build-manifest.json",
-      "9c0cb3287e7bede8086c1d34d6725e3fb2757b01b2e96bea9164c0c88e04d38e"
+      "97970459abdb80a30b4b011f1dc0fa45b719ebf362b522c9e1f04bc49a89f88e"
     ],
     [
       "plugins/promptobus/bundle/host.js",
-      "0da1f6d51f19bb9dc9516bb41abcec3f6a15bcf043275bede83e9cfd12abc76a"
+      "bb4bdd3dd9688ccd16431241d1325a70e0a1e43dc0f8bca3f5f054509292b6e5"
     ],
     [
       "plugins/promptobus/bundle/host.js.map",
-      "c0fd0621b0ff211ae7e1985f76935059a9c90b104d21d2bcf485623685f6692e"
+      "26c7dd434cc7de7ef911f6fb507597b4d4609eafe22494dffc5a03f18af2f87d"
     ],
     [
       "plugins/promptobus/bundle/host.meta.json",
-      "4ed29bf22f334aa978eb89770207a7767c7fb641ecb80964531aed49cb054e90"
+      "fb9ff073405d14232a894cb8eb558dec7e77db3a316d4965bd72260a47e3aa9c"
     ],
     [
       "plugins/promptobus/bundle/package.json",
@@ -199,51 +204,51 @@
     ],
     [
       "plugins/promptobus/bundle/server.js",
-      "f9f025c8a6744abe817fc55d6cf5c3491c196f05f62e3e3dd58cd7260c5b68b3"
+      "545b2529e817cc22d12ce1afcf71ad59302a0c88b0b875ac9608b78cf6882827"
     ],
     [
       "plugins/promptobus/bundle/server.js.map",
-      "813aced2af83c0f6bdee7be21e087c49e9f019c7ac0a05f6e24c14d6b84e7dca"
+      "3c86aceb95d60ca79cf07acb8b229e665ff4a4a590479185805b1d3a54552bc5"
     ],
     [
       "plugins/promptobus/bundle/server.meta.json",
-      "4a4dfa335d4776ef58b601744c1c324d2cda3cc08d577fc8e118801a547e2067"
+      "7dbc47aa2ed118e1a115a2b06f9e6df37f9c47acac18a3ac68695f9836ac299b"
     ],
     [
       "plugins/promptobus/commands/build-identity.js",
-      "bad3ed8028a97ff2a6d6c7736bfd73e53baeb34685630b1ee96c986360624c66"
+      "6c5c02ada0538f5888fb1bd245b7cb37eb36413e1e12a1e23f76667e840128c5"
     ],
     [
       "plugins/promptobus/commands/command-admission.js",
-      "8bb0f5cbf10a76768041b83e82050eda79781fec1b4a9b358ad7f49da8cfdc8f"
+      "5bf77d587aad6e8db8d5d8c21dbadfbdc1827cf3bbdea2cb1936cbe2ae840a89"
     ],
     [
       "plugins/promptobus/commands/command-runner.js",
-      "7a4d0d611331b7804cdeece93059557c573807b6d2882aa21c6cc188a5960aa6"
+      "24dd958ac4f0c69893998b52f0b90f406d9bb4aec5d42960ebaa2211e02790a2"
     ],
     [
       "plugins/promptobus/commands/control-schema.js",
-      "335633b40962d965f3d4ad6eaf3ce616bf193a16409782dac39cd73a86216d2b"
+      "ac347041ffc37b048c45cb35afd66d94c267adf0ba5c7c0e5558201cc186db4f"
     ],
     [
       "plugins/promptobus/commands/control.js",
-      "c6443e07e8af653ea515bcadd24f77a6688dc4f2ecaf6200fc371730e283f55c"
+      "21ccb6354fa74473f1e8b3fdebb47b3844dfed847cf2d037b2b1da63803a9f59"
     ],
     [
       "plugins/promptobus/commands/evidence-builder.js",
-      "7e358c838694b34640e0bd8e550d1610928313ced1df291fbdc06846d1e91bec"
+      "6e9da9a5ef1983a78ae50827a04425fb1b5c5a03ce8065805c9480e0a84c824b"
     ],
     [
       "plugins/promptobus/commands/evidence-prepare.js",
-      "b4c03b57bcaf9d4ff493e927c420e20974139d3af02694d92e263a0ab6ebae6f"
+      "b2f4e69a1cfdc8e5460f2d4ba29a654336a32a16717aa33c81f0cc65ff2aab45"
     ],
     [
       "plugins/promptobus/commands/launch-context.js",
-      "4456b253706e867f947c696e5f9c7aab698df05b3ad063164b3c708b462a8318"
+      "af01e0785b02690e2181dd9f08b98c25e873802f1a519779b64ff38557a6f122"
     ],
     [
       "plugins/promptobus/commands/protocol.js",
-      "1207963d1d945cb29be1611339f25c251792767fa26f6a87b8a4640e6c933d56"
+      "e37e3e8c709e64f393a57281aae5491c77f4cd9bbd0b2b091ea4e2c5cc062456"
     ],
     [
       "plugins/promptobus/commands/record-command.js",
@@ -251,7 +256,7 @@
     ],
     [
       "plugins/promptobus/commands/review-evidence.js",
-      "c13e6884bb2e18fa0b04127e4dde9d60b6a5291265053d9e8e6c48eda4745c97"
+      "9e438c304ae2c42674e834299d3a359c287574ec8f7af40d99dcbb75bd70dc12"
     ],
     [
       "plugins/promptobus/core/bin/promptobus-bb-root.d.ts",
@@ -259,7 +264,7 @@
     ],
     [
       "plugins/promptobus/core/bin/promptobus-bb-root.js",
-      "e0ed7d094cfeb11512115a7185ecdc7fa8a2ee671642c09b951cdad30bc1e7b9"
+      "d29922f8359e68435e70d548489fa5205da0ec61d67b17ce00fb37a1763156a9"
     ],
     [
       "plugins/promptobus/core/bin/promptobus-root",
@@ -271,7 +276,7 @@
     ],
     [
       "plugins/promptobus/core/bin/promptobus.js",
-      "5126f61606c1eb137684e7e6d5de85cca98218a6cae91ee00fe023b832e2a47a"
+      "4290af92ddc26ca5a8bb8c4cd8ed7b1445f45dbfa7a6bdd0959c4b9dfcbd6bb6"
     ],
     [
       "plugins/promptobus/core/dist/contract.d.ts",
@@ -283,11 +288,11 @@
     ],
     [
       "plugins/promptobus/core/dist/driver.d.ts",
-      "2e0eaa39cc9f45eb17b3f083f8d86ac2a10e4a9ad2cf9bdafacdfedeece32ee0"
+      "33d351b23769d040147a480433b28831060a266732e723be7e824c1e3a3dcf43"
     ],
     [
       "plugins/promptobus/core/dist/driver.js",
-      "f23722e8b6ae493255c5a739bb07a117bdedd97da183b9b0c68b62beea4a78f7"
+      "edf610901ce2d8b28906e5954341cf0edf0b491800e50954f913d19aaf276563"
     ],
     [
       "plugins/promptobus/core/dist/fs/atomic.d.ts",
@@ -295,15 +300,23 @@
     ],
     [
       "plugins/promptobus/core/dist/fs/atomic.js",
-      "33780fbaaeaf0e75c3a22a8677cd278a2c260946b533db1d81a6ac71a4068d0e"
+      "000df67f47635ee0a27444a1351679b2b03b0f5fbcc32920c08dffbeddd158a7"
     ],
     [
       "plugins/promptobus/core/dist/fs/lock.d.ts",
-      "ef1d9254ec899081b01db4466c851620263feb4a18c9dc60b886bed7d0efc8f6"
+      "ddfea3dd0db0b6b678745b69b28eac6879a1dd9aa236515a663e5934e4bdacb8"
     ],
     [
       "plugins/promptobus/core/dist/fs/lock.js",
-      "680b3e301470e704cb608910822048ab6a75d55b32b9a3a4120cd1b016689d48"
+      "d55a6a435c53b0191ea932149c20afe68f19ceb940f6d8a4e80cc6f781d8febc"
+    ],
+    [
+      "plugins/promptobus/core/dist/fs/owned-reader.d.ts",
+      "52fef92a220a7686ab2f656bd7f0909797b1b19a872847d599e64a74abb7dd49"
+    ],
+    [
+      "plugins/promptobus/core/dist/fs/owned-reader.js",
+      "877fb3d21ce1e3e8da5ad836b900523e00315ed33192fb43cc2530a5ea92ac10"
     ],
     [
       "plugins/promptobus/core/dist/fs/proc.d.ts",
@@ -327,51 +340,51 @@
     ],
     [
       "plugins/promptobus/core/dist/hooks.js",
-      "5cb33d934e2de71087d6b7293203fd83d41a16c687b04889f03439bb814b3a94"
+      "ac83e8c8dc0c777669deccf8c1afa792381f5fb8fd263261d1e65e59398f6e6d"
     ],
     [
       "plugins/promptobus/core/dist/host-index.d.ts",
-      "7f489bb776173d25d0cc0b32ccfb240530d539e1f6f071a19d8c0539342c4d3c"
+      "0fe26f3c5a8e8e18e6231d3b142c62b1e2b2be1a6dec36eaf7a0568298451df7"
     ],
     [
       "plugins/promptobus/core/dist/host-index.js",
-      "03c5ed65f1d3ac25504bd525fb52e79dd939ce8e763293948f0255dad612395e"
+      "21752f974967812ac194fb2e23ee68aa3fce08ad995d1b657db8f4d9a24a8948"
     ],
     [
       "plugins/promptobus/core/dist/host.d.ts",
-      "e67cd368f53d31557ffd3878519e929a5f0c16532da0c3b5d805825a849dfd4b"
+      "5d6c6f1450088c369a64c406402bc7837f08fe1fa3f3b998193f4bff3887882c"
     ],
     [
       "plugins/promptobus/core/dist/host.js",
-      "ca5b68f0397fefa41de5adaf7f9e83806013218d74f97de851a45896e928ef30"
+      "237e881be046108cd75e37f2c43cf9235da68f10ee4657f9e10550e26bba0b2d"
     ],
     [
       "plugins/promptobus/core/dist/index.d.ts",
-      "d8387c571fcd1bb94086edcef350ec6ab925c898e710735bee4c3a1e067f4530"
+      "2180b1a969ffb1896bebcc16b2fdfca41bf109f5a5231717ccbeea2e2bce2f6b"
     ],
     [
       "plugins/promptobus/core/dist/index.js",
-      "a5773794bae9b32790bf464a2c598a3f86ad8d3f8e1a4dfe3dd0235a18add654"
+      "7640065a7eaa7115971815b07de13e49636c9eca708bccfff3f0d83d5c908b9d"
     ],
     [
       "plugins/promptobus/core/dist/mcp/render.d.ts",
-      "af1e228f739e94ab0c98c0fc9a66105781001caaee3698ec1772c33a6d5c498c"
+      "39816979b628d4edd32a7ce35a1ca04e264b817b880be3712469b238483f4b5c"
     ],
     [
       "plugins/promptobus/core/dist/mcp/render.js",
-      "461f20c4e3f72b9956664cdcf80032038f7803e68d2af28d1cd1907851a58357"
+      "5fd3a1ebae15fa5afabaa281b51b3c28526f4d02cbabd02a6a04f23186e23094"
     ],
     [
       "plugins/promptobus/core/dist/mcp/server.d.ts",
-      "1b72cec2b5ed2ffcbc80a0d6ce27313230da160883f5761df139378db094529c"
+      "50f7c0b55d23e2e0962714cd4588362a7469858532a762dddae4f997f2ab021e"
     ],
     [
       "plugins/promptobus/core/dist/mcp/server.js",
-      "deb36afcb44fe1321a19dff9e1d517e6f6782cd028c709b97fea3084c6c510ae"
+      "8d84c46aa3580d5cf1cda92f8436879c797c8882cbd3517929da6f2861ebbcfb"
     ],
     [
       "plugins/promptobus/core/dist/mcp/service.d.ts",
-      "7e4fbd639a9f52b7ec1c86beaae127005ffd1c0c8ddb4be8ff8e1f245cc11056"
+      "9723f5e1197c522e38086d41a5d2cbe71a1456cf2813e80194b81266439e9653"
     ],
     [
       "plugins/promptobus/core/dist/mcp/service.js",
@@ -383,7 +396,7 @@
     ],
     [
       "plugins/promptobus/core/dist/mcp/tools.js",
-      "12037242aa55064162e8a14dfeabafe6127136e325b85c0a7756861b821b6878"
+      "1e19966c4450e8d9b62cdc766ae1e0abe7d46a35a8401a51fa1f52e388bb1dd2"
     ],
     [
       "plugins/promptobus/core/dist/model-routing.d.ts",
@@ -394,12 +407,20 @@
       "2e8627208ee40cff9381074573ed543ede1fe092ad6e98ac6ace38dc85e26710"
     ],
     [
+      "plugins/promptobus/core/dist/pieces.d.ts",
+      "084fcff2bbd1b2f9903f56505924e65e0a96aeefc9e6dc325c67b55abf34cc53"
+    ],
+    [
+      "plugins/promptobus/core/dist/pieces.js",
+      "4eec3cd241f770a0de91b3fb3b7a35d7c592045636313188415a80f4f0e78682"
+    ],
+    [
       "plugins/promptobus/core/dist/pipeline.d.ts",
-      "fc356d0522f958a7180e92b4c98273d1b9728bc678aa0c70324d235df92e170d"
+      "c67b6650b6bdf0827f036cd35821acc226d920802314e7ac4636b074d71738f6"
     ],
     [
       "plugins/promptobus/core/dist/pipeline.js",
-      "dd9db225cf4d2a2ecb4f3e24751d122689c609140dc59d44a85cc1b18cf85ae3"
+      "c20337d6f6004b6da8b031b574f84875debeda1d248dbf5546a0f709a1636a22"
     ],
     [
       "plugins/promptobus/core/dist/protocol.d.ts",
@@ -407,7 +428,7 @@
     ],
     [
       "plugins/promptobus/core/dist/protocol.js",
-      "e21ebbd9ad6dbf2a214169de818a3843b7a6f86e6dd9077e7c05fbbb831d00cf"
+      "45c2c9ca06ea4170552fe972172309081101d7c5747961244f9d4a2f8967dd59"
     ],
     [
       "plugins/promptobus/core/dist/registry.d.ts",
@@ -415,31 +436,31 @@
     ],
     [
       "plugins/promptobus/core/dist/registry.js",
-      "1fe9dc9eb08152b891865483136c99f8afebba317d309ae069405886ba4b0571"
+      "a7b16c641d3f793c7242b2fa6fda82025a199396faca0c1956b1290d49ed8f4e"
     ],
     [
       "plugins/promptobus/core/dist/sidecar.d.ts",
-      "6b671ea6bce3b0304cc0deba625d353cc52dab7c8996b144c1d178cdaf825155"
+      "c46f0ad405a9c9ba3d8e78c4a09848f95808cf1d20acb3cbfce22f2dacaa7132"
     ],
     [
       "plugins/promptobus/core/dist/sidecar.js",
-      "0e644f973d7e2e93260a65a68bd8a3c5cbd9ea2cfbf4e16d32829d03b4ac1de4"
+      "f81bddd92e1fac069bf18e501ab6d1e937f9c6746097450b86c2c996a702d451"
     ],
     [
       "plugins/promptobus/core/dist/standalone.d.ts",
-      "69b7cbee3edce2493e5612244c657f0c7cd60d77049ef825f4c74310acc6c7e5"
+      "4e0669f48d086d6b50581165e4d15e1ebd2b97319668ec2eb804718dfdb3dbba"
     ],
     [
       "plugins/promptobus/core/dist/standalone.js",
-      "468518bd8f6b719dc3dae473ddde5675ccd392bcdaba7787aac9f8cde26b8670"
+      "9d4d95ac8f43aa3bc98597cf11c436920fb4a46bccdae3d1dde520a4c51b1f22"
     ],
     [
       "plugins/promptobus/core/dist/supervisor.d.ts",
-      "e9c286af204be079de1936e2b52055f25e3e10cb18cdd2a763a5cbd9e5a6fe6f"
+      "1a249f5a80b38f70c8395bef1bc82065935387dbdde9b1a6ac383b074baa6d97"
     ],
     [
       "plugins/promptobus/core/dist/supervisor.js",
-      "dbae027f3291c8357a8d69544b0d325bbaa94d3afb841cfb68412b49f4db4854"
+      "fde62344bf102b9c636fbb45661568a31b0ca1026c3c511afef49f9b6b84c875"
     ],
     [
       "plugins/promptobus/core/dist/telemetry.d.ts",
@@ -447,23 +468,23 @@
     ],
     [
       "plugins/promptobus/core/dist/telemetry.js",
-      "4713ffa3296aa1cb1674da2880892a7179062bdaf175f1a67592898ebc9de1b3"
+      "e55917aa8132f8dfb80bb4f1ce41a995a1a640ac4ea4bca1700d859240ecb417"
     ],
     [
       "plugins/promptobus/core/dist/v1/artifacts.d.ts",
-      "0064073608ea3ada2da0251c00a6390acb8ffa7b4a182e8d69301eed7ef6ca2f"
+      "0356a3c8b8e659673604011c9721ca54b1b4bcc0c0f12f2b6fef73560a817671"
     ],
     [
       "plugins/promptobus/core/dist/v1/artifacts.js",
-      "b2d598fddcd76f0f6eba6fca9e6ba0fc0924c58de7de3c017fbd26bb31ed232a"
+      "3b117a6610c8ce455265a7635aa356dab2e4917b3c0b0536f1a2c3c8b60799db"
     ],
     [
       "plugins/promptobus/core/dist/v1/engine.d.ts",
-      "38da71e09d79377c535716d1feecab27126257a4b00a7ffcdb2750f8a4c98956"
+      "fa46023f957ee7a5f09d2cc53b462b099947488d02e475638f6baee0ac802199"
     ],
     [
       "plugins/promptobus/core/dist/v1/engine.js",
-      "b1a04c293e3ac5b21291645e7c3a380fde0f15ce3e308e29da9ce692272defa3"
+      "9aae7960fd2ac0bc9ea3667644ae23049a04abc192ee378110f84369cef14652"
     ],
     [
       "plugins/promptobus/core/dist/v1/errors.d.ts",
@@ -475,11 +496,11 @@
     ],
     [
       "plugins/promptobus/core/dist/v1/index.d.ts",
-      "535161e8564f8335601b18a56ed2bc7ee9c9d64c36a236e628794d7a115a4924"
+      "4ba2209536d7575608253b1afa8e551f8a39bda301ef0d9067eaef05ba406e8a"
     ],
     [
       "plugins/promptobus/core/dist/v1/index.js",
-      "3064c90006d476929fefd094cac94dd7d123856576102ae4095d868c14130af9"
+      "ef368554d77567ad65db577dcb55befb2ab520c2ebf2257f32d6deda17f39672"
     ],
     [
       "plugins/promptobus/core/dist/v1/layout.d.ts",
@@ -491,19 +512,19 @@
     ],
     [
       "plugins/promptobus/core/dist/v1/message-order.d.ts",
-      "99288c54e80574806b010a52955a4d71934b814c71315d710f3118150631afad"
+      "8e761918823ba9a8f33275ca32295f4af1db12fbbabbe9b02528f5a197fbab53"
     ],
     [
       "plugins/promptobus/core/dist/v1/message-order.js",
-      "a74ce8bc5497cc0517245c06fdb323d7cf7a273ebcc7e656862db050d98e2de0"
+      "a560ee6ee16ec069704b1a24d9da9dd510a4414fc267a41dc442d30ea3cb72d0"
     ],
     [
       "plugins/promptobus/core/dist/v1/messages.d.ts",
-      "ffab1f52a78d8ea7d356687c8f9d58873ea4fa4c5473be10a633ac474c434ad2"
+      "4d5271ec4624ebc49bb75cec115c7d179960e1ee58e6f272aa2137022da3f9b5"
     ],
     [
       "plugins/promptobus/core/dist/v1/messages.js",
-      "7fe9f3f53eb861873d800339ba18b69db74d274fbef9a5e9a69499a20251429d"
+      "53872bc509c5c1338e15513a17e8a2515ea7065fcf2fb5c785b51813e47f8bb7"
     ],
     [
       "plugins/promptobus/core/dist/v1/model.d.ts",
@@ -515,19 +536,19 @@
     ],
     [
       "plugins/promptobus/core/dist/v1/store.d.ts",
-      "35fd9679f3c4205d308cee5821612d0b05ff3ed16dd8556a15462d407ff31e69"
+      "610e6e945916b698c3972692abe50c52e50146d9ff24aabd52ad2362552225e6"
     ],
     [
       "plugins/promptobus/core/dist/v1/store.js",
-      "376f142413ffdebf366ac214b514ff230ca06fc0f0506c68afdc60c7698d8b04"
+      "b495b008e9a4a6afde384a835b6f8f186beee5cbcbd572216e0603fe82e0bbac"
     ],
     [
       "plugins/promptobus/core/dist/v1/validate.d.ts",
-      "a10973f70f36d7401b5c70dd627a00396cff9cc5eabe0e969357c6124a0e71ca"
+      "e67e96e296863b947ed4c0647dc2735ae21cb7d26d67cdd1f583536bc385a542"
     ],
     [
       "plugins/promptobus/core/dist/v1/validate.js",
-      "5995413ce9ef2379f5807cba2c667c46c6a19558c3e3fba49134f7d5764962b1"
+      "3891f0a9581810a4fe821eac3dc2aa112dd98a92b12f2bb61e0aa1b65463bd91"
     ],
     [
       "plugins/promptobus/core/lib/abandon.d.ts",
@@ -535,7 +556,7 @@
     ],
     [
       "plugins/promptobus/core/lib/abandon.js",
-      "2b53fc62125b458a9644b1dbc8ca469d70e30a1842be7da91318bd5ee214b263"
+      "87588c2c090e802549703c99b0131d3e6f97bc733c905b6f476434403e232ce0"
     ],
     [
       "plugins/promptobus/core/lib/answers.d.ts",
@@ -543,7 +564,7 @@
     ],
     [
       "plugins/promptobus/core/lib/answers.js",
-      "a211b510501a171ee6ea8400e39f4f65b551e1e46f523905240317c4ef4beb0e"
+      "526731c034034dafd4a3dd6c73ed02f8c676cdf34f84439ae90e19ecb8e4e2c6"
     ],
     [
       "plugins/promptobus/core/lib/approver.d.ts",
@@ -551,15 +572,15 @@
     ],
     [
       "plugins/promptobus/core/lib/approver.js",
-      "111162f879d5a4f040e61af98f293f75135817e25a96c56323427d4f02bafc77"
+      "0a41f36a5b0442938ff4f890827ad7e6b60f1929419f32c372f47005b48590d3"
     ],
     [
       "plugins/promptobus/core/lib/bb-direct-command.d.ts",
-      "b643c063502752da05c1a63072efa5b9c398f90bade4031be98c0688635a2d3d"
+      "88304c37224b6cef5b1f32dd8472208eaf7e043bec1c22fb8a897e342cda3a92"
     ],
     [
       "plugins/promptobus/core/lib/bb-direct-command.js",
-      "19c7e839007336715d13d30480106da3a6dee0f98888c989c7f5041a090f5b96"
+      "0c96ef90195fc9b79087cec917cf9c71c09bdba5a6c229c882884d41ccb3adef"
     ],
     [
       "plugins/promptobus/core/lib/bb-evidence-verdict-names.d.ts",
@@ -571,19 +592,19 @@
     ],
     [
       "plugins/promptobus/core/lib/bb-host.d.ts",
-      "b89dcdec1777ed5fbad546f2fb1e2115215c09dd8fbca9c8ff8e1a5329d11be5"
+      "8de0a6a8c1608b8fbcebdbdd11664c834ef96563f5a34596121cbacdf843832d"
     ],
     [
       "plugins/promptobus/core/lib/bb-host.js",
-      "6ee4b62cbc1dc5c7f9d5e2bfbcdf31b302d760164048922a848bb1088b092e8f"
+      "b3419ebb84d7c6c6a8e5db5e1819f96f937c6ac66eb40715f7a5a00c01822eef"
     ],
     [
       "plugins/promptobus/core/lib/bb-reviewer.d.ts",
-      "7cd1e0de0a09ae103bf58c63392887066013a00a9180e64349521c13c289384b"
+      "c773acfe1ffece034ee48a6ef2f9c00bcb52d21eb2b9fa806bd3b57341d3bb21"
     ],
     [
       "plugins/promptobus/core/lib/bb-reviewer.js",
-      "4d2f7e630e1ceaacf35a64079457d7636c4f9bd688f4fc5b0f60f142f319a298"
+      "64aa8b40ca68a4c9f46b6a48800e70436460e0dd03c656e4b133109a8607af9f"
     ],
     [
       "plugins/promptobus/core/lib/cli.d.ts",
@@ -591,7 +612,7 @@
     ],
     [
       "plugins/promptobus/core/lib/cli.js",
-      "6f3349a3357f32096faa05b9c53021e9ab80d64b894be1be2390f21d93b4b454"
+      "95d95271382e2a16aa311c7482ff2d8e38c213be209ced505967cb6e3b059a9b"
     ],
     [
       "plugins/promptobus/core/lib/codex-command-receipts.d.ts",
@@ -599,7 +620,7 @@
     ],
     [
       "plugins/promptobus/core/lib/codex-command-receipts.js",
-      "14ebd663f197612e279d61b10aeb81754f17bcd517ac9509c132fd7d73750088"
+      "42b9f74f933d871992f0441ac1d3e06fcff6ec498427baf8de7047ce301c8877"
     ],
     [
       "plugins/promptobus/core/lib/codex-hold.d.ts",
@@ -611,11 +632,11 @@
     ],
     [
       "plugins/promptobus/core/lib/codex-participant-auth.d.ts",
-      "45b018bd4a5924fab219c6640009bf94a58351ed03c8bc4573a68da90361c9a8"
+      "25886671d4db834b6f0d295901ccb3603abe5f7485672e94b4e774e406c1c705"
     ],
     [
       "plugins/promptobus/core/lib/codex-participant-auth.js",
-      "6e5de3ec15b0fd98f32145dbeb55daecc4fb3aac39ffb9f0a0bbef52f3850722"
+      "2ac51856204f372d43abb69dde4e198a41a0bf3465e1498a21bc8552d83205e2"
     ],
     [
       "plugins/promptobus/core/lib/codex-raw-tool-receipts.d.ts",
@@ -623,7 +644,7 @@
     ],
     [
       "plugins/promptobus/core/lib/codex-raw-tool-receipts.js",
-      "8495df4acbc16cb477d71d6a30f6fbe74faaaed4fe679b9e9c2d4e93714af261"
+      "384c8098a5c7af86c1629633874e791ebc6af3ec6c5bf5f1a60e28323ecd59bf"
     ],
     [
       "plugins/promptobus/core/lib/codex-retire.d.ts",
@@ -631,7 +652,7 @@
     ],
     [
       "plugins/promptobus/core/lib/codex-retire.js",
-      "4028b8e11a53f298a02b30d206c86f841e090865b2ad1f6fee0fb8b07caef34e"
+      "54453b6b8d8ec8e0e9b969a812635c747355441b4dd80f36cd52d78b6d23d7ae"
     ],
     [
       "plugins/promptobus/core/lib/codex-rpc.d.ts",
@@ -647,7 +668,7 @@
     ],
     [
       "plugins/promptobus/core/lib/codex-session.js",
-      "b6c1d2450447163e0a95efcc63bba416a10a8323b1fcc3bdc825df94cbdbb33c"
+      "6b7e9cf879dba6afdfea09f8aa605fe005f8ccc5598aa27183dcde9314202559"
     ],
     [
       "plugins/promptobus/core/lib/contract.d.ts",
@@ -655,23 +676,23 @@
     ],
     [
       "plugins/promptobus/core/lib/contract.js",
-      "c9e1f913d5a65c938020b3a71df23aa10750a4fa4dbf160fbc6d59c905059781"
+      "8461bfee3d0878a3b7dc37e5aca656f4948685065dad8537efa131cc341a0f57"
     ],
     [
       "plugins/promptobus/core/lib/cursor-persist.d.ts",
-      "720c5f7b01369b54e9c3b86711ef71bb7f9d854f5fc78372e4ba6131f2bc6dad"
+      "55e7d1cdf1a777a917938b986144a75b597462d76092ceb17864db24eea84c98"
     ],
     [
       "plugins/promptobus/core/lib/cursor-persist.js",
-      "85d47a56a1ae930125145c822b06bdb0033434fe57ef5badfd1b4f660b119c39"
+      "0ca7b0216d06c1fcd63b52afa9d2c15c5e6717e7e2e27c70ac43fa9f18f2ded7"
     ],
     [
       "plugins/promptobus/core/lib/digest.d.ts",
-      "d08f6fbb136c77750caa25823438e4fb6dd3e516be56dfae589bdf9b2215d349"
+      "d624cb881a69a5053c9ff2a890f1c3a3815d958f2340240482e71afee5b1a528"
     ],
     [
       "plugins/promptobus/core/lib/digest.js",
-      "b667dc6394594dd9c5dffe17f0702440f1540126dd890961b1e0d81f604551fe"
+      "3021f2f8bc9cbca9d15ca8da1237f86f4e8a8c493f1f9ad67ea02a9d18fc14ca"
     ],
     [
       "plugins/promptobus/core/lib/dismiss.d.ts",
@@ -679,7 +700,7 @@
     ],
     [
       "plugins/promptobus/core/lib/dismiss.js",
-      "0ed508371fdf3a2523b831a31439cb0c17256932d78c8bc8ab221bb3b6dc42fd"
+      "91a6fb9784add6f0719da9bd9a51489059986553e40ba287dd6b1d6ae3369e98"
     ],
     [
       "plugins/promptobus/core/lib/done.d.ts",
@@ -687,63 +708,63 @@
     ],
     [
       "plugins/promptobus/core/lib/done.js",
-      "3a0f9f78ad6c4021861c26a04d7e2b6abe7525f97ce5aacccd98b89509db103b"
+      "dfe512365cddcabd83ca0d901c01c7db42c6a75e3e8b09c63e89891d3814005b"
     ],
     [
       "plugins/promptobus/core/lib/driver-claude.d.ts",
-      "b7f688654c953b72d07390ddea9236d185e199f0ca6667ccee3c8750591c580a"
+      "d816ae79501d16b8e42cc4511fe3b2764d56baff352fd3150bea1101779e46cc"
     ],
     [
       "plugins/promptobus/core/lib/driver-claude.js",
-      "764b86eeed1aa9ddc912627b005042150c59b968f9083148f0409f66bdd2afa5"
+      "ed6a569d692427c71dbdad272c20cbf0e41bcba9cc8ad9f409123e0631d07328"
     ],
     [
       "plugins/promptobus/core/lib/driver-codex.d.ts",
-      "d21928dc02f7e2c1f39b3dededbf8be11bee9e3f8aec700e66d4c20a585da8c9"
+      "ef5f2567219c9c4ee90c998dee9ecfbfb2f3b7f4baa63ff3335de6e51f2d8f81"
     ],
     [
       "plugins/promptobus/core/lib/driver-codex.js",
-      "48bed77e7c0ef56dc17438d0aa2f4aad81ebeff610157326d79e047509a2b453"
+      "d3c8cfff036e9349700d45f5f74200330e8f8b2d32ff79ebec1451d21b616cfd"
     ],
     [
       "plugins/promptobus/core/lib/driver-common.d.ts",
-      "fa9c400bf1ee60de36ec4a14244f288cda8d061ea8e995ae4eda9fcbe3790679"
+      "cc05014a7892b7184af06b01cbd07b682c93069e54b01673800eac65d8745413"
     ],
     [
       "plugins/promptobus/core/lib/driver-common.js",
-      "b6142dd20c0949d71276bbc925f3ce6b06d0bca59323e83817047967a76cfbf1"
+      "d55ffcfa743363c4accdcbe0072c81fc32204429365c35063238fb83aab4ed03"
     ],
     [
       "plugins/promptobus/core/lib/driver-cursor.d.ts",
-      "d3644cd235581d48d2c77a1872ed72405ffe13298c35e149e1ec57d43ccf89f7"
+      "f00f0ab2ec9e9ce29476088af6cd00e32f638df0ebcdad2a49a7498d4e42e06c"
     ],
     [
       "plugins/promptobus/core/lib/driver-cursor.js",
-      "2ddfbdbcf7b4983340373918b1cb9318b198ae64991f5473eeefbdfa7aa3ee39"
+      "d8b3c5f40f61517a23b4d89301b7cb75530e49f27a51bca3087aa1c11f7c436f"
     ],
     [
       "plugins/promptobus/core/lib/driver-opencode.d.ts",
-      "1f3673e46f60b3f5d51c1ef2ce2c4586db7b49fdefb555fafbac2eb9a78ebbdc"
+      "072c3640670dc3c51811c94fd25c363b50a941c1e1a57669163f5d92977f0233"
     ],
     [
       "plugins/promptobus/core/lib/driver-opencode.js",
-      "df12f1bf5b714d080183a9571876a93a34dd13f867e8f93166365f10cbe0eaf9"
+      "0e516a3652e504ffe5d7a301873d151b020e8afeae3f760911f711720b00f983"
     ],
     [
       "plugins/promptobus/core/lib/driver-runtime.d.ts",
-      "ae9b1c29907bc0d2989245252a3739e23f7e75b8a76a584cb011ed0bdce6238c"
+      "2b0a3ce95eaad51713250a532df95cc0c3c75b866222d645f0d5c0984e61d0eb"
     ],
     [
       "plugins/promptobus/core/lib/driver-runtime.js",
-      "10acf990a0748f08ab275c22fa6cbc9cba41b72b3e3b90e82a8f0ce4b47dd8f3"
+      "446d1fc2d2a9e7e4bb0d55bc8152c67619c2e09999ba7a3ce6c6fcbea8688d08"
     ],
     [
       "plugins/promptobus/core/lib/drivers.d.ts",
-      "3016cf173fcc06796e75cf929026476ea959dfcb9d99d00c57682d12fe18d5b4"
+      "68c3da9a9bafcce0a77010baaf1407b84bc6f532a56dc83f07b99f74baf1e2fc"
     ],
     [
       "plugins/promptobus/core/lib/drivers.js",
-      "70ea73cf2ab7a3424de23b755990e813cd0bceb59ee7ebf6ce4af379f7741e5d"
+      "fd3bc9a194e8a63266665c9adfadfcf98b9f760a6c71d55af0a791aa7eecc4f5"
     ],
     [
       "plugins/promptobus/core/lib/exec.d.ts",
@@ -751,15 +772,15 @@
     ],
     [
       "plugins/promptobus/core/lib/exec.js",
-      "ab10836fbc9ed7e0eee44a6b196d820353832ce76e8d2fa7cf655dc4dc23f9f1"
+      "bad4969937e62da024908e7a14e3b7a57cc5e634ddac59a0b0db1de6345c175e"
     ],
     [
       "plugins/promptobus/core/lib/fuzzy.d.ts",
-      "5c0bfa9f2a6d856c07b7f29c1fd5bc36177e061ad8b9d69dfeb30d0fe462ad95"
+      "e021124e3371fbc14863054cf344571bfe52ca75e4246cb75b461c5b6d6bad68"
     ],
     [
       "plugins/promptobus/core/lib/fuzzy.js",
-      "59adcbeb27ccc90aef913cb356da26d768ead1f9e9c4125c99cd3fa9444bd493"
+      "26fac5a87b50c02b026464ca9303bc152d5150bc2dab67bee7150c0c9d36f02d"
     ],
     [
       "plugins/promptobus/core/lib/guard.d.ts",
@@ -767,7 +788,7 @@
     ],
     [
       "plugins/promptobus/core/lib/guard.js",
-      "dae6d645d84aecd62d1ee14db91e69f1b69fed0c9bd4a247f2ad42a736454182"
+      "198d3ea9e39a321958c4e9dd450997f45b93ac0ed837833fa8ebb151ac028414"
     ],
     [
       "plugins/promptobus/core/lib/handoff.d.ts",
@@ -775,7 +796,7 @@
     ],
     [
       "plugins/promptobus/core/lib/handoff.js",
-      "12fcf49f40d3c89c0f1ec9480de6b4108b701f3b834775d6e17bb2b20cac73a0"
+      "ee60f6d52e05d2046331672401791d19e0fdb0a08b313c4b4e47cae1f95c5b6c"
     ],
     [
       "plugins/promptobus/core/lib/harness-home.d.ts",
@@ -783,15 +804,15 @@
     ],
     [
       "plugins/promptobus/core/lib/harness-home.js",
-      "055afb6661302b65d3ea2df31da41e6d133eb9255ab8e64a9fb2f00b7965150e"
+      "ecb79d1a0d992fe3edfe00cb961528a8c59532c30690cc82c541744013104b49"
     ],
     [
       "plugins/promptobus/core/lib/harness-registry.d.ts",
-      "9839bce2616012ceeea53d605e1a77ae6f0e1d5aa43fcb41452e9282fc1fb8f7"
+      "73b6aea20bc36a2359d62940d22ea0d8142c55046ef2e4f6f70cf746c3ac1049"
     ],
     [
       "plugins/promptobus/core/lib/harness-registry.js",
-      "18330874e67d4d4b48534fb7525de14bdfd055f329f7f043b7a2f70bdb78d877"
+      "80fe9a58534f35bc45194299ed98ef1075473f1d1f535bfecb9d8b4eb08fbce9"
     ],
     [
       "plugins/promptobus/core/lib/history.d.ts",
@@ -799,23 +820,23 @@
     ],
     [
       "plugins/promptobus/core/lib/history.js",
-      "0955468438a80f0c1fe75d5cf4718419c9134b3bd1e5247edace40701572c72e"
+      "642c2046a45cb592151fa15a77e16e2361ccc232fcbe39da8612c851c73a21ed"
     ],
     [
       "plugins/promptobus/core/lib/host.d.ts",
-      "ff1af3942502a5c1ad961835d32ddfc2d47dc9c726bfa50333e7a441e72ffa64"
+      "372bdb8c5d912c816a6b0ee569750b39626e1bdb2c844a12c1a5f87a154902f1"
     ],
     [
       "plugins/promptobus/core/lib/host.js",
-      "d6da14d0c12501f0e46a073d83acf263053ae303da7f15ac4b7eb21af05f5be6"
+      "f0075b2bc61c1548995d853c72c6fc4c28ed4a6b24ae3109cb90cc9c32a9562a"
     ],
     [
       "plugins/promptobus/core/lib/install.d.ts",
-      "93268dac68153b20c437af390f458c74cd68b912377a01872f83da0ce4a8562d"
+      "e09793e4ad80efbaf8882a0ea3d3cc68d3a3e21c5344617e0d8af608cf645187"
     ],
     [
       "plugins/promptobus/core/lib/install.js",
-      "c280a534cc1fc93f5a094141e4a87d0c1912f56b80b9d356da3c266e2a8414ff"
+      "089d45ad28a3993e278477f52ef845aaef0f30aba5b59e8db1c3a1576d0d2f62"
     ],
     [
       "plugins/promptobus/core/lib/instructions.d.ts",
@@ -827,11 +848,11 @@
     ],
     [
       "plugins/promptobus/core/lib/integration.d.ts",
-      "3bbcd0468b2fc62d2e13f915bfc05f4cdae608554a51b96b712fd929933b5a27"
+      "dc0181cd5277f1e17f2dc2864e7960ee8dc64f71b5e9e69e1dfe12bb52d61875"
     ],
     [
       "plugins/promptobus/core/lib/integration.js",
-      "2faffc991c6cdd8670a9b01b026e4c400ceb374b5efe5e4927f84a4655e91915"
+      "6db2d167fbb97ac9ffc2fa443a8b7004fa3f643fac56de49236356b973c6e3af"
     ],
     [
       "plugins/promptobus/core/lib/launch-exec.d.ts",
@@ -839,7 +860,7 @@
     ],
     [
       "plugins/promptobus/core/lib/launch-exec.js",
-      "7c68a3d924794571d055b75b6852668339ffb54f5b635e454dc94e58c1aad288"
+      "ec31029f6430ad684aa71143989cadc2b6c59a0b0f2b84e33072132dd9754000"
     ],
     [
       "plugins/promptobus/core/lib/lead.d.ts",
@@ -847,23 +868,23 @@
     ],
     [
       "plugins/promptobus/core/lib/lead.js",
-      "3be66ce39cc7b9901a9a7c8f2640f0c1362a45944d5787beaca89faacad472c3"
+      "291765978a252fd70965cde911ca3e8f86a9de8222fdfacd63be3c2ccb8c53f1"
     ],
     [
       "plugins/promptobus/core/lib/lease.d.ts",
-      "c599ee889620b8b337ae935320e2d924739475eaee916d554d60b9d306b2042b"
+      "6b10c42ee4f40f1ccb39349b7d9d48244413a0da666f33b62f65068b8b6542d3"
     ],
     [
       "plugins/promptobus/core/lib/lease.js",
-      "16e1bf9535d5394ee78c517cb5928a35a66e59f84752ed5b0a35c94bbbfeba2a"
+      "5ac2e5cd0e32062f2373d6af763b4e0871b399d57ff33f1d959505e835179374"
     ],
     [
       "plugins/promptobus/core/lib/liftoff.d.ts",
-      "f4962bd8b5e00d567ee6faba1c964009576db3015eeedc323eab71147687e257"
+      "2edfb1080e8b7240fd0e6eb1c17e18892e977b599eb15186c4285d2ec0e824b3"
     ],
     [
       "plugins/promptobus/core/lib/liftoff.js",
-      "9ff905febe20362a84513f76966c8dd48f85abd761cd64ef86d08b4e908a8b89"
+      "acbdd90b80fe8454f9213cc4f17a364d7b0ebfbc8b83ec2e62bd69ea95ef5212"
     ],
     [
       "plugins/promptobus/core/lib/link.d.ts",
@@ -875,11 +896,11 @@
     ],
     [
       "plugins/promptobus/core/lib/live-reservation.d.ts",
-      "d63c747994bbdbbf36f411f7e39e5cd652eae8da8ced078048192d0297dc4d51"
+      "4368780eaaaff8ea409c152047b3de8fb997579fa615df6f731f95a6361ad758"
     ],
     [
       "plugins/promptobus/core/lib/live-reservation.js",
-      "4ce9b788688d69189f18657c57d317090e451d3115168205fe1584409231747d"
+      "ca835e48288500bbc4b76ebe6707ee94c0e587ca8498e451da744fed8a2afa8b"
     ],
     [
       "plugins/promptobus/core/lib/model-routing/adapter-claude.d.ts",
@@ -887,7 +908,7 @@
     ],
     [
       "plugins/promptobus/core/lib/model-routing/adapter-claude.js",
-      "2e8ffbebae4d5c073f1d909d59990806d98ddc88a42329b9a7b09fcd256408ff"
+      "607b20129a3f3bd463c42b56e772a70606916a4ab7f411d650dc1b45ff682b10"
     ],
     [
       "plugins/promptobus/core/lib/model-routing/adapter-codex.d.ts",
@@ -895,7 +916,7 @@
     ],
     [
       "plugins/promptobus/core/lib/model-routing/adapter-codex.js",
-      "22a7493f16f978b8f54703fe10912e1a365ee763ad5f68f78f202d909cdab4c7"
+      "54d7b8ca2567a200c4ef573c21d7cba3621dad09ff139c31e8af0397e7d64a84"
     ],
     [
       "plugins/promptobus/core/lib/model-routing/adapter-common.d.ts",
@@ -903,7 +924,7 @@
     ],
     [
       "plugins/promptobus/core/lib/model-routing/adapter-common.js",
-      "a2d73a45a47c48521675e6bc27a6e5abbe6ca35a0b1f6ff23ce4203fde42f9b3"
+      "bfa5d56abf3f23698adcb3edc0f3add3802bdf7fd853bd434a2525c3c2e84e4d"
     ],
     [
       "plugins/promptobus/core/lib/model-routing/adapter-cursor.d.ts",
@@ -911,7 +932,7 @@
     ],
     [
       "plugins/promptobus/core/lib/model-routing/adapter-cursor.js",
-      "b0b870a692b5d404e8b9546665d4af0069b1dabe31e03e91d06610b2086464ec"
+      "10fdeb3c576a61208b513763bdefeadbde29ce7f34d0e3c7486ddd1696b45771"
     ],
     [
       "plugins/promptobus/core/lib/model-routing/adapter-opencode.d.ts",
@@ -919,15 +940,15 @@
     ],
     [
       "plugins/promptobus/core/lib/model-routing/adapter-opencode.js",
-      "26c3d7999375d2761a9d1fa52400d202e2118653845578a3f2a0b65a97d0473e"
+      "c3a8e8e6bdcf1d21602bf81bbe5d856ba55df3ed40da3391df7979cdd84ee6cc"
     ],
     [
       "plugins/promptobus/core/lib/model-routing/cache.d.ts",
-      "ce891e7b87b9fa17c05c7698c3cd24ff9a44b0204de41b2d8aa11c47ccadbf7a"
+      "df4fc082d964be1897535f8255078a07817a5a6f6f9e8e7530be98925d3e6fcc"
     ],
     [
       "plugins/promptobus/core/lib/model-routing/cache.js",
-      "f6cb8f3f928f65afe21b9cd9dcfb9ec313d81941950929964753c250a76cd607"
+      "de7b86693c78f35281baf10df4d266a2b03f2a5816e41d0fcbc5b719604b9d08"
     ],
     [
       "plugins/promptobus/core/lib/model-routing/calibrate.d.ts",
@@ -935,15 +956,15 @@
     ],
     [
       "plugins/promptobus/core/lib/model-routing/calibrate.js",
-      "0ea0d8032de4cb48020a895a9c2139482552ab7d5ebd7b887788e5514e0f4ee5"
+      "ee0072621d5ff63469092416403839af9a5ea2a19bc66ed11948392ded88a333"
     ],
     [
       "plugins/promptobus/core/lib/model-routing/catalog.d.ts",
-      "18668bc9002b20e9b17bf3c573fbc455c077227f3a474486e547d7c0ce081299"
+      "90351e5867c4feba4dd9107c0d91520bccca72f78881178ccc47fc642673be7a"
     ],
     [
       "plugins/promptobus/core/lib/model-routing/catalog.js",
-      "c5bb9504ae41f4d71d491fed72c9b93aea5d70a539a1b78971ba542e6b5fe8ce"
+      "a5181853fb7012aac82bab5a405778af0a962f5f1c692f3bec366aa26c2347f4"
     ],
     [
       "plugins/promptobus/core/lib/model-routing/preflight.d.ts",
@@ -951,7 +972,7 @@
     ],
     [
       "plugins/promptobus/core/lib/model-routing/preflight.js",
-      "9a78db9f595bdf7aab0fc3176f6afade3f0d1a89d52bb2da854f5cc2c3dfb1c2"
+      "66b47d6135ef213cfaf54de9a7f97add239cbe5837d7b4ce3548e8a2300b7b7e"
     ],
     [
       "plugins/promptobus/core/lib/model-routing/render.d.ts",
@@ -959,7 +980,7 @@
     ],
     [
       "plugins/promptobus/core/lib/model-routing/render.js",
-      "691ab5d9dbdabfad40d1e98e22edb0f0ad9d1ca550a698590b25fc7504a80440"
+      "a731287fb6bc277ee62ea31efe5d9fcd9313e8798e6dce34bef44f8851ff8077"
     ],
     [
       "plugins/promptobus/core/lib/model-routing/resolver.d.ts",
@@ -967,31 +988,31 @@
     ],
     [
       "plugins/promptobus/core/lib/model-routing/resolver.js",
-      "405ba2856d97277c7b4ed2430bf3d5e172b6c7373a5bd735b24b6f39b09df481"
+      "ce59a16c8693f74fbe036119cff7cb5893f0bdb4aa2d1d282e2cda5004caf6c7"
     ],
     [
       "plugins/promptobus/core/lib/model-routing/telemetry.d.ts",
-      "898d1aa1db1e73819e3b5d2b04bf6a75c29f79c9c8e01d1527c32a597a093801"
+      "5178818ec7cd7ad31485657f126eb54dd330fee7424551861e8bd68c3e6e204a"
     ],
     [
       "plugins/promptobus/core/lib/model-routing/telemetry.js",
-      "41f8261a19ec9a86c2b62b6b3040ba3aae6d4b01921afd80a3e69508ca9cfb00"
+      "e08f07634880c939b8eb66b64ebe1bd00fb89624306f181d07c040588f7cfd47"
     ],
     [
       "plugins/promptobus/core/lib/model-routing/validate.d.ts",
-      "b7691b2b61ae4d810a34e8e9cbc6f13de7f75786f948c22e17eec683b1d5c886"
+      "c3f378048e6ced7b59957f7f65b84556d803a4fe6909a13fc4049ba2e95874b4"
     ],
     [
       "plugins/promptobus/core/lib/model-routing/validate.js",
-      "2b37eef9b4ab66b0df8d3590eaccf547953b7b7a390041c53cc6619b0cc058b4"
+      "cfc9484fdf7c79c1e449ec6b34b4bfba212a1aa6d1f6b1d1a5c86502db783308"
     ],
     [
       "plugins/promptobus/core/lib/models.d.ts",
-      "f41f2556f339f8013dfef7b2b5f453cfa54eb1608cbb7c7020b364da37ecd5c9"
+      "7442c8f8a7d5d45514e6000a43dbcb59533d10ee4d89180c6d8e2cbd91da07b2"
     ],
     [
       "plugins/promptobus/core/lib/models.js",
-      "16a3c51788aad611180c34ca533ebb42512c043f13a7010ab09a7dce45684d55"
+      "262a28c58cf53ae0ccd8274f5bf964d373ee530575ed92477b7c3614b54113f0"
     ],
     [
       "plugins/promptobus/core/lib/native-admission.d.ts",
@@ -999,15 +1020,15 @@
     ],
     [
       "plugins/promptobus/core/lib/native-admission.js",
-      "28d57bb4c66d0c2b2bbe03ec828865550fe6fb4020f4dc4595fac0f8955f1736"
+      "8984708664112d93c0c9b34441d2251e979953546604eba3ec0ac139576036c7"
     ],
     [
       "plugins/promptobus/core/lib/native-lifecycle.d.ts",
-      "148247a73f1bcaff3081d41a2eeee8cd6e5c11172622a2852b91b3c061914659"
+      "c146472fd92c49a12d73ebf5e80ba58a90e062c3495c50e752d1078345ee3ac9"
     ],
     [
       "plugins/promptobus/core/lib/native-lifecycle.js",
-      "84b748b707c6345396db41d2aacbefc1749feb6f3ebbd88e51be5d844a2352d1"
+      "20d3dc802f45708ce2b739014bdb20142eee72bb2d482a9effff9d4e7d32144d"
     ],
     [
       "plugins/promptobus/core/lib/native-participant-context.d.ts",
@@ -1015,7 +1036,7 @@
     ],
     [
       "plugins/promptobus/core/lib/native-participant-context.js",
-      "4b00af1cef5ea14ad52ae0c72e0f4f608bb8f5570eb76178c839d18dd20ae8af"
+      "98281d8faf6c99d90764bb71632f90eaf8593d8fdac05f23bb62f1e58134fda2"
     ],
     [
       "plugins/promptobus/core/lib/native-start.d.ts",
@@ -1023,7 +1044,7 @@
     ],
     [
       "plugins/promptobus/core/lib/native-start.js",
-      "83aa3e9e38ac97f9581867e22a12a51ac855755fc2ffac1fe5d6798f382753b8"
+      "d1d71169b95cb2f832bf8859c93e045cd01b507eee0cd09a9f294c22e189b539"
     ],
     [
       "plugins/promptobus/core/lib/notification.d.ts",
@@ -1031,59 +1052,83 @@
     ],
     [
       "plugins/promptobus/core/lib/notification.js",
-      "57116ec2102b11713f5e4580116ffe4a81caeda7aa11d38f3c3e47b96d30e11d"
+      "bdf23d3eea2016ce070222adc82994f38b468c2726f876d632054ba2ae0aa21f"
+    ],
+    [
+      "plugins/promptobus/core/lib/observe.d.ts",
+      "1088e62d035e407a696949c40b5b66ac59719c1b0af4cd1e94ddbd1f80a343f8"
+    ],
+    [
+      "plugins/promptobus/core/lib/observe.js",
+      "ae8208e5b9532505e1a788a33baf671e735e1eb664df04c24c8654ced0361dd2"
+    ],
+    [
+      "plugins/promptobus/core/lib/observed-session.d.ts",
+      "1dd9001071b8c58bd1182c17842396a81ee0bd36c13073eb1de282432ec2ce83"
+    ],
+    [
+      "plugins/promptobus/core/lib/observed-session.js",
+      "bcf3f483d7c54de3307e2a4b051f733ccb54e516e68b746c9a036f12d33d2847"
+    ],
+    [
+      "plugins/promptobus/core/lib/opencode-observation.d.ts",
+      "0e119519a4dda77e11ebdbcef9c264801b703707fbb502489cccdc3c4a4c35b4"
+    ],
+    [
+      "plugins/promptobus/core/lib/opencode-observation.js",
+      "5cc55dd82bd59d73d63fb6754c486d10a7171529b6fc260a1ddf750ab23ff61c"
     ],
     [
       "plugins/promptobus/core/lib/opencode-session.d.ts",
-      "8262de23ca9641102494d360f8bcd54ffa531bb62468585d2ea5216c50b5bc49"
+      "da83884818e1937ceb99862d14f131074a6d7e9690a490de069fd9eab899a248"
     ],
     [
       "plugins/promptobus/core/lib/opencode-session.js",
-      "13dec4ddb30fbb1fe24448bc52174ef77a475dc625e46bcb63249733b9dc0e90"
+      "f27bfc2bc5708f131294b9268d8009995b48f8def1e67a30217ac2f27aa9b377"
     ],
     [
       "plugins/promptobus/core/lib/participant-context.d.ts",
-      "5259bf8f6e5fa8b4ccba6ec351810c3dbd15bbe0ade1cdf4c5b122c0473a56e2"
+      "1ad745b818b21ff87cd07e6c634000fff03c8f6737042fed79413167ae5a5663"
     ],
     [
       "plugins/promptobus/core/lib/participant-context.js",
-      "1ab105ff28409734f934e4981eeeaf49d71b57c2832ce96375a60c804869db2c"
+      "a1ede9bf93b246bd941bc44607bb31f949c3c4831840e6a1b726455f06ec2742"
     ],
     [
       "plugins/promptobus/core/lib/project-hooks.d.ts",
-      "a7a3cb5247652420c3efd129381617113f7854773b067bbe56be04e2f0f5ccdd"
+      "a8ced910480f6965832d427c2bcd1824bb81324ce0800c52df665e4f0fecdf31"
     ],
     [
       "plugins/promptobus/core/lib/project-hooks.js",
-      "1f2a8edde836e841059db81269210179354d037fe4a20747a8bf2fcd35102a13"
+      "e4e9c49434e005b6461592e4991b04ae7e8986e714bcfc010823271127e96590"
     ],
     [
       "plugins/promptobus/core/lib/prompts/bb.d.ts",
-      "e12f51cf8824f74a1a052ff8246db0d41ef613510e072892f967c85171e74a01"
+      "124205d95bbdb75b71fa0f6fa4980668fe42da3f7c8900a7572c1ec603f5ab6c"
     ],
     [
       "plugins/promptobus/core/lib/prompts/bb.js",
-      "ab5d8cfd6cbb953101ceb2f1b3f9617ae079f872a5a8f406518b006d2448a1d0"
+      "aef3ccaa092d619a91ffa9f272658a67362c56b48f73328a260c662a36f87c51"
     ],
     [
       "plugins/promptobus/core/lib/prompts/codex.d.ts",
-      "1e9e841c17f3a77f1735317c262b515c81c121e0422cb386ce82bf9ad9a94d1a"
+      "79718a890cbc22fc76b35482406a6749c7932af3812e18d3faabc69f0175029a"
     ],
     [
       "plugins/promptobus/core/lib/prompts/codex.js",
-      "bd078556029e547d0b61f1cadc842b5301976db5a4e4ceda449e387afd6b29d6"
+      "69d8d470888ec115b8e6a455047e9366dab976c5349e618f7ea5a2900a4d32f7"
     ],
     [
       "plugins/promptobus/core/lib/prompts/README.md",
-      "f4891ed04a5dc64ae1875505835717736ce73b531967bfe8ce0adf77f5ddb4d2"
+      "6f876c74b77de7dfd196f3efe88b0591854220285cec18fcb0c0dff82ce4d473"
     ],
     [
       "plugins/promptobus/core/lib/prompts/roles.d.ts",
-      "5e1c700151b708d68a51f6d03bf84895a396df8381c702788847f34be5551a56"
+      "81a62967d54efa44fe1300b173e8793c4b220b154324cd333081b4239501cec3"
     ],
     [
       "plugins/promptobus/core/lib/prompts/roles.js",
-      "4559ad848343792729ff7ea2bddcb530ed0f08ed83c777da9152c09085c19c8b"
+      "f6037be8d456fc07da97dbfa4d46deb725b4233c375dbad665d5e33fce724d10"
     ],
     [
       "plugins/promptobus/core/lib/provenance.d.ts",
@@ -1091,7 +1136,7 @@
     ],
     [
       "plugins/promptobus/core/lib/provenance.js",
-      "2446e8b9557836757df113ffb39ccc6a59269b0b206c574cc234ce6ed521b6c0"
+      "c5e9cb8a41904b79fed0b6284883d3bb4c1d269f8e958b8f631da07dd23e7378"
     ],
     [
       "plugins/promptobus/core/lib/prune.d.ts",
@@ -1099,7 +1144,7 @@
     ],
     [
       "plugins/promptobus/core/lib/prune.js",
-      "1802cddc2abfc07994db1f35c22db0dd4a0a8ddcbf608596bd628141f2235b97"
+      "cf8b8bff7597c2880d2dfe857a0c11f111a906ca27a63a69bf63b469b01110ea"
     ],
     [
       "plugins/promptobus/core/lib/report-channel.d.ts",
@@ -1107,7 +1152,7 @@
     ],
     [
       "plugins/promptobus/core/lib/report-channel.js",
-      "2f815b5b5486870a30055f5d8e0f9bd8374eddaf83d36a8edc2ea24f52087c81"
+      "0f8cb56c98edfcb6e4fa918739cf6fcdcdb4848e49b7bbb8be511f9e35f277c3"
     ],
     [
       "plugins/promptobus/core/lib/report.d.ts",
@@ -1115,15 +1160,23 @@
     ],
     [
       "plugins/promptobus/core/lib/report.js",
-      "3f6319cb8580aaa24fa780a2b7f0a393f21fd360e8fe4b4851ae307e88f29862"
+      "b19f06bda83ac513368d38734ad26812aec20eb4db4be9187155c7c512a9bc64"
     ],
     [
       "plugins/promptobus/core/lib/review.d.ts",
-      "9ee0942d038ac4208289b8f3531f10d329bbab77f3c40b98834816ecae44cd25"
+      "d88a4275383a5af4924b48183788404eb5d32c2d38b9e0abe4e66407bd7311f7"
     ],
     [
       "plugins/promptobus/core/lib/review.js",
-      "61106fe53b64e404108aa92c8ff413a9e3c7b7b6aa3e832c3e84d2397cfb45a4"
+      "22adea1f657b1faef3fe7822c8afd9d181e1b3a9a19f08984ca25c06cded8c10"
+    ],
+    [
+      "plugins/promptobus/core/lib/reviewer-checkpoint.d.ts",
+      "cfcd7ff2ce26d82e8fa2dd69a5c4f7c6409c3cf5c4e1e19db0e5bd9536ab0ead"
+    ],
+    [
+      "plugins/promptobus/core/lib/reviewer-checkpoint.js",
+      "f45d3c7f9ed5a81d5e24325cfc014c61828461eb0bcf42efffab2e15e7b3063a"
     ],
     [
       "plugins/promptobus/core/lib/reviewer-files.d.ts",
@@ -1131,7 +1184,7 @@
     ],
     [
       "plugins/promptobus/core/lib/reviewer-files.js",
-      "feb59f633f1fc35f01c1219e8a5c966f0da24e6c9806b14d0d5191b14b8c382e"
+      "d15d1f4739b64d2830a91abdf7e4058ce903646fc6c9e8638685d97b2a3b0a33"
     ],
     [
       "plugins/promptobus/core/lib/root-admission.d.ts",
@@ -1139,7 +1192,7 @@
     ],
     [
       "plugins/promptobus/core/lib/root-admission.js",
-      "089e0285675d0eba64191b0671bf1225fd155cbbcb01790fcbf57b0fc48c2cd6"
+      "f33508454cb4fd69a7067d034e3122edfbc628e143cb652da6d627073b68c808"
     ],
     [
       "plugins/promptobus/core/lib/root-launch.d.ts",
@@ -1147,7 +1200,7 @@
     ],
     [
       "plugins/promptobus/core/lib/root-launch.js",
-      "e423dea82973b23c663d8dbe9382b066c61fb3e3dc7e70d810e19150f009ad5e"
+      "2b49b69eb381e908882e78467bd36b06d6b514a39d6f92e5b30ccf574c8d4a55"
     ],
     [
       "plugins/promptobus/core/lib/root-native.d.ts",
@@ -1155,15 +1208,15 @@
     ],
     [
       "plugins/promptobus/core/lib/root-native.js",
-      "c6d0942f84c41c4015b4df128caf8c054d57bf0a5fd1d4d3db60684d91a6922b"
+      "a6d2355be366580479916a03617e80c9a994a58edbc5f631e8835338a4fe07df"
     ],
     [
       "plugins/promptobus/core/lib/root-process.d.ts",
-      "7c4eb967c24f866defbfba2a50983b1bdd9de16632cfd11c9232923683bb428a"
+      "87f007c457048a26d61d145231d2e9d55e458f8f549eae986150bffa1da41815"
     ],
     [
       "plugins/promptobus/core/lib/root-process.js",
-      "00ceac6fe0691843e6fb9c979b4d711c443a5c429a480a8f0fa64f2951bb6311"
+      "efe6d1a1f2291c90398a8283b8769d59b5d1866a6a30a1edc29b5d339e7e27f2"
     ],
     [
       "plugins/promptobus/core/lib/schema.d.ts",
@@ -1171,23 +1224,23 @@
     ],
     [
       "plugins/promptobus/core/lib/schema.js",
-      "c05cae412a9cef02cbd261eb7cd1aa77a8a45cd0c0af3ba3d0dfaad7fce3c98d"
+      "7cd0b452bb940cbb671c41f7a4dc12ecefd8b87ba5d343e5aa939128ca6d032a"
     ],
     [
       "plugins/promptobus/core/lib/send.d.ts",
-      "a38358382f85ca95b74ea0e4bb94b0bc6256ac48627b9b152edf89fc0ce5fc21"
+      "ba99fac5ea7e4aa52f0c431b9d99d5d1f53a928afd27dc131d9e44921ee3c1e7"
     ],
     [
       "plugins/promptobus/core/lib/send.js",
-      "4d57742bfcbbdb29f2b6ad71b11b0e446ae28a844af54b15239cda96def43ccb"
+      "552ad6ec2d174bfa2ae357de692e3fb9ddb3ba3eecd30c632f08520cc882c8db"
     ],
     [
       "plugins/promptobus/core/lib/server.d.ts",
-      "cc7fee6653082d8ebf66fef684eb06ad26d74277499c64edaddd7e563ce22340"
+      "e185e9205e9587927399ee7bc0160efb27e88d081b9123322745d46d011a3e08"
     ],
     [
       "plugins/promptobus/core/lib/server.js",
-      "12aa0461a495fd024c0b4882f57911a014713135a16e878eecfdb2f97f5f8579"
+      "cb4854db67938e4ebf870b91f8ee75f300f3d76bab3b9a8af6c7adee5cde5f43"
     ],
     [
       "plugins/promptobus/core/lib/service-client.d.ts",
@@ -1195,15 +1248,39 @@
     ],
     [
       "plugins/promptobus/core/lib/service-client.js",
-      "601f86ec80705b0866cbb8c9a30062f30f86ca1ee7c651ccf2dd1aaa287f9fc6"
+      "17a8db8fe51cc28f2d01193495f65c432e4a2611651fddc8d6311366f74e4a42"
+    ],
+    [
+      "plugins/promptobus/core/lib/service-grant.d.ts",
+      "b3e86f6a5cc480217901d6aeb0c04f1f2feb207c1e6c909a196e6f0e2d390ef7"
+    ],
+    [
+      "plugins/promptobus/core/lib/service-grant.js",
+      "77b17f144ecc8d3763604d694caa561620a5206d6d729e220ade9a653778aee3"
     ],
     [
       "plugins/promptobus/core/lib/service-launch.d.ts",
-      "a3612ebc408e58c7ed3b8a398d7d96a2bf9272f5943ff4f54d0ca8d085be8ef0"
+      "8909afdffa8f06ff8abbdd3ec72329d81688fa78621ea0bb493e134623dd7d1f"
     ],
     [
       "plugins/promptobus/core/lib/service-launch.js",
-      "d5e4fb9a9f670bf10ae21a305e2c90a672cc4904d1b3611c72002b3f6a26cc82"
+      "9187758120c5f8db57ba1e76f1339426f3ef0123ff4277fc3525329fa797fa3b"
+    ],
+    [
+      "plugins/promptobus/core/lib/service-mcp-request.d.ts",
+      "1b1675671aeb47ed8dcc1315ec7e0ce6843e8b9aff1e71be5d5f5c5939c41e07"
+    ],
+    [
+      "plugins/promptobus/core/lib/service-mcp-request.js",
+      "29757a665c09d59cd470399be8ac7c3f8288a01adf706e91ab8861d9f24ed395"
+    ],
+    [
+      "plugins/promptobus/core/lib/service-request-receipts.d.ts",
+      "3589f299a06a2592c728ae0142f16e4df3e57ef66542d053e16f6e8d3db5e9c9"
+    ],
+    [
+      "plugins/promptobus/core/lib/service-request-receipts.js",
+      "93845dffc88c333a3f826e599ae5653ed9acf63f51ce14768190cb502fc984c3"
     ],
     [
       "plugins/promptobus/core/lib/service-state.d.ts",
@@ -1211,7 +1288,7 @@
     ],
     [
       "plugins/promptobus/core/lib/service-state.js",
-      "1b3d004dbb1542f662ee34e9da55cee0838c0c94dca5c13ab1577b427f55bd9d"
+      "c72b3843ebed1fc5af14f8d8c47d3bd7fdcb5ad8de28b20377e96aabd0033842"
     ],
     [
       "plugins/promptobus/core/lib/service-warden.d.ts",
@@ -1219,15 +1296,15 @@
     ],
     [
       "plugins/promptobus/core/lib/service-warden.js",
-      "3b02fea615415bfef033974810692a358575c6dbe15ad79542b33482708aef6c"
+      "9f0649325c62a0c69c07ff12adfd83302b27ab17cfa94705ebdb3a48f30a0228"
     ],
     [
       "plugins/promptobus/core/lib/service.d.ts",
-      "df78df6059a0b10388d33ecb44d876d67a75148918c25f76d9f225267e84defd"
+      "d2d7cafdf461f12debf411b8130c6d8768e5d59119c9dab8bffb6bd9612e0d32"
     ],
     [
       "plugins/promptobus/core/lib/service.js",
-      "1016efccbced8807955fc5c1d31ee712dfb377293106396c745dc42af46b2461"
+      "b647dd7cb4a15a3d62a8de599ed20189d077779374080d1098e3896ff889630e"
     ],
     [
       "plugins/promptobus/core/lib/session-env.d.ts",
@@ -1235,15 +1312,15 @@
     ],
     [
       "plugins/promptobus/core/lib/session-env.js",
-      "2423f3ca1aaa93ece3f73606950b10b88cb3e5e25b797e71562a41b406b7a691"
+      "f65229c2cc90404ebed6d38c768c2bd62d9692062a01252e8c8e67adb905007f"
     ],
     [
       "plugins/promptobus/core/lib/spawn.d.ts",
-      "5a1f9dc5ad2dbdd6ca36c92a5c1539784385734289df591655b0415d36689409"
+      "78d5de277c74df3019e70929b8404620d3a604c9030b515e4032180395c7a8f3"
     ],
     [
       "plugins/promptobus/core/lib/spawn.js",
-      "22d5bf49f71d627f032ed28531848ecd69065701bab4644432c0f852cfcafc8c"
+      "e14849764680bfc1714973829c3b21da4f3139f8369584faf47a7f185fce089d"
     ],
     [
       "plugins/promptobus/core/lib/stalls.d.ts",
@@ -1251,7 +1328,7 @@
     ],
     [
       "plugins/promptobus/core/lib/stalls.js",
-      "73afdb40491338ab65d0f4ac7bc600da88bdaf395bf1fca56a5b197d025908a6"
+      "4a635cd9f4ba5d5060ff0ae77258dc5ea098e751b1788592e1aacafd67d3d063"
     ],
     [
       "plugins/promptobus/core/lib/standalone-root-state.d.ts",
@@ -1259,15 +1336,15 @@
     ],
     [
       "plugins/promptobus/core/lib/standalone-root-state.js",
-      "d5bd97e5d5d75668bcf151bbf448ba37c1054c29e4be51a9ac17ebcc47db236d"
+      "7e6541cca95b9a8389e3529c09993a23044cbe481d63b2ff7d74f9d80e70e099"
     ],
     [
       "plugins/promptobus/core/lib/standalone-root.d.ts",
-      "515aee54576d60c663309e7d352436ba21045402a79498ef48e6f1570d6c4477"
+      "80941dc4658aa7ae8823c8aabe518f4c22d30e8bf557c78783ceb9944c84d3b6"
     ],
     [
       "plugins/promptobus/core/lib/standalone-root.js",
-      "59ce23008207b74607c9dc47d753d497635248921e9c2750e75dbab6b72b281c"
+      "922edf8220b8701eb9470762384d5d77eeac3c6c53f0d80a754a1af129a5a779"
     ],
     [
       "plugins/promptobus/core/lib/status.d.ts",
@@ -1275,7 +1352,7 @@
     ],
     [
       "plugins/promptobus/core/lib/status.js",
-      "1b5c524aea13d5c6557f452d6f44842c392426ce66c7ce528ac0657d76fa5110"
+      "f5d93eed5776cb15cd0df5b9df2da6bd8b7d5e87025bd132a1e4396774a6fd43"
     ],
     [
       "plugins/promptobus/core/lib/stop.d.ts",
@@ -1283,15 +1360,15 @@
     ],
     [
       "plugins/promptobus/core/lib/stop.js",
-      "c9dc70107a98c1d6ffca5b52c195f16aa2b21dc349bff96adc77ef2ae70d0da2"
+      "843f738e31536b1a34cb48dde83f82b07ed151330d50f729ce5c7de2a5f153e5"
     ],
     [
       "plugins/promptobus/core/lib/store.d.ts",
-      "b1b6c8a3a3a375bce31bf17e9f433ba9ee710afab2bc9982b888846fa1005e85"
+      "54f4722dce057a3a97d5ee2142ed79f30aeb23b1066b32d53009c43bd277daa2"
     ],
     [
       "plugins/promptobus/core/lib/store.js",
-      "cd2a803413c5b6a1b1e750d4555dd9ce396ef3391549ccd79c9072f86aa56f21"
+      "d98ae76b28b40ce5354ca32f2835837bac4f4d8af4a70abf8b3a368315e932bf"
     ],
     [
       "plugins/promptobus/core/lib/sweep.d.ts",
@@ -1299,15 +1376,15 @@
     ],
     [
       "plugins/promptobus/core/lib/sweep.js",
-      "29e28b7afac8d709fb31169e332eee9bb1b2a0148802e7c455823363e6c589e9"
+      "3dd8caaa20f5b07a0eb6ccd20558a15fe265688a5a6425ed7a6fdaa39cb6b6d9"
     ],
     [
       "plugins/promptobus/core/lib/util.d.ts",
-      "6611c27e64b8a6e3b2e7cce109b990a138730d708e9906236273d84487711005"
+      "3f0e92c3f9d32e6d6984687ea7f58a9f937b85ed1a1f4c28cd6043b683df0861"
     ],
     [
       "plugins/promptobus/core/lib/util.js",
-      "7be995a60ba4c387f4d93cb00dba96127c9f970801a3c2f6307437d2c124ac06"
+      "c5c328045e50cee82d7dbbf3196c9b88f1685ef48a5142d6f4b821e7e2a84bf1"
     ],
     [
       "plugins/promptobus/core/lib/warden-worker.d.ts",
@@ -1315,15 +1392,15 @@
     ],
     [
       "plugins/promptobus/core/lib/warden-worker.js",
-      "1ee0478cb29fc5e7fc1252b2712bfb87ea2dd55767deeb947237ad579d492711"
+      "ed8e1d2647b796997a7c846ecd6533c71fa756ba8ff82136a6aebaba03b3589d"
     ],
     [
       "plugins/promptobus/core/lib/warden.d.ts",
-      "bfcd53dca9b354b76d9802871a3a18483c719cd414af9a46c80533268142a9e5"
+      "38ace0350c4675beab5225a90eb2fa611c25f5d21f7aac53bd97723568cc4656"
     ],
     [
       "plugins/promptobus/core/lib/warden.js",
-      "438dde45a8c01737ab0df07447143194323da91b6b8b209c67b371f8c01706bd"
+      "6ba1cdf8d1e2be145e2846fb9006ec8e8b02c1ebfe80fe7e5ca1f3e1122bef5c"
     ],
     [
       "plugins/promptobus/core/lib/worktree.d.ts",
@@ -1331,7 +1408,7 @@
     ],
     [
       "plugins/promptobus/core/lib/worktree.js",
-      "de1e373672dcad5b7a328700371795643eb449d61e7858d1071e32bad722760d"
+      "308e114a03e309cdf2b4f98d464b33a820ecf723aab019f76a7dc0287e1b6ec1"
     ],
     [
       "plugins/promptobus/core/LICENSE",
@@ -1343,11 +1420,11 @@
     ],
     [
       "plugins/promptobus/core/package.json",
-      "5e3c4ae7be2c6d217551c6b9bd9e0d4736801bd15c4ea1ff7c3633170035620e"
+      "8c7b02aa9f61d970d06b25cc81dbbc939d81bdb59fbdff857bf68a42a07ab8e7"
     ],
     [
       "plugins/promptobus/core/README.md",
-      "545852bfe939cc6b9de65c6e8704ca8f31db99fde302f3975849e776f78498fa"
+      "4fd3330d27f2270fd2d538ba31da515267114c581371ed0e196e6ba0e8fb9990"
     ],
     [
       "plugins/promptobus/core/schemas/model-routing/catalog.schema.json",
@@ -1383,7 +1460,7 @@
     ],
     [
       "plugins/promptobus/core/schemas/v1/handover-record.schema.json",
-      "67db4f1e5d2afcebda2e4a94fbf8345040ddd2f1343d40a6216fabe3b4b12ab9"
+      "d9257225a587529cd81f675d826333afc1465bf507f9e774e3e60368f9a76344"
     ],
     [
       "plugins/promptobus/core/schemas/v1/message.schema.json",
@@ -1395,7 +1472,7 @@
     ],
     [
       "plugins/promptobus/core/schemas/v1/pipeline.schema.json",
-      "286dda892fd29d8e8f551c855cadd02974807dce5cb0fa10eeeb26063b187196"
+      "19490043067f6f2b0cf282f4592bddf5331ff5b56289c9bcdb63f7cf0f2ff741"
     ],
     [
       "plugins/promptobus/core/schemas/v1/task.schema.json",
@@ -1403,11 +1480,11 @@
     ],
     [
       "plugins/promptobus/core/skills/orchestrate/SKILL.md",
-      "6c988752fc6c7a5ae2d681905411dae23ce4f0d0b11019dfe935e8e9f7d3f10e"
+      "d351815ee026749f9b1d8fb5e920f8313e7ecd70e7eb3fa09661e21556162fb0"
     ],
     [
       "plugins/promptobus/core/skills/solo-review/SKILL.md",
-      "ed0ac0d3c43ea905e1416dc4acdf4465a465c32a3ecd7253942fbaa3f9184154"
+      "0796be948459d7d5edd5f875ab7d135580bf1f7c68afc885e931392c6d2d88cb"
     ],
     [
       "plugins/promptobus/host.mjs",
@@ -1419,15 +1496,15 @@
     ],
     [
       "plugins/promptobus/package.json",
-      "d06459bd5de9506ea2ba5a0acf5901ed415a06c750d7972aed3ca7e8104795db"
+      "34e7d2bc5ce124a86581b8b9bab7591ad1745c4ee20fb07fab775708be1079bb"
     ],
     [
       "plugins/promptobus/PLUGIN_OVERVIEW.md",
-      "0540c41fb2ad7a9be9f49e24e2fd427a2b2cc00e6c4458362339f14632c1fc5e"
+      "8aadc1d6b64b9fe192ca731a11755b7f0e5a07e2f026305b6d2209ae0cb20685"
     ],
     [
       "plugins/promptobus/README.md",
-      "436277ed3f87343fb24a0360b84396992b9769779ccfabc3f0e41c4522100584"
+      "3b6e371e5b981fef17df23c805d2d88f88f8c9db6e414ea45bda4f3d29a85a20"
     ],
     [
       "plugins/promptobus/server.mjs",
@@ -1435,19 +1512,19 @@
     ],
     [
       "plugins/promptobus/skills/promptobus-approver/SKILL.md",
-      "97a2380ac057ea50d37ec6b55780287695a48bd9b47fe2a5f6b0f455effb2abb"
+      "61ddf701cd73b71716aff2b0ccd63926093850142641dc988d69b5c1fb77bf83"
     ],
     [
       "plugins/promptobus/skills/promptobus-orchestrator/SKILL.md",
-      "11b84d518d1750b2f75d0737beffd0fb6163ff52123a39569fc10256a399ce39"
+      "2286c777653cc3382bdb3dcee248b15c03f5dcbcb70fd46cc1403e368519321e"
     ],
     [
       "plugins/promptobus/skills/promptobus-reporter/SKILL.md",
-      "0b901320b1d28b5c8120bbb805a798f21f451b124f3ce85e3955ae1158bbd466"
+      "519b3ca6bca4fbe8fc5a4d0e7580ac8afd17ad82006b265da9b8f172f6f0aacc"
     ],
     [
       "plugins/promptobus/skills/promptobus-reviewer/SKILL.md",
-      "da591685bf212cc5696314deb62b05b58817b08093d14fe3b440b6855d8949ff"
+      "157f79c55eb089c016d1d51d0242c3d977a050d224be6fc3e2a4732e9e560b00"
     ],
     [
       "plugins/promptobus/skills/promptobus-runtime/SKILL.md",
@@ -1455,11 +1532,11 @@
     ],
     [
       "plugins/promptobus/skills/promptobus-teamlead/SKILL.md",
-      "407564f371c882fd1a9fc2ffb56abf8a546b63dc293c3d2588d3a9b309c2bff3"
+      "0a25c74789aac30e86f9b373e3c39c8dcd11b83ba85f10d200b7a06160edd4d4"
     ],
     [
       "plugins/promptobus/skills/promptobus-worker/SKILL.md",
-      "e4ba2603d7f6d10a1430a4218991f29edfbd1266582cca95355787555437b001"
+      "e536b1f5a8757ccc1a92f753801a61f1da81a0b5bcdc51e902e162cca114ef50"
     ]
   ]
 }

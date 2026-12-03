@@ -24,8 +24,10 @@ export interface McpJoin {
     task: string;
     address: string;
     gated: boolean;
-    /** Whether this call's `right` may take the contact point — false for `no-identity` and `foreign`. */
+    /** Whether the declared address is listed and this session may hand over its contact point. */
     mayRegister: boolean;
+    /** Session proven for handoff; null on refusal. */
+    session: string | null;
 }
 /** Who stall diagnosis is asked about. */
 export interface McpStalls {

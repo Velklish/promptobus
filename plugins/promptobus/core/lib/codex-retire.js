@@ -13,7 +13,7 @@ try {
         throw new Error('launch identity changed before self-Stop finalizer readiness');
     if (!process.send)
         throw new Error('self-Stop finalizer readiness channel is absent');
-    await new Promise((resolve, reject) => process.send({ ready: true, ref, launchId, threadId }, error => error ? reject(error) : resolve()));
+    await new Promise((resolve, reject) => process.send({ ready: true, ref, launchId, threadId }, (error) => (error ? reject(error) : resolve())));
     for (;;) {
         const current = readSession(ref);
         if (!current || current.launchId !== launchId || current.threadId !== threadId)
@@ -25,7 +25,7 @@ try {
             appendFileSync(log, 'confirmed Stop receipt retained; matching record retired\n', { mode: 0o600 });
             break;
         }
-        await new Promise(resolve => setTimeout(resolve, 20));
+        await new Promise((resolve) => setTimeout(resolve, 20));
     }
 }
 catch (error) {

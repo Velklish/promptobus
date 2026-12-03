@@ -26,6 +26,13 @@ export declare const reservationFile: (home: string, task: string) => string;
 export declare class LiveAdmissionError extends GateError {
 }
 export declare function liveReservations(home: string, task: string): LiveSeat[];
+export declare function prepareRefusedOpenCodeSeatRetirement(home: string, task: string, address: string, proof: {
+    file: string;
+    ref?: string;
+    launchId?: string;
+    sessionId: string | null;
+    launcherProcess?: ProcessIdentity | null;
+}): (() => LiveSeat[]) | undefined;
 export declare function observeLiveRef(harness: string, ref: string, env?: NodeJS.ProcessEnv, primary?: string | null): Observation;
 export declare function liveCapNote(host: PromptobusHost, home: string, task: string, harness: string, address: string): string | null;
 export declare function reserveLiveSeat(host: PromptobusHost, home: string, task: string, address: string, harness: string, ref: string, env?: NodeJS.ProcessEnv, record?: string | null, native?: {
@@ -39,7 +46,7 @@ export declare function reservedSpawn(driver: LibDriver, plan: LibLaunchPlan, co
     address?: string;
     previous?: ParticipantV1 | null;
 }): Promise<import("./driver-runtime.js").LibSpawnResult<object>>;
-export declare function recoverLiveSeat(host: PromptobusHost, home: string, task: string, address: string, env?: NodeJS.ProcessEnv): Promise<boolean>;
+export declare function recoverLiveSeat(host: PromptobusHost, home: string, task: string, address: string, env?: NodeJS.ProcessEnv, beforeClaim?: (seat: LiveSeat | undefined) => (() => Promise<void>) | null, verifySelection?: () => void): Promise<boolean>;
 export declare function requireReservationIdle(home: string, task: string, address: string, env?: NodeJS.ProcessEnv): void;
 export declare function withReservationIdle<T>(home: string, task: string, address: string, fn: () => T): T;
 export declare function requireNoLiveReservations(host: PromptobusHost, home: string, task: string): void;

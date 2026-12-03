@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { acquireServiceLock, privateDirectory, processRecord, processState, readPrivate, recordOf, runtimeIdentity, servicePaths, writePrivate, } from './service-state.js';
-import { initializeNativeAdmissionState, requireNativeAdmissionState, reserveBbNativeSuccessor } from './native-admission.js';
+import { initializeNativeAdmissionState, requireNativeAdmissionState, reserveBbNativeSuccessor, } from './native-admission.js';
 const scopedId = (value) => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(value);
 const threadId = (value) => scopedId(value) && value.startsWith('thr_') && value.length > 4;
 const nativeId = (value) => typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}$/.test(value);
@@ -14,19 +14,23 @@ function generationOf(value) {
     return appServer ? { nativeThreadId: value.nativeThreadId, appServer, nonce: value.nonce } : null;
 }
 const generationKey = (value) => JSON.stringify([value.nativeThreadId, value.appServer.pid, value.appServer.birth, value.nonce]);
-const executionScopeOf = (value) => recordOf(value)
-    && [value.project, value.environment].every(item => typeof item === 'string' && item.length > 0 && item.trim() === item && !item.includes('\0'));
+const executionScopeOf = (value) => recordOf(value) &&
+    [value.project, value.environment].every((item) => typeof item === 'string' && item.length > 0 && item.trim() === item && !item.includes('\0'));
 function requireExecutionScope(creation, expected) {
-    if (creation.executionScope?.project !== expected?.project || creation.executionScope?.environment !== expected?.environment) {
+    if (creation.executionScope?.project !== expected?.project ||
+        creation.executionScope?.environment !== expected?.environment) {
         throw new Error('Root creation execution scope changed; use its original project and environment');
     }
 }
 function creationOf(value) {
-    if (!recordOf(value) || !scopedId(value.revision) || (typeof value.state !== 'string' || !['pending', 'uncertain', 'bound'].includes(value.state))
-        || (value.bbThreadId !== null && !threadId(value.bbThreadId))
-        || (value.nativeThreadId !== null && !nativeId(value.nativeThreadId))
-        || (value.state === 'bound') !== (value.bbThreadId !== null)
-        || (value.executionScope !== undefined && !executionScopeOf(value.executionScope)))
+    if (!recordOf(value) ||
+        !scopedId(value.revision) ||
+        typeof value.state !== 'string' ||
+        !['pending', 'uncertain', 'bound'].includes(value.state) ||
+        (value.bbThreadId !== null && !threadId(value.bbThreadId)) ||
+        (value.nativeThreadId !== null && !nativeId(value.nativeThreadId)) ||
+        (value.state === 'bound') !== (value.bbThreadId !== null) ||
+        (value.executionScope !== undefined && !executionScopeOf(value.executionScope)))
         return false;
     if (value.pending === null)
         return true;
@@ -35,21 +39,26 @@ function creationOf(value) {
     const generation = generationOf(value.pending.generation);
     return generation !== null && generation.nativeThreadId === value.nativeThreadId;
 }
-const profileRecord = (value) => recordOf(value) && scopedId(value.id)
-    && runtimeId(value.runtime) && typeof value.nativeStore === 'string' && path.isAbsolute(value.nativeStore)
-    && path.resolve(value.nativeStore) === value.nativeStore && (value.creation === undefined || creationOf(value.creation));
-const managedRecord = (value) => recordOf(value) && scopedId(value.id)
-    && (value.bbThreadId === null || threadId(value.bbThreadId));
-const rootRecord = (value) => recordOf(value) && scopedId(value.profileId)
-    && threadId(value.bbThreadId) && generationOf(value.generation) !== null;
+const profileRecord = (value) => recordOf(value) &&
+    scopedId(value.id) &&
+    runtimeId(value.runtime) &&
+    typeof value.nativeStore === 'string' &&
+    path.isAbsolute(value.nativeStore) &&
+    path.resolve(value.nativeStore) === value.nativeStore &&
+    (value.creation === undefined || creationOf(value.creation));
+const managedRecord = (value) => recordOf(value) && scopedId(value.id) && (value.bbThreadId === null || threadId(value.bbThreadId));
+const rootRecord = (value) => recordOf(value) && scopedId(value.profileId) && threadId(value.bbThreadId) && generationOf(value.generation) !== null;
 const unique = (values) => new Set(values).size === values.length;
 export function readRootAdmissionState(paths) {
     const directory = path.join(paths.directory, 'root-admission');
     let missing = false;
     try {
         const entry = lstatSync(directory);
-        if (!entry.isDirectory() || entry.isSymbolicLink() || realpathSync(directory) !== directory
-            || (process.getuid && entry.uid !== process.getuid()) || (entry.mode & 0o077) !== 0)
+        if (!entry.isDirectory() ||
+            entry.isSymbolicLink() ||
+            realpathSync(directory) !== directory ||
+            (process.getuid && entry.uid !== process.getuid()) ||
+            (entry.mode & 0o077) !== 0)
             throw new Error('Root admission directory is not owned private state');
     }
     catch (error) {
@@ -72,20 +81,26 @@ export function readRootAdmissionState(paths) {
     return stateOf(value, paths.root, paths.home);
 }
 function stateOf(value, root, home) {
-    if (!recordOf(value) || value.schemaVersion !== 2 || value.root !== root || value.home !== home
-        || !Array.isArray(value.profiles) || !value.profiles.every(profileRecord)
-        || !Array.isArray(value.managed) || !value.managed.every(managedRecord)
-        || !Array.isArray(value.roots) || !value.roots.every(rootRecord)) {
+    if (!recordOf(value) ||
+        value.schemaVersion !== 2 ||
+        value.root !== root ||
+        value.home !== home ||
+        !Array.isArray(value.profiles) ||
+        !value.profiles.every(profileRecord) ||
+        !Array.isArray(value.managed) ||
+        !value.managed.every(managedRecord) ||
+        !Array.isArray(value.roots) ||
+        !value.roots.every(rootRecord)) {
         throw new Error('Root admission state is missing, corrupt or belongs to another scope');
     }
     const { profiles, managed, roots } = value;
-    if (!unique(profiles.map(profile => profile.id))
-        || !unique(profiles.flatMap(profile => profile.creation?.bbThreadId ? [profile.creation.bbThreadId] : []))
-        || !unique(managed.map(launch => launch.id))
-        || !unique(managed.flatMap(launch => launch.bbThreadId === null ? [] : [launch.bbThreadId]))
-        || !unique(roots.map(record => generationKey(record.generation)))
-        || roots.some(record => !profiles.some(profile => profile.id === record.profileId)
-            || managed.some(launch => launch.bbThreadId === record.bbThreadId)))
+    if (!unique(profiles.map((profile) => profile.id)) ||
+        !unique(profiles.flatMap((profile) => (profile.creation?.bbThreadId ? [profile.creation.bbThreadId] : []))) ||
+        !unique(managed.map((launch) => launch.id)) ||
+        !unique(managed.flatMap((launch) => (launch.bbThreadId === null ? [] : [launch.bbThreadId]))) ||
+        !unique(roots.map((record) => generationKey(record.generation))) ||
+        roots.some((record) => !profiles.some((profile) => profile.id === record.profileId) ||
+            managed.some((launch) => launch.bbThreadId === record.bbThreadId)))
         throw new Error('Root admission state has conflicting classifications');
     return { schemaVersion: 2, root, home, profiles, managed, roots };
 }
@@ -110,7 +125,7 @@ export function createRootAdmission(host, { env = process.env } = {}) {
         while (!release) {
             if (Date.now() >= deadline)
                 throw new Error('Root admission is busy; retry after its owner finishes');
-            await new Promise(resolve => setTimeout(resolve, 20));
+            await new Promise((resolve) => setTimeout(resolve, 20));
             release = await acquireServiceLock(lock);
         }
         try {
@@ -119,7 +134,14 @@ export function createRootAdmission(host, { env = process.env } = {}) {
             let state = readRootAdmissionState(paths);
             if (state === null) {
                 privateDirectory(directory);
-                writePrivate(stateFile, { schemaVersion: 2, root: paths.root, home: paths.home, profiles: [], managed: [], roots: [] });
+                writePrivate(stateFile, {
+                    schemaVersion: 2,
+                    root: paths.root,
+                    home: paths.home,
+                    profiles: [],
+                    managed: [],
+                    roots: [],
+                });
                 state = stateOf(readPrivate(stateFile), paths.root, paths.home);
             }
             privateDirectory(directory);
@@ -148,12 +170,18 @@ export function createRootAdmission(host, { env = process.env } = {}) {
                             throw error;
                     }
                 }
-                if (manifest !== null && (!recordOf(manifest) || manifest.schemaVersion !== 1 || manifest.mode === 'standalone'
-                    || manifest.root !== paths.root || manifest.home !== paths.home || manifest.runtime !== runtime
-                    || manifest.id !== profile.id || manifest.nativeStore !== profile.nativeStore)) {
+                if (manifest !== null &&
+                    (!recordOf(manifest) ||
+                        manifest.schemaVersion !== 1 ||
+                        manifest.mode === 'standalone' ||
+                        manifest.root !== paths.root ||
+                        manifest.home !== paths.home ||
+                        manifest.runtime !== runtime ||
+                        manifest.id !== profile.id ||
+                        manifest.nativeStore !== profile.nativeStore)) {
                     throw new Error('Root profile ID is reserved for another admission mode or scope');
                 }
-                const previous = state.profiles.find(value => value.id === profile.id);
+                const previous = state.profiles.find((value) => value.id === profile.id);
                 if (previous) {
                     if (previous.runtime !== runtime || previous.nativeStore !== profile.nativeStore)
                         throw new Error('Approved root profile ID belongs to another runtime or account store');
@@ -167,7 +195,10 @@ export function createRootAdmission(host, { env = process.env } = {}) {
                 publishProfile?.();
                 state.profiles.push(profile);
                 writePrivate(stateFile, state);
-            }, () => { verifyOwner?.(); requireNativeAdmissionState(paths); });
+            }, () => {
+                verifyOwner?.();
+                requireNativeAdmissionState(paths);
+            });
         },
         async reserveRootCreation(id, revision, verifyOwner, executionScope) {
             if (!scopedId(id) || !scopedId(revision))
@@ -175,15 +206,21 @@ export function createRootAdmission(host, { env = process.env } = {}) {
             if (executionScope !== undefined && !executionScopeOf(executionScope))
                 throw new Error('Root creation requires its exact project and environment');
             return transaction(async (state) => {
-                const profile = state.profiles.find(value => value.id === id && value.runtime === runtime);
+                const profile = state.profiles.find((value) => value.id === id && value.runtime === runtime);
                 if (!profile)
                     throw new Error('Root creation profile is not approved');
                 if (profile.creation) {
                     requireExecutionScope(profile.creation, executionScope);
                     return { invoke: false, creation: structuredClone(profile.creation) };
                 }
-                profile.creation = { revision, state: 'pending', bbThreadId: null, nativeThreadId: null, pending: null,
-                    ...(executionScope ? { executionScope: { ...executionScope } } : {}) };
+                profile.creation = {
+                    revision,
+                    state: 'pending',
+                    bbThreadId: null,
+                    nativeThreadId: null,
+                    pending: null,
+                    ...(executionScope ? { executionScope: { ...executionScope } } : {}),
+                };
                 writePrivate(stateFile, state);
                 return { invoke: true, creation: structuredClone(profile.creation) };
             }, verifyOwner);
@@ -192,12 +229,13 @@ export function createRootAdmission(host, { env = process.env } = {}) {
             if (bbThreadId !== null && !threadId(bbThreadId))
                 throw new Error('Root creation requires its returned canonical BB thread ID');
             return transaction(async (state) => {
-                const profile = state.profiles.find(value => value.id === id && value.runtime === runtime), creation = profile?.creation;
+                const profile = state.profiles.find((value) => value.id === id && value.runtime === runtime), creation = profile?.creation;
                 if (!creation || creation.revision !== revision || creation.state !== 'pending')
                     throw new Error('Root creation operation changed; the late result cannot be adopted');
                 requireExecutionScope(creation, executionScope);
-                if (bbThreadId !== null && (state.managed.some(value => value.bbThreadId === bbThreadId)
-                    || state.profiles.some(value => value.id !== id && value.creation?.bbThreadId === bbThreadId))) {
+                if (bbThreadId !== null &&
+                    (state.managed.some((value) => value.bbThreadId === bbThreadId) ||
+                        state.profiles.some((value) => value.id !== id && value.creation?.bbThreadId === bbThreadId))) {
                     throw new Error('Returned BB thread already belongs to another creation or managed launch');
                 }
                 creation.bbThreadId = bbThreadId;
@@ -208,16 +246,19 @@ export function createRootAdmission(host, { env = process.env } = {}) {
         },
         async deferRootCreation(id, file, generation, verifyOwner) {
             return transaction(async (state) => {
-                const profile = state.profiles.find(value => value.id === id && value.runtime === runtime), creation = profile?.creation;
+                const profile = state.profiles.find((value) => value.id === id && value.runtime === runtime), creation = profile?.creation;
                 if (!creation || (creation.state === 'bound' && creation.pending !== null))
                     return false;
-                const expected = path.join(paths.directory, `root-client-${createHash('sha256').update(JSON.stringify([id, generation.appServer])).digest('hex')}.json`);
+                const expected = path.join(paths.directory, `root-client-${createHash('sha256')
+                    .update(JSON.stringify([id, generation.appServer]))
+                    .digest('hex')}.json`);
                 if (!generationOf(generation) || file !== expected || processState(generation.appServer) !== 'alive') {
                     throw new Error('Pending root proof does not name its exact current native launch');
                 }
-                if ((creation.nativeThreadId !== null && creation.nativeThreadId !== generation.nativeThreadId)
-                    || (creation.pending !== null && (creation.pending.file !== file
-                        || generationKey(creation.pending.generation) !== generationKey(generation))))
+                if ((creation.nativeThreadId !== null && creation.nativeThreadId !== generation.nativeThreadId) ||
+                    (creation.pending !== null &&
+                        (creation.pending.file !== file ||
+                            generationKey(creation.pending.generation) !== generationKey(generation))))
                     throw new Error('Root creation cannot substitute its pending native generation');
                 creation.nativeThreadId = generation.nativeThreadId;
                 creation.pending = { file, generation: structuredClone(generation) };
@@ -232,25 +273,32 @@ export function createRootAdmission(host, { env = process.env } = {}) {
             if (!generation)
                 throw new Error('Root admission requires one exact native generation');
             return transaction(async (state) => {
-                const profile = state.profiles.find(value => value.id === profileId);
+                const profile = state.profiles.find((value) => value.id === profileId);
                 if (!profile || profile.runtime !== runtime || profile.nativeStore !== nativeStore)
                     throw new Error('Root profile is not approved for this runtime and native account store');
-                if (state.managed.some(launch => launch.bbThreadId === null))
+                if (state.managed.some((launch) => launch.bbThreadId === null))
                     throw new Error('Unresolved managed launch intent blocks root admission; owned recovery is required');
                 if (processState(generation.appServer) !== 'alive')
                     throw new Error('Root app-server process identity is unavailable or no longer current');
-                const scope = Object.freeze({ root: paths.root, home: paths.home, profile: Object.freeze({ id: profile.id, runtime: profile.runtime, nativeStore: profile.nativeStore }),
-                    generation: Object.freeze({ ...generation, appServer: Object.freeze({ ...generation.appServer }) }) });
+                const scope = Object.freeze({
+                    root: paths.root,
+                    home: paths.home,
+                    profile: Object.freeze({ id: profile.id, runtime: profile.runtime, nativeStore: profile.nativeStore }),
+                    generation: Object.freeze({ ...generation, appServer: Object.freeze({ ...generation.appServer }) }),
+                });
                 const correspondence = await lookup(scope);
                 verifyOwner?.();
-                if (!recordOf(correspondence) || correspondence.complete !== true || correspondence.eligibility !== 'eligible'
-                    || !threadId(correspondence.bbThreadId))
+                if (!recordOf(correspondence) ||
+                    correspondence.complete !== true ||
+                    correspondence.eligibility !== 'eligible' ||
+                    !threadId(correspondence.bbThreadId))
                     throw new Error('Root requires a complete eligible unique canonical BB correspondence');
                 const bbThreadId = correspondence.bbThreadId;
                 if (profile.creation) {
                     const creation = profile.creation;
-                    if (creation.state !== 'bound' || creation.bbThreadId !== bbThreadId
-                        || (creation.nativeThreadId !== null && creation.nativeThreadId !== generation.nativeThreadId)) {
+                    if (creation.state !== 'bound' ||
+                        creation.bbThreadId !== bbThreadId ||
+                        (creation.nativeThreadId !== null && creation.nativeThreadId !== generation.nativeThreadId)) {
                         throw new Error('Native root is not the exact thread returned by its approved ordinary creation');
                     }
                     if (creation.nativeThreadId === null) {
@@ -258,15 +306,24 @@ export function createRootAdmission(host, { env = process.env } = {}) {
                         writePrivate(stateFile, state);
                     }
                 }
-                if (state.managed.some(launch => launch.bbThreadId === bbThreadId))
+                if (state.managed.some((launch) => launch.bbThreadId === bbThreadId))
                     throw new Error('Managed BB thread is permanently excluded from root admission');
-                const previous = state.roots.find(record => generationKey(record.generation) === generationKey(generation));
+                const previous = state.roots.find((record) => generationKey(record.generation) === generationKey(generation));
                 if (previous && (previous.profileId !== profile.id || previous.bbThreadId !== bbThreadId))
                     throw new Error('Native root generation classification is immutable');
                 if (processState(generation.appServer) !== 'alive')
                     throw new Error('Root app-server process changed during authoritative lookup');
-                await reserveBbNativeSuccessor(paths, { harness: 'codex', nativeStore, nativeId: generation.nativeThreadId, source: 'bb', runtime,
-                    ownerKey: bbThreadId, process: generation.appServer, nonce: generation.nonce, profile: profile.id }, { host, env });
+                await reserveBbNativeSuccessor(paths, {
+                    harness: 'codex',
+                    nativeStore,
+                    nativeId: generation.nativeThreadId,
+                    source: 'bb',
+                    runtime,
+                    ownerKey: bbThreadId,
+                    process: generation.appServer,
+                    nonce: generation.nonce,
+                    profile: profile.id,
+                }, { host, env });
                 verifyOwner?.();
                 if (!previous) {
                     state.roots.push({ profileId: profile.id, bbThreadId, generation });
@@ -279,7 +336,7 @@ export function createRootAdmission(host, { env = process.env } = {}) {
             if (!scopedId(id))
                 throw new Error('Managed launch intent requires a scoped ID');
             await transaction(async (state) => {
-                if (state.managed.some(launch => launch.id === id))
+                if (state.managed.some((launch) => launch.id === id))
                     throw new Error('Managed launch intent already exists; do not repeat provider spawn');
                 state.managed.push({ id, bbThreadId: null });
                 writePrivate(stateFile, state);
@@ -289,16 +346,16 @@ export function createRootAdmission(host, { env = process.env } = {}) {
             if (!scopedId(id) || !threadId(bbThreadId))
                 throw new Error('Managed completion requires an exact intent and canonical BB thread ID');
             await transaction(async (state) => {
-                const launch = state.managed.find(value => value.id === id);
+                const launch = state.managed.find((value) => value.id === id);
                 if (!launch)
                     throw new Error('Managed launch intent is missing');
                 if (launch.bbThreadId === bbThreadId)
                     return;
                 if (launch.bbThreadId !== null)
                     throw new Error('Managed launch intent is already bound to another BB thread');
-                if (state.roots.some(record => record.bbThreadId === bbThreadId))
+                if (state.roots.some((record) => record.bbThreadId === bbThreadId))
                     throw new Error('Adopting an admitted root requires prior capability revocation; adoption is unsupported');
-                if (state.managed.some(value => value.bbThreadId === bbThreadId))
+                if (state.managed.some((value) => value.bbThreadId === bbThreadId))
                     throw new Error('Existing managed thread adoption is unsupported');
                 launch.bbThreadId = bbThreadId;
                 writePrivate(stateFile, state);

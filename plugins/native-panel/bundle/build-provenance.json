@@ -1,28 +1,28 @@
 {
   "format": 1,
-  "sourceRevision": "97e06b4224197e60696d91ddf965ac9f7296dbc6",
+  "sourceRevision": "d011fab6c8ccb3ef33b0b702c6bd001f44c193d9",
   "coreDirty": false,
   "coreSource": {
-    "files": 33,
-    "sha256": "e56fd3868c261ff6022d225145b10409bad1b36234213df996269162db80c0e3"
+    "files": 34,
+    "sha256": "7b4b288ac2f9811f0aecd0946d274767fee9283d72141bdca07d085474cae9cb"
   },
   "pluginSource": {
-    "files": 29,
-    "sha256": "6c4cac5e81b0d209575ebbdfcdad9e6af8ad571ddb5174cea979d5522c36d795"
+    "files": 33,
+    "sha256": "3649265144c340060b3525856d3a9a6ff68b7732de9fcc025ff05ec42b499aa9"
   },
   "host": {
-    "sha256": "ca0d4b698d0bfdd9f9dd4baa67b3b98ffe3aac01baa017d313dbb3b9b1fb0580",
+    "sha256": "5f2212c7dbe9808f05347f338f3fd54a2dfd319d353d6ee70fde7524fce09f0f",
     "metadata": {
       "sdkMajor": 0,
-      "sdkVersion": "0.6.157",
+      "sdkVersion": "0.6.216",
       "artifactFormatVersion": 1,
       "pluginId": "promptobus-native-panel",
-      "pluginVersion": "0.2.2",
+      "pluginVersion": "0.2.3",
       "builtWith": {
-        "bbVersion": "0.50.1",
-        "pluginSdkVersion": "0.6.157"
+        "bbVersion": "0.51.0",
+        "pluginSdkVersion": "0.6.216"
       },
-      "artifactDigest": "ca0d4b698d0bfdd9f9dd4baa67b3b98ffe3aac01baa017d313dbb3b9b1fb0580"
+      "artifactDigest": "5f2212c7dbe9808f05347f338f3fd54a2dfd319d353d6ee70fde7524fce09f0f"
     }
   }
 }

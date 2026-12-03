@@ -20,7 +20,7 @@ function run(args) {
   } finally { $.free(bytes); }
 }`;
 export async function processExecutable(identity) {
-    if (await processStateAsync(identity) !== 'alive')
+    if ((await processStateAsync(identity)) !== 'alive')
         return null;
     try {
         let file;
@@ -34,7 +34,7 @@ export async function processExecutable(identity) {
         }
         else
             return null;
-        if (!path.isAbsolute(file) || /[\r\n\0]/.test(file) || await processStateAsync(identity) !== 'alive')
+        if (!path.isAbsolute(file) || /[\r\n\0]/.test(file) || (await processStateAsync(identity)) !== 'alive')
             return null;
         return file;
     }
@@ -50,7 +50,10 @@ export async function processParent(pid) {
             return fields[0] !== 'Z' && /^\d+$/.test(fields[1] ?? '') ? Number(fields[1]) : null;
         }
         if (process.platform === 'darwin') {
-            const result = await runAsync('/bin/ps', ['-p', String(pid), '-o', 'ppid='], { encoding: 'utf8', timeoutMs: 2000 });
+            const result = await runAsync('/bin/ps', ['-p', String(pid), '-o', 'ppid='], {
+                encoding: 'utf8',
+                timeoutMs: 2000,
+            });
             if (result.status === 0 && /^\s*\d+\s*$/.test(result.stdout))
                 return Number(result.stdout.trim());
         }
@@ -61,35 +64,37 @@ export async function processParent(pid) {
 export async function observeRootProcess(pid) {
     return processIdentityAsync(pid);
 }
-export async function isSupportedPosixShell(identity) {
+export async function isSupportedPosixShell(identity, purpose) {
     const file = await processExecutable(identity);
     if (!file)
         return false;
     try {
         if (process.platform !== 'darwin')
             return file === realpathSync('/bin/sh');
-        if (!['/bin/sh', '/bin/bash'].includes(file) || realpathSync(file) !== file)
+        const supported = file === '/bin/sh' || file === '/bin/bash' || (purpose === 'cursor-hook' && file === '/bin/zsh');
+        if (!supported || realpathSync(file) !== file)
             return false;
         const image = await lstat(file);
-        return image.isFile() && image.uid === 0 && (image.mode & 0o022) === 0
-            && await processStateAsync(identity) === 'alive';
+        return (image.isFile() && image.uid === 0 && (image.mode & 0o022) === 0 && (await processStateAsync(identity)) === 'alive');
     }
     catch {
         return false;
     }
 }
 export async function requireNativeHookAncestor(native, start = process.ppid) {
-    if (start === native.pid && await processStateAsync(native) === 'alive')
+    if (start === native.pid && (await processStateAsync(native)) === 'alive')
         return;
     const shell = await observeRootProcess(start);
-    if (shell && await isSupportedPosixShell(shell)
-        && await processParent(start) === native.pid && await processStateAsync(native) === 'alive') {
+    if (shell &&
+        (await isSupportedPosixShell(shell)) &&
+        (await processParent(start)) === native.pid &&
+        (await processStateAsync(native)) === 'alive') {
         return;
     }
     throw new Error('Standalone hook requires the exact native process or its observed /bin/sh command child');
 }
 export async function processHasOpenFile(identity, file) {
-    if (!path.isAbsolute(file) || await processStateAsync(identity) !== 'alive')
+    if (!path.isAbsolute(file) || (await processStateAsync(identity)) !== 'alive')
         return false;
     try {
         const target = await stat(file, { bigint: true });
@@ -107,19 +112,34 @@ export async function processHasOpenFile(identity, file) {
             }
         }
         else if (process.platform === 'darwin') {
-            const result = await runAsync('/usr/sbin/lsof', ['-b', '-p', String(identity.pid), '-FpiD'], { encoding: 'utf8', timeoutMs: 2000, env: { PATH: '/usr/bin:/bin:/usr/sbin' } });
+            const result = await runAsync('/usr/sbin/lsof', ['-b', '-p', String(identity.pid), '-FpiD'], {
+                encoding: 'utf8',
+                timeoutMs: 2000,
+                env: { PATH: '/usr/bin:/bin:/usr/sbin' },
+            });
             const [processField, ...descriptors] = result.stdout.trimEnd().split('\nf');
-            opened = result.status === 0 && !result.error && processField === `p${identity.pid}` && !/\np/.test(result.stdout)
-                && descriptors.some(descriptor => {
-                    const [fd, ...fields] = descriptor.split('\n');
-                    const device = fields.find(field => /^D0x[\da-f]+$/i.test(field));
-                    const inode = fields.find(field => /^i\d+$/.test(field));
-                    return /^\d+$/.test(fd) && fields.length === 2 && device !== undefined && inode !== undefined
-                        && BigInt(device.slice(1)) === target.dev && BigInt(inode.slice(1)) === target.ino;
-                });
+            opened =
+                result.status === 0 &&
+                    !result.error &&
+                    processField === `p${identity.pid}` &&
+                    !/\np/.test(result.stdout) &&
+                    descriptors.some((descriptor) => {
+                        const [fd, ...fields] = descriptor.split('\n');
+                        const device = fields.find((field) => /^D0x[\da-f]+$/i.test(field));
+                        const inode = fields.find((field) => /^i\d+$/.test(field));
+                        return (/^\d+$/.test(fd) &&
+                            fields.length === 2 &&
+                            device !== undefined &&
+                            inode !== undefined &&
+                            BigInt(device.slice(1)) === target.dev &&
+                            BigInt(inode.slice(1)) === target.ino);
+                    });
         }
         const current = await stat(file, { bigint: true });
-        return opened && current.dev === target.dev && current.ino === target.ino && await processStateAsync(identity) === 'alive';
+        return (opened &&
+            current.dev === target.dev &&
+            current.ino === target.ino &&
+            (await processStateAsync(identity)) === 'alive');
     }
     catch {
         return false;

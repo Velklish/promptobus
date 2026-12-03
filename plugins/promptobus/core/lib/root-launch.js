@@ -9,19 +9,28 @@ import { observeCodexAppServer, readCodexRootTranscript } from './root-native.js
 import { createOwnerEnvironment, readOwnerEnvironment } from './service-launch.js';
 import { writeRootExecPlan } from './launch-exec.js';
 import { ensureWorkspaceService, realizeServiceClient, registerServiceClient } from './service-client.js';
-import { acquireServiceLock, prepareServicePaths, processRecord, processState, readPrivate, recordOf, recordVersion, sameRecordVersion, runtimeIdentity, servicePaths, writePrivate } from './service-state.js';
+import { acquireServiceLock, prepareServicePaths, processRecord, processState, readPrivate, recordOf, recordVersion, sameRecordVersion, runtimeIdentity, servicePaths, writePrivate, } from './service-state.js';
 const profileId = (value) => /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(value);
 const profileFile = (paths, id) => path.join(paths.directory, `root-profile-${id}.json`);
-const creationKey = (creation) => creation ? JSON.stringify([creation.revision, creation.executionScope?.project, creation.executionScope?.environment]) : null;
-const readCreationKey = (paths, id, runtime) => creationKey(readRootAdmissionState(paths)?.profiles
-    .find(profile => profile.id === id && profile.runtime === runtime)?.creation);
+const creationKey = (creation) => creation
+    ? JSON.stringify([creation.revision, creation.executionScope?.project, creation.executionScope?.environment])
+    : null;
+const readCreationKey = (paths, id, runtime) => creationKey(readRootAdmissionState(paths)?.profiles.find((profile) => profile.id === id && profile.runtime === runtime)
+    ?.creation);
 function readProfile(host, id, env) {
     if (!profileId(id))
         throw new Error('Root profile requires a scoped ID');
     const paths = servicePaths(host, env), value = readPrivate(profileFile(paths, id));
-    if (!recordOf(value) || value.schemaVersion !== 1 || value.root !== paths.root || value.home !== paths.home
-        || value.runtime !== runtimeIdentity(host) || value.id !== id || typeof value.nativeStore !== 'string'
-        || typeof value.ownerEnvironment !== 'string' || typeof value.bb !== 'string' || !path.isAbsolute(value.bb)) {
+    if (!recordOf(value) ||
+        value.schemaVersion !== 1 ||
+        value.root !== paths.root ||
+        value.home !== paths.home ||
+        value.runtime !== runtimeIdentity(host) ||
+        value.id !== id ||
+        typeof value.nativeStore !== 'string' ||
+        typeof value.ownerEnvironment !== 'string' ||
+        typeof value.bb !== 'string' ||
+        !path.isAbsolute(value.bb)) {
         throw new Error('Root profile is not approved for this canonical workspace, store and runtime');
     }
     return value;
@@ -30,9 +39,11 @@ export async function approveCodexRootProfile(host, input, env = process.env) {
     const givenScope = input.executionScope;
     if (givenScope !== undefined && !recordOf(givenScope))
         throw new Error('Root creation requires its exact project and environment');
-    const executionScope = givenScope === undefined ? undefined : Object.freeze({ project: givenScope.project, environment: givenScope.environment });
-    if (executionScope && [executionScope.project, executionScope.environment]
-        .some(value => typeof value !== 'string' || !value.length || value.trim() !== value || value.includes('\0'))) {
+    const executionScope = givenScope === undefined
+        ? undefined
+        : Object.freeze({ project: givenScope.project, environment: givenScope.environment });
+    if (executionScope &&
+        [executionScope.project, executionScope.environment].some((value) => typeof value !== 'string' || !value.length || value.trim() !== value || value.includes('\0'))) {
         throw new Error('Root creation requires its exact project and environment');
     }
     input = { id: input.id, nativeStore: input.nativeStore, createRoot: input.createRoot, executionScope };
@@ -43,12 +54,23 @@ export async function approveCodexRootProfile(host, input, env = process.env) {
         throw new Error('Root creation requires its trusted owner callback');
     if (!path.isAbsolute(input.nativeStore))
         throw new Error('Root profile requires an absolute native account store');
-    if ((env.PROMPTOBUS_ROLE && env.PROMPTOBUS_ROLE !== 'orchestrator')
-        || ['PROMPTOBUS_CLAUDE_SESSION', 'PROMPTOBUS_CURSOR_SESSION', 'PROMPTOBUS_CODEX_SESSION', 'PROMPTOBUS_OPENCODE_SESSION',
-            'PROMPTOBUS_CLIENT_FILE'].some(name => env[name]))
+    if ((env.PROMPTOBUS_ROLE && env.PROMPTOBUS_ROLE !== 'orchestrator') ||
+        [
+            'PROMPTOBUS_CLAUDE_SESSION',
+            'PROMPTOBUS_CURSOR_SESSION',
+            'PROMPTOBUS_CODEX_SESSION',
+            'PROMPTOBUS_OPENCODE_SESSION',
+            'PROMPTOBUS_CLIENT_FILE',
+        ].some((name) => env[name]))
         throw new Error('A managed participant cannot approve a root profile');
-    const candidates = [env.BB_CLI, ...(env.PATH ?? '').split(path.delimiter).filter(Boolean).map(directory => path.resolve(directory, 'bb'))];
-    const executable = candidates.find(file => {
+    const candidates = [
+        env.BB_CLI,
+        ...(env.PATH ?? '')
+            .split(path.delimiter)
+            .filter(Boolean)
+            .map((directory) => path.resolve(directory, 'bb')),
+    ];
+    const executable = candidates.find((file) => {
         if (!file || !path.isAbsolute(file))
             return false;
         try {
@@ -94,9 +116,12 @@ export async function approveCodexRootProfile(host, input, env = process.env) {
     let operation = readCreationKey(paths, input.id, runtime);
     const verifyOwner = () => {
         const current = servicePaths(host, env);
-        if (current.root !== paths.root || current.home !== paths.home || current.base !== paths.base
-            || runtimeIdentity(host) !== runtime || (version !== null && !sameRecordVersion(version))
-            || (snapshotVersion !== null && !sameRecordVersion(snapshotVersion)))
+        if (current.root !== paths.root ||
+            current.home !== paths.home ||
+            current.base !== paths.base ||
+            runtimeIdentity(host) !== runtime ||
+            (version !== null && !sameRecordVersion(version)) ||
+            (snapshotVersion !== null && !sameRecordVersion(snapshotVersion)))
             throw new Error('Root creation owner or approved profile changed');
         if (version === null)
             requireAbsent();
@@ -108,8 +133,16 @@ export async function approveCodexRootProfile(host, input, env = process.env) {
         if (owner)
             return;
         // Publish only from the original absent manifest while holding the admission lock.
-        owner = { schemaVersion: 1, root: paths.root, home: paths.home, runtime, id: input.id,
-            nativeStore, ownerEnvironment: createOwnerEnvironment(host, env), bb };
+        owner = {
+            schemaVersion: 1,
+            root: paths.root,
+            home: paths.home,
+            runtime,
+            id: input.id,
+            nativeStore,
+            ownerEnvironment: createOwnerEnvironment(host, env),
+            bb,
+        };
         snapshot = readOwnerEnvironment(host, owner.ownerEnvironment, { env });
         snapshotVersion = recordVersion(owner.ownerEnvironment);
         writePrivate(file, owner);
@@ -118,14 +151,29 @@ export async function approveCodexRootProfile(host, input, env = process.env) {
     verifyOwner();
     if (!owner || !snapshot || !version)
         throw new Error('Root profile approval did not publish its owned snapshot');
-    const discovery = await ensureWorkspaceService(host, { env: { ...snapshot, PROMPTOBUS_SERVICE_HOME: paths.base }, pollEnv: snapshot });
+    const discovery = await ensureWorkspaceService(host, {
+        env: { ...snapshot, PROMPTOBUS_SERVICE_HOME: paths.base },
+        pollEnv: snapshot,
+    });
     verifyOwner();
     const command = (args) => [host.nodePath(), ...args].map(shellQuote).join(' ');
     const scope = ['--service-home', paths.base];
-    const descriptor = { profile: input.id, busUrl: `${discovery.url}mcp/bus`, root: paths.root, home: paths.home,
-        server: { url: `${discovery.url}mcp/bus`, http_headers_helper: command(host.busArgv(['service', 'headers', '--profile', input.id, ...scope])), required: true },
-        startHook: { type: 'command', command: command(host.guardArgv(['guard', '--root-profile', input.id, ...scope])) },
-        execPlanCommand: command(host.busArgv(['service', 'exec-plan', '--profile', input.id, ...scope])) };
+    const descriptor = {
+        profile: input.id,
+        busUrl: `${discovery.url}mcp/bus`,
+        root: paths.root,
+        home: paths.home,
+        server: {
+            url: `${discovery.url}mcp/bus`,
+            http_headers_helper: command(host.busArgv(['service', 'headers', '--profile', input.id, ...scope])),
+            required: true,
+        },
+        startHook: {
+            type: 'command',
+            command: command(host.guardArgv(['guard', '--root-profile', input.id, ...scope])),
+        },
+        execPlanCommand: command(host.busArgv(['service', 'exec-plan', '--profile', input.id, ...scope])),
+    };
     if (!input.createRoot)
         return descriptor;
     const admission = createRootAdmission(host, { env }), revision = randomUUID();
@@ -154,12 +202,15 @@ export async function approveCodexRootProfile(host, input, env = process.env) {
         creation = await admission.finishRootCreation(input.id, revision, created.id, verifyOwner, executionScope);
     }
     verifyOwner();
-    if (creation.state === 'bound' && creation.pending && processState(creation.pending.generation.appServer) === 'alive') {
+    if (creation.state === 'bound' &&
+        creation.pending &&
+        processState(creation.pending.generation.appServer) === 'alive') {
         if (creation.pending.file !== launchFile(paths, input.id, creation.pending.generation.appServer))
             throw new Error('Pending root proof escaped its approved launch');
         const launch = readLaunch(creation.pending.file, owner, creation.pending.generation.appServer);
-        if (!launch || launch.nonce !== creation.pending.generation.nonce
-            || launch.nativeStart?.nativeThreadId !== creation.pending.generation.nativeThreadId)
+        if (!launch ||
+            launch.nonce !== creation.pending.generation.nonce ||
+            launch.nativeStart?.nativeThreadId !== creation.pending.generation.nativeThreadId)
             throw new Error('Pending native root proof changed before owner preflight');
         await realizeCapturedRoot(host, owner, launch, env, version, operation);
     }
@@ -168,55 +219,101 @@ export async function approveCodexRootProfile(host, input, env = process.env) {
 export async function codexRootExecPlan(host, id, command, { env = process.env, dryRun = false } = {}) {
     if (!['darwin', 'linux'].includes(process.platform))
         throw new Error('The root exec launcher requires a supported POSIX process observer');
-    if (!command.file || [command.file, ...command.args].some(value => typeof value !== 'string' || value.includes('\0'))) {
+    if (!command.file ||
+        [command.file, ...command.args].some((value) => typeof value !== 'string' || value.includes('\0'))) {
         throw new Error('Root exec requires a native command and arguments without NUL bytes');
     }
-    if ((env.PROMPTOBUS_ROLE && env.PROMPTOBUS_ROLE !== 'orchestrator')
-        || ['PROMPTOBUS_CLAUDE_SESSION', 'PROMPTOBUS_CURSOR_SESSION', 'PROMPTOBUS_CODEX_SESSION', 'PROMPTOBUS_OPENCODE_SESSION',
-            'PROMPTOBUS_CLIENT_FILE'].some(name => env[name]))
+    if ((env.PROMPTOBUS_ROLE && env.PROMPTOBUS_ROLE !== 'orchestrator') ||
+        [
+            'PROMPTOBUS_CLAUDE_SESSION',
+            'PROMPTOBUS_CURSOR_SESSION',
+            'PROMPTOBUS_CODEX_SESSION',
+            'PROMPTOBUS_OPENCODE_SESSION',
+            'PROMPTOBUS_CLIENT_FILE',
+        ].some((name) => env[name]))
         throw new Error('A managed participant cannot run an ordinary root preflight');
     const profile = readProfile(host, id, env), paths = servicePaths(host, env);
     const snapshot = readOwnerEnvironment(host, profile.ownerEnvironment, { env });
     if (dryRun)
-        return { profile: id, root: paths.root, home: paths.home, command,
-            preflight: 'notRun', nativeAuthorization: 'notRun' };
+        return {
+            profile: id,
+            root: paths.root,
+            home: paths.home,
+            command,
+            preflight: 'notRun',
+            nativeAuthorization: 'notRun',
+        };
     await ensureWorkspaceService(host, { env: { ...snapshot, PROMPTOBUS_SERVICE_HOME: paths.base }, pollEnv: snapshot });
     const delta = Object.fromEntries([
-        ...actorIdentityVariables(), 'OPENCODE_SESSION_ID', 'PROMPTOBUS_TASK', 'PROMPTOBUS_ROLE', 'PROMPTOBUS_ROOT_TASK',
-        'BB_THREAD_ID', 'BB_ENVIRONMENT_ID', 'BB_PROJECT_ID', 'BB_THREAD_STORAGE',
-        ...Object.keys(env).filter(name => name.startsWith('PROMPTOBUS_CLIENT_')),
-    ].map(name => [name, null]));
-    return writeRootExecPlan(paths.directory, { ...command, env: { ...delta, PROMPTOBUS_HOME: paths.home,
-            PROMPTOBUS_SERVICE_HOME: paths.base, PROMPTOBUS_OWNER_ENV_FILE: profile.ownerEnvironment } });
+        ...actorIdentityVariables(),
+        'OPENCODE_SESSION_ID',
+        'PROMPTOBUS_TASK',
+        'PROMPTOBUS_ROLE',
+        'PROMPTOBUS_ROOT_TASK',
+        'BB_THREAD_ID',
+        'BB_ENVIRONMENT_ID',
+        'BB_PROJECT_ID',
+        'BB_THREAD_STORAGE',
+        ...Object.keys(env).filter((name) => name.startsWith('PROMPTOBUS_CLIENT_')),
+    ].map((name) => [name, null]));
+    return writeRootExecPlan(paths.directory, {
+        ...command,
+        env: {
+            ...delta,
+            PROMPTOBUS_HOME: paths.home,
+            PROMPTOBUS_SERVICE_HOME: paths.base,
+            PROMPTOBUS_OWNER_ENV_FILE: profile.ownerEnvironment,
+        },
+    });
 }
-const launchFile = (paths, profile, appServer) => path.join(paths.directory, `root-client-${createHash('sha256').update(JSON.stringify([profile, appServer])).digest('hex')}.json`);
+const launchFile = (paths, profile, appServer) => path.join(paths.directory, `root-client-${createHash('sha256')
+    .update(JSON.stringify([profile, appServer]))
+    .digest('hex')}.json`);
 function readLaunch(file, profile, appServer) {
     const value = readPrivate(file);
     if (value === null)
         return null;
     const identity = recordOf(value) ? processRecord(value.appServer) : null;
-    if (!recordOf(value) || value.schemaVersion !== 1 || value.profile !== profile.id || value.runtime !== profile.runtime
-        || !identity || identity.pid !== appServer.pid || identity.birth !== appServer.birth
-        || typeof value.nonce !== 'string' || !/^[a-f0-9-]{36}$/.test(value.nonce) || typeof value.clientId !== 'string'
-        || typeof value.credentialFile !== 'string')
+    if (!recordOf(value) ||
+        value.schemaVersion !== 1 ||
+        value.profile !== profile.id ||
+        value.runtime !== profile.runtime ||
+        !identity ||
+        identity.pid !== appServer.pid ||
+        identity.birth !== appServer.birth ||
+        typeof value.nonce !== 'string' ||
+        !/^[a-f0-9-]{36}$/.test(value.nonce) ||
+        typeof value.clientId !== 'string' ||
+        typeof value.credentialFile !== 'string')
         throw new Error('Root client generation changed; run owner preflight before reconnecting');
-    if (value.nativeStart !== undefined && (!recordOf(value.nativeStart) || typeof value.nativeStart.nativeThreadId !== 'string'
-        || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}$/.test(value.nativeStart.nativeThreadId)
-        || typeof value.nativeStart.transcript !== 'string' || !path.isAbsolute(value.nativeStart.transcript))) {
+    if (value.nativeStart !== undefined &&
+        (!recordOf(value.nativeStart) ||
+            typeof value.nativeStart.nativeThreadId !== 'string' ||
+            !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,255}$/.test(value.nativeStart.nativeThreadId) ||
+            typeof value.nativeStart.transcript !== 'string' ||
+            !path.isAbsolute(value.nativeStart.transcript))) {
         throw new Error('Root native start proof changed');
     }
     return value;
 }
 function credentialOf(paths, launch) {
-    if (!/^[a-f0-9-]{36}$/.test(launch.clientId) || launch.credentialFile !== path.join(paths.clients, `${launch.clientId}.json`)) {
+    if (!/^[a-f0-9-]{36}$/.test(launch.clientId) ||
+        launch.credentialFile !== path.join(paths.clients, `${launch.clientId}.json`)) {
         throw new Error('Root client credential escaped its service scope');
     }
     const grant = readPrivate(launch.credentialFile);
-    if (!recordOf(grant) || grant.id !== launch.clientId || grant.runtime !== launch.runtime || typeof grant.token !== 'string'
-        || grant.bbRootNonce !== launch.nonce
-        || !recordOf(grant.lifetime) || grant.lifetime.kind !== 'process' || !recordOf(grant.lifetime.process)
-        || grant.lifetime.process.pid !== launch.appServer.pid || grant.lifetime.process.birth !== launch.appServer.birth
-        || !recordOf(grant.nativeBinding) || grant.nativeBinding.kind !== 'codex')
+    if (!recordOf(grant) ||
+        grant.id !== launch.clientId ||
+        grant.runtime !== launch.runtime ||
+        typeof grant.token !== 'string' ||
+        grant.bbRootNonce !== launch.nonce ||
+        !recordOf(grant.lifetime) ||
+        grant.lifetime.kind !== 'process' ||
+        !recordOf(grant.lifetime.process) ||
+        grant.lifetime.process.pid !== launch.appServer.pid ||
+        grant.lifetime.process.birth !== launch.appServer.birth ||
+        !recordOf(grant.nativeBinding) ||
+        grant.nativeBinding.kind !== 'codex')
         throw new Error('Root credential has no matching native process lifetime');
     return grant;
 }
@@ -230,24 +327,46 @@ export async function codexRootHeaders(host, id, env = process.env) {
     while (!release) {
         if (Date.now() >= deadline)
             throw new Error('Root native generation is being prepared; retry the native connection');
-        await new Promise(resolve => setTimeout(resolve, 20));
+        await new Promise((resolve) => setTimeout(resolve, 20));
         release = await acquireServiceLock(lock);
     }
     try {
         let launch = readLaunch(file, profile, appServer);
         if (!launch) {
             const actorEnv = { ...snapshot, PROMPTOBUS_OWNER_ENV_FILE: profile.ownerEnvironment };
-            for (const name of [...actorIdentityVariables(), 'OPENCODE_SESSION_ID', 'PROMPTOBUS_TASK', 'PROMPTOBUS_ROLE',
-                'PROMPTOBUS_ROOT_TASK', 'BB_THREAD_ID', 'BB_ENVIRONMENT_ID', 'BB_PROJECT_ID', 'BB_THREAD_STORAGE'])
+            for (const name of [
+                ...actorIdentityVariables(),
+                'OPENCODE_SESSION_ID',
+                'PROMPTOBUS_TASK',
+                'PROMPTOBUS_ROLE',
+                'PROMPTOBUS_ROOT_TASK',
+                'BB_THREAD_ID',
+                'BB_ENVIRONMENT_ID',
+                'BB_PROJECT_ID',
+                'BB_THREAD_STORAGE',
+            ])
                 delete actorEnv[name];
             for (const name of Object.keys(actorEnv))
                 if (name.startsWith('PROMPTOBUS_CLIENT_'))
                     delete actorEnv[name];
             const nonce = randomUUID();
-            const credential = await registerServiceClient(host, { cwd: paths.root, env: actorEnv, pollEnv: snapshot,
-                lifetime: { kind: 'process', process: appServer }, nativeBinding: { kind: 'codex', state: 'pending' }, bbRootNonce: nonce }, options);
-            launch = { schemaVersion: 1, profile: id, runtime: profile.runtime, appServer, nonce,
-                clientId: credential.clientId, credentialFile: credential.credentialFile };
+            const credential = await registerServiceClient(host, {
+                cwd: paths.root,
+                env: actorEnv,
+                pollEnv: snapshot,
+                lifetime: { kind: 'process', process: appServer },
+                nativeBinding: { kind: 'codex', state: 'pending' },
+                bbRootNonce: nonce,
+            }, options);
+            launch = {
+                schemaVersion: 1,
+                profile: id,
+                runtime: profile.runtime,
+                appServer,
+                nonce,
+                clientId: credential.clientId,
+                credentialFile: credential.credentialFile,
+            };
             writePrivate(file, launch);
         }
         if (processState(appServer) !== 'alive')
@@ -263,28 +382,41 @@ async function realizeCapturedRoot(host, profile, launch, env, profileVersion, o
     if (!start || processState(launch.appServer) !== 'alive')
         throw new Error('Root requires its retained actual native start and current process');
     const file = launchFile(paths, profile.id, launch.appServer), current = readLaunch(file, profile, launch.appServer);
-    if (!current || current.nonce !== launch.nonce || !current.nativeStart || current.nativeStart.nativeThreadId !== start.nativeThreadId
-        || current.nativeStart.transcript !== start.transcript)
+    if (!current ||
+        current.nonce !== launch.nonce ||
+        !current.nativeStart ||
+        current.nativeStart.nativeThreadId !== start.nativeThreadId ||
+        current.nativeStart.transcript !== start.transcript)
         throw new Error('Root start proof changed before owner realization');
     const proofVersion = recordVersion(file);
     const validateOwner = () => {
         const currentPaths = servicePaths(host, env);
-        if (!sameRecordVersion(proofVersion) || !sameRecordVersion(profileVersion)
-            || currentPaths.root !== paths.root || currentPaths.home !== paths.home || currentPaths.base !== paths.base
-            || runtimeIdentity(host) !== profile.runtime)
+        if (!sameRecordVersion(proofVersion) ||
+            !sameRecordVersion(profileVersion) ||
+            currentPaths.root !== paths.root ||
+            currentPaths.home !== paths.home ||
+            currentPaths.base !== paths.base ||
+            runtimeIdentity(host) !== profile.runtime)
             throw new Error('Root proof, approved profile or owner changed during realization');
         if (readCreationKey(paths, profile.id, profile.runtime) !== operation)
             throw new Error('Root creation operation or execution scope changed before native realization');
     };
     validateOwner();
     credentialOf(paths, launch);
-    const transcript = readCodexRootTranscript({ nativeStore: profile.nativeStore, transcript: start.transcript, nativeThreadId: start.nativeThreadId });
+    const transcript = readCodexRootTranscript({
+        nativeStore: profile.nativeStore,
+        transcript: start.transcript,
+        nativeThreadId: start.nativeThreadId,
+    });
     if (transcript.source !== 'cli' && transcript.source !== 'vscode')
         throw new Error('BB root requires a cli or vscode native SessionMeta source');
     const snapshot = readOwnerEnvironment(host, profile.ownerEnvironment, { env });
     const options = { env: { ...snapshot, PROMPTOBUS_SERVICE_HOME: paths.base }, pollEnv: snapshot, cwd: paths.root };
-    return createRootAdmission(host, options).realizeRoot({ profileId: profile.id, nativeStore: transcript.nativeStore,
-        generation: { nativeThreadId: transcript.nativeThreadId, appServer: launch.appServer, nonce: launch.nonce } }, async () => {
+    return createRootAdmission(host, options).realizeRoot({
+        profileId: profile.id,
+        nativeStore: transcript.nativeStore,
+        generation: { nativeThreadId: transcript.nativeThreadId, appServer: launch.appServer, nonce: launch.nonce },
+    }, async () => {
         const result = await runAsync(profile.bb, ['promptobus', 'root', 'lookup', '--root', paths.root, '--native-thread', transcript.nativeThreadId], { env: snapshot, cwd: paths.root, encoding: 'utf8', timeoutMs: 5000 });
         validateOwner();
         if (result.status !== 0)
@@ -312,8 +444,11 @@ export async function authorizeCodexRootStart(host, id, event, env = process.env
     const file = launchFile(paths, id, appServer), launch = readLaunch(file, profile, appServer);
     const validateProfile = () => {
         const current = servicePaths(host, env);
-        if (!sameRecordVersion(profileVersion) || current.root !== paths.root || current.home !== paths.home
-            || current.base !== paths.base || runtimeIdentity(host) !== profile.runtime)
+        if (!sameRecordVersion(profileVersion) ||
+            current.root !== paths.root ||
+            current.home !== paths.home ||
+            current.base !== paths.base ||
+            runtimeIdentity(host) !== profile.runtime)
             throw new Error('Root hook approved profile or owner changed');
         if (readCreationKey(paths, id, profile.runtime) !== operation)
             throw new Error('Root hook creation operation or execution scope changed');
@@ -322,7 +457,11 @@ export async function authorizeCodexRootStart(host, id, event, env = process.env
     if (!launch)
         throw new Error('Root start has no pending native headers-helper generation');
     credentialOf(paths, launch);
-    const transcript = readCodexRootTranscript({ nativeStore: profile.nativeStore, transcript: event.transcript_path, nativeThreadId: event.session_id });
+    const transcript = readCodexRootTranscript({
+        nativeStore: profile.nativeStore,
+        transcript: event.transcript_path,
+        nativeThreadId: event.session_id,
+    });
     if (transcript.source !== 'cli' && transcript.source !== 'vscode')
         throw new Error('BB root requires a cli or vscode native SessionMeta source');
     const start = { nativeThreadId: transcript.nativeThreadId, transcript: transcript.transcript };
@@ -331,14 +470,17 @@ export async function authorizeCodexRootStart(host, id, event, env = process.env
     while (!release) {
         if (Date.now() >= deadline)
             throw new Error('Root native start proof is being published');
-        await new Promise(resolve => setTimeout(resolve, 20));
+        await new Promise((resolve) => setTimeout(resolve, 20));
         release = await acquireServiceLock(lock);
     }
     try {
         validateProfile();
         const current = readLaunch(file, profile, appServer);
-        if (!current || current.nonce !== launch.nonce || (current.nativeStart
-            && (current.nativeStart.nativeThreadId !== start.nativeThreadId || current.nativeStart.transcript !== start.transcript))) {
+        if (!current ||
+            current.nonce !== launch.nonce ||
+            (current.nativeStart &&
+                (current.nativeStart.nativeThreadId !== start.nativeThreadId ||
+                    current.nativeStart.transcript !== start.transcript))) {
             throw new Error('Root native start cannot substitute its immutable generation');
         }
         if (!current.nativeStart)

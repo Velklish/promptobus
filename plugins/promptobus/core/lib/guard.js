@@ -10,6 +10,7 @@ import { ensureWarden, handOverContactPoints } from './warden.js';
 import { driverOrLift } from './drivers.js';
 import { GUARD_START_EVENT } from '../dist/hooks.js';
 import { SHIPPED_REGISTRY } from '../dist/index.js';
+import { participantHealth } from '../dist/supervisor.js';
 import { appendThroughputObservation } from './model-routing/telemetry.js';
 // Bus loop guard, called by the Stop hook on EVERY turn end: do not let a session finish a
 // turn in a state from which nobody will wake it.
@@ -26,7 +27,9 @@ export function guardMarkFile(home, task, addr) {
 // Mark "this session has already been told", one file per reader: a shared file per task
 // would eat the hint of the next session in the root.
 export function successorMarkFile(home, task, session) {
-    const stem = String(session ?? '').trim().replace(/[^A-Za-z0-9._-]+/g, '-') || 'unknown';
+    const stem = String(session ?? '')
+        .trim()
+        .replace(/[^A-Za-z0-9._-]+/g, '-') || 'unknown';
     return path.join(taskDir(home, task), 'waits', `successor.hint.${stem}.json`);
 }
 function readGuardMark(file) {
@@ -62,7 +65,9 @@ export async function readEvent(stdin, strict = false) {
                     try {
                         stdin.destroy?.();
                     }
-                    catch { /* nothing to close */ }
+                    catch {
+                        /* nothing to close */
+                    }
                     resolve(null);
                 }, HOOK_STDIN_MS);
             }),
@@ -119,8 +124,8 @@ function handoffPendingVerdict(home, task, addr) {
         return null;
     return {
         key: `${HANDOFF_KEY}:${since}`,
-        reason: 'a record artifact was sent and the turn is ending with no result: send the result '
-            + 'that names it with the promptobus_send tool before ending the turn',
+        reason: 'a record artifact was sent and the turn is ending with no result: send the result ' +
+            'that names it with the promptobus_send tool before ending the turn',
     };
 }
 // Unread mail or user debt in OTHER tasks this session orchestrates. One binding stays,
@@ -129,7 +134,9 @@ function liftedTaskPending(home, task, session) {
     const waiting = orchestratedTasks(home, session)
         .filter((meta) => meta.id !== task)
         .map((meta) => ({
-        id: meta.id, title: meta.title, unread: countMailbox(home, meta.id, ORCHESTRATOR),
+        id: meta.id,
+        title: meta.title,
+        unread: countMailbox(home, meta.id, ORCHESTRATOR),
         owed: answerOwedSince(home, meta.id, ORCHESTRATOR, null),
     }));
     const unread = waiting.filter((t) => t.unread);
@@ -138,10 +145,12 @@ function liftedTaskPending(home, task, session) {
         const userDebt = unread.filter((t) => t.owed).map((t) => t.id);
         return {
             key: `lifted:${unread.map((t) => `${t.id}:${t.unread}${t.owed ? `:user:${t.owed}` : ''}`).join('+')}`,
-            reason: `the turn is ending and another task you are the orchestrator of has unread mail — ${named}: `
-                + 'fetch it with the promptobus_mailbox tool naming that task and answer the types that ask for an answer '
-                + `(${ANSWER_EXPECTED.join(', ')})`
-                + (userDebt.length ? `; the person's question in task ${userDebt.join(', ')} needs an answer to user in that task` : ''),
+            reason: `the turn is ending and another task you are the orchestrator of has unread mail — ${named}: ` +
+                'fetch it with the promptobus_mailbox tool naming that task and answer the types that ask for an answer ' +
+                `(${ANSWER_EXPECTED.join(', ')})` +
+                (userDebt.length
+                    ? `; the person's question in task ${userDebt.join(', ')} needs an answer to user in that task`
+                    : ''),
         };
     }
     const debts = waiting.filter((t) => t.owed);
@@ -150,8 +159,8 @@ function liftedTaskPending(home, task, session) {
     const named = debts.map((t) => `${t.id}${t.title ? ` "${t.title}"` : ''} since ${t.owed}`).join(', ');
     return {
         key: `lifted-user:${debts.map((t) => `${t.id}:${t.owed}`).join('+')}`,
-        reason: `the turn is ending with the person's question unanswered in another task you are the orchestrator of — ${named}: `
-            + 'send an answer to user in each named task with the promptobus_send tool naming its task id',
+        reason: `the turn is ending with the person's question unanswered in another task you are the orchestrator of — ${named}: ` +
+            'send an answer to user in each named task with the promptobus_send tool naming its task id',
     };
 }
 // The state that requires returning the turn, or `null`. `key` includes the NUMBER of
@@ -159,16 +168,15 @@ function liftedTaskPending(home, task, session) {
 export function guardVerdict(home, task, addr, session = sessionIdentity()) {
     const unread = countMailbox(home, task, addr);
     if (unread) {
-        const owed = addr === ORCHESTRATOR
-            ? answerOwedSince(home, task, addr, participantOf(readTask(home, task), addr)) : null;
+        const owed = addr === ORCHESTRATOR ? answerOwedSince(home, task, addr, participantOf(readTask(home, task), addr)) : null;
         return {
             key: `mailbox:${unread}${owed ? `:user:${owed}` : ''}`,
             reason: owed
-                ? `mailbox has ${unread} — the person's question since ${owed} is unanswered: `
-                    + 'fetch the mailbox and send an answer to user with the promptobus_send tool'
-                : `mailbox has ${unread} — the turn is ending and the messages are unread: `
-                    + 'fetch them with the promptobus_mailbox tool and answer the types that ask for an answer '
-                    + `(${ANSWER_EXPECTED.join(', ')})`,
+                ? `mailbox has ${unread} — the person's question since ${owed} is unanswered: ` +
+                    'fetch the mailbox and send an answer to user with the promptobus_send tool'
+                : `mailbox has ${unread} — the turn is ending and the messages are unread: ` +
+                    'fetch them with the promptobus_mailbox tool and answer the types that ask for an answer ' +
+                    `(${ANSWER_EXPECTED.join(', ')})`,
         };
     }
     // Who owes an answer at all is the table's door, not the guard's.
@@ -177,11 +185,11 @@ export function guardVerdict(home, task, addr, session = sessionIdentity()) {
         return {
             key: `${UNANSWERED_KEY}:${owed}`,
             reason: addr === ORCHESTRATOR
-                ? `the turn is ending with the person's question since ${owed} unanswered: `
-                    + 'send an answer to user with the promptobus_send tool'
-                : `the turn is ending and nothing has gone out on the bus since ${owed}: send the outcome `
-                    + 'with the promptobus_send tool — a result when the work is done, a status with what is left '
-                    + 'and a time estimate when it is not, a question when you are stuck',
+                ? `the turn is ending with the person's question since ${owed} unanswered: ` +
+                    'send an answer to user with the promptobus_send tool'
+                : `the turn is ending and nothing has gone out on the bus since ${owed}: send the outcome ` +
+                    'with the promptobus_send tool — a result when the work is done, a status with what is left ' +
+                    'and a time estimate when it is not, a question when you are stuck',
         };
     }
     const handoff = handoffPendingVerdict(home, task, addr);
@@ -254,7 +262,9 @@ export function probeContactPoint(socketPath, timeoutMs = SUCCESSOR_PROBE_MS) {
             try {
                 sock.destroy();
             }
-            catch { /* nothing to close */ }
+            catch {
+                /* nothing to close */
+            }
             resolve({ dead, error });
         };
         let sock;
@@ -271,20 +281,22 @@ export function probeContactPoint(socketPath, timeoutMs = SUCCESSOR_PROBE_MS) {
         sock.once('timeout', () => done(true, 'timeout'));
     });
 }
-function deadSinceOf(home, id, wake) {
-    const h = (readHealth(home, id)[ORCHESTRATOR] ?? {});
+function deadSinceOf(home, meta, wake) {
+    const h = participantHealth(readHealth(home, meta.id), participantOf(meta, ORCHESTRATOR));
     return h.triedAt ?? h.since ?? wake?.at ?? 'unknown';
 }
 export function successorLine(meta, owner, deadSince, unread) {
     const title = meta.title ? ` "${meta.title}"` : '';
-    return `task ${meta.id}${title}: orchestrator ${owner} contact appears unavailable (observed ${deadSince}), `
-        + `unread ${unread} — sharing this workspace does not authorize takeover; explicit user direction is required before taking over the mailbox`;
+    return (`task ${meta.id}${title}: orchestrator ${owner} contact appears unavailable (observed ${deadSince}), ` +
+        `unread ${unread} — sharing this workspace does not authorize takeover; explicit user direction is required before taking over the mailbox`);
 }
 function successorItemKey(id, owner, unread) {
     return `${id}:${owner}:${unread}`;
 }
 function wardenHintMarkFile(home, task, session) {
-    const stem = String(session ?? '').trim().replace(/[^A-Za-z0-9._-]+/g, '-') || 'unknown';
+    const stem = String(session ?? '')
+        .trim()
+        .replace(/[^A-Za-z0-9._-]+/g, '-') || 'unknown';
     return path.join(taskDir(home, task), 'waits', `warden.hint.${stem}.json`);
 }
 function noExitNoteKey(home, task, unread) {
@@ -416,7 +428,7 @@ async function deadOwnerItems(home, cwd, session, tasks, probe) {
             continue;
         items.push({
             id: meta.id,
-            line: successorLine(meta, own.owner, deadSinceOf(home, meta.id, wake), unread),
+            line: successorLine(meta, own.owner, deadSinceOf(home, meta, wake), unread),
             key: successorItemKey(meta.id, own.owner, unread),
         });
     }
@@ -457,7 +469,9 @@ export async function successorHint(identity, cwd, session, event, probe = probe
 // An address alias reads and hands over at its primary address, so the owner gate judges it there.
 function ownershipAt(home, task, addr, session) {
     const box = mailboxOf(home, task, addr);
-    return box.alias ? ownership(home, box.primary.task, box.primary.address, session) : ownership(home, task, addr, session);
+    return box.alias
+        ? ownership(home, box.primary.task, box.primary.address, session)
+        : ownership(home, task, addr, session);
 }
 function rememberTranscript(home, task, addr, session, event) {
     const transcript = said(event?.transcript_path);
@@ -551,9 +565,7 @@ async function decide(args, env, cwd, event) {
     handOverContactPoints(identity.home, { env, session });
     await ensureWarden(identity.home, task, { env, host: args.host });
     const file = guardMarkFile(identity.home, task, addr);
-    const wardenNotice = addr === ORCHESTRATOR
-        ? wardenExitNotice(identity.home, task, session, meta, args.host)
-        : null;
+    const wardenNotice = addr === ORCHESTRATOR ? wardenExitNotice(identity.home, task, session, meta, args.host) : null;
     const verdict = guardVerdict(identity.home, task, addr, session);
     if (!verdict) {
         // A clean pass resets the counter: the next hole is new, and the guard must
@@ -576,9 +588,9 @@ async function decide(args, env, cwd, event) {
         const tail = wardenNotice ? `${verdict.reason} · ${wardenNotice}` : verdict.reason;
         return {
             code: 0,
-            line: `${GUARD_MARK} lets the turn through: the same state ${count} times in a row, and the turn was already returned `
-                + `${GUARD_BLOCK_LIMIT} times — returning further is not allowed, or the session will never finish a turn. `
-                + `The state is unchanged: ${tail} · ${label}`,
+            line: `${GUARD_MARK} lets the turn through: the same state ${count} times in a row, and the turn was already returned ` +
+                `${GUARD_BLOCK_LIMIT} times — returning further is not allowed, or the session will never finish a turn. ` +
+                `The state is unchanged: ${tail} · ${label}`,
         };
     }
     const reason = wardenNotice ? `${verdict.reason} · ${wardenNotice}` : verdict.reason;
@@ -601,23 +613,33 @@ export async function guard(args = {}, env = process.env, cwd = process.cwd(), s
     }
     if (args.clientFile) {
         try {
-            if (typeof event.hook_event_name !== 'string' || !['SessionStart', 'UserPromptSubmit', 'PreToolUse'].includes(event.hook_event_name)) {
+            if (typeof event.hook_event_name !== 'string' ||
+                !['SessionStart', 'UserPromptSubmit', 'PreToolUse'].includes(event.hook_event_name)) {
                 throw new Error('Managed native hook requires a supported event phase');
             }
             if (!args.host || args.rootProfile || args.standaloneProfile)
                 throw new Error('Managed hook requires one owned client reference');
-            const scoped = { ...env, PROMPTOBUS_CLIENT_FILE: args.clientFile,
-                ...(args.serviceHome ? { PROMPTOBUS_SERVICE_HOME: args.serviceHome } : {}) };
+            const scoped = {
+                ...env,
+                PROMPTOBUS_CLIENT_FILE: args.clientFile,
+                ...(args.serviceHome ? { PROMPTOBUS_SERVICE_HOME: args.serviceHome } : {}),
+            };
             const { readManagedServiceHookContext } = await import('./service-launch.js');
             const context = readManagedServiceHookContext(args.host, args.clientFile, { env: scoped });
-            if (context.harness !== 'claude' || typeof args.home !== 'string' || canonicalPath(args.home) !== context.home
-                || args.task !== context.task || args.role !== context.address)
+            if (context.harness !== 'claude' ||
+                typeof args.home !== 'string' ||
+                canonicalPath(args.home) !== context.home ||
+                args.task !== context.task ||
+                args.role !== context.address)
                 throw new Error('Managed hook scope does not match its client');
             const handoffWake = () => withTaskLock(context.home, context.task, () => {
                 readManagedServiceHookContext(args.host, args.clientFile, { env: scoped });
                 const task = readTask(context.home, context.task), current = participantOf(task, context.address);
-                if (task.status !== 'active' || current?.harness !== 'claude' || current.sessionRef !== context.ref || current.metadata.sessionRecord !== context.record
-                    || current.metadata.sessionId !== event.session_id)
+                if (task.status !== 'active' ||
+                    current?.harness !== 'claude' ||
+                    current.sessionRef !== context.ref ||
+                    current.metadata.sessionRecord !== context.record ||
+                    current.metadata.sessionId !== event.session_id)
                     throw new Error('Managed native participant changed before wake handoff');
                 if (driverOrLift(current).registerWake(context.home, context.task, context.address, env, String(event.session_id)) === false) {
                     throw new Error('Managed native wake contact could not be published');
@@ -648,7 +670,8 @@ export async function guard(args = {}, env = process.env, cwd = process.cwd(), s
         await (await import('./standalone-root.js')).authorizeStandaloneRootStart(args.host, args.standaloneProfile, event, args.serviceHome ? { ...env, PROMPTOBUS_SERVICE_HOME: args.serviceHome } : env);
     }
     const ordinaryEvent = event.hook_event_name === 'sessionStart'
-        ? { ...event, hook_event_name: GUARD_START_EVENT, session_id: event.conversation_id } : event;
+        ? { ...event, hook_event_name: GUARD_START_EVENT, session_id: event.conversation_id }
+        : event;
     let out = null;
     try {
         out = await decide(args, env, cwd, ordinaryEvent);

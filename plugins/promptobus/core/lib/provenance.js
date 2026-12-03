@@ -69,12 +69,11 @@ export function launchProvenance(host, tool = {}) {
     };
 }
 export function provenanceLine(provenance = {}) {
-    const cli = provenance.mechanismPath
-        ?? `unresolved (${provenance.mechanismPathIssue ?? 'path not recorded'})`;
-    return `promptobus copy: cli=${cli} package=${packageValue(provenance)} `
-        + `host=${provenance.hostVersion ?? 'unknown'} `
-        + `participant=${provenance.binaryPath ?? 'unknown'} `
-        + `version=${provenance.binaryVersion ?? 'unknown'}`;
+    const cli = provenance.mechanismPath ?? `unresolved (${provenance.mechanismPathIssue ?? 'path not recorded'})`;
+    return (`promptobus copy: cli=${cli} package=${packageValue(provenance)} ` +
+        `host=${provenance.hostVersion ?? 'unknown'} ` +
+        `participant=${provenance.binaryPath ?? 'unknown'} ` +
+        `version=${provenance.binaryVersion ?? 'unknown'}`);
 }
 // A record that does not name its copy is reported unresolved, never relabelled with the
 // READER's own: the header would then name a copy that did not raise the session.
@@ -85,8 +84,7 @@ export function provenanceFromRecord(record = {}) {
         mechanismVersion: record.mechanismVersion,
         packagePath: record.packagePath ?? null,
         packageVersion: record.packageVersion ?? null,
-        packageIssue: record.packageIssue
-            ?? (record.packagePath ? null : 'the record does not name the copy that wrote it'),
+        packageIssue: record.packageIssue ?? (record.packagePath ? null : 'the record does not name the copy that wrote it'),
         hostVersion: record.hostVersion,
         binaryPath: record.binaryPath ?? record.bin,
         binaryVersion: record.binaryVersion,

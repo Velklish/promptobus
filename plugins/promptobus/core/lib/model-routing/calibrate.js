@@ -30,7 +30,9 @@ export function median(values) {
  * sum — the resolver scores on the same set. An absent end reading or a negative delta drops. */
 export function windowDelta(record) {
     const deltas = [];
-    for (const w of Array.isArray(record?.windows) ? record.windows : []) {
+    for (const w of Array.isArray(record?.windows)
+        ? record.windows
+        : []) {
         if (typeof w?.usedPercentAtEnd !== 'number' || typeof w?.usedPercentAtSpawn !== 'number')
             continue;
         const d = w.usedPercentAtEnd - w.usedPercentAtSpawn;
@@ -43,7 +45,8 @@ export function windowDelta(record) {
 /** An ACCEPTED PIECE (ADR-005): not dismissed before `done`, and at least one result sent.
  * Only these enter duration, turn and review-round medians; throughput uses every record. */
 export function acceptedPiece(record) {
-    return record?.dismissedBeforeDone !== true && (record?.resultCount ?? 0) >= 1;
+    return (record?.dismissedBeforeDone !== true &&
+        (record?.resultCount ?? 0) >= 1);
 }
 /** The model id a key is on, through the DRIVER's alias dictionary and keyed BY HARNESS: a
  * name is an alias only where it is published ([guides/model-routing.md](../../docs/guides/model-routing.md)). */
@@ -56,14 +59,13 @@ export function resolveModel(harness, model, aliases = {}) {
 }
 /** The catalog row for one key, or `null`. Effort is compared as written, including `null`. */
 function rowFor(tuples, harness, model, effort) {
-    return tuples.find((t) => t.harness === harness && t.model === model
-        && (t.effort ?? null) === (effort ?? null)) ?? null;
+    return (tuples.find((t) => t.harness === harness && t.model === model && (t.effort ?? null) === (effort ?? null)) ?? null);
 }
 /** Stable order of the keys, and the tie-break ADR-005 names for the pivot. */
 function keyOrder(a, b) {
-    return a.harness.localeCompare(b.harness)
-        || a.model.localeCompare(b.model)
-        || String(a.effort ?? '').localeCompare(String(b.effort ?? ''));
+    return (a.harness.localeCompare(b.harness) ||
+        a.model.localeCompare(b.model) ||
+        String(a.effort ?? '').localeCompare(String(b.effort ?? '')));
 }
 /** Stable order for the model-level speed groups and their pivot tie-break. */
 function modelOrder(a, b) {
@@ -97,8 +99,8 @@ function proposeRating({ observed, pivotObserved, band, pivotBand, missing, }) {
     if (observed === 0) {
         return {
             band: null,
-            why: 'the median is zero — the runs are below what this measurement can resolve, '
-                + 'which is not evidence of a near-zero value',
+            why: 'the median is zero — the runs are below what this measurement can resolve, ' +
+                'which is not evidence of a near-zero value',
         };
     }
     const ratio = observed / pivotObserved;
@@ -130,7 +132,11 @@ export function calibrate(records = [], { tuples = [], overlayTuples = null, ove
         const id = JSON.stringify([r.harness, model, effort]);
         if (!groups.has(id)) {
             groups.set(id, {
-                harness: r.harness, model, effort, aliases: new Set(), records: [],
+                harness: r.harness,
+                model,
+                effort,
+                aliases: new Set(),
+                records: [],
             });
         }
         const g = groups.get(id);
@@ -148,7 +154,8 @@ export function calibrate(records = [], { tuples = [], overlayTuples = null, ove
         }
         speedGroups.get(id).records.push(...g.records);
     }
-    const keys = [...groups.values()].map((g) => {
+    const keys = [...groups.values()]
+        .map((g) => {
         const accepted = g.records.filter(acceptedPiece);
         const steps = new Map();
         for (const record of g.records) {
@@ -211,11 +218,12 @@ export function calibrate(records = [], { tuples = [], overlayTuples = null, ove
             note: null,
             proposal: null,
         };
-    }).sort(keyOrder);
-    const speedModels = [...speedGroups.values()].map((g) => {
+    })
+        .sort(keyOrder);
+    const speedModels = [...speedGroups.values()]
+        .map((g) => {
         const throughputValues = g.records.map(throughputRate).filter((rate) => rate !== null);
-        const ratedTuples = tuples.filter((tuple) => tuple.harness === g.harness && tuple.model === g.model
-            && typeof tuple.ratings?.speed === 'number');
+        const ratedTuples = tuples.filter((tuple) => tuple.harness === g.harness && tuple.model === g.model && typeof tuple.ratings?.speed === 'number');
         // ADR-005 keeps speed constant along a ladder. The anchor is the shipped base row — the
         // one without `interpolatedFrom` — not whichever rung had telemetry first.
         const base = ratedTuples.find((tuple) => !tuple.evidence?.interpolatedFrom) ?? ratedTuples[0];
@@ -227,13 +235,14 @@ export function calibrate(records = [], { tuples = [], overlayTuples = null, ove
             throughputSamples: throughputValues.length,
             catalogSpeed: base?.ratings.speed ?? null,
         };
-    }).sort(modelOrder);
+    })
+        .sort(modelOrder);
     for (const k of keys) {
         if (k.runs < threshold)
             k.note = `insufficient data: ${k.runs} of ${threshold}`;
         else if (!k.catalog) {
-            k.note = `no catalog row rates ${k.harness}/${k.model}`
-                + `${k.effort ? `/${k.effort}` : ''} — there is no band to move`;
+            k.note =
+                `no catalog row rates ${k.harness}/${k.model}` + `${k.effort ? `/${k.effort}` : ''} — there is no band to move`;
         }
     }
     // The pivot: most runs among the eligible keys, ties settled by the key order. `keys` is
@@ -242,8 +251,7 @@ export function calibrate(records = [], { tuples = [], overlayTuples = null, ove
     const pivot = eligible.reduce((best, k) => (best === null || k.runs > best.runs ? k : best), null);
     // Speed's anchor is the most-observed model with a usable throughput median,
     // independently of the per-rung quotaCost pivot.
-    const speedEligible = speedModels.filter((m) => m.throughputSamples >= threshold
-        && m.catalogSpeed !== null);
+    const speedEligible = speedModels.filter((m) => m.throughputSamples >= threshold && m.catalogSpeed !== null);
     const speedPivot = speedEligible.reduce((best, m) => (best === null || m.throughputSamples > best.throughputSamples ? m : best), null);
     const speedByModel = new Map(speedModels.map((m) => [JSON.stringify([m.harness, m.model]), m]));
     const speedProposalForModel = (model) => {
@@ -271,9 +279,7 @@ export function calibrate(records = [], { tuples = [], overlayTuples = null, ove
             missing,
         });
     };
-    const speedProposals = new Map(speedModels.map((model) => [
-        JSON.stringify([model.harness, model.model]), speedProposalForModel(model),
-    ]));
+    const speedProposals = new Map(speedModels.map((model) => [JSON.stringify([model.harness, model.model]), speedProposalForModel(model)]));
     const speedProposal = (k) => {
         const model = speedByModel.get(JSON.stringify([k.harness, k.model]));
         if (!model || !k.catalog)
@@ -288,15 +294,16 @@ export function calibrate(records = [], { tuples = [], overlayTuples = null, ove
         const speed = speedProposal(k);
         let quotaCost = null;
         if (k.eligible) {
-            quotaCost = k === pivot
-                ? { band: k.catalog.quotaCost, move: 0, why: null, pivot: true }
-                : proposeRating({
-                    observed: k.windowDelta,
-                    pivotObserved: pivot.windowDelta,
-                    band: k.catalog.quotaCost,
-                    pivotBand: pivot.catalog.quotaCost,
-                    missing: 'no usable window delta on this key or on the pivot',
-                });
+            quotaCost =
+                k === pivot
+                    ? { band: k.catalog.quotaCost, move: 0, why: null, pivot: true }
+                    : proposeRating({
+                        observed: k.windowDelta,
+                        pivotObserved: pivot.windowDelta,
+                        band: k.catalog.quotaCost,
+                        pivotBand: pivot.catalog.quotaCost,
+                        missing: 'no usable window delta on this key or on the pivot',
+                    });
         }
         if (speed || quotaCost) {
             k.proposal = {
@@ -341,16 +348,24 @@ export function calibrate(records = [], { tuples = [], overlayTuples = null, ove
         threshold,
         records: Array.isArray(records) ? records.length : 0,
         keys,
-        pivot: pivot ? { harness: pivot.harness, model: pivot.model, effort: pivot.effort, tuple: pivot.tuple, runs: pivot.runs } : null,
-        speedPivot: speedPivot ? {
-            harness: speedPivot.harness,
-            model: speedPivot.model,
-            runs: speedPivot.runs,
-            throughput: speedPivot.throughput,
-            throughputSamples: speedPivot.throughputSamples,
-        } : null,
+        pivot: pivot
+            ? { harness: pivot.harness, model: pivot.model, effort: pivot.effort, tuple: pivot.tuple, runs: pivot.runs }
+            : null,
+        speedPivot: speedPivot
+            ? {
+                harness: speedPivot.harness,
+                model: speedPivot.model,
+                runs: speedPivot.runs,
+                throughput: speedPivot.throughput,
+                throughputSamples: speedPivot.throughputSamples,
+            }
+            : null,
         speedModels: speedModels.map(({ harness, model, runs, throughput, throughputSamples }) => ({
-            harness, model, runs, throughput, throughputSamples,
+            harness,
+            model,
+            runs,
+            throughput,
+            throughputSamples,
         })),
         ratings,
     };
@@ -373,31 +388,31 @@ function ratingLine(name, p, current, override, overrideSource) {
     const moved = p.band === current ? 'unchanged' : `${current} → ${p.band}`;
     const behind = p.move === undefined || p.pivot
         ? 'the pivot keeps its catalog band'
-        : `observed ratio ${n2(p.ratio)} against ${n2(p.implied)} implied by the bands `
-            + `= ${n2(p.surprise)}× surprise, ${p.move === 0 ? 'no move' : `${p.move > 0 ? '+' : ''}${p.move} band(s)`}`;
+        : `observed ratio ${n2(p.ratio)} against ${n2(p.implied)} implied by the bands ` +
+            `= ${n2(p.surprise)}× surprise, ${p.move === 0 ? 'no move' : `${p.move > 0 ? '+' : ''}${p.move} band(s)`}`;
     return `      ${name}: ${moved} (${base}) — ${behind}`;
 }
 /** The text `models calibrate` prints. The overlay lines come last and together, because that
  * is the shape a person pastes — and the same lines are what `--write` merges. */
 export function renderCalibration(report) {
     const out = [];
-    out.push(`telemetry: ${report.records} record(s) over ${report.keys.length} key(s); `
-        + `evidence threshold ${report.threshold} throughput observation(s) for speed, `
-        + `${report.threshold} run(s) per key for quotaCost`);
-    out.push('every band below is compared against the SHIPPED catalog, not against an overlay: '
-        + 'a proposal is one step from the shipped band, so running this twice on one file proposes '
-        + 'the same thing twice');
+    out.push(`telemetry: ${report.records} record(s) over ${report.keys.length} key(s); ` +
+        `evidence threshold ${report.threshold} throughput observation(s) for speed, ` +
+        `${report.threshold} run(s) per key for quotaCost`);
+    out.push('every band below is compared against the SHIPPED catalog, not against an overlay: ' +
+        'a proposal is one step from the shipped band, so running this twice on one file proposes ' +
+        'the same thing twice');
     if (report.pivot) {
-        out.push(`pivot (local anchor): ${report.pivot.harness} · ${report.pivot.model}`
-            + `${report.pivot.effort ? ` · ${report.pivot.effort}` : ''} — ${report.pivot.runs} run(s), keeps its catalog bands`);
+        out.push(`pivot (local anchor): ${report.pivot.harness} · ${report.pivot.model}` +
+            `${report.pivot.effort ? ` · ${report.pivot.effort}` : ''} — ${report.pivot.runs} run(s), keeps its catalog bands`);
     }
     else {
         out.push('pivot (local anchor): none — no key reaches the threshold with a catalog row behind it');
     }
     if (report.speedPivot) {
-        out.push(`speed pivot (throughput anchor): ${report.speedPivot.harness} · ${report.speedPivot.model}`
-            + ` — ${report.speedPivot.throughputSamples} observation(s), ${n1(report.speedPivot.throughput)} tokens/s; `
-            + 'one speed band across the effort ladder');
+        out.push(`speed pivot (throughput anchor): ${report.speedPivot.harness} · ${report.speedPivot.model}` +
+            ` — ${report.speedPivot.throughputSamples} observation(s), ${n1(report.speedPivot.throughput)} tokens/s; ` +
+            'one speed band across the effort ladder');
     }
     else {
         out.push('speed pivot (throughput anchor): none — no model has enough throughput observations with a catalog row');
@@ -405,25 +420,26 @@ export function renderCalibration(report) {
     for (const model of report.speedModels ?? []) {
         if (model.throughputSamples > 0)
             continue;
-        out.push(`speed evidence: ${model.harness} · ${model.model} — no throughput observation; `
-            + 'duration is completion-duration evidence and is not used for speed');
+        out.push(`speed evidence: ${model.harness} · ${model.model} — no throughput observation; ` +
+            'duration is completion-duration evidence and is not used for speed');
     }
     for (const k of report.keys) {
         out.push('');
         out.push(`  ${keyLabel(k)}${k.tuple ? ` → ${k.tuple}` : ''}`);
-        out.push(`    ${k.runs} run(s), ${k.acceptedPieces} accepted piece(s), `
-            + `${k.dismissed} dismissed, ${k.withoutWindows} without windows`);
+        out.push(`    ${k.runs} run(s), ${k.acceptedPieces} accepted piece(s), ` +
+            `${k.dismissed} dismissed, ${k.withoutWindows} without windows`);
         if (k.steps?.length) {
-            out.push(`    steps: ${k.steps.map((s) => `${s.step} (${s.role}): ${s.runs} run(s), `
-                + `${s.acceptedPieces} accepted`).join('; ')}`);
+            out.push(`    steps: ${k.steps
+                .map((s) => `${s.step} (${s.role}): ${s.runs} run(s), ` + `${s.acceptedPieces} accepted`)
+                .join('; ')}`);
         }
-        out.push(`    median completion duration ${n1(k.durationSec)}s over ${k.durationSamples} sample(s) · `
-            + `median throughput ${n1(k.throughput)} tokens/s over ${k.throughputSamples} sample(s) · `
-            + `median window delta ${n1(k.windowDelta)} pp over ${k.windowSamples} sample(s)`);
+        out.push(`    median completion duration ${n1(k.durationSec)}s over ${k.durationSamples} sample(s) · ` +
+            `median throughput ${n1(k.throughput)} tokens/s over ${k.throughputSamples} sample(s) · ` +
+            `median window delta ${n1(k.windowDelta)} pp over ${k.windowSamples} sample(s)`);
         // `quality` is indirect and stays a note: rounds and accepted pieces measure how a run was
         // received, and ADR-005 keeps a telemetry-derived quality rating out of v1.
-        out.push(`    note (quality is not proposed from telemetry): median turns ${n1(k.turns)}, `
-            + `median review rounds per accepted piece ${n1(k.reviewRounds)}`);
+        out.push(`    note (quality is not proposed from telemetry): median turns ${n1(k.turns)}, ` +
+            `median review rounds per accepted piece ${n1(k.reviewRounds)}`);
         if (k.note) {
             out.push(`    ${k.note}${k.proposal ? '' : ' — nothing proposed'}`);
             if (!k.proposal)

@@ -12,13 +12,12 @@ export class HostResolveError extends Error {
         this.candidates = candidates;
     }
 }
+export const PARTICIPANT_MCP_POLICY_VERSION = 1;
 export function isPromptobusHost(value) {
     if (!value || typeof value !== 'object')
         return false;
     const rec = value;
-    return rec.kind === HOST_KIND
-        && typeof rec.workspaceRoot === 'function'
-        && typeof rec.commandName === 'string';
+    return rec.kind === HOST_KIND && typeof rec.workspaceRoot === 'function' && typeof rec.commandName === 'string';
 }
 export function homeOfRoot(root, rel = ROOT_DIR) {
     return path.join(root, rel);

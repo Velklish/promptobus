@@ -9,6 +9,8 @@ export { ADDRESS_RE, addressList, admitsAddress, APPROVER, defaultFloor, EDITS_T
 export type { CatalogRole, DeclaredStep, HostDenyRole, PackageDeny, RoleEntry, RoleRegistry, StemShape, StepKind, } from './registry.js';
 export { acceptsBrief, DEFAULT_PIPELINE, PIPELINE_INVALID, pipelineFinding, pipelineOf, pipelineRefusal, pipelineSteps, pipelineText, pipelineVerdict, readPipeline, STEP_NAME_PATTERN, } from './pipeline.js';
 export type { Pipeline, PipelineFinding, PipelineStep } from './pipeline.js';
+export { currentResult, piecesOf } from './pieces.js';
+export type { Piece } from './pieces.js';
 export * from './v1/index.js';
 export { beatWarden, claimWarden, clearWarden, clearWardenExit, healthFile, lastTurnAt, liveWarden, lockBusyError, logWarden, markTranscript, markTurn, onTaskLock, readBinding, readHealth, readStalls, readTranscript, readWake, readWardenExit, readWardenGeneration, sessionFile, sessionsDir, stallsFile, tailWardenLog, WARDEN_BEAT_SEC, wakeFile, wardenLogFile, wardenMarkFile, withBlobLock, withTaskLock, withTaskLockAsync, workersDir, writeBinding, bindingNames, dropBinding, writeHealth, writeStalls, writeWake, writeWardenExit, } from './sidecar.js';
 export type { Binding, Health, LockHolder, Stalls, Suspend, Transcript, Wake, WardenExit, WardenMark, } from './sidecar.js';
@@ -20,7 +22,7 @@ export { ADDR_MARK, MAILBOX_EMPTY, mailboxPart, MESSAGE_FROM, readableName, send
 export type { DecorateParticipant } from './mcp/render.js';
 export * from './driver.js';
 export * from './supervisor.js';
-export { HOST_KIND, HostResolveError, homeOfRoot, isPromptobusHost, } from './host.js';
-export type { HostClone, HostFreshness, HostModuleNote, HostRepo, HostRepoCandidate, HostMcpTool, HostMcpToolClassification, HostPipelineStep, HostRepoModule, HostRoutingOverlay, HostRoutingPaths, HostServers, HostToolBin, PromptobusHost, HostParticipantContextPurpose, HostParticipantContextTask, HostParticipantContextRequest, HostParticipantContextSelection, HostContextRef, HostTaskContextDeclaration, PreparedHostParticipantContextSelection, } from './host.js';
+export { HOST_KIND, HostResolveError, homeOfRoot, isPromptobusHost } from './host.js';
+export type { HostClone, HostFreshness, HostModuleNote, HostRepo, HostRepoCandidate, HostMcpAudience, HostMcpTool, HostMcpToolClassification, HostPipelineStep, HostRepoModule, HostRoutingOverlay, HostRoutingPaths, HostServers, HostToolBin, PromptobusHost, HostParticipantContextPurpose, HostParticipantContextTask, HostParticipantContextRequest, HostParticipantContextSelection, HostContextRef, HostTaskContextDeclaration, PreparedHostParticipantContextSelection, } from './host.js';
 export { HOST_CONFIG, createStandaloneHost } from './standalone.js';
 export type { StandaloneHostOptions } from './standalone.js';

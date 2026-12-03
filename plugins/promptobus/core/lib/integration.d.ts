@@ -3,7 +3,7 @@ import { MAILBOX_UNREAD_MARK } from './status.js';
 import { BRANCH_CHANGED_MARK, WORKTREE_BRANCH_TEMPLATE, npmCiCommand } from './worktree.js';
 import type { DriverCapabilities, DriverOptions, PromptobusHost } from '../dist/index.js';
 import type { InstallPlan, InstallPlanHost, InstallHarness, InstallPlanOptions } from './install.js';
-export type { InstallHarness, InstallTarget, PackageSkillFile, PackageSkill, InstallPlanHost, InstallWrite, InstallPlan, InstallPlanOptions } from './install.js';
+export type { InstallHarness, InstallTarget, PackageSkillFile, PackageSkill, InstallPlanHost, InstallWrite, InstallPlan, InstallPlanOptions, } from './install.js';
 export { approveCodexRootProfile } from './root-launch.js';
 export { approveStandaloneRootProfile } from './standalone-root.js';
 export type { StandaloneRootProfileInput, StandaloneRootProfileDescriptor } from './standalone-root.js';

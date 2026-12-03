@@ -3,7 +3,13 @@ export interface ParticipantTools {
     promptobus_mailbox: string;
     promptobus_task: string;
 }
-interface ParticipantBindings {
+interface MailInstructions {
+    mailbox?: string;
+    sendExample?: (type: string, body: string) => string;
+    receivedBodies?: string;
+    answerArrival?: string;
+}
+interface ParticipantBindings extends MailInstructions {
     tools: ParticipantTools;
     memory: string;
     contacts: string;
@@ -52,6 +58,7 @@ export interface ReviewerInstructionInput {
         close: string;
         operationalRules: string;
         evidenceInstructions?: string;
+        checkpointInstructions?: string;
         reportInstructions?: string;
         reportSend?: string;
     };
@@ -118,7 +125,8 @@ export interface ReporterInstructionInput {
 export interface OrchestratorInstructionInput {
     rules: readonly string[];
     brief: string;
-    bindings: {
+    bindings: MailInstructions & {
+        contactFields?: string;
         tools: ParticipantTools;
         preamble: string;
         delivery: string;
@@ -126,9 +134,10 @@ export interface OrchestratorInstructionInput {
     };
 }
 export declare function renderWorkerInstructions({ brief, rules, bindings }: WorkerInstructionInput): string;
-export declare function renderTeamleadInstructions({ rootTask, childTask, address, rootAddress, root, brief, siblings, rules, bindings }: TeamleadInstructionInput): string;
-export declare function renderReviewerInstructions({ taskId, nsPath, repoDir, address, stepName, rules, reviewSubject, instructionsSection, procedureText, bindings }: ReviewerInstructionInput): string;
-export declare function renderApproverInstructions({ taskId, nsPath, address, stepName, reviewAddr, rules, mcpBoundary, brief, instructionsSection, bindings }: ApproverInstructionInput): string;
+export declare function renderTeamleadInstructions({ rootTask, childTask, address, rootAddress, root, brief, siblings, rules, bindings, }: TeamleadInstructionInput): string;
+export declare function renderReviewerInstructions({ taskId, nsPath, repoDir, address, stepName, rules, reviewSubject, instructionsSection, procedureText, bindings, }: ReviewerInstructionInput): string;
+export declare function renderApproverInstructions({ taskId, nsPath, address, stepName, reviewAddr, rules, mcpBoundary, brief, instructionsSection, bindings, }: ApproverInstructionInput): string;
+export declare const reporterAnswerStyle = "Word that answer so the person can read it with the queue closed. Name a task by its number and its title, never by the number alone: the title goes with the first mention in a message, in every heading and in every table row; later mentions in the same paragraph may use the number alone. Use no term or abbreviation you introduced yourself (a worker slug, \"piece\", a review code). A participant address and a review code never reach the person without a plain description of the work. A definition new to the person is used only after they confirm it.";
 export declare function renderReporterInstructions({ task, root, rules, bindings }: ReporterInstructionInput): string;
 export declare function renderOrchestratorInstructions({ rules, brief, bindings }: OrchestratorInstructionInput): string;
 export declare function renderReviewProcedure(skill: {

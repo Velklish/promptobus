@@ -4,8 +4,9 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { openEngine, ORCHESTRATOR, withTaskLock } from 'promptobus';
 import { withDirLock, writeFileAtomic } from 'promptobus/host';
-import { commandCallSchema, executionCommandSchema, commandGrantSchema, controlPublicationSchema, controlReferenceSchema, currentControlSchema, tokenRecordSchema } from './control-schema.js';
-import { readDeclaredFile, underRoots } from './launch-context.js';
+import { publishCommandEvidence } from 'promptobus/bb-host';
+import { commandCallSchema, observedCallSchema, executionCommandSchema, commandGrantSchema, controlPublicationSchema, controlReferenceSchema, currentControlSchema, tokenRecordSchema, } from './control-schema.js';
+import { matchesDeclaredStream, readDeclaredFile, underRoots } from './launch-context.js';
 export const CURRENT_LIMIT = 1024 * 1024;
 export const TOKEN_LIMIT = 256 * 1024;
 class ControlError extends Error {
@@ -17,11 +18,17 @@ class ControlError extends Error {
         this.temporary = temporary;
     }
 }
-function blocked(reason, message) { throw new ControlError(reason, message); }
+function blocked(reason, message) {
+    throw new ControlError(reason, message);
+}
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 export const grantDigest = (grant) => hash(JSON.stringify(commandGrantSchema.parse(grant)));
 export const tokenPath = (reference, token) => path.join(reference.directory, 'tokens', `${hash(token.trim())}.json`);
-const engineFor = (reference) => openEngine({ root: reference.owner.root, recover: false, policy: () => ({ deny: true, reason: 'Control boundary only' }) });
+const engineFor = (reference) => openEngine({
+    root: reference.owner.root,
+    recover: false,
+    policy: () => ({ deny: true, reason: 'Control boundary only' }),
+});
 function taskPresent(engine, task) {
     try {
         statSync(engine.taskFile(task));
@@ -36,9 +43,11 @@ function taskPresent(engine, task) {
     }
 }
 function normalize(reference, initialize = false) {
-    if (path.resolve(reference.owner.root) !== reference.owner.root || realpathSync(reference.owner.root) !== reference.owner.root
-        || reference.readRoots.some(root => path.resolve(root) !== root || realpathSync(root) !== root)
-        || path.resolve(reference.directory) !== reference.directory || !underRoots(reference.directory, reference.readRoots)) {
+    if (path.resolve(reference.owner.root) !== reference.owner.root ||
+        realpathSync(reference.owner.root) !== reference.owner.root ||
+        reference.readRoots.some((root) => path.resolve(root) !== root || realpathSync(root) !== root) ||
+        path.resolve(reference.directory) !== reference.directory ||
+        !underRoots(reference.directory, reference.readRoots)) {
         blocked('reference-mismatch', 'use normalized owner roots and an explicitly declared control directory');
     }
     if (initialize && !existsSync(reference.directory)) {
@@ -51,10 +60,15 @@ function normalize(reference, initialize = false) {
         blocked('reference-mismatch', 'control directory identity changed');
     }
 }
-function locked(reference, fn) {
+function locked(reference, fn, requireRelease = false) {
     normalize(reference);
-    return withDirLock(path.join(reference.directory, '.lock'), () => { normalize(reference); return fn(); }, {
-        waitMs: 100, onMissing: () => new ControlError('missing-current', 'initialize the declared control source explicitly'),
+    return withDirLock(path.join(reference.directory, '.lock'), () => {
+        normalize(reference);
+        return fn();
+    }, {
+        requireRelease,
+        waitMs: 100,
+        onMissing: () => new ControlError('missing-current', 'initialize the declared control source explicitly'),
         onBusy: () => new ControlError('lock-busy', 'publisher or reader is busy; retry the bounded operation', true),
     });
 }
@@ -93,7 +107,14 @@ const readCurrent = (r) => {
     return current;
 };
 function recordFor(grant, state) {
-    return tokenRecordSchema.parse({ format: 'promptobus-bb-token-v1', task: grant.task, actor: grant.actor, token: grant.token, grantSha256: grantDigest(grant), state });
+    return tokenRecordSchema.parse({
+        format: 'promptobus-bb-token-v1',
+        task: grant.task,
+        actor: grant.actor,
+        token: grant.token,
+        grantSha256: grantDigest(grant),
+        state,
+    });
 }
 function verifyRecord(reference, grant, state) {
     const record = readJson(reference, tokenPath(reference, grant.token), TOKEN_LIMIT, tokenRecordSchema, 'token');
@@ -110,20 +131,31 @@ function serialized(value, maximum) {
 }
 function ownerMatches(binding, reference) {
     const owner = reference.owner;
-    return binding.task === owner.task && binding.participant === owner.participant && binding.role === ORCHESTRATOR
-        && binding.projectId === owner.projectId && binding.environmentId === owner.environmentId && binding.hostId === owner.hostId
-        && binding.root === owner.root && binding.environmentPath === owner.root;
+    return (binding.task === owner.task &&
+        binding.participant === owner.participant &&
+        binding.role === ORCHESTRATOR &&
+        binding.projectId === owner.projectId &&
+        binding.environmentId === owner.environmentId &&
+        binding.hostId === owner.hostId &&
+        binding.root === owner.root &&
+        binding.environmentPath === owner.root);
 }
 export function canonicalControl(binding, reference) {
     const engine = engineFor(reference);
     const task = engine.readTask(binding.task);
     const adapter = task.adapter.bb;
-    const owner = task.participants.find(p => p.id === task.owner);
+    const owner = task.participants.find((p) => p.id === task.owner);
     const metadata = owner?.metadata.bb;
-    if (task.owner !== ORCHESTRATOR || owner?.role !== ORCHESTRATOR || owner.harness !== 'bb' || owner.mode !== 'managed'
-        || adapter?.hostId !== reference.owner.hostId || adapter.root !== reference.owner.root
-        || metadata?.projectId !== reference.owner.projectId || metadata.environmentId !== reference.owner.environmentId
-        || metadata.hostId !== reference.owner.hostId || metadata.environmentPath !== reference.owner.root) {
+    if (task.owner !== ORCHESTRATOR ||
+        owner?.role !== ORCHESTRATOR ||
+        owner.harness !== 'bb' ||
+        owner.mode !== 'managed' ||
+        adapter?.hostId !== reference.owner.hostId ||
+        adapter.root !== reference.owner.root ||
+        metadata?.projectId !== reference.owner.projectId ||
+        metadata.environmentId !== reference.owner.environmentId ||
+        metadata.hostId !== reference.owner.hostId ||
+        metadata.environmentPath !== reference.owner.root) {
         blocked('owner-mismatch', 'canonical persisted owner identity does not match the declared source');
     }
     if (!adapter.currentControl)
@@ -137,14 +169,25 @@ function outcome(error) {
         return { outcome: error.temporary ? 'unavailable' : 'blocked', reason: error.reason, message: error.message };
     const code = error.code;
     if (['EAGAIN', 'EBUSY', 'EINTR', 'ESTALE', 'EMFILE', 'ENFILE'].includes(code ?? ''))
-        return { outcome: 'unavailable', reason: 'io-temporary', message: `Current control temporarily unavailable: ${code}` };
-    return { outcome: 'blocked', reason: code === 'ENOENT' ? 'missing-current' : 'unreadable-current',
-        message: 'Current control blocked: canonical task or declared current files cannot be verified; repair the explicit source without legacy fallback' };
+        return {
+            outcome: 'unavailable',
+            reason: 'io-temporary',
+            message: `Current control temporarily unavailable: ${code}`,
+        };
+    return {
+        outcome: 'blocked',
+        reason: code === 'ENOENT' ? 'missing-current' : 'unreadable-current',
+        message: 'Current control blocked: canonical task or declared current files cannot be verified; repair the explicit source without legacy fallback',
+    };
 }
 export function readCurrentControl(binding, predecessor) {
     const launch = binding.launchContext;
     if (!launch || launch.control.mode !== 'current')
-        return { outcome: 'blocked', reason: 'migration-required', message: 'Current control migration required: legacy inline/file is evidence only; explicitly initialize a new task with a current reference' };
+        return {
+            outcome: 'blocked',
+            reason: 'migration-required',
+            message: 'Current control migration required: legacy inline/file is evidence only; explicitly initialize a new task with a current reference',
+        };
     try {
         const reference = controlReferenceSchema.parse(launch.control.reference);
         const engine = engineFor(reference);
@@ -152,10 +195,15 @@ export function readCurrentControl(binding, predecessor) {
             canonicalControl(binding, reference);
         else if (binding.phase !== 'pending' || binding.threadId !== null || !ownerMatches(binding, reference))
             blocked('owner-mismatch', 'only the explicitly initialized pending owner may create the canonical task');
-        if (binding.task !== reference.owner.task || binding.projectId !== reference.owner.projectId || binding.hostId !== reference.owner.hostId
-            || binding.root !== reference.owner.root || launch.grant.task !== binding.task || launch.grant.actor !== binding.participant
-            || launch.grant.scope.repository !== binding.environmentPath || launch.grant.scope.branch !== binding.branch
-            || launch.grant.scope.base !== binding.baseSha)
+        if (binding.task !== reference.owner.task ||
+            binding.projectId !== reference.owner.projectId ||
+            binding.hostId !== reference.owner.hostId ||
+            binding.root !== reference.owner.root ||
+            launch.grant.task !== binding.task ||
+            launch.grant.actor !== binding.participant ||
+            launch.grant.scope.repository !== binding.environmentPath ||
+            launch.grant.scope.branch !== binding.branch ||
+            launch.grant.scope.base !== binding.baseSha)
             blocked('owner-mismatch', 'binding task/actor/owned scope differs from the owner declaration and exact grant');
         return locked(reference, () => {
             const current = readCurrent(reference);
@@ -165,8 +213,10 @@ export function readCurrentControl(binding, predecessor) {
                 blocked('grant-mismatch', 'publish this exact task/actor/scope grant before admission');
             verifyRecord(reference, launch.grant, 'active');
             if (predecessor) {
-                if (predecessor.task !== launch.grant.task || predecessor.actor !== launch.grant.actor
-                    || predecessor.token === launch.grant.token || predecessor.phase === launch.grant.phase)
+                if (predecessor.task !== launch.grant.task ||
+                    predecessor.actor !== launch.grant.actor ||
+                    predecessor.token === launch.grant.token ||
+                    predecessor.phase === launch.grant.phase)
                     blocked('predecessor-mismatch', 'fresh phase must retain task/actor and change token/phase');
                 verifyRecord(reference, predecessor, 'ended');
             }
@@ -178,51 +228,86 @@ export function readCurrentControl(binding, predecessor) {
     }
 }
 export const commandDigest = (command) => hash(JSON.stringify(executionCommandSchema.parse(command)));
+export const matchesPublication = (bytes, observed, digest) => hash(bytes) === digest && isDeepStrictEqual(JSON.parse(bytes.toString('utf8')), observed);
 const callPath = (r, command) => path.join(r.directory, 'calls', `${hash(JSON.stringify(command))}.json`);
-export function commandTerminal(reference, command) {
+const acknowledgment = (command, receiptSha256) => serialized({ format: 'promptobus-bb-finalized-v1', command, receiptSha256 }, TOKEN_LIMIT);
+const observedClose = (receipt) => receipt.format === 'bb-direct-command-v1' &&
+    receipt.direct === true &&
+    receipt.terminationObserved === true &&
+    receipt.error === null &&
+    receipt.finalizationComplete !== false &&
+    (receipt.stop === undefined || receipt.complete === false) &&
+    ((receipt.signal === null && Number.isInteger(receipt.exit)) ||
+        (receipt.exit === null && typeof receipt.signal === 'string' && receipt.complete === false));
+export function commandTerminal(reference, command, resource) {
     try {
         normalize(reference);
         canonicalControl({ task: reference.owner.task }, reference);
         readCurrent(reference);
-        const call = readJson(reference, callPath(reference, command), TOKEN_LIMIT, commandCallSchema, 'call');
+        const call = readJson(reference, callPath(reference, command), TOKEN_LIMIT, observedCallSchema, 'call');
         if (!isDeepStrictEqual(call.command, command) || call.state !== 'terminal' || !call.receiptSha256)
             return false;
         const bytes = readDeclaredFile(`${command.output}.receipt.txt`, reference.readRoots, TOKEN_LIMIT);
         const receipt = JSON.parse(bytes.toString('utf8'));
-        return hash(bytes.toString('utf8')) === call.receiptSha256 && receipt.complete === true && receipt.direct === true
-            && receipt.by === command.actor && receipt.admission?.token === command.token && receipt.admission?.commandId === command.commandId
-            && receipt.admission?.commandSha256 === command.commandSha256;
+        const ack = readDeclaredFile(`${callPath(reference, command)}.ack`, [reference.directory], TOKEN_LIMIT);
+        return (ack.equals(Buffer.from(acknowledgment(command, call.receiptSha256))) &&
+            hash(bytes) === call.receiptSha256 &&
+            observedClose(receipt) &&
+            (!resource ||
+                (receipt.resourceNamespace === resource.namespace &&
+                    Array.isArray(receipt.resourceKeys) &&
+                    receipt.resourceKeys.includes(resource.key))) &&
+            receipt.admission?.task === reference.owner.task &&
+            receipt.admission?.phase === command.phase &&
+            receipt.by === command.actor &&
+            receipt.admission?.token === command.token &&
+            receipt.admission?.commandId === command.commandId &&
+            receipt.admission?.commandSha256 === command.commandSha256 &&
+            ['stdout', 'stderr'].every((stream) => matchesDeclaredStream(`${command.output}.${stream}.txt`, reference.readRoots, receipt[stream])));
     }
     catch {
         return false;
     }
 }
 function fenceTransition(reference, publication, previous) {
-    const unresolved = (previous?.pendingCommands ?? []).filter(command => !commandTerminal(reference, command));
+    const unresolved = (previous?.pendingCommands ?? []).filter((command) => !commandTerminal(reference, command));
     const old = previous?.measurementFence, next = publication.measurementFence;
     if (old && (!next || next.scope !== old.scope || next.cohort !== old.cohort)) {
-        if ([...old.blockers, ...unresolved.filter(command => command.measurementScope === old.scope)].some(command => !commandTerminal(reference, command))) {
+        if ([...old.blockers, ...unresolved.filter((command) => command.measurementScope === old.scope)].some((command) => !commandTerminal(reference, command))) {
             blocked('measurement-busy', 'unresolved calls retain the previous measurement fence');
         }
     }
     if (next) {
         for (const member of next.members) {
-            if (old?.members.some(previous => isDeepStrictEqual(previous, member)) && !publication.grants[member.actor])
+            if (old?.members.some((previous) => isDeepStrictEqual(previous, member)) && !publication.grants[member.actor])
                 continue;
             const grant = publication.grants[member.actor];
-            if (!grant || grant.token !== member.token || grant.phase !== member.phase
-                || !grant.execution?.commands.some(command => command.measurementScope === next.scope))
+            if (!grant ||
+                grant.token !== member.token ||
+                grant.phase !== member.phase ||
+                !grant.execution?.commands.some((command) => command.measurementScope === next.scope))
                 blocked('measurement-member', 'cohort member requires an exact current grant and command scope');
         }
-        const retained = old?.scope === next.scope ? old.blockers.filter(command => !commandTerminal(reference, command)) : [];
-        const continuing = old?.state === 'active' && next.state === 'active' && old.scope === next.scope && old.cohort === next.cohort
-            && isDeepStrictEqual(old.members, next.members);
-        const blockers = [...retained, ...(continuing ? [] : unresolved.filter(command => command.measurementScope === next.scope))];
+        const retained = old?.scope === next.scope ? old.blockers.filter((command) => !commandTerminal(reference, command)) : [];
+        const continuing = old?.state === 'active' &&
+            next.state === 'active' &&
+            old.scope === next.scope &&
+            old.cohort === next.cohort &&
+            isDeepStrictEqual(old.members, next.members);
+        const blockers = [
+            ...retained,
+            ...(continuing ? [] : unresolved.filter((command) => command.measurementScope === next.scope)),
+        ];
         for (const command of next.blockers)
             if (!commandTerminal(reference, command))
                 blockers.push(command);
-        next.blockers = [...new Map(blockers.map(command => [JSON.stringify(command), command])).values()];
-        if (next.state === 'active' && (!old || old.scope !== next.scope || old.cohort !== next.cohort || next.blockers.length || (old.state === 'active' && !continuing))) {
+        next.blockers = [...new Map(blockers.map((command) => [JSON.stringify(command), command])).values()];
+        if (next.state === 'active' &&
+            (!old ||
+                old.scope !== next.scope ||
+                old.cohort !== next.cohort ||
+                next.blockers.length ||
+                (old.state === 'active' && !continuing))) {
             blocked('measurement-busy', 'activate only an explicitly draining cohort after every retained call has a terminal receipt');
         }
     }
@@ -230,11 +315,18 @@ function fenceTransition(reference, publication, previous) {
 }
 export function commandReference(binding, command) {
     const grant = binding.launchContext.grant;
-    return { actor: grant.actor, token: grant.token, phase: grant.phase, commandId: command.id,
-        output: command.output, measurementScope: command.measurementScope, commandSha256: commandDigest(command) };
+    return {
+        actor: grant.actor,
+        token: grant.token,
+        phase: grant.phase,
+        commandId: command.id,
+        output: command.output,
+        measurementScope: command.measurementScope,
+        commandSha256: commandDigest(command),
+    };
 }
 export function executionCommand(binding, commandId) {
-    const command = binding.launchContext?.grant.execution?.commands.find(command => command.id === commandId);
+    const command = binding.launchContext?.grant.execution?.commands.find((command) => command.id === commandId);
     if (!command)
         blocked('command-mismatch', 'the exact immutable grant must contain this command id');
     return command;
@@ -249,10 +341,15 @@ export function admitCommand(binding, commandId, start, validate = () => { }) {
         if (canonical.task.status !== 'active')
             blocked('inactive-task', 'canonical task must remain active at command entry');
         const current = readCurrent(reference);
-        if (binding.task !== reference.owner.task || binding.projectId !== reference.owner.projectId || binding.hostId !== reference.owner.hostId
-            || binding.root !== reference.owner.root || launch.grant.task !== binding.task || launch.grant.actor !== binding.participant
-            || launch.grant.scope.repository !== binding.environmentPath || launch.grant.scope.branch !== binding.branch
-            || launch.grant.scope.base !== binding.baseSha)
+        if (binding.task !== reference.owner.task ||
+            binding.projectId !== reference.owner.projectId ||
+            binding.hostId !== reference.owner.hostId ||
+            binding.root !== reference.owner.root ||
+            launch.grant.task !== binding.task ||
+            launch.grant.actor !== binding.participant ||
+            launch.grant.scope.repository !== binding.environmentPath ||
+            launch.grant.scope.branch !== binding.branch ||
+            launch.grant.scope.base !== binding.baseSha)
             blocked('owner-mismatch', 'binding differs from the exact owner and grant');
         if (!current.ownerConfirmed || current.STOP || current.noNewStages)
             blocked('stopped', 'current owner flags deny command entry');
@@ -261,12 +358,13 @@ export function admitCommand(binding, commandId, start, validate = () => { }) {
         verifyRecord(reference, launch.grant, 'active');
         const command = executionCommand(binding, commandId), ref = commandReference(binding, command);
         const fence = current.measurementFence;
-        if (fence?.scope === command.measurementScope && (fence.state !== 'active'
-            || !fence.members.some(member => member.actor === ref.actor && member.token === ref.token && member.phase === ref.phase))) {
+        if (fence?.scope === command.measurementScope &&
+            (fence.state !== 'active' ||
+                !fence.members.some((member) => member.actor === ref.actor && member.token === ref.token && member.phase === ref.phase))) {
             blocked('measurement-fenced', 'current measurement fence denies command entry in this scope');
         }
         validate();
-        const pending = (current.pendingCommands ?? []).filter(command => !commandTerminal(reference, command));
+        const pending = (current.pendingCommands ?? []).filter((command) => !commandTerminal(reference, command));
         const directory = path.join(reference.directory, 'calls');
         if (!existsSync(directory))
             mkdirSync(directory);
@@ -280,23 +378,39 @@ export function admitCommand(binding, commandId, start, validate = () => { }) {
         writeFileAtomic(file, serialized({ format: 'promptobus-bb-call-v1', command: ref, state: 'admitted' }, TOKEN_LIMIT), { mode: 0o600 });
         writeFileAtomic(path.join(reference.directory, 'current.json'), serialized({ ...current, pendingCommands: [...pending, ref] }, CURRENT_LIMIT), { mode: 0o600 });
         return start();
-    }));
+    }, true), { requireRelease: true });
 }
-export function completeCommand(binding, commandId) {
+export function completeCommand(binding, commandId, observed, publishedSha256) {
     const launch = binding.launchContext;
     if (!launch || launch.control.mode !== 'current')
         blocked('migration-required', 'bounded execution requires current control');
     const reference = launch.control.reference, ref = commandReference(binding, executionCommand(binding, commandId));
-    return locked(reference, () => {
-        const call = readJson(reference, callPath(reference, ref), TOKEN_LIMIT, commandCallSchema, 'call');
-        if (!isDeepStrictEqual(call.command, ref))
-            blocked('command-mismatch', 'terminal command differs from admitted call');
+    const verify = () => {
         const bytes = readDeclaredFile(`${ref.output}.receipt.txt`, reference.readRoots, TOKEN_LIMIT);
         const receipt = JSON.parse(bytes.toString('utf8'));
-        if (receipt.complete !== true || receipt.direct !== true)
-            return;
-        writeFileAtomic(callPath(reference, ref), serialized({ ...call, state: 'terminal', receiptSha256: hash(bytes.toString('utf8')) }, TOKEN_LIMIT), { mode: 0o600 });
-    });
+        if (!matchesPublication(bytes, observed, publishedSha256))
+            blocked('receipt-mismatch', 'published receipt differs from the observed execution');
+        if (!observedClose(receipt))
+            return false;
+        if (!['stdout', 'stderr'].every((stream) => matchesDeclaredStream(`${ref.output}.${stream}.txt`, reference.readRoots, receipt[stream])))
+            blocked('receipt-mismatch', 'published streams differ from the captured bytes');
+        return true;
+    };
+    const observedCall = locked(reference, () => {
+        const call = readJson(reference, callPath(reference, ref), TOKEN_LIMIT, commandCallSchema, 'call');
+        if (call.state !== 'admitted' || !isDeepStrictEqual(call.command, ref))
+            blocked('command-mismatch', 'terminal command differs from admitted call');
+        if (!verify())
+            return false;
+        writeFileAtomic(callPath(reference, ref), serialized({ ...call, format: 'promptobus-bb-call-v2', state: 'terminal', receiptSha256: publishedSha256 }, TOKEN_LIMIT), { mode: 0o600 });
+        return true;
+    }, true);
+    if (!observedCall)
+        return;
+    return () => {
+        if (verify())
+            publishCommandEvidence(`${callPath(reference, ref)}.ack`, acknowledgment(ref, publishedSha256));
+    };
 }
 export function publishControl(input, options, fault = () => { }) {
     const publication = controlPublicationSchema.parse(input);
@@ -314,17 +428,31 @@ export function publishControl(input, options, fault = () => { }) {
         const previous = options.initialize ? null : readCurrent(reference);
         if ((previous?.revision ?? null) !== options.expectedRevision)
             blocked('stale-revision', 'read the current revision and retry with an explicit complete publication');
-        if (options.initialize && (!publication.ownerConfirmed || publication.STOP || publication.noNewStages || !publication.grants.orchestrator || publication.grants.orchestrator.scope.repository !== reference.owner.root)) {
+        if (options.initialize &&
+            (!publication.ownerConfirmed ||
+                publication.STOP ||
+                publication.noNewStages ||
+                !publication.grants.orchestrator ||
+                publication.grants.orchestrator.scope.repository !== reference.owner.root)) {
             blocked('initial-confirmation', 'initialization requires explicitly supplied confirmed active authority');
         }
-        if (denyOnly && previous && ((previous.STOP && !publication.STOP) || (previous.noNewStages && !publication.noNewStages)
-            || (!previous.ownerConfirmed && publication.ownerConfirmed) || Object.entries(publication.grants).some(([actor, grant]) => !isDeepStrictEqual(previous.grants[actor], grant)))) {
+        if (denyOnly &&
+            previous &&
+            ((previous.STOP && !publication.STOP) ||
+                (previous.noNewStages && !publication.noNewStages) ||
+                (!previous.ownerConfirmed && publication.ownerConfirmed) ||
+                Object.entries(publication.grants).some(([actor, grant]) => !isDeepStrictEqual(previous.grants[actor], grant)))) {
             blocked('deny-only', 'unavailable or closed owner may only remove/end grants or assert STOP/noNewStages');
         }
         if (denyOnly && previous && !isDeepStrictEqual(previous.measurementFence, publication.measurementFence))
             blocked('deny-only', 'deny-only publication must preserve its measurement fence');
         const pendingCommands = fenceTransition(reference, publication, previous);
-        const current = currentControlSchema.parse({ format: 'promptobus-bb-control-v1', ...publication, ...(pendingCommands.length ? { pendingCommands } : {}), revision: (previous?.revision ?? 0) + 1 });
+        const current = currentControlSchema.parse({
+            format: 'promptobus-bb-control-v1',
+            ...publication,
+            ...(pendingCommands.length ? { pendingCommands } : {}),
+            revision: (previous?.revision ?? 0) + 1,
+        });
         const content = serialized(current, CURRENT_LIMIT);
         const writes = new Map();
         const tokens = new Set();
@@ -363,14 +491,19 @@ export function publishControl(input, options, fault = () => { }) {
     const binding = options.binding;
     if (!binding || !ownerMatches(binding, reference))
         blocked('owner-mismatch', 'publication requires the persisted canonical owner binding');
-    if (binding.launchContext?.control.mode !== 'current' || !isDeepStrictEqual(binding.launchContext.control.reference, reference)) {
+    if (binding.launchContext?.control.mode !== 'current' ||
+        !isDeepStrictEqual(binding.launchContext.control.reference, reference)) {
         blocked('reference-mismatch', 'persisted owner binding must retain the canonical current reference');
     }
     return withTaskLock(engine.home, binding.task, () => {
         const canonical = canonicalControl(binding, reference);
-        if (canonical.metadata.token !== binding.token || canonical.metadata.providerId !== binding.providerId
-            || (canonical.owner.sessionRef !== null && canonical.owner.sessionRef !== binding.threadId))
+        if (canonical.metadata.token !== binding.token ||
+            canonical.metadata.providerId !== binding.providerId ||
+            (canonical.owner.sessionRef !== null && canonical.owner.sessionRef !== binding.threadId))
             blocked('owner-mismatch', 'canonical owner token/session identity differs');
-        return publish(options.denyOnly !== false || canonical.task.status !== 'active' || binding.phase !== 'ready' || canonical.owner.sessionRef === null);
+        return publish(options.denyOnly !== false ||
+            canonical.task.status !== 'active' ||
+            binding.phase !== 'ready' ||
+            canonical.owner.sessionRef === null);
     });
 }

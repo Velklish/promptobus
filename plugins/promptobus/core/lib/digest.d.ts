@@ -1,7 +1,3 @@
-interface Piece {
-    slug: string;
-    step: string | null;
-}
 export declare function buildDigest(rootOrHost: unknown, { task, now }?: {
     task?: string;
     now?: number;
@@ -28,8 +24,8 @@ export declare function buildDigest(rootOrHost: unknown, { task, now }?: {
                 at: string | null;
             } | null;
             silent: {
-                since: {} | null;
-                escalatedAt: {};
+                since: string | null;
+                escalatedAt: string;
             } | null;
             unanswered: {
                 since: string;
@@ -45,7 +41,10 @@ export declare function buildDigest(rootOrHost: unknown, { task, now }?: {
             ageSeconds: number | null;
             body: string;
         }[];
-        pieces: Piece[];
+        pieces: {
+            slug: string;
+            step: string | null;
+        }[];
     }[];
 };
 export declare function digest(rootOrHost: unknown, { task, json, now }?: {
@@ -75,8 +74,8 @@ export declare function digest(rootOrHost: unknown, { task, json, now }?: {
                 at: string | null;
             } | null;
             silent: {
-                since: {} | null;
-                escalatedAt: {};
+                since: string | null;
+                escalatedAt: string;
             } | null;
             unanswered: {
                 since: string;
@@ -92,7 +91,9 @@ export declare function digest(rootOrHost: unknown, { task, json, now }?: {
             ageSeconds: number | null;
             body: string;
         }[];
-        pieces: Piece[];
+        pieces: {
+            slug: string;
+            step: string | null;
+        }[];
     }[];
 };
-export {};

@@ -1,4 +1,4 @@
-import { contactsOf, newTaskIdentity, strictTaskFacts } from './store.js';
+import { contactsOf, newTaskIdentity, retainedReviewerCheckpoints, strictTaskFacts } from './store.js';
 import { mcpNote } from './spawn.js';
 import { decideLift, routingContext } from './models.js';
 import type { DeclaredStep, DriverDenyTool, HostClone, HostMcpTool, ParticipantV1, PreparedHostParticipantContextSelection, PromptobusHost, RoleEntry, StepKind, TaskV1 } from '../dist/index.js';
@@ -6,6 +6,8 @@ import type { LibDriver, LibLaunchPlan, LibSpawnContext, LibToolBin } from './dr
 type TaskIdentity = ReturnType<typeof newTaskIdentity>;
 type PlannedTask = Pick<TaskV1, 'id' | 'title' | 'status' | 'adapter' | 'participants'>;
 type TaskParticipants = Pick<TaskV1, 'participants'>;
+type ReviewCommandHost = Pick<PromptobusHost, 'busCommand' | 'inWorkspace' | 'cloneOf'>;
+type TaskFacts = ReturnType<typeof strictTaskFacts>;
 type Contacts = ReturnType<typeof contactsOf>;
 type RoutingContext = Awaited<ReturnType<typeof routingContext>>;
 type RoutedLift = NonNullable<ReturnType<typeof decideLift>>;
@@ -61,6 +63,8 @@ interface ReviewRefusal {
     selectedContext?: undefined;
 }
 interface ReviewSnapshot {
+    base: string | null;
+    diffSha256: string;
     at: string;
     head: string | null;
     clean: boolean;
@@ -114,6 +118,7 @@ interface ReviewPromptInput extends SubjectInput {
     driver: LibDriver;
     host: PromptobusHost;
     contacts: Contacts;
+    checkpointRefs: ReturnType<typeof retainedReviewerCheckpoints>;
     priorFindings: string | null;
 }
 export interface ReviewPlan extends ReviewPromptInput {
@@ -182,15 +187,16 @@ export declare function reviewerFor(ownerStep: DeclaredStep, taskMeta: TaskParti
     address: string;
 };
 /** The bus checks only journal facts: the current assignment, the subject and a result after it. */
-export declare function requireStepResults(host: Pick<PromptobusHost, 'pipeline'>, { home, taskId, taskMeta, stepName, slug, repoDir, facts }: {
+export declare function requireStepResults(host: Pick<PromptobusHost, 'pipeline'>, { home, taskId, taskMeta, stepName, slug, repoDir, facts, reviewCommands, }: {
     home: string;
     taskId: string;
     taskMeta: TaskParticipants;
     stepName: string;
     slug: string;
     repoDir: string;
-    facts?: ReturnType<typeof strictTaskFacts> | null;
+    facts?: TaskFacts | null;
     signal?: AbortSignal;
+    reviewCommands?: ReviewCommandHost;
 }): void;
 export declare function readGateInstructions(host: PromptobusHost, stepName: string | undefined, cached?: unknown): GateInstructions | null;
 export declare function gateInstructionsSection(instructions: GateInstructions | null | undefined): string;

@@ -3,8 +3,9 @@ import path from 'node:path';
 import { ok, info, warn } from './util.js';
 import { hostOf } from './host.js';
 import { pipelineOf, pipelineText } from '../dist/pipeline.js';
-import { addressOf, busService, canonicalPath, foreignTaskLine, listTasks, liveWarden, mailboxOf, ORCHESTRATOR, ownership, participantOf, participantSlots, readHealth, readTask, readWake, sameOwnerSession, sessionIdentity, taskOwner, WARDEN_BEAT_SEC, tailWardenLog, } from './store.js';
-import { APPROVER, blockedParticipants as blockedIn, justSpawned, liveParticipant, mailboxPart, resetText, REVIEWER, routingOf, sessionRefOf, stallStands, } from '../dist/index.js';
+import { participantHealth } from '../dist/supervisor.js';
+import { addressOf, busService, canonicalPath, foreignTaskLine, listTasks, liveWarden, mailboxOf, ORCHESTRATOR, ownership, participantOf, participantSlots, readHealth, readTask, readWake, sameOwnerSession, sessionIdentity, WARDEN_BEAT_SEC, tailWardenLog, } from './store.js';
+import { APPROVER, blockedParticipants as blockedIn, justSpawned, liveParticipant, mailboxPart, resetText, REVIEWER, routingOf, ownerOf, sessionRefOf, stallStands, } from '../dist/index.js';
 import { routingLine } from './models.js';
 import { historyCountWindow, tallies } from './model-routing/telemetry.js';
 import { branchLine, worktreeBranch } from './worktree.js';
@@ -12,8 +13,7 @@ import { driverOrLift, liftDriver, snapshotOf, stallRouteOf } from './drivers.js
 import { stallLine as lineOf, stallWord } from './stalls.js';
 import { UNANSWERED_MARK, answerOwedSince, unansweredSince } from './answers.js';
 import { leaseLines } from './lease.js';
-// Bus participant state: how to name it for a person and print it. The predicates live in
-// the package ([supervisor.ts](../src/supervisor.ts)); this file knows no harness name.
+// Render the [supervisor predicates](../src/supervisor.ts) with the route available for the participant's harness.
 function stampMs(value) {
     const n = Date.parse((value ?? ''));
     return Number.isFinite(n) ? n : null;
@@ -22,10 +22,10 @@ function harnessHistoryOf(metadata) {
     const raw = metadata?.harnessHistory;
     if (!Array.isArray(raw))
         return [];
-    return raw.filter((row) => (row
-        && typeof row.harness === 'string'
-        && row.harness
-        && stampMs(row.until) !== null));
+    return raw.filter((row) => (row &&
+        typeof row.harness === 'string' &&
+        row.harness &&
+        stampMs(row.until) !== null));
 }
 // State-machine predicates — the door for the rest of the mechanism. Their snapshot shape
 // is one, and so is its default: this CLI's snapshot.
@@ -52,8 +52,7 @@ function routeHints(host, { address, repoAbs, harness, task }) {
         let subject = repoAbs;
         if (task && typeof host.promptobusHome === 'function') {
             try {
-                const participant = (readTask(host.promptobusHome(), task).participants ?? [])
-                    .find((p) => addressOf(p) === address);
+                const participant = (readTask(host.promptobusHome(), task).participants ?? []).find((p) => addressOf(p) === address);
                 subject = participant?.metadata?.reviewSubject ?? repoAbs;
             }
             catch { }
@@ -109,16 +108,16 @@ export function wardenLine(home, id, host) {
     if (!mark) {
         return {
             alive: false,
-            line: `${WARDEN_MARK}: the task has no mailbox listener — a participant learns about a message `
-                + 'only when they call mailbox themselves. Any bus command will start it: warden state lives in the '
-                + `task store, there is nothing to lose on restart. Start by hand: ${lift}`,
+            line: `${WARDEN_MARK}: the task has no mailbox listener — a participant learns about a message ` +
+                'only when they call mailbox themselves. Any bus command will start it: warden state lives in the ' +
+                `task store, there is nothing to lose on restart. Start by hand: ${lift}`,
         };
     }
     return {
         alive: true,
-        line: `warden: alive (pid ${mark.pid}${mark.cli ? `, CLI ${mark.cli}` : ''}, heartbeat ${mark.beat}, `
+        line: `warden: alive (pid ${mark.pid}${mark.cli ? `, CLI ${mark.cli}` : ''}, heartbeat ${mark.beat}, ` +
             // The driver names the version the channel was proven on: it knows this harness's numbers.
-            + `period ${WARDEN_BEAT_SEC} s) · injection proven on ${lifter.id} ${lifter.options.provenVersion}`,
+            `period ${WARDEN_BEAT_SEC} s) · injection proven on ${lifter.id} ${lifter.options.provenVersion}`,
     };
 }
 // The socket ADDRESS may carry a `#<n>` suffix (Codex names a thread on one file); the
@@ -162,11 +161,15 @@ export function wardenPriorExitLine(meta, reason, unread = null) {
 // [guides/hooks-and-trust.md#the-three-self-wake-states](../docs/guides/hooks-and-trust.md#the-three-self-wake-states)
 const SELF_WAKE_PROGNOSIS = {
     starting: 'starting up; clears on the first knock',
-    taken: 'clears when the address\'s own session takes the point back, and not at all if that session is gone',
+    taken: "clears when the address's own session takes the point back, and not at all if that session is gone",
     refused: 'it stays until the channel accepts',
 };
 function selfWakeSuffix(h, wake) {
-    const state = Object.hasOwn(SELF_WAKE_PROGNOSIS, h.selfWake) ? h.selfWake : (wake?.socket ? null : 'starting');
+    const state = Object.hasOwn(SELF_WAKE_PROGNOSIS, h.selfWake)
+        ? h.selfWake
+        : wake?.socket
+            ? null
+            : 'starting';
     if (!state)
         return '';
     // Only the refusing branch has a channel, named as the warden journal names it.
@@ -178,13 +181,13 @@ function selfWakeSuffix(h, wake) {
 function wakePart(home, id, addr, participant, unread) {
     const parts = [];
     const wake = readWake(home, id, addr);
-    const h = (readHealth(home, id)[addr] ?? {});
-    if (addr === ORCHESTRATOR && orchestratorSocketGone(wake, h, taskOwner(home, id))) {
-        const owner = taskOwner(home, id) ?? 'nobody';
+    const h = participantHealth(readHealth(home, id), participant);
+    const owner = ownerOf(participant);
+    if (addr === ORCHESTRATOR && orchestratorSocketGone(wake, h, owner)) {
         const since = h.triedAt ?? h.since ?? wake?.at ?? 'unknown';
         // Not "self-wake": there is nothing to wake the orchestrator with, and a successor in
         // the root otherwise does not see the route until they call mailbox themselves.
-        parts.push(orchestratorDeadLine(owner, since));
+        parts.push(orchestratorDeadLine(owner ?? 'nobody', since));
     }
     else if (h.channel === 'pull') {
         // A pull participant polls; the warden never knocks for it, so no self-wake prognosis
@@ -198,8 +201,7 @@ function wakePart(home, id, addr, participant, unread) {
     else if (h.channel === 'self-wake' || !wake?.socket) {
         // The reason is verbatim, not the journal's phrase: two of the three fallbacks never
         // reached a delivery channel. This line is the refusal's only place outside the journal.
-        parts.push(`alarm: self-wake${h.knockError ? ` (reason: ${h.knockError})` : ''}`
-            + selfWakeSuffix(h, wake));
+        parts.push(`alarm: self-wake${h.knockError ? ` (reason: ${h.knockError})` : ''}` + selfWakeSuffix(h, wake));
     }
     else {
         // `socket` in health is the transport this line has long called socket. Any other
@@ -221,11 +223,15 @@ function wakePart(home, id, addr, participant, unread) {
         parts.push(`SILENT since ${h.actionableSince ?? h.since} (escalated ${h.escalatedAt})`);
     // A user question is visible at once; ordinary participant debt waits for an empty mailbox
     // and a turn end. [03-cli.md § Guard and warden](../docs/reference/03-cli.md).
-    const owed = addr === ORCHESTRATOR ? answerOwedSince(home, id, addr, participant)
-        : unread === 0 ? unansweredSince(home, id, addr, participant) : null;
+    const owed = addr === ORCHESTRATOR
+        ? answerOwedSince(home, id, addr, participant)
+        : unread === 0
+            ? unansweredSince(home, id, addr, participant)
+            : null;
     if (owed)
         parts.push(`${UNANSWERED_MARK} since ${owed} — ${addr === ORCHESTRATOR
-            ? "the person's question awaits an answer to user" : 'the turn ended with nothing sent on the bus'}`);
+            ? "the person's question awaits an answer to user"
+            : 'the turn ended with nothing sent on the bus'}`);
     return parts;
 }
 // A later handshake the session record refused — 02-host § Session identity.
@@ -235,12 +241,14 @@ function handshakeRefusal(file) {
         record = typeof file === 'string' && file ? JSON.parse(readFileSync(file, 'utf8')) : null;
     }
     catch { }
-    const refused = Array.isArray(record?.refused) ? record.refused.filter((r) => r?.session) : [];
+    const refused = Array.isArray(record?.refused)
+        ? record.refused.filter((r) => r?.session)
+        : [];
     if (!refused.length)
         return null;
     const last = refused[refused.length - 1];
-    return `HANDSHAKE REFUSED: session ${last.session} presented this participant's session record at ${last.at}, `
-        + `bound to ${record.sessionId}${refused.length > 1 ? ` (${refused.length} sessions refused)` : ''}`;
+    return (`HANDSHAKE REFUSED: session ${last.session} presented this participant's session record at ${last.at}, ` +
+        `bound to ${record.sessionId}${refused.length > 1 ? ` (${refused.length} sessions refused)` : ''}`);
 }
 // Header of a bad participant record. Cited verbatim by prose, so it lives as a constant:
 // the consumer CLI's contract-quote gate reads it through the package.
@@ -287,12 +295,15 @@ export function status(rootOrHost, { task, sessions = undefined } = {}) {
     const all = listTasks(home);
     const selected = task ? [readTask(home, task)] : all.filter((meta) => meta.status === 'active' && !meta.parent);
     const visible = new Set(selected.map((meta) => meta.id));
-    const roots = task ? selected : [...selected, ...all.filter((meta) => meta.status === 'active'
-            && meta.parent && !visible.has(meta.parent))];
+    const roots = task
+        ? selected
+        : [...selected, ...all.filter((meta) => meta.status === 'active' && meta.parent && !visible.has(meta.parent))];
     const tasks = roots.flatMap((meta) => meta.parent
         ? [{ meta, depth: 0 }]
-        : [{ meta, depth: 0 }, ...all.filter((child) => child.parent === meta.id)
-                .map((child) => ({ meta: child, depth: 1 }))]);
+        : [
+            { meta, depth: 0 },
+            ...all.filter((child) => child.parent === meta.id).map((child) => ({ meta: child, depth: 1 })),
+        ]);
     // Machine-wide, so it heads the print whether or not a task is active.
     for (const line of leaseLines())
         info(line);
@@ -304,11 +315,11 @@ export function status(rootOrHost, { task, sessions = undefined } = {}) {
     for (const { meta, depth } of tasks) {
         const indent = '  '.repeat(depth);
         const line = (write, value) => write(`${indent}${value.replaceAll('\n', `\n${indent}`)}`);
-        // One snapshot per call, not per task: addresses of different tasks coincide. The
-        // default tells `undefined` ("not supplied") from `null` ("the list was not parsed").
+        // Each task gets its own snapshot unless the caller supplies one for all tasks.
+        // A supplied null records an unreadable session list.
         const snap = sessions === undefined ? snapshotOf(meta.participants) : sessions;
-        line(ok, `${meta.id} · ${meta.title} · ${meta.status}`
-            + `${meta.parent ? ` · parent ${meta.parent}` : ''} · pipeline ${pipelineText(pipeline)}`);
+        line(ok, `${meta.id} · ${meta.title} · ${meta.status}` +
+            `${meta.parent ? ` · parent ${meta.parent}` : ''} · pipeline ${pipelineText(pipeline)}`);
         // A foreign task. No gate — `status` only reads — but not silence either: a session
         // that resolved "the only active one" would read a foreign task as its own.
         const own = ownership(home, meta.id, ORCHESTRATOR, session);
@@ -354,7 +365,8 @@ export function status(rootOrHost, { task, sessions = undefined } = {}) {
             // state are the same facts the `task` reply prints.
             if (m.diffAt) {
                 const modified = Array.isArray(m.diffModifiedTracked) ? m.diffModifiedTracked : [];
-                const tree = m.diffClean === true ? ', tracked tree clean'
+                const tree = m.diffClean === true
+                    ? ', tracked tree clean'
                     : m.diffClean === false
                         ? `, tracked tree dirty${modified.length ? ` (modified tracked paths: ${modified.join(', ')})` : ''}`
                         : '';
@@ -403,8 +415,8 @@ export function status(rootOrHost, { task, sessions = undefined } = {}) {
             if (m.dismissed)
                 parts.push(`DISMISSED FROM WATCH ${m.dismissed} — no reports about their session`);
             if (m.name) {
-                const hasSessionRef = (typeof m.session === 'string' && m.session.trim().length > 0)
-                    || (typeof m.sessionId === 'string' && m.sessionId.trim().length > 0);
+                const hasSessionRef = (typeof m.session === 'string' && m.session.trim().length > 0) ||
+                    (typeof m.sessionId === 'string' && m.sessionId.trim().length > 0);
                 if (!hasSessionRef) {
                     parts.push(m.session === null || m.sessionId === null
                         ? 'session reference was not recorded at write time'
@@ -421,27 +433,33 @@ export function status(rootOrHost, { task, sessions = undefined } = {}) {
                 // Nobody to ask: no driver for its harness, or that driver does not look. Unknown,
                 // not "no session" — saying it is not listed would call for starting it again.
                 else if (view?.state === 'unknown') {
-                    parts.push(`session state "${m.name}" is unknown: harness "${p.harness}" — `
-                        + (view.stall?.reason || 'there is nobody to ask about it'));
+                    parts.push(`session state "${m.name}" is unknown: harness "${p.harness}" — ` +
+                        (view.stall?.reason || 'there is nobody to ask about it'));
                 }
                 else if (!view || view.state === 'gone')
                     parts.push(`session "${m.name}" is not in the list`);
                 else if (view.state === 'stale' && justSpawned(p)) {
                     // Same registration window: "start again" is wrong on something just started.
-                    parts.push(`session "${m.name}" is starting — spawn just happened, pid is not announced yet;`
-                        + ` state will be visible in a few seconds`);
+                    parts.push(`session "${m.name}" is starting — spawn just happened, pid is not announced yet;` +
+                        ` state will be visible in a few seconds`);
                 }
                 else if (view.state === 'stale') {
-                    parts.push(`session "${m.name}" is LISTED, but there is no process behind it — the record outlived its daemon.`
-                        + ` Check: ${driver.phrases.logs((view.id ?? m.name))}. There will be no messages from it`);
+                    parts.push(`session "${m.name}" is LISTED, but there is no process behind it — the record outlived its daemon.` +
+                        ` Check: ${driver.phrases.logs((view.id ?? m.name))}. There will be no messages from it`);
                 }
                 else if (stallStands(home, meta.id, p, view.stall)) {
                     const stalled = {
-                        ...view.stall, address: addr, repoAbs: m.repoAbs, harness: p.harness, id: (view.id ?? m.name), ref: m.name,
+                        ...view.stall,
+                        address: addr,
+                        repoAbs: m.repoAbs,
+                        harness: p.harness,
+                        id: (view.id ?? m.name),
+                        ref: m.name,
                     };
-                    parts.push(`session "${m.name}" ${stallWord(view.stall)}: ${view.stall.reason} — `
-                        + stallRouteOf({
-                            ...stalled, ...routeHints(host, { ...stalled, task: meta.id }),
+                    parts.push(`session "${m.name}" ${stallWord(view.stall)}: ${view.stall.reason} — ` +
+                        stallRouteOf({
+                            ...stalled,
+                            ...routeHints(host, { ...stalled, task: meta.id }),
                         }, meta.id));
                 }
                 else if (view.stall) {

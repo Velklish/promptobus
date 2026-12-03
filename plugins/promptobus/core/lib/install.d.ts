@@ -59,7 +59,7 @@ export declare function parseHarnessList(raw: unknown): InstallHarness[];
 export declare function resolveProjectRoot(host: Pick<PromptobusHost, 'workspaceRoot'>, cwd?: string): string;
 export declare function packageSkills(skillsDir?: string): PackageSkill[];
 export declare const INSTALL_TARGETS: Readonly<Record<InstallHarness, InstallTarget>>;
-export declare function planHookInstall(host: InstallPlanHost, root: string, wanted: readonly InstallHarness[], { check, dryRun, skillsDir, rootProfile }?: {
+export declare function planHookInstall(host: InstallPlanHost, root: string, wanted: readonly InstallHarness[], { check, dryRun, skillsDir, rootProfile, }?: {
     check?: boolean;
     dryRun?: boolean;
     skillsDir?: string;

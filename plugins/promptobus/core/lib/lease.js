@@ -1,13 +1,13 @@
 // Opt-in machine measurement lease and keyed clone publication leases.
 // [reference/01-overview.md#machine-lease](../docs/reference/01-overview.md#machine-lease)
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync, } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { GateError, pidAlive } from '../dist/index.js';
-import { lockHolder, withDirLockAsync } from '../dist/fs/lock.js';
+import { lockHolder, releaseDirLock, withDirLockAsync } from '../dist/fs/lock.js';
 import { planRun } from './exec.js';
 export const LEASE_DIR_VAR = 'PROMPTOBUS_LEASE_DIR';
 export const LEASE_WAIT_SEC = 1800;
@@ -38,10 +38,8 @@ function scopeOf(key) {
     }
     return createHash('sha256').update(canonical).digest('hex');
 }
-const lockOf = (root, scope = null) => scope
-    ? path.join(root, 'keys', `${scope}.lock`) : path.join(root, 'machine.lock');
-const waitersOf = (root, scope = null) => scope
-    ? path.join(root, 'key-waiters', scope) : path.join(root, 'waiters');
+const lockOf = (root, scope = null) => scope ? path.join(root, 'keys', `${scope}.lock`) : path.join(root, 'machine.lock');
+const waitersOf = (root, scope = null) => scope ? path.join(root, 'key-waiters', scope) : path.join(root, 'waiters');
 function readJson(file) {
     try {
         return JSON.parse(readFileSync(file, 'utf8'));
@@ -60,8 +58,11 @@ function readWaiters(root, scope) {
     try {
         names = readdirSync(dir);
     }
-    catch { /* nobody has waited yet */ }
-    return names.map((name) => {
+    catch {
+        /* nobody has waited yet */
+    }
+    return names
+        .map((name) => {
         if (!/^[1-9]\d*\.json$/.test(name))
             return null;
         const pid = Number(name.slice(0, -5));
@@ -86,23 +87,27 @@ function readWaiters(root, scope) {
             return waiter;
         rmSync(file, { force: true });
         return null;
-    }).filter(Boolean).sort((a, b) => String(a.since).localeCompare(String(b.since)) || a.pid - b.pid);
+    })
+        .filter(Boolean).sort((a, b) => String(a.since).localeCompare(String(b.since)) || a.pid - b.pid);
 }
 function keyedState(lock) {
     if (!existsSync(lock))
         return null;
     const owner = lockHolder(lock);
-    const raw = (() => { try {
-        return readFileSync(path.join(lock, CHILD_FILE), 'utf8').trim();
-    }
-    catch {
-        return '';
-    } })();
+    const raw = (() => {
+        try {
+            return readFileSync(path.join(lock, CHILD_FILE), 'utf8').trim();
+        }
+        catch {
+            return '';
+        }
+    })();
     const childPid = /^[1-9]\d*$/.test(raw) ? Number(raw) : null;
     const wrapperAlive = Boolean(owner?.pid && pidAlive(owner.pid));
     const childAlive = Boolean(childPid && pidAlive(childPid));
     return {
-        owner, childPid,
+        owner,
+        childPid,
         state: wrapperAlive || childAlive ? 'live' : owner?.pid && childPid ? 'dead' : 'ambiguous',
     };
 }
@@ -148,8 +153,14 @@ export function readLease(root = leaseRoot(), key = null) {
     const state = scope ? keyedState(lock) : null;
     const owner = state?.owner ?? (scope ? null : lockHolder(lock));
     const holder = scope && state
-        ? { ...readJson(path.join(lock, HOLDER_FILE)), pid: owner?.pid ?? null, since: owner?.since ?? null,
-            childPid: state.childPid, alive: state.state === 'live', ambiguous: state.state === 'ambiguous' }
+        ? {
+            ...readJson(path.join(lock, HOLDER_FILE)),
+            pid: owner?.pid ?? null,
+            since: owner?.since ?? null,
+            childPid: state.childPid,
+            alive: state.state === 'live',
+            ambiguous: state.state === 'ambiguous',
+        }
         : owner
             ? { ...readJson(path.join(lock, HOLDER_FILE)), pid: owner.pid, since: owner.since, alive: pidAlive(owner.pid) }
             : null;
@@ -200,14 +211,59 @@ function ownRoot(root, create = true) {
         throw e;
     }
     const uid = process.getuid?.();
-    const why = st.isSymbolicLink() ? 'is a symbolic link'
-        : !st.isDirectory() ? 'is not a directory'
-            : uid !== undefined && st.uid !== uid ? `belongs to uid ${st.uid}, not to this user (uid ${uid})` : null;
+    const why = st.isSymbolicLink()
+        ? 'is a symbolic link'
+        : !st.isDirectory()
+            ? 'is not a directory'
+            : uid !== undefined && st.uid !== uid
+                ? `belongs to uid ${st.uid}, not to this user (uid ${uid})`
+                : null;
     if (why) {
-        throw new GateError(`lease: the lease directory ${root} ${why} — your command was not run. `
-            + `Remove it, or point ${LEASE_DIR_VAR} at a directory of your own`);
+        throw new GateError(`lease: the lease directory ${root} ${why} — your command was not run. ` +
+            `Remove it, or point ${LEASE_DIR_VAR} at a directory of your own`);
     }
     return true;
+}
+const sameEntry = (a, b) => a.dev === b.dev && a.ino === b.ino;
+export function rollbackKeyedAcquisition(lock, directory, owner) {
+    if (!directory.isDirectory() || !sameEntry(directory, lstatSync(lock, { bigint: true })))
+        return;
+    const file = path.join(lock, 'owner');
+    if (owner) {
+        if (!sameEntry(owner, lstatSync(file, { bigint: true })))
+            return;
+        unlinkSync(file);
+    }
+    if (sameEntry(directory, lstatSync(lock, { bigint: true })))
+        rmdirSync(lock);
+}
+export function initializeKeyedOwner(lock, nonce) {
+    const directory = lstatSync(lock, { bigint: true });
+    let owner, fd;
+    try {
+        fd = openSync(path.join(lock, 'owner'), 'wx', 0o600);
+        owner = fstatSync(fd, { bigint: true });
+        writeFileSync(fd, `${JSON.stringify({ pid: process.pid, session: null, since: new Date().toISOString(), nonce })}\n`);
+        const opened = fd;
+        fd = undefined;
+        closeSync(opened);
+    }
+    catch (error) {
+        try {
+            rollbackKeyedAcquisition(lock, directory, owner);
+        }
+        catch {
+            /* retain unverifiable entries */
+        }
+        try {
+            if (fd !== undefined)
+                closeSync(fd);
+        }
+        catch {
+            /* retain the acquisition failure */
+        }
+        throw error;
+    }
 }
 /** Hold the selected lease around `fn`. A live holder is waited out up to `waitMs`, with one
  * line each time the holder changes; past the bound the refusal carries that same line. */
@@ -220,7 +276,7 @@ export async function underLease(root, me, fn, { key = null, waitMs = LEASE_WAIT
     mkdirSync(waitersOf(root, scope), { recursive: true, mode: 0o700 });
     const waiterFile = path.join(waitersOf(root, scope), `${me.pid}.json`);
     const started = Date.now();
-    let shown = null;
+    let shown = null, failed = false;
     const takeTurn = () => {
         if (readWaiters(root, scope)[0]?.pid !== me.pid)
             throw new LeaseBusy();
@@ -230,6 +286,7 @@ export async function underLease(root, me, fn, { key = null, waitMs = LEASE_WAIT
         for (;;) {
             try {
                 if (scope) {
+                    const nonce = randomUUID();
                     try {
                         mkdirSync(lock);
                     }
@@ -240,17 +297,15 @@ export async function underLease(root, me, fn, { key = null, waitMs = LEASE_WAIT
                             throw new GateError(`lease: the lease directory ${root} vanished`);
                         throw e;
                     }
+                    initializeKeyedOwner(lock, nonce);
                     try {
-                        writeFileSync(path.join(lock, 'owner'), `${JSON.stringify({
-                            pid: process.pid, session: null, since: new Date().toISOString(),
-                        })}\n`);
                         takeTurn();
                         rmSync(waiterFile, { force: true });
                         writeFileSync(path.join(lock, HOLDER_FILE), `${JSON.stringify(me)}\n`);
                         return await fn(lock);
                     }
                     finally {
-                        rmSync(lock, { recursive: true, force: true });
+                        releaseDirLock(lock, nonce, true);
                     }
                 }
                 return await withDirLockAsync(lock, async () => {
@@ -271,12 +326,12 @@ export async function underLease(root, me, fn, { key = null, waitMs = LEASE_WAIT
             if (scope) {
                 const state = keyedState(lock);
                 if (state?.state === 'ambiguous' && !state.owner?.pid) {
-                    throw new GateError(`lease: clone publication lock ${lock} has no known wrapper — `
-                        + 'verify the publisher and child are dead before removing this lock; your command was not run');
+                    throw new GateError(`lease: clone publication lock ${lock} has no known wrapper — ` +
+                        'verify the publisher and child are dead before removing this lock; your command was not run');
                 }
                 if (state?.state === 'ambiguous' && !pidAlive(state.owner.pid)) {
-                    throw new GateError(`lease: clone publication lock ${lock} has no known child pid — `
-                        + 'verify the publisher and child are dead before removing this lock; your command was not run');
+                    throw new GateError(`lease: clone publication lock ${lock} has no known child pid — ` +
+                        'verify the publisher and child are dead before removing this lock; your command was not run');
                 }
                 if (state?.state === 'dead') {
                     try {
@@ -300,11 +355,24 @@ export async function underLease(root, me, fn, { key = null, waitMs = LEASE_WAIT
                 log(`${line} — waiting, up to ${span(waitMs)}`);
                 shown = holder.pid;
             }
-            await new Promise((resolve) => { setTimeout(resolve, retryMs); });
+            await new Promise((resolve) => {
+                setTimeout(resolve, retryMs);
+            });
         }
     }
+    catch (error) {
+        failed = true;
+        throw error;
+    }
     finally {
-        rmSync(waiterFile, { force: true });
+        try {
+            rmSync(waiterFile, { force: true });
+        }
+        catch (error) {
+            // oxlint-disable-next-line no-unsafe-finally -- Fail a successful lease if cleanup failed. Keep any original error.
+            if (!failed)
+                throw error;
+        }
     }
 }
 export function keyedCommandPlan(command, env, keyedLocks = []) {
@@ -316,8 +384,15 @@ export function keyedCommandPlan(command, env, keyedLocks = []) {
     }
     const file = keyedLocks.length ? '/bin/sh' : plan.file;
     const args = keyedLocks.length
-        ? ['-c', 'count="$1"; shift; while [ "$count" -gt 0 ]; do printf "%s\\n" "$$" > "$1" || exit 125; shift; count=$((count - 1)); done; exec "$@"',
-            'promptobus-key-child', String(keyedLocks.length), ...keyedLocks.map(lock => path.join(lock, CHILD_FILE)), plan.file, ...plan.args]
+        ? [
+            '-c',
+            'count="$1"; shift; while [ "$count" -gt 0 ]; do printf "%s\\n" "$$" > "$1" || exit 125; shift; count=$((count - 1)); done; exec "$@"',
+            'promptobus-key-child',
+            String(keyedLocks.length),
+            ...keyedLocks.map((lock) => path.join(lock, CHILD_FILE)),
+            plan.file,
+            ...plan.args,
+        ]
         : plan.args;
     return { file, args, verbatim: plan.verbatim };
 }
@@ -327,14 +402,24 @@ function runChild(command, env, cwd, keyedLock = null) {
     const plan = keyedCommandPlan(command, env, keyedLock ? [keyedLock] : []);
     return new Promise((resolve, reject) => {
         const child = spawn(plan.file, plan.args, {
-            stdio: 'inherit', env, cwd, windowsVerbatimArguments: plan.verbatim,
+            stdio: 'inherit',
+            env,
+            cwd,
+            windowsVerbatimArguments: plan.verbatim,
         });
-        const forward = (sig) => { child.kill(sig); };
+        const forward = (sig) => {
+            child.kill(sig);
+        };
         for (const sig of FORWARDED)
             process.on(sig, forward);
-        const off = () => { for (const sig of FORWARDED)
-            process.off(sig, forward); };
-        child.on('error', (e) => { off(); reject(new GateError(`lease: ${command[0]}: ${e.message}`)); });
+        const off = () => {
+            for (const sig of FORWARDED)
+                process.off(sig, forward);
+        };
+        child.on('error', (e) => {
+            off();
+            reject(new GateError(`lease: ${command[0]}: ${e.message}`));
+        });
         child.on('exit', (code, signal) => {
             off();
             resolve(code ?? 128 + (os.constants.signals[signal] ?? 0));
@@ -342,10 +427,10 @@ function runChild(command, env, cwd, keyedLock = null) {
     });
 }
 /** `lease [--key <clone-root>] [--wait <seconds>] -- <command…>`: the command's exit code. */
-export async function lease(host, { command, as, task, key = null, wait, env = process.env, cwd = process.cwd() }) {
+export async function lease(host, { command, as, task, key = null, wait, env = process.env, cwd = process.cwd(), }) {
     if (!command?.length) {
-        throw new GateError(`${host.commandName} lease: no command to run — `
-            + `${host.commandName} lease [--as <address>] [--task <id>] [--key <clone-root>] [--wait <seconds>] -- <command…>`);
+        throw new GateError(`${host.commandName} lease: no command to run — ` +
+            `${host.commandName} lease [--as <address>] [--task <id>] [--key <clone-root>] [--wait <seconds>] -- <command…>`);
     }
     const waitSec = parseWait(wait);
     const me = { pid: process.pid, address: as ?? null, task: task ?? null, command: command.join(' '), cwd };
@@ -356,17 +441,17 @@ export async function lease(host, { command, as, task, key = null, wait, env = p
     });
 }
 /** Resource ownership and optional machine lease guidance for executable participants. */
-export function leaseRule({ host, taskId, address }) {
+export function leaseRule({ host, taskId, address, }) {
     const cmd = host.busCommand(['lease', '--as', address, '--task', taskId, '--', '<command…>']);
-    return '## Machine lease\n\n'
-        + 'Independent source reads, setup, builds, no-model checks, focused tests, full suites and gates may run concurrently '
-        + 'within the approved actor/card limit after distinct worktree, output, temporary-directory and writable-cache ownership '
-        + 'is established. A full suite or gate is not by itself a controlled measurement. Take an exclusive lease only for an '
-        + 'explicitly named conflicting path or service, same-clone publication, or a declared controlled performance/load measurement. '
-        + 'The generic machine lease remains opt-in; it is not required for ordinary full suites or gates.\n\n'
-        + `For a declared machine-wide measurement or another explicitly requested machine lease, use \`${cmd}\`. `
-        + 'It waits while another participant holds the machine, printing who holds it, in which task, running what and '
-        + `since when; after ${LEASE_WAIT_SEC / 60} minutes it gives up with that same line and runs nothing. It releases `
-        + 'the machine when your command exits. Do not nest one leased command inside another: the inner one would '
-        + `wait for the outer. Who holds the machine: \`${host.busCommand(['status'])}\`.`;
+    return ('## Machine lease\n\n' +
+        'Independent source reads, setup, builds, no-model checks, focused tests, full suites and gates may run concurrently ' +
+        'within the approved actor/card limit after distinct worktree, output, temporary-directory and writable-cache ownership ' +
+        'is established. A full suite or gate is not by itself a controlled measurement. Take an exclusive lease only for an ' +
+        'explicitly named conflicting path or service, same-clone publication, or a declared controlled performance/load measurement. ' +
+        'The generic machine lease remains opt-in; it is not required for ordinary full suites or gates.\n\n' +
+        `For a declared machine-wide measurement or another explicitly requested machine lease, use \`${cmd}\`. ` +
+        'It waits while another participant holds the machine, printing who holds it, in which task, running what and ' +
+        `since when; after ${LEASE_WAIT_SEC / 60} minutes it gives up with that same line and runs nothing. It releases ` +
+        'the machine when your command exits. Do not nest one leased command inside another: the inner one would ' +
+        `wait for the outer. Who holds the machine: \`${host.busCommand(['status'])}\`.`);
 }

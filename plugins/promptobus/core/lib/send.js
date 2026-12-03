@@ -6,7 +6,7 @@ import { addressesOf, bus, MESSAGE_TYPES, participantOf, participantRecord, read
 import { addressList, admitsAddress, registryOf } from '../dist/index.js';
 // Write one bus message from the command line. There is no `--from`: the sender is the address
 // this session PROVABLY holds in the named task — [03-cli.md § Send](../docs/reference/03-cli.md#send), ADR-019.
-export async function send(rootOrHost, { task, to, type = 'status', body, file, artifact } = {}, { env = process.env, cwd = process.cwd() } = {}) {
+export async function send(rootOrHost, { task, to, type = 'status', body, file, artifact, } = {}, { env = process.env, cwd = process.cwd() } = {}) {
     const host = hostOf(rootOrHost);
     const identity = resolveIdentity(env, cwd, { host });
     const home = identity.home;
@@ -45,15 +45,15 @@ export async function send(rootOrHost, { task, to, type = 'status', body, file, 
     const landedTask = sent.deliveredTask ?? id;
     const landedTo = sent.deliveredTask ? 'orchestrator' : to;
     const landedFrom = sent.deliveredFrom ?? from;
-    ok(`sent ${type} → ${landedTo} · from ${landedFrom} · task ${landedTask} · id ${sent.message.id}`
-        + (sent.deliveredTask ? ` · via ${to} of task ${id}` : ''));
+    ok(`sent ${type} → ${landedTo} · from ${landedFrom} · task ${landedTask} · id ${sent.message.id}` +
+        (sent.deliveredTask ? ` · via ${to} of task ${id}` : ''));
     if (sent.artifact)
         info(`artifact ${sent.artifact.filename} → the task files directory`);
     // Said plainly, not as a warning: a repeat send is lawful, and without this line the
     // reply to the same bytes is indistinguishable from the reply to a corrected file.
     if (sent.sameContent) {
-        info(`the same content as ${sent.sameContent.filename}`
-            + `${sent.sameContent.names > 1 ? ` — ${sent.sameContent.names} names on this payload` : ''}`);
+        info(`the same content as ${sent.sameContent.filename}` +
+            `${sent.sameContent.names > 1 ? ` — ${sent.sameContent.names} names on this payload` : ''}`);
     }
     // The listener, as on every other write path on the bus: a message nobody is watching
     // for waits until its addressee happens to take a turn.
@@ -77,19 +77,21 @@ function refuseAskParticipant(role, candidates, command) {
         ...(role ? [`bus address PROMPTOBUS_ROLE=${role}`] : []),
         ...candidates.map((one) => `harness identity ${one.variable} (${one.harness})`),
     ];
-    fail(`${command} is for the person at a terminal; this process carries ${carried.join(' and ')}. `
-        + `A participant shell can inherit its parent session identity; run ${command} from a plain terminal`);
+    fail(`${command} is for the person at a terminal; this process carries ${carried.join(' and ')}. ` +
+        `A participant shell can inherit its parent session identity; run ${command} from a plain terminal`);
 }
 export function humanTerminalIdentity(rootOrHost, task, { env = process.env, cwd = process.cwd() } = {}, command = 'ask') {
     const role = String(env.PROMPTOBUS_ROLE ?? '').trim();
     refuseAskParticipant(role, sessionIdentityReport(env).candidates, command);
     const identity = resolveIdentity(env, cwd, { host: hostOf(rootOrHost) });
     refuseAskParticipant('', sessionIdentityReport(env, {
-        home: identity.home, task: identity.declaredTask ?? task, address: identity.role,
+        home: identity.home,
+        task: identity.declaredTask ?? task,
+        address: identity.role,
     }).candidates, command);
     return identity;
 }
-export async function ask(rootOrHost, { task, to = 'orchestrator', body, answers = false } = {}, { env = process.env, cwd = process.cwd() } = {}) {
+export async function ask(rootOrHost, { task, to = 'orchestrator', body, answers = false, } = {}, { env = process.env, cwd = process.cwd() } = {}) {
     if (!task)
         fail('ask needs --task <id> to name the task whose orchestrator should answer');
     if (answers && body !== undefined)
@@ -129,7 +131,11 @@ export async function ask(rootOrHost, { task, to = 'orchestrator', body, answers
         return 0;
     }
     const sent = sendMessage(home, id, {
-        from: 'user', to: 'orchestrator', type: 'question', body: body, session: null,
+        from: 'user',
+        to: 'orchestrator',
+        type: 'question',
+        body: body,
+        session: null,
     }, { status: host.busCommand(['status']), registry: registryOf(host) });
     ok(`asked orchestrator · from user · task ${id} · id ${sent.message.id}`);
     await ensureWarden(home, id, { env, host });

@@ -6,10 +6,9 @@ The native Promptobus CLI and harness registry keep their existing entry points.
 
 ## Setup
 
-Use BB 0.50.1 or a later 0.50 patch with Plugin SDK 0.6.157 or newer on one
-local host. The manifest declares `bb: ">=0.50.1 <0.51"` and
-`bbPluginSdk: ">=0.6.157"`: a BB patch release keeps the plugin running, while
-a new minor line requires a separate compatibility check and release. The build
+Use BB 0.50.1 or newer with Plugin SDK 0.6.157 or newer and Node 26 or newer on
+one local host. The manifest declares BB `>=0.50.1` with no upper bound. These
+declarations do not establish live loading on every admitted version. The build
 pins SDK 0.6.157 exactly. Older live profiles below remain historical observations.
 The runtime schema dependency is pinned to patched Zod 4.6.7; the SDK's declared
 range uses that same resolved version. Security auditing remains a separate
@@ -47,7 +46,8 @@ turns, so remembered project Fast preferences do not select another tier.
 
 ## Release delivery
 
-Install the versioned collection described in [BB plugin delivery](https://github.com/Velklish/promptobus/blob/97e06b4224197e60696d91ddf965ac9f7296dbc6/docs/guides/bb-plugins.md). `bb promptobus doctor` reports both plugin versions, release-tracking sources and SDK compatibility without changing installation. `runtime describe` separately checks the executing server and Host identities.
+Install the versioned collection described in [BB plugin delivery](https://github.com/Velklish/promptobus/blob/d011fab6c8ccb3ef33b0b702c6bd001f44c193d9/docs/guides/bb-plugins.md). `bb promptobus doctor` reports both plugin versions, release-tracking sources and SDK compatibility without changing installation. `runtime describe` separately checks the executing server and Host identities.
+The release server entry is checked against both BB's ESM build and its CommonJS path loader.
 
 ## Executing runtime identity
 
@@ -71,11 +71,13 @@ engine operation or task-state write.
 Install the exact generation recorded by the successful receipt to activate it.
 Building B preserves loaded A; reloading registered A stays on A. Only explicitly
 installing B switches it. Builds perform no install, reload or old-generation
-deletion. The id names captured inputs, not BB loader cache bytes or external
-SDK/Node APIs. Local development generations and the managed Git release collection are supported.
-See [release delivery](https://github.com/Velklish/promptobus/blob/97e06b4224197e60696d91ddf965ac9f7296dbc6/docs/guides/bb-plugins.md) for install, update and diagnosis. Local fixtures do not certify a particular BB
+deletion. A dependency cycle stops capture with the package chain; shared
+acyclic dependencies still resolve inside the generation. The id names captured
+inputs, not BB loader cache bytes or external SDK/Node APIs. Local development
+generations and the managed Git release collection are supported.
+See [release delivery](https://github.com/Velklish/promptobus/blob/d011fab6c8ccb3ef33b0b702c6bd001f44c193d9/docs/guides/bb-plugins.md) for install, update and diagnosis. Local fixtures do not certify a particular BB
 installation; verify the executing identities after install/reload.
-See the [Host reference](https://github.com/Velklish/promptobus/blob/97e06b4224197e60696d91ddf965ac9f7296dbc6/docs/reference/02-host.md#bb-executing-runtime-identity)
+See the [Host reference](https://github.com/Velklish/promptobus/blob/d011fab6c8ccb3ef33b0b702c6bd001f44c193d9/docs/reference/02-host.md#bb-executing-runtime-identity)
 for snapshot boundaries, fields and failure reasons, and the standalone
 `promptobus-runtime` skill for diagnosis. The six role skills are generated from
 the canonical instruction renderer; their text can change without changing the
@@ -106,7 +108,7 @@ The host entry performs bounded reads and rejects paths outside that root. Clien
 metadata never grants another thread access. An effective sandbox, approval or
 model mismatch refuses startup before the first model turn. Missing or widened
 runtime restrictions refuse startup regardless of the reported Codex version.
-See the [compatibility proof](https://github.com/Velklish/promptobus/blob/97e06b4224197e60696d91ddf965ac9f7296dbc6/docs/reference/02-host.md#bb-reviewer-compatibility-proof)
+See the [compatibility proof](https://github.com/Velklish/promptobus/blob/d011fab6c8ccb3ef33b0b702c6bd001f44c193d9/docs/reference/02-host.md#bb-reviewer-compatibility-proof)
 for the measured versions, native denials and reproducible test. The test matches
 the entire reviewed exec source, call/output identity and turn, and independent
 router stderr from the isolated child. The nested patch has no separate native
@@ -131,7 +133,7 @@ metadata failures retain an orphan binding instead of claiming success.
 A new approver is spawned below its authenticated worker, retaining its selected
 acceptance workspace and the orchestrator lifecycle owner. Raw metadata reparenting
 of an already bound thread is refused by authentication. The
-[display contract](https://github.com/Velklish/promptobus/blob/97e06b4224197e60696d91ddf965ac9f7296dbc6/docs/reference/02-host.md#bb-display-names-and-acceptance-placement)
+[display contract](https://github.com/Velklish/promptobus/blob/d011fab6c8ccb3ef33b0b702c6bd001f44c193d9/docs/reference/02-host.md#bb-display-names-and-acceptance-placement)
 describes defaults, inheritance, ownership checks and the SDK fixture evidence
 boundary. The current-profile workflow below records the separately measured
 model, sidebar and lifecycle scope.
@@ -166,7 +168,7 @@ validation, predecessor checks, and active-session limits retain their existing
 guards. A retained BB 0.47.1 / Plugin SDK 0.6.79 observation on 2026-10-26
 recorded a system child-interruption request 559 ms after confirmed parent Stop,
 then a new parent turn. The policy itself establishes no stopped-grant guarantee.
-See the [host boundary](https://github.com/Velklish/promptobus/blob/97e06b4224197e60696d91ddf965ac9f7296dbc6/docs/reference/02-host.md#local-bb-host-boundary)
+See the [host boundary](https://github.com/Velklish/promptobus/blob/d011fab6c8ccb3ef33b0b702c6bd001f44c193d9/docs/reference/02-host.md#local-bb-host-boundary)
 for the measurement limits.
 
 Paused plugin-owned threads refuse automatic system dispatch at the public
@@ -194,7 +196,7 @@ policy does not establish cancellation of an already admitted notification.
 With an unpaused current grant, failure,
 interruption, approval and question attention still reach the parent. This hook
 fix has a bounded BB 0.48.1 live check in the
-[Host reference](https://github.com/Velklish/promptobus/blob/97e06b4224197e60696d91ddf965ac9f7296dbc6/docs/reference/02-host.md#local-bb-host-boundary); it does
+[Host reference](https://github.com/Velklish/promptobus/blob/d011fab6c8ccb3ef33b0b702c6bd001f44c193d9/docs/reference/02-host.md#local-bb-host-boundary); it does
 not certify every terminal-parent race after the hook has returned.
 
 When `accept-edits` refuses a command before an approval request appears, open
@@ -214,8 +216,17 @@ participant. The payload builder grants no rights.
 The returned configuration has `tools: []`. The caller supplies a validated list
 of registered tools, for example `{ ...delivery.configuration, tools:
 authenticatedToolSelection }`, before returning it from `agents.configure`.
-Prompt context tool names do not perform that selection. Approver contact rules
-are conditional on the supplied registered worker and assignment authorization.
+Prompt context tool names do not perform that selection. Each participant has one task binding. `promptobus_task` takes `{}`. Mailbox
+`{"mode":"peek"}` returns unread bodies; `{"mode":"read"}` returns and acknowledges
+them. Keep their ids: the bound task owner can reread one acknowledged numbered
+BB reviewer status by id using `{"mode":"review-part","id":"MESSAGE_ID"}`.
+This returns the full message or refuses: the Host caps the serialized record at
+16 KiB before reading its bytes. It grants no filesystem read root. Use `promptobus_artifact`
+with the artifact id for attachment content. A reporter uses these three tools
+and answers in its BB conversation; it cannot send or query a root-tree journal.
+Teamleads work only in the bound task. They and approvers send through its
+orchestrator, e.g. `{"to":["orchestrator"],"type":"question","body":"Which revision?"}`.
+A registered contact or a thread parent does not authorize a lateral send.
 
 The constrained reviewer bridge supplies the complete reviewer skill before the
 first native turn, alongside runtime instructions. It does not place the long
@@ -282,6 +293,10 @@ dependency contains its current public exports. After source changes, run
 `npm run build` and explicitly install the new receipt's generation directory.
 Reload alone keeps the generation already registered with BB.
 `bb promptobus --help` describes the operator CLI.
+
+A lifted Promptobus worktree installs root dependencies, not this separately
+locked package. After the root build, run `npm --prefix integrations/bb ci --no-audit --no-fund`
+from that worktree's root before running `check`, `skills:check`, `test` or `build` here.
 
 From the repository root, install and build the source package:
 
@@ -386,8 +401,8 @@ Keep writers quiescent through backup, rebuild and canonical byte/ID/order check
 Restore the coherent backup only before new writes: restoring an older head after
 new writes can reuse ordering positions. This command does not acquire writer
 quiescence or authorize repeating maintenance on a live store. See
-[message-order rebuild](https://github.com/Velklish/promptobus/blob/97e06b4224197e60696d91ddf965ac9f7296dbc6/docs/reference/03-cli.md#message-order-rebuild) and
-[the BB workspace profile](https://github.com/Velklish/promptobus/blob/97e06b4224197e60696d91ddf965ac9f7296dbc6/docs/reference/05-drivers.md#bb-standard-workspace-profile).
+[message-order rebuild](https://github.com/Velklish/promptobus/blob/d011fab6c8ccb3ef33b0b702c6bd001f44c193d9/docs/reference/03-cli.md#message-order-rebuild) and
+[the BB workspace profile](https://github.com/Velklish/promptobus/blob/d011fab6c8ccb3ef33b0b702c6bd001f44c193d9/docs/reference/05-drivers.md#bb-standard-workspace-profile).
 
 Prepare complete supplied owner confirmation and every actor's exact grants in
 `CURRENT_CONTROL_INPUT`, then each role's bounded launch context described under
@@ -441,7 +456,7 @@ the SQLite rows; changed or missing threads/tasks/participants are refused.
 | Tool | Arguments | Effect |
 | --- | --- | --- |
 | `promptobus_task` | `{}` | Current task, own identity and registered contacts |
-| `promptobus_mailbox` | `mode: peek` or `read` | Peek retains unread refs; read ACKs only the caller's mailbox |
+| `promptobus_mailbox` | `mode: peek`, `read`, or `review-part` with `id` | Peek retains unread refs; read ACKs only the caller's mailbox; review-part rereads one acknowledged part for the bound owner |
 | `promptobus_send` | `to`, protocol `type`, `body`, optional `artifact: {filename, content}` | Engine-canonical typed send; UTF-8 artifact is streamed on the host |
 | `promptobus_artifact` | artifact `id` | Current-task metadata and verified UTF-8 content, up to 1 MB |
 | `promptobus_host_context` | `mode: inspect`, or `read` with `path`, optional `start_line`, `line_count` | Fresh Host rules/skills/catalog or bounded reads of declared rule/skill resources |
@@ -468,11 +483,12 @@ consecutive `status` bodies starting with `Review <grant-token> part i/N` and a
 newline, followed by the exact payload. One terminal `result` retains the four-line
 hand-off header, severity totals, `Review <grant-token> complete N/N` and the sole
 all-calls release. A report wholly in the result uses `complete 0/0`. The
-orchestrator reads full canonical bodies, including acknowledged status parts,
+orchestrator retains each full body and canonical message id on the first mailbox read, including status parts received before the result,
 checks sender, grant token, totals, order and release, and rejects incomplete,
-duplicated or reordered reports before relying on them. This is a procedural
+duplicated or reordered reports before relying on them. Slot reuse also requires confirmed
+retirement of the exact grant against the observed control revision. This is a procedural
 check; the bus does not assemble or validate parts. Reviewers need no artifact,
-shell or filesystem write. See [bounded reviewer reports](https://github.com/Velklish/promptobus/blob/97e06b4224197e60696d91ddf965ac9f7296dbc6/docs/reference/04-protocol.md#bb-bounded-reviewer-reports).
+shell or filesystem write. See [bounded reviewer reports](https://github.com/Velklish/promptobus/blob/d011fab6c8ccb3ef33b0b702c6bd001f44c193d9/docs/reference/04-protocol.md#bb-bounded-reviewer-reports).
 
 The six role skills, model-catalog selection and recipient wake/recovery are delivered.
 The measured six-role workflow and its profile limits are recorded below.
@@ -543,9 +559,8 @@ account caches and defaults are unchanged.
 | `acp-cursor` | worker, approver | SDK host/provider account windows, or unknown |
 | `acp-opencode` | worker | SDK host/provider account windows, or unknown |
 
-The source package admits BB 0.50 from 0.50.1 with SDK 0.6.157 or newer. The historical native
-permission proof measured Codex CLI 0.162.0-alpha.17.2. BB 0.46.0
-loads; its full workflow is not a separate measurement. Cursor/OpenCode selection,
+The manifest requires BB `>=0.50.1` with Plugin SDK 0.6.157 or newer. The historical native
+permission proof measured Codex CLI 0.162.0-alpha.17.2. Cursor/OpenCode selection,
 worker provisioning, authenticated tools and recovery, and Cursor acceptance
 predecessors have SDK fixture coverage. This is separate from a measured live
 model workflow. Other BB providers are not admitted.
@@ -567,10 +582,19 @@ interactions are delivery observations. None proves mailbox consumption, complet
 work or acceptance. The SDK exposes no public spawn/send idempotency key; delivery
 and source-work effects are not exactly-once transactions across the two stores.
 
-The adapter sends only to an available idle thread without background agents,
-pending interactions or other queued input. It uses `queue-if-active` to handle a
-concurrent start. A queued hint is reconciled by its marker; a lost accepted reply
-is reconciled against event history. Without a queue or request record it waits
+The adapter sends canonical unread-mail hints to an available idle or active
+thread without background agents, pending interactions or other queued input.
+Raw and display status must agree. The adapter uses `queue-if-active` to queue
+behind current work or handle a concurrent start. If the participant reads all
+actionable mail before its hint runs, recovery retires the unstarted hint even
+after the turn ends. Dispatch also checks the mailbox: newly arrived actionable
+mail can use the same hint; otherwise a mixed queue waits for removal of the
+obsolete hint so the other input can proceed. Obligation-only
+continuations wait for an idle turn boundary. After a lost send reply, recovery
+looks for the hint in the queue by its marker and in the thread's request history.
+Once history records a request for that marker, an older queue snapshot or late
+send reply cannot change it back to queued. A retry has a new marker.
+Without a queue or request record it waits
 30 seconds before a bounded repeated hint. There are at most three hints per
 unread revision. A canonical `task` acknowledged by a non-owner, non-reporter role
 without a later canonical `result` or `review` gets at most two turn-boundary
@@ -856,7 +880,7 @@ optional and gain no schema default.
 (up to 256 KiB), structurally validated before provider/model work. Its `skills`
 and exact absolute `resources` declare the complete additional set with reasons
 and optional typed `requires` references. The shared
-[participant-context contract](https://github.com/Velklish/promptobus/blob/97e06b4224197e60696d91ddf965ac9f7296dbc6/docs/reference/02-host.md#explicit-participant-context)
+[participant-context contract](https://github.com/Velklish/promptobus/blob/d011fab6c8ccb3ef33b0b702c6bd001f44c193d9/docs/reference/02-host.md#explicit-participant-context)
 defines admission and dependency checks. A child does not inherit the owner's
 extras. Bindings and canonical participant metadata retain the full declaration;
 fresh phases reuse the same prepared selection. A declaration without a Host
@@ -886,7 +910,7 @@ identity and explicit authorization within the existing role and grant. Such a
 handover is evidence of rule content, not a successful Host read, a permission
 grant or a bypass of declared dependency validation during preparation. Use only
 a route actually available to that participant. Unavailable required content
-blocks acceptance. The [role policy](https://github.com/Velklish/promptobus/blob/97e06b4224197e60696d91ddf965ac9f7296dbc6/docs/reference/02-host.md#bb-rule-source-routes)
+blocks acceptance. The [role policy](https://github.com/Velklish/promptobus/blob/d011fab6c8ccb3ef33b0b702c6bd001f44c193d9/docs/reference/02-host.md#bb-rule-source-routes)
 states the same boundary.
 
 Assignments name the authenticated task and purpose, and carry the complete
@@ -1022,7 +1046,7 @@ result/review settles the ordinary obligation; the pipeline still requires
 `result`. The owner's and reporter's exclusions remain. Wall-clock `ts` and
 participant times stay display/measurement fields; BB event replay still uses
 its own numeric `row.seq`, not the logical message-ID prefix. See
-[message order](https://github.com/Velklish/promptobus/blob/97e06b4224197e60696d91ddf965ac9f7296dbc6/docs/reference/04-protocol.md#messages-names-order-and-what-a-read-marks).
+[message order](https://github.com/Velklish/promptobus/blob/d011fab6c8ccb3ef33b0b702c6bd001f44c193d9/docs/reference/04-protocol.md#messages-names-order-and-what-a-read-marks).
 
 Evidence inventories preserve exact test names, order and repeated occurrences
 from complete raw output. Remove only a supported verdict's terminal numeric
@@ -1031,12 +1055,12 @@ lint and other gate status separate, and check names, counts and multiplicities
 against the raw test scope. Raw output is authoritative; approximate inventories,
 missing raw and unsupported formats are explicitly incomplete.
 
-The checkout-only [reference helper](https://github.com/Velklish/promptobus/blob/97e06b4224197e60696d91ddf965ac9f7296dbc6/scripts/bb-evidence-verdict-names.mjs)
+The checkout-only [reference helper](https://github.com/Velklish/promptobus/blob/d011fab6c8ccb3ef33b0b702c6bd001f44c193d9/scripts/bb-evidence-verdict-names.mjs)
 supports one flat passing Node spec scope with one complete footer. Nested or
 concatenated scopes, custom printers, other reporters, ANSI output, failures and
 skips are unsupported. The helper cannot certify gates; the extractor is shipped in the
 library package. Manual lossless opaque UTF-8 evidence with retained raw output
-remains valid. See [BB evidence attachments](https://github.com/Velklish/promptobus/blob/97e06b4224197e60696d91ddf965ac9f7296dbc6/docs/reference/04-protocol.md#bb-evidence-attachments).
+remains valid. See [BB evidence attachments](https://github.com/Velklish/promptobus/blob/d011fab6c8ccb3ef33b0b702c6bd001f44c193d9/docs/reference/04-protocol.md#bb-evidence-attachments).
 
 ### Required launch and review inputs
 
@@ -1210,6 +1234,7 @@ The public typed contracts are in `launch-context.ts` and `review-evidence.ts`.
 The manifest holds source/base, original producer and relayer, clean state,
 original direct receipts, gate/handover/inventory IDs, ordered full raw parts with
 UTF-8 bytes/hashes and all five check details or concrete `notRun` reasons.
+Whitespace alone is not a reason; explicit reason text is kept unchanged.
 Only actual artifacts are admitted; normal message IDs, wrong tree/producer,
 cropped raw, broken hashes and pipeline-masked receipts refuse before spawn.
 All original IDs enter the immutable first assignment and remain readable through
@@ -1225,7 +1250,9 @@ direct command with `node scripts/bb-record-command.mjs --output /absolute/owned
 Its complete stdout/stderr and `bb-direct-command-v1` receipt retain the runner's
 own return code. It reserves all three files before spawning; a refusal reports
 `notRun: true`, and a sink failure stops and reaps the runner with incomplete
-evidence. Attachment sender lookup includes `task` and `result` messages before
+evidence. A raw read failure during finalization closes the reserved receipt
+descriptor and preserves the original runner outcome, raw files and primary error.
+Attachment sender lookup includes `task` and `result` messages before
 and after acknowledgement or reload. This recorder is not an authorization or actor-authentication
 tool. Shell pipeline executables are unsupported.
 
@@ -1404,8 +1431,21 @@ Each admitted command leaves a durable call record before spawn. A bounded
 current `pendingCommands` projection references unresolved calls without scanning
 history. A concrete resource also retains its exact unresolved command reference
 outside the transient lease lock. Other checked launchers using the same resource
-namespace refuse until both the exact terminal call state and original receipt
-are verified. Missing, partial or unreadable evidence, failed finalization and
+namespace verify the terminal call, receipt digest, and the byte count and SHA-256
+of each raw stream. The sibling `calls/<call-hash>.json.ack` binds that call to
+the exact bytes the recorder published. It is written only after the control lock
+and every keyed lease release successfully. A resource claim names its canonical
+key and namespace; both must match the location being checked and the receipt.
+Before the acknowledgment, contenders must retry rather than enter. V1 readers
+reject the v2 call record even after finalization; use matching launcher generations.
+Only a missing claim permits first use. An existing claim that cannot be verified
+stays in place. If keyed lease setup fails before the owner record is complete,
+rollback removes only the recorded owner inode and its empty directory generation;
+uncertain identity leaves the entry for inspection and preserves the setup error.
+A POSIX Stop sent to the recorder is forwarded to its direct child, including a
+nested checked launcher. An observed close can end the call without passing a gate:
+even a cooperative exit zero leaves an interrupted receipt incomplete. Missing,
+partial or unreadable evidence, failed finalization and
 UNKNOWN remain blockers; idle, ended grants, administrative parking or dead
 wrapper metadata alone cannot release them. Complete direct nonzero exits retain
 their original outcome. The PID handshake still protects a known surviving keyed

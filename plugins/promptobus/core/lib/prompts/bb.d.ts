@@ -7,8 +7,6 @@ interface BbInstructionContext {
     workspace: string;
     assignment: string;
     tools: Readonly<Record<string, string>>;
-    workerAddress?: string | null;
-    allowDirectWorkerMessages?: boolean;
     snapshot?: {
         head: string;
         base: string;

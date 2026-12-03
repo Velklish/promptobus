@@ -1,6 +1,6 @@
 // The stdio server: transport rules.
 // [reference/01-overview.md#the-stdio-server-transport-rules](../../docs/reference/01-overview.md#the-stdio-server-transport-rules)
-import { GateError, MAILBOX_CLAIMED_MARK, ORCHESTRATOR, } from '../protocol.js';
+import { addressOf, GateError, holdsSession, MAILBOX_CLAIMED_MARK, ORCHESTRATOR, sessionIdOf } from '../protocol.js';
 import { mcpTools } from './tools.js';
 import { pipelineOf } from '../pipeline.js';
 import { SHIPPED_REGISTRY } from '../registry.js';
@@ -33,44 +33,46 @@ export function createMcpServer(options) {
         throw new TypeError('protocolVersions is empty: the server has nothing to agree a protocol version on — the served-versions list must be non-empty');
     }
     // Successor claiming the mailbox. Refusals are loud: a silent refusal would read as success.
-    function claim(home, task, addr, session, own, box) {
+    function claim(identity, task, addr, own, box) {
+        const { home, session, declaredTask } = identity;
         if (box?.alias) {
-            return `${addr} in task ${task} is an address alias of orchestrator of task ${box.primary.task}: claim that mailbox `
-                + `by naming task ${box.primary.task} · ${service.identityLabel(home, task, addr, session)}`;
+            return (`${addr} in task ${task} is an address alias of orchestrator of task ${box.primary.task}: claim that mailbox ` +
+                `by naming task ${box.primary.task} · ${service.identityLabel(home, task, addr, session)}`);
         }
         if (addr !== ORCHESTRATOR) {
-            return `claim is for the orchestrator address: this call reads ${addr} in task ${task}, a mailbox that has no `
-                + `owner and needs no claim. Read with an ordinary call, without claim · ${service.identityLabel(home, task, addr, session)}`;
+            return (`claim is for the orchestrator address: this call reads ${addr} in task ${task}, a mailbox that has no ` +
+                `owner and needs no claim. Read with an ordinary call, without claim · ${service.identityLabel(home, task, addr, session)}`);
         }
         if (!session) {
-            return 'nothing to claim the mailbox with: the harness gave no session identity — '
-                + 'the address owner is not even checked, read with an ordinary call '
-                + `· ${service.identityLabel(home, task, addr)}`;
+            return ('nothing to claim the mailbox with: the harness gave no session identity — ' +
+                'the address owner is not even checked, read with an ordinary call ' +
+                `· ${service.identityLabel(home, task, addr)}`);
         }
         // A task with no owner has no gate — and a claim would turn it on after
         // the fact for every other session, including the live orchestrator:
         // after that it would see only copies.
         if (!own.owner) {
-            return `task ${task} has no owner — there is no gate, and nothing to claim: it was created `
-                + `by the former CLI. Read with an ordinary call, without claim · ${service.identityLabel(home, task, addr, session)}`;
+            return (`task ${task} has no owner — there is no gate, and nothing to claim: it was created ` +
+                `by the former CLI. Read with an ordinary call, without claim · ${service.identityLabel(home, task, addr, session)}`);
         }
-        // A claim is also a rebind: both the owner and the declared task are written.
+        // A claim updates the session binding, not the adapter's declaration.
         const mine = own.owner === session;
         if (mine)
             service.bindSession(home, task, session);
         const previous = mine ? null : service.claimOwnership(home, task, session);
-        // "From now on without an argument" — only for an ACTIVE task: claiming a
-        // closed one is lawful, but only an active one is bound.
         const bound = service.readTask(home, task).status === 'active';
-        const tail = bound ? ' — from now on the task resolves without an argument' : '';
+        const tail = !bound
+            ? ''
+            : declaredTask && declaredTask !== task
+                ? ` — without a task argument the declared task ${declaredTask} still takes precedence; name ${task} explicitly`
+                : ' — from now on the task resolves without an argument';
         const head = mine
             ? `mailbox is already bound to this session ${session}${bound ? ', binding updated' : ''}${tail}`
-            : `${MAILBOX_CLAIMED_MARK}: the orchestrator address of task ${task} is bound to this session ${session}, `
-                + `previous owner — ${previous ?? 'nobody'}${tail}`;
+            : `${MAILBOX_CLAIMED_MARK}: the orchestrator address of task ${task} is bound to this session ${session}, ` +
+                `previous owner — ${previous ?? 'nobody'}${tail}`;
         const { messages, broken } = service.readInbox(home, task, addr);
         const alarm = service.brokenNote(broken);
-        return (alarm ? `${alarm}\n\n` : '')
-            + `${head}\n\n${renderMessages(service, home, task, addr, messages, session)}`;
+        return (alarm ? `${alarm}\n\n` : '') + `${head}\n\n${renderMessages(service, home, task, addr, messages, session)}`;
     }
     // A body by id comes from the mail this address has read; a session that only peeks also gets an
     // unread one, as a copy under the same heading its header read carries.
@@ -87,10 +89,14 @@ export function createMcpServer(options) {
             found = messages.find((m) => m.id === id) ?? null;
         }
         if (!found) {
-            throw new GateError(`no message ${id} in the ${peek ? '' : 'read '}mail of ${addr} — a body is returned once `
-                + 'a mailbox read has listed its header; promptobus_mailbox without message lists unread mail and marks it read');
+            throw new GateError(`no message ${id} in the ${peek ? '' : 'read '}mail of ${addr} — a body is returned once ` +
+                'a mailbox read has listed its header; promptobus_mailbox without message lists unread mail and marks it read');
         }
-        const copy = own.gated ? foreignNote(gateTask, own) : peek ? service.noIdentityMailboxLine(home, gateTask, own) : null;
+        const copy = own.gated
+            ? foreignNote(gateTask, own)
+            : peek
+                ? service.noIdentityMailboxLine(home, gateTask, own)
+                : null;
         return [alarm, copy, renderMessage(service, home, task, addr, found, session)].filter(Boolean).join('\n\n');
     }
     function syncTool(identity, name, args, task) {
@@ -128,25 +134,39 @@ export function createMcpServer(options) {
         switch (name) {
             case 'promptobus_mailbox': {
                 // The record this session holds in the named task picks the mailbox (ADR-028).
-                const addr = service.mailboxAddress?.(home, task, role, session) ?? role;
+                let addr = service.mailboxAddress?.(home, task, role, session) ?? role;
+                if (args?.claim === true &&
+                    typeof args.task === 'string' &&
+                    args.task.trim() === task &&
+                    session &&
+                    role === ORCHESTRATOR &&
+                    identity.hint === ORCHESTRATOR &&
+                    addr.startsWith('peer:')) {
+                    const meta = service.readTask(home, task);
+                    const peer = meta.participants.find((p) => addressOf(p) === addr);
+                    if (meta.parent === undefined &&
+                        peer?.role === 'peer' &&
+                        typeof peer.metadata?.peerTask === 'string' &&
+                        peer.metadata.peerTask &&
+                        sessionIdOf(peer) === session)
+                        addr = ORCHESTRATOR;
+                }
                 // An address alias reads its primary's slot too, so the owner gate judges the primary.
                 const box = service.mailboxOf?.(home, task, addr);
                 const gate = box?.alias ? box.primary : { task, address: addr };
                 const own = service.ownership(home, gate.task, gate.address, session);
                 if (args?.claim === true) {
                     if (args?.message !== undefined) {
-                        throw new GateError('promptobus_mailbox takes "claim" or "message", not both — claim the mailbox first, '
-                            + 'then ask the body by its id');
+                        throw new GateError('promptobus_mailbox takes "claim" or "message", not both — claim the mailbox first, ' +
+                            'then ask the body by its id');
                     }
-                    return claim(home, task, addr, session, own, box);
+                    return claim(identity, task, addr, own, box);
                 }
                 // No session is not proved foreign, and this fetch still must not take the mail.
                 const peek = own.gated || own.right === 'no-identity';
                 if (args?.message !== undefined)
                     return messageById(home, task, addr, session, own, gate.task, args.message);
-                const { messages, broken } = peek
-                    ? service.peekInbox(home, task, addr)
-                    : service.readInbox(home, task, addr);
+                const { messages, broken } = peek ? service.peekInbox(home, task, addr) : service.readInbox(home, task, addr);
                 const alarm = service.brokenNote(broken);
                 const head = alarm ? `${alarm}\n\n` : '';
                 const body = renderMessages(service, home, task, addr, messages, session);
@@ -167,12 +187,13 @@ export function createMcpServer(options) {
             case 'promptobus_send': {
                 const to = args?.to;
                 const from = service.senderFor(home, task, identity);
-                const { message, artifact, sameContent, deliveredTask, deliveredFrom } = service.send(home, task, {
+                const { message, artifact, sameContent, deliveredTask, deliveredFrom, checkpoint } = service.send(home, task, {
                     from,
                     to,
                     type: args?.type,
                     body: args?.body,
                     artifactPath: args?.artifactPath,
+                    ...(Object.hasOwn(args, 'artifact') ? { artifact: args.artifact } : {}),
                     session,
                 });
                 // The sender may also have attached to a foreign task. Send is a turn
@@ -182,19 +203,24 @@ export function createMcpServer(options) {
                 const landedTask = deliveredTask ?? task;
                 const landedTo = deliveredTask ? ORCHESTRATOR : to;
                 const landedFrom = deliveredFrom ?? from;
-                return `${SENT_PREFIX}${message.type} → ${readableName(service.readTask(home, landedTask), landedTo)}`
-                    + `${ADDR_MARK}${landedTo}`
-                    + ` · id ${message.id}${artifact ? ` · artifact ${artifact.filename}` : ''}`
+                return (`${SENT_PREFIX}${message.type} → ${readableName(service.readTask(home, landedTask), landedTo)}` +
+                    `${ADDR_MARK}${landedTo}` +
+                    ` · id ${message.id}${artifact ? ` · artifact ${artifact.filename}` : ''}` +
+                    (checkpoint && artifact
+                        ? ` · artifact id ${artifact.id} · sha256 ${artifact.sha256} · bytes ${artifact.size}`
+                        : '') +
                     // Said plainly, not as a warning: a repeat send is lawful, and the sender is the
                     // one who cannot otherwise tell this reply from the reply to a new version.
-                    + (sameContent ? ` · the same content as ${sameContent.filename}`
-                        + `${sameContent.names > 1 ? ` (${sameContent.names} names)` : ''}` : '')
-                    + ` · ${service.identityLabel(home, landedTask, landedFrom, session)}`
-                    + (deliveredTask ? ` · via ${to} of task ${task}` : '')
-                    + (unread ? `\n${unread}` : '');
+                    (sameContent
+                        ? ` · the same content as ${sameContent.filename}` +
+                            `${sameContent.names > 1 ? ` (${sameContent.names} names)` : ''}`
+                        : '') +
+                    ` · ${service.identityLabel(home, landedTask, landedFrom, session)}` +
+                    (deliveredTask ? ` · via ${to} of task ${task}` : '') +
+                    (unread ? `\n${unread}` : ''));
             }
             case 'promptobus_task':
-                return renderTask(service, home, task, role, session, decorateParticipant, pipeline?.() ?? pipelineOf(null));
+                return renderTask(service, home, task, role, identity, decorateParticipant, pipeline?.() ?? pipelineOf(null), args.checkpointDiff);
             default:
                 throw new UnknownToolError(name);
         }
@@ -205,17 +231,23 @@ export function createMcpServer(options) {
         if (joined.has(task))
             return;
         const { home, role, session } = identity;
-        // Ownership is asked here: contact-point handoff must happen before work
-        // — otherwise the first call of a foreign session would have time to
-        // write its own socket.
+        const participant = service.readTask(home, task).participants.find((p) => addressOf(p) === role);
         const box = service.mailboxOf?.(home, task, role);
         // An address alias hands over its primary's point, so the owner gate judges the primary.
         const gate = box?.alias ? box.primary : { task, address: role };
         const own = service.ownership(home, gate.task, gate.address, session);
-        // A no-identity call proves nothing either way, so it may not register —
-        // `gated` alone would let it through: `gated` means "proved foreign" only.
-        const mayRegister = own.right !== 'no-identity' && own.right !== 'foreign';
-        const handed = onJoin({ home, task, address: role, gated: own.gated, mayRegister });
+        const mayRegister = !!participant &&
+            !!session &&
+            (role === ORCHESTRATOR || holdsSession(participant, session)) &&
+            (role === ORCHESTRATOR || box?.alias ? own.allowed : own.right === 'other-address');
+        const handed = onJoin({
+            home,
+            task,
+            address: role,
+            gated: own.gated,
+            mayRegister,
+            session: mayRegister ? session : null,
+        });
         // A refused handover is not an entry: the next tool call tries again.
         if (mayRegister && handed !== false)
             joined.add(task);
@@ -252,9 +284,9 @@ export function createMcpServer(options) {
         const extra = Object.keys(args).filter((key) => !known.includes(key));
         if (!extra.length)
             return;
-        throw new GateError(`${name} has no parameter ${extra.map((k) => `"${k}"`).join(', ')} — `
-            + `it takes ${known.join(', ')}. A key the tool does not know is refused, not dropped: `
-            + 'a misspelt one carries its value nowhere and the call reads as accepted');
+        throw new GateError(`${name} has no parameter ${extra.map((k) => `"${k}"`).join(', ')} — ` +
+            `it takes ${known.join(', ')}. A key the tool does not know is refused, not dropped: ` +
+            'a misspelt one carries its value nowhere and the call reads as accepted');
     }
     function callTool(identity, name, args, joined) {
         const { home, declaredTask, session } = identity;

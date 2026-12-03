@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { stampAtMs } from './cache.js';
-import { readKeychainSecret, requestJson, spawnAndCapture, verdict, } from './adapter-common.js';
+import { readKeychainSecret, requestJson, spawnAndCapture, verdict } from './adapter-common.js';
 /** The binary. The same name is what the host is asked to resolve. */
 const TOOL = 'claude';
 /** The auth check, whole. `--json` is that subcommand's documented default and is named anyway:
@@ -46,13 +46,18 @@ export function stampOf(value) {
 /** The model ids a scope's display name resolves to, or null when it resolves to none.
  * [guides/model-routing.md#scopemodels--resolving-a-scope-display-name-to-model-ids](../../docs/guides/model-routing.md#scopemodels--resolving-a-scope-display-name-to-model-ids) */
 export function scopeModels(displayName, table) {
-    const key = String(displayName ?? '').trim().toLowerCase();
+    const key = String(displayName ?? '')
+        .trim()
+        .toLowerCase();
     const ids = table?.[key];
     return Array.isArray(ids) && ids.length ? [...ids] : null;
 }
 /** A display name as a window id fragment: lower case, one dash between words. */
-const slug = (name) => String(name).trim().toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+const slug = (name) => String(name)
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
 /** Three fields of the credential record, and no fourth. The shape is the enforcement:
  * `refreshToken` is never read, so it cannot be carried into a message, a log or a cache. */
 export function credentialRecord(text) {
@@ -66,19 +71,13 @@ export function credentialRecord(text) {
     const oauth = doc?.claudeAiOauth;
     if (!oauth || typeof oauth !== 'object')
         return null;
-    const accessToken = typeof oauth.accessToken === 'string' && oauth.accessToken.trim()
-        ? oauth.accessToken.trim()
-        : null;
+    const accessToken = typeof oauth.accessToken === 'string' && oauth.accessToken.trim() ? oauth.accessToken.trim() : null;
     if (!accessToken)
         return null;
     // `typeof` first: `Number(null)`, `Number('')` and `Number(false)` are all 0, and an absent
     // expiry would read as a token that expired in 1970.
-    const expiresAt = typeof oauth.expiresAt === 'number' && Number.isFinite(oauth.expiresAt)
-        ? oauth.expiresAt
-        : null;
-    const tier = typeof oauth.rateLimitTier === 'string' && oauth.rateLimitTier.trim()
-        ? oauth.rateLimitTier.trim()
-        : null;
+    const expiresAt = typeof oauth.expiresAt === 'number' && Number.isFinite(oauth.expiresAt) ? oauth.expiresAt : null;
+    const tier = typeof oauth.rateLimitTier === 'string' && oauth.rateLimitTier.trim() ? oauth.rateLimitTier.trim() : null;
     return { accessToken, expiresAt, tier };
 }
 // The usage answer as ADR-005 windows.
@@ -103,9 +102,7 @@ export function usageWindows(usage, scopeTable) {
             scope: null,
         };
         if (row.kind === 'weekly_scoped') {
-            const display = typeof row?.scope?.model?.display_name === 'string'
-                ? row.scope.model.display_name.trim()
-                : '';
+            const display = typeof row?.scope?.model?.display_name === 'string' ? row.scope.model.display_name.trim() : '';
             // A scoped row that does not name its model is not placeable: it would sit as a second
             // `weekly` window covering nothing, and the resolver could not tell which tuples it binds.
             if (!display || !slug(display))
@@ -160,7 +157,10 @@ async function runCapture(bin, argv, ms) {
     if (!r.launched)
         return { error: r.error, timedOut: false };
     return {
-        timedOut: r.timedOut, stdout: r.stdout, status: r.status, signal: r.signal,
+        timedOut: r.timedOut,
+        stdout: r.stdout,
+        status: r.status,
+        signal: r.signal,
     };
 }
 /** The credential record as text, or `null`. Two platforms, two mechanisms, one answer — and
@@ -204,9 +204,7 @@ async function probe({ toolBin: tool, timeoutMs }, inventoryOf, deps) {
     }
     // The version belongs in the verdict on every branch, logged in or not: it is what a person
     // reads first when the adapter starts answering something new after an update.
-    const version = typeof tool.version === 'string' && tool.version.trim()
-        ? { version: tool.version.trim() }
-        : {};
+    const version = typeof tool.version === 'string' && tool.version.trim() ? { version: tool.version.trim() } : {};
     const left = deadline - Date.now();
     if (left <= 0) {
         return verdict('unknown', 'probe_timeout', 'the preflight budget was already spent when this adapter was reached — the auth check was not run', version);
@@ -236,8 +234,8 @@ async function probe({ toolBin: tool, timeoutMs }, inventoryOf, deps) {
     }
     if (authenticated === null) {
         const code = Number.isInteger(answer.status) ? `exit ${answer.status}` : 'no exit code';
-        return verdict('unknown', 'quota_unknown', `the auth check answered nothing this adapter can read (${code}): auth could not be verified, `
-            + 'and the remaining limit is unknown', version);
+        return verdict('unknown', 'quota_unknown', `the auth check answered nothing this adapter can read (${code}): auth could not be verified, ` +
+            'and the remaining limit is unknown', version);
     }
     // `rated` is not filled here on purpose: this adapter knows the harness, not
     // the catalog, and the preflight sets it from the predicate its caller supplies.
@@ -248,7 +246,7 @@ async function probe({ toolBin: tool, timeoutMs }, inventoryOf, deps) {
 }
 /** The second half of the probe: the tier, the windows, and the states they reach. Its own
  * function because the first half answers about the BINARY and this one about the ACCOUNT. */
-async function limitVerdict({ deadline, timeoutMs, deps, carry, listed }) {
+async function limitVerdict({ deadline, timeoutMs, deps, carry, listed, }) {
     const left = () => deadline - Date.now();
     const spent = (what) => verdict('unknown', 'quota_unknown', `authenticated; ${listed}; ${what}, so the remaining limit stays unknown`, carry);
     if (left() <= 0)
@@ -304,8 +302,8 @@ async function limitVerdict({ deadline, timeoutMs, deps, carry, listed }) {
         // cases say different things, and the second names the way out rather than a moment.
         const said = reached.resetAt
             ? `the ${reached.id} limit is spent; a turn is refused until it resets`
-            : `the ${reached.id} limit is spent and the harness named no reset — neither time nor a later `
-                + `probe lifts this mark; clear it with \`${deps.clearHint}\``;
+            : `the ${reached.id} limit is spent and the harness named no reset — neither time nor a later ` +
+                `probe lifts this mark; clear it with \`${deps.clearHint}\``;
         return verdict('exhausted', 'subscription_exhausted', said, { ...done, resetAt: reached.resetAt });
     }
     if (!windows.length) {

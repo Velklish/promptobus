@@ -14,7 +14,7 @@ const DIED = { gone: 'exit' };
 const NO_START = { gone: 'nostart' };
 /** Which of the two a rejected request was. Telling them apart matters: a spent budget and a dead
  * pipe ask a person for different things. The text is read here and never travels. */
-const rejection = (e) => (/^no reply to /.test(String(e?.message ?? '')) ? TIMED_OUT : BROKEN);
+const rejection = (e) => /^no reply to /.test(String(e?.message ?? '')) ? TIMED_OUT : BROKEN;
 /** The limit snapshot inside whatever carried it: the request wraps it in `rateLimits`, the
  * notification carries it flat. */
 export function rateLimitSnapshot(payload) {
@@ -26,7 +26,7 @@ export function rateLimitSnapshot(payload) {
 /** A reset moment as ISO-8601; Codex names it in unix SECONDS on the request and as a string on
  * the notification. Nothing is repaired: a divided millisecond value would be an invented time. */
 export function resetIso(value) {
-    const ms = typeof value === 'number' ? value * 1000 : (typeof value === 'string' ? Date.parse(value) : NaN);
+    const ms = typeof value === 'number' ? value * 1000 : typeof value === 'string' ? Date.parse(value) : NaN;
     return stampAtMs(ms);
 }
 /** The plan this account is on, or `null`. `source` is `probe` — the harness answered — and not
@@ -48,7 +48,8 @@ export function accountCredits(snap) {
 /** How many "full reset" credits the account may spend, or `null`. It sits at the TOP level of the
  * result, not inside `rateLimits`. **The adapter never spends one** (ADR-005). */
 export function resetCreditCount(payload) {
-    const count = payload?.rateLimitResetCredits?.availableCount;
+    const count = payload
+        ?.rateLimitResetCredits?.availableCount;
     return typeof count === 'number' && Number.isInteger(count) && count >= 0 ? { available: count } : null;
 }
 // The subscription windows of a snapshot, normalised.
@@ -61,7 +62,10 @@ export function windowKind(id, lengthSec) {
 }
 export function rateLimitWindows(snap) {
     const out = [];
-    const sources = [['primary', snap?.primary], ['secondary', snap?.secondary]];
+    const sources = [
+        ['primary', snap?.primary],
+        ['secondary', snap?.secondary],
+    ];
     if (!snap?.primary && !snap?.secondary)
         sources[0] = ['primary', snap];
     for (const [id, w] of sources) {
@@ -72,8 +76,11 @@ export function rateLimitWindows(snap) {
             continue;
         const mins = w.windowDurationMins == null ? NaN : Number(w.windowDurationMins);
         const seconds = w.lengthSec == null ? NaN : Number(w.lengthSec);
-        const lengthSec = Number.isFinite(mins) && mins >= 1 ? Math.round(mins * 60)
-            : Number.isFinite(seconds) && seconds >= 1 ? Math.round(seconds) : null;
+        const lengthSec = Number.isFinite(mins) && mins >= 1
+            ? Math.round(mins * 60)
+            : Number.isFinite(seconds) && seconds >= 1
+                ? Math.round(seconds)
+                : null;
         if (lengthSec === null)
             continue;
         out.push({
@@ -211,7 +218,7 @@ export async function probeCodex({ toolBin: bin, timeoutMs }, { tool, env }) {
             return verdict('unavailable', 'not_authenticated', 'the binary is there; this account is not logged into Codex', version);
         }
         else {
-            payload = notified ?? await waitForNotification(rpc, Math.min(limitWaitMs(), left()));
+            payload = notified ?? (await waitForNotification(rpc, Math.min(limitWaitMs(), left())));
             snap = rateLimitSnapshot(payload);
         }
         const listed = await ask('model/list', MODEL_LIST_TIMEOUT_MS, { includeHidden: true });
@@ -222,9 +229,12 @@ export async function probeCodex({ toolBin: bin, timeoutMs }, { tool, env }) {
         // Inventory retains the model/list protocol's string model-id assumption, without validation.
         const models = listed.error
             ? null
-            : listedModels(listed.result).map((m) => (m.hidden ? { model: m.model, hidden: true } : { model: m.model }));
+            : listedModels(listed.result).map((m) => m.hidden ? { model: m.model, hidden: true } : { model: m.model });
         return limitVerdict({
-            snap, payload, models, version,
+            snap,
+            payload,
+            models,
+            version,
         });
     }
     catch (caught) {
@@ -237,7 +247,9 @@ export async function probeCodex({ toolBin: bin, timeoutMs }, { tool, env }) {
         try {
             child.kill('SIGKILL');
         }
-        catch { /* already gone */ }
+        catch {
+            /* already gone */
+        }
         // The kill does not release the pipes, and the verdict is already written — this is about the
         // process: [guides/model-routing.md](../../docs/guides/model-routing.md#killing-a-probes-child-why-three-lines-and-not-one).
         try {
@@ -245,7 +257,9 @@ export async function probeCodex({ toolBin: bin, timeoutMs }, { tool, env }) {
             child.stdin.destroy();
             child.unref();
         }
-        catch { /* already gone */ }
+        catch {
+            /* already gone */
+        }
     }
 }
 /** The second half of the probe: what the account holds, purely from what the lifecycle above
@@ -253,7 +267,10 @@ export async function probeCodex({ toolBin: bin, timeoutMs }, { tool, env }) {
 function limitVerdict({ snap, payload, models, version, }) {
     const inventory = models ? { models } : {};
     if (!snap) {
-        return verdict('unknown', 'quota_unknown', `app-server named no limit window; ${inventoryNote(null, models)}`, { ...version, ...inventory });
+        return verdict('unknown', 'quota_unknown', `app-server named no limit window; ${inventoryNote(null, models)}`, {
+            ...version,
+            ...inventory,
+        });
     }
     // What the account says about itself beside its windows, all of it
     // informational: nothing here is scored, and nothing spends a credit.
@@ -266,9 +283,7 @@ function limitVerdict({ snap, payload, models, version, }) {
         ...(tier ? { tier } : {}),
         ...(credits ? { credits } : {}),
         ...(resetCredits ? { resetCredits } : {}),
-        ...(typeof snap.spendControlReached === 'boolean'
-            ? { spendControlReached: snap.spendControlReached }
-            : {}),
+        ...(typeof snap.spendControlReached === 'boolean' ? { spendControlReached: snap.spendControlReached } : {}),
     };
     const note = creditNote(credits, resetCredits, snap.spendControlReached);
     const windows = rateLimitWindows(snap);
@@ -284,7 +299,8 @@ function limitVerdict({ snap, payload, models, version, }) {
 function waitForNotification(rpc, ms) {
     if (!(ms > 0))
         return Promise.resolve(null);
-    return rpc.waitNotification('account/rateLimits/updated', () => true, ms)
+    return rpc
+        .waitNotification('account/rateLimits/updated', () => true, ms)
         .then((msg) => msg.params ?? null)
         .catch(() => null);
 }

@@ -109,10 +109,10 @@ export declare function historyCountWindow(history: readonly {
 };
 /** The records this task's participants leave behind, in journal order; an unrouted `--model`
  * pick gets one too. Every field is copied BY NAME — a spread would carry `metadata` out. */
-export declare function telemetryRecords(host: PromptobusHost, home: string, meta: TaskV1, { at, snapshot, throughput, }?: TelemetryOptions): CollectedRecord[];
+export declare function telemetryRecords(host: PromptobusHost, home: string, meta: TaskV1, { at, snapshot, throughput }?: TelemetryOptions): CollectedRecord[];
 /** Append this task's records and say how many landed. One write for the whole task, or a `done`
  * interrupted between participants leaves half a run. `mode` is re-set after umask cuts it. */
-export declare function appendTelemetry(host: PromptobusHost, home: string, meta: TaskV1, { at, snapshot, throughput, }?: TelemetryOptions): {
+export declare function appendTelemetry(host: PromptobusHost, home: string, meta: TaskV1, { at, snapshot, throughput }?: TelemetryOptions): {
     file: string;
     written: number;
 };
@@ -126,12 +126,12 @@ export declare function readTelemetry(host: Pick<PromptobusHost, 'routingPaths'>
 /** The one line `models` prints: count and size only; role summary is in `telemetryStats`. */
 export declare function telemetryLine(host: PromptobusHost): string;
 export declare function telemetryStats(host: PromptobusHost): {
-    note?: undefined;
     file: string;
     records: number;
     bytes: number;
     unreadable: boolean;
     summary?: import("../../dist/telemetry.js").TelemetryRunSummary[] | undefined;
+    note?: undefined;
 } | {
     file: string;
     records: null;

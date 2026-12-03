@@ -81,6 +81,7 @@ export interface BbHostIntegration {
 }
 export { leaseRoot } from './lease.js';
 export { assertBbDirectCommand } from './bb-direct-command.js';
+export { digestRegularEvidence, publishCommandEvidence } from './bb-direct-command.js';
 interface BbOwnerScope {
     root: string;
     home: string;
@@ -124,7 +125,7 @@ export declare function recordBbDirectCommand(input: {
     cwd?: string;
     env?: NodeJS.ProcessEnv;
     beforeSpawn?: (start: () => import('node:child_process').ChildProcessWithoutNullStreams) => import('node:child_process').ChildProcessWithoutNullStreams;
-    onReceipt?: (receipt: DirectCommandReceipt) => void;
+    onReceipt?: (receipt: DirectCommandReceipt, publishedSha256: string) => void;
     receiptFields?: Record<string, unknown>;
     spawnPlan?: {
         file: string;

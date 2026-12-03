@@ -6,9 +6,22 @@ const ANNOTATIONS = new Set(['$schema', '$id', 'title', 'description', '$defs', 
 // run rather than a silent pass: a schema that grew one would otherwise lose coverage.
 const KEYWORDS = new Set([
     ...ANNOTATIONS,
-    '$ref', 'type', 'const', 'required', 'properties', 'additionalProperties',
-    'propertyNames', 'items', 'minItems', 'maxItems', 'minLength', 'maxLength',
-    'minimum', 'maximum', 'pattern', 'oneOf',
+    '$ref',
+    'type',
+    'const',
+    'required',
+    'properties',
+    'additionalProperties',
+    'propertyNames',
+    'items',
+    'minItems',
+    'maxItems',
+    'minLength',
+    'maxLength',
+    'minimum',
+    'maximum',
+    'pattern',
+    'oneOf',
 ]);
 // Shapes the reader implements only in their bare form. `$ref` and `oneOf` answer the whole
 // node and drop its siblings; `items` is read as one schema, so the tuple form is not read.
@@ -17,7 +30,10 @@ function unsupportedShapes(node) {
     const out = [];
     for (const word of ['$ref', 'oneOf']) {
         if (Object.hasOwn(node, word) && constraints.length > 1) {
-            out.push(`${word} beside ${constraints.filter((k) => k !== word).sort().join(', ')}`);
+            out.push(`${word} beside ${constraints
+                .filter((k) => k !== word)
+                .sort()
+                .join(', ')}`);
         }
     }
     if (Array.isArray(node.items))
@@ -67,14 +83,22 @@ export function unsupportedKeywords(schema) {
 }
 function typeOk(type, value) {
     switch (type) {
-        case 'object': return isObject(value);
-        case 'array': return Array.isArray(value);
-        case 'string': return typeof value === 'string';
-        case 'integer': return Number.isInteger(value);
-        case 'number': return typeof value === 'number' && Number.isFinite(value);
-        case 'boolean': return typeof value === 'boolean';
-        case 'null': return value === null;
-        default: return true;
+        case 'object':
+            return isObject(value);
+        case 'array':
+            return Array.isArray(value);
+        case 'string':
+            return typeof value === 'string';
+        case 'integer':
+            return Number.isInteger(value);
+        case 'number':
+            return typeof value === 'number' && Number.isFinite(value);
+        case 'boolean':
+            return typeof value === 'boolean';
+        case 'null':
+            return value === null;
+        default:
+            return true;
     }
 }
 function resolve(ref, root) {
@@ -90,16 +114,17 @@ function checkNode(node, value, at, root, errors) {
         return;
     }
     if (Array.isArray(node.oneOf)) {
-        // The branch that came closest is the diagnosis: "matches none of two shapes" alone
-        // leaves the author guessing which one they were aiming at.
+        // Prefer faults from a branch of the right type, then the branch with the fewest faults.
         const tried = node.oneOf.map((branch) => {
             const own = [];
             checkNode(branch, value, at, root, own);
-            return own;
+            const type = (branch.$ref ? resolve(branch.$ref, root) : branch).type;
+            return { errors: own, wrongType: typeof type === 'string' && !typeOk(type, value) };
         });
-        const matched = tried.filter((own) => !own.length).length;
+        const matched = tried.filter(({ errors }) => !errors.length).length;
         if (matched !== 1) {
-            const closest = tried.slice().sort((a, b) => a.length - b.length)[0] ?? [];
+            const closest = tried.sort((a, b) => Number(a.wrongType) - Number(b.wrongType) || a.errors.length - b.errors.length)[0]
+                ?.errors ?? [];
             errors.push({ at, note: `matches ${matched} of ${node.oneOf.length} allowed shapes, expected exactly one` });
             errors.push(...closest);
         }
@@ -181,8 +206,8 @@ function checkObject(node, value, at, root, errors) {
 export function schemaErrors(schema, document) {
     const unknown = unsupportedKeywords(schema);
     if (unknown.length) {
-        throw new Error(`schema ${schema.$id ?? '(unnamed)'} uses what this reader does not implement: `
-            + `${unknown.join('; ')} — the check cannot be given as a verdict`);
+        throw new Error(`schema ${schema.$id ?? '(unnamed)'} uses what this reader does not implement: ` +
+            `${unknown.join('; ')} — the check cannot be given as a verdict`);
     }
     const errors = [];
     checkNode(schema, document, '', schema, errors);

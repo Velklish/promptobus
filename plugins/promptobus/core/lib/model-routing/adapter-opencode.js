@@ -47,8 +47,7 @@ function tokenPart(value) {
 function tokenTotal(tokens) {
     if (!tokens || typeof tokens !== 'object' || Array.isArray(tokens))
         return null;
-    const cache = tokens.cache && typeof tokens.cache === 'object' && !Array.isArray(tokens.cache)
-        ? tokens.cache : null;
+    const cache = tokens.cache && typeof tokens.cache === 'object' && !Array.isArray(tokens.cache) ? tokens.cache : null;
     if (!cache)
         return null;
     const parts = [tokens.input, tokens.output, tokens.reasoning, cache.read, cache.write].map(tokenPart);
@@ -173,9 +172,7 @@ export function opencodeAvailability(deps = {}) {
             const available = (message, extra = {}) => verdict('available', null, message, { ...versionFields, ...extra });
             const plain = `opencode ${label}; auth is checked by the lift`;
             const listed = await captureArgv(capture, tool.bin, MODELS_ARGV, left());
-            const models = listed.timedOut || listed.error || listed.status !== 0
-                ? []
-                : parseModelList(listed.stdout);
+            const models = listed.timedOut || listed.error || listed.status !== 0 ? [] : parseModelList(listed.stdout);
             if (!models.length) {
                 return verdict('unknown', 'probe_failed', `${plain}; the model list was not read`, {
                     ...versionFields,
@@ -189,13 +186,12 @@ export function opencodeAvailability(deps = {}) {
             };
             const session = await captureArgv(capture, tool.bin, OPENCODE_STATS_ARGV.session, left());
             const weekly = await captureArgv(capture, tool.bin, OPENCODE_STATS_ARGV.weekly, left());
-            const sessionUsage = !session.timedOut && !session.error && session.status === 0
-                ? parseStats(session.stdout) : null;
-            const weeklyUsage = !weekly.timedOut && !weekly.error && weekly.status === 0
-                ? parseStats(weekly.stdout) : null;
+            const sessionUsage = !session.timedOut && !session.error && session.status === 0 ? parseStats(session.stdout) : null;
+            const weeklyUsage = !weekly.timedOut && !weekly.error && weekly.status === 0 ? parseStats(weekly.stdout) : null;
             if (!sessionUsage || !weeklyUsage) {
                 return verdict('unknown', 'probe_failed', `${plain}; local-estimate windows were not read`, {
-                    ...versionFields, ...inventory,
+                    ...versionFields,
+                    ...inventory,
                 });
             }
             const monthlyTokens = account?.allowance?.monthlyTokens;

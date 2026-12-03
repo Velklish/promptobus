@@ -13,6 +13,8 @@ export { addressOf, addrDir, approverAddress, brokenNote, claimRoute, dismissedO
 export { ADDRESS_RE, addressList, admitsAddress, APPROVER, defaultFloor, EDITS_TREE, liftWords, packageDenyTools, pipelineAddressNames, READS_DIFF, registryOf, REVIEWER, roleEntry, routedCatalogRoles, SHIPPED_REGISTRY, STEP_KINDS, stemOwner, withoutStep, withSteps, WORKER, WRITES_MAIN_TREE, } from './registry.js';
 // The pipeline declaration: the default, the check a host runs on its source, and the refusal it throws.
 export { acceptsBrief, DEFAULT_PIPELINE, PIPELINE_INVALID, pipelineFinding, pipelineOf, pipelineRefusal, pipelineSteps, pipelineText, pipelineVerdict, readPipeline, STEP_NAME_PATTERN, } from './pipeline.js';
+// Where each piece of a task's work is: the digest and the BB native panel board read the same rule.
+export { currentResult, piecesOf } from './pieces.js';
 // Protocol and store v1 — flat, not a namespace: the `v1` namespace existed because the flat names
 // were taken by the compatibility layer, and with that gone there is no second set here.
 export * from './v1/index.js';
@@ -32,5 +34,5 @@ export * from './driver.js';
 export * from './supervisor.js';
 // Host contract and standalone implementation. A separate `./host` entry
 // point is the same set: a consumer that only needs a host does not pull the store.
-export { HOST_KIND, HostResolveError, homeOfRoot, isPromptobusHost, } from './host.js';
+export { HOST_KIND, HostResolveError, homeOfRoot, isPromptobusHost } from './host.js';
 export { HOST_CONFIG, createStandaloneHost } from './standalone.js';

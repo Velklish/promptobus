@@ -5,14 +5,14 @@ import { accessSync, chmodSync, closeSync, constants, copyFileSync, existsSync, 
 import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { assertSelectedNativeFiles, installSelectedNativeFiles, openSelectedNativeSource, selectedNativeFiles } from './native-participant-context.js';
+import { assertSelectedNativeFiles, installSelectedNativeFiles, openSelectedNativeSource, selectedNativeFiles, } from './native-participant-context.js';
 import { CodexRpc } from './codex-rpc.js';
 import { resolveCommand } from './exec.js';
 import { info, warn } from './util.js';
 import { launchProvenance, provenanceLine } from './provenance.js';
 import { PROMPTOBUS_SERVER } from './contract.js';
-import { canonicalPath, filesDir, foreignSession, participantOf, readTask, sameStoreHome, taskExists, upsertParticipant, wakeAddressOf, withTaskLock, writeJsonAtomic, writeWake } from './store.js';
-import { processIdentity, processState, readPrivate, recordOf, recordVersion, sameRecordVersion, writePrivate } from './service-state.js';
+import { canonicalPath, filesDir, foreignSession, participantOf, readTask, sameStoreHome, taskExists, upsertParticipant, wakeAddressOf, withTaskLock, writeJsonAtomic, writeWake, } from './store.js';
+import { processIdentity, processState, readPrivate, recordOf, recordVersion, sameRecordVersion, writePrivate, } from './service-state.js';
 import { requireNativeTerminal, retainNativeStop, withNativeStopLocks } from './native-lifecycle.js';
 import { PARTICIPANT_ARGV, SESSION_ENV_VAR, pidAlive, dropSession, findSessionByAddress, holderAlive, holderAsk, patchSession, rateLimitNote, rateLimitReached, readSession, readyMs, reapHolder, sessionFile, startHolder, STOP_TIMEOUT_MS, tailLog, waitReady, writeParticipantWake, writeSession, withSessionLaunch, sessionKey, selfStopLogFile, codexMcpName, codexMcpPrefix, bindParticipantHomeRemoval, codexMcpServers, registrySessions, scanSessions, sessionsDir, turnWaitMs, turnIdleMs, turnFailed, holderLockState, managedCodexResumeDeath, retireCodexResumeHolderLock, } from './codex-session.js';
 import { probeCodex } from './model-routing/adapter-codex.js';
@@ -21,7 +21,7 @@ import { GUARD_HOOK_EVENT, GUARD_START_EVENT } from '../dist/hooks.js';
 import { harnessStateHome } from './harness-home.js';
 import { PARENT_SESSION_ENV, WARDEN_ENV_VARS } from './session-env.js';
 import { orderBody as commonOrderBody } from './notification.js';
-import { readRecordAt, revokeFailedManagedLaunch, sayForeignWrite as commonSayForeignWrite, sessionEnvFor } from './driver-common.js';
+import { joinWakeSession, readRecordAt, revokeFailedManagedLaunch, sayForeignWrite as commonSayForeignWrite, sessionEnvFor, } from './driver-common.js';
 import { bindBeforeLaunch } from './liftoff.js';
 import { participantAuthSnapshot } from './codex-participant-auth.js';
 import { judgeHookRecords, trustRule } from './project-hooks.js';
@@ -38,7 +38,7 @@ export const DEFAULT_PERMISSION_MODE = 'workspace-write';
 export const DEFAULT_MODEL = 'gpt-6-astra';
 export const REVIEWER_DENY = ['workspace-write'];
 // Capture labels are provenance, not native admission rules.
-export const PROVEN_CODEX_VERSION = '0.167.2';
+export const PROVEN_CODEX_VERSION = '0.170.0';
 export const MIN_CODEX_VERSION = '0.158.0';
 // An INHERITED `CODEX_HOME` never reaches a participant: the lift sets its own, and an ancestor's
 // value would put the session back in the owner's home. A caller naming one explicitly still wins.
@@ -66,7 +66,10 @@ function systemSkillSnapshot(directory, prefix = '', result = new Map()) {
                 closeSync(source.fd);
             }
             const current = lstatSync(file);
-            if (current.isSymbolicLink() || realpathSync(file) !== file || current.dev !== source.stat.dev || current.ino !== source.stat.ino) {
+            if (current.isSymbolicLink() ||
+                realpathSync(file) !== file ||
+                current.dev !== source.stat.dev ||
+                current.ino !== source.stat.ino) {
                 throw new GateError(`Codex system skill changed while reading: ${file}`);
             }
         }
@@ -74,7 +77,10 @@ function systemSkillSnapshot(directory, prefix = '', result = new Map()) {
             throw new GateError(`Codex system skills require regular files: ${file}`);
     }
     const current = lstatSync(directory);
-    if (current.isSymbolicLink() || realpathSync(directory) !== directory || current.dev !== entry.dev || current.ino !== entry.ino) {
+    if (current.isSymbolicLink() ||
+        realpathSync(directory) !== directory ||
+        current.dev !== entry.dev ||
+        current.ino !== entry.ino) {
         throw new GateError(`Codex system skills directory changed while reading: ${directory}`);
     }
     return result;
@@ -85,14 +91,21 @@ function systemSkillsRuntimeIdentity(bin) {
     const canonical = realpathSync(bin), stat = lstatSync(canonical);
     if (!stat.isFile())
         throw new GateError(`Codex system skills runtime is not a regular file: ${bin}`);
-    return JSON.stringify([canonical, stat.dev, stat.ino, stat.size, stat.mtimeMs,
-        createHash('sha256').update(readFileSync(canonical)).digest('hex')]);
+    return JSON.stringify([
+        canonical,
+        stat.dev,
+        stat.ino,
+        stat.size,
+        stat.mtimeMs,
+        createHash('sha256').update(readFileSync(canonical)).digest('hex'),
+    ]);
 }
 function resolvedCodexExecutable(bin, env, cwd) {
     const candidates = process.platform === 'win32'
         ? [resolveCommand(bin, { env })].filter((file) => file !== null)
-        : bin.includes(path.sep) || path.isAbsolute(bin) ? [bin]
-            : (env.PATH ?? '/usr/bin:/bin').split(path.delimiter).map(directory => path.join(directory || '.', bin));
+        : bin.includes(path.sep) || path.isAbsolute(bin)
+            ? [bin]
+            : (env.PATH ?? '/usr/bin:/bin').split(path.delimiter).map((directory) => path.join(directory || '.', bin));
     for (const candidate of candidates) {
         try {
             const file = realpathSync(path.resolve(cwd, candidate));
@@ -100,7 +113,9 @@ function resolvedCodexExecutable(bin, env, cwd) {
             if (statSync(file).isFile())
                 return file;
         }
-        catch { /* Continue the native executable search. */ }
+        catch {
+            /* Continue the native executable search. */
+        }
     }
     throw new GateError(`Codex launch executable is unavailable: ${bin}`);
 }
@@ -113,15 +128,31 @@ export async function pristineCodexSystemSkills(bin, env = process.env) {
     let reference;
     try {
         const child = spawnProcess(runtime, ['app-server', '--stdio'], {
-            cwd: home, env: { PATH: env.PATH, SystemRoot: env.SystemRoot, WINDIR: env.WINDIR,
-                HOME: home, USERPROFILE: home, CODEX_HOME: home, TMPDIR: home, TEMP: home, TMP: home },
+            cwd: home,
+            env: {
+                PATH: env.PATH,
+                SystemRoot: env.SystemRoot,
+                WINDIR: env.WINDIR,
+                HOME: home,
+                USERPROFILE: home,
+                CODEX_HOME: home,
+                TMPDIR: home,
+                TEMP: home,
+                TMP: home,
+            },
             stdio: ['pipe', 'pipe', 'pipe'],
         });
         let failure, requestId, replies = 0, bytes = 0;
-        child.on('error', error => { failure = error.message; });
+        child.on('error', (error) => {
+            failure = error.message;
+        });
         child.stdin.on('error', () => { });
-        const timer = setTimeout(() => { failure = 'terminal bootstrap deadline exceeded'; child.kill('SIGKILL'); }, 20_000);
-        const rpc = CodexRpc(child, { onLog: (direction, raw) => {
+        const timer = setTimeout(() => {
+            failure = 'terminal bootstrap deadline exceeded';
+            child.kill('SIGKILL');
+        }, 20_000);
+        const rpc = CodexRpc(child, {
+            onLog: (direction, raw) => {
                 const message = raw;
                 if (direction === 'out' && message.method === 'initialize')
                     requestId = message.id;
@@ -129,16 +160,17 @@ export async function pristineCodexSystemSkills(bin, env = process.env) {
                     replies++;
                 if (direction === 'raw')
                     failure = 'invalid bootstrap protocol output';
-            } });
+            },
+        });
         for (const stream of [child.stdout, child.stderr])
-            stream.on('data', chunk => {
+            stream.on('data', (chunk) => {
                 bytes += chunk.length;
                 if (bytes > 2 * 1024 * 1024) {
                     failure = 'bootstrap output exceeds 2 MiB';
                     child.kill('SIGKILL');
                 }
             });
-        const ended = new Promise(resolve => child.once('close', (code, signal) => {
+        const ended = new Promise((resolve) => child.once('close', (code, signal) => {
             if (code !== 0 || signal)
                 failure ??= `exit ${code}, signal ${signal}`;
             clearTimeout(timer);
@@ -146,7 +178,7 @@ export async function pristineCodexSystemSkills(bin, env = process.env) {
             resolve();
         }));
         try {
-            const response = await rpc.request('initialize', { clientInfo: { name: 'promptobus-system-skills', version: '1' } }, 20_000);
+            const response = (await rpc.request('initialize', { clientInfo: { name: 'promptobus-system-skills', version: '1' } }, 20_000));
             child.stdin.end();
             await ended;
             if (failure)
@@ -162,7 +194,7 @@ export async function pristineCodexSystemSkills(bin, env = process.env) {
         }
         reference = systemSkillSnapshot(path.join(home, 'skills', '.system'));
         const marker = reference.get('.codex-system-skills.marker');
-        if (!marker?.length || ![...reference.keys()].some(name => path.basename(name) === 'SKILL.md')) {
+        if (!marker?.length || ![...reference.keys()].some((name) => path.basename(name) === 'SKILL.md')) {
             throw new GateError('Codex system skills bootstrap produced an incomplete reference');
         }
         if (systemSkillsRuntimeIdentity(bin) !== identity)
@@ -176,14 +208,15 @@ export async function pristineCodexSystemSkills(bin, env = process.env) {
     finally {
         rmSync(home, { recursive: true, force: true });
     }
-    return directory => {
+    return (directory) => {
         if (systemSkillsRuntimeIdentity(bin) !== identity)
             throw new GateError('Codex system skills runtime changed after bootstrap');
         const actual = systemSkillSnapshot(directory);
-        if (actual.size !== reference.size || [...reference].some(([name, bytes]) => {
-            const value = actual.get(name);
-            return bytes === null ? value !== null : !Buffer.isBuffer(value) || !bytes.equals(value);
-        }))
+        if (actual.size !== reference.size ||
+            [...reference].some(([name, bytes]) => {
+                const value = actual.get(name);
+                return bytes === null ? value !== null : !Buffer.isBuffer(value) || !bytes.equals(value);
+            }))
             throw new GateError(`Codex system skills refuse foreign paths, types or bytes: ${directory}`);
     };
 }
@@ -191,8 +224,7 @@ export async function pristineCodexSystemSkills(bin, env = process.env) {
 // name is sanitised — [02-host.md](../docs/reference/02-host.md#consumer-identity-inside-a-harness).
 export const codexToolSegment = (s) => String(s ?? '').replace(/[^A-Za-z0-9_]/g, '_');
 const mcpToolName = (server, name, prefix) => `mcp__${codexToolSegment(codexMcpName(server, prefix))}__${codexToolSegment(name)}`;
-const CODEX_SESSIONS_SOURCE = 'participant threads — the registry the host names for `codex`'
-    + ' (`PROMPTOBUS_CODEX_HOME` overrides it)';
+const CODEX_SESSIONS_SOURCE = 'participant threads — the registry the host names for `codex`' + ' (`PROMPTOBUS_CODEX_HOME` overrides it)';
 function sessionsPhrase() {
     try {
         return `participant threads — ${sessionsDir()}`;
@@ -216,14 +248,16 @@ function sessionHomePhrase(id) {
 // The phrases a Codex participant is addressed by, and who else copies them.
 // [reference/05-drivers.md#codex-the-phrases-a-participant-is-addressed-by](../docs/reference/05-drivers.md#codex-the-phrases-a-participant-is-addressed-by)
 export const PHRASES = {
-    get sessions() { return sessionsPhrase(); },
+    get sessions() {
+        return sessionsPhrase();
+    },
     unreadable: 'the mechanism thread registry is unreadable',
     naming: 'the thread id is chosen by app-server itself and printed on lift',
     enter: (id) => `codex resume ${id}`,
-    stop: (id) => `stop the thread through the mechanism's stop of its one participant — `
-        + `Codex has no single-thread kill command, the app-server process holds the session; id ${id}`,
-    logs: (id) => `thread ${id} rollout is written by Codex itself in ${sessionHomePhrase(id)}/sessions`
-        + ' — it carries token usage, but the mechanism refuses it as throughput input because model-active time is absent; that home goes away with the session on done',
+    stop: (id) => `stop the thread through the mechanism's stop of its one participant — ` +
+        `Codex has no single-thread kill command, the app-server process holds the session; id ${id}`,
+    logs: (id) => `thread ${id} rollout is written by Codex itself in ${sessionHomePhrase(id)}/sessions` +
+        ' — it carries token usage, but the mechanism refuses it as throughput input because model-active time is absent; that home goes away with the session on done',
     tool: (server, name, host) => mcpToolName(server, name, codexMcpPrefix(host)),
     ...codexPrompts,
 };
@@ -271,16 +305,24 @@ function judgedProjectHooks(file, guard, projectGuard) {
     try {
         if (!lstatSync(file).isFile())
             return { refused: ['not a regular file'], broken: null };
-        return judgeHookRecords(readFileSync(file, 'utf8'), path.dirname(path.dirname(file)), CODEX, { guard, projectGuard });
+        return judgeHookRecords(readFileSync(file, 'utf8'), path.dirname(path.dirname(file)), CODEX, {
+            guard,
+            projectGuard,
+        });
     }
     catch (error) {
-        return { refused: [`unreadable (${error.code ?? error.message})`], broken: null };
+        return {
+            refused: [`unreadable (${error.code ?? error.message})`],
+            broken: null,
+        };
     }
 }
 /** Refuse foreign hooks, then validate clone-root config with the selected binary at lift. */
 export function refuseForeignProjectLayer(lookupDir, writtenDir, tool = null, guardCommand = null, projectGuardCommand = null) {
     const hooks = foreignProjectFile(lookupDir, writtenDir, 'hooks.json');
-    const judged = hooks ? judgedProjectHooks(hooks, guardCommand, projectGuardCommand) : { refused: [] };
+    const judged = hooks
+        ? judgedProjectHooks(hooks, guardCommand, projectGuardCommand)
+        : { refused: [] };
     if (judged.refused.length)
         throw new GateError(foreignHooksMessage(hooks, judged));
     if (!tool?.bin)
@@ -300,17 +342,21 @@ export function refuseForeignProjectLayer(lookupDir, writtenDir, tool = null, gu
         }
         writeFileSync(path.join(probeHome, 'config.toml'), source, { mode: 0o600 });
         const checked = spawnSync(tool.bin, ['features', 'list'], {
-            cwd: lookupDir, env: { ...process.env, CODEX_HOME: probeHome },
-            encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024,
+            cwd: lookupDir,
+            env: { ...process.env, CODEX_HOME: probeHome },
+            encoding: 'utf8',
+            timeout: 10000,
+            maxBuffer: 1024 * 1024,
         });
         if (checked.status === 0)
             return;
         const output = `${checked.stderr ?? ''}\n${checked.stdout ?? ''}`;
         if (/TOML parse error/.test(output)) {
-            const reason = /config\.toml:\d+:\d+:\s*([^\n]+)/.exec(output)?.[1]
-                ?? /TOML parse error[^\n]*/.exec(output)?.[0] ?? 'TOML parse error';
-            throw new GateError(`Codex cannot parse clone-root project config ${config}: ${reason}. `
-                + 'Fix or move that file before lifting this participant.');
+            const reason = /config\.toml:\d+:\d+:\s*([^\n]+)/.exec(output)?.[1] ??
+                /TOML parse error[^\n]*/.exec(output)?.[0] ??
+                'TOML parse error';
+            throw new GateError(`Codex cannot parse clone-root project config ${config}: ${reason}. ` +
+                'Fix or move that file before lifting this participant.');
         }
         warn(`Codex could not verify clone-root project config ${config} (${checked.error?.message ?? output.trim().split('\n')[0] ?? 'unknown error'}); the lift will let Codex load it`);
     }
@@ -319,18 +365,19 @@ export function refuseForeignProjectLayer(lookupDir, writtenDir, tool = null, gu
     }
 }
 function foreignHooksMessage(file, { refused, broken }) {
-    return `Codex would run ${file} with hook trust bypassed, and it holds records this lift does not trust: `
-        + `${refused.join('; ')}. ${trustRule(path.dirname(path.dirname(file)), CODEX)}`
-        + `${broken ? `; ${broken}` : ''}. `
-        + 'List the commands you trust there, remove or move that file, or lift this participant on another harness.';
+    return (`Codex would run ${file} with hook trust bypassed, and it holds records this lift does not trust: ` +
+        `${refused.join('; ')}. ${trustRule(path.dirname(path.dirname(file)), CODEX)}` +
+        `${broken ? `; ${broken}` : ''}. ` +
+        'List the commands you trust there, remove or move that file, or lift this participant on another harness.');
 }
 const SKILL_FILE = 'SKILL.md';
 const HOMES_DIR = 'promptobus-codex-homes';
 /** The owner's Codex home — the only thing a participant home copies from, and read-only to the
  * mechanism. The durable host override precedes `CODEX_HOME`, else `~/.codex`. */
 export function ownerCodexHome(env = process.env) {
-    return String(env?.PROMPTOBUS_CODEX_OWNER_HOME ?? '').trim()
-        || String(env?.CODEX_HOME ?? '').trim() || path.join(homedir(), CODEX_DIR);
+    return (String(env?.PROMPTOBUS_CODEX_OWNER_HOME ?? '').trim() ||
+        String(env?.CODEX_HOME ?? '').trim() ||
+        path.join(homedir(), CODEX_DIR));
 }
 /** Parent of every participant home. Nothing outside it is ever removed. */
 export function participantHomesRoot() {
@@ -338,14 +385,22 @@ export function participantHomesRoot() {
 }
 // Suffix shape, and why an older name is skipped: 05-drivers § sweepParticipantHomes.
 function registryHomesKey(env) {
-    return `_${createHash('sha1').update(path.resolve(harnessStateHome(CODEX, env))).digest('hex')}`;
+    return `_${createHash('sha1')
+        .update(path.resolve(harnessStateHome(CODEX, env)))
+        .digest('hex')}`;
 }
 /** The home of ONE participant. Deterministic rather than `mkdtemp`, so `--dry-run` can print the
  * path a real lift will use; the hash carries task and address, and the suffix the registry. */
 export function participantCodexHome({ task, address }, env = process.env) {
     const head = `${task ?? ''}-${address ?? ''}`
-        .replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48).toLowerCase();
-    const hash = createHash('sha1').update(`${task ?? ''}\0${address ?? ''}`).digest('hex').slice(0, 12);
+        .replace(/[^A-Za-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 48)
+        .toLowerCase();
+    const hash = createHash('sha1')
+        .update(`${task ?? ''}\0${address ?? ''}`)
+        .digest('hex')
+        .slice(0, 12);
     const leaf = head ? `${head}-${hash}` : hash;
     return path.join(participantHomesRoot(), `${leaf}${registryHomesKey(env)}`);
 }
@@ -382,12 +437,15 @@ function tomlTable(header, entry) {
 const APPS_OFF = '[features]\napps = false';
 /** `config.toml` of a participant home. There is no trust COMMAND on codex-cli 0.156.1, and the
  * `[projects]` key is the project's REALPATH — the unresolved spelling is not recognised. */
-export function codexHomeConfig({ servers = {}, trusted = [], hooksEnabled = true, rawToolReceipts = false } = {}) {
+export function codexHomeConfig({ servers = {}, trusted = [], untrusted = [], hooksEnabled = true, rawToolReceipts = false, } = {}) {
     const blocks = [
         `${APPS_OFF}${hooksEnabled ? '' : '\nhooks = false'}`,
         ...(rawToolReceipts ? ['[features.code_mode]\ndirect_only_tool_namespaces = ["functions"]'] : []),
         ...Object.entries(servers).map(([name, entry]) => tomlTable(['mcp_servers', name], entry)),
-        ...trusted.map((dir) => `${tomlHeader('projects', dir)}\ntrust_level = "trusted"`),
+        ...trusted
+            .filter((dir) => !untrusted.includes(dir))
+            .map((dir) => `${tomlHeader('projects', dir)}\ntrust_level = "trusted"`),
+        ...untrusted.map((dir) => `${tomlHeader('projects', dir)}\ntrust_level = "untrusted"`),
     ];
     return `${blocks.join('\n\n')}\n`;
 }
@@ -499,7 +557,7 @@ function mainCheckout(cwd) {
         const mainSt = lstatSync(mainDot);
         if (mainSt.isSymbolicLink())
             return null;
-        const mainGit = mainSt.isDirectory() ? mainDot : (mainSt.isFile() ? readGitdirTarget(mainDot) : null);
+        const mainGit = mainSt.isDirectory() ? mainDot : mainSt.isFile() ? readGitdirTarget(mainDot) : null;
         if (!mainGit || realpathSync(mainGit) !== realpathSync(common))
             return null;
     }
@@ -558,8 +616,8 @@ function ownDirectory(dir) {
         throw new GateError(`Codex participant home ${dir} cannot be read (${error.code ?? error.message}) — the lift does not write through it`);
     }
     if (!stat.isDirectory()) {
-        throw new GateError(`Codex participant home ${dir} is not a directory (${stat.isSymbolicLink() ? 'symbolic link' : 'other file type'})`
-            + ' — the lift refuses rather than write through it; remove it yourself if it is yours');
+        throw new GateError(`Codex participant home ${dir} is not a directory (${stat.isSymbolicLink() ? 'symbolic link' : 'other file type'})` +
+            ' — the lift refuses rather than write through it; remove it yourself if it is yours');
     }
     const uid = typeof process.getuid === 'function' ? process.getuid() : null;
     if (uid !== null && stat.uid !== uid) {
@@ -568,7 +626,7 @@ function ownDirectory(dir) {
 }
 /** Build the home. Not a wipe: a repeat spawn writes over the config of a home whose app-server may
  * still hold a thread. A missing `auth.json` is reported, not refused — an API key travels anyway. */
-export function makeParticipantHome({ dir, config = '', env = process.env, ownerHome = ownerCodexHome(env) }) {
+export function makeParticipantHome({ dir, config = '', env = process.env, ownerHome = ownerCodexHome(env), }) {
     const abs = path.resolve(String(dir));
     const key = registryHomesKey(env);
     if (path.dirname(abs) !== participantHomesRoot() || !path.basename(abs).endsWith(key)) {
@@ -641,9 +699,9 @@ export function sweepParticipantHomes(env = process.env) {
         if (!scan.complete)
             throw new GateError(`Codex registry observation is incomplete: ${scan.issues.join('; ')}`);
         const records = scan.records;
-        if (records.some(r => typeof r.codexHome !== 'string' || !path.isAbsolute(r.codexHome)))
+        if (records.some((r) => typeof r.codexHome !== 'string' || !path.isAbsolute(r.codexHome)))
             throw new GateError('a Codex registry record has no valid absolute participant home');
-        live = new Set(records.map(r => canonicalPath(r.codexHome)));
+        live = new Set(records.map((r) => canonicalPath(r.codexHome)));
     }
     catch (error) {
         warn(`Codex participant-home sweep retained every home: registry observation is incomplete (${error.message})`);
@@ -662,8 +720,11 @@ export function sweepParticipantHomes(env = process.env) {
     return swept;
 }
 function validReservationLookup(input) {
-    return !!input && typeof input.ref === 'string' && !!input.ref && typeof input.registryHome === 'string'
-        && path.isAbsolute(input.registryHome);
+    return (!!input &&
+        typeof input.ref === 'string' &&
+        !!input.ref &&
+        typeof input.registryHome === 'string' &&
+        path.isAbsolute(input.registryHome));
 }
 function reservationState(input) {
     try {
@@ -673,37 +734,56 @@ function reservationState(input) {
         const scan = scanSessions(env), lock = holderLockState(ref, env);
         if (!scan.complete || lock === 'unknown')
             return 'unknown';
-        const record = scan.records.find(r => r.ref === ref);
+        const record = scan.records.find((r) => r.ref === ref);
         if (lock === 'alive' || pidAlive(record?.holderPid) || pidAlive(record?.appPid))
             return 'alive';
         if (!record)
             return 'dead';
-        const settled = Number.isSafeInteger(record.holderPid) && Number(record.holderPid) > 0
-            && Number.isSafeInteger(record.appPid) && Number(record.appPid) > 0;
-        return (!record.threadId && !settled) || !['starting', 'alive', 'dead', 'idle', 'busy'].includes(String(record.state)) ? 'unknown' : 'dead';
+        const settled = Number.isSafeInteger(record.holderPid) &&
+            Number(record.holderPid) > 0 &&
+            Number.isSafeInteger(record.appPid) &&
+            Number(record.appPid) > 0;
+        return (!record.threadId && !settled) ||
+            !['starting', 'alive', 'dead', 'idle', 'busy'].includes(String(record.state))
+            ? 'unknown'
+            : 'dead';
     }
     catch {
         return 'unknown';
     }
 }
 function retireUnstarted(input) {
-    if (!validReservationLookup(input) || !path.isAbsolute(input.home) || !input.task || !input.address || !input.launchId
-        || !Number.isSafeInteger(input.owner?.pid) || input.owner.pid <= 0 || typeof input.owner.birth !== 'string')
+    if (!validReservationLookup(input) ||
+        !path.isAbsolute(input.home) ||
+        !input.task ||
+        !input.address ||
+        !input.launchId ||
+        !Number.isSafeInteger(input.owner?.pid) ||
+        input.owner.pid <= 0 ||
+        typeof input.owner.birth !== 'string')
         return false;
     const env = { PROMPTOBUS_CODEX_HOME: input.registryHome };
     return withSessionLaunch(input.ref, env, () => {
         const scan = scanSessions(env);
         if (!scan.complete || holderLockState(input.ref, env) !== 'dead' || processState(input.owner) !== 'dead')
             return false;
-        const record = scan.records.find(r => r.ref === input.ref);
-        if (!record || !sameStoreHome(record.home, input.home) || record.task !== input.task || record.address !== input.address
-            || record.launchId !== input.launchId || record.launcherPid !== input.owner.pid
-            || record.launcherProcess?.pid !== input.owner.pid || record.launcherProcess.birth !== input.owner.birth
-            || record.threadId || record.holderPid || record.appPid || record.nativeCreationPending || record.state !== 'starting')
+        const record = scan.records.find((r) => r.ref === input.ref);
+        if (!record ||
+            !sameStoreHome(record.home, input.home) ||
+            record.task !== input.task ||
+            record.address !== input.address ||
+            record.launchId !== input.launchId ||
+            record.launcherPid !== input.owner.pid ||
+            record.launcherProcess?.pid !== input.owner.pid ||
+            record.launcherProcess.birth !== input.owner.birth ||
+            record.threadId ||
+            record.holderPid ||
+            record.appPid ||
+            record.nativeCreationPending ||
+            record.state !== 'starting')
             return false;
         const version = recordVersion(sessionFile(input.ref, env));
-        if (JSON.stringify(readSession(input.ref, env)) !== JSON.stringify(record)
-            || !sameRecordVersion(version))
+        if (JSON.stringify(readSession(input.ref, env)) !== JSON.stringify(record) || !sameRecordVersion(version))
             return false;
         dropSession(input.ref, env);
         return true;
@@ -727,7 +807,7 @@ export function sweepParticipant(participant, taskId, env = process.env) {
     const ref = participant?.sessionRef ?? null;
     let named = null;
     try {
-        named = ref ? readSession(ref, env)?.codexHome ?? null : null;
+        named = ref ? (readSession(ref, env)?.codexHome ?? null) : null;
     }
     catch {
         named = null;
@@ -813,8 +893,11 @@ function mcpConfig({ servers }, ref, denyTools = [], env = process.env) {
     for (const rule of denyTools ?? []) {
         if (!rule || typeof rule !== 'object')
             continue;
-        if (typeof rule.server !== 'string' || typeof rule.tool !== 'string'
-            || !rule.server || !rule.tool || rule.server === PROMPTOBUS_SERVER)
+        if (typeof rule.server !== 'string' ||
+            typeof rule.tool !== 'string' ||
+            !rule.server ||
+            !rule.tool ||
+            rule.server === PROMPTOBUS_SERVER)
             continue;
         const tools = disabled.get(rule.server) ?? [];
         if (!tools.includes(rule.tool))
@@ -866,8 +949,11 @@ function checkSessionDirectory(env) {
     const directory = sessionsDir(env), entry = lstatSync(directory, { throwIfNoEntry: false });
     if (!entry)
         return;
-    if (!entry.isDirectory() || entry.isSymbolicLink() || realpathSync(directory) !== directory
-        || (process.getuid && entry.uid !== process.getuid()) || (entry.mode & 0o077) !== 0) {
+    if (!entry.isDirectory() ||
+        entry.isSymbolicLink() ||
+        realpathSync(directory) !== directory ||
+        (process.getuid && entry.uid !== process.getuid()) ||
+        (entry.mode & 0o077) !== 0) {
         throw new GateError(`Codex session registry requires an owned private directory (mode 0700) without symbolic links: ${directory}`);
     }
 }
@@ -876,17 +962,16 @@ function prepare({ mcp, prompt, model, effort = null, permissionMode = null, add
     checkSessionDirectory(env);
     const privateHome = ['teamlead', 'reporter', 'orchestrator'].includes(role);
     const readOnly = role === REVIEWER || role === 'reporter' || permissionMode === 'read-only';
-    const sandbox = privateHome && permissionMode === 'full-access'
-        ? 'danger-full-access' : readOnly ? 'read-only' : 'workspace-write';
+    const sandbox = privateHome && permissionMode === 'full-access' ? 'danger-full-access' : readOnly ? 'read-only' : 'workspace-write';
     const cfg = mcpConfig(mcp, ref, denyTools, env);
     if (role === 'reporter' && cfg.mcpServers[PROMPTOBUS_SERVER]) {
         cfg.mcpServers[PROMPTOBUS_SERVER] = {
-            ...cfg.mcpServers[PROMPTOBUS_SERVER], disabled_tools: ['promptobus_send'],
+            ...cfg.mcpServers[PROMPTOBUS_SERVER],
+            disabled_tools: ['promptobus_send'],
         };
     }
     const home = participantCodexHome({ task, address }, env);
-    const rootSessionRecord = privateHome && rootTask && rootAddress
-        ? path.join(canonicalPath(home), 'teamlead-root-session.json') : null;
+    const rootSessionRecord = privateHome && rootTask && rootAddress ? path.join(canonicalPath(home), 'teamlead-root-session.json') : null;
     if (rootSessionRecord && cfg.mcpServers[PROMPTOBUS_SERVER]) {
         const bus = cfg.mcpServers[PROMPTOBUS_SERVER];
         cfg.mcpServers[CODEX_TEAMLEAD_ROOT_SERVER] = {
@@ -911,13 +996,14 @@ function prepare({ mcp, prompt, model, effort = null, permissionMode = null, add
         const gitEnv = { ...env };
         for (const key of ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE'])
             delete gitEnv[key];
-        const metadata = spawnSync('git', [
-            '-C', cwd, 'rev-parse', '--path-format=absolute', '--absolute-git-dir', '--git-common-dir',
-        ], { encoding: 'utf8', env: gitEnv, timeout: 5000, maxBuffer: 65536 });
+        const metadata = spawnSync('git', ['-C', cwd, 'rev-parse', '--path-format=absolute', '--absolute-git-dir', '--git-common-dir'], { encoding: 'utf8', env: gitEnv, timeout: 5000, maxBuffer: 65536 });
         if (metadata.status !== 0) {
             throw new GateError(`cannot resolve Git metadata for ${cwd}: ${metadata.error?.message ?? metadata.stderr.trim()}`);
         }
-        for (const dir of metadata.stdout.trim().split(/\r?\n/).map((entry) => realpathSync(entry))) {
+        for (const dir of metadata.stdout
+            .trim()
+            .split(/\r?\n/)
+            .map((entry) => realpathSync(entry))) {
             if (!dirs.includes(dir))
                 dirs.push(dir);
         }
@@ -926,40 +1012,62 @@ function prepare({ mcp, prompt, model, effort = null, permissionMode = null, add
     const dest = privateHome
         ? path.join(realpathSync(tmpdir()), HOMES_DIR, path.basename(home), 'skills')
         : path.join(fileRoot, CODEX_SKILLS_REL);
-    const selectedFiles = selectedContext ? selectedNativeFiles(selectedContext, dest, privateHome ? '.system' : undefined) : [];
+    const selectedFiles = selectedContext
+        ? selectedNativeFiles(selectedContext, dest, privateHome ? '.system' : undefined)
+        : [];
     if (isolated) {
         const busHome = cfg.mcpServers[PROMPTOBUS_SERVER]?.env?.PROMPTOBUS_HOME;
-        const indexPath = !selectedContext && skillsRoot && existsSync(skillsRoot) ? path.join(realpathSync(skillsRoot), '.agents', 'skills-index.md') : null;
-        const skillsIndex = indexPath && existsSync(indexPath) && realpathSync(indexPath) === indexPath
-            && statSync(indexPath).isFile() ? indexPath : null;
-        const canonicalFiles = selectedContext ? [...readFiles, ...selectedContext.resources.map(resource => resource.path),
-            ...selectedFiles.filter(file => file.copyFileFrom).map(file => file.path)] : (skillsIndex ? [skillsIndex] : []);
-        const readRoots = [...new Set([cwd, ...readFiles, ...readSkillDirs, ...(selectedContext ? selectedContext.resources.map(resource => resource.path) : personalReviewSkillDirs()),
-                ...(selectedContext ? selectedContext.skills.map(skill => skill.root) : []),
-                ...(selectedContext ? selectedContext.skills.map(skill => path.join(dest, skill.name)) : []),
+        const indexPath = !selectedContext && skillsRoot && existsSync(skillsRoot)
+            ? path.join(realpathSync(skillsRoot), '.agents', 'skills-index.md')
+            : null;
+        const skillsIndex = indexPath && existsSync(indexPath) && realpathSync(indexPath) === indexPath && statSync(indexPath).isFile()
+            ? indexPath
+            : null;
+        const canonicalFiles = selectedContext
+            ? [
+                ...readFiles,
+                ...selectedContext.resources.map((resource) => resource.path),
+                ...selectedFiles.filter((file) => file.copyFileFrom).map((file) => file.path),
+            ]
+            : skillsIndex
+                ? [skillsIndex]
+                : [];
+        const readRoots = [
+            ...new Set([
+                cwd,
+                ...readFiles,
+                ...readSkillDirs,
+                ...(selectedContext ? selectedContext.resources.map((resource) => resource.path) : personalReviewSkillDirs()),
+                ...(selectedContext ? selectedContext.skills.map((skill) => skill.root) : []),
+                ...(selectedContext ? selectedContext.skills.map((skill) => path.join(dest, skill.name)) : []),
                 ...canonicalFiles,
                 ...(skillsIndex ? [skillsIndex] : []),
                 ...(src ? [src, dest] : []),
                 ...(busHome && task ? [filesDir(busHome, task)] : []),
-            ].filter(Boolean))];
+            ].filter(Boolean)),
+        ];
         serviceFiles = { roots: readRoots, canonicalFiles };
         cfg.mcpServers.reviewer_files = {
             command: process.execPath,
             args: [path.join(path.dirname(fileURLToPath(import.meta.url)), 'reviewer-files.js')],
-            env: { PROMPTOBUS_REVIEW_READ_ROOTS: JSON.stringify(readRoots),
-                PROMPTOBUS_REVIEW_CANONICAL_FILES: JSON.stringify(canonicalFiles) },
+            env: {
+                PROMPTOBUS_REVIEW_READ_ROOTS: JSON.stringify(readRoots),
+                PROMPTOBUS_REVIEW_CANONICAL_FILES: JSON.stringify(canonicalFiles),
+            },
         };
     }
-    const files = privateHome ? [] : [
-        { path: path.join(fileRoot, CODEX_DIR, '.gitignore'), text: '*\n', secret: false },
-    ];
+    const files = privateHome
+        ? []
+        : [{ path: path.join(fileRoot, CODEX_DIR, '.gitignore'), text: '*\n', secret: false }];
     if (!privateHome)
         refuseForeignProjectLayer(sessionDir, fileRoot, null, guardCommand, projectGuardCommand);
     // A linked worktree's own hooks file is not read by Codex, and a tracked one must stay clean.
     const homeHooks = guardCommand && !privateHome && linkedWorktree(fileRoot) ? hooksDocument(guardCommand) : null;
     if (guardCommand && !privateHome && !homeHooks)
         files.push({
-            path: path.join(fileRoot, CODEX_HOOKS_REL), text: hooksDocument(guardCommand), secret: false,
+            path: path.join(fileRoot, CODEX_HOOKS_REL),
+            text: hooksDocument(guardCommand),
+            secret: false,
         });
     if (src && !privateHome)
         files.push({ path: dest, copyFrom: src, text: '', secret: false });
@@ -970,8 +1078,13 @@ function prepare({ mcp, prompt, model, effort = null, permissionMode = null, add
         sessionRecord: ref ? sessionFile(ref, env) : null,
         rootSessionRecord,
         ...(serviceFiles ? { serviceFiles } : {}),
-        ...(rootSessionRecord ? { serviceScopes: [{ server: CODEX_TEAMLEAD_ROOT_SERVER,
-                    task: rootTask, address: rootAddress, record: rootSessionRecord }] } : {}),
+        ...(rootSessionRecord
+            ? {
+                serviceScopes: [
+                    { server: CODEX_TEAMLEAD_ROOT_SERVER, task: rootTask, address: rootAddress, record: rootSessionRecord },
+                ],
+            }
+            : {}),
         argv: PARTICIPANT_ARGV,
         prompt,
         dryRunCommand: CODEX_DRY_RUN_COMMAND,
@@ -985,7 +1098,9 @@ function prepare({ mcp, prompt, model, effort = null, permissionMode = null, add
         },
         cwd: sessionDir,
         files,
-        skillsNote: selectedContext ? `${selectedContext.skills.length} selected skills → ${dest}` : skillsNoteOf({ src, dest, count: src ? skillsCount(src) : 0 }),
+        skillsNote: selectedContext
+            ? `${selectedContext.skills.length} selected skills → ${dest}`
+            : skillsNoteOf({ src, dest, count: src ? skillsCount(src) : 0 }),
         codexHome: home,
         privateHomeSkills: privateHome ? src : null,
         ...(privateHome && selectedContext ? { privateHomeFiles: selectedFiles } : {}),
@@ -993,24 +1108,30 @@ function prepare({ mcp, prompt, model, effort = null, permissionMode = null, add
         homeHooks,
         bindBeforeFirstTurn: privateHome,
         trustProject: !privateHome,
+        ...(mcp.isolateProject && root ? { untrustedMcpRoot: trustPath(root) } : {}),
         // Printed right after the dropped-variable line, and it has to be: that line alone reads as
         // "the session will use ~/.codex", the exact opposite of what happens.
-        envNote: `Codex home: ${home} — CODEX_HOME is dropped from the parent and set to this;`
-            + " built at lift with an auth.json snapshot (0600, subscription refresh token removed) and the mechanism MCP set,"
-            + ' removed with the session',
+        envNote: `Codex home: ${home} — CODEX_HOME is dropped from the parent and set to this;` +
+            ' built at lift with an auth.json snapshot (0600, subscription refresh token removed) and the mechanism MCP set,' +
+            ' removed with the session',
     };
 }
 function replaceMcpServers(plan, servers) {
     const former = plan.mcpConfig;
     const { reviewer_files: previousFiles, ...kept } = former.mcpServers;
-    const owned = Object.fromEntries(Object.entries(servers).map(([name, server]) => [name, {
-            ...(former.mcpServers[name]?.disabled_tools ? { disabled_tools: former.mcpServers[name].disabled_tools } : {}), ...server,
-        }]));
+    const owned = Object.fromEntries(Object.entries(servers).map(([name, server]) => [
+        name,
+        {
+            ...(former.mcpServers[name]?.disabled_tools ? { disabled_tools: former.mcpServers[name].disabled_tools } : {}),
+            ...server,
+        },
+    ]));
     replaceLaunchMcpConfig(plan, { ...former, mcpServers: { ...kept, ...owned } });
 }
 const filteredSessionEnv = sessionEnvFor(SESSION_ENV_DROP);
 const sessionEnv = (base = process.env, extra = {}) => filteredSessionEnv(base, {
-    PROMPTOBUS_CODEX_OWNER_HOME: ownerCodexHome(base), ...extra,
+    PROMPTOBUS_CODEX_OWNER_HOME: ownerCodexHome(base),
+    ...extra,
 });
 function optionRefusal() {
     return null;
@@ -1022,14 +1143,27 @@ function shadowedUserServers() {
 }
 const sayForeignWrite = commonSayForeignWrite;
 export { sayForeignWrite };
-export function registerWake(home, task, addr, env = process.env, session = null) {
+export function registerWake(home, task, addr, env = process.env, session = null, origin) {
     try {
         const file = String(env?.[SESSION_ENV_VAR] ?? '').trim();
-        const record = (file ? readRecordAt(file) : null)
-            ?? findSessionByAddress(home, task, addr, env);
-        if (!record?.rpcSocket)
+        if (origin === 'join' && file && !path.isAbsolute(file))
+            return false;
+        const selected = file ? readRecordAt(file) : null;
+        if (origin === 'join' && file && !selected)
+            return false;
+        const record = selected ?? findSessionByAddress(home, task, addr, env);
+        if (!record)
             return null;
-        const id = session ?? record.threadId;
+        const at = wakeAddressOf(home, task, addr);
+        const id = origin === 'join'
+            ? joinWakeSession(home, { task, address: addr }, at, session, record, record.threadId, file)
+            : (session ?? record.threadId);
+        if (origin === 'join' && !id)
+            return false;
+        if (!record.rpcSocket)
+            return null;
+        if (origin === 'join' && typeof record.rpcSocket !== 'string')
+            return false;
         if (id) {
             const held = foreignSession(home, task, addr, id);
             if (held) {
@@ -1037,7 +1171,6 @@ export function registerWake(home, task, addr, env = process.env, session = null
                 return false;
             }
         }
-        const at = wakeAddressOf(home, task, addr);
         return writeWake(home, at.task, at.address, {
             socket: `${record.rpcSocket}#${Number(record.turns) || 0}`,
             token: null,
@@ -1045,13 +1178,17 @@ export function registerWake(home, task, addr, env = process.env, session = null
         });
     }
     catch {
-        return null;
+        return origin === 'join' ? false : null;
     }
 }
 export function checkWake(env = process.env) {
     const file = String(env?.[SESSION_ENV_VAR] ?? '').trim();
     if (!file)
-        return { endpoint: null, ok: false, error: `${SESSION_ENV_VAR} is empty — this session is not a Codex participant` };
+        return {
+            endpoint: null,
+            ok: false,
+            error: `${SESSION_ENV_VAR} is empty — this session is not a Codex participant`,
+        };
     const record = readRecordAt(file);
     if (!record)
         return { endpoint: file, ok: false, error: 'no session record at this path' };
@@ -1116,7 +1253,10 @@ export async function activate(target, notification) {
         return { ok: false, error: err.message };
     }
     if (rateLimitReached(st.rateLimits)) {
-        return { ok: false, error: `Codex account limit: ${rateLimitNote(st.rateLimits) ?? 'window exhausted'} — a new turn is not started` };
+        return {
+            ok: false,
+            error: `Codex account limit: ${rateLimitNote(st.rateLimits) ?? 'window exhausted'} — a new turn is not started`,
+        };
     }
     const text = orderBody(notification.task, notification.address, notification.unread, notification.messages ?? [], record.mcpPrefix);
     try {
@@ -1260,8 +1400,7 @@ function inspect(ref) {
         if (lastAge != null && lastAge > idleMs) {
             const silentSec = Math.round(lastAge / 1000);
             const idleSec = Math.round(idleMs / 1000);
-            const why = `the turn has been silent for ${silentSec} s (threshold ${idleSec} s)`
-                + (last ? `, last event ${last}` : '');
+            const why = `the turn has been silent for ${silentSec} s (threshold ${idleSec} s)` + (last ? `, last event ${last}` : '');
             return {
                 state: 'alive',
                 busy: true,
@@ -1270,9 +1409,7 @@ function inspect(ref) {
                 note: extra || `silent ${silentSec} s`,
             };
         }
-        const agePart = last && lastAge != null
-            ? ` · last event ${last} ${Math.round(lastAge / 1000)} s ago`
-            : '';
+        const agePart = last && lastAge != null ? ` · last event ${last} ${Math.round(lastAge / 1000)} s ago` : '';
         return { state: 'alive', busy: true, stall: null, id, note: extra || `the turn is running${agePart}` };
     }
     if (turnFailed(record.lastTurn?.status)) {
@@ -1291,9 +1428,9 @@ function inspect(ref) {
         busy: false,
         stall: record.lastUnknownApproval
             ? { kind: 'unknown-approval', reason: unknown }
-            : (rateLimitReached(record.rateLimits)
+            : rateLimitReached(record.rateLimits)
                 ? { kind: 'limit', reason: limit }
-                : { kind: 'unknown', reason: 'the turn ended' }),
+                : { kind: 'unknown', reason: 'the turn ended' },
         id,
         note: extra || (record.nameSet === false ? 'thread name did not apply (unobserved outcome)' : 'the thread is idle'),
     };
@@ -1303,60 +1440,67 @@ export function stallRoute({ kind, address, repoAbs, task: _task, reviewCommand,
     const review = reviewCommand;
     const done = doneCommand;
     const status = statusCommand;
-    const relift = () => (address?.startsWith(`${REVIEWER}:`)
+    const relift = () => address?.startsWith(`${REVIEWER}:`)
         ? `lift the reviewer again: ${review}`
-        : (address?.startsWith(`${APPROVER}:`)
+        : address?.startsWith(`${APPROVER}:`)
             ? `lift the approver again: ${review}`
-            : `lift the worker again with the same spawn --harness codex — it will sit in its own worktree`));
+            : `lift the worker again with the same spawn --harness codex — it will sit in its own worktree`;
     if (kind === 'gone') {
-        return `no session record in the registry — nobody to wake. The mechanism dropped it (${done}). `
-            + `Work delivered — a normal end; not delivered — ${relift()}`;
+        return (`no session record in the registry — nobody to wake. The mechanism dropped it (${done}). ` +
+            `Work delivered — a normal end; not delivered — ${relift()}`);
     }
     if (kind === 'stale') {
-        return `no app-server holder: the process died or the machine was rebooted. `
-            + `The thread on disk is intact, but the mechanism does not resume it by itself. ${relift()}`;
+        return (`no app-server holder: the process died or the machine was rebooted. ` +
+            `The thread on disk is intact, but the mechanism does not resume it by itself. ${relift()}`);
     }
     if (kind === 'limit' && resetAhead(reset)) {
         const probe = reset.at === null ? ` and probes it every ${KNOCK_RETRY_SEC} s, since that time does not parse` : '';
-        return `no human is needed for the limit to lift: the warden holds its knocks until the time named here${probe}. `
-            + `If the run cannot wait that long, ${relift()}`;
+        return (`no human is needed for the limit to lift: the warden holds its knocks until the time named here${probe}. ` +
+            `If the run cannot wait that long, ${relift()}`);
     }
     if (kind === 'limit') {
-        return 'no human is needed: the Codex account limit will reset itself, the mechanism does not start a new turn. '
-            + `The reset is named in ${status}`;
+        return ('no human is needed: the Codex account limit will reset itself, the mechanism does not start a new turn. ' +
+            `The reset is named in ${status}`);
     }
     if (kind === 'unknown-approval') {
-        return 'the turn stalled on an unknown approval request type — the driver denied it and recorded this in status. '
-            + `See the warden journal. ${id ? PHRASES.enter(id) : relift()}`;
+        return ('the turn stalled on an unknown approval request type — the driver denied it and recorded this in status. ' +
+            `See the warden journal. ${id ? PHRASES.enter(id) : relift()}`);
     }
     if (kind === 'watchdog') {
-        return 'the turn is silent past the activity budget — lastEventAt did not move. The session is still alive. '
-            + `Look in: ${id ? PHRASES.enter(id) : relift()}. A later wake still queues.`;
+        return ('the turn is silent past the activity budget — lastEventAt did not move. The session is still alive. ' +
+            `Look in: ${id ? PHRASES.enter(id) : relift()}. A later wake still queues.`);
     }
     if (kind === 'pending-request') {
-        return 'a server-to-client request is still pending: the holder JSON-RPC reply is not serverRequest/resolved. '
-            + `See ${status}. ${id ? PHRASES.enter(id) : relift()}`;
+        return ('a server-to-client request is still pending: the holder JSON-RPC reply is not serverRequest/resolved. ' +
+            `See ${status}. ${id ? PHRASES.enter(id) : relift()}`);
     }
     if (kind === 'failed') {
-        return 'the last turn ended failed — the thread is still up and a later turn may succeed. '
-            + `Holder log: ${id ? PHRASES.enter(id) : relift()}`;
+        return ('the last turn ended failed — the thread is still up and a later turn may succeed. ' +
+            `Holder log: ${id ? PHRASES.enter(id) : relift()}`);
     }
     if (kind === 'wake-taken') {
-        return 'the session is alive, only the channel is deaf: the contact point will return on the next end of turn. '
-            + `Until then deliver the message yourself — ${where}${id ? PHRASES.enter(id) : relift()}`;
+        return ('the session is alive, only the channel is deaf: the contact point will return on the next end of turn. ' +
+            `Until then deliver the message yourself — ${where}${id ? PHRASES.enter(id) : relift()}`);
     }
-    return `the turn ended, the session waits for a message — the warden will wake it. `
-        + `Look in yourself: ${id ? PHRASES.enter(id) : relift()}`;
+    return (`the turn ended, the session waits for a message — the warden will wake it. ` +
+        `Look in yourself: ${id ? PHRASES.enter(id) : relift()}`);
 }
-function resumeState(ref, { home, cwd, task, address, threadId, launcherPid, env = process.env }) {
+function resumeState(ref, { home, cwd, task, address, threadId, launcherPid, env = process.env, }) {
     const record = readSession(ref, env);
     const expectedHome = participantCodexHome({ task, address }, env);
-    if (!record || record.ref !== ref || record.threadId !== threadId || record.task !== task
-        || record.address !== address || record.role !== 'orchestrator'
-        || !record.home || !record.cwd || !record.codexHome
-        || canonicalPath(record.home) !== canonicalPath(home)
-        || canonicalPath(record.cwd) !== canonicalPath(cwd)
-        || !existsSync(record.codexHome) || canonicalPath(record.codexHome) !== canonicalPath(expectedHome)) {
+    if (!record ||
+        record.ref !== ref ||
+        record.threadId !== threadId ||
+        record.task !== task ||
+        record.address !== address ||
+        record.role !== 'orchestrator' ||
+        !record.home ||
+        !record.cwd ||
+        !record.codexHome ||
+        canonicalPath(record.home) !== canonicalPath(home) ||
+        canonicalPath(record.cwd) !== canonicalPath(cwd) ||
+        !existsSync(record.codexHome) ||
+        canonicalPath(record.codexHome) !== canonicalPath(expectedHome)) {
         throw new GateError(`task ${task} has no matching active managed Codex root owner to resume`);
     }
     if (pidAlive(launcherPid)) {
@@ -1370,8 +1514,7 @@ async function spawn(input, { tool, ref, role, cwd, env, host, home: runtimeHome
     // The registry pairs this driver with the launch plan its own prepare returned.
     const plan = input;
     const workdir = plan.cwd ?? cwd;
-    const needsSystemReference = plan.privateHomeFiles?.some(file => file.preserveDirectory
-        && lstatSync(path.join(file.path, '.system'), { throwIfNoEntry: false }));
+    const needsSystemReference = plan.privateHomeFiles?.some((file) => file.preserveDirectory && lstatSync(path.join(file.path, '.system'), { throwIfNoEntry: false }));
     if (needsSystemReference)
         tool = { ...tool, bin: resolvedCodexExecutable(tool.bin, env ?? process.env, workdir) };
     const runtimeIdentity = needsSystemReference ? systemSkillsRuntimeIdentity(tool.bin) : null;
@@ -1388,8 +1531,7 @@ async function spawn(input, { tool, ref, role, cwd, env, host, home: runtimeHome
     const who = (liftWords(registry, role) ?? liftWords(registry, WORKER)).acc;
     // The working directory is taken from the plan, not the caller's cwd: for a reviewer that is its
     // own sandbox. Both are on disk by this point, and app-server is handed the path as the thread cwd.
-    const sandbox = plan.settings?.sandbox
-        ?? (role === REVIEWER ? 'read-only' : 'workspace-write');
+    const sandbox = plan.settings?.sandbox ?? (role === REVIEWER ? 'read-only' : 'workspace-write');
     const prompt = plan.prompt;
     // Homes left by earlier participants whose record is gone. The lift is one of the two
     // moments a Codex home is provably orphaned and someone is here to notice.
@@ -1400,13 +1542,27 @@ async function spawn(input, { tool, ref, role, cwd, env, host, home: runtimeHome
     const previous = plan.resumeThreadId ? readSession(ref, env) : null;
     const launchId = plan.service?.launchId ?? plan.launchId ?? randomUUID();
     const resume = plan.managedResume;
-    if (resume && (!previous || resume.version.file !== sessionFile(ref, env) || !sameRecordVersion(resume.version)
-        || resume.ref !== ref || resume.home !== runtimeHome || resume.task !== runtimeTask || resume.address !== runtimeAddress
-        || previous.ref !== resume.ref || previous.home !== resume.home || previous.task !== resume.task || previous.address !== resume.address
-        || previous.launchId !== resume.previousLaunchId || previous.threadId !== resume.nativeId || plan.resumeThreadId !== resume.nativeId
-        || !previous.codexHome || realpathSync(previous.codexHome) !== resume.nativeStore
-        || !previous.cwd || canonicalPath(previous.cwd) !== resume.cwd || canonicalPath(workdir) !== resume.cwd
-        || (resume.previous && processState(resume.previous.process) !== 'dead'))) {
+    if (resume &&
+        (!previous ||
+            resume.version.file !== sessionFile(ref, env) ||
+            !sameRecordVersion(resume.version) ||
+            resume.ref !== ref ||
+            resume.home !== runtimeHome ||
+            resume.task !== runtimeTask ||
+            resume.address !== runtimeAddress ||
+            previous.ref !== resume.ref ||
+            previous.home !== resume.home ||
+            previous.task !== resume.task ||
+            previous.address !== resume.address ||
+            previous.launchId !== resume.previousLaunchId ||
+            previous.threadId !== resume.nativeId ||
+            plan.resumeThreadId !== resume.nativeId ||
+            !previous.codexHome ||
+            realpathSync(previous.codexHome) !== resume.nativeStore ||
+            !previous.cwd ||
+            canonicalPath(previous.cwd) !== resume.cwd ||
+            canonicalPath(workdir) !== resume.cwd ||
+            (resume.previous && processState(resume.previous.process) !== 'dead'))) {
         throw new GateError('Managed Codex resume changed its approved previous generation or old process is not confirmed dead');
     }
     if (resume)
@@ -1416,25 +1572,35 @@ async function spawn(input, { tool, ref, role, cwd, env, host, home: runtimeHome
     const discardLaunch = (undo) => {
         const discard = () => withSessionLaunch(ref, env, () => {
             const version = recordVersion(sessionFile(ref, env)), current = readSession(ref, env);
-            if (!current || current.launchId !== launchId || current.ref !== ref || current.home !== runtimeHome
-                || current.task !== runtimeTask || current.address !== runtimeAddress || !sameRecordVersion(version)) {
+            if (!current ||
+                current.launchId !== launchId ||
+                current.ref !== ref ||
+                current.home !== runtimeHome ||
+                current.task !== runtimeTask ||
+                current.address !== runtimeAddress ||
+                !sameRecordVersion(version)) {
                 throw new GateError(`Codex launch ${ref} changed ownership before retirement; replacement retained`);
             }
             if (holderAlive(ref, env) || pidAlive(current.appPid))
                 throw new GateError(`Codex launch ${ref} still has a live native process; reservation retained`);
             if (resume) {
                 const owner = participantOf(readTask(runtimeHome, runtimeTask), runtimeAddress);
-                if (owner?.harness !== 'codex' || owner.mode !== 'managed' || owner.sessionRef !== ref
-                    || owner.metadata.owner !== resume.nativeId || owner.metadata.sessionId !== resume.nativeId
-                    || owner.metadata.sessionRecord !== resume.version.file || owner.metadata.launcherPid !== resume.launcherPid
-                    || ![launchId, resume.previousLaunchId].includes(String(owner.metadata.nativeLaunchId))
-                    || !sameRecordVersion(version))
+                if (owner?.harness !== 'codex' ||
+                    owner.mode !== 'managed' ||
+                    owner.sessionRef !== ref ||
+                    owner.metadata.owner !== resume.nativeId ||
+                    owner.metadata.sessionId !== resume.nativeId ||
+                    owner.metadata.sessionRecord !== resume.version.file ||
+                    owner.metadata.launcherPid !== resume.launcherPid ||
+                    ![launchId, resume.previousLaunchId].includes(String(owner.metadata.nativeLaunchId)) ||
+                    !sameRecordVersion(version))
                     throw new GateError(`Codex launch ${ref} changed its root owner before rollback; replacement retained`);
                 undo?.();
                 writeSession(previous, env);
                 if (owner.metadata.nativeLaunchId === launchId)
                     upsertParticipant(runtimeHome, runtimeTask, {
-                        ...owner, metadata: { ...owner.metadata, nativeLaunchId: resume.previousLaunchId },
+                        ...owner,
+                        metadata: { ...owner.metadata, nativeLaunchId: resume.previousLaunchId },
                     });
             }
             else {
@@ -1461,11 +1627,27 @@ async function spawn(input, { tool, ref, role, cwd, env, host, home: runtimeHome
         ref,
         launchId,
         ...(plan.service ? { nativeAdmissionSchema: 1 } : {}),
-        ...(resume ? { nativeAdmissionTransition: { kind: 'managed-root-resume', record: resume.version.file,
-                previousLaunchId: resume.previousLaunchId, previous: resume.previous,
-                previousRecord: { version: resume.version.version, ref, home: resume.home, task: resume.task, address: resume.address,
-                    nativeId: resume.nativeId, nativeStore: resume.nativeStore, cwd: resume.cwd },
-                launcherReservation: { previous: resume.previousLauncherPid, current: resume.launcherPid } } } : {}),
+        ...(resume
+            ? {
+                nativeAdmissionTransition: {
+                    kind: 'managed-root-resume',
+                    record: resume.version.file,
+                    previousLaunchId: resume.previousLaunchId,
+                    previous: resume.previous,
+                    previousRecord: {
+                        version: resume.version.version,
+                        ref,
+                        home: resume.home,
+                        task: resume.task,
+                        address: resume.address,
+                        nativeId: resume.nativeId,
+                        nativeStore: resume.nativeStore,
+                        cwd: resume.cwd,
+                    },
+                    launcherReservation: { previous: resume.previousLauncherPid, current: resume.launcherPid },
+                },
+            }
+            : {}),
         launcherPid: process.pid,
         launcherProcess: processIdentity(process.pid),
         cwd: workdir,
@@ -1503,7 +1685,12 @@ async function spawn(input, { tool, ref, role, cwd, env, host, home: runtimeHome
         // which is handed this file and has no host to ask. One value, two readers.
         mcpPrefix: codexMcpPrefix(host),
         prompt,
-        ...(role === 'orchestrator' ? { initialPrompt: previous?.initialPrompt ?? previous?.prompt ?? prompt, initialAssignmentInjected: previous?.initialAssignmentInjected === true } : {}),
+        ...(role === 'orchestrator'
+            ? {
+                initialPrompt: previous?.initialPrompt ?? previous?.prompt ?? prompt,
+                initialAssignmentInjected: previous?.initialAssignmentInjected === true,
+            }
+            : {}),
         name: ref,
         home: runtimeHome,
         task: runtimeTask,
@@ -1517,11 +1704,16 @@ async function spawn(input, { tool, ref, role, cwd, env, host, home: runtimeHome
         if (resume) {
             managedCodexResumeDeath(ref, previous, env);
             const owner = participantOf(readTask(runtimeHome, runtimeTask), runtimeAddress);
-            if (!sameRecordVersion(resume.version) || owner?.harness !== 'codex' || owner.mode !== 'managed'
-                || owner.sessionRef !== ref || owner.metadata.owner !== resume.nativeId || owner.metadata.sessionId !== resume.nativeId
-                || resume.launcherPid !== process.pid || owner.metadata.launcherPid !== resume.launcherPid
-                || owner.metadata.sessionRecord !== resume.version.file
-                || (resume.previous && processState(resume.previous.process) !== 'dead')) {
+            if (!sameRecordVersion(resume.version) ||
+                owner?.harness !== 'codex' ||
+                owner.mode !== 'managed' ||
+                owner.sessionRef !== ref ||
+                owner.metadata.owner !== resume.nativeId ||
+                owner.metadata.sessionId !== resume.nativeId ||
+                resume.launcherPid !== process.pid ||
+                owner.metadata.launcherPid !== resume.launcherPid ||
+                owner.metadata.sessionRecord !== resume.version.file ||
+                (resume.previous && processState(resume.previous.process) !== 'dead')) {
                 throw new GateError('Managed Codex resume no longer owns its approved record and current root participant');
             }
             retireCodexResumeHolderLock(ref, previous, env);
@@ -1535,36 +1727,69 @@ async function spawn(input, { tool, ref, role, cwd, env, host, home: runtimeHome
     plan.liveSeat?.staged(sessionFile(ref, env), launchId);
     if (plan.service)
         plan.sessionRecord = sessionFile(ref, env);
-    for (const scope of plan.service ? plan.serviceScopes ?? [] : [])
+    for (const scope of plan.service ? (plan.serviceScopes ?? []) : [])
         writeJsonAtomic(scope.record, {
-            ref, launchId, home: runtimeHome, task: scope.task, address: scope.address, threadId: null,
+            ref,
+            launchId,
+            home: runtimeHome,
+            task: scope.task,
+            address: scope.address,
+            threadId: null,
         }, { mode: 0o600 });
     const publishScopeProvenance = () => {
-        for (const scope of plan.service ? plan.serviceScopes ?? [] : [])
+        for (const scope of plan.service ? (plan.serviceScopes ?? []) : [])
             withTaskLock(runtimeHome, scope.task, () => withSessionLaunch(ref, env, () => {
                 const source = recordVersion(sessionFile(ref, env)), primary = readPrivate(source.file);
                 const version = recordVersion(scope.record), sidecar = readPrivate(scope.record);
                 const participant = participantOf(readTask(runtimeHome, scope.task), scope.address);
-                if (!primary || primary.launchId !== launchId || primary.ref !== ref || primary.home !== runtimeHome
-                    || primary.task !== runtimeTask || primary.address !== runtimeAddress || !primary.threadId
-                    || !primary.nativeAdmission || !primary.nativeAdmissionEvidence || primary.nativeAdmission.nativeId !== primary.threadId
-                    || primary.nativeAdmission.nativeStore !== primary.codexHome || processState(primary.nativeAdmission.process) !== 'alive'
-                    || primary.nativeAdmissionEvidence.nativeId !== primary.threadId || primary.nativeAdmissionEvidence.nativeStore !== primary.nativeAdmission.nativeStore
-                    || primary.nativeAdmissionEvidence.process.pid !== primary.nativeAdmission.process.pid
-                    || primary.nativeAdmissionEvidence.process.birth !== primary.nativeAdmission.process.birth
-                    || !recordOf(sidecar) || sidecar.ref !== ref || sidecar.launchId !== launchId || sidecar.home !== runtimeHome
-                    || sidecar.task !== scope.task || sidecar.address !== scope.address
-                    || participant?.sessionRef !== ref || participant.metadata.sessionRecord !== scope.record
-                    || participant.metadata.sessionId !== primary.threadId
-                    || !sameRecordVersion(source) || !sameRecordVersion(version))
+                if (!primary ||
+                    primary.launchId !== launchId ||
+                    primary.ref !== ref ||
+                    primary.home !== runtimeHome ||
+                    primary.task !== runtimeTask ||
+                    primary.address !== runtimeAddress ||
+                    !primary.threadId ||
+                    !primary.nativeAdmission ||
+                    !primary.nativeAdmissionEvidence ||
+                    primary.nativeAdmission.nativeId !== primary.threadId ||
+                    primary.nativeAdmission.nativeStore !== primary.codexHome ||
+                    processState(primary.nativeAdmission.process) !== 'alive' ||
+                    primary.nativeAdmissionEvidence.nativeId !== primary.threadId ||
+                    primary.nativeAdmissionEvidence.nativeStore !== primary.nativeAdmission.nativeStore ||
+                    primary.nativeAdmissionEvidence.process.pid !== primary.nativeAdmission.process.pid ||
+                    primary.nativeAdmissionEvidence.process.birth !== primary.nativeAdmission.process.birth ||
+                    !recordOf(sidecar) ||
+                    sidecar.ref !== ref ||
+                    sidecar.launchId !== launchId ||
+                    sidecar.home !== runtimeHome ||
+                    sidecar.task !== scope.task ||
+                    sidecar.address !== scope.address ||
+                    participant?.sessionRef !== ref ||
+                    participant.metadata.sessionRecord !== scope.record ||
+                    participant.metadata.sessionId !== primary.threadId ||
+                    !sameRecordVersion(source) ||
+                    !sameRecordVersion(version))
                     throw new GateError('Codex alias provenance no longer owns its exact source and sidecar');
-                writePrivate(scope.record, { ...sidecar, threadId: primary.threadId, codexHome: primary.codexHome,
-                    rolloutPath: primary.rolloutPath ?? null, appPid: primary.appPid, appProcess: primary.appProcess,
-                    holderPid: primary.holderPid, holderProcess: primary.holderProcess,
+                writePrivate(scope.record, {
+                    ...sidecar,
+                    threadId: primary.threadId,
+                    codexHome: primary.codexHome,
+                    rolloutPath: primary.rolloutPath ?? null,
+                    appPid: primary.appPid,
+                    appProcess: primary.appProcess,
+                    holderPid: primary.holderPid,
+                    holderProcess: primary.holderProcess,
                     nativeAdmissionSchema: primary.nativeAdmissionSchema,
-                    nativeAdmission: primary.nativeAdmission, nativeAdmissionEvidence: primary.nativeAdmissionEvidence,
+                    nativeAdmission: primary.nativeAdmission,
+                    nativeAdmissionEvidence: primary.nativeAdmissionEvidence,
                     nativeAdmissionUnknown: primary.nativeAdmissionUnknown,
-                    nativeAdmissionSource: { record: source.file, version: source.version, launchId, nativeId: primary.threadId } });
+                    nativeAdmissionSource: {
+                        record: source.file,
+                        version: source.version,
+                        launchId,
+                        nativeId: primary.threadId,
+                    },
+                });
             }));
     };
     // The home is built AFTER the record, which is the only thing that names it for whatever removes
@@ -1578,6 +1803,7 @@ async function spawn(input, { tool, ref, role, cwd, env, host, home: runtimeHome
             config: codexHomeConfig({
                 servers: mcp.servers,
                 trusted: plan.trustProject === false ? [] : [trustPath(workdir)],
+                untrusted: plan.untrustedMcpRoot ? [plan.untrustedMcpRoot] : [],
                 hooksEnabled: plan.trustProject !== false,
                 rawToolReceipts: (env ?? process.env).PROMPTOBUS_CODEX_RAW_TOOL_RECEIPTS === '1',
             }),
@@ -1588,8 +1814,8 @@ async function spawn(input, { tool, ref, role, cwd, env, host, home: runtimeHome
         return revokeFailedManagedLaunch(plan, error, discardLaunch);
     }
     if (!built.auth) {
-        warn(`no auth.json in ${authOwnerHome} — the participant home carries no copy of the owner's credentials; `
-            + 'Codex will lift only if the account is driven by an API key in the environment');
+        warn(`no auth.json in ${authOwnerHome} — the participant home carries no copy of the owner's credentials; ` +
+            'Codex will lift only if the account is driven by an API key in the environment');
     }
     try {
         if (role === REVIEWER && runtimeHome && runtimeTask)
@@ -1602,7 +1828,11 @@ async function spawn(input, { tool, ref, role, cwd, env, host, home: runtimeHome
     catch (error) {
         return revokeFailedManagedLaunch(plan, error, discardLaunch);
     }
-    const undo = bindBeforeLaunch(runtimeHome, runtimeTask, runtimeAddress, plan.prelaunchBinding, { harness: 'codex', sessionRef: ref, metadata: { nativeLaunchId: launchId } });
+    const undo = bindBeforeLaunch(runtimeHome, runtimeTask, runtimeAddress, plan.prelaunchBinding, {
+        harness: 'codex',
+        sessionRef: ref,
+        metadata: { nativeLaunchId: launchId },
+    });
     let holder;
     try {
         await plan.service?.beforeStart(sessionFile(ref, env));
@@ -1651,8 +1881,8 @@ async function spawn(input, { tool, ref, role, cwd, env, host, home: runtimeHome
     const lifted = binding?.ok === false ? binding : await waitReady(ref, env, readyMs(env));
     if (!lifted.ok) {
         const log = lifted.log || tailLog(ref, env);
-        return revokeFailedManagedLaunch(plan, new GateError(`${tool.bin}: Codex thread did not lift (${lifted.error}) — nothing to lift ${who} with.`
-            + `${launchFailNote}${deadNote}${log ? `\n${log}` : ''}`), async () => {
+        return revokeFailedManagedLaunch(plan, new GateError(`${tool.bin}: Codex thread did not lift (${lifted.error}) — nothing to lift ${who} with.` +
+            `${launchFailNote}${deadNote}${log ? `\n${log}` : ''}`), async () => {
             if (ownsLaunch()) {
                 await reapHolder(ref, env);
                 if (previous || !plan.retainFailedSession || !boundToBus)
@@ -1677,11 +1907,10 @@ function saidLiftoff({ output, seen: receipt }) {
     const seen = receipt;
     if (output)
         info(output);
-    info(`Codex home: ${seen?.codexHome ?? 'unnamed on the record'} — the mechanism MCP set only, the owner's auth copied in, `
-        + 'removed on done; the owner ~/.codex is not written');
+    info(`Codex home: ${seen?.codexHome ?? 'unnamed on the record'} — the mechanism MCP set only, the owner's auth copied in, ` +
+        'removed on done; the owner ~/.codex is not written');
     info('personal ~/.agents/skills remain visible; only copies colliding with loaded canonical names are disabled in this thread');
-    info('each bus tool call costs a turn of the Codex auto-reviewer (~3.4 s and ~19 thousand input tokens)');
-    if (['teamlead', 'reporter', 'orchestrator'].includes(seen?.role))
+    if (seen?.role && ['teamlead', 'reporter', 'orchestrator'].includes(seen.role))
         info('Codex project hooks are disabled for this install-root role; the holder drives turns and wake');
     else
         info('hook trust for this thread is bypass_hook_trust on thread/start; a linked worktree also has that hooks file in its Codex home');
@@ -1695,10 +1924,18 @@ export function retireConfirmedCodex(ref, launchId, threadId, deadline) {
         if (Date.now() >= deadline)
             throw new Error('Stop deadline elapsed before record retirement');
         const current = readSession(ref);
-        if (!current || current.launchId !== launchId || current.threadId !== threadId || !current.stopConfirmed
-            || current.ref !== record.ref || current.home !== record.home || current.task !== record.task || current.address !== record.address
-            || current.holderPid !== record.holderPid || current.appPid !== record.appPid
-            || holderAlive(ref) || pidAlive(current.appPid))
+        if (!current ||
+            current.launchId !== launchId ||
+            current.threadId !== threadId ||
+            !current.stopConfirmed ||
+            current.ref !== record.ref ||
+            current.home !== record.home ||
+            current.task !== record.task ||
+            current.address !== record.address ||
+            current.holderPid !== record.holderPid ||
+            current.appPid !== record.appPid ||
+            holderAlive(ref) ||
+            pidAlive(current.appPid))
             return false;
         receiptFile = path.join(harnessStateHome(CODEX), 'receipts', sessionKey(ref), sessionKey(launchId) + '.jsonl');
         if (current.commandReceiptFile !== receiptFile)
@@ -1730,11 +1967,17 @@ async function stop(ref, { timeoutMs = STOP_TIMEOUT_MS, deferSelf = false } = {}
         };
     }
     const id = record.threadId ?? ref;
-    const unresolved = (note) => ({ ok: false, attempted: true, stopped: false,
-        note: `thread ${id}: ${note}; record/home retained; command receipts ${record.commandReceiptFile ?? 'not established'}` });
+    const unresolved = (note) => ({
+        ok: false,
+        attempted: true,
+        stopped: false,
+        note: `thread ${id}: ${note}; record/home retained; command receipts ${record.commandReceiptFile ?? 'not established'}`,
+    });
     if (!Number.isFinite(timeoutMs) || timeoutMs < 0)
         return unresolved('invalid Stop timeout; no shutdown issued');
-    const deadline = Date.now() + Math.min(STOP_TIMEOUT_MS, timeoutMs);
+    const budgetMs = Math.min(STOP_TIMEOUT_MS, timeoutMs);
+    const deadline = Date.now() + budgetMs;
+    const holderDeadline = deadline - Math.min(250, Math.floor(budgetMs / 5));
     if (!record.launchId)
         return unresolved('launch identity is missing; no shutdown issued');
     if (Date.now() >= deadline)
@@ -1745,8 +1988,13 @@ async function stop(ref, { timeoutMs = STOP_TIMEOUT_MS, deferSelf = false } = {}
             return unresolved('Self-Stop requester does not match a live owned native thread');
         let finalizer;
         try {
-            finalizer = spawnProcess(process.execPath, [fileURLToPath(new URL('./codex-retire.js', import.meta.url)),
-                ref, record.launchId, requesterThreadId, String(deadline + STOP_TIMEOUT_MS)], { env: process.env, detached: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+            finalizer = spawnProcess(process.execPath, [
+                fileURLToPath(new URL('./codex-retire.js', import.meta.url)),
+                ref,
+                record.launchId,
+                requesterThreadId,
+                String(deadline + STOP_TIMEOUT_MS),
+            ], { env: process.env, detached: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
             const child = finalizer;
             await new Promise((resolve, reject) => {
                 const timer = setTimeout(() => finish(new Error('self-Stop finalizer readiness timed out')), Math.max(1, deadline - Date.now()));
@@ -1761,8 +2009,11 @@ async function stop(ref, { timeoutMs = STOP_TIMEOUT_MS, deferSelf = false } = {}
                         resolve();
                 };
                 const onMessage = (message) => {
-                    if (!recordOf(message) || message.ready !== true || message.ref !== ref || message.launchId !== record.launchId
-                        || message.threadId !== requesterThreadId)
+                    if (!recordOf(message) ||
+                        message.ready !== true ||
+                        message.ref !== ref ||
+                        message.launchId !== record.launchId ||
+                        message.threadId !== requesterThreadId)
                         return finish(new Error('self-Stop finalizer returned invalid readiness'));
                     finish();
                 };
@@ -1787,10 +2038,15 @@ async function stop(ref, { timeoutMs = STOP_TIMEOUT_MS, deferSelf = false } = {}
             return unresolved(`self-Stop finalizer could not start: ${error.message}`);
         }
         try {
-            const answer = await holderAsk(ref, 'shutdown', { launchId: record.launchId, deadlineAt: deadline, deferSelf: true, requesterThreadId }, process.env, Math.max(1, deadline - Date.now()));
+            const answer = await holderAsk(ref, 'shutdown', { launchId: record.launchId, deadlineAt: holderDeadline, deferSelf: true, requesterThreadId }, process.env, Math.max(1, deadline - Date.now()));
             if (!answer.ok || !answer.deferred || answer.stopped || answer.launchId !== record.launchId)
                 return unresolved(answer.note ?? 'holder did not accept deferred Stop');
-            return { ok: true, stopped: false, deferred: true, note: `thread ${id}: Stop accepted; confirmation pending; finalizer log ${selfStopLogFile(ref, record.launchId)}` };
+            return {
+                ok: true,
+                stopped: false,
+                deferred: true,
+                note: `thread ${id}: Stop accepted; confirmation pending; finalizer log ${selfStopLogFile(ref, record.launchId)}`,
+            };
         }
         catch (error) {
             return unresolved(`deferred shutdown outcome unresolved: ${error.message}`);
@@ -1801,7 +2057,7 @@ async function stop(ref, { timeoutMs = STOP_TIMEOUT_MS, deferSelf = false } = {}
         try {
             if (Date.now() >= deadline)
                 return unresolved('Stop deadline elapsed before shutdown');
-            answer = await holderAsk(ref, 'shutdown', { launchId: record.launchId, deadlineAt: deadline }, process.env, Math.max(1, deadline - Date.now()));
+            answer = await holderAsk(ref, 'shutdown', { launchId: record.launchId, deadlineAt: holderDeadline }, process.env, Math.max(1, deadline - Date.now()));
         }
         catch (error) {
             return unresolved(`shutdown outcome unresolved: ${error.message}`);
@@ -1810,7 +2066,7 @@ async function stop(ref, { timeoutMs = STOP_TIMEOUT_MS, deferSelf = false } = {}
             return unresolved(answer.note ?? 'holder did not confirm terminal command accounting');
     }
     while (holderAlive(ref) && Date.now() < deadline)
-        await new Promise(resolve => setTimeout(resolve, 20));
+        await new Promise((resolve) => setTimeout(resolve, 20));
     if (holderAlive(ref))
         return unresolved('holder exit was not confirmed before the Stop deadline');
     let receiptFile;
@@ -1877,16 +2133,15 @@ export const codexDriver = {
     replaceMcpServers,
     resumeState,
     prepareRootLaunch: ({ home, task, env }) => {
-        const retained = registrySessions(env).filter(record => sameStoreHome(record.home, home) && record.task === task
-            && record.address === 'orchestrator');
+        const retained = registrySessions(env).filter((record) => sameStoreHome(record.home, home) && record.task === task && record.address === 'orchestrator');
         retained.sort((a, b) => a.ref.localeCompare(b.ref));
         const cleanup = (index = 0) => {
             if (index < retained.length)
                 return withSessionLaunch(retained[index].ref, env, () => cleanup(index + 1));
-            const current = retained.map(record => ({ before: record, now: readSession(record.ref, env) }))
+            const current = retained
+                .map((record) => ({ before: record, now: readSession(record.ref, env) }))
                 .filter((pair) => Boolean(pair.now));
-            const live = current.find(({ before, now }) => now.launchId !== before.launchId
-                || holderAlive(now.ref, env) || pidAlive(now.appPid));
+            const live = current.find(({ before, now }) => now.launchId !== before.launchId || holderAlive(now.ref, env) || pidAlive(now.appPid));
             if (live)
                 throw new GateError(`task ${task} retains a live unbound Codex root ${live.now.ref}; no session files were touched`);
             for (const { now } of current)

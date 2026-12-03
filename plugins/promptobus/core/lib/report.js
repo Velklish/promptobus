@@ -1,7 +1,7 @@
 import { finalizeManagedServiceLaunch, revokeFailedManagedLaunch } from './service-launch.js';
 import { renderReporterInstructions } from './prompts/roles.js';
 import path from 'node:path';
-import { assertNativeContextDriver, contextRules, nativeContextMetadata, nativeContextPrompt, prepareNativeContext } from './native-participant-context.js';
+import { assertNativeContextDriver, contextRules, nativeContextMetadata, nativeContextPrompt, prepareNativeContext, } from './native-participant-context.js';
 import { randomUUID } from 'node:crypto';
 import { GateError, registryOf, REVIEWER, ROUTING_FIELD } from '../dist/index.js';
 import { persistNativeParticipant, releaseNativeReservation, reserveNativeParticipant } from './native-lifecycle.js';
@@ -21,15 +21,18 @@ import { launchProvenance, provenanceLine } from './provenance.js';
 import { ensureWarden, handOverContactPoints } from './warden.js';
 export { reportQuestion } from './report-channel.js';
 const REPORTER = 'reporter';
-const CURSOR_REFUSAL = 'A Cursor reporter at the install root is refused: '
-    + 'ADR-024 found that Cursor reads the project layer from the selected cwd, '
-    + 'where placing it would mutate the shared tree.';
+const explicitReporterHarnesses = ['claude', 'codex'];
+const explicitHarnessChoices = `Explicit --harness choices: ${explicitReporterHarnesses.join(', ')}.`;
+const CURSOR_REFUSAL = 'A Cursor reporter at the install root is refused: ' +
+    'ADR-024 found that Cursor reads the project layer from the selected cwd, ' +
+    'where placing it would mutate the shared tree.';
 function requireFreeReporter(former, sessions, driver, task) {
     if (!former)
         return;
     const pid = former.metadata?.launchPid;
-    const unlaunched = typeof former.metadata?.nativeLaunchId === 'string' && former.metadata.nativeLaunchId
-        && former.metadata.nativeUnlaunched === former.metadata.nativeLaunchId;
+    const unlaunched = typeof former.metadata?.nativeLaunchId === 'string' &&
+        former.metadata.nativeLaunchId &&
+        former.metadata.nativeUnlaunched === former.metadata.nativeLaunchId;
     if (former.metadata?.pending && !unlaunched && pidAlive(pid)) {
         throw new GateError(`reporter launch of task ${task} is already in progress (pid ${pid}); retry after it finishes`);
     }
@@ -41,14 +44,22 @@ function requireFreeReporter(former, sessions, driver, task) {
 }
 function reporterPrompt(plan) {
     const bus = (name) => toolName(plan.driver, PROMPTOBUS_SERVER, name, plan.host);
-    return renderReporterInstructions({ task: plan.task, root: plan.root, rules: plan.rules, bindings: {
-            tools: Object.fromEntries(['promptobus_send', 'promptobus_task', 'promptobus_digest', 'promptobus_status', 'promptobus_ask'].map(name => [name, bus(name)])),
+    return renderReporterInstructions({
+        task: plan.task,
+        root: plan.root,
+        rules: plan.rules,
+        bindings: {
+            tools: Object.fromEntries(['promptobus_send', 'promptobus_task', 'promptobus_digest', 'promptobus_status', 'promptobus_ask'].map((name) => [name, bus(name)])),
             contacts: contactsSection(plan.contacts, bus('promptobus_task')),
             journalSources: `The root task journal and its child journals under ${plan.home}/tasks are your sources.`,
-            digestView: 'the same root-tree page as digest --json', journalBody: 'a journal message file',
+            digestView: 'the same root-tree page as digest --json',
+            journalBody: 'a journal message file',
             answerChannel: plan.driver.id === 'codex' ? 'through the report question channel on this same thread' : 'in this window',
-            fileBoundary: plan.driver.id === 'codex' ? 'File writes, builds and tests are forbidden. Read journal files with read-only shell commands.' : 'Bash and file writes are denied.',
-        } });
+            fileBoundary: plan.driver.id === 'codex'
+                ? 'File writes, builds and tests are forbidden. Read journal files with read-only shell commands.'
+                : 'Bash and file writes are denied.',
+        },
+    });
 }
 export async function planReport(rootOrHost, opts = {}) {
     const host = hostOf(rootOrHost);
@@ -61,13 +72,17 @@ export async function planReport(rootOrHost, opts = {}) {
         throw new GateError(`report needs a root task; ${task} is a child of ${meta.parent}`);
     if (meta.status !== 'active')
         throw new GateError(`task ${task} is closed — there is nobody for the reporter to ask`);
-    if (opts.harness && !['claude', 'codex'].includes(opts.harness))
-        throw new GateError(`--harness ${opts.harness}: ${CURSOR_REFUSAL}`);
+    if (opts.harness && !explicitReporterHarnesses.includes(opts.harness))
+        throw new GateError(`--harness ${opts.harness}: ${opts.harness === 'cursor' ? CURSOR_REFUSAL : explicitHarnessChoices}`);
     let modelHarness = null;
     if (opts.model) {
         const matches = (loadCatalog({ host }).tuples ?? []).filter((tuple) => tuple.model === opts.model);
-        if (matches.length && !matches.some((tuple) => ['claude', 'codex'].includes(tuple.harness))) {
-            throw new GateError(`--model ${opts.model} resolves only to Cursor. ${CURSOR_REFUSAL}`);
+        if (matches.length && !matches.some((tuple) => explicitReporterHarnesses.includes(tuple.harness))) {
+            const harnesses = [...new Set(matches.map((tuple) => tuple.harness))];
+            const reason = harnesses.length === 1 && harnesses[0] === 'cursor'
+                ? CURSOR_REFUSAL
+                : `An explicitly requested rated reporter model needs a catalog entry for ${explicitReporterHarnesses.join(' or ')}.`;
+            throw new GateError(`--model ${opts.model} resolves only to ${harnesses.join(', ')}. ${reason}`);
         }
         if (matches.some((tuple) => tuple.harness === 'codex') && !matches.some((tuple) => tuple.harness === 'claude'))
             modelHarness = 'codex';
@@ -84,15 +99,31 @@ export async function planReport(rootOrHost, opts = {}) {
         requireFreeReporter(former, sessions, liftHarness(host, former.harness), task);
     const routingHost = Object.create(host);
     const root = canonicalPath(host.workspaceRoot());
-    const selectedContext = prepareNativeContext(host, { root, role: REPORTER, taskId: task, options: opts, participant: former });
+    const selectedContext = prepareNativeContext(host, {
+        root,
+        role: REPORTER,
+        taskId: task,
+        options: opts,
+        participant: former,
+    });
     if (requestedHarness)
         assertNativeContextDriver(selectedContext, liftHarness(host, requestedHarness));
     routingHost.declaredTools = () => host.declaredTools().filter((harness) => harness !== 'cursor');
-    const routed = former ? null : await routeLift(routingHost, {
-        role: REVIEWER, strategy: opts.strategy, harness: requestedHarness, model: opts.model, effort: opts.effort,
-        allowPayg: opts.allowPayg, refresh: opts.refresh, dryRun: opts.dryRun,
-        taskMeta: meta, address: REPORTER, adapterFor: opts.adapterFor,
-    });
+    const routed = former
+        ? null
+        : await routeLift(routingHost, {
+            role: REVIEWER,
+            strategy: opts.strategy,
+            harness: requestedHarness,
+            model: opts.model,
+            effort: opts.effort,
+            allowPayg: opts.allowPayg,
+            refresh: opts.refresh,
+            dryRun: opts.dryRun,
+            taskMeta: meta,
+            address: REPORTER,
+            adapterFor: opts.adapterFor,
+        });
     const driver = liftHarness(host, routed?.harness ?? requestedHarness ?? 'claude');
     assertNativeContextDriver(selectedContext, driver);
     const model = (opts.model ?? former?.metadata?.model ?? routed?.model ?? driver.options.defaultModel);
@@ -108,32 +139,73 @@ export async function planReport(rootOrHost, opts = {}) {
     const commonEnv = { ...process.env, ...host.extraEnv() };
     const env = driver.sessionEnv(commonEnv);
     const mcp = participantMcp(host, { address: REPORTER, taskId: task, home }, driver);
-    const declaredServers = Object.keys(mcp.descriptor.servers ?? {})
-        .filter((server) => server !== PROMPTOBUS_SERVER);
+    const declaredServers = Object.keys(mcp.descriptor.servers ?? {}).filter((server) => server !== PROMPTOBUS_SERVER);
     const deny = reviewerDenyTools(host, driver, declaredServers);
     if (deny.refusal)
         throw new GateError(deny.refusal);
     const denyTools = [...deny.tools, REPORTER_DENY.at(-1)];
     const plan = {
-        host, home, root, task, meta, former, formerSessions: sessions, driver, name, model, effort,
-        permissionMode, rules, addDirs, selectedContext,
-        mcpConfigPath, settingsPath, guardCommand, env, commonEnv, denyTools,
-        pluginDir: selectedContext ? null : participantPluginDir(host), mcpNote: mcpNote(mcp, 'reporter'),
-        routing: routed?.metadata ?? null, decision: routed?.decision ?? null,
+        host,
+        home,
+        root,
+        task,
+        meta,
+        former,
+        formerSessions: sessions,
+        driver,
+        name,
+        model,
+        effort,
+        permissionMode,
+        rules,
+        addDirs,
+        selectedContext,
+        mcpConfigPath,
+        settingsPath,
+        guardCommand,
+        env,
+        commonEnv,
+        denyTools,
+        pluginDir: selectedContext ? null : participantPluginDir(host),
+        mcpNote: mcpNote(mcp, 'reporter'),
+        routing: routed?.metadata ?? null,
+        decision: routed?.decision ?? null,
         routingSkipped: former && opts.strategy ? 'reporter: --strategy is ignored on a relift' : null,
-        contacts: contactsOf(home, task, REPORTER, { registry: registryOf(host), seats: [{
-                    meta, sender: former ?? participantRecord(REPORTER, {}, registryOf(host)),
-                }] }),
+        contacts: contactsOf(home, task, REPORTER, {
+            registry: registryOf(host),
+            seats: [
+                {
+                    meta,
+                    sender: former ?? participantRecord(REPORTER, {}, registryOf(host)),
+                },
+            ],
+        }),
     };
     const prompt = reporterPrompt(plan) + nativeContextPrompt(selectedContext);
     const launch = driver.prepare({
-        ref: name, role: REPORTER, mcp: mcp.descriptor, prompt, model, effort, permissionMode,
-        addDirs, pluginDir: plan.pluginDir, mcpConfigPath, settingsPath, guardCommand, denyTools,
-        extraSettings: selectedContext ? {} : skillSettings(host), selectedContext,
+        ref: name,
+        role: REPORTER,
+        mcp: mcp.descriptor,
+        prompt,
+        model,
+        effort,
+        permissionMode,
+        addDirs,
+        pluginDir: plan.pluginDir,
+        mcpConfigPath,
+        settingsPath,
+        guardCommand,
+        denyTools,
+        extraSettings: selectedContext ? {} : skillSettings(host),
+        selectedContext,
         skillsRoot: selectedContext ? null : root,
-        readFiles: selectedContext ? [...rules, ...selectedContext.resources.map(resource => resource.path)] : undefined,
-        readSkillDirs: selectedContext ? selectedContext.skills.map(skill => skill.root) : undefined,
-        cwd: root, root, task, address: REPORTER, env,
+        readFiles: selectedContext ? [...rules, ...selectedContext.resources.map((resource) => resource.path)] : undefined,
+        readSkillDirs: selectedContext ? selectedContext.skills.map((skill) => skill.root) : undefined,
+        cwd: root,
+        root,
+        task,
+        address: REPORTER,
+        env,
     });
     return { ...plan, prompt, launch };
 }
@@ -145,14 +217,14 @@ export async function report(rootOrHost, opts = {}) {
         info(routingLine(plan.routing));
     if (opts.dryRun) {
         info(`root task: ${plan.task} · reporter address: ${REPORTER} · session: "${plan.name}"`);
-        info(`install root: ${plan.root} · harness: ${plan.driver.id} · model: ${plan.model}`
-            + (plan.effort ? ` · effort: ${plan.effort}` : ''));
+        info(`install root: ${plan.root} · harness: ${plan.driver.id} · model: ${plan.model}` +
+            (plan.effort ? ` · effort: ${plan.effort}` : ''));
         if (plan.decision)
             sayDecision(plan.decision);
         info(`mcp-config: ${plan.mcpConfigPath} · default task ${plan.task}`);
         for (const line of mcpServerLines(plan.launch.mcpConfig))
             info(`  ${line}`);
-        info(`deny tools: ${plan.denyTools.map((entry) => typeof entry === 'string' ? entry : `${entry.server}/${entry.tool}`).join(', ')}`);
+        info(`deny tools: ${plan.denyTools.map((entry) => (typeof entry === 'string' ? entry : `${entry.server}/${entry.tool}`)).join(', ')}`);
         info(`workspace skills: ${skillsNote(plan)}`);
         info(guardHookNote(plan));
         info(sessionEnvNote(plan.driver, plan.host));
@@ -189,15 +261,27 @@ export async function report(rootOrHost, opts = {}) {
         requireFreeReporter(current, plan.formerSessions, plan.driver, plan.task);
         ({ record } = reserveNativeParticipant(plan.home, plan.task, participantRecord(REPORTER, {
             ...nativeContextMetadata(plan.selectedContext),
-            harness: plan.driver.id, mode: 'managed', name: plan.name, sessionRef: plan.name,
+            harness: plan.driver.id,
+            mode: 'managed',
+            name: plan.name,
+            sessionRef: plan.name,
             ...(plan.driver.id === 'codex' ? { sessionRecord: plan.launch.sessionRecord } : {}),
-            session: null, model: plan.model, ...(plan.effort ? { effort: plan.effort } : {}),
+            session: null,
+            model: plan.model,
+            ...(plan.effort ? { effort: plan.effort } : {}),
             ...(plan.routing ? { [ROUTING_FIELD]: plan.routing } : {}),
-            started: new Date().toISOString(), pending: true, launchPid: process.pid, launchToken,
-            mechanismPath: provenance.mechanismPath, mechanismPathIssue: provenance.mechanismPathIssue,
-            mechanismVersion: plan.host.version, packagePath: provenance.packagePath,
-            packageVersion: provenance.packageVersion, packageIssue: provenance.packageIssue,
-            hostVersion: provenance.hostVersion, binaryPath: provenance.binaryPath,
+            started: new Date().toISOString(),
+            pending: true,
+            launchPid: process.pid,
+            launchToken,
+            mechanismPath: provenance.mechanismPath,
+            mechanismPathIssue: provenance.mechanismPathIssue,
+            mechanismVersion: plan.host.version,
+            packagePath: provenance.packagePath,
+            packageVersion: provenance.packageVersion,
+            packageIssue: provenance.packageIssue,
+            hostVersion: provenance.hostVersion,
+            binaryPath: provenance.binaryPath,
             binaryVersion: provenance.binaryVersion,
         }, registryOf(plan.host)), current, REGISTRY));
     });
@@ -205,9 +289,12 @@ export async function report(rootOrHost, opts = {}) {
         plan.launch.launchId = record.metadata.nativeLaunchId;
     try {
         plan.env = (await finalizeManagedServiceLaunch(plan.host, {
-            ...plan, address: REPORTER, ref: plan.name, cwd: plan.root,
+            ...plan,
+            address: REPORTER,
+            ref: plan.name,
+            cwd: plan.root,
         })).env;
-        writeLaunchFiles(plan.launch.files, plan.driver.options.launchDirs);
+        writeLaunchFiles(plan.launch.files, plan.driver.options.launchDirs, plan.launch.prepareMcpRoot);
     }
     catch (error) {
         return revokeFailedManagedLaunch(plan.launch, error, () => {
@@ -218,8 +305,16 @@ export async function report(rootOrHost, opts = {}) {
     let launched;
     try {
         launched = await plan.driver.spawn(plan.launch, {
-            tool: tool, host: plan.host, home: plan.home, task: plan.task, address: REPORTER,
-            cwd: plan.root, env: plan.env, ref: plan.name, role: REPORTER, noun: 'reporter',
+            tool: tool,
+            host: plan.host,
+            home: plan.home,
+            task: plan.task,
+            address: REPORTER,
+            cwd: plan.root,
+            env: plan.env,
+            ref: plan.name,
+            role: REPORTER,
+            noun: 'reporter',
             launchFailNote: ` Reporter record kept in task ${plan.task}; retry report --task ${plan.task}.`,
             deadNote: ` Retry report --task ${plan.task}.`,
             unboundNote: ` The launched session may be orphaned; inspect ${plan.driver.phrases.sessions} before retrying report --task ${plan.task}.`,
@@ -229,8 +324,11 @@ export async function report(rootOrHost, opts = {}) {
                 const current = participantOf(readTask(plan.home, plan.task), REPORTER);
                 if (plan.driver.id === 'codex')
                     return persistNativeParticipant(plan.home, plan.task, record, {
-                        session: id ?? null, ...(full ? { sessionId: full } : {}),
-                        pending: state === 'dead' ? true : undefined, launchPid: undefined, launchToken: undefined,
+                        session: id ?? null,
+                        ...(full ? { sessionId: full } : {}),
+                        pending: state === 'dead' ? true : undefined,
+                        launchPid: undefined,
+                        launchToken: undefined,
                     });
                 if (current?.metadata?.launchToken !== launchToken) {
                     lostSession = id ?? null;
@@ -243,28 +341,23 @@ export async function report(rootOrHost, opts = {}) {
                 return upsertParticipant(plan.home, plan.task, {
                     ...record,
                     metadata: {
-                        ...metadata, session: id ?? null, ...(full ? { sessionId: full } : {}),
+                        ...metadata,
+                        session: id ?? null,
+                        ...(full ? { sessionId: full } : {}),
                         ...(current.metadata?.sessionRecord ? { sessionRecord: current.metadata.sessionRecord } : {}),
                         ...(state === 'dead' ? { pending: true } : {}),
                     },
                 });
             }),
-        }).catch(error => revokeFailedManagedLaunch(plan.launch, error));
+        }).catch((error) => revokeFailedManagedLaunch(plan.launch, error));
     }
     catch (error) {
         return revokeFailedManagedLaunch(plan.launch, error, async () => {
-            if (lostSession) {
-                if (plan.driver.id === 'codex') {
-                    const stopped = await plan.driver.stop(plan.name);
-                    if (!stopped.ok)
-                        throw new GateError(`Codex stop ${lostSession} failed: ${stopped.note}`);
-                }
-                else {
-                    const stopped = run(tool.bin, ['stop', lostSession], { cwd: plan.root, env: plan.env, encoding: 'utf8' });
-                    if (stopped.error || stopped.status !== 0) {
-                        throw new GateError(`claude stop ${lostSession} failed: ${stopped.error?.message ?? stopped.stderr ?? stopped.status}`);
-                    }
-                }
+            if (!lostSession)
+                return;
+            const stopped = run(tool.bin, ['stop', lostSession], { cwd: plan.root, env: plan.env, encoding: 'utf8' });
+            if (stopped.error || stopped.status !== 0) {
+                throw new GateError(`claude stop ${lostSession} failed: ${stopped.error?.message ?? stopped.stderr ?? stopped.status}`);
             }
         });
     }

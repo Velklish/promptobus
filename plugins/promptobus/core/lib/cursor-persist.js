@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync, } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -7,7 +7,7 @@ import { run, runAsync } from './exec.js';
 import { shellQuote } from '../dist/fs/shell.js';
 import { GateError } from '../dist/index.js';
 import { createHarnessRegistry } from './harness-registry.js';
-import { readPrivate, recordOf, writePrivate } from './service-state.js';
+import { readPrivate, recordOf, sameRecordVersion, writePrivate } from './service-state.js';
 import { taskExists, withTaskLock } from './store.js';
 import { PROMPTOBUS_SERVER } from './contract.js';
 // Cursor: the persist session.
@@ -68,9 +68,33 @@ function launchScriptFile(ref, env = process.env) {
 export function lockFile(ref, env = process.env) {
     return path.join(sessionsDir(env), sessionKey(ref) + '.inject.lock');
 }
+export function cursorAssignment(nonce) {
+    const file = `.cursor/promptobus-${nonce}.md`;
+    return { file, argument: `Read the complete task instructions in ${file} before doing any work.` };
+}
 const cursorRegistry = createHarnessRegistry({
     harness: CURSOR_HARNESS,
-    sidecars: (ref, env) => [launchScriptFile(ref, env), lockFile(ref, env), bufferFile(ref, env), injectionActivityFile(ref, env)],
+    onDrop(record) {
+        const bootstrap = record.nativeBootstrap;
+        if (typeof record.nativePersistNonce !== 'string' ||
+            !/^[a-f0-9-]{36}$/.test(record.nativePersistNonce) ||
+            !recordOf(record.nativeCommand) ||
+            typeof record.nativeCommand.cwd !== 'string' ||
+            !recordOf(bootstrap) ||
+            typeof bootstrap.version !== 'string')
+            return;
+        const file = path.join(record.nativeCommand.cwd, cursorAssignment(record.nativePersistNonce).file);
+        if (file === bootstrap.file &&
+            sameRecordVersion({ file, version: bootstrap.version }) &&
+            realpathSync(file) === file)
+            rmSync(file);
+    },
+    sidecars: (ref, env) => [
+        launchScriptFile(ref, env),
+        lockFile(ref, env),
+        bufferFile(ref, env),
+        injectionActivityFile(ref, env),
+    ],
 });
 export const cursorStateHome = cursorRegistry.stateHome;
 export const sessionsDir = cursorRegistry.sessionsDir;
@@ -86,17 +110,30 @@ export function injectionActivityFile(ref, env = process.env) {
 }
 /** Activity is separate from the native ownership record; a queued turn must not invalidate its proof. */
 export function markInjected(record, env = process.env) {
-    if (typeof record.home !== 'string' || typeof record.task !== 'string' || !taskExists(record.home, record.task)
-        || typeof record.launchId !== 'string' || !record.launchId || !record.chatId)
+    if (typeof record.home !== 'string' ||
+        typeof record.task !== 'string' ||
+        !taskExists(record.home, record.task) ||
+        typeof record.launchId !== 'string' ||
+        !record.launchId ||
+        !record.chatId)
         return false;
     return withTaskLock(record.home, record.task, () => {
         const current = readSession(record.ref, env);
-        if (!current || current.ref !== record.ref || current.launchId !== record.launchId || current.chatId !== record.chatId
-            || current.home !== record.home || current.task !== record.task || current.address !== record.address
-            || current.sessionName !== record.sessionName)
+        if (!current ||
+            current.ref !== record.ref ||
+            current.launchId !== record.launchId ||
+            current.chatId !== record.chatId ||
+            current.home !== record.home ||
+            current.task !== record.task ||
+            current.address !== record.address ||
+            current.sessionName !== record.sessionName)
             return false;
-        writePrivate(injectionActivityFile(record.ref, env), { ref: record.ref, launchId: record.launchId,
-            chatId: record.chatId, injectedAt: new Date().toISOString() });
+        writePrivate(injectionActivityFile(record.ref, env), {
+            ref: record.ref,
+            launchId: record.launchId,
+            chatId: record.chatId,
+            injectedAt: new Date().toISOString(),
+        });
         return true;
     });
 }
@@ -105,8 +142,13 @@ function injectedAt(record, env) {
         return NaN;
     try {
         const activity = readPrivate(injectionActivityFile(record.ref, env));
-        return recordOf(activity) && activity.ref === record.ref && activity.launchId === record.launchId
-            && activity.chatId === record.chatId && typeof activity.injectedAt === 'string' ? Date.parse(activity.injectedAt) : NaN;
+        return recordOf(activity) &&
+            activity.ref === record.ref &&
+            activity.launchId === record.launchId &&
+            activity.chatId === record.chatId &&
+            typeof activity.injectedAt === 'string'
+            ? Date.parse(activity.injectedAt)
+            : NaN;
     }
     catch {
         return NaN;
@@ -147,8 +189,8 @@ function takeLock(file) {
         if (alive && !(Number.isFinite(age) && age > LOCK_STALE_MS)) {
             return {
                 ok: false,
-                error: `process ${held?.pid ?? '(pid not named)'} is already writing into this session — two injections at once would glue `
-                    + `into one message. The lock drops itself; if it is stuck, drop it by hand: ${file}`,
+                error: `process ${held?.pid ?? '(pid not named)'} is already writing into this session — two injections at once would glue ` +
+                    `into one message. The lock drops itself; if it is stuck, drop it by hand: ${file}`,
             };
         }
         rmSync(file, { force: true });
@@ -163,15 +205,16 @@ function bufferFile(ref, env = process.env) {
     return path.join(sessionsDir(env), `${sessionKey(ref)}.buf`);
 }
 async function settle(ms) {
-    await new Promise((r) => { setTimeout(r, ms); });
+    await new Promise((r) => {
+        setTimeout(r, ms);
+    });
 }
 // --- binaries: PATH, then the install directories ------------------------------------
 /** Where a Cursor install puts binaries besides PATH; tmux is looked for there too. */
 const CURSOR_INSTALL_DIRS = ['~/.local/bin', '/opt/homebrew/bin', '/usr/local/bin'];
 /** Suite seam: replaces `CURSOR_INSTALL_DIRS`, whose absolute entries no sandboxed HOME covers. */
 const INSTALL_DIRS_VAR = 'PROMPTOBUS_CURSOR_INSTALL_DIRS';
-export const TMUX_NOT_FOUND = 'not found in PATH or in the known install locations '
-    + `(${CURSOR_INSTALL_DIRS.join(', ')})`;
+export const TMUX_NOT_FOUND = 'not found in PATH or in the known install locations ' + `(${CURSOR_INSTALL_DIRS.join(', ')})`;
 function expandHomeDir(dir, home) {
     return dir.startsWith('~/') ? path.join(home, dir.slice(2)) : dir;
 }
@@ -185,12 +228,16 @@ export function binInDir(dir, bin) {
         if (statSync(p).mode & 0o111)
             return p;
     }
-    catch { /* gone between checks */ }
+    catch {
+        /* gone between checks */
+    }
     return null;
 }
 export function searchPath({ env = process.env, home = homedir() } = {}) {
     const sep = process.platform === 'win32' ? ';' : ':';
-    const pathDirs = String(env.PATH || env.Path || '').split(sep).filter(Boolean);
+    const pathDirs = String(env.PATH || env.Path || '')
+        .split(sep)
+        .filter(Boolean);
     const named = env[INSTALL_DIRS_VAR];
     const installs = named === undefined ? CURSOR_INSTALL_DIRS : String(named).split(sep).filter(Boolean);
     const extra = installs.map((d) => expandHomeDir(d, home));
@@ -223,14 +270,21 @@ export function tmux(args, { server = CURSOR_TMUX_SERVER, env = process.env, inp
  * the human text of `persist list`. No paths are listed — a separator can appear in one. */
 const LIST_SEP = '|';
 const LIST_FIELDS = [
-    '#{session_name}', '#{session_attached}', '#{session_created}', '#{pane_pid}',
-    '#{@cursor_managed}', '#{@cursor_workspace_hash}', '#{@cursor_chat_id}', `#{${TASK_OPT}}`, `#{${ADDRESS_OPT}}`,
+    '#{session_name}',
+    '#{session_attached}',
+    '#{session_created}',
+    '#{pane_pid}',
+    '#{@cursor_managed}',
+    '#{@cursor_workspace_hash}',
+    '#{@cursor_chat_id}',
+    `#{${TASK_OPT}}`,
+    `#{${ADDRESS_OPT}}`,
 ];
 /** The two no-server wordings measured on tmux 3.6b, matched by stable substring rather than by
  * the socket path they carry, which differs on every call. */
 function isNoServerLine(line) {
-    return line.includes('no server running on')
-        || (line.includes('error connecting to') && line.includes('No such file or directory'));
+    return (line.includes('no server running on') ||
+        (line.includes('error connecting to') && line.includes('No such file or directory')));
 }
 /** Server sessions, machine-readable, and `missing` when tmux could not be run, or exited
  * non-zero without a measured no-server line — a live server could still be behind that. */
@@ -239,26 +293,35 @@ export function readTmuxSessions({ server = CURSOR_TMUX_SERVER, env = process.en
     return parseTmuxSessions(r);
 }
 /** Stop preflight yields while tmux runs, so another participant can issue its shutdown. */
-export async function readTmuxSessionsAsync({ server = CURSOR_TMUX_SERVER, env = process.env, timeoutMs = STOP_TIMEOUT_MS, deadlineAt } = {}) {
+export async function readTmuxSessionsAsync({ server = CURSOR_TMUX_SERVER, env = process.env, timeoutMs = STOP_TIMEOUT_MS, deadlineAt, } = {}) {
     const bin = tmuxBin({ env });
     const remaining = deadlineAt === undefined ? timeoutMs : Math.min(timeoutMs, deadlineAt - Date.now());
     if (deadlineAt !== undefined && remaining <= 0)
         return { sessions: null, missing: 'Stop deadline elapsed before native observation' };
-    const r = bin ? await runAsync(bin, ['-u', '-L', server, '-f', '/dev/null', 'list-sessions', '-F', LIST_FIELDS.join(LIST_SEP)], {
-        encoding: 'utf8', env: { ...env, TMUX_TMPDIR }, timeoutMs: remaining,
-    }) : { status: null, stdout: '', stderr: '', error: new Error(TMUX_NOT_FOUND) };
+    const r = bin
+        ? await runAsync(bin, ['-u', '-L', server, '-f', '/dev/null', 'list-sessions', '-F', LIST_FIELDS.join(LIST_SEP)], {
+            encoding: 'utf8',
+            env: { ...env, TMUX_TMPDIR },
+            timeoutMs: remaining,
+        })
+        : { status: null, stdout: '', stderr: '', error: new Error(TMUX_NOT_FOUND) };
     return parseTmuxSessions(r);
 }
 function parseTmuxSessions(r) {
     if (r.error)
         return { sessions: null, missing: `tmux could not be run: ${r.error.message}` };
     if (r.status !== 0) {
-        const line = String(r.stderr ?? '').split('\n')[0].trim();
+        const line = String(r.stderr ?? '')
+            .split('\n')[0]
+            .trim();
         if (isNoServerLine(line))
             return { sessions: [], missing: null };
         return { sessions: null, missing: `tmux list-sessions exited ${r.status ?? r.signal}: ${line || '(no stderr)'}` };
     }
-    const sessions = String(r.stdout ?? '').split('\n').filter(Boolean).map((line) => {
+    const sessions = String(r.stdout ?? '')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => {
         const [name, attached, created, panePid, managed, hash, chatId, task, address] = line.split(LIST_SEP);
         return {
             name,
@@ -348,7 +411,7 @@ const BUSY_LINE = 'ctrl+c to stop';
 /** Text standing in the pane input field; an empty field is the prompt with no text. **The running-
  * turn label lives on the SAME line**, so unstripped it makes every running turn read as occupied. */
 export function inputText(pane) {
-    const lines = String(pane ?? '').split('\n');
+    const lines = pane.split('\n');
     for (let i = lines.length - 1; i >= 0; i -= 1) {
         const line = lines[i].trim();
         if (!line.startsWith(INPUT_PROMPT))
@@ -372,32 +435,89 @@ export function launchScript({ bin, argv, env }) {
         .filter(([k, v]) => v !== undefined && v !== null && !drop.has(k) && !k.startsWith('PROMPTOBUS_ROOT_'))
         .map(([k, v]) => `${k}=${shellQuote(String(v))}`);
     const unsetFlags = LAUNCH_UNSET.map((n) => `-u ${n}`).join(' ');
-    return `#!/bin/sh\nexec env ${unsetFlags} -i ${assignments.join(' ')} \\\n  ${shellQuote(bin)} `
-        + `${argv.map(shellQuote).join(' ')}\n`;
+    return (`#!/bin/sh\nexec env ${unsetFlags} -i ${assignments.join(' ')} \\\n  ${shellQuote(bin)} ` +
+        `${argv.map(shellQuote).join(' ')}\n`);
 }
-/** Lift a persist session. The binary chooses the name, so it is learned AFTER start; ours is
- * recognised by three marks at once — directory hash, non-empty chat id, and creation time. */
-export async function liftSession({ ref, bin, argv, cwd, env = process.env, launchEnv = null, task = null, address = null, tries = LIFT_TRIES, delayMs = LIFT_STEP_MS, acceptSession, expectedChatId, }) {
+/** Managed launches use the driver's option grammar and a literal positional prompt. */
+export function freshPersistCommand(argv, cwd, nonce) {
+    if (!Array.isArray(argv) ||
+        !argv.every((s) => typeof s === 'string' && !s.includes('\0')) ||
+        argv[0] !== 'persist' ||
+        argv[1] !== '--workspace' ||
+        argv[2] !== cwd ||
+        argv[3] !== '--trust' ||
+        argv[4] !== '--force')
+        return false;
+    let next = 5;
+    if (argv[next] === '--mode' && ['ask', 'plan'].includes(argv[next + 1]))
+        next += 2;
+    if (argv[next] !== '--model' || !argv[next + 1] || argv[next + 1].startsWith('-'))
+        return false;
+    next += 2;
+    while (argv[next] === '--add-dir' && typeof argv[next + 1] === 'string' && path.isAbsolute(argv[next + 1]))
+        next += 2;
+    return (next === argv.length - 2 &&
+        argv[next] === '--' &&
+        typeof nonce === 'string' &&
+        /^[a-f0-9-]{36}$/.test(nonce) &&
+        argv[next + 1] === cursorAssignment(nonce).argument);
+}
+export function persistStartedName(fd) {
+    const buffer = Buffer.alloc(64 * 1024 + 1);
+    const length = readSync(fd, buffer, 0, buffer.length, 0);
+    if (length === buffer.length)
+        throw new GateError('Cursor persist start receipt exceeds the observation limit');
+    const names = new Set();
+    for (const line of buffer.toString('utf8', 0, length).split(/\r?\n/).slice(0, -1)) {
+        const match = /^Started persistent session (cursor-[a-z0-9-]+)\. Use \/detach to leave it running; reconnect with agent persist list\.$/.exec(line);
+        if (match)
+            names.add(match[1]);
+    }
+    if (names.size > 1)
+        throw new GateError('Cursor persist emitted conflicting start receipts');
+    return [...names][0] ?? null;
+}
+/** Legacy selection uses the workspace hash, new pane name, non-empty chat ID and creation time.
+ * Managed selection also requires a fresh start receipt, a new chat ID and the caller's ownership check. */
+export async function liftSession({ ref, bin, argv, cwd, env = process.env, launchEnv = null, task = null, address = null, tries = LIFT_TRIES, delayMs = LIFT_STEP_MS, acceptSession, receipt, }) {
     const script = launchScriptFile(ref, env);
     mkdirSync(path.dirname(script), { recursive: true });
     // The SESSION environment and the environment of our tmux calls are different things: the first is
     // materialised in the script, the second is needed only to find the server socket.
-    writeFileSync(script, launchScript({ bin, argv, env: launchEnv ?? env }), { mode: 0o600 });
-    chmodSync(script, 0o600);
     const hash = workspaceHash(cwd);
     const before = readTmuxSessions({ env });
     if (before.missing)
         throw new GateError(before.missing);
     const known = new Set(before.sessions.map((s) => s.name));
+    const knownChats = new Set(before.sessions.map((s) => s.chatId));
     const startedAt = Math.floor(Date.now() / 1000);
     const pane = `promptobus-${sessionKey(ref)}`;
     // Pane width is set explicitly: `capture-pane` reads what is drawn, and a narrow pane would break
     // input-field lines. A live session is later shrunk by whoever attaches, but lift must not depend on that.
-    const started = tmux(['new-session', '-d', '-s', pane, '-x', '200', '-y', '50', '-c', cwd, 'sh', script], { server: LAUNCH_TMUX_SERVER, env });
+    try {
+        const command = launchScript({ bin, argv, env: launchEnv ?? env });
+        writeFileSync(script, receipt ? command.trimEnd() + ` 2>>${shellQuote(receipt.file)}\n` : command, { mode: 0o600 });
+        chmodSync(script, 0o600);
+        receipt?.beforeSpawn();
+    }
+    catch (error) {
+        rmSync(script, { force: true });
+        throw error;
+    }
+    const started = tmux(['new-session', '-d', '-s', pane, '-x', '200', '-y', '50', '-c', cwd, 'sh', script], {
+        server: LAUNCH_TMUX_SERVER,
+        env,
+    });
     if (started.error || started.status !== 0) {
         rmSync(script, { force: true });
         const why = started.error?.message ?? (String(started.stderr ?? '').trim() || `code ${started.status}`);
-        return { ok: false, error: `pty provider pane did not lift: ${why}`, session: null, paneStarted: false, launchPane: pane };
+        return {
+            ok: false,
+            error: `pty provider pane did not lift: ${why}`,
+            session: null,
+            paneStarted: false,
+            launchPane: pane,
+        };
     }
     let seen = null, failure, accepted = false;
     try {
@@ -405,9 +525,14 @@ export async function liftSession({ ref, bin, argv, cwd, env = process.env, laun
             const snapshot = readTmuxSessions({ env });
             if (snapshot.missing)
                 throw new GateError(snapshot.missing);
-            seen = snapshot.sessions.find((s) => s.hash === hash && s.chatId && (!expectedChatId || s.chatId === expectedChatId) && !known.has(s.name)
-                && s.created >= startedAt - 2) ?? null;
-            if (seen && (!acceptSession || await acceptSession(seen))) {
+            const startedName = receipt ? persistStartedName(receipt.fd) : null;
+            seen =
+                snapshot.sessions.find((s) => s.hash === hash &&
+                    s.chatId &&
+                    !known.has(s.name) &&
+                    (!receipt || (s.managed && s.name === startedName && !knownChats.has(s.chatId))) &&
+                    s.created >= startedAt - 2) ?? null;
+            if (seen && (!acceptSession || (await acceptSession(seen)))) {
                 accepted = true;
                 break;
             }
@@ -418,8 +543,8 @@ export async function liftSession({ ref, bin, argv, cwd, env = process.env, laun
             throw new GateError('persist session did not appear in the tmux list; native launch state is unknown');
         if (!accepted)
             throw new GateError('persist session did not finish its owned native identity proof; native launch state is unknown');
-        const markError = (task && stampMark(seen.name, TASK_OPT, task, env))
-            || (address && stampMark(seen.name, ADDRESS_OPT, address, env));
+        const markError = (task && stampMark(seen.name, TASK_OPT, task, env)) ||
+            (address && stampMark(seen.name, ADDRESS_OPT, address, env));
         if (markError)
             throw new GateError(markError);
     }
@@ -430,16 +555,24 @@ export async function liftSession({ ref, bin, argv, cwd, env = process.env, laun
     try {
         tmux(['kill-session', '-t', pane], { server: LAUNCH_TMUX_SERVER, env });
         const after = readTmuxSessions({ server: LAUNCH_TMUX_SERVER, env });
-        if (after.missing || after.sessions.some(session => session.name === pane)) {
+        if (after.missing || after.sessions.some((session) => session.name === pane)) {
             throw new GateError(`pty provider pane ${pane} exit is unknown: ${after.missing ?? 'still present'}`);
         }
         rmSync(script, { force: true });
     }
     catch (error) {
-        failure = failure === undefined ? error : new AggregateError([failure, error], `${failure instanceof Error ? failure.message : String(failure)}; pty cleanup failed: ${error instanceof Error ? error.message : String(error)}`, { cause: failure });
+        failure =
+            failure === undefined
+                ? error
+                : new AggregateError([failure, error], `${failure instanceof Error ? failure.message : String(failure)}; pty cleanup failed: ${error instanceof Error ? error.message : String(error)}`, { cause: failure });
     }
-    return { ok: failure === undefined, session: seen, paneStarted: true, launchPane: pane,
-        ...(failure === undefined ? {} : { failure, error: failure instanceof Error ? failure.message : String(failure) }) };
+    return {
+        ok: failure === undefined,
+        session: seen,
+        paneStarted: true,
+        launchPane: pane,
+        ...(failure === undefined ? {} : { failure, error: failure instanceof Error ? failure.message : String(failure) }),
+    };
 }
 // --- input --------------------------------------------------------------------------
 /** Deliver text into a live session, by the protocol the spike measured.
@@ -465,29 +598,41 @@ export async function injectText(record, text, { env = process.env, pauseMs = EN
         const bufName = `promptobus-${sessionKey(record.ref)}`;
         const loaded = tmux(['load-buffer', '-b', bufName, buf], { server, env });
         if (loaded.error || loaded.status !== 0) {
-            return { ok: false, error: `text did not go into the tmux buffer: ${String(loaded.stderr ?? '').trim() || `code ${loaded.status}`}` };
+            return {
+                ok: false,
+                error: `text did not go into the tmux buffer: ${String(loaded.stderr ?? '').trim() || `code ${loaded.status}`}`,
+            };
         }
         // `-p` — bracketed paste (one message), `-d` — the buffer is dropped at once: the buffer name is
         // one per session, and leftovers would ride with the next paste.
         const pasted = tmux(['paste-buffer', '-p', '-d', '-b', bufName, '-t', name], { server, env });
         if (pasted.error || pasted.status !== 0) {
-            return { ok: false, error: `text did not paste into the input field: ${String(pasted.stderr ?? '').trim() || `code ${pasted.status}`}` };
+            return {
+                ok: false,
+                error: `text did not paste into the input field: ${String(pasted.stderr ?? '').trim() || `code ${pasted.status}`}`,
+            };
         }
         // Pause before Enter — the step without which Enter is lost. Mutation-probe target: drop it and
         // the stand glues two messages into one, as the live run glued them.
         await settle(pauseMs);
         const sent = tmux(['send-keys', '-t', name, 'Enter'], { server, env });
         if (sent.error || sent.status !== 0) {
-            return { ok: false, error: `Enter did not reach the session: ${String(sent.stderr ?? '').trim() || `code ${sent.status}`}` };
+            return {
+                ok: false,
+                error: `Enter did not reach the session: ${String(sent.stderr ?? '').trim() || `code ${sent.status}`}`,
+            };
         }
         // The field empties right after Enter — wait a tick, not the full ceiling: the warden loop waits
         // for this SYNCHRONOUSLY, and extra seconds cost every other participant a delivery delay.
-        const gone = await waitInput(name, { server, env }, (value) => value === '', { timeoutMs: ENTER_SETTLE_MS });
-        if (!gone) {
+        const input = await waitForEmptyInput(name, { server, env }, ENTER_SETTLE_MS);
+        if (input === 'unreadable') {
+            return { ok: false, error: 'could not read the tmux pane after Enter — delivery is unconfirmed' };
+        }
+        if (input === 'timeout') {
             return {
                 ok: false,
-                error: 'text stayed in the input field after Enter — the message was not sent; the next delivery clears the field '
-                    + 'and sends again',
+                error: 'text stayed in the input field after Enter — the message was not sent; the next delivery clears the field ' +
+                    'and sends again',
             };
         }
         return { ok: true };
@@ -502,25 +647,37 @@ export async function injectText(record, text, { env = process.env, pauseMs = EN
 /** Clear the input field before paste. A session that did not understand `C-u` leaves the text and
  * delivery honestly refuses: gluing onto someone else's leftover is worse than not delivering. */
 async function clearInput(name, { server, env }) {
-    if (!inputText(capturePane(name, { server, env })))
-        return { ok: true };
-    tmux(['send-keys', '-t', name, 'C-u'], { server, env });
-    const empty = await waitInput(name, { server, env }, (value) => value === '');
-    if (empty)
-        return { ok: true };
+    const pane = capturePane(name, { server, env });
+    if (pane !== null) {
+        if (inputText(pane) === '')
+            return { ok: true };
+        tmux(['send-keys', '-t', name, 'C-u'], { server, env });
+        const input = await waitForEmptyInput(name, { server, env });
+        if (input === 'empty')
+            return { ok: true };
+        if (input === 'timeout') {
+            return {
+                ok: false,
+                error: 'text stayed in the session input field, and clearing it failed — a new message would glue onto it',
+            };
+        }
+    }
     return {
         ok: false,
-        error: `text stayed in the session input field, and clearing it failed — a new message would glue onto it`,
+        error: 'could not read the tmux pane before pasting — no message was sent',
     };
 }
-async function waitInput(name, { server, env }, ok, { timeoutMs = INPUT_WAIT_MS, stepMs = INPUT_STEP_MS } = {}) {
+async function waitForEmptyInput(name, { server, env }, timeoutMs = INPUT_WAIT_MS) {
     const edge = Date.now() + timeoutMs;
     for (;;) {
-        if (ok(inputText(capturePane(name, { server, env }))))
-            return true;
+        const pane = capturePane(name, { server, env });
+        if (pane === null)
+            return 'unreadable';
+        if (inputText(pane) === '')
+            return 'empty';
         if (Date.now() >= edge)
-            return false;
-        await settle(stepMs);
+            return 'timeout';
+        await settle(INPUT_STEP_MS);
     }
 }
 // --- transcript ---------------------------------------------------------------------
@@ -598,13 +755,11 @@ export function readTranscript(file) {
 /** Whether a session turn is running, and whether it has been silent past the threshold. An injection
  * counts as a turn before the transcript says so, or the warden would wake twice on one unread. */
 export function turnState(record, env = process.env) {
-    const file = record?.transcript && existsSync(record.transcript)
-        ? record.transcript : findTranscript(record?.chatId, env);
+    const file = record?.transcript && existsSync(record.transcript) ? record.transcript : findTranscript(record?.chatId, env);
     const seen = file ? readTranscript(file) : null;
     const injected = injectedAt(record, env);
     const answered = seen?.touchedAt != null && Math.floor(seen.touchedAt) > injected;
-    const fresh = Number.isFinite(injected) && Date.now() - injected < INJECT_GRACE_MS
-        && !seen?.busy && !answered;
+    const fresh = Number.isFinite(injected) && Date.now() - injected < INJECT_GRACE_MS && !seen?.busy && !answered;
     const busy = !!seen?.busy || fresh;
     const idleMs = seen?.touchedAt ? Date.now() - seen.touchedAt : null;
     return {
@@ -686,7 +841,7 @@ function parsePsTable(listed) {
     }
     return { kids, cmd };
 }
-function walkKids(root, kids, { keep = () => true, descend = () => true } = {}) {
+function walkKids(root, kids, { keep = () => true, descend = () => true, } = {}) {
     const base = Number(root);
     if (!Number.isInteger(base) || base <= 0)
         return [];
@@ -745,7 +900,10 @@ export function worktreeTouchedMs(record, { exec = run, now = Date.now } = {}) {
     const listed = git(['ls-files', '-m', '-o', '--exclude-standard', '-z']);
     if (listed.status !== 0)
         return newest === null ? null : Math.max(0, now() - newest);
-    for (const rel of String(listed.stdout ?? '').split('\0').filter(Boolean).slice(0, TOUCH_SCAN_MAX)) {
+    for (const rel of String(listed.stdout ?? '')
+        .split('\0')
+        .filter(Boolean)
+        .slice(0, TOUCH_SCAN_MAX)) {
         try {
             const at = statSync(path.join(cwd, rel)).mtimeMs;
             if (newest === null || at > newest)
@@ -839,23 +997,29 @@ export async function stopSession(record, { env = process.env, bin = null, timeo
     const refused = (missing) => ({ stopped: false, missing, orphans: [], kids: [] });
     if (!name || !record?.chatId)
         return refused('persist session identity is incomplete');
-    const revision = () => record.ref ? sessionRevision(record.ref, env) : null;
+    const revision = () => (record.ref ? sessionRevision(record.ref, env) : null);
     const initialRevision = revision();
     const ownsRecord = () => {
         if (!record.ref)
             return true;
         const current = readSession(record.ref, env);
-        return initialRevision !== null && revision() === initialRevision && current
-            && current.launchId === record.launchId && current.sessionName === name && current.chatId === record.chatId
-            && current.panePid === record.panePid && current.workspaceHash === record.workspaceHash;
+        return (initialRevision !== null &&
+            revision() === initialRevision &&
+            current &&
+            current.launchId === record.launchId &&
+            current.sessionName === name &&
+            current.chatId === record.chatId &&
+            current.panePid === record.panePid &&
+            current.workspaceHash === record.workspaceHash);
     };
     const owned = (seen) => {
         if (!ownsRecord())
             return { live: null, missing: 'persist registry revision changed during Stop' };
-        const live = seen.sessions?.find(session => session.name === name) ?? null;
-        const mismatch = live && (live.chatId !== record.chatId
-            || (record.panePid != null && live.panePid !== record.panePid)
-            || (record.workspaceHash != null && live.hash !== record.workspaceHash));
+        const live = seen.sessions?.find((session) => session.name === name) ?? null;
+        const mismatch = live &&
+            (live.chatId !== record.chatId ||
+                (record.panePid != null && live.panePid !== record.panePid) ||
+                (record.workspaceHash != null && live.hash !== record.workspaceHash));
         return { live, missing: seen.missing ?? (mismatch ? `persist session ${name} identity changed` : null) };
     };
     const observe = async () => {
@@ -879,7 +1043,8 @@ export async function stopSession(record, { env = process.env, bin = null, timeo
     if (preflightRemaining <= 0)
         return refused('Stop deadline elapsed before process preflight');
     const processRead = await runAsync('ps', ['-Awwo', 'pid=,ppid='], {
-        encoding: 'utf8', timeoutMs: preflightRemaining,
+        encoding: 'utf8',
+        timeoutMs: preflightRemaining,
     });
     if (!ownsRecord())
         return refused('persist registry revision changed during Stop');
@@ -905,7 +1070,10 @@ export async function stopSession(record, { env = process.env, bin = null, timeo
         if (Date.now() >= edge)
             return refused('Stop deadline elapsed before native shutdown');
         const r = await runAsync(agent, ['persist', 'stop', name], {
-            encoding: 'utf8', env, cwd: record?.cwd, timeoutMs: Math.max(0, edge - Date.now()),
+            encoding: 'utf8',
+            env: { ...env, CURSOR_AGENT_TMUX_SERVER_NAME: server },
+            cwd: record?.cwd,
+            timeoutMs: Math.max(0, edge - Date.now()),
         });
         if (!ownsRecord())
             return refused('persist registry revision changed during Stop');
@@ -943,13 +1111,15 @@ export async function stopSession(record, { env = process.env, bin = null, timeo
         if (remaining <= 0)
             return refused('Stop deadline elapsed before named fallback');
         const fallback = await runAsync(fallbackBin, ['-u', '-L', server, '-f', '/dev/null', 'kill-session', '-t', name], {
-            encoding: 'utf8', env: { ...env, TMUX_TMPDIR }, timeoutMs: remaining,
+            encoding: 'utf8',
+            env: { ...env, TMUX_TMPDIR },
+            timeoutMs: remaining,
         });
         if (!ownsRecord())
             return refused('persist registry revision changed during Stop');
         if (fallback.error || fallback.status !== 0)
-            return refused(`tmux fallback outcome unconfirmed: ${fallback.error?.message
-                ?? String(fallback.stderr || fallback.stdout || `exit ${fallback.status ?? fallback.signal}`)}`);
+            return refused(`tmux fallback outcome unconfirmed: ${fallback.error?.message ??
+                String(fallback.stderr || fallback.stdout || `exit ${fallback.status ?? fallback.signal}`)}`);
         observed = await poll();
         if (observed.missing)
             return refused(observed.missing);
@@ -958,6 +1128,10 @@ export async function stopSession(record, { env = process.env, bin = null, timeo
     if (!stopped)
         return refused('persist session absence unconfirmed before the Stop deadline');
     return {
-        stopped, missing: null, said, orphans: reapOrphans(marker), kids: killPids(kids),
+        stopped,
+        missing: null,
+        said,
+        orphans: reapOrphans(marker),
+        kids: killPids(kids),
     };
 }

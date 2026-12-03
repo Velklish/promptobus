@@ -19,9 +19,12 @@ function helpHost() {
 }
 function isHelpish(args) {
     const first = args[0];
-    return first === undefined
-        || first === 'help' || first === '--help' || first === '-h'
-        || first === '--version' || first === '-v';
+    return (first === undefined ||
+        first === 'help' ||
+        first === '--help' ||
+        first === '-h' ||
+        first === '--version' ||
+        first === '-v');
 }
 async function loadHost(cwd = process.cwd()) {
     const { createStandaloneHost } = await import('../dist/host-index.js');
@@ -31,6 +34,7 @@ async function loadHost(cwd = process.cwd()) {
         version: pkg.version,
         binPath,
         nodePath: process.execPath,
+        routingStateDir: process.env.PROMPTOBUS_ROUTING_STATE_DIR,
     });
 }
 const host = isHelpish(argv) ? helpHost() : await loadHost();

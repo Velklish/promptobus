@@ -381,7 +381,7 @@ export declare function routingLine(raw: Record<string, unknown> | ReturnType<ty
 export declare function sayDecision(decision: ModelDecision): void;
 /** The strategy a routed call will use, and where it came from: `--strategy`, then the merged
  * default, then `null` — the legacy path. Reading it costs the overlay files and nothing else. */
-export declare function effectiveStrategy(host: PromptobusHost, { strategy, catalogFile, now }?: Pick<RoutingOptions, 'strategy' | 'catalogFile' | 'now'>): {
+export declare function effectiveStrategy(host: PromptobusHost, { strategy, catalogFile, now, }?: Pick<RoutingOptions, 'strategy' | 'catalogFile' | 'now'>): {
     strategy: string;
     source: string;
 } | null;

@@ -1,13 +1,13 @@
 import type { Ownership } from '../protocol.js';
 import type { DeclaredStep } from '../registry.js';
 import type { MessageV1, ParticipantV1, TaskV1 } from '../v1/model.js';
-import type { PromptobusService } from './service.js';
+import type { PromptobusService, SenderCaller } from './service.js';
 /** Participant lines only the adapter knows: repository, worktree, background session. */
 export type DecorateParticipant = (participant: ParticipantV1) => string[];
 export declare const ADDR_MARK = " \u00B7 address ";
-/** First word of an empty-mailbox reply. The hook compares it whole, not as a prefix. */
+/** First word of an empty-mailbox reply. */
 export declare const MAILBOX_EMPTY = "empty";
-/** Prefix of a successful `promptobus_send` reply. The hook matches it at the start of the line. */
+/** Prefix of a successful `promptobus_send` reply. */
 export declare const SENT_PREFIX = "sent ";
 /** Word between message type and sender in a mailbox heading (`### status from name`). */
 export declare const MESSAGE_FROM = " from ";
@@ -21,7 +21,7 @@ export declare function renderMessages(service: PromptobusService, home: string,
 /** One message in full, as `promptobus_mailbox` returns it by id. */
 export declare function renderMessage(service: PromptobusService, home: string, task: string, addr: string, m: MessageV1, session?: string | null): string;
 export declare function foreignNote(task: string, { owner, session }: Ownership): string;
-export declare function renderTask(service: PromptobusService, home: string, id: string, addr: string, session: string | null, decorate: DecorateParticipant, steps: readonly DeclaredStep[]): string;
+export declare function renderTask(service: PromptobusService, home: string, id: string, addr: string, caller: SenderCaller, decorate: DecorateParticipant, steps: readonly DeclaredStep[], checkpointDiff: unknown): string;
 /** The unread part of a participant line: the participant's total on its primary address, and on an
  * address alias the slot's own count with where it is counted — ADR-028 § The journal, the mailbox reads. */
 export declare function mailboxPart(service: Pick<PromptobusService, 'mailboxOf' | 'countMailbox' | 'countInbox'>, home: string, id: string, addr: string): string;

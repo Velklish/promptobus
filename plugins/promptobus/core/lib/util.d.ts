@@ -14,6 +14,7 @@ interface LoggedRunOptions {
     logPath?: string;
     env?: NodeJS.ProcessEnv;
     exec?: (cmd: string, args: readonly string[], options: SpawnSyncOptions) => ProcessResult;
+    summarize?: (output: string) => string | undefined;
 }
 export declare function ok(msg: unknown): void;
 export declare function info(msg: unknown): void;
@@ -26,7 +27,7 @@ export declare const PROC_INSTALL_TIMEOUT_MS: number;
 export declare function runProc(cmd: string, args?: readonly string[], options?: SpawnSyncOptions): import("./exec.js").AsyncRunResult<string> | import("child_process").SpawnSyncReturns<string | Buffer<ArrayBufferLike>>;
 export declare function procTimedOut(r: ProcessResult | null | undefined): boolean;
 export declare function lastLines(text: unknown, n?: number): string;
-export declare function runLogged(argv: readonly string[], { cwd, timeout, logPath, exec, env }?: LoggedRunOptions): {
+export declare function runLogged(argv: readonly string[], { cwd, timeout, logPath, exec, env, summarize }?: LoggedRunOptions): {
     status: number;
     ms: number;
     logPath: string | undefined;

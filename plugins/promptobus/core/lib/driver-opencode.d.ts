@@ -2,7 +2,8 @@ import { run } from './exec.js';
 import type { ProcessIdentity, RecordVersion } from './service-state.js';
 import { sayForeignWrite as commonSayForeignWrite } from './driver-common.js';
 import { listPermissions, parsePermissionList } from './opencode-session.js';
-import type { ActivationTarget, HostMcpTool, Notification, ParticipantV1, SessionView } from '../dist/index.js';
+import type { OpenCodeModelSelection } from './opencode-session.js';
+import type { ActivationTarget, HostMcpTool, Notification, ParticipantV1, PromptobusHost, SessionView, StopResult } from '../dist/index.js';
 import type { LibDriver, LibLaunchPlan, LibPrepareContext } from './driver-runtime.js';
 type PermissionAsk = NonNullable<ReturnType<typeof parsePermissionList>>[number];
 type HolderFetch = NonNullable<Parameters<typeof listPermissions>[3]>;
@@ -30,6 +31,7 @@ interface OpenCodeRecord {
     nativeCreationPending?: {
         endpoint: string;
     };
+    nativeMcpPending?: true;
     nativeAdmission?: {
         harness: 'opencode';
         nativeStore: string;
@@ -49,6 +51,12 @@ interface OpenCodeRecord {
     cwd?: string;
     roots?: string[];
     started: string;
+    modelSelection?: OpenCodeModelSelection;
+    refusedReviewLaunchId?: string;
+    refusedReviewGrant?: {
+        file: string;
+        serviceHome?: string;
+    };
     home?: string | null;
     task?: string | null;
     address?: string | null;
@@ -65,6 +73,8 @@ interface OpenCodePlan extends LibLaunchPlan {
         title?: string;
     };
     permissionPollMs?: number;
+    managedMcpNames?: string[];
+    modelSelection?: OpenCodeModelSelection;
 }
 interface PermissionOptions {
     url: string;
@@ -83,7 +93,7 @@ export declare const OPENCODE = "opencode";
 export declare const OPENCODE_SKILLS_REL: string;
 export declare const PERMISSION_MODES: string[];
 export declare const DEFAULT_PERMISSION_MODE = "auto";
-export declare const EFFORT_LEVELS: never[];
+export declare const EFFORT_LEVELS: string[];
 export declare const DEFAULT_MODEL = "opencode-go/muse-spark-1.3-contributor";
 export declare const PERMISSION_POLL_MS = 4000;
 export declare const REVIEWER_DENY: string[];
@@ -128,9 +138,14 @@ export declare function prepare({ ref, role: _role, mcp, prompt, model, effort, 
     address?: string | null;
     cwd?: string | null;
 }): OpenCodePlan;
+export declare function waitManagedMcp(url: string, password: string, names: readonly string[], admittedConnections: () => boolean, { fetchFn, timeoutMs, sleepFn, }?: {
+    fetchFn?: HolderFetch;
+    timeoutMs?: number;
+    sleepFn?: (ms: number) => Promise<unknown>;
+}): Promise<void>;
 declare const sayForeignWrite: typeof commonSayForeignWrite;
 export { sayForeignWrite };
-export declare function holderRecord({ home, task, address, password, pid, log, cwd }: {
+export declare function holderRecord({ home, task, address, password, pid, log, cwd, }: {
     home?: string | null;
     task?: string | null;
     address?: string | null;
@@ -141,6 +156,10 @@ export declare function holderRecord({ home, task, address, password, pid, log, 
 }): OpenCodeRecord;
 /** Registry file key of a ref — the name `writeSession` files it under. */
 export declare const registrySessionKey: (ref: string) => string;
+type RefusalProof = Pick<OpenCodeRecord, 'ref' | 'launchId' | 'sessionId' | 'launcherProcess'> & {
+    file: string;
+};
+export declare function prepareRefusedOpenCodeReviewRecoveryLocked(host: PromptobusHost, home: string, task: string, address: string, verifySelection: () => void, prepareRecovery: (proof: RefusalProof) => (() => void) | undefined): (() => Promise<void>) | null;
 /** Pending asks after declared-root replies. Null when the permission route cannot be read. */
 export declare function remainingPermissionAsks(record: OpenCodeRecord, runFn?: typeof run): PermissionAsk[] | null;
 export declare function listSessionsSync(record: OpenCodeRecord, runFn?: typeof run): unknown[] | null;
@@ -150,6 +169,14 @@ export declare function apiArgv(record: OpenCodeRecord): string[];
 export declare function parseSessionList(text: unknown): unknown[] | null;
 /** The snapshot view off a list the holder answered. A pending ask is not a model call. */
 export declare function viewOf(record: OpenCodeRecord, list: readonly unknown[] | null | undefined, asks?: PermissionAsk[] | null | undefined): SessionView;
+export declare function stopOpenCodeSession(ref: string, selected?: {
+    home: string;
+    task: string;
+    address: string;
+    launchId?: string | null;
+    sessionId?: unknown;
+    verify: () => void;
+}): Promise<StopResult>;
 export declare function sweepParticipant(participant: ParticipantV1, taskId: string, env?: NodeJS.ProcessEnv, context?: {
     home: string;
     task: string;
@@ -159,7 +186,7 @@ export declare function sweepParticipant(participant: ParticipantV1, taskId: str
 }>;
 /** Contact point of an opencode participant: the session-record path. The record holds url,
  * password and session id behind mode 0600 — no secret travels the journal. */
-export declare function registerWake(home: string, task: string, addr: string, env?: NodeJS.ProcessEnv, session?: string | null): false | import("../dist/sidecar.js").Wake | null;
+export declare function registerWake(home: string, task: string, addr: string, env?: NodeJS.ProcessEnv, session?: string | null, origin?: 'join'): false | import("../dist/sidecar.js").Wake | null;
 /** Channel smoke: the holder process is up and the record names a session. It answers no
  * turn state — an optimistic smoke for doctor/integration; `activate` is the real gate. */
 export declare function checkWake(env?: NodeJS.ProcessEnv): {

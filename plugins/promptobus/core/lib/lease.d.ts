@@ -1,3 +1,4 @@
+import type { BigIntStats } from 'node:fs';
 import type { PromptobusHost } from '../dist/index.js';
 interface LeaseParty {
     pid?: number | null;
@@ -36,6 +37,8 @@ export declare function describeParty(p: LeaseParty, now?: number): string;
 export declare function readLease(root?: string, key?: string | null): LeaseState;
 /** The `status` lines: the holder, or "free", then each waiter. */
 export declare function leaseLines(root?: string, now?: number, key?: string | null): string[];
+export declare function rollbackKeyedAcquisition(lock: string, directory: BigIntStats, owner?: BigIntStats): void;
+export declare function initializeKeyedOwner(lock: string, nonce: string): void;
 /** Hold the selected lease around `fn`. A live holder is waited out up to `waitMs`, with one
  * line each time the holder changes; past the bound the refusal carries that same line. */
 export declare function underLease<T>(root: string, me: LeaseParty, fn: (lock?: string) => T | Promise<T>, { key, waitMs, retryMs, log }?: LeaseOptions): Promise<T>;
@@ -45,7 +48,7 @@ export declare function keyedCommandPlan(command: string[], env: NodeJS.ProcessE
     verbatim: boolean;
 };
 /** `lease [--key <clone-root>] [--wait <seconds>] -- <command…>`: the command's exit code. */
-export declare function lease(host: Pick<PromptobusHost, 'commandName'>, { command, as, task, key, wait, env, cwd }: {
+export declare function lease(host: Pick<PromptobusHost, 'commandName'>, { command, as, task, key, wait, env, cwd, }: {
     command?: string[];
     as?: string | null;
     task?: string | null;
@@ -55,7 +58,7 @@ export declare function lease(host: Pick<PromptobusHost, 'commandName'>, { comma
     cwd?: string;
 }): Promise<number>;
 /** Resource ownership and optional machine lease guidance for executable participants. */
-export declare function leaseRule({ host, taskId, address }: {
+export declare function leaseRule({ host, taskId, address, }: {
     host: Pick<PromptobusHost, 'busCommand'>;
     taskId: string;
     address: string;

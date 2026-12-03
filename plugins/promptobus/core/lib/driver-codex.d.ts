@@ -32,6 +32,7 @@ interface CodexLaunchPlan extends LibLaunchPlan {
     homeHooks?: string | null;
     bindBeforeFirstTurn?: boolean;
     trustProject?: boolean;
+    untrustedMcpRoot?: string;
     resumeThreadId?: string;
     launchId?: string;
     retainFailedSession?: boolean;
@@ -68,7 +69,7 @@ export declare const PERMISSION_MODES: string[];
 export declare const DEFAULT_PERMISSION_MODE = "workspace-write";
 export declare const DEFAULT_MODEL = "gpt-6-astra";
 export declare const REVIEWER_DENY: string[];
-export declare const PROVEN_CODEX_VERSION = "0.167.2";
+export declare const PROVEN_CODEX_VERSION = "0.170.0";
 export declare const MIN_CODEX_VERSION = "0.158.0";
 export declare const SESSION_ENV_DROP: string[];
 type SystemSkillsVerifier = PreservedDirectoryVerifier;
@@ -76,7 +77,7 @@ export declare function pristineCodexSystemSkills(bin: string, env?: NodeJS.Proc
 export declare const codexToolSegment: (s: unknown) => string;
 export declare const PHRASES: {
     workerOrchestrator: string;
-    rootPreamble: ({ task, root }: {
+    rootPreamble: ({ task, root, }: {
         task: string;
         root: string;
     }) => string;
@@ -118,9 +119,10 @@ export declare function participantCodexHome({ task, address }: {
 }, env?: NodeJS.ProcessEnv): string;
 /** `config.toml` of a participant home. There is no trust COMMAND on codex-cli 0.156.1, and the
  * `[projects]` key is the project's REALPATH — the unresolved spelling is not recognised. */
-export declare function codexHomeConfig({ servers, trusted, hooksEnabled, rawToolReceipts }?: {
+export declare function codexHomeConfig({ servers, trusted, untrusted, hooksEnabled, rawToolReceipts, }?: {
     servers?: Record<string, LibMcpServer>;
     trusted?: string[];
+    untrusted?: string[];
     hooksEnabled?: boolean;
     rawToolReceipts?: boolean;
 }): string;
@@ -135,7 +137,7 @@ export declare function projectHooksDir(cwd: string): string;
 export declare function writeRedirectedHooks(plan: Pick<CodexLaunchPlan, 'homeHooks'>, workdir: string, codexHome: string): string | null;
 /** Build the home. Not a wipe: a repeat spawn writes over the config of a home whose app-server may
  * still hold a thread. A missing `auth.json` is reported, not refused — an API key travels anyway. */
-export declare function makeParticipantHome({ dir, config, env, ownerHome }: {
+export declare function makeParticipantHome({ dir, config, env, ownerHome, }: {
     dir: string;
     config?: string;
     env?: NodeJS.ProcessEnv;
@@ -183,7 +185,7 @@ declare function optionRefusal(): null;
 declare function shadowedUserServers(): never[];
 declare const sayForeignWrite: typeof commonSayForeignWrite;
 export { sayForeignWrite };
-export declare function registerWake(home: string, task: string, addr: string, env?: NodeJS.ProcessEnv, session?: string | null): false | import("../dist/sidecar.js").Wake | null;
+export declare function registerWake(home: string, task: string, addr: string, env?: NodeJS.ProcessEnv, session?: string | null, origin?: 'join'): false | import("../dist/sidecar.js").Wake | null;
 export declare function checkWake(env?: NodeJS.ProcessEnv): WakeProbe;
 export declare function orderBody(task: string, addr: string, unread: number, msgs?: NotificationMessage[], prefix?: string | null): string;
 /** Wake text for one participant. The tool namespace comes off the SESSION RECORD, since neither
@@ -192,7 +194,7 @@ export declare function renderNotification(n: Notification): string;
 export declare function activate(target: ActivationTarget, notification: Notification): Promise<ActivateResult>;
 declare function inspect(ref: string): SessionView;
 export declare function stallRoute({ kind, address, repoAbs, task: _task, reviewCommand, doneCommand, statusCommand, reset }: LibStall, id: string | null): string;
-declare function resumeState(ref: string, { home, cwd, task, address, threadId, launcherPid, env }: Parameters<NonNullable<LibDriver['resumeState']>>[1]): CodexSessionRecord;
+declare function resumeState(ref: string, { home, cwd, task, address, threadId, launcherPid, env, }: Parameters<NonNullable<LibDriver['resumeState']>>[1]): CodexSessionRecord;
 declare function spawn(input: LibLaunchPlan, { tool, ref, role, cwd, env, host, home: runtimeHome, task: runtimeTask, address: runtimeAddress, launchFailNote, deadNote, persist, }: LibSpawnContext): Promise<LibSpawnResult<CodexSessionRecord>>;
 declare function saidLiftoff({ output, seen: receipt }: LibSpawnResult & {
     name?: string;
@@ -261,7 +263,7 @@ export declare const codexDriver: {
     };
     phrases: {
         workerOrchestrator: string;
-        rootPreamble: ({ task, root }: {
+        rootPreamble: ({ task, root, }: {
             task: string;
             root: string;
         }) => string;

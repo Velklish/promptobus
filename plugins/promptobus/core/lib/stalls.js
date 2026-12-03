@@ -22,6 +22,6 @@ export function stallLine(s, route) {
 // record has nothing to clear, and promising return of its messages would be a lie.
 export function stallTail(stalled) {
     const forever = stalled.some((s) => s.kind === 'stale' || s.kind === 'gone');
-    return `no messages from them${forever ? '' : ' until the stall is cleared'}: `
-        + 'each has its own route, named in its line.';
+    return (`no messages from them${forever ? '' : ' until the stall is cleared'}: ` +
+        'each has its own route, named in its line.');
 }

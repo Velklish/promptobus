@@ -1,6 +1,6 @@
 import { liftSession, stopSession } from './cursor-persist.js';
 import { sayForeignWrite as commonSayForeignWrite } from './driver-common.js';
-import type { Notification, NotificationMessage, SessionView, WakeProbe, ActivationTarget, ActivateResult } from '../dist/index.js';
+import type { HostMcpTool, Notification, NotificationMessage, SessionView, WakeProbe, ActivationTarget, ActivateResult } from '../dist/index.js';
 import type { LibLaunchPlan, LibPrepareContext, LibSpawnContext, LibSpawnResult, LibStall, LibMcpServer, LibToolBin } from './driver-runtime.js';
 type CursorPrepareContext = LibPrepareContext;
 interface UtilityResult {
@@ -31,6 +31,9 @@ export declare const DEFAULT_PERMISSION_MODE = "force";
 export declare const DEFAULT_MODEL = "composer-2.5";
 export declare const REVIEWER_DENY: string[];
 export declare const PROVEN_CURSOR_VERSION = "2026.09.02";
+/** Measured `Mcp(server:tool)` builds. A classified lift refuses every other reported binary. */
+export declare const MCP_DENY_MEASURED_VERSIONS: readonly ['2026.11.05-86047df', '2026.11.22-e9042b2'];
+export declare const MCP_DENY_MEASURED_VERSION: "2026.11.05-86047df";
 export declare const SESSION_ENV_DROP: string[];
 /** Harness words for the adapter's human strings. `logs` is the only one that is not a command: the
  * transcript lives under the CHAT id, and entering the session ties the two more easily. */
@@ -84,7 +87,7 @@ declare function optionRefusal(_options: unknown, _tool: unknown, { util }?: {
 declare function shadowedUserServers(names: string[]): string[];
 /** Contact point of a Cursor participant: not a socket but "the session is alive and took a turn",
  * handed off by the HOOK at turn end. `socket` carries the ended-turn count, and this call owns it. */
-export declare function registerWake(home: string, task: string, addr: string, env?: NodeJS.ProcessEnv, session?: string | null): false | import("../dist/sidecar.js").Wake | null;
+export declare function registerWake(home: string, task: string, addr: string, env?: NodeJS.ProcessEnv, session?: string | null, origin?: 'join'): false | import("../dist/sidecar.js").Wake | null;
 declare const sayForeignWrite: typeof commonSayForeignWrite;
 export { sayForeignWrite };
 /** Channel smoke for `doctor`. The channel is a live persist session, handed off by the PARTICIPANT
@@ -110,6 +113,15 @@ export declare function liveBin(recorded: string | null | undefined, { env }?: {
     env?: NodeJS.ProcessEnv | undefined;
 }): string | null | undefined;
 declare function saidLiftoff({ output }: Pick<LibSpawnResult, 'output'>): void;
+export declare function assertMcpRoot(dir: string): void;
+export declare function mcpDenyTools(tools: readonly HostMcpTool[]): string[];
+export declare function classifiedDeliveredServers(servers: object | null | undefined, deny: readonly unknown[] | null | undefined): string[];
+export declare function classifiedHomeCollisionRefusal(servers: object | null | undefined, deny: readonly unknown[] | null | undefined, shadowed: readonly string[]): string | null;
+export declare function cursorHostMcpLiftRefusal(tool: {
+    bin?: string;
+    version?: string | null;
+}, mcpConfig: unknown, settings: unknown, env?: NodeJS.ProcessEnv): string | null;
+export declare function cursorReuseClassificationRefusal(freshMcp: unknown, freshSettings: unknown, mcpPath: string | null | undefined, cliPath: string | null | undefined): string | null;
 /** Stop a session. **It returns AFTER the harness no longer HAS the session.** Reap covers two kinds
  * of process: tool children of a running turn, and the `worker-server` orphan that outlives a normal end. */
 declare function stop(ref: string, waitOptions?: Parameters<typeof stopSession>[1]): Promise<{
@@ -135,6 +147,7 @@ export declare const cursorDriver: {
         inspect: true;
         stop: true;
         denyTools: true;
+        mcpDenyTools: true;
         systemPrompt: true;
         sessionList: true;
         enter: true;
@@ -178,6 +191,7 @@ export declare const cursorDriver: {
     };
     availability: import("./model-routing/adapter-common.js").RoutingAdapter;
     prepare: typeof prepare;
+    mcpDenyTools: typeof mcpDenyTools;
     replaceMcpServers: typeof replaceMcpServers;
     normalizeTool: typeof normalizeTool;
     spawn: typeof spawn;

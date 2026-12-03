@@ -83,11 +83,11 @@ export declare function probeWake(socketPath: string, token: unknown, { timeoutM
 /** Wake channel of THIS session — the diagnostics entry. `doctor` asks for the outcome, not the
  * variables, and the smoke sends no real message: that would cost a record in a person's feed. */
 export declare function checkWake(env?: NodeJS.ProcessEnv): Promise<WakeProbe>;
-export declare function registerWake(home: string, task: string, addr: string, env?: NodeJS.ProcessEnv, session?: string | null): false | import("../dist/sidecar.js").Wake | null;
+export declare function registerWake(home: string, task: string, addr: string, env?: NodeJS.ProcessEnv, session?: string | null, origin?: 'join'): false | import("../dist/sidecar.js").Wake | null;
 export declare function bindHandshake(home: string, task: string, addr: string, env?: NodeJS.ProcessEnv, session?: string | null, expected?: {
     ref: string;
     launchId: string;
-} | null): "bound" | "refused" | null;
+} | 'join' | null): "bound" | "refused" | null;
 declare const sayForeignWrite: typeof commonSayForeignWrite;
 export { sayForeignWrite };
 export declare function mcpDenyTools(tools: readonly HostMcpTool[]): string[];
@@ -106,7 +106,7 @@ export declare function readClaudeStartupSession(source: {
     cwd: string;
 } | null;
 declare function inspect(ref: string, sessions?: unknown[] | null | undefined): SessionView | null;
-declare function spawn(plan: LibLaunchPlan, { tool, ref, role, cwd, env, home, task, address, launchFailNote, deadNote, unboundNote, persist, awaitOptions, host, noun, requireFullSession, requireLaunchMatch }: LibSpawnContext): Promise<import("./liftoff.js").LaunchResult>;
+declare function spawn(plan: LibLaunchPlan, { tool, ref, role, cwd, env, home, task, address, launchFailNote, deadNote, unboundNote, persist, awaitOptions, host, noun, requireFullSession, requireLaunchMatch, }: LibSpawnContext): Promise<import("./liftoff.js").LaunchResult>;
 declare function stop(ref: string, waitOptions?: {
     timeoutMs?: number;
     stepMs?: number;

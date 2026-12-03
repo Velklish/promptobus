@@ -38,7 +38,11 @@ export function spawnAndCapture(bin, argv, timeoutMs) {
         const timer = setTimeout(() => {
             child.kill('SIGKILL');
             done({
-                launched: true, timedOut: true, status: null, signal: 'SIGKILL', stdout,
+                launched: true,
+                timedOut: true,
+                status: null,
+                signal: 'SIGKILL',
+                stdout,
             });
             child.stdout.destroy();
             child.unref();
@@ -46,13 +50,19 @@ export function spawnAndCapture(bin, argv, timeoutMs) {
         // Decoded before it is concatenated: a multibyte character split across a chunk boundary would
         // become replacement characters.
         child.stdout.setEncoding('utf8');
-        child.stdout.on('data', (chunk) => { stdout += chunk; });
+        child.stdout.on('data', (chunk) => {
+            stdout += chunk;
+        });
         // A stream error is not an adapter failure to report twice: `close` follows
         // and carries the outcome. Unhandled, it would be thrown at the process.
         child.stdout.on('error', () => { });
         child.on('error', (error) => done({ launched: false, error }));
         child.on('close', (status, signal) => done({
-            launched: true, timedOut: false, status, signal, stdout,
+            launched: true,
+            timedOut: false,
+            status,
+            signal,
+            stdout,
         }));
     });
 }
@@ -74,7 +84,10 @@ export async function requestJson(url, { method = 'GET', headers = {}, body, tim
     const timer = setTimeout(() => control.abort(), Math.max(1, timeoutMs));
     try {
         const res = await fetch(url, {
-            method, headers, ...(body === undefined ? {} : { body }), signal: control.signal,
+            method,
+            headers,
+            ...(body === undefined ? {} : { body }),
+            signal: control.signal,
         });
         const text = await res.text();
         let doc = null;

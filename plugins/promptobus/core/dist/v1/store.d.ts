@@ -56,7 +56,7 @@ export declare function taskExists(home: string, task: string): boolean;
 export declare function readTask(home: string, task: string, cli?: ReaderVersion, fault?: FaultHook): TaskV1;
 /** Write the journal whole. Validation before the write: the bad never enters the store. */
 export declare function writeTask(home: string, meta: TaskV1, now: Clock): TaskV1;
-export declare function createTask(home: string, { id, title, owner, adapter, parent, teamlead, }: NewTask, now: Clock, fault?: FaultHook, cli?: ReaderVersion): TaskV1;
+export declare function createTask(home: string, { id, title, owner, adapter, parent, teamlead }: NewTask, now: Clock, fault?: FaultHook, cli?: ReaderVersion): TaskV1;
 /** A task that cannot be read: its id, refusal code, and reason. The adapter assembles the text for a person. */
 export interface BrokenTask {
     id: string;

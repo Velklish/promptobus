@@ -30,7 +30,7 @@
       "pattern": "^(orchestrator|[a-z][a-z0-9-]*:[a-z0-9][a-z0-9-]*)$"
     },
     "checks": {
-      "description": "The five checks. Each is either performed — and then the fields that prove it are required and bounded to their passing values — or declared `notRun` with a reason. There is no third branch: a check that was performed and failed is not handed over, it is fixed.",
+      "description": "The five checks. Each is either performed — and then the fields that prove it are required and bounded to their passing values — or declared `notRun` with a reason. A check that was performed and failed is not handed over, it is fixed.",
       "type": "object",
       "additionalProperties": false,
       "required": ["verdictNames", "mutationProbe", "treeState", "environmentalRed", "gatesNotRun"],
@@ -40,8 +40,12 @@
           "oneOf": [{ "$ref": "#/$defs/verdictNames" }, { "$ref": "#/$defs/notRun" }]
         },
         "mutationProbe": {
-          "description": "The mutation probe made after the commit: break the code, watch a verdict turn red, restore. A probe that turns nothing red is a hole in the tests, not caution, and a probe that turned the WRONG thing red is the same hole with a green look — which is what `expected` is here to tell apart. A performed probe also carries `coverage`: what those verdicts establish and what they do not.",
-          "oneOf": [{ "$ref": "#/$defs/mutationProbe" }, { "$ref": "#/$defs/notRun" }]
+          "description": "A performed probe, a nonempty list of performed probes, or a `notRun` reason for the whole check. Each performed probe carries its own result and `coverage`.",
+          "oneOf": [
+            { "$ref": "#/$defs/mutationProbe" },
+            { "$ref": "#/$defs/notRun" },
+            { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/mutationProbe" } }
+          ]
         },
         "treeState": {
           "description": "`git status --porcelain` at both ends of the probe. A probe that started dirty proves nothing about the commit, and one that ended dirty left the mutation in the tree.",
@@ -111,11 +115,11 @@
       "required": ["tree", "mutated", "mutatedRunExit", "applied", "verdicts", "reddened", "coverage"],
       "properties": {
         "tree": {
-          "description": "The sha the probe ran on. The probe comes after the commit: on an uncommitted tree the restore would take the fix with the mutation.",
+          "description": "The sha of the clean, committed baseline the probe ran on. The probe saves and restores the original bytes. Regex replacement decodes the input as UTF-8.",
           "$ref": "#/$defs/sha"
         },
         "treeLag": {
-          "description": "Why this sha is not the handover record's tree. A reason, the same shape as every other reason here. Not needed when the two shas agree: a record written before this field exists has none, and it still passes, so there is no migration. Present when they differ — the usual case is a probe kept on an earlier sha because the commits since then did not touch the mutated file or the tests whose verdicts are in `reddened`. The door refuses a difference that carries no reason and names both shas. It does not read the prose against git and does not require the reason to name those commits. The running bus validates the installed package's schema, so this field can first be sent in the release after the one that adds it.",
+          "description": "Required when the probe tree differs from the handover tree. Explain why the intervening changes leave the probe applicable. Optional when both revisions match.",
           "$ref": "#/$defs/reason"
         },
         "mutated": {
@@ -170,7 +174,7 @@
           "items": { "$ref": "#/$defs/verdictName" }
         },
         "coverage": {
-          "description": "What this probe establishes and what it does not. Both reasons are required on a performed probe. A notRun probe does not carry this object. Empty reddened and applied other than true stay refused, and expected is still compared with reddened. The running bus validates the installed package's schema, so this field can first be sent in the release after the one that adds it.",
+          "description": "A performed probe requires both establishes and doesNotEstablish. A notRun probe carries only its notRun reason.",
           "type": "object",
           "additionalProperties": false,
           "required": ["establishes", "doesNotEstablish"],

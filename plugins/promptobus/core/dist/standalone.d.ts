@@ -3,6 +3,7 @@ export declare const HOST_CONFIG = "promptobus.json";
 export interface StandaloneHostOptions {
     cwd?: string;
     home?: string;
+    routingStateDir?: string;
     id?: string;
     commandName?: string;
     version?: string;

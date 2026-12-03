@@ -4,9 +4,7 @@ import path from 'node:path';
 import { ADDRESS_RE, addressList, APPROVER, ORCHESTRATOR, REVIEWER, roleEntry, SHIPPED_REGISTRY, WORKER, } from './registry.js';
 // Protocol v1 message types. **The value lives here**: send validates the list and must compile and
 // be tested without the CLI. There is never a second list — the literal-copy gate keeps one home.
-export const MESSAGE_TYPES = Object.freeze([
-    'task', 'status', 'question', 'answer', 'artifact', 'result', 'review',
-]);
+export const MESSAGE_TYPES = Object.freeze(['task', 'status', 'question', 'answer', 'artifact', 'result', 'review']);
 export { ORCHESTRATOR };
 /** Harness of a record that neither the journal nor the adapter named. Deliberately neutral: harness
  * names live with the drivers, and this is the admission that the field was never declared. */
@@ -72,14 +70,45 @@ export function participantFileStem(address) {
 // The slug goes into the task id, the worktree directory and the branch name — into a filesystem and
 // a git-ref — so the output is only `[a-z0-9-]`, cut on a token boundary rather than mid-word.
 const TRANSLIT = {
-    а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i',
-    й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't',
-    у: 'u', ф: 'f', х: 'h', ц: 'c', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '',
-    э: 'e', ю: 'yu', я: 'ya',
+    а: 'a',
+    б: 'b',
+    в: 'v',
+    г: 'g',
+    д: 'd',
+    е: 'e',
+    ё: 'e',
+    ж: 'zh',
+    з: 'z',
+    и: 'i',
+    й: 'y',
+    к: 'k',
+    л: 'l',
+    м: 'm',
+    н: 'n',
+    о: 'o',
+    п: 'p',
+    р: 'r',
+    с: 's',
+    т: 't',
+    у: 'u',
+    ф: 'f',
+    х: 'h',
+    ц: 'c',
+    ч: 'ch',
+    ш: 'sh',
+    щ: 'sch',
+    ъ: '',
+    ы: 'y',
+    ь: '',
+    э: 'e',
+    ю: 'yu',
+    я: 'ya',
 };
 export const SLUG_MAX = 24;
 export function slugify(text, max = SLUG_MAX) {
-    const latin = String(text ?? '').toLowerCase().replace(/[\u0400-\u04ff]/g, (c) => TRANSLIT[c] ?? '');
+    const latin = String(text ?? '')
+        .toLowerCase()
+        .replace(/[\u0400-\u04ff]/g, (c) => TRANSLIT[c] ?? '');
     const slug = latin.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
     if (slug.length <= max)
         return slug;
@@ -91,8 +120,8 @@ export function slugify(text, max = SLUG_MAX) {
 /** Identity of a new task: a readable slug in front, a machine stamp in the tail and in task.json. */
 export function newTaskIdentity(slug, now = new Date()) {
     const p = (n, w = 2) => String(n).padStart(w, '0');
-    const stamp = `t${now.getUTCFullYear()}${p(now.getUTCMonth() + 1)}${p(now.getUTCDate())}`
-        + `-${p(now.getUTCHours())}${p(now.getUTCMinutes())}${p(now.getUTCSeconds())}`;
+    const stamp = `t${now.getUTCFullYear()}${p(now.getUTCMonth() + 1)}${p(now.getUTCDate())}` +
+        `-${p(now.getUTCHours())}${p(now.getUTCMinutes())}${p(now.getUTCSeconds())}`;
     return { id: slug ? `${slug}-${stamp}` : stamp, slug: slug || null, stamp };
 }
 // The id tail is the same stamp `newTaskIdentity` returned; for a task with no slug it is the whole id.
@@ -106,16 +135,16 @@ export const TASK_TITLE_SEP = ' · ';
 // mechanism stays silent: backward compatibility outranks the guard.
 export const FOREIGN_MARK = 'FOREIGN MAILBOX';
 export const MAILBOX_COPY = 'A copy is below; the originals stayed in the mailbox.';
-export const FOREIGN_ROUTE = 'This correspondence is not yours — name your own task with the task argument. '
-    + 'If it is yours and this is a new session (the previous daemon died) — claim the mailbox: mailbox {claim: true}.';
+export const FOREIGN_ROUTE = 'This correspondence is not yours — name your own task with the task argument. ' +
+    'If it is yours and this is a new session (the previous daemon died) — claim the mailbox: mailbox {claim: true}.';
 // Heading of a successful claim — the other half of the same conversation as `FOREIGN_MARK`. Both
 // are quoted in prose verbatim, so they are constants the contract-quote gate checks against.
 export const MAILBOX_CLAIMED_MARK = 'MAILBOX CLAIMED';
 // The most common lawful case on this gate is "the task is mine, this is a new session, the previous
 // daemon died". The path is the same for every command; only what they repeat after differs.
 export function claimRoute(repeat) {
-    return 'The task is yours, but this is a new session (the previous daemon died) — claim the mailbox first: '
-        + `mailbox {claim: true}, then repeat ${repeat}.`;
+    return ('The task is yours, but this is a new session (the previous daemon died) — claim the mailbox first: ' +
+        `mailbox {claim: true}, then repeat ${repeat}.`);
 }
 function field(p, name) {
     const v = p?.metadata?.[name];

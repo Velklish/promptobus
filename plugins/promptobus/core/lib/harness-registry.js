@@ -8,11 +8,15 @@ import { harnessStateHome } from './harness-home.js';
 import { provenanceFromRecord, provenanceLine } from './provenance.js';
 export function sessionKey(ref) {
     const flat = String(ref ?? '');
-    const head = flat.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).toLowerCase();
+    const head = flat
+        .replace(/[^A-Za-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 40)
+        .toLowerCase();
     const hash = createHash('sha1').update(flat).digest('hex').slice(0, 12);
     return head ? `${head}-${hash}` : hash;
 }
-export function createHarnessRegistry({ harness, sidecars = () => [], onDrop = () => { } } = {}) {
+export function createHarnessRegistry({ harness, sidecars = () => [], onDrop = () => { }, } = {}) {
     if (!harness)
         throw new TypeError('harness registry needs a harness name');
     const stateHome = (env = process.env) => harnessStateHome(harness, env);
@@ -60,22 +64,28 @@ export function createHarnessRegistry({ harness, sidecars = () => [], onDrop = (
             if (e instanceof GateError)
                 throw e;
             const absent = e.code === 'ENOENT';
-            return { complete: absent, absent, records: [], issues: absent ? [] : [`${sessionsDir(env)}: ${e.message}`] };
+            return {
+                complete: absent,
+                absent,
+                records: [],
+                issues: absent ? [] : [`${sessionsDir(env)}: ${e.message}`],
+            };
         }
         const records = [], issues = [];
         for (const name of names.filter((name) => name.endsWith('.json'))) {
             const file = path.join(sessionsDir(env), name);
             try {
                 const record = JSON.parse(readFileSync(file, 'utf8'));
-                if (!record || typeof record !== 'object' || Array.isArray(record)
-                    || typeof record.ref !== 'string' || !record.ref.trim()
-                    || sessionFile(record.ref, env) !== file)
+                if (!record ||
+                    typeof record !== 'object' ||
+                    Array.isArray(record) ||
+                    typeof record.ref !== 'string' ||
+                    !record.ref.trim() ||
+                    sessionFile(record.ref, env) !== file)
                     throw new Error('invalid session record or ref');
                 const row = record;
-                if (['holderPid', 'appPid', 'panePid'].some(key => row[key] !== undefined && row[key] !== null
-                    && (!Number.isSafeInteger(row[key]) || Number(row[key]) <= 0))
-                    || ['codexHome', 'recordPath', 'threadId', 'sessionId', 'sessionName', 'state', 'launchId'].some(key => row[key] !== undefined
-                        && row[key] !== null && typeof row[key] !== 'string'))
+                if (['holderPid', 'appPid', 'panePid'].some((key) => row[key] !== undefined && row[key] !== null && (!Number.isSafeInteger(row[key]) || Number(row[key]) <= 0)) ||
+                    ['codexHome', 'recordPath', 'threadId', 'sessionId', 'sessionName', 'state', 'launchId'].some((key) => row[key] !== undefined && row[key] !== null && typeof row[key] !== 'string'))
                     throw new Error('invalid session observation fields');
                 records.push(record);
             }

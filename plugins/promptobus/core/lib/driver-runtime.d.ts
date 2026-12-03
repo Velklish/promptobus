@@ -7,12 +7,13 @@ export interface ManagedServiceLaunch {
     credentialFile: string;
     beforeStart(record: string): Promise<void>;
     realize(nativeId: string): Promise<void>;
+    mcpReady(nativeId: string): boolean;
     revoke(): Promise<void>;
 }
 export interface LibLaunchPlan extends LaunchPlan {
     liveSeat?: {
         starting(): void;
-        stopped(): void;
+        stopped(retireNow?: true): void;
         staged(record: string, launchId: string): void;
     };
     service?: ManagedServiceLaunch;
@@ -38,6 +39,7 @@ export interface LibLaunchPlan extends LaunchPlan {
     skillsNote?: string | null;
     envNote?: string;
     configDir?: string;
+    prepareMcpRoot?: () => void;
 }
 export interface LibPrepareContext extends Pick<SpawnContext, 'ref' | 'address' | 'task' | 'mcp' | 'prompt' | 'cwd' | 'role' | 'model' | 'effort' | 'permissionMode' | 'addDirs' | 'readFiles' | 'readSkillDirs' | 'skillsRoot' | 'selectedContext' | 'pluginDir' | 'mcpConfigPath' | 'settingsPath' | 'guardCommand' | 'extraSettings' | 'env'> {
     denyTools?: readonly DriverDenyTool[] | null;
@@ -121,8 +123,8 @@ export interface LibDriver extends Omit<Driver, 'availability' | 'prepare' | 'sp
     checkWake?: (env?: NodeJS.ProcessEnv) => WakeProbe | Promise<WakeProbe>;
     sessionEnv: (base?: NodeJS.ProcessEnv, extra?: NodeJS.ProcessEnv) => NodeJS.ProcessEnv;
     stallRoute?(stall: LibStall, id: string | null, ref: string | null): string;
-    registerWake?(home: string, task: string, address: string, env?: NodeJS.ProcessEnv, session?: string | null): unknown;
-    bindHandshake?(home: string, task: string, address: string, env?: NodeJS.ProcessEnv, session?: string | null): unknown;
+    registerWake?(home: string, task: string, address: string, env?: NodeJS.ProcessEnv, session?: string | null, origin?: 'join'): unknown;
+    bindHandshake?(home: string, task: string, address: string, env?: NodeJS.ProcessEnv, session?: string | null, origin?: 'join'): unknown;
     optionRefusal: (options: {
         effort?: string | null;
         statusCommand?: string | null;
@@ -144,7 +146,7 @@ export interface CoreRegistryPort extends Omit<Registry, 'drivers'> {
 }
 export declare function coreDriver(driver: LibDriver): CoreDriverPort;
 export declare function coreRegistry(registry: LibRegistry): CoreRegistryPort;
-export declare function createLibRegistry({ drivers, fallback }: {
+export declare function createLibRegistry({ drivers, fallback, }: {
     drivers: Record<string, LibDriver>;
     fallback?: string | null;
 }): LibRegistry;

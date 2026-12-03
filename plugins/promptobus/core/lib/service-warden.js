@@ -44,17 +44,31 @@ export class ServiceWarden {
         for (const key of ['PROMPTOBUS_EXEC_TRACE'])
             if (env[key])
                 pollEnv[key] = env[key];
-        const bootstrap = { home: paths.home, version: host.version, homes: context.homes, bins: context.bins };
+        const bootstrap = {
+            home: paths.home,
+            version: host.version,
+            homes: context.homes,
+            bins: context.bins,
+        };
         this.worker = new Worker(new URL('./warden-worker.js', import.meta.url), { workerData: bootstrap, env: pollEnv });
         let readyResolve, readyReject;
-        this.ready = new Promise((resolve, reject) => { readyResolve = resolve; readyReject = reject; });
+        this.ready = new Promise((resolve, reject) => {
+            readyResolve = resolve;
+            readyReject = reject;
+        });
         const format = taskWardenHost(host);
         this.worker.on('message', (message) => {
             try {
                 if (message.kind === 'ready')
                     readyResolve();
                 else if (message.kind === 'format') {
-                    void Promise.resolve().then(() => format.formatStalls(message.task, message.fresh)).then(lines => this.send({ kind: 'formatted', id: message.id, lines }), error => this.send({ kind: 'formatted', id: message.id, error: error instanceof Error ? error.message : String(error) }));
+                    void Promise.resolve()
+                        .then(() => format.formatStalls(message.task, message.fresh))
+                        .then((lines) => this.send({ kind: 'formatted', id: message.id, lines }), (error) => this.send({
+                        kind: 'formatted',
+                        id: message.id,
+                        error: error instanceof Error ? error.message : String(error),
+                    }));
                 }
                 else if (message.kind === 'observed') {
                     const pending = this.observations.get(message.id);
@@ -95,7 +109,7 @@ export class ServiceWarden {
                 failed(error instanceof Error ? error : new Error(String(error)));
             }
         });
-        const failed = this.failed = (error) => {
+        const failed = (this.failed = (error) => {
             if (this.failure)
                 return;
             this.failure = error;
@@ -109,16 +123,18 @@ export class ServiceWarden {
                 void this.close().catch(() => { });
                 fatal(error);
             }
-        };
+        });
         this.worker.once('error', failed);
-        this.exit = new Promise(resolve => this.worker.once('exit', code => {
+        this.exit = new Promise((resolve) => this.worker.once('exit', (code) => {
             this.workerExited = true;
             if (!this.closing)
                 failed(new Error(`The shared task warden worker exited (${code}); run owner preflight before reconnecting`));
             resolve();
         }));
     }
-    send(message) { this.worker.postMessage(message); }
+    send(message) {
+        this.worker.postMessage(message);
+    }
     persist(demands) {
         writePrivate(this.file, { schemaVersion: 1, home: this.paths.home, tasks: Object.fromEntries(demands) });
     }
@@ -138,9 +154,19 @@ export class ServiceWarden {
         if (this.closing || this.failure)
             throw this.failure ?? new Error('The shared task warden is unavailable');
         let resolve, reject;
-        const promise = new Promise((done, failed) => { resolve = done; reject = failed; });
+        const promise = new Promise((done, failed) => {
+            resolve = done;
+            reject = failed;
+        });
         void promise.catch(() => { });
-        this.tasks.set(task, { generation: demand, stopping: false, started: false, promise, resolve: resolve, reject: reject });
+        this.tasks.set(task, {
+            generation: demand,
+            stopping: false,
+            started: false,
+            promise,
+            resolve: resolve,
+            reject: reject,
+        });
         this.legacy.delete(task);
         this.send({ kind: 'start', task, generation: demand });
     }
@@ -196,28 +222,40 @@ export class ServiceWarden {
             return null;
         const id = ++this.sequence;
         let resolve, reject;
-        const promise = new Promise((done, failed) => { resolve = done; reject = failed; });
+        const promise = new Promise((done, failed) => {
+            resolve = done;
+            reject = failed;
+        });
         this.observations.set(id, { promise, resolve: resolve, reject: reject });
         this.send({ kind: 'observe', id, participants, records });
         return promise;
     }
-    active() { return this.tasks.size > 0 || this.observations.size > 0; }
+    active() {
+        return this.tasks.size > 0 || this.observations.size > 0;
+    }
     diagnostics() {
-        const tasks = [...this.tasks].map(([task, entry]) => ({ task,
-            state: entry.stopping ? 'stopping' : entry.started ? 'running' : 'starting', pid: process.pid }));
+        const tasks = [...this.tasks].map(([task, entry]) => ({
+            task,
+            state: entry.stopping ? 'stopping' : entry.started ? 'running' : 'starting',
+            pid: process.pid,
+        }));
         tasks.push(...[...this.legacy].map(([task, pid]) => ({ task, state: 'legacy-busy', pid })));
         return { tasks, observations: this.observations.size };
     }
-    hasExited() { return this.workerExited; }
-    close() { return this.closingPromise ??= this.closeWorker(); }
+    hasExited() {
+        return this.workerExited;
+    }
+    close() {
+        return (this.closingPromise ??= this.closeWorker());
+    }
     async closeWorker() {
         this.closing = true;
         for (const [task, entry] of this.tasks) {
             entry.stopping = true;
             this.send({ kind: 'abort', task, generation: entry.generation });
         }
-        await Promise.allSettled([...this.tasks.values()].map(entry => entry.promise));
-        await Promise.allSettled([...this.observations.values()].map(entry => entry.promise));
+        await Promise.allSettled([...this.tasks.values()].map((entry) => entry.promise));
+        await Promise.allSettled([...this.observations.values()].map((entry) => entry.promise));
         this.send({ kind: 'close' });
         await this.exit;
         if (this.failure)

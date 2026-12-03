@@ -13,7 +13,10 @@ const SHAPES = {
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const hasKeys = (value, keys) => isObject(value) && Object.keys(value).sort().join() === keys.join();
 const isCommandList = (list) => Array.isArray(list) && list.every((c) => typeof c === 'string' && c.length > 0);
-const wordsOf = (command) => command.split(/\s+/).map((word) => word.replace(/^["']+|["']+$/g, '')).filter(Boolean);
+const wordsOf = (command) => command
+    .split(/\s+/)
+    .map((word) => word.replace(/^["']+|["']+$/g, ''))
+    .filter(Boolean);
 const fileName = (word) => word.split(/[\\/]/).pop();
 // A bus guard, fail-closed and quotes ignored: a bare `guard` after a word naming promptobus, or the
 // words of the lift's own guard command after its launcher, through `guard`, compared by file name.
@@ -39,7 +42,9 @@ function trustedHookCommands(root, harness, text) {
         doc = JSON.parse(text ?? readFileSync(file, 'utf8'));
     }
     catch (error) {
-        return error.code === 'ENOENT' ? none : unusable(`${file} is not readable JSON (${error.message})`);
+        return error.code === 'ENOENT'
+            ? none
+            : unusable(`${file} is not readable JSON (${error.message})`);
     }
     if (!isObject(doc))
         return unusable(`${file} must hold a JSON object`);
@@ -56,12 +61,12 @@ function trustedHookCommands(root, harness, text) {
 /** The trust rule as a sentence without its full stop, for a message about `root`'s hooks file of `harness`. */
 export function trustRule(root, harness) {
     const keys = EVENT_KEYS[harness].map((key) => `"${TRUST_FIELD}.${harness}.${key}"`).join(' or ');
-    return `A lift keeps a project record only when its command is listed under ${keys} in ${path.join(root, TRUST_CONFIG)}, `
-        + 'and never a Promptobus guard';
+    return (`A lift keeps a project record only when its command is listed under ${keys} in ${path.join(root, TRUST_CONFIG)}, ` +
+        'and never a Promptobus guard');
 }
 /** Trusted records as `{ key, command }`, every other record as its text, and why the declaration is unusable.
  * `declaration` stands in for the declaration file's text (`null`: none); `guard` is the lift's guard command. */
-export function judgeHookRecords(text, root, harness, { declaration, guard = null, projectGuard = null } = {}) {
+export function judgeHookRecords(text, root, harness, { declaration, guard = null, projectGuard = null, } = {}) {
     const accepted = [];
     const refused = [];
     const { commands, broken } = trustedHookCommands(root, harness, declaration);
@@ -98,9 +103,12 @@ export function judgeHookRecords(text, root, harness, { declaration, guard = nul
                 refused.push(`${key}: ${JSON.stringify(item)}`);
         }
         for (const entry of entries) {
-            const ok = hasKeys(entry, shape.entry) && (!shape.grouped || entry.type === 'command')
-                && EVENT_KEYS[harness].includes(key) && (commands[key] ?? []).includes(entry.command)
-                && !isBusGuard(entry.command, guard) && !isBusGuard(entry.command, projectGuard);
+            const ok = hasKeys(entry, shape.entry) &&
+                (!shape.grouped || entry.type === 'command') &&
+                EVENT_KEYS[harness].includes(key) &&
+                (commands[key] ?? []).includes(entry.command) &&
+                !isBusGuard(entry.command, guard) &&
+                !isBusGuard(entry.command, projectGuard);
             if (ok)
                 accepted.push({ key, command: entry.command });
             else

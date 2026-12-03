@@ -1,8 +1,8 @@
 // The declared pipeline: one owner step, the gate steps in order, their defaults and the rules a
 // declaration obeys. The prose is 02-host § The pipeline declaration.
-import { statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { defaultFloor, EDITS_TREE, SHIPPED_REGISTRY, STEP_KINDS, withSteps, WRITES_MAIN_TREE, } from './registry.js';
+import { defaultFloor, EDITS_TREE, SHIPPED_REGISTRY, STEP_KINDS, withSteps, WRITES_MAIN_TREE } from './registry.js';
 import { PromptobusError } from './v1/errors.js';
 export const PIPELINE_INVALID = 'pipeline-invalid';
 /** The registry door's step-name grammar, restated so the schema and a refusal can name the field. */
@@ -24,7 +24,9 @@ export const DEFAULT_PIPELINE = Object.freeze({
 /** The steps a host answers: the owner first, then the gates, with declared lift fields. */
 export function pipelineSteps(pipeline) {
     return Object.freeze([pipeline.owner, ...pipeline.gates].map(({ name, kind, instructions, declaredQualityFloor }) => Object.freeze({
-        name, kind, ...(instructions === null ? {} : { instructions }),
+        name,
+        kind,
+        ...(instructions === null ? {} : { instructions }),
         ...(declaredQualityFloor === undefined ? {} : { qualityFloor: declaredQualityFloor }),
     })));
 }
@@ -43,7 +45,11 @@ export function pipelineText(steps) {
 /** One refused field, with the line the load refusal and `models validate` print. */
 export function pipelineFinding(layer, at, message) {
     return Object.freeze({
-        code: PIPELINE_INVALID, layer, at, message, line: `${PIPELINE_INVALID} · ${layer} · ${at}: ${message}`,
+        code: PIPELINE_INVALID,
+        layer,
+        at,
+        message,
+        line: `${PIPELINE_INVALID} · ${layer} · ${at}: ${message}`,
     });
 }
 /** The refusal of a declaration that does not hold: every finding's line, in order. */
@@ -53,19 +59,33 @@ export function pipelineRefusal(findings) {
 function isObject(v) {
     return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
-function isFile(abs) {
+function inside(root, file) {
+    const rel = path.relative(root, file);
+    return rel !== '' && rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
+export function resolveInstructionFile(root, file) {
+    const outside = { reason: 'is outside the install root' };
+    if (!inside(root, file))
+        return outside;
     try {
-        return statSync(abs).isFile();
+        const target = realpathSync(file);
+        if (!inside(realpathSync(root), target))
+            return outside;
+        if (statSync(target).isFile())
+            return { target };
     }
     catch {
-        return false;
+        /* Missing and inaccessible paths share the declaration refusal. */
     }
+    return { reason: 'is not a file' };
 }
 const quoted = (v) => `«${typeof v === 'string' ? v : JSON.stringify(v)}»`;
 /** Check a `pipeline` value read from `file`; `instructions` resolve against `root`, the install root. */
 export function readPipeline(raw, { root, file }) {
     const findings = [];
-    const refuse = (at, message) => { findings.push(pipelineFinding(file, at, message)); };
+    const refuse = (at, message) => {
+        findings.push(pipelineFinding(file, at, message));
+    };
     if (!isObject(raw)) {
         refuse('pipeline', `${quoted(raw)} is not a pipeline: an object with owner and gates`);
         return { pipeline: null, findings };
@@ -80,7 +100,8 @@ export function readPipeline(raw, { root, file }) {
     else
         listed.push({ at: 'pipeline.owner', value: raw.owner, owner: true });
     if (!Array.isArray(raw.gates)) {
-        refuse('pipeline.gates', raw.gates === undefined ? 'is required: a list of steps, which may be empty'
+        refuse('pipeline.gates', raw.gates === undefined
+            ? 'is required: a list of steps, which may be empty'
             : `${quoted(raw.gates)} is not a list of steps`);
     }
     else {
@@ -107,7 +128,8 @@ export function readPipeline(raw, { root, file }) {
             continue;
         }
         steps.push(Object.freeze({
-            ...step, qualityFloor: step.qualityFloor ?? defaultFloor(registry, step.name),
+            ...step,
+            qualityFloor: step.qualityFloor ?? defaultFloor(registry, step.name),
             ...(step.qualityFloor === null ? {} : { declaredQualityFloor: step.qualityFloor }),
         }));
     }
@@ -122,7 +144,10 @@ function checkStep(at, value, owner, root, refuse) {
     }
     const fields = owner ? OWNER_FIELDS : GATE_FIELDS;
     const refused = new Set();
-    const refuseField = (field, message) => { refused.add(field); refuse(`${at}.${field}`, message); };
+    const refuseField = (field, message) => {
+        refused.add(field);
+        refuse(`${at}.${field}`, message);
+    };
     for (const key of Object.keys(value)) {
         if (!fields.includes(key)) {
             refuseField(key, `is not a field of ${owner ? 'the owner step' : 'a gate step'}: ${fields.join(', ')}`);
@@ -136,8 +161,8 @@ function checkStep(at, value, owner, root, refuse) {
         refuseField('name', `${quoted(name)} is not a step name: a step name is ${STEP_NAME_PATTERN}`);
     }
     else if (GOVERNANCE.includes(name)) {
-        refuseField('name', `${quoted(name)} is a governance role the package fixes (${GOVERNANCE.join(', ')}); `
-            + 'a step cannot take its name');
+        refuseField('name', `${quoted(name)} is a governance role the package fixes (${GOVERNANCE.join(', ')}); ` +
+            'a step cannot take its name');
     }
     if (kind === undefined) {
         refuseField('kind', `is required: ${owner ? EDITS_TREE : STEP_KINDS.filter((k) => k !== EDITS_TREE).join(' or ')}`);
@@ -149,8 +174,8 @@ function checkStep(at, value, owner, root, refuse) {
         refuseField('kind', `the owner step is of kind ${EDITS_TREE}, not ${kind}`);
     }
     else if (!owner && kind === EDITS_TREE) {
-        refuseField('kind', `a second ${EDITS_TREE} step: the owner step is the one that edits the tree, `
-            + 'and two writers in one worktree are refused');
+        refuseField('kind', `a second ${EDITS_TREE} step: the owner step is the one that edits the tree, ` +
+            'and two writers in one worktree are refused');
     }
     let instructions = null;
     if (value.instructions !== undefined && !refused.has('instructions')) {
@@ -159,24 +184,25 @@ function checkStep(at, value, owner, root, refuse) {
         }
         else {
             instructions = path.resolve(root, value.instructions);
-            const rel = path.relative(root, instructions);
-            if (rel === '' || rel.startsWith(`..${path.sep}`) || rel === '..' || path.isAbsolute(rel)) {
-                refuseField('instructions', `${quoted(value.instructions)} is outside the install root (${instructions})`);
-            }
-            else if (!isFile(instructions)) {
-                refuseField('instructions', `${quoted(value.instructions)} is not a file (${instructions})`);
+            const resolved = resolveInstructionFile(root, instructions);
+            if ('reason' in resolved) {
+                refuseField('instructions', `${quoted(value.instructions)} ${resolved.reason} (${instructions})`);
             }
         }
     }
     const floor = value.qualityFloor;
-    if (floor !== undefined && !refused.has('qualityFloor')
-        && (typeof floor !== 'number' || !Number.isInteger(floor) || floor < 1 || floor > 10)) {
+    if (floor !== undefined &&
+        !refused.has('qualityFloor') &&
+        (typeof floor !== 'number' || !Number.isInteger(floor) || floor < 1 || floor > 10)) {
         refuseField('qualityFloor', `${quoted(floor)} is not a quality floor: an integer from 1 through 10`);
     }
     if (refused.size)
         return null;
     return {
-        name: name, kind: kind, instructions, qualityFloor: floor === undefined ? null : floor,
+        name: name,
+        kind: kind,
+        instructions,
+        qualityFloor: floor === undefined ? null : floor,
     };
 }
 /** What `models validate` reads of a host's pipeline: the steps it answers, or the findings that refuse it. */

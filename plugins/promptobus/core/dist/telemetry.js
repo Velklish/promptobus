@@ -8,9 +8,10 @@ function telemetryFileOf(host) {
     return path.join(path.dirname(host.routingPaths().cacheFile), TELEMETRY_FILE);
 }
 function nonEmptyStringList(value) {
-    return Array.isArray(value) && value.length > 0
-        && value.every((item) => typeof item === 'string' && item.trim())
-        && new Set(value).size === value.length;
+    return (Array.isArray(value) &&
+        value.length > 0 &&
+        value.every((item) => typeof item === 'string' && item.trim()) &&
+        new Set(value).size === value.length);
 }
 function canonicalQuotaScope(scope) {
     if (scope === null)
@@ -20,8 +21,8 @@ function canonicalQuotaScope(scope) {
     const candidate = scope;
     const keys = Object.keys(candidate);
     if (typeof candidate.model === 'string' && candidate.model.trim()) {
-        if (!keys.every((key) => key === 'model' || key === 'models')
-            || (Object.hasOwn(candidate, 'models') && !nonEmptyStringList(candidate.models))) {
+        if (!keys.every((key) => key === 'model' || key === 'models') ||
+            (Object.hasOwn(candidate, 'models') && !nonEmptyStringList(candidate.models))) {
             return undefined;
         }
         return Object.hasOwn(candidate, 'models')
@@ -29,17 +30,13 @@ function canonicalQuotaScope(scope) {
             : { model: candidate.model };
     }
     if (candidate.pool === 'auto') {
-        if (!keys.every((key) => key === 'pool' || key === 'models')
-            || !nonEmptyStringList(candidate.models))
+        if (!keys.every((key) => key === 'pool' || key === 'models') || !nonEmptyStringList(candidate.models))
             return undefined;
         return { pool: 'auto', models: [...candidate.models].sort() };
     }
-    return candidate.pool === 'api' && keys.every((key) => key === 'pool')
-        ? { pool: 'api' } : undefined;
+    return candidate.pool === 'api' && keys.every((key) => key === 'pool') ? { pool: 'api' } : undefined;
 }
-const QUOTA_WINDOW_KEYS = [
-    'id', 'kind', 'scope', 'usedPercentAtSpawn', 'usedPercentAtEnd',
-];
+const QUOTA_WINDOW_KEYS = ['id', 'kind', 'scope', 'usedPercentAtSpawn', 'usedPercentAtEnd'];
 function trustedQuotaWindowOf(record, window) {
     const harness = typeof record.harness === 'string' ? record.harness : '';
     if (!harness || !window || typeof window !== 'object')
@@ -48,25 +45,30 @@ function trustedQuotaWindowOf(record, window) {
         return null;
     const candidate = window;
     const keys = Reflect.ownKeys(candidate);
-    if (keys.length !== QUOTA_WINDOW_KEYS.length
-        || !keys.every((key) => typeof key === 'string' && QUOTA_WINDOW_KEYS.includes(key)))
+    if (keys.length !== QUOTA_WINDOW_KEYS.length ||
+        !keys.every((key) => typeof key === 'string' && QUOTA_WINDOW_KEYS.includes(key)))
         return null;
     const id = typeof candidate.id === 'string' ? candidate.id : '';
     const kind = candidate.kind;
     const scope = canonicalQuotaScope(candidate.scope);
     const usedPercentAtSpawn = candidate.usedPercentAtSpawn;
     const usedPercentAtEnd = candidate.usedPercentAtEnd;
-    if (!id || !['session', 'weekly', 'monthly'].includes(kind)
-        || scope === undefined || typeof usedPercentAtSpawn !== 'number'
-        || !Number.isFinite(usedPercentAtSpawn) || usedPercentAtSpawn < 0
-        || usedPercentAtSpawn > 100
-        || (usedPercentAtEnd !== null
-            && (typeof usedPercentAtEnd !== 'number' || !Number.isFinite(usedPercentAtEnd)
-                || usedPercentAtEnd < 0 || usedPercentAtEnd > 100)))
+    if (!id ||
+        !['session', 'weekly', 'monthly'].includes(kind) ||
+        scope === undefined ||
+        typeof usedPercentAtSpawn !== 'number' ||
+        !Number.isFinite(usedPercentAtSpawn) ||
+        usedPercentAtSpawn < 0 ||
+        usedPercentAtSpawn > 100 ||
+        (usedPercentAtEnd !== null &&
+            (typeof usedPercentAtEnd !== 'number' ||
+                !Number.isFinite(usedPercentAtEnd) ||
+                usedPercentAtEnd < 0 ||
+                usedPercentAtEnd > 100)))
         return null;
-    const deltaPercent = typeof usedPercentAtEnd === 'number'
-        && usedPercentAtEnd >= usedPercentAtSpawn
-        ? usedPercentAtEnd - usedPercentAtSpawn : null;
+    const deltaPercent = typeof usedPercentAtEnd === 'number' && usedPercentAtEnd >= usedPercentAtSpawn
+        ? usedPercentAtEnd - usedPercentAtSpawn
+        : null;
     const trustedKind = kind;
     return {
         key: JSON.stringify([harness, id, trustedKind, scope]),
@@ -111,7 +113,8 @@ function quotaEvidenceOf(records) {
                 continue;
             entry.records += 1;
             const windows = Array.isArray(record.windows) ? record.windows : [];
-            const matches = windows.map((window) => trustedQuotaWindowOf(record, window))
+            const matches = windows
+                .map((window) => trustedQuotaWindowOf(record, window))
                 .filter((window) => window?.key === key);
             const delta = matches.length === 1 ? matches[0].deltaPercent : null;
             if (delta === null)
@@ -122,19 +125,25 @@ function quotaEvidenceOf(records) {
             }
         }
     }
-    return [...groups.values()].map((group) => {
-        const coverage = [...group.coverage.entries()].map(([role, value]) => ({
+    return [...groups.values()]
+        .map((group) => {
+        const coverage = [...group.coverage.entries()]
+            .map(([role, value]) => ({
             role,
             records: value.records,
             measuredRecords: value.measured,
             unavailableRecords: value.unavailable,
-        })).sort((a, b) => a.role.localeCompare(b.role));
+        }))
+            .sort((a, b) => a.role.localeCompare(b.role));
         const deltas = [...group.coverage.values()].flatMap((value) => value.deltas);
         const sameDelta = deltas.length > 0 && deltas.every((delta) => delta === deltas[0]);
         const recordsCount = coverage.reduce((total, value) => total + value.records, 0);
         const measuredRecords = coverage.reduce((total, value) => total + value.measuredRecords, 0);
-        const state = !deltas.length ? 'unavailable'
-            : recordsCount > 1 || measuredRecords < recordsCount || !sameDelta ? 'ambiguous' : 'measured';
+        const state = !deltas.length
+            ? 'unavailable'
+            : recordsCount > 1 || measuredRecords < recordsCount || !sameDelta
+                ? 'ambiguous'
+                : 'measured';
         return {
             harness: group.harness,
             windowId: group.windowId,
@@ -144,9 +153,10 @@ function quotaEvidenceOf(records) {
             state,
             coverage,
         };
-    }).sort((a, b) => a.harness.localeCompare(b.harness)
-        || a.windowId.localeCompare(b.windowId)
-        || a.windowKind.localeCompare(b.windowKind));
+    })
+        .sort((a, b) => a.harness.localeCompare(b.harness) ||
+        a.windowId.localeCompare(b.windowId) ||
+        a.windowKind.localeCompare(b.windowKind));
 }
 function summaryRole() {
     return {
@@ -176,8 +186,7 @@ function summaryValue(target, fieldName) {
 export function telemetrySummary(records = []) {
     const runs = new Map();
     for (const record of Array.isArray(records) ? records : []) {
-        if (typeof record?.task !== 'string' || !record.task
-            || typeof record.role !== 'string' || !record.role)
+        if (typeof record?.task !== 'string' || !record.task || typeof record.role !== 'string' || !record.role)
             continue;
         if (!runs.has(record.task))
             runs.set(record.task, new Map());
@@ -202,9 +211,7 @@ export function telemetrySummary(records = []) {
     return [...runs.entries()].map(([task, roleMap]) => {
         const quotaRecords = [...roleMap.values()].flatMap((value) => value.sourceRecords);
         const quotaEvidence = quotaEvidenceOf(quotaRecords);
-        const measuredQuotaRoles = new Set(quotaEvidence.flatMap((evidence) => evidence.coverage
-            .filter((value) => value.measuredRecords > 0)
-            .map((value) => value.role)));
+        const measuredQuotaRoles = new Set(quotaEvidence.flatMap((evidence) => evidence.coverage.filter((value) => value.measuredRecords > 0).map((value) => value.role)));
         const roles = {};
         for (const [name, value] of roleMap.entries()) {
             roles[name] = {
@@ -220,11 +227,10 @@ export function telemetrySummary(records = []) {
                 resultCount: summaryValue(value, 'resultCount'),
             };
         }
-        const completeWallClock = Object.values(roles).length > 0
-            && Object.values(roles).every((value) => value.wallClockSec !== null);
-        const ranked = completeWallClock ? Object.entries(roles)
-            .sort((a, b) => b[1].wallClockSec - a[1].wallClockSec
-            || a[0].localeCompare(b[0])) : [];
+        const completeWallClock = Object.values(roles).length > 0 && Object.values(roles).every((value) => value.wallClockSec !== null);
+        const ranked = completeWallClock
+            ? Object.entries(roles).sort((a, b) => b[1].wallClockSec - a[1].wallClockSec || a[0].localeCompare(b[0]))
+            : [];
         return {
             task,
             roles,

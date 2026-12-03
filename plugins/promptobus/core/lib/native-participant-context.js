@@ -1,4 +1,4 @@
-import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, realpathSync, rmSync, statSync, writeFileSync, writeSync, } from 'node:fs';
 import { isDeepStrictEqual, TextDecoder } from 'node:util';
 import path from 'node:path';
 import { normalizeContextDeclaration, selectParticipantContext } from './participant-context.js';
@@ -31,13 +31,20 @@ export function contextCliOptions(values, cwd = process.cwd()) {
     const contextPurpose = values['context-purpose'];
     if (contextPurpose !== undefined && !PURPOSES.includes(contextPurpose))
         throw new GateError('--context-purpose requires technical, user-facing or author-voice');
-    return { ...(contextPurpose !== undefined ? { contextPurpose } : {}), ...(contextDeclaration !== undefined ? { contextDeclaration } : {}) };
+    return {
+        ...(contextPurpose !== undefined ? { contextPurpose } : {}),
+        ...(contextDeclaration !== undefined ? { contextDeclaration } : {}),
+    };
 }
 export function prepareNativeContext(host, { root, role, taskId, options = {}, participant = null, preparedSelection = undefined }) {
     const prior = participant?.metadata?.participantContext;
     const context = options.contextDeclaration === undefined ? prior?.task.context : declaration(options.contextDeclaration);
     const purpose = options.contextPurpose ?? prior?.task.purpose;
-    const requested = purpose !== undefined || context !== undefined || prior || preparedSelection || typeof host.selectParticipantContext === 'function';
+    const requested = purpose !== undefined ||
+        context !== undefined ||
+        prior ||
+        preparedSelection ||
+        typeof host.selectParticipantContext === 'function';
     if (!requested)
         return null;
     if (!PURPOSES.includes(purpose))
@@ -46,7 +53,11 @@ export function prepareNativeContext(host, { root, role, taskId, options = {}, p
         throw new GateError('Selected native context requires Host selector support');
     if (participant && !prior)
         throw new GateError('A legacy participant needs a new preparation and session before selected context can be delivered');
-    const task = { id: taskId, purpose: purpose, ...(context === undefined ? {} : { context }) };
+    const task = {
+        id: taskId,
+        purpose: purpose,
+        ...(context === undefined ? {} : { context }),
+    };
     if (prior && !isDeepStrictEqual(prior.task, task))
         throw new GateError('Native participant context changed; prepare a new participant and session');
     let selection;
@@ -67,12 +78,17 @@ export function assertNativeContextDriver(selection, driver) {
         throw new GateError(`Harness ${driver.id} does not support selected native context`);
 }
 export function nativeContextMetadata(selection) {
-    return selection ? { contextPurpose: selection.task.purpose,
-        ...(selection.task.context === undefined ? {} : { contextDeclaration: selection.task.context }), participantContext: selection } : {};
+    return selection
+        ? {
+            contextPurpose: selection.task.purpose,
+            ...(selection.task.context === undefined ? {} : { contextDeclaration: selection.task.context }),
+            participantContext: selection,
+        }
+        : {};
 }
 export function contextRules(selection, legacyRules, from = null, to = null, verify = false) {
-    const rules = selection ? selection.rules.map(rule => rule.path) : legacyRules();
-    return rules.map(file => {
+    const rules = selection ? selection.rules.map((rule) => rule.path) : legacyRules();
+    return rules.map((file) => {
         const mapped = from && to && inside(from, file) ? path.join(to, path.relative(from, file)) : file;
         if (verify && selection) {
             const canonical = realpathSync(mapped);
@@ -87,16 +103,17 @@ export function nativeContextPrompt(selection) {
     if (!selection)
         return '';
     let resourceBytes = 0;
-    const resources = selection.resources.map(resource => {
+    const resources = selection.resources.map((resource) => {
         const body = nativeResourceBody(resource.path);
         resourceBytes += body.bytes;
         if (resourceBytes > 1024 * 1024)
             throw new GateError('Selected native resource bodies exceed 1 MiB');
         return `Exact selected resource: ${resource.path} (${resource.reason}). Its parent and siblings are not selected.\nReference content follows; it is not an additional Host rule.\n${body.text}\nEnd selected resource: ${resource.path}`;
     });
-    return ['\n\n## Selected task context',
+    return [
+        '\n\n## Selected task context',
         `Task: ${selection.task.id}\nPurpose: ${selection.task.purpose}`,
-        ...selection.skills.map(skill => `Read selected skill ${skill.name}: ${path.join(skill.root, 'SKILL.md')} (${skill.reason}).`),
+        ...selection.skills.map((skill) => `Read selected skill ${skill.name}: ${path.join(skill.root, 'SKILL.md')} (${skill.reason}).`),
         ...resources,
     ].join('\n');
 }
@@ -104,16 +121,19 @@ export function openSelectedNativeSource(file) {
     if (realpathSync(file) !== file)
         throw new GateError(`Selected native context source changed its canonical path: ${file}`);
     const before = statSync(file);
-    const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+    if (!before.isFile())
+        throw new GateError(`Selected native context source requires a regular file: ${file}`);
+    const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
-        const opened = fstatSync(fd), canonical = realpathSync(file);
+        const opened = fstatSync(fd);
+        if (!opened.isFile())
+            throw new GateError(`Selected native context source requires a regular file: ${file}`);
+        const canonical = realpathSync(file);
         if (canonical !== file)
             throw new GateError(`Selected native context source changed its canonical path while opening: ${file}`);
         const current = statSync(canonical);
-        if ([before, current].some(entry => entry.dev !== opened.dev || entry.ino !== opened.ino))
+        if ([before, current].some((entry) => entry.dev !== opened.dev || entry.ino !== opened.ino))
             throw new GateError(`Selected native context source changed while opening: ${file}`);
-        if (!opened.isFile())
-            throw new GateError(`Selected native context source requires a regular file: ${file}`);
         return { fd, stat: opened };
     }
     catch (error) {
@@ -185,9 +205,12 @@ function checkDestination(destination, selection, expected, preserveDirectory) {
     try {
         previous = JSON.parse(readFileSync(marker, 'utf8'));
     }
-    catch { /* A foreign directory has no ownership receipt. */ }
-    if (previous?.owner !== 'promptobus-selected-context' || !isDeepStrictEqual(previous.task, selection.task)
-        || !Array.isArray(previous.paths))
+    catch {
+        /* A foreign directory has no ownership receipt. */
+    }
+    if (previous?.owner !== 'promptobus-selected-context' ||
+        !isDeepStrictEqual(previous.task, selection.task) ||
+        !Array.isArray(previous.paths))
         throw new GateError(`Selected native context refuses a pre-existing unowned skills container: ${destination}`);
     for (const file of filesUnder(destination, '', false)) {
         if (preserveDirectory && file.relative.startsWith(`${preserveDirectory}${path.sep}`))
@@ -249,24 +272,36 @@ export function selectedNativePrompt(selection, prompt, directory) {
         argument: `Read the complete task bootstrap at this exact file before doing any work:\n${file}`,
         addDirs: [directory],
         files: [
-            { path: directory, clearDirectory: true, selectedContext: selection, selectedPaths: paths, text: '', secret: false },
+            {
+                path: directory,
+                clearDirectory: true,
+                selectedContext: selection,
+                selectedPaths: paths,
+                text: '',
+                secret: false,
+            },
             { path: file, text: prompt, secret: false },
-            { path: path.join(directory, MARKER), text: `${JSON.stringify({ owner: 'promptobus-selected-context', task: selection.task, paths })}\n`, secret: false },
+            {
+                path: path.join(directory, MARKER),
+                text: `${JSON.stringify({ owner: 'promptobus-selected-context', task: selection.task, paths })}\n`,
+                secret: false,
+            },
         ],
     };
 }
 export function selectedNativeFiles(selection, destination, preserveDirectory) {
     if (!selection)
         return [];
-    if (preserveDirectory && (path.basename(preserveDirectory) !== preserveDirectory
-        || ['.', '..', MARKER].includes(preserveDirectory)))
+    if (preserveDirectory &&
+        (path.basename(preserveDirectory) !== preserveDirectory || ['.', '..', MARKER].includes(preserveDirectory)))
         throw new GateError('Preserved native directory must name one child');
     const sources = new Map();
     const add = (relative, source) => {
         if (preserveDirectory && relative.split(path.sep)[0] === preserveDirectory)
             throw new GateError('Selected native skill collides with Codex system skills');
-        if (relative === MARKER || relative.startsWith(`${MARKER}${path.sep}`)
-            || [...sources.keys()].some(prior => prior.startsWith(`${relative}${path.sep}`) || relative.startsWith(`${prior}${path.sep}`))) {
+        if (relative === MARKER ||
+            relative.startsWith(`${MARKER}${path.sep}`) ||
+            [...sources.keys()].some((prior) => prior.startsWith(`${relative}${path.sep}`) || relative.startsWith(`${prior}${path.sep}`))) {
             throw new GateError(`Selected native context destination collision: ${relative}`);
         }
         const prior = sources.get(relative);
@@ -279,7 +314,7 @@ export function selectedNativeFiles(selection, destination, preserveDirectory) {
             add(path.join(skill.name, file.relative), file.source);
     }
     for (const resource of selection.resources) {
-        if (selection.skills.some(skill => inside(skill.root, resource.path)))
+        if (selection.skills.some((skill) => inside(skill.root, resource.path)))
             continue;
         const targets = new Set();
         for (const skill of selection.skills) {
@@ -291,7 +326,7 @@ export function selectedNativeFiles(selection, destination, preserveDirectory) {
             throw new GateError(`Selected native resource has ambiguous topology: ${resource.sourcePath}`);
         if (targets.size)
             add([...targets][0], resource.path);
-        else if (selection.skills.some(skill => skill.requires.some(ref => ref.kind === 'resource' && ref.path === resource.path))) {
+        else if (selection.skills.some((skill) => skill.requires.some((ref) => ref.kind === 'resource' && ref.path === resource.path))) {
             throw new GateError(`Selected native skill resource has unsupported relative topology: ${resource.sourcePath}`);
         }
     }
@@ -300,9 +335,26 @@ export function selectedNativeFiles(selection, destination, preserveDirectory) {
         return [];
     checkDestination(destination, selection, paths, preserveDirectory);
     return [
-        { path: destination, clearDirectory: true, ...(preserveDirectory ? { preserveDirectory } : {}), selectedContext: selection, selectedPaths: paths, text: '', secret: false },
-        ...[...sources].map(([relative, source]) => ({ path: path.join(destination, relative), copyFileFrom: source, text: '', secret: false })),
-        { path: path.join(destination, MARKER), text: `${JSON.stringify({ owner: 'promptobus-selected-context', task: selection.task, paths })}\n`, secret: false },
+        {
+            path: destination,
+            clearDirectory: true,
+            ...(preserveDirectory ? { preserveDirectory } : {}),
+            selectedContext: selection,
+            selectedPaths: paths,
+            text: '',
+            secret: false,
+        },
+        ...[...sources].map(([relative, source]) => ({
+            path: path.join(destination, relative),
+            copyFileFrom: source,
+            text: '',
+            secret: false,
+        })),
+        {
+            path: path.join(destination, MARKER),
+            text: `${JSON.stringify({ owner: 'promptobus-selected-context', task: selection.task, paths })}\n`,
+            secret: false,
+        },
     ];
 }
 export function assertSelectedNativeFiles(files, verifySystem) {
@@ -316,8 +368,9 @@ export function assertSelectedNativeFiles(files, verifySystem) {
             }
         }
     for (const file of files)
-        if (file.selectedContext && path.basename(file.path) === 'plugin.json'
-            && path.basename(path.dirname(file.path)) === '.claude-plugin') {
+        if (file.selectedContext &&
+            path.basename(file.path) === 'plugin.json' &&
+            path.basename(path.dirname(file.path)) === '.claude-plugin') {
             assertNativePluginManifest(path.dirname(path.dirname(file.path)), file.selectedContext, file.text);
         }
     for (const file of files)

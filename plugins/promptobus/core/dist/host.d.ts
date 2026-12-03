@@ -1,4 +1,4 @@
-import type { DeclaredStep, HostDenyRole, StepKind } from './registry.js';
+import type { DeclaredStep, HostDenyRole, StepKind, WORKER } from './registry.js';
 /** Host object marker: the suite uses it to tell a host from a root string. */
 export declare const HOST_KIND = "promptobus-host";
 /** A host's gate may carry an absolute install-root path to its standing instructions. */
@@ -38,6 +38,12 @@ export interface HostServers {
     servers: Record<string, unknown>;
     /** Names of externally authorized servers that did not travel to the participant. */
     external: string[];
+    /** Keep native project discovery from widening the explicit MCP set. */
+    isolateProject?: boolean;
+}
+export declare const PARTICIPANT_MCP_POLICY_VERSION = 1;
+export interface HostMcpAudience {
+    audience: typeof WORKER | 'control';
 }
 export type HostParticipantContextPurpose = 'technical' | 'user-facing' | 'author-voice';
 export type HostContextRef = {
@@ -202,7 +208,7 @@ export interface PromptobusHost {
     moduleNote(repoDir: string): HostModuleNote;
     resolveRepoModule(repoDir: string): HostRepoModule | null;
     reviewSkillDir(name: string, repoDir?: string): string;
-    participantServers(repoDir?: string): HostServers;
+    participantServers(repoDir?: string, context?: HostMcpAudience): HostServers;
     /** Classify external write tools by step kind; never include the bus. */
     participantDenyToolsByKind?(kind: StepKind, repoDir?: string): HostMcpToolClassification;
     /** Optional external write-tool classification for a constrained participant; never include the Promptobus bus. */
@@ -231,6 +237,7 @@ export interface PromptobusHost {
     freshenRepo(repoDir: string): HostFreshness;
     reportFresh(result: HostFreshness, label: string): void;
     extraEnv(): Record<string, string>;
+    privateEnvironmentKeys?(env: Readonly<NodeJS.ProcessEnv>): ReadonlySet<string>;
     resolveToolBin(name: string): HostToolBin;
     /** Optional. Asked when a declared tool's `resolveToolBin` returned no version.
      * See 02-host, section The standalone host. */

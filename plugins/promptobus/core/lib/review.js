@@ -1,29 +1,31 @@
 import { finalizeManagedServiceLaunch, revokeFailedManagedLaunch } from './service-launch.js';
 import { LiveAdmissionError, liveCapNote, reservedSpawn, withReservationIdle } from './live-reservation.js';
-import { persistLegacyParticipant, persistNativeParticipant, releaseNativeReservation, requireCurrentNativeLaunch, reserveNativeParticipant } from './native-lifecycle.js';
+import { persistReviewerSession, releaseNativeReservation, requireCurrentNativeLaunch, reserveNativeParticipant, } from './native-lifecycle.js';
+import { writeRecoveryReports } from './reviewer-checkpoint.js';
 import { renderReviewerInstructions, renderReviewProcedure } from './prompts/roles.js';
-import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { ok, info, warn, fail, gitIn, PROC_MAX_OUTPUT, GIT_NET_TIMEOUT_MS } from './util.js';
+import { createHash, randomUUID } from 'node:crypto';
+import { ok, info, warn, fail, gitIn, shellQuote, PROC_MAX_OUTPUT, GIT_NET_TIMEOUT_MS } from './util.js';
 import { normalize } from './fuzzy.js';
-import { hostOf } from './host.js';
+import { hostOf, pipelineSnapshot } from './host.js';
 import { guardHookCommand, managedGuardHookCommand } from '../dist/hooks.js';
-import { activeTasks, addressOf, attachmentsOf, bindIfOwner, canonicalPath, claimRoute, contactsOf, createTask, currentResult, filesDir, foreignTaskLine, GateError, journalMessageBody, newTaskIdentity, numberedName, occupyTaskFile, ownership, participantMcpPath, participantOf, participantRecord, participantSettingsPath, readTask, sendMessage, sessionIdentity, slugify, stampReviewAssignment, stampSnapshot, strictTaskFacts, taskExists, unreadNote, upsertParticipant, watchParticipant, withTaskLock, ORCHESTRATOR, } from './store.js';
+import { activeTasks, addressOf, attachmentsOf, bindIfOwner, canonicalPath, claimRoute, contactsOf, createTask, currentResult, filesDir, foreignTaskLine, GateError, journalMessageBody, newTaskIdentity, numberedName, occupyTaskFile, ownership, participantMcpPath, participantOf, retainedReviewerCheckpoints, participantRecord, participantSettingsPath, readTask, sendMessage, sessionIdentity, slugify, stampReviewAssignment, stampSnapshot, strictTaskFacts, taskExists, unreadNote, upsertParticipant, watchParticipant, withTaskLock, ORCHESTRATOR, } from './store.js';
 import { contactsSection, dryRunToolNote, guardHookNote, liftHarness, memoryRule, mcpNote, mcpServerLines, normalizeLaunchTool, optionRefusal, participantMcp, participantPluginDir, participantSkillsRoot, PROMPTOBUS_SERVER, resolveEffort, resolvePermissionMode, withToolVersion, sayMcp, sayModule, sayTool, sessionEnvNote, sessionName, skillSettings, skillsNote, toolName, writeLaunchFiles, } from './spawn.js';
 import { participantSession, unknownWhy } from './status.js';
 import { ATTACHMENT_CONTRACT, GATE_RECORD_STEM, HANDOVER_CHECKS, HANDOVER_RECORD_STEM, isGateRecordName, isHandoverRecordName, } from './handoff.js';
 import { launchProvenance, provenanceLine } from './provenance.js';
 // Same routing gate the worker lift stands on ([models.js](models.js)): the context is built here
 // because the preflight is asynchronous, and the pick is taken where the participants are known.
-import { decideLift, effectiveStrategy, routingContext, routingLine, sayDecision, } from './models.js';
-import { APPROVER, hasFeature, packageDenyTools, registryOf, REVIEWER, roleEntry, routingOf, ROUTING_FIELD, } from '../dist/index.js';
-import { pipelineOf } from '../dist/pipeline.js';
+import { decideLift, effectiveStrategy, routingContext, routingLine, sayDecision } from './models.js';
+import { APPROVER, boundSessionOf, hasFeature, packageDenyTools, registryOf, REVIEWER, roleEntry, routingOf, ROUTING_FIELD, } from '../dist/index.js';
+import { pipelineOf, resolveInstructionFile } from '../dist/pipeline.js';
 import { EDITS_TREE, READS_DIFF, WRITES_MAIN_TREE } from '../dist/registry.js';
-import { driverOf, REGISTRY, snapshotOf } from './drivers.js';
+import { driverOf, REGISTRY, reviewMcpLaunchRefusal, reviewMcpReuseRefusal, snapshotOf } from './drivers.js';
 import { ensureWarden, handOverContactPoints } from './warden.js';
 import { clearThroughputSidecar, sessionLogOf, tokenLogHistoryOf } from './model-routing/telemetry.js';
-import { assertNativeContextDriver, contextRules, nativeContextMetadata, nativeContextPrompt, prepareNativeContext } from './native-participant-context.js';
+import { assertNativeContextDriver, contextRules, nativeContextMetadata, nativeContextPrompt, prepareNativeContext, } from './native-participant-context.js';
 import { coreDriver } from './driver-runtime.js';
 // Reviewer — a bus participant in the directory of the reviewed copy, one per task and repository.
 // **Read-only is a capability, not a wish**: `denyTools` is asked BEFORE lift and before any write.
@@ -32,35 +34,62 @@ import { coreDriver } from './driver-runtime.js';
 export function denyToolsRefusal(driver) {
     if (hasFeature(coreDriver(driver), 'denyTools'))
         return null;
-    return `harness "${driver.id}" cannot strip session tools, and isolation of the reviewer rests `
-        + 'exactly on that: a reviewer it started would write the reviewed tree, not read it. '
-        + 'Review is not started with this harness — take a harness that declares denyTools.';
+    return (`harness "${driver.id}" cannot strip session tools, and isolation of the reviewer rests ` +
+        'exactly on that: a reviewer it started would write the reviewed tree, not read it. ' +
+        'Review is not started with this harness — take a harness that declares denyTools.');
 }
 export function hostDenyClassification(host, entry, declaredServers = [], repoDir) {
-    const canonicalServers = [...new Set((declaredServers ?? [])
-            .map(String).filter((server) => server && server !== PROMPTOBUS_SERVER))];
-    const member = typeof host.participantDenyToolsByKind === 'function' ? 'participantDenyToolsByKind'
-        : typeof host.participantDenyTools === 'function' && entry.hostDenyRole ? 'participantDenyTools' : null;
+    const canonicalServers = [
+        ...new Set((declaredServers ?? []).map(String).filter((server) => server && server !== PROMPTOBUS_SERVER)),
+    ];
+    const member = typeof host.participantDenyToolsByKind === 'function'
+        ? 'participantDenyToolsByKind'
+        : typeof host.participantDenyTools === 'function' && entry.hostDenyRole
+            ? 'participantDenyTools'
+            : null;
     const selector = member === 'participantDenyToolsByKind' ? entry.kind : entry.hostDenyRole;
     const answer = member === 'participantDenyToolsByKind'
         ? host.participantDenyToolsByKind(selector, repoDir)
-        : member ? host.participantDenyTools(selector, repoDir) : null;
-    const classified = Array.isArray(answer) ? answer : Array.isArray(answer?.tools) ? answer.tools : [];
-    const valid = classified.filter((tool) => (tool && typeof tool === 'object'
-        && typeof tool.server === 'string' && typeof tool.tool === 'string'
-        && tool.server && tool.tool && tool.server !== PROMPTOBUS_SERVER));
+        : member
+            ? host.participantDenyTools(selector, repoDir)
+            : null;
+    const classified = Array.isArray(answer)
+        ? answer
+        : Array.isArray(answer?.tools)
+            ? answer.tools
+            : [];
+    const malformed = [];
+    const valid = classified.filter((tool) => {
+        if (!tool || typeof tool !== 'object') {
+            malformed.push('non-object');
+            return false;
+        }
+        const server = tool.server;
+        const name = tool.tool;
+        if (server === PROMPTOBUS_SERVER)
+            return false;
+        if (typeof server === 'string' && typeof name === 'string' && server && name)
+            return true;
+        malformed.push(typeof server === 'string' && server ? server : 'unnamed');
+        return false;
+    });
     const tools = [...new Map(valid.map((tool) => [`${tool.server}\0${tool.tool}`, tool])).values()];
-    const complete = !member && canonicalServers.length === 0
+    const shapeComplete = !member && canonicalServers.length === 0
         ? true
-        : !Array.isArray(answer) && answer?.complete === true && Array.isArray(answer.tools);
+        : !Array.isArray(answer) &&
+            answer?.complete === true &&
+            Array.isArray(answer.tools);
+    const complete = shapeComplete && malformed.length === 0;
     const covered = new Set(tools.map(({ server }) => server));
     const unclassified = canonicalServers.filter((server) => !covered.has(server));
     const source = member ? `${member}('${selector}')` : 'host write-tool classifier';
-    const detail = unclassified.length
-        ? `the ${source} classification is incomplete for canonical external MCP server(s): ${unclassified.join(', ')}`
-        : Array.isArray(answer)
-            ? `the ${source} member returned the pre-{ tools, complete } shape`
-            : `the ${source} member did not return complete: true`;
+    const detail = malformed.length
+        ? `the ${source} classification contains a malformed external MCP write entry: ${[...new Set(malformed)].join(', ')}`
+        : unclassified.length
+            ? `the ${source} classification is incomplete for canonical external MCP server(s): ${unclassified.join(', ')}`
+            : Array.isArray(answer)
+                ? `the ${source} member returned the pre-{ tools, complete } shape`
+                : `the ${source} member did not return complete: true`;
     return { tools, complete, detail };
 }
 // The host names MCP writes in canonical pairs; only a driver declaring a mechanical MCP deny adds
@@ -74,9 +103,9 @@ export function reviewerDenyTools(host, driver, declaredServers = [], stepName =
     if (!classified.complete)
         return {
             tools: builtIn,
-            refusal: `harness "${driver.id}" cannot mechanically deny MCP writes for host "${host.commandName}": `
-                + `${classified.detail}. `
-                + 'Review is not started — the host must return { tools, complete: true } before this harness can review.',
+            refusal: `harness "${driver.id}" cannot mechanically deny MCP writes for host "${host.commandName}": ` +
+                `${classified.detail}. ` +
+                'Review is not started — the host must return { tools, complete: true } before this harness can review.',
         };
     return {
         tools: classified.tools.length ? [...builtIn, ...driver.mcpDenyTools(classified.tools)] : builtIn,
@@ -86,8 +115,8 @@ export function reviewerDenyTools(host, driver, declaredServers = [], stepName =
 // Hint "how to wait for the report", naming the task by its id — what `--task` accepts. Otherwise
 // `--task` would get the session name from the neighbouring line of output.
 function waitHint(what, taskId) {
-    return `${what} will arrive as a type=result message to the orchestrator of task ${taskId}: `
-        + 'the bus warden will wake you, fetch the mailbox';
+    return (`${what} will arrive as a type=result message to the orchestrator of task ${taskId}: ` +
+        'the bus warden will wake you, fetch the mailbox');
 }
 /** Which reviewer this subject belongs to. The slug comes from the SUBJECT, not the clone root: with
  * two workers of one repository `basename` would send the second review to the first's reviewer. */
@@ -96,8 +125,31 @@ export function reviewerFor(ownerStep, taskMeta, repoDir, clone, stepName = REVI
     const slug = (owner ? addressSlug(addressOf(owner)) : normalize(path.basename(clone.abs))) || 'repo';
     return { owner, slug, address: `${stepName}:${slug}` };
 }
+function reviewedSubjectCommands(host, facts, owner, reviewer, alias, stepName) {
+    const subjects = new Set();
+    for (const participant of facts.task.participants) {
+        if (participant.role !== reviewer.name || !currentResult(participant, facts.messages))
+            continue;
+        const subject = participant.metadata?.reviewSubject ?? participant.metadata?.repoAbs;
+        if (typeof subject !== 'string' || !path.isAbsolute(subject))
+            continue;
+        const resolved = resolveRepoDir(subject);
+        if (!resolved.repoDir || resolved.repoDir !== resolved.targetDir || !host.inWorkspace(resolved.repoDir))
+            continue;
+        const clone = host.cloneOf(resolved.repoDir);
+        if (!clone ||
+            reviewerFor(owner, facts.task, resolved.repoDir, clone, reviewer.name).address !== addressOf(participant))
+            continue;
+        subjects.add(resolved.repoDir);
+    }
+    const commands = [...subjects].sort().map((subject) => {
+        const args = alias ? ['review', shellQuote(subject), '--approver'] : ['step', stepName, shellQuote(subject)];
+        return `  ${subject}: ${host.busCommand([...args, '--task', shellQuote(facts.task.id)])}`;
+    });
+    return commands.length ? `\nSubjects with a current reviewer result in this task:\n${commands.join('\n')}` : '';
+}
 /** The bus checks only journal facts: the current assignment, the subject and a result after it. */
-export function requireStepResults(host, { home, taskId, taskMeta, stepName, slug, repoDir, facts = null }) {
+export function requireStepResults(host, { home, taskId, taskMeta, stepName, slug, repoDir, facts = null, reviewCommands, }) {
     const steps = pipelineOf(host);
     const index = steps.findIndex((step) => step.name === stepName);
     if (index < 1)
@@ -113,18 +165,27 @@ export function requireStepResults(host, { home, taskId, taskMeta, stepName, slu
         const address = `${predecessor.name}:${slug}`;
         const participant = participantOf(subjects, address);
         const metadata = participant?.metadata ?? {};
-        const subject = predecessor.kind === 'edits-tree'
-            ? metadata.worktree : metadata.reviewSubject ?? metadata.repoAbs;
+        const subject = predecessor.kind === 'edits-tree' ? metadata.worktree : (metadata.reviewSubject ?? metadata.repoAbs);
         const currentParticipant = snapshot.task.participants.find((entry) => entry.id === participant?.id);
         const matches = subject && canonical(subject) === canonical(repoDir);
         const result = currentResult(currentParticipant, snapshot.messages);
         if (!participant || !matches || !result) {
-            const detail = !participant ? 'no participant is recorded'
-                : !matches ? `its recorded subject is ${subject ?? 'absent'}, not ${repoDir}`
-                    : currentParticipant?.metadata?.assignmentAfterId === null ? 'its current assignment is pending publication'
-                        : !currentParticipant?.metadata?.assignmentAfterId ? 'its causal assignment boundary is absent; this participant requires explicit fresh assignment'
+            const detail = !participant
+                ? 'no participant is recorded'
+                : !matches
+                    ? `its recorded subject is ${subject ?? 'absent'}, not ${repoDir}`
+                    : currentParticipant?.metadata?.assignmentAfterId === null
+                        ? 'its current assignment is pending publication'
+                        : !currentParticipant?.metadata?.assignmentAfterId
+                            ? 'its causal assignment boundary is absent; this participant requires explicit fresh assignment'
                             : `no result is recorded after its current assignment ${currentParticipant.metadata.assignmentAfterId}`;
-            throw new GateError(`step ${stepName} requires a type=result message from ${address} for subject ${repoDir} in task ${taskId}'s journal — ${detail}.`);
+            const hint = reviewCommands &&
+                steps[index].kind === WRITES_MAIN_TREE &&
+                predecessor.kind === READS_DIFF &&
+                !ownership(home, taskId, ORCHESTRATOR, sessionIdentity()).gated
+                ? reviewedSubjectCommands(reviewCommands, snapshot, steps[0], predecessor, steps.findIndex((step) => step.kind === WRITES_MAIN_TREE) === index, stepName)
+                : '';
+            throw new GateError(`step ${stepName} requires a type=result message from ${address} for subject ${repoDir} in task ${taskId}'s journal — ${detail}.${hint}`);
         }
     }
 }
@@ -138,7 +199,10 @@ export function readGateInstructions(host, stepName, cached = null) {
     if (cached?.path === file && typeof cached.text === 'string')
         return cached;
     try {
-        return { path: file, text: readFileSync(file, 'utf8') };
+        const resolved = resolveInstructionFile(host.workspaceRoot(), file);
+        if ('reason' in resolved)
+            throw new Error(resolved.reason);
+        return { path: file, text: readFileSync(resolved.target, 'utf8') };
     }
     catch (error) {
         throw new GateError(`step ${stepName} instructions ${file} cannot be read: ${error.message}`);
@@ -172,7 +236,9 @@ function harnessHistoryOf(metadata) {
     const raw = metadata?.harnessHistory;
     if (!Array.isArray(raw))
         return [];
-    return raw.filter((row) => (row && typeof row.harness === 'string' && row.harness));
+    return raw.filter((row) => (row &&
+        typeof row.harness === 'string' &&
+        row.harness));
 }
 function closedRouting(participant) {
     const routing = routingOf(participant);
@@ -213,19 +279,26 @@ function harnessHistoryForLift(participant, rebind, until, plan) {
         return [];
     return rebind ? closedHarnessGeneration(participant, until, plan) : harnessHistoryOf(participant.metadata);
 }
-function harnessChangeRefusal(host, { address, taskId, from, to, sessionState, participant, driver, sessions }) {
+function harnessChangeRefusal(host, { address, taskId, from, to, sessionState, participant, driver, sessions, }) {
     const head = `${address} in task ${taskId} was started by harness ${from}, and --harness asks for ${to}: `;
     if (sessionState === 'alive') {
         const stop = host.busCommand(['stop', address, `--task ${taskId}`]);
-        return `${head}the session is alive, so its tool is not changed. `
-            + `Stop it first: ${stop}, then repeat this review with --harness ${to}.`;
+        return (`${head}the session is alive, so its tool is not changed. ` +
+            `Stop it first: ${stop}, then repeat this review with --harness ${to}.`);
     }
     const why = unknownWhy(participant, sessions, driver);
-    return `${head}liveness of the session is unknown — ${why} — `
-        + 'and unknown is not a gone session, so its tool is not changed. '
-        + `This call saw unknown. Check ${driver.phrases.sessions}.`;
+    return (`${head}liveness of the session is unknown — ${why} — ` +
+        'and unknown is not a gone session, so its tool is not changed. ' +
+        `This call saw unknown. Check ${driver.phrases.sessions}.`);
 }
-export function planReview(rootOrHost, { target, base, task, title, model, effort: effortOpt, permissionMode: permissionOpt, harness, strategy = undefined, routing = null, instructions: suppliedInstructions = undefined, instructionsReuse = undefined, dryRun, stepName = REVIEWER, contextPurpose, contextDeclaration, taskIdentity, preparedContext, contextPreflightOnly = false } = {}) {
+function requireReviewerBinding(host, task, address, participant) {
+    const { reviewLaunchId, revokedReviewLaunchId } = participant.metadata;
+    if (reviewLaunchId && (revokedReviewLaunchId === reviewLaunchId || !boundSessionOf(participant))) {
+        throw new GateError(`${address} has no active sender binding for this launch; no re-review sent. ` +
+            `Confirm Stop with ${host.busCommand(['stop', address, '--task', task])}, then repeat review for a replacement.`);
+    }
+}
+export function planReview(rootOrHost, { target, base, task, title, model, effort: effortOpt, permissionMode: permissionOpt, harness, strategy = undefined, routing = null, instructions: suppliedInstructions = undefined, instructionsReuse = undefined, dryRun, stepName = REVIEWER, contextPurpose, contextDeclaration, taskIdentity, preparedContext, contextPreflightOnly = false, } = {}) {
     const host = hostOf(rootOrHost);
     const stepKind = roleEntry(registryOf(host), stepName)?.kind;
     if (stepKind !== READS_DIFF)
@@ -268,20 +341,20 @@ export function planReview(rootOrHost, { target, base, task, title, model, effor
     // A closed task is a legal entry for nobody, and an explicit `--task` is not a bypass. Without the
     // flag, pickup looks at active tasks and will not choose a closed one.
     if (task && readTask(home, task).status === 'done') {
-        throw new GateError(`task ${task} is closed — nobody for the reviewer to report to: `
-            + `\`${host.busCommand(['status'])}\` lists the active ones, and \`${host.busCommand(['done'])}\` cleanup sweeps worktree directories of all closed tasks, `
-            + 'so the next close would pull the worktree out from under a live session. '
-            + 'A new run — review without --task and with --title: without a name the command will not open a task. '
-            + 'If the directory is listed as a worktree of an active task — without --task it will pick that one up, not open a new one. '
-            + 'Review into another live one — name it with --task, just not this id. '
-            + `There is nothing to continue work in a closed task with: ${host.busCommand(['done'])} has no undo.`);
+        throw new GateError(`task ${task} is closed — nobody for the reviewer to report to: ` +
+            `\`${host.busCommand(['status'])}\` lists the active ones, and \`${host.busCommand(['done'])}\` cleanup sweeps worktree directories of all closed tasks, ` +
+            'so the next close would pull the worktree out from under a live session. ' +
+            'A new run — review without --task and with --title: without a name the command will not open a task. ' +
+            'If the directory is listed as a worktree of an active task — without --task it will pick that one up, not open a new one. ' +
+            'Review into another live one — name it with --task, just not this id. ' +
+            `There is nothing to continue work in a closed task with: ${host.busCommand(['done'])} has no undo.`);
     }
     // Without `--task` the subject names the task: a directory listed as a participant worktree of an
     // active task takes that one, and the branch point with it; otherwise a task of its own opens.
     const claiming = task ? [] : claimingTasks(ownerStep, home, repoDir, stepName);
     if (claiming.length > 1) {
-        throw new GateError(`directory is listed in several active tasks at once (${claiming.map((t) => t.id).join(', ')})`
-            + ' — the command will not choose for the person: name the one you want, --task <id>');
+        throw new GateError(`directory is listed in several active tasks at once (${claiming.map((t) => t.id).join(', ')})` +
+            ' — the command will not choose for the person: name the one you want, --task <id>');
     }
     const existing = task ?? claiming[0]?.id ?? null;
     // The owner gate sits ON TOP of directory pickup: a directory listed in a task bound to ANOTHER
@@ -289,31 +362,34 @@ export function planReview(rootOrHost, { target, base, task, title, model, effor
     if (!task && existing) {
         const own = ownership(home, existing, ORCHESTRATOR, sessionIdentity());
         if (own.gated) {
-            throw new GateError(`directory ${repoDir} is listed as a worktree of a participant of a foreign run: `
-                + `${foreignTaskLine(readTask(home, existing), own)}. A reviewer started from here will report `
-                + 'to its orchestrator, and copies marked FOREIGN_MARK will arrive here. '
-                + `Review by agreement with the owner — name the task explicitly: --task ${existing}. `
-                + `${claimRoute(host.busCommand(['review']))}`);
+            throw new GateError(`directory ${repoDir} is listed as a worktree of a participant of a foreign run: ` +
+                `${foreignTaskLine(readTask(home, existing), own)}. A reviewer started from here will report ` +
+                'to its orchestrator, and copies marked FOREIGN_MARK will arrive here. ' +
+                `Review by agreement with the owner — name the task explicitly: --task ${existing}. ` +
+                `${claimRoute(host.busCommand(['review']))}`);
         }
     }
     // We warn about the other active ones only where we open our own.
     const otherActive = existing ? [] : activeTasks(home).map((t) => t.id);
     // The command does not invent a task name: opening a new one means naming it, and the session is
     // called by that name. Checked below, once there is something to review.
-    const identity = existing ? null : taskIdentity ?? newTaskIdentity(slugify(String(title ?? '').trim()));
+    const identity = existing ? null : (taskIdentity ?? newTaskIdentity(slugify(String(title ?? '').trim())));
     const taskId = existing ?? identity.id;
     // Plan shape is journal shape, the same `readTask` returns: slug and stamp sit
     // in `adapter`.
-    const createNew = existing ? null : {
-        id: taskId,
-        title: String(title ?? '').trim(),
-        status: 'active',
-        adapter: {
-            ...(identity.slug ? { slug: identity.slug } : {}),
-            ...(identity.stamp ? { stamp: identity.stamp } : {}),
-        },
-        participants: [],
-    };
+    const createNew = existing
+        ? null
+        : {
+            id: taskId,
+            title: String(title ?? '').trim(),
+            status: 'active',
+            adapter: {
+                ...pipelineSnapshot(host),
+                ...(identity.slug ? { slug: identity.slug } : {}),
+                ...(identity.stamp ? { stamp: identity.stamp } : {}),
+            },
+            participants: [],
+        };
     const taskMeta = (createNew ?? readTask(home, taskId));
     // Whose subject this is: a directory listed as a participant worktree is reviewed FOR them — the
     // address and the diff base come from them, and the main clone has no owner.
@@ -355,9 +431,12 @@ export function planReview(rootOrHost, { target, base, task, title, model, effor
         baseRef = live;
         // A mismatch of recorded and computed bases is named out loud in the same
         // line: the base shift is visible from it, not from the size of the diff.
-        baseSource = recorded === live ? `worktree branch point of ${ownerAddress}`
-            : recorded ? `merge-base with ${defBranch} at review time; recorded point ${recorded} was left behind — ${defBranch} was merged into the worker branch`
-                : `merge-base with ${defBranch} at review time`;
+        baseSource =
+            recorded === live
+                ? `worktree branch point of ${ownerAddress}`
+                : recorded
+                    ? `merge-base with ${defBranch} at review time; recorded point ${recorded} was left behind — ${defBranch} was merged into the worker branch`
+                    : `merge-base with ${defBranch} at review time`;
     }
     else if (recorded) {
         baseRef = recorded;
@@ -382,20 +461,21 @@ export function planReview(rootOrHost, { target, base, task, title, model, effor
     // An empty diff on a merged branch and on an untouched one look the same — after the merge the
     // default branch points at the same tip. The command names the fact, not a guess.
     if (isWorktree && !base && mergedIntoDefault && !recorded) {
-        warnings.push(`HEAD of this branch matches ${defBranch}: there is no work on top of it — `
-            + 'the worker has either committed nothing yet, or its branch was already merged. '
-            + 'To review earlier work — pass --base <branch-point sha>');
+        warnings.push(`HEAD of this branch matches ${defBranch}: there is no work on top of it — ` +
+            'the worker has either committed nothing yet, or its branch was already merged. ' +
+            'To review earlier work — pass --base <branch-point sha>');
     }
     if (isWorktree && !base && !live && !recorded) {
         const why = !baseOwner
-            ? (task ? `in the journal of task ${task} it is listed for nobody`
-                : 'this directory is listed in no active task')
+            ? task
+                ? `in the journal of task ${task} it is listed for nobody`
+                : 'this directory is listed in no active task'
             : ownerFields.baseSha
                 ? `recorded point ${ownerFields.baseSha} is not in HEAD history — the branch was rebased or the commit is not in the clone`
                 : `record ${ownerAddress} has no branch point, it was made by a former CLI`;
-        warnings.push(`the target is a worktree, but there is nowhere to take the branch point from (${why}), `
-            + `and computing it from the local default branch failed: ${baseLine} — foreign work may enter the diff. `
-            + `Pass --task <id of the worker task> or --base <branch-point sha>`);
+        warnings.push(`the target is a worktree, but there is nowhere to take the branch point from (${why}), ` +
+            `and computing it from the local default branch failed: ${baseLine} — foreign work may enter the diff. ` +
+            `Pass --task <id of the worker task> or --base <branch-point sha>`);
     }
     if (!baseRef)
         warnings.push('base branch is not determined — only uncommitted work is reviewed (pass --base <ref>)');
@@ -416,47 +496,81 @@ export function planReview(rootOrHost, { target, base, task, title, model, effor
     // The diff file is a ONE-TIME snapshot: the worker goes on committing while the reviewer reads.
     // What the reviewer needs is its age and whether the tracked tree matched HEAD, so all three travel.
     const snapshot = {
+        base: diffFrom === 'HEAD' ? head : diffFrom,
+        diffSha256: createHash('sha256').update(diff).digest('hex'),
         at: new Date().toISOString(),
         head: head ?? null,
         clean: modifiedTracked.length === 0,
         modifiedTracked,
     };
-    snapshot.line = `diff snapshot: ${snapshot.at}${snapshot.head ? `, worktree HEAD ${snapshot.head}` : ''}, `
-        + (snapshot.clean ? 'tracked tree clean' : `tracked tree dirty (modified tracked paths: ${snapshot.modifiedTracked.join(', ')})`);
+    snapshot.line =
+        `diff snapshot: ${snapshot.at}${snapshot.head ? `, worktree HEAD ${snapshot.head}` : ''}, ` +
+            (snapshot.clean
+                ? 'tracked tree clean'
+                : `tracked tree dirty (modified tracked paths: ${snapshot.modifiedTracked.join(', ')})`);
     const participant = participantOf(taskMeta, address);
-    const selectedContext = prepareNativeContext(host, { root: repoDir, role: REVIEWER, taskId,
-        options: { contextPurpose, contextDeclaration }, participant, preparedSelection: preparedContext });
+    const selectedContext = prepareNativeContext(host, {
+        root: repoDir,
+        role: REVIEWER,
+        taskId,
+        options: { contextPurpose, contextDeclaration },
+        participant,
+        preparedSelection: preparedContext,
+    });
     assertNativeContextDriver(selectedContext, participant ? driverOf(participant) : lifter);
     if (contextPreflightOnly)
         return { taskIdentity: identity, participant, selectedContext };
-    const contacts = contactsOf(home, taskId, address, { registry: registryOf(host), seats: [{
+    const contacts = contactsOf(home, taskId, address, {
+        registry: registryOf(host),
+        seats: [
+            {
                 meta: createNew ? { ...createNew, participants: [participantRecord(ORCHESTRATOR)] } : taskMeta,
                 sender: participant ?? participantRecord(address, {}, registryOf(host)),
-            }] });
+            },
+        ],
+    });
     const was = participant?.metadata ?? {};
     // The participant name from the journal is not rewritten: the session was started under it, and
     // re-review finds it by that line. The title is taken from the worktree owner.
-    const name = (was.name ?? sessionName(taskMeta, {
-        slug: stepName === REVIEWER ? slug : `${stepName}-${slug}`,
-        reviewer: true,
-        title: ownerFields.title,
-        taken: (taskMeta.participants ?? []).map((p) => p.metadata.name).filter(Boolean),
-    }));
+    const name = (was.name ??
+        sessionName(taskMeta, {
+            slug: stepName === REVIEWER ? slug : `${stepName}-${slug}`,
+            reviewer: true,
+            title: ownerFields.title,
+            taken: (taskMeta.participants ?? []).map((p) => p.metadata.name).filter(Boolean),
+        }));
     // Re-review goes to the participant only if its bg-session is alive: after a stop the message
     // would sit in the mailbox forever. Unknown — the diff goes to the former address.
     const sessions = participant ? snapshotOf([participant]) : null;
-    const sessionState = participant ? participantSession(participant, sessions) : null;
-    const lastResultId = sessionState === 'dead'
-        ? strictTaskFacts(home, taskId).messages.filter((m) => m.sender === participant.id && m.type === 'result')
-            .map((m) => m.id).sort().at(-1)
-        : null;
-    const priorFindings = lastResultId ? journalMessageBody(home, taskId, lastResultId, 'review') : null;
+    const observedSessionState = participant ? participantSession(participant, sessions) : null;
+    const stop = was.openCodeReviewStop;
+    const stoppedOpenCodeReview = participant?.harness === 'opencode' &&
+        typeof was.reviewLaunchId === 'string' &&
+        stop?.launchId === was.reviewLaunchId &&
+        typeof stop.sessionId === 'string' &&
+        (stop.refusedBeforeAdmission === true
+            ? was.revokedReviewLaunchId === was.reviewLaunchId && !was.sessionId && !was.sessionRecord
+            : stop.sessionId === was.sessionId);
+    const sessionState = stoppedOpenCodeReview && observedSessionState !== 'alive' ? 'dead' : observedSessionState;
     // A record BEFORE start makes "the reviewer is in the journal" true even for one that never
     // lifted. `pending` is what is read, not `participant.session`: a live one may have no field either.
     const unlaunched = !!was.pending && sessionState !== 'alive';
     const reuse = !!participant && sessionState !== 'dead' && !unlaunched;
+    if (participant &&
+        (reuse || (sessionState !== 'dead' && was.reviewLaunchId && was.revokedReviewLaunchId === was.reviewLaunchId)))
+        requireReviewerBinding(host, taskId, address, participant);
+    const lastResultId = participant && !reuse
+        ? strictTaskFacts(home, taskId)
+            .messages.filter((m) => m.sender === participant.id && m.type === 'result')
+            .map((m) => m.id)
+            .sort()
+            .at(-1)
+        : null;
+    const priorFindings = lastResultId ? journalMessageBody(home, taskId, lastResultId, 'review') : null;
+    const checkpointRefs = participant && !reuse ? retainedReviewerCheckpoints(home, taskId, participant) : [];
     const instructions = suppliedInstructions === undefined || (instructionsReuse !== undefined && instructionsReuse !== reuse)
-        ? readGateInstructions(host, stepName, reuse ? was.gateInstructions : null) : suppliedInstructions;
+        ? readGateInstructions(host, stepName, reuse ? was.gateInstructions : null)
+        : suppliedInstructions;
     // --effort applies to session lift, not to re-review: recreating loses finding context.
     // A module may declare a review procedure — a skill from its composition. An absolute path is
     // enough: skill materials resolve by ordinary read, and no plugin load is needed.
@@ -464,24 +578,31 @@ export function planReview(rootOrHost, { target, base, task, title, model, effor
     const declaredSkill = moduleHit?.meta?.review?.skill;
     let skill = null;
     if (declaredSkill) {
-        const dir = selectedContext ? selectedContext.skills.find(entry => entry.name === declaredSkill).root : host.reviewSkillDir(declaredSkill, repoDir);
+        const dir = selectedContext
+            ? selectedContext.skills.find((entry) => entry.name === declaredSkill).root
+            : host.reviewSkillDir(declaredSkill, repoDir);
         if (!existsSync(path.join(dir, 'SKILL.md'))) {
             throw new GateError(`module ${moduleHit.name} declared review skill "${declaredSkill}", but ${dir} is not laid out — ${host.syncHint()}`);
         }
         const shared = path.join(path.dirname(dir), '_shared');
-        skill = { name: declaredSkill, module: moduleHit.name, dir, shared: !selectedContext && existsSync(shared) ? shared : null };
+        skill = {
+            name: declaredSkill,
+            module: moduleHit.name,
+            dir,
+            shared: !selectedContext && existsSync(shared) ? shared : null,
+        };
     }
     // A name is required only when a task will actually be opened, and an empty SLUG is not an absent
     // name: a non-latin title slugs to nothing, and refusing there would loop.
     if (createNew && !identity.slug && (diff.trim() || untracked.length)) {
         if (!createNew.title) {
-            throw new GateError(`review of ${nsPath} opens a new task, and it has no name: `
-                + 'name it — --title "<whose work we are looking at>". '
-                + `Reviewing work of the worker on an active task — name that instead: --task <id>`);
+            throw new GateError(`review of ${nsPath} opens a new task, and it has no name: ` +
+                'name it — --title "<whose work we are looking at>". ' +
+                `Reviewing work of the worker on an active task — name that instead: --task <id>`);
         }
-        warnings.push(`name "${createNew.title}" does not translate into an id slug (only `
-            + `latin letters and digits go in) — the task id stayed a machine stamp ${taskId}. `
-            + `The name is kept in full in the task journal and in the reviewer session name`);
+        warnings.push(`name "${createNew.title}" does not translate into an id slug (only ` +
+            `latin letters and digits go in) — the task id stayed a machine stamp ${taskId}. ` +
+            `The name is kept in full in the task journal and in the reviewer session name`);
     }
     // Driver from the registry before any journal write, as with worker spawn, and routing in the same
     // place: a strategy with no candidate must leave no task, no diff file and no participant behind.
@@ -491,13 +612,23 @@ export function planReview(rootOrHost, { target, base, task, title, model, effor
     const harnessChange = !!(participant && harness && recordedDriver && harness !== recordedDriver.id);
     if (harnessChange && sessionState === 'alive') {
         throw new GateError(harnessChangeRefusal(host, {
-            address, taskId, from: recordedDriver.id, to: harness, sessionState: 'alive',
+            address,
+            taskId,
+            from: recordedDriver.id,
+            to: harness,
+            sessionState: 'alive',
         }));
     }
     if (harnessChange && !sessionGone) {
         throw new GateError(harnessChangeRefusal(host, {
-            address, taskId, from: recordedDriver.id, to: harness, sessionState,
-            participant, driver: recordedDriver, sessions,
+            address,
+            taskId,
+            from: recordedDriver.id,
+            to: harness,
+            sessionState,
+            participant,
+            driver: recordedDriver,
+            sessions,
         }));
     }
     const rebind = harnessChange && sessionGone;
@@ -505,18 +636,29 @@ export function planReview(rootOrHost, { target, base, task, title, model, effor
     // The line is owed to `--strategy`, not to a context: a skip that only spoke once the preflight
     // had been paid for would be silent exactly where it matters.
     const routingSkipped = participant && strategy
-        ? (rebind
-            ? `${address} in task ${taskId} is being re-bound from harness ${recordedDriver.id} to ${harness}: `
-                + '--strategy routes a lift, and --harness names the tool. The flag is ignored here.'
-            : `${address} in task ${taskId} is already in the journal, started by harness ${participant.harness}: `
-                + '--strategy routes a lift, and this call sends a new diff to a reviewer whose harness is already '
-                + 'fixed. The flag is ignored here.')
+        ? rebind
+            ? `${address} in task ${taskId} is being re-bound from harness ${recordedDriver.id} to ${harness}: ` +
+                '--strategy routes a lift, and --harness names the tool. The flag is ignored here.'
+            : `${address} in task ${taskId} is already in the journal, started by harness ${participant.harness}: ` +
+                '--strategy routes a lift, and this call sends a new diff to a reviewer whose harness is already ' +
+                'fixed. The flag is ignored here.'
         : null;
-    const driver = (rebind ? lifter : (participant ? recordedDriver : (routed ? liftHarness(host, routed.harness) : lifter)));
+    const driver = (rebind ? lifter : participant ? recordedDriver : routed ? liftHarness(host, routed.harness) : lifter);
     assertNativeContextDriver(selectedContext, driver);
+    const retainSelection = !rebind &&
+        driver.id === 'opencode' &&
+        model == null &&
+        effortOpt == null &&
+        was.effort === 'xhigh' &&
+        typeof was.model === 'string';
+    if (reuse &&
+        driver.id === 'opencode' &&
+        ((model && model !== was.model) || (effortOpt && effortOpt !== was.effort))) {
+        throw new GateError(`${address} already has an OpenCode session with a different or unrecorded model/effort — stop it before requesting a new selection`);
+    }
     // Legal flag values — the dictionary of THIS participant's driver; a foreign one would let a level
     // through as a model-id suffix. A routed lift's effort goes through the same gate.
-    const effort = resolveEffort(routed ? (routed.effort ?? undefined) : effortOpt, driver);
+    const effort = resolveEffort(routed ? (routed.effort ?? undefined) : retainSelection ? 'xhigh' : effortOpt, driver);
     // Without the flag the reviewer starts on the binary's mode — its rights are cut by tool stripping
     // in the settings file, and the flag is for one lift, like `--effort`.
     const permissionMode = resolvePermissionMode(permissionOpt, driver, null);
@@ -524,15 +666,56 @@ export function planReview(rootOrHost, { target, base, task, title, model, effor
     const gateRecords = gateRecordPaths(home, taskId);
     const handoverRecords = recordPaths(home, taskId, HANDOVER_RECORD_STEM);
     const attachments = attachmentSeat?.kind === 'several' ? null : attachedFiles(home, taskId, reviewed);
-    const approverFiles = !approverBeside || approverBeside.kind === 'several'
-        ? null : attachedFiles(home, taskId, approverBeside.owner);
+    const approverFiles = !approverBeside || approverBeside.kind === 'several' ? null : attachedFiles(home, taskId, approverBeside.owner);
     const rules = contextRules(selectedContext, () => host.collectRules(repoDir));
     // Base rules and the diff sit outside the reviewer working directory, and a read outside it is
     // asked about: without `--add-dir` the reviewer stalls on its own first instruction. No write rights.
     const ruleDirs = [...new Set(rules.map((f) => path.dirname(f)))];
     const addDirs = [...new Set([...ruleDirs, path.dirname(diffPath)])];
-    const prompt = buildPrompt({ taskId, nsPath, repoDir, address, stepName, instructions, diffPath, stat, untracked, baseLine, snapshot, gateRecords, handoverRecords, attachments, reviewedAddress, attachmentSeat, approverBeside, approverFiles, rules, skill, driver, host, contacts, priorFindings }) + nativeContextPrompt(selectedContext);
-    const reReview = buildReReview({ diffPath, repoDir, stepName, instructions, stat, untracked, baseLine, snapshot, gateRecords, handoverRecords, attachments, reviewedAddress, attachmentSeat, approverBeside, approverFiles });
+    const prompt = buildPrompt({
+        taskId,
+        nsPath,
+        repoDir,
+        address,
+        stepName,
+        instructions,
+        diffPath,
+        stat,
+        untracked,
+        baseLine,
+        snapshot,
+        gateRecords,
+        handoverRecords,
+        attachments,
+        reviewedAddress,
+        attachmentSeat,
+        approverBeside,
+        approverFiles,
+        rules,
+        skill,
+        driver,
+        host,
+        contacts,
+        checkpointRefs,
+        priorFindings,
+    }) + nativeContextPrompt(selectedContext);
+    const reReview = buildReReview({
+        diffPath,
+        repoDir,
+        stepName,
+        instructions,
+        stat,
+        untracked,
+        baseLine,
+        snapshot,
+        gateRecords,
+        handoverRecords,
+        attachments,
+        reviewedAddress,
+        attachmentSeat,
+        approverBeside,
+        approverFiles,
+    });
     const settingsPath = participantSettingsPath(home, taskId, address);
     const guardCommand = managedGuardHookCommand(host, { address, taskId, home }, process.platform);
     const projectGuardCommand = guardHookCommand(host, { address, taskId, home }, process.platform);
@@ -541,13 +724,12 @@ export function planReview(rootOrHost, { target, base, task, title, model, effor
     // Canonical MCP list — the same path as for the worker: read-only is held by tool stripping.
     const mcpConfigPath = participantMcpPath(home, taskId, address);
     const mcp = participantMcp(host, { address, taskId, home, repoDir }, driver);
-    const declaredServers = Object.keys(mcp.descriptor.servers ?? {})
-        .filter((server) => server !== PROMPTOBUS_SERVER);
+    const declaredServers = Object.keys(mcp.descriptor.servers ?? {}).filter((server) => server !== PROMPTOBUS_SERVER);
     const deny = reviewerDenyTools(host, driver, declaredServers, stepName, repoDir);
     const denyTools = deny.tools;
     // The lift plan is assembled by the driver, as with worker spawn: same settings plus stripped
     // tools, the same loop-guard command, default permission mode, and the driver's default model.
-    const resolvedModel = routed?.model ?? model ?? driver.options.defaultModel;
+    const resolvedModel = routed?.model ?? model ?? (retainSelection ? was.model : driver.options.defaultModel);
     const commonEnv = { ...process.env, ...host.extraEnv() };
     const liftEnv = driver.sessionEnv(commonEnv);
     const launch = driver.prepare({
@@ -564,31 +746,91 @@ export function planReview(rootOrHost, { target, base, task, title, model, effor
         effort,
         permissionMode,
         addDirs,
-        readFiles: [...rules, ...(selectedContext ? selectedContext.resources.map(resource => resource.path) : [])],
-        readSkillDirs: selectedContext ? selectedContext.skills.map(entry => entry.root) : skill ? [skill.dir, ...(skill.shared ? [skill.shared] : [])] : [],
+        readFiles: [...rules, ...(selectedContext ? selectedContext.resources.map((resource) => resource.path) : [])],
+        readSkillDirs: selectedContext
+            ? selectedContext.skills.map((entry) => entry.root)
+            : skill
+                ? [skill.dir, ...(skill.shared ? [skill.shared] : [])]
+                : [],
         pluginDir,
         mcpConfigPath,
         settingsPath,
-        guardCommand, projectGuardCommand,
+        guardCommand,
+        projectGuardCommand,
         denyTools,
-        extraSettings: selectedContext ? {} : skillSettings(host, repoDir), selectedContext,
+        extraSettings: selectedContext ? {} : skillSettings(host, repoDir),
+        selectedContext,
         root,
         skillsRoot: selectedContext ? null : participantSkillsRoot(host, repoDir),
     });
     return {
-        home, taskId, createNew, taskIdentity: identity, selectedContext, otherActive, slug, stepName, address, name, nsPath, repoDir, baseRef, baseLine, snapshot, gateRecords, handoverRecords, attachments, ownerAddress, reviewedAddress, attachmentSeat, approverBeside, approverFiles, owner, warnings,
-        diff, untracked, stat,
-        participant, sessionState, reuse, unlaunched, titleIgnored, rebind: rebind ? { from: recordedDriver.id, to: harness } : null,
-        skill, rules, ruleDirs, addDirs, diffPath, prompt, reReview, instructions, contacts, priorFindings,
-        module: host.moduleNote(repoDir), pluginDir,
-        settingsPath, guardCommand, mcpConfigPath, mcpNote: mcpNote(mcp, 'the reviewer'),
-        launch, argv: launch.argv, mcpConfig: launch.mcpConfig, settings: launch.settings,
-        model: resolvedModel, effort, permissionMode, driver,
+        home,
+        taskId,
+        createNew,
+        taskIdentity: identity,
+        selectedContext,
+        otherActive,
+        slug,
+        stepName,
+        address,
+        name,
+        nsPath,
+        repoDir,
+        baseRef,
+        baseLine,
+        snapshot,
+        gateRecords,
+        handoverRecords,
+        attachments,
+        ownerAddress,
+        reviewedAddress,
+        attachmentSeat,
+        approverBeside,
+        approverFiles,
+        owner,
+        warnings,
+        diff,
+        untracked,
+        stat,
+        participant,
+        sessionState,
+        reuse,
+        unlaunched,
+        titleIgnored,
+        rebind: rebind ? { from: recordedDriver.id, to: harness } : null,
+        skill,
+        rules,
+        ruleDirs,
+        addDirs,
+        diffPath,
+        prompt,
+        reReview,
+        instructions,
+        contacts,
+        checkpointRefs,
+        priorFindings,
+        module: host.moduleNote(repoDir),
+        pluginDir,
+        settingsPath,
+        guardCommand,
+        mcpConfigPath,
+        mcpNote: mcpNote(mcp, 'the reviewer'),
+        launch,
+        argv: launch.argv,
+        mcpConfig: launch.mcpConfig,
+        settings: launch.settings,
+        model: resolvedModel,
+        effort,
+        permissionMode,
+        driver,
         refusal: deny.refusal,
-        routing: routed?.metadata ?? null, decision: routed?.decision ?? null, routingSkipped,
+        routing: routed?.metadata ?? null,
+        decision: routed?.decision ?? null,
+        routingSkipped,
         // Environment is a plan field: `--dry-run` prints what the real start executes. No bus identity
         // in it — that reaches the reviewer as arguments of the Stop-hook command.
-        env: liftEnv, commonEnv,
+        env: liftEnv,
+        commonEnv,
         host,
     };
 }
@@ -611,22 +853,26 @@ function sayReviewerHome(plan) {
 function sayRebind(plan) {
     if (!plan.rebind)
         return;
-    info(`reviewer ${plan.address} re-bound from harness ${plan.rebind.from} to ${plan.rebind.to}: `
-        + 'the previous session is gone, and this lift starts a new one');
+    info(`reviewer ${plan.address} re-bound from harness ${plan.rebind.from} to ${plan.rebind.to}: ` +
+        'the previous session is gone, and this lift starts a new one');
 }
 function warnDirtySnapshot(plan) {
     if (plan.snapshot.clean)
         return;
-    warn(`the diff snapshot was taken from a dirty tracked tree (${plan.snapshot.modifiedTracked.join(', ')}): `
-        + 'the snapshot can omit committed content or include uncommitted content');
+    warn(`the diff snapshot was taken from a dirty tracked tree (${plan.snapshot.modifiedTracked.join(', ')}): ` +
+        'the snapshot can omit committed content or include uncommitted content');
 }
 export async function review(rootOrHost, opts = {}) {
     const host = hostOf(rootOrHost);
     const kind = opts.approver ? WRITES_MAIN_TREE : READS_DIFF;
-    const found = pipelineOf(host).slice(1).find((gate) => gate.kind === kind);
+    const found = pipelineOf(host)
+        .slice(1)
+        .find((gate) => gate.kind === kind);
     if (!found) {
-        throw new GateError(`review${opts.approver ? ' --approver' : ''} has no ${kind} gate in the declared pipeline: `
-            + `${pipelineOf(host).map((gate) => gate.name).join(' → ')}`);
+        throw new GateError(`review${opts.approver ? ' --approver' : ''} has no ${kind} gate in the declared pipeline: ` +
+            `${pipelineOf(host)
+                .map((gate) => gate.name)
+                .join(' → ')}`);
     }
     return step(host, { ...opts, stepName: found.name, alias: true });
 }
@@ -635,16 +881,18 @@ export async function step(rootOrHost, opts = {}) {
     const gates = pipelineOf(host).slice(1);
     const selected = gates.find((gate) => gate.name === opts.stepName);
     if (!selected) {
-        throw new GateError(`step ${opts.stepName ?? '<name>'} is not a gate in the declared pipeline: `
-            + `${pipelineOf(host).map((gate) => gate.name).join(' → ')}`);
+        throw new GateError(`step ${opts.stepName ?? '<name>'} is not a gate in the declared pipeline: ` +
+            `${pipelineOf(host)
+                .map((gate) => gate.name)
+                .join(' → ')}`);
     }
     if (!opts.alias && !opts.task) {
         throw new GateError(`step ${selected.name} requires --task <id> for the declared pipeline`);
     }
     if (opts.brief !== undefined && selected.kind !== WRITES_MAIN_TREE) {
         throw new GateError(opts.alias
-            ? '--brief is the approver\'s assignment and is refused without --approver: '
-                + 'a reviewer\'s subject is the diff, and it arrives with the lift.'
+            ? "--brief is the approver's assignment and is refused without --approver: " +
+                "a reviewer's subject is the diff, and it arrives with the lift."
             : `--brief requires a writes-main-tree gate; step ${selected.name} is ${selected.kind}.`);
     }
     info(`step ${selected.name} (${selected.kind})`);
@@ -659,42 +907,59 @@ async function reviewLift(rootOrHost, opts) {
     const wanted = effectiveStrategy(host, { strategy: opts?.strategy });
     if (!String(opts.target ?? '').trim()) {
         throw new GateError(missingTarget(host, {
-            task: opts.task, title: opts.title, base: opts.base, model: opts.model,
-            effort: opts.effort, harness: opts.harness, dryRun: opts.dryRun,
+            task: opts.task,
+            title: opts.title,
+            base: opts.base,
+            model: opts.model,
+            effort: opts.effort,
+            harness: opts.harness,
+            dryRun: opts.dryRun,
         }));
     }
     const participant = reviewerInJournal(host, {
-        target: opts.target, task: opts.task, stepName: opts.stepName,
+        target: opts.target,
+        task: opts.task,
+        stepName: opts.stepName,
     });
-    const selectedMode = typeof host.selectParticipantContext === 'function' || opts.contextPurpose !== undefined
-        || opts.contextDeclaration !== undefined || participant?.metadata?.participantContext;
+    const selectedMode = typeof host.selectParticipantContext === 'function' ||
+        opts.contextPurpose !== undefined ||
+        opts.contextDeclaration !== undefined ||
+        participant?.metadata?.participantContext;
     const preliminary = selectedMode ? planReview(host, { ...opts, contextPreflightOnly: true }) : null;
     const state = participant ? participantSession(participant, snapshotOf([participant])) : null;
     const reuse = !!participant && state !== 'dead' && !(participant.metadata?.pending && state !== 'alive');
     const instructions = readGateInstructions(host, opts.stepName, reuse ? participant.metadata?.gateInstructions : null);
-    const routing = !wanted ? null : await (async () => {
-        // A reviewer already in the journal fixes its own harness: nothing to route, nothing to pay a
-        // preflight for. The plan still says the flag was ignored — it reads `--strategy`, not the context.
-        if (participant)
-            return null;
-        return routingContext(host, {
-            role: opts.stepName,
-            strategy: wanted.strategy,
-            strategySource: wanted.source === 'flag' ? null : wanted.source,
-            harness: opts.harness,
-            model: opts.model,
-            effort: opts.effort,
-            allowPayg: opts.allowPayg,
-            refresh: opts.refresh,
-            dryRun: opts.dryRun,
-            // Test seam, like `opts.tool`: the suite routes against stand-in adapters
-            // rather than starting a harness binary. The CLI never sets it.
-            adapterFor: opts.adapterFor,
-            liftUnrated: true,
-        });
-    })();
-    const outcome = planReview(host, { ...opts, routing, instructions, instructionsReuse: reuse,
-        taskIdentity: preliminary?.taskIdentity, preparedContext: preliminary?.selectedContext });
+    const routing = !wanted
+        ? null
+        : await (async () => {
+            // A reviewer already in the journal fixes its own harness: nothing to route, nothing to pay a
+            // preflight for. The plan still says the flag was ignored — it reads `--strategy`, not the context.
+            if (participant)
+                return null;
+            return routingContext(host, {
+                role: opts.stepName,
+                strategy: wanted.strategy,
+                strategySource: wanted.source === 'flag' ? null : wanted.source,
+                harness: opts.harness,
+                model: opts.model,
+                effort: opts.effort,
+                allowPayg: opts.allowPayg,
+                refresh: opts.refresh,
+                dryRun: opts.dryRun,
+                // Test seam, like `opts.tool`: the suite routes against stand-in adapters
+                // rather than starting a harness binary. The CLI never sets it.
+                adapterFor: opts.adapterFor,
+                liftUnrated: true,
+            });
+        })();
+    const outcome = planReview(host, {
+        ...opts,
+        routing,
+        instructions,
+        instructionsReuse: reuse,
+        taskIdentity: preliminary?.taskIdentity,
+        preparedContext: preliminary?.selectedContext,
+    });
     if (outcome.routingSkipped)
         warn(outcome.routingSkipped);
     if (outcome.routing)
@@ -705,6 +970,9 @@ async function reviewLift(rootOrHost, opts) {
         fail(outcome.refusal);
     // A re-review keeps the running session and the denies it launched with; the
     // regressed host answer is said, not swallowed — a new lift would refuse.
+    else if (outcome.refusal && outcome.driver.id === 'cursor') {
+        fail(`${outcome.refusal} Stop the Cursor reviewer and start a new lift before sending a diff.`);
+    }
     else if (outcome.refusal)
         warn(`${outcome.refusal} The running reviewer keeps the deny list it was launched with; this re-review proceeds.`);
     // The refusal-only result cannot pass the fail branch above.
@@ -732,7 +1000,7 @@ async function reviewLift(rootOrHost, opts) {
         warnDirtySnapshot(plan);
         info(`task: ${plan.taskId}${plan.createNew ? ` (will be created: ${plan.createNew.title})` : ''}${titleNote(plan)}`);
         // Name from the journal, not rebuilt: on a former-CLI task they will not match.
-        const sessionShown = plan.reuse ? plan.participant.metadata.name ?? plan.name : plan.name;
+        const sessionShown = plan.reuse ? (plan.participant.metadata.name ?? plan.name) : plan.name;
         info(`reviewer address: ${plan.address}${ownerNote(plan)} · session: "${sessionShown}"${modelNote(plan)}${effortNote(plan)}${participantNote(plan)}`);
         sayRebind(plan);
         if (plan.decision)
@@ -770,6 +1038,7 @@ async function reviewLift(rootOrHost, opts) {
     }
     // Checked with the binary BEFORE the first write to disk: a version refusal would otherwise leave
     // an opened task, a diff file and a `pending` record. Re-review does not need the binary.
+    let launchTool = null;
     if (!plan.reuse) {
         // Read-only is asked FIRST and before any write: a harness that cannot strip
         // tools would start a session with write access to the reviewed tree.
@@ -777,6 +1046,7 @@ async function reviewLift(rootOrHost, opts) {
         if (noDeny)
             fail(noDeny);
         const t = harnessTool();
+        launchTool = t;
         sayTool(t, { reason: false });
         if (!t.ok)
             fail(t.reason);
@@ -807,6 +1077,11 @@ async function reviewLift(rootOrHost, opts) {
         for (const f of plan.rules)
             console.log(`  ${f}`);
     }
+    if (!plan.reuse && launchTool) {
+        const hostMcp = reviewMcpLaunchRefusal(plan.driver, launchTool, plan.launch, plan.env);
+        if (hostMcp)
+            fail(hostMcp);
+    }
     if (plan.createNew) {
         createTask(plan.home, plan.createNew);
         ok(`task ${plan.taskId}: ${plan.createNew.title}`);
@@ -814,6 +1089,8 @@ async function reviewLift(rootOrHost, opts) {
     }
     const reserve = () => withReservationIdle(plan.home, plan.taskId, plan.address, () => {
         const assignedAt = new Date().toISOString();
+        if (plan.participant)
+            retainedReviewerCheckpoints(plan.home, plan.taskId, plan.participant);
         const harnessHistory = harnessHistoryForLift(plan.participant, plan.rebind, assignedAt, plan);
         return reserveNativeParticipant(plan.home, plan.taskId, participantRecord(plan.address, {
             ...nativeContextMetadata(plan.selectedContext),
@@ -830,6 +1107,7 @@ async function reviewLift(rootOrHost, opts) {
             sessionRef: plan.name,
             session: null,
             started: assignedAt,
+            reviewLaunchId: randomUUID(),
             reviewAssignedAt: assignedAt,
             ...(plan.instructions ? { gateInstructions: plan.instructions } : {}),
             ...(harnessHistory.length ? { harnessHistory } : {}),
@@ -837,6 +1115,9 @@ async function reviewLift(rootOrHost, opts) {
             // Which snapshot this reviewer holds — the same state `stampSnapshot` patches on
             // a re-review.
             diffAt: plan.snapshot.at,
+            diffBase: plan.snapshot.base,
+            diffSha256: plan.snapshot.diffSha256,
+            findingCheckpoints: plan.checkpointRefs.map(({ report: _report, ...ref }) => ref),
             ...(plan.snapshot.head ? { diffHead: plan.snapshot.head } : {}),
             diffClean: plan.snapshot.clean,
             diffModifiedTracked: plan.snapshot.modifiedTracked,
@@ -862,9 +1143,15 @@ async function reviewLift(rootOrHost, opts) {
                 if (meta.status !== 'active' || !current)
                     throw new GateError('review participant is no longer active');
                 requireCurrentNativeLaunch(current, plan.participant);
+                if (current.metadata.reviewLaunchId !== plan.participant?.metadata.reviewLaunchId)
+                    throw new GateError('reviewer was replaced before re-review');
+                requireReviewerBinding(plan.host, plan.taskId, plan.address, current);
                 if (!plan.createNew)
                     bindIfOwner(plan.home, plan.taskId);
                 handOverContactPoints(plan.home, { env: process.env });
+                const reuseRefusal = reviewMcpReuseRefusal(plan.driver, plan.launch);
+                if (reuseRefusal)
+                    throw new GateError(reuseRefusal);
                 retargetDiff(plan, writeDiff(path.dirname(plan.diffPath), plan.slug, plan.diff, plan.stepName));
                 if (plan.sessionState === 'unknown') {
                     warn(`liveness of the reviewer session ${plan.address} cannot be confirmed (${plan.driver.phrases.unreadable}) — the diff goes to the former address; if there is no report — check the session: ${plan.driver.phrases.sessions}`);
@@ -877,14 +1164,17 @@ async function reviewLift(rootOrHost, opts) {
                 }
                 stampReviewAssignment(plan.home, plan.taskId, plan.address, null);
                 const sent = sendMessage(plan.home, plan.taskId, {
-                    from: ORCHESTRATOR, to: plan.address, type: 'task', body: plan.reReview,
+                    from: ORCHESTRATOR,
+                    to: plan.address,
+                    type: 'task',
+                    body: plan.reReview,
                 }, {
                     status: plan.host.busCommand(['status']),
                 });
                 stampReviewAssignment(plan.home, plan.taskId, plan.address, sent.message.id, sent.message.ts);
                 // The record now holds THIS snapshot: a re-review does not rewrite the participant, and without
                 // the patch `status` would show the first snapshot for the whole review.
-                stampSnapshot(plan.home, plan.taskId, plan.address, plan.snapshot);
+                stampSnapshot(plan.home, plan.taskId, plan.address, { ...plan.snapshot, diffPath: plan.diffPath });
                 ok(`reviewer ${plan.address} is already on the bus — new diff sent ${plan.diffPath}`);
                 // A new assignment puts the participant back under watch: this branch does not rewrite the
                 // record, and a dismissed one would sit silently.
@@ -900,16 +1190,27 @@ async function reviewLift(rootOrHost, opts) {
         if (!plan.createNew)
             bindIfOwner(plan.home, plan.taskId);
         handOverContactPoints(plan.home, { env: process.env });
-        retargetDiff(plan, writeDiff(path.dirname(plan.diffPath), plan.slug, plan.diff, plan.stepName));
-        // A dead session cannot receive a re-review. Its last result travels in the initial prompt.
+        withTaskLock(plan.home, plan.taskId, () => {
+            const current = participantOf(readTask(plan.home, plan.taskId), plan.address);
+            if (!current ||
+                current.metadata.reviewLaunchId !== reserved.record.metadata.reviewLaunchId ||
+                current.metadata.assignmentAfterId !== reserved.record.metadata.assignmentAfterId)
+                throw new GateError('review assignment changed before launch');
+            retargetDiff(plan, writeDiff(path.dirname(plan.diffPath), plan.slug, plan.diff, plan.stepName));
+            stampSnapshot(plan.home, plan.taskId, plan.address, { ...plan.snapshot, diffPath: plan.diffPath });
+            writeRecoveryReports(plan.diffPath, plan.checkpointRefs, plan.priorFindings);
+        });
         if (plan.unlaunched) {
             // Not a single word about a dead session is true here: this reviewer was never started.
             warn(`record of the reviewer ${plan.address} is left from a failed start (pending), liveness cannot be confirmed — nobody to send a re-review to`);
-            warn(`starting the reviewer again with the full prompt: it has no prior context, it looks at the diff from a clean slate`);
+            if (plan.priorFindings !== null || plan.checkpointRefs.length)
+                warn('the replacement reads retained findings beside the new diff');
+            else
+                warn(`starting the reviewer again with the full prompt: it has no prior context, it looks at the diff from a clean slate`);
         }
         else if (plan.participant) {
             warn(`session of the reviewer ${plan.address} is dead (it is not among the live ones in ${plan.driver.phrases.sessions}) — nobody to send a re-review to`);
-            if (plan.priorFindings !== null) {
+            if (plan.priorFindings !== null || plan.checkpointRefs.length) {
                 warn(`starting a new reviewer with the full prompt: prior findings are included for closure checks first`);
             }
             else {
@@ -923,15 +1224,17 @@ async function reviewLift(rootOrHost, opts) {
         ({ record } = reserved ?? reserve());
         if (plan.driver.id === 'codex')
             plan.launch.launchId = record.metadata.nativeLaunchId;
-        const grantResources = plan.driver.id === 'codex'
-            ? plan.launch.files.filter(file => file.path !== plan.launch.mcpConfigPath) : [];
+        const grantResources = plan.driver.id === 'codex' ? plan.launch.files.filter((file) => file.path !== plan.launch.mcpConfigPath) : [];
         if (grantResources.length)
             writeLaunchFiles(grantResources, plan.driver.options.launchDirs);
         plan.env = (await finalizeManagedServiceLaunch(plan.host, {
-            ...plan, task: plan.taskId, ref: plan.name, cwd: plan.repoDir,
+            ...plan,
+            task: plan.taskId,
+            ref: plan.name,
+            cwd: plan.repoDir,
         })).env;
         plan.mcpConfig = plan.launch.mcpConfig;
-        writeLaunchFiles(plan.launch.files.filter(file => !grantResources.includes(file)), plan.driver.options.launchDirs);
+        writeLaunchFiles(plan.launch.files.filter((file) => !grantResources.includes(file)), plan.driver.options.launchDirs, plan.launch.prepareMcpRoot);
         tool = harnessTool();
     }
     catch (error) {
@@ -961,28 +1264,9 @@ async function reviewLift(rootOrHost, opts) {
         unboundNote: unboundSessionNote(plan),
         // The `pending` mark is cleared only by a successful lift: otherwise a repeat would take the
         // record for a live reviewer and send a re-review into an empty mailbox.
-        persist: (id, state, sessionId) => {
-            // Cleared EXPLICITLY: it entered with the first upsert, and `applyParticipant` replaces the
-            // participant whole, so a surviving mark would pass a started reviewer off as unstarted.
-            const { pending, ...rest } = record.metadata;
-            const sessionRecord = participantOf(readTask(plan.home, plan.taskId), plan.address)?.metadata?.sessionRecord;
-            if (plan.driver.id === 'codex') {
-                return persistNativeParticipant(plan.home, plan.taskId, record, { session: id ?? null,
-                    ...(sessionId ? { sessionId } : {}), pending: state === 'dead' });
-            }
-            return persistLegacyParticipant(plan.home, plan.taskId, {
-                ...record,
-                metadata: {
-                    ...rest,
-                    session: id ?? null,
-                    ...(sessionId ? { sessionId } : {}),
-                    ...(sessionRecord ? { sessionRecord } : {}),
-                    ...(state === 'dead' ? { pending: true } : {}),
-                },
-            });
-        },
+        persist: (id, state, sessionId) => persistReviewerSession(plan.home, plan.taskId, record, id, state === 'dead', sessionId),
         awaitOptions: opts.awaitOptions,
-    }).catch(error => revokeFailedManagedLaunch(plan.launch, error, () => {
+    }).catch((error) => revokeFailedManagedLaunch(plan.launch, error, () => {
         if (error instanceof LiveAdmissionError && reserved)
             releaseNativeReservation(plan.home, plan.taskId, reserved.record);
     }));
@@ -1011,33 +1295,35 @@ function deadSessionNote(plan) {
     const repeat = plan.stepName === REVIEWER
         ? ['review', `"${plan.repoDir}"`, `--task ${plan.taskId}`]
         : ['step', plan.stepName, `"${plan.repoDir}"`, `--task ${plan.taskId}`];
-    return `${keptNote(plan)} Start the reviewer again: ${plan.host.busCommand(repeat)}.`
-        + ' There will be no messages from this address — waiting for them is pointless.'
-        + (plan.createNew ? ` If you dropped the review — close the task: ${plan.host.busCommand(['done', `--task ${plan.taskId}`])}` : '');
+    return (`${keptNote(plan)} Start the reviewer again: ${plan.host.busCommand(repeat)}.` +
+        ' There will be no messages from this address — waiting for them is pointless.' +
+        (plan.createNew
+            ? ` If you dropped the review — close the task: ${plan.host.busCommand(['done', `--task ${plan.taskId}`])}`
+            : ''));
 }
 // The session is alive and cannot report: stop it by its record, then lift again.
 function unboundSessionNote(plan) {
     const repeat = plan.stepName === REVIEWER
         ? ['review', `"${plan.repoDir}"`, `--task ${plan.taskId}`]
         : ['step', plan.stepName, `"${plan.repoDir}"`, `--task ${plan.taskId}`];
-    return `${keptNote(plan)} Stop it — its record is the only handle: ${plan.host.busCommand(['stop', plan.address, `--task ${plan.taskId}`])},`
-        + ` then start the reviewer again: ${plan.host.busCommand(repeat)}.`;
+    return (`${keptNote(plan)} Stop it — its record is the only handle: ${plan.host.busCommand(['stop', plan.address, `--task ${plan.taskId}`])},` +
+        ` then start the reviewer again: ${plan.host.busCommand(repeat)}.`);
 }
 function launchFailureNote(plan) {
     const kept = keptNote(plan);
     return plan.createNew
-        ? `${kept} This is an active orphan task: the reviewer was not started, and the next call without --task will not pick it up. `
-            + `Close it: ${plan.host.busCommand(['done', `--task ${plan.taskId}`])}`
+        ? `${kept} This is an active orphan task: the reviewer was not started, and repeating review <path> without --task will skip this orphan. ` +
+            `Close it: ${plan.host.busCommand(['done', `--task ${plan.taskId}`])}`
         : `${kept} The reviewer was not started; the task stays active.`;
 }
 // A review task of our own beside a foreign active one means several active, and resolving "the
 // single active one" refuses — better learnt here than on the next call.
-function warnSecondTask({ createNew, otherActive, taskId, host }) {
+function warnSecondTask({ createNew, otherActive, taskId, host, }) {
     if (!createNew || !otherActive.length)
         return;
     const many = otherActive.length > 1;
-    warn(`${many ? 'other tasks are also active' : 'another task is also active'} ${otherActive.join(', ')} — there will be several active: `
-        + 'commands will need --task, bus tools will need the task argument');
+    warn(`${many ? 'other tasks are also active' : 'another task is also active'} ${otherActive.join(', ')} — there will be several active: ` +
+        'commands will need --task, bus tools will need the task argument');
     info(`when you finish the review — close its task: ${host.busCommand(['done', `--task ${taskId}`])}`);
 }
 // Model and effort in dry run: on re-review argv is not executed, and printing the flag as applied
@@ -1069,9 +1355,7 @@ function ownerNote({ owner }) {
 export function worktreeOwner(ownerStep, taskMeta, repoDir) {
     if (ownerStep.kind !== EDITS_TREE)
         return null;
-    return (taskMeta.participants ?? [])
-        .find((p) => p.role === ownerStep.name && p.metadata?.worktree
-        && canonical(p.metadata.worktree) === repoDir) ?? null;
+    return ((taskMeta.participants ?? []).find((p) => p.role === ownerStep.name && p.metadata?.worktree && canonical(p.metadata.worktree) === repoDir) ?? null);
 }
 // The declared owner's worktree wins first. Otherwise the approver's own worktree is the seat.
 export function approverSeat(taskMeta, repoDir, cloneRoot) {
@@ -1105,11 +1389,13 @@ function approversAt(taskMeta, repoDir) {
 function seatFrom(matches) {
     if (!matches.length)
         return null;
-    const detail = matches.map((p) => {
+    const detail = matches
+        .map((p) => {
         const started = p.metadata?.started;
         const address = addressOf(p);
         return started ? `${address} (started ${started})` : address;
-    }).join(', ');
+    })
+        .join(', ');
     if (matches.length === 1)
         return { kind: 'one', owner: matches[0], detail };
     const parsed = matches.map((p) => {
@@ -1127,9 +1413,8 @@ function seatFrom(matches) {
 // Active tasks whose journal lists the target as a participant worktree or a reviewer's repository.
 // Belonging is asked of the journal, not of a name; `repo` is not checked — `repoAbs` is exact.
 function claimingTasks(ownerStep, home, repoDir, stepName = REVIEWER) {
-    return activeTasks(home).filter((t) => worktreeOwner(ownerStep, t, repoDir)
-        || (t.participants ?? []).some((p) => p.role === stepName
-            && p.metadata.repoAbs && canonical(p.metadata.repoAbs) === repoDir));
+    return activeTasks(home).filter((t) => worktreeOwner(ownerStep, t, repoDir) ||
+        (t.participants ?? []).some((p) => p.role === stepName && p.metadata.repoAbs && canonical(p.metadata.repoAbs) === repoDir));
 }
 // The directory may already be gone (task closed, worktree removed) — the path from the journal is absolute.
 function canonical(p) {
@@ -1185,7 +1470,7 @@ function addressSlug(address) {
 }
 // What `--dry-run` says about an already opened reviewer, by the same three-valued session state the
 // real start uses to choose between re-review and a new spawn.
-function participantNote({ participant, sessionState, unlaunched }) {
+function participantNote({ participant, sessionState, unlaunched, }) {
     if (!participant)
         return '';
     // A record before start is not "already on the bus": the real run in this
@@ -1201,9 +1486,9 @@ function participantNote({ participant, sessionState, unlaunched }) {
 // Refusal of `promptobus review` without a path. The repository of the current directory lands here
 // only as hint text: the command does not execute it, it names it.
 function missingTarget(host, { task, title, base, model, effort, harness, dryRun }) {
-    const head = `repository path is required: ${host.busCommand(['review', '<path>'])} [--task <id> | --title <name>].`
-        + '\n    There is no resolve from the current directory for this command: a workspace has dozens of clones side by side,'
-        + ' and the current directory is almost never the one being talked about.';
+    const head = `repository path is required: ${host.busCommand(['review', '<path>'])} [--task <id> | --title <name>].` +
+        '\n    There is no resolve from the current directory for this command: a workspace has dozens of clones side by side,' +
+        ' and the current directory is almost never the one being talked about.';
     const ask = `\n    ${host.reviewLayoutError('ask-path')}`;
     const here = cwdRepo(host);
     // The repository is named, not the directory: git-toplevel is what is returned, and a nested path
@@ -1227,10 +1512,10 @@ function missingTarget(host, { task, title, base, model, effort, harness, dryRun
         ...(harness ? ['--harness', arg(harness)] : []),
         ...(dryRun ? ['--dry-run'] : []),
     ];
-    return `${head}\n    The repository of the current directory is ${here.nsPath} (${here.dir}).`
-        + '\n    That is the review subject — repeat with it:'
-        + `\n      ${host.busCommand(['review', `"${here.dir}"`])}${flags.length ? ` ${flags.join(' ')}` : ''}`
-        + '\n    If the subject is different — name its path yourself.';
+    return (`${head}\n    The repository of the current directory is ${here.nsPath} (${here.dir}).` +
+        '\n    That is the review subject — repeat with it:' +
+        `\n      ${host.busCommand(['review', `"${here.dir}"`])}${flags.length ? ` ${flags.join(' ')}` : ''}` +
+        '\n    If the subject is different — name its path yourself.');
 }
 // The clone the current process directory resolves into — only for the refusal above.
 function cwdRepo(host) {
@@ -1281,7 +1566,10 @@ function recordPaths(home, taskId, stem) {
     const dir = filesDir(home, taskId);
     const re = new RegExp(`^${stem}-[^.]*\\.json$`);
     try {
-        return readdirSync(dir).filter((n) => re.test(n)).sort().map((n) => path.join(dir, n));
+        return readdirSync(dir)
+            .filter((n) => re.test(n))
+            .sort()
+            .map((n) => path.join(dir, n));
     }
     catch {
         // No folder yet and no record are one verdict: the reviewer is told there is none.
@@ -1337,17 +1625,27 @@ export function writeDiff(dir, slug, content, stepName = REVIEWER) {
 // The diff path sits in three places of the plan, rebuilt from the path that landed. Called
 // UNCONDITIONALLY: the "name moved forward" branch happens only in a race.
 function retargetDiff(plan, diffPath) {
-    const { taskId, nsPath, repoDir, address, stepName, instructions, stat, untracked, baseLine, snapshot, gateRecords, handoverRecords, attachments, reviewedAddress, attachmentSeat, approverBeside, approverFiles, rules, skill, driver, host, contacts, priorFindings } = plan;
+    if (diffPath === plan.diffPath)
+        return;
+    const predictedPrompt = plan.prompt;
     plan.diffPath = diffPath;
-    plan.prompt = buildPrompt({ taskId, nsPath, repoDir, address, stepName, instructions, diffPath, stat, untracked, baseLine, snapshot, gateRecords, handoverRecords, attachments, reviewedAddress, attachmentSeat, approverBeside, approverFiles, rules, skill, driver, host, contacts, priorFindings });
-    plan.reReview = buildReReview({ diffPath, repoDir, stepName, instructions, stat, untracked, baseLine, snapshot, gateRecords, handoverRecords, attachments, reviewedAddress, attachmentSeat, approverBeside, approverFiles });
+    plan.prompt = buildPrompt(plan) + nativeContextPrompt(plan.selectedContext);
+    plan.reReview = buildReReview(plan);
+    if (plan.launch.prompt === predictedPrompt)
+        plan.launch.prompt = plan.prompt;
+    const arg = plan.launch.argv.indexOf(predictedPrompt);
+    if (arg !== -1)
+        plan.launch.argv[arg] = plan.prompt;
+    for (const file of plan.launch.files)
+        if (file.text === predictedPrompt)
+            file.text = plan.prompt;
 }
 // The contract the worker and approver preambles quote, and the list it promises. Built from the
 // journal, so a file the author attached cannot be missing here however the author labelled it.
 function attachmentEvidence(attachments, reviewedAddress, at, attachmentSeat) {
     if (attachmentSeat?.kind === 'several') {
-        return `${ATTACHMENT_CONTRACT} These approvers recorded this subject: ${attachmentSeat.detail}. `
-            + 'The path matches more than one and there is no single latest lift, so this subject does not pick a reviewed address and no attachment list is built.';
+        return (`${ATTACHMENT_CONTRACT} These approvers recorded this subject: ${attachmentSeat.detail}. ` +
+            'The path matches more than one and there is no single latest lift, so this subject does not pick a reviewed address and no attachment list is built.');
     }
     const seat = attachmentSeat?.kind === 'one'
         ? `This subject selects ${reviewedAddress} as its recorded approver. `
@@ -1355,33 +1653,33 @@ function attachmentEvidence(attachments, reviewedAddress, at, attachmentSeat) {
             ? `These approvers recorded this subject: ${attachmentSeat.detail}. The reviewed address is ${attachmentSeat.picked}, the latest lifted; the list below is only that address's. `
             : '';
     if (!attachments) {
-        return `${ATTACHMENT_CONTRACT} This subject is not a participant worktree, so no address here is `
-            + 'the reviewed one and no such list is built.';
+        return (`${ATTACHMENT_CONTRACT} This subject is not a participant worktree, so no address here is ` +
+            'the reviewed one and no such list is built.');
     }
     // The list is read at plan time, like the diff beside it: what arrives later is not in it, and
     // saying so is the difference between a stale list and one the reader can trust.
     const short = attachments.broken.length
-        ? `\n${attachments.broken.length} artifact record(s) of that address could not be read, so the list `
-            + `may be short: ${attachments.broken.join('; ')}.`
+        ? `\n${attachments.broken.length} artifact record(s) of that address could not be read, so the list ` +
+            `may be short: ${attachments.broken.join('; ')}.`
         : '';
     if (!attachments.files.length) {
-        return `${ATTACHMENT_CONTRACT} ${seat}${reviewedAddress} attached nothing as of ${at}, and that is the `
-            + 'whole list rather than a gap in it. A file attached after that moment reaches you only with a '
-            + `re-review.${short}`;
+        return (`${ATTACHMENT_CONTRACT} ${seat}${reviewedAddress} attached nothing as of ${at}, and that is the ` +
+            'whole list rather than a gap in it. A file attached after that moment reaches you only with a ' +
+            `re-review.${short}`);
     }
-    return `${ATTACHMENT_CONTRACT} ${seat}${reviewedAddress} attached these as of ${at}, in send order — path, type, time:\n`
-        + attachments.files.map((a) => `- ${a.path} — ${a.kind} — ${a.at}`).join('\n')
-        + '\nRead the ones your findings depend on. Reporting that a claim has nothing behind it while a file '
-        + 'above carries it is a false finding — a probe transcript attached as `other` is still the probe. '
-        + `A file attached after that moment reaches you only with a re-review.${short}`;
+    return (`${ATTACHMENT_CONTRACT} ${seat}${reviewedAddress} attached these as of ${at}, in send order — path, type, time:\n` +
+        attachments.files.map((a) => `- ${a.path} — ${a.kind} — ${a.at}`).join('\n') +
+        '\nRead the ones your findings depend on. Reporting that a claim has nothing behind it while a file ' +
+        'above carries it is a false finding — a probe transcript attached as `other` is still the probe. ' +
+        `A file attached after that moment reaches you only with a re-review.${short}`);
 }
 // The worker owns a worktree subject. Approvers who recorded that same path are listed after.
 function approverBesideEvidence(seat, files, at) {
     if (!seat)
         return '';
     if (seat.kind === 'several') {
-        return `\nApprovers recorded at this worktree: ${seat.detail}. The worker still owns the subject, so the list above is the worker's. `
-            + 'There is no single latest lift, so no approver attachment list is built.';
+        return (`\nApprovers recorded at this worktree: ${seat.detail}. The worker still owns the subject, so the list above is the worker's. ` +
+            'There is no single latest lift, so no approver attachment list is built.');
     }
     const address = addressOf(seat.owner);
     const lead = seat.kind === 'latest'
@@ -1393,61 +1691,86 @@ function approverBesideEvidence(seat, files, at) {
     if (!files?.files?.length) {
         return `\n${lead}${address} attached nothing as of ${at}, and that is the whole approver list rather than a gap in it.${short}`;
     }
-    return `\n${lead}${address} attached these as of ${at}, in send order — path, type, time:\n`
-        + files.files.map((a) => `- ${a.path} — ${a.kind} — ${a.at}`).join('\n')
-        + short;
+    return (`\n${lead}${address} attached these as of ${at}, in send order — path, type, time:\n` +
+        files.files.map((a) => `- ${a.path} — ${a.kind} — ${a.at}`).join('\n') +
+        short);
 }
 // What the record covers, said where the reviewer reads the snapshot: a matching sha is a
 // statement about the COMMIT, and the subject can hold more than the commit does.
 function gateEvidence(gateRecords, snapshot, untracked) {
     if (!gateRecords.length) {
-        return 'No gate record is attached to this task: the author\'s gate claim has nothing behind it. '
-            + 'Say so in the report — that is not a refusal and not a green.';
+        return ("No gate record is attached to this task: the author's gate claim has nothing behind it. " +
+            'Say so in the report — that is not a refusal and not a green.');
     }
     const outside = [
         ...(snapshot.clean ? [] : ['the tracked tree was dirty at snapshot time']),
         ...(untracked.length ? ['the subject includes untracked files, which no commit holds'] : []),
     ];
-    return `Gate records attached to this task, read them:\n${gateRecords.map((f) => `- ${f}`).join('\n')}\n`
-        + 'Use the one whose `tree` equals the worktree HEAD named above — several can be here because this folder holds '
-        + 'every worker\'s files and every review round\'s, and the sha is what tells them apart. None matching that sha '
-        + 'means no record covers this tree. A matching record is a statement about the COMMIT at that sha and about '
-        + `nothing else${outside.length ? `, and here it is already narrower than the subject: ${outside.join('; ')}` : ''}.`;
+    return (`Gate records attached to this task, read them:\n${gateRecords.map((f) => `- ${f}`).join('\n')}\n` +
+        'Use the one whose `tree` equals the worktree HEAD named above — several can be here because this folder holds ' +
+        "every worker's files and every review round's, and the sha is what tells them apart. None matching that sha " +
+        'means no record covers this tree. A matching record is a statement about the COMMIT at that sha and about ' +
+        `nothing else${outside.length ? `, and here it is already narrower than the subject: ${outside.join('; ')}` : ''}.`);
+}
+function handoverRecordLine(file) {
+    const line = `- ${file}`;
+    try {
+        if (!lstatSync(file).isFile())
+            return line;
+        const probes = JSON.parse(readFileSync(file, 'utf8'))?.checks?.mutationProbe;
+        if (!Array.isArray(probes))
+            return line;
+        return [
+            line,
+            ...probes.map((probe, index) => {
+                const name = probe?.mutated;
+                const label = typeof name === 'string' && name.length <= 512 ? JSON.stringify(name) : '(missing file:line)';
+                return `  - checks.mutationProbe[${index}]: ${label}`;
+            }),
+        ].join('\n');
+    }
+    catch {
+        return line;
+    }
 }
 // The second record: what makes the gate run mean anything. Its absence is stated, never
 // left to be inferred — the whole point of the form is that a missing check is not a pass.
 function handoverEvidence(handoverRecords) {
     if (!handoverRecords.length) {
-        return 'No handover record is attached to this task: none of the five pre-handover checks has anything '
-            + 'behind it. Say so in the report — that is not a refusal and not a green. The one subject where its '
-            + 'absence is expected rather than a gap is an approver\'s hand-off: the record is the WORKER\'s, and an '
-            + 'approver carries only its own gate record.';
+        return ('No handover record is attached to this task: none of the five pre-handover checks has anything ' +
+            'behind it. Say so in the report — that is not a refusal and not a green. The one subject where its ' +
+            "absence is expected rather than a gap is an approver's hand-off: the record is the WORKER's, and an " +
+            'approver carries only its own gate record.');
     }
-    return `Handover records attached to this task, read them:\n${handoverRecords.map((f) => `- ${f}`).join('\n')}\n`
-        + 'Use the one whose `tree` equals the worktree HEAD named above — several can be here because this folder holds '
-        + 'every worker\'s files and every review round\'s, and the sha is what tells them apart. None matching that sha '
-        + 'means no record covers this tree, and that is a gap to name rather than a green. Each record carries five checks '
-        + `(${HANDOVER_CHECKS.join(', ')}); a check that says \`notRun\` was not performed, and a record whose `
-        + 'check is missing altogether says less than one that admits it. Name which checks are absent or `notRun` '
-        + 'in the report — you run nothing, so what the record does not claim is what nobody checked. '
-        + 'A `mutationProbe` with no `expected` is the one PRESENT check that still claims less than it looks: '
-        + 'the field naming what the probe was made to redden is optional, and without it `reddened` cannot be told '
-        + 'from a probe that reddened something else. Name its absence too — deleting the field is the cheapest way '
-        + 'out of a refusal over it, and that leaves no trace anywhere else. '
-        + 'A present `treeLag` is named together with both shas — the record\'s `tree` and `checks.mutationProbe.tree`. '
-        + 'That probe is not a probe of HEAD: do not take the record as covering the tree being accepted. '
-        + 'Hand the orchestrator the command `git log --oneline <probe.tree>..<tree> -- <mutated file> <files of the tests in reddened>`, whose empty output is what supports the reason. '
-        + 'A performed `mutationProbe` carries `coverage`: `establishes` and `doesNotEstablish`. '
-        + 'Name a performed probe that has neither. From the release that ships `coverage` that absence is a record the bus should have refused; before that release it is the seam, and it is not a narrow probe. '
-        + 'A present `coverage` is the boundary: do not read `reddened` as proof of what `doesNotEstablish` names. '
-        + '`notRun` is not that boundary, and a mutation that reddens nothing is not saved by writing one.';
+    return (`Handover records attached to this task, read them:\n${handoverRecords.map(handoverRecordLine).join('\n')}\n` +
+        'Use the one whose `tree` equals the worktree HEAD named above — several can be here because this folder holds ' +
+        "every worker's files and every review round's, and the sha is what tells them apart. None matching that sha " +
+        'means no record covers this tree, and that is a gap to name rather than a green. Each record carries five checks ' +
+        `(${HANDOVER_CHECKS.join(', ')}); a check that says \`notRun\` was not performed, and a record whose ` +
+        'check is missing altogether says less than one that admits it. Name which checks are absent or `notRun` ' +
+        'in the report — you run nothing, so what the record does not claim is what nobody checked. ' +
+        'If `checks.mutationProbe` is a list, read and report each entry by its index and `mutated` file:line. ' +
+        'Apply the checks below to each entry independently, using its own `tree`, `expected`, `reddened` and `coverage`. ' +
+        'A `mutationProbe` with no `expected` is the one PRESENT check that still claims less than it looks: ' +
+        'the field naming what the probe was made to redden is optional, and without it `reddened` cannot be told ' +
+        'from a probe that reddened something else. Name its absence too — deleting the field is the cheapest way ' +
+        'out of a refusal over it, and that leaves no trace anywhere else. ' +
+        "A present `treeLag` is named together with both shas — the record's `tree` and the probe's `tree`. " +
+        'For a single object use `checks.mutationProbe.tree` and `checks.mutationProbe.treeLag`; ' +
+        'for a list entry use `checks.mutationProbe[i].tree` and `checks.mutationProbe[i].treeLag`, with `i` its zero-based index. ' +
+        'That probe is not a probe of HEAD: do not take the record as covering the tree being accepted for that mutation. ' +
+        'Hand the orchestrator the command `git log --oneline <probe.tree>..<tree> -- <mutated file> <files of the tests in reddened>`, whose empty output is what supports the reason. ' +
+        'A performed `mutationProbe` carries `coverage`: `establishes` and `doesNotEstablish`. ' +
+        'Name a performed probe that has neither or only one. From the release that ships `coverage` that absence is a record the bus should have refused; before that release it is the seam, and it is not a narrow probe. ' +
+        'A present `coverage` is the boundary: do not read `reddened` as proof of what `doesNotEstablish` names. ' +
+        '`notRun` is not that boundary, and a mutation that reddens nothing is not saved by writing one.');
 }
-function subject({ diffPath, repoDir, stat, untracked, baseLine, snapshot, gateRecords, handoverRecords, attachments, reviewedAddress, attachmentSeat, approverBeside, approverFiles }) {
+function subject({ diffPath, repoDir, stat, untracked, baseLine, snapshot, gateRecords, handoverRecords, attachments, reviewedAddress, attachmentSeat, approverBeside, approverFiles, }) {
     const treeState = snapshot.clean
         ? 'At snapshot time the tracked tree was clean.'
-        : `At snapshot time the tracked tree was dirty; modified tracked paths: ${snapshot.modifiedTracked.join(', ')}. `
-            + 'This can fail in both directions: content committed at HEAD can be absent from the snapshot because the tree was mid-edit, '
-            + 'and uncommitted content can be present although nothing committed it.';
+        : `At snapshot time the tracked tree was dirty; modified tracked paths: ${snapshot.modifiedTracked.join(', ')}. ` +
+            'This can fail in both directions: content committed at HEAD can be absent from the snapshot because the tree was mid-edit, ' +
+            'and uncommitted content can be present although nothing committed it.';
     return `The diff is in the file ${diffPath} (read it in full); ${baseLine}. What lies outside this boundary is not a review subject.
 The file is a SNAPSHOT taken at ${snapshot.at} against that base${snapshot.head ? `, from worktree HEAD ${snapshot.head}` : ''} — it is written once and never updated, while the author goes on committing. Everything committed after that moment is missing from it. The current state is the working copy ${repoDir} itself: before reporting a finding, open the file there and check that the line is still as the snapshot shows it — a review of a stale file reports closed findings as open. Make this check whether the tracked-tree state below is clean or dirty: the working copy can change after either snapshot. If the working copy contradicts the snapshot, do not run Git and do not file a finding; report the discrepancy as unresolved and hand the orchestrator the exact verification command \`git show <sha> -- <path>\`, substituting the worktree HEAD named above and the path in question. A fresh diff file comes as a re-review; ask the orchestrator for one, the same command re-snapshots.
 ${treeState}
@@ -1464,29 +1787,65 @@ ${handoverEvidence(handoverRecords)}`;
 function procedure(skill, reviewerCommands) {
     return renderReviewProcedure(skill, reviewerCommands);
 }
-function buildPrompt({ taskId, nsPath, repoDir, address, stepName, instructions, diffPath, stat, untracked, baseLine, snapshot, gateRecords, handoverRecords, attachments, reviewedAddress, attachmentSeat, approverBeside, approverFiles, rules, skill, driver, host, contacts, priorFindings }) {
+function buildPrompt({ taskId, nsPath, repoDir, address, stepName, instructions, diffPath, stat, untracked, baseLine, snapshot, gateRecords, handoverRecords, attachments, reviewedAddress, attachmentSeat, approverBeside, approverFiles, rules, skill, driver, host, contacts, checkpointRefs, priorFindings, }) {
     const bus = (name) => toolName(driver, PROMPTOBUS_SERVER, name, host);
-    const findings = priorFindings === null ? '' : '\n\n## Prior reviewer findings\n\n'
-        + 'Check these findings for closure first, then review the rest of the diff. '
-        + 'The previous reviewer\'s last result follows unchanged:\n\n' + priorFindings;
-    return renderReviewerInstructions({ taskId, nsPath, repoDir, address, stepName, rules,
-        reviewSubject: subject({ diffPath, repoDir, stat, untracked, baseLine, snapshot, gateRecords, handoverRecords, attachments, reviewedAddress, attachmentSeat, approverBeside, approverFiles }) + findings,
-        instructionsSection: gateInstructionsSection(instructions), procedureText: procedure(skill, driver.phrases.reviewerCommands),
-        bindings: { tools: Object.fromEntries(['promptobus_send', 'promptobus_mailbox', 'promptobus_task'].map(name => [name, bus(name)])), mcpBoundary: driver.phrases.mcpBoundary, reviewerCommands: driver.phrases.reviewerCommands,
+    const findings = priorFindings === null
+        ? ''
+        : '\n\n## Prior reviewer findings\n\n' +
+            'Check these findings for closure first, then review the rest of the diff. ' +
+            `Read the previous terminal result starting at ${diffPath}.result-1.jsonl. Read every JSON string after the header in order; continue with the numbered nextPage until it is null.`;
+    return renderReviewerInstructions({
+        taskId,
+        nsPath,
+        repoDir,
+        address,
+        stepName,
+        rules,
+        reviewSubject: subject({
+            diffPath,
+            repoDir,
+            stat,
+            untracked,
+            baseLine,
+            snapshot,
+            gateRecords,
+            handoverRecords,
+            attachments,
+            reviewedAddress,
+            attachmentSeat,
+            approverBeside,
+            approverFiles,
+        }) +
+            findings +
+            (checkpointRefs.length
+                ? `\n\n## Retained reviewer finding checkpoints\n\nBefore reviewing the new diff, read files 1.jsonl through ${checkpointRefs.length}.jsonl in ${diffPath}.checkpoints. Each first line identifies the original subject and artifact. Read every following JSON string in line ranges, in order, as consecutive chunks of the original report. Check these findings for closure; they are not terminal verdicts.`
+                : ''),
+        instructionsSection: gateInstructionsSection(instructions),
+        procedureText: procedure(skill, driver.phrases.reviewerCommands),
+        bindings: {
+            tools: Object.fromEntries(['promptobus_send', 'promptobus_mailbox', 'promptobus_task'].map((name) => [name, bus(name)])),
+            mcpBoundary: driver.phrases.mcpBoundary,
+            reviewerCommands: driver.phrases.reviewerCommands,
             externalReads: `You have the whole canonical workspace set, and every name is pre-approved: nobody will ask you for permission, and there is no person behind the session who would refuse. Read as much as you need — an event contract, a task card, a merge request diff, a metric, a fact from team memory.`,
             communication: `the MCP server tools ${PROMPTOBUS_SERVER} (it is already attached to this session): ${bus('promptobus_send')}, ${bus('promptobus_mailbox')}, ${bus('promptobus_task')}`,
-            memory: memoryRule(driver, host), contacts: contactsSection(contacts, bus('promptobus_task')),
-            wait: "You have nothing to wait with and no need to: the task mailboxes are listened to by the bus warden, and it wakes you with a postcard when you are written to.", close: 'A person closes the session.',
-            operationalRules: driver.phrases.promptRulesFor?.(REVIEWER) ?? driver.phrases.promptRules, },
+            checkpointInstructions: `Before terminal handover, you may durably checkpoint a complete finding report through ${bus('promptobus_send')} {to:"orchestrator",type:"artifact",body:"Finding checkpoint",artifact:{content:"full original report",subject:<the reviewer checkpoint subject from ${bus('promptobus_task')}>}}. When opening the assigned diff, request the subject with checkpointDiff set to that exact diff path. Keep that subject with your findings. If it expires, open the new assignment before reporting on it; never relabel old findings. The server writes the canonical artifact, capped at 1000000 UTF-8 bytes; you create no file. This is not a terminal result: send the full result separately when review is complete. To wait before handover, send a question referencing the checkpoint and end the turn awaiting an answer.`,
+            memory: memoryRule(driver, host),
+            contacts: contactsSection(contacts, bus('promptobus_task')),
+            wait: 'You have nothing to wait with and no need to: the task mailboxes are listened to by the bus warden, and it wakes you with a postcard when you are written to.',
+            close: 'A person closes the session.',
+            operationalRules: driver.phrases.promptRulesFor?.(REVIEWER) ?? driver.phrases.promptRules,
+        },
     });
 }
 // Re-review message: the reviewer already has the context (rules, skill, isolation).
-function buildReReview({ diffPath, repoDir, stepName, instructions, stat, untracked, baseLine, snapshot, gateRecords, handoverRecords, attachments, reviewedAddress, attachmentSeat, approverBeside, approverFiles }) {
+function buildReReview({ diffPath, repoDir, stepName, instructions, stat, untracked, baseLine, snapshot, gateRecords, handoverRecords, attachments, reviewedAddress, attachmentSeat, approverBeside, approverFiles, }) {
     return `Re-review: the author sent a new version of the changes.
 
 Step ${stepName}.
 
 ${gateInstructionsSection(instructions)}${subject({ diffPath, repoDir, stat, untracked, baseLine, snapshot, gateRecords, handoverRecords, attachments, reviewedAddress, attachmentSeat, approverBeside, approverFiles })}
+
+When opening this diff, use promptobus_task with checkpointDiff set to its path. Keep the returned subject for findings on this assignment only.
 
 First check your prior findings against the new diff — which are closed, which are not, then look at what else changed. The report is promptobus_send {to:"orchestrator", type:"result", body:"..."} as before.`;
 }
@@ -1497,7 +1856,9 @@ const GIT_OPTS = ['-c', 'core.quotePath=false'];
 // ceiling. A timeout or overflow leaves no status, so the `error` branch names it.
 function git(repoDir, args) {
     const r = spawnSync('git', ['-C', repoDir, ...GIT_OPTS, ...args], {
-        encoding: 'utf8', maxBuffer: PROC_MAX_OUTPUT, timeout: GIT_NET_TIMEOUT_MS,
+        encoding: 'utf8',
+        maxBuffer: PROC_MAX_OUTPUT,
+        timeout: GIT_NET_TIMEOUT_MS,
     });
     if (r.error)
         return { refusal: `git ${args.join(' ')}: ${r.error.message}` };
@@ -1509,7 +1870,9 @@ function git(repoDir, args) {
 // trimmed — in a diff both the first and the last newline matter.
 function gitRaw(repoDir, args) {
     const r = spawnSync('git', ['-C', repoDir, ...GIT_OPTS, ...args], {
-        encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: GIT_NET_TIMEOUT_MS,
+        encoding: 'utf8',
+        maxBuffer: 256 * 1024 * 1024,
+        timeout: GIT_NET_TIMEOUT_MS,
     });
     if (r.error)
         return { refusal: `git ${args.join(' ')}: ${r.error.message}` };
@@ -1531,7 +1894,10 @@ function snapshotDiff(repoDir, diffFrom, head) {
     const diff = patchAt < 0 ? '' : out.out.slice(patchAt);
     const prefixLines = prefix.split('\n');
     const snapshotRecords = prefixLines.filter((line) => line.startsWith(':'));
-    const stat = prefixLines.filter((line) => line && !line.startsWith(':')).join('\n').trim();
+    const stat = prefixLines
+        .filter((line) => line && !line.startsWith(':'))
+        .join('\n')
+        .trim();
     if (!head)
         return { diff, stat, modifiedTracked: [] };
     const committed = gitRaw(repoDir, ['diff', '--raw', diffFrom, head]);

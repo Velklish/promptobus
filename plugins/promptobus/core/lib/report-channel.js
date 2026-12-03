@@ -25,10 +25,14 @@ export async function reportQuestion(rootOrHost, opts = {}, context = {}) {
         throw new GateError('report --question needs an existing Codex reporter; lift it first with report --task');
     const ref = participant.metadata?.sessionRef;
     const record = ref ? readSession(ref) : null;
-    if (!record || record.role !== 'reporter' || record.address !== 'reporter'
-        || !sameStoreHome(record.home, home)
-        || record.task !== opts.task || record.threadId !== (participant.metadata.sessionId ?? participant.metadata.session)
-        || record.state !== 'alive' || !holderAlive(ref)) {
+    if (!record ||
+        record.role !== 'reporter' ||
+        record.address !== 'reporter' ||
+        !sameStoreHome(record.home, home) ||
+        record.task !== opts.task ||
+        record.threadId !== (participant.metadata.sessionId ?? participant.metadata.session) ||
+        record.state !== 'alive' ||
+        !holderAlive(ref)) {
         throw new GateError('the reporter session is stale or belongs to another task; lift this task reporter again');
     }
     const deadline = Date.now() + WAIT_MS;
@@ -37,7 +41,8 @@ export async function reportQuestion(rootOrHost, opts = {}, context = {}) {
         return holderAsk(ref, 'rpc', { method, params, timeoutMs }, undefined, timeoutMs + 1_000);
     };
     const started = await rpc('turn/start', {
-        threadId: record.threadId, input: [{ type: 'text', text: opts.question }],
+        threadId: record.threadId,
+        input: [{ type: 'text', text: opts.question }],
     });
     const turnId = started.turn?.id;
     if (!turnId)
@@ -46,7 +51,11 @@ export async function reportQuestion(rootOrHost, opts = {}, context = {}) {
         const reply = await rpc('thread/read', { threadId: record.threadId, includeTurns: true });
         const turn = reply.thread?.turns?.find((entry) => entry.id === turnId);
         if (turn?.status === 'completed') {
-            const text = (turn.items ?? []).filter((item) => item.type === 'agentMessage').map((item) => item.text).filter(Boolean).join('\n');
+            const text = (turn.items ?? [])
+                .filter((item) => item.type === 'agentMessage')
+                .map((item) => item.text)
+                .filter(Boolean)
+                .join('\n');
             if (!text)
                 throw new GateError(`reporter turn ${turnId} completed without an answer`);
             console.log(text);

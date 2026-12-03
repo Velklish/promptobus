@@ -1,10 +1,10 @@
 {
   "name": "bb-plugin-promptobus",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "type": "module",
   "license": "MIT",
   "engines": {
-    "bb": ">=0.50.1 <0.51",
+    "bb": ">=0.50.1",
     "bbPluginSdk": ">=0.6.157",
     "node": ">=26"
   },
@@ -21,8 +21,9 @@
     ]
   },
   "dependencies": {
-    "zod": "4.6.7",
-    "promptobus": "file:./core"
+    "promptobus": "file:./core",
+    "semver": "7.8.5",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@get-bb/plugin-sdk": "0.6.157"

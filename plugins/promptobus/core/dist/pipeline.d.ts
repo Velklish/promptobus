@@ -37,6 +37,11 @@ export declare function pipelineText(steps: readonly DeclaredStep[]): string;
 export declare function pipelineFinding(layer: string, at: string, message: string): PipelineFinding;
 /** The refusal of a declaration that does not hold: every finding's line, in order. */
 export declare function pipelineRefusal(findings: readonly PipelineFinding[]): PromptobusError;
+export declare function resolveInstructionFile(root: string, file: string): {
+    target: string;
+} | {
+    reason: string;
+};
 /** Check a `pipeline` value read from `file`; `instructions` resolve against `root`, the install root. */
 export declare function readPipeline(raw: unknown, { root, file }: {
     root: string;

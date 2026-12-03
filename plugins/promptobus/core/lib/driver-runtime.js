@@ -7,7 +7,7 @@ export function coreRegistry(registry) {
     const checked = registry;
     return checked;
 }
-export function createLibRegistry({ drivers, fallback }) {
+export function createLibRegistry({ drivers, fallback, }) {
     const checked = drivers;
     const registry = createRegistry({ drivers: checked, fallback });
     // Core copies the map and retains each input driver reference (src/driver.ts, createRegistry).
@@ -27,7 +27,7 @@ export function replaceLaunchMcpConfig(plan, config) {
     plan.mcpConfig = config;
     if (!plan.mcpConfigPath)
         return;
-    const file = plan.files.find(entry => entry.path === plan.mcpConfigPath);
+    const file = plan.files.find((entry) => entry.path === plan.mcpConfigPath);
     if (!file)
         throw new Error('The launch plan has no file for its MCP configuration');
     file.text = `${JSON.stringify(config, null, 2)}\n`;

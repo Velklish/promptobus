@@ -90,6 +90,10 @@ export declare function turnIdleMs(env?: NodeJS.ProcessEnv): number;
  * write; this file keeps only Cursor's tmux and buffer sidecars. */
 export declare function cursorUserHome(env?: NodeJS.ProcessEnv): string;
 export declare function lockFile(ref: string, env?: NodeJS.ProcessEnv): string;
+export declare function cursorAssignment(nonce: string): {
+    file: string;
+    argument: string;
+};
 export declare const cursorStateHome: (env?: NodeJS.ProcessEnv) => string;
 export declare const sessionsDir: (env?: NodeJS.ProcessEnv) => string;
 export declare const sessionKey: typeof import("./harness-registry.js").sessionKey;
@@ -140,7 +144,7 @@ export declare function readTmuxSessions({ server, env }?: {
     missing: string;
 };
 /** Stop preflight yields while tmux runs, so another participant can issue its shutdown. */
-export declare function readTmuxSessionsAsync({ server, env, timeoutMs, deadlineAt }?: {
+export declare function readTmuxSessionsAsync({ server, env, timeoutMs, deadlineAt, }?: {
     server?: string;
     env?: NodeJS.ProcessEnv;
     timeoutMs?: number;
@@ -173,7 +177,7 @@ export declare function capturePane(name: string, { server, env }?: {
 }): string | null;
 /** Text standing in the pane input field; an empty field is the prompt with no text. **The running-
  * turn label lives on the SAME line**, so unstripped it makes every running turn read as occupied. */
-export declare function inputText(pane: unknown): string;
+export declare function inputText(pane: string): string;
 /** Pty provider pane script. The environment is materialised HERE: the pane inherits the tmux SERVER
  * environment, which a previous lift may have set. `env -u` guards a foreign `TMUX`. */
 export declare function launchScript({ bin, argv, env }: {
@@ -181,9 +185,12 @@ export declare function launchScript({ bin, argv, env }: {
     argv: string[];
     env?: NodeJS.ProcessEnv;
 }): string;
-/** Lift a persist session. The binary chooses the name, so it is learned AFTER start; ours is
- * recognised by three marks at once — directory hash, non-empty chat id, and creation time. */
-export declare function liftSession({ ref, bin, argv, cwd, env, launchEnv, task, address, tries, delayMs, acceptSession, expectedChatId, }: {
+/** Managed launches use the driver's option grammar and a literal positional prompt. */
+export declare function freshPersistCommand(argv: unknown, cwd: string, nonce: unknown): boolean;
+export declare function persistStartedName(fd: number): string | null;
+/** Legacy selection uses the workspace hash, new pane name, non-empty chat ID and creation time.
+ * Managed selection also requires a fresh start receipt, a new chat ID and the caller's ownership check. */
+export declare function liftSession({ ref, bin, argv, cwd, env, launchEnv, task, address, tries, delayMs, acceptSession, receipt, }: {
     ref: string;
     bin: string;
     argv: string[];
@@ -195,7 +202,11 @@ export declare function liftSession({ ref, bin, argv, cwd, env, launchEnv, task,
     tries?: number;
     delayMs?: number;
     acceptSession?: (session: TmuxSession) => Promise<boolean>;
-    expectedChatId?: string;
+    receipt?: {
+        file: string;
+        fd: number;
+        beforeSpawn: () => void;
+    };
 }): Promise<LiftSessionResult>;
 /** Deliver text into a live session, by the protocol the spike measured.
  * [reference/05-drivers.md#injecttext--deliver-text-into-a-live-session](../docs/reference/05-drivers.md#injecttext--deliver-text-into-a-live-session) */

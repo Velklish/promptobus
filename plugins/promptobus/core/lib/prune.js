@@ -30,7 +30,9 @@ function dirSize(dir) {
         try {
             sum += statSync(p).size;
         }
-        catch { /* file vanished between walk and stat */ }
+        catch {
+            /* file vanished between walk and stat */
+        }
     }
     return sum;
 }
@@ -89,8 +91,8 @@ function pruneCandidates(home, days, tasks = listTasks(home)) {
 // path cleanup took, a person reads the same about what is being removed.
 function sayCandidates(dead) {
     for (const { meta, closed, size, arts } of dead) {
-        info(`${meta.id} "${meta.title ?? ''}" — closed ${new Date(closed).toISOString().slice(0, 10)}, `
-            + `${humanSize(size)}${arts ? `, artifacts ${arts}` : ''}`);
+        info(`${meta.id} "${meta.title ?? ''}" — closed ${new Date(closed).toISOString().slice(0, 10)}, ` +
+            `${humanSize(size)}${arts ? `, artifacts ${arts}` : ''}`);
     }
 }
 // A refusal on one task does not stop the walk, and only what was removed is counted —
@@ -151,8 +153,8 @@ export function prune(rootOrHost, { olderThan, yes, tasks, task } = {}) {
     if (bb)
         info(`BB tasks: ${bb} — journals are retained by the BB lifecycle adapter`);
     for (const { meta, held: dirs } of held) {
-        warn(`task ${meta.id} left in place: its worktree is still on disk (${dirs.join(', ')}) — `
-            + 'the journal names where this work sits. Take it or remove the directory, then the task will be cleaned');
+        warn(`task ${meta.id} left in place: its worktree is still on disk (${dirs.join(', ')}) — ` +
+            'the journal names where this work sits. Take it or remove the directory, then the task will be cleaned');
     }
     if (undated)
         info(`closed tasks with no close mark: ${undated} — age unknown, left alone`);
@@ -166,8 +168,8 @@ export function prune(rootOrHost, { olderThan, yes, tasks, task } = {}) {
     if (!yes) {
         if (!task)
             throw new GateError('the delete line needs the closed task id: done --task <id> --older-than <days> --yes');
-        ok(`dry-run: ${dead.length} tasks would be removed, ${humanSize(total)} (younger than ${days} d — ${young}). `
-            + `Nothing deleted. To delete: ${retentionCommand(host, task, days)}`);
+        ok(`dry-run: ${dead.length} tasks would be removed, ${humanSize(total)} (younger than ${days} d — ${young}). ` +
+            `Nothing deleted. To delete: ${retentionCommand(host, task, days)}`);
         return;
     }
     removeJournals(home, dead, { days, young });

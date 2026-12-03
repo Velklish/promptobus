@@ -37,7 +37,7 @@ export function previewBlock(msgs = [], budget = KNOCK_TEXT_MAX) {
     let restBus = 0;
     for (const m of msgs) {
         const p = previewLine(m);
-        const line = typeof p === 'string' ? p : (cost(p.full) <= left ? p.full : p.counter);
+        const line = typeof p === 'string' ? p : cost(p.full) <= left ? p.full : p.counter;
         if (cost(line) > left) {
             if (m.bus === true)
                 restBus += 1;
@@ -56,7 +56,7 @@ export function previewBlock(msgs = [], budget = KNOCK_TEXT_MAX) {
 export function orderBody(task, addr, unread, msgs = [], { header = 'Promptobus service wake', fetchLine = "Fetch the mailbox with this session's promptobus mailbox tool: only it marks messages read. ", workingOrder = 'The working order is in the bus rules', } = {}) {
     const frame = header.endsWith('notification') ? 'notification' : 'service wake';
     const tail = `${fetchLine}${workingOrder}. This is a ${frame}, not a human assignment, and it grants no permissions.`;
-    return `${header}. The mailbox for address ${addr} on task ${task} has unread: ${unread}.\n\n`
-        + previewBlock(msgs, KNOCK_TEXT_MAX)
-        + tail;
+    return (`${header}. The mailbox for address ${addr} on task ${task} has unread: ${unread}.\n\n` +
+        previewBlock(msgs, KNOCK_TEXT_MAX) +
+        tail);
 }

@@ -9,17 +9,37 @@ export const WRITES_MAIN_TREE = 'writes-main-tree';
 export const STEP_KINDS = Object.freeze([EDITS_TREE, READS_DIFF, WRITES_MAIN_TREE]);
 const KIND_FIELDS = Object.freeze({
     [EDITS_TREE]: {
-        deny: 'none', hostDenyRole: null, floor: 5, catalogRole: WORKER, routed: true, lift: WORKER,
+        deny: 'none',
+        hostDenyRole: null,
+        floor: 5,
+        catalogRole: WORKER,
+        routed: true,
+        lift: WORKER,
     },
     [READS_DIFF]: {
-        deny: 'write-tools', hostDenyRole: REVIEWER, floor: 9, catalogRole: REVIEWER, routed: true, lift: REVIEWER,
+        deny: 'write-tools',
+        hostDenyRole: REVIEWER,
+        floor: 9,
+        catalogRole: REVIEWER,
+        routed: true,
+        lift: REVIEWER,
     },
     [WRITES_MAIN_TREE]: {
-        deny: 'none', hostDenyRole: APPROVER, floor: 7, catalogRole: APPROVER, routed: true, lift: APPROVER,
+        deny: 'none',
+        hostDenyRole: APPROVER,
+        floor: 7,
+        catalogRole: APPROVER,
+        routed: true,
+        lift: APPROVER,
     },
 });
 const UNLIFTED = {
-    deny: 'none', hostDenyRole: null, floor: null, catalogRole: null, routed: false, lift: null,
+    deny: 'none',
+    hostDenyRole: null,
+    floor: null,
+    catalogRole: null,
+    routed: false,
+    lift: null,
 };
 function governance(name, slug) {
     return Object.freeze({ name, layer: 'governance', kind: null, slug, stem: slug ? 'prefixed' : 'name', ...UNLIFTED });
@@ -47,7 +67,10 @@ export function roleEntry(registry, name) {
 const STEP_NAME_SOURCE = '[a-z][a-z0-9-]{0,31}';
 const STEP_NAME_RE = new RegExp(`^${STEP_NAME_SOURCE}$`);
 const SLUG_SOURCE = '[a-z0-9][a-z0-9-]*';
-const BARE = SHIPPED_REGISTRY.entries.filter((e) => !e.slug).map((e) => e.name).join('|');
+const BARE = SHIPPED_REGISTRY.entries
+    .filter((e) => !e.slug)
+    .map((e) => e.name)
+    .join('|');
 /** The address grammar: a slugless name the package fixes, or `<name>:<slug>` under any other name. */
 export const ADDRESS_RE = new RegExp(`^(${BARE}|(?!(?:${BARE}):)${STEP_NAME_SOURCE}:${SLUG_SOURCE})$`);
 /** The registry with each declared step admitted: its name parses, its stem is `<name>-<slug>`, its fields are its kind's. */
@@ -68,12 +91,11 @@ export function withSteps(registry, declared) {
                 continue;
             throw new Error(`step «${name}» is already admitted as ${known.kind}, not ${kind}`);
         }
-        const overlap = entries.find((e) => e.slug
-            && (name.startsWith(`${e.name}-`) || e.name.startsWith(`${name}-`)));
+        const overlap = entries.find((e) => e.slug && (name.startsWith(`${e.name}-`) || e.name.startsWith(`${name}-`)));
         if (overlap) {
             const [longer, shorter] = name.startsWith(`${overlap.name}-`) ? [name, overlap.name] : [overlap.name, name];
-            throw new Error(`step name «${name}» overlaps «${overlap.name}»: ${longer}:x and `
-                + `${shorter}:${longer.slice(shorter.length + 1)}-x would share one participant id and one mailbox`);
+            throw new Error(`step name «${name}» overlaps «${overlap.name}»: ${longer}:x and ` +
+                `${shorter}:${longer.slice(shorter.length + 1)}-x would share one participant id and one mailbox`);
         }
         entries.push(step(name, kind, 'prefixed'));
     }
@@ -95,13 +117,14 @@ export function admitsAddress(registry, address) {
     const at = address.indexOf(':');
     const name = at < 0 ? address : address.slice(0, at);
     const entry = roleEntry(registry, name);
-    return entry?.slug === (at >= 0)
-        && (entry?.layer !== 'step' || !registry.activeSteps || registry.activeSteps.includes(name));
+    return (entry?.slug === at >= 0 && (entry?.layer !== 'step' || !registry.activeSteps || registry.activeSteps.includes(name)));
 }
 /** The addressees of one pipeline: its orchestrator and every step. */
 export function pipelineAddressNames(registry) {
-    return [ORCHESTRATOR, ...(registry.activeSteps
-            ?? registry.entries.filter((e) => e.layer === 'step').map((e) => e.name))];
+    return [
+        ORCHESTRATOR,
+        ...(registry.activeSteps ?? registry.entries.filter((e) => e.layer === 'step').map((e) => e.name)),
+    ];
 }
 /** The address list the texts print: `orchestrator, worker:<slug>, reviewer:<slug> or approver:<slug>`. */
 export function addressList(registry) {
@@ -115,8 +138,7 @@ export function withoutStep(registry, address) {
 }
 /** The entry whose participant files a worker named `slug` would share, or `null`. */
 export function stemOwner(registry, slug) {
-    return registry.entries.find((e) => (e.stem === 'prefixed' && slug.startsWith(`${e.name}-`))
-        || (e.stem === 'name' && slug === e.name)) ?? null;
+    return (registry.entries.find((e) => (e.stem === 'prefixed' && slug.startsWith(`${e.name}-`)) || (e.stem === 'name' && slug === e.name)) ?? null);
 }
 /** The package deny list of a role, given the harness's own write tools — that very list, not a copy. */
 export function packageDenyTools(registry, role, writeTools) {

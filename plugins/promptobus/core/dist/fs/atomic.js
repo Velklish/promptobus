@@ -11,7 +11,7 @@ export function writeFileAtomic(file, content, { mode = null, preserveMode = fal
     mkdirSync(dir, { recursive: true });
     atomicSeq += 1;
     const tmp = path.join(dir, `.tmp-${path.basename(file)}-${process.pid}-${atomicSeq}`);
-    const kept = preserveMode && existsSync(file) ? (statSync(file).mode & 0o777) : null;
+    const kept = preserveMode && existsSync(file) ? statSync(file).mode & 0o777 : null;
     const m = kept ?? mode;
     try {
         writeFileSync(tmp, content, m === null ? undefined : { mode: m });

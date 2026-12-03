@@ -52,8 +52,14 @@ function wallTimeAfter(said, seen) {
 // The zone's offset from UTC at an instant, read back through `Intl`; an unknown zone throws RangeError.
 function zoneOffset(zone) {
     const fmt = new Intl.DateTimeFormat('en-US', {
-        timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric',
-        hour: 'numeric', minute: 'numeric', second: 'numeric',
+        timeZone: zone,
+        hourCycle: 'h23',
+        year: 'numeric',
+        month: 'numeric',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: 'numeric',
+        second: 'numeric',
     });
     return (utc) => {
         const part = (type) => Number(fmt.formatToParts(utc).find((p) => p.type === type)?.value);
@@ -71,7 +77,7 @@ export function resetAhead(reset, now = Date.now()) {
 export function resetText(reset) {
     return reset.at ?? `a time the harness named as «${reset.said}», which does not parse`;
 }
-export function createRegistry({ drivers, fallback = null }) {
+export function createRegistry({ drivers, fallback = null, }) {
     if (!drivers || typeof drivers !== 'object')
         throw new GateError('registry: a harness → driver map is required');
     for (const [harness, driver] of Object.entries(drivers)) {
@@ -95,8 +101,8 @@ export function harnessOf(participant, registry) {
 export function driverFor(registry, harness) {
     const known = Object.keys(registry.drivers);
     if (!harness) {
-        throw new GateError('the participant harness is not named, and the registry declared no fallback — '
-            + `known harnesses: ${known.join(', ') || 'none'}`);
+        throw new GateError('the participant harness is not named, and the registry declared no fallback — ' +
+            `known harnesses: ${known.join(', ') || 'none'}`);
     }
     const driver = registry.drivers[harness];
     if (!driver) {
@@ -136,8 +142,8 @@ export function openParticipant(home, task, participant, registry, { mode = 'man
     requireCapability(driver, mode === 'managed' ? 'spawn' : 'attach');
     const ref = sessionRefOf(participant);
     if (!ref) {
-        throw new GateError(`participant ${named(participant)}: driver «${driver.id}» received no session reference — `
-            + 'there will be nothing to recognise its session by later');
+        throw new GateError(`participant ${named(participant)}: driver «${driver.id}» received no session reference — ` +
+            'there will be nothing to recognise its session by later');
     }
     // The record is given to the caller in full: whoever appends a session id must put back THE SAME
     // record. A store refusal becomes a `GateError` — a busy journal is lawful for two lift commands.
@@ -145,7 +151,7 @@ export function openParticipant(home, task, participant, registry, { mode = 'man
     let meta;
     try {
         meta = (assignment ? assignParticipant : putParticipant)(home, task, record, () => new Date());
-        record = meta.participants.find(p => p.id === record.id);
+        record = meta.participants.find((p) => p.id === record.id);
     }
     catch (e) {
         if (e instanceof PromptobusError)
@@ -182,8 +188,8 @@ export async function stopParticipant(participant, registry, options) {
         // would read as "there is no field", and the two are fixed differently.
         const raw = typeof participant?.mode === 'string' ? participant.mode.trim() : '';
         const said = mode ?? (raw ? `«${raw}» — the contract does not know this mode` : 'there is no session behind it');
-        throw new GateError(`participant ${named(participant)}: mode ${mode ? `«${mode}»` : said} — `
-            + `driver «${driver.id}» did not launch this session and has no right to dispose of it`);
+        throw new GateError(`participant ${named(participant)}: mode ${mode ? `«${mode}»` : said} — ` +
+            `driver «${driver.id}» did not launch this session and has no right to dispose of it`);
     }
     if (options?.deferSelf) {
         if (!driver.stopSelf)
@@ -193,7 +199,7 @@ export async function stopParticipant(participant, registry, options) {
     return driver.stop(sessionRefOf(participant));
 }
 /** Driver fields in the participant record: harness, mode and the capabilities snapshot. */
-export function participantDriverFields(driver, { mode, ref }) {
+export function participantDriverFields(driver, { mode, ref, }) {
     return {
         harness: driver.id,
         mode,
@@ -222,9 +228,7 @@ export function snapshotSessions(participants, registry) {
             seen = driver.inspect(ref);
         }
         catch (e) {
-            view[addr] = e instanceof GateError
-                ? { ...UNKNOWN, stall: { kind: 'unknown', reason: e.message } }
-                : UNKNOWN;
+            view[addr] = e instanceof GateError ? { ...UNKNOWN, stall: { kind: 'unknown', reason: e.message } } : UNKNOWN;
             continue;
         }
         if (seen === null)

@@ -1,7 +1,7 @@
 // Rendering a reply for a participant.
 // [reference/01-overview.md#rendering-a-reply-for-a-participant](../../docs/reference/01-overview.md#rendering-a-reply-for-a-participant)
 import path from 'node:path';
-import { addressOf, dismissedOf, FOREIGN_MARK, FOREIGN_ROUTE, MAILBOX_COPY, nameOf, ORCHESTRATOR, ownerOf, } from '../protocol.js';
+import { addressOf, dismissedOf, FOREIGN_MARK, FOREIGN_ROUTE, GateError, holdsSession, MAILBOX_COPY, nameOf, ORCHESTRATOR, ownerOf, } from '../protocol.js';
 import { pipelineText } from '../pipeline.js';
 import { SHIPPED_REGISTRY, withoutStep } from '../registry.js';
 // Limits of the first line: it is read in the preview of a collapsed tool
@@ -10,14 +10,11 @@ import { SHIPPED_REGISTRY, withoutStep } from '../registry.js';
 // foreign task. Hence the cap on the sender list.
 const SUMMARY_GROUPS = 3;
 const SUMMARY_MAX = 120;
-// Machine-address mark in bus replies. The consumer feed hook uses it to
-// separate the readable name from the machine tail, and searches FROM THE END
-// of the line: the same ` · ` mark is lawful in a name. The bus-hook template
-// copies these four literals; `test/host.test.mjs` holds them together.
+// Separates the readable participant name from its machine address in bus replies.
 export const ADDR_MARK = ' · address ';
-/** First word of an empty-mailbox reply. The hook compares it whole, not as a prefix. */
+/** First word of an empty-mailbox reply. */
 export const MAILBOX_EMPTY = 'empty';
-/** Prefix of a successful `promptobus_send` reply. The hook matches it at the start of the line. */
+/** Prefix of a successful `promptobus_send` reply. */
 export const SENT_PREFIX = 'sent ';
 /** Word between message type and sender in a mailbox heading (`### status from name`). */
 export const MESSAGE_FROM = ' from ';
@@ -32,7 +29,7 @@ export function summarizeMessages(msgs, from = (m) => m.sender) {
     }
     const ordered = [...groups.entries()]
         .map(([key, n], i) => ({ key, n, i }))
-        .sort((a, b) => (b.n - a.n) || (a.i - b.i))
+        .sort((a, b) => b.n - a.n || a.i - b.i)
         .map((g) => ({ text: g.n > 1 ? `${g.key} ×${g.n}` : g.key, n: g.n }));
     const shown = [];
     let len = 0;
@@ -58,7 +55,9 @@ export function readableName(meta, addr, of = false) {
     if (addr === ORCHESTRATOR)
         return of ? 'the orchestrator' : 'orchestrator';
     const rec = (meta?.participants ?? []).find((p) => addressOf(p) === addr);
-    const name = String(nameOf(rec) ?? '').replace(NAME_STAMP, '').trim();
+    const name = String(nameOf(rec) ?? '')
+        .replace(NAME_STAMP, '')
+        .trim();
     // Keyed on the shipped step names, not on step kinds: 04-protocol § The role registry.
     return name || withoutStep(SHIPPED_REGISTRY, String(addr ?? ''));
 }
@@ -73,7 +72,10 @@ const FIRST_LINE_MAX = 120;
 const BODY_ROUTE = 'a body: the promptobus_mailbox tool with message set to its id';
 // First non-empty line of a body, cut at a word boundary: a status is often one long paragraph.
 function firstLine(body) {
-    const line = String(body ?? '').split('\n').map((s) => s.trim()).find(Boolean) ?? '';
+    const line = String(body ?? '')
+        .split('\n')
+        .map((s) => s.trim())
+        .find(Boolean) ?? '';
     if (line.length <= FIRST_LINE_MAX)
         return line;
     const cut = line.slice(0, FIRST_LINE_MAX);
@@ -125,11 +127,12 @@ export function renderMessage(service, home, task, addr, m, session = null) {
 }
 // A foreign session gets a copy and a path: name your own task, or claim the mailbox with claim.
 export function foreignNote(task, { owner, session }) {
-    return `${FOREIGN_MARK}: the orchestrator address of task ${task} is bound to session ${owner}, this one is ${session}. `
-        + `${MAILBOX_COPY}\n`
-        + FOREIGN_ROUTE;
+    return (`${FOREIGN_MARK}: the orchestrator address of task ${task} is bound to session ${owner}, this one is ${session}. ` +
+        `${MAILBOX_COPY}\n` +
+        FOREIGN_ROUTE);
 }
-export function renderTask(service, home, id, addr, session, decorate, steps) {
+export function renderTask(service, home, id, addr, caller, decorate, steps, checkpointDiff) {
+    const { session } = caller;
     const meta = service.readTask(home, id);
     const children = service.listTasks(home).filter((child) => child.parent === id);
     // Own mailbox — in the heading, before the participant list: the list
@@ -137,6 +140,29 @@ export function renderTask(service, home, id, addr, session, decorate, steps) {
     // that is sure right now that it is waiting.
     const mine = service.unreadNote(home, id, addr, session);
     const contacts = service.contactsLine?.(home, id, service.mailboxAddress?.(home, id, addr, session) ?? addr) ?? null;
+    let checkpoint = null;
+    if (checkpointDiff !== undefined) {
+        const sender = service.senderFor(home, id, caller);
+        const reviewer = meta.participants.find((p) => addressOf(p) === sender &&
+            holdsSession(p, session) &&
+            steps.some((step) => step.name === p.role && step.kind === 'reads-diff'));
+        const m = reviewer?.metadata;
+        if (!m ||
+            meta.status !== 'active' ||
+            meta.adapter.bb ||
+            m.nativeStop ||
+            m.nativeUnlaunched ||
+            typeof checkpointDiff !== 'string' ||
+            checkpointDiff !== m.diffPath ||
+            !['assignmentAfterId', 'diffHead', 'diffBase', 'diffSha256'].every((key) => typeof m[key] === 'string'))
+            throw new GateError('No current checkpoint subject for this reviewer and opened diff');
+        checkpoint = JSON.stringify({
+            assignmentAfterId: m.assignmentAfterId,
+            head: m.diffHead,
+            base: m.diffBase,
+            diffSha256: m.diffSha256,
+        });
+    }
     const lines = [
         `task ${meta.id} · ${meta.title}`,
         `status: ${meta.status} · created: ${meta.created}`,
@@ -144,6 +170,7 @@ export function renderTask(service, home, id, addr, session, decorate, steps) {
         `children: ${children.length ? children.map((child) => `${child.id} (${child.status})`).join(', ') : 'none'}`,
         `pipeline: ${pipelineText(steps)}`,
         `artifacts: ${service.artifactsDir(home, id)}`,
+        ...(checkpoint ? [`reviewer checkpoint subject: ${checkpoint}`] : []),
         ...(mine ? [mine] : []),
         ...(contacts ? [`you may write: ${contacts}`] : []),
         'participants:',
@@ -184,6 +211,6 @@ export function mailboxPart(service, home, id, addr) {
     const box = service.mailboxOf?.(home, id, addr);
     if (!box?.alias)
         return `unread ${service.countMailbox?.(home, id, addr) ?? service.countInbox(home, id, addr)}`;
-    return `address alias of ${box.primary.address} of task ${box.primary.task} · `
-        + `unread ${service.countInbox(home, id, addr)} here, counted there`;
+    return (`address alias of ${box.primary.address} of task ${box.primary.task} · ` +
+        `unread ${service.countInbox(home, id, addr)} here, counted there`);
 }

@@ -1,6 +1,6 @@
 // Messages: names, order and what a read marks.
 // [reference/04-protocol.md#messages-names-order-and-what-a-read-marks](../../docs/reference/04-protocol.md#messages-names-order-and-what-a-read-marks)
-import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, linkSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -57,8 +57,7 @@ function linkOnce(from, to, fault = NO_FAULT) {
 }
 /** Whether the recipient has a ref — in the inbox or already in history. */
 function delivered(home, task, participant, message) {
-    return existsSync(inboxRef(home, task, participant, message))
-        || existsSync(historyRef(home, task, participant, message));
+    return (existsSync(inboxRef(home, task, participant, message)) || existsSync(historyRef(home, task, participant, message)));
 }
 /** Threshold after which an unclosed intent is treated as abandoned.
  * [reference/04-protocol.md#intent_stale_ms--threshold-after-which-an-unclosed-intent-is-treated-as-abandoned-regardless](../../docs/reference/04-protocol.md#intent_stale_ms--threshold-after-which-an-unclosed-intent-is-treated-as-abandoned-regardless) */
@@ -67,7 +66,9 @@ export const INTENT_STALE_MS = 30_000;
  * [reference/04-protocol.md#leaseintent--lease-who-is-writing-this-fan-out-right-now](../../docs/reference/04-protocol.md#leaseintent--lease-who-is-writing-this-fan-out-right-now) */
 function leaseIntent(intent) {
     try {
-        writeFileSync(ownerOfIntent(intent), `${JSON.stringify({ pid: process.pid, host: os.hostname() })}\n`, { flag: 'w' });
+        writeFileSync(ownerOfIntent(intent), `${JSON.stringify({ pid: process.pid, host: os.hostname() })}\n`, {
+            flag: 'w',
+        });
     }
     catch {
         // No lease — recovery will pick the intent up by age, not by owner liveness.
@@ -125,7 +126,12 @@ function materialize(home, task, message, fault = NO_FAULT) {
             throw e;
         if (existsSync(canonical))
             return false;
-        return fail('link-refused', `intent is gone and there is no canon: ${canonical}`, { task, message, target: canonical, errno: 'ENOENT' });
+        return fail('link-refused', `intent is gone and there is no canon: ${canonical}`, {
+            task,
+            message,
+            target: canonical,
+            errno: 'ENOENT',
+        });
     }
 }
 /** Steps 3–5 in one pass: the canon, refs for recipients, drop the intent. Called by both send and
@@ -137,8 +143,8 @@ export function completeFanout(home, task, message, fault = NO_FAULT) {
     for (const [index, recipient] of message.recipients.entries()) {
         // Fresh — those who must be woken: a recipient is counted for the process whose ref landed, or
         // two recoverers would both name it fresh and send two activation events for one message.
-        if (!delivered(home, task, recipient, message.id)
-            && linkOnce(messageFile(home, task, message.id), inboxRef(home, task, recipient, message.id), fault)) {
+        if (!delivered(home, task, recipient, message.id) &&
+            linkOnce(messageFile(home, task, message.id), inboxRef(home, task, recipient, message.id), fault)) {
             fresh.push(recipient);
         }
         fault('ref', { task, message: message.id, recipient, index });
@@ -159,7 +165,10 @@ export function countInbox(home, task, participant) {
 }
 export function inboxIdentity(home, task, participant) {
     try {
-        return { ids: inboxNames(inboxDir(home, task, participant), true).map(name => name.slice(0, -5)), complete: true };
+        return {
+            ids: inboxNames(inboxDir(home, task, participant), true).map((name) => name.slice(0, -5)),
+            complete: true,
+        };
     }
     catch {
         return { ids: [], complete: false };
@@ -167,7 +176,9 @@ export function inboxIdentity(home, task, participant) {
 }
 function inboxNames(dir, strict = false) {
     try {
-        return readdirSync(dir).filter((n) => n.endsWith('.json') && !n.startsWith('.')).sort();
+        return readdirSync(dir)
+            .filter((n) => n.endsWith('.json') && !n.startsWith('.'))
+            .sort();
     }
     catch (e) {
         if (strict && e.code !== 'ENOENT')
@@ -306,6 +317,38 @@ export function readInbox(home, task, participant, fault = NO_FAULT) {
 export function ensureHistoryDir(home, task, participant) {
     mkdirSync(historyDir(home, task, participant), { recursive: true });
 }
+export function acknowledgedMessage(home, task, participant, id) {
+    const file = historyRef(realpathSync(home), task, participant, id);
+    if (realpathSync(file) !== file)
+        throw new Error('Acknowledged message path mismatch');
+    const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+        const opened = fstatSync(fd);
+        if (!opened.isFile() || opened.size > 16 * 1024)
+            throw new Error('Acknowledged message exceeds bounded regular-file read');
+        const bytes = Buffer.alloc(opened.size);
+        for (let offset = 0; offset < bytes.length;) {
+            const count = readSync(fd, bytes, offset, bytes.length - offset, offset);
+            if (!count)
+                throw new Error('Acknowledged message changed during read');
+            offset += count;
+        }
+        const after = fstatSync(fd);
+        if (after.size !== opened.size || after.ctimeMs !== opened.ctimeMs)
+            throw new Error('Acknowledged message changed during read');
+        const record = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+        if (!validate('message', record).ok ||
+            record.id !== id ||
+            record.task !== task ||
+            !record.recipients.includes(participant)) {
+            throw new Error('Acknowledged message missing or mismatched');
+        }
+        return record;
+    }
+    finally {
+        closeSync(fd);
+    }
+}
 /** Order key: the message id, and on a tie the participant. **The cursor is this key WHOLE**, not the
  * message id: the limit counts RECORDS, and an id cursor would leave records on no page at all. */
 function orderKey(message, participant) {
@@ -355,7 +398,13 @@ export function history(home, tasks, { participant, limit = 50, before, all = fa
             record = readRecord(ref.file, path.basename(ref.file), null);
         }
         catch (e) {
-            broken.push({ name: path.basename(ref.file), code: 'schema-invalid', note: e.message, attic: null, failure: null });
+            broken.push({
+                name: path.basename(ref.file),
+                code: 'schema-invalid',
+                note: e.message,
+                attic: null,
+                failure: null,
+            });
             continue;
         }
         if ('broken' in record) {
@@ -544,8 +593,11 @@ export function glanceInbox(home, task, participant, fault = NO_FAULT) {
         catch (e) {
             // Named, not set aside: the consuming read is what isolates it.
             broken.push({
-                name, code: 'schema-invalid', note: `did not parse (${e.message})`,
-                attic: null, failure: null,
+                name,
+                code: 'schema-invalid',
+                note: `did not parse (${e.message})`,
+                attic: null,
+                failure: null,
             });
         }
     }

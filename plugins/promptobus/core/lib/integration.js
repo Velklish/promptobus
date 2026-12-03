@@ -3,7 +3,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import * as contract from './contract.js';
 import { REGISTRY, liftDriver } from './drivers.js';
-import { INSTALL_TARGETS, SKILL_OWNERSHIP_MARKER, packageSkills, planHookInstall as planInstall, } from './install.js';
+import { INSTALL_TARGETS, SKILL_OWNERSHIP_MARKER, packageSkills, planHookInstall as planInstall } from './install.js';
 import { MAILBOX_UNREAD_MARK } from './status.js';
 import { BRANCH_CHANGED_MARK, WORKTREE_BRANCH_TEMPLATE, npmCiCommand } from './worktree.js';
 export { approveCodexRootProfile } from './root-launch.js';
@@ -25,7 +25,8 @@ function deepFreeze(value) {
 export const DRIVER_DECLARATIONS = deepFreeze({
     fallback: REGISTRY.fallback,
     drivers: Object.fromEntries(Object.entries(REGISTRY.drivers).map(([harness, driver]) => [
-        harness, structuredClone({ id: driver.id, capabilities: driver.capabilities, options: driver.options }),
+        harness,
+        structuredClone({ id: driver.id, capabilities: driver.capabilities, options: driver.options }),
     ])),
 });
 export async function checkWake(harness = null, env = process.env) {
@@ -39,7 +40,12 @@ export function planHookInstall(host, root, harnesses, options) {
     const { writes, owned, ownedSkills, unproven } = planInstall(host, root, harnesses, options);
     return { writes, owned, ownedSkills, unproven };
 }
-const windowOf = ({ kind, id, usedPercent, resetAt }) => ({ kind, id, usedPercent, resetAt: resetAt ?? null });
+const windowOf = ({ kind, id, usedPercent, resetAt }) => ({
+    kind,
+    id,
+    usedPercent,
+    resetAt: resetAt ?? null,
+});
 export async function routingDiagnosis(host, { now = Date.now() } = {}) {
     const { validate } = await import('./model-routing/validate.js');
     const { cacheFileOf, readSnapshot } = await import('./model-routing/cache.js');
@@ -64,7 +70,11 @@ export async function routingDiagnosis(host, { now = Date.now() } = {}) {
     try {
         report.strategy = effectiveStrategy(host, { now }) ?? { strategy: DEFAULT_STRATEGY, source: null };
         const ctx = await routingContext(host, {
-            strategy: report.strategy.strategy, refresh: false, dryRun: true, now, permitEmptyCandidates: true,
+            strategy: report.strategy.strategy,
+            refresh: false,
+            dryRun: true,
+            now,
+            permitEmptyCandidates: true,
         });
         report.harnesses = Object.entries(ctx.snapshot.harnesses ?? {}).map(([harness, entry]) => ({
             harness,
@@ -74,7 +84,10 @@ export async function routingDiagnosis(host, { now = Date.now() } = {}) {
             tier: entry.tier ? { name: entry.tier.name, source: entry.tier.source } : null,
             windows: (entry.windows ?? []).map(windowOf),
         }));
-        report.nearLimit = ctx.decide().warnings.filter((w) => w.code === 'near-limit').map((w) => w.message);
+        report.nearLimit = ctx
+            .decide()
+            .warnings.filter((w) => w.code === 'near-limit')
+            .map((w) => w.message);
     }
     catch (e) {
         report.failure = e.message;

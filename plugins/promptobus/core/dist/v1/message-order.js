@@ -3,18 +3,36 @@ import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { writeJsonAtomic } from '../fs/atomic.js';
 import { withDirLock } from '../fs/lock.js';
+import { OwnedReadChanged } from '../fs/owned-reader.js';
 import { fail } from './errors.js';
 import { brokenMessagesDir, intentsDir, messagesDir, taskFile, tasksDir } from './layout.js';
 import { compactStamp, RECORD_ID_RE, TASK_ID_RE } from './model.js';
 import { requireValid } from './validate.js';
 const HEAD_LIMIT = 4096;
 export const messageOrderFile = (home) => path.join(home, 'message-order.json');
+const messageOrderLock = (home) => path.join(home, '.message-order-lock');
 export function withMessageCommit(home, fn) {
     mkdirSync(home, { recursive: true });
-    return withDirLock(path.join(home, '.message-order-lock'), fn, {
+    return withDirLock(messageOrderLock(home), fn, {
         onMissing: () => new Error('message order store is missing'),
         onBusy: () => new Error('message order commit is busy; retry after the current writer finishes'),
     });
+}
+export function readMessageFence(home, reader) {
+    let content;
+    try {
+        content = reader.text(messageOrderFile(home), HEAD_LIMIT);
+    }
+    catch (error) {
+        if (error instanceof OwnedReadChanged)
+            return { head: null, busy: true };
+        throw error;
+    }
+    const state = content === null ? { kind: 'missing' } : parseHead(content);
+    if (state.kind === 'malformed')
+        return refusal('malformed high-water state');
+    // The head may be published before its intent. A held commit lock makes that fence unusable.
+    return { head: state.kind === 'valid' ? state.head : null, busy: reader.hasDirectory(messageOrderLock(home)) };
 }
 function refusal(note) {
     return fail('schema-invalid', `message order: ${note}; stop other writers and run message-order rebuild`, {});
@@ -57,9 +75,12 @@ function readHead(home) {
     finally {
         closeSync(fd);
     }
+    return parseHead(content.toString('utf8'));
+}
+function parseHead(content) {
     let value;
     try {
-        value = JSON.parse(content.toString('utf8'));
+        value = JSON.parse(content);
     }
     catch {
         return { kind: 'malformed' };
@@ -69,7 +90,9 @@ function readHead(home) {
     const head = value;
     if (head.format !== undefined && head.format !== 1)
         return fail('schema-version-unsupported', 'message order head format is unsupported', {});
-    if (head.format !== 1 || Object.keys(head).sort().join(',') !== 'format,head' || (head.head !== null && !validOrderId(head.head)))
+    if (head.format !== 1 ||
+        Object.keys(head).sort().join(',') !== 'format,head' ||
+        (head.head !== null && !validOrderId(head.head)))
         return { kind: 'malformed' };
     return { kind: 'valid', head: head.head };
 }
@@ -83,24 +106,43 @@ function names(directory) {
         throw error;
     }
 }
-function readMessage(file, task, id) {
-    const value = JSON.parse(readFileSync(file, 'utf8'));
+function readMessage(file, task, id, reader) {
+    const text = reader ? reader.text(file) : readFileSync(file, 'utf8');
+    if (text === null)
+        throw new Error('canonical message disappeared during observation');
+    let value;
+    try {
+        value = JSON.parse(text);
+    }
+    catch (error) {
+        if (!reader)
+            throw error;
+        throw new Error('malformed canonical JSON');
+    }
     requireValid('message', value, { task, message: id });
     const message = value;
     if (message.task !== task || message.id !== id || !validOrderId(id))
         refusal('canonical or intent identity mismatch');
     return message;
 }
-export function strictCommittedMessages(home, task) {
-    if (names(brokenMessagesDir(home, task)).length)
-        refusal('unresolved broken message records prevent complete committed facts');
-    if (names(intentsDir(home, task)).some(name => !name.endsWith('.owner')))
-        fail('schema-invalid', 'committed facts temporarily unavailable: unresolved task intent; wait for its writer or recover its fan-out', { task });
-    return names(messagesDir(home, task)).map(name => {
+export function strictCommittedMessages(home, task, reader) {
+    const list = reader?.names ?? names;
+    const checkBroken = () => {
+        if (list(brokenMessagesDir(home, task)).length)
+            refusal('unresolved broken message records prevent complete committed facts');
+    };
+    checkBroken();
+    if (list(intentsDir(home, task)).some((name) => !name.endsWith('.owner')))
+        fail('schema-invalid', 'committed facts temporarily unavailable: unresolved task intent; wait for its writer or recover its fan-out', { task, pending: 'fan-out' });
+    const records = list(messagesDir(home, task)).map((name) => {
         if (!name.endsWith('.json') || !validOrderId(name.slice(0, -5)))
             return refusal('unknown canonical message name');
-        return readMessage(path.join(messagesDir(home, task), name), task, name.slice(0, -5));
+        return readMessage(path.join(messagesDir(home, task), name), task, name.slice(0, -5), reader);
     });
+    // An unlocked reader must check again: an intent can move into quarantine between the listings.
+    if (reader)
+        checkBroken();
+    return records;
 }
 function retainedHead(home) {
     let head = null, messages = 0, intents = 0, fences = 0;
@@ -127,7 +169,10 @@ function retainedHead(home) {
                 fences++;
             }
         }
-        for (const [directory, intent] of [[messagesDir(home, task), false], [intentsDir(home, task), true]]) {
+        for (const [directory, intent] of [
+            [messagesDir(home, task), false],
+            [intentsDir(home, task), true],
+        ]) {
             for (const name of names(directory)) {
                 if (intent && name.endsWith('.owner'))
                     continue;
@@ -147,7 +192,9 @@ function retainedHead(home) {
 export function rebuildMessageOrder(home) {
     return withMessageCommit(home, () => {
         const previous = readHead(home), retained = retainedHead(home);
-        const head = previous.kind === 'valid' && previous.head && (!retained.head || previous.head > retained.head) ? previous.head : retained.head;
+        const head = previous.kind === 'valid' && previous.head && (!retained.head || previous.head > retained.head)
+            ? previous.head
+            : retained.head;
         writeJsonAtomic(messageOrderFile(home), { format: 1, head });
         return { ...retained, head };
     });

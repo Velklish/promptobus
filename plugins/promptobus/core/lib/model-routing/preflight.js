@@ -30,24 +30,33 @@ function unresolvedVerdict(budgetMs) {
 function staleVerdict(stored, discardedVersion = null) {
     const message = stored
         ? 'the cache entry outlived its TTL and no probe ran'
-        : (discardedVersion === null
+        : discardedVersion === null
             ? 'no cache entry for this harness and no probe ran'
-            : `the cache was written by an older version (schemaVersion ${discardedVersion}) and was discarded; no probe ran`);
-    return { ...verdict('unknown', 'stale_cache', message, {
+            : `the cache was written by an older version (schemaVersion ${discardedVersion}) and was discarded; no probe ran`;
+    return {
+        ...verdict('unknown', 'stale_cache', message, {
             checkedAt: stored?.checkedAt && isTimestamp(stored.checkedAt) ? stored.checkedAt : NEVER_CHECKED,
             source: 'cache',
-        }), ...retainedReadings(stored) };
+        }),
+        ...retainedReadings(stored),
+    };
 }
 function retainedReadings(stored) {
     if (!stored)
         return {};
     return {
-        ...(stored.models ? { models: stored.models, inventoryCheckedAt: stored.inventoryCheckedAt ?? stored.checkedAt,
-            inventorySource: 'cache' } : {}),
+        ...(stored.models
+            ? {
+                models: stored.models,
+                inventoryCheckedAt: stored.inventoryCheckedAt ?? stored.checkedAt,
+                inventorySource: 'cache',
+            }
+            : {}),
         ...(stored.autoPoolModels ? { autoPoolModels: stored.autoPoolModels } : {}),
         ...(stored.poolWindowsUnbound === true ? { poolWindowsUnbound: true } : {}),
-        ...(stored.windows ? { windows: stored.windows.map((w) => ({ ...w,
-                checkedAt: w.checkedAt ?? stored.checkedAt, source: 'cache' })) } : {}),
+        ...(stored.windows
+            ? { windows: stored.windows.map((w) => ({ ...w, checkedAt: w.checkedAt ?? stored.checkedAt, source: 'cache' })) }
+            : {}),
     };
 }
 /** A value echoed back in a diagnosis, or `null` when it is not safe to echo: a typo in a
@@ -69,10 +78,12 @@ function contractBreach(answer) {
     else if (!AVAILABILITY_REASONS.includes(reason)) {
         return `unknown reason${echoed(reason)}`;
     }
-    if (answer.source !== undefined && !AVAILABILITY_SOURCES.includes(answer.source)) {
+    if (answer.source !== undefined &&
+        !AVAILABILITY_SOURCES.includes(answer.source)) {
         return `unknown source${echoed(answer.source)}`;
     }
-    if (answer.checkedAt !== undefined && !isTimestamp(answer.checkedAt))
+    if (answer.checkedAt !== undefined &&
+        !isTimestamp(answer.checkedAt))
         return 'unreadable checkedAt';
     return null;
 }
@@ -111,7 +122,7 @@ function adaptersOf(harnesses, adapterFor) {
 }
 // Resolve the binary of every harness about to be probed, BEFORE any adapter.
 // [guides/model-routing.md#resolvebins--resolve-the-binary-of-every-harness-about-to-be-probed-before-any-adapter](../../docs/guides/model-routing.md#resolvebins--resolve-the-binary-of-every-harness-about-to-be-probed-before-any-adapter)
-function resolveBins({ host, harnesses, adapters, deadline }) {
+function resolveBins({ host, harnesses, adapters, deadline, }) {
     const bins = {};
     const unresolved = [];
     const byTool = new Map();
@@ -140,14 +151,15 @@ function resolveBins({ host, harnesses, adapters, deadline }) {
         // Only a tool that declares readsVersion. A version already filled is not asked again.
         const declared = adapters.get(harness)?.readsVersion === true;
         const unread = typeof found?.version !== 'string';
-        if (found?.ok && found.bin && declared && unread
-            && typeof host?.readToolVersion === 'function') {
+        if (found?.ok && found.bin && declared && unread && typeof host?.readToolVersion === 'function') {
             try {
                 const version = host.readToolVersion(tool, found.bin);
                 if (typeof version === 'string' && version.trim())
                     found = { ...found, version: version.trim() };
             }
-            catch { /* an unreadable version stays absent */ }
+            catch {
+                /* an unreadable version stays absent */
+            }
         }
         byTool.set(tool, found);
         bins[harness] = found;
@@ -163,12 +175,21 @@ async function runProbes({ host, harnesses, adapters, bins, refresh, budgetMs, d
     const left = () => Math.max(0, deadline - Date.now());
     const started = harnesses.map((harness) => Promise.resolve()
         .then(() => adapters.get(harness).probe({
-        host, toolBin: bins[harness] ?? null, timeoutMs: left(), refresh,
+        host,
+        toolBin: bins[harness] ?? null,
+        timeoutMs: left(),
+        refresh,
     }))
-        .then((answer) => { answers[harness] = verdictOf(answer); })
-        .catch((e) => { answers[harness] = failedVerdict(`threw ${e?.constructor?.name ?? typeof e}`); }));
+        .then((answer) => {
+        answers[harness] = verdictOf(answer);
+    })
+        .catch((e) => {
+        answers[harness] = failedVerdict(`threw ${e?.constructor?.name ?? typeof e}`);
+    }));
     let timer = null;
-    const budget = new Promise((resolve) => { timer = setTimeout(resolve, left()); });
+    const budget = new Promise((resolve) => {
+        timer = setTimeout(resolve, left());
+    });
     try {
         await Promise.race([Promise.all(started), budget]);
     }
@@ -200,7 +221,8 @@ export async function preflight({ host, harnesses, adapterFor, refresh = false, 
     // unreadable version is a discard, which a person meets instead of "no cache entry".
     const discardedVersion = stored ? null : staleVersionAt(host);
     const held = heldOf(stored, {
-        refresh, recheckTimedExhaustion: recheckTimedExhaustion && (!dryRun || refresh),
+        refresh,
+        recheckTimedExhaustion: recheckTimedExhaustion && (!dryRun || refresh),
     });
     const wanted = names.filter((name) => !held[name]);
     // A dry run without --refresh is the one path that asks nothing: it reads the
@@ -214,7 +236,13 @@ export async function preflight({ host, harnesses, adapterFor, refresh = false, 
     const { bins, unresolved } = resolveBins({ host, harnesses: askable, adapters, deadline });
     const asked = askable.filter((name) => !unresolved.includes(name));
     const answers = await runProbes({
-        host, harnesses: asked, adapters, bins, refresh, budgetMs, deadline,
+        host,
+        harnesses: asked,
+        adapters,
+        bins,
+        refresh,
+        budgetMs,
+        deadline,
     });
     for (const name of unresolved)
         answers[name] = unresolvedVerdict(budgetMs);
@@ -225,25 +253,32 @@ export async function preflight({ host, harnesses, adapterFor, refresh = false, 
         let raw = answers[name] ?? held[name] ?? staleVerdict(previous, discardedVersion);
         if (answers[name] && previous && raw.state === 'unknown') {
             const retained = retainedReadings(previous);
-            const oldAutoModels = previous.autoPoolModels
-                ?? previous.windows?.find((w) => w.scope?.pool === 'auto')?.scope.models;
+            const oldAutoModels = previous.autoPoolModels ?? previous.windows?.find((w) => w.scope?.pool === 'auto')?.scope.models;
             const newAutoModels = raw.autoPoolModels;
-            const poolChanged = Array.isArray(newAutoModels)
-                && retained.windows?.some((w) => w.scope?.pool === 'auto' || w.scope?.pool === 'api')
-                && (!Array.isArray(oldAutoModels) || oldAutoModels.length !== newAutoModels.length
-                    || newAutoModels.some((id) => !oldAutoModels.includes(id)));
-            raw = { ...raw,
-                ...(!Array.isArray(raw.models) && retained.models ? {
-                    models: retained.models, inventoryCheckedAt: retained.inventoryCheckedAt,
-                    inventorySource: retained.inventorySource,
-                } : {}),
+            const poolChanged = Array.isArray(newAutoModels) &&
+                retained.windows?.some((w) => w.scope?.pool === 'auto' || w.scope?.pool === 'api') &&
+                (!Array.isArray(oldAutoModels) ||
+                    oldAutoModels.length !== newAutoModels.length ||
+                    newAutoModels.some((id) => !oldAutoModels.includes(id)));
+            raw = {
+                ...raw,
+                ...(!Array.isArray(raw.models) && retained.models
+                    ? {
+                        models: retained.models,
+                        inventoryCheckedAt: retained.inventoryCheckedAt,
+                        inventorySource: retained.inventorySource,
+                    }
+                    : {}),
                 ...(!raw.windows?.length && retained.windows ? { windows: retained.windows } : {}),
                 ...(!raw.autoPoolModels && retained.autoPoolModels ? { autoPoolModels: retained.autoPoolModels } : {}),
                 ...(poolChanged || retained.poolWindowsUnbound === true ? { poolWindowsUnbound: true } : {}),
             };
         }
-        if (answers[name]?.state === 'unknown' && previous?.state === 'exhausted'
-            && previous.resetAt && recheckTimedExhaustion && Date.parse(previous.resetAt) > Date.now()) {
+        if (answers[name]?.state === 'unknown' &&
+            previous?.state === 'exhausted' &&
+            previous.resetAt &&
+            recheckTimedExhaustion &&
+            Date.parse(previous.resetAt) > Date.now()) {
             raw = { ...previous, source: 'cache', ...retainedReadings(previous) };
         }
         if (answers[name]?.models)
@@ -264,8 +299,8 @@ export async function preflight({ host, harnesses, adapterFor, refresh = false, 
             // The lock is advisory with a deadline and the write happens either way, so this is the
             // only moment the fallthrough is visible. Why it is not a refusal: 05-drivers, the cache lock.
             if (contended) {
-                warn(`availability cache was written WITHOUT the lock after ${LOCK_WAIT_MS} ms of contention — `
-                    + `a neighbour writing at the same moment may lose its entry: ${cacheFileOf(host)}`);
+                warn(`availability cache was written WITHOUT the lock after ${LOCK_WAIT_MS} ms of contention — ` +
+                    `a neighbour writing at the same moment may lose its entry: ${cacheFileOf(host)}`);
             }
         }
         catch (e) {

@@ -23,7 +23,7 @@ The path is required. There is no resolve from the current directory. An error w
 
 The diff file the reviewer gets is a snapshot taken at the call: you keep committing, the file does not follow. The command prints the snapshot time next to the diff base, `promptobus status` shows it on the reviewer's line, and the reviewer's brief tells it to open each finding's file in the working copy and check the line before reporting it. On a contradiction it files no finding and hands you `git show <sha> -- <path>` (`lib/review.js`). Refresh the file with a repeat of the command (`--task <id>`) — that is what a re-review is.
 
-Default diff base is the repository default branch. In a worker worktree it is the merge base with that branch, recomputed at review time. Set `--base <sha|ref>` when you review work on top of another accepted branch.
+An explicit `--base <sha|ref>` takes precedence. The main clone defaults to its default branch. In a worker worktree, review normally computes the merge base with the local default branch. It uses the recorded `baseSha` if that point is still in HEAD history and the worker branch has already merged, the default branch has rewound, or the merge base is unavailable. Read the printed `diff base:` line for the selected revision and its source.
 
 `--dry-run` prints the plan. `--harness` selects the runtime (must be in `promptobus.json` `tools`). `--model` and `--effort` are harness-specific. `--strategy` picks the model for you; see [Reviewer strategy](#reviewer-strategy).
 
@@ -31,7 +31,7 @@ Codex planning, including `--dry-run`, refuses an existing registry `sessions` d
 
 ## Reviewer strategy
 
-`--strategy quality` is the reviewer's default. Pass it unless the user named something else: a reviewer that misses a defect is paid for by the next round, and reading a diff is cheap next to writing it.
+This skill recommends `--strategy quality`. Pass it unless the user named something else: a reviewer that misses a defect is paid for by the next round, and reading a diff is cheap next to writing it.
 
 **Diversity.** A reviewer whose harness or model differs from the worker's scores higher — the resolver gives it a bonus, because a second reading with the same blind spot is not a review. Prefer a different harness when the workspace declares more than one and the user allowed it. Stay on the worker's harness only when the user pinned it, or when nothing else is available.
 
@@ -51,7 +51,7 @@ The report arrives as `type=result` on the bus.
 2. Read with `promptobus_mailbox`, even if the knock looks complete.
 3. If the reviewer is alive and sends `type=question`, answer with `promptobus_send` to that address.
 4. After you fix findings, rerun the command that `promptobus review` printed. Directory pickup recognizes the reviewer's own active record, while `--task <id>` remains an explicit alternative when the target is ambiguous. The same reviewer gets the new diff and checks its own findings against it.
-5. Repeat until the reviewer returns a pass with no new finding and no kept one still open. A pass that returned findings calls for another one after they are fixed. Before the rerun, name to the reviewer in a `status` message each finding you filed in your tracker instead of fixing (with its id) and each one the person ruled out; the next pass does not count those as open. A finding you think is wrong goes to the person, not into silence. Keep the reviewer session alive until the change is accepted. You do not confirm your own fix — not by reading the diff, not on a one-line change: the author of a fix is the one reader who cannot check it. If the reviewer session died, the same command starts a replacement with its last result unchanged in the initial prompt (`lib/review.js`). The replacement checks those findings for closure first, then reviews the rest of the diff. Without a prior result, the initial prompt is unchanged. It may bring filed or ruled-out findings back: name them to it the same way and rerun.
+5. Repeat until the reviewer returns a pass with no new finding and no kept one still open. A pass that returned findings calls for another one after they are fixed. Before the rerun, name to the reviewer in a `status` message each finding you filed in your tracker instead of fixing (with its id) and each one the person ruled out; the next pass does not count those as open. A finding you think is wrong goes to the person, not into silence. Keep the reviewer session alive until the change is accepted. You do not confirm your own fix — not by reading the diff, not on a one-line change: the author of a fix is the one reader who cannot check it. If the reviewer session died, the same command starts a replacement with the last terminal result beside the new diff; the initial prompt tells it which pages to read. The replacement checks those findings for closure first, then reviews the rest of the diff. Committed native finding checkpoints also reach the replacement in full with their verified artifact references, even before a terminal result. Without a prior result or checkpoint, the initial prompt is unchanged. It may bring filed or ruled-out findings back: name them to it the same way and rerun.
 
 ## Close
 

@@ -6,16 +6,29 @@ import { fileURLToPath } from 'node:url';
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
 const MAX_BATCH_BYTES = 256 * 1024;
 const SKIP = new Set(['.git', 'node_modules', 'obj']);
-const schema = (properties, required) => ({ type: 'object', properties, required, additionalProperties: false });
+const schema = (properties, required) => ({
+    type: 'object',
+    properties,
+    required,
+    additionalProperties: false,
+});
 const stringPath = { type: 'string', description: 'Absolute local path under the declared review roots' };
-const readProperties = { path: stringPath, start_line: { type: 'integer', minimum: 1 }, line_count: { type: 'integer', minimum: 1, maximum: 2000 } };
+const readProperties = {
+    path: stringPath,
+    start_line: { type: 'integer', minimum: 1 },
+    line_count: { type: 'integer', minimum: 1, maximum: 2000 },
+};
 const limit = { type: 'integer', minimum: 1, maximum: 1000 };
-const descriptor = (name, description, properties, required) => ({ name, description,
+const descriptor = (name, description, properties, required) => ({
+    name,
+    description,
     inputSchema: schema(properties, required),
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
 });
 export const REVIEW_FILE_TOOLS = [
-    descriptor('read_file', 'Read text by line, without executing commands. Lines are one-based.', readProperties, ['path']),
+    descriptor('read_file', 'Read text by line, without executing commands. Lines are one-based.', readProperties, [
+        'path',
+    ]),
     descriptor('read_files', 'Read independent text ranges in one request. At most 8 files, 2000 total lines and 256 KiB of serialized output. Same exact-root restrictions as read_file.', { files: { type: 'array', minItems: 1, maxItems: 8, items: schema(readProperties, ['path']) } }, ['files']),
     descriptor('list_files', 'List local files. Pattern accepts *, ** and ? against relative paths. Symlink directories are not traversed.', { path: stringPath, pattern: { type: 'string' }, limit }, ['path']),
     descriptor('search_text', 'Search a literal string in local text files. No shell, regular expressions, or application code are executed.', { path: stringPath, query: { type: 'string', minLength: 1 }, case_sensitive: { type: 'boolean' }, limit }, ['path', 'query']),
@@ -51,10 +64,13 @@ function glob(pattern) {
     return new RegExp(`${result}$`);
 }
 export function reviewerFiles(roots, canonicalFiles = []) {
-    if (!Array.isArray(roots) || !roots.length || roots.some((root) => typeof root !== 'string' || !path.isAbsolute(root))) {
+    if (!Array.isArray(roots) ||
+        !roots.length ||
+        roots.some((root) => typeof root !== 'string' || !path.isAbsolute(root))) {
         throw new Error('Review roots must be a non-empty array of absolute paths');
     }
-    if (!Array.isArray(canonicalFiles) || canonicalFiles.some(file => typeof file !== 'string' || !path.isAbsolute(file))) {
+    if (!Array.isArray(canonicalFiles) ||
+        canonicalFiles.some((file) => typeof file !== 'string' || !path.isAbsolute(file))) {
         throw new Error('Canonical files must be an array of absolute paths');
     }
     const allowed = roots.map((root) => {
@@ -69,8 +85,11 @@ export function reviewerFiles(roots, canonicalFiles = []) {
         if (typeof input !== 'string' || !path.isAbsolute(input))
             throw new Error('path must be absolute');
         const resolved = realpathSync(input);
-        if (!allowed.some((root) => resolved === root.path || (root.directory && !path.relative(root.path, resolved).startsWith(`..${path.sep}`)
-            && path.relative(root.path, resolved) !== '..' && !path.isAbsolute(path.relative(root.path, resolved))))) {
+        if (!allowed.some((root) => resolved === root.path ||
+            (root.directory &&
+                !path.relative(root.path, resolved).startsWith(`..${path.sep}`) &&
+                path.relative(root.path, resolved) !== '..' &&
+                !path.isAbsolute(path.relative(root.path, resolved))))) {
             throw new Error('Path is outside the declared review roots');
         }
         return resolved;
@@ -122,8 +141,12 @@ export function reviewerFiles(roots, canonicalFiles = []) {
         const start = boundedInteger(args.start_line, 1, Number.MAX_SAFE_INTEGER, 'start_line');
         const count = boundedInteger(args.line_count, 200, 2000, 'line_count');
         const lines = text(input).split(/\r?\n/);
-        return { path: input, start_line: start, total_lines: lines.length,
-            lines: lines.slice(start - 1, start - 1 + count).map((value, index) => ({ line: start + index, text: value })) };
+        return {
+            path: input,
+            start_line: start,
+            total_lines: lines.length,
+            lines: lines.slice(start - 1, start - 1 + count).map((value, index) => ({ line: start + index, text: value })),
+        };
     };
     return (name, args) => {
         if (!REVIEW_FILE_TOOLS.some((tool) => tool.name === name))
@@ -157,7 +180,9 @@ export function reviewerFiles(roots, canonicalFiles = []) {
             throw new Error('query must be a non-empty literal string');
         if (args.case_sensitive != null && typeof args.case_sensitive !== 'boolean')
             throw new Error('case_sensitive must be boolean');
-        const needle = args.case_sensitive === false ? args.query?.toLocaleLowerCase() : args.query;
+        const needle = args.case_sensitive === false
+            ? args.query?.toLocaleLowerCase()
+            : args.query;
         for (const file of files(input)) {
             // Check each discovered file again so a replaced directory cannot escape the roots.
             const resolved = resolve(file);
@@ -194,15 +219,20 @@ async function main() {
             continue;
         const response = { jsonrpc: '2.0', id: request.id };
         if (request.method === 'initialize')
-            response.result = { protocolVersion: request.params.protocolVersion,
-                capabilities: { tools: {} }, serverInfo: { name: 'promptobus-reviewer-files', version: '1.0.0' } };
+            response.result = {
+                protocolVersion: request.params.protocolVersion,
+                capabilities: { tools: {} },
+                serverInfo: { name: 'promptobus-reviewer-files', version: '1.0.0' },
+            };
         else if (request.method === 'ping')
             response.result = {};
         else if (request.method === 'tools/list')
             response.result = { tools: REVIEW_FILE_TOOLS };
         else if (request.method === 'tools/call') {
             try {
-                response.result = { content: [{ type: 'text', text: JSON.stringify(read(request.params.name, request.params.arguments ?? {})) }] };
+                response.result = {
+                    content: [{ type: 'text', text: JSON.stringify(read(request.params.name, request.params.arguments ?? {})) }],
+                };
             }
             catch (error) {
                 response.result = { isError: true, content: [{ type: 'text', text: error.message }] };
@@ -214,5 +244,8 @@ async function main() {
     }
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-    main().catch((error) => { process.stderr.write(`${error.message}\n`); process.exitCode = 1; });
+    main().catch((error) => {
+        process.stderr.write(`${error.message}\n`);
+        process.exitCode = 1;
+    });
 }

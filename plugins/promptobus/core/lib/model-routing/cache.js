@@ -25,9 +25,7 @@ export function isTimestamp(value) {
 }
 /** ISO-8601 with milliseconds — the one timestamp form the snapshot schema accepts. */
 export function isoStamp(value = null) {
-    const ms = value === null || value === undefined
-        ? Date.now()
-        : (typeof value === 'number' ? value : Date.parse(value));
+    const ms = value === null || value === undefined ? Date.now() : typeof value === 'number' ? value : Date.parse(value);
     return new Date(Number.isFinite(ms) ? ms : Date.now()).toISOString();
 }
 /** The last moment a timestamp may name. A reset handed over in the wrong unit lands tens of
@@ -49,52 +47,49 @@ export function cacheFileOf(host) {
 export const LOCK_SUFFIX = '.lock';
 /** How long a writer waits for somebody else's lock before writing anyway. */
 export const LOCK_WAIT_MS = 2_000;
-/** When a lock stops being somebody's and becomes litter: a holder keeps it for microseconds,
- * and waiting the full window on every later command would tax one crash forever. */
+/** Age after which a writer refuses instead of falling through. Age does not prove abandonment. */
 export const LOCK_STALE_MS = 15_000;
 /** Sleep without yielding to callers: the write is synchronous and there is nothing to await it. */
 function sleepSync(ms) {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
-/** Run `body` under the cache lock, always releasing it. A lock that cannot be taken is not
- * a refusal: refusing to write would lose the very entries the lock exists to keep. */
-function withCacheLock(file, body) {
-    const lock = `${file}${LOCK_SUFFIX}`;
-    let held = false;
-    // `body` is told whether the lock was taken: a write that fell through it may lose a
-    // neighbour's entry, and the loss is silent otherwise. See 05-drivers, the cache lock.
+function takeCacheLock(file, lock) {
     try {
         mkdirSync(path.dirname(file), { recursive: true });
-        const deadline = Date.now() + LOCK_WAIT_MS;
-        for (;;) {
-            try {
-                closeSync(openSync(lock, 'wx'));
-                held = true;
-                break;
-            }
-            catch (e) {
-                if (e?.code !== 'EEXIST')
-                    break;
-                let age = Infinity;
-                try {
-                    age = Date.now() - statSync(lock).mtimeMs;
-                }
-                catch {
-                    age = Infinity;
-                }
-                if (age > LOCK_STALE_MS) {
-                    rmSync(lock, { force: true });
-                    continue;
-                }
-                if (Date.now() >= deadline)
-                    break;
-                sleepSync(20);
-            }
-        }
     }
     catch {
-        held = false;
+        return false;
     }
+    const deadline = Date.now() + LOCK_WAIT_MS;
+    for (;;) {
+        try {
+            closeSync(openSync(lock, 'wx'));
+            return true;
+        }
+        catch (error) {
+            if (error.code !== 'EEXIST')
+                return false;
+        }
+        let age;
+        try {
+            age = Date.now() - statSync(lock).mtimeMs;
+        }
+        catch (error) {
+            if (error.code === 'ENOENT' && Date.now() < deadline)
+                continue;
+            return false;
+        }
+        if (age > LOCK_STALE_MS) {
+            throw new Error(`Stale cache lock ${lock}; stop all cache writers before removing it, then retry`);
+        }
+        if (Date.now() >= deadline)
+            return false;
+        sleepSync(20);
+    }
+}
+function withCacheLock(file, body) {
+    const lock = `${file}${LOCK_SUFFIX}`;
+    const held = takeCacheLock(file, lock);
     try {
         return body(held);
     }
@@ -103,7 +98,9 @@ function withCacheLock(file, body) {
             try {
                 rmSync(lock, { force: true });
             }
-            catch { /* somebody broke it as stale */ }
+            catch {
+                /* a later writer reports a stale lock */
+            }
         }
     }
 }
@@ -176,8 +173,10 @@ function windowOf(value) {
     const raw = value;
     const id = typeof raw?.id === 'string' ? raw.id.trim() : '';
     const estimate = raw?.estimate === 'local-estimate' ? 'local-estimate' : null;
-    const hasPercent = typeof raw?.usedPercent === 'number'
-        && Number.isFinite(raw.usedPercent) && raw.usedPercent >= 0 && raw.usedPercent <= 100;
+    const hasPercent = typeof raw?.usedPercent === 'number' &&
+        Number.isFinite(raw.usedPercent) &&
+        raw.usedPercent >= 0 &&
+        raw.usedPercent <= 100;
     if (!id || !WINDOW_KINDS.includes(raw.kind))
         return null;
     if (!hasPercent && !estimate)
@@ -273,8 +272,11 @@ export function snapshotEntry(entry) {
         out.inventorySource = entry.inventorySource;
     }
     if (Array.isArray(entry.windows))
-        out.windows = entry.windows.map(windowOf).filter(Boolean)
-            .map((w) => ({ ...w, checkedAt: w.checkedAt ?? out.checkedAt, source: w.source ?? out.source }));
+        out.windows = entry.windows.map(windowOf).filter(Boolean).map((w) => ({
+            ...w,
+            checkedAt: w.checkedAt ?? out.checkedAt,
+            source: w.source ?? out.source,
+        }));
     return out;
 }
 /** The stored snapshot, or `null`. An unreadable file and a document of another `schemaVersion`
@@ -349,7 +351,9 @@ export function heldOf(doc, { refresh = false, recheckTimedExhaustion = false, a
             continue;
         if (!entryLive(entry, at))
             continue;
-        held[harness] = { ...entry, source: 'cache',
+        held[harness] = {
+            ...entry,
+            source: 'cache',
             ...(entry.models ? { inventorySource: 'cache' } : {}),
             ...(entry.windows ? { windows: entry.windows.map((w) => ({ ...w, source: 'cache' })) } : {}),
         };
@@ -417,19 +421,31 @@ export function markExhausted(host, harness, { resetAt = null, reason = null, me
     const entry = snapshotEntry({
         state: 'exhausted',
         reason: reason === 'subscription_exhausted' || reason === 'manual_exhaustion' ? reason : derived,
-        message: message ?? (known
-            ? 'limit hit at start; the harness named a reset time'
-            : 'limit hit at start; no reset time given — clear it with --clear-exhausted'),
+        message: message ??
+            (known
+                ? 'limit hit at start; the harness named a reset time'
+                : 'limit hit at start; no reset time given — clear it with --clear-exhausted'),
         checkedAt: isoStamp(at),
         source: 'probe',
         resetAt: known ? resetAt : null,
-        ...(previous?.models ? { models: previous.models,
-            inventoryCheckedAt: previous.inventoryCheckedAt ?? previous.checkedAt, inventorySource: 'cache' } : {}),
+        ...(previous?.models
+            ? {
+                models: previous.models,
+                inventoryCheckedAt: previous.inventoryCheckedAt ?? previous.checkedAt,
+                inventorySource: 'cache',
+            }
+            : {}),
         ...(previous?.autoPoolModels ? { autoPoolModels: previous.autoPoolModels } : {}),
         ...(previous?.poolWindowsUnbound === true ? { poolWindowsUnbound: true } : {}),
-        ...(previous?.windows ? { windows: previous.windows.map((w) => ({
-                ...w, checkedAt: w.checkedAt ?? previous.checkedAt, source: 'cache',
-            })) } : {}),
+        ...(previous?.windows
+            ? {
+                windows: previous.windows.map((w) => ({
+                    ...w,
+                    checkedAt: w.checkedAt ?? previous.checkedAt,
+                    source: 'cache',
+                })),
+            }
+            : {}),
     });
     writeEntries(host, { [harness]: entry }, { at, dryRun });
     return entry;

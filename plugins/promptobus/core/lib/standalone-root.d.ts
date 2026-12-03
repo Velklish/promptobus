@@ -32,7 +32,7 @@ export interface StandaloneRootProfileDescriptor {
 }
 export declare function standaloneResumeId(harness: StandaloneRootHarness, args: readonly string[]): string | null;
 export declare function approveStandaloneRootProfile(host: PromptobusHost, input: StandaloneRootProfileInput, env?: NodeJS.ProcessEnv): Promise<StandaloneRootProfileDescriptor>;
-export declare function standaloneRootExecPlan(host: PromptobusHost, id: string, command: Pick<RootExecCommand, 'file' | 'args'>, { env, dryRun, launcherPid, cwd }?: {
+export declare function standaloneRootExecPlan(host: PromptobusHost, id: string, command: Pick<RootExecCommand, 'file' | 'args'>, { env, dryRun, launcherPid, cwd, }?: {
     env?: NodeJS.ProcessEnv;
     dryRun?: boolean;
     launcherPid?: number;

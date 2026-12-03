@@ -7,7 +7,7 @@ import { isAddress } from '../protocol.js';
 import { blobStats, listArtifacts, nameOf, newArtifact, orphanBlobs, readArtifact, readBlob, stashBlob, stashBlobSync, writeArtifact, } from './artifacts.js';
 import { fail } from './errors.js';
 import { artifactFile, blobFile, brokenInboxDir, historyDir, homeOf, inboxDir, ROOT_DIR, taskDir, taskFile, tasksDir, } from './layout.js';
-import { commitIntent, completeFanout, countInbox, eventFor, glanceInbox, history as historyOf, inboxIdentity, inspectInbox, lastSentAt as lastSentAtOf, newMessage, newRecordId, peekInbox, readInbox, recoverTask, } from './messages.js';
+import { acknowledgedMessage, commitIntent, completeFanout, countInbox, eventFor, glanceInbox, history as historyOf, inboxIdentity, inspectInbox, lastSentAt as lastSentAtOf, newMessage, newRecordId, peekInbox, readInbox, recoverTask, } from './messages.js';
 import { MESSAGE_TYPES_V1, TASK_ID_RE } from './model.js';
 import { addParticipant, assignParticipant, claimOwner, closeTask, createTask, listTasks, patchParticipant, putParticipant, recoverTaskLinks, readTask, requireActive, requireParticipant, taskExists, withBlobLock, withBlobLockAsync, withTaskLock, writeTask, } from './store.js';
 import { requireValid } from './validate.js';
@@ -31,7 +31,8 @@ export function openEngine({ root, home: at, policy, now = () => new Date(), fau
     if (homeName === ROOT_DIR)
         pending.push(`${normalizedHome}.migrating`, `${normalizedHome}.migrating.lock`);
     const unfinished = homeName === `${ROOT_DIR}.migrating` || homeName === `${ROOT_DIR}.migrating.lock`
-        ? normalizedHome : pending.find(existsSync);
+        ? normalizedHome
+        : pending.find(existsSync);
     if (unfinished) {
         fail('schema-invalid', `unfinished store conversion at ${unfinished}; finish the upgrade with promptobus v0.28.0 before opening ${home}`, { home, file: unfinished });
     }
@@ -42,7 +43,7 @@ export function openEngine({ root, home: at, policy, now = () => new Date(), fau
     catch {
         names = [];
     }
-    for (const id of names.filter(name => TASK_ID_RE.test(name))) {
+    for (const id of names.filter((name) => TASK_ID_RE.test(name))) {
         let raw;
         try {
             raw = JSON.parse(readFileSync(taskFile(home, id), 'utf8'));
@@ -53,11 +54,12 @@ export function openEngine({ root, home: at, policy, now = () => new Date(), fau
         if (!raw || typeof raw !== 'object' || Array.isArray(raw))
             continue;
         const meta = raw;
-        if (Object.hasOwn(meta, 'schemaVersion') || meta.id !== id
-            || (meta.status !== 'active' && meta.status !== 'done'))
+        if (Object.hasOwn(meta, 'schemaVersion') || meta.id !== id || (meta.status !== 'active' && meta.status !== 'done'))
             continue;
         const participants = meta.participants;
-        if (Array.isArray(participants) && participants.length > 0 && participants.every(p => p && typeof p === 'object' && isAddress(p.address) && !Object.hasOwn(p, 'id'))) {
+        if (Array.isArray(participants) &&
+            participants.length > 0 &&
+            participants.every((p) => p && typeof p === 'object' && isAddress(p.address) && !Object.hasOwn(p, 'id'))) {
             fail('schema-version-unsupported', `former store format at ${taskFile(home, id)} is unsupported; upgrade with promptobus v0.28.0 before opening ${home}`, { home, task: id, file: taskFile(home, id) });
         }
     }
@@ -71,7 +73,12 @@ export function openEngine({ root, home: at, policy, now = () => new Date(), fau
         const reason = decision && typeof decision.reason === 'string'
             ? decision.reason
             : 'policy returned no decision';
-        fail('policy-denied', `${sender.id} → ${recipient.id}: ${reason}`, { task: meta.id, sender: sender.id, recipient: recipient.id, reason });
+        fail('policy-denied', `${sender.id} → ${recipient.id}: ${reason}`, {
+            task: meta.id,
+            sender: sender.id,
+            recipient: recipient.id,
+            reason,
+        });
     }
     /** Step 1: everything checked BEFORE the first side effect. One for both send branches. */
     function prepare(task, input) {
@@ -90,20 +97,24 @@ export function openEngine({ root, home: at, policy, now = () => new Date(), fau
         if (typeof input.body !== 'string' || !input.body) {
             fail('schema-invalid', 'body is empty — a message with no text is not sent', { task });
         }
-        if (input.originTask !== undefined
-            && (typeof input.originTask !== 'string' || !TASK_ID_RE.test(input.originTask))) {
+        if (input.originTask !== undefined &&
+            (typeof input.originTask !== 'string' || !TASK_ID_RE.test(input.originTask))) {
             fail('schema-invalid', 'originTask must be a task id', { task });
         }
         // At the WRITE and not in `validate`: reading is retroactive, and records of this shape
         // sit in live journals ([04-protocol](../../docs/reference/04-protocol.md) § Validation).
         if (input.type === 'artifact' && !input.artifact && !input.linkArtifact) {
-            fail('schema-invalid', 'type «artifact» with no artifact — a message of this type carries a file: '
-                + 'attach one with artifact, or name one already in the task with linkArtifact', { task, type: input.type });
+            fail('schema-invalid', 'type «artifact» with no artifact — a message of this type carries a file: ' +
+                'attach one with artifact, or name one already in the task with linkArtifact', { task, type: input.type });
         }
         // Presence, not a read: `readArtifact` sets a corrupt record aside, and prevalidation must
         // leave the task untouched. A broken record is classified by whoever reads it next.
         if (input.linkArtifact && !existsSync(artifactFile(home, task, input.linkArtifact))) {
-            fail('artifact-not-found', `artifact ${input.linkArtifact} is not in task ${task}`, { task, artifact: input.linkArtifact, file: artifactFile(home, task, input.linkArtifact) });
+            fail('artifact-not-found', `artifact ${input.linkArtifact} is not in task ${task}`, {
+                task,
+                artifact: input.linkArtifact,
+                file: artifactFile(home, task, input.linkArtifact),
+            });
         }
         for (const recipient of recipients)
             decide(sender, recipient, meta, input.type);
@@ -119,8 +130,12 @@ export function openEngine({ root, home: at, policy, now = () => new Date(), fau
             const committed = commitIntent(home, task, draft, now(), faults);
             if (input.type === 'task' || input.type === 'review') {
                 const meta = readTask(home, task, cli);
-                writeTask(home, { ...meta, participants: meta.participants.map(participant => input.to.includes(participant.id)
-                        ? { ...participant, metadata: { ...participant.metadata, assignmentAfterId: committed.id } } : participant) }, now);
+                writeTask(home, {
+                    ...meta,
+                    participants: meta.participants.map((participant) => input.to.includes(participant.id)
+                        ? { ...participant, metadata: { ...participant.metadata, assignmentAfterId: committed.id } }
+                        : participant),
+                }, now);
             }
             return committed;
         }));
@@ -157,7 +172,9 @@ export function openEngine({ root, home: at, policy, now = () => new Date(), fau
                 catch (error) {
                     if (/unresolved task intent/.test(error.message))
                         throw error;
-                    return fail('schema-invalid', 'Canonical committed evidence requires explicit repair before facts', { task });
+                    return fail('schema-invalid', 'Canonical committed evidence requires explicit repair before facts', {
+                        task,
+                    });
                 }
             }));
         },
@@ -210,16 +227,19 @@ export function openEngine({ root, home: at, policy, now = () => new Date(), fau
                 // The source name is checked BEFORE the blob is written — the same as
                 // the streaming branch: a bad one, caught only after, would leave
                 // payload in the task with no metadata, an orphan blob on a flat path.
-                nameOf({ path: source.path });
+                if (!('path' in source) && !(source.content instanceof Uint8Array))
+                    fail('artifact-source', 'inline artifact requires bytes');
+                const file = 'path' in source ? { path: source.path } : { path: source.filename, filename: source.filename };
+                const originalName = nameOf(file);
                 // Payload, name and record under one short lock, for the reason the streaming
                 // branch gives: the `files/` link and the record both land inside it.
                 artifact = withBlobLock(home, task, () => {
-                    const { sha256, size } = stashBlobSync(home, task, source.path);
+                    const { sha256, size } = stashBlobSync(home, task, 'path' in source ? source.path : source.content);
                     faults('blob', { task, sha256 });
                     // The name a person will see the record under is given by the adapter
                     // and AFTER the blob: name dedup without a digest is impossible. It
                     // is checked by the same `nameOf`.
-                    const filename = nameOf({ path: source.path, filename: source.name?.(sha256, size) });
+                    const filename = nameOf({ path: originalName, filename: source.name?.(sha256, size) });
                     return writeArtifact(home, task, newArtifact(newRecordId(now()), sha256, filename, size));
                 });
                 faults('artifact', { task, artifact: artifact.id });
@@ -249,6 +269,7 @@ export function openEngine({ root, home: at, policy, now = () => new Date(), fau
                 throw e;
             }
         },
+        acknowledgedMessage: (task, participant, id) => acknowledgedMessage(home, task, participant, id),
         history(query = {}) {
             const tasks = query.task ? [query.task] : listTasks(home, cli).tasks.map((t) => t.id);
             return historyOf(home, tasks, query);
@@ -278,7 +299,10 @@ export function openEngine({ root, home: at, policy, now = () => new Date(), fau
         prune(task) {
             const meta = readTask(home, task, cli);
             if (meta.status === 'active') {
-                fail('task-active', `task ${task} is active — prune wipes its correspondence and blobs whole`, { task, status: meta.status });
+                fail('task-active', `task ${task} is active — prune wipes its correspondence and blobs whole`, {
+                    task,
+                    status: meta.status,
+                });
             }
             const { count, bytes } = blobStats(home, task);
             rmSync(taskDir(home, task), { recursive: true, force: true });

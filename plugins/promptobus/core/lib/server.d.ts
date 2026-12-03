@@ -8,7 +8,7 @@ export declare function serviceFor(host: PromptobusHost, env?: NodeJS.ProcessEnv
 export declare function busConnection(host: PromptobusHost, env: NodeJS.ProcessEnv, cwd: string): {
     handle: (message: Parameters<(message: import("../dist/mcp/server.js").JsonRpcMessage) => object | null>[0]) => object | null;
 };
-export declare function serve({ host, env, cwd, input, output }?: {
+export declare function serve({ host, env, cwd, input, output, }?: {
     host?: PromptobusHost | null;
     env?: NodeJS.ProcessEnv;
     cwd?: string;

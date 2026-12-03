@@ -26,7 +26,7 @@ interface RegistryOptions<T extends HarnessSessionRecord> {
     onDrop?: (record: T, env: NodeJS.ProcessEnv) => void;
 }
 export declare function sessionKey(ref: unknown): string;
-export declare function createHarnessRegistry<T extends HarnessSessionRecord = HarnessSessionRecord>({ harness, sidecars, onDrop }?: RegistryOptions<T>): {
+export declare function createHarnessRegistry<T extends HarnessSessionRecord = HarnessSessionRecord>({ harness, sidecars, onDrop, }?: RegistryOptions<T>): {
     harness: string;
     stateHome: (env?: NodeJS.ProcessEnv) => string;
     sessionsDir: (env?: NodeJS.ProcessEnv) => string;

@@ -2,12 +2,13 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { addressOf, GateError, participantOf, readTask, sameStoreHome, taskDir, taskExists, withTaskLock, writeJsonAtomic } from './store.js';
+import { addressOf, canonicalPath, GateError, participantOf, readTask, sameStoreHome, taskDir, taskExists, withTaskLock, writeJsonAtomic, } from './store.js';
 import { createHarnessRegistry } from './harness-registry.js';
 import { harnessStateHome } from './harness-home.js';
 import { readLayers } from './model-routing/catalog.js';
 import { processIdentity, processState, recordOf, recordVersion, sameRecordVersion } from './service-state.js';
 import { REGISTRY } from './drivers.js';
+import { stopOpenCodeSession } from './driver-opencode.js';
 import { pidAlive } from '../dist/index.js';
 import { releaseNativeReservation } from './native-lifecycle.js';
 export const reservationFile = (home, task) => path.join(taskDir(home, task), 'live-reservations.json');
@@ -24,20 +25,49 @@ export function liveReservations(home, task) {
             return [];
         throw new GateError(`live reservations are unreadable: ${file}; repair the observation before retrying`);
     }
-    if (!Array.isArray(value) || value.some(s => !recordOf(s) || typeof s.token !== 'string' || !s.token
-        || typeof s.address !== 'string' || typeof s.ref !== 'string' || typeof s.harness !== 'string'
-        || typeof s.nativeTask !== 'string' || typeof s.nativeAddress !== 'string'
-        || (s.launchId !== null && typeof s.launchId !== 'string')
-        || (s.nativeId !== null && typeof s.nativeId !== 'string') || (s.record !== null && typeof s.record !== 'string')
-        || !['reserved', 'launching', 'registered'].includes(String(s.phase))
-        || (s.owner !== null && (!recordOf(s.owner) || !Number.isSafeInteger(s.owner.pid) || typeof s.owner.birth !== 'string'))))
+    if (!Array.isArray(value) ||
+        value.some((s) => !recordOf(s) ||
+            typeof s.token !== 'string' ||
+            !s.token ||
+            typeof s.address !== 'string' ||
+            typeof s.ref !== 'string' ||
+            typeof s.harness !== 'string' ||
+            typeof s.nativeTask !== 'string' ||
+            typeof s.nativeAddress !== 'string' ||
+            (s.launchId !== null && typeof s.launchId !== 'string') ||
+            (s.nativeId !== null && typeof s.nativeId !== 'string') ||
+            (s.record !== null && typeof s.record !== 'string') ||
+            !['reserved', 'launching', 'registered'].includes(String(s.phase)) ||
+            (s.owner !== null &&
+                (!recordOf(s.owner) || !Number.isSafeInteger(s.owner.pid) || typeof s.owner.birth !== 'string'))))
         throw new GateError(`live reservations are malformed: ${file}; repair the observation before retrying`);
     return value;
 }
 const save = (home, task, seats) => writeJsonAtomic(reservationFile(home, task), seats, { mode: 0o600 });
 const deadOwner = (seat) => seat.owner !== null && processState(seat.owner) === 'dead';
-const route = (host, task, seat) => `Stop the launcher pid ${seat.owner?.pid ?? 'unknown'} first, then ${host.busCommand(['stop', seat.address, '--task', task])}. `
-    + `Unknown observations retain the seat; restore the harness registry and repeat that recovery. Reservation ${seat.token}.`;
+const route = (host, task, seat) => `Stop the launcher pid ${seat.owner?.pid ?? 'unknown'} first, then ${host.busCommand(['stop', seat.address, '--task', task])}. ` +
+    `Unknown observations retain the seat; restore the harness registry and repeat that recovery. Reservation ${seat.token}.`;
+export function prepareRefusedOpenCodeSeatRetirement(home, task, address, proof) {
+    const seats = liveReservations(home, task);
+    const [seat, duplicate] = seats.filter((s) => s.address === address);
+    if (!seat)
+        return;
+    if (duplicate ||
+        seat.harness !== 'opencode' ||
+        seat.ref !== proof.ref ||
+        seat.nativeTask !== task ||
+        seat.nativeAddress !== address ||
+        !seat.record ||
+        canonicalPath(seat.record) !== canonicalPath(proof.file) ||
+        seat.launchId !== proof.launchId ||
+        !((seat.phase === 'launching' && seat.nativeId === null) ||
+            (seat.phase === 'registered' && proof.sessionId !== null && seat.nativeId === proof.sessionId)) ||
+        !isDeepStrictEqual(seat.owner, proof.launcherProcess))
+        throw new GateError(`OpenCode refused review reservation changed; retained: ${proof.file}`);
+    if (!deadOwner(seat))
+        throw new GateError(`OpenCode refused review launcher exit is unconfirmed; retained: ${proof.file}`);
+    return () => save(home, task, seats.filter((s) => s !== seat));
+}
 export function observeLiveRef(harness, ref, env = process.env, primary = null) {
     try {
         let nativeId = null, launchId = null, settled = false;
@@ -45,7 +75,7 @@ export function observeLiveRef(harness, ref, env = process.env, primary = null) 
             const scan = createHarnessRegistry({ harness }).scanSessions(env);
             if (!scan.complete)
                 return { state: 'unknown', nativeId };
-            let record = scan.records.find(r => r.ref === ref);
+            let record = scan.records.find((r) => r.ref === ref);
             const pointer = primary ?? (typeof record?.recordPath === 'string' ? record.recordPath : null);
             if (pointer) {
                 try {
@@ -65,6 +95,8 @@ export function observeLiveRef(harness, ref, env = process.env, primary = null) 
                 if (id !== undefined && id !== null && typeof id !== 'string')
                     return { state: 'unknown', nativeId, launchId };
                 nativeId = typeof id === 'string' && id ? id : null;
+                if (harness === 'opencode' && record.refusedReviewLaunchId)
+                    return { state: 'unknown', nativeId, launchId };
                 for (const field of ['holderPid', 'appPid', 'panePid']) {
                     const pid = record[field];
                     if (pid !== undefined && pid !== null && (!Number.isSafeInteger(pid) || Number(pid) <= 0))
@@ -74,12 +106,17 @@ export function observeLiveRef(harness, ref, env = process.env, primary = null) 
                 }
                 if (record.nativeCreationPending)
                     return { state: 'unknown', nativeId, launchId };
-                settled = Number.isSafeInteger(record.holderPid) && Number(record.holderPid) > 0
-                    && Number.isSafeInteger(record.appPid) && Number(record.appPid) > 0;
+                settled =
+                    Number.isSafeInteger(record.holderPid) &&
+                        Number(record.holderPid) > 0 &&
+                        Number.isSafeInteger(record.appPid) &&
+                        Number(record.appPid) > 0;
             }
             const driver = REGISTRY.drivers[harness], hook = driver?.reservationState;
             if (hook !== undefined) {
-                const state = typeof hook === 'function' ? hook.call(driver, { ref, registryHome: harnessStateHome(harness, env) }) : 'unknown';
+                const state = typeof hook === 'function'
+                    ? hook.call(driver, { ref, registryHome: harnessStateHome(harness, env) })
+                    : 'unknown';
                 return { state: state === 'alive' || state === 'dead' ? state : 'unknown', nativeId, launchId, settled };
             }
             if (!record && harness === 'opencode')
@@ -88,9 +125,16 @@ export function observeLiveRef(harness, ref, env = process.env, primary = null) 
         else
             REGISTRY.drivers[harness]?.forgetSessions?.();
         const view = REGISTRY.drivers[harness]?.inspect?.(ref);
-        return { state: !view || view.state === 'unknown' ? 'unknown'
-                : view.state === 'gone' || view.state === 'stale' ? 'dead' : 'alive',
-            nativeId: typeof view?.id === 'string' && view.id ? view.id : nativeId, launchId, settled };
+        return {
+            state: !view || view.state === 'unknown'
+                ? 'unknown'
+                : view.state === 'gone' || view.state === 'stale'
+                    ? 'dead'
+                    : 'alive',
+            nativeId: typeof view?.id === 'string' && view.id ? view.id : nativeId,
+            launchId,
+            settled,
+        };
     }
     catch {
         return { state: 'unknown', nativeId: null };
@@ -100,16 +144,23 @@ function reclaimable(seat, env) {
     if (!deadOwner(seat))
         return false;
     const seen = observeLiveRef(seat.harness, seat.ref, env, seat.record);
-    return seen.state === 'dead' && (seat.phase === 'reserved'
-        || seat.phase === 'registered' && !!seat.nativeId && (!seen.nativeId || seen.nativeId === seat.nativeId)
-            && (!seen.launchId || seen.launchId === seat.launchId)
-        || seat.phase === 'launching' && seat.harness !== 'claude' && !!seat.launchId && seen.launchId === seat.launchId
-            && (!!seen.nativeId || seen.settled === true));
+    return (seen.state === 'dead' &&
+        (seat.phase === 'reserved' ||
+            (seat.phase === 'registered' &&
+                !!seat.nativeId &&
+                (!seen.nativeId || seen.nativeId === seat.nativeId) &&
+                (!seen.launchId || seen.launchId === seat.launchId)) ||
+            (seat.phase === 'launching' &&
+                seat.harness !== 'claude' &&
+                !!seat.launchId &&
+                seen.launchId === seat.launchId &&
+                (!!seen.nativeId || seen.settled === true))));
 }
 function capOf(host, harness) {
     let cap = null, overlay = null;
     for (const layer of readLayers(host).overlays) {
-        const value = layer.data?.caps?.liveParticipants?.[harness];
+        const value = layer.data?.caps
+            ?.liveParticipants?.[harness];
         if (value === undefined)
             continue;
         if (!Number.isSafeInteger(value) || Number(value) < 0)
@@ -120,13 +171,15 @@ function capOf(host, harness) {
     return { cap, overlay };
 }
 function occupiedBy(home, task, harness, address, seats, env) {
-    const occupied = new Set(seats.filter(s => s.harness === harness).map(s => s.address));
+    const occupied = new Set(seats.filter((s) => s.harness === harness).map((s) => s.address));
     for (const p of taskExists(home, task) ? readTask(home, task).participants : []) {
         const at = addressOf(p);
         if (!at || at === address || p.harness !== harness)
             continue;
         const ref = p.sessionRef;
-        if (!ref || observeLiveRef(harness, ref, env, typeof p.metadata.sessionRecord === 'string' ? p.metadata.sessionRecord : null).state !== 'dead')
+        if (!ref ||
+            observeLiveRef(harness, ref, env, typeof p.metadata.sessionRecord === 'string' ? p.metadata.sessionRecord : null)
+                .state !== 'dead')
             occupied.add(at);
     }
     return occupied;
@@ -144,14 +197,16 @@ export function liveCapNote(host, home, task, harness, address) {
     const { cap, overlay } = limit;
     if (cap === null)
         return null;
-    const occupied = new Set(liveReservations(home, task).filter(s => s.harness === harness).map(s => s.address));
+    const occupied = new Set(liveReservations(home, task)
+        .filter((s) => s.harness === harness)
+        .map((s) => s.address));
     for (const p of taskExists(home, task) ? readTask(home, task).participants : []) {
         const at = addressOf(p);
         if (at && at !== address && p.harness === harness)
             occupied.add(at);
     }
-    return `caps.liveParticipants.${harness}=${cap} in ${overlay}: ${occupied.size} journal participants or reservations; `
-        + 'a real lift checks fresh liveness. Dry-run reserves no seat.';
+    return (`caps.liveParticipants.${harness}=${cap} in ${overlay}: ${occupied.size} journal participants or reservations; ` +
+        'a real lift checks fresh liveness. Dry-run reserves no seat.');
 }
 export function reserveLiveSeat(host, home, task, address, harness, ref, env = process.env, record = null, native = {}) {
     return withTaskLock(home, task, () => {
@@ -164,8 +219,8 @@ export function reserveLiveSeat(host, home, task, address, harness, ref, env = p
             if ((!previous && current) || (previous && (!current || !isDeepStrictEqual(binding(current), binding(previous)))))
                 throw new GateError(`${address} changed while its lift was planned; no harness was launched`);
         }
-        const seats = liveReservations(home, task).filter(seat => !reclaimable(seat, env));
-        const former = seats.find(seat => seat.address === address);
+        const seats = liveReservations(home, task).filter((seat) => !reclaimable(seat, env));
+        const former = seats.find((seat) => seat.address === address);
         if (former)
             throw new GateError(`live reservation for ${address} is active or unresolved. ${route(host, task, former)}`);
         const { cap, overlay } = capOf(host, harness);
@@ -177,20 +232,30 @@ export function reserveLiveSeat(host, home, task, address, harness, ref, env = p
         const owner = processIdentity(process.pid);
         if (!owner)
             throw new GateError('launcher process birth is unknown; restore process observation before admission. No harness was started');
-        const seat = { token: randomUUID(), address, harness, ref, owner,
-            phase: 'reserved', nativeId: null, record, nativeTask: native.task ?? task,
-            nativeAddress: native.address ?? address, launchId: native.launchId ?? null };
+        const seat = {
+            token: randomUUID(),
+            address,
+            harness,
+            ref,
+            owner,
+            phase: 'reserved',
+            nativeId: null,
+            record,
+            nativeTask: native.task ?? task,
+            nativeAddress: native.address ?? address,
+            launchId: native.launchId ?? null,
+        };
         save(home, task, [...seats, seat]);
         return seat;
     });
 }
 function changeSeat(home, task, seat, update) {
     return withTaskLock(home, task, () => {
-        const seats = liveReservations(home, task), current = seats.find(s => s.token === seat.token && s.address === seat.address);
+        const seats = liveReservations(home, task), current = seats.find((s) => s.token === seat.token && s.address === seat.address);
         if (!current)
             throw new GateError(`live reservation ${seat.token} changed before launch publication`);
         const next = update(current);
-        save(home, task, seats.flatMap(s => s === current ? next ? [next] : [] : [s]));
+        save(home, task, seats.flatMap((s) => (s === current ? (next ? [next] : []) : [s])));
     });
 }
 export async function reservedSpawn(driver, plan, context, { task = context.task, address = context.address, ...expected } = {}) {
@@ -201,33 +266,45 @@ export async function reservedSpawn(driver, plan, context, { task = context.task
     catch (error) {
         throw new LiveAdmissionError(error.message, { cause: error });
     }
-    let stopped = false, bound = false, starting = false;
+    let stopped = false, retired = false, bound = false, starting = false;
     plan.liveSeat = {
         starting: () => {
-            changeSeat(context.home, task, seat, s => ({ ...s, phase: 'launching' }));
+            changeSeat(context.home, task, seat, (s) => ({ ...s, phase: 'launching' }));
             starting = true;
         },
-        stopped: () => { stopped = true; },
-        staged: (record, launchId) => changeSeat(context.home, task, seat, s => ({ ...s, record, launchId })),
+        stopped: (retireNow) => {
+            stopped = true;
+            if (retireNow && !retired) {
+                changeSeat(canonicalPath(context.home), task, seat, () => null);
+                retired = true;
+            }
+        },
+        staged: (record, launchId) => changeSeat(context.home, task, seat, (s) => ({ ...s, record, launchId })),
     };
     try {
-        const result = await driver.spawn(plan, { ...context, persist: (id, state, full) => {
+        const result = await driver.spawn(plan, {
+            ...context,
+            persist: (id, state, full) => {
                 if (state === 'alive' && full) {
-                    changeSeat(context.home, task, seat, s => ({ ...s, phase: 'registered', nativeId: full }));
+                    changeSeat(context.home, task, seat, (s) => ({ ...s, phase: 'registered', nativeId: full }));
                     bound = true;
                 }
                 return context.persist(id, state, full);
-            } });
+            },
+        });
         if (bound)
-            changeSeat(context.home, task, seat, current => {
+            changeSeat(context.home, task, seat, (current) => {
                 const published = participantOf(readTask(context.home, task), address);
-                return published?.harness === driver.id && published.sessionRef === context.ref
-                    && published.metadata.sessionId === current.nativeId ? null : current;
+                return published?.harness === driver.id &&
+                    published.sessionRef === context.ref &&
+                    published.metadata.sessionId === current.nativeId
+                    ? null
+                    : current;
             });
         return result;
     }
     catch (error) {
-        if (stopped || !starting)
+        if (!retired && (stopped || !starting))
             changeSeat(context.home, task, seat, () => null);
         throw error;
     }
@@ -235,38 +312,72 @@ export async function reservedSpawn(driver, plan, context, { task = context.task
         delete plan.liveSeat;
     }
 }
-export async function recoverLiveSeat(host, home, task, address, env = process.env) {
-    const seat = withTaskLock(home, task, () => liveReservations(home, task).find(s => s.address === address));
-    if (!seat)
-        return false;
-    if (!deadOwner(seat))
-        throw new GateError(`live reservation owner is alive or unknown. ${route(host, task, seat)}`);
-    const driver = REGISTRY.drivers[seat.harness];
-    if (!driver?.stop)
-        throw new GateError(`reservation harness ${seat.harness} has no Stop route`);
-    const recoveryOwner = processIdentity(process.pid);
-    if (!recoveryOwner)
-        throw new GateError('recovery process birth is unknown; reservation retained');
-    changeSeat(home, task, seat, current => {
-        if (!isDeepStrictEqual(current, seat) || !deadOwner(current))
-            throw new GateError('reservation changed before recovery');
-        return { ...current, owner: recoveryOwner };
+export async function recoverLiveSeat(host, home, task, address, env = process.env, beforeClaim, verifySelection) {
+    const claim = withTaskLock(home, task, () => {
+        const seats = liveReservations(home, task);
+        const seat = seats.find((s) => s.address === address);
+        const recover = beforeClaim?.(seat);
+        if (recover)
+            return { recover };
+        if (!seat)
+            return null;
+        if (!deadOwner(seat))
+            throw new GateError(`live reservation owner is alive or unknown. ${route(host, task, seat)}`);
+        const driver = REGISTRY.drivers[seat.harness];
+        if (!driver?.stop)
+            throw new GateError(`reservation harness ${seat.harness} has no Stop route`);
+        const recoveryOwner = processIdentity(process.pid);
+        if (!recoveryOwner)
+            throw new GateError('recovery process birth is unknown; reservation retained');
+        save(home, task, seats.map((s) => (s === seat ? { ...s, owner: recoveryOwner } : s)));
+        return { seat, stop: driver.stop.bind(driver), recoveryOwner };
     });
+    if (!claim)
+        return false;
+    if (claim.recover) {
+        await claim.recover();
+        return true;
+    }
+    const { seat, stop, recoveryOwner } = claim;
     let retired = false;
     try {
-        if (retireUnstartedRecord(home, task, seat, env) === false)
+        const verifyClaim = () => {
+            verifySelection?.();
+            const current = liveReservations(home, task).find((s) => s.token === seat.token);
+            if (!isDeepStrictEqual(current, { ...seat, owner: recoveryOwner }))
+                throw new GateError('reservation changed before unstarted retirement');
+        };
+        if (retireUnstartedRecord(home, task, seat, env, verifyClaim) === false)
             throw new GateError(`unstarted reservation proof is incomplete or changed. ${route(host, task, seat)}`);
         const seen = observeLiveRef(seat.harness, seat.ref, env, seat.record);
-        if (seen.launchId && seen.launchId !== seat.launchId || seen.nativeId && seat.nativeId && seen.nativeId !== seat.nativeId)
+        if ((seen.launchId && seen.launchId !== seat.launchId) ||
+            (seen.nativeId && seat.nativeId && seen.nativeId !== seat.nativeId))
             throw new GateError(`reservation native generation changed. ${route(host, task, seat)}`);
         let stopped = false;
         if (seen.state !== 'dead' || seat.phase !== 'reserved') {
-            const result = await driver.stop(seat.ref);
+            const result = await (verifySelection
+                ? withTaskLock(home, task, () => {
+                    verifySelection();
+                    if (seat.harness === 'opencode') {
+                        return stopOpenCodeSession(seat.ref, {
+                            home,
+                            task: seat.nativeTask,
+                            address: seat.nativeAddress,
+                            launchId: seat.launchId,
+                            sessionId: seat.nativeId,
+                            verify: verifySelection,
+                        });
+                    }
+                    return stop(seat.ref);
+                })
+                : stop(seat.ref));
             stopped = result.ok && result.stopped === true;
         }
-        changeSeat(home, task, seat, current => {
-            if (!isDeepStrictEqual(current.owner, recoveryOwner) || (!stopped && !reclaimable(seat, env))
-                || observeLiveRef(current.harness, current.ref, env, current.record).state !== 'dead')
+        changeSeat(home, task, seat, (current) => {
+            verifySelection?.();
+            if (!isDeepStrictEqual(current, { ...seat, owner: recoveryOwner }) ||
+                (!stopped && !reclaimable(seat, env)) ||
+                observeLiveRef(current.harness, current.ref, env, current.record).state !== 'dead')
                 throw new GateError(`reservation session is live or unknown. ${route(host, task, seat)}`);
             return null;
         });
@@ -274,7 +385,7 @@ export async function recoverLiveSeat(host, home, task, address, env = process.e
     }
     finally {
         if (!retired)
-            changeSeat(home, task, seat, current => {
+            changeSeat(home, task, seat, (current) => {
                 if (!isDeepStrictEqual(current.owner, recoveryOwner))
                     throw new GateError('reservation changed during recovery');
                 return { ...current, owner: seat.owner };
@@ -282,16 +393,17 @@ export async function recoverLiveSeat(host, home, task, address, env = process.e
     }
     return true;
 }
-function retireUnstartedRecord(home, task, seat, env) {
+function retireUnstartedRecord(home, task, seat, env, verifyClaim) {
     if (seat.harness === 'claude' || seat.phase !== 'reserved' || !seat.launchId || !deadOwner(seat))
         return;
     return withTaskLock(home, task, () => {
         const retire = () => {
+            verifyClaim();
             const driver = REGISTRY.drivers[seat.harness];
             const registry = createHarnessRegistry({ harness: seat.harness }), scan = registry.scanSessions(env);
             if (!scan.complete)
                 return false;
-            const entry = scan.records.find(r => r.ref === seat.ref);
+            const entry = scan.records.find((r) => r.ref === seat.ref);
             const file = seat.record ?? registry.sessionFile(seat.ref, env);
             let record, version;
             try {
@@ -309,8 +421,15 @@ function retireUnstartedRecord(home, task, seat, env) {
                     return false;
                 let retired;
                 try {
-                    retired = driver.retireUnstarted({ home, task: seat.nativeTask, address: seat.nativeAddress,
-                        ref: seat.ref, registryHome: harnessStateHome(seat.harness, env), launchId: seat.launchId, owner: seat.owner });
+                    retired = driver.retireUnstarted({
+                        home,
+                        task: seat.nativeTask,
+                        address: seat.nativeAddress,
+                        ref: seat.ref,
+                        registryHome: harnessStateHome(seat.harness, env),
+                        launchId: seat.launchId,
+                        owner: seat.owner,
+                    });
                 }
                 catch {
                     return false;
@@ -324,14 +443,26 @@ function retireUnstartedRecord(home, task, seat, env) {
                 }
                 return true;
             }
-            if (entry && (entry.launchId !== seat.launchId || !sameStoreHome(entry.home, home)
-                || entry.task !== seat.nativeTask || entry.address !== seat.nativeAddress))
+            if (entry &&
+                (entry.launchId !== seat.launchId ||
+                    !sameStoreHome(entry.home, home) ||
+                    entry.task !== seat.nativeTask ||
+                    entry.address !== seat.nativeAddress))
                 return false;
-            if (!sameStoreHome(record.home, home) || record.task !== seat.nativeTask || record.address !== seat.nativeAddress
-                || record.launchId !== seat.launchId || !isDeepStrictEqual(record.launcherProcess, seat.owner)
-                || record.threadId || record.sessionId || record.chatId || record.sessionName
-                || record.holderPid || record.appPid || record.panePid || record.nativeCreationPending
-                || !sameRecordVersion(version))
+            if (!sameStoreHome(record.home, home) ||
+                record.task !== seat.nativeTask ||
+                record.address !== seat.nativeAddress ||
+                record.launchId !== seat.launchId ||
+                !isDeepStrictEqual(record.launcherProcess, seat.owner) ||
+                record.threadId ||
+                record.sessionId ||
+                record.chatId ||
+                record.sessionName ||
+                record.holderPid ||
+                record.appPid ||
+                record.panePid ||
+                record.nativeCreationPending ||
+                !sameRecordVersion(version))
                 return false;
             registry.dropSession(seat.ref, env);
             if (file !== registry.sessionFile(seat.ref, env))
@@ -343,8 +474,8 @@ function retireUnstartedRecord(home, task, seat, env) {
 }
 export function requireReservationIdle(home, task, address, env = process.env) {
     return withTaskLock(home, task, () => {
-        const original = liveReservations(home, task), seats = original.filter(s => !reclaimable(s, env));
-        if (seats.some(s => s.address === address))
+        const original = liveReservations(home, task), seats = original.filter((s) => !reclaimable(s, env));
+        if (seats.some((s) => s.address === address))
             throw new GateError(`${address} has an active or unresolved launch reservation; stop its recorded launcher and use the task owner's Stop recovery`);
         if (seats.length !== original.length)
             save(home, task, seats);

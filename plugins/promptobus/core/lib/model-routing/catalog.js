@@ -102,8 +102,8 @@ function assertKnownRoleKeys(value, at, layerId, stepNames = []) {
     const allowed = [...new Set([...ROUTED_ROLES, ...stepNames])];
     const unknown = Object.keys(value).filter((role) => role !== '__proto__' && !allowed.includes(role));
     if (unknown.length) {
-        throw gateError(`${at}: unknown role "${unknown.join(', ')}"${stepNames.length ? ' or undeclared step' : ''}`
-            + ` — allowed: ${allowed.join(', ')}`, { kind: 'overlay', id: layerId });
+        throw gateError(`${at}: unknown role "${unknown.join(', ')}"${stepNames.length ? ' or undeclared step' : ''}` +
+            ` — allowed: ${allowed.join(', ')}`, { kind: 'overlay', id: layerId });
     }
 }
 /** One JSON file of the routing stack. Absent is a state, not a failure; present and unreadable
@@ -307,9 +307,9 @@ function recordRules(rules, layerId, overlay, stepNames) {
 }
 function applyOverlayToPolicy(policy, overlay, sources, layerId, stepNames) {
     const byRole = { ...policy.byRole };
-    const scopedNames = [...new Set([
-            ...Object.keys(overlay.allow?.byRole ?? {}), ...Object.keys(overlay.deny?.byRole ?? {}),
-        ])].filter((name) => name !== '__proto__');
+    const scopedNames = [
+        ...new Set([...Object.keys(overlay.allow?.byRole ?? {}), ...Object.keys(overlay.deny?.byRole ?? {})]),
+    ].filter((name) => name !== '__proto__');
     for (const role of scopedNames) {
         assertKnownRoleKeys({ [role]: true }, 'byRole', layerId, stepNames);
         const allowPatch = overlay.allow?.byRole?.[role];
@@ -324,7 +324,9 @@ function applyOverlayToPolicy(policy, overlay, sources, layerId, stepNames) {
     }
     recordRules(sources.rules, layerId, overlay, stepNames);
     return {
-        weights: mergeWeights(policy.weights, overlay.weights, (n) => { sources.weights[n] = layerId; }),
+        weights: mergeWeights(policy.weights, overlay.weights, (n) => {
+            sources.weights[n] = layerId;
+        }),
         penalties: mergeFlat(policy.penalties, overlay.penalties),
         bonuses: mergeFlat(policy.bonuses, overlay.bonuses),
         caps: mergeCaps(policy.caps, overlay.caps),
@@ -343,15 +345,11 @@ function applyOverlayToPolicy(policy, overlay, sources, layerId, stepNames) {
 }
 // --- reading the provenance back ---------------------------------------------
 /** How a rule reads in a diagnostic: `deny.models`, or `deny.byRole.reviewer.models`. */
-export const rulePath = (rule) => (rule.role
-    ? `${rule.rule}.byRole.${rule.role}.${rule.kind}`
-    : `${rule.rule}.${rule.kind}`);
+export const rulePath = (rule) => rule.role ? `${rule.rule}.byRole.${rule.role}.${rule.kind}` : `${rule.rule}.${rule.kind}`;
 /** A layer as a diagnostic names it. `defaults` is a layer id like any other. */
 export const layerLabel = (id) => (id === DEFAULTS ? 'the defaults' : `overlay "${id}"`);
 /** `deny.models of overlay "user"`, joined for a merged list several layers wrote. */
-export const rulesLabel = (rules) => (rules.length
-    ? rules.map((r) => `${rulePath(r)} of ${layerLabel(r.layer)}`).join(', ')
-    : layerLabel(DEFAULTS));
+export const rulesLabel = (rules) => rules.length ? rules.map((r) => `${rulePath(r)} of ${layerLabel(r.layer)}`).join(', ') : layerLabel(DEFAULTS);
 /** The rules of one kind that apply when routing `role`: the unscoped ones and that role's, in
  * layer order. `role: null` asks for the unscoped rules alone. */
 export function rulesFor(sources, { rule, kind, role = null, step = role, name = null, } = {}) {
@@ -377,9 +375,9 @@ export function rulesForRole(policy, role, step = role) {
         const lists = [flat, own, stepAllow].filter(Array.isArray);
         if (lists.length)
             allow[kind] = lists.slice(1).reduce((names, next) => names.filter((n) => next.includes(n)), [...lists[0]]);
-        const merged = [...new Set([
-                ...(policy?.deny?.[kind] ?? []), ...(scoped.deny?.[kind] ?? []), ...(ownStep?.deny?.[kind] ?? []),
-            ])];
+        const merged = [
+            ...new Set([...(policy?.deny?.[kind] ?? []), ...(scoped.deny?.[kind] ?? []), ...(ownStep?.deny?.[kind] ?? [])]),
+        ];
         if (merged.length)
             deny[kind] = merged;
     }
@@ -400,9 +398,7 @@ function applyOverlayToTuples(tuples, overlay, sources, layerId) {
         // The same per-rating merge also supplies calibrate's source label. A later
         // layer replaces the provenance of only the keys it names.
         if (isObject(patchedRatings) && sources?.ratings) {
-            const previous = Object.hasOwn(sources.ratings, tuple.id)
-                ? sources.ratings[tuple.id]
-                : Object.create(null);
+            const previous = Object.hasOwn(sources.ratings, tuple.id) ? sources.ratings[tuple.id] : Object.create(null);
             const provenance = { ...previous };
             for (const rating of Object.keys(patchedRatings))
                 provenance[rating] = layerId;
@@ -437,8 +433,8 @@ function staleWarnings(tuples, now) {
             // below them is for a caller that wants the facts without parsing prose.
             out.push({
                 code: 'stale-rating',
-                message: `the rating of "${tuple.id}" was assessed ${ageDays} days ago, `
-                    + `and a rating goes stale after ${STALE_RATING_DAYS} — a warning only, never an exclusion`,
+                message: `the rating of "${tuple.id}" was assessed ${ageDays} days ago, ` +
+                    `and a rating goes stale after ${STALE_RATING_DAYS} — a warning only, never an exclusion`,
                 tupleId: tuple.id,
                 assessedAt: tuple.assessedAt,
                 ageDays,
@@ -459,9 +455,9 @@ function promotionWarnings(tuples, now) {
                 continue;
             out.push({
                 code: 'promotion-expired',
-                message: `the promotion for "${tuple.id}" expired on ${source.validUntil}: `
-                    + `promotional figure ${source.figure}; list figure ${source.listFigure} gives band ${source.listBand}`
-                    + ' — warning only, the catalog remains loadable',
+                message: `the promotion for "${tuple.id}" expired on ${source.validUntil}: ` +
+                    `promotional figure ${source.figure}; list figure ${source.listFigure} gives band ${source.listBand}` +
+                    ' — warning only, the catalog remains loadable',
                 tupleId: tuple.id,
                 validUntil: source.validUntil,
                 promotionalFigure: source.figure,
@@ -474,12 +470,15 @@ function promotionWarnings(tuples, now) {
 }
 /** Merge the whole stack. Pure, and the layer ORDER of `overlays` is the precedence order —
  * swapping two entries changes the result, which is the property the merge test pins. */
-export function mergeRouting({ canonical, overlays = [], constraints = null, stepNames = [], now = Date.now() } = {}) {
+export function mergeRouting({ canonical, overlays = [], constraints = null, stepNames = [], now = Date.now(), } = {}) {
     if (!isObject(canonical)) {
         throw gateError('mergeRouting: no canonical catalog', { kind: 'catalog', id: 'catalog' });
     }
     if (canonical.schemaVersion !== CATALOG_SCHEMA_VERSION) {
-        throw gateError(`catalog schemaVersion ${canonical.schemaVersion} is not the supported ${CATALOG_SCHEMA_VERSION}`, { kind: 'catalog', id: 'catalog' });
+        throw gateError(`catalog schemaVersion ${canonical.schemaVersion} is not the supported ${CATALOG_SCHEMA_VERSION}`, {
+            kind: 'catalog',
+            id: 'catalog',
+        });
     }
     let policy = clone(DEFAULT_POLICY);
     let tuples = clone(canonical.tuples ?? []);
@@ -507,13 +506,13 @@ export function mergeRouting({ canonical, overlays = [], constraints = null, ste
             ? SCALED_OVERLAY_KEYS.filter((key) => Object.hasOwn(layer.data, key))
             : [];
         if (scaled.length) {
-            throw gateError(`overlay "${layer.id}" uses schemaVersion 1 with ${scaled.join(', ')}; `
-                + `rewrite ${scaled.map((key) => `\`${key}\``).join(' and ')} on the 1–10 scale `
-                + `and set \`schemaVersion: 2\` (${layer.path})`, { kind: 'overlay', id: layer.id });
+            throw gateError(`overlay "${layer.id}" uses schemaVersion 1 with ${scaled.join(', ')}; ` +
+                `rewrite ${scaled.map((key) => `\`${key}\``).join(' and ')} on the 1–10 scale ` +
+                `and set \`schemaVersion: 2\` (${layer.path})`, { kind: 'overlay', id: layer.id });
         }
         if (layer.data.schemaVersion !== OVERLAY_SCHEMA_VERSION && layer.data.schemaVersion !== 1) {
-            throw gateError(`overlay "${layer.id}" schemaVersion ${layer.data.schemaVersion} `
-                + `is not the supported ${OVERLAY_SCHEMA_VERSION} (${layer.path})`, { kind: 'overlay', id: layer.id });
+            throw gateError(`overlay "${layer.id}" schemaVersion ${layer.data.schemaVersion} ` +
+                `is not the supported ${OVERLAY_SCHEMA_VERSION} (${layer.path})`, { kind: 'overlay', id: layer.id });
         }
         policy = applyOverlayToPolicy(policy, layer.data, sources, layer.id, stepNames);
         tuples = applyOverlayToTuples(tuples, layer.data, sources, layer.id);
@@ -539,10 +538,18 @@ export function mergeRouting({ canonical, overlays = [], constraints = null, ste
 }
 /** The whole load in one call. `layers` comes back with the paths and whether each was there:
  * the decision names a layer by `id`, and a person still has to find the file. */
-export function loadCatalog({ host, constraints = null, catalogFile = CATALOG_FILE, now = Date.now() } = {}) {
-    const stepNames = registryOf(host).entries.filter((entry) => entry.layer === 'step').map((entry) => entry.name);
+export function loadCatalog({ host, constraints = null, catalogFile = CATALOG_FILE, now = Date.now(), } = {}) {
+    const stepNames = registryOf(host)
+        .entries.filter((entry) => entry.layer === 'step')
+        .map((entry) => entry.name);
     const { canonical, overlays } = readLayers(host, { catalogFile });
-    const merged = mergeRouting({ canonical: canonical.data, overlays, constraints, stepNames, now });
+    const merged = mergeRouting({
+        canonical: canonical.data,
+        overlays,
+        constraints,
+        stepNames,
+        now,
+    });
     return {
         ...merged,
         layers: [

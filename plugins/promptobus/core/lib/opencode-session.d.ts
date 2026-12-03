@@ -10,6 +10,11 @@ interface PermissionAsk {
     action: string;
     [key: string]: unknown;
 }
+export interface OpenCodeModelSelection {
+    providerID: string;
+    id: string;
+    variant: string;
+}
 /** A holder password — 43 base62 chars, the shape the binary prints itself. */
 export declare function holderPassword(random?: typeof randomBytes): string;
 /** The listening port off the holder log line, case-insensitive — the binary owns the words. */
@@ -27,21 +32,30 @@ export declare function startHolder(bin: string, argv: string[], { cwd, env, log
     env?: NodeJS.ProcessEnv;
     log?: string | null;
 }): import("child_process").ChildProcess;
+export type HolderActionFence = <T>(action: () => T) => T;
 /** Stop an owned holder and confirm exit within the existing cleanup budget. */
-export declare function reapHolder(pid: number, { graceMs, stepMs, identity }?: {
+export declare function reapHolder(pid: number, { graceMs, stepMs, identity, perform, }?: {
     graceMs?: number;
     stepMs?: number;
     identity?: ProcessIdentity | null;
+    perform?: HolderActionFence;
 }): Promise<void>;
 export declare function pidAlive(pid: number): boolean;
 export declare const createSession: (url: string, password: string, title: string, fetchFn?: HolderFetch) => Promise<HolderResponse>;
+export declare const listMcpServers: (url: string, password: string, fetchFn?: HolderFetch) => Promise<HolderResponse>;
+export declare function holderOffersModelVariant(url: string, password: string, expected: OpenCodeModelSelection): Promise<boolean>;
+export declare const selectSessionModel: (url: string, password: string, sessionId: string, model: OpenCodeModelSelection) => Promise<HolderResponse>;
+export declare function sessionHasModel(url: string, password: string, sessionId: string, expected: OpenCodeModelSelection): Promise<boolean>;
 export declare const sendPrompt: (url: string, password: string, sessionId: string, text: string, fetchFn?: HolderFetch) => Promise<HolderResponse>;
 export declare const listPermissions: (url: string, password: string, sessionId: string, fetchFn?: HolderFetch) => Promise<HolderResponse>;
 export declare const replyPermission: (url: string, password: string, sessionId: string, requestId: string, fetchFn?: HolderFetch) => Promise<HolderResponse>;
 /** Asks from a permission body, or null when the body is not that list. */
 export declare function parsePermissionList(value: unknown): PermissionAsk[] | null;
-export declare const readMessages: (url: string, password: string, sessionId: string, limit?: number, fetchFn?: HolderFetch) => Promise<HolderResponse>;
+export declare const readMessages: (url: string, password: string, sessionId: string, limit?: number, fetchFn?: HolderFetch, cursor?: string) => Promise<HolderResponse>;
+export declare const readShellOutput: (url: string, password: string, id: string, cursor: number) => Promise<HolderResponse>;
+export declare const readShellProgress: (url: string, password: string, signal: AbortSignal) => Promise<Response>;
 export declare const deleteSession: (url: string, password: string, sessionId: string, fetchFn?: HolderFetch) => Promise<HolderResponse>;
+export declare const interruptSession: (url: string, password: string, sessionId: string) => Promise<HolderResponse>;
 /** The trailing idle outcome of a message list, newest first, or null while the turn runs. */
 export declare function idleOutcome(value: unknown): unknown;
 export declare const HOLDER_REQUEST_SOURCE: string;

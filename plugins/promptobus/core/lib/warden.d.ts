@@ -53,7 +53,7 @@ export declare function wardenRound(home: string, task: string, { now, knock, se
 export declare function reinspectKnocked(home: string, task: string, sessions: SessionSnapshot, knocked: readonly string[], snapshot?: typeof snapshotOf): SessionSnapshot;
 /** Participant stalls: fresh ones go to the journal. The one postcard is a named reset's, sent to
  * the orchestrator once per sighting — 03-cli § Guard and warden. */
-export declare function reportStalls(home: string, task: string, { sessions, now, host, knock, }?: ReportStallsOptions): Promise<string[]>;
+export declare function reportStalls(home: string, task: string, { sessions, now, host, knock }?: ReportStallsOptions): Promise<string[]>;
 export declare function wardenOff(env?: NodeJS.ProcessEnv): boolean;
 export declare function ensureWarden(home: string, task: string, { env, pollEnv, launch, host }?: EnsureWardenOptions): number | null | Promise<number | null>;
 export declare function handOverContactPoints(home: string, { env, session }?: {
@@ -64,4 +64,4 @@ export declare function warden(opts?: WardenOptions, env?: NodeJS.ProcessEnv, cw
     pid: number;
     state: string;
 }>;
-export declare function runTaskWarden({ home, task, host, session, signal, registry }: TaskWardenOptions): Promise<TaskWardenResult>;
+export declare function runTaskWarden({ home, task, host, session, signal, registry, }: TaskWardenOptions): Promise<TaskWardenResult>;

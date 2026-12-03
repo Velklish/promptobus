@@ -1,7 +1,7 @@
 import { shellQuote } from '../dist/fs/shell.js';
 import { replaceLaunchMcpConfig } from './driver-runtime.js';
 import { randomUUID } from 'node:crypto';
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
 import { connect } from 'node:net';
 import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
@@ -10,13 +10,13 @@ import { PROMPTOBUS_SERVER } from './contract.js';
 import { assertNativePluginManifest, selectedNativeFiles, selectedNativePrompt } from './native-participant-context.js';
 import { canonicalPath, foreignSession, participantOf, participantSessionPath, readTask, readWake, upsertParticipant, wakeAddressOf, taskExists, withTaskLock, workersDir, writeJsonAtomic, writeWake, } from './store.js';
 import { wouldResolve } from './exec.js';
-import { readPrivate, recordOf, recordVersion } from './service-state.js';
+import { readPrivate, recordOf, recordVersion, sameRecordVersion } from './service-state.js';
 import { PARENT_SESSION_ENV } from './session-env.js';
-import { bgSessions, findSession, liftoffParticipant, readBgSessions, resetBgSessionsCache, runClaude, sayLiftoff, sessionLiveness, } from './liftoff.js';
+import { findSession, liftoffParticipant, readBgSessions, resetBgSessionsCache, runClaude, sayLiftoff, sessionLiveness, } from './liftoff.js';
 import { claudeAvailability } from './model-routing/adapter-claude.js';
 import { markExhausted } from './model-routing/cache.js';
 import { GUARD_HOOK_EVENT } from '../dist/hooks.js';
-import { APPROVER, GateError, KNOCK_RETRY_SEC, namedReset, registryOf, resetAhead, REVIEWER, } from '../dist/index.js';
+import { APPROVER, GateError, KNOCK_RETRY_SEC, namedReset, registryOf, resetAhead, REVIEWER } from '../dist/index.js';
 import { orderBody as commonOrderBody } from './notification.js';
 import { parseVersion, readRecordAt, revokeFailedManagedLaunch, sayForeignWrite as commonSayForeignWrite, sessionEnvFor, versionLess, } from './driver-common.js';
 // Claude Code harness driver: EVERYTHING that knows about Claude lives here, and nothing outside
@@ -66,7 +66,12 @@ export const MODEL_ALIASES = ['fable', 'opus', 'sonnet', 'haiku'];
 // Full model names this driver accepts under `--model` verbatim — the RATED half of the inventory.
 // A name here the catalog stops rating shows up in `models` as an unrated runtime row.
 export const MODEL_IDS = [
-    'claude-fable-5-1', 'claude-fable-5', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5', 'claude-haiku-4-5',
+    'claude-fable-5-1',
+    'claude-fable-5',
+    'claude-opus-5-5',
+    'claude-opus-5',
+    'claude-sonnet-5',
+    'claude-haiku-4-5',
 ];
 // Display names on a model-scoped limit row, and the ids each resolves to. A scope names a FAMILY,
 // so an entry carries every id of it: naming one would leave a sibling bound by no window.
@@ -275,9 +280,9 @@ export function markLimitAtStart(host, output) {
                 ? 'limit hit at start; the harness said the limit resets but named no time to parse'
                 : 'limit hit at start; the harness named no reset time',
         });
-        return ` The account limit was spent, so harness "${CLAUDE}" is now marked exhausted in ${cacheFile}:`
-            + ` neither time nor a later probe lifts that mark. Clear it with \`${clearCommand}\``
-            + ', or delete that harness entry from the file.';
+        return (` The account limit was spent, so harness "${CLAUDE}" is now marked exhausted in ${cacheFile}:` +
+            ` neither time nor a later probe lifts that mark. Clear it with \`${clearCommand}\`` +
+            ', or delete that harness entry from the file.');
     }
     catch {
         return '';
@@ -298,7 +303,7 @@ export function sessionStall(session, detail = undefined, seen = undefined) {
         return null;
     const said = detail === undefined ? sessionDetail(session.id) : oneLine(detail ?? '') || null;
     if (said && LIMIT_DETAIL.test(said)) {
-        const reset = namedReset(said, seen === undefined && detail === undefined ? sessionDetailAt(session.id, said) : seen ?? null);
+        const reset = namedReset(said, seen === undefined && detail === undefined ? sessionDetailAt(session.id, said) : (seen ?? null));
         return reset ? { kind: 'limit', reason: said, reset } : { kind: 'limit', reason: said };
     }
     // No reason — name the mark we entered the parse on, do not invent a state.
@@ -309,53 +314,53 @@ export function sessionStall(session, detail = undefined, seen = undefined) {
 export function stallRoute({ kind, address, repoAbs: _repoAbs, task: _task, reviewCommand, reset }, id, name) {
     const review = reviewCommand;
     // A reviewer has a package command; an approver is lifted with review --approver.
-    const relift = () => (address?.startsWith(`${REVIEWER}:`)
+    const relift = () => address?.startsWith(`${REVIEWER}:`)
         ? `lift the reviewer again: ${review}`
-        : (address?.startsWith(`${APPROVER}:`)
+        : address?.startsWith(`${APPROVER}:`)
             ? `lift the approver again: ${review}`
             : address === 'reporter'
                 ? `lift the reporter again: ${review}`
-                : `lift the worker again with the same spawn — it will sit in its own worktree and branch`));
+                : `lift the worker again with the same spawn — it will sit in its own worktree and branch`;
     if (kind === 'stale') {
-        return `nobody to wake — no process behind the record. Check: ${PHRASES.logs(id)} (a «job not found» reply confirms), `
-            + `and ${relift()}`;
+        return (`nobody to wake — no process behind the record. Check: ${PHRASES.logs(id)} (a «job not found» reply confirms), ` +
+            `and ${relift()}`);
     }
     // No record at all: nothing to check with. Softer words than `stale` — `claude stop` drops the
     // record entirely after delivered work.
     if (kind === 'gone') {
-        return `the session is not in the list — nobody to wake. A person may have removed it: ${PHRASES.stop(null)} drops `
-            + `the record entirely. Work delivered — that is a normal end, nothing to do; not delivered — ${relift()}`;
+        return (`the session is not in the list — nobody to wake. A person may have removed it: ${PHRASES.stop(null)} drops ` +
+            `the record entirely. Work delivered — that is a normal end, nothing to do; not delivered — ${relift()}`);
     }
     // Contact point taken: the session is alive and working, deaf only to notifications. The record
     // repairs itself, but a person must know the addressee has not seen the messages.
     if (kind === 'wake-taken') {
-        return 'the session is alive; only the channel is deaf: the contact point returns to it on its next '
-            + `turn end. Until then deliver the message yourself — ${PHRASES.enter(id)}; if another session `
-            + 'keeps rewriting the channel, it has an old bus release — update the workspace';
+        return ('the session is alive; only the channel is deaf: the contact point returns to it on its next ' +
+            `turn end. Until then deliver the message yourself — ${PHRASES.enter(id)}; if another session ` +
+            'keeps rewriting the channel, it has an old bus release — update the workspace');
     }
     // One field, three readings, and it says which of none: own prompt, held peer message,
     // a refusal that already returned. 03-cli § Status, done… carries why.
     if (kind === 'permission') {
-        return 'a dialog mark, and the record does not say which of three things stands behind it. '
-            + `A prompt of the session's own work — ${PHRASES.enter(id)} answers it, ${PHRASES.stop(id)} drops the session. `
-            + 'A held message from another session — the participant was lifted without this mechanism\'s participant '
-            + `settings file; deliver it at the session, and the next lift with \`--permission-mode ${PROMPT_BYPASS_MODES[0]}\` `
-            + 'will carry "crossSessionInbound": "accept" and hold nothing. '
-            + 'A refusal that has already returned — then nothing is standing, the session is working, and only a '
-            + `permission rule decided outside it changes anything. Read ${PHRASES.logs(id)} before calling a person`;
+        return ('a dialog mark, and the record does not say which of three things stands behind it. ' +
+            `A prompt of the session's own work — ${PHRASES.enter(id)} answers it, ${PHRASES.stop(id)} drops the session. ` +
+            "A held message from another session — the participant was lifted without this mechanism's participant " +
+            `settings file; deliver it at the session, and the next lift with \`--permission-mode ${PROMPT_BYPASS_MODES[0]}\` ` +
+            'will carry "crossSessionInbound": "accept" and hold nothing. ' +
+            'A refusal that has already returned — then nothing is standing, the session is working, and only a ' +
+            `permission rule decided outside it changes anything. Read ${PHRASES.logs(id)} before calling a person`);
     }
     if (kind === 'limit' && resetAhead(reset)) {
         const probe = reset.at === null ? ` and probes it every ${KNOCK_RETRY_SEC} s, since that time does not parse` : '';
-        return `no person needed: the limit resets on its own, and the warden holds its knocks until the time named here${probe}; `
-            + `after it you can wake the session with a message (in Claude Code — SendMessage to session «${name}»). `
-            + `If the run cannot wait that long, ${relift()}`;
+        return (`no person needed: the limit resets on its own, and the warden holds its knocks until the time named here${probe}; ` +
+            `after it you can wake the session with a message (in Claude Code — SendMessage to session «${name}»). ` +
+            `If the run cannot wait that long, ${relift()}`);
     }
     if (kind === 'limit') {
-        return 'no person needed: the limit resets on its own, and you can wake the session with a message '
-            + `(in Claude Code — SendMessage to session «${name}»)`;
+        return ('no person needed: the limit resets on its own, and you can wake the session with a message ' +
+            `(in Claude Code — SendMessage to session «${name}»)`);
     }
-    return `no route for this reason — see ${PHRASES.logs(id)}: `
-        + `next either answer the session (${PHRASES.enter(id)}) or wake it with a message`;
+    return (`no route for this reason — see ${PHRASES.logs(id)}: ` +
+        `next either answer the session (${PHRASES.enter(id)}) or wake it with a message`);
 }
 // --- notification text ------------------------------------------------------
 // Inter-session message frame. Both its properties were proven live: it rests on the bus protocol
@@ -441,8 +446,12 @@ export async function checkWake(env = process.env) {
 }
 // Hand off this session's contact point. **A write for a foreign address is refused**, here rather
 // than on the two callers; the session arrives as an ARGUMENT, since a Stop hook may lack the variable.
-export function registerWake(home, task, addr, env = process.env, session = null) {
+export function registerWake(home, task, addr, env = process.env, session = null, origin) {
     try {
+        if (origin === 'join' &&
+            env.CLAUDE_CODE_MESSAGING_SOCKET?.trim() &&
+            (!session || env.CLAUDE_CODE_SESSION_ID?.trim() !== session))
+            return false;
         const who = session ?? env.CLAUDE_CODE_SESSION_ID?.trim() ?? null;
         const held = foreignSession(home, task, addr, who);
         if (held) {
@@ -456,7 +465,8 @@ export function registerWake(home, task, addr, env = process.env, session = null
         if (!socket || (!token && previous?.token && previous.session === who))
             return null;
         return writeWake(home, at.task, at.address, {
-            socket, token,
+            socket,
+            token,
             session: who || null,
         });
     }
@@ -474,19 +484,31 @@ export function bindHandshake(home, task, addr, env = process.env, session = nul
         if (!file || !path.isAbsolute(file) || !who)
             return null;
         return withTaskLock(home, task, () => {
-            const record = readRecordAt(file);
-            if (typeof record?.home !== 'string' || canonicalPath(record.home) !== canonicalPath(home)
-                || record.task !== task || record.address !== addr)
-                return null;
             const meta = readTask(home, task), participant = participantOf(meta, addr);
-            if (!participant || participant.harness === 'codex' || participant.metadata?.nativeLaunchId
-                || participant.metadata?.nativeStop || participant.metadata?.sessionRecord !== file)
+            if (!participant ||
+                participant.harness === 'codex' ||
+                participant.metadata?.nativeLaunchId ||
+                participant.metadata?.nativeStop ||
+                participant.metadata?.sessionRecord !== file)
                 return null;
-            if (expected && (meta.status !== 'active' || record.ref !== expected.ref || record.launchId !== expected.launchId
-                || participant.harness !== CLAUDE || participant.sessionRef !== expected.ref))
+            const record = readRecordAt(file);
+            if (typeof record?.home !== 'string' ||
+                canonicalPath(record.home) !== canonicalPath(home) ||
+                record.task !== task ||
+                record.address !== addr)
+                return expected === 'join' ? 'refused' : null;
+            if (expected &&
+                expected !== 'join' &&
+                (meta.status !== 'active' ||
+                    record.ref !== expected.ref ||
+                    record.launchId !== expected.launchId ||
+                    participant.harness !== CLAUDE ||
+                    participant.sessionRef !== expected.ref))
                 return 'refused';
             const at = new Date().toISOString();
             if (record.sessionId && record.sessionId !== who) {
+                if (expected === 'join')
+                    return 'refused';
                 const refused = (Array.isArray(record.refused) ? record.refused : []).filter((r) => r?.session !== who);
                 writeJsonAtomic(file, { ...record, refused: [...refused, { session: who, at }] }, { mode: 0o600 });
                 return 'refused';
@@ -500,7 +522,7 @@ export function bindHandshake(home, task, addr, env = process.env, session = nul
         });
     }
     catch {
-        return null;
+        return expected === 'join' ? 'refused' : null;
     }
 }
 // A gate refusal must be VISIBLE: a silent `null` looks like healthy work. Both doors speak — the
@@ -515,7 +537,9 @@ function mcpConfig({ servers }, pointer = null) {
     const bus = pointer ? servers[PROMPTOBUS_SERVER] : null;
     if (!bus)
         return { mcpServers: { ...servers } };
-    return { mcpServers: { ...servers, [PROMPTOBUS_SERVER]: { ...bus, env: { ...bus.env, [SESSION_RECORD_VAR]: pointer } } } };
+    return {
+        mcpServers: { ...servers, [PROMPTOBUS_SERVER]: { ...bus, env: { ...bus.env, [SESSION_RECORD_VAR]: pointer } } },
+    };
 }
 // A lift that binds before launch points its bus entry at a fresh session record; a teamlead gets none.
 function sessionRecordFor(role, { home, task, address, servers } = {}) {
@@ -536,21 +560,28 @@ export function mcpDenyTools(tools) {
 }
 // Binary argv from the lift context. `--mcp-config` and `--allowedTools` are variadic and eat
 // positionals, so the prompt sits only after a non-variadic option and always last.
-function spawnArgv({ ref, mcpConfigPath, mcpConfig: cfg, addDirs = [], pluginDir = null, settingsPath, model, effort = null, permissionMode = null, prompt, sessionId, }) {
+function spawnArgv({ ref, mcpConfigPath, mcpConfig: cfg, addDirs = [], pluginDir = null, settingsPath, model, effort = null, permissionMode = null, prompt, sessionId, isolateProject, }) {
     return [
         '--bg',
-        '--name', ref,
-        '--mcp-config', mcpConfigPath,
-        '--allowedTools', ...mcpAllowedTools(cfg),
+        '--name',
+        ref,
+        ...(isolateProject ? ['--strict-mcp-config'] : []),
+        '--mcp-config',
+        mcpConfigPath,
+        '--allowedTools',
+        ...mcpAllowedTools(cfg),
         ...(addDirs.length ? ['--add-dir', ...addDirs] : []),
         ...(pluginDir ? ['--plugin-dir', pluginDir] : []),
-        '--settings', settingsPath,
-        '--model', model,
+        '--settings',
+        settingsPath,
+        '--model',
+        model,
         // --effort — only when set explicitly: without the flag the session lifts on
         // the binary default.
         ...(effort ? ['--effort', effort] : []),
         ...(permissionMode ? ['--permission-mode', permissionMode] : []),
-        '--session-id', sessionId,
+        '--session-id',
+        sessionId,
         prompt,
     ];
 }
@@ -565,7 +596,10 @@ function settingsFile({ role: _role = null, denyTools, guardCommand, permissionM
         disableRemoteControl: true,
         ...(bypassesPrompts(permissionMode) ? { crossSessionInbound: 'accept' } : {}),
         viewMode: 'focus',
-        hooks: Object.fromEntries([GUARD_HOOK_EVENT, 'SessionStart'].map(event => [event, [{ hooks: [{ type: 'command', command: guardCommand }] }]])),
+        hooks: Object.fromEntries([GUARD_HOOK_EVENT, 'SessionStart'].map((event) => [
+            event,
+            [{ hooks: [{ type: 'command', command: guardCommand }] }],
+        ])),
         ...extraSettings,
     };
 }
@@ -575,20 +609,37 @@ function prepare({ ref, role = null, mcp, prompt, model, effort = null, permissi
     const pointer = sessionRecordFor(role, mcp);
     const cfg = mcpConfig(mcp, pointer);
     const settings = settingsFile({
-        role, denyTools, guardCommand, permissionMode, extraSettings,
+        role,
+        denyTools,
+        guardCommand,
+        permissionMode,
+        extraSettings,
     });
     const record = pointer ? { home: mcp.home, task: mcp.task, address: mcp.address, sessionId: null } : null;
-    const selectedPlugin = selectedContext ? path.join(path.dirname(settingsPath), `${path.basename(settingsPath)}-context`) : null;
+    const selectedPlugin = selectedContext
+        ? path.join(path.dirname(settingsPath), `${path.basename(settingsPath)}-context`)
+        : null;
     const manifestText = `${JSON.stringify({ name: 'participant-context', version: '1.0.0' })}\n`;
     if (selectedPlugin)
         assertNativePluginManifest(selectedPlugin, selectedContext, manifestText);
-    const selectedFiles = selectedContext ? selectedNativeFiles(selectedContext, path.join(selectedPlugin, 'skills')) : [];
+    const selectedFiles = selectedContext
+        ? selectedNativeFiles(selectedContext, path.join(selectedPlugin, 'skills'))
+        : [];
     const bootstrap = selectedNativePrompt(selectedContext, prompt, selectedPlugin ? path.join(selectedPlugin, 'bootstrap') : null);
     return {
         argv: spawnArgv({
-            ref, mcpConfigPath, mcpConfig: cfg, addDirs: [...new Set([...addDirs, ...bootstrap.addDirs])], pluginDir: selectedPlugin ?? pluginDir, settingsPath,
-            model, effort, permissionMode, prompt: bootstrap.argument,
+            ref,
+            mcpConfigPath,
+            mcpConfig: cfg,
+            addDirs: [...new Set([...addDirs, ...bootstrap.addDirs])],
+            pluginDir: selectedPlugin ?? pluginDir,
+            settingsPath,
+            model,
+            effort,
+            permissionMode,
+            prompt: bootstrap.argument,
             sessionId,
+            isolateProject: mcp.isolateProject,
         }),
         claudeStartHook: { command: guardCommand, settingsPath },
         prelaunchBinding: { sessionId, ...(pointer ? { sessionRecord: pointer } : {}) },
@@ -601,7 +652,16 @@ function prepare({ ref, role = null, mcp, prompt, model, effort = null, permissi
         // placing it at `0600` is the caller's job, and the harness need not know about `chmod`.
         files: [
             ...selectedFiles,
-            ...(selectedPlugin ? [{ path: path.join(selectedPlugin, '.claude-plugin', 'plugin.json'), text: manifestText, selectedContext: selectedContext, secret: false }] : []),
+            ...(selectedPlugin
+                ? [
+                    {
+                        path: path.join(selectedPlugin, '.claude-plugin', 'plugin.json'),
+                        text: manifestText,
+                        selectedContext: selectedContext,
+                        secret: false,
+                    },
+                ]
+                : []),
             ...bootstrap.files,
             { path: mcpConfigPath, text: `${JSON.stringify(cfg, null, 2)}\n`, secret: true },
             { path: settingsPath, text: `${JSON.stringify(settings, null, 2)}\n`, secret: false },
@@ -614,17 +674,24 @@ function replaceMcpServers(plan, servers) {
         const owned = plan.claudeStartHook;
         const settings = plan.settings;
         const groups = settings.hooks?.SessionStart;
-        const file = owned && plan.files.find(entry => entry.path === owned.settingsPath);
-        const hooks = groups?.flatMap(group => group.hooks).filter(hook => hook.type === 'command' && hook.command === owned?.command);
+        const file = owned && plan.files.find((entry) => entry.path === owned.settingsPath);
+        const hooks = groups
+            ?.flatMap((group) => group.hooks)
+            .filter((hook) => hook.type === 'command' && hook.command === owned?.command);
         if (!owned?.command || !file || hooks?.length !== 1 || !plan.env?.PROMPTOBUS_SERVICE_HOME) {
             throw new Error('Managed Claude launch requires its owned SessionStart hook');
         }
-        hooks[0].command += ' ' + ['--client-file', plan.service.credentialFile,
-            '--service-home', plan.env.PROMPTOBUS_SERVICE_HOME].map(shellQuote).join(' ');
+        hooks[0].command +=
+            ' ' +
+                ['--client-file', plan.service.credentialFile, '--service-home', plan.env.PROMPTOBUS_SERVICE_HOME]
+                    .map(shellQuote)
+                    .join(' ');
         const executionHook = { type: 'command', command: hooks[0].command, onFailure: 'block' };
         for (const event of ['UserPromptSubmit', 'PreToolUse']) {
-            settings.hooks = { ...settings.hooks, [event]: [...(settings.hooks?.[event] ?? []),
-                    { hooks: [executionHook] }] };
+            settings.hooks = {
+                ...settings.hooks,
+                [event]: [...(settings.hooks?.[event] ?? []), { hooks: [executionHook] }],
+            };
         }
         file.text = `${JSON.stringify(settings, null, 2)}\n`;
     }
@@ -644,8 +711,7 @@ function shadowedUserServers(names) {
 // --- driver operations ----------------------------------------------------------
 export function readClaudeStartupSession(source, sessionId, name, cwd) {
     const { list } = readBgSessions({ fresh: true, source });
-    const matches = list?.filter(raw => recordOf(raw) && raw.sessionId === sessionId
-        && raw.name === name && raw.cwd === cwd && raw.state === 'working');
+    const matches = list?.filter((raw) => recordOf(raw) && raw.sessionId === sessionId && raw.name === name && raw.cwd === cwd && raw.state === 'working');
     return matches?.length === 1 ? { sessionId, name, cwd } : null;
 }
 // State of one session for a snapshot, off the registry cache — without it each participant would
@@ -689,22 +755,32 @@ function inspect(ref, sessions = undefined) {
 }
 // Lift a background session from its plan. Start and the lifted check are shared with the reviewer
 // role ([liftoff.js](liftoff.js)); argv comes from the plan, because the plan is what runs.
-async function spawn(plan, { tool, ref, role, cwd, env, home, task, address, launchFailNote, deadNote, unboundNote, persist, awaitOptions, host, noun, requireFullSession, requireLaunchMatch }) {
-    const pointer = plan.service ? plan.prelaunchBinding?.sessionRecord ?? path.join(workersDir(home, task), 'orchestrator.session.json') : null;
+async function spawn(plan, { tool, ref, role, cwd, env, home, task, address, launchFailNote, deadNote, unboundNote, persist, awaitOptions, host, noun, requireFullSession, requireLaunchMatch, }) {
+    const pointer = plan.service
+        ? (plan.prelaunchBinding?.sessionRecord ?? path.join(workersDir(home, task), 'orchestrator.session.json'))
+        : null;
     let launchTool = tool;
+    let launchSource;
     let actualId = null;
     try {
         if (plan.service && (!parseVersion(tool.version) || versionLess(tool.version, '2.1.295'))) {
             throw new GateError(`Managed Claude launch requires Claude Code >=2.1.295 for fail-closed prompt and tool hooks; found ${tool.version?.trim() || 'unknown'}`);
         }
         const previousParticipant = role === 'teamlead' && taskExists(home, task)
-            ? withTaskLock(home, task, () => structuredClone(participantOf(readTask(home, task), address) ?? null)) : undefined;
+            ? withTaskLock(home, task, () => structuredClone(participantOf(readTask(home, task), address) ?? null))
+            : undefined;
         if (pointer) {
             const previous = readRecordAt(pointer);
             if (previous)
                 delete previous.expectedSessionId;
             if (previous) {
-                for (const key of ['nativeAdmission', 'nativeAdmissionEvidence', 'nativeStartEvidence', 'nativeAdmissionUnknown', 'nativeStartupCandidate'])
+                for (const key of [
+                    'nativeAdmission',
+                    'nativeAdmissionEvidence',
+                    'nativeStartEvidence',
+                    'nativeAdmissionUnknown',
+                    'nativeStartupCandidate',
+                ])
                     delete previous[key];
             }
             const selected = wouldResolve(tool.bin, env, cwd);
@@ -714,43 +790,96 @@ async function spawn(plan, { tool, ref, role, cwd, env, home, task, address, lau
             if (!path.isAbsolute(store))
                 throw new GateError('Claude managed native account store must be absolute');
             const executable = realpathSync(selected), nativeStore = realpathSync(store);
+            const directory = statSync(nativeStore, { bigint: true });
+            if (!directory.isDirectory())
+                throw new GateError('Claude managed native account store must be a directory');
+            launchSource = {
+                executable,
+                nativeStore,
+                binary: recordVersion(executable),
+                dev: directory.dev,
+                ino: directory.ino,
+            };
             launchTool = { ...tool, bin: executable };
-            writeJsonAtomic(pointer, { ...previous, ref, home, task, address, launchId: plan.service.launchId,
-                sessionId: null, nativeCommand: { executable: recordVersion(executable), argv: [...plan.argv], nativeStore, cwd: realpathSync(cwd) } }, { mode: 0o600 });
+            writeJsonAtomic(pointer, {
+                ...previous,
+                ref,
+                home,
+                task,
+                address,
+                launchId: plan.service.launchId,
+                sessionId: null,
+                nativeCommand: {
+                    executable: launchSource.binary,
+                    argv: [...plan.argv],
+                    nativeStore,
+                    cwd: realpathSync(cwd),
+                },
+            }, { mode: 0o600 });
             plan.sessionRecord = pointer;
         }
         return await liftoffParticipant({
-            tool: launchTool, argv: plan.argv, cwd, env, name: ref, role, registry: registryOf(host), launchFailNote, deadNote, unboundNote, persist,
-            awaitOptions, home, task, address,
+            tool: launchTool,
+            argv: plan.argv,
+            cwd,
+            env,
+            name: ref,
+            role,
+            registry: registryOf(host),
+            launchFailNote,
+            deadNote,
+            unboundNote,
+            persist,
+            awaitOptions,
+            home,
+            task,
+            address,
             launch: plan,
             preboundSessionId: role === 'teamlead' ? null : plan.prelaunchBinding?.sessionId,
-            preboundSessionRecord: role === 'teamlead' ? null : plan.prelaunchBinding?.sessionRecord ?? null,
-            noun, requireFullSession, requireLaunchMatch,
-            ...(plan.service ? {
-                expectedBinding: { ref, record: pointer, launchId: plan.service.launchId, deferTaskBinding: role === 'teamlead',
-                    ...(previousParticipant !== undefined ? { previousParticipant } : {}) },
-                beforeStart: () => plan.service.beforeStart(pointer),
-                afterBind: async (id) => {
-                    actualId = id;
-                    if (bindHandshake(home, task, address, { ...env, [SESSION_RECORD_VAR]: pointer }, id, { ref, launchId: plan.service.launchId }) !== 'bound') {
-                        throw new GateError('Claude native session did not bind its owned launch record');
-                    }
-                    const deadline = Date.now() + 10_000;
-                    for (;;) {
-                        const record = readPrivate(pointer);
-                        if (!recordOf(record) || record.launchId !== plan.service.launchId || record.ref !== ref || record.sessionId !== id) {
-                            throw new GateError('Claude launch changed before its verified native startup completed');
+            preboundSessionRecord: role === 'teamlead' ? null : (plan.prelaunchBinding?.sessionRecord ?? null),
+            noun,
+            requireFullSession,
+            requireLaunchMatch,
+            ...(plan.service
+                ? {
+                    expectedBinding: {
+                        ref,
+                        record: pointer,
+                        launchId: plan.service.launchId,
+                        deferTaskBinding: role === 'teamlead',
+                        ...(previousParticipant !== undefined ? { previousParticipant } : {}),
+                    },
+                    beforeStart: () => plan.service.beforeStart(pointer),
+                    afterBind: async (id) => {
+                        actualId = id;
+                        if (bindHandshake(home, task, address, { ...env, [SESSION_RECORD_VAR]: pointer }, id, {
+                            ref,
+                            launchId: plan.service.launchId,
+                        }) !== 'bound') {
+                            throw new GateError('Claude native session did not bind its owned launch record');
                         }
-                        if (recordOf(record.nativeAdmission) && record.nativeAdmission.nativeId === id
-                            && recordOf(record.nativeAdmissionEvidence) && record.nativeAdmissionEvidence.source === 'startup')
-                            break;
-                        if (Date.now() >= deadline)
-                            throw new GateError('Claude native startup admission did not complete before the launch deadline');
-                        await new Promise(resolve => setTimeout(resolve, 25));
-                    }
-                    await plan.service.realize(id);
-                },
-            } : {}),
+                        const deadline = Date.now() + 10_000;
+                        for (;;) {
+                            const record = readPrivate(pointer);
+                            if (!recordOf(record) ||
+                                record.launchId !== plan.service.launchId ||
+                                record.ref !== ref ||
+                                record.sessionId !== id) {
+                                throw new GateError('Claude launch changed before its verified native startup completed');
+                            }
+                            if (recordOf(record.nativeAdmission) &&
+                                record.nativeAdmission.nativeId === id &&
+                                recordOf(record.nativeAdmissionEvidence) &&
+                                record.nativeAdmissionEvidence.source === 'startup')
+                                break;
+                            if (Date.now() >= deadline)
+                                throw new GateError('Claude native startup admission did not complete before the launch deadline');
+                            await new Promise((resolve) => setTimeout(resolve, 25));
+                        }
+                        await plan.service.realize(id);
+                    },
+                }
+                : {}),
             // The late-start hook. `host` names the availability cache; a caller that hands none simply
             // gets no mark, and the lift behaves exactly as before.
             sayLimit: (output) => markLimitAtStart(host, output),
@@ -761,17 +890,46 @@ async function spawn(plan, { tool, ref, role, cwd, env, home, task, address, lau
             if (!actualId || !pointer)
                 return;
             const record = readPrivate(pointer);
-            if (!recordOf(record) || record.launchId !== plan.service?.launchId || record.ref !== ref || record.sessionId !== actualId) {
+            if (!recordOf(record) ||
+                record.launchId !== plan.service?.launchId ||
+                record.ref !== ref ||
+                record.sessionId !== actualId) {
                 throw new GateError('Failed Claude launch changed ownership before native stop; retain it for inspection');
             }
-            const listed = readBgSessions({ fresh: true });
-            if (listed.missing || listed.list === null)
+            const source = launchSource;
+            const { executable, nativeStore } = source;
+            const registrySource = { executable, nativeStore };
+            const sourceAvailable = () => {
+                try {
+                    const current = statSync(nativeStore, { bigint: true });
+                    return (current.isDirectory() &&
+                        current.dev === source.dev &&
+                        current.ino === source.ino &&
+                        sameRecordVersion(source.binary) &&
+                        realpathSync(nativeStore) === nativeStore);
+                }
+                catch {
+                    return false;
+                }
+            };
+            const sessions = () => {
+                if (!sourceAvailable())
+                    return null;
+                const { list } = readBgSessions({ fresh: true, requireSessionIds: true, source: registrySource });
+                return sourceAvailable() ? list : null;
+            };
+            const listed = sessions();
+            if (listed === null)
                 throw new GateError('Failed Claude launch has no readable native registry for stop');
-            const owned = findSession(listed.list, ref, actualId);
-            if (!owned)
+            const owned = findSession(listed.filter((row) => recordOf(row) && row.sessionId === actualId), ref);
+            if (!owned) {
+                if (listed.some((row) => recordOf(row) && (row.sessionId === actualId || row.id === actualId))) {
+                    throw new GateError('Failed Claude launch changed ownership before native stop; retain it for inspection');
+                }
                 return;
-            const stopped = runClaude(['stop', String(owned.id ?? actualId)]);
-            if (stopped.missing || stopped.r?.status !== 0 || await awaitSessionGone(ref) !== 'gone') {
+            }
+            const stopped = sourceAvailable() ? runClaude(['stop', actualId], registrySource) : null;
+            if (stopped?.r?.status !== 0 || (await awaitSessionGone(ref, { sessionId: actualId, sessions })) !== 'gone') {
                 throw new GateError('Failed Claude native admission could not confirm its owned session stopped');
             }
             plan.liveSeat?.stopped();
@@ -784,19 +942,24 @@ const STOP_GONE_TIMEOUT_MS = 10_000;
 const STOP_GONE_STEP_MS = 100;
 // Wait until the session record is gone. A tristate — `gone`, `timeout`, `unreadable` — because
 // saying "closed" on an unreadable registry asserts the unchecked. The list is taken fresh each probe.
-async function awaitSessionGone(ref, { timeoutMs = STOP_GONE_TIMEOUT_MS, stepMs = STOP_GONE_STEP_MS } = {}) {
+async function awaitSessionGone(ref, { timeoutMs = STOP_GONE_TIMEOUT_MS, stepMs = STOP_GONE_STEP_MS, sessionId, sessions = () => readBgSessions({ fresh: true, requireSessionIds: !!sessionId }).list, } = {}) {
     const edge = Date.now() + timeoutMs;
     for (;;) {
-        const list = bgSessions({ fresh: true });
+        const list = sessions();
         // No point repeating on an unreadable reply: a parse refusal is not cached, and the next probe
         // would ask the same external process with the same outcome until the ceiling.
         if (list === null)
             return 'unreadable';
-        if (!findSession(list, ref))
+        const present = sessionId
+            ? list.some((row) => recordOf(row) && row.sessionId === sessionId)
+            : findSession(list, ref);
+        if (!present)
             return 'gone';
         if (Date.now() >= edge)
             return 'timeout';
-        await new Promise((r) => { setTimeout(r, stepMs); });
+        await new Promise((r) => {
+            setTimeout(r, stepMs);
+        });
     }
 }
 // Stop a background session. **Idempotent, and that is not a relaxation** — "nothing to stop" is an
@@ -824,7 +987,11 @@ async function stop(ref, waitOptions = undefined) {
         return { ok: false, stopped: false, note: `claude stop ${id}: ${r.error.message}` };
     if (r.status !== 0) {
         const said = `${r.stdout ?? ''}\n${r.stderr ?? ''}`.trim().split('\n')[0] ?? '';
-        return { ok: false, stopped: false, note: `claude stop ${id} exited with code ${r.status}${said ? `: ${said}` : ''}` };
+        return {
+            ok: false,
+            stopped: false,
+            note: `claude stop ${id} exited with code ${r.status}${said ? `: ${said}` : ''}`,
+        };
     }
     // The list changes after `stop` — without a reset the next reader would see a
     // closed session as alive.
@@ -839,8 +1006,8 @@ async function stop(ref, waitOptions = undefined) {
             attempted: true,
             note: seen === 'unreadable'
                 ? `claude stop ${id} ran, the registry after it is unreadable — stop not confirmed`
-                : `claude stop ${id} ran, but the session record did not leave claude agents in `
-                    + `${Math.round(STOP_GONE_TIMEOUT_MS / 1000)} s — the harness has not finished stopping it`,
+                : `claude stop ${id} ran, but the session record did not leave claude agents in ` +
+                    `${Math.round(STOP_GONE_TIMEOUT_MS / 1000)} s — the harness has not finished stopping it`,
         };
     }
     return { ok: true, stopped: true, note: `session ${id} closed` };

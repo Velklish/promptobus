@@ -92,8 +92,8 @@ export function planRun(cmd, args = [], { platform = process.platform, env = pro
         return {
             ok: false,
             code: 'ERR_UNCARRIABLE_ARG',
-            message: `${cmd}: ${path.basename(file)} is a Windows command file, and the argument contains a newline or "%";`
-                + ' such an argument does not ride through cmd.exe. Put a native binary (.exe) in place of the npm wrapper.',
+            message: `${cmd}: ${path.basename(file)} is a Windows command file, and the argument contains a newline or "%";` +
+                ' such an argument does not ride through cmd.exe. Put a native binary (.exe) in place of the npm wrapper.',
         };
     }
     return { ok: true, file: comSpec(env), args: [buildCmdLine(file, args)], verbatim: true };
@@ -119,7 +119,7 @@ export function wouldResolve(cmd, env, cwd = process.cwd()) {
             continue;
         const file = path.resolve(cwd, dir.replace(/^"|"$/g, ''), cmd);
         try {
-            if (existsSync(file) && statSync(file).isFile() && (statSync(file).mode & 0o111))
+            if (existsSync(file) && statSync(file).isFile() && statSync(file).mode & 0o111)
                 return file;
         }
         catch {
@@ -134,19 +134,40 @@ function kernelReadMetadata(cmd, args, resolved) {
     if (process.platform !== 'darwin' || cmd !== resolved || !Array.isArray(args))
         return null;
     const base = { version: 1, platform: 'darwin' };
-    if (cmd === '/usr/bin/osascript' && args.length === 5 && args[0] === '-l' && args[1] === 'JavaScript' && args[2] === '-e'
-        && typeof args[3] === 'string' && Buffer.byteLength(args[3]) <= 4096
-        && kernelPid(args[4]) && createHash('sha256').update(args[3]).digest('hex') === DARWIN_IMAGE_SHA256) {
+    if (cmd === '/usr/bin/osascript' &&
+        args.length === 5 &&
+        args[0] === '-l' &&
+        args[1] === 'JavaScript' &&
+        args[2] === '-e' &&
+        typeof args[3] === 'string' &&
+        Buffer.byteLength(args[3]) <= 4096 &&
+        kernelPid(args[4]) &&
+        createHash('sha256').update(args[3]).digest('hex') === DARWIN_IMAGE_SHA256) {
         return { ...base, shape: 'process-image', pid: args[4], bodySha256: DARWIN_IMAGE_SHA256 };
     }
-    if (cmd === '/bin/ps' && args.length === 4 && args[0] === '-p' && kernelPid(args[1]) && args[2] === '-o' && args[3] === 'ppid=') {
+    if (cmd === '/bin/ps' &&
+        args.length === 4 &&
+        args[0] === '-p' &&
+        kernelPid(args[1]) &&
+        args[2] === '-o' &&
+        args[3] === 'ppid=') {
         return { ...base, shape: 'process-parent', pid: args[1] };
     }
-    if (cmd === '/bin/ps' && args.length === 6 && args[0] === '-p' && kernelPid(args[1]) && args[2] === '-o' && args[3] === 'stat='
-        && args[4] === '-o' && args[5] === 'lstart=')
+    if (cmd === '/bin/ps' &&
+        args.length === 6 &&
+        args[0] === '-p' &&
+        kernelPid(args[1]) &&
+        args[2] === '-o' &&
+        args[3] === 'stat=' &&
+        args[4] === '-o' &&
+        args[5] === 'lstart=')
         return { ...base, shape: 'process-lifetime', pid: args[1] };
-    if (cmd === '/usr/sbin/lsof' && args.length === 4 && args[0] === '-b' && args[1] === '-p' && kernelPid(args[2])
-        && args[3] === '-FpiD')
+    if (cmd === '/usr/sbin/lsof' &&
+        args.length === 4 &&
+        args[0] === '-b' &&
+        args[1] === '-p' &&
+        kernelPid(args[2]) &&
+        args[3] === '-FpiD')
         return { ...base, shape: 'process-files', pid: args[2] };
     return null;
 }
@@ -229,7 +250,10 @@ export function runAsync(cmd, args = [], options = {}) {
             const stdout = decode('stdout'), stderr = decode('stderr');
             resolve({ error, status, signal, stdout, stderr, pid: child.pid, output: [null, stdout, stderr] });
         };
-        child.on('error', (e) => { error = e; settle(null, null); });
+        child.on('error', (e) => {
+            error = e;
+            settle(null, null);
+        });
         child.on('close', (status, signal) => settle(status, signal));
     });
 }

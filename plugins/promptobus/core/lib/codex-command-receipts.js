@@ -4,18 +4,26 @@ import path from 'node:path';
 import { rawToolReceipts } from './codex-raw-tool-receipts.js';
 function commandAccounting(fail) {
     const commands = new Map(), output = new Set(), declined = new Set(), ambiguous = new Set(), turns = new Set();
-    const nonStart = (item) => item && typeof item.threadId === 'string' && !!item.threadId.trim()
-        && typeof item.turnId === 'string' && !!item.turnId.trim()
-        && typeof item.itemId === 'string' && !!item.itemId.trim()
-        && typeof item.command === 'string' && !!item.command.trim()
-        && typeof item.cwd === 'string' && !!item.cwd.trim()
-        && item.processId === null && item.exitCode === null
-        && (item.aggregatedOutput === null || item.aggregatedOutput === '');
+    const nonStart = (item) => item &&
+        typeof item.threadId === 'string' &&
+        !!item.threadId.trim() &&
+        typeof item.turnId === 'string' &&
+        !!item.turnId.trim() &&
+        typeof item.itemId === 'string' &&
+        !!item.itemId.trim() &&
+        typeof item.command === 'string' &&
+        !!item.command.trim() &&
+        typeof item.cwd === 'string' &&
+        !!item.cwd.trim() &&
+        item.processId === null &&
+        item.exitCode === null &&
+        (item.aggregatedOutput === null || item.aggregatedOutput === '');
     return {
         commands,
         startTurn: (turnId) => turns.add(turnId),
-        terminal: (item) => item.completed === true && (declined.has(item.itemId)
-            || (['completed', 'failed'].includes(item.status) && Number.isInteger(item.exitCode) && item.exitCode >= 0)),
+        terminal: (item) => item.completed === true &&
+            (declined.has(item.itemId) ||
+                (['completed', 'failed'].includes(item.status) && Number.isInteger(item.exitCode) && item.exitCode >= 0)),
         observe(kind, item) {
             const previous = commands.get(item.itemId);
             if (kind === 'item/commandExecution/outputDelta') {
@@ -33,10 +41,16 @@ function commandAccounting(fail) {
             if (kind === 'item/started' && previous)
                 ambiguous.add(item.itemId);
             if (item.status === 'declined') {
-                if (kind !== 'item/completed' || item.completed !== true || !nonStart(item)
-                    || previous?.completed !== false || previous.status !== 'inProgress' || !nonStart(previous)
-                    || ['threadId', 'turnId', 'command', 'cwd'].some(field => item[field] !== previous[field])
-                    || !turns.has(item.turnId) || output.has(item.itemId) || ambiguous.has(item.itemId))
+                if (kind !== 'item/completed' ||
+                    item.completed !== true ||
+                    !nonStart(item) ||
+                    previous?.completed !== false ||
+                    previous.status !== 'inProgress' ||
+                    !nonStart(previous) ||
+                    ['threadId', 'turnId', 'command', 'cwd'].some((field) => item[field] !== previous[field]) ||
+                    !turns.has(item.turnId) ||
+                    output.has(item.itemId) ||
+                    ambiguous.has(item.itemId))
                     fail('declined command lacks matching explicit non-start evidence');
                 else
                     declined.add(item.itemId);
@@ -107,8 +121,9 @@ export function commandReceipts(file, identity) {
             if (msg.method === 'turn/started' || msg.method === 'turn/completed') {
                 const turnId = p.turn?.id ?? p.id;
                 const status = p.turn?.status ?? p.status ?? null;
-                if (typeof turnId !== 'string' || !turnId.trim()
-                    || (msg.method === 'turn/completed' && !['completed', 'interrupted', 'failed'].includes(status)))
+                if (typeof turnId !== 'string' ||
+                    !turnId.trim() ||
+                    (msg.method === 'turn/completed' && !['completed', 'interrupted', 'failed'].includes(status)))
                     fail('terminal turn notification is malformed');
                 if (msg.method === 'turn/started')
                     accounting.startTurn(turnId);
@@ -116,14 +131,25 @@ export function commandReceipts(file, identity) {
             }
             else if (['item/started', 'item/completed'].includes(msg.method) && p.item?.type === 'commandExecution') {
                 const item = p.item;
-                if (typeof item.id !== 'string' || !item.id.trim() || typeof item.command !== 'string'
-                    || typeof item.cwd !== 'string') {
+                if (typeof item.id !== 'string' ||
+                    !item.id.trim() ||
+                    typeof item.command !== 'string' ||
+                    typeof item.cwd !== 'string') {
                     fail('command item notification is malformed');
                     return;
                 }
-                const entry = { itemId: item.id, threadId: p.threadId ?? null, turnId: p.turnId ?? null, processId: item.processId,
-                    command: item.command, cwd: item.cwd, status: item.status, exitCode: item.exitCode,
-                    aggregatedOutput: item.aggregatedOutput ?? null, completed: msg.method === 'item/completed' };
+                const entry = {
+                    itemId: item.id,
+                    threadId: p.threadId ?? null,
+                    turnId: p.turnId ?? null,
+                    processId: item.processId,
+                    command: item.command,
+                    cwd: item.cwd,
+                    status: item.status,
+                    exitCode: item.exitCode,
+                    aggregatedOutput: item.aggregatedOutput ?? null,
+                    completed: msg.method === 'item/completed',
+                };
                 accounting.observe(msg.method, entry);
                 append(msg.method, entry);
             }
@@ -138,8 +164,14 @@ export function commandReceipts(file, identity) {
         },
         snapshot() {
             const items = [...commands.values()];
-            return { file, error, envelopeOnlyFailure: error !== null && envelopeOnly, commands: items, rawTools: rawTools?.snapshot(items) ?? null,
-                pending: items.filter(item => !accounting.terminal(item)).map(item => item.itemId) };
+            return {
+                file,
+                error,
+                envelopeOnlyFailure: error !== null && envelopeOnly,
+                commands: items,
+                rawTools: rawTools?.snapshot(items) ?? null,
+                pending: items.filter((item) => !accounting.terminal(item)).map((item) => item.itemId),
+            };
         },
     };
 }
@@ -150,37 +182,58 @@ export function readStopConfirmation(file, record) {
         const text = readFileSync(file, 'utf8');
         if (!text.endsWith('\n'))
             throw new Error('receipt has an incomplete final row');
-        const rows = text.trimEnd().split('\n').map(JSON.parse);
+        const rows = text
+            .trimEnd()
+            .split('\n')
+            .map(JSON.parse);
         if (!rows.every((row, i) => row.sequence === i + 1))
             throw new Error('receipt sequence is incomplete');
         const launch = rows[0], final = rows.at(-1);
-        if (launch.kind !== 'launch' || launch.format !== 1 || launch.ref !== record.ref
-            || (record.task !== undefined && launch.task !== record.task)
-            || (record.address !== undefined && launch.address !== record.address)
-            || launch.launchId !== record.launchId || final.kind !== 'stop/confirmed'
-            || final.launchId !== record.launchId || final.threadId !== record.threadId)
+        if (launch.kind !== 'launch' ||
+            launch.format !== 1 ||
+            launch.ref !== record.ref ||
+            (record.task !== undefined && launch.task !== record.task) ||
+            (record.address !== undefined && launch.address !== record.address) ||
+            launch.launchId !== record.launchId ||
+            final.kind !== 'stop/confirmed' ||
+            final.launchId !== record.launchId ||
+            final.threadId !== record.threadId)
             throw new Error('receipt launch/thread identity does not match');
-        const requested = rows.filter(row => row.kind === 'stop/requested').at(-1);
-        if (!requested || requested.threadId !== record.threadId || !Number.isFinite(requested.deadlineAt)
-            || rows.slice(rows.indexOf(requested)).filter(row => row.kind === 'app-server/close').length !== 1
-            || !Number.isFinite(Date.parse(requested.at))
-            || final.deadlineAt !== requested.deadlineAt || Date.parse(requested.at) >= requested.deadlineAt
-            || requested.deadlineAt - Date.parse(requested.at) > 10_000
-            || rows.slice(rows.indexOf(requested)).some(row => !Number.isFinite(Date.parse(row.at)) || Date.parse(row.at) < Date.parse(requested.at)
-                || Date.parse(row.at) >= requested.deadlineAt))
+        const requested = rows.filter((row) => row.kind === 'stop/requested').at(-1);
+        if (!requested ||
+            requested.threadId !== record.threadId ||
+            !Number.isFinite(requested.deadlineAt) ||
+            rows.slice(rows.indexOf(requested)).filter((row) => row.kind === 'app-server/close').length !== 1 ||
+            !Number.isFinite(Date.parse(requested.at)) ||
+            final.deadlineAt !== requested.deadlineAt ||
+            Date.parse(requested.at) >= requested.deadlineAt ||
+            requested.deadlineAt - Date.parse(requested.at) > 10_000 ||
+            rows
+                .slice(rows.indexOf(requested))
+                .some((row) => !Number.isFinite(Date.parse(row.at)) ||
+                Date.parse(row.at) < Date.parse(requested.at) ||
+                Date.parse(row.at) >= requested.deadlineAt))
             throw new Error('Stop confirmation is outside its recorded request deadline');
         for (const field of ['holderPid', 'appPid']) {
-            if (!Number.isInteger(record[field]) || record[field] <= 0
-                || launch[field] !== record[field] || final[field] !== record[field])
+            if (!Number.isInteger(record[field]) ||
+                record[field] <= 0 ||
+                launch[field] !== record[field] ||
+                final[field] !== record[field])
                 throw new Error(`receipt ${field} identity does not match`);
         }
-        const accounting = commandAccounting(reason => { throw new Error(reason); });
+        const accounting = commandAccounting((reason) => {
+            throw new Error(reason);
+        });
         const { commands } = accounting, turns = new Set();
         if (!!launch.rawToolReceipts !== !!record.rawToolReceipts)
             throw new Error('raw tool receipt selection does not match the launch');
-        if (rows.some(row => row.kind.startsWith('execution-context/')) && launch.cwd !== record.cwd)
+        if (rows.some((row) => row.kind.startsWith('execution-context/')) && launch.cwd !== record.cwd)
             throw new Error('execution context launch cwd does not match');
-        const rawTools = launch.rawToolReceipts ? rawToolReceipts(() => { }, reason => { throw new Error(reason); }, launch) : null;
+        const rawTools = launch.rawToolReceipts
+            ? rawToolReceipts(() => { }, (reason) => {
+                throw new Error(reason);
+            }, launch)
+            : null;
         let closed = false;
         for (const { sequence, at, kind, ...data } of rows.slice(1, -1)) {
             if (kind === 'turn/started') {
@@ -199,7 +252,10 @@ export function readStopConfirmation(file, record) {
                 accounting.observe(kind, data);
             }
             if (kind === 'item/commandExecution/outputDelta') {
-                if (typeof data.itemId !== 'string' || !data.itemId || typeof data.delta !== 'string' || commands.get(data.itemId)?.completed)
+                if (typeof data.itemId !== 'string' ||
+                    !data.itemId ||
+                    typeof data.delta !== 'string' ||
+                    commands.get(data.itemId)?.completed)
                     throw new Error('command output order is incomplete');
                 accounting.observe(kind, data);
             }
@@ -214,12 +270,16 @@ export function readStopConfirmation(file, record) {
             }
         }
         const items = [...commands.values()];
-        if (rawTools && (rawTools.snapshot(items).pending.length
-            || !isDeepStrictEqual(rawTools.snapshot(items), final.rawTools)))
+        if (rawTools &&
+            (rawTools.snapshot(items).pending.length || !isDeepStrictEqual(rawTools.snapshot(items), final.rawTools)))
             throw new Error('original selected tool receipts are incomplete');
-        if (!closed || turns.size || final.appClose?.code !== 0 || final.appClose?.signal !== null
-            || final.originalToolReceipt !== 'not synthesized' || !isDeepStrictEqual(items, final.commands)
-            || items.some(item => typeof item.itemId !== 'string' || !item.itemId || !accounting.terminal(item)))
+        if (!closed ||
+            turns.size ||
+            final.appClose?.code !== 0 ||
+            final.appClose?.signal !== null ||
+            final.originalToolReceipt !== 'not synthesized' ||
+            !isDeepStrictEqual(items, final.commands) ||
+            items.some((item) => typeof item.itemId !== 'string' || !item.itemId || !accounting.terminal(item)))
             throw new Error('terminal command/output evidence is incomplete');
         return { ok: true, receiptFile: file };
     }

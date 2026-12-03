@@ -2,8 +2,9 @@ import { finalizeManagedServiceLaunch, revokeFailedManagedLaunch } from './servi
 import { renderOrchestratorInstructions } from './prompts/roles.js';
 import { mkdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { hostOf } from './host.js';
+import { hostOf, pipelineSnapshot } from './host.js';
 import { info, ok } from './util.js';
+import { bbObservationFields } from './observed-session.js';
 import { bus, canonicalPath, filesDir, GateError, inboxDir, newTaskIdentity, ORCHESTRATOR, participantOf, participantRecord, slugify, taskExists, upsertParticipant, withTaskLock, } from './store.js';
 import { liftHarness, mcpNote, normalizeLaunchTool, optionRefusal, participantMcp, readBrief, resolveEffort, sayMcp, shortTitle, skillsNote, toolName, withToolVersion, } from './spawn.js';
 import { routeLift, routingLine } from './models.js';
@@ -11,7 +12,7 @@ import { launchProvenance, provenanceLine } from './provenance.js';
 import { ensureWarden } from './warden.js';
 import { withDirLockAsync } from '../dist/fs/lock.js';
 import { ownerOf, registryOf, requireTaskId, sessionRefOf, WORKER } from '../dist/index.js';
-import { assertNativeContextDriver, contextRules, nativeContextMetadata, nativeContextPrompt, prepareNativeContext } from './native-participant-context.js';
+import { assertNativeContextDriver, contextRules, nativeContextMetadata, nativeContextPrompt, prepareNativeContext, } from './native-participant-context.js';
 import { recordVersion, sameRecordVersion } from './service-state.js';
 import { managedCodexResumeDeath, readSession } from './codex-session.js';
 function resumeOwner(host, task, driver, env) {
@@ -20,12 +21,22 @@ function resumeOwner(host, task, driver, env) {
     const owner = participantOf(meta, ORCHESTRATOR);
     const ref = sessionRefOf(owner);
     const threadId = ownerOf(owner);
-    if (meta.status !== 'active' || meta.parent || owner?.harness !== 'codex' || owner?.mode !== 'managed' || !ref || !threadId) {
+    if (meta.status !== 'active' ||
+        meta.parent ||
+        owner?.harness !== 'codex' ||
+        owner?.mode !== 'managed' ||
+        !ref ||
+        !threadId) {
         throw new GateError(`task ${task} has no matching active managed Codex root owner to resume`);
     }
     const record = driver.resumeState(ref, {
-        home, cwd: canonicalPath(host.workspaceRoot()), task, address: ORCHESTRATOR,
-        threadId, launcherPid: owner.metadata?.launcherPid, env,
+        home,
+        cwd: canonicalPath(host.workspaceRoot()),
+        task,
+        address: ORCHESTRATOR,
+        threadId,
+        launcherPid: owner.metadata?.launcherPid,
+        env,
     });
     return { meta, owner, record };
 }
@@ -50,7 +61,12 @@ export async function planLead(rootOrHost, opts = {}) {
     const brief = resumed && !opts.brief
         ? 'Continue the previous assignment and its approval boundaries from this same thread. Read the mailbox and answer pending questions before continuing.'
         : readBrief(opts.brief);
-    const title = resumed?.meta.title ?? opts.title ?? brief.split('\n').map((line) => line.replace(/^#+\s*/, '').trim()).find(Boolean);
+    const title = resumed?.meta.title ??
+        opts.title ??
+        brief
+            .split('\n')
+            .map((line) => line.replace(/^#+\s*/, '').trim())
+            .find(Boolean);
     const slug = resumed?.meta.adapter?.slug ?? slugify(title);
     const task = opts.task ?? newTaskIdentity(slug).id;
     const home = canonicalPath(host.promptobusHome());
@@ -58,13 +74,25 @@ export async function planLead(rootOrHost, opts = {}) {
         throw new GateError(`task ${task} already exists; lead opens a new root and cannot replace its mailbox owner`);
     }
     const root = canonicalPath(host.workspaceRoot());
-    const selectedContext = prepareNativeContext(host, { root, role: ORCHESTRATOR, taskId: task, options: opts, participant: resumed?.owner });
+    const selectedContext = prepareNativeContext(host, {
+        root,
+        role: ORCHESTRATOR,
+        taskId: task,
+        options: opts,
+        participant: resumed?.owner,
+    });
     assertNativeContextDriver(selectedContext, driver);
     const routed = await routeLift(host, {
-        role: WORKER, harness: 'codex', model: opts.model ?? resumed?.owner.metadata?.model,
+        role: WORKER,
+        harness: 'codex',
+        model: opts.model ?? resumed?.owner.metadata?.model,
         effort: opts.effort ?? resumed?.owner.metadata?.effort,
-        strategy: opts.strategy, allowPayg: opts.allowPayg, refresh: opts.refresh,
-        dryRun: opts.dryRun, address: ORCHESTRATOR, adapterFor: opts.adapterFor,
+        strategy: opts.strategy,
+        allowPayg: opts.allowPayg,
+        refresh: opts.refresh,
+        dryRun: opts.dryRun,
+        address: ORCHESTRATOR,
+        adapterFor: opts.adapterFor,
     });
     const model = opts.model ?? resumed?.owner.metadata?.model ?? routed?.model ?? driver.options.defaultModel;
     const effort = resolveEffort(opts.effort ?? resumed?.owner.metadata?.effort ?? routed?.effort, driver);
@@ -73,27 +101,62 @@ export async function planLead(rootOrHost, opts = {}) {
     const addDirs = [...new Set(rules.filter((file) => !file.startsWith(root + path.sep)).map(path.dirname))];
     const mcp = participantMcp(host, { address: ORCHESTRATOR, taskId: task, home }, driver);
     const call = (name) => toolName(driver, 'promptobus', name, host);
-    const prompt = renderOrchestratorInstructions({ rules, brief, bindings: {
-            tools: Object.fromEntries(['promptobus_send', 'promptobus_mailbox', 'promptobus_task'].map(name => [name, call(name)])),
+    const prompt = renderOrchestratorInstructions({
+        rules,
+        brief,
+        bindings: {
+            tools: Object.fromEntries(['promptobus_send', 'promptobus_mailbox', 'promptobus_task'].map((name) => [name, call(name)])),
             preamble: driver.phrases.rootPreamble({ task, root }),
-            delivery: 'The holder and warden deliver postcards when mail arrives;',
+            delivery: 'The holder and warden deliver postcards for actionable owner mail. Readable progress-only status does not start a turn;',
             operationalRules: driver.phrases.promptRulesFor(ORCHESTRATOR),
-        } }) + nativeContextPrompt(selectedContext);
+        },
+    }) + nativeContextPrompt(selectedContext);
     const name = resumed ? sessionRefOf(resumed.owner) : `Orchestrator: ${shortTitle(title) || slug} (${task})`;
     const launch = driver.prepare({
-        ref: name, role: ORCHESTRATOR, task, address: ORCHESTRATOR, root, cwd: root,
-        mcp: mcp.descriptor, prompt, model, effort, permissionMode, addDirs, env, selectedContext,
+        ref: name,
+        role: ORCHESTRATOR,
+        task,
+        address: ORCHESTRATOR,
+        root,
+        cwd: root,
+        mcp: mcp.descriptor,
+        prompt,
+        model,
+        effort,
+        permissionMode,
+        addDirs,
+        env,
+        selectedContext,
         skillsRoot: selectedContext ? null : root,
-        readFiles: selectedContext ? [...rules, ...selectedContext.resources.map(resource => resource.path)] : undefined,
-        readSkillDirs: selectedContext ? selectedContext.skills.map(skill => skill.root) : undefined,
+        readFiles: selectedContext ? [...rules, ...selectedContext.resources.map((resource) => resource.path)] : undefined,
+        readSkillDirs: selectedContext ? selectedContext.skills.map((skill) => skill.root) : undefined,
     });
     launch.retainFailedSession = true;
     if (resumed)
         launch.resumeThreadId = resumed.record.threadId;
     return {
-        host, home, root, task, resume: resumed, address: ORCHESTRATOR, title, slug, brief, selectedContext,
-        driver, model, effort, permissionMode, rules, env, commonEnv, name, launch, prompt,
-        mcpNote: mcpNote(mcp, 'orchestrator'), routing: routed?.metadata ?? null,
+        host,
+        home,
+        root,
+        task,
+        resume: resumed,
+        address: ORCHESTRATOR,
+        title,
+        slug,
+        brief,
+        selectedContext,
+        driver,
+        model,
+        effort,
+        permissionMode,
+        rules,
+        env,
+        commonEnv,
+        name,
+        launch,
+        prompt,
+        mcpNote: mcpNote(mcp, 'orchestrator'),
+        routing: routed?.metadata ?? null,
     };
 }
 export async function lead(rootOrHost, opts = {}) {
@@ -132,21 +195,37 @@ async function startLead(plan, tool, provenance) {
             const version = recordVersion(plan.launch.sessionRecord);
             const { owner, record } = resumeOwner(plan.host, plan.task, plan.driver, plan.env);
             const death = managedCodexResumeDeath(plan.name, record, plan.env);
-            if (!record.launchId || !record.codexHome || !record.threadId || !sameRecordVersion(version)
-                || owner.metadata.sessionRecord !== version.file || owner.metadata.nativeLaunchId !== record.launchId) {
+            if (!record.launchId ||
+                !record.codexHome ||
+                !record.threadId ||
+                !sameRecordVersion(version) ||
+                owner.metadata.sessionRecord !== version.file ||
+                owner.metadata.nativeLaunchId !== record.launchId) {
                 throw new GateError('Managed Codex resume changed its previous record or current owner pointer');
             }
             plan.launch.managedResume = {
-                version, ref: plan.name, home: plan.home, task: plan.task,
-                address: ORCHESTRATOR, nativeId: record.threadId, nativeStore: realpathSync(record.codexHome),
+                version,
+                ref: plan.name,
+                home: plan.home,
+                task: plan.task,
+                address: ORCHESTRATOR,
+                nativeId: record.threadId,
+                nativeStore: realpathSync(record.codexHome),
                 cwd: canonicalPath(record.cwd),
-                previousLaunchId: record.launchId, previous: record.nativeAdmission ?? null,
+                previousLaunchId: record.launchId,
+                previous: record.nativeAdmission ?? null,
                 death,
-                launcherPid: process.pid, previousLauncherPid: owner.metadata.launcherPid ?? null,
+                launcherPid: process.pid,
+                previousLauncherPid: owner.metadata.launcherPid ?? null,
             };
             upsertParticipant(plan.home, plan.task, {
-                ...owner, metadata: { ...owner.metadata, sessionRecord: version.file,
-                    nativeLaunchId: record.launchId, launcherPid: process.pid },
+                ...owner,
+                metadata: {
+                    ...owner.metadata,
+                    sessionRecord: version.file,
+                    nativeLaunchId: record.launchId,
+                    launcherPid: process.pid,
+                },
             });
         });
     }
@@ -166,11 +245,15 @@ async function startLead(plan, tool, provenance) {
                 const owner = participantOf(current, ORCHESTRATOR);
                 if (current.status === 'active' && owner?.metadata?.launcherPid === process.pid) {
                     const resume = plan.launch.managedResume;
-                    if (!resume || owner.harness !== 'codex' || owner.mode !== 'managed' || owner.sessionRef !== plan.name
-                        || owner.metadata.owner !== resume.nativeId || owner.metadata.sessionId !== resume.nativeId
-                        || owner.metadata.sessionRecord !== resume.version.file
-                        || (owner.metadata.nativeLaunchId !== resume.previousLaunchId
-                            && (!plan.launch.service || owner.metadata.nativeLaunchId !== plan.launch.service.launchId))) {
+                    if (!resume ||
+                        owner.harness !== 'codex' ||
+                        owner.mode !== 'managed' ||
+                        owner.sessionRef !== plan.name ||
+                        owner.metadata.owner !== resume.nativeId ||
+                        owner.metadata.sessionId !== resume.nativeId ||
+                        owner.metadata.sessionRecord !== resume.version.file ||
+                        (owner.metadata.nativeLaunchId !== resume.previousLaunchId &&
+                            (!plan.launch.service || owner.metadata.nativeLaunchId !== plan.launch.service.launchId))) {
                         throw new GateError(`task ${plan.task} changed its owner before resume reservation cleanup`);
                     }
                     const metadata = { ...owner.metadata };
@@ -183,59 +266,97 @@ async function startLead(plan, tool, provenance) {
     let spawned;
     try {
         plan.env = (await finalizeManagedServiceLaunch(plan.host, {
-            ...plan, ref: plan.name, cwd: plan.root, deferTaskBinding: true,
+            ...plan,
+            ref: plan.name,
+            cwd: plan.root,
+            deferTaskBinding: true,
         })).env;
-        spawned = await plan.driver.spawn(plan.launch, {
-            tool: tool, host: plan.host, home: plan.home, task: plan.task, address: ORCHESTRATOR,
-            cwd: plan.root, env: plan.env, ref: plan.name, role: ORCHESTRATOR,
+        spawned = await plan.driver
+            .spawn(plan.launch, {
+            tool: tool,
+            host: plan.host,
+            home: plan.home,
+            task: plan.task,
+            address: ORCHESTRATOR,
+            cwd: plan.root,
+            env: plan.env,
+            ref: plan.name,
+            role: ORCHESTRATOR,
             launchFailNote: ` A bound root keeps its thread history; recover with lead --resume --task ${plan.task}.`,
             persist: (id, state, full) => {
                 if (state === 'dead' || !full)
                     return;
                 const version = recordVersion(plan.launch.sessionRecord);
                 const record = readSession(plan.name, plan.env);
-                if (!record || record.launchId !== plan.launch.service.launchId || record.threadId !== full
-                    || record.ref !== plan.name || record.home !== plan.home || record.task !== plan.task || record.address !== ORCHESTRATOR
-                    || !sameRecordVersion(version)) {
+                if (!record ||
+                    record.launchId !== plan.launch.service.launchId ||
+                    record.threadId !== full ||
+                    record.ref !== plan.name ||
+                    record.home !== plan.home ||
+                    record.task !== plan.task ||
+                    record.address !== ORCHESTRATOR ||
+                    !sameRecordVersion(version)) {
                     throw new GateError(`task ${plan.task} changed native launch before owner publication`);
                 }
                 const owner = participantRecord(ORCHESTRATOR, {
                     ...nativeContextMetadata(plan.selectedContext),
-                    owner: full, sessionId: full, session: id, sessionRef: plan.name,
-                    sessionRecord: plan.launch.sessionRecord, nativeLaunchId: record.launchId,
-                    harness: 'codex', mode: 'managed', name: plan.name,
-                    model: plan.model, ...(plan.effort ? { effort: plan.effort } : {}),
-                    mechanismPath: provenance.mechanismPath, mechanismVersion: plan.host.version,
-                    packagePath: provenance.packagePath, packageVersion: provenance.packageVersion,
-                    hostVersion: provenance.hostVersion, binaryPath: tool.bin, binaryVersion: tool.version,
+                    owner: full,
+                    sessionId: full,
+                    session: id,
+                    sessionRef: plan.name,
+                    sessionRecord: plan.launch.sessionRecord,
+                    nativeLaunchId: record.launchId,
+                    harness: 'codex',
+                    mode: 'managed',
+                    name: plan.name,
+                    model: plan.model,
+                    ...(plan.effort ? { effort: plan.effort } : {}),
+                    mechanismPath: provenance.mechanismPath,
+                    mechanismVersion: plan.host.version,
+                    packagePath: provenance.packagePath,
+                    packageVersion: provenance.packageVersion,
+                    hostVersion: provenance.hostVersion,
+                    binaryPath: tool.bin,
+                    binaryVersion: tool.version,
                     capabilities: plan.driver.capabilities,
                 }, registryOf(plan.host));
                 if (plan.resume) {
                     withTaskLock(plan.home, plan.task, () => {
                         const current = bus(plan.home, { cli: plan.host.version }).readTask(plan.task);
                         const former = participantOf(current, ORCHESTRATOR);
-                        if (current.status !== 'active' || former?.mode !== 'managed' || former?.harness !== 'codex'
-                            || ownerOf(former) !== full || sessionRefOf(former) !== plan.name
-                            || former.metadata.sessionRecord !== plan.launch.sessionRecord
-                            || former.metadata.nativeLaunchId !== plan.launch.managedResume?.previousLaunchId
-                            || former.metadata.launcherPid !== plan.launch.managedResume?.launcherPid
-                            || former.metadata.launcherPid !== process.pid || !sameRecordVersion(version)) {
+                        if (current.status !== 'active' ||
+                            former?.mode !== 'managed' ||
+                            former?.harness !== 'codex' ||
+                            ownerOf(former) !== full ||
+                            sessionRefOf(former) !== plan.name ||
+                            former.metadata.sessionRecord !== plan.launch.sessionRecord ||
+                            former.metadata.nativeLaunchId !== plan.launch.managedResume?.previousLaunchId ||
+                            former.metadata.launcherPid !== plan.launch.managedResume?.launcherPid ||
+                            former.metadata.launcherPid !== process.pid ||
+                            !sameRecordVersion(version)) {
                             throw new GateError(`task ${plan.task} changed owner while resuming; no new model turn started`);
                         }
-                        upsertParticipant(plan.home, plan.task, { ...owner, metadata: { ...owner.metadata, launcherPid: former.metadata.launcherPid } });
+                        upsertParticipant(plan.home, plan.task, {
+                            ...owner,
+                            metadata: { ...owner.metadata, launcherPid: former.metadata.launcherPid },
+                        });
                     });
                 }
                 else {
                     if (!sameRecordVersion(version))
                         throw new GateError(`task ${plan.task} changed native record before creation`);
                     bus(plan.home, { cli: plan.host.version }).createTask({
-                        id: plan.task, title: plan.title, adapter: { slug: plan.slug }, owner,
+                        id: plan.task,
+                        title: plan.title,
+                        adapter: { ...pipelineSnapshot(plan.host), slug: plan.slug, ...bbObservationFields() },
+                        owner,
                     });
                 }
                 mkdirSync(inboxDir(plan.home, plan.task, ORCHESTRATOR), { recursive: true });
                 mkdirSync(filesDir(plan.home, plan.task), { recursive: true });
             },
-        }).catch(error => revokeFailedManagedLaunch(plan.launch, error));
+        })
+            .catch((error) => revokeFailedManagedLaunch(plan.launch, error));
     }
     catch (error) {
         return revokeFailedManagedLaunch(plan.launch, error, clearResumeLauncher);

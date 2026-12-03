@@ -93,6 +93,7 @@ export interface McpDescriptor {
     task: string;
     home: string;
     servers: Record<string, unknown>;
+    isolateProject?: boolean;
 }
 /** A driver deny rule: plain harness ids, or structured MCP rules kept until prepare. */
 export type DriverDenyTool = string | HostMcpTool;
@@ -440,7 +441,7 @@ export interface Registry {
     readonly drivers: Readonly<Record<string, Driver>>;
     readonly fallback: string | null;
 }
-export declare function createRegistry({ drivers, fallback }: {
+export declare function createRegistry({ drivers, fallback, }: {
     drivers: Record<string, Driver>;
     fallback?: string | null;
 }): Registry;
@@ -484,7 +485,7 @@ export declare function stopParticipant(participant: ParticipantV1, registry: Re
     deferSelf?: boolean;
 }): Promise<StopResult>;
 /** Driver fields in the participant record: harness, mode and the capabilities snapshot. */
-export declare function participantDriverFields(driver: Driver, { mode, ref }: {
+export declare function participantDriverFields(driver: Driver, { mode, ref, }: {
     mode: ParticipantMode;
     ref: string;
 }): {

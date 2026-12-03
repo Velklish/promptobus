@@ -5,14 +5,13 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { stampAtMs } from './cache.js';
-import { readKeychainSecret, requestJson, spawnAndCapture, verdict, } from './adapter-common.js';
+import { readKeychainSecret, requestJson, spawnAndCapture, verdict } from './adapter-common.js';
 /** Subcommands, as they were measured. `status` exits 0 in both the logged-in and the logged-out
  * case, so the exit code is not the auth answer — the text is. */
 const STATUS_ARGS = ['status'];
 const MODELS_ARGS = ['models'];
 /** ANSI colour. `models` wraps every id and display name in escapes and `status` colours its tick;
  * a parse that did not strip these would see no line it recognises. */
-// eslint-disable-next-line no-control-regex
 const ANSI = /\x1B\[[0-9;]*[A-Za-z]/g;
 /** The logged-in line, and the trap under it: "not logged in" CONTAINS "logged in", so a single
  * positive pattern reads a logged-out binary as authenticated. The negative wins. */
@@ -48,7 +47,7 @@ const AUTO_TIER = 2;
 /** The cycle boundaries arrive as epoch milliseconds IN A STRING, which is how Connect carries a
  * 64-bit integer. The UNIT is this adapter's fact; the range check is shared. */
 function epochMs(value) {
-    const ms = typeof value === 'number' ? value : (/^\d{1,15}$/.test(String(value ?? '')) ? Number(value) : NaN);
+    const ms = typeof value === 'number' ? value : /^\d{1,15}$/.test(String(value ?? '')) ? Number(value) : NaN;
     return Number.isFinite(ms) && ms > 0 ? ms : null;
 }
 /** A percentage the snapshot will take, or `null`. Capped at 100 rather than dropped above it:
@@ -64,7 +63,9 @@ function percentOf(value) {
 // [guides/model-routing.md#autopoolmodels--the-inventory-ids-the-auto-pool-covers](../../docs/guides/model-routing.md#autopoolmodels--the-inventory-ids-the-auto-pool-covers)
 export function autoPoolModels(inventory, bucket, tiered) {
     const names = Array.isArray(bucket)
-        ? [...new Set(bucket.filter((b) => typeof b === 'string' && b.trim()).map((b) => b.trim()))]
+        ? [
+            ...new Set(bucket.filter((b) => typeof b === 'string' && b.trim()).map((b) => b.trim())),
+        ]
         : [];
     const billed = tiered instanceof Set ? tiered : new Set(Array.isArray(tiered) ? tiered : []);
     if (!names.length && !billed.size)
@@ -124,7 +125,12 @@ export function periodWindows(usage, inventory, events, autoModels = autoPoolMod
         // The `api` pool carries no list: it is the complement, and ADR-005 refuses
         // one there rather than letting a second, quieter claim ride along.
         out.push({
-            id: API_WINDOW, kind: 'monthly', lengthSec, usedPercent: apiPercent, resetAt, scope: { pool: 'api' },
+            id: API_WINDOW,
+            kind: 'monthly',
+            lengthSec,
+            usedPercent: apiPercent,
+            resetAt,
+            scope: { pool: 'api' },
         });
     }
     return out;
@@ -144,8 +150,10 @@ export function derivedTier(usage) {
 export function sanitizeMessage(text) {
     if (typeof text !== 'string')
         return null;
-    // eslint-disable-next-line no-control-regex
-    const clean = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const clean = text
+        .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
     if (!clean || clean.includes('@'))
         return null;
     return clean.length > 120 ? `${clean.slice(0, 119)}…` : clean;
@@ -161,9 +169,7 @@ export function nudgeNote(policy) {
     const threshold = nudge?.threshold;
     if (!nudge || typeof threshold !== 'number' || !Number.isFinite(threshold))
         return null;
-    const target = typeof nudge.targetModel === 'string' && MODEL_ID.test(nudge.targetModel.trim())
-        ? nudge.targetModel.trim()
-        : null;
+    const target = typeof nudge.targetModel === 'string' && MODEL_ID.test(nudge.targetModel.trim()) ? nudge.targetModel.trim() : null;
     const where = target ? ` and points at ${target}` : '';
     return `Cursor warns that the api pool is past ${threshold} %${where}`;
 }
@@ -227,7 +233,10 @@ async function liveBackendUrl() {
  * verdicts; the token appears in one header only, and the response text is parsed and dropped. */
 async function livePostJson(url, { token, timeoutMs }) {
     return requestJson(url, {
-        method: 'POST', headers: connectHeaders(token), body: '{}', timeoutMs,
+        method: 'POST',
+        headers: connectHeaders(token),
+        body: '{}',
+        timeoutMs,
     });
 }
 /** The three headers Connect wants, and no fourth. Exported so the shape can be checked without a
@@ -289,9 +298,7 @@ async function probe({ toolBin: found, timeoutMs }, deps) {
     }
     // The version the host read while resolving; nothing is asked for it. Absent means the field is
     // left out, which is what the contract says about a version the probe did not read.
-    const version = typeof found.version === 'string' && found.version.trim()
-        ? found.version.trim()
-        : null;
+    const version = typeof found.version === 'string' && found.version.trim() ? found.version.trim() : null;
     const carry = version ? { version } : {};
     const status = await runOut(found.bin, STATUS_ARGS, left());
     if (!status.ok)
@@ -318,12 +325,16 @@ async function probe({ toolBin: found, timeoutMs }, deps) {
     // from the dashboard's own call, the account half of this probe (ADR-005).
     const inventory = { models };
     return limitVerdict({
-        deadline, timeoutMs, deps, carry: { ...carry, ...inventory }, inventory: models.map((m) => m.model),
+        deadline,
+        timeoutMs,
+        deps,
+        carry: { ...carry, ...inventory },
+        inventory: models.map((m) => m.model),
     });
 }
 /** The second half of the probe: the billing cycle, the two pools, the tier. `inventory` is the ids
  * the binary just printed — the `auto` pool's scope is drawn from it. */
-async function limitVerdict({ deadline, timeoutMs, deps, carry, inventory }) {
+async function limitVerdict({ deadline, timeoutMs, deps, carry, inventory, }) {
     const left = () => deadline - Date.now();
     const listed = `${inventory.length} models listed`;
     const unknown = (what) => verdict('unknown', 'quota_unknown', `authenticated; ${listed}; ${what}, so the remaining limit stays unknown`, carry);
@@ -383,7 +394,7 @@ async function limitVerdict({ deadline, timeoutMs, deps, carry, inventory }) {
     }
     // The HARNESS is exhausted only when BOTH pools were read and both are spent: one spent pool
     // leaves the other running, and a list of one window is no evidence about the one missing.
-    const spentPool = (id) => windows.find((w) => w.id === id)?.usedPercent >= 100;
+    const spentPool = (id) => (windows.find((w) => w.id === id)?.usedPercent ?? 0) >= 100;
     const bothRead = windows.length === 2;
     const spent = bothRead && spentPool(AUTO_WINDOW) && spentPool(API_WINDOW);
     const count = `${windows.length} limit window${windows.length === 1 ? '' : 's'}`;
@@ -392,7 +403,11 @@ async function limitVerdict({ deadline, timeoutMs, deps, carry, inventory }) {
         // reads as a contradiction.
         const said = sanitizeMessage(usage.doc.displayMessage);
         const tail = [count, ...(note ? [note] : []), ...(said ? [`the harness says: ${said}`] : [])].join('; ');
-        return verdict('exhausted', 'subscription_exhausted', `both usage pools are spent; ${tail}`, { ...withPoolModels, windows, resetAt: windows[0].resetAt ?? null });
+        return verdict('exhausted', 'subscription_exhausted', `both usage pools are spent; ${tail}`, {
+            ...withPoolModels,
+            windows,
+            resetAt: windows[0].resetAt ?? null,
+        });
     }
     const tail = [count, ...(note ? [note] : [])].join('; ');
     return verdict('available', null, `authenticated; ${listed}; ${tail}`, { ...withPoolModels, windows });

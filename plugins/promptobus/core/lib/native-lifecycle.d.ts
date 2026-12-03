@@ -31,7 +31,7 @@ export declare function withNativeStopLocks<T>(record: NativeRecord, fn: () => T
     deadlineAt?: number;
 }): T;
 export declare function abandonmentAllowsClose(participant: ParticipantV1 | null | undefined, sessionDead: boolean): boolean;
-export declare function requireNativeTerminal(home: string | undefined, meta: Pick<TaskV1, 'id' | 'parent'>, participant: ParticipantV1, env?: NodeJS.ProcessEnv, { taskLocked, onVerified, lockWaitMs }?: {
+export declare function requireNativeTerminal(home: string | undefined, meta: Pick<TaskV1, 'id' | 'parent'>, participant: ParticipantV1, env?: NodeJS.ProcessEnv, { taskLocked, onVerified, lockWaitMs, }?: {
     taskLocked?: boolean;
     onVerified?: () => void;
     lockWaitMs?: number;
@@ -56,5 +56,6 @@ export declare function reserveNativeParticipant(home: string, task: string, par
 };
 export declare function persistNativeParticipant(home: string, task: string, reserved: ParticipantV1, metadata: Record<string, unknown>): TaskV1;
 export declare function persistLegacyParticipant(home: string, task: string, participant: ParticipantV1): TaskV1;
+export declare function persistReviewerSession(home: string, task: string, reserved: ParticipantV1, session: string | null | undefined, dead: boolean, sessionId?: string | null): TaskV1;
 export declare function releaseNativeReservation(home: string, task: string, reserved: ParticipantV1): TaskV1 | undefined;
 export {};

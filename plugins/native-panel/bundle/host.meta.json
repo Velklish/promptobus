@@ -1,12 +1,12 @@
 {
   "sdkMajor": 0,
-  "sdkVersion": "0.6.157",
+  "sdkVersion": "0.6.216",
   "artifactFormatVersion": 1,
   "pluginId": "promptobus-native-panel",
-  "pluginVersion": "0.2.2",
+  "pluginVersion": "0.2.3",
   "builtWith": {
-    "bbVersion": "0.50.1",
-    "pluginSdkVersion": "0.6.157"
+    "bbVersion": "0.51.0",
+    "pluginSdkVersion": "0.6.216"
   },
-  "artifactDigest": "ca0d4b698d0bfdd9f9dd4baa67b3b98ffe3aac01baa017d313dbb3b9b1fb0580"
+  "artifactDigest": "5f2212c7dbe9808f05347f338f3fd54a2dfd319d353d6ee70fde7524fce09f0f"
 }

@@ -12,6 +12,7 @@ export interface ManagedServiceLaunch {
     credentialFile: string;
     beforeStart(record: string): Promise<void>;
     realize(nativeId: string): Promise<void>;
+    mcpReady(nativeId: string): boolean;
     revoke(): Promise<void>;
 }
 interface ServiceLaunchPlan extends LibLaunchPlan {
@@ -58,6 +59,7 @@ interface ManagedHookContext {
     deferTaskBinding: boolean;
 }
 export declare function readManagedServiceHookContext(host: PromptobusHost, file: string, options?: ServiceCallOptions): ManagedHookContext;
+export declare function revokeRefusedOpenCodeGrant(host: PromptobusHost, file: string, expected: Pick<ManagedHookContext, 'home' | 'task' | 'address' | 'ref' | 'launchId' | 'record'>, options: ServiceCallOptions): Promise<void>;
 /** Read only the exact staged launch capability; this helper never starts the service. */
 export declare function managedServiceHeaders(host: PromptobusHost, file: string, options?: ServiceCallOptions): {
     Authorization: string;

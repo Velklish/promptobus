@@ -21,8 +21,37 @@ export interface ParticipantSlots {
 }
 /** The adapter's answer per participant record of the task; without it each record is its own slot. */
 export type MailboxesOf = (participant: ParticipantV1) => ParticipantSlots;
+type UnreadKey = [task: string, participant: string, message: string];
 /** Which fallback put `channel` at `self-wake`; prognosis per state in [guides/hooks-and-trust.md#the-warden-state-machine-what-is-here-and-what-is-not](../docs/guides/hooks-and-trust.md#the-warden-state-machine-what-is-here-and-what-is-not) */
 export type SelfWakeState = 'starting' | 'taken' | 'refused';
+/** Health mark of one address. Fields are appended by the round, and read by it and by `promptobus status`. */
+interface HealthMark {
+    unread?: number;
+    actionableUnread?: number;
+    actionableSince?: string | null;
+    since?: string | null;
+    knockedAt?: string | null;
+    triedAt?: string | null;
+    deliveredAt?: string | null;
+    knocks?: number;
+    coalesced?: number;
+    knockedTo?: string | null;
+    coveredUnread?: UnreadKey[];
+    observedUnread?: UnreadKey[];
+    knockedFirst?: string | null;
+    escalatedAt?: string | null;
+    channel?: string | null;
+    knockError?: string | null;
+    selfWake?: SelfWakeState | null;
+    selfWakeChannel?: string | null;
+    wake?: string | null;
+    wakeSession?: string | null;
+    unreadableRefs?: string[];
+    hold?: NamedReset;
+    asking?: string;
+    [key: string]: unknown;
+}
+export declare function participantHealth(health: Record<string, unknown>, participant: ParticipantV1 | null | undefined): HealthMark;
 export declare function justSpawned(participant: ParticipantV1 | null | undefined, now?: number): boolean;
 export declare function lastActivation(home: string, task: string, participant: ParticipantV1 | null | undefined): number | null;
 /** The named reset that holds the address's knocks at `now`, or null: the harness refused the turn
@@ -93,3 +122,4 @@ export declare function reportResets(home: string, task: string, fresh: StalledP
     now?: number;
     mailboxes?: MailboxesOf | null;
 }): Promise<string[]>;
+export {};

@@ -2,7 +2,7 @@ import type { ProcessIdentity, RecordVersion } from './service-state.js';
 import { CLAUDE_SKILLS_REL, REPORTER_DENY, readClaudeStartupSession } from './driver-claude.js';
 import { CURSOR_SKILLS_REL } from './driver-cursor.js';
 import { CODEX, CODEX_SKILLS_REL, codexDriver } from './driver-codex.js';
-import type { LibDriver, LibLaunchPlan, LibMcpServer } from './driver-runtime.js';
+import type { LibDriver, LibLaunchPlan, LibMcpServer, LibToolBin } from './driver-runtime.js';
 import type { ActivationTarget, ActivateResult, ParticipantV1, PromptobusHost, StalledParticipant } from '../dist/index.js';
 interface IdentityScope {
     home: string;
@@ -20,6 +20,9 @@ interface IdentityCandidate {
  * or the task owner. A non-empty unknown name is not saved by it: it refuses. */
 export declare const REGISTRY: import("./driver-runtime.js").LibRegistry;
 export { REPORTER_DENY, readClaudeStartupSession };
+export { CURSOR_TMUX_SERVER, readTmuxSessionsAsync, freshPersistCommand, workspaceHash } from './cursor-persist.js';
+export declare function reviewMcpLaunchRefusal(driver: LibDriver, tool: LibToolBin, plan: LibLaunchPlan | undefined, env: NodeJS.ProcessEnv): string | null;
+export declare function reviewMcpReuseRefusal(driver: LibDriver, plan: LibLaunchPlan): string | null;
 export declare function replaceManagedMcpServers(driver: LibDriver, launch: LibLaunchPlan, servers: Record<string, LibMcpServer>): void;
 export interface ManagedNativeStart {
     harness: 'claude' | 'cursor' | 'codex' | 'opencode';
@@ -96,8 +99,6 @@ export declare function driverByHarness(harness: typeof CODEX): typeof codexDriv
 export declare function driverByHarness(harness: string | null | undefined): LibDriver;
 /** Harnesses eligible to route a lift for the role — approver omits harnesses without `approverLift`. */
 export declare function eligibleHarnessesForRole(host: Pick<PromptobusHost, 'declaredTools'>, role: string): string[];
-/** @deprecated use eligibleHarnessesForRole — name kept for callers that mean the eligible set */
-export declare const declaredHarnessesForRole: typeof eligibleHarnessesForRole;
 /** Refusal when a declared harness cannot lift the role — explicit `--harness` and routing diagnostics. */
 export declare function roleHarnessRefusal(driver: LibDriver, role: string): string | null;
 /** Forget cached session lists on every driver, after a lift or a stop: the next reader

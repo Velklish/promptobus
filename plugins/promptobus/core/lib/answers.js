@@ -1,4 +1,4 @@
-import { addrDir, historyHeaders, lastSentAt, lastTurnAt, ORCHESTRATOR, outboundMessages, startedOf, } from './store.js';
+import { addrDir, historyHeaders, lastSentAt, lastTurnAt, ORCHESTRATOR, outboundMessages, startedOf } from './store.js';
 // Which message types ask their recipient for an answer.
 // [04-protocol.md § Message types](../docs/reference/04-protocol.md)
 export const ANSWER_EXPECTED = Object.freeze(['task', 'question', 'review', 'result']);
@@ -15,11 +15,11 @@ export function unansweredUserQuestions(home, task) {
     const orchestrator = addrDir(ORCHESTRATOR);
     const lastAnswer = outboundMessages(home, task, orchestrator)
         .filter((m) => m.type === 'answer' && m.recipients.includes(user))
-        .sort((a, b) => sentBefore(a, b) ? -1 : 1).at(-1);
+        .sort((a, b) => (sentBefore(a, b) ? -1 : 1))
+        .at(-1);
     return outboundMessages(home, task, user)
-        .filter((m) => m.type === 'question' && m.recipients.includes(orchestrator)
-        && (!lastAnswer || sentBefore(lastAnswer, m)))
-        .sort((a, b) => sentBefore(a, b) ? -1 : 1);
+        .filter((m) => m.type === 'question' && m.recipients.includes(orchestrator) && (!lastAnswer || sentBefore(lastAnswer, m)))
+        .sort((a, b) => (sentBefore(a, b) ? -1 : 1));
 }
 // Newest of the given stamps, as it was written; unparsable ones are not stamps.
 function newest(values) {

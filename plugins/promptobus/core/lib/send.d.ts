@@ -2,7 +2,7 @@ interface CommandContext {
     env?: NodeJS.ProcessEnv;
     cwd?: string;
 }
-export declare function send(rootOrHost: unknown, { task, to, type, body, file, artifact }?: {
+export declare function send(rootOrHost: unknown, { task, to, type, body, file, artifact, }?: {
     task?: string | null;
     to?: string;
     type?: string;
@@ -18,7 +18,7 @@ export declare function humanTerminalIdentity(rootOrHost: unknown, task: string,
     session: string | null;
     why: string | null;
 };
-export declare function ask(rootOrHost: unknown, { task, to, body, answers }?: {
+export declare function ask(rootOrHost: unknown, { task, to, body, answers, }?: {
     task?: string;
     to?: string;
     body?: string;

@@ -17,10 +17,15 @@ export function singleCodeToolCall(input) {
         return null;
     const text = match[2];
     let i = 0;
-    const ws = () => { while (/\s/.test(text[i] ?? '') && i < text.length)
-        i++; };
-    const take = (char) => { ws(); if (text[i++] !== char)
-        throw new Error('Expected literal delimiter'); };
+    const ws = () => {
+        while (/\s/.test(text[i] ?? '') && i < text.length)
+            i++;
+    };
+    const take = (char) => {
+        ws();
+        if (text[i++] !== char)
+            throw new Error('Expected literal delimiter');
+    };
     const value = () => {
         ws();
         const token = /"(?:[^"\\\u0000-\u001f]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/y;
@@ -84,25 +89,37 @@ export function toolResultOutcome(output, legacy = false) {
         try {
             const value = JSON.parse(text);
             structured = true;
-            if (isRecord(value) && typeof value.output === 'string'
-                && (Object.hasOwn(value, 'exit_code') || Object.hasOwn(value, 'session_id')))
+            if (isRecord(value) &&
+                typeof value.output === 'string' &&
+                (Object.hasOwn(value, 'exit_code') || Object.hasOwn(value, 'session_id')))
                 results.push(value);
         }
-        catch { /* The public wrapper header is text, not a serialized exec result. */ }
+        catch {
+            /* The public wrapper header is text, not a serialized exec result. */
+        }
     }
     if (!structured && legacy && typeof output === 'string') {
         const parts = output.split(/\n(?:Final output|Output):[^\S\n]*\n/);
         const header = parts.length > 1 ? parts[0] : '';
-        const ids = [...header.matchAll(/^Process running with session ID\s+(\d+)\s*$/gmi)];
+        const ids = [...header.matchAll(/^Process running with session ID\s+(\d+)\s*$/gim)];
         const exits = [...header.matchAll(/^Process exited with code\s+(-?\d+)\s*$/gm)];
         if (ids.length + exits.length === 1) {
             const exit = exits.length ? Number(exits[0][1]) : null;
-            return { terminal: typeof exit === 'number' && Number.isSafeInteger(exit) && exit >= 0, exitCode: typeof exit === 'number' && Number.isSafeInteger(exit) && exit >= 0 ? exit : null,
-                running: ids.length === 1, sessionId: ids[0]?.[1] ?? null };
+            return {
+                terminal: typeof exit === 'number' && Number.isSafeInteger(exit) && exit >= 0,
+                exitCode: typeof exit === 'number' && Number.isSafeInteger(exit) && exit >= 0 ? exit : null,
+                running: ids.length === 1,
+                sessionId: ids[0]?.[1] ?? null,
+            };
         }
     }
     if (results.length !== 1)
-        return { terminal: false, exitCode: null, running: false, unresolved: 'Expected exactly one actual serialized exec result' };
+        return {
+            terminal: false,
+            exitCode: null,
+            running: false,
+            unresolved: 'Expected exactly one actual serialized exec result',
+        };
     const value = results[0];
     const sessionId = value.session_id, exitCode = value.exit_code;
     if (sessionId != null && (typeof sessionId !== 'number' || !Number.isSafeInteger(sessionId) || sessionId <= 0))
@@ -110,9 +127,18 @@ export function toolResultOutcome(output, legacy = false) {
     const running = typeof sessionId === 'number' && Number.isSafeInteger(sessionId) && sessionId > 0;
     const knownExit = typeof exitCode === 'number' && Number.isSafeInteger(exitCode) && exitCode >= 0;
     if (running && exitCode != null)
-        return { terminal: false, exitCode: null, running: false, unresolved: 'Conflicting actual session and exit outcome' };
-    return { terminal: knownExit && !running, exitCode: knownExit && !running ? exitCode : null,
-        running, sessionId: running ? String(sessionId) : null };
+        return {
+            terminal: false,
+            exitCode: null,
+            running: false,
+            unresolved: 'Conflicting actual session and exit outcome',
+        };
+    return {
+        terminal: knownExit && !running,
+        exitCode: knownExit && !running ? exitCode : null,
+        running,
+        sessionId: running ? String(sessionId) : null,
+    };
 }
 export function rawToolReceipts(append, fail, identity = {}) {
     const calls = new Map(), sessions = new Map();
@@ -128,10 +154,16 @@ export function rawToolReceipts(append, fail, identity = {}) {
             if (invalidated)
                 return;
             if (kind === 'thread/accepted') {
-                if (context || typeof identity.launchId !== 'string' || !identity.launchId
-                    || data.launchId !== identity.launchId || data.cwd !== identity.cwd
-                    || typeof data.cwd !== 'string' || !path.isAbsolute(data.cwd)
-                    || typeof data.threadId !== 'string' || !data.threadId || data.profile !== 'fixed-single-local') {
+                if (context ||
+                    typeof identity.launchId !== 'string' ||
+                    !identity.launchId ||
+                    data.launchId !== identity.launchId ||
+                    data.cwd !== identity.cwd ||
+                    typeof data.cwd !== 'string' ||
+                    !path.isAbsolute(data.cwd) ||
+                    typeof data.threadId !== 'string' ||
+                    !data.threadId ||
+                    data.profile !== 'fixed-single-local') {
                     invalidated = true;
                     fail('accepted execution context does not match the launch');
                     return;
@@ -139,8 +171,11 @@ export function rawToolReceipts(append, fail, identity = {}) {
                 context = Object.freeze({ launchId: data.launchId, threadId: data.threadId, cwd: data.cwd });
             }
             else if (kind === 'turn/accepted' && context) {
-                if (data.launchId !== context.launchId || data.threadId !== context.threadId
-                    || typeof data.turnId !== 'string' || !data.turnId || turns.has(data.turnId)) {
+                if (data.launchId !== context.launchId ||
+                    data.threadId !== context.threadId ||
+                    typeof data.turnId !== 'string' ||
+                    !data.turnId ||
+                    turns.has(data.turnId)) {
                     invalidated = true;
                     fail('accepted execution context does not match the turn');
                     return;
@@ -164,13 +199,16 @@ export function rawToolReceipts(append, fail, identity = {}) {
                 if (custom) {
                     if (!/(^|\.)exec$/.test(tool ?? ''))
                         return;
-                    if (item.input?.trim() === 'text(ALL_TOOLS.filter(x => /promptobus_(task|mailbox|send)$/.test(x.name)).map(x => ({name:x.name})));')
+                    if (item.input?.trim() ===
+                        'text(ALL_TOOLS.filter(x => /promptobus_(task|mailbox|send)$/.test(x.name)).map(x => ({name:x.name})));')
                         return;
                     const parsed = typeof item.input === 'string' ? singleCodeToolCall(item.input) : null;
                     if (!parsed) {
-                        refusedEnvelopes.push({ threadId: p.threadId,
+                        refusedEnvelopes.push({
+                            threadId: p.threadId,
                             turnId: typeof p.turnId === 'string' ? p.turnId : null,
-                            callId: typeof item.call_id === 'string' ? item.call_id : null });
+                            callId: typeof item.call_id === 'string' ? item.call_id : null,
+                        });
                         fail('original code-mode envelope is outside the supported single literal call shape');
                         return;
                     }
@@ -190,8 +228,11 @@ export function rawToolReceipts(append, fail, identity = {}) {
                     }
                 }
                 append('rawResponseItem/completed', { notification: msg });
-                if (typeof item.call_id !== 'string' || !item.call_id || calls.has(item.call_id)
-                    || typeof p.turnId !== 'string' || !p.turnId) {
+                if (typeof item.call_id !== 'string' ||
+                    !item.call_id ||
+                    calls.has(item.call_id) ||
+                    typeof p.turnId !== 'string' ||
+                    !p.turnId) {
                     fail('original command call identity is missing or duplicated');
                     return;
                 }
@@ -202,17 +243,29 @@ export function rawToolReceipts(append, fail, identity = {}) {
                 }
                 const workdir = optionalProperty(args, 'workdir'), cmd = optionalProperty(args, 'cmd');
                 if (exec) {
-                    if (optionalProperty(args, 'environment_id') != null || (optionalProperty(args, 'workdir') != null && workdir !== ''
-                        && (typeof workdir !== 'string' || !path.isAbsolute(workdir) || workdir.startsWith('//'))))
+                    if (optionalProperty(args, 'environment_id') != null ||
+                        (optionalProperty(args, 'workdir') != null &&
+                            workdir !== '' &&
+                            (typeof workdir !== 'string' || !path.isAbsolute(workdir) || workdir.startsWith('//'))))
                         unsupported.add(item.call_id);
-                    if ((optionalProperty(args, 'workdir') == null || workdir === '') && !invalidated && context?.threadId === threadId)
+                    if ((optionalProperty(args, 'workdir') == null || workdir === '') &&
+                        !invalidated &&
+                        context?.threadId === threadId)
                         callContexts.set(item.call_id, context);
                 }
-                calls.set(item.call_id, { callId: item.call_id, turnId: p.turnId, type: item.type, exec, sessionId,
+                calls.set(item.call_id, {
+                    callId: item.call_id,
+                    turnId: p.turnId,
+                    type: item.type,
+                    exec,
+                    sessionId,
                     ownerCallId: poll ? sessions.get(sessionId) : null,
                     command: exec && typeof cmd === 'string' ? cmd : null,
                     cwd: exec && typeof workdir === 'string' ? workdir : null,
-                    processId: null, outcome: null, finalOutcome: null });
+                    processId: null,
+                    outcome: null,
+                    finalOutcome: null,
+                });
             }
             else if (['function_call_output', 'custom_tool_call_output'].includes(item.type ?? '')) {
                 const call = calls.get(typeof item.call_id === 'string' ? item.call_id : '');
@@ -254,32 +307,53 @@ export function rawToolReceipts(append, fail, identity = {}) {
         },
         snapshot(commands) {
             const items = [...calls.values()];
-            const pending = items.filter(call => call.type !== 'function_call' || !call.outcome
-                || (!call.outcome.terminal && !call.outcome.running)).map(call => call.callId);
-            pending.push(...[...sessions.keys()].map(id => `running-session:${id}`));
+            const pending = items
+                .filter((call) => call.type !== 'function_call' || !call.outcome || (!call.outcome.terminal && !call.outcome.running))
+                .map((call) => call.callId);
+            pending.push(...[...sessions.keys()].map((id) => `running-session:${id}`));
             const bindings = [], used = new Set();
             for (const command of commands) {
-                const matching = items.filter(call => call.exec && call.turnId === command.turnId
-                    && call.type === 'function_call' && call.callId === command.itemId && !unsupported.has(call.callId)
-                    && (callContexts.has(call.callId)
+                const matching = items.filter((call) => call.exec &&
+                    call.turnId === command.turnId &&
+                    call.type === 'function_call' &&
+                    call.callId === command.itemId &&
+                    !unsupported.has(call.callId) &&
+                    (callContexts.has(call.callId)
                         ? !invalidated && turns.has(call.turnId) && callContexts.get(call.callId).cwd === command.cwd
                         : call.cwd !== null && call.cwd !== '' && call.cwd === command.cwd));
                 const call = matching[0];
-                if (!command.turnId || matching.length !== 1 || used.has(call.callId)
-                    || (call.processId !== null && call.processId !== command.processId)
-                    || !call.finalOutcome?.terminal || call.finalOutcome.exitCode !== command.exitCode)
+                if (!command.turnId ||
+                    matching.length !== 1 ||
+                    used.has(call.callId) ||
+                    (call.processId !== null && call.processId !== command.processId) ||
+                    !call.finalOutcome?.terminal ||
+                    call.finalOutcome.exitCode !== command.exitCode)
                     pending.push(`missing-original-command:${command.itemId}`);
                 else {
                     used.add(call.callId);
-                    bindings.push({ itemId: command.itemId, callId: call.callId, turnId: command.turnId,
-                        requestedCommand: call.command, command: command.command, cwd: command.cwd, exitCode: command.exitCode,
-                        ...(callContexts.has(call.callId) ? { cwdSource: 'accepted-fixed-context', defaultContext: callContexts.get(call.callId) } : {}) });
+                    bindings.push({
+                        itemId: command.itemId,
+                        callId: call.callId,
+                        turnId: command.turnId,
+                        requestedCommand: call.command,
+                        command: command.command,
+                        cwd: command.cwd,
+                        exitCode: command.exitCode,
+                        ...(callContexts.has(call.callId)
+                            ? { cwdSource: 'accepted-fixed-context', defaultContext: callContexts.get(call.callId) }
+                            : {}),
+                    });
                 }
             }
-            for (const call of items.filter(item => item.exec))
+            for (const call of items.filter((item) => item.exec))
                 if (!used.has(call.callId))
                     pending.push(`unbound-original-command:${call.callId}`);
-            return { calls: items, bindings, pending, ...(refusedEnvelopes.length ? { refusedEnvelopes: [...refusedEnvelopes] } : {}) };
+            return {
+                calls: items,
+                bindings,
+                pending,
+                ...(refusedEnvelopes.length ? { refusedEnvelopes: [...refusedEnvelopes] } : {}),
+            };
         },
     };
 }
