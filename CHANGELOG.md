@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Managed Claude launch rollback uses the launch's own registry for Stop and its confirmation, even when the default registry has changed. A replaced store directory leaves cleanup unresolved.
 - The standalone hook contention fixture waits for native observation and confirms contention against the original lock holder.
 - The standalone deferred-start fixture refuses publication on missing or invalid readiness, bounds completion after release, and closes its guard through the launcher's private pipe.
-- Keep an interrupted or refused OpenCode model selection recoverable until ordinary Stop can identify the launch. Retry Stop at the same reviewer address before reviewing with a corrected selection. Stop checks the selected launch and caller again after a wait before interrupting, deleting, or signaling it.
+- Keep an interrupted or refused OpenCode model selection recoverable until the exact native grant is bound. Retry Stop at the same reviewer address before reviewing with a corrected selection. Stop rechecks the selected launch and caller before interrupting, deleting, or signaling it, including after a wait.
 
 ## [0.35.0] — 2026-11-30
 

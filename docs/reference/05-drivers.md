@@ -1835,8 +1835,10 @@ Stop requires the same revoked review generation and confirmed holder exit. It m
 call on this retry. Once Stop succeeds, repeat `review` at the same address with the desired selection.
 Stop classifies the latest journal under the reservation lock and rechecks the caller's authority
 and the originally selected generation before mutation, including an ordinary Stop that reuses a
-reviewer's reference. Selection intent stays until both registry and participant identity have been
-published; if only the exact registry entry exists, refused-launch recovery still owns it.
+reviewer's reference. Selection intent stays until the registry and participant identity have been
+published and the exact native grant is bound. With a pending grant, refused-launch recovery owns
+the handoff even if both identities were published; it revokes only that grant and clears only the
+matching journal binding after confirming holder exit.
 After confirmed launcher exit, Stop can revoke the exact pending local service grant and reap
 the still-running holder only if its recorded process identity matches native admission. If the launcher exited before
 releasing its reservation, Stop verifies the reservation belongs to the retained launch and removes
@@ -1844,6 +1846,7 @@ it after the receipt. An unconfirmed exit, changed owner binding or foreign rese
 Ordinary task-scoped OpenCode Stop checks the selected launch and caller again inside the observation
 writer boundary and before each native delete or signal, including escalation after the grace wait.
 It does not wait on a busy task lock while holding the observation writer lock; retry Stop instead.
+Unstarted reservation retirement rechecks Stop authority inside the lock that permits deletion.
 OpenCode 2.0.20 is the historical baseline for launches without a variant.
 Version labels are telemetry; actual command, auth and holder failures still refuse.
 The availability adapter accepts successful old, future or unparseable version output, retaining a

@@ -37,6 +37,7 @@ import { persistLegacyParticipant } from '../lib/native-lifecycle.js';
 import { planReview, review } from '../lib/review.js';
 import { liveReservations, reservationFile, reservedSpawn } from '../lib/live-reservation.js';
 import { lockDir } from '../dist/v1/layout.js';
+import { waitFor } from './harness.mjs';
 
 const scratch = makeSandbox('promptobus-harness-');
 writeHostConfig(scratch, { tools: ['claude', 'cursor', 'codex', 'opencode'] });
@@ -871,7 +872,7 @@ try {
         XDG_DATA_HOME: scratch,
         OPENCODE_DB: path.join(scratch, 'replacement-variant.db'),
       };
-      const nativeId = 'replacement-review-session';
+      let nativeId = 'replacement-review-session';
       const requestedModel = { ...modelSelection, id: 'corrected' };
       let appliedModel,
         confirmed = false,
@@ -944,6 +945,7 @@ try {
       try {
         for (const phase of ['registry publication', 'participant binding', 'intent clearance']) {
           if (!retiredVariant?.metadata.openCodeReviewStop) break;
+          nativeId = `replacement-${phase.replaceAll(' ', '-')}`;
           let hit = false,
             overlap = false,
             handoffError;
@@ -1001,6 +1003,129 @@ try {
           );
           if (!recoveredHandoff) break;
         }
+        if (reviewer()?.metadata.openCodeReviewStop) {
+          const checkpoint = path.join(scratch, 'pending-grant-checkpoint');
+          const crashPrompt = path.join(scratch, 'pending-grant-prompt');
+          const crashNativeId = 'both-published-grant-pending';
+          const childSource = `
+            import fs from 'node:fs'; import path from 'node:path'; import {syncBuiltinESMExports} from 'node:module';
+            import {review} from ${JSON.stringify(new URL('../lib/review.js', import.meta.url).href)};
+            import {createStandaloneHost} from ${JSON.stringify(new URL('../dist/host-index.js', import.meta.url).href)};
+            const open = fs.openSync;
+            fs.openSync = (file, ...args) => {
+              if (typeof file === 'string' && path.dirname(file) === ${JSON.stringify(paths.clients)} &&
+                  new Error().stack.includes('realizeManagedServiceClient')) {
+                fs.writeFileSync(${JSON.stringify(checkpoint)}, file);
+                Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30_000);
+                throw new Error('Pending grant fixture was not stopped at its checkpoint');
+              }
+              return open(file, ...args);
+            }; syncBuiltinESMExports();
+            globalThis.fetch = async (url, opts) => {
+              const route = new URL(url).pathname;
+              if (route.endsWith('/prompt')) fs.writeFileSync(${JSON.stringify(crashPrompt)}, 'prompt');
+              if (route === '/api/model') return Response.json({data: [{...${JSON.stringify(requestedModel)}, variants:[{id:'xhigh'}]}]});
+              if (route.endsWith('/model')) return new Response(null, {status:204});
+              return Response.json({data: {id:${JSON.stringify(crashNativeId)}, model:${JSON.stringify(requestedModel)}}});
+            };
+            await review(createStandaloneHost(${JSON.stringify({ cwd: scratch, binPath, version })}), ${JSON.stringify({
+              target: retryRepo,
+              base: 'HEAD',
+              task,
+              harness: 'opencode',
+              model: 'fixture-provider/corrected',
+              effort: 'xhigh',
+              tool: { ok: true, bin: process.execPath, version: '2.0.20' },
+            })});`;
+          const launcher = spawn(process.execPath, ['--input-type=module', '-e', childSource], {
+            env: process.env,
+            cwd: scratch,
+            stdio: ['ignore', 'ignore', 'pipe'],
+          });
+          let launcherError = '';
+          launcher.stderr.on('data', (text) => {
+            launcherError += text;
+          });
+          const exited = once(launcher, 'exit');
+          let crashRecord, grantFile, pendingCheckpoint, launcherExit, recovered, recoveryError;
+          try {
+            if (
+              (await waitFor(() => existsSync(checkpoint) || launcher.exitCode != null, { timeoutMs: 15_000 })) &&
+              existsSync(checkpoint)
+            ) {
+              grantFile = readFileSync(checkpoint, 'utf8');
+              replacementClients.add(path.basename(grantFile, '.json'));
+              crashRecord = JSON.parse(readFileSync(variantFile, 'utf8'));
+              const entry = JSON.parse(readFileSync(replacementRegistry, 'utf8'));
+              pendingCheckpoint =
+                reviewer()?.metadata.sessionId === crashNativeId &&
+                canonicalPath(reviewer().metadata.sessionRecord) === canonicalPath(variantFile) &&
+                entry.sessionId === crashNativeId &&
+                entry.launchId === crashRecord.launchId &&
+                crashRecord.launcherProcess.pid === launcher.pid &&
+                JSON.parse(readFileSync(grantFile, 'utf8')).nativeBinding.state === 'pending';
+            }
+          } finally {
+            if (launcher.exitCode === null && launcher.signalCode === null) launcher.kill('SIGKILL');
+            launcherExit = await exited;
+          }
+          if (!crashRecord && existsSync(variantFile)) {
+            const retained = JSON.parse(readFileSync(variantFile, 'utf8'));
+            if (retained.launcherProcess?.pid === launcher.pid) {
+              crashRecord = retained;
+              grantFile = retained.refusedReviewGrant?.file;
+              if (grantFile && path.dirname(grantFile) === paths.clients)
+                replacementClients.add(path.basename(grantFile, '.json'));
+            }
+          }
+          let recoveredHolder;
+          try {
+            if (
+              pendingCheckpoint &&
+              launcherExit[1] === 'SIGKILL' &&
+              processState(crashRecord.launcherProcess) === 'dead'
+            ) {
+              recovered = await promisify(execFile)(
+                process.execPath,
+                [binPath, 'stop', variantAddress, '--task', task],
+                { cwd: scratch, env: process.env, encoding: 'utf8', timeout: 15_000 },
+              );
+            }
+          } catch (error) {
+            recoveryError = error;
+          } finally {
+            if (crashRecord?.holderProcess) {
+              const state = processState(crashRecord.holderProcess);
+              recoveredHolder = state === 'dead';
+              if (state === 'alive')
+                await reapHolder(crashRecord.holderProcess.pid, { identity: crashRecord.holderProcess });
+            }
+          }
+          check(
+            ': dead launcher after both publications retires only its pending grant and exact journal binding',
+            pendingCheckpoint &&
+              launcherExit[1] === 'SIGKILL' &&
+              /recovered after confirmed holder exit/.test(recovered?.stdout) &&
+              recoveredHolder &&
+              !existsSync(grantFile) &&
+              !existsSync(path.join(paths.directory, `launch-${path.basename(grantFile, '.json')}.json`)) &&
+              !existsSync(variantFile) &&
+              !existsSync(replacementRegistry) &&
+              !existsSync(crashPrompt) &&
+              reviewer()?.metadata.openCodeReviewStop?.sessionId === crashNativeId &&
+              !reviewer().metadata.sessionRecord &&
+              !reviewer().metadata.sessionId &&
+              !reviewer().metadata.session,
+            JSON.stringify({
+              pendingCheckpoint,
+              launcherExit,
+              launcherError,
+              recovered: recovered?.stdout,
+              error: recoveryError?.stderr ?? recoveryError?.message,
+            }),
+          );
+        }
+        nativeId = 'replacement-review-session';
         replacement = await startReplacement();
       } catch (error) {
         replacementError = error;

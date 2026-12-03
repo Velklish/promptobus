@@ -823,14 +823,17 @@ function refusedReviewState(
     p.sessionRef !== record.ref ||
     p.harness !== OPENCODE ||
     p.metadata.reviewLaunchId !== launchId ||
-    (!revoked && !staged) ||
-    p.metadata.sessionId != null ||
-    p.metadata.session != null
+    (!revoked && !staged)
   )
     throw new GateError(`OpenCode refused review ownership changed; retained: ${file}`);
   if (!revoked && (!record.launcherProcess || processState(record.launcherProcess) !== 'dead'))
     throw new GateError(`OpenCode refused review launcher exit is unconfirmed; retained: ${file}`);
   const entry = refusedReviewRegistry(file, record, env);
+  if (
+    (p.metadata.sessionId != null || p.metadata.session != null) &&
+    (!staged || !entry || p.metadata.sessionId !== record.sessionId || p.metadata.session !== record.sessionId)
+  )
+    throw new GateError(`OpenCode refused review binding changed; retained: ${file}`);
   const holder = record.holderProcess;
   const holderState = holder && holder.pid === record.holderPid ? processState(holder) : 'unknown';
   if (
@@ -868,6 +871,8 @@ function finishRefusedReview(
       openCodeReviewStop: receipt,
     };
     delete metadata.sessionRecord;
+    delete metadata.sessionId;
+    delete metadata.session;
     const stopped = { ...p, metadata };
     writeTask(
       home,
@@ -909,7 +914,26 @@ export function prepareRefusedOpenCodeReviewRecoveryLocked(
     p.metadata.sessionId === record.sessionId &&
     typeof p.metadata.sessionRecord === 'string' &&
     canonicalPath(p.metadata.sessionRecord) === canonicalPath(file);
-  if (ordinary && refusedReviewRegistry(file, record)) return null;
+  if (ordinary && refusedReviewRegistry(file, record)) {
+    const grant = record.refusedReviewGrant && readPrivate(record.refusedReviewGrant.file);
+    if (
+      !record.refusedReviewGrant ||
+      (recordOf(grant) &&
+        recordOf(grant.nativeBinding) &&
+        grant.nativeBinding.kind === OPENCODE &&
+        grant.nativeBinding.state === 'bound' &&
+        grant.nativeBinding.sessionId === record.sessionId &&
+        recordOf(grant.lifetime) &&
+        grant.lifetime.kind === 'managed' &&
+        grant.lifetime.task === task &&
+        grant.lifetime.address === address &&
+        grant.lifetime.ref === record.ref &&
+        grant.lifetime.launchId === record.launchId &&
+        typeof grant.lifetime.record === 'string' &&
+        canonicalPath(grant.lifetime.record) === canonicalPath(file))
+    )
+      return null;
+  }
   const version = recordVersion(file);
   return () =>
     withTaskLockAsync(home, task, async () => {
@@ -1170,12 +1194,6 @@ async function spawn(
         ),
       );
       persist?.(sessionId, 'alive', sessionId);
-      if (refusedReview) {
-        delete record.refusedReviewLaunchId;
-        delete record.refusedReviewGrant;
-        publishRecord();
-        selectionBeforeAdmission = false;
-      }
       await plan.service.realize(sessionId);
       const client = readPrivate(plan.service.credentialFile);
       admitted =
@@ -1185,6 +1203,12 @@ async function spawn(
         client.nativeBinding.state === 'bound' &&
         client.nativeBinding.sessionId === sessionId;
       if (!admitted) fail('the exact native grant remains pending; the first prompt was not sent');
+      if (refusedReview) {
+        delete record.refusedReviewLaunchId;
+        delete record.refusedReviewGrant;
+        publishRecord();
+        selectionBeforeAdmission = false;
+      }
       await waitManagedMcp(url, password, plan.managedMcpNames ?? [], () => plan.service!.mcpReady(sessionId));
       delete record.nativeMcpPending;
       publishRecord();

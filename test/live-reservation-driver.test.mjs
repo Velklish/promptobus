@@ -7,6 +7,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { check } from './check.mjs';
 import { createRegistry } from '../dist/driver.js';
+import { lockDir } from '../dist/v1/layout.js';
 import { createStandaloneHost } from '../dist/host-index.js';
 import * as store from '../lib/store.js';
 import { createHarnessRegistry } from '../lib/harness-registry.js';
@@ -135,6 +136,56 @@ try {
   check(
     'old custom driver fallback retires only its verified unstarted generation',
     (await recovery(old)) === '' && !fs.existsSync(old.file) && liveReservations(old.home, old.task).length === 0,
+  );
+  const handoff = fixture();
+  const beforeHandoff = fs.readFileSync(handoff.file, 'utf8');
+  const seatBeforeHandoff = liveReservations(handoff.home, handoff.task);
+  const verifyOwner = () => {
+    if (!store.ownership(handoff.home, handoff.task, 'orchestrator', 'synthetic-owner').allowed)
+      throw new store.GateError('fixture authority changed at unstarted retirement');
+  };
+  const mkdir = fs.mkdirSync;
+  let handedOver = false,
+    refusal;
+  try {
+    fs.mkdirSync = (file, ...args) => {
+      if (
+        !handedOver &&
+        file === lockDir(handoff.home, handoff.task) &&
+        new Error().stack.includes('retireUnstartedRecord')
+      ) {
+        handedOver = true;
+        store.claimOwnership(handoff.home, handoff.task, 'synthetic-successor');
+      }
+      return mkdir(file, ...args);
+    };
+    syncBuiltinESMExports();
+    await recoverLiveSeat(
+      handoff.host,
+      handoff.home,
+      handoff.task,
+      handoff.request.address,
+      handoff.env,
+      () => {
+        verifyOwner();
+        return null;
+      },
+      verifyOwner,
+    );
+  } catch (error) {
+    refusal = error.message;
+  } finally {
+    fs.mkdirSync = mkdir;
+    syncBuiltinESMExports();
+  }
+  check(
+    'unstarted retirement rechecks Stop authority in the deletion lock after mailbox handoff',
+    handedOver &&
+      /authority changed/.test(refusal) &&
+      fs.existsSync(handoff.file) &&
+      fs.readFileSync(handoff.file, 'utf8') === beforeHandoff &&
+      JSON.stringify(liveReservations(handoff.home, handoff.task)) === JSON.stringify(seatBeforeHandoff),
+    JSON.stringify({ handedOver, refusal, recordRetained: fs.existsSync(handoff.file) }),
   );
   REGISTRY.drivers.codex = driver;
 

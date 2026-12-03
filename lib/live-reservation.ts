@@ -459,8 +459,13 @@ export async function recoverLiveSeat(
   const { seat, stop, recoveryOwner } = claim;
   let retired = false;
   try {
-    if (verifySelection) withTaskLock(home, task, verifySelection);
-    if (retireUnstartedRecord(home, task, seat, env) === false)
+    const verifyClaim = () => {
+      verifySelection?.();
+      const current = liveReservations(home, task).find((s) => s.token === seat.token);
+      if (!isDeepStrictEqual(current, { ...seat, owner: recoveryOwner }))
+        throw new GateError('reservation changed before unstarted retirement');
+    };
+    if (retireUnstartedRecord(home, task, seat, env, verifyClaim) === false)
       throw new GateError(`unstarted reservation proof is incomplete or changed. ${route(host, task, seat)}`);
     const seen = observeLiveRef(seat.harness, seat.ref, env, seat.record);
     if (
@@ -515,10 +520,12 @@ function retireUnstartedRecord(
   task: string,
   seat: LiveSeat,
   env: NodeJS.ProcessEnv,
+  verifyClaim: () => void,
 ): boolean | undefined {
   if (seat.harness === 'claude' || seat.phase !== 'reserved' || !seat.launchId || !deadOwner(seat)) return;
   return withTaskLock(home, task, () => {
     const retire = () => {
+      verifyClaim();
       const driver = REGISTRY.drivers[seat.harness];
       const registry = createHarnessRegistry({ harness: seat.harness }),
         scan = registry.scanSessions(env);
