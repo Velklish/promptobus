@@ -230,7 +230,7 @@ Without `--task`, `spawn` joins the bound task, else the only active one, else c
 
 A `review` that opened a task and failed to start its reviewer leaves an active orphan that a repeated `review <path>` without `--task` skips, and prints `promptobus done --task <id>`. A failed `spawn` keeps its task and record for a repeat of the same command (`lib/review.js`, `lib/spawn.js`).
 
-A Codex holder declines an MCP server's own elicitation with `{ action: "decline" }` and accepts Codex's per-call tool approval for a server in the participant's home ([03-cli § The Codex holder](https://github.com/Velklish/promptobus/blob/v0.35.0/docs/reference/03-cli.md#the-codex-holder)).
+A Codex holder declines an MCP server's own elicitation with `{ action: "decline" }` and accepts Codex's per-call tool approval for a thread-wide MCP registration configured in the participant home (`environmentId` absent or null) ([03-cli § The Codex holder](https://github.com/Velklish/promptobus/blob/v0.35.0/docs/reference/03-cli.md#the-codex-holder)).
 
 ## Model routing
 

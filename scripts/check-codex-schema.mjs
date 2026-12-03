@@ -28,7 +28,7 @@ export function checkCodexSchema({
     );
     validateConsumedContract(minimum);
     const committed = readConsumedContract(captureDir, PROVEN_CODEX_VERSION);
-    const counts = validateConsumedContract(committed);
+    const counts = validateConsumedContract(committed, { requireRegistrationScope: true });
     say(
       `✔ committed Codex ${PROVEN_CODEX_VERSION}: ${committed.size} schemas; consumed ${counts.requests} requests, ${counts.responses} responses, ${counts.notifications} notifications, ${counts.serverRequests} server requests`,
     );
@@ -53,7 +53,7 @@ export function checkCodexSchema({
       );
     }
     const installed = consumedContract(readCapture(temporary));
-    validateConsumedContract(installed);
+    validateConsumedContract(installed, { requireRegistrationScope: true });
     for (const [name, schema] of installed) {
       if (JSON.stringify(schema) !== JSON.stringify(committed.get(name))) {
         throw new Error(`${name}: regenerated consumed contract differs from committed Codex ${PROVEN_CODEX_VERSION}`);

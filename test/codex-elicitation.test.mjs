@@ -170,6 +170,18 @@ for (const [role, record] of [
 }
 
 {
+  const unscoped = reply({ ...approval, environmentId: null }, worker);
+  check(': the configured thread-wide registration accepts a null scope', unscoped.action === 'accept');
+  for (const environmentId of ['project', '', false]) {
+    const scoped = reply({ ...approval, environmentId }, worker);
+    check(
+      `: a populated or malformed registration scope declines (${JSON.stringify(environmentId)})`,
+      JSON.stringify(scoped) === '{"action":"decline"}',
+    );
+  }
+}
+
+{
   const bare = { ...approval };
   delete bare.serverName;
   const d = elicit(bare, worker);

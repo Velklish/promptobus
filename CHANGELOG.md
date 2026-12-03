@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Verify the consumed Codex app-server protocol against 0.173.0. The holder limits automatic MCP tool approval to thread-wide registrations configured in the participant home.
 - Update the development dependency to Backslop v1.1.0 and refresh the archive verification instructions. Keep the existing workflow and hook selection.
 - Both BB plugins at version `0.2.3` declare BB `>=0.50.1` without an upper bound. `bb promptobus doctor` checks SDK ranges and BB's app bundle compatibility without confusing the builder SDK with the exact dependency pin (`0.6.157`). A declared minimum is not evidence of live loading on a specific version.
 - BB's CommonJS path loader can rebuild the adapter's release bundle. Importing the OpenCode observation module no longer makes the server bundle depend on top-level await.

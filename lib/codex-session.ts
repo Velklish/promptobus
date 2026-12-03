@@ -115,6 +115,7 @@ export interface CodexParams extends CodexRateLimits {
   requestedSchema?: { type?: unknown; properties?: unknown } | null;
   _meta?: Record<string, unknown> | null;
   serverName?: unknown;
+  environmentId?: unknown;
   server?: unknown;
   mode?: unknown;
   grantRoot?: unknown;
@@ -1155,6 +1156,9 @@ function toolCallServerRefusal(
     };
   }
   const server = typeof params?.serverName === 'string' ? params.serverName : '';
+  if (params?.environmentId != null) {
+    return { allow: false, why: 'the participant home only configures thread-wide MCP registrations' };
+  }
   if (server && configured.names.has(server)) return null;
   const shown = (server || 'absent').slice(0, 200);
   return {

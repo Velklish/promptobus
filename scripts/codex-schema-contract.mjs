@@ -232,7 +232,7 @@ const definitionsKey = (root) => {
   return definitionsKeys.get(root);
 };
 
-export function validateConsumedContract(schemas) {
+export function validateConsumedContract(schemas, { requireRegistrationScope = false } = {}) {
   const load = (name) => schemas.get(`${name}.json`) ?? fail(name, 'required schema missing');
   const ajv = new Ajv({ strict: false, allErrors: true, formats });
   const validators = new WeakMap();
@@ -568,6 +568,25 @@ export function validateConsumedContract(schemas) {
     {},
     armFor('ServerRequest', 'item/commandExecution/requestApproval'),
   );
+  if (requireRegistrationScope) {
+    const method = 'mcpServer/elicitation/request';
+    const arm = armFor('ServerRequest', method);
+    for (const [name, params] of [
+      ['McpServerElicitationRequestParams', load('McpServerElicitationRequestParams')],
+      ['ServerRequest', deref(arm.schema.properties.params, arm.root)],
+    ]) {
+      const types = params.properties?.environmentId?.type;
+      if (
+        !Array.isArray(types) ||
+        types.length !== 2 ||
+        !types.includes('string') ||
+        !types.includes('null') ||
+        params.required?.includes('environmentId')
+      ) {
+        fail(`${name}/environmentId`, 'expected an optional string or null registration scope');
+      }
+    }
+  }
   const command = load('CommandExecutionRequestApprovalParams');
   for (const key of ['networkApprovalContext', 'proposedNetworkPolicyAmendments']) {
     if (!command.properties?.[key])

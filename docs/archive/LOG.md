@@ -854,3 +854,4 @@ An `—` outcome means that `result.md` did not name one. An `—` commit means 
 - <a id="pb-474.9"></a>`PB-474.9-cursor-managed-admission-reference` · 2026-12-03 · batch PB-481 · — · Document managed Cursor admission and its measured proof
 - <a id="pb-474"></a>`PB-474-quality-audit-20261201` · 2026-12-03 · completed · — · Track the findings from the 2026-12-01 project quality audit
 - <a id="pb-482"></a>`PB-482-backslop-v1-1-0` · 2026-12-03 · completed · — · Upgrade Backslop to v1.1.0
+- <a id="pb-483"></a>`PB-483-codex-0173-consumed-contract` · 2026-12-03 · completed · — · Qualify the Codex 0.173.0 consumed protocol and MCP registration scope

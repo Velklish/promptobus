@@ -1349,9 +1349,9 @@ Codex lift output does not estimate the current time, tokens or extra model turn
 per bus call. Older launch output carried a historical estimate, not a measurement
 of the installed binary.
 
-The committed contract covers codex-cli 0.158.0, the minimum, and 0.170.0, the selected
+The committed contract covers codex-cli 0.158.0, the minimum, and 0.173.0, the selected
 version. Each version has 52 consumed schemas with the local definition closure.
-The [0.170.0 contract](../../test/fixtures/codex-app-server/0.170.0/README.md) was generated from the installed binary on 2026-11-19;
+The [0.173.0 contract](../../test/fixtures/codex-app-server/0.173.0/README.md) was generated from the installed binary on 2026-12-03;
 the minimum was derived from its historical full capture. [Live measurements](../../test/fixtures/codex-app-server/0.164.0/README.md)
 retain the binary version and date. The previous 0.166.0 consumed capture remains historical.
 Full historical captures remain in Git history.
@@ -1370,7 +1370,7 @@ explicit kinds also refuse. An omitted kind retains the older `command` default;
 restrictions. A refusal sends only `decline`, never a session or persistent grant.
 The capture also permits audio input by `fileId` or `url`; this adds no holder input feature.
 Selected-profile ordinary workflow qualification and available-subscription
-measurements on 0.170.0 remain unmeasured.
+measurements on 0.173.0 remain unmeasured.
 
 Native harness version labels are telemetry. The local schema gate validates the committed
 contract before any installed-binary skip, then performs bounded no-model schema generation,
@@ -2114,7 +2114,7 @@ Whether 0.146.0 ran the same server is not known. That binary is no longer insta
 records name only the probe server.
 
 The holder accepts an `mcp_tool_call` elicitation only when its `serverName` is a
-`[mcp_servers]` key of that participant's home. The elicitation carries the name as
+`[mcp_servers]` key of that participant's home and its `environmentId` is absent or null. A non-null value identifies a different registration scope, even for the same server name. The elicitation carries the name as
 `serverName`, required on `McpServerElicitationRequestParams` in the 0.156.1
 [`ServerRequest` schema](../../test/fixtures/codex-app-server/0.156.1/ServerRequest.json).
 The keys are the set the lift wrote, read once at holder start: whatever `codexMcpServers`

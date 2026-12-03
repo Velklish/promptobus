@@ -411,6 +411,29 @@ test('contract provenance and exact consumed file set are required', () => {
   }
 });
 
+test('the selected capture declares an optional nullable string registration scope before binary comparison', () => {
+  for (const file of ['McpServerElicitationRequestParams.json', 'ServerRequest.json']) {
+    for (const mutation of ['missing', 'required', 'wrong-type']) {
+      const dir = copyCapture(`scope-${file}-${mutation}`);
+      const target = path.join(dir, file);
+      const document = JSON.parse(readFileSync(target, 'utf8'));
+      const params = file === 'ServerRequest.json' ? document.definitions.McpServerElicitationRequestParams : document;
+      if (mutation === 'missing') delete params.properties.environmentId;
+      if (mutation === 'required') params.required.push('environmentId');
+      if (mutation === 'wrong-type') params.properties.environmentId.type = 'string';
+      writeFileSync(target, JSON.stringify(document));
+      const lines = [];
+      const code = checkCodexSchema({
+        captureDir: dir,
+        run: () => ({ error: { code: 'ENOENT' } }),
+        say: (s) => lines.push(s),
+      });
+      assert.equal(code, 1, lines.join('\n'));
+      assert.match(lines.join('\n'), /environmentId/, `${file}: ${mutation}`);
+    }
+  }
+});
+
 test('missing installed binary never hides invalid committed provenance', () => {
   const dir = copyCapture('absent-invalid');
   editProvenance(dir, (r) => {
