@@ -841,3 +841,4 @@ An `—` outcome means that `result.md` did not name one. An `—` commit means 
 - <a id="pb-474.2"></a>`PB-474.2-cursor-final-persist-observation` · 2026-12-03 · completed · — · Require a successful final Cursor persist-list observation
 - <a id="pb-474.5"></a>`PB-474.5-mixed-stop-shared-deadline` · 2026-12-03 · completed · — · Verify the shared Stop deadline with a controlled clock
 - <a id="pb-474.7"></a>`PB-474.7-routing-timeout-pipe-readiness` · 2026-12-03 · completed · — · Confirm descendant pipe ownership before testing adapter timeouts
+- <a id="pb-476"></a>`PB-476-bb-plugin-minimum-version` · 2026-12-03 · completed · — · Declare only a minimum BB version for both Promptobus plugins
