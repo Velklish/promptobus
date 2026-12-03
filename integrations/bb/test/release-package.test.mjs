@@ -114,6 +114,12 @@ if (process.env.PB_BB_TEST_CHANGE_SOURCE === '1') {
     }
     assert(existsSync(path.join(collection, 'plugins', component, 'host.mjs')));
     assert(existsSync(path.join(collection, 'plugins', component, 'bundle/host.js')));
+    for (const file of ['server.js.map', 'host.js.map']) {
+      const { sources } = JSON.parse(readFileSync(path.join(collection, 'plugins', component, 'bundle', file), 'utf8'));
+      for (const source of sources.filter((entry) => entry.startsWith('bb-zod-locale-stub:'))) {
+        assert.match(source, /^bb-zod-locale-stub:\.\.\/node_modules\//);
+      }
+    }
     await checkServerCacheEntry(
       path.join(collection, 'plugins', component),
       path.join(source, 'integrations', folder, 'node_modules'),

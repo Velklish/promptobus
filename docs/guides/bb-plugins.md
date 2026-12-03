@@ -72,6 +72,7 @@ The adapter's frozen source identity remains embedded in its server and Host.
 The Host carries its exact public core package for package-relative root admission;
 command modules retain a collection-local core dependency. Bundles live in
 `bundle/`, outside the `dist/` directory BB replaces during a Git installation.
+Packaged source maps use relative names for virtual Zod locale sources.
 The server entries must also bundle as CommonJS for BB's local path loader;
 standalone `bb plugin build` produces ESM and does not check this second route.
 No installation, tag or push is performed by the build command.

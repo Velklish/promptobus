@@ -8,6 +8,21 @@ import { build } from '../integrations/bb/scripts/build.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
 const json = (file, value) => writeFileSync(file, JSON.stringify(value, null, 2) + '\n');
+function portableSourceMaps(directory) {
+  for (const name of readdirSync(directory).filter((entry) => entry.endsWith('.map'))) {
+    const file = path.join(directory, name);
+    const map = readJson(file);
+    const sources = map.sources.map((source) => {
+      if (!source.startsWith('bb-zod-locale-stub:')) return source;
+      return source
+        .replaceAll('\\', '/')
+        .replace(/^bb-zod-locale-stub:.*\/node_modules\//, 'bb-zod-locale-stub:../node_modules/');
+    });
+    if (sources.some((source, index) => source !== map.sources[index])) {
+      writeFileSync(file, JSON.stringify({ ...map, sources }));
+    }
+  }
+}
 const args = process.argv.slice(2);
 if (args.length !== 2 || args[0] !== '--directory') throw new Error('Use --directory <new release directory>');
 const destination = path.resolve(args[1]);
@@ -35,7 +50,9 @@ for (const [name, source, manifest] of [
 ]) {
   const target = path.join(destination, 'plugins', name);
   mkdirSync(target, { recursive: true });
-  cpSync(path.join(source, 'dist'), path.join(target, 'bundle'), { recursive: true });
+  const bundle = path.join(target, 'bundle');
+  cpSync(path.join(source, 'dist'), bundle, { recursive: true });
+  portableSourceMaps(bundle);
   cpSync(path.join(source, 'skills'), path.join(target, 'skills'), { recursive: true });
   for (const file of ['README.md', 'PLUGIN_OVERVIEW.md']) {
     const text = readFileSync(path.join(name === 'promptobus' ? adapter : panel, file), 'utf8').replace(
