@@ -22,7 +22,7 @@ Triage the two P1 findings first: the missing OpenCode recovery receipt and the 
 - PQA-7203 — [PB-474.6 · Synchronize the standalone hook contention fixture on observed events](../../archive/LOG.md#pb-474.6).
 - PQA-7403 — [PB-474.7 · Confirm descendant pipe ownership before testing adapter timeouts](../../archive/LOG.md#pb-474.7).
 - PQA-4006 — [PB-474.8 · Describe confirmed and unresolved Stop in the installed orchestrator skill](../../archive/LOG.md#pb-474.8).
-- PQA-7301, PQA-7302, PQA-7103 — [PB-474.9 · Document managed Cursor admission and its measured proof](../minor/PB-474.9-cursor-managed-admission-reference.md).
+- PQA-7301, PQA-7302, PQA-7103 — [PB-474.9 · Document managed Cursor admission and its measured proof](../../archive/LOG.md#pb-474.9).
 
 ## Previously accepted
 

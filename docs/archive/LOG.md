@@ -850,3 +850,5 @@ An `—` outcome means that `result.md` did not name one. An `—` commit means 
 - <a id="pb-474.6"></a>`PB-474.6-standalone-hook-contention-barrier` · 2026-12-03 · batch PB-479 · — · Synchronize the standalone hook contention fixture on observed events
 - <a id="pb-480"></a>`PB-480-audit-stop-docs-batch` · 2026-12-03 · completed · — · Resolve the installed Stop documentation finding
 - <a id="pb-474.8"></a>`PB-474.8-orchestrate-confirmed-stop-record` · 2026-12-03 · batch PB-480 · — · Describe confirmed and unresolved Stop in the installed orchestrator skill
+- <a id="pb-481"></a>`PB-481-audit-cursor-admission-batch` · 2026-12-03 · completed · — · Resolve the managed Cursor admission documentation finding
+- <a id="pb-474.9"></a>`PB-474.9-cursor-managed-admission-reference` · 2026-12-03 · batch PB-481 · — · Document managed Cursor admission and its measured proof
