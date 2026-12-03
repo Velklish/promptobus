@@ -1,6 +1,6 @@
 {
   "name": "promptobus",
-  "version": "0.35.0",
+  "version": "0.36.0",
   "description": "Harness-neutral bus for agent sessions: tasks, mailboxes, artifacts and participant sessions.",
   "license": "MIT",
   "repository": "github:Velklish/promptobus",
