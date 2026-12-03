@@ -836,3 +836,4 @@ An `—` outcome means that `result.md` did not name one. An `—` commit means 
 - <a id="pb-416"></a>`PB-416-shared-mcp-warden` · 2026-11-30 · merged into PB-472 · — · Share one MCP server and warden across agent sessions
 - <a id="pb-265.2"></a>`PB-265.2-join-wakes-an-unlisted-address` · 2026-11-30 · merged into PB-472 · — · `join` presumably hands a contact point for the declared role into a task that does not list it
 - <a id="pb-475"></a>`PB-475-bb-native-session-threads` · 2026-12-02 · completed · — · Show native Codex and OpenCode sessions as read-only BB threads
+- <a id="pb-373.15"></a>`PB-373.15-owned-exit-fixture-barrier` · 2026-12-03 · completed · — · Wait for owned parent exit in the detached cleanup fixture
