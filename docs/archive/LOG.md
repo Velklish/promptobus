@@ -844,3 +844,5 @@ An `—` outcome means that `result.md` did not name one. An `—` commit means 
 - <a id="pb-476"></a>`PB-476-bb-plugin-minimum-version` · 2026-12-03 · completed · — · Declare only a minimum BB version for both Promptobus plugins
 - <a id="pb-477"></a>`PB-477-audit-claude-rollback-batch` · 2026-12-03 · completed · — · Resolve the managed Claude rollback registry finding
 - <a id="pb-474.3"></a>`PB-474.3-claude-rollback-registry-source` · 2026-12-03 · batch PB-477 · — · Determine which registry managed Claude rollback observes
+- <a id="pb-478"></a>`PB-478-audit-codex-holder-batch` · 2026-12-03 · completed · — · Resolve the Codex holder stream-framing finding
+- <a id="pb-474.4"></a>`PB-474.4-codex-admission-stream-framing` · 2026-12-03 · batch PB-478 · — · Read complete frames in the Codex holder admission fixture
