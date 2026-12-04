@@ -131,6 +131,7 @@ check('sweep: a predicate that throws is not dead — the young directory stays'
 // --- persist-session verdicts refuse on an unread tmux list --------------------------------------
 
 const unread = () => ({ sessions: null, missing: 'tmux could not be run: spawn tmux ENOENT' });
+const brokenPipe = () => ({ sessions: null, missing: 'tmux list-sessions exited 1: broken pipe' });
 const list =
   (...names) =>
   () => ({ sessions: names.map((name) => ({ name })), missing: null });
@@ -147,13 +148,31 @@ check(
 );
 const verdicts = {
   unread: tmuxAbsenceVerdict(unread, new Set()),
+  brokenPipe: tmuxAbsenceVerdict(brokenPipe),
+  empty: tmuxAbsenceVerdict(list()),
   clean: tmuxAbsenceVerdict(list('person'), new Set(['person'])),
   added: tmuxAbsenceVerdict(list('person', 'run'), new Set(['person'])),
   lost: tmuxAbsenceVerdict(list(), new Set(['person'])),
 };
+let brokenPipeError = '';
+try {
+  requiredTmuxSessions(brokenPipe);
+} catch (error) {
+  brokenPipeError = error.message;
+}
+check(
+  'tmux: a successfully empty list is distinct from a list that exited with a broken pipe',
+  requiredTmuxSessions(list()).length === 0 &&
+    verdicts.empty.ok &&
+    !verdicts.brokenPipe.ok &&
+    verdicts.brokenPipe.detail === brokenPipe().missing &&
+    brokenPipeError.includes(brokenPipe().missing),
+  JSON.stringify({ empty: verdicts.empty, brokenPipe: verdicts.brokenPipe, brokenPipeError }),
+);
 check(
   "tmux: green only on a read list with nothing added and nothing of the person's gone",
   !verdicts.unread.ok &&
+    verdicts.unread.detail === unread().missing &&
     verdicts.clean.ok &&
     !verdicts.added.ok &&
     !verdicts.lost.ok &&
