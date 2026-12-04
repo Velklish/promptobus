@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - Remove unused internal Cursor process-tree and transcript-cache helpers and the unused MCP environment substitution helper. Cursor still reads existing transcript paths without rewriting the registry; hosts still control MCP value substitution.
+- Remove unreachable branches in async command execution, participant abandonment and installation. Validate each retained Codex schema capture once through the shared contract validator.
 
 ## [0.36.0] — 2026-12-03
 

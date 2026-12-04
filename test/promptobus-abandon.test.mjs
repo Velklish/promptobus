@@ -1,7 +1,7 @@
 // `promptobus abandon` retires a dead session without writing a Stop receipt.
 // The caller and the participant do not have to be the same harness.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { check } from './check.mjs';
@@ -132,6 +132,15 @@ check(
   'a claude owner can abandon a cursor participant',
   cursorMeta.abandoned?.by === CLAUDE_OWNER && !cursorMeta.nativeStop,
   JSON.stringify(cursorMeta.abandoned),
+);
+const cursorTaskFile = store.taskFile(HOME, OTHER);
+const beforeRetry = readFileSync(cursorTaskFile);
+const retry = await capture(() => abandon(HOST, { task: OTHER, address: 'worker:cursor' }));
+check(
+  'abandoning the same named participant again leaves the journal untouched',
+  retry.includes('worker:cursor was already abandoned — journal untouched') &&
+    readFileSync(cursorTaskFile).equals(beforeRetry),
+  retry.trim(),
 );
 await capture(() => done(HOST, { task: OTHER, 'keep-sessions': true }));
 check('done closes that task too', store.readTask(HOME, OTHER).status === 'done');

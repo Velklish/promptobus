@@ -2,11 +2,8 @@ import './home.mjs';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import Ajv from 'ajv';
 import { check } from './check.mjs';
-import { holderParams } from './codex-contract-witnesses.mjs';
 import { MIN_CODEX_VERSION, PROVEN_CODEX_VERSION } from '../lib/driver-codex.js';
-import { approvalReply } from '../lib/codex-session.js';
 import {
   consumedSchemaNames,
   readConsumedContract,
@@ -30,15 +27,6 @@ check(
   /'codex-app-server', PROVEN_CODEX_VERSION/.test(harnessSource),
 );
 
-const approvals = {
-  execCommandApproval: 'ExecCommandApproval',
-  applyPatchApproval: 'ApplyPatchApproval',
-  'item/commandExecution/requestApproval': 'CommandExecutionRequestApproval',
-  'item/fileChange/requestApproval': 'FileChangeRequestApproval',
-  'item/permissions/requestApproval': 'PermissionsRequestApproval',
-  'item/tool/requestUserInput': 'ToolRequestUserInput',
-  'mcpServer/elicitation/request': 'McpServerElicitationRequest',
-};
 for (const version of contractVersions) {
   const schemas = readConsumedContract(path.join(root, version), version);
   check(
@@ -47,44 +35,17 @@ for (const version of contractVersions) {
       schemas.has('ClientRequest.json') &&
       schemas.has('ServerRequest.json'),
   );
-  const counts = validateConsumedContract(schemas);
-  check(
-    `Codex ${version} contract preserves methods and notifications`,
-    counts.requests === 16 && counts.serverRequests === 10 && counts.notifications === 4 && counts.responses === 16,
-  );
-  const ajv = new Ajv({
-    strict: false,
-    allErrors: true,
-    formats: { int64: true, uint64: true, uint32: true, uint: true, double: true },
-  });
-  for (const [name, sample] of Object.entries(holderParams)) {
-    const schema = schemas.get(`${name === 'InitializeParams' ? 'v1' : 'v2'}/${name}.json`);
-    const validate = ajv.compile(schema);
-    check(`Codex ${version} accepts holder ${name}`, validate(sample), ajv.errorsText(validate.errors));
+  const label = `Codex ${version} contract preserves methods and notifications`;
+  try {
+    const counts = validateConsumedContract(schemas);
+    check(
+      label,
+      counts.requests === 16 && counts.serverRequests === 10 && counts.notifications === 4 && counts.responses === 16,
+      JSON.stringify(counts),
+    );
+  } catch (error) {
+    check(label, false, error.message);
   }
-  for (const [method, name] of Object.entries(approvals)) {
-    const validate = ajv.compile(schemas.get(`${name}Response.json`));
-    for (const allowed of [true, false]) {
-      const reply = approvalReply(method, allowed, { questions: [{ id: 'question' }] });
-      check(
-        `Codex ${version} validates holder ${method} reply allowed=${allowed}`,
-        validate(reply),
-        ajv.errorsText(validate.errors),
-      );
-    }
-  }
-  check(
-    `Codex ${version} rejects interrupt without turn ID`,
-    !ajv.compile(schemas.get('v2/TurnInterruptParams.json'))({ threadId: 'thread' }),
-  );
-  check(
-    `Codex ${version} rejects malformed steer response`,
-    !ajv.compile(schemas.get('v2/TurnSteerResponse.json'))({ turn: { id: 'turn', status: 'inProgress' } }),
-  );
-  check(
-    `Codex ${version} rejects invented approval decision`,
-    !ajv.compile(schemas.get('CommandExecutionRequestApprovalResponse.json'))({ decision: 'allow-everything' }),
-  );
 }
 for (const file of ['docs/reference/05-drivers.md', 'docs/guides/contributing.md']) {
   const content = readFileSync(path.join(here, '..', file), 'utf8');

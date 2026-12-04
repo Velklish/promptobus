@@ -706,9 +706,6 @@ export function planHookInstall(
 
     const currentOwnedSkills: string[] = [];
     if (selected) {
-      if (!spec.skillsRel) {
-        throw new GateError(`install: harness ${name} has no declared skills location`);
-      }
       const prevSkillsSet = new Set(prev.ownedSkills[name] ?? []);
       for (const skill of pSkills) {
         for (const file of skill.files) {

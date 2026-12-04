@@ -297,7 +297,6 @@ export function runAsync(
     const child = spawn(plan.file, plan.args, {
       ...rest,
       shell: false,
-      ...(plan.verbatim ? { windowsVerbatimArguments: true } : {}),
     });
     const out: Record<'stdout' | 'stderr', Buffer[]> = { stdout: [], stderr: [] };
     const sizes = { stdout: 0, stderr: 0 };

@@ -110,10 +110,6 @@ export function abandon(rootOrHost: unknown, { task, address }: { task?: string 
         `Retired: ${retired.join(', ') || 'none'}. A live session is closed with ${host.busCommand(['stop'])} first.`,
     );
   }
-  if (!retired.length && address) {
-    ok(`${address} was already abandoned or already has a Stop receipt — journal untouched`);
-    return 0;
-  }
   if (retired.length) {
     ok(
       `abandoned ${retired.join(', ')} in task ${id} — the journal names the missing Stop receipt and does not invent one`,
