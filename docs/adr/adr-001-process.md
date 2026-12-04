@@ -12,7 +12,7 @@ The project needs a task tracker and decision log that live alongside code, can 
 
 Tasks and decisions are managed with backslop:
 
-- task status follows its directory under `docs/backlog/`; see the [tracker guide](../backlog/README.md) for queue order and coordinated numbering;
+- task status follows its directory under `docs/backlog/`; the tracker guide at `docs/backlog/README.md` defines queue order and coordinated numbering;
 - decisions are ADRs in `docs/adr/` with a row in `docs/README.md`; a new decision on a question already decided rewrites that ADR, keeping its number and the rationale that still holds, and a record that no longer governs anything is deleted;
 - the change procedure and worker/approver roles are in the backslop section of `AGENTS.md`; details are in `backslop-task` and `backslop-batch`, and documentation population is in `backslop-seed`;
 - the project runs the installed CLI and the checks listed in `backslop.json`. The package manifest and lockfile pin the CLI dependency; `backslop.json` records its invocation and tracker format version.
