@@ -40,6 +40,11 @@ writeFileSync(
   transcript,
   JSON.stringify({ message: { content: [{ type: 'tool_use', name: 'promptobus_send' }] } }) + '\n',
 );
+const knownTranscript = path.join(transcriptRoot, 'known.jsonl');
+writeFileSync(
+  knownTranscript,
+  JSON.stringify({ message: { content: [{ type: 'tool_use', name: 'promptobus_mailbox' }] } }) + '\n',
+);
 const transcriptContext = {
   ref,
   home: transcriptRoot,
@@ -49,7 +54,6 @@ const transcriptContext = {
   readFileSync,
   store: { readTask: () => ({}), participantOf: () => ({ sessionRef: ref }) },
   readSession: (owned) => cursorPersist.readSession(owned, transcriptEnv),
-  transcriptOf: (record) => cursorPersist.transcriptOf(record, transcriptEnv),
   findTranscript: (id) => cursorPersist.findTranscript(id, transcriptEnv),
 };
 const remember = new AsyncFunction(
@@ -70,7 +74,11 @@ for (const cache of ['known', 'absent', 'deleted']) {
         ref,
         chatId,
         transcript:
-          cache === 'known' ? transcript : cache === 'deleted' ? path.join(transcriptRoot, 'deleted.jsonl') : undefined,
+          cache === 'known'
+            ? knownTranscript
+            : cache === 'deleted'
+              ? path.join(transcriptRoot, 'deleted.jsonl')
+              : undefined,
       },
       transcriptEnv,
     );
@@ -80,7 +88,9 @@ for (const cache of ['known', 'absent', 'deleted']) {
     const result = await read(...Object.values(transcriptContext));
     check(
       `live Cursor ${name}: ${cache} cache reads the actual transcript without changing registry bytes or revision`,
-      (name === 'logs' ? result === transcript : result.length === 1 && result[0].includes('promptobus_send')) &&
+      (name === 'logs'
+        ? result === (cache === 'known' ? knownTranscript : transcript)
+        : result.length === 1 && result[0].includes(cache === 'known' ? 'promptobus_mailbox' : 'promptobus_send')) &&
         sameRecordVersion(revision) &&
         readFileSync(file).equals(before),
       JSON.stringify({ cache, result, unchanged: sameRecordVersion(revision) }),

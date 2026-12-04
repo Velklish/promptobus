@@ -1,7 +1,7 @@
 // Execute the production scenario and abort block with a held hello and stop, without binaries.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { check } from './check.mjs';
 import { makeSandbox } from './sandbox.mjs';
@@ -73,9 +73,10 @@ const transcript = path.join(
 );
 mkdirSync(path.dirname(transcript), { recursive: true });
 writeFileSync(transcript, JSON.stringify({ role: 'user', message: { content: [] } }) + '\n');
+const knownTranscript = path.join(transcriptRoot, 'known.jsonl');
+copyFileSync(transcript, knownTranscript);
 const transcriptContext = {
   readSession: (owned) => cursorPersist.readSession(owned, transcriptEnv),
-  transcriptOf: (record) => cursorPersist.transcriptOf(record, transcriptEnv),
   findTranscript: (id) => cursorPersist.findTranscript(id, transcriptEnv),
 };
 for (const cache of ['known', 'absent', 'deleted']) {
@@ -84,7 +85,11 @@ for (const cache of ['known', 'absent', 'deleted']) {
       ref,
       chatId,
       transcript:
-        cache === 'known' ? transcript : cache === 'deleted' ? path.join(transcriptRoot, 'deleted.jsonl') : undefined,
+        cache === 'known'
+          ? knownTranscript
+          : cache === 'deleted'
+            ? path.join(transcriptRoot, 'deleted.jsonl')
+            : undefined,
     },
     transcriptEnv,
   );
@@ -94,7 +99,9 @@ for (const cache of ['known', 'absent', 'deleted']) {
   const remembered = await rememberTranscript(transcriptContext, ref, existsSync);
   check(
     `mixed transcript logs: ${cache} cache resolves the actual file without changing registry bytes or revision`,
-    remembered === transcript && sameRecordVersion(revision) && readFileSync(file).equals(before),
+    remembered === (cache === 'known' ? knownTranscript : transcript) &&
+      sameRecordVersion(revision) &&
+      readFileSync(file).equals(before),
     JSON.stringify({ cache, remembered, transcript, unchanged: sameRecordVersion(revision) }),
   );
 }

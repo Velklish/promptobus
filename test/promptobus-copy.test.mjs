@@ -270,19 +270,6 @@ try {
   delete process.env.PB_EXEC_PROBE;
 }
 
-process.env.PB_COPY_GATE = 'yes';
-try {
-  const input = { a: '${PB_COPY_GATE}', b: '${MISSING_COPY_GATE}' };
-  const out = util.substituteEnvVars(input);
-  check(
-    'util.substituteEnvVars fills known names and leaves missing ones',
-    out.a === 'yes' && out.b === '${MISSING_COPY_GATE}',
-    JSON.stringify(out),
-  );
-} finally {
-  delete process.env.PB_COPY_GATE;
-}
-
 check(
   'util.shellQuote quotes a space',
   util.shellQuote('a b') !== 'a b' && util.shellQuote('safe_ok') === 'safe_ok',

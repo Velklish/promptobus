@@ -842,7 +842,7 @@ async function waitForEmptyInput(name: string, { server, env }: TmuxContext, tim
 // --- transcript ---------------------------------------------------------------------
 
 /** The chat transcript is the only machine source about a turn under persist. The mechanism does NOT
- * compute its path slug — Cursor truncates and hashes — so it is found by chat id once and recorded. */
+ * compute its path slug — Cursor truncates and hashes — so it searches by chat ID. */
 export function findTranscript(chatId: string | null | undefined, env = process.env) {
   if (!chatId) return null;
   const root = path.join(cursorUserHome(env), 'projects');
@@ -857,15 +857,6 @@ export function findTranscript(chatId: string | null | undefined, env = process.
     if (existsSync(file)) return file;
   }
   return null;
-}
-
-/** Transcript path of a record: from the record, and on first find — into the record. */
-export function transcriptOf(record: CursorRecord, env = process.env) {
-  const known = record?.transcript;
-  if (known && existsSync(known)) return known;
-  const found = findTranscript(record?.chatId, env);
-  if (found && record?.ref) patchSession(record.ref, { transcript: found }, env);
-  return found;
 }
 
 /** What the transcript says about the turn, read from the ORDER of lines. **`turn_ended` is an
@@ -1121,14 +1112,6 @@ export function reapOrphans(marker: string | null | undefined, { ps = run } = {}
   return killed;
 }
 
-/** TOOL children of a running turn: `agent persist stop` takes the pane down in 0.14 s and leaves
- * them alive. Found by the tree from the pane process, not by a mark — a tool builds its own environment. */
-export function treeOf(pid: unknown, { ps = run } = {}) {
-  const table = psTable(ps, 'pid=,ppid=');
-  if (!table) return [];
-  return walkKids(pid, table.kids);
-}
-
 /** Kill the named processes. Died itself between listing and signal — a lawful outcome. */
 export function killPids(pids: number[] | null | undefined) {
   const killed: number[] = [];
@@ -1210,7 +1193,7 @@ export async function stopSession(
   if (Date.now() >= edge) return refused('Stop deadline elapsed during process preflight');
   const table = parsePsTable(processRead);
   if (!table) return refused('process-tree observation unavailable during Stop');
-  const kids = table ? walkKids(panePid, table.kids) : [];
+  const kids = walkKids(panePid, table.kids);
   observed = await observe();
   if (observed.missing) return refused(observed.missing);
   if (!observed.live) return refused(`persist session ${name} disappeared during Stop preflight`);

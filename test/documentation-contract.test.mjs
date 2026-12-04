@@ -1387,6 +1387,12 @@ check(
 );
 const cursorDenyDocs = section(drivers, '## Cursor: reviewer deny layer');
 check(
+  'docs: Cursor reads transcripts without writes and snapshots descendants before Stop',
+  has(drivers, 'otherwise searches by chat ID. Neither path changes the registry bytes or the revision') &&
+    has(cli, "snapshots the pane's process tree before running `agent persist stop`") &&
+    has(cli, 'Once it confirms the session is absent, it reaps the recorded tool children'),
+);
+check(
   'docs: the measured Cursor managed round trip does not qualify ordinary installed profiles',
   has(cursorDenyDocs, 'on macOS arm64 used the official `cursor-agent` build `2026.11.22-e9042b2`') &&
     has(cursorDenyDocs, 'The permitted `read_probe` reached the fixture and returned `pb875-read-ok`') &&

@@ -20,6 +20,7 @@
 import { spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -51,6 +52,7 @@ import {
   readTrace,
   serverDir,
   traceFile,
+  transcriptFile,
 } from './harness-cursor.mjs';
 import { waitFor } from './harness.mjs';
 
@@ -120,7 +122,6 @@ const {
   toolKidsOf,
   tmux,
   tmuxBin,
-  transcriptOf,
   turnState,
   injectionActivityFile,
   markInjected,
@@ -2047,35 +2048,37 @@ check(
   `${JSON.stringify(pb153Counted)} · transcript ended ${pb153TranscriptEnded}`,
 );
 
-check(
-  'step 3: the chat transcript was found by its id and written into the registry',
-  !!transcriptOf(readSession(ref, env), env) && readSession(ref, env)?.transcript?.includes(record?.chatId),
-  String(readSession(ref, env)?.transcript),
-);
-
 const cachedTranscriptRecord = readSession(ref, env);
-for (const cache of ['absent', 'deleted']) {
+const discoveredTranscript = record?.chatId ? transcriptFile(env.PROMPTOBUS_CURSOR_USER_HOME, wt, record.chatId) : null;
+const knownTranscript = path.join(SB, 'known-transcript.jsonl');
+if (discoveredTranscript && existsSync(discoveredTranscript)) copyFileSync(discoveredTranscript, knownTranscript);
+for (const cache of ['known', 'absent', 'deleted']) {
   let observed = null,
     turn = null,
     unchanged = false;
   if (cachedTranscriptRecord) {
-    const uncached = {
+    const sample = {
       ...cachedTranscriptRecord,
-      transcript: cache === 'absent' ? undefined : path.join(SB, 'deleted-transcript.jsonl'),
+      transcript:
+        cache === 'known'
+          ? knownTranscript
+          : cache === 'deleted'
+            ? path.join(SB, 'deleted-transcript.jsonl')
+            : undefined,
     };
-    writeSession(uncached, env);
+    writeSession(sample, env);
     const file = sessionFile(ref, env),
       before = readFileSync(file),
       version = recordVersion(file);
-    turn = turnState(uncached, env);
+    turn = turnState(sample, env);
     observed = cursorDriver.inspect(ref);
     unchanged = sameRecordVersion(version) && readFileSync(file).equals(before);
     writeSession(cachedTranscriptRecord, env);
   }
   check(
     `step 3: inspection with ${cache} transcript cache leaves its registry proof unchanged`,
-    !!cachedTranscriptRecord?.transcript &&
-      turn?.transcript === cachedTranscriptRecord.transcript &&
+    !!discoveredTranscript &&
+      turn?.transcript === (cache === 'known' ? knownTranscript : discoveredTranscript) &&
       turn?.busy === false &&
       turn?.ended > 0 &&
       observed?.state === 'alive' &&

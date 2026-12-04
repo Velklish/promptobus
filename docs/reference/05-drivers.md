@@ -483,8 +483,9 @@ and `registerWake` keeps its safety catch. `null` means the named registry was o
 and held no readable record.
 
 Cursor turn-state observation reads or discovers its transcript without rewriting
-the registry. An observation must not invalidate its own native ownership proof;
-explicit transcript caching remains a separate operation.
+the registry. It uses an existing transcript path from the record when the file
+still exists, and otherwise searches by chat ID. Neither path changes the registry
+bytes or the revision used to prove native ownership.
 
 An injection counts as a running turn for `INJECT_GRACE_MS` (20 s) only while the
 transcript stays silent after it: the first transcript line was measured 3.09 and

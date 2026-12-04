@@ -128,21 +128,3 @@ export { shellQuote } from '../dist/fs/shell.js';
 export function toPosix(p: string) {
   return p.split(path.sep).join('/');
 }
-
-const ENV_NAME = '[A-Za-z_][A-Za-z0-9_]*';
-
-// A fresh regex on every call: a global one keeps lastIndex, and a shared instance
-// between `replace` and `matchAll` is a loaded trap for the next consumer.
-export function envPlaceholderRe() {
-  return new RegExp(`\\$\\{(${ENV_NAME})\\}`, 'g');
-}
-
-// `${VAR}` substitution in an MCP config with JSON-escaping: Claude Code does not promise
-// interpolation in .mcp.json. An unset variable is left as-is — let the server refuse aloud.
-export function substituteEnvVars<T>(obj: T): T {
-  return JSON.parse(
-    JSON.stringify(obj).replace(envPlaceholderRe(), (m, name) =>
-      process.env[name] ? JSON.stringify(process.env[name]).slice(1, -1) : m,
-    ),
-  ) as T;
-}
