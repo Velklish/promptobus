@@ -353,20 +353,35 @@ if (process.platform !== 'win32') {
   const server = net.createServer();
   const plain = path.join(socketFixture.dir, 'plain');
   const empty = path.join(socketFixture.dir, 'empty');
+  const live = path.join(socketFixture.dir, 'a2s-live');
+  const liveSocket = path.join(live, 'live.sock');
+  const stale = plant(socketFixture.dir, 'a2s-stale', 3 * DAY);
   mkdirSync(plain);
   mkdirSync(empty);
+  mkdirSync(live);
   writeFileSync(path.join(plain, 'plain.sock'), 'not a socket\n');
   check(': a plain .sock file is not a live socket', !socketDirIsLive(plain), plain);
   check(': an empty socket directory is not live', !socketDirIsLive(empty), empty);
   let listening = false;
   let probeError = null;
   try {
-    const bound = await listenTestSocket(server, socketFixture.sock('live'));
+    const bound = await listenTestSocket(server, liveSocket);
     if (!bound.ok) {
       skip(': default liveness checks require a local Unix socket', bound.reason);
     } else {
       listening = true;
-      check(': a live Unix socket is held by the default probe', socketDirIsLive(socketFixture.dir), socketFixture.dir);
+      const old = new Date(NOW - 3 * DAY);
+      utimesSync(live, old, old);
+      const held = [];
+      const swept = sweepTestSockets(socketFixture.dir, { now: NOW, held });
+      check(
+        ': the default socket sweep holds an old live listener and removes its stale neighbor',
+        existsSync(liveSocket) &&
+          !existsSync(stale) &&
+          held.join(',') === 'a2s-live' &&
+          swept.join(',') === 'a2s-stale',
+        JSON.stringify({ held, swept }),
+      );
     }
   } catch (error) {
     probeError = error;

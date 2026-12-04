@@ -277,9 +277,15 @@ test('overlapping polls share one in-flight delivery', async () => {
   const wake = createOwnerWake(f.deps),
     first = wake.tick(binding, source([message('010')]));
   await new Promise((resolve) => setImmediate(resolve));
+  const checksBefore = f.checks();
+  const sendsBefore = f.sends.length;
   await wake.tick(binding, source([message('010')]));
-  assert.equal(f.sends.length, 1);
+  const checksAfter = f.checks();
+  const sendsAfter = f.sends.length;
   release({ ok: true });
   await first;
+  assert.equal(sendsBefore, 1, 'the first poll must be holding the send');
+  assert.equal(checksAfter, checksBefore, 'an overlapping poll must not check the destination');
+  assert.equal(sendsAfter, 1);
   assert.equal(f.sends.length, 1);
 });
