@@ -8,7 +8,7 @@ export const ANSWER_EXPECTED = Object.freeze(['task', 'question', 'review', 'res
 // The word for a turn that ended owing an answer; `SILENT` is an unread mailbox.
 export const UNANSWERED_MARK = 'UNANSWERED';
 
-export function expectsAnswer(type: string) {
+function expectsAnswer(type: string) {
   return ANSWER_EXPECTED.includes(type);
 }
 

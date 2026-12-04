@@ -57,7 +57,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-export function singleCodeToolCall(input: string) {
+function singleCodeToolCall(input: string) {
   const match = /^\s*text\s*\(\s*await\s+tools\.([A-Za-z_$][\w$]*)\s*\(\s*(\{[\s\S]*\})\s*\)\s*\)\s*;?\s*$/.exec(input);
   if (!match) return null;
   const text = match[2];
@@ -112,7 +112,7 @@ export function singleCodeToolCall(input: string) {
     return null;
   }
 }
-export function toolResultOutcome(output: unknown, legacy = false): ToolOutcome {
+function toolResultOutcome(output: unknown, legacy = false): ToolOutcome {
   const blocks = typeof output === 'string' ? [{ type: 'input_text', text: output }] : output;
   const results: Record<string, unknown>[] = [];
   let structured = false;

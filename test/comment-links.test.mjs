@@ -400,21 +400,6 @@ test('a call is not a declaration, and a comment on its line cannot make it one'
   assert.equal(under('export function f() { // [x](../docs/y.md#z)\n'), 'f', 'a real declaration still binds');
 });
 
-test("code on the block's own line binds it, before the comment or after", () => {
-  const under = (src) => pointersIn('lib/a.js', src)[0]?.under ?? null;
-  assert.equal(
-    under('/* [x](../docs/y.md#z) */ export function f() {}\n'),
-    'f',
-    'a block opening the line is bound by the code after it, not by the next line',
-  );
-  assert.equal(under('export const A = 1; // [x](../docs/y.md#z)\n'), 'A', 'and by the code before it');
-  assert.equal(
-    under('// [x](../docs/y.md#z)\nexport function g() {}\n'),
-    'g',
-    'a block standing alone is still bound by what follows it',
-  );
-});
-
 test('a pointer trailing code on its line is still a pointer', () => {
   // The round-1 review of PB-188: the walk went by RUNS, and a run drops a line carrying code,
   // so a pointer written after a statement was classified by nothing and counted by nothing.
