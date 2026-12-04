@@ -90,10 +90,6 @@ for (const spec of specs) {
       else assert.equal(install(host, { ...options, harnesses: spec.harness === 'claude' ? 'codex' : 'claude' }), 0);
 
       const after = JSON.parse(readFileSync(file, 'utf8'));
-      assert.ok(
-        after.hooks[spec.event].some((record) => JSON.stringify(record) === JSON.stringify(foreign[0])),
-        'the quoted absolute foreign executable remains',
-      );
       assert.equal(JSON.stringify(after.hooks[spec.event]), JSON.stringify(foreign));
       assert.equal(JSON.stringify(after.hooks[spec.stop][0]), JSON.stringify(foreignStop));
       assert.equal(after.keep, 'foreign-setting');

@@ -30,7 +30,7 @@ One orchestrator carries every participant's traffic. The owner's measurement of
 
 ## Decision
 
-1A, 2A, 3A, 4A, 5A. `done` on a root refuses over an active child rather than cascading. A teamlead and a reporter lift on Claude Code. Codex teamlead admission is the amendment below. Cursor stays refused as a teamlead for the project-layer reason in [ADR-024](adr-024-approver-acceptance-in-own-worktree.md).
+1A, 2A, 3A, 4A, 5A. `done` on a root refuses over an active child rather than cascading. The original implementation lifted teamleads and reporters on Claude Code. Today the lift also admits Codex and OpenCode as teamleads; a calling OpenCode shell still has no ordinary root identity. Cursor stays refused as a teamlead for the project-layer reason in [ADR-024](adr-024-approver-acceptance-in-own-worktree.md).
 
 ## Consequences
 

@@ -259,15 +259,24 @@ test('a model the stats document does not name is zero percent', async () => {
 
 test('a second probe whose stats body is not JSON keeps the earlier percentage', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'promptobus-adapter-opencode-'));
+  let hostVersionReads = 0;
+  let adapterVersionReads = 0;
   const host = {
     kind: 'promptobus-host',
     resolveToolBin: () => ({ ok: true, bin: 'opencode' }),
+    readToolVersion: () => {
+      hostVersionReads++;
+      return 'unexpected host version';
+    },
     routingPaths: () => ({ cacheFile: path.join(dir, 'cache.json'), overlays: [] }),
   };
   let bad = false;
   const capture = async (_bin, argv) => {
     const key = argv.join(' ');
-    if (key === '--version') return { status: 0, stdout: 'opencode v2.0.20\n' };
+    if (key === '--version') {
+      adapterVersionReads++;
+      return { status: 0, stdout: 'opencode v2.0.20\n' };
+    }
     if (key === 'models') return { status: 0, stdout: 'opencode-go/minimax-m3\n' };
     if (bad) return { status: 0, stdout: 'not json' };
     if (key === 'stats --days 0 --models --json') {
@@ -290,6 +299,7 @@ test('a second probe whose stats body is not JSON keeps the earlier percentage',
     budgetMs: 5000,
   });
   assert.equal(first.harnesses.opencode.windows.find((w) => w.id.startsWith('5h:')).usedPercent, 50);
+  assert.equal(first.harnesses.opencode.version, '2.0.20');
   bad = true;
   const second = await preflight({
     host,
@@ -301,6 +311,7 @@ test('a second probe whose stats body is not JSON keeps the earlier percentage',
   assert.equal(second.harnesses.opencode.state, 'unknown');
   assert.equal(second.harnesses.opencode.reason, 'probe_failed');
   assert.equal(second.harnesses.opencode.windows.find((w) => w.id.startsWith('5h:')).usedPercent, 50);
+  assert.deepEqual({ hostVersionReads, adapterVersionReads }, { hostVersionReads: 0, adapterVersionReads: 2 });
 });
 
 test('a second probe whose models call exits non-zero keeps the earlier percentage', async () => {

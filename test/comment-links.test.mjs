@@ -46,7 +46,7 @@ const NOT_A_NAME = new Set([
 const BASELINE = JSON.parse(readFileSync(path.join(ROOT, 'test', 'fixtures', 'comment-links-baseline.json'), 'utf8'));
 
 /** GitHub's heading slug: each space becomes a hyphen, runs are not collapsed. */
-export function slugOf(heading) {
+function slugOf(heading) {
   return heading
     .toLowerCase()
     .replace(/`/g, '')
@@ -55,7 +55,7 @@ export function slugOf(heading) {
     .replace(/ /g, '-');
 }
 
-export function anchorsOf(markdown) {
+function anchorsOf(markdown) {
   return new Set(
     markdown
       .split('\n')
@@ -66,7 +66,7 @@ export function anchorsOf(markdown) {
 }
 
 /** The backticked list at the head of a `Source:` line; prose after it is not part of it. */
-export function sourceTokens(line) {
+function sourceTokens(line) {
   const out = [];
   let rest = line.replace(/^Source:/, '');
   for (let m = rest.match(SOURCE_TOKEN); m; m = rest.match(SOURCE_TOKEN)) {
@@ -77,7 +77,7 @@ export function sourceTokens(line) {
 }
 
 /** Sections by anchor, each carrying the files and symbols its `Source:` line names. */
-export function sectionsOf(markdown) {
+function sectionsOf(markdown) {
   const lines = markdown.split('\n');
   const out = new Map();
   for (let i = 0; i < lines.length; i++) {
@@ -100,7 +100,7 @@ export function sectionsOf(markdown) {
 }
 
 /** The name a line DECLARES, or null: a call, an `if` and a bare property are not declarations. */
-export function declaredName(line) {
+function declaredName(line) {
   const decl = line.match(DECLARED);
   if (decl) return decl[1];
   const member = line.match(MEMBER);
@@ -114,7 +114,7 @@ export function declaredName(line) {
 const indentOf = (line) => line.match(/^\s*/)[0].length;
 
 /** The declaration a comment region stands above, or null when it stands above none. */
-export function symbolUnder(code, endLine) {
+function symbolUnder(code, endLine) {
   let j = endLine;
   while (j < code.length && !code[j].trim()) j++;
   return declaredName(code[j] ?? '');
@@ -122,7 +122,7 @@ export function symbolUnder(code, endLine) {
 
 // The declaration a comment stands INSIDE, walking out to column 0. Its own column comes
 // from the caller: in `code` a comment-only line is blanked to nothing.
-export function enclosingSymbol(code, startLine, col) {
+function enclosingSymbol(code, startLine, col) {
   let want = col;
   for (let j = startLine - 2; j >= 0; j--) {
     const line = code[j];
@@ -138,7 +138,7 @@ export function enclosingSymbol(code, startLine, col) {
 }
 
 /** Links written inside a comment, taken from the comment text and not the whole line. */
-export function commentLinks(text) {
+function commentLinks(text) {
   const out = [];
   // Every comment line, not every comment RUN: a pointer trailing code is still a pointer.
   maskedLines(text).forEach((line, i) => {
@@ -155,7 +155,7 @@ function countOf(values) {
 }
 
 /** Targets the baseline names more often than the tree carries them, counting copies. */
-export function lostTargets(known, have) {
+function lostTargets(known, have) {
   const found = countOf(have);
   const out = [];
   for (const [target, owed] of countOf(known)) {
@@ -176,7 +176,7 @@ const docOf = (abs) => {
 };
 
 /** Every pointer of one file, with the symbol each is bound to. */
-export function pointersIn(rel, text) {
+function pointersIn(rel, text) {
   const rows = [];
   const code = codeLines(text);
   const masked = maskedLines(text);
@@ -215,7 +215,7 @@ export function pointersIn(rel, text) {
 }
 
 /** Every pointer of the tree, classified into exactly one class, so that nothing is skipped. */
-export function pointers() {
+function pointers() {
   return tracked.flatMap((rel) => pointersIn(rel, readFileSync(path.join(ROOT, rel), 'utf8')));
 }
 
@@ -235,7 +235,7 @@ const CLASSES = [
 ];
 
 /** One class per pointer, and a reason when the class is a refusal. */
-export function classify(p, section) {
+function classify(p, section) {
   if (/^(https?:|mailto:|#)/.test(p.target)) return { cls: 'external' };
   if (!p.file || !p.exists) return { cls: 'broken', why: `${p.rel}:${p.line} -> ${p.target}` };
   if (!p.anchor) return { cls: 'fileOnly' };
@@ -270,7 +270,7 @@ export function classify(p, section) {
 const all = pointers();
 
 /** The section a pointer names: `undefined` for no heading, `null` for a heading with no source. */
-export function sectionFor(p) {
+function sectionFor(p) {
   if (!p.exists || !p.anchor) return undefined;
   const doc = docOf(p.abs);
   if (!doc.anchors.has(p.anchor)) return undefined;

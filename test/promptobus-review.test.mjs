@@ -54,7 +54,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const PACKAGE_PATH = path.join(here, '..', 'package.json');
 const PACKAGE_VERSION = JSON.parse(readFileSync(PACKAGE_PATH, 'utf8')).version;
 const reviewUrl = new URL('../lib/review.js', import.meta.url).href;
-const { planReview, review, denyToolsRefusal, writeDiff } = await import(reviewUrl);
+const { planReview, review, requireStepResults, denyToolsRefusal, writeDiff } = await import(reviewUrl);
 // The harness's vocabulary comes from the driver's home: effort levels, the variables
 // stripped from the raised session, and the list of stripped tools — that one is its
 // own, not the bus's.
@@ -1763,11 +1763,32 @@ check(
     bgArgv().includes('## Communication protocol'),
   reboundErr?.message ?? `${rebound?.harness} ${JSON.stringify(reboundHistory)} ${reboundOut.slice(-400)}`,
 );
-const { reviewerResultSent } = await import(path.join(here, '..', 'lib', 'approver.js'));
+store
+  .bus(home, { cli: PACKAGE_VERSION })
+  .assignParticipant(
+    rebindTask.id,
+    store.participantRecord('worker:orders-api', { harness: 'claude', worktree: REPO }),
+  );
+store.sendMessage(home, rebindTask.id, {
+  from: 'worker:orders-api',
+  to: store.ORCHESTRATOR,
+  type: 'result',
+  body: 'owner done',
+});
+const rebindGate = () =>
+  requireStepResults(hostOf(WS), {
+    home,
+    taskId: rebindTask.id,
+    taskMeta: store.readTask(home, rebindTask.id),
+    stepName: 'approver',
+    slug: 'orders-api',
+    repoDir: REPO,
+  });
+const staleRebind = expectThrow(rebindGate);
 check(
   're-bind: a result from before the re-bind does not unlock the approver',
-  !!rebound && reviewerResultSent(home, rebindTask.id, 'reviewer:orders-api', rebound) === false,
-  String(reviewerResultSent(home, rebindTask.id, 'reviewer:orders-api', rebound)),
+  !!rebound && staleRebind.threw && /reviewer:orders-api.*no result is recorded after/.test(staleRebind.msg),
+  staleRebind.msg,
 );
 store.sendMessage(home, rebindTask.id, {
   from: 'reviewer:orders-api',
@@ -1775,15 +1796,8 @@ store.sendMessage(home, rebindTask.id, {
   type: 'result',
   body: 'round after rebind',
 });
-check(
-  're-bind: the re-bound reviewer result counts for the current generation',
-  reviewerResultSent(
-    home,
-    rebindTask.id,
-    'reviewer:orders-api',
-    store.participantOf(store.readTask(home, rebindTask.id), 'reviewer:orders-api'),
-  ) === true,
-);
+const freshRebind = expectThrow(rebindGate);
+check('re-bind: the re-bound reviewer result counts for the current generation', !freshRebind.threw, freshRebind.msg);
 const rebindStatus = await capture(() => status(WS, { task: rebindTask.id, sessions: {} }));
 check(
   're-bind: status keeps the earlier rounds on the earlier harness',

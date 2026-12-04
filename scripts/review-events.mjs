@@ -6,7 +6,7 @@ export function messageKey(message) {
   return String(message?.id ?? `${message?.ts ?? ''}:${message?.type ?? ''}:${message?.body ?? ''}`);
 }
 
-export function unseenResult(messages, seen, sender = () => true) {
+export function unseenResult(messages, seen, sender) {
   return (
     (messages ?? []).find(
       (message) => message?.type === 'result' && sender(message) && !seen.has(messageKey(message)),

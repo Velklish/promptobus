@@ -30,7 +30,6 @@ import { historyMessage } from './history.js';
 
 // Adapter of the bus MCP server over Promptobus; the protocol itself is in
 // [mcp/server.ts](../src/mcp/server.ts) — [01-overview.md § The stdio server](../docs/reference/01-overview.md#the-stdio-server-transport-rules).
-export { ADDR_MARK } from '../dist/index.js';
 
 // Participant lines the store does not know: repository, worktree with its branch, and the
 // harness background session. The `task` reply has no such hook — it is all store.

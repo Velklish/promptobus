@@ -26,7 +26,6 @@ import {
   routingOf,
   startedOf,
   taskDir,
-  telemetrySummary,
   wardenLogFile,
 } from '../../dist/index.js';
 import { WINDOW_KINDS, WINDOW_TTL_MS, isTimestamp, isoStamp, readSnapshot, scopeOf } from './cache.js';
@@ -129,7 +128,6 @@ interface CollectedRecord extends TelemetryRecord {
 
 // The role-summary algorithm has one home, `src/telemetry.ts`; re-exported for the same
 // reason `lib/warden.js` re-exports its threshold instead of holding a second copy.
-export { telemetrySummary } from '../../dist/index.js';
 
 /** Record version, additive-only from here on: a reader that had to migrate history would be a
  * reason to throw history away, which a file collected from the first day must not do. */
@@ -1156,21 +1154,18 @@ export function appendTelemetry(
 
 /** How many records the file holds and how large it is; `null` for no file, `unreadable` for one
  * that cannot be read — which must not read as "no records yet". */
-function telemetryStatsOf(host: PromptobusHost, includeSummary: boolean) {
+function telemetrySize(host: PromptobusHost) {
   const file = telemetryFileOf(host);
   if (!existsSync(file)) return null;
   try {
     const records = readFileSync(file, 'utf8')
       .split('\n')
       .filter((l) => l.trim()).length;
-    const rows = includeSummary ? readTelemetry(host).records : null;
     return {
       file,
       records,
       bytes: statSync(file).size,
       unreadable: false,
-      // The legacy core summary keeps its typed signature; its implementation checks these raw rows.
-      ...(includeSummary ? { summary: telemetrySummary(rows as (UnknownRecord & TelemetryRecord)[]) } : {}),
     };
   } catch (e) {
     return { file, records: null, bytes: null, unreadable: true, note: (e as Error).message };
@@ -1199,14 +1194,10 @@ export function readTelemetry(host: Pick<PromptobusHost, 'routingPaths'>) {
 
 /** The one line `models` prints: count and size only; role summary is in `telemetryStats`. */
 export function telemetryLine(host: PromptobusHost) {
-  const stats = telemetryStatsOf(host, false);
+  const stats = telemetrySize(host);
   if (!stats) return `telemetry: no records yet (${telemetryFileOf(host)})`;
   if (stats.unreadable) {
     return `telemetry: the file is there and could not be read (${stats.note}) — ${stats.file}`;
   }
   return `telemetry: ${stats.records} record(s), ${stats.bytes} B (${stats.file})`;
-}
-
-export function telemetryStats(host: PromptobusHost) {
-  return telemetryStatsOf(host, true);
 }

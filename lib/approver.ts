@@ -16,7 +16,6 @@ import {
   addressOf,
   bindIfOwner,
   contactsOf,
-  currentResult,
   GateError,
   participantMcpPath,
   participantOf,
@@ -24,7 +23,6 @@ import {
   participantSettingsPath,
   readTask,
   sessionIdentity,
-  strictTaskFacts,
   taskExists,
   unreadNote,
   ORCHESTRATOR,
@@ -310,11 +308,6 @@ function approverFor(
 ) {
   const { slug } = reviewerFor(ownerStep, taskMeta, repoDir, clone);
   return { slug, address: `${stepName}:${slug}` };
-}
-
-export function reviewerResultSent(home: string, taskId: string, reviewAddr: string, _reviewer: unknown = null) {
-  const facts = strictTaskFacts(home, taskId);
-  return !!currentResult(participantOf(facts.task, reviewAddr), facts.messages);
 }
 
 function approverRepoMatches(participant: ParticipantV1 | null | undefined, repoDir: string) {

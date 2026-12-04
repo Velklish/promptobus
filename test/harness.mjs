@@ -46,7 +46,7 @@ export { authorErrors };
 /** Harness home in the environment: both the stub binary and the participant read it. */
 export const HARNESS_HOME_VAR = 'PROMPTOBUS_E2E_HARNESS';
 /** Session socket path template — `@` in place of the name. Why a template, not a directory — below. */
-export const SOCK_BASE_VAR = 'PROMPTOBUS_E2E_SOCK';
+const SOCK_BASE_VAR = 'PROMPTOBUS_E2E_SOCK';
 
 // Synthetic managed fixtures support fail-closed hooks; their wire samples retain the
 // historical native measurements. This declaration does not raise the driver's proven version.
@@ -479,7 +479,7 @@ async function awaitDeath(pid, timeoutMs, delayMs = 25) {
  * record synchronously was green on a race it did not have at all: the live E2E run
  * went red on steps 13–14, while the stub went 51/51 stably.
  */
-export const REAP_DELAY_MS = 300;
+const REAP_DELAY_MS = 300;
 
 /**
  * Removal of the session record by the DAEMON, not by the command: a separate detached

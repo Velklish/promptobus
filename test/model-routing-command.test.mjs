@@ -1242,10 +1242,9 @@ test('a routed owner uses its declared step beside the edits-tree catalog role',
   assert.equal(plan.routing.role, 'worker');
 });
 
-test('without --strategy the plan carries no decision and the record gets no routing field', async () => {
+test('without --strategy the plan carries no decision and keeps the driver defaults', async () => {
   seedCache(HEALTHY());
   const task = freshTask('legacy-t20260905-090005');
-  claudeSays([{ id: 'sess-legacy', name: 'x', state: 'working', pid: 4242 }]);
 
   const plan = await planSpawn(WS, { repo: 'orders-api', brief: BRIEF, task, worker: 'legacy' });
   assert.equal(plan.routing, null);

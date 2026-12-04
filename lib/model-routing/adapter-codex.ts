@@ -82,15 +82,7 @@ export function resetCreditCount(payload: unknown) {
   return typeof count === 'number' && Number.isInteger(count) && count >= 0 ? { available: count } : null;
 }
 
-// The subscription windows of a snapshot, normalised.
-// [guides/model-routing.md#window_kind_by_id--the-subscription-windows-of-a-snapshot-normalised](../../docs/guides/model-routing.md#window_kind_by_id--the-subscription-windows-of-a-snapshot-normalised)
-export const WINDOW_KIND_BY_ID: Record<string, string> = { primary: 'session', secondary: 'weekly' };
-
-export function windowKind(id: string, lengthSec: number | null | undefined) {
-  if (!Number.isFinite(lengthSec) || lengthSec! < 1) return WINDOW_KIND_BY_ID[id];
-  return lengthSec! >= 604_800 ? 'weekly' : 'session';
-}
-
+// [The subscription windows of a snapshot](../../docs/guides/model-routing.md#ratelimitwindows--the-subscription-windows-of-a-snapshot-normalised)
 export function rateLimitWindows(snap: CodexRateLimits | null | undefined) {
   const out: AvailabilityWindow[] = [];
   const sources: [string, CodexRateLimits | null | undefined][] = [
@@ -110,10 +102,10 @@ export function rateLimitWindows(snap: CodexRateLimits | null | undefined) {
         : Number.isFinite(seconds) && seconds >= 1
           ? Math.round(seconds)
           : null;
-    if (lengthSec === null) continue;
+    if (lengthSec === null || !Number.isFinite(lengthSec)) continue;
     out.push({
       id,
-      kind: windowKind(id, lengthSec)!,
+      kind: lengthSec >= 604_800 ? 'weekly' : 'session',
       lengthSec,
       usedPercent,
       resetAt: resetIso(w.resetsAt),

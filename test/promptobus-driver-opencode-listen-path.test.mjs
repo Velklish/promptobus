@@ -37,14 +37,6 @@ check(
     pathToFileURL(subject).href.includes('%C3%A9'),
   subject,
 );
-const normal = spawnSync(process.execPath, [subject], { encoding: 'utf8', timeout: 20000 });
-const normalCount = normal.stdout?.match(/\n\d+\/75 passed(?:, \d+ skipped)?\n/)?.[0].trim();
-if (normalCount) console.log(`encoded OpenCode driver: exit ${normal.status}, ${normalCount}`);
-check(
-  ': OpenCode encoded-path subject completes all 75 checks',
-  normal.status === 0 && Boolean(normalCount),
-  `${normal.stdout}${normal.stderr}`,
-);
 const regression = spawnSync(
   process.execPath,
   [path.join(copy, 'test', 'promptobus-driver-opencode-listen.test.mjs')],

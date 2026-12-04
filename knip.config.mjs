@@ -28,7 +28,7 @@ export default {
         'knip.config.mjs',
         'test/*.test.mjs',
         'test/contained-service-child.mjs',
-        'scripts/{live-canary,live-codex,live-cursor,live-e2e,live-mixed,integration-preflight,codex-binary-probe,generate-codex-schema-contract}.mjs',
+        'scripts/{live-canary,live-codex,live-cursor,live-e2e,live-mixed,integration-preflight,generate-codex-schema-contract}.mjs',
         'test/fixtures/bb-reviewer/app-server.mjs',
         'test/fixtures/codex-app-server/0.170.0/{marker-server,replay-participant}.mjs',
         'test/fixtures/host-integration/consumer.{mjs,ts}',

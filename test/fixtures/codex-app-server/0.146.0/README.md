@@ -1,7 +1,7 @@
 # Codex app-server 0.146.0 fixtures
 
-The proven version is [0.156.1](../0.156.1/README.md) since 2026-09-25, and no test reads this
-directory. It stays as the record of what was measured on 0.146.0.
+[0.156.1](../0.156.1/README.md) superseded this historical capture on 2026-09-25.
+The [fixture index](../README.md) names the current selected contract.
 
 Generated on 2026-09-10 with:
 
@@ -10,9 +10,9 @@ codex app-server generate-json-schema --out <dir>
 ```
 
 The command was run with `codex --version` reporting `codex-cli 0.146.0`.
-This directory keeps the measured approval request and response schemas and the
-`ServerRequest` method list used by the Codex stand. It intentionally does not
-include the generated `ClientRequest` schema or unrelated protocol schemas.
+The [original schema files](https://github.com/Velklish/promptobus/tree/0d0b37b0ebecc28dd6f9f200f74aeaccb05c8127/test/fixtures/codex-app-server/0.146.0)
+include the approval requests and responses and `ServerRequest` used by the stand.
+The capture excludes `ClientRequest` and unrelated schemas. This directory retains the dated measurements.
 
 `McpServerStatusList-0.146.0-2026-09-10.json` records a no-turn probe of the
 thread configuration used for the Codex reviewer's MCP deny layer. On 0.146.0,

@@ -48,6 +48,7 @@ import { cursorDriver } from '../lib/driver-cursor.js';
 import { codexDriver } from '../lib/driver-codex.js';
 import * as cursorSession from '../lib/cursor-persist.js';
 import * as codexSession from '../lib/codex-session.js';
+import { requiredTmuxSessions } from '../scripts/tmux-check.mjs';
 
 // The sandbox prefix is from the `promptobus-promptobus` family, not a new name of its
 // own: suite cleanup sweeps by a prefix list ([tmpdir-sweep.mjs](tmpdir-sweep.mjs)), the
@@ -167,7 +168,7 @@ const worker = {
   // its action journal goes, and the list of live stand panes.
   diagnose: (address) =>
     `${cursorStub.diagnoseTrace(cursorHarness.home, address)}` +
-    ` · tmux panes: ${JSON.stringify(cursorSession.tmuxSessions().map((s) => [s.name, s.panePid]))}`,
+    ` · tmux panes: ${JSON.stringify(cursorSession.readTmuxSessions())}`,
 };
 
 const reviewer = {
@@ -286,7 +287,7 @@ if (report.skipped) {
   // scenario; this is cleanup after a fallen run. BOTH halves of each stand are checked:
   // that there was nothing to kill (registry empty) and that no live process was left
   // behind a record.
-  const panes = cursorSession.tmuxSessions();
+  const panes = requiredTmuxSessions(cursorSession.readTmuxSessions);
   const threads = codexSession.registrySessions();
   const heldThreads = threads.filter((r) => codexSession.pidAlive(r.holderPid));
   check(

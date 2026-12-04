@@ -73,7 +73,7 @@ function skipRegex(text, i) {
 }
 
 /** Every comment as `{ from, to, kind }` over character offsets, state carried across lines. */
-export function commentSpans(text) {
+function commentSpans(text) {
   const out = [];
   const frames = [{ template: false, depth: 0 }];
   let prev = null;
@@ -190,7 +190,7 @@ function lineOf(starts, idx) {
 }
 
 /** Per line: the comment columns on it, and whether code stands before or after them. */
-export function lineFacts(text) {
+function lineFacts(text) {
   const lines = text.split('\n');
   const starts = lineStartsOf(text);
   const facts = lines.map((l) => ({ text: l, spans: [], codeBefore: false, codeAfter: false }));
@@ -241,7 +241,7 @@ export function codeLines(text) {
 }
 
 /** Comment runs as `{ start, end, lines }`, 1-based and inclusive. */
-export function commentRegions(text) {
+function commentRegions(text) {
   const regions = [];
   let current = null;
   const facts = lineFacts(text);

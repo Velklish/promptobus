@@ -607,9 +607,6 @@ export function holderRecord({
 // The harness session registry: ref → record path for ref-only `inspect` and `stop`.
 const opencodeRegistry = createHarnessRegistry<OpenCodeEntry>({ harness: OPENCODE });
 
-/** Registry file key of a ref — the name `writeSession` files it under. */
-export const registrySessionKey = (ref: string) => opencodeRegistry.sessionKey(ref);
-
 function recordPath(
   home: string | null | undefined,
   task: string | null | undefined,
@@ -1449,8 +1446,6 @@ function saidLiftoff({ output, session }: Pick<LibSpawnResult, 'output' | 'sessi
   if (session) info(`opencode session ${session} on its holder — watch it with the record beside the task`);
 }
 
-function forgetSessions() {}
-
 // Stop a session, ref-only. Idempotent: no entry is an outcome with its own words. The session
 // is deleted first — the holder is its server, and after the reap no delete would reach it.
 export async function stopOpenCodeSession(
@@ -1799,7 +1794,6 @@ export const opencodeDriver: LibDriver = {
   spawn,
   saidLiftoff,
   inspect,
-  forgetSessions,
   stop: (ref) => stopOpenCodeSession(ref),
   sweepParticipant,
   activate,

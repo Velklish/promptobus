@@ -689,5 +689,3 @@ export function requireActive(meta: TaskV1): TaskV1 {
   }
   return meta;
 }
-
-export { taskDir };

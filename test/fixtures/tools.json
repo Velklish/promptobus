@@ -11,15 +11,6 @@
         },
         "type": {
           "type": "string",
-          "enum": [
-            "task",
-            "status",
-            "question",
-            "answer",
-            "artifact",
-            "result",
-            "review"
-          ],
           "description": "v1 protocol message type"
         },
         "body": {

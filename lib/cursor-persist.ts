@@ -458,11 +458,6 @@ function parseTmuxSessions(
   return { sessions, missing: null };
 }
 
-/** The list alone, for the lift: a tmux that cannot run fails its `new-session` with the reason. */
-export function tmuxSessions({ server = CURSOR_TMUX_SERVER, env = process.env } = {}) {
-  return readTmuxSessions({ server, env }).sessions ?? [];
-}
-
 function optionWriteError(r: ProcessReadResult | null | undefined) {
   if (!r?.error && r?.status === 0) return null;
   return r?.error?.message ?? (String(r?.stderr ?? '').trim() || `code ${r?.status}`);

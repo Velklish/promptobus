@@ -56,7 +56,6 @@ interface EnsureWardenOptions {
   env?: NodeJS.ProcessEnv;
   pollEnv?: NodeJS.ProcessEnv;
   host?: PromptobusHost | null;
-  launch?: (home: string, task: string, env: NodeJS.ProcessEnv, host: PromptobusHost) => number | null;
 }
 let sharedEnsure: ((home: string, task: string) => unknown) | null = null;
 export function bindSharedWarden(ensure: (home: string, task: string) => unknown) {
@@ -254,19 +253,12 @@ export function wardenOff(env = process.env) {
 export function ensureWarden(
   home: string,
   task: string,
-  { env = process.env, pollEnv, launch, host }: EnsureWardenOptions = {},
+  { env = process.env, pollEnv, host }: EnsureWardenOptions = {},
 ): number | null | Promise<number | null> {
   if (host == null) throw new Error('ensureWarden: host is required');
   try {
     if (wardenOff(env)) return null;
     if (readTask(home, task).status !== 'active') return null;
-    if (launch) {
-      const existing = readWardenMark(home, task);
-      if (existing && pidAlive(existing.pid)) return null;
-      const pid = launch(home, task, env, host);
-      traceLaunch(env, `${new Date().toISOString()} warden auto-start · task ${task} · pid ${pid ?? '?'}`);
-      return pid;
-    }
     if (sharedEnsure) {
       sharedEnsure(home, task);
       traceLaunch(env, `${new Date().toISOString()} shared warden demand · task ${task} · pid ${process.pid}`);

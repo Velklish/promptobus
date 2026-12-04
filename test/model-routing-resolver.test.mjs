@@ -47,6 +47,7 @@ const clone = (v) => JSON.parse(JSON.stringify(v));
 
 const CATALOG = fixture('catalog.json');
 const SNAPSHOT = fixture('snapshot.json');
+const exclusionCodes = readJson(path.join(SCHEMAS, 'decision.schema.json')).$defs.exclusionCode.enum;
 
 // The `balance` pair: three harnesses with real windows, one model-scoped and
 // two pools. Its own files rather than the golden pair, because the golden is
@@ -135,7 +136,11 @@ function decide({
 
 const byId = (decision, id) => decision.candidates.find((c) => c.tupleId === id);
 const scoredIds = (decision) => decision.candidates.filter((c) => c.score).map((c) => c.tupleId);
-const excludedOf = (decision, id) => byId(decision, id).excluded;
+const excludedOf = (decision, id) => {
+  const exclusion = byId(decision, id).excluded;
+  if (exclusion) assert.ok(exclusionCodes.includes(exclusion.code), `unpublished exclusion: ${exclusion.code}`);
+  return exclusion;
+};
 
 /** The overlay path and the workspace path, replaced longest prefix first — the README's rule. */
 const normalise = (decision) =>

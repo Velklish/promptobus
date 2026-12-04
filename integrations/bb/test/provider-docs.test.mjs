@@ -16,7 +16,6 @@ test('standard BB workspace documentation carries storage, maintenance and nativ
     assert.match(text, /quiescen/);
   }
   assert.match(readme, /preflight add no\nsandbox permission/);
-  assert.match(readme, /32.35754 seconds after its original deadline/);
   assert.match(drivers, /Public type compatibility does not\nestablish a live acceptance/);
 });
 

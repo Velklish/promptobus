@@ -10,11 +10,6 @@ import { holderParams } from './codex-contract-witnesses.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const directory = path.join(here, 'fixtures', 'codex-app-server', PROVEN_CODEX_VERSION);
-test('committed Codex contract requires the consumed steer response schema', () => {
-  const schemas = readConsumedContract(directory, PROVEN_CODEX_VERSION);
-  assert.ok(schemas.has('v2/TurnSteerResponse.json'));
-});
-
 test('proven Codex review contract accepts the inline witness and rejects removed detached delivery', () => {
   const schemas = readConsumedContract(directory, PROVEN_CODEX_VERSION);
   const ajv = new Ajv({

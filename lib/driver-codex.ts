@@ -144,7 +144,7 @@ import type {
   ReservationState,
   UnstartedReservation,
 } from '../dist/index.js';
-import type { CodexSessionRecord, CodexPendingRequest, ManagedCodexResumeDeath } from './codex-session.js';
+import type { CodexSessionRecord, CodexPendingRequest } from './codex-session.js';
 import type {
   LibDriver,
   LibLaunchPlan,
@@ -194,7 +194,6 @@ interface CodexLaunchPlan extends LibLaunchPlan {
     cwd: string;
     previousLaunchId: string;
     previous: CodexSessionRecord['nativeAdmission'] | null;
-    death: ManagedCodexResumeDeath;
     launcherPid: number;
     previousLauncherPid: number | null;
   };
@@ -2268,7 +2267,7 @@ async function spawn(
   }
   const rec = lifted.record!;
   if (!bindBeforeFirstTurn) persist(rec.threadId!, 'alive', rec.threadId!);
-  writeParticipantWake(rec, env);
+  writeParticipantWake(rec);
   registerWake(runtimeHome, runtimeTask, runtimeAddress, env, rec.threadId);
   return {
     output: `thread ${rec.threadId}`,

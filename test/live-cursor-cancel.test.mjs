@@ -7,10 +7,10 @@ import * as cursorPersist from '../lib/cursor-persist.js';
 import { recordVersion, sameRecordVersion } from '../lib/service-state.js';
 
 const source = readFileSync(new URL('../scripts/live-cursor.mjs', import.meta.url), 'utf8');
-const begin = source.includes('const PARTICIPANT_STOP_MS =')
-  ? source.indexOf('const PARTICIPANT_STOP_MS =')
-  : source.indexOf('onAbort((signal)');
-const block = source.slice(begin, source.indexOf('const t0 = Date.now();', begin));
+const begin = source.indexOf('const PARTICIPANT_STOP_MS =');
+const end = source.indexOf('const t0 = Date.now();', begin);
+if (begin < 0 || end <= begin) throw new Error('Cursor cleanup boundary is missing');
+const block = source.slice(begin, end);
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const transcriptStart = source.indexOf('function rememberTranscript(addr) {');
 const transcriptEnd = source.indexOf('\n}', transcriptStart) + 2;

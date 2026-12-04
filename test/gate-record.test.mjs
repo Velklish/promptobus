@@ -12,7 +12,6 @@ import {
   GATE_LINE_VERIFICATION,
   GATE_RECORD_SCHEMA,
   GATE_RECORD_STEM,
-  GATE_TAIL_MAX,
   RESULT_BODY_MAX,
 } from '../lib/handoff.js';
 import { schemaErrors, unsupportedKeywords } from '../lib/schema.js';
@@ -21,6 +20,7 @@ import { validate } from '../dist/index.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(here, '..');
 const schema = JSON.parse(readFileSync(path.join(ROOT, GATE_RECORD_SCHEMA), 'utf8'));
+const GATE_TAIL_MAX = 2000;
 
 // `strict: false` for the reason the neighbouring routing and v1 files give: the own
 // vocabulary reads as suspicious to ajv in strict mode, and the subject is the verdict.
@@ -288,7 +288,7 @@ check(
 );
 
 check(
-  'PB-201: the bound the schema publishes is the bound lib/handoff.js hands the preambles',
+  'PB-201: the schema publishes the documented limit and the attachment stem is stable',
   schema.$defs.record.properties.tail.maxLength === GATE_TAIL_MAX &&
     schema.properties.records.maxItems === 16 &&
     GATE_RECORD_STEM === 'gates',

@@ -374,6 +374,8 @@ node test/run.mjs --contained-service --disposable-linux \
   --work /pb-contained-check --uid 20001 --gid 20001
 ```
 
+Run the containment helper's unit checks separately with `python3 test/contained-service-proof.test.py`. The ordinary test runner does not discover Python unit files.
+
 The job runs the same service start helper as the ordinary cleanup test. The
 allocator selects the short or fallback root **inside** the private mount. The
 controller validates the published directory before allowing service startup.
@@ -865,7 +867,7 @@ The tarball includes compiled output that Git does not track. The audit keeps it
 
 Each local link is resolved in the source checkout. The same link is also resolved in two delivery layouts: the files `npm pack` ships, launched through the shared process runner so a hung npm stops at 60 seconds, `package.json` included and a file a nested ignore drops left out, and the skill files `promptobus install` copies into `.claude/skills`, `.cursor/skills` and `.codex/skills`. A link that resolves in the checkout and not in a delivery layout is a delivery miss. A repeated reference definition keeps the first destination. A heading inside an HTML comment is not an anchor, and it does not take a duplicate suffix. A badge's image and its outer destination are both links.
 
-Links from a consumer document into `docs/backlog/` or `docs/archive/`, and links from one onto a file that exists but is not tracked, are task dependencies. Consumer documents are `README.md`, `skills/`, `docs/` other than the backlog and the archive, and the `[Unreleased]` section of `CHANGELOG.md`. The backlog, the archive and released changelog sections are not consumer documents. Today's task dependencies and delivery misses are the list in [test/fixtures/docs-links-baseline.json](../../test/fixtures/docs-links-baseline.json). A violation that is not listed fails, and a listed violation that no longer occurs fails, so the baseline can only shrink.
+Links from a consumer document into `docs/backlog/` or `docs/archive/`, and links from one onto a file that exists but is not tracked, are task dependencies. Consumer documents are `README.md`, `skills/`, `docs/` other than the backlog and the archive, and the `[Unreleased]` section of `CHANGELOG.md`. The backlog, the archive and released changelog sections are not consumer documents. The link gate requires zero task dependencies and zero missing delivery links.
 
 `npm run docs-links:external` requests each `http` and `https` URL outside CI. A response of 401, 403 or 429, a 5xx response, and a transport failure are `unverified`. They are not dead links and they are not a pass. A 404 or 410 is dead. The command exits 0 only when every URL is confirmed.
 

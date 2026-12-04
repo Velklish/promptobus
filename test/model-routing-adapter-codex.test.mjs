@@ -46,7 +46,6 @@ import {
   resetCreditCount,
   resetIso,
   unsupportedMethod,
-  windowKind,
 } from '../lib/model-routing/adapter-codex.js';
 import { makeSandbox, resolveToolBin } from './sandbox.mjs';
 import { assertTimeoutPipeCleanup } from './model-routing-pipe-fixture.mjs';
@@ -191,8 +190,7 @@ test('a Codex window kind follows its duration even when the slot names disagree
     })),
     [{ id: 'primary', kind: 'weekly', lengthSec: 604_800 }],
   );
-  assert.equal(windowKind('primary', null), 'session');
-  assert.equal(windowKind('secondary', null), 'weekly');
+  assert.deepEqual(rateLimitWindows({ usedPercent: 12, windowDurationMins: Number.MAX_VALUE }), []);
 });
 
 test('a snapshot that names no window is the primary window, and it needs a length like any other', () => {

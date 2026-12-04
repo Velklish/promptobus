@@ -897,7 +897,6 @@ check(
   ) &&
     has(orchestrateSkill, 'Across harnesses, an unresolved Stop retains the session record.') &&
     !has(orchestrateSkill, "closes one participant's session and retires the harness's record of it") &&
-    has(orchestrateSkill, 'check the retained Stop proof from another authorized session') &&
     has(orchestrateSkill, '`dismiss <address>` only stops watching.') &&
     has(
       orchestrateSkill,

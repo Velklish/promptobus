@@ -184,7 +184,6 @@ export function opencodeAvailability(deps: OpenCodeDependencies = {}): RoutingAd
   const capture = deps.capture ?? spawnAndCapture;
   return {
     tool: TOOL,
-    readsVersion: true,
     probe: async ({ host, toolBin: tool, timeoutMs }) => {
       if (!tool) {
         return verdict('unknown', 'probe_failed', 'the host resolved no tool binary, so the harness was never asked');

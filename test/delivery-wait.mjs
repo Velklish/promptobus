@@ -58,10 +58,3 @@ export async function deliveryBarrier(
   }
   return { ok: true, file, deliveredAt: before, note: null, wait };
 }
-
-/** Observe delivery without taking mail, for fixtures that only exercise polling. */
-export async function waitDelivered(home, task, address, timeoutMs, options) {
-  const barrier = await deliveryBarrier(home, task, address, timeoutMs, options);
-  if (!barrier.ok) return barrier;
-  return barrier.wait();
-}

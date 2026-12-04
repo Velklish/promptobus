@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { scheduled, receipt } from './fixture-order.mjs';
 import { check } from './check.mjs';
 import { makeSandbox } from './sandbox.mjs';
-import { deliveryBarrier, waitDelivered } from './delivery-wait.mjs';
+import { deliveryBarrier } from './delivery-wait.mjs';
 import { REVIEW_ROUND_TURN, REVIEWER_SCRIPT, WORKER_SCRIPT, store } from './scenario.mjs';
 import { createRegistry, lastActivation, stallStands, supervisorRound } from '../dist/index.js';
 
@@ -15,6 +15,11 @@ const task = 'delivery-wait-t20261027-000001';
 const address = 'worker:e2e';
 const file = path.join(home, 'tasks', task, 'health.json');
 mkdirSync(path.dirname(file), { recursive: true });
+
+async function waitDelivered(home, task, address, timeoutMs, options) {
+  const barrier = await deliveryBarrier(home, task, address, timeoutMs, options);
+  return barrier.ok ? barrier.wait() : barrier;
+}
 
 function writeMark(at) {
   writeFileSync(file, `${JSON.stringify({ [address]: { deliveredAt: at } })}\n`);

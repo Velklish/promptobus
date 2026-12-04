@@ -806,7 +806,7 @@ export async function reapHolder(ref: string, env = process.env, timeoutMs = STO
     throw new GateError(`Codex launch ${ref} has unknown cleanup ownership or app-server exit`);
 }
 
-export async function waitStopped(ref: string, env = process.env, timeoutMs = STOP_TIMEOUT_MS) {
+async function waitStopped(ref: string, env = process.env, timeoutMs = STOP_TIMEOUT_MS) {
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) {
     if (!holderAlive(ref, env)) return true;
@@ -819,7 +819,7 @@ export async function waitStopped(ref: string, env = process.env, timeoutMs = ST
 
 // --- contact point ----------------------------------------------------------------
 
-export function writeParticipantWake(record: Partial<CodexSessionRecord>, _env = process.env) {
+export function writeParticipantWake(record: Partial<CodexSessionRecord>) {
   if (!record?.home || !record?.task || !record?.address || !record?.rpcSocket) return null;
   const session = record.threadId ?? null;
   if (session) {
@@ -1862,7 +1862,7 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
     return next;
   };
   const waiters = new Set<{ pred: () => boolean; resolve: () => void }>();
-  const wakeWaiters = (_pred: () => boolean) => {
+  const wakeWaiters = () => {
     for (const w of [...waiters]) {
       if (w.pred()) {
         waiters.delete(w);
@@ -1962,7 +1962,7 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
         },
         env,
       );
-      wakeWaiters(() => state.turnStarted);
+      wakeWaiters();
       log(`turn/started ${state.currentTurnId}`);
     }
     if (msg.method === 'turn/completed') {
@@ -1998,12 +1998,14 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
       );
       withSessionLaunch(ref, env, () => {
         if (ownsLaunch())
-          writeParticipantWake(
-            { ...readSession(ref, env), turns: state.turns, rpcSocket: sock, threadId: state.threadId },
-            env,
-          );
+          writeParticipantWake({
+            ...readSession(ref, env),
+            turns: state.turns,
+            rpcSocket: sock,
+            threadId: state.threadId,
+          });
       });
-      wakeWaiters(() => !state.busy);
+      wakeWaiters();
       log(`turn/completed ${completedTurnId} ${lastTurn.status ?? ''}`);
       if (turnFailed(lastTurn.status)) {
         const rec = readSession(ref, env);

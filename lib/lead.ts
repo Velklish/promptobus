@@ -279,7 +279,7 @@ async function startLead(
     withTaskLock(plan.home, plan.task, () => {
       const version = recordVersion(plan.launch.sessionRecord!);
       const { owner, record } = resumeOwner(plan.host, plan.task, plan.driver, plan.env);
-      const death = managedCodexResumeDeath(plan.name, record, plan.env);
+      managedCodexResumeDeath(plan.name, record, plan.env);
       if (
         !record.launchId ||
         !record.codexHome ||
@@ -301,7 +301,6 @@ async function startLead(
         cwd: canonicalPath(record.cwd!),
         previousLaunchId: record.launchId,
         previous: record.nativeAdmission ?? null,
-        death,
         launcherPid: process.pid,
         previousLauncherPid: owner.metadata.launcherPid ?? null,
       };

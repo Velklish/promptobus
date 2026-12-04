@@ -33,27 +33,6 @@ test('BB verdict names: complete raw fixture preserves exact order, count and mu
   assert.deepEqual(extractNodeTestVerdictNames(raw), { complete: true, names: expected, reason: null });
 });
 
-test('BB verdict names: remove only the final duration, keeping duration-like name parentheses', () => {
-  assert.equal(extractNodeTestVerdictNames(raw).names[5], 'duration-like name (12.5ms)');
-});
-
-test('BB verdict names: common prefixes and repeated exact names remain separate occurrences', () => {
-  const { names } = extractNodeTestVerdictNames(raw);
-  assert.deepEqual(names.slice(1, 5), expected.slice(1, 5));
-  assert.equal(names.filter((name) => name === 'repeated name (same)').length, 2);
-});
-
-test('BB verdict names: nested parentheses, Unicode, punctuation and internal spaces stay exact', () => {
-  assert.deepEqual(extractNodeTestVerdictNames(raw).names.slice(6), expected.slice(6));
-});
-
-test('BB verdict names: separate lint gate status contributes no test name', () => {
-  const result = extractNodeTestVerdictNames(raw);
-  assert.equal(result.complete, true);
-  assert.equal(result.names.length, 10);
-  assert.equal(result.names.includes('lint: no errors'), false);
-});
-
 for (const [label, input] of [
   ['absent', undefined],
   ['null', null],

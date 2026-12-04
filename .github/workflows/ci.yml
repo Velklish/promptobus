@@ -25,12 +25,8 @@ jobs:
 
       - name: Install and check tmux
         run: |
-          if [ "${{ runner.os }}" = "Linux" ]; then
-            sudo apt-get update
-            sudo apt-get install -y tmux
-          elif [ "${{ runner.os }}" = "macOS" ]; then
-            brew list tmux >/dev/null 2>&1 || brew install tmux
-          fi
+          sudo apt-get update
+          sudo apt-get install -y tmux
           tmux -V
 
       - name: Install dependencies
@@ -66,9 +62,7 @@ jobs:
       - name: Pin gate
         run: npm run pins
 
-      # Adapter outputs and the Claude stub are generated, not stored in git, so a
-      # fresh checkout has none of them and the gate would fail on their absence.
-      # Regenerating first is what the tool expects: templates are the only source.
+      # Generate the untracked adapter skills before validating the checkout.
       - name: backslop init
         run: npx --no-install backslop init --hooks claude
 

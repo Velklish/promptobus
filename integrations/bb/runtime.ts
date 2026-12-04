@@ -1301,7 +1301,6 @@ export function registerRuntime(bb: BbPluginApi) {
               lifecycleOwnerThreadId: owner.threadId,
               environmentId: options.environment ?? owner.environmentId,
               environmentOwner: options['new-environment'] ? 'bb' : 'existing',
-              preservation: undefined,
             });
             if (!contextDeclaration) delete b.contextDeclaration;
             delete b.predecessors;

@@ -46,7 +46,6 @@ const { cursorDriver, reviewSandbox } = await import(path.join(MECHANISM_ROOT, '
 const {
   cursorStateHome,
   readTmuxSessions,
-  tmuxSessions,
   readSession,
   reapOrphans,
   sessionMarker,
@@ -55,6 +54,7 @@ const {
   pidAlive,
   LAUNCH_TMUX_SERVER,
 } = await import(path.join(MECHANISM_ROOT, 'lib', 'cursor-persist.js'));
+const listPanes = () => requiredTmuxSessions(readTmuxSessions);
 const { processState } = await import(path.join(MECHANISM_ROOT, 'lib', 'service-state.js'));
 
 // The model is named by a flag, not taken from the driver default: the live
@@ -443,11 +443,11 @@ try {
   // Taken at the lift: after `done` the record is gone, and leftovers are judged by these marks.
   rememberProbeMarks();
 
-  const mine = tmuxSessions().find((s) => s.name === record?.sessionName) ?? null;
+  const mine = listPanes().find((s) => s.name === record?.sessionName) ?? null;
   check(
     'step 2: the session is visible in the tmux list, marked with the task and address, and its chat is the same',
     !!mine && mine.managed && mine.task === TASK && mine.address === WORKER && mine.chatId === record?.chatId,
-    JSON.stringify(tmuxSessions()),
+    JSON.stringify(readTmuxSessions()),
   );
 
   const listOut = spawnSync(tool.path, ['persist', 'list'], { encoding: 'utf8' });
@@ -564,8 +564,8 @@ try {
     'step 4: the wake went WITHOUT a new process — the session pane is the same',
     !!paneWas &&
       readSession(ref)?.panePid === paneWas &&
-      tmuxSessions().some((s) => s.name === record?.sessionName && s.panePid === paneWas),
-    `${paneWas} → ${readSession(ref)?.panePid} · ${JSON.stringify(tmuxSessions())}`,
+      listPanes().some((s) => s.name === record?.sessionName && s.panePid === paneWas),
+    `${paneWas} → ${readSession(ref)?.panePid} · ${JSON.stringify(readTmuxSessions())}`,
   );
   check(
     'step 4: the participant fetched the mailbox itself — it confirms delivery',
@@ -584,7 +584,7 @@ try {
   );
   const attached = await waitForRunning(
     () => {
-      const s = tmuxSessions().find((x) => x.name === record?.sessionName);
+      const s = listPanes().find((x) => x.name === record?.sessionName);
       return s && s.attached > 0 ? s : null;
     },
     { timeoutMs: 30000 },
@@ -592,12 +592,12 @@ try {
   check(
     'step 4b: a human attaches to the live session — attach gives a second client',
     !!attached,
-    `${JSON.stringify(tmuxSessions())} · attach pane: ${JSON.stringify(tmuxSessions({ server: LAUNCH_TMUX_SERVER }))}`,
+    `${JSON.stringify(readTmuxSessions())} · attach pane: ${JSON.stringify(readTmuxSessions({ server: LAUNCH_TMUX_SERVER }))}`,
   );
   tmux(['kill-session', '-t', seat], { server: LAUNCH_TMUX_SERVER });
   const leftSeat = await waitForRunning(
     () => {
-      const s = tmuxSessions().find((x) => x.name === record?.sessionName);
+      const s = listPanes().find((x) => x.name === record?.sessionName);
       return s && s.attached === 0 ? s : null;
     },
     { timeoutMs: 30000 },
@@ -605,7 +605,7 @@ try {
   check(
     'step 4b: the human left, and the session stayed alive — it outlives its clients',
     !!leftSeat,
-    JSON.stringify(tmuxSessions()),
+    JSON.stringify(readTmuxSessions()),
   );
   at_('human attach and leave', Date.now() - t4b);
 

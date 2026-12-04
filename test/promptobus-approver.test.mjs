@@ -24,9 +24,7 @@ const SB = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'promptobus-approver-
 const here = path.dirname(fileURLToPath(import.meta.url));
 const NODE_BIN = path.join(here, '..', 'node_modules', '.bin');
 const store = await import(path.join(here, '..', 'lib', 'store.js'));
-const { approverLayer, planApprover, reviewerResultSent, approverLift } = await import(
-  path.join(here, '..', 'lib', 'approver.js')
-);
+const { approverLayer, planApprover, approverLift } = await import(path.join(here, '..', 'lib', 'approver.js'));
 const { codexDriver } = await import(path.join(here, '..', 'lib', 'driver-codex.js'));
 const { ATTACHMENT_CONTRACT, GATE_LINE_COUNTS, GATE_LINE_VERIFICATION } = await import(
   path.join(here, '..', 'lib', 'handoff.js')
@@ -142,13 +140,8 @@ store.upsertParticipant(HOME, TASK, {
 });
 recordOwnerResult(HOME, TASK, REPO);
 
-check(
-  ': reviewerResultSent is false before any reviewer result',
-  reviewerResultSent(HOME, TASK, 'reviewer:orders-api', reviewer) === false,
-  String(reviewerResultSent(HOME, TASK, 'reviewer:orders-api', reviewer)),
-);
-
-const noResult = thrown(() => planApprover(WS, { target: REPO, task: TASK, dryRun: true }));
+const approval = () => thrown(() => planApprover(WS, { target: REPO, task: TASK, dryRun: true }));
+const noResult = approval();
 check(
   ': planApprover refuses without a reviewer result',
   noResult.threw && /type=result message from reviewer:orders-api/.test(noResult.msg),
@@ -162,11 +155,8 @@ store.sendMessage(HOME, TASK, {
   body: 'review done',
 });
 
-check(
-  ': reviewerResultSent is true after the reviewer result',
-  reviewerResultSent(HOME, TASK, 'reviewer:orders-api', reviewer) === true,
-  String(reviewerResultSent(HOME, TASK, 'reviewer:orders-api', reviewer)),
-);
+const initialApproval = approval();
+check(': the reviewer result unlocks approval planning', !initialApproval.threw, initialApproval.msg);
 
 const { tallies } = await import(path.join(here, '..', 'lib', 'model-routing', 'telemetry.js'));
 const firstResultAt = tallies(HOME, TASK).get('reviewer-orders-api')?.lastResultAt;
@@ -178,15 +168,11 @@ store.stampSnapshot(HOME, TASK, 'reviewer:orders-api', {
   clean: true,
   modifiedTracked: [],
 });
+const pendingApproval = approval();
 check(
-  ': a prior-round result does not unlock the approver before the new assignment is sent',
-  reviewerResultSent(
-    HOME,
-    TASK,
-    'reviewer:orders-api',
-    store.participantOf(store.readTask(HOME, TASK), 'reviewer:orders-api'),
-  ) === false,
-  nextAssignment,
+  ': a prior-round result does not unlock a pending assignment',
+  pendingApproval.threw && /reviewer:orders-api.*pending publication/.test(pendingApproval.msg),
+  pendingApproval.msg,
 );
 const reAssignment = store.sendMessage(HOME, TASK, {
   from: store.ORCHESTRATOR,
@@ -195,15 +181,11 @@ const reAssignment = store.sendMessage(HOME, TASK, {
   body: 'review again',
 });
 store.stampReviewAssignment(HOME, TASK, 'reviewer:orders-api', reAssignment.message.id, nextAssignment);
+const staleApproval = approval();
 check(
-  ': a prior-round result still does not unlock after the new assignment watermark',
-  reviewerResultSent(
-    HOME,
-    TASK,
-    'reviewer:orders-api',
-    store.participantOf(store.readTask(HOME, TASK), 'reviewer:orders-api'),
-  ) === false,
-  nextAssignment,
+  ': a prior-round result does not unlock a published assignment',
+  staleApproval.threw && /reviewer:orders-api.*no result is recorded after/.test(staleApproval.msg),
+  staleApproval.msg,
 );
 store.sendMessage(HOME, TASK, {
   from: 'reviewer:orders-api',
@@ -211,15 +193,11 @@ store.sendMessage(HOME, TASK, {
   type: 'result',
   body: 're-review done',
 });
+const freshApproval = approval();
 check(
   ': a reviewer result after the causal assignment boundary unlocks the approver again',
-  reviewerResultSent(
-    HOME,
-    TASK,
-    'reviewer:orders-api',
-    store.participantOf(store.readTask(HOME, TASK), 'reviewer:orders-api'),
-  ) === true,
-  nextAssignment,
+  !freshApproval.threw,
+  freshApproval.msg,
 );
 
 const HARNESS_TASK = 'pb235-approver-harness';

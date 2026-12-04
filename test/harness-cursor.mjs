@@ -89,7 +89,7 @@ export const HANG_CHILD_VAR = 'PROMPTOBUS_E2E_CURSOR_HANG_CHILD';
 export const HANG_WRITE_VAR = 'PROMPTOBUS_E2E_CURSOR_HANG_WRITE';
 
 /** Name and cadence of that write. Untracked and not ignored — git must call it changed. */
-export const HANG_WRITE_FILE = 'edited-by-the-turn.txt';
+const HANG_WRITE_FILE = 'edited-by-the-turn.txt';
 const HANG_WRITE_STEP_MS = 250;
 
 /**
@@ -98,7 +98,7 @@ const HANG_WRITE_STEP_MS = 250;
  * own 400 ms pause passes, a driver without a pause does not, and two messages glued
  * into one show up in the transcript exactly as the spike saw them.
  */
-export const STUB_ENTER_MIN_MS = 250;
+const STUB_ENTER_MIN_MS = 250;
 
 /** Version the stub tmux answers with: the one the whole spike protocol was taken from. */
 export const TMUX_VERSION = 'tmux 3.6b';
@@ -235,7 +235,7 @@ export function traceFile(home, address) {
 }
 
 /** Played-turn counter: a turn on the stand is a loop iteration, and remembering the number is easier in a file. */
-export function turnsFile(home, address) {
+function turnsFile(home, address) {
   return path.join(home, 'turns', `${addrKey(address)}.json`);
 }
 

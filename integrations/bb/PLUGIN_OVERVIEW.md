@@ -24,8 +24,8 @@ matching embedded build ids and input digests return `complete` with exit 0,
 otherwise `incomplete` with exit 1. The standalone runtime skill covers this
 read-only check. [Runtime identity](../../docs/reference/02-host.md#bb-executing-runtime-identity)
 defines capture, activation and external runtime boundaries; the id does not hash
-BB's current loader cache bytes. The source root is not a supported install target, and automatic
-npm/Git plugin delivery is not claimed.
+BB's current loader cache bytes. The source root is not an install target. Use the
+managed Git collection or a locally built release bundle as described in the README.
 
 ## Review permissions
 
@@ -73,5 +73,5 @@ on its host; absent reviewer usage remains unknown. The six-role runtime was obs
 27.0, Node 25.2.1, `gpt-6.1-sol` with `low`, and the shipped worker/reviewer/approver
 pipeline. Worker and approver tested the actual committed candidate; reviewer and
 reporter write denials preceded callbacks. Explicit operator queued inputs may
-run while automatic delivery is paused. See README for setup, source-only delivery
+run while automatic delivery is paused. See README for setup, release delivery
 and measured limits; custom profiles carry no full support claim.

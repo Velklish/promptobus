@@ -933,7 +933,6 @@ test('routing vocabularies and their schema enums stay one closed list', () => {
   assert.ok(cacheRouting.TIER_NAME_RE, 'cache.js must export TIER_NAME_RE for schema parity');
   assert.ok(cacheRouting.HARNESS_RE, 'cache.js must export HARNESS_RE for schema parity');
   assert.ok(validateRouting.WEIGHT_KEYS, 'validate.js must export WEIGHT_KEYS for schema parity');
-  assert.ok(resolverRouting.EXCLUSION_CODES, 'resolver.js must export EXCLUSION_CODES for schema parity');
 
   assert.deepEqual(snapshotSchema.$defs.window.properties.kind.enum, cacheRouting.WINDOW_KINDS);
   assert.deepEqual(telemetrySchema.$defs.windowDelta.properties.kind.enum, cacheRouting.WINDOW_KINDS);
@@ -1006,7 +1005,6 @@ test('routing vocabularies and their schema enums stay one closed list', () => {
     roleFloorWarnings,
     'decision.schema.json has one floor warning for every routed role',
   );
-  assert.deepEqual([...decisionSchema.$defs.exclusionCode.enum].sort(), [...resolverRouting.EXCLUSION_CODES].sort());
 });
 
 test('every routed role has a valid default quality floor', () => {

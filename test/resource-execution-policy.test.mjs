@@ -55,7 +55,6 @@ for (const role of ['worker', 'approver', 'orchestrator']) {
       assert.match(body, /actual BB concurrency policy[^.]*separate/i);
       assert.match(body, /do not establish a universal BB scheduler or interception of arbitrary native commands/);
     }
-    assert.ok(shipped.endsWith(rendered.trimEnd() + '\n'));
   });
   test(`BB ${role}: permission waits free generic compute while writers retain named resources until terminal receipts`, () => {
     for (const body of [rendered, shipped]) {

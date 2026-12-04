@@ -251,7 +251,6 @@ export {
   markTranscript,
   readTranscript,
   // busy journal-lock refusal
-  lockBusyError,
 } from '../dist/index.js';
 
 // Root of the bus store inside the workspace. This is `.promptobus`: mail,

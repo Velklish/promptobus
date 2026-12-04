@@ -71,12 +71,7 @@ const dependencies = {
   TMUX_NOT_FOUND: 'fixture tmux unavailable',
   tmuxBin: () => 'owned-tmux',
   sessionMarker: () => 'owned',
-  findSession: () => (present ? { panePid: 123 } : null),
   readTmuxSessionsAsync: async () => ({
-    sessions: present ? [{ name: 'owned', chatId: 'chat', panePid: 123 }] : [],
-    missing: null,
-  }),
-  readTmuxSessions: () => ({
     sessions: present ? [{ name: 'owned', chatId: 'chat', panePid: 123 }] : [],
     missing: null,
   }),
@@ -86,10 +81,6 @@ const dependencies = {
   killPids: (pids) => {
     calls.push(['kill kids', pids]);
     return pids;
-  },
-  tmux: (args) => {
-    calls.push(['tmux', args]);
-    present = false;
   },
   settle: async () => {},
   runAsync: (cmd, ...args) => {

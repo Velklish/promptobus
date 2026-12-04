@@ -131,13 +131,12 @@ export function createOwnerWake(deps: WakeDependencies) {
     const value = await deps.storage.get<StoredWake>(keyOf(binding));
     return value === undefined ? undefined : requireStored(value);
   }
-  async function complete(binding: OwnerWakeBinding, saved: StoredWake): Promise<OwnerWakeStatus> {
+  async function complete(binding: OwnerWakeBinding, saved: StoredWake): Promise<void> {
     const pending = saved.pending!;
     const seen = [...new Set([...saved.seen, ...pending.observed])];
     if (seen.length > maximumSeen) throw new Error('Owner notification history exceeds 4096 messages');
     const lastMessageId = pending.ids.at(-1)!;
     await deps.storage.set(keyOf(binding), { version: 1, seen, pending: null, lastMessageId } satisfies StoredWake);
-    return status('delivered', lastMessageId);
   }
   return {
     async status(binding: OwnerWakeBinding): Promise<OwnerWakeStatus> {
@@ -148,17 +147,14 @@ export function createOwnerWake(deps: WakeDependencies) {
           ? status('unconfirmed', saved.lastMessageId, uncertain)
           : status('watching', saved.lastMessageId);
     },
-    async tick(binding: OwnerWakeBinding, source: OwnerWakeSource, admit = () => true): Promise<OwnerWakeStatus> {
-      if (running) return status('busy', null);
+    async tick(binding: OwnerWakeBinding, source: OwnerWakeSource, admit = () => true): Promise<void> {
+      if (running) return;
       running = true;
       try {
-        if (!admit()) return status('paused', null);
+        if (!admit()) return;
         requireBinding(binding, source);
         const saved = await load(binding);
-        if (source.state === 'done')
-          return saved?.pending
-            ? status('unconfirmed', saved.lastMessageId, uncertain)
-            : status('task complete', saved?.lastMessageId ?? null);
+        if (source.state === 'done') return;
         await deps.assertDestination(binding, source);
         const messages = [...new Map(source.messages.map((message) => [message.id, message])).values()].sort((a, b) =>
           a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
@@ -170,13 +166,13 @@ export function createOwnerWake(deps: WakeDependencies) {
             pending: null,
             lastMessageId: null,
           } satisfies StoredWake);
-          return status('watching', null);
+          return;
         }
         if (saved.pending) {
           if (await deps.containsMarker(binding, saved.pending.marker)) return complete(binding, saved);
-          return status('unconfirmed', saved.lastMessageId, uncertain);
+          return;
         }
-        if (await deps.hasQueuedWake(binding)) return status('queued', saved.lastMessageId);
+        if (await deps.hasQueuedWake(binding)) return;
         const seen = new Set(saved.seen),
           unseen = messages.filter((message) => !seen.has(message.id));
         const eligible = (message: OwnerWakeMessage) =>
@@ -193,7 +189,7 @@ export function createOwnerWake(deps: WakeDependencies) {
           throw new Error('Owner notification history exceeds 4096 messages');
         if (!selected.length) {
           if (observed.length) await deps.storage.set(keyOf(binding), { ...saved, seen: [...saved.seen, ...observed] });
-          return status('watching', saved.lastMessageId);
+          return;
         }
         const ids = selected.map((message) => message.id);
         const marker = markerOf(binding, ids);
@@ -207,13 +203,13 @@ export function createOwnerWake(deps: WakeDependencies) {
         }
         if (!admit()) {
           await deps.storage.set(keyOf(binding), saved);
-          return status('paused', saved.lastMessageId);
+          return;
         }
         try {
           const receipt = await deps.send({ threadId: binding.ownerThreadId, text: notice(binding, selected, marker) });
-          if (!receipt.ok) return status('unconfirmed', saved.lastMessageId, uncertain);
+          if (!receipt.ok) return;
         } catch {
-          return status('unconfirmed', saved.lastMessageId, uncertain);
+          return;
         }
         return complete(binding, pending);
       } finally {

@@ -8,8 +8,7 @@
 // and every suite file imports it, the verdict helper
 // [check.mjs](check.mjs) included; and the live scripts —
 // [live-e2e.mjs](../scripts/live-e2e.mjs),
-// [live-canary.mjs](../scripts/live-canary.mjs) and
-// `release-gates.mjs` — strip session
+// [live-canary.mjs](../scripts/live-canary.mjs) — strip session
 // identity from the environment they give their children
 // (`dropSessionLeaks`). While the list lived as a copy in two places,
 // the pair was fixed separately twice: the warden switch and home;
@@ -265,7 +264,7 @@ function firstOnPath(name, pathValue) {
  * ([sandbox.mjs](sandbox.mjs) says the same about the stub launcher), and a half seal
  * that reads as a whole one is worse than none.
  */
-export function sealPath(env, dir) {
+function sealPath(env, dir) {
   if (process.platform === 'win32') return null;
   mkdirSync(dir, { recursive: true });
   for (const name of REACHABLE_BINARIES) {

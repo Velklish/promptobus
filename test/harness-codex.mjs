@@ -122,7 +122,7 @@ const probesOf = (env = process.env) =>
   );
 
 // Verbatim from codex-cli 0.146.0 on a run that then answered everything correctly.
-export const STDERR_NOISE =
+const STDERR_NOISE =
   'ERROR codex_models_manager::cache: failed to load models cache: ' +
   'missing field `base_instructions` at line 132 column 5';
 
@@ -137,11 +137,11 @@ export const STUB_RESET_PRIMARY = 4102444800;
 export const STUB_RESET_CREDITS = 2;
 export const STUB_RESET_SECONDARY = 4102531200;
 
-export function addrKey(address) {
+function addrKey(address) {
   return String(address).replace(/[^A-Za-z0-9._-]+/g, '-');
 }
 
-export function scriptFile(home, address) {
+function scriptFile(home, address) {
   return path.join(home, 'scripts', `${addrKey(address)}.json`);
 }
 
@@ -834,11 +834,6 @@ async function appServer() {
       const t = readThread(home, threadId);
       if (!t) {
         fail(id, -32602, 'thread not loaded');
-        return;
-      }
-      if (probe.has('turn-start-error')) {
-        note(home, process.env.PROMPTOBUS_ROLE, { kind: 'native-api-refusal', method, threadId: t.id });
-        fail(id, -32000, 'fixture native turn/start refused');
         return;
       }
       const turnId = newId();

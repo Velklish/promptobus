@@ -180,7 +180,7 @@ export const WORKER_SCRIPT = {
  * one played them in E2E. The turn fetches the mailbox — otherwise unread mail would
  * hang and the warden would keep knocking the stalled participant on every tick.
  */
-export const BLOCK_TURNS = [
+const BLOCK_TURNS = [
   {
     detail: 'waiting for permission',
     // The label is short, from the observed live-harness set (`permission prompt`,
@@ -246,7 +246,7 @@ export const REVIEW_ROUND_TURN = {
 };
 
 /** Role brief: a title and the turns in prose. The stub harness ignores it, the live one lives by it. */
-export function briefText(title, script) {
+function briefText(title, script) {
   return (
     `# ${title}\n\n` +
     'You are a Promptobus bus participant in an E2E scenario. Do exactly what is said below, and nothing more.\n\n' +
@@ -257,7 +257,7 @@ export function briefText(title, script) {
 
 // --- small helpers ---------------------------------------------------------------
 
-export function git(cwd, ...args) {
+function git(cwd, ...args) {
   return spawnSync('git', ['-C', cwd, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', ...args], {
     encoding: 'utf8',
   });
@@ -455,7 +455,7 @@ export const STEPS = [
  * as a heading ([live-e2e.mjs](../scripts/live-e2e.mjs)) — promising a step the run does
  * not take means lying in the first line of the report.
  */
-export const REVIEW_ROUND_STEP = 'second diff to the same reviewer';
+const REVIEW_ROUND_STEP = 'second diff to the same reviewer';
 
 /**
  * Harness of ONE participant: how to start it, how to ask about it and what it can

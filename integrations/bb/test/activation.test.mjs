@@ -126,7 +126,7 @@ test('the old temporary stamp is lost when activation recompiles restored manife
 test('manifest activation uses frozen source, dependency and skill inputs until explicit regeneration', async (t) => {
   const root = fixture(t),
     manifest = await build(root);
-  const installed = manifest.installationDirectory ? path.join(root, manifest.installationDirectory) : root;
+  const installed = path.join(root, manifest.installationDirectory);
   const original = await activate(t, installed);
   assert.deepEqual(original.server.identity, manifest.identity);
   assert.deepEqual(original.host.identity, manifest.identity);
@@ -161,7 +161,7 @@ test('manifest activation uses frozen source, dependency and skill inputs until 
     original,
     'reloading generation A after building B must retain A code and identity',
   );
-  const selected = next.installationDirectory ? path.join(root, next.installationDirectory) : root;
+  const selected = path.join(root, next.installationDirectory);
   const updated = await activate(t, selected);
   assert.notEqual(next.identity.buildId, manifest.identity.buildId);
   assert.notEqual(next.identity.inputSha256, manifest.identity.inputSha256);

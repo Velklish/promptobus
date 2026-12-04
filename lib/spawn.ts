@@ -713,8 +713,6 @@ export function withToolVersion(driver: Pick<LibDriver, 'options'>, host: Prompt
   if (typeof version !== 'string' || !version.trim()) return tool;
   return { ...tool, version: version.trim() };
 }
-// Re-export: spawn computes it for the `--dry-run` prediction; `retitleTask` decides under the lock.
-export { titleFromLines } from './store.js';
 
 // Outcome of a restamp that lost under the lock: the plan promised a rename, and
 // `retitleTask` returned `null`. A separate pure function: the `spawn()` stretch that

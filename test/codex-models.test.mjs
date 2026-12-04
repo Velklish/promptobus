@@ -57,11 +57,6 @@ const envOf = (home, ownerHome) => {
 const slugsOf = (catalog) => catalog?.map((m) => m.slug).join(',') ?? '(null)';
 
 const envOwner = envOf(ambient, owner);
-check(
-  "models: the lift's owner home resolves the durable override over the ambient CODEX_HOME",
-  ownerCodexHome(envOwner) === owner,
-  `${ownerCodexHome(envOwner)} · ambient ${ambient}`,
-);
 const ownerCatalog = codexCatalogEntries(bin, { env: envOwner });
 check(
   'models: the catalog is read from the owner home, not the ambient one',
@@ -77,7 +72,7 @@ check(
   JSON.stringify(pickCodexModel(ownerCatalog, 'ambient-only-model', 'shared-model')),
 );
 check(
-  'models: an owner-home model is accepted, and the default must be one the catalog knows',
+  'models: a named owner-home model and a known default are both accepted',
   pickCodexModel(ownerCatalog, 'owner-only-model', 'shared-model').model === 'owner-only-model' &&
     pickCodexModel(ownerCatalog, null, 'shared-model').model === 'shared-model',
   JSON.stringify([

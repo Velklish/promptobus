@@ -55,6 +55,7 @@ import {
   transcriptFile,
 } from './harness-cursor.mjs';
 import { waitFor } from './harness.mjs';
+import { requiredTmuxSessions } from '../scripts/tmux-check.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PACKAGE_PATH = path.join(here, '..', 'package.json');
@@ -99,16 +100,15 @@ const {
   classifiedHomeCollisionRefusal,
   cursorHostMcpLiftRefusal,
   cursorReuseClassificationRefusal,
-  MCP_DENY_MEASURED_VERSION,
   MCP_DENY_MEASURED_VERSIONS,
 } = cursorModule;
+const firstMeasuredDenyBuild = '2026.11.05-86047df';
 const {
   ADDRESS_OPT,
   dropSession,
   injectText,
   launchScript,
   TASK_OPT,
-  tmuxSessions,
   readSession,
   readTmuxSessions,
   readTranscript,
@@ -130,6 +130,7 @@ const {
   writeSession,
   searchPath,
 } = await import(path.join(here, '..', 'lib', 'cursor-persist.js'));
+const tmuxSessions = (options) => requiredTmuxSessions(readTmuxSessions, options);
 const resolvedTmux = tmuxBin({ env: process.env });
 if (resolvedTmux !== path.join(SB, 'bin', 'tmux'))
   throw new Error(`Cursor fixture did not resolve its own tmux: ${resolvedTmux}`);
@@ -1446,21 +1447,16 @@ const changelog = readFileSync(path.join(here, '..', 'CHANGELOG.md'), 'utf8');
 const readme = readFileSync(path.join(here, '..', 'README.md'), 'utf8');
 check(
   ': Cursor docs name the measured MCP deny build and drop the old no-mcpDenyTools claim',
-  driversDoc.includes(`\`cursor-agent\` ${MCP_DENY_MEASURED_VERSION}`) &&
-    driversDoc.includes('2026.11.22-e9042b2') &&
+  MCP_DENY_MEASURED_VERSIONS.every((version) => [driversDoc, cliDoc, readme].every((text) => text.includes(version))) &&
     driversDoc.includes('Missing files are not treated as an old bus-only launch') &&
-    cliDoc.includes(`\`cursor-agent\` ${MCP_DENY_MEASURED_VERSION}`) &&
-    cliDoc.includes('2026.11.22-e9042b2') &&
     cliDoc.replace(/\s+/g, ' ').includes('Missing files are not treated as an old bus-only launch') &&
-    readme.includes(`\`cursor-agent\` ${MCP_DENY_MEASURED_VERSION}`) &&
-    readme.includes('2026.11.22-e9042b2') &&
     /full Promptobus round-trip/.test(readme) &&
     /not established by that fixture/.test(readme) &&
     changelog.includes('Mcp(server:tool)') &&
-    changelog.includes(MCP_DENY_MEASURED_VERSION) &&
+    changelog.includes(firstMeasuredDenyBuild) &&
     !driversDoc.includes('does not declare `mcpDenyTools`') &&
     !cliDoc.includes('does not declare `mcpDenyTools`') &&
-    PHRASES.mcpBoundary.includes(MCP_DENY_MEASURED_VERSION) &&
+    MCP_DENY_MEASURED_VERSIONS.every((version) => PHRASES.mcpBoundary.includes(version)) &&
     /forbidden by this prompt as well/.test(PHRASES.mcpBoundary) &&
     !/does not mechanically deny/.test(PHRASES.mcpBoundary),
   PHRASES.mcpBoundary,
@@ -2304,7 +2300,7 @@ await review({
 }, { target, task, harness: 'cursor' });
 `,
 );
-const classifiedEnv = { ...env, CURSOR_STUB_VERSION: MCP_DENY_MEASURED_VERSION };
+const classifiedEnv = { ...env, CURSOR_STUB_VERSION: firstMeasuredDenyBuild };
 function classifiedReview(task, overrides = {}) {
   const result = spawnSync(process.execPath, [classifiedReviewRunner, ws, wt, task], {
     cwd: ws,

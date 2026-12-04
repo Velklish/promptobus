@@ -32,10 +32,10 @@ const {
   checkWake,
   registerWake,
   renderNotification,
-  registrySessionKey,
   holderRecord,
   waitManagedMcp,
 } = await import(path.join(here, '..', 'lib', 'driver-opencode.js'));
+const { sessionKey } = await import('../lib/harness-registry.js');
 const {
   holderPassword,
   holderUrl,
@@ -300,8 +300,6 @@ await assert.rejects(
   }),
   /did not initialize its launch-owned connections/,
 );
-check(': a stale or unbound connection cannot satisfy the launch gate', true);
-
 // --- inspect core -----------------------------------------------------------
 
 const RECORD = { url: 'http://127.0.0.1:9', password: 'secret', sessionId: 'ses_x', cwd: SB };
@@ -407,7 +405,7 @@ writeFile(
 );
 writeFile(`${sweepRecord}.holder.log`, 'stale log\n');
 writeFile(
-  path.join(sweepState, `${registrySessionKey('worker:gone')}.json`),
+  path.join(sweepState, `${sessionKey('worker:gone')}.json`),
   JSON.stringify({
     ref: sweepRef,
     launchId: sweepLaunch,
@@ -673,9 +671,11 @@ check(
   JSON.stringify(woken),
 );
 
+const storedWake = JSON.stringify(store.readWake(WAKE_HOME, WAKE_TASK, 'worker:wake'));
 check(
   ': a foreign session hands over nothing',
-  registerWake(WAKE_HOME, WAKE_TASK, 'worker:wake', wakeEnv, 'ses_other') !== true,
+  registerWake(WAKE_HOME, WAKE_TASK, 'worker:wake', wakeEnv, 'ses_other') === null &&
+    JSON.stringify(store.readWake(WAKE_HOME, WAKE_TASK, 'worker:wake')) === storedWake,
   'foreign handoff',
 );
 check(

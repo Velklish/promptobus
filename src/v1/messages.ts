@@ -429,7 +429,7 @@ export function readInbox(
 }
 
 // history/<participant> is created lazily, like inbox: the directory appears with the first read.
-export function ensureHistoryDir(home: string, task: string, participant: string): void {
+function ensureHistoryDir(home: string, task: string, participant: string): void {
   mkdirSync(historyDir(home, task, participant), { recursive: true });
 }
 
@@ -688,8 +688,6 @@ function sweepLeases(dir: string, entries: string[]): void {
     rmSync(path.join(dir, name), { force: true });
   }
 }
-
-export { messagesDir };
 
 /** Look into the mailbox without touching anything: refs stay and do not go to history. Broken ones
  * are still set aside, or one unreadable record would return to the reader on every visit. */

@@ -40,8 +40,11 @@ function run(code = null, site = 0, syscall = 'listen') {
 const normal = run();
 const names = normal.names;
 check(
-  ': OpenCode normal listener run completes all 75 checks',
-  normal.status === 0 && names.length === 75 && !normal.output.includes('before abort'),
+  ': OpenCode normal listener run completes all 74 checks',
+  normal.status === 0 &&
+    names.length === 74 &&
+    /\n\d+\/74 passed(?:, \d+ skipped)?\n/.test(normal.stdout) &&
+    !normal.output.includes('before abort'),
   JSON.stringify(normal),
 );
 

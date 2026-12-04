@@ -1415,14 +1415,15 @@ check(
   'loop guard: orchestrator Stop clears the exit mark after naming it',
   store.readWardenExit(HOME, EXIT_TASK) === null,
 );
-const { ensureWarden } = await import(path.join(here, '..', 'lib', 'warden.js'));
+const { bindSharedWarden, ensureWarden } = await import(path.join(here, '..', 'lib', 'warden.js'));
+const releaseWardenBinding = bindSharedWarden(() => {});
 const ERASE_TASK = 'guard-erase-exit-t20260913';
 store.createTask(HOME, { id: ERASE_TASK, title: 'autostart does not erase the mark', owner: SESSION });
 store.writeWardenExit(HOME, ERASE_TASK, {
   reason: 'sat out the overall ceiling 6 h',
   at: '2026-09-13T01:05:21.473Z',
 });
-ensureWarden(HOME, ERASE_TASK, { env: {}, launch: () => 4242, host: createStandaloneHost(ROOT) });
+ensureWarden(HOME, ERASE_TASK, { env: {}, host: createStandaloneHost(ROOT) });
 check(
   'ensureWarden before orchestrator Stop does not erase the exit mark',
   store.readWardenExit(HOME, ERASE_TASK) !== null,
@@ -1434,7 +1435,8 @@ store.writeWardenExit(HOME, REPL_TASK, {
   reason: 'sat out the overall ceiling 6 h',
   at: '2026-09-13T01:05:21.475Z',
 });
-ensureWarden(HOME, REPL_TASK, { env: {}, launch: () => 4242, host: createStandaloneHost(ROOT) });
+ensureWarden(HOME, REPL_TASK, { env: {}, host: createStandaloneHost(ROOT) });
+releaseWardenBinding();
 store.claimWarden(HOME, REPL_TASK, { cli: 'successor' });
 const replRun = asHook(stopEvent(SESSION), {
   PROMPTOBUS_HOME: HOME,
@@ -1917,8 +1919,6 @@ check(
       .join(' · '),
   ],
 );
-// And the same fact at the door a session actually meets: `resolveIdentity` parses the role
-// before the prefix list is reached, and its grammar has no fourth role yet.
 let approverIdentity = null;
 let approverRefused = '';
 try {
@@ -1936,10 +1936,8 @@ const approverOnBus =
   declaredParticipant(approverIdentity) &&
   (await successorHint(approverIdentity, SB, 'sess-approver-hhhh')) === null;
 check(
-  'roles: the approver address at the production door — refused by the grammar today, a participant once it lands',
-  approverRefused
-    ? approverRefused.includes('approver:zzz') && approverRefused.includes('expected orchestrator')
-    : approverOnBus,
+  'roles: the shipped approver is admitted and does not receive a successor hint',
+  !approverRefused && approverOnBus,
   approverRefused || JSON.stringify(approverIdentity),
 );
 const asStranger = await successorHint({ home: HOME, role: 'somebody:zzz' }, SB, 'sess-direct-gggg');

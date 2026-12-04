@@ -22,8 +22,10 @@ check(
   'matching native profile logs requested and effective values with restricted network',
   /requested=.*high.*effective=.*high.*network=restricted/.test(log),
 );
-verifyThreadProfile({ ...request, model: null, effort: null }, { ...response, reasoningEffort: null });
-check('unspecified model and effort preserve native defaults', true);
+assert.doesNotThrow(
+  () => verifyThreadProfile({ ...request, model: null, effort: null }, { ...response, reasoningEffort: null }),
+  'unspecified model and effort preserve native defaults',
+);
 for (const [field, change] of [
   ['model', { model: 'other' }],
   ['effort', { reasoningEffort: 'xhigh' }],

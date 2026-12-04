@@ -208,8 +208,10 @@ test('runs on a model the catalog does not rate get medians and no proposal', ()
   assert.notEqual(report().pivot.model, 'claude-haiku-9');
 });
 
-test('the pivot is the most-observed eligible key and keeps its catalog bands', () => {
+test('an eligible run-count tie chooses the earlier pivot and keeps its catalog bands', () => {
   const r = report();
+  assert.equal(keyOf(r, 'claude', 'claude-opus-5-5', 'xhigh').runs, 7);
+  assert.equal(keyOf(r, 'claude', 'claude-sonnet-5', 'xhigh').runs, 7);
   assert.deepEqual(r.pivot, {
     harness: 'claude',
     model: 'claude-opus-5-5',
@@ -225,19 +227,6 @@ test('the pivot is the most-observed eligible key and keeps its catalog bands', 
   assert.equal(opus.proposal.quotaCost.band, opus.catalog.quotaCost);
   // And it is therefore never in the merge payload.
   assert.equal(Object.hasOwn(r.ratings, r.pivot.tuple), false);
-});
-
-test('an eligible run-count tie chooses the earlier key order', () => {
-  const r = report();
-  assert.equal(keyOf(r, 'claude', 'claude-opus-5-5', 'xhigh').runs, 7);
-  assert.equal(keyOf(r, 'claude', 'claude-sonnet-5', 'xhigh').runs, 7);
-  assert.deepEqual(r.pivot, {
-    harness: 'claude',
-    model: 'claude-opus-5-5',
-    effort: 'xhigh',
-    tuple: 'claude-opus-55-xhigh',
-    runs: 7,
-  });
 });
 
 test('a ratio moves a band only when it surprises the catalog, and never by more than two', () => {

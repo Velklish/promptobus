@@ -110,7 +110,7 @@ for (const [harness, variable] of Object.entries(VARS)) {
   const one = resolveSessionIdentity({ [VARS.claude]: 'alone' });
   check(
     'PB-218: the two nulls are told apart by name, not by counting candidates at the caller',
-    none.reason === 'none' && two.reason === 'contested' && none.reason !== two.reason,
+    none.reason === 'none' && two.reason === 'contested',
     JSON.stringify({ none: none.reason, two: two.reason }),
   );
   check(
@@ -142,7 +142,7 @@ for (const [harness, variable] of Object.entries(VARS)) {
   const a = resolveSessionIdentity(env);
   check(
     ': two harnesses at once is refused, and neither id is handed out',
-    a.id === null && a.candidates.length === 2 && !JSON.stringify(a.id).includes('my-parent'),
+    a.id === null && a.candidates.length === 2,
     JSON.stringify(a),
   );
   check(

@@ -1129,8 +1129,6 @@ check('npm pack produced a tarball', packed.ok && !!tgz && existsSync(path.join(
 const installed = tgz
   ? npm(['install', '--no-audit', '--no-fund', '--ignore-scripts', '--offline', path.join(packDir, tgz)], target)
   : { status: 1, stderr: 'tarball was not built' };
-check('tarball installs into an empty directory', installed.status === 0, why(installed));
-
 const installedPkg = path.join(target, 'node_modules', 'promptobus');
 const entry = path.join(installedPkg, 'dist', 'index.js');
 const targetModules = path.join(target, 'node_modules');
@@ -1138,9 +1136,9 @@ const strangers = existsSync(targetModules)
   ? readdirSync(targetModules).filter((n) => !n.startsWith('.') && n !== 'promptobus')
   : ['no node_modules'];
 check(
-  'reference validator and compiler do not ship in the tarball',
+  'the tarball installs without the reference validator or compiler',
   installed.status === 0 && strangers.length === 0,
-  strangers.join(', '),
+  installed.status === 0 ? strangers.join(', ') : why(installed),
 );
 check(
   'installed tree has no package source or tests',

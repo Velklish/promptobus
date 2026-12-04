@@ -36,9 +36,11 @@ const SB = makeSandbox('promptobus-cursor-wake-');
 const { home: HARNESS, restore } = await installHarness({ binDir: path.join(SB, 'bin'), bundledRuntime: true });
 
 const { cursorDriver } = await import(path.join(here, '..', 'lib', 'driver-cursor.js'));
-const { tmuxSessions, readSession, CURSOR_TMUX_SERVER } = await import(
+const { readTmuxSessions, readSession, CURSOR_TMUX_SERVER } = await import(
   path.join(here, '..', 'lib', 'cursor-persist.js')
 );
+const { requiredTmuxSessions } = await import('../scripts/tmux-check.mjs');
+const tmuxSessions = (options) => requiredTmuxSessions(readTmuxSessions, options);
 
 // --- the run talks to ITS tmux, not to the machine's --------------------------------
 //

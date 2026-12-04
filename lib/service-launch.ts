@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { readdirSync, realpathSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import type { PromptobusHost } from '../dist/index.js';
-import type { LibDriver, LibLaunchPlan, LibMcpServer } from './driver-runtime.js';
+import type { LibDriver, LibLaunchPlan, LibMcpServer, ManagedServiceLaunch } from './driver-runtime.js';
 import { actorIdentityVariables, replaceManagedMcpServers } from './drivers.js';
 import { PROMPTOBUS_SERVER } from './contract.js';
 import { canonicalPath, taskExists, withTaskLock, writeJsonAtomic } from './store.js';
@@ -41,23 +41,8 @@ const CLIENT_ID = /^[a-f0-9-]{36}$/;
 const nativeHarness = (value: unknown): value is ServiceNativeHarness =>
   value === 'claude' || value === 'cursor' || value === 'codex' || value === 'opencode';
 
-export interface ManagedServiceLaunch {
-  launchId: string;
-  clientId: string;
-  credentialFile: string;
-  beforeStart(record: string): Promise<void>;
-  realize(nativeId: string): Promise<void>;
-  mcpReady(nativeId: string): boolean;
-  revoke(): Promise<void>;
-}
-interface ServiceLaunchPlan extends LibLaunchPlan {
-  service?: ManagedServiceLaunch;
-  env?: NodeJS.ProcessEnv;
-  serviceScopes?: { server: string; task: string; address: string; record: string }[];
-  serviceFiles?: NonNullable<ServiceClientInput['files']>;
-}
 export interface ManagedServiceLaunchInput {
-  launch: ServiceLaunchPlan;
+  launch: LibLaunchPlan;
   driver: LibDriver;
   home: string;
   task: string;

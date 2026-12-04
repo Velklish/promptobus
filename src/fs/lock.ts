@@ -7,7 +7,7 @@ import process from 'node:process';
 import { pidAlive, sleepSync } from './proc.js';
 
 export const LOCK_WAIT_MS = 5000;
-export const LOCK_RETRY_MS = 20;
+const LOCK_RETRY_MS = 20;
 
 /** Who holds the lock: without an owner file the advice "delete the directory if the process is gone" cannot be followed. */
 export interface LockHolder {

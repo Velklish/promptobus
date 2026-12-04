@@ -148,18 +148,6 @@ export const DECISION_WARNINGS = [
   'pool-denied-named',
 ];
 
-/** Exclusion codes a candidate may carry, kept together for schema parity. */
-export const EXCLUSION_CODES = [
-  'model-not-in-inventory',
-  'role-not-allowed',
-  'constraint-mismatch',
-  'denied-by-policy',
-  'payg-not-allowed',
-  'harness-unavailable',
-  'harness-exhausted',
-  'window-nearly-spent',
-];
-
 /** Selectors read from the tuple itself, before snapshot-based flags and pools. */
 const POLICY_TUPLE_SELECTOR_KINDS = SELECTOR_KINDS.filter((kind) => kind !== 'flags' && kind !== 'pools');
 

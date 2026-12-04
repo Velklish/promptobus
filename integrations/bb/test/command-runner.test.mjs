@@ -567,10 +567,23 @@ for (const invalid of ['version', 'role', 'literal', 'mixed', 'bridge-token', 'm
     if (invalid === 'mixed') input.binding = f.binding;
     if (invalid === 'bridge-token') input.token = randomUUID();
     if (invalid === 'missing-context') delete input.launchContext;
-    if (invalid === 'legacy-control') input.launchContext.control = { mode: 'inline', snapshot: {} };
+    if (invalid === 'legacy-control')
+      input.launchContext.control = {
+        mode: 'inline',
+        snapshot: {
+          ownerConfirmed: true,
+          STOP: false,
+          noNewStages: false,
+          grant: input.launchContext.grant,
+          endedTokens: [],
+        },
+        signals: ['Hold', 'Stop'],
+      };
     fs.writeFileSync(f.input, JSON.stringify(input));
     const result = await f.run();
     assert.equal(result.exit, 1);
+    if (invalid === 'legacy-control')
+      assert.match(result.stderr, /bounded execution requires canonical current control/);
     assert.equal(fs.existsSync(f.createdRoot), false);
     f.untouched();
   });

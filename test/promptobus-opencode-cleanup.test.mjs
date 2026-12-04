@@ -9,7 +9,8 @@ import { makeSandbox, writeHostConfig } from './sandbox.mjs';
 import { capture, expectFail } from './console.mjs';
 import * as store from '../lib/store.js';
 import { createRegistry } from '../dist/index.js';
-import { opencodeDriver, registrySessionKey, stopOpenCodeSession } from '../lib/driver-opencode.js';
+import { opencodeDriver, stopOpenCodeSession } from '../lib/driver-opencode.js';
+import { sessionKey } from '../lib/harness-registry.js';
 import { pidAlive, reapHolder } from '../lib/opencode-session.js';
 import { openObservedSession } from '../lib/observed-session.js';
 import { withDirLockAsync } from '../dist/fs/lock.js';
@@ -57,7 +58,7 @@ function fixture(task, address, child, session) {
   const ref = `${task}:${address}`;
   const record = store.participantSessionPath(HOME, task, address);
   const log = `${record}.holder.log`;
-  const registry = path.join(sessions, `${registrySessionKey(ref)}.json`);
+  const registry = path.join(sessions, `${sessionKey(ref)}.json`);
   mkdirSync(path.dirname(record), { recursive: true });
   writeFileSync(
     record,
@@ -186,11 +187,6 @@ try {
   );
 
   await capture(async () => sweep(SB, { task: TASK, address: 'worker:accepted' }, { registry }));
-  check(
-    ': public opencode sweep completes its harness cleanup before returning',
-    removed(accepted),
-    'holder cleanup was pending on return',
-  );
   check(
     ': public opencode sweep removes only the selected dead participant',
     removed(accepted) && deleted.join(',') === '/api/session/accepted',

@@ -1,7 +1,7 @@
-// Gate: tracked Markdown links resolve, and the task-link baseline only shrinks.
+// Gate: tracked Markdown links resolve without task dependencies or delivery misses.
 // What it covers: guides/contributing.md § Documentation links.
 import './home.mjs';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,14 +16,12 @@ import {
   classifyTransportFailure,
   collect,
   isConsumerDoc,
-  multisetDiff,
   packedPaths,
   skillFiles,
   uniqueSlugs,
 } from '../scripts/docs-links.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const BASELINE = JSON.parse(readFileSync(path.join(ROOT, 'test', 'fixtures', 'docs-links-baseline.json'), 'utf8'));
 
 function ctxFor(docs, over = {}) {
   return {
@@ -58,11 +56,10 @@ check(
   live.sourceFailures.slice(0, 8).join(' | '),
 );
 
-const taskDiff = multisetDiff(BASELINE.taskDependencies, live.taskDependencies);
 check(
-  'task dependencies match the baseline',
-  taskDiff.stale.length === 0 && taskDiff.added.length === 0,
-  `added ${taskDiff.added.join(' | ')} stale ${taskDiff.stale.join(' | ')}`,
+  'consumer documents have no task dependencies',
+  live.taskDependencies.length === 0,
+  live.taskDependencies.join(' | '),
 );
 
 const roles = collect(
@@ -75,11 +72,10 @@ check(
   roles.taskDependencies.join(' | '),
 );
 
-const deliveryDiff = multisetDiff(BASELINE.delivery, live.deliveryMisses);
 check(
-  'delivery links match the baseline',
-  deliveryDiff.stale.length === 0 && deliveryDiff.added.length === 0,
-  `added ${deliveryDiff.added.join(' | ')} stale ${deliveryDiff.stale.join(' | ')}`,
+  'delivered documents have no missing delivery links',
+  live.deliveryMisses.length === 0,
+  live.deliveryMisses.join(' | '),
 );
 
 const missing = collect([{ rel: 'README.md', text: '[gone](no-such.md)\n' }], ctxFor([{ rel: 'README.md' }]));

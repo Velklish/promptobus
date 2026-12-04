@@ -16,7 +16,7 @@ npm run build
 node bin/promptobus.js --version
 ```
 
-It prints `promptobus` and the version in `package.json`. No version is written out here: a number in a guide drifts at every release with nothing to catch it.
+It prints `promptobus` and the version in `package.json`.
 
 As a local library dependency, pin the GitHub release tag (the package is not published on the npm registry):
 

@@ -1716,11 +1716,6 @@ check(
 );
 const silentWorker = store.participantOf(store.readTask(HOME, SILENT_TASK), 'worker:tihiy')?.metadata;
 check(
-  `: the worker record is in place after the refusal too — a repeat will sit in its directory`,
-  !!silentWorker,
-  JSON.stringify(silentWorker),
-);
-check(
   `: the silent worker record writes an explicit missing session reference`,
   !!silentWorker &&
     Object.hasOwn(silentWorker, 'session') &&

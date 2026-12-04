@@ -1,5 +1,7 @@
 # PB-416.3 — Run task warden state machines inside the shared service
 
+Historical acceptance evidence. The commands and paths below describe the original run; follow the current contributing guide and gate configuration for new verification.
+
 ## Claim-publication diagnostic checkpoint
 
 On product af9bf86b, shared-warden-failure first passed36/36, then failed35/36:
@@ -440,7 +442,7 @@ JSONL before runner scratch removal. Do not print auth/environment or use NODE_D
 - Nested installer advisory remains unclosed. No dependency fix or waiver is
   included here; the prior root diagnosis remains authoritative for that snapshot.
 
-## Next exclusive verification window
+## Originally planned verification window
 
 Common environment: `TMPDIR=/private/tmp/pb4163-stop-tests-20261101`,
 `npm_config_cache=/private/tmp/pb416-npm-cache-20261030`, PATH prefix

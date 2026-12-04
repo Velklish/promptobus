@@ -164,17 +164,19 @@ check(
 
 // --- a review round is answered by an unseen result naming its diff -------------------------------
 
-const earlier = { id: 'm1', type: 'result', body: 'review of 20261004-a.diff' };
+const earlier = { id: 'm1', type: 'result', sender: 'reviewer', body: 'review of 20261004-a.diff' };
 const box = [
   earlier,
   { id: 'm2', type: 'status', body: 'x' },
-  { id: 'm3', type: 'result', body: 'review of 20261004-b.diff' },
+  { id: 'foreign', type: 'result', sender: 'worker', body: 'review of 20261004-b.diff' },
+  { id: 'm3', type: 'result', sender: 'reviewer', body: 'review of 20261004-b.diff' },
 ];
 const seen = new Set([messageKey(earlier)]);
-const next = unseenResult(box, seen);
+const fromReviewer = (message) => message.sender === 'reviewer';
+const next = unseenResult(box, seen, fromReviewer);
 check(
-  'review: the next result is the first one not seen before the round',
-  next?.id === 'm3' && unseenResult([earlier], seen) === null,
+  'review: the next result is the first unseen result from the reviewer',
+  next?.id === 'm3' && unseenResult([earlier], seen, fromReviewer) === null,
   JSON.stringify(next),
 );
 check(

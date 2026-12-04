@@ -132,12 +132,7 @@ export function autoTierModels(events: CursorDocument | null | undefined) {
 
 /** The billing cycle as ADR-005 windows: one length, two pools. `lengthSec` is the cycle the answer
  * states, not thirty days; unreadable boundaries yield no window, since a pace needs a length. */
-export function periodWindows(
-  usage: CursorDocument | null | undefined,
-  inventory: readonly unknown[] | null | undefined,
-  events: CursorDocument | null | undefined,
-  autoModels = autoPoolModels(inventory, usage?.autoBucketModels, autoTierModels(events)),
-) {
+export function periodWindows(usage: CursorDocument | null | undefined, autoModels: string[]) {
   const start = epochMs(usage?.billingCycleStart);
   const end = epochMs(usage?.billingCycleEnd);
   if (start === null || end === null || end <= start) return [];
@@ -470,7 +465,7 @@ async function limitVerdict({
   }
   const autoModels = autoPoolModels(inventory, usage.doc.autoBucketModels, autoTierModels(events));
   const withPoolModels = autoModels.length ? { ...tiered, autoPoolModels: autoModels } : tiered;
-  const windows = periodWindows(usage.doc, inventory, events, autoModels);
+  const windows = periodWindows(usage.doc, autoModels);
   if (!windows.length) {
     return verdict(
       'unknown',

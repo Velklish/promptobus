@@ -92,10 +92,9 @@ Retrying a known completed request returns its retained result; an uncertain
 in-progress mutation is refused for reconciliation instead of blindly repeated.
 This is not a general exactly-once claim across unrelated requests.
 
-Managed installation/sync moves clients to HTTP and requires reconnect. The
-former product stdio entries report the migration instructions; they do not
-remain permanent fallback processes. Native BB dispatch, pause and epoch
-authority retain their existing delivery path.
+Managed launches connect over HTTP. The standalone `promptobus mcp` command still
+supports stdio; retiring it requires a separate cutover and reconnect procedure.
+Native BB dispatch, pause and epoch authority retain their existing delivery path.
 
 ### Owner lock release
 

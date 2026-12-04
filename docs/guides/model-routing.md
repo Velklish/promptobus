@@ -1117,9 +1117,9 @@ An empty answer means no `auto` window at all: the schema requires the list on
 that pool, the harness publishes it, and its absence is this adapter's fault
 rather than a limit to report.
 
-### `WINDOW_KIND_BY_ID` — the subscription windows of a snapshot, normalised
+### `rateLimitWindows` — the subscription windows of a snapshot, normalised
 
-Source: `lib/model-routing/adapter-codex.ts`, `WINDOW_KIND_BY_ID`, `rateLimitWindows` and `windowKind`.
+Source: `lib/model-routing/adapter-codex.ts`, `rateLimitWindows`.
 
 `id` is the name the payload gives the window — `primary` and `secondary` — and
 nothing here renames them into hours and days. The adapter reads the length from
@@ -1128,8 +1128,7 @@ A window whose `usedPercent` is not a number is left out.
 
 The length determines `kind`: seven days or longer is `weekly`; a shorter
 positive length is `session`. The `primary` and `secondary` names are retained as
-ids, not used to override a supplied duration. `WINDOW_KIND_BY_ID` supplies the
-kind only when duration is absent. Such a window is left out of the snapshot:
+ids, not used to override a supplied duration. A window without a usable duration is left out of the snapshot:
 ADR-005 requires `lengthSec` for pace, and the adapter does not invent it.
 Neither kind binds a model, so `scope` is `null`, the account.
 

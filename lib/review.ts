@@ -253,7 +253,6 @@ export interface ReviewPlan extends ReviewPromptInput {
   slug: string;
   name: string;
   baseRef: string | null;
-  ownerAddress: string | null;
   owner: ParticipantV1 | null;
   warnings: string[];
   diff: string;
@@ -1237,7 +1236,6 @@ export function planReview(
     gateRecords,
     handoverRecords,
     attachments,
-    ownerAddress,
     reviewedAddress,
     attachmentSeat,
     approverBeside,

@@ -58,7 +58,7 @@ test('launch admission names missing role, unreadable declared roots and absent 
   }
 });
 
-test('a valid literal role and inline constrained reader admit independently of an empty catalog', () => {
+test('the launch-context parser reads retained inline evidence without a live catalog', () => {
   const c = context();
   assert.equal(validateLaunchContext(binding, c, tools).role.name, 'promptobus-worker');
   assert.equal(c.control.mode, 'inline');
@@ -74,7 +74,7 @@ test('ambiguous native or missing BB tool bindings refuse without an alternative
   assert.throws(() => validateLaunchContext(binding, c, tools), /actor/);
 });
 
-test('an ended token remains terminal while the same actor can receive a fresh bounded phase', () => {
+test('retained inline evidence distinguishes ended tokens and mismatched grants', () => {
   const c = context();
   c.control.snapshot.endedTokens.push(c.grant.token);
   assert.throws(() => validateLaunchContext(binding, c, tools), /ended token/);

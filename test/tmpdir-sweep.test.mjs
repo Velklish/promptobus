@@ -38,12 +38,12 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { check, skip } from './check.mjs';
 import { listenTestSocket, makeSandbox, makeSockDir } from './sandbox.mjs';
-import { SOCK_PREFIXES } from './sock-prefixes.mjs';
 import { SUITE_PREFIXES, sweepTestSandboxes, sweepTestSockets } from './tmpdir-sweep.mjs';
 import { LIVE_SERVICE_PREFIXES, SERVICE_TEST_PREFIXES, makeServiceTestDirectory } from './service-test-directory.mjs';
 import {
   KEEP_RUNS,
   RUN_OWNER_FILE,
+  SOCK_PREFIXES,
   runOwnerIsLive,
   socketDirIsLive,
   sweepPreviousRuns,
@@ -123,39 +123,6 @@ check(
   existsSync(CANARY) && !sweptGates.includes(path.basename(CANARY)),
   CANARY,
 );
-
-// The sweep call in the script itself — against the source: it cannot
-// be imported, and without this check a removed call would paint no
-// check. Here it is also checked that the prefix of `mkdtempSync` and
-// of the sweep is ONE: drifted, they would give the script a run that
-// sweeps foreign things or does not sweep at all.
-const gatesFile = path.join(here, '..', 'scripts', 'release-gates.mjs');
-const gatesPresent = existsSync(gatesFile);
-const gatesSrc = gatesPresent ? readFileSync(gatesFile, 'utf8') : '';
-if (gatesPresent) {
-  const literals = gatesSrc.split(`'${GATES_PREFIX}'`).length - 1;
-  check(
-    ': release-gates sweeps previous directories, and its prefix has one home',
-    /const RUN_PREFIX = 'promptobus-release-gates-';/.test(gatesSrc) &&
-      /mkdtempSync\(path\.join\(os\.tmpdir\(\), RUN_PREFIX\)\)/.test(gatesSrc) &&
-      /sweepPreviousRuns\(os\.tmpdir\(\), \{ prefix: RUN_PREFIX[^)]*\)/.test(gatesSrc) &&
-      literals === 1,
-    `prefix literals: ${literals} · sweep: ${/sweepPreviousRuns/.test(gatesSrc)}`,
-  );
-} else {
-  check(
-    ': release-gates.mjs is not in this repository — suite sweep is owned by run.mjs',
-    /sweepTestSandboxes\(os\.tmpdir\(\),[\s\S]*?current:\s*RUN_TMP/.test(
-      readFileSync(path.join(here, 'run.mjs'), 'utf8'),
-    ) &&
-      /new Set\(\[realpathSync\('\/tmp'\), realpathSync\(os\.tmpdir\(\)\)\]\)/.test(
-        readFileSync(path.join(here, 'run.mjs'), 'utf8'),
-      ) &&
-      /flatMap\(\s*\(?parent\)?\s*=>\s*sweepTestSockets\(parent,/.test(
-        readFileSync(path.join(here, 'run.mjs'), 'utf8'),
-      ),
-  );
-}
 
 // The summary line is one for every caller, and its empty case must
 // name BOTH thresholds: gates can have nothing to sweep by count and
@@ -413,15 +380,12 @@ if (process.platform !== 'win32') {
   check(': the default socket probe is fail-closed on win32', socketDirIsLive('missing') === true, 'not held');
 }
 
-// The sweep calls in the runner — against the source, for the same reason
-// as the absent release-gate script above: [run.mjs](run.mjs) cannot be
-// imported, it runs the whole suite. Without these checks a removed call
-// would paint nothing — the sweeps themselves are checked by fixture
-// scenes, and the runner is their only production call site.
+// Source check: importing [run.mjs](run.mjs) would start the whole suite.
 const runSrc = readFileSync(path.join(here, 'run.mjs'), 'utf8').replace(/^\s*\/\/.*$/gm, '');
 check(
-  ': the runner sweeps sandboxes and sockets at start, with an owner check',
+  ': the runner sweeps sandboxes with an owner check and sockets in both roots',
   /sweepTestSandboxes\(os\.tmpdir\(\),[\s\S]*?current:\s*RUN_TMP[\s\S]*?isLive:\s*runOwnerIsLive/.test(runSrc) &&
+    /new Set\(\[realpathSync\('\/tmp'\), realpathSync\(os\.tmpdir\(\)\)\]\)/.test(runSrc) &&
     /flatMap\(\s*\(?parent\)?\s*=>\s*sweepTestSockets\(parent,/.test(runSrc),
   `import: ${/from '.\/tmpdir-sweep.mjs'/.test(runSrc)} · sandboxes: ${/sweepTestSandboxes\(/.test(runSrc)} · sockets: ${/sweepTestSockets\(/.test(runSrc)}`,
 );
@@ -742,22 +706,6 @@ check(
   ': the runner sends both socket roots through the guarded service fixture sweep',
   /\[\.\.\.socketParents\]\.flatMap\(\s*(?:parent|\(parent\))\s*=>\s*sweepTestServiceHomes\(parent,/.test(runSrc),
 );
-
-if (gatesPresent) {
-  check(
-    ': release-gates looks at sockets by SOCK_PREFIXES, not by a literal',
-    /from '\.\.\/test\/sock-prefixes\.mjs'/.test(gatesSrc) && /younger\('\/tmp',\s*SOCK_PREFIXES\)/.test(gatesSrc),
-    `import: ${/sock-prefixes/.test(gatesSrc)} · younger: ${/younger\('\/tmp'/.test(gatesSrc)}`,
-  );
-} else {
-  check(
-    ': the runner sweeps sockets with the shared prefix list and liveness probe',
-    /flatMap\(\s*\(?parent\)?\s*=>\s*sweepTestSockets\(parent,/.test(runSrc) &&
-      /SOCK_PREFIXES/.test(readFileSync(path.join(here, 'sock-prefixes.mjs'), 'utf8')) &&
-      /socketDirIsLive/.test(readFileSync(path.join(here, 'tmpdir-sweep.mjs'), 'utf8')),
-    'the runner socket sweep or its liveness seam is missing',
-  );
-}
 
 // ── Home-diversion sentinel ───────────────────────────────────────────────
 //

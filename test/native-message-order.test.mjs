@@ -7,7 +7,6 @@ import { openEngine } from '../dist/index.js';
 import { makeSandbox, writeHostConfig } from './sandbox.mjs';
 import * as store from '../lib/store.js';
 import { requireStepResults } from '../lib/review.js';
-import { reviewerResultSent } from '../lib/approver.js';
 import { buildDigest } from '../lib/digest.js';
 
 function fixture(t) {
@@ -74,13 +73,11 @@ test('native gates and digest follow committed results through rollback and equa
   f.at = '2026-10-20T11:59:59.000Z';
   const assignment = f.send(store.ORCHESTRATOR, 'task', 'review again', 'reviewer:sample');
   store.stampReviewAssignment(f.home, f.task, 'reviewer:sample', assignment.id, assignment.ts);
-  assert.equal(reviewerResultSent(f.home, f.task, 'reviewer:sample'), false);
   assert.throws(() => f.gate(), /no result is recorded after/);
   const second = f.send('reviewer:sample', 'result', 'current report');
   assert.equal(second.ts, assignment.ts);
   assert.ok(second.ts < first.ts);
   assert.ok(second.id > assignment.id && assignment.id > first.id);
-  assert.equal(reviewerResultSent(f.home, f.task, 'reviewer:sample'), true);
   assert.doesNotThrow(() => f.gate());
   const digest = buildDigest(f.root, { task: f.task });
   assert.equal(digest.tasks[0].pieces.find((piece) => piece.slug === 'sample').step, 'approver');
@@ -133,11 +130,9 @@ test('null and retained legacy assignment boundaries fail closed without timesta
   f.send('reviewer:sample');
   store.stampReviewAssignment(f.home, f.task, 'reviewer:sample', null);
   f.send('reviewer:sample');
-  assert.equal(reviewerResultSent(f.home, f.task, 'reviewer:sample'), false);
   assert.throws(() => f.gate(), /pending publication/);
   f.engine.putParticipant(f.task, f.participant('reviewer:sample'));
   f.send('reviewer:sample');
-  assert.equal(reviewerResultSent(f.home, f.task, 'reviewer:sample'), false);
   assert.throws(() => f.gate(), /requires explicit fresh assignment/);
   const assignment = store.sendMessage(f.home, f.task, {
     from: store.ORCHESTRATOR,
@@ -148,7 +143,7 @@ test('null and retained legacy assignment boundaries fail closed without timesta
   const assigned = store.participantOf(f.engine.readTask(f.task), 'reviewer:sample');
   assert.equal(assigned.metadata.assignmentAfterId, assignment.message.id);
   assert.equal(assigned.metadata.reviewAssignedAt, '2099-01-01T00:00:00.000Z');
-  assert.equal(reviewerResultSent(f.home, f.task, 'reviewer:sample'), false);
+  assert.throws(() => f.gate(), /no result is recorded after/);
   f.send('reviewer:sample');
   assert.doesNotThrow(() => f.gate());
 });
@@ -177,7 +172,6 @@ test('an explicit canonical assignment supersedes a retained earlier participant
   const earlier = store.participantOf(f.engine.readTask(f.task), 'reviewer:sample');
   f.send(store.ORCHESTRATOR, 'task', 'newer assignment', 'reviewer:sample');
   f.engine.putParticipant(f.task, earlier);
-  assert.equal(reviewerResultSent(f.home, f.task, 'reviewer:sample'), false);
   assert.throws(() => f.gate(), /no result is recorded after/);
 });
 
@@ -198,7 +192,6 @@ for (const lease of [true, false]) {
       );
     rmSync(canonical);
     rmSync(path.join(f.engine.inboxPath(f.task, store.addrDir('reviewer:sample')), `${assignment.id}.json`));
-    assert.throws(() => reviewerResultSent(f.home, f.task, 'reviewer:sample'), /intent/);
     assert.throws(() => f.gate(), /intent/);
     assert.throws(() => buildDigest(f.root, { task: f.task }), /intent/);
   });
@@ -210,6 +203,5 @@ test('native current-result queries refuse broken canonical facts instead of ski
   f.send('reviewer:sample');
   const newer = f.send(store.ORCHESTRATOR, 'task', 'new assignment', 'reviewer:sample');
   writeFileSync(path.join(store.messagesDir(f.home, f.task), `${newer.id}.json`), '{');
-  assert.throws(() => reviewerResultSent(f.home, f.task, 'reviewer:sample'));
   assert.throws(() => f.gate());
 });

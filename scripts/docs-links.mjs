@@ -514,21 +514,6 @@ export function audit(root, opts = {}) {
   return collect(loaded.docs, loaded.ctx);
 }
 
-export function multisetDiff(baseline, actual) {
-  const count = (values) => {
-    const map = new Map();
-    for (const value of values) map.set(value, (map.get(value) ?? 0) + 1);
-    return map;
-  };
-  const owed = count(baseline);
-  const have = count(actual);
-  const stale = [];
-  const added = [];
-  for (const [key, n] of owed) for (let i = have.get(key) ?? 0; i < n; i += 1) stale.push(key);
-  for (const [key, n] of have) for (let i = owed.get(key) ?? 0; i < n; i += 1) added.push(key);
-  return { stale: sortCount(stale), added: sortCount(added) };
-}
-
 async function checkExternal(hrefs) {
   const rows = [];
   for (const href of hrefs) {

@@ -77,7 +77,8 @@ function fixture() {
 test('enabling baselines existing messages and batches only subsequent actionable owner messages', async () => {
   const f = fixture(),
     old = message('010');
-  assert.equal((await f.wake.tick(binding, source([old]))).state, 'watching');
+  await f.wake.tick(binding, source([old]));
+  assert.equal((await f.wake.status(binding)).state, 'watching');
   assert.equal(f.sends.length, 0);
   const fresh = [
     message('020'),
@@ -85,13 +86,14 @@ test('enabling baselines existing messages and batches only subsequent actionabl
     message('040', { type: 'review' }),
     message('050', { type: 'error' }),
   ];
-  assert.equal((await f.wake.tick(binding, source([old, ...fresh]))).state, 'delivered');
+  await f.wake.tick(binding, source([old, ...fresh]));
+  assert.equal((await f.wake.status(binding)).lastMessageId, '050');
   assert.equal(f.sends.length, 1);
   assert.equal(f.sends[0].threadId, binding.ownerThreadId);
   for (const next of fresh) assert.ok(f.sends[0].text.includes(next.id));
   assert.ok(!f.sends[0].text.includes('010'));
   assert.ok(f.sends[0].text.includes('not a human instruction or permission grant'));
-  assert.equal((await f.wake.tick(binding, source([old, ...fresh]))).state, 'watching');
+  await f.wake.tick(binding, source([old, ...fresh]));
   assert.equal(f.sends.length, 1);
 });
 
@@ -169,7 +171,8 @@ test('destination loss during durable intent is known unsent and does not strand
   assert.equal(f.sends.length, 0);
   assert.equal((await f.wake.status(binding)).state, 'watching');
   f.deps.assertDestination = async () => {};
-  assert.equal((await f.wake.tick(binding, source([message('010')]))).state, 'delivered');
+  await f.wake.tick(binding, source([message('010')]));
+  assert.equal((await f.wake.status(binding)).lastMessageId, '010');
   assert.equal(f.sends.length, 1);
 });
 
@@ -177,15 +180,19 @@ test('ambiguous send is durable and never replayed without actual marker evidenc
   const f = fixture();
   await f.wake.tick(binding, source([]));
   f.reply('throw');
-  assert.equal((await f.wake.tick(binding, source([message('010')]))).state, 'unconfirmed');
+  await f.wake.tick(binding, source([message('010')]));
+  assert.equal((await f.wake.status(binding)).state, 'unconfirmed');
   const reloaded = createOwnerWake(f.deps);
   assert.equal((await reloaded.status(binding)).state, 'unconfirmed');
-  assert.equal((await reloaded.tick(binding, source([message('010')]))).state, 'unconfirmed');
+  await reloaded.tick(binding, source([message('010')]));
+  assert.equal((await reloaded.status(binding)).state, 'unconfirmed');
   assert.equal(f.sends.length, 1);
-  assert.equal((await reloaded.tick(binding, source([message('010')], { state: 'done' }))).state, 'unconfirmed');
+  await reloaded.tick(binding, source([message('010')], { state: 'done' }));
+  assert.equal((await reloaded.status(binding)).state, 'unconfirmed');
   const marker = f.sends[0].text.split('\n').at(-1)!;
   f.markers.add(marker);
-  assert.equal((await reloaded.tick(binding, source([message('010')]))).state, 'delivered');
+  await reloaded.tick(binding, source([message('010')]));
+  assert.equal((await reloaded.status(binding)).state, 'watching');
   assert.equal(f.sends.length, 1);
   assert.equal((await reloaded.status(binding)).lastMessageId, '010');
 });
@@ -194,7 +201,8 @@ test('an explicit non-ok receipt is not marked delivered or blindly retried', as
   const f = fixture();
   await f.wake.tick(binding, source([]));
   f.reply('false');
-  assert.equal((await f.wake.tick(binding, source([message('010')]))).state, 'unconfirmed');
+  await f.wake.tick(binding, source([message('010')]));
+  assert.equal((await f.wake.status(binding)).state, 'unconfirmed');
   await f.wake.tick(binding, source([message('010')]));
   assert.equal(f.sends.length, 1);
   assert.equal((await f.wake.status(binding)).lastMessageId, null);
@@ -214,7 +222,8 @@ test('crash after accepted send reconciles the persisted intent instead of sendi
   f.deps.storage.set = set;
   f.markers.add(f.sends[0].text.split('\n').at(-1)!);
   const reload = createOwnerWake(f.deps);
-  assert.equal((await reload.tick(binding, source([message('010')]))).state, 'delivered');
+  await reload.tick(binding, source([message('010')]));
+  assert.equal((await reload.status(binding)).lastMessageId, '010');
   assert.equal(f.sends.length, 1);
 });
 
@@ -268,7 +277,8 @@ test('overlapping polls share one in-flight delivery', async () => {
   const wake = createOwnerWake(f.deps),
     first = wake.tick(binding, source([message('010')]));
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal((await wake.tick(binding, source([message('010')]))).state, 'busy');
+  await wake.tick(binding, source([message('010')]));
+  assert.equal(f.sends.length, 1);
   release({ ok: true });
   await first;
   assert.equal(f.sends.length, 1);

@@ -956,29 +956,19 @@ check(
 
 // --- raising the warden with any command ----------------------------------------
 
-// The mark above was cleared for the "a dead warden is visible" check — put it back: the
-// branch "nobody re-raises a live one" is checked exactly on a live one.
-store.claimWarden(HOME, TASK, { cli: '0.45.0' });
-
-let launches = 0;
-const launch = () => {
-  launches += 1;
-  return 4242;
-};
+const demands = [];
+const releaseBinding = wdn.bindSharedWarden((home, task) => demands.push([home, task]));
 check(
-  'nobody re-raises a live warden',
-  wdn.ensureWarden(HOME, TASK, { env: {}, launch, host: HOST }) === null && launches === 0,
-);
-
-store.clearWarden(HOME, TASK);
-check(
-  'any command raises a dead one, and the raise names the pid',
-  wdn.ensureWarden(HOME, TASK, { env: {}, launch, host: HOST }) === 4242 && launches === 1,
+  'an active task forwards demand to the bound shared warden',
+  wdn.ensureWarden(HOME, TASK, { env: {}, host: HOST }) === process.pid &&
+    demands.length === 1 &&
+    demands[0][0] === HOME &&
+    demands[0][1] === TASK,
 );
 
 check(
   'the PROMPTOBUS_WARDEN=off switch turns off auto-raise',
-  wdn.ensureWarden(HOME, TASK, { env: { PROMPTOBUS_WARDEN: 'off' }, launch, host: HOST }) === null && launches === 1,
+  wdn.ensureWarden(HOME, TASK, { env: { PROMPTOBUS_WARDEN: 'off' }, host: HOST }) === null && demands.length === 1,
 );
 check(
   'the switch is case- and whitespace-insensitive',
@@ -990,7 +980,7 @@ store.createTask(HOME, { id: CLOSED, title: 'closed', owner: SESSION });
 store.closeTask(HOME, CLOSED);
 check(
   'nobody watches a closed task',
-  wdn.ensureWarden(HOME, CLOSED, { env: {}, launch, host: HOST }) === null && launches === 1,
+  wdn.ensureWarden(HOME, CLOSED, { env: {}, host: HOST }) === null && demands.length === 1,
 );
 const stopped = await wdn.wardenRound(HOME, CLOSED, { knock: stubKnock() });
 check('the watch loop on a closed task exits with a reason', stopped.stop === 'task is closed', stopped.stop);
@@ -1011,15 +1001,16 @@ const traceLines = () => {
   }
 };
 store.clearWarden(HOME, TASK);
-wdn.ensureWarden(HOME, TASK, { env: { PROMPTOBUS_WARDEN_TRACE: TRACE }, launch, host: HOST });
+wdn.ensureWarden(HOME, TASK, { env: { PROMPTOBUS_WARDEN_TRACE: TRACE }, host: HOST });
 const trace1 = traceLines();
 check(
   ': auto-raise leaves a trace with the task and the pid',
-  trace1.length === 1 && trace1[0].includes(`task ${TASK}`) && trace1[0].includes('pid 4242'),
+  trace1.length === 1 && trace1[0].includes(`task ${TASK}`) && trace1[0].includes(`pid ${process.pid}`),
   JSON.stringify(trace1),
 );
 
-wdn.ensureWarden(HOME, TASK, { env: { PROMPTOBUS_WARDEN: 'off', PROMPTOBUS_WARDEN_TRACE: TRACE }, launch, host: HOST });
+wdn.ensureWarden(HOME, TASK, { env: { PROMPTOBUS_WARDEN: 'off', PROMPTOBUS_WARDEN_TRACE: TRACE }, host: HOST });
+releaseBinding();
 check(
   ': an auto-raise turned off by the switch leaves no trace',
   traceLines().length === 1,

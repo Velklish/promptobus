@@ -254,7 +254,6 @@ export const PROVEN_CURSOR_VERSION = '2026.09.02';
 
 /** Measured `Mcp(server:tool)` builds. A classified lift refuses every other reported binary. */
 export const MCP_DENY_MEASURED_VERSIONS = ['2026.11.05-86047df', '2026.11.22-e9042b2'] as const;
-export const MCP_DENY_MEASURED_VERSION = MCP_DENY_MEASURED_VERSIONS[0];
 const MCP_DENY_PART = /^[A-Za-z0-9._-]+$/;
 const MCP_DENY_TOKEN = /^Mcp\(([A-Za-z0-9._-]+):([A-Za-z0-9._-]+)\)$/;
 

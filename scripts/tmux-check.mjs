@@ -1,5 +1,4 @@
-// Persist-session verdicts that refuse on an unread tmux list: the package's `tmuxSessions()`
-// returns `[]` when tmux cannot be read, and "nothing left" would then pass on nothing.
+// An unread tmux list must not count as an empty list in a persist-session verdict.
 
 /** The session list, or a throw naming why it was not read. */
 export function requiredTmuxSessions(read, options = {}) {

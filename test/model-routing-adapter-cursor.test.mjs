@@ -662,7 +662,10 @@ test('a family the bucket list omits joins the auto pool when the aggregation bi
 test('the auto window of a lagging bucket list is drawn from the aggregation, and without it from the list alone', () => {
   // The whole PB-38 claim in two calls on the measured pair: the same payload,
   // with and without the aggregation the adapter now asks for.
-  const withEvents = periodWindows(BUCKET_LAG, STUB_IDS, AGGREGATED);
+  const withEvents = periodWindows(
+    BUCKET_LAG,
+    autoPoolModels(STUB_IDS, BUCKET_LAG.autoBucketModels, autoTierModels(AGGREGATED)),
+  );
   assert.deepEqual(
     withEvents.map((w) => w.id),
     ['monthly-auto', 'monthly-api'],
@@ -673,7 +676,7 @@ test('the auto window of a lagging bucket list is drawn from the aggregation, an
   // Without it the bucket list is the whole answer, and on this inventory it names
   // nothing — which is the state the live acceptance run of 2026-09-06 reported.
   assert.deepEqual(
-    periodWindows(BUCKET_LAG, STUB_IDS, null).map((w) => w.id),
+    periodWindows(BUCKET_LAG, autoPoolModels(STUB_IDS, BUCKET_LAG.autoBucketModels)).map((w) => w.id),
     ['monthly-api'],
   );
 });
@@ -681,7 +684,7 @@ test('the auto window of a lagging bucket list is drawn from the aggregation, an
 test('one billing cycle becomes two windows of the same length, one per pool', () => {
   // ADR-005: `kind` is a name and `lengthSec` is the number, and a billing cycle
   // is `monthly` and is not thirty days — the length is the one the answer states.
-  const windows = periodWindows(PERIOD_USAGE, STUB_IDS);
+  const windows = periodWindows(PERIOD_USAGE, ['cursor-grok-4.6-xhigh-fast']);
   assert.deepEqual(
     windows.map((w) => w.id),
     ['monthly-auto', 'monthly-api'],
@@ -716,15 +719,15 @@ test('a cycle that does not read yields no window at all, and a percentage past 
   // carry a total past the included amount, the schema's range ends at 100, and
   // "spent" is what a value past the end means.
   const noCycle = { ...PERIOD_USAGE, billingCycleEnd: 'soon' };
-  assert.deepEqual(periodWindows(noCycle, STUB_IDS), []);
+  assert.deepEqual(periodWindows(noCycle, []), []);
   const backwards = { ...PERIOD_USAGE, billingCycleEnd: PERIOD_USAGE.billingCycleStart };
-  assert.deepEqual(periodWindows(backwards, STUB_IDS), []);
+  assert.deepEqual(periodWindows(backwards, []), []);
 
   const over = { ...PERIOD_USAGE, planUsage: { ...PERIOD_USAGE.planUsage, apiPercentUsed: 140 } };
-  assert.equal(periodWindows(over, STUB_IDS).find((w) => w.id === 'monthly-api').usedPercent, 100);
+  assert.equal(periodWindows(over, []).find((w) => w.id === 'monthly-api').usedPercent, 100);
   const missing = { ...PERIOD_USAGE, planUsage: { ...PERIOD_USAGE.planUsage, autoPercentUsed: null } };
   assert.deepEqual(
-    periodWindows(missing, STUB_IDS).map((w) => w.id),
+    periodWindows(missing, ['cursor-grok-4.6-xhigh-fast']).map((w) => w.id),
     ['monthly-api'],
   );
 });
@@ -769,6 +772,7 @@ test('harness prose is bounded before it reaches a message, and an address is re
 });
 
 test('only https is accepted as the backend, and anything else falls back to the measured default', () => {
+  assert.ok(CLI_CONFIG.includes('authInfo'), 'the fixture also carries account metadata');
   // The value comes out of a file on disk and a bearer token is about to be sent
   // to it. A `http:` there would be a token in the clear.
   assert.equal(backendUrlOf(CLI_CONFIG), 'https://api2.cursor.sh');
@@ -776,13 +780,6 @@ test('only https is accepted as the backend, and anything else falls back to the
   assert.equal(backendUrlOf(JSON.stringify({ serverConfigCache: { backendUrl: 'file:///etc/passwd' } })), null);
   assert.equal(backendUrlOf('not json'), null);
   assert.equal(backendUrlOf('{}'), null);
-});
-
-test('the config file is read for one field: the account it also holds does not travel', () => {
-  // `~/.cursor/cli-config.json` carries `authInfo` — an address, a display name
-  // and two ids. One field of the file is parsed, and the answer is a URL.
-  assert.equal(backendUrlOf(CLI_CONFIG), 'https://api2.cursor.sh');
-  assert.ok(CLI_CONFIG.includes('authInfo'), 'the fixture really does carry the block');
 });
 
 test('a logged-in account whose dashboard answers is available, with two pool windows and a tier', async () => {

@@ -336,22 +336,17 @@ test('concurrent recovery from four processes does not double delivery', async (
   const before = openEngine({ root, policy: allowAll, recover: false });
   assert.equal(openIntents(path.join(before.home, 'tasks', id, 'intents')).length, 5);
 
-  const kids = await racers(
-    4,
-    `const r = open(${J(root)}, { recover: false }).recover(${J(id)});\n` +
-      "console.log(r.repairs.flatMap((x) => x.recipients.map((p) => x.message + ':' + p)).join(','));",
-  );
-  const healers = kids.map((k) => k.out);
+  const kids = await racers(4, `console.log(JSON.stringify(open(${J(root)}, { recover: false }).recover(${J(id)})));`);
   await t.test('concurrent recovery: not one process refused', () => {
     exitedZero(kids);
-    assert.ok(
-      healers.every((r) => !r.startsWith('REFUSED')),
-      healers.join(' | '),
-    );
+    for (const { out } of kids) {
+      const { failed, broken } = JSON.parse(out);
+      assert.deepEqual({ failed, broken }, { failed: [], broken: [] });
+    }
   });
   await t.test('concurrent recovery: each recipient has exactly five links', () => {
     exitedZero(kids);
-    const healed = open(root);
+    const healed = open(root, { recover: false });
     assert.equal(healed.unread(id, 'w-api'), 5);
     assert.equal(healed.unread(id, 'w-docs'), 5);
     assert.deepEqual(readdirSync(path.join(healed.home, 'tasks', id, 'intents')), []);
@@ -363,12 +358,16 @@ test('concurrent recovery from four processes does not double delivery', async (
     // name its recipient as fresh. Two who passed `delivered()` before
     // the other's `link` would otherwise name it both — and the warden
     // would send two notifications on one message.
-    const pairs = healers.flatMap((r) => r.trim().split(',').filter(Boolean));
+    const pairs = kids.flatMap(({ out }) =>
+      JSON.parse(out).repairs.flatMap(({ message, recipients }) =>
+        recipients.map((recipient) => `${message}:${recipient}`),
+      ),
+    );
     assert.equal(pairs.length, 5, pairs.join(' '));
     assert.equal(new Set(pairs).size, 5, pairs.join(' '));
   });
   await t.test('concurrent recovery: a read returns each message once', () => {
-    const healed = open(root);
+    const healed = open(root, { recover: false });
     const bodies = healed
       .read(id, 'w-docs')
       .messages.map((m) => m.body)

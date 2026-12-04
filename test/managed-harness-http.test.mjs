@@ -10,7 +10,8 @@ import { makeSandbox, makeSockDir, stubCommand, writeHostConfig } from './sandbo
 import { bindHandshake, claudeDriver, SESSION_RECORD_VAR } from '../lib/driver-claude.js';
 import { cursorDriver } from '../lib/driver-cursor.js';
 import { codexDriver } from '../lib/driver-codex.js';
-import { opencodeDriver, registrySessionKey } from '../lib/driver-opencode.js';
+import { opencodeDriver } from '../lib/driver-opencode.js';
+import { sessionKey } from '../lib/harness-registry.js';
 import {
   createTask,
   canonicalPath,
@@ -664,7 +665,7 @@ try {
             replacementRegistry = path.join(
               process.env.PROMPTOBUS_OPENCODE_HOME,
               'sessions',
-              `${registrySessionKey(variantRef)}.json`,
+              `${sessionKey(variantRef)}.json`,
             );
             swap[0][1] = JSON.stringify(next);
             swap[1][1] = JSON.stringify(record);
@@ -763,7 +764,7 @@ try {
       const partialRegistry = path.join(
         process.env.PROMPTOBUS_OPENCODE_HOME,
         'sessions',
-        `${registrySessionKey(variantRef)}.json`,
+        `${sessionKey(variantRef)}.json`,
       );
       if (crashedLaunch) {
         const holder = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
@@ -884,7 +885,7 @@ try {
       const replacementRegistry = path.join(
         process.env.PROMPTOBUS_OPENCODE_HOME,
         'sessions',
-        `${registrySessionKey(variantRef)}.json`,
+        `${sessionKey(variantRef)}.json`,
       );
       const replacementClients = new Set();
       writeFileSync(path.join(retryRepo, 'serve'), readFileSync(path.join(scratch, 'serve')));

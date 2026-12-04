@@ -427,21 +427,7 @@ function writeNew(file: string, text: string) {
   }
 }
 
-export function prepareProject(
-  host: PromptobusHost,
-  profile: CodexRootProfileDescriptor,
-  options: { create: true; update?: boolean },
-): Promise<() => void>;
-export function prepareProject(
-  host: PromptobusHost,
-  profile: CodexRootProfileDescriptor,
-  options?: { create?: boolean; update?: boolean },
-): Promise<false | (() => void)>;
-export async function prepareProject(
-  host: PromptobusHost,
-  profile: CodexRootProfileDescriptor,
-  { create = false, update = false }: { create?: boolean; update?: boolean } = {},
-) {
+export async function prepareProject(host: PromptobusHost, profile: CodexRootProfileDescriptor) {
   const { planHookInstall } = await import('../lib/integration.js');
   const { acquireServiceLock, recordVersion, sameRecordVersion } = await import('../lib/service-state.js');
   const { writeFileAtomic } = await import('../dist/fs/atomic.js');
@@ -451,7 +437,6 @@ export async function prepareProject(
     throw new Error('Root descriptor changed its owner scope');
   let directoryInfo = lstatSync(directory, { throwIfNoEntry: false });
   if (!directoryInfo) {
-    if (!create) return false;
     mkdirSync(directory, { mode: 0o700 });
     directoryInfo = lstatSync(directory);
   }
@@ -487,7 +472,6 @@ export async function prepareProject(
     }
     if ((previousConfig === null) !== (previousHooks === null))
       throw new Error('Partial Codex root configuration remains unresolved; no root was started');
-    if (previousConfig === null && !create) return false;
     const config = renderServer(profile);
     const parsed = parseServer(config, profile);
     if (parsed.url !== profile.server.url || parsed.http_headers_helper !== profile.server.http_headers_helper) {
@@ -533,7 +517,6 @@ export async function prepareProject(
       if (!configVersion || !hooksVersion || !sameRecordVersion(configVersion) || !sameRecordVersion(hooksVersion))
         throw new Error('Codex root configuration changed before publication');
       if (previousConfig !== config) {
-        if (!update) throw new Error('Codex root endpoint changed after its approved preparation');
         writeFileAtomic(configFile, config, { mode: 0o600 });
       }
     } else {
@@ -595,7 +578,7 @@ export async function runBbRoot(
   if (typeof prepared.execPlanCommand !== 'string')
     throw new Error('This installation lacks the coherent owner root-profile preparation implementation');
   await requireEnvironment(scope, env);
-  const verifyPrepared = await prepareProject(host, prepared, { create: true, update: true });
+  const verifyPrepared = await prepareProject(host, prepared);
   verifyPrepared();
   output.write(
     `${JSON.stringify({

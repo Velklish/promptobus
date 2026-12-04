@@ -3,7 +3,8 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { makeSandbox } from './sandbox.mjs';
 import * as store from '../lib/store.js';
-import { opencodeDriver, registrySessionKey } from '../lib/driver-opencode.js';
+import { opencodeDriver } from '../lib/driver-opencode.js';
+import { sessionKey } from '../lib/harness-registry.js';
 import { pidAlive, reapHolder } from '../lib/opencode-session.js';
 import { processState } from '../lib/service-state.js';
 import { waitFor } from './harness.mjs';
@@ -32,7 +33,7 @@ try {
     const ref = `${task}:${address}`;
     const file = store.participantSessionPath(home, task, address);
     const log = `${file}.holder.log`;
-    const entry = path.join(process.env.PROMPTOBUS_OPENCODE_HOME, 'sessions', `${registrySessionKey(ref)}.json`);
+    const entry = path.join(process.env.PROMPTOBUS_OPENCODE_HOME, 'sessions', `${sessionKey(ref)}.json`);
     const failure = new Error(`connection rejected at ${mode}`);
     let pid = null;
     let holderProcess;

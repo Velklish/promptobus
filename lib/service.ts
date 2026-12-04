@@ -136,7 +136,6 @@ export interface RunServiceOptions {
   host: PromptobusHost;
   createHost: ServiceHostFactory;
   env?: NodeJS.ProcessEnv;
-  activeWork?: () => boolean;
 }
 const MAX_BODY = 16 * 1024 * 1024;
 
@@ -166,12 +165,7 @@ function reply(response: ServerResponse, status: number, value?: unknown, header
   response.end(value === undefined ? undefined : JSON.stringify(value));
 }
 
-export async function runWorkspaceService({
-  host,
-  createHost,
-  env = process.env,
-  activeWork: additionalWork = () => false,
-}: RunServiceOptions) {
+export async function runWorkspaceService({ host, createHost, env = process.env }: RunServiceOptions) {
   const paths = servicePaths(host, env),
     runtime = runtimeIdentity(host);
   prepareServicePaths(paths);
@@ -214,7 +208,7 @@ export async function runWorkspaceService({
       if (canonicalPath(home) !== paths.home) throw new Error('Task warden belongs to a different canonical store');
       return warden.ensure(task);
     });
-    const activeWork = () => additionalWork() || warden.active() || pendingObservations.size > 0;
+    const activeWork = () => warden.active() || pendingObservations.size > 0;
     interface Observation {
       key: string;
       at: number;

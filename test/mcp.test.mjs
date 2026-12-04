@@ -163,15 +163,7 @@ const busService = {
 
 const GOLDEN_TOOLS = JSON.parse(readFileSync(new URL('fixtures/tools.json', import.meta.url), 'utf8'));
 
-// The snapshot is frozen whole, except for one place: the message-type enum in
-// the `send` schema is a quote of the contract whose home is `MESSAGE_TYPES` in
-// the store, and a neighbouring release is entitled to extend it. A literal in
-// the snapshot would then go red with the diagnosis "the surface has moved",
-// even though the contract that moved lives in another file — and the literal-
-// copy gate does not look into `.json` at all (review remark). So before the
-// check the enum is taken from the home: descriptions, names, and schemas stay
-// golden, types are checked against the code — and a neighbouring check does
-// that.
+// The golden leaves the send enum to the shared protocol vocabulary.
 function expectedTools() {
   const tools = structuredClone(GOLDEN_TOOLS);
   tools.find((t) => t.name === 'promptobus_send').inputSchema.properties.type.enum = [...MESSAGE_TYPES];
@@ -424,7 +416,7 @@ test('notifications/initialized gets no reply, and ping — an empty result', as
   assert.deepEqual(responses[0].result, {});
 });
 
-test('tools/list matches the live v0.61.0 server snapshot — to the character', async () => {
+test('tools/list matches the documented surface and current message types', async () => {
   const { responses } = await talk([rpc(1, 'tools/list', {})]);
   assert.deepEqual(responses[0].result.tools, expectedTools());
 });
@@ -442,16 +434,6 @@ test('tools/list names only recipients in the registry handed to this server', a
   assert.doesNotMatch(send.description, /reviewer:<slug>|approver:<slug>/);
   assert.match(send.inputSchema.properties.to.description, /security:<slug>/);
   assert.doesNotMatch(send.inputSchema.properties.to.description, /reviewer:<slug>|approver:<slug>/);
-});
-
-test('the send schema requires to/type/body and knows the v1 protocol types', async () => {
-  const { responses } = await talk([rpc(1, 'tools/list', {})]);
-  const send = responses[0].result.tools.find((t) => t.name === 'promptobus_send');
-  assert.deepEqual(send.inputSchema.required, ['to', 'type', 'body']);
-  assert.deepEqual(send.inputSchema.properties.type.enum, MESSAGE_TYPES);
-  // Task as an argument — on every tool: `PROMPTOBUS_TASK` cannot be changed
-  // in a live session.
-  assert.ok(responses[0].result.tools.every((t) => t.inputSchema.properties.task));
 });
 
 test('tools/call: send puts the message and names the recipient, the address, and the mailbox', async () => {

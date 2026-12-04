@@ -258,7 +258,7 @@ test('owner invocation command and input contract', async (t) => {
       const profile = { ...descriptor, root: area, home };
       try {
         assert.equal(fs.existsSync(home), false);
-        const verify = await prepareProject(host, profile, { create: true });
+        const verify = await prepareProject(host, profile);
         verify();
         assert.equal(fs.existsSync(home), false);
         await assert.rejects(prepareProject(host, { ...profile, home: path.join(area, 'foreign') }), /owner scope/);
@@ -696,7 +696,7 @@ test(
           { id: 'owner', nativeStore: fixture.nativeStore },
           fixture.env,
         );
-        const verify = await prepareProject(fixture.host, descriptor, { create: true });
+        const verify = await prepareProject(fixture.host, descriptor);
         verify();
         const config = fs.readFileSync(path.join(fixture.area, '.codex/config.toml'), 'utf8');
         const hooks = fs.readFileSync(path.join(fixture.area, '.codex/hooks.json'), 'utf8');
@@ -705,8 +705,7 @@ test(
         const changedPort = new URL(descriptor.server.url);
         changedPort.port = changedPort.port === '32123' ? '32124' : '32123';
         const moved = { ...descriptor, server: { ...descriptor.server, url: changedPort.href } };
-        await assert.rejects(prepareProject(fixture.host, moved), /endpoint changed/);
-        const verifyMoved = await prepareProject(fixture.host, moved, { update: true });
+        const verifyMoved = await prepareProject(fixture.host, moved);
         verifyMoved();
         assert.deepEqual(
           parseServer(fs.readFileSync(path.join(fixture.area, '.codex/config.toml'), 'utf8'), moved),

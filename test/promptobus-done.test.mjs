@@ -98,11 +98,6 @@ check(
   calls.join(', '),
 );
 check(
-  ': a record of the former CLI without a mode field counts as managed — spawn started its session',
-  calls.includes('sess-worker'),
-  calls.join(', '),
-);
-check(
   ': attached is not stopped — the driver did not start this session',
   !calls.includes('sess-attached'),
   calls.join(', '),

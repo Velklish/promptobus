@@ -103,6 +103,8 @@ A model gains `hidden: boolean`. A hidden row is carried in the snapshot so the 
 
 States: `available`, `exhausted`, `unavailable`, `unknown`. Reason codes: `binary_missing`, `not_authenticated`, `subscription_exhausted`, `probe_timeout`, `probe_failed`, `quota_unknown`, `stale_cache`, `manual_exhaustion`. A model the account does not expose is per tuple (`model-not-in-inventory`), never a harness-level `unavailable`. `model_not_available` is not a snapshot reason. Probes run in parallel under a 15 s total budget. TTLs: auth and inventory 1 h; limit data 60 s; confirmed exhaustion until the known reset, or until `--clear-exhausted` when no reset is known; a transient failure 5 min. A routed lift re-probes a held exhaustion with a known reset time before that reset, preserving the mark if the probe fails. An adapter that cannot obtain a remaining limit returns `unknown` and never invents one; last-known windows still enter the resolver with their original age. Three adapters are in v1: Claude, Cursor and Codex. One locally authenticated account per harness.
 
+The original three adapters were Claude, Cursor and Codex. The current registry also includes OpenCode; its adapter labels locally estimated windows separately from provider-reported windows.
+
 **7. `balance` is a choice layer, not a filter.** Filtering steps below run unchanged. Each surviving candidate gains a pace block in percentage points of the binding window — the applicable window with the highest `usedPercent`:
 
 ```text
