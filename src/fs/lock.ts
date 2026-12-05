@@ -120,6 +120,8 @@ export function dropDeadLock(lock: string): boolean {
   }
 }
 
+export class LockReclamationError extends Error {}
+
 function reclamationRefusal(lock: string): Error | null {
   const claim = path.join(lock, '.reclaim');
   try {
@@ -129,10 +131,12 @@ function reclamationRefusal(lock: string): Error | null {
   }
   const held = lockHolder(claim);
   if (held?.pid && pidAlive(held.pid)) {
-    return new Error(`lock ${lock} has a live reclamation holder pid ${held.pid}; retry after it finishes`);
+    return new LockReclamationError(
+      `lock ${lock} has a live reclamation holder pid ${held.pid}; retry after it finishes`,
+    );
   }
   const quoted = `'${claim.replaceAll("'", "'\\''")}'`;
-  return new Error(
+  return new LockReclamationError(
     `lock ${lock} has an interrupted reclamation claim${held?.pid ? ` pid ${held.pid}` : ' with no owner'}; ` +
       `automatic removal is refused. After verifying the lock owner and reclaimer have exited, remove only this claim: rm -r -- ${quoted}`,
   );

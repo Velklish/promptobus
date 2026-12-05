@@ -12,7 +12,7 @@ interface WorktreeInspection {
   namedBy?: string | false | null;
 }
 import { PROC_INSTALL_TIMEOUT_MS, gitIn, runLogged, shellQuote, toPosix } from './util.js';
-import { applyGitExclude, inspectGitExclude } from './git-exclude.js';
+import { ensureServiceWorktrees } from './git-exclude.js';
 
 // git is the source of truth about a worker's worktree: a worker told to make their own
 // branch moves the tree onto it, and the journal keeps the service one.
@@ -353,12 +353,8 @@ export function installWorktreeDeps(worktreePath: string, { env }: { env?: NodeJ
 // A service directory must not look like an uncommitted change, or the clone stays dirty
 // and `fresh` will not touch it. Three-state: added, present, failed — a boolean merges two.
 export async function excludeWorktrees(repoAbs: string) {
-  const rule = { owner: 'promptobus', key: 'service-worktrees', pattern: `**/${toPosix(WORKTREE_DIR_REL)}/` } as const;
-  const legacy = { ...rule, key: 'legacy-worktrees', pattern: '.claude/worktrees/' };
-  const inspected = await inspectGitExclude(repoAbs, [rule, legacy]);
-  if (inspected.status === 'refused') return { status: 'failed', error: inspected.reason };
-  if (inspected.rules[1].before !== 'absent') return { status: 'present', error: null };
-  const result = await applyGitExclude(repoAbs, [{ rule, action: 'ensure', expected: inspected.rules[0].before }]);
+  const directory = toPosix(WORKTREE_DIR_REL) + '/';
+  const result = await ensureServiceWorktrees(repoAbs, '**/' + directory, directory);
   if (result.status === 'refused') return { status: 'failed', error: result.reason };
   return { status: result.status === 'changed' ? 'added' : 'present', error: null };
 }

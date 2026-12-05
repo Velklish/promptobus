@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import { withDirLockAsync } from '../dist/fs/lock.js';
+import { LockReclamationError, withDirLockAsync } from '../dist/fs/lock.js';
 
 export type GitExcludeRule = { owner: 'workspace' | 'promptobus'; key: string; pattern: string };
 export type GitExcludeRuleState = 'absent' | 'owned' | 'foreign';
@@ -37,6 +37,14 @@ function unsafe(message: string): never {
 
 function conflict(message: string): never {
   throw new ExcludeError('conflict', message);
+}
+
+export function registeredCheckout(metadata: string, common: string, dotGit: string): boolean {
+  if (path.dirname(metadata) !== path.join(common, 'worktrees')) return false;
+  const backlinkFile = path.join(metadata, 'gitdir');
+  if (!lstatSync(backlinkFile).isFile()) return false;
+  const backlink = readFileSync(backlinkFile, 'utf8').replace(/\r?\n$/, '');
+  return realpathSync(path.resolve(metadata, backlink)) === dotGit;
 }
 
 function locate(checkout: string) {
@@ -83,11 +91,23 @@ function locate(checkout: string) {
     unsafe('Git did not confirm the checkout root and common exclude file');
   }
   const physicalCommon = realpathSync(common);
-  if (realpathSync(metadata) !== physicalCommon) {
-    const backlink = readFileSync(path.join(metadata, 'gitdir'), 'utf8').replace(/\r?\n$/, '');
-    if (realpathSync(path.resolve(metadata, backlink)) !== realpathSync(dotGit))
-      unsafe('Linked checkout registration changed');
-  } else if (path.basename(physicalCommon) === '.git' && path.dirname(physicalCommon) !== root) {
+  const physicalMetadata = realpathSync(metadata);
+  const local = lstatSync(dotGit);
+  if (physicalMetadata !== physicalCommon) {
+    if (!local.isFile() || !registeredCheckout(physicalMetadata, physicalCommon, dotGit))
+      unsafe('Git registration does not bind this checkout to the common directory');
+  } else if (local.isFile()) {
+    const worktree = spawnSync(
+      'git',
+      ['config', '--file', path.join(physicalCommon, 'config'), '--path', '--get', 'core.worktree'],
+      { cwd: root, env, encoding: 'utf8', timeout: 5000 },
+    );
+    if (
+      worktree.status !== 0 ||
+      realpathSync(path.resolve(physicalCommon, worktree.stdout.replace(/\r?\n$/, ''))) !== root
+    )
+      unsafe('Separate Git metadata does not identify this checkout');
+  } else if (!local.isDirectory() || realpathSync(dotGit) !== physicalCommon) {
     unsafe('Common Git directory belongs to another checkout');
   }
   const file = path.join(physicalCommon, 'info', 'exclude');
@@ -96,7 +116,22 @@ function locate(checkout: string) {
   if (info && !info.isDirectory()) unsafe(`Expected a physical directory at ${dir}`);
   const entry = lstatSync(file, { throwIfNoEntry: false });
   if (entry && !entry.isFile()) unsafe(`Expected a regular file at ${file}`);
-  return { root, dev: String(identity.dev), ino: String(identity.ino), file };
+  const commonId = statSync(physicalCommon, { bigint: true });
+  const metadataId = statSync(physicalMetadata, { bigint: true });
+  return {
+    root,
+    dev: String(identity.dev),
+    ino: String(identity.ino),
+    file,
+    registration: JSON.stringify([
+      physicalMetadata,
+      String(metadataId.dev),
+      String(metadataId.ino),
+      physicalCommon,
+      String(commonId.dev),
+      String(commonId.ino),
+    ]),
+  };
 }
 
 type Checkout = ReturnType<typeof locate>;
@@ -189,26 +224,28 @@ function update(entries: Entry[], encoded: Encoded, action: GitExcludeChange['ac
       1,
     );
   } else {
-    // Insert before a matching group or the final unterminated line, preserving every existing byte.
-    const end = entries.length && !entries.at(-1)!.raw.endsWith('\n') ? entries.length - 1 : entries.length;
+    const tail = entries.at(-1);
+    const unterminated = tail && !tail.raw.endsWith('\n');
+    if (!peers.length && unterminated && validPattern(tail.pattern))
+      conflict('Cannot append after an unterminated rule while preserving its bytes and priority');
+    const end = unterminated ? entries.length - 1 : entries.length;
     entries.splice(peers[0] ?? end, 0, { marker, pattern, raw: marker + '\n' + pattern + '\n' });
   }
 }
 
 const lockPath = (file: string) => file + '.promptobus.lock';
 
-function evaluate(
-  target: Checkout,
-  rules: readonly GitExcludeRule[],
-  changes?: readonly GitExcludeChange[],
-): GitExcludeResult {
+type PlanChanges = (entries: Entry[], inspected: GitExcludeRuleResult[]) => readonly GitExcludeChange[];
+
+function evaluate(target: Checkout, rules: readonly GitExcludeRule[], plan?: PlanChanges): GitExcludeResult {
   const entries = parse(target.file);
   const encoded = rules.map((rule) => encode(rule, target));
   const results = rules.map((rule, i) => {
     const before = state(entries, encoded[i]);
     return { rule, before, after: before };
   });
-  if (!changes) return { status: 'inspected', code: 'ok', file: target.file, rules: results };
+  if (!plan) return { status: 'inspected', code: 'ok', file: target.file, rules: results };
+  const changes = plan(entries, results);
   const seen = new Set<string>();
   let changed = false;
   for (const [i, { action, expected }] of changes.entries()) {
@@ -221,8 +258,7 @@ function evaluate(
       if (before !== expected) conflict(`Expected ${expected}, found ${before}: ${item.marker}`);
       if (before !== 'absent') continue;
     } else if (action === 'remove' && expected === 'owned') {
-      if (before === 'absent') continue;
-      if (before !== 'owned') conflict(`Cannot remove ${before} rule: ${item.marker}`);
+      if (before !== 'owned') continue;
     } else conflict('Removal requires expected ownership and a valid action');
     update(entries, item, action);
     changed = true;
@@ -240,16 +276,12 @@ function evaluate(
   return { status: changed ? 'changed' : 'unchanged', code: 'ok', file: target.file, rules: results };
 }
 
-async function run(
-  checkout: string,
-  rules: readonly GitExcludeRule[],
-  changes?: readonly GitExcludeChange[],
-): Promise<GitExcludeResult> {
+async function run(checkout: string, rules: readonly GitExcludeRule[], plan?: PlanChanges): Promise<GitExcludeResult> {
   let file: string | null = null;
   try {
     const target = locate(checkout);
     file = target.file;
-    if (!changes) return evaluate(target, rules);
+    if (!plan) return evaluate(target, rules);
     mkdirSync(path.dirname(file), { recursive: true });
     const lock = lockPath(file);
     const lockEntry = lstatSync(lock, { throwIfNoEntry: false });
@@ -257,15 +289,18 @@ async function run(
     return await withDirLockAsync(
       lock,
       async () => {
+        file = null;
         const current = locate(checkout);
         if (
-          current.file !== file ||
+          current.file !== target.file ||
           current.root !== target.root ||
           current.dev !== target.dev ||
-          current.ino !== target.ino
+          current.ino !== target.ino ||
+          current.registration !== target.registration
         )
           unsafe('Checkout identity changed while waiting for the lock');
-        return evaluate(current, rules, changes);
+        file = current.file;
+        return evaluate(current, rules, plan);
       },
       {
         requireRelease: true,
@@ -275,7 +310,14 @@ async function run(
     );
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    const code = error instanceof ExcludeError ? error.code : file === null ? 'unsafe-path' : 'io-failed';
+    const code =
+      error instanceof LockReclamationError
+        ? 'busy'
+        : error instanceof ExcludeError
+          ? error.code
+          : file === null
+            ? 'unsafe-path'
+            : 'io-failed';
     return { status: 'refused', code, file, reason };
   }
 }
@@ -288,6 +330,20 @@ export function applyGitExclude(checkout: string, changes: readonly GitExcludeCh
   return run(
     checkout,
     changes.map((change) => change.rule),
-    changes,
+    () => changes,
   );
+}
+
+export function ensureServiceWorktrees(
+  checkout: string,
+  pattern: string,
+  legacyPattern: string,
+): Promise<GitExcludeResult> {
+  const rule = { owner: 'promptobus', key: 'service-worktrees', pattern } as const;
+  return run(checkout, [rule], (entries, [inspected]) => {
+    const present = entries.some(
+      (entry) => !entry.marker && [pattern, legacyPattern].includes(entry.pattern.replace(/ +$/, '')),
+    );
+    return present ? [] : [{ rule, action: 'ensure', expected: inspected.before }];
+  });
 }

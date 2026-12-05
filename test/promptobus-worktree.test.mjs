@@ -830,49 +830,75 @@ check(
     !existsSync(lock),
 );
 
-mkdirSync(lock);
-const writer = spawn(
-  process.execPath,
-  [
-    '--input-type=module',
-    '-e',
-    `
-  import { applyGitExclude } from 'promptobus/integration';
-  const operation = applyGitExclude(process.argv[1], [JSON.parse(process.argv[2])]);
-  process.send('waiting');
-  process.send(await operation);
-`,
-    linked,
-    JSON.stringify(ensure),
-  ],
-  { cwd: path.join(here, '..'), stdio: ['ignore', 'ignore', 'inherit', 'ipc'] },
+const { registeredCheckout } = await import('../lib/git-exclude.js');
+const registration = realpathSync(git(linked, 'rev-parse', '--absolute-git-dir').stdout.trimEnd());
+const common = realpathSync(path.join(REPO, '.git'));
+const otherCommon = realpathSync(path.join(EXCL, '.git'));
+const linkedFile = path.join(realpathSync(linked), '.git');
+check(
+  'registration belongs to the physical common directory and points back to this checkout',
+  registeredCheckout(registration, common, linkedFile) &&
+    !registeredCheckout(registration, otherCommon, linkedFile) &&
+    !registeredCheckout(registration, common, path.join(realpathSync(REPO), '.git')),
 );
-const finished = once(writer, 'exit');
-try {
-  const [ready] = await once(writer, 'message');
-  const publicResult = once(writer, 'message');
-  const service = excludeWorktrees(REPO);
-  appendFileSync(shared, 'human/\n');
-  const untilRelease = text();
-  rmSync(lock, { recursive: true });
-  const [result] = await publicResult;
-  const serviceResult = await service;
-  const [exit] = await finished;
-  check(
-    'workspace and service writers retain the edit made while queued on the common lock',
-    ready === 'waiting' &&
-      exit === 0 &&
-      result.status === 'changed' &&
-      result.rules[0].after === 'owned' &&
-      serviceResult.status === 'added' &&
-      text().startsWith(untilRelease) &&
-      text().includes(marker(linked)) &&
-      text().includes('# promptobus-exclude:v1 promptobus service-worktrees') &&
-      (statSync(shared).mode & 0o777) === 0o640,
-  );
-} finally {
-  if (writer.exitCode === null) writer.kill();
+
+const separateRoot = path.join(SB, 'separate-root');
+const separateMetadata = path.join(SB, 'separate-metadata');
+git(SB, 'init', '-q', '--separate-git-dir', separateMetadata, separateRoot);
+const separateFile = path.join(separateMetadata, 'info', 'exclude');
+const originalSeparate = readFileSync(separateFile);
+const unbound = await applyGitExclude(separateRoot, [ensure]);
+git(separateRoot, 'config', '--local', 'core.worktree', separateRoot);
+const bound = await inspectGitExclude(separateRoot, [rule]);
+check(
+  'separate metadata requires independent confirmation of the physical checkout',
+  unbound.code === 'unsafe-path' &&
+    unbound.file === null &&
+    originalSeparate.equals(readFileSync(separateFile)) &&
+    !existsSync(separateFile + '.promptobus.lock') &&
+    bound.status === 'inspected' &&
+    bound.file === realpathSync(path.join(separateMetadata, 'info', 'exclude')),
+);
+
+function startWriter(checkout, change) {
+  const args = [path.join(here, 'fixtures/git-exclude-writer.mjs'), checkout, realpathSync(lock)];
+  if (change) args.push(JSON.stringify(change));
+  const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'inherit', 'ipc'] });
+  let stdout = '';
+  child.stdout.setEncoding('utf8').on('data', (chunk) => {
+    stdout += chunk;
+  });
+  const result = once(child, 'close').then(([code]) => {
+    if (code !== 0) throw new Error(`exclude writer exited ${code}: ${stdout}`);
+    return JSON.parse(stdout);
+  });
+  const contended = Promise.race([
+    once(child, 'message').then(([msg]) => msg === 'contended'),
+    result.then(() => false),
+  ]);
+  return { contended, result };
 }
+
+mkdirSync(lock);
+const workspaceWriter = startWriter(linked, ensure);
+const serviceWriter = startWriter(REPO);
+const blocked = await Promise.all([workspaceWriter.contended, serviceWriter.contended]);
+const beforeRelease = text();
+appendFileSync(shared, 'human/\n');
+rmSync(lock, { recursive: true });
+const [result, serviceResult] = await Promise.all([workspaceWriter.result, serviceWriter.result]);
+check(
+  'both writer processes meet EEXIST before the shared file changes and retain the subsequent edit',
+  blocked.every(Boolean) &&
+    beforeRelease === original.toString('latin1') &&
+    result.status === 'changed' &&
+    result.rules[0].after === 'owned' &&
+    serviceResult.status === 'added' &&
+    text().startsWith(beforeRelease + 'human/\n') &&
+    text().includes(marker(linked)) &&
+    text().includes('# promptobus-exclude:v1 promptobus service-worktrees') &&
+    (statSync(shared).mode & 0o777) === 0o640,
+);
 const alias = path.join(SB, 'exclude-alias');
 symlinkSync(linked, alias, 'junction');
 const beforeReplay = text();
@@ -932,6 +958,19 @@ check(
   (await applyGitExclude(linked, [remove])).status === 'unchanged' && text() === remaining,
 );
 
+writeFileSync(shared, firstPair + rule.pattern + '\n');
+const firstRemoval = await applyGitExclude(REPO, [remove]);
+const repeatedRemoval = await applyGitExclude(REPO, [remove]);
+check(
+  'rollback replay leaves an identical user pattern foreign and byte-identical',
+  firstRemoval.status === 'changed' &&
+    firstRemoval.rules[0].after === 'foreign' &&
+    repeatedRemoval.status === 'unchanged' &&
+    repeatedRemoval.rules[0].before === 'foreign' &&
+    repeatedRemoval.rules[0].after === 'foreign' &&
+    text() === rule.pattern + '\n',
+);
+
 const legacy = '# promptobus: service worktrees of Promptobus workers\r\n**/.claude/worktrees/\r\n';
 const legacyRule = { owner: 'promptobus', key: 'service-worktrees', pattern: '**/.claude/worktrees/' };
 writeFileSync(shared, legacy);
@@ -950,6 +989,50 @@ check(
   (await excludeWorktrees(REPO)).status === 'present' && text() === '.claude/worktrees/\n',
 );
 
+for (const ending of ['\n', '']) {
+  const negative = '!**/.claude/worktrees/' + ending;
+  writeFileSync(shared, negative);
+  const added = await excludeWorktrees(REPO);
+  const ignored = git(REPO, 'check-ignore', '-q', '--', '.claude/worktrees/example/file').status;
+  const pattern = selected('.claude/worktrees')[1];
+  check(
+    `service exclusion supersedes a negation or refuses without writing (final LF: ${!!ending})`,
+    ending
+      ? added.status === 'added' && ignored === 0 && pattern === '**/.claude/worktrees/'
+      : (added.status === 'failed' && text() === negative && ignored === 1 && pattern === '!**/.claude/worktrees/') ||
+          (added.status === 'added' && ignored === 0 && pattern === '**/.claude/worktrees/'),
+  );
+}
+
+for (const spelling of ['.claude/worktrees/', '**/.claude/worktrees/']) {
+  const userRules = spelling + '  \n!.claude/worktrees/\n';
+  writeFileSync(shared, userRules);
+  const service = await excludeWorktrees(REPO);
+  check(
+    `historical ${spelling} with trailing spaces preserves the following negation`,
+    service.status === 'present' &&
+      text() === userRules &&
+      git(REPO, 'check-ignore', '-q', '--', '.claude/worktrees/example/file').status === 1,
+  );
+}
+for (const initialLegacy of [false, true]) {
+  const line = '.claude/worktrees/\n';
+  writeFileSync(shared, initialLegacy ? line : '');
+  mkdirSync(lock);
+  const service = startWriter(REPO);
+  const waited = await service.contended;
+  writeFileSync(shared, initialLegacy ? '' : line);
+  rmSync(lock, { recursive: true });
+  const verdict = await service.result;
+  check(
+    `service decides under lock after a historical line is ${initialLegacy ? 'removed' : 'added'}`,
+    waited &&
+      (initialLegacy
+        ? verdict.status === 'added' && text().includes('promptobus service-worktrees')
+        : verdict.status === 'present' && text() === line),
+  );
+}
+
 writeFileSync(shared, firstPair + '# user');
 const mismatch = { rule: { ...rule, pattern: 'other' }, expected: 'owned', action: 'remove' };
 const saved = text();
@@ -966,7 +1049,7 @@ check(
     (await applyGitExclude(REPO, [remove])).code === 'conflict' &&
     text() === duplicate,
 );
-writeFileSync(shared, 'user text without newline');
+writeFileSync(shared, '# user text without newline');
 const invalid = [
   { ...rule, key: 'Upper' },
   { ...rule, pattern: '# inert' },
@@ -977,7 +1060,7 @@ check(
   'invalid keys and inactive or multiline patterns refuse the write',
   (await Promise.all(invalid.map((item) => applyGitExclude(REPO, [{ ...ensure, rule: item }])))).every(
     (r) => r.code === 'conflict',
-  ) && text() === 'user text without newline',
+  ) && text() === '# user text without newline',
 );
 const escaped = { ...rule, pattern: '\\#literal\\ ' };
 const inserted = await applyGitExclude(REPO, [{ ...ensure, rule: escaped }]);
@@ -988,7 +1071,7 @@ check(
   inserted.status === 'changed' &&
     escapedPresent &&
     rolledBack.status === 'changed' &&
-    text() === 'user text without newline',
+    text() === '# user text without newline',
 );
 
 const externalFile = path.join(SB, 'foreign-exclude-file');
@@ -1016,6 +1099,36 @@ check(
   busy.status === 'refused' && busy.code === 'busy' && !existsSync(shared) && existsSync(lock),
 );
 rmSync(lock, { recursive: true });
+
+mkdirSync(path.join(lock, '.reclaim'), { recursive: true });
+writeFileSync(path.join(lock, '.reclaim', 'owner'), JSON.stringify({ pid: process.pid }));
+const reclaimBusy = await applyGitExclude(linked, [ensure]);
+check(
+  'live lock reclamation reports busy with its reason and leaves the target missing',
+  reclaimBusy.code === 'busy' &&
+    reclaimBusy.reason.includes('live reclamation holder') &&
+    !existsSync(shared) &&
+    existsSync(path.join(lock, '.reclaim', 'owner')),
+);
+rmSync(lock, { recursive: true });
+
+mkdirSync(lock);
+const originalCheckout = startWriter(linked, ensure);
+const generationWaited = await originalCheckout.contended;
+const movedRegistration = git(REPO, 'worktree', 'move', linked, path.join(SB, 'previous-exclude-linked'));
+const replaced = git(REPO, 'worktree', 'add', '-q', '--detach', linked);
+rmSync(lock, { recursive: true });
+const generationResult = await originalCheckout.result;
+check(
+  'queued writer refuses a new checkout registered at the original path',
+  generationWaited &&
+    movedRegistration.status === 0 &&
+    replaced.status === 0 &&
+    generationResult.code === 'unsafe-path' &&
+    generationResult.file === null &&
+    !existsSync(shared) &&
+    !existsSync(lock),
+);
 
 // --- git output ceiling -----------------------------------------------
 //

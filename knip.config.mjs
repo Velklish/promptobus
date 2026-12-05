@@ -32,7 +32,7 @@ export default {
         'test/fixtures/bb-reviewer/app-server.mjs',
         'test/fixtures/codex-app-server/0.170.0/{marker-server,replay-participant}.mjs',
         'test/fixtures/host-integration/consumer.{mjs,ts}',
-        'test/fixtures/{live-reservation-child,model-routing-lock-handoff,opencode-listen-error}.mjs',
+        'test/fixtures/{git-exclude-writer,live-reservation-child,model-routing-lock-handoff,opencode-listen-error}.mjs',
         'test/fixtures/live-reservation-driver.ts',
       ],
       project: ['**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}', '!integrations/**', '!**/*.d.ts'],
