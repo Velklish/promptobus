@@ -939,6 +939,15 @@ check(
   'removal refuses separated copies whose priority could change',
   (await applyGitExclude(linked, [remove])).code === 'conflict' && text() === split,
 );
+const laterSelection = selection();
+const earlyRemoval = await applyGitExclude(REPO, [remove]);
+check(
+  'rollback of an earlier separated pair preserves the later Git selection',
+  earlyRemoval.status === 'changed' &&
+    earlyRemoval.rules[0].after === 'absent' &&
+    text() === split.replace(firstPair, '') &&
+    selection() === laterSelection,
+);
 writeFileSync(shared, both, 'latin1');
 
 const removed = await applyGitExclude(linked, [remove]);
@@ -1032,6 +1041,118 @@ for (const initialLegacy of [false, true]) {
         : verdict.status === 'present' && text() === line),
   );
 }
+
+const alternateService = { ...rule, pattern: '.claude/worktrees/' };
+writeFileSync(shared, '');
+await applyGitExclude(REPO, [{ ...ensure, rule: alternateService }]);
+appendFileSync(shared, '!.claude/worktrees/\n');
+const managedHistorical = text();
+const historicalSelection = selected('.claude/worktrees');
+check(
+  'service recognizes an exact historical spelling in a foreign managed pair',
+  (await excludeWorktrees(REPO)).status === 'present' &&
+    text() === managedHistorical &&
+    historicalSelection[0] === 1 &&
+    JSON.stringify(selected('.claude/worktrees')) === JSON.stringify(historicalSelection),
+);
+
+const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+const bomRules = Buffer.concat([bom, Buffer.from('*.local\r\n!keep.local\r\n')]);
+writeFileSync(shared, bomRules);
+const bomSelection = selection();
+const bomBefore = await inspectGitExclude(REPO, [rule]);
+const bomEnsure = await applyGitExclude(REPO, [{ ...ensure, expected: 'foreign' }]);
+check(
+  'Git and the API recognize the first foreign pattern after a UTF-8 BOM',
+  bomBefore.rules[0].before === 'foreign' &&
+    bomEnsure.status === 'unchanged' &&
+    bomRules.equals(readFileSync(shared)) &&
+    selection() === bomSelection &&
+    selected('keep.local')[1] === '!keep.local',
+);
+const leadingPair = Buffer.concat([bom, Buffer.from(firstPair + '!keep.local\n')]);
+writeFileSync(shared, leadingPair);
+const bomOwn = await inspectGitExclude(REPO, [rule]);
+const bomRemove = await applyGitExclude(REPO, [remove]);
+check(
+  'removing the first owned pair leaves the UTF-8 BOM at byte zero',
+  bomOwn.rules[0].before === 'owned' &&
+    bomRemove.status === 'changed' &&
+    Buffer.concat([bom, Buffer.from('!keep.local\n')]).equals(readFileSync(shared)),
+);
+writeFileSync(shared, bom);
+const bomOnlyAdd = await applyGitExclude(REPO, [ensure]);
+const bomOnlyPair = readFileSync(shared);
+const bomOnlyRemove = await applyGitExclude(REPO, [remove]);
+check(
+  'a BOM-only file round-trips through adding and removing its first pair',
+  bomOnlyAdd.status === 'changed' &&
+    bomOnlyPair.equals(Buffer.concat([bom, Buffer.from(firstPair)])) &&
+    bomOnlyRemove.status === 'changed' &&
+    readFileSync(shared).equals(bom),
+);
+
+const provider = { owner: 'promptobus', key: 'local-provider', pattern: '*.local' };
+const subscriber = { ...provider, key: 'local-subscriber' };
+for (const reversed of [false, true]) {
+  writeFileSync(shared, '');
+  await applyGitExclude(REPO, [{ rule: provider, expected: 'absent', action: 'ensure' }]);
+  const starting = text();
+  const changes = [
+    { rule: provider, expected: 'owned', action: 'remove' },
+    { rule: subscriber, expected: 'foreign', action: 'ensure' },
+  ];
+  const incompatible = await applyGitExclude(REPO, reversed ? changes.reverse() : changes);
+  check(
+    `a batch cannot remove the only pattern retained by another ensure (reversed: ${reversed})`,
+    incompatible.code === 'conflict' && text() === starting,
+  );
+}
+writeFileSync(shared, '');
+await applyGitExclude(REPO, [{ rule: provider, expected: 'absent', action: 'ensure' }]);
+appendFileSync(shared, '*.local\n');
+const compatible = await applyGitExclude(REPO, [
+  { rule: provider, expected: 'owned', action: 'remove' },
+  { rule: subscriber, expected: 'foreign', action: 'ensure' },
+]);
+check(
+  'a batch can remove one owner while the promised foreign pattern survives',
+  compatible.status === 'changed' &&
+    compatible.rules.every((item) => item.after === 'foreign') &&
+    text() === '*.local\n',
+);
+
+writeFileSync(shared, '');
+const submitted = [
+  { ...ensure, rule: { ...rule } },
+  { ...ensure, rule: { ...rule, key: 'second', pattern: 'second/' } },
+];
+const intended = structuredClone(submitted);
+mkdirSync(lock);
+const pending = applyGitExclude(REPO, submitted);
+submitted.reverse();
+submitted[0].expected = 'foreign';
+submitted[1].rule.pattern = 'updated/';
+submitted.length = 0;
+rmSync(lock, { recursive: true });
+const captured = await pending;
+const capturedRules = await inspectGitExclude(
+  REPO,
+  intended.map((item) => item.rule),
+);
+check(
+  'queued ensures use a private snapshot of the submitted tuples and nested rules',
+  captured.status === 'changed' &&
+    captured.rules.length === intended.length &&
+    captured.rules.every(
+      (item, i) =>
+        item.rule.key === intended[i].rule.key &&
+        item.rule.pattern === intended[i].rule.pattern &&
+        item.before === 'absent' &&
+        item.after === 'owned',
+    ) &&
+    capturedRules.rules.every((item) => item.before === 'owned'),
+);
 
 writeFileSync(shared, firstPair + '# user');
 const mismatch = { rule: { ...rule, pattern: 'other' }, expected: 'owned', action: 'remove' };

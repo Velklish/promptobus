@@ -161,9 +161,12 @@ function encode(rule: GitExcludeRule, { root, dev, ino }: Checkout) {
 
 type Entry = { marker?: string; pattern: string; raw: string };
 
-function parse(file: string): Entry[] {
+const utf8Bom = Buffer.from([0xef, 0xbb, 0xbf]).toString('latin1');
+
+function parse(file: string) {
   const snapshot = lstatSync(file, { throwIfNoEntry: false }) ? readFileSync(file).toString('latin1') : '';
-  const lines = snapshot.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const bom = snapshot.startsWith(utf8Bom) ? utf8Bom : '';
+  const lines = snapshot.slice(bom.length).match(/[^\n]*\n|[^\n]+$/g) ?? [];
   const entries: Entry[] = [];
   const seen = new Set<string>();
   for (let i = 0; i < lines.length; i++) {
@@ -188,7 +191,7 @@ function parse(file: string): Entry[] {
     seen.add(line);
     entries.push({ marker: line, pattern, raw: raw + next });
   }
-  return entries;
+  return { bom, entries };
 }
 
 type Encoded = ReturnType<typeof encode>;
@@ -211,18 +214,17 @@ function state(entries: Entry[], { marker, pattern }: Encoded): GitExcludeRuleSt
 function update(entries: Entry[], encoded: Encoded, action: GitExcludeChange['action']) {
   const { marker, pattern } = encoded;
   const peers = entries.flatMap((entry, index) => (entry.marker && entry.pattern === pattern ? [index] : []));
-  const last = peers.at(-1);
-  if (
-    last !== undefined &&
-    entries.slice(peers[0], last).some((entry) => entry.pattern !== pattern && validPattern(entry.pattern))
-  ) {
-    conflict('Matching managed patterns are separated by other rules');
+  const index = entries.findIndex((entry) => entry.marker === marker);
+  const laterCopySurvives = action === 'remove' && entries.slice(index + 1).some((entry) => entry.pattern === pattern);
+  if (peers.length > 1 && !laterCopySurvives) {
+    const start =
+      action === 'ensure' ? peers[0] : entries.slice(0, index).findLastIndex((entry) => entry.pattern === pattern);
+    const between = entries.slice(start + 1, peers.at(-1));
+    if (between.some((entry) => entry.pattern !== pattern && validPattern(entry.pattern)))
+      conflict('Matching managed patterns are separated by other rules');
   }
   if (action === 'remove') {
-    entries.splice(
-      entries.findIndex((entry) => entry.marker === marker),
-      1,
-    );
+    entries.splice(index, 1);
   } else {
     const tail = entries.at(-1);
     const unterminated = tail && !tail.raw.endsWith('\n');
@@ -238,7 +240,7 @@ const lockPath = (file: string) => file + '.promptobus.lock';
 type PlanChanges = (entries: Entry[], inspected: GitExcludeRuleResult[]) => readonly GitExcludeChange[];
 
 function evaluate(target: Checkout, rules: readonly GitExcludeRule[], plan?: PlanChanges): GitExcludeResult {
-  const entries = parse(target.file);
+  const { bom, entries } = parse(target.file);
   const encoded = rules.map((rule) => encode(rule, target));
   const results = rules.map((rule, i) => {
     const before = state(entries, encoded[i]);
@@ -263,11 +265,18 @@ function evaluate(target: Checkout, rules: readonly GitExcludeRule[], plan?: Pla
     update(entries, item, action);
     changed = true;
   }
-  for (const [i, result] of results.entries()) result.after = state(entries, encoded[i]);
+  for (const [i, result] of results.entries()) {
+    result.after = state(entries, encoded[i]);
+    const change = changes[i];
+    if (change?.action === 'ensure' && result.after !== (result.before === 'foreign' ? 'foreign' : 'owned'))
+      conflict(`Batch cannot retain the ensured rule: ${encoded[i].marker}`);
+    if (change?.action === 'remove' && result.after === 'owned')
+      conflict(`Batch cannot remove the owned rule: ${encoded[i].marker}`);
+  }
   if (changed) {
     const mode = lstatSync(target.file, { throwIfNoEntry: false });
     const temp = path.join(lockPath(target.file), 'next');
-    const data = Buffer.from(entries.map((entry) => entry.raw).join(''), 'latin1');
+    const data = Buffer.from(bom + entries.map((entry) => entry.raw).join(''), 'latin1');
     const permissions = mode ? mode.mode & 0o7777 : 0o644;
     writeFileSync(temp, data, { mode: permissions, flag: 'wx' });
     chmodSync(temp, permissions);
@@ -327,10 +336,11 @@ export function inspectGitExclude(checkout: string, rules: readonly GitExcludeRu
 }
 
 export function applyGitExclude(checkout: string, changes: readonly GitExcludeChange[]): Promise<GitExcludeResult> {
+  const batch = changes.map(({ rule, expected, action }) => ({ rule: { ...rule }, expected, action }));
   return run(
     checkout,
-    changes.map((change) => change.rule),
-    () => changes,
+    batch.map((change) => change.rule),
+    () => batch,
   );
 }
 
@@ -341,8 +351,8 @@ export function ensureServiceWorktrees(
 ): Promise<GitExcludeResult> {
   const rule = { owner: 'promptobus', key: 'service-worktrees', pattern } as const;
   return run(checkout, [rule], (entries, [inspected]) => {
-    const present = entries.some(
-      (entry) => !entry.marker && [pattern, legacyPattern].includes(entry.pattern.replace(/ +$/, '')),
+    const present = entries.some((entry) =>
+      [pattern, legacyPattern].includes(entry.marker ? entry.pattern : entry.pattern.replace(/ +$/, '')),
     );
     return present ? [] : [{ rule, action: 'ensure', expected: inspected.before }];
   });
