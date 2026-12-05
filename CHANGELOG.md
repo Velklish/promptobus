@@ -5,6 +5,16 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Read task journals without recovery during launch previews, including `lead --resume`. Review previews leave the Git index untouched.
+
+### Added
+
+- Let a Host report required preparation and unresolved refs during a launch preview on a cold cache.
+
 ## [0.36.1] — 2026-12-05
 
 ### Removed

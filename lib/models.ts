@@ -305,7 +305,7 @@ export async function routingContext(
     model = null,
     effort = null,
     allowPayg = false,
-    refresh = false,
+    refresh: refreshRequested = false,
     dryRun = false,
     recheckTimedExhaustion = false,
     strategySource = null,
@@ -317,6 +317,7 @@ export async function routingContext(
   }: RoutingOptions = {},
 ) {
   const host = hostOf(rootOrHost);
+  const refresh = refreshRequested && !(dryRun && host.planParticipantContext);
   if (!STRATEGIES.includes(strategy!)) {
     throw new PromptobusError(
       'strategy-unknown',

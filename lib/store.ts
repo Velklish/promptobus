@@ -1,3 +1,4 @@
+import { readTaskFacts } from '../dist/v1/engine.js';
 import {
   existsSync,
   mkdirSync,
@@ -518,7 +519,32 @@ const selectedVersions = new Map<string, string>();
 const warnedUnversionedReaders = new Set<string>();
 const routeRegistries = new Map<string, RoleRegistry>();
 
+const planningStores = new AsyncLocalStorage<{ home: string; version: string; engine?: Engine }>();
+
+export function withPlanningStore<T>(host: Pick<PromptobusHost, 'promptobusHome' | 'version'>, work: () => T): T {
+  const home = canonicalPath(host.promptobusHome());
+  const scope = planningStore(home);
+  return scope?.version === host.version ? work() : planningStores.run({ home, version: host.version }, work);
+}
+
+function planningStore(home: string) {
+  const scope = planningStores.getStore();
+  return scope && (home === scope.home || canonicalPath(home) === scope.home) ? scope : undefined;
+}
+
+function openStore(home: string, version: string | null) {
+  return openEngine({
+    home,
+    policy: (sender, recipient, task, type) =>
+      routingPolicy(home, sender, recipient, task, type, routeRegistries.get(home) ?? SHIPPED_REGISTRY),
+    cli: version,
+    recover: false,
+  });
+}
+
 function engine(home: string, version: string | null = selectedVersions.get(home) ?? null): Engine {
+  const scope = planningStore(home);
+  if (scope) return (scope.engine ??= openStore(scope.home, scope.version));
   if (version === null && !warnedUnversionedReaders.has(home)) {
     warnedUnversionedReaders.add(home);
     warn(`bus: unversioned reader opened ${home} — mixed-version diagnosis may be incomplete`);
@@ -526,13 +552,7 @@ function engine(home: string, version: string | null = selectedVersions.get(home
   const byVersion = engines.get(home);
   const hit = byVersion?.get(version);
   if (hit) return hit;
-  const opened = openEngine({
-    home,
-    policy: (sender, recipient, task, type) =>
-      routingPolicy(home, sender, recipient, task, type, routeRegistries.get(home) ?? SHIPPED_REGISTRY),
-    cli: version,
-    recover: false,
-  });
+  const opened = openStore(home, version);
   reportRecovery(opened.recover());
   if (byVersion) byVersion.set(version, opened);
   else engines.set(home, new Map([[version, opened]]));
@@ -589,6 +609,7 @@ function reportRecovery(result: RecoverResult) {
  * may be missing from the end entirely.
  */
 export function bus(home: string, { cli }: { cli?: string } = {}) {
+  if (planningStore(home)) return engine(home);
   const version = cli === undefined ? selectedVersions.get(home) : cli;
   if (typeof version !== 'string' || !version.trim()) {
     throw new TypeError(`bus: reader mechanism version is required on the first open of ${home}`);
@@ -810,7 +831,7 @@ onTaskLock(<T>(fn: () => T): T => {
 
 export function readTask(home: string, id: string): TaskV1 {
   const key = `${home}\u0000${requireTaskId(id)}`;
-  const cache = taskCacheSuspensions ? null : taskCache;
+  const cache = taskCacheSuspensions || planningStore(home) ? null : taskCache;
   const hit = cache?.get(key);
   if (hit) return hit;
   const meta = gate(() => engine(home).readTask(id));
@@ -1868,7 +1889,8 @@ export function taskMessageHeaders(home: string, id: string, options: HeaderOpti
 }
 
 export function strictTaskFacts(home: string, id: string, options: HeaderOptions = {}) {
-  const facts = gate(() => engine(home).facts(id));
+  const planning = planningStore(home);
+  const facts = gate(() => (planning ? readTaskFacts(planning.home, id, planning.version) : engine(home).facts(id)));
   return {
     task: facts.task,
     messages: facts.messages.map((record) =>
@@ -2256,12 +2278,13 @@ export function sendMessage(
 }
 
 export function retainedReviewerCheckpoints(home: string, id: string, participant: ParticipantV1) {
-  return withTaskLock(home, id, () => {
+  const read = () => {
     const current = participantOf(readTask(home, id), addressOf(participant));
     if (!current || !isDeepStrictEqual(current, participant))
       throw new GateError('reviewer checkpoint: participant changed during recovery');
     return readReviewerCheckpoints(engine(home), id, current);
-  });
+  };
+  return planningStore(home) ? read() : withTaskLock(home, id, read);
 }
 
 /** The file that already holds these bytes and how many names the payload has, or `null`.

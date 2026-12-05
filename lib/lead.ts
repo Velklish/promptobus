@@ -1,3 +1,4 @@
+import { previewLaunch, type LaunchPreparationRequired } from './launch-preview.js';
 import { finalizeManagedServiceLaunch, revokeFailedManagedLaunch } from './service-launch.js';
 import { renderOrchestratorInstructions } from './prompts/roles.js';
 import { mkdirSync, realpathSync } from 'node:fs';
@@ -116,8 +117,15 @@ function resumeOwner(host: PromptobusHost, task: string, driver: CodexDriver, en
 }
 
 /** A new root owner uses the same holder and private-home protocol as a teamlead. */
-export async function planLead(rootOrHost: unknown, opts: LeadOptions = {}): Promise<LeadPlan> {
+export async function planLead(
+  rootOrHost: unknown,
+  opts: LeadOptions = {},
+): Promise<LeadPlan | LaunchPreparationRequired> {
   const host = hostOf(rootOrHost);
+  return previewLaunch(host, () => planLeadImpl(host, { ...opts, dryRun: true, refresh: false }));
+}
+
+async function planLeadImpl(host: PromptobusHost, opts: LeadOptions): Promise<LeadPlan> {
   if (opts.harness && opts.harness !== 'codex') {
     throw new GateError(
       'managed root lead supports only Codex; another harness can own a task from its existing session',
@@ -242,8 +250,14 @@ export async function planLead(rootOrHost: unknown, opts: LeadOptions = {}): Pro
   };
 }
 
-export async function lead(rootOrHost: unknown, opts: LeadOptions = {}): Promise<LeadPlan> {
-  const plan = await planLead(rootOrHost, opts);
+export async function lead(rootOrHost: unknown, opts: LeadOptions = {}): Promise<LeadPlan | LaunchPreparationRequired> {
+  const host = hostOf(rootOrHost);
+  if (!opts.dryRun) return leadImpl(host, opts);
+  return previewLaunch(host, () => leadImpl(host, opts), true);
+}
+
+async function leadImpl(host: PromptobusHost, opts: LeadOptions): Promise<LeadPlan> {
+  const plan = await planLeadImpl(host, opts);
   if (plan.routing) info(routingLine(plan.routing));
   if (opts.dryRun) {
     info(`root task: ${plan.task} · owner: Codex · model: ${plan.model} · effort: ${plan.effort ?? 'default'}`);

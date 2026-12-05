@@ -14,6 +14,7 @@ import path from 'node:path';
 import { homedir } from 'node:os';
 import { check } from './check.mjs';
 import { makeSandbox, writeHostConfig } from './sandbox.mjs';
+import { planningJournal, planningTreeHash } from './planning-journal.mjs';
 import { capture, expectFail } from './console.mjs';
 import { hostOf } from '../lib/host.js';
 import { planLead, lead } from '../lib/lead.js';
@@ -32,6 +33,7 @@ import { dropSession, readSession, writeSession, threadStartConfig, recoveryProm
 import { codexDriver, participantCodexHome } from '../lib/driver-codex.js';
 import { reviewerFiles } from '../lib/reviewer-files.js';
 import { requireProcess } from '../lib/service-state.js';
+import { prepareNativeContext } from '../lib/native-participant-context.js';
 
 const root = makeSandbox('promptobus-lead-');
 writeHostConfig(root, { tools: ['codex'] });
@@ -154,6 +156,94 @@ check(
     /dry-run: nothing written/.test(cliOutput) &&
     !taskExists(host.promptobusHome(), opts.task),
 );
+const coldHost = Object.create(host);
+coldHost.promptobusHome = () => path.join(root, 'cold-journal');
+const coldResource = path.join(root, 'snapshots', 'required.md');
+const pendingContext = {
+  status: 'preparation-required',
+  requirements: [{ source: 'workspace resource inventory', ref: 'example-module#stable' }],
+};
+let planCalls = 0;
+let selectCalls = 0;
+coldHost.planParticipantContext = ({ repoDir, role, task }) => {
+  assert.equal(repoDir, realpathSync(root));
+  assert.equal(role, 'orchestrator');
+  assert.equal(task.id, opts.task);
+  planCalls++;
+  return pendingContext;
+};
+coldHost.selectParticipantContext = () => {
+  selectCalls++;
+  return { rules: [], skills: [], resources: [{ path: coldResource, reason: 'Required reference' }] };
+};
+coldHost.resolveToolBin = () => assert.fail('context planning resolved a launch executable');
+const coldOpts = { ...opts, contextPurpose: 'technical' };
+const coldBefore = planningTreeHash(root);
+assert.deepEqual(await planLead(coldHost, coldOpts), pendingContext);
+check(
+  'cold context preview leaves the journal, snapshot cache and workspace untouched',
+  planCalls === 1 && selectCalls === 0 && planningTreeHash(root) === coldBefore,
+);
+let coldExit;
+const coldOutput = await capture(async () => {
+  coldExit = await runPromptobus(
+    [
+      'lead',
+      '--task',
+      opts.task,
+      '--brief',
+      brief,
+      '--permission-mode',
+      'full-access',
+      '--context-purpose',
+      'technical',
+      '--dry-run',
+    ],
+    { host: coldHost, cwd: root, env: {} },
+  );
+});
+check(
+  'cold context CLI prints the source and unresolved ref and returns success',
+  coldExit === 0 &&
+    /workspace resource inventory · unresolved ref: example-module#stable/.test(coldOutput) &&
+    planCalls === 2 &&
+    selectCalls === 0 &&
+    planningTreeHash(root) === coldBefore,
+  coldOutput,
+);
+await assert.rejects(lead(coldHost, { ...coldOpts, dryRun: false }), /Selected Host resource .* unavailable: ENOENT/);
+check(
+  'real lead uses the exact selector and preserves the missing resource error',
+  planCalls === 2 && selectCalls === 1 && planningTreeHash(root) === coldBefore,
+);
+coldHost.planParticipantContext = () => ({ status: 'ready' });
+await assert.rejects(planLead(coldHost, coldOpts), /Selected Host resource .* unavailable: ENOENT/);
+check('a missing confirmed resource stays an error during a preview', selectCalls === 2);
+mkdirSync(path.dirname(coldResource));
+writeFileSync(coldResource, 'Cached fixture bytes');
+const cachedBefore = planningTreeHash(root);
+const cachedPlan = await planLead(coldHost, coldOpts);
+check(
+  'after cache materialization a ready preview uses the existing exact context path',
+  cachedPlan.selectedContext.resources[0].path === realpathSync(coldResource) &&
+    cachedPlan.prompt.includes('Cached fixture bytes') &&
+    planningTreeHash(root) === cachedBefore &&
+    selectCalls === 3,
+);
+rmSync(coldResource);
+coldHost.planParticipantContext = () => pendingContext;
+assert.throws(
+  () =>
+    prepareNativeContext(coldHost, {
+      root: realpathSync(root),
+      role: 'orchestrator',
+      taskId: opts.task,
+      options: coldOpts,
+      participant: { metadata: { participantContext: cachedPlan.selectedContext } },
+    }),
+  /Selected Host resource .* unavailable: ENOENT/,
+);
+check('a previously confirmed selection cannot become an unprepared preview result', selectCalls === 4);
 check(
   'CLI help exposes the managed root and both explicit reporter harness choices',
   /lead --brief/.test(helpText(host)) &&
@@ -283,6 +373,33 @@ check(
     resumeBefore === readFileSync(taskFile(host.promptobusHome(), opts.task), 'utf8') &&
     readSession(retained.ref).threadId === retained.threadId,
 );
+for (const pending of [true, false]) {
+  const resumeHost = Object.create(host);
+  const resumeHome = path.join(root, pending ? 'interrupted-resume' : 'clean-resume');
+  resumeHost.promptobusHome = () => resumeHome;
+  const engine = planningJournal(resumeHome, opts.task, { pending, owner: existing.participants[0] });
+  writeSession({ ...retained, home: resumeHome });
+  const before = planningTreeHash(root);
+  const result = await planLead(resumeHost, resumeOpts);
+  let code;
+  const cli = await capture(async () => {
+    code = await runPromptobus(['lead', '--resume', '--task', opts.task, '--dry-run'], {
+      host: resumeHost,
+      cwd: root,
+      env: {},
+    });
+  });
+  check(
+    `library and CLI resume read the ${pending ? 'interrupted' : 'clean'} journal without writing`,
+    result.launch.resumeThreadId === retained.threadId &&
+      code === 0 &&
+      !/bus recovery/.test(cli) &&
+      before === planningTreeHash(root) &&
+      engine.readTask(opts.task).participants.length === 1,
+    cli,
+  );
+}
+writeSession(retained);
 const resumeRefusal = async () => {
   try {
     await planLead(host, resumeOpts);

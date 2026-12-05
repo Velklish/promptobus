@@ -1,3 +1,4 @@
+import { previewLaunch, type LaunchPreparationRequired } from './launch-preview.js';
 import { finalizeManagedServiceLaunch, revokeFailedManagedLaunch } from './service-launch.js';
 import { LiveAdmissionError, liveCapNote, reservedSpawn, withReservationIdle } from './live-reservation.js';
 import {
@@ -687,13 +688,30 @@ function requireReviewerBinding(host: PromptobusHost, task: string, address: str
 export function planReview(
   rootOrHost: unknown,
   options: ReviewPlanningOptions & { contextPreflightOnly: true },
-): ReviewPreflight | ReviewRefusal;
+): ReviewPreflight | ReviewRefusal | LaunchPreparationRequired;
 export function planReview(
   rootOrHost: unknown,
   options?: ReviewPlanningOptions & { contextPreflightOnly?: false },
+): ReviewPlan | ReviewRefusal | LaunchPreparationRequired;
+export function planReview(rootOrHost: unknown, opts: ReviewPlanningOptions & { contextPreflightOnly?: boolean } = {}) {
+  const host = hostOf(rootOrHost);
+  return previewLaunch(host, () => planReviewImpl(host, { ...opts, dryRun: true }));
+}
+
+function planReviewImpl(
+  host: PromptobusHost,
+  options: ReviewPlanningOptions & { contextPreflightOnly: true },
+): ReviewPreflight | ReviewRefusal;
+function planReviewImpl(
+  host: PromptobusHost,
+  options?: ReviewPlanningOptions & { contextPreflightOnly?: false },
 ): ReviewPlan | ReviewRefusal;
-export function planReview(
-  rootOrHost: unknown,
+function planReviewImpl(
+  host: PromptobusHost,
+  options: ReviewPlanningOptions & { contextPreflightOnly?: boolean },
+): ReviewPlan | ReviewPreflight | ReviewRefusal;
+function planReviewImpl(
+  host: PromptobusHost,
   {
     target,
     base,
@@ -716,7 +734,6 @@ export function planReview(
     contextPreflightOnly = false,
   }: ReviewPlanningOptions & { contextPreflightOnly?: boolean } = {},
 ): ReviewPlan | ReviewPreflight | ReviewRefusal {
-  const host = hostOf(rootOrHost);
   const stepKind = roleEntry(registryOf(host), stepName)?.kind;
   if (stepKind !== READS_DIFF) throw new GateError(`step ${stepName} is ${stepKind ?? 'unknown'}, not ${READS_DIFF}`);
   const ownerStep = pipelineOf(host)[0];
@@ -906,7 +923,7 @@ export function planReview(
   const from: GitRead = baseRef ? git(repoDir, ['merge-base', baseRef, 'HEAD']) : { out: 'HEAD' };
   if (from.refusal) return { refusal: from.refusal };
   const diffFrom = from.out!;
-  const diffOut = snapshotDiff(repoDir, diffFrom, head);
+  const diffOut = snapshotDiff(repoDir, diffFrom, head, dryRun);
   if (diffOut.refusal) return { refusal: diffOut.refusal };
   const { diff, stat, modifiedTracked } = diffOut as DiffSnapshot;
   const others = git(repoDir, ['ls-files', '--others', '--exclude-standard']);
@@ -933,7 +950,7 @@ export function planReview(
     root: repoDir,
     role: REVIEWER,
     taskId,
-    options: { contextPurpose, contextDeclaration },
+    options: { contextPurpose, contextDeclaration, dryRun },
     participant,
     preparedSelection: preparedContext,
   });
@@ -1322,7 +1339,7 @@ function warnDirtySnapshot(plan: ReviewPlan) {
 export async function review(
   rootOrHost: unknown,
   opts: ReviewOptions = {},
-): Promise<ReviewPlan | import('./approver.js').ApproverPlan> {
+): Promise<ReviewPlan | import('./approver.js').ApproverPlan | LaunchPreparationRequired> {
   const host = hostOf(rootOrHost);
   const kind = opts.approver ? WRITES_MAIN_TREE : READS_DIFF;
   const found = pipelineOf(host)
@@ -1342,7 +1359,7 @@ export async function review(
 export async function step(
   rootOrHost: unknown,
   opts: ReviewOptions = {},
-): Promise<ReviewPlan | import('./approver.js').ApproverPlan> {
+): Promise<ReviewPlan | import('./approver.js').ApproverPlan | LaunchPreparationRequired> {
   const host = hostOf(rootOrHost);
   const gates = pipelineOf(host).slice(1);
   const selected = gates.find((gate) => gate.name === opts.stepName);
@@ -1370,7 +1387,8 @@ export async function step(
     const { approverLift } = await import('./approver.js');
     return approverLift(host, { ...opts, stepName: selected.name });
   }
-  return reviewLift(host, { ...opts, stepName: selected.name });
+  const review = () => reviewLift(host, { ...opts, stepName: selected.name });
+  return opts.dryRun ? previewLaunch(host, review, true) : review();
 }
 
 async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<ReviewPlan> {
@@ -1396,10 +1414,11 @@ async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<Rev
   });
   const selectedMode =
     typeof host.selectParticipantContext === 'function' ||
+    (opts.dryRun && typeof host.planParticipantContext === 'function') ||
     opts.contextPurpose !== undefined ||
     opts.contextDeclaration !== undefined ||
     (participant as ParticipantV1 | null)?.metadata?.participantContext;
-  const preliminary = selectedMode ? planReview(host, { ...opts, contextPreflightOnly: true }) : null;
+  const preliminary = selectedMode ? planReviewImpl(host, { ...opts, contextPreflightOnly: true }) : null;
   const state = participant ? participantSession(participant, snapshotOf([participant])) : null;
   const reuse = !!participant && state !== 'dead' && !(participant.metadata?.pending && state !== 'alive');
   const instructions = readGateInstructions(host, opts.stepName, reuse ? participant.metadata?.gateInstructions : null);
@@ -1425,7 +1444,7 @@ async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<Rev
           liftUnrated: true,
         });
       })();
-  const outcome = planReview(host, {
+  const outcome = planReviewImpl(host, {
     ...opts,
     routing,
     instructions,
@@ -2521,13 +2540,17 @@ function snapshotDiff(
   repoDir: string,
   diffFrom: string,
   head: string | null,
+  readOnly = false,
 ):
   | { refusal: string; diff?: never; stat?: never; modifiedTracked?: never }
   | { refusal?: never; diff: string; stat: string; modifiedTracked: string[] } {
   // A stat-only change can leave the worktree side of a raw record at 0000000 though the content
   // still matches HEAD. Refresh the index stat data first, so the comparison is about content.
-  git(repoDir, ['update-index', '-q', '--refresh']);
-  const out = gitRaw(repoDir, ['diff', '--raw', '--stat', '--patch', diffFrom]);
+  if (!readOnly) git(repoDir, ['update-index', '-q', '--refresh']);
+  const diffArgs = readOnly
+    ? ['--no-optional-locks', '-c', 'diff.autoRefreshIndex=false', 'diff', '--no-ext-diff', '--no-textconv']
+    : ['diff'];
+  const out = gitRaw(repoDir, [...diffArgs, '--raw', '--stat', '--patch', diffFrom]);
   if (out.refusal) return out;
   const patchAt = /^diff --(?:git|cc|combined) /m.exec(out.out!)?.index ?? -1;
   const prefix = patchAt < 0 ? out.out! : out.out!.slice(0, patchAt);
@@ -2539,6 +2562,18 @@ function snapshotDiff(
     .join('\n')
     .trim();
   if (!head) return { diff, stat, modifiedTracked: [] };
+
+  if (readOnly) {
+    // Numstat checks content when the raw record only knows that index stat data changed.
+    const changes = gitRaw(repoDir, [...diffArgs, '--numstat', '-z', '--no-renames', head]);
+    if (changes.refusal) return changes;
+    const modifiedTracked = changes
+      .out!.split('\0')
+      .filter(Boolean)
+      .map((line) => line.split('\t').slice(2).join('\t'))
+      .sort();
+    return { diff, stat, modifiedTracked };
+  }
 
   const committed = gitRaw(repoDir, ['diff', '--raw', diffFrom, head]);
   if (committed.refusal) return committed;

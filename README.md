@@ -288,6 +288,8 @@ replacement.
 | `promptobus mcp` | MCP server over stdio |
 | `promptobus install` / `uninstall` | Write or remove the project-level hooks |
 
+Launch previews read the journal without recovering it. If the Host reports an uncached requirement, `--dry-run` prints its source and unresolved ref.
+
 `promptobus help` prints every flag; it and `--version` work without a `promptobus.json`.
 
 ### MCP tools

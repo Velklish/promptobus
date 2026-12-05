@@ -1,3 +1,4 @@
+import { previewLaunch, type LaunchPreparationRequired } from './launch-preview.js';
 import { finalizeManagedServiceLaunch, revokeFailedManagedLaunch } from './service-launch.js';
 import { renderReporterInstructions } from './prompts/roles.js';
 import path from 'node:path';
@@ -154,8 +155,15 @@ function reporterPrompt(plan: ReporterPromptPlan) {
   });
 }
 
-export async function planReport(rootOrHost: unknown, opts: ReportOptions = {}): Promise<ReportPlan> {
+export async function planReport(
+  rootOrHost: unknown,
+  opts: ReportOptions = {},
+): Promise<ReportPlan | LaunchPreparationRequired> {
   const host = hostOf(rootOrHost);
+  return previewLaunch(host, () => planReportImpl(host, { ...opts, dryRun: true, refresh: false }));
+}
+
+async function planReportImpl(host: PromptobusHost, opts: ReportOptions): Promise<ReportPlan> {
   const home = canonicalPath(host.promptobusHome());
   const task = opts.task;
   if (!task) throw new GateError('report needs --task <root>');
@@ -304,8 +312,17 @@ export async function planReport(rootOrHost: unknown, opts: ReportOptions = {}):
   return { ...plan, prompt, launch };
 }
 
-export async function report(rootOrHost: unknown, opts: ReportOptions = {}): Promise<ReportPlan> {
-  const plan = await planReport(rootOrHost, opts);
+export async function report(
+  rootOrHost: unknown,
+  opts: ReportOptions = {},
+): Promise<ReportPlan | LaunchPreparationRequired> {
+  const host = hostOf(rootOrHost);
+  if (!opts.dryRun) return reportImpl(host, opts);
+  return previewLaunch(host, () => reportImpl(host, opts), true);
+}
+
+async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<ReportPlan> {
+  const plan = await planReportImpl(host, opts);
   if (plan.routingSkipped) warn(plan.routingSkipped);
   if (plan.routing) info(routingLine(plan.routing));
   if (opts.dryRun) {

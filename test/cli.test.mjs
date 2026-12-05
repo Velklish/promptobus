@@ -3,7 +3,17 @@
 // what it applies; the sentinel in tmpdir-sweep.test.mjs keeps the order.
 import './home.mjs';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { Writable } from 'node:stream';
@@ -13,7 +23,9 @@ import { GateError as ProtocolGateError, PromptobusError } from '../dist/index.j
 import { HostResolveError } from '../dist/host.js';
 import { COMMANDS, helpText, runPromptobus } from '../lib/cli.js';
 import { TEAMLEAD_HARNESSES } from '../lib/contract.js';
-import { expectFail } from './console.mjs';
+import { capture, expectFail } from './console.mjs';
+import { createStandaloneHost } from '../dist/host-index.js';
+import { planningJournal, planningTreeHash } from './planning-journal.mjs';
 import { sourceFile, sourceFilesUnder } from './source-files.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -149,6 +161,76 @@ test('CLI recognizes expected errors by class, not constructor name', async () =
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+const planTask = 'planning-root-t20261001-000001';
+const newPlanTask = 'planning-lead-t20261001-000002';
+
+for (const pending of [true, false]) {
+  for (const command of ['spawn', 'step', 'review', 'report', 'lead']) {
+    test(`${command} CLI dry-run reads ${pending ? 'an interrupted' : 'a clean'} journal without recovery or writes`, async (t) => {
+      const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'promptobus-test-plan-cli-')));
+      t.after(() => rmSync(root, { recursive: true, force: true }));
+      const home = path.join(root, '.promptobus');
+      const engine = planningJournal(home, planTask, { pending });
+      const repo = path.join(root, 'repo');
+      mkdirSync(repo);
+      const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+      git('init', '-b', 'main');
+      const tracked = path.join(repo, 'tracked.txt');
+      writeFileSync(tracked, 'fixture\n');
+      git('add', 'tracked.txt');
+      git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'fixture');
+      utimesSync(tracked, 0, 0);
+      const brief = path.join(root, 'brief.md');
+      writeFileSync(brief, '# Planning fixture\n');
+      const host = createStandaloneHost({ cwd: root, home, version: '0.36.1', config: { tools: ['codex'] } });
+      host.resolveToolBin = () => assert.fail('preview tried to resolve a launch executable');
+      const args = {
+        spawn: [
+          'spawn',
+          '--repo',
+          'repo',
+          '--task',
+          planTask,
+          '--worker',
+          'preview',
+          '--brief',
+          brief,
+          '--harness',
+          'codex',
+        ],
+        step: ['step', 'reviewer', repo, '--task', planTask, '--base', 'HEAD', '--harness', 'codex'],
+        review: ['review', repo, '--task', planTask, '--base', 'HEAD', '--harness', 'codex'],
+        report: ['report', '--task', planTask, '--harness', 'codex'],
+        lead: ['lead', '--task', newPlanTask, '--brief', brief, '--permission-mode', 'full-access'],
+      }[command];
+      const before = planningTreeHash(root);
+      let exit;
+      const out = await capture(async () => {
+        exit = await runPromptobus([...args, '--dry-run'], { host, cwd: root, env: {} });
+      });
+      assert.equal(exit, 0, out);
+      assert.match(out, /dry-run: nothing|no changes — nothing to review/);
+      assert.doesNotMatch(out, /bus recovery|tracked tree dirty/);
+      assert.equal(planningTreeHash(root), before, 'dry-run rewrote the journal or checkout');
+      assert.equal(engine.readTask(planTask).participants.length, 1);
+
+      if (pending) {
+        if (command === 'spawn') {
+          const real = await expectFail(() => runPromptobus(['spawn'], { host, cwd: root, env: {} }));
+          assert.equal(real.failed, true);
+          assert.match(real.out, /bus recovery:[\s\S]*needed --brief/);
+        } else {
+          await capture(async () => {
+            assert.equal(await runPromptobus(['status', '--task', planTask], { host, cwd: root, env: {} }), 0);
+          });
+        }
+        assert.equal(engine.readTask(planTask).participants.length, 2, 'real store open still recovers');
+        assert.notEqual(planningTreeHash(root), before);
+      }
+    });
+  }
+}
 
 /**
  * Commands the dispatcher answers. `lib/cli.js` is the truth and the only one: a list

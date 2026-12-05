@@ -172,6 +172,8 @@ coverage/
 /lib/server.d.ts
 /lib/spawn.js
 /lib/spawn.d.ts
+/lib/launch-preview.js
+/lib/launch-preview.d.ts
 /lib/lead.js
 /lib/lead.d.ts
 /lib/report-channel.js

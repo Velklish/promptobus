@@ -1,3 +1,4 @@
+import { previewLaunch, type LaunchPreparationRequired } from './launch-preview.js';
 import { finalizeManagedServiceLaunch, revokeFailedManagedLaunch } from './service-launch.js';
 import { LiveAdmissionError, liveCapNote, reservedSpawn, withReservationIdle } from './live-reservation.js';
 import {
@@ -1234,8 +1235,15 @@ export function recoverTeamleadRebind(
   });
 }
 
-export async function planTeamlead(rootOrHost: unknown, opts: SpawnOptions): Promise<TeamleadPlan> {
+export async function planTeamlead(
+  rootOrHost: unknown,
+  opts: SpawnOptions,
+): Promise<TeamleadPlan | LaunchPreparationRequired> {
   const host = hostOf(rootOrHost);
+  return previewLaunch(host, () => planTeamleadImpl(host, { ...opts, dryRun: true, refresh: false }));
+}
+
+async function planTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promise<TeamleadPlan> {
   const home = canonicalPath(host.promptobusHome());
   const rootTask = opts.task;
   if (!rootTask || opts.newTask || opts.repo || opts.worker || opts.title || opts.taskTitle) {
@@ -1504,8 +1512,15 @@ function buildPrompt({
 
 // Spawn plan: everything is computed, nothing is written to disk. The same plan prints
 // --dry-run and drives the real start — there is nowhere for them to diverge.
-export async function planSpawn(rootOrHost: unknown, opts: SpawnOptions): Promise<SpawnPlan> {
+export async function planSpawn(
+  rootOrHost: unknown,
+  opts: SpawnOptions,
+): Promise<SpawnPlan | LaunchPreparationRequired> {
   const host = hostOf(rootOrHost);
+  return previewLaunch(host, () => planSpawnImpl(host, { ...opts, dryRun: true, refresh: false }));
+}
+
+async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<SpawnPlan> {
   const root = canonicalPath(host.workspaceRoot());
   const { repo, brief: briefFile, task, newTask = false, title, taskTitle: explicitTaskTitle } = opts;
   if (task && newTask) {
@@ -2410,8 +2425,17 @@ export function keepBrief(plan: { home: string; taskId: string; slug: string; br
   }
 }
 
-export async function spawnTeamlead(rootOrHost: unknown, opts: SpawnOptions): Promise<TeamleadPlan> {
-  let plan = await planTeamlead(rootOrHost, opts);
+export async function spawnTeamlead(
+  rootOrHost: unknown,
+  opts: SpawnOptions,
+): Promise<TeamleadPlan | LaunchPreparationRequired> {
+  const host = hostOf(rootOrHost);
+  if (!opts.dryRun) return spawnTeamleadImpl(host, opts);
+  return previewLaunch(host, () => spawnTeamleadImpl(host, opts), true);
+}
+
+async function spawnTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promise<TeamleadPlan> {
+  let plan = await planTeamleadImpl(host, opts);
   if (plan.routingSkipped) warn(plan.routingSkipped);
   if (plan.routing) info(routingLine(plan.routing));
   if (opts.dryRun) {
@@ -2456,7 +2480,7 @@ export async function spawnTeamlead(rootOrHost: unknown, opts: SpawnOptions): Pr
         `${plan.address} rebind changed while this lift was planned; retry spawn to recover the current intent`,
       );
     }
-    plan = await planTeamlead(rootOrHost, opts);
+    plan = await planTeamleadImpl(host, opts);
   }
   const rawTool = opts.tool ?? plan.host.resolveToolBin(plan.driver.options.tool);
   const tool = withToolVersion(plan.driver, plan.host, normalizeLaunchTool(plan.driver, rawTool, plan.env));
@@ -2697,9 +2721,18 @@ export async function spawnTeamlead(rootOrHost: unknown, opts: SpawnOptions): Pr
   return plan;
 }
 
-export async function spawn(rootOrHost: unknown, opts: SpawnOptions): Promise<SpawnPlan | TeamleadPlan> {
-  if (opts.teamlead) return spawnTeamlead(rootOrHost, opts);
-  const plan = await planSpawn(rootOrHost, opts);
+export async function spawn(
+  rootOrHost: unknown,
+  opts: SpawnOptions,
+): Promise<SpawnPlan | TeamleadPlan | LaunchPreparationRequired> {
+  const host = hostOf(rootOrHost);
+  if (!opts.dryRun) return spawnImpl(host, opts);
+  return previewLaunch(host, () => spawnImpl(host, opts), true);
+}
+
+async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<SpawnPlan | TeamleadPlan> {
+  if (opts.teamlead) return spawnTeamleadImpl(host, opts);
+  const plan = await planSpawnImpl(host, opts);
   // Before the `--dry-run` branch: an ignored --task-title is reported on a dry run too.
   if (plan.titleKept) warn(plan.titleKept);
   // Same rule for an ignored --strategy, and for the decision itself: a routed lift

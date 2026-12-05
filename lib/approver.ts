@@ -1,3 +1,4 @@
+import { previewLaunch, type LaunchPreparationRequired } from './launch-preview.js';
 import { finalizeManagedServiceLaunch, revokeFailedManagedLaunch } from './service-launch.js';
 import {
   persistLegacyParticipant,
@@ -476,8 +477,13 @@ function buildApproverPrompt({
   });
 }
 
-export function planApprover(
-  rootOrHost: unknown,
+export function planApprover(rootOrHost: unknown, opts: ApproverOptions = {}) {
+  const host = hostOf(rootOrHost);
+  return previewLaunch(host, () => planApproverImpl(host, { ...opts, dryRun: true }));
+}
+
+function planApproverImpl(
+  host: PromptobusHost,
   {
     target,
     task,
@@ -489,7 +495,7 @@ export function planApprover(
     routing = null,
     instructions: suppliedInstructions = undefined,
     instructionsReuse = undefined,
-    dryRun: _dryRun,
+    dryRun,
     brief: briefFile,
     stepName = APPROVER,
     contextPurpose,
@@ -497,7 +503,6 @@ export function planApprover(
     preparedContext,
   }: ApproverOptions = {},
 ): ApproverPlan {
-  const host = hostOf(rootOrHost);
   const ownerStep = pipelineOf(host)[0];
   const lifter = liftHarness(host, harness);
   const root = realpathSync(host.workspaceRoot());
@@ -527,7 +532,7 @@ export function planApprover(
     root: cloneRoot,
     role: APPROVER,
     taskId: task!,
-    options: { contextPurpose, contextDeclaration },
+    options: { contextPurpose, contextDeclaration, dryRun },
     participant,
     preparedSelection: preparedContext,
   });
@@ -768,8 +773,16 @@ function unboundSessionNote(plan: ApproverPlan) {
   );
 }
 
-export async function approverLift(rootOrHost: unknown, opts: ApproverOptions): Promise<ApproverPlan> {
+export async function approverLift(
+  rootOrHost: unknown,
+  opts: ApproverOptions,
+): Promise<ApproverPlan | LaunchPreparationRequired> {
   const host = hostOf(rootOrHost);
+  if (!opts.dryRun) return approverLiftImpl(host, opts);
+  return previewLaunch(host, () => approverLiftImpl(host, opts), true);
+}
+
+async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Promise<ApproverPlan> {
   const pre = validateApproverPreconditions(host, opts);
   const participant = pre.participant;
   const preparedContext = prepareNativeContext(host, {
@@ -810,7 +823,7 @@ export async function approverLift(rootOrHost: unknown, opts: ApproverOptions): 
           liftUnrated: true,
         });
       })();
-  const plan = planApprover(host, { ...opts, routing, instructions, instructionsReuse: reuse, preparedContext });
+  const plan = planApproverImpl(host, { ...opts, routing, instructions, instructionsReuse: reuse, preparedContext });
   if (plan.brief && plan.reuse) {
     warn(
       `--brief is not delivered to ${plan.address}: that approver is already on the bus, and the assignment is handed over at lift. A message to the address still reaches it.`,

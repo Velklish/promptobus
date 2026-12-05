@@ -19,8 +19,10 @@ import { isDeepStrictEqual, TextDecoder } from 'node:util';
 import path from 'node:path';
 import { normalizeContextDeclaration, selectParticipantContext } from './participant-context.js';
 import { GateError } from '../dist/index.js';
+import { LaunchPreparationNeeded } from './launch-preview.js';
 import type {
   PreparedHostParticipantContextSelection,
+  PromptobusHost,
   HostParticipantContextPurpose,
   HostTaskContextDeclaration,
   Driver,
@@ -31,6 +33,7 @@ export type PreservedDirectoryVerifier = (directory: string) => void;
 
 type Selection = PreparedHostParticipantContextSelection | null | undefined;
 interface NativeContextOptions {
+  dryRun?: boolean;
   contextDeclaration?: unknown;
   contextPurpose?: string;
 }
@@ -82,7 +85,7 @@ export function contextCliOptions(
 }
 
 export function prepareNativeContext(
-  host: ParticipantContextHost,
+  host: ParticipantContextHost & Pick<PromptobusHost, 'planParticipantContext'>,
   { root, role, taskId, options = {}, participant = null, preparedSelection = undefined }: PreparedContextInput,
 ) {
   const prior = participant?.metadata?.participantContext as PreparedHostParticipantContextSelection | undefined;
@@ -94,12 +97,11 @@ export function prepareNativeContext(
     context !== undefined ||
     prior ||
     preparedSelection ||
-    typeof host.selectParticipantContext === 'function';
+    typeof host.selectParticipantContext === 'function' ||
+    (options.dryRun && typeof host.planParticipantContext === 'function');
   if (!requested) return null;
   if (!PURPOSES.includes(purpose!))
     throw new GateError('Selected native context requires explicit --context-purpose or a recorded purpose');
-  if (typeof host.selectParticipantContext !== 'function')
-    throw new GateError('Selected native context requires Host selector support');
   if (participant && !prior)
     throw new GateError(
       'A legacy participant needs a new preparation and session before selected context can be delivered',
@@ -111,6 +113,19 @@ export function prepareNativeContext(
   };
   if (prior && !isDeepStrictEqual(prior.task, task))
     throw new GateError('Native participant context changed; prepare a new participant and session');
+  if (options.dryRun && !prior && !preparedSelection && host.planParticipantContext) {
+    const plan = host.planParticipantContext({ repoDir: root, role, task });
+    if (plan.status === 'preparation-required') {
+      if (
+        !plan.requirements.length ||
+        plan.requirements.some(({ source, ref }) => !source.trim() || !ref.trim() || /[\r\n]/.test(source + ref))
+      )
+        throw new GateError('Host preparation requirements need a source and unresolved ref');
+      throw new LaunchPreparationNeeded(plan);
+    }
+  }
+  if (typeof host.selectParticipantContext !== 'function')
+    throw new GateError('Selected native context requires Host selector support');
   let selection;
   try {
     selection = selectParticipantContext(host, { root, role, task, preparedSelection: prior ?? preparedSelection });

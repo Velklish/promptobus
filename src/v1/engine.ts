@@ -242,6 +242,21 @@ export interface Engine {
   prune(task: string): PruneResult;
 }
 
+export function readTaskFacts(home: string, task: string, cli: string | null, faults = NO_FAULT) {
+  const meta = readTask(home, task, cli, faults);
+  for (const participant of meta.participants) {
+    const boundary = participant.metadata.assignmentAfterId;
+    if (boundary !== undefined && boundary !== null && !validOrderId(boundary))
+      fail('schema-invalid', 'Canonical assignment boundary requires explicit repair', { task });
+  }
+  try {
+    return { task: meta, messages: strictCommittedMessages(home, task) };
+  } catch (error) {
+    if (/unresolved task intent/.test((error as Error).message)) throw error;
+    return fail('schema-invalid', 'Canonical committed evidence requires explicit repair before facts', { task });
+  }
+}
+
 /**
  * Open the engine. Without a routing policy — a refusal HERE, not on the
  * first send: a bus whose rule will appear later lets everything through
@@ -456,24 +471,7 @@ export function openEngine({
       const recovery = engine.recover(task);
       if (recovery.broken.length || recovery.failed.length || recovery.linkFailures.length)
         fail('schema-invalid', 'Canonical committed evidence requires explicit repair before facts', { task });
-      return withTaskLock(home, task, () =>
-        withMessageCommit(home, () => {
-          const meta = readTask(home, task, cli, faults);
-          for (const participant of meta.participants) {
-            const boundary = participant.metadata.assignmentAfterId;
-            if (boundary !== undefined && boundary !== null && !validOrderId(boundary))
-              fail('schema-invalid', 'Canonical assignment boundary requires explicit repair', { task });
-          }
-          try {
-            return { task: meta, messages: strictCommittedMessages(home, task) };
-          } catch (error) {
-            if (/unresolved task intent/.test((error as Error).message)) throw error;
-            return fail('schema-invalid', 'Canonical committed evidence requires explicit repair before facts', {
-              task,
-            });
-          }
-        }),
-      );
+      return withTaskLock(home, task, () => withMessageCommit(home, () => readTaskFacts(home, task, cli, faults)));
     },
     closeTask: (task, patch = {}) => closeTask(home, task, now, patch.adapter, cli),
     patchTask: (task, patch) =>
