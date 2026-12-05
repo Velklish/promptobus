@@ -30,6 +30,7 @@ const { ATTACHMENT_CONTRACT, GATE_LINE_COUNTS, GATE_LINE_VERIFICATION } = await 
   path.join(here, '..', 'lib', 'handoff.js')
 );
 const { planReview, review } = await import(path.join(here, '..', 'lib', 'review.js'));
+const { readBgSessions } = await import(path.join(here, '..', 'lib', 'liftoff.js'));
 const { helpText } = await import(path.join(here, '..', 'lib', 'cli.js'));
 const { routingContext, models } = await import(path.join(here, '..', 'lib', 'models.js'));
 const { PROMPTOBUS_SERVER } = await import(path.join(here, '..', 'lib', 'contract.js'));
@@ -813,6 +814,7 @@ process.exit(0);`,
 writeFileSync(BG_RAISED, 'Approver: reuse');
 const PATH0 = process.env.PATH ?? '';
 process.env.PATH = `${BIN}${path.delimiter}${NODE_BIN}${path.delimiter}${PATH0}`;
+readBgSessions({ fresh: true });
 store.upsertParticipant(
   HOME,
   REUSE_TASK,

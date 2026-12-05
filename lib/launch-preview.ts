@@ -39,6 +39,6 @@ export function previewLaunch<T>(host: PromptobusHost, work: () => T, announce =
       } catch (error) {
         return pending(error);
       }
-    }),
+    }, process.env),
   );
 }

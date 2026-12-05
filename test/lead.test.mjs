@@ -14,8 +14,8 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { homedir } from 'node:os';
-import { recoveryCount } from './planning-recover-counter.mjs';
 import { check } from './check.mjs';
+import { recoveryCount } from './planning-recover-counter.mjs';
 import { capture, expectFail } from './console.mjs';
 
 const { makeSandbox, writeHostConfig } = await import('./sandbox.mjs');

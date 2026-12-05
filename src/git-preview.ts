@@ -6,16 +6,17 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GateError } from './protocol.js';
 
-const preview = new AsyncLocalStorage<true>();
+const preview = new AsyncLocalStorage<NodeJS.ProcessEnv>();
 
-export function withGitPreview<T>(work: () => T): T {
-  return preview.run(true, work);
+export function withGitPreview<T>(work: () => T, baseEnv: NodeJS.ProcessEnv): T {
+  return preview.run(baseEnv, work);
 }
 
 export function previewGitEnv(): NodeJS.ProcessEnv | undefined {
-  if (!preview.getStore()) return undefined;
+  const baseEnv = preview.getStore();
+  if (!baseEnv) return undefined;
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...baseEnv,
     GIT_NO_LAZY_FETCH: '1',
     GIT_ALLOW_PROTOCOL: '',
     GIT_OPTIONAL_LOCKS: '0',
