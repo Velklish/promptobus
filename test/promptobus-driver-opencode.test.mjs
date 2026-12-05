@@ -7,7 +7,7 @@ import { check, skip } from './check.mjs';
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { fileURLToPath } from 'node:url';
@@ -496,9 +496,13 @@ try {
 } finally {
   process.chdir(previousCwd);
 }
-const launchFile = realpathSync(path.join(launchDir, 'bin', 'opencode'));
-const winLaunchFile = realpathSync(path.join(winLaunch, 'bin', 'opencode.cmd'));
-const winDecoyFile = realpathSync(path.join(winDecoy, 'bin', 'opencode.cmd'));
+const fixtureExecutable = (dir, name, platform = process.platform) => {
+  const file = path.join(dir, 'bin', platform === 'win32' ? `${name}.cmd` : name);
+  return existsSync(file) ? realpathSync(file) : file;
+};
+const launchFile = fixtureExecutable(launchDir, 'opencode');
+const winLaunchFile = fixtureExecutable(winLaunch, 'opencode', 'win32');
+const winDecoyFile = fixtureExecutable(winDecoy, 'opencode', 'win32');
 check(
   ': version is read from the resolved binary in the launch directory',
   holder === launchFile && sameFileLaunch.kind === 'v2',
@@ -524,6 +528,8 @@ const oauthTrue = opencodeMcpCompatibility({
 const encodedOauthTrue = opencodeMcpCompatibility({
   mcp: { servers: { docs: { type: 'remote', url: 'https://docs.example/mcp', oauth: true } } },
 });
+const flatCommand = opencodeMcpCompatibility({ mcp: { docs: { type: 'local', command: [42] } } });
+const flatCwd = opencodeMcpCompatibility({ mcp: { docs: { type: 'local', command: ['node'], cwd: 1 } } });
 check(
   ': a string disabled value is not the proven boolean',
   stringDisabled.kind === 'unsupported' &&
@@ -553,6 +559,15 @@ check(
     encodedOauthTrue.diagnosis.includes('oauth is neither false nor an oauth object') &&
     mcpErrors({ docs: { type: 'remote', url: 'https://docs.example/mcp', oauth: true } }) !== '',
   JSON.stringify({ oauthTrue, encodedOauthTrue }),
+);
+check(
+  ': a flat V1 local command of non-strings is not a string array',
+  flatCommand.kind === 'unsupported' &&
+    flatCommand.diagnosis.includes('flat V1 local command is not a string array') &&
+    flatCwd.kind === 'unsupported' &&
+    flatCwd.diagnosis.includes('cwd must be a string') &&
+    mcpErrors({ docs: { type: 'local', command: [42] } }) !== '',
+  JSON.stringify({ flatCommand, flatCwd }),
 );
 
 const mcpNames = ['promptobus', 'root_promptobus'];
@@ -907,6 +922,7 @@ check(
     driversDoc.includes('passes that absolute path to `--version` and to the holder') &&
     driversDoc.includes('`protocol` must be one of the strings `legacy`, `auto`') &&
     driversDoc.includes('`true` is neither') &&
+    driversDoc.includes('A flat V1 local `command` is an array of strings, so `[42]` is not that command.') &&
     driversDoc.includes('`2.0.20-rc.1` is not proven `2.0.20`') &&
     driversDoc.includes('A string `disabled` value is not the boolean') &&
     driversDoc.includes('`oauth.callbackPort` of `0` is not a port') &&

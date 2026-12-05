@@ -1820,6 +1820,7 @@ A negative timeout or `oauth.callbackPort` on a flat V1 server is diagnosed as u
 A string `disabled` value is not the boolean the proven server requires. A flat V1
 `oauth.callbackPort` of `0` is not a port. `protocol` must be one of the strings `legacy`, `auto`,
 or `2026-07-28`. OAuth on either form is `false` or an object; `true` is neither.
+A flat V1 local `command` is an array of strings, so `[42]` is not that command.
 Remote entries retain caller-supplied `headers` and explicit `oauth: false`; omitting `oauth`
 keeps the native default. A confirmed 2.0.20 client loads both process entries, starts a local
 server from either one, passes that server's environment through, and lists its tools.

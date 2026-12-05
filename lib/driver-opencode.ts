@@ -300,6 +300,13 @@ function fieldValueDiagnosis(name: string, value: Record<string, unknown>) {
 
 const V1_OAUTH = new Set(['clientId', 'clientSecret', 'scope', 'callbackPort', 'redirectUri']);
 
+const V1_LOCAL = new Set(['type', 'command', 'cwd', 'environment', 'enabled', 'timeout']);
+const V1_REMOTE = new Set(['type', 'url', 'enabled', 'headers', 'oauth', 'timeout']);
+
+function flatCommand(value: unknown) {
+  return Array.isArray(value) && value.every((part) => typeof part === 'string');
+}
+
 function flatOauthDiagnosis(name: string, value: Record<string, unknown>) {
   const oauth = value.oauth;
   if (oauth === undefined || oauth === false) return null;
@@ -313,6 +320,29 @@ function flatOauthDiagnosis(name: string, value: Record<string, unknown>) {
     } else if (typeof field !== 'string') return `OpenCode MCP ${name} oauth.${key} must be a string`;
   }
   return null;
+}
+
+// The whole flat entry, against the pinned V1 branch, before a v1 result.
+function flatServerDiagnosis(name: string, value: Record<string, unknown>) {
+  if (Object.keys(value).length === 1 && typeof value.enabled === 'boolean') return null;
+  const allowed = value.type === 'local' ? V1_LOCAL : value.type === 'remote' ? V1_REMOTE : null;
+  if (!allowed) return `OpenCode MCP ${name} is not a flat V1 server`;
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) return `OpenCode MCP ${name} field ${key} is not in the flat V1 server`;
+  }
+  if (value.type === 'local') {
+    if (!flatCommand(value.command)) return `OpenCode MCP ${name} flat V1 local command is not a string array`;
+    if (value.cwd !== undefined && typeof value.cwd !== 'string') return `OpenCode MCP ${name} cwd must be a string`;
+    const environment = stringMapDiagnosis(name, 'environment', value.environment);
+    if (environment) return environment;
+    return booleanDiagnosis(name, 'enabled', value.enabled);
+  }
+  if (typeof value.url !== 'string' || !value.url) return `OpenCode MCP ${name} remote url is missing`;
+  const enabled = booleanDiagnosis(name, 'enabled', value.enabled);
+  if (enabled) return enabled;
+  const headers = stringMapDiagnosis(name, 'headers', value.headers);
+  if (headers) return headers;
+  return flatOauthDiagnosis(name, value);
 }
 
 function negativeV1Field(value: Record<string, unknown>) {
@@ -364,7 +394,7 @@ export function opencodeMcpCompatibility(
     const kinds = extras.map((key) => ({ key, kind: flatKind(mcp[key]) }));
     if (kinds.every((item) => item.kind === 'v1')) {
       for (const item of kinds) {
-        const problem = flatOauthDiagnosis(item.key, mcp[item.key] as Record<string, unknown>);
+        const problem = flatServerDiagnosis(item.key, mcp[item.key] as Record<string, unknown>);
         if (problem) return { kind: 'unsupported', diagnosis: problem };
       }
       return { kind: 'v1', diagnosis: 'OpenCode MCP uses the flat V1 map; proven 2.0.20 confirms mcp.servers' };
