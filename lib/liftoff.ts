@@ -341,16 +341,19 @@ interface ClaudeRegistrySource {
 // not start, in words that name it; `null` beside a `null` list — it ran and did not parse.
 export function readBgSessions({
   fresh = false,
+  cachedOnly = false,
   source,
   requireSessionIds = false,
 }: {
   fresh?: boolean;
+  cachedOnly?: boolean;
   source?: ClaudeRegistrySource;
   requireSessionIds?: boolean;
 } = {}): { list: unknown[] | null; missing: string | null } {
   const key = JSON.stringify({ tool: source ?? harnessBin('claude'), env: commonPollEnvironment(), requireSessionIds });
   if (!fresh && bgSessionsCache !== undefined && bgSessionsCacheKey === key)
     return { list: bgSessionsCache, missing: null };
+  if (cachedOnly) return { list: null, missing: null };
   const { r, missing } = runClaude(['agents', '--json'], source);
   if (missing) return { list: null, missing };
   if (r!.error || r!.status !== 0) return { list: null, missing: null };

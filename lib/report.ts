@@ -195,8 +195,8 @@ async function planReportImpl(host: PromptobusHost, opts: ReportOptions): Promis
       `reporter was lifted by harness ${former.harness}; a relift cannot change its harness to ${requestedHarness}`,
     );
   }
-  if (former && opts.sessions === undefined) forgetSessions();
-  const sessions = former ? (opts.sessions === undefined ? snapshotOf([former]) : opts.sessions) : null;
+  if (former && !opts.dryRun && opts.sessions === undefined) forgetSessions();
+  const sessions = former ? (opts.sessions === undefined ? snapshotOf([former], opts.dryRun) : opts.sessions) : null;
   if (former) requireFreeReporter(former, sessions, liftHarness(host, former.harness), task);
   const routingHost: PromptobusHost = Object.create(host);
   const root = canonicalPath(host.workspaceRoot());

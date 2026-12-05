@@ -9,26 +9,30 @@ export function planningJournal(home, root, { pending = true, owner = participan
   const options = { home, policy: () => ({ allow: true }), recover: false };
   const engine = openEngine(options);
   engine.createTask({ id: root, title: 'Planning fixture', owner });
-  if (pending) {
-    const interrupted = openEngine({
-      ...options,
-      faults(step) {
-        if (step === 'task-link') throw new Error('injected task-link interruption');
-      },
-    });
-    assert.throws(
-      () =>
-        interrupted.createTask({
-          id: 'planning-child-t20261001-000003',
-          title: 'Interrupted child',
-          parent: root,
-          owner: participantRecord('orchestrator', { owner: 'child-owner' }),
-          teamlead: participantRecord('teamlead:child', { sessionId: 'child-owner' }),
-        }),
-      /injected task-link interruption/,
-    );
-  }
+  if (pending) interruptPlanningLink(home, root);
   return engine;
+}
+
+export function interruptPlanningLink(home, root) {
+  const interrupted = openEngine({
+    home,
+    policy: () => ({ allow: true }),
+    recover: false,
+    faults(step) {
+      if (step === 'task-link') throw new Error('injected task-link interruption');
+    },
+  });
+  assert.throws(
+    () =>
+      interrupted.createTask({
+        id: 'planning-child-t20261001-000003',
+        title: 'Interrupted child',
+        parent: root,
+        owner: participantRecord('orchestrator', { owner: 'child-owner' }),
+        teamlead: participantRecord('teamlead:child', { sessionId: 'child-owner' }),
+      }),
+    /injected task-link interruption/,
+  );
 }
 
 export function planningTreeHash(root) {

@@ -1343,6 +1343,7 @@ export const claudeDriver = {
   spawn,
   saidLiftoff: sayLiftoff,
   inspect,
+  inspectPreview: (ref: string) => inspect(ref, readBgSessions({ cachedOnly: true }).list),
   forgetSessions: resetBgSessionsCache,
   stop,
   activate: (target: ActivationTarget, notification: Notification) =>

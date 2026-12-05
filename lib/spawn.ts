@@ -1328,7 +1328,7 @@ async function planTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promi
       `${address} and child task ${childTask} are bound to different sessions without a pending rebind; repair their journals before relifting`,
     );
   }
-  if (former && !pendingRebind && participantSession(former, opts.sessions) === 'alive') {
+  if (former && !pendingRebind && participantSession(former, opts.sessions, opts.dryRun) === 'alive') {
     throw new GateError(
       `${address} is already running in root task ${rootTask}; stop that session before relifting it`,
     );
@@ -1699,7 +1699,7 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
   if (participant) {
     // Test seam: the `participantSession` default fires exactly on undefined, and
     // `sessions: null` ("claude agents output was not parsed") arrives as-is.
-    if (participantSession(participant, opts.sessions) === 'alive') {
+    if (participantSession(participant, opts.sessions, opts.dryRun) === 'alive') {
       // The bus stop takes this ONE participant through its driver; `done` would close the task.
       const restart = driver.capabilities.stop
         ? host.busCommand(['stop', address, `--task ${taskId}`])

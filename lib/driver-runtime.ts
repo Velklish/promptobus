@@ -138,6 +138,7 @@ export interface LibDriver extends Omit<
   | 'shadowedUserServers'
 > {
   readonly availability?: RoutingAdapter;
+  inspectPreview?: Driver['inspect'];
   replaceMcpServers?(plan: LibLaunchPlan, servers: Record<string, LibMcpServer>): void;
   resumeState?(
     ref: string,

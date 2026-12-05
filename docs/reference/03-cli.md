@@ -89,9 +89,9 @@ putting tool names in the prompt alone does not expose them. A BB approver sends
 
 ## Launch previews
 
-Use `--dry-run` with `spawn`, `step`, `review`, `report`, `lead` or `lead --resume` to preview a launch. The preview reads the existing journal without recovering it. It leaves the checkout, launch files and grants untouched and does not start a participant. If a gate needs committed facts from a task with an unresolved fan-out, the preview reports that those facts are unavailable. A live operation retains normal recovery.
+Use `--dry-run` with `spawn`, `step`, `review`, `report`, `lead` or `lead --resume` to preview a launch. The preview reads the existing journal without recovering it. It leaves the checkout, launch files and grants untouched and does not start a participant. When a gate or reviewer checkpoint needs committed facts, the preview checks the message-order fence and quarantine. It refuses to use facts while the fence changes or the journal contains unresolved mail. A live operation retains normal recovery.
 
-When the Host reports an uncached requirement, the preview prints `preparation required` with its source and unresolved ref, then exits successfully. Library planners read cached model availability. A Host that implements [preview context planning](02-host.md#explicit-participant-context) also uses the cache for CLI launch previews. A missing file in a confirmed context still produces an error.
+When the Host reports an uncached requirement, the preview prints `preparation required` with its source and unresolved ref, then exits successfully. Launch previews use cached model availability and local session observations. An absent session observation remains unknown. A missing file in a confirmed context still produces an error.
 
 
 ## Lead
@@ -496,7 +496,7 @@ Reading the default costs the overlay files and no probe, so a `spawn` that rout
 
 `--harness`, `--model` and `--effort` remain constraints, not wishes: a named value is never replaced. A `--model` no tuple names is the one exception to routing a lift, not to that rule: the lift runs that id unrouted ([An explicit model the catalog does not rate](#an-explicit-model-the-catalog-does-not-rate)). If the named combination is unavailable or exhausted, the command ends with diagnostics. A tuple whose binding window is nearly spent is not refused when `--harness` or `--model` names it: it is scored, and the decision carries `window-nearly-spent-named` — the person named it, the person spends it.
 
-`--dry-run` on `spawn` and `review` prints the decision as part of the plan and reads the cache and nothing else: no probe, no binary started, no network, and no write. On the standalone route, `--refresh --dry-run` explicitly requests probes without writing a cache entry or task state. Hosts that implement context planning use the cache even when `--refresh` is present. A snapshot that is stale or absent is reported in the decision — `stale_cache` on the harness, plus a `snapshot-stale` warning — never silently taken as fact; a cache that was never written carries the epoch as its `checkedAt`, so "never checked" and "expired" read apart. A dry run is how a person asks a question; a question that starts three harness binaries and waits fifteen seconds is not one, so the flag that costs time is the one that says so.
+`--dry-run` prints the routing decision using the availability cache. Adding `--refresh` still uses the cache and starts no harness probe. A stale or absent snapshot appears as `stale_cache` with a `snapshot-stale` warning. A cache entry that was never written carries the epoch as its `checkedAt`.
 
 The CLI help summarizes the calibration evidence thresholds:
 
@@ -522,7 +522,7 @@ Eight codes, and ADR-005 named a ninth. `model_not_available` was retired before
 | `probe_timeout` | `unknown` | The adapter did not answer inside the 15 s preflight budget |
 | `probe_failed` | `unknown` | The adapter answered with an error that is not one of the above |
 | `quota_unknown` | `unknown` | Auth is fine and the remaining limit could not be established — the harness exposes no source for it, or the source it does expose could not be read this time |
-| `stale_cache` | `unknown` | The cache entry is absent or outlived its TTL and no probe ran — `--no-probe` or a routed dry run without `--refresh`. An expired entry retains its windows and their timestamps; one the cache never held carries the epoch — never checked. `source` stays `cache` for both |
+| `stale_cache` | `unknown` | The cache entry is absent or outlived its TTL and no probe ran — `--no-probe` or a routed dry run. An expired entry retains its windows and their timestamps; one the cache never held carries the epoch — never checked. `source` stays `cache` for both |
 | `manual_exhaustion` | `exhausted` | A limit the machine observed and no reset time is known for. `markExhausted` writes it when a lift was refused on a spent limit and the harness named no reset; nothing else writes it, and no person marks a harness in v1. The code says who may clear it — only `--clear-exhausted` — not who wrote it |
 
 ### Exclusion, adjustment and warning codes
@@ -644,7 +644,7 @@ What is asked, and what is taken from the cache:
 | plain | harnesses with no live entry | every live entry |
 | `--refresh` | everything except a reset-less exhaustion | a reset-less exhaustion, which no probe can lift |
 | `--dry-run` | nothing | every live entry; the rest is `unknown` / `stale_cache` |
-| `--refresh --dry-run` | as `--refresh` | as `--refresh` — and nothing is written |
+| `--refresh --dry-run` | none | cache or unknown availability |
 
 A routed lift also re-probes an exhaustion with a known future `resetAt`, even if the cache would otherwise hold it. A successful probe may reveal a plan upgrade before the reset. A failed probe leaves the held exhaustion in place; a reset-less exhaustion remains sticky until `--clear-exhausted`.
 

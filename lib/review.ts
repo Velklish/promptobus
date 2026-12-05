@@ -977,7 +977,7 @@ function planReviewImpl(
     })) as string;
   // Re-review goes to the participant only if its bg-session is alive: after a stop the message
   // would sit in the mailbox forever. Unknown — the diff goes to the former address.
-  const sessions = participant ? snapshotOf([participant]) : null;
+  const sessions = participant ? snapshotOf([participant], dryRun) : null;
   const observedSessionState = participant ? participantSession(participant, sessions) : null;
   const stop = was.openCodeReviewStop as
     | { launchId?: unknown; sessionId?: unknown; refusedBeforeAdmission?: unknown }
@@ -1419,7 +1419,7 @@ async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<Rev
     opts.contextDeclaration !== undefined ||
     (participant as ParticipantV1 | null)?.metadata?.participantContext;
   const preliminary = selectedMode ? planReviewImpl(host, { ...opts, contextPreflightOnly: true }) : null;
-  const state = participant ? participantSession(participant, snapshotOf([participant])) : null;
+  const state = participant ? participantSession(participant, undefined, opts.dryRun) : null;
   const reuse = !!participant && state !== 'dead' && !(participant.metadata?.pending && state !== 'alive');
   const instructions = readGateInstructions(host, opts.stepName, reuse ? participant.metadata?.gateInstructions : null);
   const routing = !wanted

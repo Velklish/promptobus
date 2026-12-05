@@ -1,4 +1,4 @@
-import { readTaskFacts } from '../dist/v1/engine.js';
+import { previewTaskFacts } from '../dist/v1/engine.js';
 import {
   existsSync,
   mkdirSync,
@@ -1888,9 +1888,13 @@ export function taskMessageHeaders(home: string, id: string, options: HeaderOpti
   return taskMessages(home, id).map((record) => messageHeader(record, options));
 }
 
-export function strictTaskFacts(home: string, id: string, options: HeaderOptions = {}) {
+function taskFacts(home: string, id: string) {
   const planning = planningStore(home);
-  const facts = gate(() => (planning ? readTaskFacts(planning.home, id, planning.version) : engine(home).facts(id)));
+  return gate(() => (planning ? previewTaskFacts(planning.home, id, planning.version) : engine(home).facts(id)));
+}
+
+export function strictTaskFacts(home: string, id: string, options: HeaderOptions = {}) {
+  const facts = taskFacts(home, id);
   return {
     task: facts.task,
     messages: facts.messages.map((record) =>
@@ -2279,10 +2283,12 @@ export function sendMessage(
 
 export function retainedReviewerCheckpoints(home: string, id: string, participant: ParticipantV1) {
   const read = () => {
-    const current = participantOf(readTask(home, id), addressOf(participant));
+    const planning = planningStore(home);
+    const facts = planning ? taskFacts(home, id) : undefined;
+    const current = participantOf(facts?.task ?? readTask(home, id), addressOf(participant));
     if (!current || !isDeepStrictEqual(current, participant))
       throw new GateError('reviewer checkpoint: participant changed during recovery');
-    return readReviewerCheckpoints(engine(home), id, current);
+    return readReviewerCheckpoints(engine(home), id, current, facts);
   };
   return planningStore(home) ? read() : withTaskLock(home, id, read);
 }

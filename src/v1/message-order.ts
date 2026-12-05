@@ -33,6 +33,19 @@ export function readMessageFence(home: string, reader: OwnedReader): { head: str
   // The head may be published before its intent. A held commit lock makes that fence unusable.
   return { head: state.kind === 'valid' ? state.head : null, busy: reader.hasDirectory(messageOrderLock(home)) };
 }
+export function readFencedMessages(home: string, task: string, reader: OwnedReader): MessageV1[] | null {
+  const before = readMessageFence(home, reader);
+  if (before.busy) return null;
+  const messages = strictCommittedMessages(home, task, reader);
+  const after = readMessageFence(home, reader);
+  if (after.busy || after.head !== before.head) return null;
+  if (messages.some((m) => !before.head || m.id > before.head))
+    return fail('schema-invalid', 'selected journal is incomplete: canonical mail exceeds the message-order head', {
+      task,
+    });
+  return messages;
+}
+
 function refusal(note: string): never {
   return fail('schema-invalid', `message order: ${note}; stop other writers and run message-order rebuild`, {});
 }

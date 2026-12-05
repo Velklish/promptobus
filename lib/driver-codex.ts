@@ -1593,8 +1593,7 @@ function pendingRequestReason(pending: CodexPendingRequest | null | undefined) {
   return `waiting on ${method}${server}${since}`;
 }
 
-function inspect(ref: string): SessionView {
-  const record = readSession(ref);
+function inspect(ref: string, record = readSession(ref)): SessionView {
   if (!record) {
     return {
       state: 'gone',
@@ -2554,6 +2553,10 @@ export const codexDriver = {
   spawn,
   saidLiftoff,
   inspect,
+  inspectPreview: (ref: string) => {
+    const record = readSession(ref);
+    return record ? inspect(ref, record) : null;
+  },
   stop,
   stopSelf: (ref: string) => stop(ref, { deferSelf: true }),
   activate,

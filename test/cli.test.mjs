@@ -13,7 +13,9 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { Writable } from 'node:stream';
@@ -27,6 +29,12 @@ import { capture, expectFail } from './console.mjs';
 import { createStandaloneHost } from '../dist/host-index.js';
 import { planningJournal, planningTreeHash } from './planning-journal.mjs';
 import { sourceFile, sourceFilesUnder } from './source-files.mjs';
+
+import { planApprover } from '../lib/approver.js';
+import { participantRecord } from '../lib/store.js';
+import { stubCommand, writeHostConfig } from './sandbox.mjs';
+import { brokenMessagesDir, intentFile, intentsDir, messagesDir } from '../dist/v1/layout.js';
+import { commitIntent, newMessage } from '../dist/v1/messages.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const LIB = path.join(here, '..', 'lib');
@@ -230,6 +238,179 @@ for (const pending of [true, false]) {
       }
     });
   }
+}
+
+function launchPreviewFixture(t, tools = ['claude']) {
+  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'promptobus-test-launch-preview-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const home = path.join(root, '.promptobus');
+  const repo = path.join(root, 'repo');
+  const brief = path.join(root, 'brief.md');
+  mkdirSync(repo);
+  writeHostConfig(root, { tools });
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  git('init', '-b', 'main');
+  const file = path.join(repo, 'fixture.txt');
+  writeFileSync(file, 'fixture\n');
+  git('add', 'fixture.txt');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'fixture');
+  writeFileSync(file, 'edited fixture\n');
+  writeFileSync(brief, '# Preview fixture\n');
+  const engine = planningJournal(home, planTask, { pending: false });
+  return { root, home, repo, brief, engine };
+}
+
+for (const command of ['spawn', 'review']) {
+  test(`${command} preview does not start a harness when local observations are absent`, (t) => {
+    const { root, repo, brief, engine } = launchPreviewFixture(t);
+    const bin = path.join(root, 'bin');
+    const marker = path.join(root, 'harness-started');
+    stubCommand(
+      bin,
+      'claude',
+      `
+      import { writeFileSync } from 'node:fs';
+      writeFileSync(${JSON.stringify(marker)}, process.argv.slice(2).join(' '));
+      console.log('[]');`,
+    );
+    if (command === 'review')
+      engine.addParticipant(
+        planTask,
+        participantRecord('reviewer:repo', {
+          harness: 'claude',
+          sessionRef: 'unobserved-reviewer',
+          sessionId: 'reviewer-id',
+        }),
+      );
+    const args =
+      command === 'review'
+        ? ['review', repo, '--task', planTask, '--base', 'HEAD', '--harness', 'claude']
+        : ['spawn', '--repo', 'repo', '--task', planTask, '--brief', brief, '--refresh', '--strategy', 'balanced'];
+    const before = planningTreeHash(root);
+    const cli = spawnSync(process.execPath, [path.join(here, '..', 'bin', 'promptobus.js'), ...args, '--dry-run'], {
+      cwd: root,
+      env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH },
+      encoding: 'utf8',
+    });
+    const output = cli.stdout + cli.stderr;
+    assert.equal(fs.existsSync(marker), false, 'preview started the Claude fixture');
+    assert.equal(cli.status, 0, output);
+    assert.match(output, command === 'review' ? /session liveness is not confirmed/ : /stale_cache|snapshot-stale/);
+    assert.equal(planningTreeHash(root), before);
+  });
+}
+
+test('library review preview reuses cached Claude observations without a second harness start', (t) => {
+  const { root, repo, home, engine } = launchPreviewFixture(t);
+  const marker = path.join(root, 'registry-reads');
+  const bin = path.join(root, 'bin');
+  stubCommand(
+    bin,
+    'claude',
+    `
+    import { appendFileSync } from 'node:fs';
+    appendFileSync(${JSON.stringify(marker)}, 'read');
+    console.log('[]');`,
+  );
+  engine.addParticipant(
+    planTask,
+    participantRecord('reviewer:repo', {
+      harness: 'claude',
+      sessionRef: 'reviewer-absent-from-observed-list',
+      sessionId: 'reviewer-id',
+    }),
+  );
+  const cli = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `
+    import assert from 'node:assert/strict';
+    import { readFileSync } from 'node:fs';
+    import { createStandaloneHost } from './dist/host-index.js';
+    import { bindHarnessBins } from './lib/harness-home.js';
+    import { readBgSessions } from './lib/liftoff.js';
+    import { planReview } from './lib/review.js';
+    const host = createStandaloneHost({ cwd: ${JSON.stringify(root)}, home: ${JSON.stringify(home)} });
+    bindHarnessBins(host);
+    assert.deepEqual(readBgSessions().list, []);
+    const plan = planReview(host, {
+      target: ${JSON.stringify(repo)}, task: ${JSON.stringify(planTask)}, base: 'HEAD', harness: 'claude',
+    });
+    assert.equal(plan.sessionState, 'dead');
+    assert.equal(readFileSync(${JSON.stringify(marker)}, 'utf8'), 'read');
+  `,
+    ],
+    {
+      cwd: path.join(here, '..'),
+      env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH },
+      encoding: 'utf8',
+    },
+  );
+  assert.equal(cli.status, 0, cli.stderr);
+});
+
+for (const race of ['message-order head changed', 'intent moved to quarantine']) {
+  test(`approver preview refuses when ${race} during facts read`, (t) => {
+    const { root, repo, home, engine } = launchPreviewFixture(t);
+    const worker = participantRecord('worker:repo');
+    engine.addParticipant(planTask, worker);
+    const send = () =>
+      engine.sendSync(planTask, { from: 'orchestrator', to: [worker.id], type: 'task', body: 'fixture' });
+    send();
+    const host = createStandaloneHost({ cwd: root, home, config: { tools: ['claude'] } });
+    const quarantine = race === 'intent moved to quarantine';
+    let afterWriter;
+    let pending;
+    if (quarantine) {
+      const now = new Date();
+      pending = commitIntent(
+        home,
+        planTask,
+        newMessage(planTask, 'orchestrator', [worker.id], 'task', 'pending', null, now),
+        now,
+      );
+      mkdirSync(brokenMessagesDir(home, planTask), { recursive: true });
+    }
+    const target = quarantine ? intentsDir(home, planTask) : messagesDir(home, planTask);
+    const change = (dir) => {
+      if (dir !== target || afterWriter !== undefined) return;
+      afterWriter = '';
+      if (quarantine) {
+        fs.renameSync(
+          intentFile(home, planTask, pending.id),
+          path.join(brokenMessagesDir(home, planTask), pending.id + '.json'),
+        );
+      } else {
+        send();
+      }
+      afterWriter = planningTreeHash(root);
+    };
+    const readdir = fs.readdirSync;
+    const opendir = fs.opendirSync;
+    fs.readdirSync = (dir, ...args) => {
+      change(dir);
+      return readdir(dir, ...args);
+    };
+    fs.opendirSync = (dir, ...args) => {
+      change(dir);
+      return opendir(dir, ...args);
+    };
+    syncBuiltinESMExports();
+    try {
+      assert.throws(
+        () => planApprover(host, { target: repo, task: planTask }),
+        quarantine ? /unresolved broken message/ : /message order.*(?:busy|changed)/,
+      );
+    } finally {
+      fs.readdirSync = readdir;
+      fs.opendirSync = opendir;
+      syncBuiltinESMExports();
+    }
+    assert.ok(afterWriter, 'fixture writer reached the facts read');
+    assert.equal(planningTreeHash(root), afterWriter, 'preview wrote beyond the fixture writer');
+  });
 }
 
 /**

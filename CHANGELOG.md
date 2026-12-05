@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Read task journals without recovery during launch previews, including `lead --resume`. Review previews leave the Git index untouched.
+- Read task journals without recovery during launch previews, including `lead --resume`. Review previews leave the Git index untouched. Preview checkpoint reads share the message-order fence and quarantine checks. Launch previews use local session and availability data, including with `--refresh`.
 
 ### Added
 

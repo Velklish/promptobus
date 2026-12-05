@@ -1,4 +1,12 @@
-import { rebuildMessageOrder, strictCommittedMessages, validOrderId, withMessageCommit } from './message-order.js';
+import { isDeepStrictEqual } from 'node:util';
+import { ownedReader } from '../fs/owned-reader.js';
+import {
+  readFencedMessages,
+  rebuildMessageOrder,
+  strictCommittedMessages,
+  validOrderId,
+  withMessageCommit,
+} from './message-order.js';
 // The engine: the door every protocol write goes through.
 // [reference/04-protocol.md#the-engine-the-door-every-protocol-write-goes-through](../../docs/reference/04-protocol.md#the-engine-the-door-every-protocol-write-goes-through)
 import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
@@ -242,13 +250,28 @@ export interface Engine {
   prune(task: string): PruneResult;
 }
 
-export function readTaskFacts(home: string, task: string, cli: string | null, faults = NO_FAULT) {
-  const meta = readTask(home, task, cli, faults);
+function requireAssignmentBoundaries(meta: TaskV1, task: string) {
   for (const participant of meta.participants) {
     const boundary = participant.metadata.assignmentAfterId;
     if (boundary !== undefined && boundary !== null && !validOrderId(boundary))
       fail('schema-invalid', 'Canonical assignment boundary requires explicit repair', { task });
   }
+}
+
+export function previewTaskFacts(home: string, task: string, cli: string) {
+  const reader = ownedReader(home);
+  const read = () => readTask(reader.root, task, cli, NO_FAULT, reader.text);
+  const meta = read();
+  requireAssignmentBoundaries(meta, task);
+  const messages = readFencedMessages(reader.root, task, reader);
+  if (!messages) fail('schema-invalid', 'message order is busy or changed during preview; retry', { task });
+  if (!isDeepStrictEqual(meta, read())) fail('schema-invalid', 'task journal changed during preview; retry', { task });
+  return { task: meta, messages };
+}
+
+function readTaskFacts(home: string, task: string, cli: string | null, faults = NO_FAULT) {
+  const meta = readTask(home, task, cli, faults);
+  requireAssignmentBoundaries(meta, task);
   try {
     return { task: meta, messages: strictCommittedMessages(home, task) };
   } catch (error) {

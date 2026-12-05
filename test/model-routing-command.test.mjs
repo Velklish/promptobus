@@ -15,10 +15,7 @@
 //    both before any write to disk" — and the check is a byte comparison of the
 //    whole store directory before and after, not a spot check of one file: a
 //    write that moved to a neighbouring file would pass a spot check.
-// 2. **A dry run writes nothing, and `--refresh` still writes nothing.** The
-//    probe counter says the second half of that is real — a `--refresh --dry-run`
-//    that quietly skipped the probe would also write nothing, and would pass a
-//    check that only looked at the disk.
+// 2. **A dry run uses the cache.** An explicit refresh neither probes nor writes during a preview.
 // 3. **Constraints are validated before the resolver is asked.** `resolve`
 //    cannot tell "a harness this workspace never declared" from "nothing
 //    survived": both are `chosen: null`. The order is checked by the probe
@@ -1119,14 +1116,13 @@ test('a routed lift re-probes held timed exhaustion before its reset', async () 
   assert.equal(readSnapshot(HOST).harnesses.claude.state, 'available');
 });
 
-test('--refresh --dry-run probes and still writes nothing', async () => {
-  seedCache(HEALTHY());
+test('--refresh --dry-run uses only local routing data', async () => {
+  rmSync(CACHE, { force: true });
   const task = freshTask('refresh-t20260905-090004');
   const before = treeOf(HOME);
-  const cache = cacheBytes();
   const probes = counter();
 
-  await captureSplit(() =>
+  const said = await captureSplit(() =>
     spawnRaw(
       WS,
       routedOpts({
@@ -1139,11 +1135,10 @@ test('--refresh --dry-run probes and still writes nothing', async () => {
     ),
   );
 
-  // Both halves, and each is what the other cannot say: a run that skipped the
-  // probe would also write nothing, and a run that wrote would also have probed.
-  assert.equal(probes.probes, 3, 'every declared harness is asked under --refresh');
+  assert.equal(probes.probes, 0, 'launch preview attempted a harness probe');
+  assert.match(said.out + said.err, /stale_cache|snapshot-stale/);
   assert.deepEqual(treeOf(HOME), before, '--refresh --dry-run must write no task state');
-  assert.equal(cacheBytes(), cache, '--refresh --dry-run must not write a cache entry');
+  assert.equal(existsSync(CACHE), false, 'cold cache must remain absent');
 });
 
 // --- the snapshot the decision is aged from -----------------------------------

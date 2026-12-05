@@ -318,7 +318,7 @@ function approverRepoMatches(participant: ParticipantV1 | null | undefined, repo
 
 function validateApproverPreconditions(
   host: PromptobusHost,
-  { target, task, harness, stepName = APPROVER }: ApproverOptions,
+  { target, task, harness, dryRun, stepName = APPROVER }: ApproverOptions,
 ) {
   const stepKind = roleEntry(registryOf(host), stepName)?.kind;
   if (stepKind !== WRITES_MAIN_TREE)
@@ -366,7 +366,7 @@ function validateApproverPreconditions(
     );
   }
   if (participant && harness && harness !== participant.harness) {
-    const seen = participantSession(participant);
+    const seen = participantSession(participant, undefined, dryRun);
     const named = seen === 'alive' ? 'alive' : seen === 'dead' ? 'gone' : 'unknown';
     throw new GateError(
       `${address} in task ${task} was started by harness ${participant.harness}, and --harness asks for ` +
@@ -506,7 +506,7 @@ function planApproverImpl(
   const ownerStep = pipelineOf(host)[0];
   const lifter = liftHarness(host, harness);
   const root = realpathSync(host.workspaceRoot());
-  const pre = validateApproverPreconditions(host, { target, task, harness, stepName });
+  const pre = validateApproverPreconditions(host, { target, task, harness, dryRun, stepName });
   const { home, taskMeta, repoDir, clone, slug, address, reviewAddr, participant: existing } = pre;
   const brief = briefFile !== undefined ? readBrief(briefFile) : null;
   const nsPath = clone.nsPath;
@@ -551,7 +551,7 @@ function planApproverImpl(
   if (defaultRefs(cloneRoot, base)[0] !== base) {
     throw new GateError(`the approver needs the clone's local ${base} branch before it can create a worktree`);
   }
-  const sessionState = participant ? participantSession(participant) : null;
+  const sessionState = participant ? participantSession(participant, undefined, dryRun) : null;
   const unlaunched = !!was.pending && sessionState !== 'alive';
   const reuse = !!participant && approverRepoMatches(participant, repoDir) && sessionState !== 'dead' && !unlaunched;
   const instructions =
@@ -793,7 +793,7 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
     participant,
   });
   assertNativeContextDriver(preparedContext, participant ? driverOf(participant) : liftHarness(host, opts.harness));
-  const state = participant ? participantSession(participant) : null;
+  const state = participant ? participantSession(participant, undefined, opts.dryRun) : null;
   const reuse =
     !!participant &&
     approverRepoMatches(participant, pre.repoDir) &&

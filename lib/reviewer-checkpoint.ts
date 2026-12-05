@@ -129,12 +129,17 @@ function checkpointReferences(participant: ParticipantV1): Reference[] {
   if (!Array.isArray(refs) || !refs.every(reference)) refuse('invalid checkpoint references');
   return refs;
 }
-export function readReviewerCheckpoints(engine: Engine, task: string, participant: ParticipantV1) {
+export function readReviewerCheckpoints(
+  engine: Engine,
+  task: string,
+  participant: ParticipantV1,
+  facts?: ReturnType<Engine['facts']>,
+) {
   const stored = checkpointReferences(participant);
   const refs = new Map(stored.map((ref) => [ref.messageId, ref]));
-  const messages = engine
-    .facts(task)
-    .messages.filter((m) => m.sender === participant.id && m.type === 'artifact' && m.body.startsWith(CHECKPOINT_MARK));
+  const messages = (facts ?? engine.facts(task)).messages.filter(
+    (m) => m.sender === participant.id && m.type === 'artifact' && m.body.startsWith(CHECKPOINT_MARK),
+  );
   if (refs.size !== stored.length || messages.length !== refs.size)
     refuse('incomplete or duplicate checkpoint references');
   return messages
