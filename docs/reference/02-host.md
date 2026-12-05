@@ -1069,10 +1069,11 @@ its core package; command modules use the collection-local core dependency.
 Both packages declare minimums: BB `>=0.50.1`, SDK `>=0.6.157`, Node `>=26`.
 `bb promptobus doctor` checks both running versions and tracking source tags.
 It reports `disposable-install-source` for the exact path segments
-`.claude/worktrees` and `.promptobus-worktrees` in `source.requested`, or in
-`plugin.rootDir` when BB has no source record. Both POSIX and Windows separators
-are supported. BB-managed worktrees use the absolute `environmentPath` in the
-participant binding.
+`.claude/worktrees` and `.promptobus-worktrees` in local installation paths,
+including local Git sources. If `getSource` returns HTTP 404 with `unknown plugin`
+for a listed plugin, `doctor` checks its `rootDir`. Other source lookup failures
+surface as command errors. Local paths support POSIX and Windows separators.
+BB-managed worktrees use the absolute `environmentPath` in the participant binding.
 Each source's declared SDK range must admit the exact SDK dependency recorded
 in the adapter's build identity. `doctor` requires the panel app bundle, but
 not an adapter app bundle. The app bundle's SDK identifies the BB builder

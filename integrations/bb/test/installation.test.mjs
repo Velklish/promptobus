@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createFakePluginHost } from '@get-bb/plugin-sdk/testing';
 import { inspectInstallation } from '../.test-build/installation.js';
+import plugin from '../.test-build/server.js';
 
 const SDK = '0.6.157';
 
@@ -162,3 +164,83 @@ for (const [platform, root] of [
     });
   }
 }
+
+test('doctor admits tracked remote Git sources with either worktree name in the URL', () => {
+  const f = fixture();
+  for (const worktree of ['.claude/worktrees', '.promptobus-worktrees']) {
+    f.sources.promptobus.requested = `git:https://example.org/repos/${worktree}/collection.git@^0.2.0`;
+    f.plugins[0].rootDir = `/projects/example/${worktree}/cache/plugin`;
+    const report = inspectInstallation(f.plugins, f.sources, f.identity);
+    assert.deepEqual(report.components[0].issues, []);
+    assert.equal(report.status, 'complete');
+  }
+});
+
+test('doctor classifies the repository path of a local tracked Git source', () => {
+  const f = fixture();
+  for (const requested of [
+    'git:/projects/example/.promptobus-worktrees/local.git@^0.2.0',
+    'git:C:\\projects\\example\\.claude\\worktrees\\local.git@^0.2.0',
+  ]) {
+    f.sources.promptobus.requested = requested;
+    const report = inspectInstallation(f.plugins, f.sources, f.identity);
+    assert.deepEqual(report.components[0].issues, ['disposable-install-source']);
+  }
+});
+
+function doctorWithSourceError(t, checkout, error) {
+  const f = fixture();
+  f.plugins[0].rootDir = checkout;
+  const host = createFakePluginHost({
+    pluginId: 'promptobus',
+    sdk: {
+      plugins: {
+        list: async () => ({ plugins: f.plugins }),
+        getSource: async ({ pluginId }) => {
+          if (pluginId === 'promptobus') throw error;
+          return f.sources[pluginId];
+        },
+      },
+    },
+  });
+  t.after(() => host.harness.lifecycle.dispose());
+  plugin(host.bb);
+  return host.harness.behavior.runCli(['doctor']);
+}
+
+test('doctor falls back to rootDir when BB reports an unknown source registration', async (t) => {
+  const missing = Object.assign(new Error('HTTP 404: unknown plugin'), {
+    name: 'BbHttpError',
+    status: 404,
+    code: null,
+    body: { error: 'unknown plugin' },
+  });
+  for (const root of [
+    '/projects/example/.claude/worktrees/task/plugin',
+    '/projects/example/.promptobus-worktrees/task/plugin',
+  ]) {
+    const result = await doctorWithSourceError(t, root, missing);
+    assert.equal(result.exitCode, 1);
+    assert.equal(result.stderr, '');
+    const component = JSON.parse(result.stdout).components[0];
+    assert.equal(component.source, null);
+    assert(component.issues.includes('disposable-install-source'));
+  }
+});
+
+test('doctor surfaces other source lookup failures without falling back', async (t) => {
+  for (const [status, message] of [
+    [404, 'Not Found'],
+    [503, 'unknown plugin'],
+  ]) {
+    const error = Object.assign(new Error(`HTTP ${status}: ${message}`), {
+      name: 'BbHttpError',
+      status,
+      body: { error: message },
+    });
+    const result = await doctorWithSourceError(t, '/projects/example/.promptobus-worktrees/task/plugin', error);
+    assert.equal(result.exitCode, 1);
+    assert.equal(result.stdout, '');
+    assert.equal(result.stderr, `bb promptobus failed: HTTP ${status}: ${message}`);
+  }
+});

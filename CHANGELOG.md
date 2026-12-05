@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `bb promptobus doctor` detects disposable installation sources under both `.claude/worktrees` and `.promptobus-worktrees` by exact path segments on POSIX and Windows.
+- `bb promptobus doctor` detects local disposable installations under both `.claude/worktrees` and `.promptobus-worktrees` by exact path segments on POSIX and Windows. It uses the plugin root when BB reports a missing source registration.
 
 ## [0.36.1] — 2026-12-05
 

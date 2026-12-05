@@ -50,8 +50,8 @@ Install the versioned collection described in [BB plugin delivery](../../docs/gu
 
 `bb promptobus doctor` reports `disposable-install-source` for local installations
 from `.claude/worktrees` and `.promptobus-worktrees`, including in regular
-clones. It checks the requested source and falls back to the plugin root when
-BB has no source record.
+clones. It checks local paths and local Git sources. When BB reports that the
+source registration is missing, `doctor` checks the plugin root.
 The release server entry is checked against both BB's ESM build and its CommonJS path loader.
 
 ## Executing runtime identity

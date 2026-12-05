@@ -4,7 +4,19 @@ import type { BuildIdentity } from './build-identity.js';
 
 type Plugins = Awaited<ReturnType<BbPluginApi['sdk']['plugins']['list']>>['plugins'];
 type Source = Awaited<ReturnType<BbPluginApi['sdk']['plugins']['getSource']>>;
-export function inspectInstallation(plugins: Plugins, sources: Record<string, Source>, identity: BuildIdentity | null) {
+
+function localInstallPath(requested: string): string | null {
+  if (requested.startsWith('path:')) return requested.slice(5);
+  if (/^git:(?:\/|[A-Za-z]:[\\/])/.test(requested)) return requested.slice(4).replace(/@[^@]+$/, '');
+  if (/^(?:git:|https?:\/\/|npm:|builtin:)/i.test(requested)) return null;
+  return requested;
+}
+
+export function inspectInstallation(
+  plugins: Plugins,
+  sources: Record<string, Source | undefined>,
+  identity: BuildIdentity | null,
+) {
   const sdk = identity?.inputs.dependencies.find((dependency) => dependency.name === '@get-bb/plugin-sdk')?.version;
   const components = ['promptobus', 'promptobus-native-panel'].map((id) => {
     const plugin = plugins.find((plugin) => plugin.id === id),
@@ -18,8 +30,10 @@ export function inspectInstallation(plugins: Plugins, sources: Record<string, So
         issues.push('release-tracking-source-required');
       if (source && source.resolvedTag !== `bb/v${plugin.version}`) issues.push('release-tag-mismatch');
       const sourcePath = source?.requested ?? plugin.rootDir;
+      const localPath = source ? localInstallPath(source.requested) : plugin.rootDir;
       if (
-        /(?:^path:|^|[\\/])(?:\.claude[\\/]worktrees|\.promptobus-worktrees)(?:[\\/]|$)/.test(sourcePath) ||
+        (localPath !== null &&
+          /(?:^|[\\/])(?:\.claude[\\/]worktrees|\.promptobus-worktrees)(?:[\\/]|$)/.test(localPath)) ||
         /[\\/](?:sandbox|tmp|var[\\/]folders)[\\/]/.test(sourcePath)
       )
         issues.push('disposable-install-source');
