@@ -485,9 +485,31 @@ A host that embeds the bus renders its own install, diagnoses its workspace and 
 | `planHookInstall(host, root, harnesses, options?)` | A host with `nodePath`, `guardArgv`, `busHookRel` and `installManifestRel`; the project root; the harnesses to install for; optional `{ rootProfile }` from the approval below | `{ writes, owned, ownedSkills, unproven }`, below. |
 | `approveCodexRootProfile(host, { id, nativeStore }, env?)` | A full owner Host, a scoped profile ID and an absolute native account-session directory; `process.env` when omitted | A promise of `{ profile, root, home, busUrl, server, startHook, execPlanCommand }`, scoped to the canonical workspace, store and runtime. Approves private owner state and ensures the service. `server` contains an HTTP URL and headers-helper command; `startHook` is the ordered command; `execPlanCommand` is the owner-preflight command prefix. No bearer is returned. See [BB Codex root profiles](#bb-codex-root-profiles). |
 | `approveStandaloneRootProfile(host, { id, harness, nativeStore, executable }, env?)` | A full owner Host, scoped profile ID, `codex` or `claude`, absolute native store and direct native executable | An additive process-owned profile descriptor with `mode: 'standalone'`, `harness`, canonical scope, HTTP `server`, ordered `startHook` and `execPlanCommand`. It returns references without a bearer; see [standalone root profiles](#standalone-root-profiles). |
+| `inspectInstallRootOwnership(root)` | An absolute project root | An ownership snapshot or a refusal. |
+| `withInstallRootOwnership(request, prepare)` | Owner, mode, operation ID and a preparation callback | A promise of the transaction outcome or a refusal. See [install root ownership](#install-root-ownership). |
 | `inspectGitExclude(checkout, rules)` | An absolute checkout root and a list of rules | A promise of the inspected rule states or a refusal. |
 | `applyGitExclude(checkout, changes)` | An absolute checkout root and a batch of conditional rule changes | A promise of the resulting states or a refusal. See [shared Git exclude rules](#shared-git-exclude-rules). |
 | `routingDiagnosis(host, { now? })` | A full host; the clock, `Date.now()` when omitted | A promise of the routing report, below. |
+
+### Install root ownership
+
+Use `inspectInstallRootOwnership(root)` to read the canonical absolute path, its decimal-string `dev` and `ino`, and the version 1 marker in `.agents/promptobus-install-owner.json`. A valid unmarked directory returns `{ status: 'inspected', snapshot: { root, rootIdentity, marker: null } }`, including an older managed workspace. Inspection creates no files.
+
+Wrap the complete project transaction in `await withInstallRootOwnership(request, prepare)`. Pass the absolute root, owner (`workspace` or `standalone`), operation ID, and mode. The shared directory lock at `.agents/promptobus-install-owner.lock` covers preparation, asynchronous application and the final marker update.
+
+| Mode | Required state | Result before application |
+| --- | --- | --- |
+| `write` | Unmarked, or active for the caller | `pending` for the caller and operation ID |
+| `handoff` | Active for the caller; supply the other owner in `to` | `handoff` recording `from`, `to` and the operation ID |
+| `recover` | Unfinished; same original owner and operation ID | Preserves the unfinished marker |
+
+In `prepare(snapshot)`, verify all affected outputs and their provenance without writing. Return `{ status: 'refused', reason }` on conflict or `{ status: 'prepared', apply }` for a verified plan. The API publishes the unfinished marker before calling `apply()`. The writer returns one of these outcomes.
+
+- `{ status: 'committed', value }` makes the owner active. Handoff makes the recipient active. A complete uninstall can add `releaseOwnership: true` after verifying that its managed set is empty.
+- `{ status: 'rolled-back', restore: 'active' | 'absent', reason }` restores the state the writer proved from its operation records.
+- `{ status: 'unresolved', reason }`, a thrown apply error or a failed final marker update requires recovery by the original owner. Preserve the operation ID and the writer's evidence.
+
+A refusal reports `unsafe-root`, `legacy-workspace-root`, `owner-conflict`, `operation-conflict`, `busy` or `io-failed`. Only the standalone writer checks for legacy workspace signs. Each installer owns the Git exclude changes for its marker and lock. Use the shared exclude API on the registered checkout. Stop previous versions that could write through the lock before transferring ownership.
 
 ### Shared Git exclude rules
 

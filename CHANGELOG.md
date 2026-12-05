@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Standalone install and uninstall share physical root ownership with embedding workspaces. Hosts can inspect the owner, prepare a write, hand off a root, and recover interrupted operations through `promptobus/integration`.
+
 - Inspect, ensure, and remove owned Git exclude rules through `promptobus/integration`. Service worktrees use the same lock as embedding hosts across linked checkouts.
 
 ## [0.36.1] — 2026-12-05

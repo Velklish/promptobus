@@ -145,6 +145,10 @@ coverage/
 /lib/driver-runtime.js
 /lib/driver-runtime.d.ts
 
+/lib/install-ownership.js
+/lib/install-ownership.d.ts
+/lib/install-files.js
+/lib/install-files.d.ts
 /lib/install.js
 /lib/install.d.ts
 /lib/models.js

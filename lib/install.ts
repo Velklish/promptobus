@@ -3,6 +3,8 @@
 
 import {
   accessSync,
+  chmodSync,
+  lstatSync,
   constants,
   existsSync,
   mkdirSync,
@@ -14,9 +16,20 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  standaloneOperation,
+  retryEvidence,
+  physicalFile,
+  installEvidence,
+  verifyInstallEvidence,
+} from './install-files.js';
+import { OWNER_MARKER, OWNER_LOCK, inspectStandaloneRoot, withInstallRootOwnership } from './install-ownership.js';
+import { inspectGitExclude, applyGitExclude } from './git-exclude.js';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { info, ok, warn } from './util.js';
 import { hostOf } from './host.js';
@@ -87,6 +100,8 @@ interface HookContext {
   runnerRoot: string;
   runnerRel: string;
   label: string;
+  standalone?: boolean;
+  retry?: boolean;
 }
 interface HookSpec {
   rel: string;
@@ -213,20 +228,26 @@ export function parseHarnessList(raw: unknown) {
   return INSTALL_HARNESSES.filter((name) => parts.includes(name));
 }
 
-export function resolveProjectRoot(host: Pick<PromptobusHost, 'workspaceRoot'>, cwd?: string) {
-  const start = path.resolve(cwd ?? host.workspaceRoot());
-  const found = findHostRoot(start);
-  if (found) return found;
-  const git = spawnSync('git', ['-C', start, 'rev-parse', '--show-toplevel'], {
-    encoding: 'utf8',
-    timeout: 15_000,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  if (git.status === 0) {
-    const top = String(git.stdout ?? '').trim();
-    if (top) return top;
+function gitCheckout(start: string): string | null {
+  for (let dir = start; ; dir = path.dirname(dir)) {
+    if (lstatSync(path.join(dir, '.git'), { throwIfNoEntry: false })) {
+      const env = { ...process.env };
+      for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE']) delete env[key];
+      const git = spawnSync('git', ['-C', dir, 'rev-parse', '--show-toplevel'], {
+        env,
+        encoding: 'utf8',
+        timeout: 15000,
+      });
+      if (git.status !== 0 || realpathSync(git.stdout.trimEnd()) !== realpathSync(dir))
+        throw new GateError('Cannot confirm Git checkout ' + dir);
+      return realpathSync(dir);
+    }
+    if (path.dirname(dir) === dir) return null;
   }
-  return path.resolve(host.workspaceRoot());
+}
+export function resolveProjectRoot(host: Pick<PromptobusHost, 'workspaceRoot'>, cwd?: string) {
+  const start = realpathSync(cwd ?? host.workspaceRoot());
+  return findHostRoot(start) ?? gitCheckout(start) ?? realpathSync(host.workspaceRoot());
 }
 
 function readJsonObject(
@@ -344,7 +365,28 @@ function isLegacyFeedback(group: unknown, ctx: HookContext) {
 
 function isOwnedGroup(event: string, group: unknown, ctx: HookContext & { oursIds: Set<string> }) {
   const id = hookGroupId(event, group, ctx.style);
-  if (ctx.prevIds.has(id) || ctx.oursIds.has(id)) return true;
+  if (ctx.standalone && ctx.guardEvents.includes(event)) {
+    const command = groupCommand(group, ctx.style);
+    if (
+      ctx.style === 'nested' &&
+      isPlainObject(group) &&
+      Array.isArray(group.hooks) &&
+      group.hooks.slice(1).some((h) => isPlainObject(h) && isGuardCommand(h.command))
+    )
+      throw new GateError('Unconfirmed guard ownership in ' + ctx.label);
+    if (ctx.prevIds.has(id) || command === ctx.guardCommand || isGuardCommand(command)) {
+      const rendered = ctx.style === 'flat' ? { command } : nestedGroup(command);
+      if (
+        !(ctx.prevIds.has(id) || (ctx.retry && command === ctx.guardCommand)) ||
+        !isGuardCommand(command) ||
+        !isDeepStrictEqual(group, rendered)
+      )
+        throw new GateError('Unconfirmed guard ownership in ' + ctx.label);
+      return true;
+    }
+    return false;
+  }
+  if (!ctx.standalone && (ctx.prevIds.has(id) || ctx.oursIds.has(id))) return true;
   const cmd = groupCommand(group, ctx.style);
   if (!cmd) return false;
   // Resolve only the trusted root alias; the legacy runner's owned suffix stays exact.
@@ -566,32 +608,17 @@ function assertNotHomeWrites(writes: readonly PlannedWrite[], env: NodeJS.Proces
   }
 }
 
-function applyWrites(writes: readonly PlannedWrite[]) {
-  const staged: { tmp: string; abs: string }[] = [];
-  try {
-    for (const write of writes) {
-      mkdirSync(path.dirname(write.abs), { recursive: true });
-      const tmp = path.join(
-        path.dirname(write.abs),
-        `.tmp-${path.basename(write.abs)}-${process.pid}-${staged.length}`,
-      );
-      if (write.buffer) {
-        writeFileSync(tmp, write.buffer);
-      } else {
-        writeFileSync(tmp, write.text!);
-      }
-      staged.push({ tmp, abs: write.abs });
-    }
-    for (const item of staged) renameSync(item.tmp, item.abs);
-  } catch (e) {
-    for (const item of staged) {
-      try {
-        rmSync(item.tmp, { force: true, recursive: true });
-      } catch {
-        /* leftover tmp */
-      }
-    }
-    throw e;
+function applyWrites(root: string, writes: readonly PlannedWrite[]) {
+  for (const write of writes) {
+    const mode = physicalFile(root, write.rel)?.mode;
+    mkdirSync(path.dirname(write.abs), { recursive: true });
+    const tmp = path.join(root, OWNER_LOCK, randomUUID());
+    writeFileSync(tmp, write.buffer ?? write.text!, {
+      flag: 'wx',
+      mode: mode === undefined ? undefined : mode & 0o7777,
+    });
+    if (mode !== undefined) chmodSync(tmp, mode & 0o7777);
+    renameSync(tmp, write.abs);
   }
 }
 
@@ -642,7 +669,19 @@ export function planHookInstall(
     dryRun = false,
     skillsDir = PACKAGE_SKILLS_DIR,
     rootProfile,
-  }: { check?: boolean; dryRun?: boolean; skillsDir?: string } & InstallPlanOptions = {},
+    standalone = false,
+    preview = false,
+    adopting = false,
+    retry = false,
+  }: {
+    preview?: boolean;
+    standalone?: boolean;
+    adopting?: boolean;
+    retry?: boolean;
+    check?: boolean;
+    dryRun?: boolean;
+    skillsDir?: string;
+  } & InstallPlanOptions = {},
 ) {
   const rootHarness = rootProfile && 'harness' in rootProfile ? rootProfile.harness : 'codex';
   if (
@@ -660,13 +699,52 @@ export function planHookInstall(
   const runnerRel = host.busHookRel();
   const runnerAbs = path.join(root, runnerRel);
   const guardCmd = guardHookCommand(hookHost, null, platform);
+  if (standalone) {
+    for (const rel of [runnerRel, host.installManifestRel(), ...INSTALL_HARNESSES.map((n) => SPECS[n].rel)])
+      physicalFile(root, rel);
+  }
   const prev = readOwned(root, host);
+  if (
+    standalone &&
+    !prev.missing &&
+    (prev.doc.kind !== MANIFEST_KIND ||
+      prev.doc.version !== 1 ||
+      !isPlainObject(prev.doc.owned) ||
+      !isPlainObject(prev.doc.ownedSkills) ||
+      !Array.isArray(prev.doc.harnesses))
+  )
+    throw new GateError('Unconfirmed install manifest');
+  if (standalone && !prev.missing) {
+    const recorded = savedHarnesses(prev.doc);
+    if (
+      !recorded ||
+      (adopting &&
+        !isDeepStrictEqual(
+          recorded,
+          savedHarnesses(readJsonObject(path.join(root, HOST_CONFIG), HOST_CONFIG).doc) ?? [],
+        ))
+    )
+      throw new GateError('Install manifest disagrees with ' + HOST_CONFIG);
+    for (const field of ['owned', 'ownedSkills']) {
+      const records = prev.doc[field] as Record<string, unknown>;
+      for (const name of INSTALL_HARNESSES) {
+        const ids = records[name];
+        if (
+          !Array.isArray(ids) ||
+          !ids.every((id) => typeof id === 'string') ||
+          new Set(ids).size !== ids.length ||
+          (!recorded.includes(name) && ids.length)
+        )
+          throw new GateError('Invalid install manifest ' + field);
+      }
+    }
+  }
   const writes: PlannedWrite[] = [];
   const owned = {} as Record<InstallHarness, string[]>;
   const ownedSkills = {} as Record<InstallHarness, string[]>;
   const pSkills = wanted.length ? packageSkills(skillsDir) : [];
 
-  // Nothing writes the runner any more; an install that finds one deletes it.
+  let confirmedRunner = false;
   if (existsSync(runnerAbs)) writes.push({ rel: runnerRel, abs: runnerAbs, text: null, remove: true });
 
   for (const name of INSTALL_HARNESSES) {
@@ -682,7 +760,7 @@ export function planHookInstall(
       if (selected && name === rootHarness && rootProfile) {
         ourEvents[GUARD_START_EVENT] = [nestedGroup(rootProfile.startHook.command)];
       }
-      const merged = mergeHookEvents(existing.doc.hooks, ourEvents, {
+      const ctx: HookContext = {
         style: spec.style,
         prevIds,
         busEvent: spec.busEvent,
@@ -692,7 +770,12 @@ export function planHookInstall(
         runnerRoot: root,
         runnerRel,
         label: spec.rel,
-      });
+        standalone: standalone && !preview,
+        retry,
+      };
+      const merged = mergeHookEvents(existing.doc.hooks, ourEvents, ctx);
+      const oldBus = isPlainObject(existing.doc.hooks) ? existing.doc.hooks[spec.busEvent] : null;
+      if (Array.isArray(oldBus) && oldBus.some((group) => isLegacyFeedback(group, ctx))) confirmedRunner = true;
       const { hooks } = merged;
       if (name === 'cursor') {
         assertCursorHookEvents(hooks);
@@ -704,6 +787,57 @@ export function planHookInstall(
       }
     }
 
+    if (standalone) {
+      if (prevIds.size) {
+        const ids = Object.entries((existing.doc.hooks ?? {}) as HookEvents).flatMap(([event, groups]) =>
+          groups.map((g) => hookGroupId(event, g, spec.style)),
+        );
+        if (
+          [...prevIds].some((id) => {
+            const count = ids.filter((found) => found === id).length;
+            return count > 1 || (adopting && count === 0);
+          })
+        )
+          throw new GateError('Install manifest disagrees with ' + spec.rel);
+      }
+      if (!selected) {
+        const skillDir = path.join(root, spec.skillsRel);
+        const entry = lstatSync(skillDir, { throwIfNoEntry: false });
+        if (entry) {
+          if (!entry.isDirectory() || realpathSync(skillDir) !== skillDir)
+            throw new GateError('Expected a physical skills directory at ' + spec.skillsRel);
+          for (const d of readdirSync(skillDir, { withFileTypes: true })) {
+            if (!d.isDirectory()) continue;
+            const rel = path.join(spec.skillsRel, d.name, 'SKILL.md');
+            if (
+              physicalFile(root, rel) &&
+              !prev.ownedSkills[name].includes(rel) &&
+              readFileSync(path.join(root, rel), 'utf8').includes(SKILL_OWNERSHIP_MARKER)
+            )
+              throw new GateError('Unconfirmed installed skill ' + rel);
+          }
+        }
+      }
+      for (const rel of prev.ownedSkills[name]) {
+        if (!rel.startsWith(spec.skillsRel + path.sep) || !rel.slice(spec.skillsRel.length + 1).includes(path.sep))
+          throw new GateError('Invalid owned skill path ' + rel);
+        const entry = physicalFile(root, rel);
+        if (
+          (adopting && !entry) ||
+          (entry &&
+            !isSkillFileOwned(path.join(root, rel), rel, new Set()) &&
+            !(
+              prev.doc.skillHashes &&
+              isPlainObject(prev.doc.skillHashes) &&
+              prev.doc.skillHashes[rel] ===
+                createHash('sha256')
+                  .update(readFileSync(path.join(root, rel)))
+                  .digest('hex')
+            ))
+        )
+          throw new GateError('Install manifest disagrees with ' + rel);
+      }
+    }
     const currentOwnedSkills: string[] = [];
     if (selected) {
       const prevSkillsSet = new Set(prev.ownedSkills[name] ?? []);
@@ -711,6 +845,7 @@ export function planHookInstall(
         for (const file of skill.files) {
           const rel = path.join(spec.skillsRel, skill.name, file.rel);
           const abs = path.join(root, rel);
+          if (standalone) physicalFile(root, rel);
           const foreign = existsSync(abs) && !isSkillFileOwned(abs, rel, prevSkillsSet);
           if (foreign && !check && !dryRun) {
             throw new GateError(
@@ -722,7 +857,13 @@ export function planHookInstall(
         }
         const giRel = path.join(spec.skillsRel, skill.name, '.gitignore');
         const giAbs = path.join(root, giRel);
-        const foreignGi = existsSync(giAbs) && !isSkillFileOwned(giAbs, giRel, prevSkillsSet);
+        if (standalone) physicalFile(root, giRel);
+        const foreignGi =
+          existsSync(giAbs) &&
+          (!isSkillFileOwned(giAbs, giRel, prevSkillsSet) ||
+            (standalone &&
+              !prevSkillsSet.has(giRel) &&
+              !physicalFile(root, path.join(spec.skillsRel, skill.name, 'SKILL.md'))));
         if (foreignGi && !check && !dryRun) {
           throw new GateError(
             `install: ${giRel} already exists and is not owned by promptobus — remove or rename it and retry`,
@@ -744,6 +885,8 @@ export function planHookInstall(
     }
   }
 
+  if (standalone && !preview && existsSync(runnerAbs) && !confirmedRunner && !retry)
+    throw new GateError('Unconfirmed legacy runner ' + runnerRel);
   return { writes, owned, ownedSkills, prev, hookHost, runnerAbs, runnerRel, unproven };
 }
 
@@ -765,6 +908,7 @@ function manifestWrite(
   wanted: readonly InstallHarness[],
   owned: InstallPlan['owned'],
   ownedSkills: InstallPlan['ownedSkills'],
+  skills: readonly PlannedWrite[],
 ) {
   const next = {
     ...prev.doc,
@@ -773,6 +917,9 @@ function manifestWrite(
     [HARNESSES_FIELD]: wanted,
     owned,
     ownedSkills,
+    skillHashes: Object.fromEntries(
+      skills.filter((w) => w.buffer).map((w) => [w.rel, createHash('sha256').update(w.buffer!).digest('hex')]),
+    ),
   };
   return {
     rel: host.installManifestRel(),
@@ -808,51 +955,56 @@ function resolveWanted(_host: PromptobusHost, opts: InstallOptions, cfg: ReturnT
   return savedHarnesses(cfg.doc);
 }
 
-function runPlan(
+function standalonePlan(
   host: PromptobusHost,
+  root: string,
   opts: InstallOptions,
-  { wanted, uninstalling }: { wanted?: readonly InstallHarness[]; uninstalling: boolean },
+  uninstalling: boolean,
+  adopting: boolean,
+  retry: boolean,
 ) {
-  const env = opts.env ?? process.env;
-  const cwd = opts.cwd ?? host.workspaceRoot();
-  const root = resolveProjectRoot(host, cwd);
+  physicalFile(root, HOST_CONFIG);
   const cfg = readJsonObject(path.join(root, HOST_CONFIG), HOST_CONFIG);
-  const selected = wanted ?? resolveWanted(host, opts, cfg);
-  const check = !!opts.check;
-  const dryRun = !!opts.dryRun;
-  const skillsDir = opts.skillsDir ?? PACKAGE_SKILLS_DIR;
+  const { check = false, dryRun = false, skillsDir } = opts;
+  const saved = savedHarnesses(cfg.doc) ?? [];
+  const remove = uninstalling && opts.harnesses !== undefined ? parseHarnessList(opts.harnesses) : saved;
+  const requested = uninstalling ? saved.filter((n) => !remove.includes(n)) : resolveWanted(host, opts, cfg);
+  if (requested === null && !check && !dryRun)
+    throw new GateError('install: --harnesses is required on the first install (no saved list in ' + HOST_CONFIG + ')');
+  const selected = requested ?? [];
+  const plan = planHookInstall(host, root, selected, {
+    check,
+    dryRun,
+    skillsDir,
+    standalone: true,
+    preview: check || dryRun,
+    adopting: adopting && !(check || dryRun),
+    retry,
+  });
 
-  if (selected == null) {
-    if (check) {
-      warn('drift: hooks are not installed');
-      return 1;
-    }
-    if (dryRun) {
-      info('dry-run: nothing to install (no --harnesses, no saved list)');
-      return 0;
-    }
-    if (uninstalling) {
-      ok('nothing to uninstall');
-      return 0;
-    }
-    throw new GateError(`install: --harnesses is required on the first install (no saved list in ${HOST_CONFIG})`);
-  }
-
-  const plan = planHookInstall(host, root, selected, { check, dryRun, skillsDir });
-  // Before the branches part, and `uninstall` comes through here too: the file is the same one on
-  // check, dry-run, apply and uninstall, and an inventory-only group stays in it on all four.
-  if (plan.unproven.length) warn(unprovenNote(plan.unproven));
   const cfgWrite = configWrite(root, cfg.doc, selected);
-  const manWrite = manifestWrite(root, host, plan.prev, selected, plan.owned, plan.ownedSkills);
+  const manWrite = manifestWrite(root, host, plan.prev, selected, plan.owned, plan.ownedSkills, plan.writes);
   const diskWrites: PlannedWrite[] = [...plan.writes, cfgWrite, manWrite];
-  assertNotHomeWrites(
-    diskWrites.filter((w) => !w.remove),
-    env,
-  );
+  assertNotHomeWrites(diskWrites, opts.env ?? process.env);
   // The manifest joins the same content delta: this catches an absent or field-changed
   // manifest, not foreign keys inside an existing one, which manifestWrite spreads from prev.doc.
   const pending = pendingWrites(diskWrites);
 
+  const inputs = [...INSTALL_HARNESSES.map((n) => SPECS[n].rel), plan.runnerRel];
+  const evidence = installEvidence(root, diskWrites, inputs);
+  return { cfg, selected, pending, unproven: plan.unproven, evidence, requested };
+}
+function preview(plan: ReturnType<typeof standalonePlan>, check: boolean) {
+  const { cfg, selected, pending } = plan;
+  if (plan.unproven.length) warn(unprovenNote(plan.unproven));
+  if (plan.requested === null) {
+    if (check) {
+      warn('drift: hooks are not installed');
+      return 1;
+    }
+    info('dry-run: nothing to install (no --harnesses, no saved list)');
+    return 0;
+  }
   if (check) {
     const saved = savedHarnesses(cfg.doc);
     const drifts = driftOf(pending, selected, saved);
@@ -864,16 +1016,17 @@ function runPlan(
     return 0;
   }
 
-  if (dryRun) {
-    for (const write of pending) {
-      if (write.remove) info(`dry-run: would remove ${write.rel}`);
-      else if (write.foreign) info(`dry-run: would refuse ${write.rel} — not owned by promptobus`);
-      else info(`dry-run: would write ${write.rel}`);
-    }
-    ok('dry-run: nothing written');
-    return 0;
+  for (const write of pending) {
+    if (write.remove) info(`dry-run: would remove ${write.rel}`);
+    else if (write.foreign) info(`dry-run: would refuse ${write.rel} — not owned by promptobus`);
+    else info(`dry-run: would write ${write.rel}`);
   }
-
+  ok('dry-run: nothing written');
+  return 0;
+}
+function applyPlan(root: string, plan: ReturnType<typeof standalonePlan>) {
+  const { pending } = plan;
+  if (plan.unproven.length) warn(unprovenNote(plan.unproven));
   const removals = [];
   const writes: PlannedWrite[] = [];
   for (const write of pending) {
@@ -883,11 +1036,14 @@ function runPlan(
     }
     writes.push(write);
   }
-  applyWrites(writes);
   for (const write of removals) {
     rmSync(write.abs, { force: true });
     pruneEmptyDirs(path.dirname(write.abs), root);
   }
+  applyWrites(root, writes);
+}
+function reportInstall(plan: ReturnType<typeof standalonePlan>, uninstalling: boolean) {
+  const { cfg, selected } = plan;
   if (uninstalling) ok(selected.length ? `uninstalled; remaining ${selected.join(', ')}` : 'uninstalled');
   else {
     ok('configured');
@@ -896,29 +1052,101 @@ function runPlan(
     const undeclared = selected.filter((name) => !declaredTools(cfg.doc).includes(name));
     if (undeclared.length) info(declareNote(undeclared));
   }
-  return 0;
 }
 
-export function install(rootOrHost: unknown, opts: InstallOptions = {}) {
-  return runPlan(hostOf(rootOrHost), opts, { uninstalling: false });
-}
-
-export function uninstall(rootOrHost: unknown, opts: InstallOptions = {}) {
+async function runStandalone(rootOrHost: unknown, opts: InstallOptions, uninstalling: boolean) {
+  if (uninstalling && opts.check) throw new GateError('uninstall: --check is not supported');
   const host = hostOf(rootOrHost);
-  const cwd = opts.cwd ?? host.workspaceRoot();
-  const root = resolveProjectRoot(host, cwd);
-  const cfg = readJsonObject(path.join(root, HOST_CONFIG), HOST_CONFIG);
-  const saved = savedHarnesses(cfg.doc) ?? [];
-  if (opts.check) throw new GateError('uninstall: --check is not supported');
-  const remove = opts.harnesses !== undefined ? parseHarnessList(opts.harnesses) : saved;
-  const wanted = saved.filter((name) => !remove.includes(name));
-  if (!saved.length && opts.harnesses === undefined) {
-    if (opts.dryRun) {
-      info('dry-run: nothing to uninstall');
-      return 0;
-    }
-    ok('nothing to uninstall');
-    return 0;
-  }
-  return runPlan(host, { ...opts, harnesses: undefined }, { wanted, uninstalling: true });
+  const located = resolveProjectRoot(host, opts.cwd);
+  const inspection = inspectStandaloneRoot(located);
+  if (inspection.status === 'refused') throw new GateError(inspection.code + ': ' + inspection.reason);
+  const { root, marker } = inspection.snapshot;
+  if (marker && (marker.state === 'handoff' || marker.owner !== 'standalone'))
+    throw new GateError(marker.state === 'active' ? 'owner-conflict' : 'operation-conflict');
+  if (marker?.state === 'active' && uninstalling && !physicalFile(root, host.installManifestRel()))
+    throw new GateError('Unconfirmed guard ownership and installed skill set: missing install manifest');
+  const planning = () => standalonePlan(host, root, opts, uninstalling, !marker, marker?.state === 'pending');
+  if (opts.dryRun || opts.check) return preview(planning(), !!opts.check);
+  const initial = planning();
+  const intent = JSON.stringify([
+    uninstalling ? 'uninstall' : 'install',
+    opts.harnesses === undefined ? null : parseHarnessList(opts.harnesses),
+  ]);
+  const recovering = marker?.state === 'pending';
+  const operationId = recovering ? marker.operationId : standaloneOperation(intent, initial.evidence);
+  const proof = recovering ? retryEvidence(operationId, intent, initial.evidence) : initial.evidence;
+  const result = await withInstallRootOwnership<number>(
+    { root: located, owner: 'standalone', operationId, mode: recovering ? 'recover' : 'write' },
+    async (snapshot) => {
+      try {
+        if (!isDeepStrictEqual(snapshot, inspection.snapshot))
+          throw new Error('Install ownership changed during planning');
+        const plan = planning();
+        const phase = recovering ? 'retry' : 'before';
+        verifyInstallEvidence(root, proof, phase);
+        if (!isDeepStrictEqual(plan.evidence, initial.evidence)) throw new Error('Install plan changed');
+        const checkout = gitCheckout(root);
+        const rules = [OWNER_MARKER, OWNER_LOCK].map((rel) => {
+          const target = path
+            .relative(checkout ?? root, path.join(root, rel))
+            .split(path.sep)
+            .join('/');
+          const pattern = '/' + target.replace(/[\\*?\[\]]/g, '\\$&');
+          return {
+            owner: 'promptobus' as const,
+            key: 'install-' + createHash('sha256').update(target).digest('hex'),
+            pattern,
+          };
+        });
+        const excluded = checkout ? await inspectGitExclude(checkout, rules) : null;
+        if (excluded?.status === 'refused') throw new Error(excluded.reason);
+        const empty = uninstalling && !plan.selected.length;
+        const noop =
+          empty &&
+          !marker &&
+          !savedHarnesses(plan.cfg.doc)?.length &&
+          !physicalFile(root, host.installManifestRel()) &&
+          plan.pending.every((w) => w.rel === HOST_CONFIG || w.rel === host.installManifestRel());
+        verifyInstallEvidence(root, proof, phase);
+        return {
+          status: 'prepared',
+          apply: async () => {
+            if (noop) return { status: 'committed', value: 0, releaseOwnership: true };
+            if (excluded && checkout) {
+              const applied = await applyGitExclude(
+                checkout,
+                excluded.rules.map(({ rule, before }) => ({ rule, expected: before, action: 'ensure' })),
+              );
+              if (applied.status === 'refused') throw new Error(applied.reason);
+            }
+            verifyInstallEvidence(root, proof, phase);
+            const current = inspectStandaloneRoot(located);
+            if (
+              current.status === 'refused' ||
+              current.snapshot.marker?.state !== 'pending' ||
+              current.snapshot.marker.owner !== 'standalone' ||
+              current.snapshot.marker.operationId !== operationId ||
+              !isDeepStrictEqual(current.snapshot.rootIdentity, snapshot.rootIdentity)
+            )
+              throw new Error('Cannot confirm pending install root');
+            applyPlan(root, plan);
+            verifyInstallEvidence(root, proof, 'after');
+            return { status: 'committed', value: 0, ...(empty ? { releaseOwnership: true as const } : {}) };
+          },
+        };
+      } catch (error) {
+        return { status: 'refused', reason: (error as Error).message };
+      }
+    },
+  );
+  if (result.status !== 'committed')
+    throw new GateError((result.status === 'refused' ? result.code : result.status) + ': ' + result.reason);
+  reportInstall(initial, uninstalling);
+  return result.value;
+}
+export function install(rootOrHost: unknown, opts: InstallOptions = {}) {
+  return runStandalone(rootOrHost, opts, false);
+}
+export function uninstall(rootOrHost: unknown, opts: InstallOptions = {}) {
+  return runStandalone(rootOrHost, opts, true);
 }

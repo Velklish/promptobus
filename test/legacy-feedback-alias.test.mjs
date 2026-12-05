@@ -22,7 +22,7 @@ const specs = [
 
 for (const spec of specs) {
   for (const action of ['install', 'uninstall', 'drop']) {
-    test(`${spec.harness}: ${action} removes only the legacy runner through a root alias`, () => {
+    test(`${spec.harness}: ${action} removes only the legacy runner through a root alias`, async () => {
       const root = path.join(sandbox, `${spec.harness}-${action}`),
         alias = `${root}-alias`;
       mkdirSync(root);
@@ -85,9 +85,10 @@ for (const spec of specs) {
       );
 
       const options = { harnesses: spec.harness, cwd: root };
-      if (action === 'install') assert.equal(install(host, options), 0);
-      else if (action === 'uninstall') assert.equal(uninstall(host, options), 0);
-      else assert.equal(install(host, { ...options, harnesses: spec.harness === 'claude' ? 'codex' : 'claude' }), 0);
+      if (action === 'install') assert.equal(await install(host, options), 0);
+      else if (action === 'uninstall') assert.equal(await uninstall(host, options), 0);
+      else
+        assert.equal(await install(host, { ...options, harnesses: spec.harness === 'claude' ? 'codex' : 'claude' }), 0);
 
       const after = JSON.parse(readFileSync(file, 'utf8'));
       assert.equal(JSON.stringify(after.hooks[spec.event]), JSON.stringify(foreign));

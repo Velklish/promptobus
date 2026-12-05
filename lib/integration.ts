@@ -21,6 +21,17 @@ export type {
   InstallPlan,
   InstallPlanOptions,
 } from './install.js';
+export { inspectInstallRootOwnership, withInstallRootOwnership } from './install-ownership.js';
+export type {
+  InstallRootOwner,
+  InstallRootMarker,
+  InstallRootRequest,
+  InstallRootSnapshot,
+  InstallRootInspection,
+  InstallRootRefusal,
+  InstallRootOutcome,
+  InstallRootPreparation,
+} from './install-ownership.js';
 export { applyGitExclude, inspectGitExclude } from './git-exclude.js';
 export type {
   GitExcludeChange,

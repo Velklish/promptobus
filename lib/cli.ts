@@ -1014,7 +1014,7 @@ export async function runPromptobus(
           },
         });
         const { install } = await import('./install.js');
-        return install(host, {
+        return await install(host, {
           harnesses: values.harnesses,
           check: values.check,
           dryRun: values['dry-run'],
@@ -1027,7 +1027,7 @@ export async function runPromptobus(
           options: { harnesses: { type: 'string' } },
         });
         const { uninstall } = await import('./install.js');
-        return uninstall(host, {
+        return await uninstall(host, {
           harnesses: values.harnesses,
           cwd,
           env,

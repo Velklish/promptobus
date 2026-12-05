@@ -16,10 +16,12 @@ import {
   approveStandaloneRootProfile,
   checkWake,
   inspectGitExclude,
+  inspectInstallRootOwnership,
   npmCiCommand,
   packageSkills,
   planHookInstall,
   routingDiagnosis,
+  withInstallRootOwnership,
 } from 'promptobus/integration';
 import type {
   InstallPlan,
@@ -49,10 +51,12 @@ const declaredExports: typeof import('promptobus/integration') = {
   approveStandaloneRootProfile,
   checkWake,
   inspectGitExclude,
+  inspectInstallRootOwnership,
   npmCiCommand,
   packageSkills,
   planHookInstall,
   routingDiagnosis,
+  withInstallRootOwnership,
 };
 
 const printed: string[] = [

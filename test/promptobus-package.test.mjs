@@ -1375,10 +1375,12 @@ const INTEGRATION_NAMES = [
   'approveStandaloneRootProfile',
   'checkWake',
   'inspectGitExclude',
+  'inspectInstallRootOwnership',
   'npmCiCommand',
   'packageSkills',
   'planHookInstall',
   'routingDiagnosis',
+  'withInstallRootOwnership',
 ];
 const hostReference = readFileSync(path.join(REPO, 'docs', 'reference', '02-host.md'), 'utf8');
 const integrationTable = hostReference.split('\n## The host integration entry point\n')[1]?.split('\n### ')[0] ?? '';

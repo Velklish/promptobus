@@ -18,7 +18,7 @@ Only project files next to `promptobus.json`:
 
 `src/hooks.ts` plans the Claude-shaped settings; the installer maps that plan onto each harness file. Nothing generates a runner script any more. `.promptobus/hooks/bus.mjs` is the path an install still knows, because it is how it recognises and deletes a feed hook an earlier version wrote — and it deletes the script with it.
 
-Owned records are identified by exact install ids first, not by file position. Guard records without a manifest id use the portable command signature described in [install.md](install.md); a leftover feed hook is recognised by the runner path its command still names. A later install with a shorter `--harnesses` list deletes owned records of the harnesses you dropped. Foreign groups stay, except guard-shaped commands described in [install.md](install.md).
+Standalone checks the manifest id and native callback before replacing or removing a guard. A missing receipt or an ambiguous guard stops the installation. Legacy feed cleanup verifies the executable and the runner path. A shorter `--harnesses` list removes confirmed records for the dropped harnesses. [Install ownership](install.md#ownership-of-the-install-root)
 
 ## A participant's hooks are not the workspace's
 
@@ -128,7 +128,7 @@ This is the repository's file, read by path beside the hooks file being judged: 
 ## What is never touched
 
 - `~/.claude`, `~/.cursor`, `~/.codex` — user-level harness homes
-- Foreign hook groups that are not guard-shaped, and unknown fields in the project files
+- Foreign hook groups and unknown fields in the project files
 - Hooks that are not owned by Promptobus
 - The participant worktree's main tree outside the hook the driver writes
 

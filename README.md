@@ -366,7 +366,7 @@ import { runPromptobus } from 'promptobus/cli';
 | `promptobus/instructions` | Pure role instruction renderers, typed runtime bindings and BB skill delivery |
 | `promptobus/driver` | Driver contract, `createRegistry`, session helpers, model-routing types |
 | `promptobus/telemetry` | Participant generation rows and role summaries: `telemetryStats(host, { task })`, `telemetrySummary` and their record types |
-| `promptobus/integration` | What a host embedding the bus reads instead of package files: the installed version, the values the CLI prints, the shipped drivers' declarations, the install plan, the routing readiness report and [shared Git exclude rules](docs/reference/02-host.md#shared-git-exclude-rules) |
+| `promptobus/integration` | What a host embedding the bus reads instead of package files: the installed version, the values the CLI prints, the shipped drivers' declarations, the install plan, the routing readiness report, physical install root ownership and shared Git exclude rules |
 | `promptobus/cli` | `runPromptobus(argv, { host, cwd, env, input, output })` and `COMMANDS`, the command vocabulary |
 | `promptobus/schemas/*` | JSON schemas for task, participant, message, artifact, the gate record, the handover record and the model-routing documents |
 

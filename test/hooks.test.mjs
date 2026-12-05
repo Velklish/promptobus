@@ -69,9 +69,9 @@ function listRel(dir) {
   return out.sort();
 }
 
-test('PB-173: install writes no feed hook for any harness, and no runner script', () => {
+test('PB-173: install writes no feed hook for any harness, and no runner script', async () => {
   const { dir, home } = sandbox();
-  assert.equal(install(hostOf(dir), { harnesses: 'claude,cursor,codex', cwd: dir, env: envOf(home) }), 0);
+  assert.equal(await install(hostOf(dir), { harnesses: 'claude,cursor,codex', cwd: dir, env: envOf(home) }), 0);
   const claude = JSON.parse(readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8'));
   const cursor = JSON.parse(readFileSync(path.join(dir, '.cursor', 'hooks.json'), 'utf8'));
   const codex = JSON.parse(readFileSync(path.join(dir, '.codex', 'hooks.json'), 'utf8'));
@@ -98,7 +98,7 @@ test('PB-173: install writes no feed hook for any harness, and no runner script'
   );
 });
 
-test('PB-173: a feed hook an older install wrote is taken out, and a foreign hook beside it is not', () => {
+test('PB-173: a feed hook an older install wrote is taken out, and a foreign hook beside it is not', async () => {
   const { dir, home } = sandbox();
   const runner = path.join(dir, hostOf(dir).busHookRel());
   mkdirSync(path.dirname(runner), { recursive: true });
@@ -124,7 +124,7 @@ test('PB-173: a feed hook an older install wrote is taken out, and a foreign hoo
     )}\n`,
   );
 
-  assert.equal(install(hostOf(dir), { harnesses: 'claude', cwd: dir, env: envOf(home) }), 0);
+  assert.equal(await install(hostOf(dir), { harnesses: 'claude', cwd: dir, env: envOf(home) }), 0);
 
   const claude = JSON.parse(readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8'));
   const left = claude.hooks[BUS_HOOK_EVENT] ?? [];
@@ -142,13 +142,13 @@ test('PB-173: a feed hook an older install wrote is taken out, and a foreign hoo
   assert.equal(existsSync(runner), false);
 });
 
-test('PB-177: a successful install says that tools is still undeclared, and the refusal says why', () => {
+test('PB-177: a successful install says that tools is still undeclared, and the refusal says why', async () => {
   const { dir, home } = sandbox();
   // The documented order from install.md: promptobus.json first, then install. `tools`
   // is absent here exactly as it is on a workspace someone just created.
   writeFileSync(path.join(dir, 'promptobus.json'), `${JSON.stringify({ commandName: 'promptobus' })}\n`);
-  const said = capture(() => {
-    assert.equal(install(hostOf(dir), { harnesses: 'codex', cwd: dir, env: envOf(home) }), 0);
+  const said = await capture(async () => {
+    assert.equal(await install(hostOf(dir), { harnesses: 'codex', cwd: dir, env: envOf(home) }), 0);
   });
   const cfg = JSON.parse(readFileSync(path.join(dir, 'promptobus.json'), 'utf8'));
   // install wrote one key and not the other — the gap the note is about is real.
@@ -171,11 +171,11 @@ test('PB-177: a successful install says that tools is still undeclared, and the 
   assert.match(refusal, /never "tools"/);
 });
 
-test('PB-177: with tools declared, install is silent about it and the harness lifts', () => {
+test('PB-177: with tools declared, install is silent about it and the harness lifts', async () => {
   const { dir, home } = sandbox();
   writeFileSync(path.join(dir, 'promptobus.json'), `${JSON.stringify({ tools: ['codex'] })}\n`);
-  const said = capture(() => {
-    assert.equal(install(hostOf(dir), { harnesses: 'codex', cwd: dir, env: envOf(home) }), 0);
+  const said = await capture(async () => {
+    assert.equal(await install(hostOf(dir), { harnesses: 'codex', cwd: dir, env: envOf(home) }), 0);
   });
   // Negative control: the note is conditional. Without this, a note printed
   // unconditionally would satisfy the check above and say nothing.
@@ -183,9 +183,9 @@ test('PB-177: with tools declared, install is silent about it and the harness li
   assert.equal(liftHarness(hostOf(dir), 'codex').id, 'codex');
 });
 
-test('Stop guard command is promptobus guard and a clean mailbox does not loop', () => {
+test('Stop guard command is promptobus guard and a clean mailbox does not loop', async () => {
   const { dir, home } = sandbox();
-  assert.equal(install(hostOf(dir), { harnesses: 'claude', cwd: dir, env: envOf(home) }), 0);
+  assert.equal(await install(hostOf(dir), { harnesses: 'claude', cwd: dir, env: envOf(home) }), 0);
   const claude = JSON.parse(readFileSync(path.join(dir, '.claude', 'settings.json'), 'utf8'));
   const stopCmd = claude.hooks.Stop[0].hooks[0].command;
   assert.match(stopCmd, /promptobus guard/);
