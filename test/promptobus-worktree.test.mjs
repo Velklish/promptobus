@@ -1116,6 +1116,56 @@ for (const pattern of ['valid-\u{1f682}', 'valid-\ufffd']) {
       selected(pattern)[0] === 0,
   );
 }
+
+writeFileSync(shared, firstPair);
+const queried = { ...rule };
+const inspectedRule = Object.create({
+  get owner() {
+    return queried.owner;
+  },
+  get key() {
+    return queried.key;
+  },
+  get pattern() {
+    return queried.pattern;
+  },
+});
+const inspection = inspectGitExclude(REPO, [inspectedRule]);
+Object.assign(queried, { owner: 'promptobus', key: 'other', pattern: '/different/' });
+const answer = await inspection;
+check(
+  'inspection returns the original owned rule after the caller reuses its object',
+  answer.status === 'inspected' &&
+    answer.rules[0].before === 'owned' &&
+    answer.rules[0].after === 'owned' &&
+    answer.rules[0].rule.owner === rule.owner &&
+    answer.rules[0].rule.key === rule.key &&
+    answer.rules[0].rule.pattern === rule.pattern &&
+    (await inspectGitExclude(REPO, [queried])).rules?.[0].before === 'absent' &&
+    text() === firstPair,
+);
+for (const pattern of ['/', '!/', '/  ', '!/  ']) {
+  const prior = '# user\n!cache/\n';
+  writeFileSync(shared, prior);
+  const inactive = { ...rule, pattern };
+  const inspected = await inspectGitExclude(REPO, [inactive]);
+  const applied = await applyGitExclude(REPO, [{ ...ensure, rule: inactive }]);
+  check(
+    'root-only pattern refuses inspection and apply ' + JSON.stringify(pattern),
+    inspected.code === 'conflict' && applied.code === 'conflict' && text() === prior,
+  );
+}
+writeFileSync(shared, '# user\n');
+const cacheRule = { ...rule, pattern: '/cache/' };
+const cacheWrite = await applyGitExclude(REPO, [{ ...ensure, rule: cacheRule }]);
+check(
+  'anchored directory pattern still matches only the root cache',
+  cacheWrite.status === 'changed' &&
+    cacheWrite.rules[0].after === 'owned' &&
+    text() === '# user\n' + marker(REPO) + '\n/cache/\n' &&
+    JSON.stringify(selected('cache/file')) === JSON.stringify([0, '/cache/']) &&
+    selected('nested/cache/file')[0] === 1,
+);
 writeFileSync(shared, both, 'latin1');
 
 const removed = await applyGitExclude(linked, [remove]);

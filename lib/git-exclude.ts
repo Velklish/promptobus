@@ -150,12 +150,16 @@ function effectivePattern(pattern: string) {
   return pattern.slice(0, unfinishedEscape(pattern, end) ? end + 1 : end);
 }
 
-const activeLine = (pattern: string) => !pattern.startsWith('#') && !/^!? *$/.test(pattern);
+const activeLine = (pattern: string) => !pattern.startsWith('#') && !/^!?\/? *$/.test(pattern);
 const validPattern = (pattern: string) =>
   typeof pattern === 'string' &&
   !/[\0\r\n\ud800-\udfff]/u.test(pattern) &&
   activeLine(pattern) &&
   !unfinishedEscape(pattern);
+
+function snapshotRule(rule: GitExcludeRule): GitExcludeRule {
+  return { owner: rule?.owner, key: rule?.key, pattern: rule?.pattern };
+}
 
 function encode(rule: GitExcludeRule, { root, dev, ino }: Checkout) {
   if (
@@ -317,7 +321,7 @@ async function run(checkout: string, rules: readonly GitExcludeRule[], plan?: Pl
   try {
     const target = locate(checkout);
     file = target.file;
-    if (!plan) return evaluate(target, rules);
+    if (!plan) return evaluate(target, rules.map(snapshotRule));
     mkdirSync(path.dirname(file), { recursive: true });
     const lock = lockPath(file);
     const lockEntry = lstatSync(lock, { throwIfNoEntry: false });
@@ -364,7 +368,7 @@ export function inspectGitExclude(checkout: string, rules: readonly GitExcludeRu
 
 export function applyGitExclude(checkout: string, changes: readonly GitExcludeChange[]): Promise<GitExcludeResult> {
   const batch = changes.map(({ rule, expected, action }) => ({
-    rule: { owner: rule?.owner, key: rule?.key, pattern: rule?.pattern },
+    rule: snapshotRule(rule),
     expected,
     action,
   }));
