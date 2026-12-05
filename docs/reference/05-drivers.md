@@ -1811,6 +1811,9 @@ round-trip are refused before a config is written.
 A document whose version or shape is neither confirmed V2 nor flat V1 has undefined compatibility.
 The launch reads `--version` from the selected binary and warns when that version is not proven
 2.0.20 or cannot be read. The warning does not change the written `mcp.servers` form.
+Version qualification of the published 2.0.20 client is that `--version` under a private XDG
+layout and the SHA-256 of the binary. Source-identical verification against Git commit `84c9be93` is not run: the npm metadata for `@opencode/cli@2.0.20` and
+`@opencode/cli-darwin-arm64@2.0.20` carries no `gitHead`.
 A V2 oauth object uses encoded names such as `callback_port`. `callbackPort` is not that field.
 A negative timeout or `oauth.callbackPort` on a flat V1 server is diagnosed as unsupported.
 Remote entries retain caller-supplied `headers` and explicit `oauth: false`; omitting `oauth`

@@ -820,6 +820,13 @@ check(
   '05-drivers.md lacks the OPENCODE section',
 );
 check(
+  ': source-identical verification of published OpenCode 2.0.20 is not run',
+  driversDoc.includes('under a private XDG') &&
+    driversDoc.includes('Source-identical verification against Git commit `84c9be93` is not run') &&
+    driversDoc.includes('carries no `gitHead`'),
+  '05-drivers.md lacks the source-identical boundary',
+);
+check(
   ': the drivers reference states the measured wake boundary — no hook channel in serve holders',
   driversDoc.includes('never under `serve`') && driversDoc.includes('no hook channel at all'),
   '05-drivers.md lacks the serve-holder hook boundary',
