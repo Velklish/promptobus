@@ -483,6 +483,7 @@ A host that embeds the bus renders its own install, diagnoses its workspace and 
 | `SKILL_OWNERSHIP_MARKER` | — | The line that marks a skill file the package wrote. |
 | `packageSkills()` | — | The shipped skills sorted by name, `{ name, files: { rel, abs, buffer, text }[] }[]`. A missing or empty skills directory, or a symlink in it, throws `GateError`. |
 | `planHookInstall(host, root, harnesses, options?)` | A host with `nodePath`, `guardArgv`, `busHookRel` and `installManifestRel`; the project root; the harnesses to install for; optional `{ rootProfile }` from the approval below | `{ writes, owned, ownedSkills, unproven }`, below. |
+| `planHookIntents(host, root, harnesses, options?)` | The same host, an absolute layout root, the harnesses to describe, and optional `{ rootProfile, profileOwnerRoot }` | The native callbacks below, before any hook file is read or written. |
 | `approveCodexRootProfile(host, { id, nativeStore }, env?)` | A full owner Host, a scoped profile ID and an absolute native account-session directory; `process.env` when omitted | A promise of `{ profile, root, home, busUrl, server, startHook, execPlanCommand }`, scoped to the canonical workspace, store and runtime. Approves private owner state and ensures the service. `server` contains an HTTP URL and headers-helper command; `startHook` is the ordered command; `execPlanCommand` is the owner-preflight command prefix. No bearer is returned. See [BB Codex root profiles](#bb-codex-root-profiles). |
 | `approveStandaloneRootProfile(host, { id, harness, nativeStore, executable }, env?)` | A full owner Host, scoped profile ID, `codex` or `claude`, absolute native store and direct native executable | An additive process-owned profile descriptor with `mode: 'standalone'`, `harness`, canonical scope, HTTP `server`, ordered `startHook` and `execPlanCommand`. It returns references without a bearer; see [standalone root profiles](#standalone-root-profiles). |
 | `routingDiagnosis(host, { now? })` | A full host; the clock, `Date.now()` when omitted | A promise of the routing report, below. |
@@ -508,6 +509,33 @@ four return fields and performs no approval, service startup or writes. A
 consumer applies `rootProfile.server` through its own native MCP configuration
 writer, applies the hook plan, and requires a native reconnect. The hook plan
 does not merge or adopt an existing `.codex/config.toml`.
+
+### `planHookIntents`: the callbacks before a hook file exists
+
+`planHookIntents` returns the same callbacks `planHookInstall` would put in a
+selected harness file, without reading that file, creating directories, or
+writing. Each entry is `{ target, event, owner, command }`. Claude Code and
+Codex get `Stop` (`guard:Stop:0`) and `SessionStart` (`guard:SessionStart:0`).
+Cursor gets `stop` (`guard:stop:0`) and no SessionStart. `command` is the full
+guard command for that host and platform. Current guards have no `matcher` and
+no `timeout`; those fields stay absent.
+
+`options.rootProfile` is the same approved BB Codex or standalone descriptor
+`planHookInstall` accepts. A descriptor without `harness` selects Codex. The
+profile's harness must be one of the selected harnesses, `profile` must be
+present, and `startHook` must be a command with a non-empty command. That
+harness's `SessionStart` then carries `rootProfile.startHook.command` exactly.
+Its `Stop`, and every other selected harness, keep the ordinary guard.
+
+The profile's `root` must be the same physical directory as `profileOwnerRoot`,
+or as the layout `root` when `profileOwnerRoot` is omitted. A symlink to that
+directory matches. The layout root may be that directory or a checkout nested
+inside it, which is how a workspace profile describes hooks for one of its
+checkouts. A different directory, a layout root outside the owner, an empty
+command, or a harness the profile does not select throws `GateError` before any
+intent is returned. `planHookInstall` still applies a supplied profile after its
+own checks and does not add this scope comparison: a host that already plans
+through it keeps that result, then writes the files itself.
 
 ### `routingDiagnosis`: routing readiness without probes
 

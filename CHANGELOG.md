@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `promptobus/integration` exports `planHookIntents`, the native hook target, event, owner, command, and call conditions before a hook file is read or written. An approved root profile replaces only that harness's SessionStart command when the profile belongs to the layout root or to the workspace that contains it. `planHookInstall` keeps its existing writes and receipts.
+
 ## [0.36.1] — 2026-12-05
 
 ### Removed

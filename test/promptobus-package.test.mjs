@@ -1376,6 +1376,7 @@ const INTEGRATION_NAMES = [
   'npmCiCommand',
   'packageSkills',
   'planHookInstall',
+  'planHookIntents',
   'routingDiagnosis',
 ];
 const hostReference = readFileSync(path.join(REPO, 'docs', 'reference', '02-host.md'), 'utf8');

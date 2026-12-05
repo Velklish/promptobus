@@ -159,7 +159,9 @@ An orchestrator entry created by hand has no participant session-record pointer.
 For an approved BB Codex or standalone HTTP profile, the consumer passes the descriptor as
 `{ rootProfile }` to `planHookInstall` from `promptobus/integration`. This pure
 plan selects its single ordered SessionStart command and keeps ordinary Stop
-and the other harness hooks. The consumer writes the descriptor's `server`
+and the other harness hooks. `planHookIntents` returns those same callbacks,
+including the profile command and its owner id, before a hook file is serialized.
+The consumer writes the descriptor's `server`
 through its existing native MCP configuration writer, applies the hook plan and
 requires reconnect. Hook planning neither approves a profile nor starts a
 service, and it does not merge an existing Codex TOML config. See
