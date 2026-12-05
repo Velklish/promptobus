@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import { replaceLaunchMcpConfig } from './driver-runtime.js';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -556,7 +555,7 @@ export function openCodeVersionLabel(stdout: string) {
   return hit ? hit[1] : 'unknown';
 }
 
-// One absolute executable for the version query and the holder. Windows PATH entries use the launch directory.
+// One absolute launch path for `--version` and the holder. A file symlink stays the link.
 export function openCodeLaunchExecutable(
   bin: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -577,7 +576,6 @@ export function openCodeLaunchExecutable(
     }
   } else selected = wouldResolve(bin, env, cwd);
   if (!selected) return null;
-  // Canonicalize the directory only. Following the file symlink would leave a sealed PATH entry.
   try {
     return path.join(realpathSync(path.dirname(selected)), path.basename(selected));
   } catch {
@@ -594,9 +592,7 @@ export function diagnoseSelectedOpenCode(
 ): OpenCodeMcpCompatibility {
   let version = 'unknown';
   try {
-    const answer = executable
-      ? spawnSync(executable, ['--version'], { encoding: 'utf8', timeout: 2000, env, cwd, shell: false })
-      : null;
+    const answer = executable ? run(executable, ['--version'], { encoding: 'utf8', timeout: 2000, env, cwd }) : null;
     if (answer && !answer.error && answer.status === 0) version = openCodeVersionLabel(String(answer.stdout ?? ''));
   } catch {
     version = 'unknown';
@@ -1405,8 +1401,15 @@ async function spawn(
       runEnv.XDG_DATA_HOME = nativeDataHome;
       runEnv.OPENCODE_DB = nativeDatabase;
       nativeBin = executable;
+      // Launch keeps the symlink. The owned image is the canonical target and its file version.
+      let image: string;
+      try {
+        image = realpathSync(nativeBin);
+      } catch {
+        throw new GateError('OpenCode managed launch cannot read the owned executable image');
+      }
       record.nativeCommand = {
-        executable: recordVersion(nativeBin),
+        executable: recordVersion(image),
         argv: [...plan.argv],
         nativeEnvironment: {
           XDG_DATA_HOME: nativeDataHome,

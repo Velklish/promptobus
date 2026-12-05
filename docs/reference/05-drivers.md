@@ -1810,6 +1810,7 @@ divided by 1000 is the original number. `1.001` becomes `1001`. Zero and a value
 round-trip are refused before a config is written.
 A document whose version or shape is neither confirmed V2 nor flat V1 has undefined compatibility.
 The launch resolves the binary once and passes that absolute path to `--version` and to the holder.
+That path stays the launch path when it is a symlink. The owned serve image is the canonical target file and the version of that file.
 It warns when that version is not proven 2.0.20 or cannot be read. The full token is kept, so `2.0.20-rc.1` is not proven `2.0.20`.
 The warning does not change the written `mcp.servers` form.
 Version qualification of the published 2.0.20 client is that `--version` under a private XDG

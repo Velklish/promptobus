@@ -57,6 +57,7 @@ const {
 const { REGISTRY } = await import(path.join(here, '..', 'lib', 'drivers.js'));
 const { TEAMLEAD_HARNESSES } = await import(path.join(here, '..', 'lib', 'contract.js'));
 const { opencodeGuardNote } = await import(path.join(here, '..', 'lib', 'spawn.js'));
+const { planRun } = await import(path.join(here, '..', 'lib', 'exec.js'));
 
 check(
   ': dry-run names the missing loop-guard hook instead of files that never land',
@@ -503,6 +504,7 @@ const fixtureExecutable = (dir, name, platform = process.platform) => {
 const launchFile = fixtureExecutable(launchDir, 'opencode');
 const winLaunchFile = fixtureExecutable(winLaunch, 'opencode', 'win32');
 const winDecoyFile = fixtureExecutable(winDecoy, 'opencode', 'win32');
+const winPlan = planRun(winLaunchFile, ['--version'], { platform: 'win32' });
 check(
   ': version is read from the resolved binary in the launch directory',
   holder === launchFile && sameFileLaunch.kind === 'v2',
@@ -510,8 +512,13 @@ check(
 );
 check(
   ': the Windows holder path is the launch directory executable',
-  winHolder === winLaunchFile && winHolder !== winDecoyFile,
-  JSON.stringify({ winHolder, winLaunchFile, winDecoyFile }),
+  winHolder === winLaunchFile &&
+    winHolder !== winDecoyFile &&
+    winPlan.ok === true &&
+    winPlan.verbatim === true &&
+    /(^|[\\/])cmd\.exe$/i.test(winPlan.file) &&
+    winPlan.args.join(' ').includes(path.basename(winLaunchFile)),
+  JSON.stringify({ winHolder, winLaunchFile, winDecoyFile, winPlan }),
 );
 const stringDisabled = opencodeMcpCompatibility({
   mcp: { servers: { docs: { type: 'remote', url: 'https://docs.example/mcp', disabled: 'false' } } },
@@ -920,6 +927,7 @@ check(
     driversDoc.includes('A flat `mcp` map is the old V1 shape') &&
     driversDoc.includes('has undefined compatibility') &&
     driversDoc.includes('passes that absolute path to `--version` and to the holder') &&
+    driversDoc.includes('The owned serve image is the canonical target file') &&
     driversDoc.includes('`protocol` must be one of the strings `legacy`, `auto`') &&
     driversDoc.includes('`true` is neither') &&
     driversDoc.includes('A flat V1 local `command` is an array of strings, so `[42]` is not that command.') &&
