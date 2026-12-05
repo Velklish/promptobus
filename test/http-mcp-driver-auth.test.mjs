@@ -107,10 +107,14 @@ test('OpenCode prepare writes oauth:false and literal HTTP headers without chang
   const before = JSON.stringify(input);
   const plan = prepareOpenCode({ ...context, permissionMode: 'auto', mcp: { servers: input } });
   const written = JSON.parse(plan.files.find((file) => file.path === context.mcpConfigPath).text);
-  assert.deepEqual(written.mcp.catalog, { type: 'remote', ...remote });
-  assert.deepEqual(written.mcp.promptobus, { type: 'local', command: ['node', 'bus.mjs'], environment: stdio.env });
-  assert.deepEqual(written.mcp.automatic, { type: 'remote', url: 'https://example.invalid/mcp' });
-  assert.notStrictEqual(plan.mcpConfig.mcp, input);
+  assert.deepEqual(written.mcp.servers.catalog, { type: 'remote', ...remote });
+  assert.deepEqual(written.mcp.servers.promptobus, {
+    type: 'local',
+    command: ['node', 'bus.mjs'],
+    environment: stdio.env,
+  });
+  assert.deepEqual(written.mcp.servers.automatic, { type: 'remote', url: 'https://example.invalid/mcp' });
+  assert.notStrictEqual(plan.mcpConfig.mcp.servers, input);
   assert.equal(JSON.stringify(input), before);
 });
 

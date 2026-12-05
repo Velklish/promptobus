@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- OpenCode launches on proven 2.0.20 write MCP servers under `mcp.servers` in both the owned launch file (`OPENCODE_CONFIG`) and the late layer (`OPENCODE_CONFIG_CONTENT`). A positive `tool_timeout_sec` becomes integer `timeout.execution` milliseconds. The compatibility check distinguishes that nested map from the old flat V1 map, and diagnoses a zero timeout, a nested timeout left on a flat entry, and a document whose version or shape is not one of those two.
+
 ## [0.36.1] — 2026-12-05
 
 ### Removed

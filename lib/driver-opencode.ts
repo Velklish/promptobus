@@ -160,9 +160,147 @@ interface OpenCodeSession {
   id?: unknown;
   time?: { idle?: unknown };
 }
+type McpTimeout = { startup?: number; catalog?: number; execution?: number };
 type McpEntry =
-  | { type: 'remote'; url: string; headers?: Record<string, string>; oauth?: false }
-  | { type: 'local'; command: string[]; environment?: NodeJS.ProcessEnv };
+  | {
+      type: 'remote';
+      url: string;
+      headers?: Record<string, string>;
+      oauth?: false | Record<string, unknown>;
+      timeout?: McpTimeout;
+    }
+  | { type: 'local'; command: string[]; environment?: NodeJS.ProcessEnv; timeout?: McpTimeout };
+
+/** OpenCode release whose nested `mcp.servers` map this driver emits and confirms. */
+export const OPENCODE_PROVEN_VERSION = '2.0.20';
+
+export type OpenCodeMcpCompatibility =
+  | { kind: 'v2'; version: typeof OPENCODE_PROVEN_VERSION }
+  | { kind: 'v1'; diagnosis: string }
+  | { kind: 'unsupported'; diagnosis: string }
+  | { kind: 'undefined'; diagnosis: string };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function positiveMillis(value: unknown) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+}
+
+function timeoutDiagnosis(timeout: unknown, where: string) {
+  if (timeout === undefined) return null;
+  if (!isRecord(timeout)) return `${where} timeout is not the proven millisecond object`;
+  for (const [key, value] of Object.entries(timeout)) {
+    if (key !== 'startup' && key !== 'catalog' && key !== 'execution')
+      return `${where} timeout.${key} is not a proven ${OPENCODE_PROVEN_VERSION} field`;
+    if (!positiveMillis(value)) return `${where} timeout.${key} must be a positive integer millisecond count`;
+  }
+  return null;
+}
+
+const LOCAL_FIELDS = new Set([
+  'type',
+  'command',
+  'cwd',
+  'environment',
+  'disabled',
+  'codemode',
+  'timeout',
+  'protocol',
+  'pool',
+]);
+const REMOTE_FIELDS = new Set([
+  'type',
+  'url',
+  'headers',
+  'oauth',
+  'disabled',
+  'codemode',
+  'timeout',
+  'protocol',
+  'pool',
+]);
+
+function serverDiagnosis(name: string, value: unknown) {
+  if (!isRecord(value)) return `OpenCode MCP ${name} is not a server object`;
+  const fields = value.type === 'local' ? LOCAL_FIELDS : value.type === 'remote' ? REMOTE_FIELDS : null;
+  if (!fields) return `OpenCode MCP ${name} type is not local or remote`;
+  for (const key of Object.keys(value)) {
+    if (!fields.has(key))
+      return `OpenCode MCP ${name} field ${key} is not in the proven ${OPENCODE_PROVEN_VERSION} server`;
+  }
+  const timeout = timeoutDiagnosis(value.timeout, `OpenCode MCP ${name}`);
+  if (timeout) return timeout;
+  if (value.type === 'local') {
+    if (!Array.isArray(value.command) || value.command.some((part) => typeof part !== 'string'))
+      return `OpenCode MCP ${name} local command is not a string array`;
+    return null;
+  }
+  if (typeof value.url !== 'string' || !value.url) return `OpenCode MCP ${name} remote url is missing`;
+  if (value.headers !== undefined) {
+    if (!isRecord(value.headers) || Object.values(value.headers).some((item) => typeof item !== 'string'))
+      return `OpenCode MCP ${name} headers are not a string map`;
+  }
+  if (value.oauth !== undefined && value.oauth !== false && !isRecord(value.oauth))
+    return `OpenCode MCP ${name} oauth is neither false nor an oauth object`;
+  return null;
+}
+
+function flatKind(value: unknown): 'v1' | 'nested-timeout' | 'other' {
+  if (!isRecord(value)) return 'other';
+  if (isRecord(value.timeout)) return 'nested-timeout';
+  if (value.timeout !== undefined && !positiveMillis(value.timeout)) return 'other';
+  if (value.type === 'local' && Array.isArray(value.command)) return 'v1';
+  if (value.type === 'remote' && typeof value.url === 'string') return 'v1';
+  if (Object.keys(value).length === 1 && typeof value.enabled === 'boolean') return 'v1';
+  return 'other';
+}
+
+/** Classify a document against proven OpenCode 2.0.20: nested `mcp.servers`, flat V1, or no confirmed reading. */
+export function opencodeMcpCompatibility(
+  doc: unknown,
+  version: string = OPENCODE_PROVEN_VERSION,
+): OpenCodeMcpCompatibility {
+  if (version !== OPENCODE_PROVEN_VERSION) {
+    return {
+      kind: 'undefined',
+      diagnosis: `OpenCode MCP compatibility is undefined for ${version}; the confirmed format is mcp.servers on ${OPENCODE_PROVEN_VERSION}`,
+    };
+  }
+  if (!isRecord(doc) || !isRecord(doc.mcp)) {
+    return { kind: 'undefined', diagnosis: 'OpenCode MCP compatibility is undefined: mcp is not an object' };
+  }
+  const mcp = doc.mcp;
+  const extras = Object.keys(mcp).filter((key) => key !== 'servers' && key !== 'timeout');
+  if (extras.length === 0 && (mcp.servers === undefined || isRecord(mcp.servers))) {
+    const info = timeoutDiagnosis(mcp.timeout, 'OpenCode MCP');
+    if (info) return { kind: 'unsupported', diagnosis: info };
+    if (isRecord(mcp.servers)) {
+      for (const [name, value] of Object.entries(mcp.servers)) {
+        const problem = serverDiagnosis(name, value);
+        if (problem) return { kind: 'unsupported', diagnosis: problem };
+      }
+    }
+    return { kind: 'v2', version: OPENCODE_PROVEN_VERSION };
+  }
+  if (!('servers' in mcp) && extras.length > 0) {
+    const kinds = extras.map((key) => flatKind(mcp[key]));
+    if (kinds.every((kind) => kind === 'v1')) {
+      return { kind: 'v1', diagnosis: 'OpenCode MCP uses the flat V1 map; proven 2.0.20 confirms mcp.servers' };
+    }
+    if (kinds.every((kind) => kind === 'v1' || kind === 'nested-timeout')) {
+      return {
+        kind: 'unsupported',
+        diagnosis: 'OpenCode MCP flat entry uses timeout.execution, which proven 2.0.20 accepts only under mcp.servers',
+      };
+    }
+  }
+  return {
+    kind: 'undefined',
+    diagnosis: 'OpenCode MCP compatibility is undefined: the document is neither the flat V1 map nor mcp.servers',
+  };
+}
 interface PermissionOptions {
   url: string;
   password: string;
@@ -278,19 +416,35 @@ export const PHRASES = {
   promptRules: '',
 };
 
-// Participant opencode config into the form read through `OPENCODE_CONFIG`. The bus entry of
-// a bound lift carries the session-record pointer for its MCP children.
-function mcpConfig({ servers }: Pick<LibPrepareContext['mcp'], 'servers'>, pointer: string | null = null) {
+function executionTimeout(name: string, seconds: unknown): McpTimeout | undefined {
+  if (seconds === undefined) return undefined;
+  const execution = typeof seconds === 'number' ? seconds * 1000 : Number.NaN;
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0 || !Number.isSafeInteger(execution)) {
+    throw new GateError(
+      `OpenCode MCP ${name}: tool_timeout_sec must convert to a positive integer timeout.execution in milliseconds`,
+    );
+  }
+  return { execution };
+}
+
+// Proven 2.0.20 reads servers from `mcp.servers` (`OPENCODE_CONFIG` and `OPENCODE_CONFIG_CONTENT`).
+// The bus entry of a bound lift carries the session-record pointer for its MCP children.
+function mcpServers(
+  servers: Pick<LibPrepareContext['mcp'], 'servers'>['servers'] | Record<string, LibMcpServer> | null | undefined,
+  pointer: string | null = null,
+) {
   const mcp: Record<string, McpEntry> = {};
   for (const [name, raw] of Object.entries(servers ?? {})) {
     const entry = raw as LibMcpServer | null;
     if (!entry || typeof entry !== 'object') continue;
+    const timeout = executionTimeout(name, entry.tool_timeout_sec);
     if (typeof entry.url === 'string' && entry.url) {
       mcp[name] = {
         type: 'remote',
         url: entry.url,
         ...(entry.headers ? { headers: entry.headers } : {}),
         ...(entry.oauth === false ? { oauth: false } : {}),
+        ...(timeout ? { timeout } : {}),
       };
     } else if (typeof entry.command === 'string' && entry.command) {
       // The bus entry carries the binary twice (`command` plus a `busArgv` head) — dedupe, or the
@@ -301,6 +455,7 @@ function mcpConfig({ servers }: Pick<LibPrepareContext['mcp'], 'servers'>, point
         type: 'local',
         command,
         ...(entry.env ? { environment: entry.env } : {}),
+        ...(timeout ? { timeout } : {}),
       };
     }
   }
@@ -308,7 +463,11 @@ function mcpConfig({ servers }: Pick<LibPrepareContext['mcp'], 'servers'>, point
   if (bus?.type === 'local' && pointer) {
     bus.environment = { ...bus.environment, [SESSION_RECORD_VAR]: pointer };
   }
-  return { mcp };
+  return mcp;
+}
+
+function mcpConfig({ servers }: Pick<LibPrepareContext['mcp'], 'servers'>, pointer: string | null = null) {
+  return { mcp: { servers: mcpServers(servers, pointer) } };
 }
 
 /** The workspace skills canon: `.opencode/skills` at the workspace root. No directory — null. */
@@ -507,12 +666,19 @@ export function prepare({
 }
 
 function replaceMcpServers(plan: OpenCodePlan, servers: Record<string, LibMcpServer>): void {
-  const former = plan.mcpConfig as { mcp: Record<string, McpEntry> };
-  const { reviewer_files: previousFiles, ...kept } = former.mcp;
-  const owned = mcpConfig({ servers }).mcp;
+  const former = plan.mcpConfig as { mcp?: Record<string, unknown> };
+  const layer = former.mcp;
+  if (!isRecord(layer) || (!isRecord(layer.servers) && Object.keys(layer).some((key) => key !== 'timeout'))) {
+    throw new GateError('OpenCode MCP compatibility is undefined: the launch file is neither empty nor mcp.servers');
+  }
+  const current = (isRecord(layer.servers) ? layer.servers : {}) as Record<string, McpEntry>;
+  const { reviewer_files: _reviewerFiles, ...kept } = current;
+  const previousBus = current[PROMPTOBUS_SERVER];
+  const pointer = previousBus?.type === 'local' ? (previousBus.environment?.[SESSION_RECORD_VAR] ?? null) : null;
+  const owned = mcpServers(servers, pointer);
   plan.managedMcpNames = Object.keys(owned);
   (plan.env ??= {}).OPENCODE_CONFIG_CONTENT = JSON.stringify({ mcp: { servers: owned } });
-  replaceLaunchMcpConfig(plan, { ...former, mcp: { ...kept, ...owned } });
+  replaceLaunchMcpConfig(plan, { ...former, mcp: { servers: { ...kept, ...owned } } });
   plan.settings = plan.mcpConfig;
 }
 
@@ -558,10 +724,15 @@ function optionRefusal() {
 function opencodeUserMcp(canonServerNames: readonly string[]) {
   let names: string[] = [];
   try {
-    const doc: { mcp?: unknown } | null = JSON.parse(
-      readFileSync(path.join(homedir(), '.config', 'opencode', 'opencode.json'), 'utf8'),
-    );
-    names = Object.keys(doc?.mcp ?? {}).sort();
+    const doc: unknown = JSON.parse(readFileSync(path.join(homedir(), '.config', 'opencode', 'opencode.json'), 'utf8'));
+    const found = opencodeMcpCompatibility(doc);
+    const mcp = isRecord(doc) && isRecord(doc.mcp) ? doc.mcp : null;
+    if (found.kind === 'v2' && mcp && isRecord(mcp.servers)) names = Object.keys(mcp.servers).sort();
+    else if (found.kind === 'v1' && mcp)
+      names = Object.keys(mcp)
+        .filter((key) => key !== 'timeout')
+        .sort();
+    else if (mcp && (found.kind === 'unsupported' || found.kind === 'undefined')) warn(`opencode: ${found.diagnosis}`);
   } catch {
     names = [];
   }
@@ -1777,7 +1948,7 @@ export const opencodeDriver: LibDriver = {
     permissionModes: PERMISSION_MODES,
     defaultPermissionMode: DEFAULT_PERMISSION_MODE,
     defaultModel: DEFAULT_MODEL,
-    provenVersion: '2.0.20',
+    provenVersion: OPENCODE_PROVEN_VERSION,
     denyTools: REVIEWER_DENY,
     knockChannel: 'http',
     identityVar: null,

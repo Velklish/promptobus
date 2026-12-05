@@ -1801,12 +1801,20 @@ the task record (`OPENCODE_CONFIG`) with the MCP set (`url` entries as remote se
 entries as local ones), the `model` default and the permission map (bus deny names in opencode
 lowercase spelling, plus an `external_directory` allow for the session directory and each
 `addDirs` entry at `<root>/*` and `<root>/**`; a filesystem root is omitted), and the skills canon through
-`OPENCODE_CONFIG_DIR`. `launchDirs` is empty.
+`OPENCODE_CONFIG_DIR`. `launchDirs` is empty. Promptobus owns that launch file; it is not a project
+`opencode.json`.
+Proven OpenCode 2.0.20 reads MCP servers from `mcp.servers` in both `OPENCODE_CONFIG` and
+`OPENCODE_CONFIG_CONTENT`. A flat `mcp` map is the old V1 shape and is not the confirmed format.
+A positive `tool_timeout_sec` becomes `timeout.execution` in milliseconds. Zero and any value that
+does not convert to a positive safe integer millisecond count are refused before a config is written.
+A document whose version or shape is neither confirmed V2 nor flat V1 has undefined compatibility.
 Remote entries retain caller-supplied `headers` and explicit `oauth: false`; omitting `oauth`
 keeps the native default. Header references such as `{env:TOKEN_NAME}` remain literal in
 the emitted config. Claude's `headersHelper` and Cursor's `${env:TOKEN_NAME}` headers likewise
 remain in their own native config files without expansion by the driver.
-The holder puts only its launch-owned MCP entries into a late `OPENCODE_CONFIG_CONTENT` layer.
+The holder puts only its launch-owned MCP entries into a late `OPENCODE_CONFIG_CONTENT` layer,
+under the same `mcp.servers` map. Servers that belong to the launch file and not to that layer
+stay in the launch file.
 OpenCode reads it after project settings, including when it rebuilds an idle location. System-managed
 settings and the existing project-discovery policy still apply. Before the first prompt, all owned
 entries must report `connected` in the same `GET /api/mcp` response, and each exact bound grant must

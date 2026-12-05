@@ -6,8 +6,10 @@
 import { check, skip } from './check.mjs';
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import Ajv2020 from 'ajv/dist/2020.js';
 import { fileURLToPath } from 'node:url';
 import { listenTestSocket, makeSandbox } from './sandbox.mjs';
 import { participantRecord } from '../lib/store.js';
@@ -27,6 +29,8 @@ const {
   REVIEWER_DENY,
   listSessionsSync,
   SESSION_RECORD_VAR,
+  OPENCODE_PROVEN_VERSION,
+  opencodeMcpCompatibility,
   mcpDenyTools,
   activate,
   checkWake,
@@ -184,13 +188,14 @@ check(
 
 check(
   ': stdio servers become local entries, url entries remote ones, junk is dropped',
-  written.mcp.promptobus?.type === 'local' &&
-    written.mcp.promptobus?.command.join(' ') === 'node bus.mjs' &&
-    written.mcp.promptobus?.environment?.PROMPTOBUS_ROLE === 'worker:x' &&
-    written.mcp.docs?.type === 'remote' &&
-    written.mcp.docs?.url === 'https://docs.example/mcp' &&
-    written.mcp.bus?.command.join(' ') === '/bin/node /bin/node mcp' &&
-    !('skip' in written.mcp),
+  written.mcp.servers?.promptobus?.type === 'local' &&
+    written.mcp.servers?.promptobus?.command.join(' ') === 'node bus.mjs' &&
+    written.mcp.servers?.promptobus?.environment?.PROMPTOBUS_ROLE === 'worker:x' &&
+    written.mcp.servers?.docs?.type === 'remote' &&
+    written.mcp.servers?.docs?.url === 'https://docs.example/mcp' &&
+    written.mcp.servers?.bus?.command.join(' ') === '/bin/node /bin/node mcp' &&
+    !('skip' in written.mcp.servers) &&
+    !('promptobus' in written.mcp),
   JSON.stringify(written.mcp),
 );
 
@@ -260,8 +265,101 @@ check(
   Object.keys(overlay.mcp.servers).join(',') === 'promptobus,root_promptobus' &&
     overlay.mcp.servers.promptobus.headers.Authorization === 'Bearer {env:PROMPTOBUS_CLIENT_TOKEN}' &&
     overlay.mcp.servers.root_promptobus.headers.Authorization === 'Bearer {env:PROMPTOBUS_CLIENT_TOKEN_ABC}' &&
-    managedPlan.mcpConfig.mcp.docs.type === 'remote' &&
+    managedPlan.mcpConfig.mcp.servers.docs.type === 'remote' &&
+    !('docs' in overlay.mcp.servers) &&
     !('OPENCODE_CONFIG_PROJECT_DISABLE' in managedPlan.env),
+);
+
+const schemaBytes = readFileSync(path.join(here, 'fixtures', 'opencode-config.schema.json'));
+const schemaHash = createHash('sha256').update(schemaBytes).digest('hex');
+const schemaDocument = JSON.parse(schemaBytes.toString('utf8'));
+const mcpSchema = { $id: schemaDocument.$id, $defs: schemaDocument.$defs, ...schemaDocument.properties.mcp };
+const validateMcp = new Ajv2020({ strict: false, allErrors: true }).compile(mcpSchema);
+const mcpErrors = (value) => (validateMcp(value) ? '' : validateMcp.errors.map((error) => error.message).join('; '));
+const timedPlan = planFor({
+  mcp: {
+    servers: {
+      local_probe: { type: 'stdio', command: 'node', args: ['probe.mjs'], tool_timeout_sec: 1.5 },
+      remote_probe: {
+        url: 'https://example.invalid/mcp',
+        headers: { Authorization: 'Bearer {env:TOKEN}' },
+        oauth: false,
+        tool_timeout_sec: 2,
+      },
+    },
+  },
+});
+opencodeDriver.replaceMcpServers(timedPlan, {
+  remote_probe: {
+    url: 'https://example.invalid/mcp',
+    headers: { Authorization: 'Bearer {env:TOKEN}' },
+    oauth: false,
+    tool_timeout_sec: 2,
+  },
+});
+const timedFile = timedPlan.files.find((file) => file.path === timedPlan.mcpConfigPath);
+const timedWritten = JSON.parse(timedFile.text);
+const timedOverlay = JSON.parse(timedPlan.env.OPENCODE_CONFIG_CONTENT);
+const rebound = planFor({ home: 'h', task: 't', address: 'worker:bind' });
+const reboundPointer = rebound.env[SESSION_RECORD_VAR];
+opencodeDriver.replaceMcpServers(rebound, { promptobus: { type: 'stdio', command: 'node', args: ['bus.mjs'] } });
+const reboundOverlay = JSON.parse(rebound.env.OPENCODE_CONFIG_CONTENT);
+let zeroTimeout = null;
+try {
+  planFor({ mcp: { servers: { slow: { url: 'https://example.invalid/mcp', tool_timeout_sec: 0 } } } });
+} catch (error) {
+  zeroTimeout = error;
+}
+const nestedRemote = {
+  type: 'remote',
+  url: 'https://docs.example/mcp',
+  oauth: false,
+  headers: { api_key: 'k' },
+  timeout: { execution: 1500 },
+};
+const formats = {
+  v2: opencodeMcpCompatibility({ mcp: { servers: { docs: nestedRemote } } }),
+  v1: opencodeMcpCompatibility({ mcp: { docs: { type: 'remote', url: 'https://docs.example/mcp', oauth: false } } }),
+  flatNested: opencodeMcpCompatibility({ mcp: { docs: nestedRemote } }),
+  zero: opencodeMcpCompatibility({ mcp: { servers: { docs: { ...nestedRemote, timeout: { execution: 0 } } } } }),
+  mixed: opencodeMcpCompatibility({
+    mcp: { servers: { docs: nestedRemote }, docs: { type: 'remote', url: 'https://docs.example/mcp' } },
+  }),
+  otherVersion: opencodeMcpCompatibility({ mcp: { servers: { docs: nestedRemote } } }, '1.2.3'),
+};
+check(
+  ': both OpenCode inputs match proven 2.0.20 mcp.servers, including timeout, oauth and headers',
+  schemaHash === 'e0e44be6daf94879e0ba25691dbe3581f3516dbf98912b9b7088587307fbbd84' &&
+    opencodeDriver.options.provenVersion === OPENCODE_PROVEN_VERSION &&
+    timedFile.secret === true &&
+    timedFile.path === timedPlan.env.OPENCODE_CONFIG &&
+    reboundOverlay.mcp.servers.promptobus.environment[SESSION_RECORD_VAR] === reboundPointer &&
+    mcpErrors(timedWritten.mcp) === '' &&
+    mcpErrors(timedOverlay.mcp) === '' &&
+    timedWritten.mcp.servers.local_probe.timeout.execution === 1500 &&
+    timedWritten.mcp.servers.local_probe.command.join(' ') === 'node probe.mjs' &&
+    timedOverlay.mcp.servers.remote_probe.timeout.execution === 2000 &&
+    timedOverlay.mcp.servers.remote_probe.oauth === false &&
+    timedOverlay.mcp.servers.remote_probe.headers.Authorization === 'Bearer {env:TOKEN}' &&
+    !('local_probe' in timedOverlay.mcp.servers) &&
+    timedWritten.mcp.servers.local_probe.type === 'local' &&
+    zeroTimeout instanceof Error &&
+    /tool_timeout_sec/.test(zeroTimeout.message) &&
+    mcpErrors({ servers: { docs: { ...nestedRemote, timeout: { execution: 0 } } } }) !== '' &&
+    mcpErrors({ docs: nestedRemote }) !== '' &&
+    formats.v2.kind === 'v2' &&
+    formats.v1.kind === 'v1' &&
+    formats.flatNested.kind === 'unsupported' &&
+    formats.zero.kind === 'unsupported' &&
+    formats.mixed.kind === 'undefined' &&
+    formats.otherVersion.kind === 'undefined',
+  JSON.stringify({
+    schemaHash,
+    file: mcpErrors(timedWritten.mcp),
+    overlay: mcpErrors(timedOverlay.mcp),
+    zero: zeroTimeout?.message,
+    formats,
+  }),
 );
 
 const mcpNames = ['promptobus', 'root_promptobus'];
@@ -337,9 +435,9 @@ const boundPlan = planFor({ home: 'h', task: 't', address: 'worker:x' });
 const boundCfg = JSON.parse(boundPlan.files.find((f) => f.path === path.join(SB, 'opencode.json')).text);
 check(
   ': a bound lift points its bus entry and env at the session record',
-  boundCfg.mcp.promptobus?.environment?.[SESSION_RECORD_VAR] !== undefined &&
-    boundPlan.env[SESSION_RECORD_VAR] === boundCfg.mcp.promptobus.environment[SESSION_RECORD_VAR],
-  JSON.stringify(boundCfg.mcp.promptobus?.environment),
+  boundCfg.mcp.servers?.promptobus?.environment?.[SESSION_RECORD_VAR] !== undefined &&
+    boundPlan.env[SESSION_RECORD_VAR] === boundCfg.mcp.servers.promptobus.environment[SESSION_RECORD_VAR],
+  JSON.stringify(boundCfg.mcp.servers?.promptobus?.environment),
 );
 
 const slotPlan = planFor({ home: 'h', task: 't', address: 'orchestrator' });
@@ -609,7 +707,10 @@ const driversDoc = readFileSync(path.join(here, '..', 'docs', 'reference', '05-d
 check(
   ': the drivers reference names OpenCode version telemetry and actual capability boundary',
   driversDoc.includes('`OPENCODE` — opencode harness driver') &&
-    driversDoc.includes('Version labels are telemetry; actual command, auth and holder failures still refuse.'),
+    driversDoc.includes('Version labels are telemetry; actual command, auth and holder failures still refuse.') &&
+    driversDoc.includes('Proven OpenCode 2.0.20 reads MCP servers from `mcp.servers`') &&
+    driversDoc.includes('A flat `mcp` map is the old V1 shape') &&
+    driversDoc.includes('has undefined compatibility'),
   '05-drivers.md lacks the OPENCODE section',
 );
 check(

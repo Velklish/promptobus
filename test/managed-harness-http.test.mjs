@@ -104,7 +104,7 @@ for (const driver of [claudeDriver, cursorDriver, codexDriver, opencodeDriver]) 
   };
   driver.replaceMcpServers(launch, owned);
   const config = launch.mcpConfig;
-  const entries = config.mcpServers ?? config.mcp;
+  const entries = config.mcpServers ?? config.mcp?.servers ?? config.mcp;
   check(
     `: ${driver.id} refreshes its existing launch with HTTP bus and files while preserving external servers`,
     entries.promptobus.url === owned.promptobus.url &&
@@ -140,7 +140,7 @@ for (const driver of [claudeDriver, cursorDriver, codexDriver, opencodeDriver]) 
   driver.replaceMcpServers(launch, { promptobus: owned.promptobus });
   check(
     `: ${driver.id} removes an obsolete reviewer files grant`,
-    !(launch.mcpConfig.mcpServers ?? launch.mcpConfig.mcp).reviewer_files,
+    !(launch.mcpConfig.mcpServers ?? launch.mcpConfig.mcp?.servers ?? launch.mcpConfig.mcp).reviewer_files,
   );
 }
 
