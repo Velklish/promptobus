@@ -1809,13 +1809,16 @@ A positive `tool_timeout_sec` rounds to the nearest millisecond and is kept only
 divided by 1000 is the original number. `1.001` becomes `1001`. Zero and a value that does not
 round-trip are refused before a config is written.
 A document whose version or shape is neither confirmed V2 nor flat V1 has undefined compatibility.
-The launch reads `--version` from the selected binary and warns when that version is not proven
-2.0.20 or cannot be read. The warning does not change the written `mcp.servers` form.
+The launch reads `--version` from the resolved binary in the launch directory and warns when that
+version is not proven 2.0.20 or cannot be read. The full token is kept, so `2.0.20-rc.1` is not proven `2.0.20`.
+The warning does not change the written `mcp.servers` form.
 Version qualification of the published 2.0.20 client is that `--version` under a private XDG
 layout and the SHA-256 of the binary. Source-identical verification against Git commit `84c9be93` is not run: the npm metadata for `@opencode/cli@2.0.20` and
 `@opencode/cli-darwin-arm64@2.0.20` carries no `gitHead`.
 A V2 oauth object uses encoded names such as `callback_port`. `callbackPort` is not that field.
 A negative timeout or `oauth.callbackPort` on a flat V1 server is diagnosed as unsupported.
+A string `disabled` value is not the boolean the proven server requires. A flat V1
+`oauth.callbackPort` of `0` is not a port.
 Remote entries retain caller-supplied `headers` and explicit `oauth: false`; omitting `oauth`
 keeps the native default. A confirmed 2.0.20 client loads both process entries, starts a local
 server from either one, passes that server's environment through, and lists its tools.

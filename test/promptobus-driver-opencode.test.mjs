@@ -7,11 +7,11 @@ import { check, skip } from './check.mjs';
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { chmodSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { fileURLToPath } from 'node:url';
-import { listenTestSocket, makeSandbox } from './sandbox.mjs';
+import { listenTestSocket, makeSandbox, stubCommand } from './sandbox.mjs';
 import { participantRecord } from '../lib/store.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -32,6 +32,7 @@ const {
   OPENCODE_PROVEN_VERSION,
   opencodeMcpCompatibility,
   diagnoseSelectedOpenCode,
+  openCodeVersionLabel,
   mcpDenyTools,
   activate,
   checkWake,
@@ -426,18 +427,17 @@ check(
     }) === '',
   JSON.stringify({ camel, encodedOauth, schema: mcpErrors({ servers: { docs: camelOauth } }) }),
 );
-const versionBin = path.join(SB, 'version-opencode');
-writeFileSync(
-  versionBin,
-  '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "opencode v2.3.2"; exit 0; fi\necho "not-the-holder"\n',
-);
-chmodSync(versionBin, 0o755);
-const provenBin = path.join(SB, 'proven-opencode');
-writeFileSync(provenBin, '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "opencode v2.0.20"; exit 0; fi\nexit 1\n');
-chmodSync(provenBin, 0o755);
-const unreadBin = path.join(SB, 'unread-opencode');
-writeFileSync(unreadBin, '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "opencode build"; exit 0; fi\nexit 1\n');
-chmodSync(unreadBin, 0o755);
+const versionDir = path.join(SB, 'version-bins');
+const versionBody = (line) =>
+  `if (process.argv[2] === '--version') console.log(${JSON.stringify(line)});\nelse process.exitCode = 1;\n`;
+stubCommand(versionDir, 'version-opencode', versionBody('opencode v2.3.2'));
+stubCommand(versionDir, 'proven-opencode', versionBody('opencode v2.0.20'));
+stubCommand(versionDir, 'unread-opencode', versionBody('opencode build'));
+stubCommand(versionDir, 'prerelease-opencode', versionBody('opencode v2.0.20-rc.1'));
+const versionBin = path.join(versionDir, 'version-opencode');
+const provenBin = path.join(versionDir, 'proven-opencode');
+const unreadBin = path.join(versionDir, 'unread-opencode');
+const prereleaseBin = path.join(versionDir, 'prerelease-opencode');
 const v2Doc = { mcp: { servers: { docs: { type: 'remote', url: 'https://docs.example/mcp', oauth: false } } } };
 const warnings = [];
 const originalWarn = console.warn;
@@ -463,6 +463,52 @@ check(
     unreadLaunch.kind === 'undefined' &&
     unreadLaunch.diagnosis.includes('unknown'),
   JSON.stringify({ foreignLaunch, provenLaunch, unreadLaunch, warnings }),
+);
+const prereleaseLaunch = diagnoseSelectedOpenCode(prereleaseBin, v2Doc, process.env);
+check(
+  ': a prerelease token is not the proven OpenCode release',
+  openCodeVersionLabel('opencode v2.0.20-rc.1\n') === '2.0.20-rc.1' &&
+    openCodeVersionLabel('opencode v2.0.20\n') === '2.0.20' &&
+    prereleaseLaunch.kind === 'undefined' &&
+    prereleaseLaunch.diagnosis.includes('2.0.20-rc.1'),
+  JSON.stringify(prereleaseLaunch),
+);
+const launchDir = path.join(SB, 'launch-cwd');
+const decoyDir = path.join(SB, 'decoy-cwd');
+stubCommand(path.join(launchDir, 'bin'), 'opencode', versionBody('opencode v2.0.20'));
+stubCommand(path.join(decoyDir, 'bin'), 'opencode', versionBody('opencode v9.9.9'));
+const previousCwd = process.cwd();
+process.chdir(decoyDir);
+let sameFileLaunch;
+try {
+  sameFileLaunch = diagnoseSelectedOpenCode('opencode', v2Doc, { ...process.env, PATH: 'bin' }, launchDir);
+} finally {
+  process.chdir(previousCwd);
+}
+check(
+  ': version is read from the resolved binary in the launch directory',
+  sameFileLaunch.kind === 'v2',
+  JSON.stringify(sameFileLaunch),
+);
+const stringDisabled = opencodeMcpCompatibility({
+  mcp: { servers: { docs: { type: 'remote', url: 'https://docs.example/mcp', disabled: 'false' } } },
+});
+const zeroPort = opencodeMcpCompatibility({
+  mcp: { docs: { type: 'remote', url: 'https://docs.example/mcp', oauth: { callbackPort: 0 } } },
+});
+check(
+  ': a string disabled value is not the proven boolean',
+  stringDisabled.kind === 'unsupported' &&
+    stringDisabled.diagnosis.includes('disabled must be a boolean') &&
+    mcpErrors({ servers: { docs: { type: 'remote', url: 'https://docs.example/mcp', disabled: 'false' } } }) !== '',
+  JSON.stringify(stringDisabled),
+);
+check(
+  ': a flat V1 oauth.callbackPort of 0 is not a port',
+  zeroPort.kind === 'unsupported' &&
+    zeroPort.diagnosis.includes('oauth.callbackPort is not an integer port from 1 to 65535') &&
+    mcpErrors({ docs: { type: 'remote', url: 'https://docs.example/mcp', oauth: { callbackPort: 0 } } }) !== '',
+  JSON.stringify(zeroPort),
 );
 
 const mcpNames = ['promptobus', 'root_promptobus'];
@@ -814,7 +860,10 @@ check(
     driversDoc.includes('Proven OpenCode 2.0.20 reads MCP servers from `mcp.servers`') &&
     driversDoc.includes('A flat `mcp` map is the old V1 shape') &&
     driversDoc.includes('has undefined compatibility') &&
-    driversDoc.includes('The launch reads `--version` from the selected binary') &&
+    driversDoc.includes('The launch reads `--version` from the resolved binary in the launch directory') &&
+    driversDoc.includes('`2.0.20-rc.1` is not proven `2.0.20`') &&
+    driversDoc.includes('A string `disabled` value is not the boolean') &&
+    driversDoc.includes('`oauth.callbackPort` of `0` is not a port') &&
     driversDoc.includes('`1.001` becomes `1001`') &&
     driversDoc.includes('`callbackPort` is not that field'),
   '05-drivers.md lacks the OPENCODE section',

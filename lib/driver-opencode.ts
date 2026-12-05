@@ -240,6 +240,8 @@ function serverDiagnosis(name: string, value: unknown) {
   }
   const timeout = timeoutDiagnosis(value.timeout, `OpenCode MCP ${name}`);
   if (timeout) return timeout;
+  const shape = fieldValueDiagnosis(name, value);
+  if (shape) return shape;
   if (value.type === 'local') {
     if (!Array.isArray(value.command) || value.command.some((part) => typeof part !== 'string'))
       return `OpenCode MCP ${name} local command is not a string array`;
@@ -265,6 +267,45 @@ function oauthDiagnosis(name: string, oauth: unknown) {
     } else if (typeof field !== 'string') return `OpenCode MCP ${name} oauth.${key} must be a string`;
   }
   return null;
+}
+
+const PROTOCOLS = new Set(['legacy', 'auto', '2026-07-28']);
+
+function booleanDiagnosis(name: string, key: string, value: unknown) {
+  if (value === undefined) return null;
+  return typeof value === 'boolean' ? null : `OpenCode MCP ${name} ${key} must be a boolean`;
+}
+
+function stringMapDiagnosis(name: string, key: string, value: unknown) {
+  if (value === undefined) return null;
+  if (!isRecord(value) || Object.values(value).some((item) => typeof item !== 'string'))
+    return `OpenCode MCP ${name} ${key} is not a string map`;
+  return null;
+}
+
+// Proven field values, not only names. A string "false" is not the boolean the schema requires.
+function fieldValueDiagnosis(name: string, value: Record<string, unknown>) {
+  for (const key of ['disabled', 'codemode', 'pool'] as const) {
+    const problem = booleanDiagnosis(name, key, value[key]);
+    if (problem) return problem;
+  }
+  if (value.protocol !== undefined && !PROTOCOLS.has(String(value.protocol)))
+    return `OpenCode MCP ${name} protocol is not a proven ${OPENCODE_PROVEN_VERSION} value`;
+  if (value.cwd !== undefined && typeof value.cwd !== 'string') return `OpenCode MCP ${name} cwd must be a string`;
+  return stringMapDiagnosis(name, 'environment', value.environment);
+}
+
+function flatPortDiagnosis(name: string, value: Record<string, unknown>) {
+  const oauth = value.oauth;
+  if (
+    !isRecord(oauth) ||
+    oauth.callbackPort === undefined ||
+    (typeof oauth.callbackPort === 'number' && oauth.callbackPort < 0)
+  )
+    return null;
+  const port = oauth.callbackPort;
+  if (typeof port === 'number' && Number.isSafeInteger(port) && port >= 1 && port <= 65535) return null;
+  return `OpenCode MCP ${name} flat V1 oauth.callbackPort is not an integer port from 1 to 65535`;
 }
 
 function negativeV1Field(value: Record<string, unknown>) {
@@ -315,6 +356,10 @@ export function opencodeMcpCompatibility(
   if (!('servers' in mcp) && extras.length > 0) {
     const kinds = extras.map((key) => ({ key, kind: flatKind(mcp[key]) }));
     if (kinds.every((item) => item.kind === 'v1')) {
+      for (const item of kinds) {
+        const problem = flatPortDiagnosis(item.key, mcp[item.key] as Record<string, unknown>);
+        if (problem) return { kind: 'unsupported', diagnosis: problem };
+      }
       return { kind: 'v1', diagnosis: 'OpenCode MCP uses the flat V1 map; proven 2.0.20 confirms mcp.servers' };
     }
     if (kinds.every((item) => item.kind === 'v1' || item.kind === 'nested-timeout')) {
@@ -470,10 +515,25 @@ function executionTimeout(name: string, seconds: unknown): McpTimeout | undefine
   return { execution };
 }
 
-/** Version token from `opencode --version`. Unreadable output is `unknown`, not the proven release. */
+/** Full version token from `opencode --version`. `2.0.20-rc.1` stays whole; unreadable output is `unknown`. */
 export function openCodeVersionLabel(stdout: string) {
-  const hit = String(stdout ?? '').match(/(\d+)\.(\d+)\.(\d+)/);
-  return hit ? `${hit[1]}.${hit[2]}.${hit[3]}` : 'unknown';
+  const hit = String(stdout ?? '').match(
+    /(?:^|\s)v?(\d+\.\d+\.\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.-]+)?)(?=\s|$)/,
+  );
+  return hit ? hit[1] : 'unknown';
+}
+
+// Relative PATH entries follow the launch directory, including on Windows where the shared resolver does not.
+function resolveLaunchExecutable(bin: string, env: NodeJS.ProcessEnv, cwd: string) {
+  if (process.platform !== 'win32') return wouldResolve(bin, env, cwd);
+  const rooted = /[\\/]/.test(bin) || /^[A-Za-z]:/.test(bin);
+  if (rooted) return wouldResolve(path.resolve(cwd, bin), env, cwd);
+  const list = String(env.PATH ?? env.Path ?? '')
+    .split(';')
+    .filter(Boolean)
+    .map((dir) => path.resolve(cwd, dir.replace(/^"|"$/g, '')));
+  const joined = list.join(';');
+  return wouldResolve(bin, { ...env, PATH: joined, Path: joined }, cwd);
 }
 
 // The selected binary's version, not the proven default. A mismatch is a warning, and the launch still writes mcp.servers.
@@ -481,11 +541,14 @@ export function diagnoseSelectedOpenCode(
   bin: string,
   config: unknown,
   env: NodeJS.ProcessEnv = process.env,
+  cwd = process.cwd(),
 ): OpenCodeMcpCompatibility {
   let version = 'unknown';
   try {
-    const answer = run(bin, ['--version'], { encoding: 'utf8', timeout: 2000, env });
-    if (!answer.error && answer.status === 0) version = openCodeVersionLabel(String(answer.stdout ?? ''));
+    const selected = resolveLaunchExecutable(bin, env, cwd);
+    const file = selected ? realpathSync(selected) : null;
+    const answer = file ? run(file, ['--version'], { encoding: 'utf8', timeout: 2000, env, cwd }) : null;
+    if (answer && !answer.error && answer.status === 0) version = openCodeVersionLabel(String(answer.stdout ?? ''));
   } catch {
     version = 'unknown';
   }
@@ -1215,7 +1278,7 @@ async function spawn(
   const plan = rawPlan as OpenCodePlan;
   const bin = opencodeBin(tool);
   const runEnv = { ...(plan.env ?? env ?? {}) };
-  diagnoseSelectedOpenCode(bin, plan.mcpConfig, runEnv);
+  diagnoseSelectedOpenCode(bin, plan.mcpConfig, runEnv, plan.cwd ?? cwd);
   const file = recordPath(home, task, address, ref);
   const dir = file ? path.dirname(file) : null;
   if (dir) mkdirSync(dir, { recursive: true });
