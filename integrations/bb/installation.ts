@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
 import semver from 'semver';
 import type { BuildIdentity } from './build-identity.js';
@@ -6,10 +7,20 @@ type Plugins = Awaited<ReturnType<BbPluginApi['sdk']['plugins']['list']>>['plugi
 type Source = Awaited<ReturnType<BbPluginApi['sdk']['plugins']['getSource']>>;
 
 function localInstallPath(requested: string): string | null {
-  if (requested.startsWith('path:')) return requested.slice(5);
-  if (/^git:(?:\/|[A-Za-z]:[\\/])/.test(requested)) return requested.slice(4).replace(/@[^@]+$/, '');
-  if (/^(?:git:|https?:\/\/|npm:|builtin:)/i.test(requested)) return null;
-  return requested;
+  if (/^git:file:/i.test(requested)) {
+    try {
+      const url = new URL(requested.slice(4).replace(/@[^@]+$/, ''));
+      const windows = url.hostname !== '' || /^\/[A-Za-z]:\//.test(url.pathname);
+      const path = fileURLToPath(url, { windows });
+      return windows ? path.replaceAll('\\', '/') : path;
+    } catch {
+      return null;
+    }
+  }
+  if (requested.startsWith('path:')) requested = requested.slice(5);
+  else if (/^git:(?:\/|[A-Za-z]:[\\/])/.test(requested)) requested = requested.slice(4).replace(/@[^@]+$/, '');
+  else if (/^(?:git:|https?:\/\/|npm:|builtin:)/i.test(requested)) return null;
+  return requested.replaceAll('\\', '/');
 }
 
 export function inspectInstallation(
@@ -30,10 +41,9 @@ export function inspectInstallation(
         issues.push('release-tracking-source-required');
       if (source && source.resolvedTag !== `bb/v${plugin.version}`) issues.push('release-tag-mismatch');
       const sourcePath = source?.requested ?? plugin.rootDir;
-      const localPath = source ? localInstallPath(source.requested) : plugin.rootDir;
+      const localPath = source ? localInstallPath(source.requested) : plugin.rootDir.replaceAll('\\', '/');
       if (
-        (localPath !== null &&
-          /(?:^|[\\/])(?:\.claude[\\/]worktrees|\.promptobus-worktrees)(?:[\\/]|$)/.test(localPath)) ||
+        (localPath !== null && /(?:^|\/)(?:\.claude\/worktrees|\.promptobus-worktrees)(?:\/|$)/.test(localPath)) ||
         /[\\/](?:sandbox|tmp|var[\\/]folders)[\\/]/.test(sourcePath)
       )
         issues.push('disposable-install-source');

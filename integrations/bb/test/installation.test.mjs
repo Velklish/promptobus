@@ -188,6 +188,36 @@ test('doctor classifies the repository path of a local tracked Git source', () =
   }
 });
 
+test('doctor recognizes both worktree roots in local Git file URLs', () => {
+  const f = fixture();
+  for (const requested of [
+    'git:file:///projects/example/.claude/worktrees/task/collection.git@^0.2.0',
+    'git:file://localhost/projects/example/.promptobus-worktrees/task/collection.git@^0.2.0',
+    'git:file:///C:/Projects/.claude/worktrees/task/collection.git@^0.2.0',
+    'git:file:///C:/Projects/%2Epromptobus-worktrees/task%40next/collection.git@^0.2.0',
+    'git:file://fileserver/share/.promptobus-worktrees/task/collection.git@^0.2.0',
+  ]) {
+    f.sources.promptobus.requested = requested;
+    assert.deepEqual(
+      inspectInstallation(f.plugins, f.sources, f.identity).components[0].issues,
+      ['disposable-install-source'],
+      requested,
+    );
+  }
+});
+
+test('doctor matches file URL path segments after decoding the path', () => {
+  const f = fixture();
+  for (const requested of [
+    'git:file:///projects/example/.promptobus-worktrees-backup/task/collection.git@^0.2.0',
+    'git:file:///projects/example/bucket%5C.promptobus-worktrees/task/collection.git@^0.2.0',
+    'git:file:///projects/example/%2F.promptobus-worktrees/task/collection.git@^0.2.0',
+  ]) {
+    f.sources.promptobus.requested = requested;
+    assert.deepEqual(inspectInstallation(f.plugins, f.sources, f.identity).components[0].issues, [], requested);
+  }
+});
+
 function doctorWithSourceError(t, checkout, error) {
   const f = fixture();
   f.plugins[0].rootDir = checkout;
