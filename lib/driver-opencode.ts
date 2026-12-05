@@ -21,7 +21,7 @@ import {
 } from './store.js';
 import { PARENT_SESSION_ENV } from './session-env.js';
 import { harnessBin } from './harness-home.js';
-import { run, wouldResolve } from './exec.js';
+import { resolveCommand, run, wouldResolve } from './exec.js';
 import { info, warn } from './util.js';
 import { createHarnessRegistry } from './harness-registry.js';
 import { orderBody as commonOrderBody } from './notification.js';
@@ -289,23 +289,30 @@ function fieldValueDiagnosis(name: string, value: Record<string, unknown>) {
     const problem = booleanDiagnosis(name, key, value[key]);
     if (problem) return problem;
   }
-  if (value.protocol !== undefined && !PROTOCOLS.has(String(value.protocol)))
+  if (
+    value.protocol !== undefined &&
+    (typeof value.protocol !== 'string' || !PROTOCOLS.has(value.protocol))
+  )
     return `OpenCode MCP ${name} protocol is not a proven ${OPENCODE_PROVEN_VERSION} value`;
   if (value.cwd !== undefined && typeof value.cwd !== 'string') return `OpenCode MCP ${name} cwd must be a string`;
   return stringMapDiagnosis(name, 'environment', value.environment);
 }
 
-function flatPortDiagnosis(name: string, value: Record<string, unknown>) {
+const V1_OAUTH = new Set(['clientId', 'clientSecret', 'scope', 'callbackPort', 'redirectUri']);
+
+function flatOauthDiagnosis(name: string, value: Record<string, unknown>) {
   const oauth = value.oauth;
-  if (
-    !isRecord(oauth) ||
-    oauth.callbackPort === undefined ||
-    (typeof oauth.callbackPort === 'number' && oauth.callbackPort < 0)
-  )
-    return null;
-  const port = oauth.callbackPort;
-  if (typeof port === 'number' && Number.isSafeInteger(port) && port >= 1 && port <= 65535) return null;
-  return `OpenCode MCP ${name} flat V1 oauth.callbackPort is not an integer port from 1 to 65535`;
+  if (oauth === undefined || oauth === false) return null;
+  if (!isRecord(oauth)) return `OpenCode MCP ${name} oauth is neither false nor an oauth object`;
+  for (const [key, field] of Object.entries(oauth)) {
+    if (!V1_OAUTH.has(key)) return `OpenCode MCP ${name} oauth.${key} is not a flat V1 oauth field`;
+    if (key === 'callbackPort') {
+      if (typeof field === 'number' && field < 0) continue;
+      if (typeof field !== 'number' || !Number.isSafeInteger(field) || field < 1 || field > 65535)
+        return `OpenCode MCP ${name} flat V1 oauth.callbackPort is not an integer port from 1 to 65535`;
+    } else if (typeof field !== 'string') return `OpenCode MCP ${name} oauth.${key} must be a string`;
+  }
+  return null;
 }
 
 function negativeV1Field(value: Record<string, unknown>) {
@@ -357,7 +364,7 @@ export function opencodeMcpCompatibility(
     const kinds = extras.map((key) => ({ key, kind: flatKind(mcp[key]) }));
     if (kinds.every((item) => item.kind === 'v1')) {
       for (const item of kinds) {
-        const problem = flatPortDiagnosis(item.key, mcp[item.key] as Record<string, unknown>);
+        const problem = flatOauthDiagnosis(item.key, mcp[item.key] as Record<string, unknown>);
         if (problem) return { kind: 'unsupported', diagnosis: problem };
       }
       return { kind: 'v1', diagnosis: 'OpenCode MCP uses the flat V1 map; proven 2.0.20 confirms mcp.servers' };
@@ -523,31 +530,46 @@ export function openCodeVersionLabel(stdout: string) {
   return hit ? hit[1] : 'unknown';
 }
 
-// Relative PATH entries follow the launch directory, including on Windows where the shared resolver does not.
-function resolveLaunchExecutable(bin: string, env: NodeJS.ProcessEnv, cwd: string) {
-  if (process.platform !== 'win32') return wouldResolve(bin, env, cwd);
-  const rooted = /[\\/]/.test(bin) || /^[A-Za-z]:/.test(bin);
-  if (rooted) return wouldResolve(path.resolve(cwd, bin), env, cwd);
-  const list = String(env.PATH ?? env.Path ?? '')
-    .split(';')
-    .filter(Boolean)
-    .map((dir) => path.resolve(cwd, dir.replace(/^"|"$/g, '')));
-  const joined = list.join(';');
-  return wouldResolve(bin, { ...env, PATH: joined, Path: joined }, cwd);
+// One absolute executable for the version query and the holder. Windows PATH entries use the launch directory.
+export function openCodeLaunchExecutable(
+  bin: string,
+  env: NodeJS.ProcessEnv = process.env,
+  cwd = process.cwd(),
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  let selected: string | null = null;
+  if (platform === 'win32') {
+    const rooted = /[\\/]/.test(bin) || /^[A-Za-z]:/.test(bin);
+    if (rooted) selected = resolveCommand(path.resolve(cwd, bin), { platform, env });
+    else {
+      const list = String(env.PATH ?? env.Path ?? '')
+        .split(';')
+        .filter(Boolean)
+        .map((dir) => path.resolve(cwd, dir.replace(/^"|"$/g, '')));
+      const joined = list.join(';');
+      selected = resolveCommand(bin, { platform, env: { ...env, PATH: joined, Path: joined } });
+    }
+  } else selected = wouldResolve(bin, env, cwd);
+  if (!selected) return null;
+  try {
+    return realpathSync(selected);
+  } catch {
+    return null;
+  }
 }
 
 // The selected binary's version, not the proven default. A mismatch is a warning, and the launch still writes mcp.servers.
 export function diagnoseSelectedOpenCode(
-  bin: string,
+  executable: string | null,
   config: unknown,
   env: NodeJS.ProcessEnv = process.env,
   cwd = process.cwd(),
 ): OpenCodeMcpCompatibility {
   let version = 'unknown';
   try {
-    const selected = resolveLaunchExecutable(bin, env, cwd);
-    const file = selected ? realpathSync(selected) : null;
-    const answer = file ? run(file, ['--version'], { encoding: 'utf8', timeout: 2000, env, cwd }) : null;
+    const answer = executable
+      ? run(executable, ['--version'], { encoding: 'utf8', timeout: 2000, env, cwd })
+      : null;
     if (answer && !answer.error && answer.status === 0) version = openCodeVersionLabel(String(answer.stdout ?? ''));
   } catch {
     version = 'unknown';
@@ -1278,7 +1300,9 @@ async function spawn(
   const plan = rawPlan as OpenCodePlan;
   const bin = opencodeBin(tool);
   const runEnv = { ...(plan.env ?? env ?? {}) };
-  diagnoseSelectedOpenCode(bin, plan.mcpConfig, runEnv, plan.cwd ?? cwd);
+  const launchCwd = plan.cwd ?? cwd ?? process.cwd();
+  const executable = openCodeLaunchExecutable(bin, runEnv, launchCwd);
+  diagnoseSelectedOpenCode(executable, plan.mcpConfig, runEnv, launchCwd);
   const file = recordPath(home, task, address, ref);
   const dir = file ? path.dirname(file) : null;
   if (dir) mkdirSync(dir, { recursive: true });
@@ -1331,12 +1355,11 @@ async function spawn(
   let child: ReturnType<typeof startHolder> | null = null;
   let admitted = !plan.service;
   let selectionBeforeAdmission = false;
-  let nativeBin = bin;
+  let nativeBin = executable ?? bin;
   try {
     if (plan.service) {
       if (!file) throw new GateError('OpenCode shared HTTP launch requires its owned record');
-      const selected = wouldResolve(bin, runEnv, plan.cwd ?? cwd);
-      if (!selected || !isDeepStrictEqual(plan.argv, ['serve', '--port', '0', '--hostname', '127.0.0.1'])) {
+      if (!executable || !isDeepStrictEqual(plan.argv, ['serve', '--port', '0', '--hostname', '127.0.0.1'])) {
         throw new GateError('OpenCode shared launch requires its owned local serve command');
       }
       if (runEnv.OPENCODE_SIMULATE)
@@ -1354,7 +1377,7 @@ async function spawn(
         : database;
       runEnv.XDG_DATA_HOME = nativeDataHome;
       runEnv.OPENCODE_DB = nativeDatabase;
-      nativeBin = realpathSync(selected);
+      nativeBin = executable;
       record.nativeCommand = {
         executable: recordVersion(nativeBin),
         argv: [...plan.argv],

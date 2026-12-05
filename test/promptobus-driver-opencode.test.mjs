@@ -7,7 +7,7 @@ import { check, skip } from './check.mjs';
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { fileURLToPath } from 'node:url';
@@ -32,6 +32,7 @@ const {
   OPENCODE_PROVEN_VERSION,
   opencodeMcpCompatibility,
   diagnoseSelectedOpenCode,
+  openCodeLaunchExecutable,
   openCodeVersionLabel,
   mcpDenyTools,
   activate,
@@ -478,23 +479,50 @@ const decoyDir = path.join(SB, 'decoy-cwd');
 stubCommand(path.join(launchDir, 'bin'), 'opencode', versionBody('opencode v2.0.20'));
 stubCommand(path.join(decoyDir, 'bin'), 'opencode', versionBody('opencode v9.9.9'));
 const previousCwd = process.cwd();
+const winLaunch = path.join(SB, 'win-launch');
+const winDecoy = path.join(SB, 'win-decoy');
+stubCommand(path.join(winLaunch, 'bin'), 'opencode', versionBody('opencode v2.0.20'), { platform: 'win32' });
+stubCommand(path.join(winDecoy, 'bin'), 'opencode', versionBody('opencode v9.9.9'), { platform: 'win32' });
 process.chdir(decoyDir);
+let holder = null;
 let sameFileLaunch;
+let winHolder = null;
 try {
-  sameFileLaunch = diagnoseSelectedOpenCode('opencode', v2Doc, { ...process.env, PATH: 'bin' }, launchDir);
+  const relativePath = { ...process.env, PATH: 'bin', Path: 'bin' };
+  holder = openCodeLaunchExecutable('opencode', relativePath, launchDir);
+  sameFileLaunch = diagnoseSelectedOpenCode(holder, v2Doc, process.env, launchDir);
+  process.chdir(winDecoy);
+  winHolder = openCodeLaunchExecutable('opencode', relativePath, winLaunch, 'win32');
 } finally {
   process.chdir(previousCwd);
 }
+const launchFile = realpathSync(path.join(launchDir, 'bin', 'opencode'));
+const winLaunchFile = realpathSync(path.join(winLaunch, 'bin', 'opencode.cmd'));
+const winDecoyFile = realpathSync(path.join(winDecoy, 'bin', 'opencode.cmd'));
 check(
   ': version is read from the resolved binary in the launch directory',
-  sameFileLaunch.kind === 'v2',
-  JSON.stringify(sameFileLaunch),
+  holder === launchFile && sameFileLaunch.kind === 'v2',
+  JSON.stringify({ holder, launchFile, sameFileLaunch }),
+);
+check(
+  ': the Windows holder path is the launch directory executable',
+  winHolder === winLaunchFile && winHolder !== winDecoyFile,
+  JSON.stringify({ winHolder, winLaunchFile, winDecoyFile }),
 );
 const stringDisabled = opencodeMcpCompatibility({
   mcp: { servers: { docs: { type: 'remote', url: 'https://docs.example/mcp', disabled: 'false' } } },
 });
 const zeroPort = opencodeMcpCompatibility({
   mcp: { docs: { type: 'remote', url: 'https://docs.example/mcp', oauth: { callbackPort: 0 } } },
+});
+const protocolList = opencodeMcpCompatibility({
+  mcp: { servers: { docs: { type: 'remote', url: 'https://docs.example/mcp', protocol: ['auto'] } } },
+});
+const oauthTrue = opencodeMcpCompatibility({
+  mcp: { docs: { type: 'remote', url: 'https://docs.example/mcp', oauth: true } },
+});
+const encodedOauthTrue = opencodeMcpCompatibility({
+  mcp: { servers: { docs: { type: 'remote', url: 'https://docs.example/mcp', oauth: true } } },
 });
 check(
   ': a string disabled value is not the proven boolean',
@@ -509,6 +537,22 @@ check(
     zeroPort.diagnosis.includes('oauth.callbackPort is not an integer port from 1 to 65535') &&
     mcpErrors({ docs: { type: 'remote', url: 'https://docs.example/mcp', oauth: { callbackPort: 0 } } }) !== '',
   JSON.stringify(zeroPort),
+);
+check(
+  ': a protocol array is not the proven protocol string',
+  protocolList.kind === 'unsupported' &&
+    protocolList.diagnosis.includes('protocol is not a proven') &&
+    mcpErrors({ servers: { docs: { type: 'remote', url: 'https://docs.example/mcp', protocol: ['auto'] } } }) !== '',
+  JSON.stringify(protocolList),
+);
+check(
+  ': oauth true is neither false nor an oauth object',
+  oauthTrue.kind === 'unsupported' &&
+    oauthTrue.diagnosis.includes('oauth is neither false nor an oauth object') &&
+    encodedOauthTrue.kind === 'unsupported' &&
+    encodedOauthTrue.diagnosis.includes('oauth is neither false nor an oauth object') &&
+    mcpErrors({ docs: { type: 'remote', url: 'https://docs.example/mcp', oauth: true } }) !== '',
+  JSON.stringify({ oauthTrue, encodedOauthTrue }),
 );
 
 const mcpNames = ['promptobus', 'root_promptobus'];
@@ -860,7 +904,9 @@ check(
     driversDoc.includes('Proven OpenCode 2.0.20 reads MCP servers from `mcp.servers`') &&
     driversDoc.includes('A flat `mcp` map is the old V1 shape') &&
     driversDoc.includes('has undefined compatibility') &&
-    driversDoc.includes('The launch reads `--version` from the resolved binary in the launch directory') &&
+    driversDoc.includes('passes that absolute path to `--version` and to the holder') &&
+    driversDoc.includes('`protocol` must be one of the strings `legacy`, `auto`') &&
+    driversDoc.includes('`true` is neither') &&
     driversDoc.includes('`2.0.20-rc.1` is not proven `2.0.20`') &&
     driversDoc.includes('A string `disabled` value is not the boolean') &&
     driversDoc.includes('`oauth.callbackPort` of `0` is not a port') &&
