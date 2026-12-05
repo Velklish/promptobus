@@ -98,7 +98,7 @@ A resume preview validates the retained owner and binding from disk. The plan re
 
 Git reads during preview require a Git executable that supports `--no-lazy-fetch` (Git 2.45 or newer). A Git executable that rejects the option stops before reading objects. If the review needs an object absent from a partial clone, the refusal names its object ID. Prepare the required objects before retrying.
 
-Before comparing the working tree, review preview checks the effective Git filter for tracked paths. It refuses a path with a configured external clean or process filter and names the path and driver. Committed changes to submodule revisions are included. Preview skips uncommitted changes inside submodule checkouts.
+Before comparing the working tree, review preview checks the effective Git filter for tracked paths. It refuses a path with a configured external clean or process filter and names the path and driver. The comparison itself uses packaged Git metadata and a snapshot of standard file-conversion settings. It reads the target index, objects and working tree without loading the target or user Git configuration during comparison. Committed changes to submodule revisions are included. Preview skips uncommitted changes inside submodule checkouts.
 
 Preview reads of committed facts accept the same journal volumes as ordinary reads. The ownership, fence and quarantine checks still apply. The feed limits described under [observe](#observe) apply to observation requests.
 

@@ -1,4 +1,4 @@
-import { previewGitArgs, previewGitEnv, previewGitRefusal, previewWorktreeGitOptions } from '../dist/git-preview.js';
+import { previewGitArgs, previewGitEnv, previewGitRefusal, previewWorktreeGit } from '../dist/git-preview.js';
 import { previewLaunch, type LaunchPreparationRequired } from './launch-preview.js';
 import { finalizeManagedServiceLaunch, revokeFailedManagedLaunch } from './service-launch.js';
 import { LiveAdmissionError, liveCapNote, reservedSpawn, withReservationIdle } from './live-reservation.js';
@@ -2527,10 +2527,10 @@ function git(repoDir: string, args: readonly string[]): GitRead {
 
 // The ceiling here is its own and higher: the subject of the call is the diff itself. Output is not
 // trimmed — in a diff both the first and the last newline matter.
-function gitRaw(repoDir: string, args: readonly string[]): GitRead {
+function gitRaw(repoDir: string, args: readonly string[], env = previewGitEnv()): GitRead {
   const r = spawnSync('git', previewGitArgs(['-C', repoDir, ...GIT_OPTS, ...args]), {
     encoding: 'utf8',
-    env: previewGitEnv(),
+    env,
     maxBuffer: 256 * 1024 * 1024,
     timeout: GIT_NET_TIMEOUT_MS,
   });
@@ -2554,15 +2554,18 @@ function snapshotDiff(
   // A stat-only change can leave the worktree side of a raw record at 0000000 though the content
   // still matches HEAD. Refresh the index stat data first, so the comparison is about content.
   const diffArgs = ['diff'];
+  let diffEnv: NodeJS.ProcessEnv | undefined;
   if (readOnly) {
-    const guard = previewWorktreeGitOptions(repoDir, { timeout: GIT_NET_TIMEOUT_MS, maxBuffer: PROC_MAX_OUTPUT });
-    if (guard.refusal) return { refusal: guard.refusal };
-    diffArgs.unshift('--no-optional-locks', '-c', 'diff.autoRefreshIndex=false', ...guard.args!);
+    const guard = previewWorktreeGit(repoDir, { timeout: GIT_NET_TIMEOUT_MS, maxBuffer: PROC_MAX_OUTPUT });
+    if (guard.refusal !== undefined) return { refusal: guard.refusal };
+    diffEnv = guard.env;
+    diffArgs.unshift('--no-optional-locks', '-c', 'diff.autoRefreshIndex=false', ...guard.args);
     diffArgs.push('--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty');
   } else {
     git(repoDir, ['update-index', '-q', '--refresh']);
   }
-  const out = gitRaw(repoDir, [...diffArgs, '--raw', '--stat', '--patch', diffFrom]);
+  const ref = readOnly && diffFrom === 'HEAD' && head ? head : diffFrom;
+  const out = gitRaw(repoDir, [...diffArgs, '--raw', '--stat', '--patch', ref], diffEnv);
   if (out.refusal) return out;
   const patchAt = /^diff --(?:git|cc|combined) /m.exec(out.out!)?.index ?? -1;
   const prefix = patchAt < 0 ? out.out! : out.out!.slice(0, patchAt);
@@ -2577,7 +2580,7 @@ function snapshotDiff(
 
   if (readOnly) {
     // Numstat checks content when the raw record only knows that index stat data changed.
-    const changes = gitRaw(repoDir, [...diffArgs, '--numstat', '-z', '--no-renames', head]);
+    const changes = gitRaw(repoDir, [...diffArgs, '--numstat', '-z', '--no-renames', head], diffEnv);
     if (changes.refusal) return changes;
     const modifiedTracked = changes
       .out!.split('\0')

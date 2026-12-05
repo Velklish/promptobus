@@ -14,7 +14,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { execFileSync, spawnSync } from 'node:child_process';
+import childProcess, { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
@@ -472,6 +472,102 @@ for (const entry of ['CLI', 'library']) {
     assert.equal(readFileSync(marker, 'utf8'), 'started');
   });
 }
+
+for (const entry of ['CLI', 'library']) {
+  test(`${entry} review preview cannot start a filter installed at compare time`, async (t) => {
+    const { root, repo, home } = launchPreviewFixture(t);
+    const marker = path.join(root, 'late-filter-called');
+    const filter = path.join(root, 'late-filter.mjs');
+    const trace = path.join(root, 'late-filter.trace');
+    writeFileSync(
+      filter,
+      `
+      import { writeFileSync } from 'node:fs';
+      writeFileSync(${JSON.stringify(marker)}, 'called');
+      process.stdin.pipe(process.stdout);
+    `,
+    );
+    if (entry === 'CLI') writeFileSync(path.join(repo, '.gitattributes'), 'fixture.txt filter=late\n');
+    else execFileSync('git', ['config', 'extensions.worktreeConfig', 'true'], { cwd: repo, stdio: 'pipe' });
+    const child = childProcess.spawnSync;
+    const host = createStandaloneHost({ cwd: root, home });
+    const args = ['review', repo, '--task', planTask, '--base', 'HEAD'];
+    let afterWriter;
+    let compares = 0;
+    childProcess.spawnSync = (command, argv, options) => {
+      if (command === 'git' && argv.includes('diff')) {
+        compares++;
+        if (afterWriter === undefined) {
+          if (entry === 'library') writeFileSync(path.join(repo, '.gitattributes'), 'fixture.txt filter=late\n');
+          execFileSync(
+            'git',
+            [
+              'config',
+              ...(entry === 'library' ? ['--worktree'] : []),
+              'filter.late.clean',
+              [process.execPath, filter].map((arg) => JSON.stringify(arg)).join(' '),
+            ],
+            { cwd: repo, stdio: 'pipe' },
+          );
+          afterWriter = [repo, home].map(planningTreeHash);
+        }
+      }
+      return child(command, argv, options);
+    };
+    syncBuiltinESMExports();
+    let preview;
+    try {
+      preview = await withGitTrace(trace, async () => {
+        if (entry === 'CLI') {
+          let code;
+          const out = await capture(async () => {
+            code = await runPromptobus([...args, '--dry-run'], { host, cwd: root, env: {} });
+          });
+          return { code, out };
+        }
+        return planReview(host, { target: repo, task: planTask, base: 'HEAD' });
+      });
+    } finally {
+      childProcess.spawnSync = child;
+      syncBuiltinESMExports();
+    }
+    assert.ok(afterWriter, 'fixture writer reached the actual diff');
+    assert.equal(existsSync(marker), false, 'comparison started the newly installed external Git filter');
+    assert.doesNotMatch(readFileSync(trace, 'utf8'), /run_command:.*late-filter\.mjs/);
+    assert.equal(compares, 2, 'patch and changed-path comparisons were both exercised');
+    // The test trace is intentionally outside the checkout and journal.
+    assert.deepEqual([repo, home].map(planningTreeHash), afterWriter, 'only the fixture writer changed repo files');
+    if (entry === 'CLI') {
+      assert.equal(preview.code, 0);
+      assert.match(preview.out, /modified tracked paths: fixture.txt/);
+    } else assert.match(preview.diff, /edited fixture/);
+    host.resolveToolBin = () => ({ ok: false, reason: 'fixture stops runtime after comparison' });
+    const real = await expectFail(() => runPromptobus(args, { host, cwd: root, env: {} }));
+    assert.match(real.out, /fixture stops runtime after comparison/);
+    assert.equal(readFileSync(marker, 'utf8'), 'called');
+  });
+}
+
+test('filter-free review preview reads a SHA-256 linked worktree and split index', (t) => {
+  const { root, home } = launchPreviewFixture(t);
+  const repo = path.join(root, 'sha256');
+  const checkout = path.join(root, 'linked');
+  execFileSync('git', ['init', '-b', 'main', '--object-format=sha256', repo], { stdio: 'pipe' });
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+  writeFileSync(path.join(repo, 'tracked.txt'), 'original\n');
+  git('add', 'tracked.txt');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'fixture');
+  git('worktree', 'add', '-b', 'linked', checkout);
+  execFileSync('git', ['update-index', '--split-index'], { cwd: checkout, stdio: 'pipe' });
+  writeFileSync(path.join(checkout, 'tracked.txt'), 'modified in linked worktree\n');
+  const before = planningTreeHash(root);
+  const host = createStandaloneHost({ cwd: root, home });
+  const plan = planReview(host, { target: checkout, task: planTask, base: 'HEAD' });
+  assert.match(plan.diff, /modified in linked worktree/);
+  assert.match(plan.snapshot.head, /^[a-f0-9]{64}$/);
+  assert.deepEqual(plan.snapshot.modifiedTracked, ['tracked.txt']);
+  assert.equal(planningTreeHash(root), before);
+});
 
 test(
   'partial clone preview refuses Git without the no-lazy-fetch option before an object read',

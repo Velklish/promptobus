@@ -1,5 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawnSync } from 'node:child_process';
+import { devNull } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { GateError } from './protocol.js';
 
 const preview = new AsyncLocalStorage<true>();
@@ -41,10 +44,7 @@ export function checkPreviewGit(status: number | null, stderr: string | Buffer |
   if (refusal) throw new GateError(refusal);
 }
 
-export function previewWorktreeGitOptions(
-  repo: string,
-  { timeout, maxBuffer }: { timeout: number; maxBuffer: number },
-) {
+export function previewWorktreeGit(repo: string, { timeout, maxBuffer }: { timeout: number; maxBuffer: number }) {
   const read = (args: string[], input?: string) =>
     spawnSync('git', previewGitArgs(['-C', repo, ...args]), {
       env: previewGitEnv(),
@@ -56,19 +56,29 @@ export function previewWorktreeGitOptions(
   const refusal = (op: string, r: ReturnType<typeof read>) =>
     previewGitRefusal(r.status, r.stderr) ??
     `cannot verify external Git filters (${op}): ${r.error?.message ?? ((r.stderr ?? '').trim() || `exit ${r.status}`)}`;
-  const config = read(['config', '--includes', '-z', '--get-regexp', '^filter\\..*\\.(clean|process)$']);
-  if (config.status === 1 && !config.stderr) return { args: [] };
-  if (config.status !== 0) return { refusal: refusal('config', config) };
+  const config = read([
+    'config',
+    '--includes',
+    '-z',
+    '--get-regexp',
+    '^(filter\\..*\\.(clean|process)|core\\.(autocrlf|eol|safecrlf|filemode|symlinks))$',
+  ]);
+  if (config.status !== 0 && (config.status !== 1 || config.stderr)) return { refusal: refusal('config', config) };
   const names = new Set<string>();
+  const args: string[] = [];
   for (const entry of config.stdout.split('\0').filter(Boolean)) {
-    const name = /^filter\.(.+)\.(?:clean|process)(?:\n|$)/.exec(entry)?.[1];
-    if (!name) return { refusal: 'cannot verify external Git filters: unexpected git config output' };
-    names.add(name);
+    const end = entry.indexOf('\n');
+    const key = end === -1 ? entry : entry.slice(0, end);
+    const driver = /^filter\.(.+)\.(?:clean|process)$/.exec(key)?.[1];
+    if (driver) names.add(driver);
+    else if (/^core\.(?:autocrlf|eol|safecrlf|filemode|symlinks)$/.test(key))
+      args.push('-c', end === -1 ? key : `${key}=${entry.slice(end + 1)}`);
+    else return { refusal: 'cannot verify external Git filters: unexpected git config output' };
   }
 
-  const index = read(['ls-files', '-z', '--cached']);
-  if (index.status !== 0) return { refusal: refusal('ls-files', index) };
-  if (index.stdout) {
+  if (names.size) {
+    const index = read(['ls-files', '-z', '--cached']);
+    if (index.status !== 0) return { refusal: refusal('ls-files', index) };
     const attrs = read(['check-attr', '-z', '--stdin', 'filter'], index.stdout);
     if (attrs.status !== 0) return { refusal: refusal('check-attr', attrs) };
     const fields = attrs.stdout.split('\0');
@@ -84,8 +94,37 @@ export function previewWorktreeGitOptions(
     }
   }
 
-  // Keep the configured commands disabled if attributes change after the check.
-  return {
-    args: Array.from(names).flatMap((name) => ['-c', `filter.${name}.clean=`, '-c', `filter.${name}.process=`]),
+  const layout = read([
+    'rev-parse',
+    '--path-format=absolute',
+    '--absolute-git-dir',
+    '--git-path',
+    'index',
+    '--git-path',
+    'objects',
+    '--show-object-format',
+  ]);
+  if (layout.status !== 0) return { refusal: refusal('rev-parse', layout) };
+  const [gitDir, index, objects, format, ...extra] = layout.stdout.replace(/\r?\n$/, '').split(/\r?\n/);
+  if (
+    extra.length ||
+    ![gitDir, index, objects].every((file) => file && path.isAbsolute(file)) ||
+    (format !== 'sha1' && format !== 'sha256')
+  )
+    return { refusal: 'cannot verify Git repository layout for a filter-free comparison' };
+
+  // Only the worktree and object/index storage come from the target.
+  const env: NodeJS.ProcessEnv = {
+    ...previewGitEnv(),
+    GIT_DIR: gitDir,
+    GIT_WORK_TREE: repo,
+    GIT_COMMON_DIR: fileURLToPath(new URL(`../git-preview/${format}`, import.meta.url)),
+    GIT_INDEX_FILE: index,
+    GIT_OBJECT_DIRECTORY: objects,
+    GIT_CONFIG_GLOBAL: devNull,
+    GIT_CONFIG_NOSYSTEM: '1',
   };
+  delete env.GIT_CONFIG_PARAMETERS;
+  delete env.GIT_CONFIG_COUNT;
+  return { args, env };
 }
