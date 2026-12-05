@@ -28,11 +28,11 @@ import {
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { applyGitExclude, inspectGitExclude } from 'promptobus/integration';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import { check } from './check.mjs';
+import { applyGitExclude, inspectGitExclude } from 'promptobus/integration';
 import { sourceFile } from './source-files.mjs';
 
 const SB = mkdtempSync(path.join(os.tmpdir(), 'promptobus-wt-'));

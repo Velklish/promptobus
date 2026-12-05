@@ -110,6 +110,12 @@ test('src and its own suite have no names of another contour', () => {
           file === path.join(codexReplay, 'replay-participant.mjs') ||
           /[/\\]fixtures[/\\]codex-app-server[/\\][^/\\]+[/\\](?:CanonicalSkills|ReviewerReadRoots)-/.test(file));
       if (codexSkills) continue;
+      // Shared root ownership markers and legacy workspace refusal live under the shared root directory in install tests.
+      const installOwnership =
+        needle === CONTOUR.layout &&
+        (file === path.join(ROOT, 'test', 'install.test.mjs') ||
+          file === path.join(ROOT, 'test', 'install-ownership-recovery.test.mjs'));
+      if (installOwnership) continue;
       if (text.includes(needle)) hits.push(`${path.relative(ROOT, file)}: ${needle}`);
     }
   }

@@ -14,7 +14,7 @@ const cli = fileURLToPath(new URL('../bin/promptobus.js', integration));
 const marker = '.agents/promptobus-install-owner.json';
 const lock = '.agents/promptobus-install-owner.lock';
 function fixture(t) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), 'install-recovery-')));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), 'pb-install-recovery-')));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
