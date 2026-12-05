@@ -1814,7 +1814,13 @@ The launch reads `--version` from the selected binary and warns when that versio
 A V2 oauth object uses encoded names such as `callback_port`. `callbackPort` is not that field.
 A negative timeout or `oauth.callbackPort` on a flat V1 server is diagnosed as unsupported.
 Remote entries retain caller-supplied `headers` and explicit `oauth: false`; omitting `oauth`
-keeps the native default. Header references such as `{env:TOKEN_NAME}` remain literal in
+keeps the native default. A confirmed 2.0.20 client loads both process entries, starts a local
+server from either one, passes that server's environment through, and lists its tools.
+`timeout.execution` does not stop a `tools/list` that runs longer than the limit. That client
+does not send `tools/call` while it is only connecting, so a tool-call abort is not visible from
+the holder alone. A remote server with `oauth: false` is requested with its header and does not
+open OAuth discovery. A remote server that omits `oauth` is requested, and the client then reads
+the well-known OAuth documents. Header references such as `{env:TOKEN_NAME}` remain literal in
 the emitted config. Claude's `headersHelper` and Cursor's `${env:TOKEN_NAME}` headers likewise
 remain in their own native config files without expansion by the driver.
 The holder puts only its launch-owned MCP entries into a late `OPENCODE_CONFIG_CONTENT` layer,
