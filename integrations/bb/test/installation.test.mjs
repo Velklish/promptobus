@@ -126,3 +126,39 @@ test('a valid tracking tag for an older component still refuses a mixed release'
   assert.equal(report.status, 'incomplete');
   assert.deepEqual(report.components[1].issues, ['release-version-mismatch']);
 });
+
+const worktreeSources = [
+  ['.claude/worktrees/task/plugin', true],
+  ['.promptobus-worktrees/task/plugin', true],
+  ['.claude/worktrees', true],
+  ['.promptobus-worktrees', true],
+  ['.claude/worktrees-backup/task/plugin', false],
+  ['other.claude/worktrees/task/plugin', false],
+  ['.promptobus-worktrees-backup/task/plugin', false],
+  ['other.promptobus-worktrees/task/plugin', false],
+  ['worktrees/task/plugin', false],
+];
+
+for (const [platform, root] of [
+  ['POSIX', '/projects/example/'],
+  ['Windows', 'C:\\projects\\example\\'],
+]) {
+  for (const [relative, expected] of worktreeSources) {
+    const checkout = root + (platform === 'Windows' ? relative.replaceAll('/', '\\') : relative);
+    test(`${platform} doctor classifies ${relative} by exact path segments`, () => {
+      const f = fixture();
+      f.sources.promptobus.requested = `path:${checkout}`;
+      const requested = inspectInstallation(f.plugins, f.sources, f.identity).components[0];
+      assert.equal(requested.issues.includes('disposable-install-source'), expected, 'source.requested');
+
+      f.plugins[0].rootDir = checkout;
+      f.sources.promptobus.requested = 'path:/projects/example/plugin';
+      const preferred = inspectInstallation(f.plugins, f.sources, f.identity).components[0];
+      assert.equal(preferred.issues.includes('disposable-install-source'), false, 'source.requested takes precedence');
+
+      delete f.sources.promptobus;
+      const fallback = inspectInstallation(f.plugins, f.sources, f.identity).components[0];
+      assert.equal(fallback.issues.includes('disposable-install-source'), expected, 'plugin.rootDir');
+    });
+  }
+}

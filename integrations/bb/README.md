@@ -47,6 +47,11 @@ turns, so remembered project Fast preferences do not select another tier.
 ## Release delivery
 
 Install the versioned collection described in [BB plugin delivery](../../docs/guides/bb-plugins.md). `bb promptobus doctor` reports both plugin versions, release-tracking sources and SDK compatibility without changing installation. `runtime describe` separately checks the executing server and Host identities.
+
+`bb promptobus doctor` reports `disposable-install-source` for local installations
+from `.claude/worktrees` and `.promptobus-worktrees`, including in regular
+clones. It checks the requested source and falls back to the plugin root when
+BB has no source record.
 The release server entry is checked against both BB's ESM build and its CommonJS path loader.
 
 ## Executing runtime identity

@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- `bb promptobus doctor` detects disposable installation sources under both `.claude/worktrees` and `.promptobus-worktrees` by exact path segments on POSIX and Windows.
+
 ## [0.36.1] — 2026-12-05
 
 ### Removed

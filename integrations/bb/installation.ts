@@ -17,7 +17,11 @@ export function inspectInstallation(plugins: Plugins, sources: Record<string, So
       if (!source?.requested.startsWith('git:') || !source.range || !source.resolvedTag)
         issues.push('release-tracking-source-required');
       if (source && source.resolvedTag !== `bb/v${plugin.version}`) issues.push('release-tag-mismatch');
-      if (/\.claude[\\/]worktrees|[\\/](?:sandbox|tmp|var[\\/]folders)[\\/]/.test(source?.requested ?? plugin.rootDir))
+      const sourcePath = source?.requested ?? plugin.rootDir;
+      if (
+        /(?:^path:|^|[\\/])(?:\.claude[\\/]worktrees|\.promptobus-worktrees)(?:[\\/]|$)/.test(sourcePath) ||
+        /[\\/](?:sandbox|tmp|var[\\/]folders)[\\/]/.test(sourcePath)
+      )
         issues.push('disposable-install-source');
       const sdkRange = source?.engines.bbPluginSdk;
       const bundle = plugin.app.bundle;
