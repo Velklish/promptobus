@@ -235,12 +235,13 @@ async function lift(address, { asks, roots, pollMs = 0, delayed = false, cwd = S
       {
         argv: ['-e', 'console.log("server listening on http://127.0.0.1:12345"); setInterval(() => {}, 1000);'],
         cwd,
+        env: { PATH: process.env.PATH },
         roots,
         prompt: 'read the outside file',
         holder: { password: 'fixture' },
         permissionPollMs: pollMs,
       },
-      { tool: { bin: process.execPath }, home, task, address: `worker:${address}`, ref },
+      { tool: { bin: 'node' }, home, task, address: `worker:${address}`, ref },
     );
     pid = JSON.parse(readFileSync(store.participantSessionPath(home, task, `worker:${address}`), 'utf8')).holderPid;
   } catch (caught) {

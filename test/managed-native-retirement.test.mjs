@@ -314,6 +314,22 @@ async function openCode(ref, fail = null, beforeAdmission = false, fault = null)
     })());
   const injected = injectReviewFailure(plan, address, file, fault);
   let error;
+  const checkTrace = !sealedVersionTrace;
+  const hadSeal = Boolean(process.env.PROMPTOBUS_TEST_PATH_SEAL);
+  const hadTrace = Boolean(process.env.PROMPTOBUS_EXEC_TRACE);
+  const prevTrace = process.env.PROMPTOBUS_EXEC_TRACE;
+  let localSeal, localTrace;
+  let spawnEnv = serviceEnv;
+  if (checkTrace && !hadTrace) {
+    localTrace = path.join(root, 'local-exec-trace.log');
+    process.env.PROMPTOBUS_EXEC_TRACE = localTrace;
+    if (!hadSeal) {
+      localSeal = path.join(root, 'local-seal');
+      mkdirSync(localSeal, { recursive: true });
+      symlinkSync(process.execPath, path.join(localSeal, 'node'));
+      spawnEnv = { ...serviceEnv, PATH: `${localSeal}${path.delimiter}${serviceEnv.PATH ?? ''}` };
+    }
+  }
   try {
     await opencodeDriver.spawn(plan, {
       tool: { bin: 'node' },
@@ -324,7 +340,7 @@ async function openCode(ref, fail = null, beforeAdmission = false, fault = null)
       ref,
       role,
       cwd: root,
-      env: serviceEnv,
+      env: spawnEnv,
       persist:
         injected?.persist ??
         ((_id, _state, full) => {
@@ -334,11 +350,16 @@ async function openCode(ref, fail = null, beforeAdmission = false, fault = null)
     });
   } catch (caught) {
     error = caught;
+  } finally {
+    if (checkTrace && !hadTrace) {
+      if (prevTrace === undefined) delete process.env.PROMPTOBUS_EXEC_TRACE;
+      else process.env.PROMPTOBUS_EXEC_TRACE = prevTrace;
+    }
   }
-  if (!sealedVersionTrace) {
+  if (checkTrace) {
     sealedVersionTrace = true;
-    const seal = process.env.PROMPTOBUS_TEST_PATH_SEAL;
-    const traceFile = process.env.PROMPTOBUS_EXEC_TRACE;
+    const seal = process.env.PROMPTOBUS_TEST_PATH_SEAL ?? localSeal;
+    const traceFile = hadTrace ? prevTrace : localTrace;
     const launchNode = seal ? path.join(realpathSync(seal), 'node') : '';
     const trace = traceFile && existsSync(traceFile) ? readFileSync(traceFile, 'utf8') : '';
     const image = launchNode && existsSync(launchNode) ? realpathSync(launchNode) : '';
