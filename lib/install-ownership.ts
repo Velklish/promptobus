@@ -183,6 +183,7 @@ function replaceFile(lock: string, file: string, bytes: Buffer | string, mode: n
   renameSync(temp, file);
 }
 type Previous = { bytes: string; mode: number } | null;
+type Terminal = { action: 'active' | 'release' | 'rollback'; mode: number };
 type Journal = {
   version: 1;
   root: string;
@@ -192,6 +193,7 @@ type Journal = {
   operation: InFlight;
   previous: Previous;
   stage?: InstallStage;
+  terminal?: Terminal;
 };
 function readJournal(file: string, s: InstallRootSnapshot, parent: Identity): Journal | null {
   if (!regular(file)) return null;
@@ -235,6 +237,24 @@ function readJournal(file: string, s: InstallRootSnapshot, parent: Identity): Jo
   }
   return j;
 }
+function markerFile(file: string): Previous {
+  const stat = regular(file);
+  return stat ? { bytes: readFileSync(file).toString('base64'), mode: stat.mode & 0o7777 } : null;
+}
+function terminalMarker(j: Journal, terminal: Terminal): Previous {
+  if (j.stage || !Number.isInteger(terminal.mode) || terminal.mode < 0 || terminal.mode > 0o7777)
+    reject('operation-conflict', 'Invalid terminal install journal');
+  if (terminal.action === 'rollback') return j.previous;
+  if (terminal.action === 'release' && j.operation.state === 'pending') return null;
+  if (terminal.action !== 'active') reject('operation-conflict', 'Invalid terminal install action');
+  const owner = j.operation.state === 'handoff' ? j.operation.to : j.operation.owner;
+  const active = { version: 1, root: j.root, rootIdentity: j.rootIdentity, state: 'active', owner };
+  return { bytes: Buffer.from(JSON.stringify(active, null, 2) + '\n').toString('base64'), mode: terminal.mode };
+}
+function publishTerminal(lock: string, file: string, marker: Previous) {
+  if (marker) replaceFile(lock, file, Buffer.from(marker.bytes, 'base64'), marker.mode);
+  else unlinkSync(file);
+}
 function bindDirectory(file: string, expected: Identity) {
   try {
     return openInstallDirectory(file, expected);
@@ -268,6 +288,11 @@ type Preparation<T> =
 export async function runInstallTransaction<T>(
   request: InstallRootRequest,
   prepare: (snapshot: Readonly<InstallRootSnapshot>) => Preparation<T> | Promise<Preparation<T>>,
+  standalone?: {
+    value: T;
+    matchesCommitted: (operationId: string) => boolean;
+    recoverStage: (held: InstallStaging) => void;
+  },
 ): Promise<InstallRootOutcome<T> | InstallRootRefusal> {
   const r = { ...request };
   let created: { path: string; identity: Identity } | undefined;
@@ -321,13 +346,58 @@ export async function runInstallTransaction<T>(
         held = { identity: physicalIdentity(lock), nonce };
         const current = check();
         checkWriter(r, current);
-        const op = transition(r, current.marker);
-        const previousFile = regular(file);
-        const previous =
-          current.marker && previousFile && r.mode !== 'recover'
-            ? { bytes: readFileSync(file).toString('base64'), mode: previousFile.mode & 0o7777 }
-            : null;
         let journal = readJournal(backup, current, parent);
+        if (journal?.terminal) {
+          const terminal = journal.terminal;
+          const destination = terminalMarker(journal, terminal);
+          const origin = journal.operation.state === 'handoff' ? journal.operation.from : journal.operation.owner;
+          const duplicate =
+            r.operationId === journal.operation.operationId &&
+            r.owner === origin &&
+            (r.mode === 'recover' ||
+              (r.mode === 'write' && journal.operation.state === 'pending') ||
+              (r.mode === 'handoff' && journal.operation.state === 'handoff' && r.to === journal.operation.to));
+          const inFlight = current.marker && current.marker.state !== 'active';
+          if (r.mode === 'recover' && !inFlight)
+            reject('operation-conflict', 'Recovery requires an unfinished operation');
+          const same =
+            duplicate ||
+            (!inFlight &&
+              terminal.action !== 'rollback' &&
+              r.mode === 'write' &&
+              origin === r.owner &&
+              journal.operation.state === 'pending' &&
+              standalone?.matchesCommitted(journal.operation.operationId));
+          if (inFlight) {
+            if (!same || r.mode !== 'recover' || !isDeepStrictEqual(transition(r, current.marker), journal.operation))
+              reject('operation-conflict', 'Only the original operation can finish marker publication');
+            unfinished = true;
+            publishTerminal(lock, file, destination);
+          } else if (!isDeepStrictEqual(markerFile(file), destination))
+            reject('operation-conflict', 'Terminal install marker changed before cleanup');
+          else if (!same) transition(r, current.marker);
+          if (same && terminal.action === 'rollback')
+            finalized = {
+              status: 'rolled-back',
+              restore: destination ? 'active' : 'absent',
+              reason: 'Previous rollback confirmed',
+            };
+          else if (same && standalone)
+            finalized = {
+              status: 'committed',
+              value: standalone.value,
+              ...(destination ? {} : { releaseOwnership: true }),
+            };
+          if (journal.createdParent) created = { path: dir, identity: parent };
+          unlinkSync(backup);
+          journal = null;
+          unfinished = false;
+          if (finalized) return finalized;
+          if (same)
+            reject('operation-conflict', 'Operation already committed; callback result is unavailable after restart');
+        }
+        const op = transition(r, current.marker);
+        const previous = r.mode !== 'recover' ? markerFile(file) : null;
         const expected = { version: 1, root: current.root, rootIdentity: current.rootIdentity, ...op };
         if (r.mode === 'recover' && journal && !isDeepStrictEqual(op, journal.operation))
           reject('operation-conflict', 'Recovery journal belongs to another operation');
@@ -339,6 +409,31 @@ export async function runInstallTransaction<T>(
           )
             reject('operation-conflict', 'Existing install journal does not confirm this operation');
           if (journal.createdParent) created = { path: dir, identity: parent };
+        }
+        const checkPending = () => {
+          if (
+            !isDeepStrictEqual(check().marker, expected) ||
+            !isDeepStrictEqual(readJournal(backup, current, parent), journal)
+          )
+            throw new Error('Install recovery evidence changed during apply');
+        };
+        const heldInstall: InstallApply = {
+          check: checkPending,
+          stage: () => journal?.stage,
+          record: (stage) => {
+            checkPending();
+            if (!journal) throw new Error('Missing install journal for staged output');
+            const next = { ...journal };
+            if (stage) next.stage = stage;
+            else delete next.stage;
+            replaceFile(lock, backup, JSON.stringify(next), 0o600);
+            journal = next;
+          },
+        };
+        if (r.mode === 'recover' && journal?.stage?.publication && standalone) {
+          checkPending();
+          unfinished = true;
+          standalone.recoverStage(heldInstall);
         }
         const preparation = await prepare(structuredClone(current));
         if (preparation.status !== 'prepared') reject('operation-conflict', preparation.reason);
@@ -372,62 +467,43 @@ export async function runInstallTransaction<T>(
           }
         } else if (journal?.createdParent) created = { path: dir, identity: parent };
         unfinished = true;
-        const checkPending = () => {
-          if (
-            !isDeepStrictEqual(check().marker, expected) ||
-            !isDeepStrictEqual(readJournal(backup, current, parent), journal)
-          )
-            throw new Error('Install recovery evidence changed during apply');
-        };
         checkPending();
-        const outcome = await preparation.apply({
-          check: checkPending,
-          stage: () => journal?.stage,
-          record: (stage) => {
-            checkPending();
-            if (!journal) throw new Error('Missing install journal for staged output');
-            const next = { ...journal };
-            if (stage) next.stage = stage;
-            else delete next.stage;
-            replaceFile(lock, backup, JSON.stringify(next), 0o600);
-            journal = next;
-          },
-        });
+        const outcome = await preparation.apply(heldInstall);
         checkPending();
         if (outcome.status === 'unresolved') return outcome;
         if (journal?.stage) throw new Error('Unconfirmed staged install output');
+        let action: Terminal['action'];
         if (outcome.status === 'committed') {
           if (outcome.releaseOwnership !== undefined && outcome.releaseOwnership !== true)
             throw new Error('Unconfirmed ownership release');
           if (outcome.releaseOwnership && op.state === 'handoff')
             throw new Error('Handoff requires a confirmed recipient');
-          if (outcome.releaseOwnership) unlinkSync(file);
-          else {
-            const active = {
-              version: 1,
-              root: current.root,
-              rootIdentity: current.rootIdentity,
-              state: 'active',
-              owner: op.state === 'handoff' ? op.to : r.owner,
-            };
-            replaceFile(lock, file, JSON.stringify(active, null, 2) + '\n', mode);
-          }
+          action = outcome.releaseOwnership ? 'release' : 'active';
         } else if (outcome.status === 'rolled-back' && ['absent', 'active'].includes(outcome.restore)) {
           if (
-            (r.mode !== 'recover' && (current.marker === null) !== (outcome.restore === 'absent')) ||
+            (journal?.previous ? 'active' : 'absent') !== outcome.restore ||
             (op.state === 'handoff' && outcome.restore === 'absent')
           )
             throw new Error('Rollback contradicts previous ownership');
-          if (outcome.restore === 'active') {
-            if (!journal?.previous) throw new Error('Missing original active marker bytes and mode');
-            replaceFile(lock, file, Buffer.from(journal.previous.bytes, 'base64'), journal.previous.mode);
-          } else {
-            if (journal?.previous) throw new Error('Rollback contradicts recorded active ownership');
-            unlinkSync(file);
-          }
+          action = 'rollback';
         } else throw new Error('Unconfirmed install outcome');
+        journal = {
+          ...(journal ?? {
+            version: 1,
+            root: current.root,
+            rootIdentity: current.rootIdentity,
+            parent,
+            createdParent: !!created,
+            operation: op,
+            previous,
+          }),
+          terminal: { action, mode },
+        };
+        const target = terminalMarker(journal, journal.terminal!);
+        replaceFile(lock, backup, JSON.stringify(journal), 0o600);
+        publishTerminal(lock, file, target);
         finalized = outcome;
-        if (journal) unlinkSync(backup);
+        unlinkSync(backup);
         return outcome;
       },
       {

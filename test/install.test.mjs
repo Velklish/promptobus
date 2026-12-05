@@ -1266,8 +1266,8 @@ test('standalone retries its interrupted CLI plan only while the recorded file e
   writeFileSync(
     preload,
     `import fs from 'node:fs'; import {syncBuiltinESMExports} from 'node:module'; import path from 'node:path';
-    const rename=fs.renameSync;
-    fs.renameSync=(a,b)=>{rename(a,b); if(b===path.join(process.cwd(),'.claude','settings.json')) process.exit(74);};
+    const link=fs.linkSync;
+    fs.linkSync=(a,b)=>{link(a,b); if(b===path.join(process.cwd(),'.claude','settings.json')) process.exit(74);};
     syncBuiltinESMExports();`,
   );
   const cli = (args) => spawnSync(process.execPath, args, { cwd: dir, env: envOf(home), encoding: 'utf8' });

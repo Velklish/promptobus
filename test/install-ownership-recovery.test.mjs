@@ -123,10 +123,10 @@ test('standalone stages a native file in its own destination directory', (t) => 
   fs.writeFileSync(
     preload,
     `import fs from 'node:fs';import path from 'node:path';import {syncBuiltinESMExports} from 'node:module';
-    const rename=fs.renameSync;
-    fs.renameSync=(a,b)=>{
+    const link=fs.linkSync;
+    fs.linkSync=(a,b)=>{
       if(b.endsWith(path.join('.claude','settings.json'))&&path.dirname(a)!==path.dirname(b)) throw Object.assign(new Error('cross-device rename'),{code:'EXDEV'});
-      return rename(a,b);
+      return link(a,b);
     };syncBuiltinESMExports();`,
   );
   const result = runCli(root, preload, ['install', '--harnesses', 'claude']);
@@ -259,7 +259,7 @@ for (const foreign of [false, true]) {
       const args = ['install', '--harnesses', 'claude'];
       const script = intercept(
         t,
-        `fs.renameSync=(a,b)=>{if(path.basename(b)==='settings.json')process.exit(80);rename(a,b);};`,
+        `const link=fs.linkSync;fs.linkSync=(a,b)=>{if(path.basename(b)==='settings.json')process.exit(80);link(a,b);};`,
       );
       assert.equal(runCli(root, script, args).status, 80);
       const dir = path.join(root, '.claude');
@@ -319,4 +319,213 @@ test('retry refuses an unconfirmed file created before staging identity was reco
   assert.match(retry.stderr, /Staging file identity changed/);
   assert.deepEqual(fs.readdirSync(dir), files);
   assert.equal(inspect(root).snapshot.marker.state, 'pending');
+});
+
+test('a later uninstall cleans the receipt after active publication without replaying install', (t) => {
+  const root = fixture(t);
+  const script = intercept(
+    t,
+    `fs.renameSync=(a,b)=>{rename(a,b);if(path.basename(b)==='promptobus-install-owner.json'&&JSON.parse(fs.readFileSync(b)).state==='active')process.exit(82);};`,
+  );
+  assert.equal(runCli(root, script, ['install', '--harnesses', 'claude']).status, 82);
+  assert.equal(inspect(root).snapshot.marker.state, 'active');
+  assert.ok(fs.existsSync(path.join(root, '.agents/promptobus-install-owner.previous.json')));
+  const result = runCli(root, null, ['uninstall']);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(inspect(root).snapshot.marker, null);
+  assert.equal(fs.existsSync(path.join(root, '.agents/promptobus-install-owner.previous.json')), false);
+});
+
+test('partial uninstall preserves both harnesses when config and manifest disagree', (t) => {
+  const root = fixture(t);
+  assert.equal(runCli(root, null, ['install', '--harnesses', 'claude,cursor']).status, 0);
+  const cfg = path.join(root, 'promptobus.json');
+  fs.writeFileSync(cfg, JSON.stringify({ ...JSON.parse(fs.readFileSync(cfg)), harnesses: ['claude'] }));
+  const files = () =>
+    fs
+      .readdirSync(root, { recursive: true })
+      .sort()
+      .map((p) => {
+        const f = path.join(root, p);
+        const s = fs.lstatSync(f);
+        return [p, s.mode, s.isFile() ? fs.readFileSync(f).toString('base64') : null];
+      });
+  const before = files();
+  const result = runCli(root, null, ['uninstall', '--harnesses', 'claude']);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /Install manifest disagrees/);
+  assert.deepEqual(files(), before);
+});
+
+test('dry-run checks the recorded retry intent before previewing output', (t) => {
+  const root = fixture(t);
+  const script = intercept(
+    t,
+    `fs.renameSync=(a,b)=>{rename(a,b);if(path.basename(b)==='promptobus-install-owner.json')process.exit(83);};`,
+  );
+  assert.equal(runCli(root, script, ['install', '--harnesses', 'claude']).status, 83);
+  const before = fs.readFileSync(path.join(root, marker));
+  const dry = runCli(root, null, ['install', '--harnesses', 'cursor', '--dry-run']);
+  const actual = runCli(root, null, ['install', '--harnesses', 'cursor']);
+  assert.equal(dry.status, 1, dry.stdout);
+  assert.equal(actual.status, 1);
+  assert.equal(dry.stderr, actual.stderr);
+  assert.match(dry.stderr, /Different standalone operation/);
+  assert.deepEqual(fs.readFileSync(path.join(root, marker)), before);
+  assert.equal(runCli(root, null, ['install', '--harnesses', 'claude', '--dry-run']).status, 0);
+});
+
+for (const existing of [false, true]) {
+  test('publication preserves an editor save for ' + (existing ? 'an existing' : 'an absent') + ' output', (t) => {
+    const root = fixture(t),
+      dest = path.join(root, '.claude', 'settings.json');
+    fs.mkdirSync(path.dirname(dest));
+    if (existing) fs.writeFileSync(dest, '{"initial":true}\n', { mode: 0o640 });
+    const script = intercept(
+      t,
+      `const chmod=fs.fchmodSync;let saved=false;fs.fchmodSync=(...args)=>{chmod(...args);if(!saved){saved=true;fs.writeFileSync(${JSON.stringify(dest)},'{"user":true}\\n');fs.chmodSync(${JSON.stringify(dest)},0o640);}};`,
+    );
+    const result = runCli(root, script, ['install', '--harnesses', 'claude']);
+    assert.equal(result.status, 1, result.stderr);
+    assert.equal(fs.readFileSync(dest, 'utf8'), '{"user":true}\n');
+    assert.equal(fs.statSync(dest).mode & 0o777, 0o640);
+    assert.equal(inspect(root).snapshot.marker.state, 'pending');
+  });
+}
+
+test('exclusive publication keeps the file created at the destination by an editor', (t) => {
+  const root = fixture(t);
+  const script = intercept(
+    t,
+    `const link=fs.linkSync;fs.linkSync=(a,b)=>{if(path.basename(b)==='settings.json')fs.writeFileSync(b,'editor save',{flag:'wx',mode:0o640});return link(a,b);};`,
+  );
+  const result = runCli(root, script, ['install', '--harnesses', 'claude']);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /EEXIST/);
+  const target = path.join(root, '.claude/settings.json');
+  assert.equal(fs.readFileSync(target, 'utf8'), 'editor save');
+  assert.equal(fs.statSync(target).mode & 0o777, 0o640);
+  assert.equal(inspect(root).snapshot.marker.state, 'pending');
+});
+
+test('capture returns the editor version saved at the final move with its mode intact', (t) => {
+  const root = fixture(t),
+    dest = path.join(root, '.claude/settings.json');
+  fs.mkdirSync(path.dirname(dest));
+  fs.writeFileSync(dest, '{}\n');
+  const script = intercept(
+    t,
+    `fs.renameSync=(a,b)=>{if(a===${JSON.stringify(dest)}){fs.writeFileSync(a,'editor save');fs.chmodSync(a,0o640);}return rename(a,b);};`,
+  );
+  const result = runCli(root, script, ['install', '--harnesses', 'claude']);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /Install input changed/);
+  assert.equal(fs.readFileSync(dest, 'utf8'), 'editor save');
+  assert.equal(fs.statSync(dest).mode & 0o777, 0o640);
+  assert.deepEqual(fs.readdirSync(path.dirname(dest)), ['settings.json']);
+  assert.equal(inspect(root).snapshot.marker.state, 'pending');
+});
+
+test('restart after capturing the original input preserves its user settings', (t) => {
+  const root = fixture(t),
+    dest = path.join(root, '.claude/settings.json');
+  fs.mkdirSync(path.dirname(dest));
+  fs.writeFileSync(dest, '{"user":"kept"}\n', { mode: 0o640 });
+  const script = intercept(t, `fs.renameSync=(a,b)=>{rename(a,b);if(a===${JSON.stringify(dest)})process.exit(84);};`);
+  const args = ['install', '--harnesses', 'claude'];
+  assert.equal(runCli(root, script, args).status, 84);
+  assert.equal(inspect(root).snapshot.marker.state, 'pending');
+  const retry = runCli(root, null, args);
+  assert.equal(retry.status, 0, retry.stderr);
+  assert.equal(JSON.parse(fs.readFileSync(dest)).user, 'kept');
+  assert.equal(fs.statSync(dest).mode & 0o777, 0o640);
+  assert.equal(
+    fs.readdirSync(path.dirname(dest)).some((p) => p.startsWith('.promptobus-')),
+    false,
+  );
+});
+
+test('terminal recovery finishes the marker without applying standalone outputs twice', (t) => {
+  const root = fixture(t);
+  const args = ['install', '--harnesses', 'claude'];
+  const stop = intercept(
+    t,
+    `fs.renameSync=(a,b)=>{rename(a,b);if(path.basename(b)==='promptobus-install-owner.previous.json' && JSON.parse(fs.readFileSync(b)).terminal) process.exit(85);};`,
+  );
+  assert.equal(runCli(root, stop, args).status, 85);
+  assert.equal(inspect(root).snapshot.marker.state, 'pending');
+  const forbid = intercept(
+    t,
+    `fs.linkSync=()=>{throw new Error('unexpected second publication');};fs.renameSync=(a,b)=>{if(path.basename(b)==='promptobus-install-owner.previous.json')throw new Error('unexpected second apply');return rename(a,b);};`,
+  );
+  const result = runCli(root, forbid, args);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(inspect(root).snapshot.marker.state, 'active');
+});
+
+test('a concurrent save after capture preserves both versions for reconciliation', (t) => {
+  const root = fixture(t),
+    dest = path.join(root, '.claude/settings.json');
+  fs.mkdirSync(path.dirname(dest));
+  fs.writeFileSync(dest, '{"original":true}\n', { mode: 0o640 });
+  const script = intercept(
+    t,
+    `const link=fs.linkSync;fs.linkSync=(a,b)=>{if(b===${JSON.stringify(dest)})fs.writeFileSync(b,'new user save',{flag:'wx',mode:0o600});return link(a,b);};`,
+  );
+  const result = runCli(root, script, ['install', '--harnesses', 'claude']);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /Both files preserved/);
+  const old = fs.readdirSync(path.dirname(dest)).find((p) => p.endsWith('.old'));
+  const input = path.join(path.dirname(dest), old, 'input');
+  assert.equal(fs.readFileSync(input, 'utf8'), '{"original":true}\n');
+  assert.equal(fs.statSync(input).mode & 0o777, 0o640);
+  assert.equal(fs.readFileSync(dest, 'utf8'), 'new user save');
+  assert.equal(fs.statSync(dest).mode & 0o777, 0o600);
+  assert.equal(inspect(root).snapshot.marker.state, 'pending');
+});
+
+test('identical CLI retry after active publication only removes the terminal receipt', (t) => {
+  const root = fixture(t),
+    args = ['install', '--harnesses', 'claude'];
+  const stop = intercept(
+    t,
+    `fs.renameSync=(a,b)=>{rename(a,b);if(path.basename(b)==='promptobus-install-owner.json'&&JSON.parse(fs.readFileSync(b)).state==='active')process.exit(86);};`,
+  );
+  assert.equal(runCli(root, stop, args).status, 86);
+  const markerFile = path.join(root, marker);
+  const inode = fs.statSync(markerFile, { bigint: true }).ino;
+  const forbid = intercept(
+    t,
+    `fs.renameSync=(a,b)=>{if(path.basename(b).startsWith('promptobus-install-owner.') && b.endsWith('.json'))throw new Error('unexpected second transition');return rename(a,b);};`,
+  );
+  const result = runCli(root, forbid, args);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fs.statSync(markerFile, { bigint: true }).ino, inode);
+  assert.equal(fs.existsSync(path.join(root, '.agents/promptobus-install-owner.previous.json')), false);
+});
+
+test('terminal handoff rollback restores the original marker on restart without callbacks', async (t) => {
+  const root = fixture(t);
+  await transact(req(root), commit);
+  const file = path.join(root, marker);
+  const bytes = Buffer.from(' ' + fs.readFileSync(file, 'utf8') + '\n');
+  fs.writeFileSync(file, bytes);
+  fs.chmodSync(file, 0o640);
+  const stop = intercept(
+    t,
+    `fs.renameSync=(a,b)=>{rename(a,b);if(path.basename(b)==='promptobus-install-owner.previous.json' && JSON.parse(fs.readFileSync(b)).terminal?.action==='rollback')process.exit(87);};`,
+  );
+  const code = `import {withInstallRootOwnership as run} from ${JSON.stringify(integration)}; await run(JSON.parse(process.argv[1]),()=>({status:'prepared',apply:()=>({status:'rolled-back',restore:'active',reason:'rollback confirmed'})}));`;
+  const child = spawnSync(
+    process.execPath,
+    ['--import', stop, '--input-type=module', '-e', code, JSON.stringify(req(root, 'handoff'))],
+    { cwd: root, encoding: 'utf8' },
+  );
+  assert.equal(child.status, 87, child.stderr);
+  assert.equal(inspect(root).snapshot.marker.state, 'handoff');
+  const result = await transact(req(root, 'recover'), () => assert.fail('unexpected second prepare'));
+  assert.equal(result.status, 'rolled-back');
+  assert.equal(result.restore, 'active');
+  assert.deepEqual(fs.readFileSync(file), bytes);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o640);
 });

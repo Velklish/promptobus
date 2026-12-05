@@ -9,7 +9,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
-  rmSync,
+  rmdirSync,
   statSync,
 } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -17,6 +17,7 @@ import {
   writeInstallFile,
   clearInstallStage,
   type InstallStaging,
+  type Evidence,
   standaloneOperation,
   retryEvidence,
   physicalFile,
@@ -591,7 +592,7 @@ function pruneEmptyDirs(dir: string, stopDir: string) {
     try {
       const entries = readdirSync(current);
       if (entries.length === 0) {
-        rmSync(current, { force: true, recursive: true });
+        rmdirSync(current);
         current = path.dirname(current);
       } else {
         break;
@@ -973,6 +974,8 @@ function standalonePlan(
     retry,
   });
 
+  if (uninstalling && !retry && !plan.prev.missing && !isDeepStrictEqual(saved, savedHarnesses(plan.prev.doc)))
+    throw new GateError('Install manifest disagrees with ' + HOST_CONFIG);
   const cfgWrite = configWrite(root, cfg.doc, selected);
   const manWrite = manifestWrite(root, host, plan.prev, selected, plan.owned, plan.ownedSkills, plan.writes);
   const diskWrites: PlannedWrite[] = [...plan.writes, cfgWrite, manWrite];
@@ -1015,23 +1018,14 @@ function preview(plan: ReturnType<typeof standalonePlan>, check: boolean) {
   ok('dry-run: nothing written');
   return 0;
 }
-function applyPlan(root: string, plan: ReturnType<typeof standalonePlan>, staging: InstallStaging) {
-  const { pending } = plan;
+function applyPlan(root: string, plan: ReturnType<typeof standalonePlan>, staging: InstallStaging, proof: Evidence[]) {
   if (plan.unproven.length) warn(unprovenNote(plan.unproven));
-  const removals = [];
-  const writes: PlannedWrite[] = [];
-  for (const write of pending) {
-    if (write.remove) {
-      removals.push(write);
-      continue;
-    }
-    writes.push(write);
+  for (const write of [...plan.pending].sort((a, b) => Number(!!b.remove) - Number(!!a.remove))) {
+    const evidence = proof.find((e) => e.rel === write.rel);
+    if (!evidence) throw new Error('Unconfirmed output: ' + write.rel);
+    writeInstallFile(root, write, staging, evidence);
+    if (write.remove) pruneEmptyDirs(path.dirname(write.abs), root);
   }
-  for (const write of removals) {
-    rmSync(write.abs, { force: true });
-    pruneEmptyDirs(path.dirname(write.abs), root);
-  }
-  for (const write of writes) writeInstallFile(root, write, staging);
 }
 function reportInstall(plan: ReturnType<typeof standalonePlan>, uninstalling: boolean) {
   const { cfg, selected } = plan;
@@ -1057,28 +1051,35 @@ async function runStandalone(rootOrHost: unknown, opts: InstallOptions, uninstal
   if (marker?.state === 'active' && uninstalling && !physicalFile(root, host.installManifestRel()))
     throw new GateError('Unconfirmed guard ownership and installed skill set: missing install manifest');
   const planning = () => standalonePlan(host, root, opts, uninstalling, !marker, marker?.state === 'pending');
-  if (opts.dryRun || opts.check) return preview(planning(), !!opts.check);
-  const initial = planning();
   const intent = JSON.stringify([
     uninstalling ? 'uninstall' : 'install',
     opts.harnesses === undefined ? null : parseHarnessList(opts.harnesses),
   ]);
   const recovering = marker?.state === 'pending';
-  const emptyPlan =
+  const retry = recovering ? retryEvidence(marker.operationId, intent, []) : null;
+  let initial = recovering ? null : planning();
+  const isEmpty = (plan: ReturnType<typeof planning>) =>
     uninstalling &&
-    !initial.selected.length &&
-    !savedHarnesses(initial.cfg.doc)?.length &&
+    !plan.selected.length &&
+    !savedHarnesses(plan.cfg.doc)?.length &&
     !physicalFile(root, host.installManifestRel()) &&
-    initial.pending.every((w) => w.rel === HOST_CONFIG || w.rel === host.installManifestRel());
-  const operationId = recovering
-    ? marker.operationId
-    : standaloneOperation(intent, initial.evidence, !marker && emptyPlan);
-  const retry = recovering ? retryEvidence(operationId, intent, initial.evidence) : null;
-  if (retry && emptyPlan && retry.noop === undefined)
-    throw new GateError('Previous uninstall did not record whether the plan was empty');
-  const noop = recovering ? retry?.noop === true : !marker && emptyPlan;
-  if (noop && !emptyPlan) throw new GateError('Empty uninstall plan changed');
-  const proof = retry?.evidence ?? initial.evidence;
+    plan.pending.every((w) => w.rel === HOST_CONFIG || w.rel === host.installManifestRel());
+  const noop = retry ? retry.noop === true : !marker && isEmpty(initial!);
+  const proof = retry?.evidence ?? initial!.evidence;
+  const operationId = recovering ? marker.operationId : standaloneOperation(intent, proof, noop);
+  function confirmRetry(plan: ReturnType<typeof planning>) {
+    if (!recovering) return;
+    retryEvidence(operationId, intent, plan.evidence);
+    verifyInstallEvidence(root, proof, 'retry');
+    if (noop && !isEmpty(plan)) throw new GateError('Empty uninstall plan changed');
+    if (retry?.noop === undefined && isEmpty(plan))
+      throw new GateError('Previous uninstall did not record whether the plan was empty');
+  }
+  if (opts.dryRun || opts.check) {
+    const plan = initial ?? planning();
+    confirmRetry(plan);
+    return preview(plan, !!opts.check);
+  }
   const result = await runInstallTransaction<number>(
     { root: located, owner: 'standalone', operationId, mode: recovering ? 'recover' : 'write' },
     async (snapshot) => {
@@ -1086,6 +1087,8 @@ async function runStandalone(rootOrHost: unknown, opts: InstallOptions, uninstal
         if (!isDeepStrictEqual(snapshot, inspection.snapshot))
           throw new Error('Install ownership changed during planning');
         const plan = planning();
+        confirmRetry(plan);
+        initial ??= plan;
         const phase = recovering ? 'retry' : 'before';
         verifyInstallEvidence(root, proof, phase);
         if (!isDeepStrictEqual(plan.evidence, initial.evidence)) throw new Error('Install plan changed');
@@ -1130,7 +1133,7 @@ async function runStandalone(rootOrHost: unknown, opts: InstallOptions, uninstal
               !isDeepStrictEqual(current.snapshot.rootIdentity, snapshot.rootIdentity)
             )
               throw new Error('Cannot confirm pending install root');
-            applyPlan(root, plan, held);
+            applyPlan(root, plan, held, proof);
             verifyInstallEvidence(root, proof, 'after');
             return { status: 'committed', value: 0, ...(empty ? { releaseOwnership: true as const } : {}) };
           },
@@ -1139,10 +1142,31 @@ async function runStandalone(rootOrHost: unknown, opts: InstallOptions, uninstal
         return { status: 'refused', reason: (error as Error).message };
       }
     },
+    {
+      value: 0,
+      matchesCommitted: (id) => {
+        try {
+          const receipt = retryEvidence(id, intent, proof);
+          verifyInstallEvidence(root, receipt.evidence, 'after');
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      recoverStage: (held) => {
+        verifyInstallEvidence(
+          root,
+          proof.filter((e) => e.rel !== held.stage()?.target),
+          'retry',
+        );
+        clearInstallStage(root, held, proof);
+      },
+    },
   );
   if (result.status !== 'committed')
     throw new GateError((result.status === 'refused' ? result.code : result.status) + ': ' + result.reason);
-  reportInstall(initial, uninstalling);
+  if (initial) reportInstall(initial, uninstalling);
+  else ok('previous install operation confirmed');
   return result.value;
 }
 export function install(rootOrHost: unknown, opts: InstallOptions = {}) {
