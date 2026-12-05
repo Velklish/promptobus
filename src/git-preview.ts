@@ -61,7 +61,7 @@ export function previewWorktreeGit(repo: string, { timeout, maxBuffer }: { timeo
     '--includes',
     '-z',
     '--get-regexp',
-    '^(filter\\..*\\.(clean|process)|core\\.(autocrlf|eol|safecrlf|filemode|symlinks))$',
+    '^(filter\\..*\\.(clean|process)|core\\.(attributesfile|autocrlf|eol|safecrlf|filemode|symlinks))$',
   ]);
   if (config.status !== 0 && (config.status !== 1 || config.stderr)) return { refusal: refusal('config', config) };
   const names = new Set<string>();
@@ -71,7 +71,7 @@ export function previewWorktreeGit(repo: string, { timeout, maxBuffer }: { timeo
     const key = end === -1 ? entry : entry.slice(0, end);
     const driver = /^filter\.(.+)\.(?:clean|process)$/.exec(key)?.[1];
     if (driver) names.add(driver);
-    else if (/^core\.(?:autocrlf|eol|safecrlf|filemode|symlinks)$/.test(key))
+    else if (/^core\.(?:attributesfile|autocrlf|eol|safecrlf|filemode|symlinks)$/.test(key))
       args.push('-c', end === -1 ? key : `${key}=${entry.slice(end + 1)}`);
     else return { refusal: 'cannot verify external Git filters: unexpected git config output' };
   }

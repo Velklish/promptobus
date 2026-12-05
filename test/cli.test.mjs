@@ -474,6 +474,56 @@ for (const entry of ['CLI', 'library']) {
 }
 
 for (const entry of ['CLI', 'library']) {
+  test(`${entry} review preview matches Git for CRLF with -text from core.attributesFile`, async (t) => {
+    const { root, repo, home } = launchPreviewFixture(t);
+    const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe', encoding: 'utf8' });
+    const attributes = path.join(root, 'effective attributes');
+    const included = path.join(root, 'included git config');
+    const earlier = path.join(root, 'earlier attributes');
+    writeFileSync(earlier, 'fixture.txt text\n');
+    writeFileSync(attributes, 'fixture.txt -text\n');
+    git('config', 'core.autocrlf', 'true');
+    git('config', 'core.attributesFile', earlier);
+    git(
+      'config',
+      '-f',
+      included,
+      'core.attributesFile',
+      entry === 'CLI' ? attributes : path.relative(repo, attributes),
+    );
+    git('config', '--add', 'include.path', included);
+    writeFileSync(path.join(repo, 'fixture.txt'), 'fixture\r\n');
+
+    const expectedPatch = git('diff', 'HEAD', '--', 'fixture.txt');
+    assert.ok(expectedPatch.includes('+fixture\r\n'), 'ordinary Git keeps the CRLF change');
+    const expectedPaths = git('diff', '--name-only', 'HEAD').trim();
+    const expectedStat = git('diff', '--stat', 'HEAD').trim();
+    assert.equal(expectedPaths, 'fixture.txt');
+    const before = planningTreeHash(root);
+    const host = createStandaloneHost({ cwd: root, home });
+    if (entry === 'CLI') {
+      const quote = await capture(async () => {
+        assert.equal(
+          await runPromptobus(['review', repo, '--task', planTask, '--base', 'HEAD', '--dry-run'], {
+            host,
+            cwd: root,
+            env: {},
+          }),
+          0,
+        );
+      });
+      assert.match(quote, /modified tracked paths: fixture\.txt/);
+      assert.equal(quote.match(/Change summary:\n([\s\S]*?)\n\n/)?.[1].trim(), expectedStat);
+    } else {
+      const plan = planReview(host, { target: repo, task: planTask, base: 'HEAD' });
+      assert.equal(plan.diff, expectedPatch);
+      assert.deepEqual(plan.snapshot.modifiedTracked, expectedPaths.split('\n'));
+    }
+    assert.equal(planningTreeHash(root), before);
+  });
+}
+
+for (const entry of ['CLI', 'library', 'library with core.attributesFile']) {
   test(`${entry} review preview cannot start a filter installed at compare time`, async (t) => {
     const { root, repo, home } = launchPreviewFixture(t);
     const marker = path.join(root, 'late-filter-called');
@@ -487,8 +537,16 @@ for (const entry of ['CLI', 'library']) {
       process.stdin.pipe(process.stdout);
     `,
     );
-    if (entry === 'CLI') writeFileSync(path.join(repo, '.gitattributes'), 'fixture.txt filter=late\n');
+    const configuredAttributes = entry === 'library with core.attributesFile';
+    const attributes = configuredAttributes ? path.join(root, 'allowed attributes') : path.join(repo, '.gitattributes');
+    if (entry === 'CLI') writeFileSync(attributes, 'fixture.txt filter=late\n');
     else execFileSync('git', ['config', 'extensions.worktreeConfig', 'true'], { cwd: repo, stdio: 'pipe' });
+    if (configuredAttributes) {
+      writeFileSync(attributes, 'fixture.txt -text\n');
+      execFileSync('git', ['config', 'core.attributesFile', attributes], { cwd: repo, stdio: 'pipe' });
+      execFileSync('git', ['config', 'core.autocrlf', 'true'], { cwd: repo, stdio: 'pipe' });
+    }
+    if (configuredAttributes) writeFileSync(path.join(repo, 'fixture.txt'), 'edited fixture\r\n');
     const child = childProcess.spawnSync;
     const host = createStandaloneHost({ cwd: root, home });
     const args = ['review', repo, '--task', planTask, '--base', 'HEAD'];
@@ -498,12 +556,12 @@ for (const entry of ['CLI', 'library']) {
       if (command === 'git' && argv.includes('diff')) {
         compares++;
         if (afterWriter === undefined) {
-          if (entry === 'library') writeFileSync(path.join(repo, '.gitattributes'), 'fixture.txt filter=late\n');
+          if (entry !== 'CLI') writeFileSync(attributes, 'fixture.txt -text filter=late\n');
           execFileSync(
             'git',
             [
               'config',
-              ...(entry === 'library' ? ['--worktree'] : []),
+              ...(entry !== 'CLI' ? ['--worktree'] : []),
               'filter.late.clean',
               [process.execPath, filter].map((arg) => JSON.stringify(arg)).join(' '),
             ],
@@ -540,7 +598,7 @@ for (const entry of ['CLI', 'library']) {
     if (entry === 'CLI') {
       assert.equal(preview.code, 0);
       assert.match(preview.out, /modified tracked paths: fixture.txt/);
-    } else assert.match(preview.diff, /edited fixture/);
+    } else assert.match(preview.diff, configuredAttributes ? /edited fixture\r\n/ : /edited fixture/);
     host.resolveToolBin = () => ({ ok: false, reason: 'fixture stops runtime after comparison' });
     const real = await expectFail(() => runPromptobus(args, { host, cwd: root, env: {} }));
     assert.match(real.out, /fixture stops runtime after comparison/);

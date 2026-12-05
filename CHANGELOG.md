@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Read task journals without recovery during launch previews, including `lead --resume`. Review previews leave the Git index untouched. Preview checkpoint reads share the message-order fence and quarantine checks. Launch previews use local session and availability data, including with `--refresh`.
 - Defer process proof on resume previews, report missing Git objects without fetching them, and read valid journal volumes during launch previews.
-- Refuse worktree review previews before invoking external clean filters, and refuse Git without no-lazy-fetch support before reading objects. Preview comparisons use isolated Git configuration so a filter added during preview cannot run.
+- Refuse worktree review previews before invoking external clean filters, and refuse Git without no-lazy-fetch support before reading objects. Preview comparisons use isolated Git configuration so a filter added during preview cannot run. They retain the effective `core.attributesFile` for standard text attributes.
 
 ### Added
 
