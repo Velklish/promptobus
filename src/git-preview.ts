@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawnSync } from 'node:child_process';
+import { lstatSync } from 'node:fs';
 import { devNull } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -56,16 +57,49 @@ export function previewWorktreeGit(repo: string, { timeout, maxBuffer }: { timeo
   const refusal = (op: string, r: ReturnType<typeof read>) =>
     previewGitRefusal(r.status, r.stderr) ??
     `cannot verify external Git filters (${op}): ${r.error?.message ?? ((r.stderr ?? '').trim() || `exit ${r.status}`)}`;
+  const layout = read([
+    'rev-parse',
+    '--path-format=absolute',
+    '--absolute-git-dir',
+    '--git-path',
+    'index',
+    '--git-path',
+    'objects',
+    '--git-path',
+    'info/attributes',
+    '--show-object-format',
+  ]);
+  if (layout.status !== 0) return { refusal: refusal('rev-parse', layout) };
+  const [gitDir, index, objects, infoAttributes, format, ...extra] = layout.stdout.replace(/\r?\n$/, '').split(/\r?\n/);
+  if (
+    extra.length ||
+    ![gitDir, index, objects, infoAttributes].every((file) => file && path.isAbsolute(file)) ||
+    (format !== 'sha1' && format !== 'sha256')
+  )
+    return { refusal: 'cannot verify Git repository layout for a filter-free comparison' };
+
+  const verifyInfoAttributes = () => {
+    try {
+      if (lstatSync(infoAttributes, { throwIfNoEntry: false }))
+        return `review preview cannot preserve repository Git attributes from ${JSON.stringify(infoAttributes)}`;
+    } catch (error) {
+      return `review preview cannot verify repository Git attributes at ${JSON.stringify(infoAttributes)}: ${(error as NodeJS.ErrnoException).code}`;
+    }
+  };
+  const unsupported = verifyInfoAttributes();
+  if (unsupported) return { refusal: unsupported };
+
   const config = read([
     'config',
     '--includes',
     '-z',
     '--get-regexp',
-    '^(filter\\..*\\.(clean|process)|core\\.(attributesfile|autocrlf|eol|safecrlf|filemode|symlinks))$',
+    '^(filter\\..*\\.(clean|process)|core\\.(attributesfile|autocrlf|eol|safecrlf|filemode|symlinks)|attr\\.tree)$',
   ]);
   if (config.status !== 0 && (config.status !== 1 || config.stderr)) return { refusal: refusal('config', config) };
   const names = new Set<string>();
   const args: string[] = [];
+  let attrTree: string | undefined;
   for (const entry of config.stdout.split('\0').filter(Boolean)) {
     const end = entry.indexOf('\n');
     const key = end === -1 ? entry : entry.slice(0, end);
@@ -73,6 +107,7 @@ export function previewWorktreeGit(repo: string, { timeout, maxBuffer }: { timeo
     if (driver) names.add(driver);
     else if (/^core\.(?:attributesfile|autocrlf|eol|safecrlf|filemode|symlinks)$/.test(key))
       args.push('-c', end === -1 ? key : `${key}=${entry.slice(end + 1)}`);
+    else if (key === 'attr.tree') attrTree = end === -1 ? '' : entry.slice(end + 1);
     else return { refusal: 'cannot verify external Git filters: unexpected git config output' };
   }
 
@@ -94,25 +129,6 @@ export function previewWorktreeGit(repo: string, { timeout, maxBuffer }: { timeo
     }
   }
 
-  const layout = read([
-    'rev-parse',
-    '--path-format=absolute',
-    '--absolute-git-dir',
-    '--git-path',
-    'index',
-    '--git-path',
-    'objects',
-    '--show-object-format',
-  ]);
-  if (layout.status !== 0) return { refusal: refusal('rev-parse', layout) };
-  const [gitDir, index, objects, format, ...extra] = layout.stdout.replace(/\r?\n$/, '').split(/\r?\n/);
-  if (
-    extra.length ||
-    ![gitDir, index, objects].every((file) => file && path.isAbsolute(file)) ||
-    (format !== 'sha1' && format !== 'sha256')
-  )
-    return { refusal: 'cannot verify Git repository layout for a filter-free comparison' };
-
   // Only the worktree and object/index storage come from the target.
   const env: NodeJS.ProcessEnv = {
     ...previewGitEnv(),
@@ -124,7 +140,15 @@ export function previewWorktreeGit(repo: string, { timeout, maxBuffer }: { timeo
     GIT_CONFIG_GLOBAL: devNull,
     GIT_CONFIG_NOSYSTEM: '1',
   };
+  const source = env.GIT_ATTR_SOURCE ?? attrTree;
+  if (source !== undefined) {
+    const tree = read(['rev-parse', '--verify', '--end-of-options', `${source}^{tree}`]);
+    const oid = tree.stdout?.trim();
+    if (tree.status !== 0 || !oid || !/^[0-9a-f]+$/.test(oid) || oid.length !== (format === 'sha1' ? 40 : 64))
+      return { refusal: `review preview cannot resolve Git attribute tree ${JSON.stringify(source)}` };
+    env.GIT_ATTR_SOURCE = oid;
+  }
   delete env.GIT_CONFIG_PARAMETERS;
   delete env.GIT_CONFIG_COUNT;
-  return { args, env };
+  return { args, env, verifyInfoAttributes };
 }

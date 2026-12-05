@@ -523,6 +523,201 @@ for (const entry of ['CLI', 'library']) {
   });
 }
 
+for (const entry of ['CLI', 'library']) {
+  test(`${entry} review preview refuses before diff when info/attributes overrides CRLF conversion`, async (t) => {
+    const { root, repo, home } = launchPreviewFixture(t);
+    const checkout = entry === 'CLI' ? repo : path.join(root, 'linked');
+    const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'pipe', encoding: 'utf8' });
+    if (entry === 'library') git(repo, 'worktree', 'add', '-b', 'linked', checkout);
+    git(checkout, 'config', 'core.autocrlf', 'true');
+    const userAttributes = path.join(root, 'user attributes');
+    writeFileSync(userAttributes, 'fixture.txt text\n');
+    git(checkout, 'config', 'core.attributesFile', userAttributes);
+    writeFileSync(path.join(checkout, '.gitattributes'), 'fixture.txt text\n');
+    writeFileSync(path.join(checkout, 'fixture.txt'), 'fixture\r\n');
+    const info = git(checkout, 'rev-parse', '--path-format=absolute', '--git-path', 'info/attributes').trim();
+    mkdirSync(path.dirname(info), { recursive: true });
+    writeFileSync(info, 'fixture.txt -text\n');
+    if (entry === 'library')
+      assert.equal(info, git(repo, 'rev-parse', '--path-format=absolute', '--git-path', 'info/attributes').trim());
+    assert.match(git(checkout, 'diff', 'HEAD', '--', 'fixture.txt'), /[+]fixture\r\n/);
+
+    const before = planningTreeHash(root);
+    const host = createStandaloneHost({ cwd: root, home });
+    const spawn = childProcess.spawnSync;
+    let comparisons = 0;
+    childProcess.spawnSync = (command, args, options) => {
+      if (command === 'git' && args.includes('diff')) comparisons++;
+      return spawn(command, args, options);
+    };
+    syncBuiltinESMExports();
+    let result;
+    try {
+      result =
+        entry === 'CLI'
+          ? await expectFail(() =>
+              runPromptobus(['review', checkout, '--task', planTask, '--base', 'HEAD', '--dry-run'], {
+                host,
+                cwd: root,
+                env: {},
+              }),
+            )
+          : planReview(host, { target: checkout, task: planTask, base: 'HEAD' });
+    } finally {
+      childProcess.spawnSync = spawn;
+      syncBuiltinESMExports();
+    }
+    assert.equal(comparisons, 0, 'preview compared files without repository attributes');
+    if (entry === 'CLI') assert.equal(result.failed, true);
+    const refusal = entry === 'CLI' ? result.out : result.refusal;
+    assert.match(refusal, /review preview cannot preserve repository Git attributes/);
+    assert.ok(refusal.includes(info), refusal);
+    assert.equal(planningTreeHash(root), before);
+  });
+}
+
+test('review preview discards the diff if info/attributes appears during comparison', (t) => {
+  const { root, repo, home } = launchPreviewFixture(t);
+  const info = path.join(repo, '.git', 'info', 'attributes');
+  const host = createStandaloneHost({ cwd: root, home });
+  const spawn = childProcess.spawnSync;
+  let afterWriter;
+  let comparisons = 0;
+  childProcess.spawnSync = (command, args, options) => {
+    if (command === 'git' && args.includes('diff')) {
+      comparisons++;
+      if (args.includes('--numstat')) {
+        writeFileSync(info, 'fixture.txt -text\n');
+        afterWriter = planningTreeHash(root);
+      }
+    }
+    return spawn(command, args, options);
+  };
+  syncBuiltinESMExports();
+  try {
+    const plan = planReview(host, { target: repo, task: planTask, base: 'HEAD' });
+    assert.equal(comparisons, 2, 'fixture reached both comparisons');
+    assert.ok(afterWriter, 'fixture writer reached the changed-path comparison');
+    assert.match(plan.refusal ?? '', /review preview cannot preserve repository Git attributes/);
+    assert.ok(plan.refusal.includes(info));
+    assert.equal(planningTreeHash(root), afterWriter);
+  } finally {
+    childProcess.spawnSync = spawn;
+    syncBuiltinESMExports();
+  }
+});
+
+test('review preview keeps system and user sources, worktree nesting and index fallback in Git attribute order', (t) => {
+  const { root, repo, home } = launchPreviewFixture(t);
+  const oldXdg = process.env.XDG_CONFIG_HOME;
+  const oldSystem = process.env.GIT_ATTR_NOSYSTEM;
+  t.after(() => {
+    if (oldXdg === undefined) delete process.env.XDG_CONFIG_HOME;
+    else process.env.XDG_CONFIG_HOME = oldXdg;
+    if (oldSystem === undefined) delete process.env.GIT_ATTR_NOSYSTEM;
+    else process.env.GIT_ATTR_NOSYSTEM = oldSystem;
+  });
+  const xdg = path.join(root, 'xdg');
+  const nested = path.join(repo, 'sub');
+  mkdirSync(path.join(xdg, 'git'), { recursive: true });
+  mkdirSync(nested);
+  process.env.XDG_CONFIG_HOME = xdg;
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe', encoding: 'utf8' });
+  const commit = () =>
+    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'attrs fixture');
+  const file = 'sub/fixture.txt';
+  const nestedAttributes = path.join(nested, '.gitattributes');
+  writeFileSync(path.join(repo, 'fixture.txt'), 'fixture\n');
+  writeFileSync(path.join(repo, file), 'fixture\n');
+  git('add', file);
+  commit();
+  git('config', 'core.autocrlf', 'true');
+  writeFileSync(path.join(repo, file), 'fixture\r\n');
+
+  const host = createStandaloneHost({ cwd: root, home });
+  const compare = (stage, dirty) => {
+    const expected = git('diff', '--name-only', 'HEAD').trim().split('\n').filter(Boolean).sort();
+    assert.equal(expected.includes(file), dirty, `ordinary Git: ${stage}`);
+    const before = planningTreeHash(root);
+    const plan = planReview(host, { target: repo, task: planTask, base: 'HEAD' });
+    assert.deepEqual(plan.snapshot.modifiedTracked, expected, stage);
+    assert.equal(planningTreeHash(root), before, stage);
+  };
+  writeFileSync(path.join(xdg, 'git', 'attributes'), `${file} -text\n`);
+  for (const disabled of ['0', '1']) {
+    process.env.GIT_ATTR_NOSYSTEM = disabled;
+    const spawn = childProcess.spawnSync;
+    const standard = spawn('git', ['-C', repo, 'var', 'GIT_ATTR_SYSTEM'], { encoding: 'utf8' });
+    assert.equal(standard.status, disabled === '0' ? 0 : 1);
+    let comparisons = 0;
+    childProcess.spawnSync = (command, args, options) => {
+      if (command === 'git' && args.includes('diff') && args.includes('--no-lazy-fetch')) {
+        comparisons++;
+        const check = spawn(command, [...args.slice(0, args.indexOf('diff')), 'var', 'GIT_ATTR_SYSTEM'], options);
+        assert.equal(check.status, standard.status, 'system attributes enablement');
+        assert.equal(check.stdout, standard.stdout, 'system attributes location');
+      }
+      return spawn(command, args, options);
+    };
+    syncBuiltinESMExports();
+    try {
+      compare(`default user file, GIT_ATTR_NOSYSTEM=${disabled}`, true);
+    } finally {
+      childProcess.spawnSync = spawn;
+      syncBuiltinESMExports();
+    }
+    assert.equal(comparisons, 2);
+  }
+
+  const user = path.join(root, 'configured attributes');
+  writeFileSync(user, `${file} text\n`);
+  git('config', 'core.attributesFile', user);
+  compare('configured user file takes the place of XDG attributes', false);
+  writeFileSync(path.join(repo, '.gitattributes'), `${file} -text\n`);
+  compare('checkout root overrides the user file', true);
+  writeFileSync(nestedAttributes, 'fixture.txt text\n');
+  compare('nearest directory overrides the checkout root', false);
+  git('add', 'sub/.gitattributes');
+  commit();
+  rmSync(nestedAttributes);
+  compare('checkout file missing, nested attributes read from the index', false);
+  writeFileSync(nestedAttributes, 'fixture.txt binary\n');
+  compare('checkout takes precedence over index and can use the built-in binary macro', true);
+});
+
+test('review preview pins Git attribute tree selectors before isolating refs', (t) => {
+  const { root, repo, home } = launchPreviewFixture(t);
+  const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe', encoding: 'utf8' });
+  writeFileSync(path.join(repo, '.gitattributes'), 'fixture.txt -text\n');
+  git('add', '.gitattributes');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'attr source');
+  writeFileSync(path.join(repo, '.gitattributes'), 'fixture.txt text\n');
+  writeFileSync(path.join(repo, 'fixture.txt'), 'fixture\r\n');
+  git('config', 'core.autocrlf', 'true');
+  git('config', 'attr.tree', 'refs/heads/main');
+  const host = createStandaloneHost({ cwd: root, home });
+  const compare = (hasCrLfChange) => {
+    const ordinary = git('diff', 'HEAD');
+    assert.equal(ordinary.includes('+fixture\r\n'), hasCrLfChange);
+    const before = planningTreeHash(root);
+    const plan = planReview(host, { target: repo, task: planTask, base: 'HEAD' });
+    assert.equal(plan.diff, ordinary);
+    assert.equal(planningTreeHash(root), before);
+  };
+  compare(true);
+  const oldSource = process.env.GIT_ATTR_SOURCE;
+  process.env.GIT_ATTR_SOURCE = 'HEAD^';
+  try {
+    compare(false);
+    process.env.GIT_ATTR_SOURCE = 'refs/heads/missing-attributes';
+    const missing = planReview(host, { target: repo, task: planTask, base: 'HEAD' });
+    assert.match(missing.refusal, /review preview cannot resolve Git attribute tree "refs\/heads\/missing-attributes"/);
+  } finally {
+    if (oldSource === undefined) delete process.env.GIT_ATTR_SOURCE;
+    else process.env.GIT_ATTR_SOURCE = oldSource;
+  }
+});
+
 for (const entry of ['CLI', 'library', 'library with core.attributesFile']) {
   test(`${entry} review preview cannot start a filter installed at compare time`, async (t) => {
     const { root, repo, home } = launchPreviewFixture(t);

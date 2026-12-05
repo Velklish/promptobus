@@ -2555,10 +2555,12 @@ function snapshotDiff(
   // still matches HEAD. Refresh the index stat data first, so the comparison is about content.
   const diffArgs = ['diff'];
   let diffEnv: NodeJS.ProcessEnv | undefined;
+  let verifyInfoAttributes: (() => string | undefined) | undefined;
   if (readOnly) {
     const guard = previewWorktreeGit(repoDir, { timeout: GIT_NET_TIMEOUT_MS, maxBuffer: PROC_MAX_OUTPUT });
     if (guard.refusal !== undefined) return { refusal: guard.refusal };
     diffEnv = guard.env;
+    verifyInfoAttributes = guard.verifyInfoAttributes;
     diffArgs.unshift('--no-optional-locks', '-c', 'diff.autoRefreshIndex=false', ...guard.args);
     diffArgs.push('--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty');
   } else {
@@ -2567,6 +2569,8 @@ function snapshotDiff(
   const ref = readOnly && diffFrom === 'HEAD' && head ? head : diffFrom;
   const out = gitRaw(repoDir, [...diffArgs, '--raw', '--stat', '--patch', ref], diffEnv);
   if (out.refusal) return out;
+  const attributesChanged = verifyInfoAttributes?.();
+  if (attributesChanged) return { refusal: attributesChanged };
   const patchAt = /^diff --(?:git|cc|combined) /m.exec(out.out!)?.index ?? -1;
   const prefix = patchAt < 0 ? out.out! : out.out!.slice(0, patchAt);
   const diff = patchAt < 0 ? '' : out.out!.slice(patchAt);
@@ -2582,6 +2586,8 @@ function snapshotDiff(
     // Numstat checks content when the raw record only knows that index stat data changed.
     const changes = gitRaw(repoDir, [...diffArgs, '--numstat', '-z', '--no-renames', head], diffEnv);
     if (changes.refusal) return changes;
+    const attributesChanged = verifyInfoAttributes?.();
+    if (attributesChanged) return { refusal: attributesChanged };
     const modifiedTracked = changes
       .out!.split('\0')
       .filter(Boolean)
