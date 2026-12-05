@@ -336,9 +336,9 @@ check(
     reboundOverlay.mcp.servers.promptobus.environment[SESSION_RECORD_VAR] === reboundPointer &&
     mcpErrors(timedWritten.mcp) === '' &&
     mcpErrors(timedOverlay.mcp) === '' &&
-    timedWritten.mcp.servers.local_probe.timeout.execution === 1500 &&
+    timedWritten.mcp.servers.local_probe.timeout?.execution === 1500 &&
     timedWritten.mcp.servers.local_probe.command.join(' ') === 'node probe.mjs' &&
-    timedOverlay.mcp.servers.remote_probe.timeout.execution === 2000 &&
+    timedOverlay.mcp.servers.remote_probe.timeout?.execution === 2000 &&
     timedOverlay.mcp.servers.remote_probe.oauth === false &&
     timedOverlay.mcp.servers.remote_probe.headers.Authorization === 'Bearer {env:TOKEN}' &&
     !('local_probe' in timedOverlay.mcp.servers) &&
