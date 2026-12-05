@@ -137,8 +137,22 @@ function locate(checkout: string) {
 type Checkout = ReturnType<typeof locate>;
 const keySyntax = /^[a-z0-9][a-z0-9._-]{0,127}$/;
 const prefix = '# promptobus-exclude:v1 ';
+function unfinishedEscape(pattern: string, end = pattern.length) {
+  let start = end;
+  while (start > 0 && pattern[start - 1] === '\\') start--;
+  return (end - start) % 2 === 1;
+}
+
+function effectivePattern(pattern: string) {
+  let end = pattern.length;
+  while (end > 0 && pattern[end - 1] === ' ') end--;
+  if (end === pattern.length) return pattern;
+  return pattern.slice(0, unfinishedEscape(pattern, end) ? end + 1 : end);
+}
+
+const activeLine = (pattern: string) => !pattern.startsWith('#') && !/^!? *$/.test(pattern);
 const validPattern = (pattern: string) =>
-  typeof pattern === 'string' && !/[\0\r\n]/.test(pattern) && !pattern.startsWith('#') && !/^!? *$/.test(pattern);
+  typeof pattern === 'string' && !/[\0\r\n]/.test(pattern) && activeLine(pattern) && !unfinishedEscape(pattern);
 
 function encode(rule: GitExcludeRule, { root, dev, ino }: Checkout) {
   if (
@@ -202,10 +216,11 @@ function state(entries: Entry[], { marker, pattern }: Encoded): GitExcludeRuleSt
     if (own.pattern !== pattern) conflict(`Pattern changed for ${marker}`);
     return 'owned';
   }
-  const peers = entries.filter((entry) => entry.pattern === pattern);
+  const effective = effectivePattern(pattern);
+  const peers = entries.filter((entry) => effectivePattern(entry.pattern) === effective);
   if (
     marker.startsWith(prefix + 'workspace ') &&
-    peers.some((entry) => entry.marker?.startsWith(prefix + 'workspace '))
+    peers.some((entry) => entry.pattern === pattern && entry.marker?.startsWith(prefix + 'workspace '))
   )
     return 'absent';
   return peers.length ? 'foreign' : 'absent';
@@ -213,25 +228,24 @@ function state(entries: Entry[], { marker, pattern }: Encoded): GitExcludeRuleSt
 
 function update(entries: Entry[], encoded: Encoded, action: GitExcludeChange['action']) {
   const { marker, pattern } = encoded;
-  const peers = entries.flatMap((entry, index) => (entry.marker && entry.pattern === pattern ? [index] : []));
-  const index = entries.findIndex((entry) => entry.marker === marker);
-  const laterCopySurvives = action === 'remove' && entries.slice(index + 1).some((entry) => entry.pattern === pattern);
-  if (peers.length > 1 && !laterCopySurvives) {
-    const start =
-      action === 'ensure' ? peers[0] : entries.slice(0, index).findLastIndex((entry) => entry.pattern === pattern);
-    const between = entries.slice(start + 1, peers.at(-1));
-    if (between.some((entry) => entry.pattern !== pattern && validPattern(entry.pattern)))
-      conflict('Matching managed patterns are separated by other rules');
-  }
   if (action === 'remove') {
+    const index = entries.findIndex((entry) => entry.marker === marker);
+    const effective = effectivePattern(pattern);
+    const equivalent = (entry: Entry) => effectivePattern(entry.pattern) === effective;
+    if (!entries.slice(index + 1).some(equivalent)) {
+      const previous = entries.slice(0, index).findLastIndex(equivalent);
+      if (previous >= 0 && entries.slice(previous + 1, index).some((entry) => activeLine(entry.pattern)))
+        conflict('Matching patterns are separated by other rules');
+    }
     entries.splice(index, 1);
   } else {
+    const peer = entries.findIndex((entry) => entry.marker && entry.pattern === pattern);
     const tail = entries.at(-1);
     const unterminated = tail && !tail.raw.endsWith('\n');
-    if (!peers.length && unterminated && validPattern(tail.pattern))
+    if (peer < 0 && unterminated && activeLine(tail.pattern))
       conflict('Cannot append after an unterminated rule while preserving its bytes and priority');
     const end = unterminated ? entries.length - 1 : entries.length;
-    entries.splice(peers[0] ?? end, 0, { marker, pattern, raw: marker + '\n' + pattern + '\n' });
+    entries.splice(peer < 0 ? end : peer, 0, { marker, pattern, raw: marker + '\n' + pattern + '\n' });
   }
 }
 
@@ -336,7 +350,11 @@ export function inspectGitExclude(checkout: string, rules: readonly GitExcludeRu
 }
 
 export function applyGitExclude(checkout: string, changes: readonly GitExcludeChange[]): Promise<GitExcludeResult> {
-  const batch = changes.map(({ rule, expected, action }) => ({ rule: { ...rule }, expected, action }));
+  const batch = changes.map(({ rule, expected, action }) => ({
+    rule: { owner: rule?.owner, key: rule?.key, pattern: rule?.pattern },
+    expected,
+    action,
+  }));
   return run(
     checkout,
     batch.map((change) => change.rule),
@@ -352,7 +370,7 @@ export function ensureServiceWorktrees(
   const rule = { owner: 'promptobus', key: 'service-worktrees', pattern } as const;
   return run(checkout, [rule], (entries, [inspected]) => {
     const present = entries.some((entry) =>
-      [pattern, legacyPattern].includes(entry.marker ? entry.pattern : entry.pattern.replace(/ +$/, '')),
+      [pattern, legacyPattern].includes(entry.marker ? entry.pattern : effectivePattern(entry.pattern)),
     );
     return present ? [] : [{ rule, action: 'ensure', expected: inspected.before }];
   });

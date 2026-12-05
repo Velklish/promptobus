@@ -948,6 +948,99 @@ check(
     text() === split.replace(firstPair, '') &&
     selection() === laterSelection,
 );
+
+const third = path.join(SB, 'exclude-third');
+git(REPO, 'worktree', 'add', '-q', '--detach', third);
+writeFileSync(shared, split, 'latin1');
+const beforeThird = selection();
+const thirdPair = marker(third) + '\n' + rule.pattern + '\n';
+const addThird = await applyGitExclude(third, [ensure]);
+check(
+  'a third checkout inserts before separated copies and preserves Git selection',
+  addThird.status === 'changed' &&
+    text() === split.replace(firstPair, thirdPair + firstPair) &&
+    beforeThird ===
+      JSON.stringify([
+        [0, '*.local'],
+        [1, '!keep.local'],
+      ]) &&
+    selection() === beforeThird,
+);
+const crName = 'a\rb.local';
+const crFile = firstPair + '!' + crName + '\n' + marker(linked) + '\n' + rule.pattern + '\n';
+writeFileSync(shared, crFile);
+const crBefore = selected(crName);
+const crRemoval = await applyGitExclude(linked, [remove]);
+check(
+  'rollback keeps a later pair that overrides a user negation containing CR',
+  crRemoval.code === 'conflict' &&
+    text() === crFile &&
+    JSON.stringify(crBefore) === JSON.stringify([0, '*.local']) &&
+    JSON.stringify(selected(crName)) === JSON.stringify(crBefore),
+);
+
+for (const [pattern, name] of [
+  ['*.local', 'x.local'],
+  ['tail\\ ', 'tail '],
+  ['tail\\\\', 'tail\\'],
+]) {
+  const withSpaces = pattern + '  \n!' + name.replace(/([\\ ])/g, '\\$1') + '\n';
+  writeFileSync(shared, withSpaces);
+  const padded = { ...rule, pattern };
+  const state = (await inspectGitExclude(REPO, [padded])).rules[0].before;
+  const before = selected(name);
+  const kept = await applyGitExclude(REPO, [{ ...ensure, expected: state, rule: padded }]);
+  check(
+    'foreign trailing spaces preserve the selected negation for ' + JSON.stringify(pattern),
+    state === 'foreign' &&
+      kept.status === 'unchanged' &&
+      text() === withSpaces &&
+      before[0] === 1 &&
+      before[1].startsWith('!') &&
+      JSON.stringify(selected(name)) === JSON.stringify(before),
+  );
+}
+writeFileSync(shared, '# user\n');
+const prototypeRule = Object.create({
+  get owner() {
+    return rule.owner;
+  },
+  get key() {
+    return rule.key;
+  },
+  get pattern() {
+    return rule.pattern;
+  },
+});
+const appliedPrototype = await applyGitExclude(REPO, [{ ...ensure, rule: prototypeRule }]);
+check(
+  'apply snapshots inherited public rule fields',
+  appliedPrototype.status === 'changed' && text() === '# user\n' + firstPair,
+);
+
+for (const count of [1, 2, 3, 4]) {
+  const pattern = '*.tmp' + '\\'.repeat(count);
+  const filename = 'x.tmp' + '\\'.repeat(Math.floor(count / 2));
+  writeFileSync(shared, '# user\n' + pattern + '\n');
+  const native = selected(filename);
+  writeFileSync(shared, '# user\n');
+  const before = selected(filename);
+  const write = await applyGitExclude(REPO, [{ ...ensure, rule: { ...rule, pattern } }]);
+  const after = selected(filename);
+  check(
+    'Git and apply agree on ' + count + ' final backslashes',
+    count % 2 === 1
+      ? native[0] === 1 &&
+          write.code === 'conflict' &&
+          text() === '# user\n' &&
+          JSON.stringify(after) === JSON.stringify(before)
+      : native[0] === 0 &&
+          before[0] === 1 &&
+          write.status === 'changed' &&
+          text() === '# user\n' + marker(REPO) + '\n' + pattern + '\n' &&
+          JSON.stringify(after) === JSON.stringify(native),
+  );
+}
 writeFileSync(shared, both, 'latin1');
 
 const removed = await applyGitExclude(linked, [remove]);
