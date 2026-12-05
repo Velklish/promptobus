@@ -2856,7 +2856,7 @@ export async function spawn(rootOrHost: unknown, opts: SpawnOptions): Promise<Sp
     // Worktree exclude goes FIRST, before freshenRepo: an unexcluded directory of a past
     // worker reads as an uncommitted edit, and freshenRepo deliberately does not touch a
     // dirty tree — the default branch would not be pulled.
-    const excluded = excludeWorktrees(plan.repoAbs);
+    const excluded = await excludeWorktrees(plan.repoAbs);
     if (excluded.status === 'added') {
       info(
         `${plan.nsPath}: service worktrees excluded from git status (.git/info/exclude) — otherwise the clone stays dirty forever`,

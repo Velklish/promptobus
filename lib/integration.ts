@@ -21,6 +21,14 @@ export type {
   InstallPlan,
   InstallPlanOptions,
 } from './install.js';
+export { applyGitExclude, inspectGitExclude } from './git-exclude.js';
+export type {
+  GitExcludeChange,
+  GitExcludeResult,
+  GitExcludeRule,
+  GitExcludeRuleResult,
+  GitExcludeRuleState,
+} from './git-exclude.js';
 export { approveCodexRootProfile } from './root-launch.js';
 export { approveStandaloneRootProfile } from './standalone-root.js';
 export type { StandaloneRootProfileInput, StandaloneRootProfileDescriptor } from './standalone-root.js';

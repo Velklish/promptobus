@@ -960,7 +960,7 @@ export async function approverLift(rootOrHost: unknown, opts: ApproverOptions): 
   const reserved = nativeLift ? reserve() : null;
   let record: ParticipantV1;
   try {
-    const excluded = excludeWorktrees(plan.cloneRoot);
+    const excluded = await excludeWorktrees(plan.cloneRoot);
     if (excluded.status === 'failed') warn(`approver worktrees not excluded from clone status: ${excluded.error}`);
     let fresh = false;
     if (!existsSync(plan.worktreePath)) {

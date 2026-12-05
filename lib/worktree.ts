@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import type { SpawnSyncReturns } from 'node:child_process';
 
@@ -12,7 +12,7 @@ interface WorktreeInspection {
   namedBy?: string | false | null;
 }
 import { PROC_INSTALL_TIMEOUT_MS, gitIn, runLogged, shellQuote, toPosix } from './util.js';
-import { writeFileAtomic } from '../dist/fs/atomic.js';
+import { applyGitExclude, inspectGitExclude } from './git-exclude.js';
 
 // git is the source of truth about a worker's worktree: a worker told to make their own
 // branch moves the tree onto it, and the journal keeps the service one.
@@ -352,29 +352,15 @@ export function installWorktreeDeps(worktreePath: string, { env }: { env?: NodeJ
 
 // A service directory must not look like an uncommitted change, or the clone stays dirty
 // and `fresh` will not touch it. Three-state: added, present, failed — a boolean merges two.
-export function excludeWorktrees(repoAbs: string) {
-  const probe = git(repoAbs, 'rev-parse', '--git-common-dir');
-  const dir = out(probe);
-  if (!dir) return { status: 'failed', error: `git did not name the .git directory: ${gitWhy(probe)}` };
-  const abs = path.isAbsolute(dir) ? dir : path.join(repoAbs, dir);
-  const file = path.join(abs, 'info', 'exclude');
-  const line = `**/${toPosix(WORKTREE_DIR_REL)}/`;
-  try {
-    const cur = existsSync(file) ? readFileSync(file, 'utf8') : '';
-    // Claude Code itself may have set the line (the `# claude-code-runtime` block) — it is fine.
-    if (cur.split('\n').some((l) => l.trim() === line || l.trim() === '.claude/worktrees/')) {
-      return { status: 'present', error: null };
-    }
-    // Our own line with our own marker; we do not write into someone else's block — it
-    // would vanish on regeneration.
-    const own = `# promptobus: service worktrees of Promptobus workers\n${line}\n`;
-    // Write via tmp+rename: the exclude file has a person's lines, they must not be lost.
-    writeFileAtomic(file, `${cur}${cur && !cur.endsWith('\n') ? '\n' : ''}${own}`, { mode: 0o644, preserveMode: true });
-    return { status: 'added', error: null };
-  } catch (caught) {
-    const e = caught as Error;
-    return { status: 'failed', error: e.message };
-  }
+export async function excludeWorktrees(repoAbs: string) {
+  const rule = { owner: 'promptobus', key: 'service-worktrees', pattern: `**/${toPosix(WORKTREE_DIR_REL)}/` } as const;
+  const legacy = { ...rule, key: 'legacy-worktrees', pattern: '.claude/worktrees/' };
+  const inspected = await inspectGitExclude(repoAbs, [rule, legacy]);
+  if (inspected.status === 'refused') return { status: 'failed', error: inspected.reason };
+  if (inspected.rules[1].before !== 'absent') return { status: 'present', error: null };
+  const result = await applyGitExclude(repoAbs, [{ rule, action: 'ensure', expected: inspected.rules[0].before }]);
+  if (result.status === 'refused') return { status: 'failed', error: result.reason };
+  return { status: result.status === 'changed' ? 'added' : 'present', error: null };
 }
 
 /** What git calls uncommitted or untracked here; `null` is "git did not answer", not clean.

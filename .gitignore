@@ -77,6 +77,8 @@ coverage/
 /lib/cursor-persist.d.ts
 /lib/store.js
 /lib/store.d.ts
+/lib/git-exclude.js
+/lib/git-exclude.d.ts
 /lib/worktree.js
 /lib/worktree.d.ts
 /lib/model-routing/adapter-common.js

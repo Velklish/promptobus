@@ -11,6 +11,9 @@
 // previous CLI called branches, worktree directories, and sessions, and they verify that the
 // hard rename didn't break what was already established.
 import {
+  appendFileSync,
+  realpathSync,
+  symlinkSync,
   writeFileSync,
   readFileSync,
   chmodSync,
@@ -22,7 +25,10 @@ import {
   existsSync,
   statSync,
 } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { once } from 'node:events';
+import { applyGitExclude, inspectGitExclude } from 'promptobus/integration';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
@@ -712,7 +718,7 @@ check(
 );
 check(
   'after excludeWorktrees, git status does not see the directory',
-  excludeWorktrees(REPO).status === 'added' && !git(REPO, 'status', '--porcelain').stdout.includes('.claude'),
+  (await excludeWorktrees(REPO)).status === 'added' && !git(REPO, 'status', '--porcelain').stdout.includes('.claude'),
   git(REPO, 'status', '--porcelain').stdout.trim(),
 );
 // A tri-state, not a boolean: "already there" and "the write failed" are different
@@ -720,22 +726,24 @@ check(
 // failure this step was set up to catch.
 check(
   'a repeat call appends nothing and says so through its own outcome',
-  excludeWorktrees(REPO).status === 'present',
-  JSON.stringify(excludeWorktrees(REPO)),
+  (await excludeWorktrees(REPO)).status === 'present',
+  JSON.stringify(await excludeWorktrees(REPO)),
 );
 check(
   'the line is marked with its own marker — you can see who put it there',
-  readFileSync(path.join(REPO, '.git', 'info', 'exclude'), 'utf8').includes('# promptobus:'),
+  readFileSync(path.join(REPO, '.git', 'info', 'exclude'), 'utf8').includes(
+    '# promptobus-exclude:v1 promptobus service-worktrees',
+  ),
 );
 check(
   'a write failure is its own outcome, with a reason, not a silent "already there"',
-  (() => {
+  await (async () => {
     const notRepo = path.join(SB, 'not-a-repository');
     mkdirSync(notRepo, { recursive: true });
-    const r = excludeWorktrees(notRepo);
+    const r = await excludeWorktrees(notRepo);
     return r.status === 'failed' && typeof r.error === 'string' && r.error.length > 0;
   })(),
-  JSON.stringify(excludeWorktrees(path.join(SB, 'not-a-repository'))),
+  JSON.stringify(await excludeWorktrees(path.join(SB, 'not-a-repository'))),
 );
 
 // The file belongs to someone else: it holds a human's own exclude lines, and it used to
@@ -751,7 +759,7 @@ writeFileSync(exclFile, '# a human line\nmy-junk/\n');
 // already laid down its own `info/exclude` — we set the permissions with a separate
 // chmod (the same trick as writeSecret).
 chmodSync(exclFile, 0o600);
-const exclAdded = excludeWorktrees(EXCL);
+const exclAdded = await excludeWorktrees(EXCL);
 check(
   "someone else's exclude lines survive the append",
   exclAdded.status === 'added' &&
@@ -785,11 +793,229 @@ const excl2Alias = path.join(SB, 'exclude-before-write');
 linkSync(excl2File, excl2Alias);
 check(
   "the write goes through tmp+rename, not over someone else's file",
-  excludeWorktrees(EXCL2).status === 'added' &&
+  (await excludeWorktrees(EXCL2)).status === 'added' &&
     readFileSync(excl2Alias, 'utf8') === '# a human line\n' &&
     readFileSync(excl2File, 'utf8').includes('**/.claude/worktrees/'),
   readFileSync(excl2Alias, 'utf8'),
 );
+
+// The child calls the installed public interface from the linked checkout.
+const linked = path.join(SB, 'exclude-linked');
+git(REPO, 'worktree', 'add', '-q', '--detach', linked);
+const shared = path.join(REPO, '.git', 'info', 'exclude');
+const lock = shared + '.promptobus.lock';
+const original = Buffer.from([35, 255, 13, 10]);
+writeFileSync(shared, original);
+chmodSync(shared, 0o640);
+const rule = { owner: 'workspace', key: 'layout', pattern: '*.local' };
+const ensure = { rule, action: 'ensure', expected: 'absent' };
+const remove = { rule, action: 'remove', expected: 'owned' };
+const stored = (dir) => {
+  const root = realpathSync(dir);
+  const { dev, ino } = statSync(root, { bigint: true });
+  return createHash('sha256')
+    .update(JSON.stringify([root, String(dev), String(ino), rule.key]))
+    .digest('hex');
+};
+const marker = (dir) => '# promptobus-exclude:v1 workspace ' + stored(dir);
+const text = () => readFileSync(shared, 'latin1');
+const snap = await inspectGitExclude(linked, [rule]);
+check(
+  'public inspection reads the common file without modifying it',
+  snap.status === 'inspected' &&
+    snap.file === realpathSync(shared) &&
+    snap.rules[0].before === 'absent' &&
+    snap.rules[0].after === 'absent' &&
+    original.equals(readFileSync(shared)) &&
+    !existsSync(lock),
+);
+
+mkdirSync(lock);
+const writer = spawn(
+  process.execPath,
+  [
+    '--input-type=module',
+    '-e',
+    `
+  import { applyGitExclude } from 'promptobus/integration';
+  const operation = applyGitExclude(process.argv[1], [JSON.parse(process.argv[2])]);
+  process.send('waiting');
+  process.send(await operation);
+`,
+    linked,
+    JSON.stringify(ensure),
+  ],
+  { cwd: path.join(here, '..'), stdio: ['ignore', 'ignore', 'inherit', 'ipc'] },
+);
+const finished = once(writer, 'exit');
+try {
+  const [ready] = await once(writer, 'message');
+  const publicResult = once(writer, 'message');
+  const service = excludeWorktrees(REPO);
+  appendFileSync(shared, 'human/\n');
+  const untilRelease = text();
+  rmSync(lock, { recursive: true });
+  const [result] = await publicResult;
+  const serviceResult = await service;
+  const [exit] = await finished;
+  check(
+    'workspace and service writers retain the edit made while queued on the common lock',
+    ready === 'waiting' &&
+      exit === 0 &&
+      result.status === 'changed' &&
+      result.rules[0].after === 'owned' &&
+      serviceResult.status === 'added' &&
+      text().startsWith(untilRelease) &&
+      text().includes(marker(linked)) &&
+      text().includes('# promptobus-exclude:v1 promptobus service-worktrees') &&
+      (statSync(shared).mode & 0o777) === 0o640,
+  );
+} finally {
+  if (writer.exitCode === null) writer.kill();
+}
+const alias = path.join(SB, 'exclude-alias');
+symlinkSync(linked, alias, 'junction');
+const beforeReplay = text();
+check(
+  'checkout alias replays the original ensure without duplicating its marker',
+  (await applyGitExclude(alias, [ensure])).status === 'unchanged' && text() === beforeReplay,
+);
+
+appendFileSync(shared, '!keep.local\n');
+const selected = (name) => [
+  git(REPO, 'check-ignore', '-q', '--', name).status,
+  git(REPO, 'check-ignore', '-v', '--', name).stdout.split('\t')[0].split(':').at(-1),
+];
+const selection = () => JSON.stringify([selected('other.local'), selected('keep.local')]);
+const beforeGroup = selection();
+const second = await applyGitExclude(REPO, [ensure]);
+check(
+  'a second checkout owns a distinct hash and retains the Git pattern and negation',
+  second.status === 'changed' &&
+    second.rules[0].before === 'absent' &&
+    second.rules[0].after === 'owned' &&
+    stored(REPO) !== stored(linked) &&
+    text().includes(marker(REPO)) &&
+    text().includes(marker(linked)) &&
+    beforeGroup ===
+      JSON.stringify([
+        [0, '*.local'],
+        [1, '!keep.local'],
+      ]) &&
+    selection() === beforeGroup,
+);
+
+const both = text();
+const firstPair = marker(REPO) + '\n' + rule.pattern + '\n';
+writeFileSync(shared, both.replace(firstPair, firstPair + '!other.local\n'), 'latin1');
+const split = text();
+check(
+  'removal refuses separated copies whose priority could change',
+  (await applyGitExclude(linked, [remove])).code === 'conflict' && text() === split,
+);
+writeFileSync(shared, both, 'latin1');
+
+const removed = await applyGitExclude(linked, [remove]);
+const remaining = text();
+check(
+  'rollback preserves the other checkout, service pair, user bytes and Git selection',
+  removed.status === 'changed' &&
+    removed.rules[0].after === 'absent' &&
+    !remaining.includes(marker(linked)) &&
+    remaining.includes(firstPair) &&
+    remaining.includes('# promptobus-exclude:v1 promptobus service-worktrees') &&
+    remaining.startsWith(original.toString('latin1') + 'human/\n') &&
+    selection() === beforeGroup,
+);
+check(
+  'replaying checkout rollback is byte-identical',
+  (await applyGitExclude(linked, [remove])).status === 'unchanged' && text() === remaining,
+);
+
+const legacy = '# promptobus: service worktrees of Promptobus workers\r\n**/.claude/worktrees/\r\n';
+const legacyRule = { owner: 'promptobus', key: 'service-worktrees', pattern: '**/.claude/worktrees/' };
+writeFileSync(shared, legacy);
+const historical = await inspectGitExclude(REPO, [legacyRule]);
+check(
+  'a historical pattern remains foreign to both the public API and the service writer',
+  historical.rules[0].before === 'foreign' &&
+    (await applyGitExclude(REPO, [{ rule: legacyRule, expected: 'foreign', action: 'ensure' }])).status ===
+      'unchanged' &&
+    (await excludeWorktrees(REPO)).status === 'present' &&
+    text() === legacy,
+);
+writeFileSync(shared, '.claude/worktrees/\n');
+check(
+  'the previous service-directory spelling stays in place',
+  (await excludeWorktrees(REPO)).status === 'present' && text() === '.claude/worktrees/\n',
+);
+
+writeFileSync(shared, firstPair + '# user');
+const mismatch = { rule: { ...rule, pattern: 'other' }, expected: 'owned', action: 'remove' };
+const saved = text();
+check(
+  'a changed ownership proof refuses the whole batch before writing',
+  (await applyGitExclude(REPO, [{ ...ensure, rule: { ...rule, key: 'earlier', pattern: 'other/' } }, mismatch]))
+    .code === 'conflict' && text() === saved,
+);
+appendFileSync(shared, '\n' + firstPair);
+const duplicate = text();
+check(
+  'a duplicate marker refuses inspection and apply without changing bytes',
+  (await inspectGitExclude(REPO, [rule])).code === 'conflict' &&
+    (await applyGitExclude(REPO, [remove])).code === 'conflict' &&
+    text() === duplicate,
+);
+writeFileSync(shared, 'user text without newline');
+const invalid = [
+  { ...rule, key: 'Upper' },
+  { ...rule, pattern: '# inert' },
+  { ...rule, pattern: 'x\ny' },
+  { ...rule, pattern: '' },
+];
+check(
+  'invalid keys and inactive or multiline patterns refuse the write',
+  (await Promise.all(invalid.map((item) => applyGitExclude(REPO, [{ ...ensure, rule: item }])))).every(
+    (r) => r.code === 'conflict',
+  ) && text() === 'user text without newline',
+);
+const escaped = { ...rule, pattern: '\\#literal\\ ' };
+const inserted = await applyGitExclude(REPO, [{ ...ensure, rule: escaped }]);
+const escapedPresent = text().includes('\n\\#literal\\ \n');
+const rolledBack = await applyGitExclude(REPO, [{ ...remove, rule: escaped }]);
+check(
+  'escaped patterns round-trip beside a final unterminated user line',
+  inserted.status === 'changed' &&
+    escapedPresent &&
+    rolledBack.status === 'changed' &&
+    text() === 'user text without newline',
+);
+
+const externalFile = path.join(SB, 'foreign-exclude-file');
+writeFileSync(externalFile, 'outside');
+rmSync(shared);
+symlinkSync(externalFile, shared);
+const redirected = await applyGitExclude(REPO, [ensure]);
+const suppliedFile = await applyGitExclude(externalFile, [ensure]);
+check(
+  'a redirected exclude file and a supplied external file path confer no write authority',
+  redirected.code === 'unsafe-path' &&
+    redirected.file === null &&
+    suppliedFile.code === 'unsafe-path' &&
+    suppliedFile.file === null &&
+    readFileSync(externalFile, 'utf8') === 'outside' &&
+    !existsSync(lock),
+);
+rmSync(shared);
+const missing = await inspectGitExclude(REPO, [rule]);
+check('inspecting a missing file leaves it missing', missing.status === 'inspected' && !existsSync(shared));
+mkdirSync(lock);
+const busy = await applyGitExclude(linked, [ensure]);
+check(
+  'a held common lock returns busy without creating the missing file',
+  busy.status === 'refused' && busy.code === 'busy' && !existsSync(shared) && existsSync(lock),
+);
+rmSync(lock, { recursive: true });
 
 // --- git output ceiling -----------------------------------------------
 //
