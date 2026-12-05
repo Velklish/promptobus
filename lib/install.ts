@@ -24,7 +24,13 @@ import {
   installEvidence,
   verifyInstallEvidence,
 } from './install-files.js';
-import { OWNER_MARKER, OWNER_LOCK, inspectStandaloneRoot, withInstallRootOwnership } from './install-ownership.js';
+import {
+  OWNER_MARKER,
+  OWNER_LOCK,
+  OWNER_PREVIOUS,
+  inspectStandaloneRoot,
+  withInstallRootOwnership,
+} from './install-ownership.js';
 import { inspectGitExclude, applyGitExclude } from './git-exclude.js';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
@@ -612,13 +618,18 @@ function applyWrites(root: string, writes: readonly PlannedWrite[]) {
   for (const write of writes) {
     const mode = physicalFile(root, write.rel)?.mode;
     mkdirSync(path.dirname(write.abs), { recursive: true });
-    const tmp = path.join(root, OWNER_LOCK, randomUUID());
+    const tmp = path.join(path.dirname(write.abs), '.promptobus-' + randomUUID() + '.tmp');
     writeFileSync(tmp, write.buffer ?? write.text!, {
       flag: 'wx',
       mode: mode === undefined ? undefined : mode & 0o7777,
     });
-    if (mode !== undefined) chmodSync(tmp, mode & 0o7777);
-    renameSync(tmp, write.abs);
+    try {
+      if (mode !== undefined) chmodSync(tmp, mode & 0o7777);
+      renameSync(tmp, write.abs);
+    } catch (e) {
+      rmSync(tmp, { force: true });
+      throw e;
+    }
   }
 }
 
@@ -1073,8 +1084,21 @@ async function runStandalone(rootOrHost: unknown, opts: InstallOptions, uninstal
     opts.harnesses === undefined ? null : parseHarnessList(opts.harnesses),
   ]);
   const recovering = marker?.state === 'pending';
-  const operationId = recovering ? marker.operationId : standaloneOperation(intent, initial.evidence);
-  const proof = recovering ? retryEvidence(operationId, intent, initial.evidence) : initial.evidence;
+  const emptyPlan =
+    uninstalling &&
+    !initial.selected.length &&
+    !savedHarnesses(initial.cfg.doc)?.length &&
+    !physicalFile(root, host.installManifestRel()) &&
+    initial.pending.every((w) => w.rel === HOST_CONFIG || w.rel === host.installManifestRel());
+  const operationId = recovering
+    ? marker.operationId
+    : standaloneOperation(intent, initial.evidence, !marker && emptyPlan);
+  const retry = recovering ? retryEvidence(operationId, intent, initial.evidence) : null;
+  if (retry && emptyPlan && retry.noop === undefined)
+    throw new GateError('Previous uninstall did not record whether the plan was empty');
+  const noop = recovering ? retry?.noop === true : !marker && emptyPlan;
+  if (noop && !emptyPlan) throw new GateError('Empty uninstall plan changed');
+  const proof = retry?.evidence ?? initial.evidence;
   const result = await withInstallRootOwnership<number>(
     { root: located, owner: 'standalone', operationId, mode: recovering ? 'recover' : 'write' },
     async (snapshot) => {
@@ -1086,7 +1110,7 @@ async function runStandalone(rootOrHost: unknown, opts: InstallOptions, uninstal
         verifyInstallEvidence(root, proof, phase);
         if (!isDeepStrictEqual(plan.evidence, initial.evidence)) throw new Error('Install plan changed');
         const checkout = gitCheckout(root);
-        const rules = [OWNER_MARKER, OWNER_LOCK].map((rel) => {
+        const rules = [OWNER_MARKER, OWNER_LOCK, OWNER_PREVIOUS].map((rel) => {
           const target = path
             .relative(checkout ?? root, path.join(root, rel))
             .split(path.sep)
@@ -1101,12 +1125,6 @@ async function runStandalone(rootOrHost: unknown, opts: InstallOptions, uninstal
         const excluded = checkout ? await inspectGitExclude(checkout, rules) : null;
         if (excluded?.status === 'refused') throw new Error(excluded.reason);
         const empty = uninstalling && !plan.selected.length;
-        const noop =
-          empty &&
-          !marker &&
-          !savedHarnesses(plan.cfg.doc)?.length &&
-          !physicalFile(root, host.installManifestRel()) &&
-          plan.pending.every((w) => w.rel === HOST_CONFIG || w.rel === host.installManifestRel());
         verifyInstallEvidence(root, proof, phase);
         return {
           status: 'prepared',

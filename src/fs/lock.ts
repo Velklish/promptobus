@@ -144,6 +144,7 @@ function reclamationRefusal(lock: string): Error | null {
 
 /** How the lock answers its two lawful refusals. The words are the caller's business. */
 export interface DirLockOptions {
+  beforeAsyncAttempt?: () => void;
   requireRelease?: boolean;
   waitMs?: number;
   retryMs?: number;
@@ -241,11 +242,19 @@ function grabDirLock(
 // the loop of THIS process for the whole of a foreign hold — the send waits, not the loop.
 async function grabDirLockAsync(
   lock: string,
-  { waitMs = LOCK_WAIT_MS, retryMs = LOCK_RETRY_MS, session = null, onMissing, onBusy }: DirLockOptions,
+  {
+    waitMs = LOCK_WAIT_MS,
+    retryMs = LOCK_RETRY_MS,
+    session = null,
+    onMissing,
+    onBusy,
+    beforeAsyncAttempt,
+  }: DirLockOptions,
 ): Promise<string> {
   const started = Date.now();
   const deadline = started + waitMs;
   for (;;) {
+    beforeAsyncAttempt?.();
     const nonce = tryGrabDirLock(lock, session, onMissing);
     if (nonce) return nonce;
     if (Date.now() >= deadline) throw reclamationRefusal(lock) ?? onBusy(lockHolder(lock), Date.now() - started);

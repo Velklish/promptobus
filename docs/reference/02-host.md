@@ -495,7 +495,7 @@ A host that embeds the bus renders its own install, diagnoses its workspace and 
 
 Use `inspectInstallRootOwnership(root)` to read the canonical absolute path, its decimal-string `dev` and `ino`, and the version 1 marker in `.agents/promptobus-install-owner.json`. A valid unmarked directory returns `{ status: 'inspected', snapshot: { root, rootIdentity, marker: null } }`, including an older managed workspace. Inspection creates no files.
 
-Wrap the complete project transaction in `await withInstallRootOwnership(request, prepare)`. Pass the absolute root, owner (`workspace` or `standalone`), operation ID, and mode. The shared directory lock at `.agents/promptobus-install-owner.lock` covers preparation, asynchronous application and the final marker update.
+Wrap the complete project transaction in `await withInstallRootOwnership(request, prepare)`. Pass the absolute root, owner (`workspace` or `standalone`), operation ID, and mode. The shared directory lock at `.agents/promptobus-install-owner.lock` covers preparation, asynchronous application and the final marker update. The writer holds the root and metadata directories open. It verifies the device and inode of their kernel-provided addresses before creating the lock and checks the named parent again after waiting. This requires `/.vol/<device>/<inode>` on macOS or `/proc/self/fd/<fd>` on Linux. An unavailable address, including on Windows, returns `unsafe-root` before the writer starts the transaction. Inspection can still read a root with a verifiable identity.
 
 | Mode | Required state | Result before application |
 | --- | --- | --- |
@@ -509,7 +509,7 @@ In `prepare(snapshot)`, verify all affected outputs and their provenance without
 - `{ status: 'rolled-back', restore: 'active' | 'absent', reason }` restores the state the writer proved from its operation records.
 - `{ status: 'unresolved', reason }`, a thrown apply error or a failed final marker update requires recovery by the original owner. Preserve the operation ID and the writer's evidence.
 
-A refusal reports `unsafe-root`, `legacy-workspace-root`, `owner-conflict`, `operation-conflict`, `busy` or `io-failed`. Only the standalone writer checks for legacy workspace signs. Each installer owns the Git exclude changes for its marker and lock. Use the shared exclude API on the registered checkout. Stop previous versions that could write through the lock before transferring ownership.
+A refusal reports `unsafe-root`, `legacy-workspace-root`, `owner-conflict`, `operation-conflict`, `busy` or `io-failed`. Only the standalone writer checks for legacy workspace signs. After a handoff has published its marker, its original owner can recover the same operation even if the recipient has already written workspace installation metadata. The private `.agents/promptobus-install-owner.previous.json` journal records the previous marker bytes and permissions before the transition. A confirmed rollback restores them after restart. Recovery that needs unavailable original bytes keeps the operation unfinished. A cleanup error after final marker publication emits a warning and returns the recorded outcome. Each installer owns the Git exclude changes for its marker, lock and recovery journal. Use the shared exclude API on the registered checkout. Stop previous versions that could write through the lock before transferring ownership.
 
 ### Shared Git exclude rules
 

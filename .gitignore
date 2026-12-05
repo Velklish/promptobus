@@ -145,6 +145,8 @@ coverage/
 /lib/driver-runtime.js
 /lib/driver-runtime.d.ts
 
+/lib/install-directory.js
+/lib/install-directory.d.ts
 /lib/install-ownership.js
 /lib/install-ownership.d.ts
 /lib/install-files.js

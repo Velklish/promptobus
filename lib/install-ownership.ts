@@ -13,10 +13,10 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { openInstallDirectory, type DirectoryIdentity as Identity } from './install-directory.js';
 import { LockReclamationError, withDirLockAsync } from '../dist/fs/lock.js';
 
 export type InstallRootOwner = 'workspace' | 'standalone';
-type Identity = { dev: string; ino: string };
 type Operation =
   | { state: 'active'; owner: InstallRootOwner }
   | { state: 'pending'; owner: InstallRootOwner; operationId: string }
@@ -42,6 +42,7 @@ export type InstallRootPreparation<T> =
 export type InstallRootInspection = { status: 'inspected'; snapshot: InstallRootSnapshot } | InstallRootRefusal;
 
 export const OWNER_MARKER = '.agents/promptobus-install-owner.json';
+export const OWNER_PREVIOUS = '.agents/promptobus-install-owner.previous.json';
 export const OWNER_LOCK = '.agents/promptobus-install-owner.lock';
 const isOwner = (v: unknown): v is InstallRootOwner => v === 'workspace' || v === 'standalone';
 const isId = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
@@ -154,7 +155,8 @@ export function inspectStandaloneRoot(root: string): InstallRootInspection {
   }
   return result;
 }
-function transition(r: InstallRootRequest, m: InstallRootMarker | null): Operation {
+type InFlight = Exclude<Operation, { state: 'active' }>;
+function transition(r: InstallRootRequest, m: InstallRootMarker | null): InFlight {
   if (!isOwner(r.owner) || !isId(r.operationId)) reject('operation-conflict', 'Expected an owner and operation ID');
   if (m && m.state !== 'active') {
     if (
@@ -162,7 +164,9 @@ function transition(r: InstallRootRequest, m: InstallRootMarker | null): Operati
       r.operationId === m.operationId &&
       r.owner === (m.state === 'handoff' ? m.from : m.owner)
     )
-      return m;
+      return m.state === 'pending'
+        ? { state: 'pending', owner: m.owner, operationId: m.operationId }
+        : { state: 'handoff', from: m.from, to: m.to, operationId: m.operationId };
     reject('operation-conflict', 'Only the original owner can recover this operation with its recorded ID');
   }
   if (m && m.owner !== r.owner) reject('owner-conflict', 'Install root belongs to ' + m.owner);
@@ -171,18 +175,78 @@ function transition(r: InstallRootRequest, m: InstallRootMarker | null): Operati
     return { state: 'handoff', from: r.owner, to: r.to, operationId: r.operationId };
   reject('operation-conflict', 'Expected a matching operation or an active owner for handoff');
 }
-function publish(s: InstallRootSnapshot, op: Operation | null, restoredBytes?: Buffer) {
-  const file = path.join(s.root, OWNER_MARKER);
-  if (!op) {
-    unlinkSync(file);
-    return;
-  }
-  const marker: InstallRootMarker = { version: 1, root: s.root, rootIdentity: s.rootIdentity, ...op };
-  const temp = path.join(s.root, OWNER_LOCK, randomUUID());
-  const mode = (regular(file)?.mode ?? 0o600) & 0o7777;
-  writeFileSync(temp, restoredBytes ?? JSON.stringify(marker, null, 2) + '\n', { flag: 'wx', mode });
+function replaceFile(lock: string, file: string, bytes: Buffer | string, mode: number) {
+  const temp = path.join(lock, randomUUID());
+  writeFileSync(temp, bytes, { flag: 'wx', mode });
   chmodSync(temp, mode);
   renameSync(temp, file);
+}
+type Previous = { bytes: string; mode: number } | null;
+type Journal = {
+  version: 1;
+  root: string;
+  rootIdentity: Identity;
+  parent: Identity;
+  createdParent: boolean;
+  operation: InFlight;
+  previous: Previous;
+};
+function readJournal(file: string, s: InstallRootSnapshot, parent: Identity): Journal | null {
+  if (!regular(file)) return null;
+  const j = JSON.parse(readFileSync(file, 'utf8')) as Journal;
+  if (
+    !j ||
+    j.version !== 1 ||
+    j.root !== s.root ||
+    !isDeepStrictEqual(j.rootIdentity, s.rootIdentity) ||
+    !isDeepStrictEqual(j.parent, parent) ||
+    typeof j.createdParent !== 'boolean' ||
+    !j.operation ||
+    !(
+      (j.operation.state === 'pending' && isOwner(j.operation.owner)) ||
+      (j.operation.state === 'handoff' &&
+        isOwner(j.operation.from) &&
+        isOwner(j.operation.to) &&
+        j.operation.from !== j.operation.to)
+    ) ||
+    (j.operation.state === 'handoff' && !j.previous) ||
+    !isId(j.operation.operationId)
+  )
+    reject('operation-conflict', 'Unconfirmed install recovery journal');
+  if (j.previous !== null) {
+    const p = j.previous;
+    if (!p || typeof p.bytes !== 'string' || !Number.isInteger(p.mode) || p.mode < 0 || p.mode > 0o7777)
+      reject('operation-conflict', 'Invalid previous marker evidence');
+    const bytes = Buffer.from(p.bytes, 'base64');
+    const owner = j.operation.state === 'handoff' ? j.operation.from : j.operation.owner;
+    if (
+      bytes.toString('base64') !== p.bytes ||
+      !isDeepStrictEqual(JSON.parse(bytes.toString('utf8')), {
+        version: 1,
+        root: s.root,
+        rootIdentity: s.rootIdentity,
+        state: 'active',
+        owner,
+      })
+    )
+      reject('operation-conflict', 'Invalid previous owner marker');
+  }
+  return j;
+}
+function bindDirectory(file: string, expected: Identity) {
+  try {
+    return openInstallDirectory(file, expected);
+  } catch (e) {
+    return reject('unsafe-root', message(e));
+  }
+}
+function checkWriter(r: InstallRootRequest, s: InstallRootSnapshot) {
+  if (r.owner !== 'standalone') return;
+  if (r.mode === 'recover' && s.marker?.state === 'handoff') {
+    transition(r, s.marker);
+    return;
+  }
+  checkLegacy(s);
 }
 export async function withInstallRootOwnership<T>(
   request: InstallRootRequest,
@@ -191,20 +255,32 @@ export async function withInstallRootOwnership<T>(
   const r = { ...request };
   let created: { path: string; identity: Identity } | undefined;
   let unfinished = false;
+  let finalized: InstallRootOutcome<T> | undefined;
+  const handles: ReturnType<typeof openInstallDirectory>[] = [];
   let result: InstallRootRefusal | InstallRootOutcome<T>;
   try {
     const initial = inspect(r.root);
-    if (r.owner === 'standalone') checkLegacy(initial);
-    const dir = path.join(initial.root, '.agents');
-    try {
-      mkdirSync(dir, { mode: 0o700 });
-      created = { path: dir, identity: physicalIdentity(dir) };
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+    checkWriter(r, initial);
+    const rootHandle = bindDirectory(initial.root, initial.rootIdentity);
+    handles.push(rootHandle);
+    const dir = path.join(rootHandle.address, '.agents');
+    const existing = directory(dir);
+    if (!existing) {
+      try {
+        mkdirSync(dir, { mode: 0o700 });
+        created = { path: dir, identity: physicalIdentity(dir) };
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+      }
     }
-    const lock = path.join(initial.root, OWNER_LOCK);
+    const parent = existing ? { dev: String(existing.dev), ino: String(existing.ino) } : physicalIdentity(dir);
+    const parentHandle = bindDirectory(dir, parent);
+    handles.push(parentHandle);
+    const child = (rel: string) => path.join(parentHandle.address, path.basename(rel));
+    const lock = child(OWNER_LOCK),
+      file = child(OWNER_MARKER),
+      backup = child(OWNER_PREVIOUS);
     let held: Identity | undefined;
-    const parent = physicalIdentity(dir);
     const check = () => {
       const s = inspect(r.root);
       if (
@@ -223,56 +299,117 @@ export async function withInstallRootOwnership<T>(
       async () => {
         held = physicalIdentity(lock);
         const current = check();
-        if (r.owner === 'standalone') checkLegacy(current);
+        checkWriter(r, current);
         const op = transition(r, current.marker);
-        const previousBytes =
-          current.marker && r.mode !== 'recover' ? readFileSync(path.join(current.root, OWNER_MARKER)) : undefined;
+        const previousFile = regular(file);
+        const previous =
+          current.marker && previousFile && r.mode !== 'recover'
+            ? { bytes: readFileSync(file).toString('base64'), mode: previousFile.mode & 0o7777 }
+            : null;
+        let journal = readJournal(backup, current, parent);
+        const expected = { version: 1, root: current.root, rootIdentity: current.rootIdentity, ...op };
+        if (r.mode === 'recover' && journal && !isDeepStrictEqual(op, journal.operation))
+          reject('operation-conflict', 'Recovery journal belongs to another operation');
         const preparation = await prepare(structuredClone(current));
         if (preparation.status !== 'prepared') reject('operation-conflict', preparation.reason);
-        if (!isDeepStrictEqual(check().marker, current.marker))
+        if (
+          !isDeepStrictEqual(check().marker, current.marker) ||
+          (previous &&
+            (previous.mode !== (regular(file)!.mode & 0o7777) ||
+              previous.bytes !== readFileSync(file).toString('base64'))) ||
+          !isDeepStrictEqual(readJournal(backup, current, parent), journal)
+        )
           reject('operation-conflict', 'Install marker changed during preparation');
-        if (r.owner === 'standalone') checkLegacy(current);
-        if (r.mode !== 'recover') publish(current, op);
+        checkWriter(r, current);
+        const mode = (regular(file)?.mode ?? 0o600) & 0o7777;
+        if (r.mode !== 'recover') {
+          journal = {
+            version: 1,
+            root: current.root,
+            rootIdentity: current.rootIdentity,
+            parent,
+            createdParent: !!created,
+            operation: op,
+            previous,
+          };
+          replaceFile(lock, backup, JSON.stringify(journal), 0o600);
+          try {
+            replaceFile(lock, file, JSON.stringify(expected, null, 2) + '\n', mode);
+          } catch (e) {
+            if (isDeepStrictEqual(check().marker, current.marker)) unlinkSync(backup);
+            else unfinished = true;
+            throw e;
+          }
+        } else if (journal?.createdParent) created = { path: dir, identity: parent };
         unfinished = true;
-        const expected = { version: 1, root: current.root, rootIdentity: current.rootIdentity, ...op };
         if (!isDeepStrictEqual(check().marker, expected)) throw new Error('Cannot confirm pending install marker');
         const outcome = await preparation.apply();
-        if (!isDeepStrictEqual(check().marker, expected)) throw new Error('Install marker changed during apply');
+        if (
+          !isDeepStrictEqual(check().marker, expected) ||
+          !isDeepStrictEqual(readJournal(backup, current, parent), journal)
+        )
+          throw new Error('Install recovery evidence changed during apply');
         if (outcome.status === 'unresolved') return outcome;
         if (outcome.status === 'committed') {
           if (outcome.releaseOwnership !== undefined && outcome.releaseOwnership !== true)
             throw new Error('Unconfirmed ownership release');
           if (outcome.releaseOwnership && op.state === 'handoff')
             throw new Error('Handoff requires a confirmed recipient');
-          publish(
-            current,
-            outcome.releaseOwnership ? null : { state: 'active', owner: op.state === 'handoff' ? op.to : r.owner },
-          );
+          if (outcome.releaseOwnership) unlinkSync(file);
+          else {
+            const active = {
+              version: 1,
+              root: current.root,
+              rootIdentity: current.rootIdentity,
+              state: 'active',
+              owner: op.state === 'handoff' ? op.to : r.owner,
+            };
+            replaceFile(lock, file, JSON.stringify(active, null, 2) + '\n', mode);
+          }
         } else if (outcome.status === 'rolled-back' && ['absent', 'active'].includes(outcome.restore)) {
           if (
             (r.mode !== 'recover' && (current.marker === null) !== (outcome.restore === 'absent')) ||
             (op.state === 'handoff' && outcome.restore === 'absent')
           )
             throw new Error('Rollback contradicts previous ownership');
-          publish(current, outcome.restore === 'absent' ? null : { state: 'active', owner: r.owner }, previousBytes);
+          if (outcome.restore === 'active') {
+            if (!journal?.previous) throw new Error('Missing original active marker bytes and mode');
+            replaceFile(lock, file, Buffer.from(journal.previous.bytes, 'base64'), journal.previous.mode);
+          } else {
+            if (journal?.previous) throw new Error('Rollback contradicts recorded active ownership');
+            unlinkSync(file);
+          }
         } else throw new Error('Unconfirmed install outcome');
+        finalized = outcome;
+        if (journal) unlinkSync(backup);
         return outcome;
       },
       {
         requireRelease: true,
+        beforeAsyncAttempt: check,
         onBusy: () => new OwnershipError('busy', 'Install owner lock is held'),
         onMissing: () => new OwnershipError('unsafe-root', 'Install directory disappeared'),
       },
     );
   } catch (e) {
-    result = unfinished ? { status: 'unresolved', reason: message(e) } : refusal(e);
+    if (finalized) process.emitWarning('Install outcome recorded; cleanup failed: ' + message(e));
+    result = finalized ?? (unfinished ? { status: 'unresolved', reason: message(e) } : refusal(e));
   }
   if (created) {
     try {
       if (isDeepStrictEqual(physicalIdentity(created.path), created.identity)) rmdirSync(created.path);
     } catch (e) {
-      if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes((e as NodeJS.ErrnoException).code!))
-        return unfinished ? { status: 'unresolved', reason: message(e) } : refusal(e);
+      if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes((e as NodeJS.ErrnoException).code!)) {
+        if (finalized) process.emitWarning('Install outcome recorded; directory cleanup failed: ' + message(e));
+        else result = unfinished ? { status: 'unresolved', reason: message(e) } : refusal(e);
+      }
+    }
+  }
+  for (const handle of handles.reverse()) {
+    try {
+      handle.close();
+    } catch (e) {
+      process.emitWarning('Install directory handle cleanup failed: ' + message(e));
     }
   }
   return result;

@@ -63,13 +63,14 @@ export function verifyInstallEvidence(
   }
 }
 
-export function standaloneOperation(intent: string, evidence: Evidence[]) {
-  return 'standalone-v1.' + Buffer.from(JSON.stringify({ intent, evidence })).toString('base64url');
+export function standaloneOperation(intent: string, evidence: Evidence[], noop: boolean) {
+  return 'standalone-v1.' + Buffer.from(JSON.stringify({ intent, evidence, noop })).toString('base64url');
 }
-export function retryEvidence(id: string, intent: string, fresh: Evidence[]): Evidence[] {
+export function retryEvidence(id: string, intent: string, fresh: Evidence[]) {
   if (!id.startsWith('standalone-v1.')) throw new Error('Missing standalone operation evidence');
   const stored = JSON.parse(Buffer.from(id.slice('standalone-v1.'.length), 'base64url').toString('utf8')) as {
     intent: string;
+    noop?: boolean;
     evidence: Evidence[];
   };
   if (stored.intent !== intent || !Array.isArray(stored.evidence)) throw new Error('Different standalone operation');
@@ -81,5 +82,5 @@ export function retryEvidence(id: string, intent: string, fresh: Evidence[]): Ev
     )
       throw new Error('Unconfirmed retry output: ' + record.rel);
   }
-  return stored.evidence;
+  return { evidence: stored.evidence, noop: stored.noop };
 }
