@@ -409,13 +409,8 @@ test('--dry-run writes nothing; --check reports drift and returns non-zero', asy
   });
   assert.equal(manifestCheckCode, 1);
   assert.match(manifestCheck, /drift: \.promptobus[\\/]manifest\.json/);
-  let manifestDryRunCode;
-  const manifestDryRun = await capture(async () => {
-    manifestDryRunCode = await doInstall(dir, home, { dryRun: true });
-  });
-  assert.equal(manifestDryRunCode, 0);
-  assert.match(manifestDryRun, /dry-run: would write \.promptobus[\\/]manifest\.json/);
-  assert.equal((manifestDryRun.match(/dry-run: would /g) ?? []).length, 1);
+  await assert.rejects(() => doInstall(dir, home, { dryRun: true }), /Unconfirmed guard ownership/);
+  assert.equal(existsSync(path.join(dir, '.promptobus', 'manifest.json')), false);
   await assert.rejects(() => doInstall(dir, home, { harnesses: 'claude' }), /Unconfirmed guard ownership/);
 
   const settings = path.join(dir, '.claude', 'settings.json');

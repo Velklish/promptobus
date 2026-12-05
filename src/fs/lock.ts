@@ -293,11 +293,11 @@ export function withDirLock<T>(lock: string, fn: () => T, options: DirLockOption
   }
 }
 
-async function underDirLock<T>(lock: string, fn: () => Promise<T>, options: DirLockOptions): Promise<T> {
+async function underDirLock<T>(lock: string, fn: (nonce: string) => Promise<T>, options: DirLockOptions): Promise<T> {
   const nonce = await grabDirLockAsync(lock, options);
   heldAsync.add(lock);
   try {
-    return await fn();
+    return await fn(nonce);
   } finally {
     heldAsync.delete(lock);
     releaseDirLock(lock, nonce, options.requireRelease);
@@ -306,7 +306,11 @@ async function underDirLock<T>(lock: string, fn: () => Promise<T>, options: DirL
 
 /** The same lock held across an await: `withDirLock` would drop the directory when `fn` handed
  *  back its promise, so holders of one path queue instead of nesting. Licence: § Store layout. */
-export function withDirLockAsync<T>(lock: string, fn: () => Promise<T>, options: DirLockOptions): Promise<T> {
+export function withDirLockAsync<T>(
+  lock: string,
+  fn: (nonce: string) => Promise<T>,
+  options: DirLockOptions,
+): Promise<T> {
   const previous = asyncQueue.get(lock) ?? Promise.resolve();
   const run = previous.then(() => underDirLock(lock, fn, options));
   const settled = run.then(

@@ -196,3 +196,127 @@ test('a changed parent identity after queueing refuses before the first lock wri
     syncBuiltinESMExports();
   }
 });
+
+function intercept(t, body) {
+  const script = path.join(fixture(t), 'fault.mjs');
+  fs.writeFileSync(
+    script,
+    `import fs from 'node:fs'; import path from 'node:path'; import {syncBuiltinESMExports} from 'node:module';
+    const rename = fs.renameSync;
+    ${body}
+    syncBuiltinESMExports();`,
+  );
+  return script;
+}
+test('empty uninstall resumes after its journal is durable but before pending', (t) => {
+  const root = fixture(t);
+  const script = intercept(
+    t,
+    `fs.renameSync=(a,b)=>{rename(a,b);if(path.basename(b)==='promptobus-install-owner.previous.json') process.exit(79);};`,
+  );
+  assert.equal(runCli(root, script, ['uninstall']).status, 79);
+  assert.equal(inspect(root).snapshot.marker, null);
+  const retry = runCli(root, null, ['uninstall']);
+  assert.equal(retry.status, 0, retry.stderr);
+  assert.deepEqual(fs.readdirSync(root), []);
+});
+
+test('Git install and uninstall preserve a trailing space in the root name', (t) => {
+  const root = path.join(fixture(t), 'project ');
+  fs.mkdirSync(root);
+  assert.equal(spawnSync('git', ['init', '-q', root]).status, 0);
+  fs.writeFileSync(path.join(root, 'promptobus.json'), '{}\n');
+  for (const args of [['install', '--harnesses', 'claude'], ['uninstall']]) {
+    const result = runCli(root, null, args);
+    assert.equal(result.status, 0, result.stderr);
+  }
+  assert.equal(inspect(root).snapshot.marker, null);
+});
+
+for (const part of ['.agents', path.basename(lock)]) {
+  test('standalone rechecks ' + part + ' after Git exclusion before outputs', (t) => {
+    const root = fixture(t);
+    assert.equal(spawnSync('git', ['init', '-q', root]).status, 0);
+    const script = intercept(
+      t,
+      `let changed=false;const stat=fs.statSync;
+      fs.renameSync=(a,b)=>{rename(a,b);if(path.basename(b)==='exclude')changed=true;};
+      fs.statSync=(p,opts)=>{const s=stat(p,opts);if(changed&&opts?.bigint&&path.basename(p)===${JSON.stringify(part)})s.ino+=1n;return s;};`,
+    );
+    const result = runCli(root, script, ['install', '--harnesses', 'claude']);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Install directory changed/);
+    assert.equal(inspect(root).snapshot.marker.state, 'pending');
+    assert.deepEqual(fs.readdirSync(root).sort(), ['.agents', '.git']);
+  });
+}
+
+for (const foreign of [false, true]) {
+  test(
+    foreign ? 'retry preserves a replaced staging file' : 'retry cleans the recorded interrupted staging file',
+    (t) => {
+      const root = fixture(t);
+      const args = ['install', '--harnesses', 'claude'];
+      const script = intercept(
+        t,
+        `fs.renameSync=(a,b)=>{if(path.basename(b)==='settings.json')process.exit(80);rename(a,b);};`,
+      );
+      assert.equal(runCli(root, script, args).status, 80);
+      const dir = path.join(root, '.claude');
+      const [stage] = fs.readdirSync(dir).filter((p) => p.endsWith('.tmp'));
+      assert.ok(stage);
+      const file = path.join(dir, stage);
+      const unrelated = path.join(dir, '.promptobus-user.tmp');
+      fs.writeFileSync(unrelated, 'keep');
+      if (foreign) {
+        fs.renameSync(file, file + '.saved');
+        fs.writeFileSync(file, 'user file');
+      }
+      const result = runCli(root, null, args);
+      assert.equal(result.status, foreign ? 1 : 0, result.stderr);
+      assert.equal(fs.readFileSync(unrelated, 'utf8'), 'keep');
+      if (foreign) {
+        assert.equal(fs.readFileSync(file, 'utf8'), 'user file');
+        assert.equal(inspect(root).snapshot.marker.state, 'pending');
+      } else {
+        assert.equal(fs.existsSync(file), false);
+        assert.equal(inspect(root).snapshot.marker.state, 'active');
+      }
+    },
+  );
+}
+
+test('partial staging write cleans its own file and leaves a retryable operation', (t) => {
+  const root = fixture(t);
+  const script = intercept(
+    t,
+    `const write=fs.writeFileSync;
+    fs.writeFileSync=(f,data,...args)=>{if(typeof f==='number'){fs.writeSync(f,'partial');throw new Error('injected partial write');} return write(f,data,...args);};`,
+  );
+  const args = ['install', '--harnesses', 'claude'];
+  const first = runCli(root, script, args);
+  assert.equal(first.status, 1, first.stderr);
+  assert.match(first.stderr, /injected partial write/);
+  assert.deepEqual(fs.readdirSync(path.join(root, '.claude')), []);
+  assert.equal(inspect(root).snapshot.marker.state, 'pending');
+  assert.equal(runCli(root, null, args).status, 0);
+});
+
+test('retry refuses an unconfirmed file created before staging identity was recorded', (t) => {
+  const root = fixture(t);
+  const script = intercept(
+    t,
+    `const open=fs.openSync;fs.openSync=(p,...args)=>{const fd=open(p,...args);if(String(p).endsWith('.tmp')&&args[0]==='wx')process.exit(81);return fd;};`,
+  );
+  const args = ['install', '--harnesses', 'claude'];
+  assert.equal(runCli(root, script, args).status, 81);
+  const dir = path.join(root, '.claude');
+  const files = fs.readdirSync(dir);
+  assert.equal(files.length, 1);
+  assert.equal(fs.statSync(path.join(dir, files[0])).size, 0);
+  const retry = runCli(root, null, args);
+  assert.equal(retry.status, 1, retry.stderr);
+  assert.match(retry.stderr, /Staging file identity changed/);
+  assert.deepEqual(fs.readdirSync(dir), files);
+  assert.equal(inspect(root).snapshot.marker.state, 'pending');
+});

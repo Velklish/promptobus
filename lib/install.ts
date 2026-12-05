@@ -3,21 +3,20 @@
 
 import {
   accessSync,
-  chmodSync,
   lstatSync,
   constants,
   existsSync,
-  mkdirSync,
   readFileSync,
   readdirSync,
   realpathSync,
-  renameSync,
   rmSync,
   statSync,
-  writeFileSync,
 } from 'node:fs';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {
+  writeInstallFile,
+  clearInstallStage,
+  type InstallStaging,
   standaloneOperation,
   retryEvidence,
   physicalFile,
@@ -29,7 +28,7 @@ import {
   OWNER_LOCK,
   OWNER_PREVIOUS,
   inspectStandaloneRoot,
-  withInstallRootOwnership,
+  runInstallTransaction,
 } from './install-ownership.js';
 import { inspectGitExclude, applyGitExclude } from './git-exclude.js';
 import { spawnSync } from 'node:child_process';
@@ -244,7 +243,7 @@ function gitCheckout(start: string): string | null {
         encoding: 'utf8',
         timeout: 15000,
       });
-      if (git.status !== 0 || realpathSync(git.stdout.trimEnd()) !== realpathSync(dir))
+      if (git.status !== 0 || realpathSync(git.stdout.replace(/\r?\n$/, '')) !== realpathSync(dir))
         throw new GateError('Cannot confirm Git checkout ' + dir);
       return realpathSync(dir);
     }
@@ -614,25 +613,6 @@ function assertNotHomeWrites(writes: readonly PlannedWrite[], env: NodeJS.Proces
   }
 }
 
-function applyWrites(root: string, writes: readonly PlannedWrite[]) {
-  for (const write of writes) {
-    const mode = physicalFile(root, write.rel)?.mode;
-    mkdirSync(path.dirname(write.abs), { recursive: true });
-    const tmp = path.join(path.dirname(write.abs), '.promptobus-' + randomUUID() + '.tmp');
-    writeFileSync(tmp, write.buffer ?? write.text!, {
-      flag: 'wx',
-      mode: mode === undefined ? undefined : mode & 0o7777,
-    });
-    try {
-      if (mode !== undefined) chmodSync(tmp, mode & 0o7777);
-      renameSync(tmp, write.abs);
-    } catch (e) {
-      rmSync(tmp, { force: true });
-      throw e;
-    }
-  }
-}
-
 function pendingWrites(writes: readonly PlannedWrite[]) {
   return writes.filter((write) => {
     if (write.remove) return existsSync(write.abs);
@@ -988,8 +968,8 @@ function standalonePlan(
     dryRun,
     skillsDir,
     standalone: true,
-    preview: check || dryRun,
-    adopting: adopting && !(check || dryRun),
+    preview: check,
+    adopting: adopting && !check,
     retry,
   });
 
@@ -1035,7 +1015,7 @@ function preview(plan: ReturnType<typeof standalonePlan>, check: boolean) {
   ok('dry-run: nothing written');
   return 0;
 }
-function applyPlan(root: string, plan: ReturnType<typeof standalonePlan>) {
+function applyPlan(root: string, plan: ReturnType<typeof standalonePlan>, staging: InstallStaging) {
   const { pending } = plan;
   if (plan.unproven.length) warn(unprovenNote(plan.unproven));
   const removals = [];
@@ -1051,7 +1031,7 @@ function applyPlan(root: string, plan: ReturnType<typeof standalonePlan>) {
     rmSync(write.abs, { force: true });
     pruneEmptyDirs(path.dirname(write.abs), root);
   }
-  applyWrites(root, writes);
+  for (const write of writes) writeInstallFile(root, write, staging);
 }
 function reportInstall(plan: ReturnType<typeof standalonePlan>, uninstalling: boolean) {
   const { cfg, selected } = plan;
@@ -1099,7 +1079,7 @@ async function runStandalone(rootOrHost: unknown, opts: InstallOptions, uninstal
   const noop = recovering ? retry?.noop === true : !marker && emptyPlan;
   if (noop && !emptyPlan) throw new GateError('Empty uninstall plan changed');
   const proof = retry?.evidence ?? initial.evidence;
-  const result = await withInstallRootOwnership<number>(
+  const result = await runInstallTransaction<number>(
     { root: located, owner: 'standalone', operationId, mode: recovering ? 'recover' : 'write' },
     async (snapshot) => {
       try {
@@ -1128,8 +1108,10 @@ async function runStandalone(rootOrHost: unknown, opts: InstallOptions, uninstal
         verifyInstallEvidence(root, proof, phase);
         return {
           status: 'prepared',
-          apply: async () => {
+          apply: async (held) => {
             if (noop) return { status: 'committed', value: 0, releaseOwnership: true };
+            held.check();
+            clearInstallStage(root, held, proof);
             if (excluded && checkout) {
               const applied = await applyGitExclude(
                 checkout,
@@ -1137,6 +1119,7 @@ async function runStandalone(rootOrHost: unknown, opts: InstallOptions, uninstal
               );
               if (applied.status === 'refused') throw new Error(applied.reason);
             }
+            held.check();
             verifyInstallEvidence(root, proof, phase);
             const current = inspectStandaloneRoot(located);
             if (
@@ -1147,7 +1130,7 @@ async function runStandalone(rootOrHost: unknown, opts: InstallOptions, uninstal
               !isDeepStrictEqual(current.snapshot.rootIdentity, snapshot.rootIdentity)
             )
               throw new Error('Cannot confirm pending install root');
-            applyPlan(root, plan);
+            applyPlan(root, plan, held);
             verifyInstallEvidence(root, proof, 'after');
             return { status: 'committed', value: 0, ...(empty ? { releaseOwnership: true as const } : {}) };
           },

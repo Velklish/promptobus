@@ -176,7 +176,7 @@ promptobus uninstall [--harnesses claude,cursor,codex]
 | Flag | Effect |
 |---|---|
 | `--harnesses <list>` | Comma-separated `claude`, `cursor`, `codex`. Required on the first install. Saved as `harnesses` in `promptobus.json`. A later call without the flag reuses that list. A new list replaces the old one and removes owned hooks of a dropped harness. |
-| `--dry-run` | Print only pending writes and removals, the same content delta that `--check` reports. Write nothing. |
+| `--dry-run` | Preview pending writes and removals. An unconfirmed guard reports the same ownership error as install. Write nothing. |
 | `--check` | Report the content delta. Exit 1 if project files no longer match. Do not repair. On a clean tree prints `configured` and exits 0. |
 | `uninstall` | Separate command. Removes owned Promptobus records only. `--check` is not supported. |
 
@@ -214,7 +214,7 @@ A malformed or shared config file fails the command. The installer does not writ
 
 Standalone and an embedding workspace share one owner for every harness in a physical project directory. Standalone checks for an existing workspace layout before creating its lock. An `.agents/installed.json` entry identifies such a layout. So do `modules.lock` and `AGENTS.md` together with any of `.agents/base`, `.agents/tools.json` or `.agents/manifest.json`. A dangling final link still counts. The refusal code is `legacy-workspace-root`.
 
-Keep the installation manifest and the owner marker when moving between commands. After an interrupted standalone write, retry the same command with the same harness selection. Standalone compares the files with its recorded input and output evidence. It stages each changed file beside its destination so an output can reside on a different volume. A repeated empty uninstall preserves the original empty plan. A changed file keeps the operation pending for investigation. A full uninstall releases ownership after checking its outputs. Retire direct writers that predate this protocol before handing a root to another installer. See [the ownership API](../reference/02-host.md#install-root-ownership).
+Keep the installation manifest and the owner marker when moving between commands. After an interrupted standalone write, retry the same command with the same harness selection. Standalone compares the files with its recorded input and output evidence. It stages each changed file beside its destination so an output can reside on a different volume. The recovery journal records the staging name and file identity before writing settings. A retry removes a confirmed staging file. If the process stopped between creating the empty file and recording its identity, the retry reports the conflict and preserves the file. A repeated empty uninstall preserves the original empty plan, including an interruption before the pending marker was published. A changed file keeps the operation pending for investigation. A full uninstall releases ownership after checking its outputs. Retire direct writers that predate this protocol before handing a root to another installer. See [the ownership API](../reference/02-host.md#install-root-ownership).
 
 ### Two install levels
 

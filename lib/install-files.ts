@@ -1,5 +1,17 @@
-import { createHash } from 'node:crypto';
-import { lstatSync, readFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  closeSync,
+  fchmodSync,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+  type BigIntStats,
+} from 'node:fs';
 import path from 'node:path';
 import type { InstallWrite } from './install.js';
 
@@ -83,4 +95,58 @@ export function retryEvidence(id: string, intent: string, fresh: Evidence[]) {
       throw new Error('Unconfirmed retry output: ' + record.rel);
   }
   return { evidence: stored.evidence, noop: stored.noop };
+}
+
+export type InstallStage = { target: string; name: string; identity?: string };
+export type InstallStaging = { stage: () => InstallStage | undefined; record: (stage?: InstallStage) => void };
+
+function fileIdentity(s: BigIntStats) {
+  if (!s.isFile() || s.nlink !== 1n || s.ino <= 0n) throw new Error('Unconfirmed staging file');
+  return [s.dev, s.ino, s.birthtimeNs].join(':');
+}
+
+function checkStageFile(file: string, stage: InstallStage) {
+  const entry = lstatSync(file, { bigint: true, throwIfNoEntry: false });
+  if (entry && fileIdentity(entry) !== stage.identity) throw new Error('Staging file identity changed: ' + stage.name);
+  return !!entry;
+}
+
+export function clearInstallStage(root: string, staging: InstallStaging, evidence: readonly Evidence[]) {
+  const stage = staging.stage();
+  if (!stage) return;
+  if (
+    !/^\.promptobus-[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.tmp$/.test(stage.name) ||
+    !evidence.some((e) => e.rel === stage.target && e.after)
+  )
+    throw new Error('Unconfirmed staging receipt');
+  physicalFile(root, stage.target);
+  const file = path.join(root, path.dirname(stage.target), stage.name);
+  if (checkStageFile(file, stage)) unlinkSync(file);
+  staging.record();
+}
+
+export function writeInstallFile(root: string, write: InstallWrite, staging: InstallStaging) {
+  const mode = physicalFile(root, write.rel)?.mode;
+  const dir = path.dirname(write.abs);
+  mkdirSync(dir, { recursive: true });
+  const stage: InstallStage = { target: write.rel, name: '.promptobus-' + randomUUID() + '.tmp' };
+  const file = path.join(dir, stage.name);
+  staging.record(stage);
+  const fd = openSync(file, 'wx', 0o600);
+  try {
+    const identity = fileIdentity(fstatSync(fd, { bigint: true }));
+    const owned = { ...stage, identity };
+    try {
+      staging.record(owned);
+      writeFileSync(fd, write.buffer ?? write.text!);
+      fchmodSync(fd, mode === undefined ? 0o666 & ~process.umask() : mode & 0o7777);
+      if (!checkStageFile(file, owned)) throw new Error('Staging file disappeared');
+      renameSync(file, write.abs);
+    } finally {
+      if (checkStageFile(file, owned)) unlinkSync(file);
+      staging.record();
+    }
+  } finally {
+    closeSync(fd);
+  }
 }

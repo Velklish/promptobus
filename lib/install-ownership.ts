@@ -14,7 +14,8 @@ import {
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { openInstallDirectory, type DirectoryIdentity as Identity } from './install-directory.js';
-import { LockReclamationError, withDirLockAsync } from '../dist/fs/lock.js';
+import type { InstallStage, InstallStaging } from './install-files.js';
+import { lockHolder, LockReclamationError, withDirLockAsync } from '../dist/fs/lock.js';
 
 export type InstallRootOwner = 'workspace' | 'standalone';
 type Operation =
@@ -190,6 +191,7 @@ type Journal = {
   createdParent: boolean;
   operation: InFlight;
   previous: Previous;
+  stage?: InstallStage;
 };
 function readJournal(file: string, s: InstallRootSnapshot, parent: Identity): Journal | null {
   if (!regular(file)) return null;
@@ -252,6 +254,21 @@ export async function withInstallRootOwnership<T>(
   request: InstallRootRequest,
   prepare: (snapshot: Readonly<InstallRootSnapshot>) => InstallRootPreparation<T> | Promise<InstallRootPreparation<T>>,
 ): Promise<InstallRootOutcome<T> | InstallRootRefusal> {
+  return runInstallTransaction(request, async (snapshot) => {
+    const plan = await prepare(snapshot);
+    return plan.status === 'prepared' ? { status: 'prepared', apply: () => plan.apply() } : plan;
+  });
+}
+
+type InstallApply = InstallStaging & { check: () => void };
+type Preparation<T> =
+  | { status: 'prepared'; apply: (held: InstallApply) => InstallRootOutcome<T> | Promise<InstallRootOutcome<T>> }
+  | { status: 'refused'; reason: string };
+
+export async function runInstallTransaction<T>(
+  request: InstallRootRequest,
+  prepare: (snapshot: Readonly<InstallRootSnapshot>) => Preparation<T> | Promise<Preparation<T>>,
+): Promise<InstallRootOutcome<T> | InstallRootRefusal> {
   const r = { ...request };
   let created: { path: string; identity: Identity } | undefined;
   let unfinished = false;
@@ -280,15 +297,19 @@ export async function withInstallRootOwnership<T>(
     const lock = child(OWNER_LOCK),
       file = child(OWNER_MARKER),
       backup = child(OWNER_PREVIOUS);
-    let held: Identity | undefined;
+    let held: { identity: Identity; nonce: string } | undefined;
     const check = () => {
       const s = inspect(r.root);
+      const holder = held && lockHolder(lock);
       if (
         s.root !== initial.root ||
         s.rootIdentity.dev !== initial.rootIdentity.dev ||
         s.rootIdentity.ino !== initial.rootIdentity.ino ||
         !isDeepStrictEqual(physicalIdentity(dir), parent) ||
-        (held && !isDeepStrictEqual(physicalIdentity(lock), held))
+        (held &&
+          (!isDeepStrictEqual(physicalIdentity(lock), held.identity) ||
+            holder?.nonce !== held.nonce ||
+            holder.pid !== process.pid))
       )
         reject('unsafe-root', 'Install directory changed');
       return s;
@@ -296,8 +317,8 @@ export async function withInstallRootOwnership<T>(
     check();
     result = await withDirLockAsync<InstallRootOutcome<T>>(
       lock,
-      async () => {
-        held = physicalIdentity(lock);
+      async (nonce) => {
+        held = { identity: physicalIdentity(lock), nonce };
         const current = check();
         checkWriter(r, current);
         const op = transition(r, current.marker);
@@ -310,6 +331,15 @@ export async function withInstallRootOwnership<T>(
         const expected = { version: 1, root: current.root, rootIdentity: current.rootIdentity, ...op };
         if (r.mode === 'recover' && journal && !isDeepStrictEqual(op, journal.operation))
           reject('operation-conflict', 'Recovery journal belongs to another operation');
+        if (r.mode !== 'recover' && journal) {
+          if (
+            !isDeepStrictEqual(journal.operation, op) ||
+            !isDeepStrictEqual(journal.previous, previous) ||
+            journal.stage
+          )
+            reject('operation-conflict', 'Existing install journal does not confirm this operation');
+          if (journal.createdParent) created = { path: dir, identity: parent };
+        }
         const preparation = await prepare(structuredClone(current));
         if (preparation.status !== 'prepared') reject('operation-conflict', preparation.reason);
         if (
@@ -323,7 +353,7 @@ export async function withInstallRootOwnership<T>(
         checkWriter(r, current);
         const mode = (regular(file)?.mode ?? 0o600) & 0o7777;
         if (r.mode !== 'recover') {
-          journal = {
+          journal ??= {
             version: 1,
             root: current.root,
             rootIdentity: current.rootIdentity,
@@ -342,14 +372,30 @@ export async function withInstallRootOwnership<T>(
           }
         } else if (journal?.createdParent) created = { path: dir, identity: parent };
         unfinished = true;
-        if (!isDeepStrictEqual(check().marker, expected)) throw new Error('Cannot confirm pending install marker');
-        const outcome = await preparation.apply();
-        if (
-          !isDeepStrictEqual(check().marker, expected) ||
-          !isDeepStrictEqual(readJournal(backup, current, parent), journal)
-        )
-          throw new Error('Install recovery evidence changed during apply');
+        const checkPending = () => {
+          if (
+            !isDeepStrictEqual(check().marker, expected) ||
+            !isDeepStrictEqual(readJournal(backup, current, parent), journal)
+          )
+            throw new Error('Install recovery evidence changed during apply');
+        };
+        checkPending();
+        const outcome = await preparation.apply({
+          check: checkPending,
+          stage: () => journal?.stage,
+          record: (stage) => {
+            checkPending();
+            if (!journal) throw new Error('Missing install journal for staged output');
+            const next = { ...journal };
+            if (stage) next.stage = stage;
+            else delete next.stage;
+            replaceFile(lock, backup, JSON.stringify(next), 0o600);
+            journal = next;
+          },
+        });
+        checkPending();
         if (outcome.status === 'unresolved') return outcome;
+        if (journal?.stage) throw new Error('Unconfirmed staged install output');
         if (outcome.status === 'committed') {
           if (outcome.releaseOwnership !== undefined && outcome.releaseOwnership !== true)
             throw new Error('Unconfirmed ownership release');
