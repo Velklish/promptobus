@@ -68,7 +68,12 @@ export interface LeadPlan {
   home: string;
   root: string;
   task: string;
-  resume: { meta: TaskV1; owner: RootOwner; record: ReturnType<CodexDriver['resumeState']> } | null;
+  resume: {
+    meta: TaskV1;
+    owner: RootOwner;
+    record: ReturnType<CodexDriver['resumeState']>;
+    processCheck: 'deferred' | 'verified';
+  } | null;
   address: string;
   title: string | undefined;
   slug: string;
@@ -88,7 +93,13 @@ export interface LeadPlan {
   routing: NonNullable<Awaited<ReturnType<typeof routeLift>>>['metadata'] | null;
 }
 
-function resumeOwner(host: PromptobusHost, task: string, driver: CodexDriver, env: NodeJS.ProcessEnv) {
+function resumeOwner(
+  host: PromptobusHost,
+  task: string,
+  driver: CodexDriver,
+  env: NodeJS.ProcessEnv,
+  deferProcessCheck = false,
+): NonNullable<LeadPlan['resume']> {
   const home = canonicalPath(host.promptobusHome());
   const meta = bus(home, { cli: host.version }).readTask(task);
   const owner = participantOf(meta, ORCHESTRATOR) as RootOwner | null;
@@ -111,9 +122,10 @@ function resumeOwner(host: PromptobusHost, task: string, driver: CodexDriver, en
     address: ORCHESTRATOR,
     threadId,
     launcherPid: owner.metadata?.launcherPid,
+    deferProcessCheck,
     env,
   });
-  return { meta, owner, record };
+  return { meta, owner, record, processCheck: deferProcessCheck ? 'deferred' : 'verified' };
 }
 
 /** A new root owner uses the same holder and private-home protocol as a teamlead. */
@@ -136,7 +148,7 @@ async function planLeadImpl(host: PromptobusHost, opts: LeadOptions): Promise<Le
   const driver = liftHarness(host, 'codex');
   const commonEnv = { ...process.env, ...host.extraEnv() };
   const env = driver.sessionEnv(commonEnv);
-  const resumed = opts.resume ? resumeOwner(host, opts.task!, driver, env) : null;
+  const resumed = opts.resume ? resumeOwner(host, opts.task!, driver, env, opts.dryRun) : null;
   const requestedPermission = opts.permissionMode ?? resumed?.record.sandbox;
   if (!['full-access', 'danger-full-access'].includes(requestedPermission!)) {
     throw new GateError(
@@ -262,6 +274,8 @@ async function leadImpl(host: PromptobusHost, opts: LeadOptions): Promise<LeadPl
   if (opts.dryRun) {
     info(`root task: ${plan.task} · owner: Codex · model: ${plan.model} · effort: ${plan.effort ?? 'default'}`);
     info(`install root: ${plan.root} · sandbox: ${plan.launch.settings.sandbox}`);
+    if (plan.resume?.processCheck === 'deferred')
+      info('resume will verify that the previous launcher, holder and app-server have stopped');
     sayMcp(plan);
     info(`workspace skills: ${skillsNote(plan)}`);
     info(plan.prompt);

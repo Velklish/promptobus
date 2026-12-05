@@ -94,6 +94,13 @@ Use `--dry-run` with `spawn`, `step`, `review`, `report`, `lead` or `lead --resu
 When the Host reports an uncached requirement, the preview prints `preparation required` with its source and unresolved ref, then exits successfully. Launch previews use cached model availability and local session observations. An absent session observation remains unknown. A missing file in a confirmed context still produces an error.
 
 
+A resume preview validates the retained owner and binding from disk. The plan reports that a real resume still has to verify that the previous launcher, holder and app-server have stopped.
+
+Git reads during preview never fetch missing objects. If the review needs an object absent from a partial clone, the refusal names its object ID. Prepare the required objects before retrying.
+
+Preview reads of committed facts accept the same journal volumes as ordinary reads. The ownership, fence and quarantine checks still apply. The feed limits described under [observe](#observe) apply to observation requests.
+
+
 ## Lead
 
 `promptobus lead --brief <file> --permission-mode full-access [--task <new-id>] [--title <text>] [routing flags] [--dry-run]`

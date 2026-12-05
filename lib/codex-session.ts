@@ -219,11 +219,7 @@ interface CodexAdmissionPublication {
 
 export type ManagedCodexResumeDeath = { kind: 'process-birth'; holder: ProcessIdentity; process: ProcessIdentity };
 
-export function managedCodexResumeDeath(
-  ref: string,
-  record: CodexSessionRecord,
-  env = process.env,
-): ManagedCodexResumeDeath {
+export function managedCodexResumeBinding(ref: string, record: CodexSessionRecord, env = process.env) {
   if (record.nativeAdmissionSchema !== 1) {
     throw new GateError(
       'Managed Codex resume requires a current-version native binding; start a new session without modifying the retained legacy state',
@@ -261,15 +257,24 @@ export function managedCodexResumeDeath(
     !['thread/start', 'thread/resume'].includes(evidence.method) ||
     evidence.nativeId !== admission.nativeId ||
     evidence.nativeStore !== admission.nativeStore ||
-    !isDeepStrictEqual(evidence.process, app) ||
-    processState(holder) !== 'dead' ||
-    processState(app) !== 'dead'
+    !isDeepStrictEqual(evidence.process, app)
   )
     refuse();
   // A reused PID or an unreaped zombie does not keep this captured lifetime alive.
   // The pid-only lock can describe this holder, but cannot prove a foreign lifetime.
   if (lockPid !== null && lockPid !== holder!.pid) refuse();
-  return { kind: 'process-birth', holder: holder!, process: app! };
+  return { holder: holder!, process: app! };
+}
+
+export function managedCodexResumeDeath(
+  ref: string,
+  record: CodexSessionRecord,
+  env = process.env,
+): ManagedCodexResumeDeath {
+  const identity = managedCodexResumeBinding(ref, record, env);
+  if (processState(identity.holder) !== 'dead' || processState(identity.process) !== 'dead')
+    throw new GateError('Managed Codex resume has incomplete or live native process proof');
+  return { kind: 'process-birth', ...identity };
 }
 
 // Called only while staging the approved successor under the task and session launch locks.

@@ -259,7 +259,7 @@ function requireAssignmentBoundaries(meta: TaskV1, task: string) {
 }
 
 export function previewTaskFacts(home: string, task: string, cli: string) {
-  const reader = ownedReader(home);
+  const reader = ownedReader(home, { bounded: false });
   const read = () => readTask(reader.root, task, cli, NO_FAULT, reader.text);
   const meta = read();
   requireAssignmentBoundaries(meta, task);

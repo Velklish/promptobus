@@ -20,7 +20,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Writable } from 'node:stream';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { GateError as ProtocolGateError, PromptobusError } from '../dist/index.js';
 import { HostResolveError } from '../dist/host.js';
 import { COMMANDS, helpText, runPromptobus } from '../lib/cli.js';
@@ -30,6 +30,7 @@ import { createStandaloneHost } from '../dist/host-index.js';
 import { planningJournal, planningTreeHash } from './planning-journal.mjs';
 import { sourceFile, sourceFilesUnder } from './source-files.mjs';
 
+import { planReview } from '../lib/review.js';
 import { planApprover } from '../lib/approver.js';
 import { participantRecord } from '../lib/store.js';
 import { stubCommand, writeHostConfig } from './sandbox.mjs';
@@ -412,6 +413,118 @@ for (const race of ['message-order head changed', 'intent moved to quarantine'])
     assert.equal(planningTreeHash(root), afterWriter, 'preview wrote beyond the fixture writer');
   });
 }
+
+for (const entry of ['CLI', 'library']) {
+  test(`${entry} review preview identifies a missing blob without contacting the promisor`, async (t) => {
+    const { root, repo: source, home } = launchPreviewFixture(t);
+    const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'pipe', encoding: 'utf8' }).trim();
+    git(source, 'config', 'uploadpack.allowFilter', 'true');
+    const base = git(source, 'rev-parse', 'HEAD');
+    const blob = git(source, 'rev-parse', 'HEAD:fixture.txt');
+    git(source, 'add', 'fixture.txt');
+    git(source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'edited');
+    const checkout = path.join(root, 'partial');
+    git(root, 'clone', '--no-checkout', '--filter=blob:none', pathToFileURL(source).href, checkout);
+    git(checkout, 'checkout', '-q', 'HEAD');
+    assert.ok(git(checkout, 'rev-list', '--objects', '--missing=print', 'HEAD').split('\n').includes(`?${blob}`));
+    const trace = path.join(root, 'git-preview.trace');
+    const previousTrace = process.env.GIT_TRACE;
+    process.env.GIT_TRACE = trace;
+    const host = createStandaloneHost({ cwd: root, home });
+    const args = ['review', checkout, '--task', planTask, '--base', base, '--dry-run'];
+    const before = planningTreeHash(checkout);
+    const sourceBefore = planningTreeHash(source);
+    const homeBefore = planningTreeHash(home);
+    let verdict;
+    try {
+      if (entry === 'CLI') {
+        const outcome = await expectFail(() => runPromptobus(args, { host, cwd: root, env: {} }));
+        verdict = outcome.out;
+      } else {
+        const plan = planReview(host, { target: checkout, task: planTask, base });
+        verdict = plan.refusal ?? '';
+      }
+    } finally {
+      if (previousTrace === undefined) delete process.env.GIT_TRACE;
+      else process.env.GIT_TRACE = previousTrace;
+    }
+    assert.doesNotMatch(
+      readFileSync(trace, 'utf8'),
+      /git fetch|git-upload-pack|upload-pack /,
+      'preview contacted the promisor source',
+    );
+    assert.match(verdict, /missing local Git object/i);
+    assert.ok(verdict.includes(blob), verdict);
+    assert.equal(planningTreeHash(checkout), before);
+    assert.equal(planningTreeHash(source), sourceBefore);
+    assert.equal(planningTreeHash(home), homeBefore);
+
+    const runtimeTrace = path.join(root, 'git-runtime.trace');
+    host.resolveToolBin = () => ({ ok: false, reason: 'fixture refuses reviewer tool after diff' });
+    process.env.GIT_TRACE = runtimeTrace;
+    try {
+      const runtime = await expectFail(() => runPromptobus(args.slice(0, -1), { host, cwd: root, env: {} }));
+      assert.equal(runtime.failed, true);
+      assert.match(runtime.out, /fixture refuses reviewer tool after diff/);
+    } finally {
+      if (previousTrace === undefined) delete process.env.GIT_TRACE;
+      else process.env.GIT_TRACE = previousTrace;
+    }
+    assert.match(
+      readFileSync(runtimeTrace, 'utf8'),
+      /git fetch|git-upload-pack|upload-pack /,
+      'real review still obtains missing objects',
+    );
+    const prepared = planningTreeHash(checkout);
+    const plan = planReview(host, { target: checkout, task: planTask, base });
+    assert.match(plan.diff, /edited fixture/);
+    assert.equal(planningTreeHash(checkout), prepared);
+  });
+}
+
+test('approver preview accepts large valid journal records', async (t) => {
+  const { root, repo, home, engine } = launchPreviewFixture(t);
+  const worker = participantRecord('worker:repo', { worktree: repo });
+  const reviewer = participantRecord('reviewer:repo', { reviewSubject: repo });
+  engine.addParticipant(planTask, worker);
+  engine.addParticipant(planTask, reviewer);
+  for (const actor of [worker, reviewer]) {
+    engine.sendSync(planTask, { from: 'orchestrator', to: [actor.id], type: 'task', body: 'fixture' });
+    engine.sendSync(planTask, {
+      from: actor.id,
+      to: ['orchestrator'],
+      type: 'result',
+      body: 'x'.repeat(1024 * 1024 + 1),
+    });
+  }
+  assert.equal(engine.facts(planTask).messages.filter((message) => message.type === 'result').length, 2);
+  const before = planningTreeHash(root);
+  const host = createStandaloneHost({ cwd: root, home });
+  const plan = planApprover(host, { target: repo, task: planTask });
+  assert.equal(plan.address, 'approver:repo');
+  assert.equal(planningTreeHash(root), before);
+});
+
+test('approver preview refuses a valid canonical message reached through a symlink', (t) => {
+  const { root, repo, home, engine } = launchPreviewFixture(t);
+  const worker = participantRecord('worker:repo');
+  engine.addParticipant(planTask, worker);
+  const { message } = engine.sendSync(planTask, {
+    from: 'orchestrator',
+    to: [worker.id],
+    type: 'task',
+    body: 'fixture',
+  });
+  const file = path.join(messagesDir(home, planTask), message.id + '.json');
+  const moved = path.join(root, 'original-message.json');
+  fs.renameSync(file, moved);
+  fs.symlinkSync(moved, file);
+  const before = planningTreeHash(root);
+  const host = createStandaloneHost({ cwd: root, home });
+  assert.throws(() => planApprover(host, { target: repo, task: planTask }), /owned regular-file boundary/);
+  assert.equal(fs.readlinkSync(file), moved);
+  assert.equal(planningTreeHash(root), before);
+});
 
 /**
  * Commands the dispatcher answers. `lib/cli.js` is the truth and the only one: a list

@@ -1,3 +1,4 @@
+import { previewGitEnv, previewGitRefusal } from '../dist/git-preview.js';
 import { previewLaunch, type LaunchPreparationRequired } from './launch-preview.js';
 import { finalizeManagedServiceLaunch, revokeFailedManagedLaunch } from './service-launch.js';
 import { LiveAdmissionError, liveCapNote, reservedSpawn, withReservationIdle } from './live-reservation.js';
@@ -2513,9 +2514,12 @@ const GIT_OPTS = ['-c', 'core.quotePath=false'];
 function git(repoDir: string, args: readonly string[]): GitRead {
   const r = spawnSync('git', ['-C', repoDir, ...GIT_OPTS, ...args], {
     encoding: 'utf8',
+    env: previewGitEnv(),
     maxBuffer: PROC_MAX_OUTPUT,
     timeout: GIT_NET_TIMEOUT_MS,
   });
+  const refusal = previewGitRefusal(r.status, r.stderr);
+  if (refusal) return { refusal };
   if (r.error) return { refusal: `git ${args.join(' ')}: ${r.error.message}` };
   if (r.status !== 0) return { refusal: `git ${args.join(' ')}: ${(r.stderr ?? '').trim() || `code ${r.status}`}` };
   return { out: r.stdout.trim() };
@@ -2526,9 +2530,12 @@ function git(repoDir: string, args: readonly string[]): GitRead {
 function gitRaw(repoDir: string, args: readonly string[]): GitRead {
   const r = spawnSync('git', ['-C', repoDir, ...GIT_OPTS, ...args], {
     encoding: 'utf8',
+    env: previewGitEnv(),
     maxBuffer: 256 * 1024 * 1024,
     timeout: GIT_NET_TIMEOUT_MS,
   });
+  const refusal = previewGitRefusal(r.status, r.stderr);
+  if (refusal) return { refusal };
   if (r.error) return { refusal: `git ${args.join(' ')}: ${r.error.message}` };
   if (r.status !== 0) return { refusal: `git ${args.join(' ')}: ${(r.stderr ?? '').trim() || `code ${r.status}`}` };
   return { out: r.stdout };

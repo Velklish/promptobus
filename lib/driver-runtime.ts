@@ -142,7 +142,7 @@ export interface LibDriver extends Omit<
   replaceMcpServers?(plan: LibLaunchPlan, servers: Record<string, LibMcpServer>): void;
   resumeState?(
     ref: string,
-    context: Parameters<NonNullable<Driver['resumeState']>>[1],
+    context: Parameters<NonNullable<Driver['resumeState']>>[1] & { deferProcessCheck?: boolean },
   ): { threadId?: string | null; sandbox?: string };
   normalizeTool?(tool: LibToolBin, context?: { env?: NodeJS.ProcessEnv }): LibToolBin;
   refuseForeignProjectLayer?(

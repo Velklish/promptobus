@@ -1,3 +1,4 @@
+import { withGitPreview } from '../dist/git-preview.js';
 import type { HostParticipantContextPlan, PromptobusHost } from '../dist/host.js';
 import { withPlanningStore } from './store.js';
 import { info, ok } from './util.js';
@@ -30,12 +31,14 @@ export function previewLaunch<T>(host: PromptobusHost, work: () => T, announce =
     }
     return error.plan;
   }
-  return withPlanningStore(host, () => {
-    try {
-      const result = work();
-      return result instanceof Promise ? result.catch(pending) : result;
-    } catch (error) {
-      return pending(error);
-    }
-  });
+  return withPlanningStore(host, () =>
+    withGitPreview(() => {
+      try {
+        const result = work();
+        return result instanceof Promise ? result.catch(pending) : result;
+      } catch (error) {
+        return pending(error);
+      }
+    }),
+  );
 }

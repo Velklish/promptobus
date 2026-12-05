@@ -523,6 +523,13 @@ test('a selected intent moved to quarantine between listings does not expose an 
   await assert.rejects(observe(host, { task: root }, ownerEnv), /unresolved broken message/);
 });
 
+test('observe retains its per-record limit for a valid large canonical message', async () => {
+  const { host, bus, send } = fixture();
+  await send(root, a, 'result', 'x'.repeat(1024 * 1024 + 1));
+  assert.equal(bus.facts(root).messages[0].body.length, 1024 * 1024 + 1);
+  await assert.rejects(observe(host, { task: root }, ownerEnv), /owned regular-file boundary/);
+});
+
 test('Desktop instructions name the authorization blocker separately from idle wake', () => {
   const reference = readFileSync(new URL('../docs/reference/03-cli.md', import.meta.url), 'utf8');
   const guide = readFileSync(new URL('../skills/orchestrate/SKILL.md', import.meta.url), 'utf8');

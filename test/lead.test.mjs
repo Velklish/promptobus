@@ -1,3 +1,5 @@
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import {
@@ -349,6 +351,49 @@ const retained = {
 };
 writeSession(retained);
 const resumeOpts = { task: opts.task, resume: true, dryRun: true };
+const processCalls = new Map(
+  ['spawn', 'spawnSync', 'exec', 'execFile', 'execFileSync', 'execSync', 'fork'].map((name) => [
+    name,
+    childProcess[name],
+  ]),
+);
+const previewProcesses = [];
+let previewFailure;
+let previewWithDeferredCheck;
+let previewCli;
+const previewBefore = planningTreeHash(root);
+for (const [name, call] of processCalls) {
+  childProcess[name] = (command, ...args) => {
+    previewProcesses.push(command);
+    if (name === 'spawnSync' && command === '/bin/ps')
+      return { status: null, error: Object.assign(new Error('fixture denies ps'), { code: 'EPERM' }) };
+    return call(command, ...args);
+  };
+}
+syncBuiltinESMExports();
+try {
+  previewWithDeferredCheck = await planLead(host, resumeOpts);
+  previewCli = await capture(async () => {
+    assert.equal(
+      await runPromptobus(['lead', '--resume', '--task', opts.task, '--dry-run'], { host, cwd: root, env: {} }),
+      0,
+    );
+  });
+} catch (error) {
+  previewFailure = error.message;
+} finally {
+  for (const [name, call] of processCalls) childProcess[name] = call;
+  syncBuiltinESMExports();
+}
+check(
+  'retained lead CLI and library previews start zero processes and defer process proof',
+  previewProcesses.length === 0 &&
+    !previewFailure &&
+    previewWithDeferredCheck?.resume?.processCheck === 'deferred' &&
+    previewCli?.includes('will verify that the previous launcher, holder and app-server have stopped') &&
+    planningTreeHash(root) === previewBefore,
+  JSON.stringify({ previewProcesses, previewFailure, processCheck: previewWithDeferredCheck?.resume?.processCheck }),
+);
 const resumed = await planLead(host, resumeOpts);
 check(
   'resume uses the same managed owner thread and its retained private home',
@@ -400,9 +445,10 @@ for (const pending of [true, false]) {
   );
 }
 writeSession(retained);
-const resumeRefusal = async () => {
+const resumeRefusal = async (runtime = false) => {
   try {
-    await planLead(host, resumeOpts);
+    if (runtime) await lead(host, { ...resumeOpts, dryRun: false });
+    else await planLead(host, resumeOpts);
     return '';
   } catch (error) {
     return error.message;
@@ -410,8 +456,8 @@ const resumeRefusal = async () => {
 };
 writeSession({ ...retained, holderPid: process.pid, holderProcess: requireProcess() });
 check(
-  'resume refuses an active holder instead of starting another owner',
-  /Managed Codex resume has incomplete or live native process proof/.test(await resumeRefusal()),
+  'runtime resume refuses an active holder instead of starting another owner',
+  /Managed Codex resume has incomplete or live native process proof/.test(await resumeRefusal(true)),
 );
 writeSession({ ...retained, threadId: 'another-thread' });
 check(
@@ -441,8 +487,8 @@ upsertParticipant(host.promptobusHome(), opts.task, {
   },
 });
 check(
-  'resume refuses a concurrent launcher while the holder is not ready',
-  /live Codex launcher/.test(await resumeRefusal()),
+  'runtime resume refuses a concurrent launcher while the holder is not ready',
+  /live Codex launcher/.test(await resumeRefusal(true)),
 );
 upsertParticipant(host.promptobusHome(), opts.task, originalOwner);
 engine.closeTask(opts.task);
