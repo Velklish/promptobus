@@ -1,4 +1,4 @@
-import { previewGitEnv, previewGitRefusal } from '../dist/git-preview.js';
+import { previewGitArgs, previewGitEnv, previewGitRefusal, previewWorktreeGitOptions } from '../dist/git-preview.js';
 import { previewLaunch, type LaunchPreparationRequired } from './launch-preview.js';
 import { finalizeManagedServiceLaunch, revokeFailedManagedLaunch } from './service-launch.js';
 import { LiveAdmissionError, liveCapNote, reservedSpawn, withReservationIdle } from './live-reservation.js';
@@ -2512,7 +2512,7 @@ const GIT_OPTS = ['-c', 'core.quotePath=false'];
 // The ordinary output ceiling is shared with the zone walk, and both wrappers share the git wait
 // ceiling. A timeout or overflow leaves no status, so the `error` branch names it.
 function git(repoDir: string, args: readonly string[]): GitRead {
-  const r = spawnSync('git', ['-C', repoDir, ...GIT_OPTS, ...args], {
+  const r = spawnSync('git', previewGitArgs(['-C', repoDir, ...GIT_OPTS, ...args]), {
     encoding: 'utf8',
     env: previewGitEnv(),
     maxBuffer: PROC_MAX_OUTPUT,
@@ -2528,7 +2528,7 @@ function git(repoDir: string, args: readonly string[]): GitRead {
 // The ceiling here is its own and higher: the subject of the call is the diff itself. Output is not
 // trimmed — in a diff both the first and the last newline matter.
 function gitRaw(repoDir: string, args: readonly string[]): GitRead {
-  const r = spawnSync('git', ['-C', repoDir, ...GIT_OPTS, ...args], {
+  const r = spawnSync('git', previewGitArgs(['-C', repoDir, ...GIT_OPTS, ...args]), {
     encoding: 'utf8',
     env: previewGitEnv(),
     maxBuffer: 256 * 1024 * 1024,
@@ -2553,10 +2553,15 @@ function snapshotDiff(
   | { refusal?: never; diff: string; stat: string; modifiedTracked: string[] } {
   // A stat-only change can leave the worktree side of a raw record at 0000000 though the content
   // still matches HEAD. Refresh the index stat data first, so the comparison is about content.
-  if (!readOnly) git(repoDir, ['update-index', '-q', '--refresh']);
-  const diffArgs = readOnly
-    ? ['--no-optional-locks', '-c', 'diff.autoRefreshIndex=false', 'diff', '--no-ext-diff', '--no-textconv']
-    : ['diff'];
+  const diffArgs = ['diff'];
+  if (readOnly) {
+    const guard = previewWorktreeGitOptions(repoDir, { timeout: GIT_NET_TIMEOUT_MS, maxBuffer: PROC_MAX_OUTPUT });
+    if (guard.refusal) return { refusal: guard.refusal };
+    diffArgs.unshift('--no-optional-locks', '-c', 'diff.autoRefreshIndex=false', ...guard.args!);
+    diffArgs.push('--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty');
+  } else {
+    git(repoDir, ['update-index', '-q', '--refresh']);
+  }
   const out = gitRaw(repoDir, [...diffArgs, '--raw', '--stat', '--patch', diffFrom]);
   if (out.refusal) return out;
   const patchAt = /^diff --(?:git|cc|combined) /m.exec(out.out!)?.index ?? -1;

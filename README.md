@@ -288,7 +288,7 @@ replacement.
 | `promptobus mcp` | MCP server over stdio |
 | `promptobus install` / `uninstall` | Write or remove the project-level hooks |
 
-Launch previews read the journal without recovering it, use local observations of harness availability and session state, and leave missing Git objects unfetched. If the Host reports an uncached requirement, `--dry-run` prints its source and unresolved ref.
+Launch previews read the journal without recovering it, use local observations of harness availability and session state, and leave missing Git objects unfetched. Review preview requires Git with `--no-lazy-fetch` and refuses paths that need an external Git filter. If the Host reports an uncached requirement, `--dry-run` prints its source and unresolved ref.
 
 `promptobus help` prints every flag; it and `--version` work without a `promptobus.json`.
 

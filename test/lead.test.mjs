@@ -14,28 +14,24 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { homedir } from 'node:os';
+import { recoveryCount } from './planning-recover-counter.mjs';
 import { check } from './check.mjs';
-import { makeSandbox, writeHostConfig } from './sandbox.mjs';
-import { planningJournal, planningTreeHash } from './planning-journal.mjs';
 import { capture, expectFail } from './console.mjs';
-import { hostOf } from '../lib/host.js';
-import { planLead, lead } from '../lib/lead.js';
-import {
-  bus,
-  claimWarden,
-  clearWarden,
-  participantRecord,
-  taskExists,
-  taskFile,
-  upsertParticipant,
-} from '../lib/store.js';
-import { wardenLine } from '../lib/status.js';
-import { runPromptobus, helpText } from '../lib/cli.js';
-import { dropSession, readSession, writeSession, threadStartConfig, recoveryPrompt } from '../lib/codex-session.js';
-import { codexDriver, participantCodexHome } from '../lib/driver-codex.js';
-import { reviewerFiles } from '../lib/reviewer-files.js';
-import { requireProcess } from '../lib/service-state.js';
-import { prepareNativeContext } from '../lib/native-participant-context.js';
+
+const { makeSandbox, writeHostConfig } = await import('./sandbox.mjs');
+const { planningJournal, planningTreeHash } = await import('./planning-journal.mjs');
+const { hostOf } = await import('../lib/host.js');
+const { planLead, lead } = await import('../lib/lead.js');
+const { bus, claimWarden, clearWarden, participantRecord, taskExists, taskFile, upsertParticipant } =
+  await import('../lib/store.js');
+const { wardenLine } = await import('../lib/status.js');
+const { runPromptobus, helpText } = await import('../lib/cli.js');
+const { dropSession, readSession, writeSession, threadStartConfig, recoveryPrompt } =
+  await import('../lib/codex-session.js');
+const { codexDriver, participantCodexHome } = await import('../lib/driver-codex.js');
+const { reviewerFiles } = await import('../lib/reviewer-files.js');
+const { requireProcess } = await import('../lib/service-state.js');
+const { prepareNativeContext } = await import('../lib/native-participant-context.js');
 
 const root = makeSandbox('promptobus-lead-');
 writeHostConfig(root, { tools: ['codex'] });
@@ -158,6 +154,47 @@ check(
     /dry-run: nothing written/.test(cliOutput) &&
     !taskExists(host.promptobusHome(), opts.task),
 );
+const newLeadArgs = ['lead', '--permission-mode', 'full-access', '--brief', brief, '--task', opts.task];
+for (const pending of [false, true]) {
+  const state = pending ? 'interrupted' : 'clean';
+  const launchHost = Object.create(host);
+  const home = path.join(root, `${state}-new-lead`);
+  launchHost.promptobusHome = () => home;
+  const journal = 'planning-journal-t20261001-000004';
+  const journalEngine = planningJournal(home, journal, { pending });
+  const before = planningTreeHash(root);
+  const api = await planLead(launchHost, opts);
+  check(
+    `first lead API recover() calls on the ${state} journal: 0`,
+    api.task === opts.task && recoveryCount(home) === 0 && planningTreeHash(root) === before,
+    `recover() calls: ${recoveryCount(home)}`,
+  );
+  let code;
+  const out = await capture(async () => {
+    code = await runPromptobus([...newLeadArgs, '--dry-run'], { host: launchHost, cwd: root, env: {} });
+  });
+  check(
+    `first lead CLI recover() calls on the ${state} journal: 0`,
+    code === 0 &&
+      /dry-run: nothing written/.test(out) &&
+      recoveryCount(home) === 0 &&
+      planningTreeHash(root) === before &&
+      journalEngine.readTask(journal).participants.length === 1,
+    `recover() calls: ${recoveryCount(home)}; CLI exit ${code}`,
+  );
+  if (pending) {
+    launchHost.resolveToolBin = () => ({ ok: false, reason: 'fixture stops first lead after recovery' });
+    const real = await expectFail(() => runPromptobus(newLeadArgs, { host: launchHost, cwd: root, env: {} }));
+    check(
+      'first lead runtime invokes recover() and completes the interrupted task-link',
+      real.failed &&
+        /fixture stops first lead after recovery/.test(real.out) &&
+        recoveryCount(home) === 1 &&
+        journalEngine.readTask(journal).participants.length === 2,
+      `recover() calls: ${recoveryCount(home)}; ${real.out}`,
+    );
+  }
+}
 const coldHost = Object.create(host);
 coldHost.promptobusHome = () => path.join(root, 'cold-journal');
 const coldResource = path.join(root, 'snapshots', 'required.md');
@@ -426,6 +463,14 @@ for (const pending of [true, false]) {
   writeSession({ ...retained, home: resumeHome });
   const before = planningTreeHash(root);
   const result = await planLead(resumeHost, resumeOpts);
+  const state = pending ? 'interrupted' : 'clean';
+  check(
+    `lead resume API recover() calls on the ${state} journal: 0`,
+    result.launch.resumeThreadId === retained.threadId &&
+      recoveryCount(resumeHome) === 0 &&
+      planningTreeHash(root) === before,
+    `recover() calls: ${recoveryCount(resumeHome)}`,
+  );
   let code;
   const cli = await capture(async () => {
     code = await runPromptobus(['lead', '--resume', '--task', opts.task, '--dry-run'], {
@@ -435,14 +480,29 @@ for (const pending of [true, false]) {
     });
   });
   check(
-    `library and CLI resume read the ${pending ? 'interrupted' : 'clean'} journal without writing`,
+    `lead resume CLI recover() calls on the ${state} journal: 0`,
     result.launch.resumeThreadId === retained.threadId &&
       code === 0 &&
       !/bus recovery/.test(cli) &&
+      recoveryCount(resumeHome) === 0 &&
       before === planningTreeHash(root) &&
       engine.readTask(opts.task).participants.length === 1,
-    cli,
+    `recover() calls: ${recoveryCount(resumeHome)}; ${cli}`,
   );
+  if (pending) {
+    resumeHost.resolveToolBin = () => ({ ok: false, reason: 'fixture stops lead resume after recovery' });
+    const real = await expectFail(() =>
+      runPromptobus(['lead', '--resume', '--task', opts.task], { host: resumeHost, cwd: root, env: {} }),
+    );
+    check(
+      'lead resume runtime invokes recover() and completes the interrupted task-link',
+      real.failed &&
+        /fixture stops lead resume after recovery/.test(real.out) &&
+        recoveryCount(resumeHome) === 1 &&
+        engine.readTask(opts.task).participants.length === 2,
+      `recover() calls: ${recoveryCount(resumeHome)}; ${real.out}`,
+    );
+  }
 }
 writeSession(retained);
 const resumeRefusal = async (runtime = false) => {

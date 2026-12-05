@@ -4,6 +4,7 @@
 import './home.mjs';
 import assert from 'node:assert/strict';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -413,6 +414,143 @@ for (const race of ['message-order head changed', 'intent moved to quarantine'])
     assert.equal(planningTreeHash(root), afterWriter, 'preview wrote beyond the fixture writer');
   });
 }
+
+function withGitTrace(trace, work) {
+  const prior = process.env.GIT_TRACE;
+  process.env.GIT_TRACE = trace;
+  return Promise.resolve()
+    .then(work)
+    .finally(() => {
+      if (prior === undefined) delete process.env.GIT_TRACE;
+      else process.env.GIT_TRACE = prior;
+    });
+}
+
+for (const entry of ['CLI', 'library']) {
+  test(`${entry} review preview refuses an external clean filter before invoking it`, async (t) => {
+    const { root, repo, home } = launchPreviewFixture(t);
+    const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+    const bin = path.join(root, 'bin');
+    const marker = path.join(root, 'clean-filter-started');
+    const trace = path.join(root, 'filter.trace');
+    stubCommand(
+      bin,
+      'preview-mark-clean',
+      `
+      import { writeFileSync } from 'node:fs';
+      writeFileSync(${JSON.stringify(marker)}, 'started');
+      process.stdin.pipe(process.stdout);
+      `,
+    );
+    git(
+      'config',
+      'filter.fixture.clean',
+      [process.execPath, path.join(bin, 'preview-mark-clean.stub.mjs')].map((arg) => JSON.stringify(arg)).join(' '),
+    );
+    git('config', 'filter.fixture.required', 'true');
+    const host = createStandaloneHost({ cwd: root, home });
+    const args = ['review', repo, '--task', planTask, '--base', 'HEAD'];
+    assert.match(planReview(host, { target: repo, task: planTask, base: 'HEAD' }).diff, /edited fixture/);
+    assert.equal(existsSync(marker), false, 'a configured but unassigned filter stays idle');
+    writeFileSync(path.join(repo, '.gitattributes'), 'fixture.txt filter=fixture\n');
+    const before = planningTreeHash(repo);
+    const homeBefore = planningTreeHash(home);
+    const verdict = await withGitTrace(trace, async () => {
+      if (entry === 'CLI')
+        return (await expectFail(() => runPromptobus([...args, '--dry-run'], { host, cwd: root, env: {} }))).out;
+      return planReview(host, { target: repo, task: planTask, base: 'HEAD' }).refusal ?? '';
+    });
+    assert.equal(existsSync(marker), false, 'preview started the external clean filter');
+    assert.doesNotMatch(readFileSync(trace, 'utf8'), /run_command:.*preview-mark-clean/);
+    assert.match(verdict, /external Git filter "fixture".*"fixture.txt"/);
+    assert.equal(planningTreeHash(repo), before);
+    assert.equal(planningTreeHash(home), homeBefore);
+
+    host.resolveToolBin = () => ({ ok: false, reason: 'fixture refuses reviewer tool after diff' });
+    const runtime = await expectFail(() => runPromptobus(args, { host, cwd: root, env: {} }));
+    assert.match(runtime.out, /fixture refuses reviewer tool after diff/);
+    assert.equal(readFileSync(marker, 'utf8'), 'started');
+  });
+}
+
+test(
+  'partial clone preview refuses Git without the no-lazy-fetch option before an object read',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const { root, repo: source, home } = launchPreviewFixture(t);
+    const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'pipe', encoding: 'utf8' }).trim();
+    git(source, 'config', 'uploadpack.allowFilter', 'true');
+    const base = git(source, 'rev-parse', 'HEAD');
+    const blob = git(source, 'rev-parse', 'HEAD:fixture.txt');
+    git(source, 'add', 'fixture.txt');
+    git(source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'edited');
+    const checkout = path.join(root, 'partial');
+    git(root, 'clone', '--no-checkout', '--filter=blob:none', pathToFileURL(source).href, checkout);
+    git(checkout, 'checkout', '-q', 'HEAD');
+    assert.match(git(checkout, 'rev-list', '--objects', '--missing=print', 'HEAD'), new RegExp(`\\?${blob}`));
+    const bin = path.join(root, 'old-git');
+    const commands = path.join(root, 'git-commands.jsonl');
+    const gitPath = process.env.PATH.split(path.delimiter)
+      .map((dir) => path.join(dir, process.platform === 'win32' ? 'git.exe' : 'git'))
+      .find(existsSync);
+    assert.ok(gitPath, 'fixture needs the installed Git executable');
+    stubCommand(
+      bin,
+      'git',
+      `
+    import { appendFileSync } from 'node:fs';
+    import { spawnSync } from 'node:child_process';
+    const args = process.argv.slice(2);
+    appendFileSync(${JSON.stringify(commands)}, JSON.stringify(args) + '\\n');
+    if (args.includes('--no-lazy-fetch')) {
+      console.error('unknown option: --no-lazy-fetch');
+      process.exit(129);
+    }
+    const env = { ...process.env };
+    delete env.GIT_NO_LAZY_FETCH;
+    process.exit(spawnSync(${JSON.stringify(gitPath)}, args, { env, stdio: 'inherit' }).status ?? 1);
+  `,
+    );
+    const oldPath = process.env.PATH;
+    const trace = path.join(root, 'old-git.trace');
+    const before = [checkout, source, home].map(planningTreeHash);
+    const host = createStandaloneHost({ cwd: root, home });
+    process.env.PATH = bin + path.delimiter + oldPath;
+    let outcome;
+    try {
+      outcome = await withGitTrace(trace, () =>
+        expectFail(() =>
+          runPromptobus(['review', checkout, '--task', planTask, '--base', base, '--dry-run'], {
+            host,
+            cwd: root,
+            env: {},
+          }),
+        ),
+      );
+      assert.doesNotMatch(
+        existsSync(trace) ? readFileSync(trace, 'utf8') : '',
+        /git fetch|git-upload-pack|upload-pack /,
+        'preview dispatched a fetch with Git that cannot disable lazy fetch',
+      );
+      assert.match(outcome.out, /Git does not support --no-lazy-fetch/);
+      assert.throws(
+        () => planReview(host, { target: checkout, task: planTask, base }),
+        /Git does not support --no-lazy-fetch/,
+      );
+    } finally {
+      process.env.PATH = oldPath;
+    }
+    const seen = readFileSync(commands, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    assert.equal(
+      seen.some((args) => args.includes('diff') || args.includes('merge-base')),
+      false,
+    );
+    assert.deepEqual([checkout, source, home].map(planningTreeHash), before);
+  },
+);
 
 for (const entry of ['CLI', 'library']) {
   test(`${entry} review preview identifies a missing blob without contacting the promisor`, async (t) => {

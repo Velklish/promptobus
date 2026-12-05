@@ -96,7 +96,9 @@ When the Host reports an uncached requirement, the preview prints `preparation r
 
 A resume preview validates the retained owner and binding from disk. The plan reports that a real resume still has to verify that the previous launcher, holder and app-server have stopped.
 
-Git reads during preview never fetch missing objects. If the review needs an object absent from a partial clone, the refusal names its object ID. Prepare the required objects before retrying.
+Git reads during preview require a Git executable that supports `--no-lazy-fetch` (Git 2.45 or newer). A Git executable that rejects the option stops before reading objects. If the review needs an object absent from a partial clone, the refusal names its object ID. Prepare the required objects before retrying.
+
+Before comparing the working tree, review preview checks the effective Git filter for tracked paths. It refuses a path with a configured external clean or process filter and names the path and driver. Committed changes to submodule revisions are included. Preview skips uncommitted changes inside submodule checkouts.
 
 Preview reads of committed facts accept the same journal volumes as ordinary reads. The ownership, fence and quarantine checks still apply. The feed limits described under [observe](#observe) apply to observation requests.
 

@@ -1,4 +1,4 @@
-import { checkPreviewGit, previewGitEnv } from '../dist/git-preview.js';
+import { checkPreviewGit, previewGitArgs, previewGitEnv } from '../dist/git-preview.js';
 // Stateless bus helpers. Workspace paths are not here — the host owns those.
 
 import { writeFileSync } from 'node:fs';
@@ -58,7 +58,7 @@ export const GIT_NET_TIMEOUT_MS = 30_000;
 // Git is deliberately direct rather than routed through `run`: Windows needs the native
 // executable, not a possible `.cmd` wrapper. Output, wait and path contract are the same.
 export const gitIn = (dir: string, args: readonly string[], input?: string | Buffer) => {
-  const r = spawnSync('git', ['-c', 'core.quotePath=false', '-C', dir, ...args], {
+  const r = spawnSync('git', previewGitArgs(['-c', 'core.quotePath=false', '-C', dir, ...args]), {
     encoding: 'utf8',
     env: previewGitEnv(),
     maxBuffer: PROC_MAX_OUTPUT,
