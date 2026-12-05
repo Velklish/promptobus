@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { replaceLaunchMcpConfig } from './driver-runtime.js';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -289,10 +290,7 @@ function fieldValueDiagnosis(name: string, value: Record<string, unknown>) {
     const problem = booleanDiagnosis(name, key, value[key]);
     if (problem) return problem;
   }
-  if (
-    value.protocol !== undefined &&
-    (typeof value.protocol !== 'string' || !PROTOCOLS.has(value.protocol))
-  )
+  if (value.protocol !== undefined && (typeof value.protocol !== 'string' || !PROTOCOLS.has(value.protocol)))
     return `OpenCode MCP ${name} protocol is not a proven ${OPENCODE_PROVEN_VERSION} value`;
   if (value.cwd !== undefined && typeof value.cwd !== 'string') return `OpenCode MCP ${name} cwd must be a string`;
   return stringMapDiagnosis(name, 'environment', value.environment);
@@ -554,9 +552,7 @@ function executionTimeout(name: string, seconds: unknown): McpTimeout | undefine
 
 /** Full version token from `opencode --version`. `2.0.20-rc.1` stays whole; unreadable output is `unknown`. */
 export function openCodeVersionLabel(stdout: string) {
-  const hit = String(stdout ?? '').match(
-    /(?:^|\s)v?(\d+\.\d+\.\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.-]+)?)(?=\s|$)/,
-  );
+  const hit = String(stdout ?? '').match(/(?:^|\s)v?(\d+\.\d+\.\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.-]+)?)(?=\s|$)/);
   return hit ? hit[1] : 'unknown';
 }
 
@@ -581,8 +577,9 @@ export function openCodeLaunchExecutable(
     }
   } else selected = wouldResolve(bin, env, cwd);
   if (!selected) return null;
+  // Canonicalize the directory only. Following the file symlink would leave a sealed PATH entry.
   try {
-    return realpathSync(selected);
+    return path.join(realpathSync(path.dirname(selected)), path.basename(selected));
   } catch {
     return null;
   }
@@ -598,7 +595,7 @@ export function diagnoseSelectedOpenCode(
   let version = 'unknown';
   try {
     const answer = executable
-      ? run(executable, ['--version'], { encoding: 'utf8', timeout: 2000, env, cwd })
+      ? spawnSync(executable, ['--version'], { encoding: 'utf8', timeout: 2000, env, cwd, shell: false })
       : null;
     if (answer && !answer.error && answer.status === 0) version = openCodeVersionLabel(String(answer.stdout ?? ''));
   } catch {

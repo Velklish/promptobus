@@ -1802,7 +1802,7 @@ entries as local ones), the `model` default and the permission map (bus deny nam
 lowercase spelling, plus an `external_directory` allow for the session directory and each
 `addDirs` entry at `<root>/*` and `<root>/**`; a filesystem root is omitted), and the skills canon through
 `OPENCODE_CONFIG_DIR`. `launchDirs` is empty. Promptobus owns that launch file; it is not a project
-`opencode.json`.
+config file.
 Proven OpenCode 2.0.20 reads MCP servers from `mcp.servers` in both `OPENCODE_CONFIG` and
 `OPENCODE_CONFIG_CONTENT`. A flat `mcp` map is the old V1 shape and is not the confirmed format.
 A positive `tool_timeout_sec` rounds to the nearest millisecond and is kept only when that count
