@@ -363,15 +363,21 @@ check(
   }),
 );
 
-const fractional = planFor({
-  mcp: { servers: { remote_probe: { url: 'https://example.invalid/mcp', tool_timeout_sec: 1.001 } } },
-});
-const fractionalWritten = JSON.parse(fractional.files.find((file) => file.path === fractional.mcpConfigPath).text);
-const fractionalMs = fractionalWritten.mcp.servers.remote_probe.timeout?.execution;
+let fractionalMs = null;
+let fractionalError = null;
+try {
+  const fractional = planFor({
+    mcp: { servers: { remote_probe: { url: 'https://example.invalid/mcp', tool_timeout_sec: 1.001 } } },
+  });
+  const fractionalWritten = JSON.parse(fractional.files.find((file) => file.path === fractional.mcpConfigPath).text);
+  fractionalMs = fractionalWritten.mcp.servers.remote_probe.timeout?.execution ?? null;
+} catch (error) {
+  fractionalError = error;
+}
 check(
   ': 1.001 seconds round-trip to 1001 milliseconds',
-  fractionalMs === 1001 && fractionalMs / 1000 === 1.001,
-  JSON.stringify(fractionalWritten.mcp.servers.remote_probe),
+  fractionalError === null && fractionalMs === 1001 && fractionalMs / 1000 === 1.001,
+  fractionalError instanceof Error ? fractionalError.message : String(fractionalMs),
 );
 let drifted = null;
 try {
