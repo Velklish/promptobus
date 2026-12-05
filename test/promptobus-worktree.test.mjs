@@ -1041,6 +1041,81 @@ for (const count of [1, 2, 3, 4]) {
           JSON.stringify(after) === JSON.stringify(native),
   );
 }
+
+const keyReplacement = { ...rule, key: 'replacement' };
+const replacementChange = { ...ensure, rule: keyReplacement };
+for (const removeFirst of [true, false]) {
+  const prior = '# user\n' + firstPair + '!keep.local\n';
+  writeFileSync(shared, prior);
+  const before = selection();
+  const order = removeFirst ? [remove, replacementChange] : [replacementChange, remove];
+  const replaced = await applyGitExclude(REPO, order);
+  const after = selection();
+  check(
+    'replacing a key preserves the pattern position with remove first ' + removeFirst,
+    replaced.status === 'changed' &&
+      replaced.rules.find((r) => r.rule.key === keyReplacement.key)?.after === 'owned' &&
+      !text().includes(marker(REPO)) &&
+      text().startsWith('# user\n# promptobus-exclude:v1 workspace ') &&
+      text().endsWith('\n*.local\n!keep.local\n') &&
+      before ===
+        JSON.stringify([
+          [0, '*.local'],
+          [1, '!keep.local'],
+        ]) &&
+      after === before,
+  );
+}
+
+const paddedRule = { ...rule, pattern: rule.pattern + '  ' };
+const paddedPair = marker(REPO) + '\n' + paddedRule.pattern + '\n';
+const paddedFile = paddedPair + '!keep.local\n';
+writeFileSync(shared, paddedFile);
+const paddedSelection = selection();
+const peerBefore = await inspectGitExclude(linked, [rule]);
+const addPeer = await applyGitExclude(linked, [ensure]);
+const peerSelection = selection();
+check(
+  'equivalent workspace spelling owns a separate pair before the original',
+  peerBefore.rules?.[0].before === 'absent' &&
+    addPeer.status === 'changed' &&
+    text() === marker(linked) + '\n' + rule.pattern + '\n' + paddedFile &&
+    paddedSelection ===
+      JSON.stringify([
+        [0, '*.local'],
+        [1, '!keep.local'],
+      ]) &&
+    peerSelection === paddedSelection,
+);
+const peerBytes = readFileSync(shared);
+check(
+  'ownership still requires the exact bytes of the workspace pattern',
+  (await inspectGitExclude(REPO, [paddedRule])).rules?.[0].before === 'owned' &&
+    (await inspectGitExclude(REPO, [rule])).code === 'conflict' &&
+    (await applyGitExclude(REPO, [remove])).code === 'conflict' &&
+    readFileSync(shared).equals(peerBytes),
+);
+for (const surrogate of ['\ud800', '\udfff']) {
+  writeFileSync(shared, '# user\n');
+  const bytes = readFileSync(shared);
+  const malformed = { ...rule, pattern: 'part' + surrogate + '.local' };
+  const inspected = await inspectGitExclude(REPO, [malformed]);
+  const applied = await applyGitExclude(REPO, [{ ...ensure, rule: malformed }]);
+  check(
+    'unpaired surrogate refuses inspection and apply without writing ' + surrogate.charCodeAt(0).toString(16),
+    inspected.code === 'conflict' && applied.code === 'conflict' && readFileSync(shared).equals(bytes),
+  );
+}
+for (const pattern of ['valid-\u{1f682}', 'valid-\ufffd']) {
+  writeFileSync(shared, '# user\n');
+  const applied = await applyGitExclude(REPO, [{ ...ensure, rule: { ...rule, pattern } }]);
+  check(
+    'UTF-8 rule round-trips ' + pattern,
+    applied.status === 'changed' &&
+      readFileSync(shared).equals(Buffer.from('# user\n' + marker(REPO) + '\n' + pattern + '\n')) &&
+      selected(pattern)[0] === 0,
+  );
+}
 writeFileSync(shared, both, 'latin1');
 
 const removed = await applyGitExclude(linked, [remove]);

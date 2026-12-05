@@ -152,7 +152,10 @@ function effectivePattern(pattern: string) {
 
 const activeLine = (pattern: string) => !pattern.startsWith('#') && !/^!? *$/.test(pattern);
 const validPattern = (pattern: string) =>
-  typeof pattern === 'string' && !/[\0\r\n]/.test(pattern) && activeLine(pattern) && !unfinishedEscape(pattern);
+  typeof pattern === 'string' &&
+  !/[\0\r\n\ud800-\udfff]/u.test(pattern) &&
+  activeLine(pattern) &&
+  !unfinishedEscape(pattern);
 
 function encode(rule: GitExcludeRule, { root, dev, ino }: Checkout) {
   if (
@@ -220,7 +223,7 @@ function state(entries: Entry[], { marker, pattern }: Encoded): GitExcludeRuleSt
   const peers = entries.filter((entry) => effectivePattern(entry.pattern) === effective);
   if (
     marker.startsWith(prefix + 'workspace ') &&
-    peers.some((entry) => entry.pattern === pattern && entry.marker?.startsWith(prefix + 'workspace '))
+    peers.some((entry) => entry.marker?.startsWith(prefix + 'workspace '))
   )
     return 'absent';
   return peers.length ? 'foreign' : 'absent';
@@ -239,7 +242,8 @@ function update(entries: Entry[], encoded: Encoded, action: GitExcludeChange['ac
     }
     entries.splice(index, 1);
   } else {
-    const peer = entries.findIndex((entry) => entry.marker && entry.pattern === pattern);
+    const effective = effectivePattern(pattern);
+    const peer = entries.findIndex((entry) => entry.marker && effectivePattern(entry.pattern) === effective);
     const tail = entries.at(-1);
     const unterminated = tail && !tail.raw.endsWith('\n');
     if (peer < 0 && unterminated && activeLine(tail.pattern))
@@ -263,6 +267,12 @@ function evaluate(target: Checkout, rules: readonly GitExcludeRule[], plan?: Pla
   if (!plan) return { status: 'inspected', code: 'ok', file: target.file, rules: results };
   const changes = plan(entries, results);
   const seen = new Set<string>();
+  const additions = new Set(
+    changes.flatMap(({ action }, i) =>
+      action === 'ensure' && results[i].before === 'absent' ? [effectivePattern(encoded[i].pattern)] : [],
+    ),
+  );
+  const removals: Encoded[] = [];
   let changed = false;
   for (const [i, { action, expected }] of changes.entries()) {
     const { before } = results[i];
@@ -276,9 +286,12 @@ function evaluate(target: Checkout, rules: readonly GitExcludeRule[], plan?: Pla
     } else if (action === 'remove' && expected === 'owned') {
       if (before !== 'owned') continue;
     } else conflict('Removal requires expected ownership and a valid action');
-    update(entries, item, action);
+    if (action === 'remove' && additions.has(effectivePattern(item.pattern))) removals.push(item);
+    else update(entries, item, action);
     changed = true;
   }
+  // The old pair anchors its replacement until all equivalent additions are in place.
+  for (const item of removals) update(entries, item, 'remove');
   for (const [i, result] of results.entries()) {
     result.after = state(entries, encoded[i]);
     const change = changes[i];
