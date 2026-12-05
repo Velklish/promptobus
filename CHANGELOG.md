@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- OpenCode launches on proven 2.0.20 write MCP servers under `mcp.servers` in both the owned launch file (`OPENCODE_CONFIG`) and the late layer (`OPENCODE_CONFIG_CONTENT`). A positive `tool_timeout_sec` becomes integer `timeout.execution` milliseconds. The compatibility check distinguishes that nested map from the old flat V1 map, and diagnoses a zero timeout, a nested timeout left on a flat entry, and a document whose version or shape is not one of those two.
+- OpenCode launches on proven 2.0.20 write MCP servers under `mcp.servers` in both the owned launch file (`OPENCODE_CONFIG`) and the late layer (`OPENCODE_CONFIG_CONTENT`). A positive `tool_timeout_sec` rounds to the nearest millisecond and is kept only when dividing that count by 1000 returns the original seconds. The launch warns when the selected binary's version is not proven 2.0.20 or cannot be read. The compatibility check distinguishes the nested map from the old flat V1 map, rejects a V1 oauth field such as `callbackPort` inside a V2 server, and diagnoses a zero timeout, a negative flat V1 field, a nested timeout left on a flat entry, and a document whose version or shape is not one of those two.
 
 ## [0.36.1] — 2026-12-05
 

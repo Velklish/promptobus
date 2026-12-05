@@ -1805,9 +1805,14 @@ lowercase spelling, plus an `external_directory` allow for the session directory
 `opencode.json`.
 Proven OpenCode 2.0.20 reads MCP servers from `mcp.servers` in both `OPENCODE_CONFIG` and
 `OPENCODE_CONFIG_CONTENT`. A flat `mcp` map is the old V1 shape and is not the confirmed format.
-A positive `tool_timeout_sec` becomes `timeout.execution` in milliseconds. Zero and any value that
-does not convert to a positive safe integer millisecond count are refused before a config is written.
+A positive `tool_timeout_sec` rounds to the nearest millisecond and is kept only when that count
+divided by 1000 is the original number. `1.001` becomes `1001`. Zero and a value that does not
+round-trip are refused before a config is written.
 A document whose version or shape is neither confirmed V2 nor flat V1 has undefined compatibility.
+The launch reads `--version` from the selected binary and warns when that version is not proven
+2.0.20 or cannot be read. The warning does not change the written `mcp.servers` form.
+A V2 oauth object uses encoded names such as `callback_port`. `callbackPort` is not that field.
+A negative timeout or `oauth.callbackPort` on a flat V1 server is diagnosed as unsupported.
 Remote entries retain caller-supplied `headers` and explicit `oauth: false`; omitting `oauth`
 keeps the native default. Header references such as `{env:TOKEN_NAME}` remain literal in
 the emitted config. Claude's `headersHelper` and Cursor's `${env:TOKEN_NAME}` headers likewise

@@ -221,6 +221,14 @@ const REMOTE_FIELDS = new Set([
   'protocol',
   'pool',
 ]);
+const OAUTH_FIELDS = new Set([
+  'client_id',
+  'client_secret',
+  'scope',
+  'callback_port',
+  'redirect_uri',
+  'auth_server_metadata_url',
+]);
 
 function serverDiagnosis(name: string, value: unknown) {
   if (!isRecord(value)) return `OpenCode MCP ${name} is not a server object`;
@@ -242,14 +250,34 @@ function serverDiagnosis(name: string, value: unknown) {
     if (!isRecord(value.headers) || Object.values(value.headers).some((item) => typeof item !== 'string'))
       return `OpenCode MCP ${name} headers are not a string map`;
   }
-  if (value.oauth !== undefined && value.oauth !== false && !isRecord(value.oauth))
-    return `OpenCode MCP ${name} oauth is neither false nor an oauth object`;
+  return oauthDiagnosis(name, value.oauth);
+}
+
+function oauthDiagnosis(name: string, oauth: unknown) {
+  if (oauth === undefined || oauth === false) return null;
+  if (!isRecord(oauth)) return `OpenCode MCP ${name} oauth is neither false nor an oauth object`;
+  for (const [key, field] of Object.entries(oauth)) {
+    if (!OAUTH_FIELDS.has(key))
+      return `OpenCode MCP ${name} oauth.${key} is not in the proven ${OPENCODE_PROVEN_VERSION} oauth object`;
+    if (key === 'callback_port') {
+      if (typeof field !== 'number' || !Number.isSafeInteger(field) || field < 1 || field > 65535)
+        return `OpenCode MCP ${name} oauth.callback_port must be an integer port`;
+    } else if (typeof field !== 'string') return `OpenCode MCP ${name} oauth.${key} must be a string`;
+  }
   return null;
 }
 
-function flatKind(value: unknown): 'v1' | 'nested-timeout' | 'other' {
+function negativeV1Field(value: Record<string, unknown>) {
+  if (typeof value.timeout === 'number' && value.timeout < 0) return 'timeout';
+  const oauth = value.oauth;
+  if (isRecord(oauth) && typeof oauth.callbackPort === 'number' && oauth.callbackPort < 0) return 'oauth.callbackPort';
+  return null;
+}
+
+function flatKind(value: unknown): 'v1' | 'nested-timeout' | 'negative' | 'other' {
   if (!isRecord(value)) return 'other';
   if (isRecord(value.timeout)) return 'nested-timeout';
+  if (negativeV1Field(value)) return 'negative';
   if (value.timeout !== undefined && !positiveMillis(value.timeout)) return 'other';
   if (value.type === 'local' && Array.isArray(value.command)) return 'v1';
   if (value.type === 'remote' && typeof value.url === 'string') return 'v1';
@@ -285,14 +313,22 @@ export function opencodeMcpCompatibility(
     return { kind: 'v2', version: OPENCODE_PROVEN_VERSION };
   }
   if (!('servers' in mcp) && extras.length > 0) {
-    const kinds = extras.map((key) => flatKind(mcp[key]));
-    if (kinds.every((kind) => kind === 'v1')) {
+    const kinds = extras.map((key) => ({ key, kind: flatKind(mcp[key]) }));
+    if (kinds.every((item) => item.kind === 'v1')) {
       return { kind: 'v1', diagnosis: 'OpenCode MCP uses the flat V1 map; proven 2.0.20 confirms mcp.servers' };
     }
-    if (kinds.every((kind) => kind === 'v1' || kind === 'nested-timeout')) {
+    if (kinds.every((item) => item.kind === 'v1' || item.kind === 'nested-timeout')) {
       return {
         kind: 'unsupported',
         diagnosis: 'OpenCode MCP flat entry uses timeout.execution, which proven 2.0.20 accepts only under mcp.servers',
+      };
+    }
+    const negative = kinds.find((item) => item.kind === 'negative');
+    if (negative && kinds.every((item) => item.kind === 'v1' || item.kind === 'negative')) {
+      const field = negativeV1Field(mcp[negative.key] as Record<string, unknown>);
+      return {
+        kind: 'unsupported',
+        diagnosis: `OpenCode MCP flat V1 ${field} is negative; proven ${OPENCODE_PROVEN_VERSION} does not confirm it`,
       };
     }
   }
@@ -418,13 +454,44 @@ export const PHRASES = {
 
 function executionTimeout(name: string, seconds: unknown): McpTimeout | undefined {
   if (seconds === undefined) return undefined;
-  const execution = typeof seconds === 'number' ? seconds * 1000 : Number.NaN;
-  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0 || !Number.isSafeInteger(execution)) {
+  const execution = typeof seconds === 'number' ? Math.round(seconds * 1000) : Number.NaN;
+  if (
+    typeof seconds !== 'number' ||
+    !Number.isFinite(seconds) ||
+    seconds <= 0 ||
+    !Number.isSafeInteger(execution) ||
+    execution <= 0 ||
+    execution / 1000 !== seconds
+  ) {
     throw new GateError(
       `OpenCode MCP ${name}: tool_timeout_sec must convert to a positive integer timeout.execution in milliseconds`,
     );
   }
   return { execution };
+}
+
+/** Version token from `opencode --version`. Unreadable output is `unknown`, not the proven release. */
+export function openCodeVersionLabel(stdout: string) {
+  const hit = String(stdout ?? '').match(/(\d+)\.(\d+)\.(\d+)/);
+  return hit ? `${hit[1]}.${hit[2]}.${hit[3]}` : 'unknown';
+}
+
+// The selected binary's version, not the proven default. A mismatch is a warning, and the launch still writes mcp.servers.
+export function diagnoseSelectedOpenCode(
+  bin: string,
+  config: unknown,
+  env: NodeJS.ProcessEnv = process.env,
+): OpenCodeMcpCompatibility {
+  let version = 'unknown';
+  try {
+    const answer = run(bin, ['--version'], { encoding: 'utf8', timeout: 2000, env });
+    if (!answer.error && answer.status === 0) version = openCodeVersionLabel(String(answer.stdout ?? ''));
+  } catch {
+    version = 'unknown';
+  }
+  const found = opencodeMcpCompatibility(config, version);
+  if (found.kind !== 'v2') warn(`opencode: ${found.diagnosis}`);
+  return found;
 }
 
 // Proven 2.0.20 reads servers from `mcp.servers` (`OPENCODE_CONFIG` and `OPENCODE_CONFIG_CONTENT`).
@@ -1147,11 +1214,12 @@ async function spawn(
 ): Promise<OpenCodeLaunchResult> {
   const plan = rawPlan as OpenCodePlan;
   const bin = opencodeBin(tool);
+  const runEnv = { ...(plan.env ?? env ?? {}) };
+  diagnoseSelectedOpenCode(bin, plan.mcpConfig, runEnv);
   const file = recordPath(home, task, address, ref);
   const dir = file ? path.dirname(file) : null;
   if (dir) mkdirSync(dir, { recursive: true });
   const log = file ? `${file}.holder.log` : null;
-  const runEnv = { ...(plan.env ?? env ?? {}) };
   const reviewLaunchId =
     role === REVIEWER && home && task && address && taskExists(home, task)
       ? participantOf(readTask(home, task), address)?.metadata.reviewLaunchId

@@ -7,7 +7,7 @@ import { check, skip } from './check.mjs';
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { chmodSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { fileURLToPath } from 'node:url';
@@ -31,6 +31,7 @@ const {
   SESSION_RECORD_VAR,
   OPENCODE_PROVEN_VERSION,
   opencodeMcpCompatibility,
+  diagnoseSelectedOpenCode,
   mcpDenyTools,
   activate,
   checkWake,
@@ -360,6 +361,102 @@ check(
     zero: zeroTimeout?.message,
     formats,
   }),
+);
+
+const fractional = planFor({
+  mcp: { servers: { remote_probe: { url: 'https://example.invalid/mcp', tool_timeout_sec: 1.001 } } },
+});
+const fractionalWritten = JSON.parse(fractional.files.find((file) => file.path === fractional.mcpConfigPath).text);
+const fractionalMs = fractionalWritten.mcp.servers.remote_probe.timeout?.execution;
+check(
+  ': 1.001 seconds round-trip to 1001 milliseconds',
+  fractionalMs === 1001 && fractionalMs / 1000 === 1.001,
+  JSON.stringify(fractionalWritten.mcp.servers.remote_probe),
+);
+let drifted = null;
+try {
+  planFor({ mcp: { servers: { slow: { url: 'https://example.invalid/mcp', tool_timeout_sec: 1.0004 } } } });
+} catch (error) {
+  drifted = error;
+}
+check(
+  ': a fractional timeout that does not round-trip is refused',
+  drifted instanceof Error && /tool_timeout_sec/.test(drifted.message),
+  drifted?.message ?? 'no refusal',
+);
+const negativeTimeout = opencodeMcpCompatibility({
+  mcp: { docs: { type: 'remote', url: 'https://docs.example/mcp', timeout: -1 } },
+});
+const negativePort = opencodeMcpCompatibility({
+  mcp: { docs: { type: 'remote', url: 'https://docs.example/mcp', oauth: { callbackPort: -1 } } },
+});
+check(
+  ': a negative flat V1 timeout is diagnosed',
+  negativeTimeout.kind === 'unsupported' && negativeTimeout.diagnosis.includes('flat V1 timeout is negative'),
+  JSON.stringify(negativeTimeout),
+);
+check(
+  ': a negative flat V1 oauth.callbackPort is diagnosed',
+  negativePort.kind === 'unsupported' && negativePort.diagnosis.includes('flat V1 oauth.callbackPort is negative'),
+  JSON.stringify(negativePort),
+);
+const camelOauth = {
+  type: 'remote',
+  url: 'https://docs.example/mcp',
+  oauth: { callbackPort: 19876 },
+};
+const camel = opencodeMcpCompatibility({ mcp: { servers: { docs: camelOauth } } });
+const encodedOauth = opencodeMcpCompatibility({
+  mcp: { servers: { docs: { type: 'remote', url: 'https://docs.example/mcp', oauth: { callback_port: 19876 } } } },
+});
+check(
+  ': V2 oauth.callbackPort is not the proven callback_port field',
+  camel.kind === 'unsupported' &&
+    camel.diagnosis.includes('oauth.callbackPort is not in the proven') &&
+    encodedOauth.kind === 'v2' &&
+    mcpErrors({ servers: { docs: camelOauth } }) !== '' &&
+    mcpErrors({
+      servers: { docs: { type: 'remote', url: 'https://docs.example/mcp', oauth: { callback_port: 19876 } } },
+    }) === '',
+  JSON.stringify({ camel, encodedOauth, schema: mcpErrors({ servers: { docs: camelOauth } }) }),
+);
+const versionBin = path.join(SB, 'version-opencode');
+writeFileSync(
+  versionBin,
+  '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "opencode v2.3.2"; exit 0; fi\necho "not-the-holder"\n',
+);
+chmodSync(versionBin, 0o755);
+const provenBin = path.join(SB, 'proven-opencode');
+writeFileSync(provenBin, '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "opencode v2.0.20"; exit 0; fi\nexit 1\n');
+chmodSync(provenBin, 0o755);
+const unreadBin = path.join(SB, 'unread-opencode');
+writeFileSync(unreadBin, '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "opencode build"; exit 0; fi\nexit 1\n');
+chmodSync(unreadBin, 0o755);
+const v2Doc = { mcp: { servers: { docs: { type: 'remote', url: 'https://docs.example/mcp', oauth: false } } } };
+const warnings = [];
+const originalWarn = console.warn;
+console.warn = (...args) => warnings.push(args.map(String).join(' '));
+let foreignLaunch;
+let provenLaunch;
+let unreadLaunch;
+try {
+  foreignLaunch = diagnoseSelectedOpenCode(versionBin, v2Doc, process.env);
+  provenLaunch = diagnoseSelectedOpenCode(provenBin, v2Doc, process.env);
+  unreadLaunch = diagnoseSelectedOpenCode(unreadBin, v2Doc, process.env);
+} finally {
+  console.warn = originalWarn;
+}
+check(
+  ': the selected binary version is diagnosed before launch',
+  foreignLaunch.kind === 'undefined' &&
+    foreignLaunch.diagnosis.includes('2.3.2') &&
+    warnings.some((line) => line.includes('2.3.2')) &&
+    provenLaunch.kind === 'v2' &&
+    warnings.length === 2 &&
+    !warnings.some((line) => line.includes('undefined for 2.0.20')) &&
+    unreadLaunch.kind === 'undefined' &&
+    unreadLaunch.diagnosis.includes('unknown'),
+  JSON.stringify({ foreignLaunch, provenLaunch, unreadLaunch, warnings }),
 );
 
 const mcpNames = ['promptobus', 'root_promptobus'];
@@ -710,7 +807,10 @@ check(
     driversDoc.includes('Version labels are telemetry; actual command, auth and holder failures still refuse.') &&
     driversDoc.includes('Proven OpenCode 2.0.20 reads MCP servers from `mcp.servers`') &&
     driversDoc.includes('A flat `mcp` map is the old V1 shape') &&
-    driversDoc.includes('has undefined compatibility'),
+    driversDoc.includes('has undefined compatibility') &&
+    driversDoc.includes('The launch reads `--version` from the selected binary') &&
+    driversDoc.includes('`1.001` becomes `1001`') &&
+    driversDoc.includes('`callbackPort` is not that field'),
   '05-drivers.md lacks the OPENCODE section',
 );
 check(
