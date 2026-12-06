@@ -1,0 +1,341 @@
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { GateError, STRICT_LAUNCH_POLICY_VERSION } from '../dist/index.js';
+import type {
+  HostHarnessSelection,
+  HostLaunchAttempt,
+  HostLaunchPreparation,
+  HostLaunchTarget,
+  HostParticipantContextPurpose,
+  HostParticipantContextTask,
+  PreparedHostParticipantContextSelection,
+  PromptobusHost,
+  StrictLaunchPolicy,
+} from '../dist/index.js';
+import type { LibDriver } from './driver-runtime.js';
+import { driverByHarness, liftDriver, REGISTRY, roleHarnessRefusal } from './drivers.js';
+import type { GuardInput } from './guard.js';
+import { normalizeContextDeclaration } from './participant-context.js';
+
+const PURPOSES: readonly HostParticipantContextPurpose[] = ['technical', 'user-facing', 'author-voice'];
+
+export type StrictHarnessChooser = (choices: readonly string[], context: { role: string }) => Promise<string | null>;
+
+export interface StrictHarnessResolution {
+  policy: StrictLaunchPolicy;
+  selection: Extract<HostHarnessSelection, { status: 'ready' }>;
+  harnesses: readonly string[];
+  eligible: readonly string[];
+}
+
+export interface StrictLaunchAdmission {
+  reuseLive?: false;
+  policy: StrictLaunchPolicy;
+  selection: Extract<HostHarnessSelection, { status: 'ready' }>;
+  harnesses: readonly string[];
+  eligible: readonly string[];
+  driver: LibDriver;
+  target: Extract<HostLaunchTarget, { kind: 'participant' }>;
+  attempt: HostLaunchAttempt;
+  preparation?: Extract<HostLaunchPreparation, { status: 'prepared' }>;
+}
+
+export interface StrictLiveReuseMarker {
+  reuseLive: true;
+}
+
+export type StrictLaunchContext = StrictLaunchAdmission | StrictLiveReuseMarker;
+
+export function strictPolicyOf(host: PromptobusHost): StrictLaunchPolicy | null {
+  const policy = host.strictLaunchPolicy;
+  if (policy === undefined) return null;
+  if (!policy || typeof policy !== 'object' || policy.version !== STRICT_LAUNCH_POLICY_VERSION) {
+    const version = (policy as { version?: unknown } | null | undefined)?.version;
+    throw new GateError(
+      `Unsupported strictLaunchPolicy version: ${String(version)} (expected ${STRICT_LAUNCH_POLICY_VERSION})`,
+    );
+  }
+  return policy;
+}
+
+export async function resolveStrictHarnesses(
+  host: PromptobusHost,
+  {
+    cwd,
+    role,
+    catalogRole,
+    allowedHarnesses,
+  }: { cwd: string; role: string; catalogRole: string; allowedHarnesses?: readonly string[] },
+): Promise<StrictHarnessResolution | null> {
+  const policy = strictPolicyOf(host);
+  if (!policy) return null;
+  const selection = await policy.resolveHarnesses({ kind: 'participant', cwd });
+  if (!selection || typeof selection !== 'object') {
+    throw new GateError('Invalid host harness selection response');
+  }
+  if (selection.status === 'refused') {
+    throw new GateError(`Launch refused (${selection.code}): ${selection.detail}`);
+  }
+  if (selection.status !== 'ready' || !Array.isArray(selection.harnesses)) {
+    throw new GateError('Invalid host harness selection response');
+  }
+  for (const harness of selection.harnesses) {
+    if (typeof harness !== 'string' || !Object.hasOwn(REGISTRY.drivers, harness)) {
+      throw new GateError(
+        `Launch refused (unknown-harness): unknown harness "${String(harness)}" in ${selection.sourcePath}`,
+      );
+    }
+  }
+  const harnesses = [...selection.harnesses];
+  const eligible = harnesses.filter((harness) => {
+    if (allowedHarnesses && !allowedHarnesses.includes(harness)) return false;
+    if (allowedHarnesses) return true;
+    return roleHarnessRefusal(driverByHarness(harness), catalogRole) === null;
+  });
+  if (!eligible.length && allowedHarnesses) {
+    // Keep role compatibility check explicit for custom-constrained roles such as lead.
+    void role;
+  }
+  return { policy, selection, harnesses, eligible };
+}
+
+export function strictRoutingHost(host: PromptobusHost, harnesses: readonly string[]): PromptobusHost {
+  const proxy: PromptobusHost = Object.create(host);
+  proxy.declaredTools = () => [...harnesses];
+  return proxy;
+}
+
+export function validateStrictExplicitHarness(
+  resolved: StrictHarnessResolution,
+  explicitHarness: string,
+  { role, catalogRole, allowedHarnesses }: { role: string; catalogRole: string; allowedHarnesses?: readonly string[] },
+): void {
+  const driver = liftDriver(explicitHarness);
+  if (allowedHarnesses && !allowedHarnesses.includes(driver.id)) {
+    throw new GateError(`--harness ${driver.id}: not supported for ${role}`);
+  }
+  if (!resolved.harnesses.includes(driver.id)) {
+    throw new GateError(
+      `--harness ${driver.id}: harness is not enabled in ${resolved.selection.sourcePath} ` +
+        `(${resolved.selection.source}: ${resolved.harnesses.join(', ') || 'none'})`,
+    );
+  }
+  if (!resolved.eligible.includes(driver.id)) {
+    const refusal = roleHarnessRefusal(driver, catalogRole);
+    throw new GateError(refusal ?? `--harness ${driver.id}: not eligible for ${role}`);
+  }
+}
+
+export async function chooseStrictHarness(
+  resolved: StrictHarnessResolution,
+  {
+    role,
+    explicitHarness,
+    routedHarness,
+    chooseHarness,
+    dryRun,
+  }: {
+    role: string;
+    explicitHarness?: string | null;
+    routedHarness?: string | null;
+    chooseHarness?: StrictHarnessChooser;
+    dryRun?: boolean;
+  },
+): Promise<string> {
+  if (routedHarness) {
+    if (!resolved.harnesses.includes(routedHarness) || !resolved.eligible.includes(routedHarness)) {
+      throw new GateError(
+        `Routing strategy selected "${routedHarness}", which is not eligible for ${role} (${resolved.eligible.join(', ') || 'none'})`,
+      );
+    }
+    if (explicitHarness && routedHarness !== explicitHarness) {
+      throw new GateError(
+        `Routing strategy selected "${routedHarness}", which conflicts with --harness ${explicitHarness}`,
+      );
+    }
+    return routedHarness;
+  }
+  if (explicitHarness) return explicitHarness;
+  if (resolved.eligible.length === 0) {
+    if (resolved.harnesses.length === 0) {
+      throw new GateError(
+        `Cannot launch ${role}: no harnesses are enabled in ${resolved.selection.sourcePath} ` +
+          `(${resolved.selection.source}, tools: [])`,
+      );
+    }
+    throw new GateError(
+      `Cannot launch ${role}: enabled harnesses (${resolved.harnesses.join(', ')}) do not support ${role}`,
+    );
+  }
+  if (resolved.eligible.length === 1) return resolved.eligible[0]!;
+  if (!dryRun && typeof chooseHarness === 'function') {
+    const picked = await chooseHarness(resolved.eligible, { role });
+    if (!picked || !resolved.eligible.includes(picked)) {
+      throw new GateError(`Harness selection required for ${role}: expected one of ${resolved.eligible.join(', ')}`);
+    }
+    return picked;
+  }
+  throw new GateError(
+    `Multiple harnesses are eligible for ${role} (${resolved.eligible.join(', ')}); ` +
+      'pass --harness <id> or configure a routing --strategy',
+  );
+}
+
+export function resolveStrictContextTask(
+  host: PromptobusHost,
+  {
+    taskId,
+    options = {},
+    participant = null,
+  }: {
+    taskId: string;
+    options?: { dryRun?: boolean; contextDeclaration?: unknown; contextPurpose?: string };
+    participant?: { metadata?: Record<string, unknown> | null } | null;
+  },
+): HostParticipantContextTask {
+  const prior = participant?.metadata?.participantContext as PreparedHostParticipantContextSelection | undefined;
+  let context = prior?.task.context;
+  if (options.contextDeclaration !== undefined) {
+    try {
+      context = normalizeContextDeclaration(options.contextDeclaration);
+    } catch (error) {
+      throw new GateError((error as Error).message);
+    }
+  }
+  const purpose = options.contextPurpose ?? prior?.task.purpose;
+  const requested =
+    purpose !== undefined ||
+    context !== undefined ||
+    prior ||
+    typeof host.selectParticipantContext === 'function' ||
+    (options.dryRun && typeof host.planParticipantContext === 'function');
+  if (!requested) {
+    return { id: taskId, purpose: 'technical' };
+  }
+  if (!PURPOSES.includes(purpose as HostParticipantContextPurpose)) {
+    throw new GateError('Selected native context requires explicit --context-purpose or a recorded purpose');
+  }
+  if (participant && !prior) {
+    throw new GateError(
+      'A legacy participant needs a new preparation and session before selected context can be delivered',
+    );
+  }
+  const task: HostParticipantContextTask = {
+    id: taskId,
+    purpose: purpose as HostParticipantContextPurpose,
+    ...(context === undefined ? {} : { context }),
+  };
+  if (prior && !isDeepStrictEqual(prior.task, task)) {
+    throw new GateError('Native participant context changed; prepare a new participant and session');
+  }
+  return task;
+}
+
+export async function authorizeStrictPreflight(
+  resolved: StrictHarnessResolution,
+  {
+    cwd,
+    driver,
+    role,
+    task,
+    mode,
+    participant,
+  }: {
+    cwd: string;
+    driver: LibDriver;
+    role: string;
+    task: HostParticipantContextTask;
+    mode: 'new' | 'resume' | 'replace';
+    participant?: string;
+  },
+): Promise<StrictLaunchAdmission> {
+  if ((mode === 'resume' || mode === 'replace') && !participant) {
+    throw new GateError(`Strict launch ${mode} requires participant address`);
+  }
+  const target: Extract<HostLaunchTarget, { kind: 'participant' }> = {
+    kind: 'participant',
+    cwd,
+    harness: driver.id,
+    role,
+    task,
+    mode,
+    ...(participant ? { participant } : {}),
+  };
+  const attempt: HostLaunchAttempt = {
+    attemptId: randomUUID(),
+    selectionRevision: resolved.selection.revision,
+    requestedCwd: cwd,
+  };
+  const decision = await resolved.policy.authorizeLaunch({ phase: 'preflight', target, attempt });
+  if (!decision || decision.status !== 'allowed') {
+    const code = decision?.status === 'refused' ? decision.code : 'policy-conflict';
+    const detail = decision?.status === 'refused' ? decision.detail : 'Invalid host launch decision';
+    throw new GateError(`Launch refused (${code}): ${detail}`);
+  }
+  if (mode === 'resume' && !resolved.harnesses.includes(driver.id)) {
+    throw new GateError(
+      `Launch refused (harness-disabled): recorded harness "${driver.id}" is not enabled in ${resolved.selection.sourcePath}`,
+    );
+  }
+  return {
+    policy: resolved.policy,
+    selection: resolved.selection,
+    harnesses: resolved.harnesses,
+    eligible: resolved.eligible,
+    driver,
+    target,
+    attempt,
+  };
+}
+
+export async function prepareStrictLaunch(
+  strictLaunch: StrictLaunchContext | null | undefined,
+  actualCheckout: string,
+): Promise<Extract<HostLaunchPreparation, { status: 'prepared' }> | null> {
+  if (!strictLaunch || strictLaunch.reuseLive) return null;
+  const target: Extract<HostLaunchTarget, { kind: 'participant' }> = {
+    ...strictLaunch.target,
+    cwd: actualCheckout,
+  };
+  const preparation = await strictLaunch.policy.prepareLaunch({
+    target,
+    attempt: strictLaunch.attempt,
+  });
+  if (!preparation || preparation.status !== 'prepared') {
+    const code = preparation?.status === 'refused' ? preparation.code : 'policy-conflict';
+    const detail = preparation?.status === 'refused' ? preparation.detail : 'Invalid host launch preparation';
+    throw new GateError(`Launch preparation refused (${code}): ${detail}`);
+  }
+  if (
+    preparation.attemptId !== strictLaunch.attempt.attemptId ||
+    preparation.selectionRevision !== strictLaunch.attempt.selectionRevision
+  ) {
+    throw new GateError('Launch refused (selection-changed): preparation receipt does not match launch attempt');
+  }
+  strictLaunch.preparation = preparation;
+  return preparation;
+}
+
+export function interactiveHarnessChooser(
+  input: GuardInput | NodeJS.ReadableStream | undefined,
+  dryRun?: boolean,
+): StrictHarnessChooser | undefined {
+  if (dryRun || !(input as { isTTY?: boolean } | undefined)?.isTTY) return undefined;
+  if (input === process.stdin && !process.stdout.isTTY && !process.stderr.isTTY) return undefined;
+  return async (choices, { role }) => {
+    const { createInterface } = await import('node:readline/promises');
+    const rl = createInterface({
+      input: (input ?? process.stdin) as NodeJS.ReadableStream,
+      output: process.stderr,
+    });
+    try {
+      const answer = await rl.question(
+        `Multiple harnesses are eligible for ${role} (${choices.join(', ')}). Enter harness: `,
+      );
+      const trimmed = String(answer ?? '').trim();
+      return trimmed || null;
+    } finally {
+      rl.close();
+    }
+  };
+}

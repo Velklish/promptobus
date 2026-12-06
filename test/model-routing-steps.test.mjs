@@ -7,7 +7,9 @@ import { fileURLToPath } from 'node:url';
 import Ajv2020 from 'ajv/dist/2020.js';
 
 import { hostOf } from '../lib/host.js';
+import { STRICT_LAUNCH_POLICY_VERSION } from '../dist/host-index.js';
 import { models, routeLift, routingLine } from '../lib/models.js';
+import { planSpawn } from '../lib/spawn.js';
 import { calibrate } from '../lib/model-routing/calibrate.js';
 import { telemetryRecords } from '../lib/model-routing/telemetry.js';
 import { adapterMap, answeringStub } from './routing-stubs.mjs';
@@ -411,4 +413,177 @@ test("an unrated --model on a declared step is held to that step's own lists", a
     (e) => e.code === 'candidates-empty' && /deny\.byRole\.security\.harnesses/.test(e.message),
   );
   assert.equal(await lift('worker'), null, 'the step block binds that step alone');
+});
+
+test('strict launch policy uses one resolveHarnesses snapshot for strategy, unrated lift, and --harness narrowing', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const os = await import('node:os');
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'promptobus-routing-strict-'));
+  try {
+    const wsDir = path.join(dir, 'ws');
+    const repoDir = path.join(wsDir, 'repos', 'demo');
+    mkdirSync(repoDir, { recursive: true });
+    execFileSync('git', ['-C', repoDir, 'init', '-b', 'main'], { stdio: 'ignore' });
+    writeFileSync(path.join(repoDir, 'README.md'), 'hi\n');
+    execFileSync('git', ['-C', repoDir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'add', '.'], {
+      stdio: 'ignore',
+    });
+    execFileSync('git', ['-C', repoDir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'init'], {
+      stdio: 'ignore',
+    });
+    const briefFile = path.join(dir, 'brief.md');
+    writeFileSync(briefFile, 'strict routing test\n');
+    writeHostConfig(wsDir, { tools: ['claude'] });
+    const baseHost = hostOf(wsDir);
+    const mixedCatalog = path.join(dir, 'mixed-catalog.json');
+    writeFileSync(
+      mixedCatalog,
+      JSON.stringify({
+        schemaVersion: 2,
+        updated: '2026-09-26',
+        tuples: [
+          {
+            id: 'claude-w',
+            harness: 'claude',
+            model: 'claude-sonnet',
+            effort: null,
+            roles: ['worker'],
+            ratings: { quality: 9, speed: 9, quotaCost: 1 },
+            billing: 'subscription',
+            priority: 1,
+          },
+          {
+            id: 'codex-w',
+            harness: 'codex',
+            model: 'gpt-5',
+            effort: 'medium',
+            roles: ['worker'],
+            ratings: { quality: 8, speed: 8, quotaCost: 2 },
+            billing: 'subscription',
+            priority: 2,
+          },
+        ],
+      }),
+    );
+    const probed = [];
+    const multiAdapter = (harness) => {
+      probed.push(harness);
+      return answeringStub({
+        state: 'available',
+        reason: null,
+        message: 'available',
+        checkedAt: timestamp,
+        source: 'probe',
+        resetAt: null,
+        models: [{ model: harness === 'codex' ? 'gpt-5' : 'claude-sonnet' }],
+        windows: [],
+      })(harness);
+    };
+    const overlayPath = path.join(dir, 'overlay.json');
+    const cachePath = path.join(dir, 'cache.json');
+    writeFileSync(overlayPath, JSON.stringify({ schemaVersion: 2, catalog: mixedCatalog }));
+
+    let resolveCalls = 0;
+    let selectorCalls = 0;
+    let selectionHarnesses = ['codex'];
+    const strictHost = {
+      ...baseHost,
+      declaredTools: () => {
+        throw new Error('strict mode must not read declaredTools for routing or liftHarness');
+      },
+      routingPaths: () => ({
+        cacheFile: cachePath,
+        overlays: [{ id: 'workspace', path: overlayPath, writable: true }],
+      }),
+      selectParticipantContext: () => {
+        selectorCalls++;
+        return { rules: [], skills: [], resources: [] };
+      },
+      strictLaunchPolicy: {
+        version: STRICT_LAUNCH_POLICY_VERSION,
+        resolveHarnesses: async () => {
+          resolveCalls++;
+          return {
+            status: 'ready',
+            harnesses: selectionHarnesses,
+            source: 'declared',
+            sourcePath: path.join(wsDir, 'promptobus.json'),
+            revision: `rev-${resolveCalls}`,
+          };
+        },
+        authorizeLaunch: async () => ({ status: 'allowed' }),
+        prepareLaunch: async () => {
+          throw new Error('dryRun must not call prepareLaunch');
+        },
+      },
+    };
+
+    // Single codex in resolveHarnesses: strategy uses the single snapshot and never touches claude.
+    const singlePlan = await planSpawn(strictHost, {
+      repo: 'repos/demo',
+      brief: briefFile,
+      strategy: 'balanced',
+      contextPurpose: 'technical',
+      adapterFor: multiAdapter,
+    });
+    assert.equal(resolveCalls, 1);
+    assert.equal(singlePlan.driver.id, 'codex');
+    assert.ok(!probed.includes('claude'), `claude must not be probed when only codex is enabled: ${probed}`);
+
+    // Unrated --model with single enabled codex and no --harness uses codex, never falling back to claude.
+    resolveCalls = 0;
+    probed.length = 0;
+    const unratedPlan = await planSpawn(strictHost, {
+      repo: 'repos/demo',
+      brief: briefFile,
+      strategy: 'balanced',
+      model: 'custom-unrated-model',
+      contextPurpose: 'technical',
+      adapterFor: multiAdapter,
+    });
+    assert.equal(resolveCalls, 1);
+    assert.equal(unratedPlan.driver.id, 'codex');
+    assert.ok(!probed.includes('claude'));
+
+    // Explicit --harness narrows strategy candidates when multiple harnesses are enabled.
+    selectionHarnesses = ['claude', 'codex'];
+    resolveCalls = 0;
+    const narrowedPlan = await planSpawn(strictHost, {
+      repo: 'repos/demo',
+      brief: briefFile,
+      strategy: 'balanced',
+      harness: 'codex',
+      contextPurpose: 'technical',
+      adapterFor: multiAdapter,
+    });
+    assert.equal(resolveCalls, 1);
+    assert.equal(narrowedPlan.driver.id, 'codex');
+
+    // Incompatible strategy result (no rated tuple survives policy for enabled harness) refuses before selector.
+    writeFileSync(
+      overlayPath,
+      JSON.stringify({
+        schemaVersion: 2,
+        catalog: mixedCatalog,
+        deny: { byRole: { worker: { harnesses: ['codex'] } } },
+      }),
+    );
+    selectionHarnesses = ['codex'];
+    selectorCalls = 0;
+    await assert.rejects(
+      () =>
+        planSpawn(strictHost, {
+          repo: 'repos/demo',
+          brief: briefFile,
+          strategy: 'balanced',
+          contextPurpose: 'technical',
+          adapterFor: multiAdapter,
+        }),
+      /candidates-empty|denied-by-policy/,
+    );
+    assert.equal(selectorCalls, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

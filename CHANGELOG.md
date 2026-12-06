@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Export `STRICT_LAUNCH_POLICY_VERSION` (`1`) and the `StrictLaunchPolicy` types (`HostHarnessSelection`, `HostLaunchTarget`, `HostLaunchDecision`, `HostLaunchAttempt`, `HostLaunchPreparation`) from `promptobus/host` (`src/host.ts` / `src/host-index.ts`) and `src/index.ts`, and add optional `strictLaunchPolicy` on `PromptobusHost` to enforce single-snapshot harness resolution, preflight launch authorization, and `prepareLaunch` attempt forwarding before `selectParticipantContext` and any writes while preserving standalone hosts without `strictLaunchPolicy`.
 - Declare role support (`workerLift`, `reviewerLift`, `teamleadLift`, `reporterLift`, `approverLift`), `launchReservation` / `reservesLaunchId`, read-only/MCP capability checks (`roleCapabilityRefusal`, `requireRoleCapabilities`, `eligibleDriversForRole`), and optional role preparation/validation hooks on `Driver` (`src/driver.ts`).
 - Let a Host report required preparation and unresolved refs during a launch preview on a cold cache.
 

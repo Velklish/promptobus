@@ -252,3 +252,5 @@ coverage/
 /lib/observed-session.d.ts
 /lib/opencode-observation.js
 /lib/opencode-observation.d.ts
+/lib/strict-launch.js
+/lib/strict-launch.d.ts

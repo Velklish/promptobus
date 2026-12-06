@@ -57,6 +57,89 @@ export interface HostServers {
 }
 
 export const PARTICIPANT_MCP_POLICY_VERSION = 1;
+export const STRICT_LAUNCH_POLICY_VERSION: 1 = 1;
+
+export type HostHarnessSelection =
+  | {
+      status: 'ready';
+      harnesses: readonly string[];
+      source: 'declared' | 'verified-legacy';
+      sourcePath: string;
+      revision: string;
+    }
+  | {
+      status: 'refused';
+      code: 'selection-required' | 'invalid-declaration' | 'missing-tools' | 'unknown-harness' | 'scope-conflict';
+      detail: string;
+    };
+
+export type HostLaunchTarget =
+  | {
+      kind: 'participant';
+      cwd: string;
+      harness: string;
+      role: string;
+      task: HostParticipantContextTask;
+      mode: 'new' | 'resume' | 'replace';
+      participant?: string;
+    }
+  | { kind: 'owner'; cwd: string; harness: string; profileId: string };
+
+export type HostLaunchDecision =
+  | { status: 'allowed' }
+  | {
+      status: 'refused';
+      code:
+        | 'harness-disabled'
+        | 'role-unsupported'
+        | 'selection-changed'
+        | 'checkout-mismatch'
+        | 'context-mismatch'
+        | 'resource-unavailable'
+        | 'trust-required'
+        | 'policy-conflict';
+      detail: string;
+    };
+
+export type HostLaunchAttempt = Readonly<{
+  attemptId: string;
+  selectionRevision: string;
+  requestedCwd: string;
+}>;
+
+export type HostLaunchPreparation =
+  | {
+      status: 'prepared';
+      checkout: string;
+      attemptId: string;
+      selectionRevision: string;
+      contextRevision: string;
+      receiptId: string;
+      managedPaths: readonly string[];
+      blockedOptional?: readonly { resource: string; code: string; detail: string }[];
+    }
+  | Extract<HostLaunchDecision, { status: 'refused' }>;
+
+export interface StrictLaunchPolicy {
+  readonly version: 1;
+  resolveHarnesses(input: Pick<HostLaunchTarget, 'kind' | 'cwd'>): Promise<HostHarnessSelection>;
+  authorizeLaunch(
+    input:
+      | { phase: 'preflight'; target: HostLaunchTarget; attempt: HostLaunchAttempt }
+      | {
+          phase: 'final';
+          target: Extract<HostLaunchTarget, { kind: 'participant' }>;
+          attempt: HostLaunchAttempt;
+          preparation: Extract<HostLaunchPreparation, { status: 'prepared' }>;
+        }
+      | { phase: 'final'; target: Extract<HostLaunchTarget, { kind: 'owner' }> },
+  ): Promise<HostLaunchDecision>;
+  prepareLaunch(input: {
+    target: Extract<HostLaunchTarget, { kind: 'participant' }>;
+    attempt: HostLaunchAttempt;
+  }): Promise<HostLaunchPreparation>;
+}
+
 export interface HostMcpAudience {
   audience: typeof WORKER | 'control';
 }
@@ -169,6 +252,7 @@ export interface PromptobusHost {
   readonly commandName: string;
   readonly version: string;
   readonly locale: string;
+  readonly strictLaunchPolicy?: StrictLaunchPolicy;
 
   workspaceRoot(): string;
   promptobusHome(): string;

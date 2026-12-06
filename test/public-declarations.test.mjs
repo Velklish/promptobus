@@ -92,3 +92,74 @@ void [read, omitted, version, numeric, boolean];
 `,
   );
 });
+
+test('public host contract exports STRICT_LAUNCH_POLICY_VERSION and strict policy types', (t) => {
+  compileConsumer(
+    t,
+    `
+import { STRICT_LAUNCH_POLICY_VERSION } from 'promptobus/host';
+import type {
+  HostHarnessSelection,
+  HostLaunchAttempt,
+  HostLaunchDecision,
+  HostLaunchPreparation,
+  HostLaunchTarget,
+  PromptobusHost,
+  StrictLaunchPolicy,
+} from 'promptobus/host';
+
+const policyVersion: 1 = STRICT_LAUNCH_POLICY_VERSION;
+const readySelection: HostHarnessSelection = {
+  status: 'ready',
+  harnesses: ['codex'],
+  source: 'declared',
+  sourcePath: '/ws/promptobus.json',
+  revision: 'rev-1',
+};
+const emptySelection: HostHarnessSelection = {
+  status: 'ready',
+  harnesses: [],
+  source: 'verified-legacy',
+  sourcePath: '/ws/promptobus.json',
+  revision: 'rev-2',
+};
+const refusedSelection: HostHarnessSelection = {
+  status: 'refused',
+  code: 'invalid-declaration',
+  detail: 'missing tools',
+};
+const target: HostLaunchTarget = {
+  kind: 'participant',
+  cwd: '/ws/repo',
+  harness: 'codex',
+  role: 'worker',
+  task: { id: 't1', purpose: 'technical' },
+  mode: 'new',
+};
+const attempt: HostLaunchAttempt = {
+  attemptId: 'att-1',
+  selectionRevision: 'rev-1',
+  requestedCwd: '/ws/repo',
+};
+const decision: HostLaunchDecision = { status: 'allowed' };
+const prepared: HostLaunchPreparation = {
+  status: 'prepared',
+  checkout: '/ws/repo/.claude/worktrees/w1',
+  attemptId: 'att-1',
+  selectionRevision: 'rev-1',
+  contextRevision: 'ctx-1',
+  receiptId: 'rcpt-1',
+  managedPaths: ['/ws/repo/.claude/worktrees/w1/AGENTS.md'],
+};
+const policy: StrictLaunchPolicy = {
+  version: STRICT_LAUNCH_POLICY_VERSION,
+  resolveHarnesses: async () => readySelection,
+  authorizeLaunch: async () => decision,
+  prepareLaunch: async () => prepared,
+};
+declare const host: PromptobusHost;
+const optionalPolicy: StrictLaunchPolicy | undefined = host.strictLaunchPolicy;
+void [policyVersion, emptySelection, refusedSelection, target, attempt, policy, optionalPolicy];
+`,
+  );
+});

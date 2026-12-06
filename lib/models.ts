@@ -30,6 +30,7 @@ import type { CatalogTuple } from './model-routing/catalog.js';
 import type { SnapshotDocument, SnapshotEntry } from './model-routing/cache.js';
 import type { PromptobusHost, TaskV1, RoleRegistry } from '../dist/index.js';
 import type { LibDriver } from './driver-runtime.js';
+import type { StrictHarnessChooser } from './strict-launch.js';
 
 type MergedCatalog = ReturnType<typeof loadCatalog>;
 type Constraints = { harness?: string | null; model?: string | null; effort?: string | null; allowPayg?: boolean };
@@ -52,6 +53,8 @@ interface RoutingOptions extends Constraints {
   now?: number;
   permitEmptyCandidates?: boolean;
   liftUnrated?: boolean;
+  chooseHarness?: StrictHarnessChooser;
+  onUnratedHarness?: (harness: string) => void;
 }
 type RoutingContext = NonNullable<Awaited<ReturnType<typeof routingContext>>>;
 interface LiftOptions extends RoutingOptions {
@@ -174,6 +177,8 @@ async function unratedLift(
     adapterFor,
     refresh,
     dryRun,
+    chooseHarness,
+    onUnratedHarness,
   }: {
     catalogRole: string;
     step: string;
@@ -181,6 +186,8 @@ async function unratedLift(
     adapterFor: NonNullable<RoutingOptions['adapterFor']>;
     refresh: boolean;
     dryRun: boolean;
+    chooseHarness?: StrictHarnessChooser;
+    onUnratedHarness?: (harness: string) => void;
   },
 ) {
   const { harness, model, effort } = constraints;
@@ -189,7 +196,33 @@ async function unratedLift(
     const refusal = roleHarnessRefusal(driverByHarness(harness), catalogRole);
     if (refusal) throw new PromptobusError('harness-refused', refusal);
   }
-  const lifted = harness ?? liftDriver().id;
+  let lifted: string;
+  if (host.strictLaunchPolicy && !harness) {
+    if (!eligible.length) {
+      throw new PromptobusError(
+        'candidates-empty',
+        `--model ${model}: no harness in ${host.toolsManifestRel()} can lift ${step}`,
+      );
+    }
+    if (eligible.length > 1) {
+      if (!dryRun && typeof chooseHarness === 'function') {
+        const picked = await chooseHarness(eligible, { role: step });
+        if (!picked || !eligible.includes(picked)) {
+          throw new GateError(`Harness selection required for ${step}: expected one of ${eligible.join(', ')}`);
+        }
+        lifted = picked;
+        onUnratedHarness?.(picked);
+      } else {
+        throw new GateError(
+          `--model ${model}: no tuple rates it, and multiple harnesses are eligible for ${step} (${eligible.join(', ')}); pass --harness <id>`,
+        );
+      }
+    } else {
+      lifted = eligible[0]!;
+    }
+  } else {
+    lifted = harness ?? liftDriver().id;
+  }
   const aliased = liftDriver(lifted).options?.modelAliases?.[model];
   const models = [model, ...(Array.isArray(aliased) && aliased.length === 1 ? aliased : [])];
   const rules = rulesForRole(policy.policy, catalogRole, step);
@@ -314,6 +347,8 @@ export async function routingContext(
     now = Date.now(),
     permitEmptyCandidates = false,
     liftUnrated = false,
+    chooseHarness,
+    onUnratedHarness,
   }: RoutingOptions = {},
 ) {
   const host = hostOf(rootOrHost);
@@ -352,6 +387,8 @@ export async function routingContext(
       adapterFor,
       refresh,
       dryRun,
+      chooseHarness,
+      onUnratedHarness,
     });
   }
   checkConstraints(policy, declared, constraints);
@@ -552,6 +589,8 @@ export async function routeLift(
     catalogFile = CATALOG_FILE,
     adapterFor = adapterOf,
     now = Date.now(),
+    chooseHarness,
+    onUnratedHarness,
   }: LiftOptions = {},
 ) {
   const host = hostOf(rootOrHost);
@@ -574,6 +613,8 @@ export async function routeLift(
     now,
     liftUnrated: true,
     recheckTimedExhaustion: true,
+    chooseHarness,
+    onUnratedHarness,
   });
   return decideLift(ctx, { taskMeta, address });
 }

@@ -1,8 +1,20 @@
 // `./host` entry point: contract and standalone implementation in one import.
-export { HOST_KIND, HostResolveError, homeOfRoot, isPromptobusHost, PARTICIPANT_MCP_POLICY_VERSION } from './host.js';
+export {
+  HOST_KIND,
+  HostResolveError,
+  homeOfRoot,
+  isPromptobusHost,
+  PARTICIPANT_MCP_POLICY_VERSION,
+  STRICT_LAUNCH_POLICY_VERSION,
+} from './host.js';
 export type {
   HostClone,
   HostFreshness,
+  HostHarnessSelection,
+  HostLaunchAttempt,
+  HostLaunchDecision,
+  HostLaunchPreparation,
+  HostLaunchTarget,
   HostModuleNote,
   HostRepo,
   HostRepoCandidate,
@@ -16,6 +28,7 @@ export type {
   HostServers,
   HostToolBin,
   PromptobusHost,
+  StrictLaunchPolicy,
   HostParticipantContextPurpose,
   HostParticipantContextTask,
   HostParticipantContextRequest,

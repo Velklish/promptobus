@@ -217,10 +217,15 @@ export * from './supervisor.js';
 
 // Host contract and standalone implementation. A separate `./host` entry
 // point is the same set: a consumer that only needs a host does not pull the store.
-export { HOST_KIND, HostResolveError, homeOfRoot, isPromptobusHost } from './host.js';
+export { HOST_KIND, HostResolveError, homeOfRoot, isPromptobusHost, STRICT_LAUNCH_POLICY_VERSION } from './host.js';
 export type {
   HostClone,
   HostFreshness,
+  HostHarnessSelection,
+  HostLaunchAttempt,
+  HostLaunchDecision,
+  HostLaunchPreparation,
+  HostLaunchTarget,
   HostModuleNote,
   HostRepo,
   HostRepoCandidate,
@@ -234,6 +239,7 @@ export type {
   HostServers,
   HostToolBin,
   PromptobusHost,
+  StrictLaunchPolicy,
   HostParticipantContextPurpose,
   HostParticipantContextTask,
   HostParticipantContextRequest,

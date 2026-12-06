@@ -111,6 +111,7 @@ import { EDITS_TREE, READS_DIFF, WRITES_MAIN_TREE } from '../dist/registry.js';
 import {
   driverOf,
   driverReservesLaunchId,
+  liftDriver,
   REGISTRY,
   reviewMcpLaunchRefusal,
   reviewMcpReuseRefusal,
@@ -126,6 +127,16 @@ import {
   nativeContextPrompt,
   prepareNativeContext,
 } from './native-participant-context.js';
+import {
+  authorizeStrictPreflight,
+  chooseStrictHarness,
+  prepareStrictLaunch,
+  resolveStrictContextTask,
+  resolveStrictHarnesses,
+  strictRoutingHost,
+  validateStrictExplicitHarness,
+} from './strict-launch.js';
+import type { StrictHarnessChooser, StrictLaunchAdmission, StrictLaunchContext } from './strict-launch.js';
 
 import type {
   DeclaredStep,
@@ -183,6 +194,7 @@ export interface ReviewOptions {
   awaitOptions?: LibSpawnContext['awaitOptions'];
   contextPurpose?: string;
   contextDeclaration?: unknown;
+  chooseHarness?: StrictHarnessChooser;
 }
 interface ReviewPlanningOptions extends ReviewOptions {
   routing?: RoutingContext;
@@ -190,6 +202,7 @@ interface ReviewPlanningOptions extends ReviewOptions {
   instructionsReuse?: boolean;
   taskIdentity?: TaskIdentity | null;
   preparedContext?: NativeSelection;
+  strictAdmission?: StrictLaunchContext | null;
 }
 interface ReviewPreflight {
   taskIdentity: TaskIdentity | null;
@@ -295,6 +308,7 @@ export interface ReviewPlan extends ReviewPromptInput {
   routingSkipped: string | null;
   env: NodeJS.ProcessEnv;
   commonEnv: NodeJS.ProcessEnv;
+  strictLaunch?: StrictLaunchAdmission | null;
 }
 interface HarnessGeneration extends Record<string, unknown> {
   harness: string;
@@ -715,6 +729,135 @@ export function planReview(rootOrHost: unknown, opts: ReviewPlanningOptions & { 
   return previewLaunch(host, () => planReviewImpl(host, { ...opts, dryRun: true }));
 }
 
+function prepareReviewTarget(
+  host: PromptobusHost,
+  {
+    target,
+    task,
+    title,
+    harness,
+    base,
+    model,
+    effort: effortOpt,
+    dryRun,
+    stepName = REVIEWER,
+    taskIdentity,
+  }: ReviewPlanningOptions,
+) {
+  const stepKind = roleEntry(registryOf(host), stepName)?.kind;
+  if (stepKind !== READS_DIFF) throw new GateError(`step ${stepName} is ${stepKind ?? 'unknown'}, not ${READS_DIFF}`);
+  const ownerStep = pipelineOf(host)[0];
+  const root = realpathSync(host.workspaceRoot());
+  if (!String(target ?? '').trim()) {
+    throw new GateError(missingTarget(host, { task, title, base, model, effort: effortOpt, harness, dryRun }));
+  }
+  const resolved = resolveRepoDir(target!);
+  if (resolved.refusal) return { refusal: resolved.refusal } as const;
+  const { targetDir, repoDir } = resolved as { targetDir: string; repoDir: string };
+  if (!host.inWorkspace(repoDir)) {
+    if (host.inWorkspace(targetDir)) {
+      throw new GateError(host.reviewLayoutError('not-clone', { targetDir, repoDir })!);
+    }
+    throw new GateError(host.reviewLayoutError('outside', { repoDir })!);
+  }
+  const clone = host.cloneOf(repoDir);
+  if (!clone) throw new GateError(host.reviewLayoutError('no-clone', { repoDir })!);
+  const nsPath = clone.nsPath;
+  const home = canonicalPath(host.promptobusHome());
+  if (task && !taskExists(home, task)) throw new GateError(`there is no task ${task}`);
+  if (task && readTask(home, task).status === 'done') {
+    throw new GateError(
+      `task ${task} is closed — nobody for the reviewer to report to: ` +
+        `\`${host.busCommand(['status'])}\` lists the active ones, and \`${host.busCommand(['done'])}\` cleanup sweeps worktree directories of all closed tasks, ` +
+        'so the next close would pull the worktree out from under a live session. ' +
+        'A new run — review without --task and with --title: without a name the command will not open a task. ' +
+        'If the directory is listed as a worktree of an active task — without --task it will pick that one up, not open a new one. ' +
+        'Review into another live one — name it with --task, just not this id. ' +
+        `There is nothing to continue work in a closed task with: ${host.busCommand(['done'])} has no undo.`,
+    );
+  }
+  const claiming = task ? [] : claimingTasks(ownerStep, home, repoDir, stepName);
+  if (claiming.length > 1) {
+    throw new GateError(
+      `directory is listed in several active tasks at once (${claiming.map((t) => t.id).join(', ')})` +
+        ' — the command will not choose for the person: name the one you want, --task <id>',
+    );
+  }
+  const existing = task ?? claiming[0]?.id ?? null;
+  if (!task && existing) {
+    const own = ownership(home, existing, ORCHESTRATOR, sessionIdentity());
+    if (own.gated) {
+      throw new GateError(
+        `directory ${repoDir} is listed as a worktree of a participant of a foreign run: ` +
+          `${foreignTaskLine(readTask(home, existing), own)}. A reviewer started from here will report ` +
+          'to its orchestrator, and copies marked FOREIGN_MARK will arrive here. ' +
+          `Review by agreement with the owner — name the task explicitly: --task ${existing}. ` +
+          `${claimRoute(host.busCommand(['review']))}`,
+      );
+    }
+  }
+  const otherActive = existing ? [] : activeTasks(home).map((t) => t.id);
+  const identity = existing ? null : (taskIdentity ?? newTaskIdentity(slugify(String(title ?? '').trim())));
+  const taskId = existing ?? identity!.id;
+  const createNew: PlannedTask | null = existing
+    ? null
+    : {
+        id: taskId,
+        title: String(title ?? '').trim(),
+        status: 'active',
+        adapter: {
+          ...pipelineSnapshot(host),
+          ...(identity!.slug ? { slug: identity!.slug } : {}),
+          ...(identity!.stamp ? { stamp: identity!.stamp } : {}),
+        },
+        participants: [],
+      };
+  const taskMeta = (createNew ?? readTask(home, taskId)) as PlannedTask;
+  const titleIgnored = !!(existing && String(title ?? '').trim());
+  const { owner, slug, address } = reviewerFor(ownerStep, taskMeta, repoDir, clone, stepName);
+  return {
+    stepKind,
+    ownerStep,
+    root,
+    targetDir,
+    repoDir,
+    clone,
+    nsPath,
+    home,
+    existing,
+    otherActive,
+    identity,
+    taskId,
+    createNew,
+    taskMeta,
+    titleIgnored,
+    owner,
+    slug,
+    address,
+  };
+}
+
+function reviewReuseState(participant: ParticipantV1 | null, dryRun: boolean | undefined) {
+  const was = participant?.metadata ?? {};
+  const sessions = participant ? snapshotOf([participant], dryRun) : null;
+  const observedSessionState = participant ? participantSession(participant, sessions) : null;
+  const stop = was.openCodeReviewStop as
+    | { launchId?: unknown; sessionId?: unknown; refusedBeforeAdmission?: unknown }
+    | undefined;
+  const stoppedOpenCodeReview =
+    participant?.harness === 'opencode' &&
+    typeof was.reviewLaunchId === 'string' &&
+    stop?.launchId === was.reviewLaunchId &&
+    typeof stop.sessionId === 'string' &&
+    (stop.refusedBeforeAdmission === true
+      ? was.revokedReviewLaunchId === was.reviewLaunchId && !was.sessionId && !was.sessionRecord
+      : stop.sessionId === was.sessionId);
+  const sessionState = stoppedOpenCodeReview && observedSessionState !== 'alive' ? 'dead' : observedSessionState;
+  const unlaunched = !!was.pending && sessionState !== 'alive';
+  const reuse = !!participant && sessionState !== 'dead' && !unlaunched;
+  return { was, sessions, sessionState, unlaunched, reuse };
+}
+
 function planReviewImpl(
   host: PromptobusHost,
   options: ReviewPlanningOptions & { contextPreflightOnly: true },
@@ -749,107 +892,49 @@ function planReviewImpl(
     taskIdentity,
     preparedContext,
     contextPreflightOnly = false,
+    strictAdmission = null,
   }: ReviewPlanningOptions & { contextPreflightOnly?: boolean } = {},
 ): ReviewPlan | ReviewPreflight | ReviewRefusal {
-  const stepKind = roleEntry(registryOf(host), stepName)?.kind;
-  if (stepKind !== READS_DIFF) throw new GateError(`step ${stepName} is ${stepKind ?? 'unknown'}, not ${READS_DIFF}`);
-  const ownerStep = pipelineOf(host)[0];
+  if (host.strictLaunchPolicy && !strictAdmission) {
+    throw new GateError('Strict launch policy requires async review() or step()');
+  }
+  const strictActive = strictAdmission && !strictAdmission.reuseLive ? strictAdmission : null;
   // LIFT driver — the one the person asks to start with. Its option dictionary is not asked yet: an
   // opened reviewer has its own harness, and a foreign dictionary would let a stray value through.
-  const lifter = liftHarness(host, harness);
-  // Both sides of the comparison are in canonical native form: git prints `C:/…` on Windows and
-  // realpath strips `/var` ↔ `/private/var` on macOS, or the prefix check falsely refuses.
-  const root = realpathSync(host.workspaceRoot());
-  // The repository path is required — there is no resolve from `cwd`. The gate stands first: before
-  // the diff, `createTask` and the lift.
-  if (!String(target ?? '').trim()) {
-    // The hint repeats the call FLAGS, not the parsed values: `--effort` is parsed below, after the
-    // participant driver, and this gate is the very first.
-    throw new GateError(missingTarget(host, { task, title, base, model, effort: effortOpt, harness, dryRun }));
-  }
-  const resolved = resolveRepoDir(target!);
-  if (resolved.refusal) return { refusal: resolved.refusal };
-  const { targetDir, repoDir } = resolved as { targetDir: string; repoDir: string };
-  if (!host.inWorkspace(repoDir)) {
-    // The target is inside the zone and its git-toplevel is above: a group folder with nested
-    // clones, not a clone — an "outside" refusal here would confuse.
-    if (host.inWorkspace(targetDir)) {
-      throw new GateError(host.reviewLayoutError('not-clone', { targetDir, repoDir })!);
-    }
-    throw new GateError(host.reviewLayoutError('outside', { repoDir })!);
-  }
-  // Which clone that is and how it is named — the host's answer: zones and
-  // namespace depth are its layout, not the package's.
-  const clone = host.cloneOf(repoDir);
-  if (!clone) throw new GateError(host.reviewLayoutError('no-clone', { repoDir })!);
-  const nsPath = clone.nsPath;
-
-  const home = canonicalPath(host.promptobusHome());
-  if (task && !taskExists(home, task)) throw new GateError(`there is no task ${task}`);
-  // A closed task is a legal entry for nobody, and an explicit `--task` is not a bypass. Without the
-  // flag, pickup looks at active tasks and will not choose a closed one.
-  if (task && readTask(home, task).status === 'done') {
-    throw new GateError(
-      `task ${task} is closed — nobody for the reviewer to report to: ` +
-        `\`${host.busCommand(['status'])}\` lists the active ones, and \`${host.busCommand(['done'])}\` cleanup sweeps worktree directories of all closed tasks, ` +
-        'so the next close would pull the worktree out from under a live session. ' +
-        'A new run — review without --task and with --title: without a name the command will not open a task. ' +
-        'If the directory is listed as a worktree of an active task — without --task it will pick that one up, not open a new one. ' +
-        'Review into another live one — name it with --task, just not this id. ' +
-        `There is nothing to continue work in a closed task with: ${host.busCommand(['done'])} has no undo.`,
-    );
-  }
-  // Without `--task` the subject names the task: a directory listed as a participant worktree of an
-  // active task takes that one, and the branch point with it; otherwise a task of its own opens.
-  const claiming = task ? [] : claimingTasks(ownerStep, home, repoDir, stepName);
-  if (claiming.length > 1) {
-    throw new GateError(
-      `directory is listed in several active tasks at once (${claiming.map((t) => t.id).join(', ')})` +
-        ' — the command will not choose for the person: name the one you want, --task <id>',
-    );
-  }
-  const existing = task ?? claiming[0]?.id ?? null;
-  // The owner gate sits ON TOP of directory pickup: a directory listed in a task bound to ANOTHER
-  // session would otherwise have its reviewer report to a foreign orchestrator.
-  if (!task && existing) {
-    const own = ownership(home, existing, ORCHESTRATOR, sessionIdentity());
-    if (own.gated) {
-      throw new GateError(
-        `directory ${repoDir} is listed as a worktree of a participant of a foreign run: ` +
-          `${foreignTaskLine(readTask(home, existing), own)}. A reviewer started from here will report ` +
-          'to its orchestrator, and copies marked FOREIGN_MARK will arrive here. ' +
-          `Review by agreement with the owner — name the task explicitly: --task ${existing}. ` +
-          `${claimRoute(host.busCommand(['review']))}`,
-      );
-    }
-  }
-  // We warn about the other active ones only where we open our own.
-  const otherActive = existing ? [] : activeTasks(home).map((t) => t.id);
-  // The command does not invent a task name: opening a new one means naming it, and the session is
-  // called by that name. Checked below, once there is something to review.
-  const identity = existing ? null : (taskIdentity ?? newTaskIdentity(slugify(String(title ?? '').trim())));
-  const taskId = existing ?? identity!.id;
-  // Plan shape is journal shape, the same `readTask` returns: slug and stamp sit
-  // in `adapter`.
-  const createNew: PlannedTask | null = existing
-    ? null
-    : {
-        id: taskId,
-        title: String(title ?? '').trim(),
-        status: 'active',
-        adapter: {
-          ...pipelineSnapshot(host),
-          ...(identity!.slug ? { slug: identity!.slug } : {}),
-          ...(identity!.stamp ? { stamp: identity!.stamp } : {}),
-        },
-        participants: [],
-      };
-  const taskMeta = (createNew ?? readTask(home, taskId)) as PlannedTask;
-
-  // Whose subject this is: a directory listed as a participant worktree is reviewed FOR them — the
-  // address and the diff base come from them, and the main clone has no owner.
-  const titleIgnored = !!(existing && String(title ?? '').trim());
-  const { owner, slug, address } = reviewerFor(ownerStep, taskMeta, repoDir, clone, stepName);
+  const lifter = strictActive
+    ? strictActive.driver
+    : strictAdmission?.reuseLive
+      ? liftDriver(harness ?? null)
+      : liftHarness(host, harness);
+  const pre = prepareReviewTarget(host, {
+    target,
+    task,
+    title,
+    harness,
+    base,
+    model,
+    effort: effortOpt,
+    dryRun,
+    stepName,
+    taskIdentity,
+  });
+  if ('refusal' in pre) return { refusal: pre.refusal! };
+  const {
+    root,
+    repoDir,
+    clone,
+    nsPath,
+    home,
+    otherActive,
+    identity,
+    taskId,
+    createNew,
+    taskMeta,
+    titleIgnored,
+    owner,
+    slug,
+    address,
+  } = pre;
   requireStepResults(host, { home, taskId, taskMeta, stepName, slug, repoDir });
   // Mechanism fields sit in the v1 record `metadata`: address, branch point and
   // slice title.
@@ -971,7 +1056,10 @@ function planReviewImpl(
     participant,
     preparedSelection: preparedContext,
   });
-  assertNativeContextDriver(selectedContext, participant ? driverOf(participant) : lifter);
+  assertNativeContextDriver(
+    selectedContext,
+    strictActive ? strictActive.driver : participant ? driverOf(participant) : lifter,
+  );
   if (contextPreflightOnly) return { taskIdentity: identity, participant, selectedContext };
   const contacts = contactsOf(home, taskId, address, {
     registry: registryOf(host),
@@ -982,7 +1070,7 @@ function planReviewImpl(
       },
     ],
   });
-  const was = participant?.metadata ?? {};
+  const { was, sessions, sessionState, unlaunched, reuse } = reviewReuseState(participant, dryRun);
   // The participant name from the journal is not rewritten: the session was started under it, and
   // re-review finds it by that line. The title is taken from the worktree owner.
   const name = (was.name ??
@@ -992,26 +1080,6 @@ function planReviewImpl(
       title: ownerFields.title as string | null | undefined,
       taken: (taskMeta.participants ?? []).map((p) => p.metadata.name).filter(Boolean),
     })) as string;
-  // Re-review goes to the participant only if its bg-session is alive: after a stop the message
-  // would sit in the mailbox forever. Unknown — the diff goes to the former address.
-  const sessions = participant ? snapshotOf([participant], dryRun) : null;
-  const observedSessionState = participant ? participantSession(participant, sessions) : null;
-  const stop = was.openCodeReviewStop as
-    | { launchId?: unknown; sessionId?: unknown; refusedBeforeAdmission?: unknown }
-    | undefined;
-  const stoppedOpenCodeReview =
-    participant?.harness === 'opencode' &&
-    typeof was.reviewLaunchId === 'string' &&
-    stop?.launchId === was.reviewLaunchId &&
-    typeof stop.sessionId === 'string' &&
-    (stop.refusedBeforeAdmission === true
-      ? was.revokedReviewLaunchId === was.reviewLaunchId && !was.sessionId && !was.sessionRecord
-      : stop.sessionId === was.sessionId);
-  const sessionState = stoppedOpenCodeReview && observedSessionState !== 'alive' ? 'dead' : observedSessionState;
-  // A record BEFORE start makes "the reviewer is in the journal" true even for one that never
-  // lifted. `pending` is what is read, not `participant.session`: a live one may have no field either.
-  const unlaunched = !!was.pending && sessionState !== 'alive';
-  const reuse = !!participant && sessionState !== 'dead' && !unlaunched;
   if (
     participant &&
     (reuse || (sessionState !== 'dead' && was.reviewLaunchId && was.revokedReviewLaunchId === was.reviewLaunchId))
@@ -1118,7 +1186,15 @@ function planReviewImpl(
           'fixed. The flag is ignored here.'
       : null;
   const driver = (
-    rebind ? lifter : participant ? recordedDriver : routed ? liftHarness(host, routed.harness) : lifter
+    strictActive
+      ? strictActive.driver
+      : rebind
+        ? lifter
+        : participant
+          ? recordedDriver
+          : routed
+            ? liftHarness(host, routed.harness)
+            : lifter
   )!;
   const roleRefusal = roleHarnessRefusal(driver, REVIEWER);
   if (roleRefusal) throw new GateError(roleRefusal);
@@ -1313,6 +1389,7 @@ function planReviewImpl(
     env: liftEnv,
     commonEnv,
     host,
+    strictLaunch: strictActive,
   };
 }
 
@@ -1429,39 +1506,154 @@ async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<Rev
     opts.contextPurpose !== undefined ||
     opts.contextDeclaration !== undefined ||
     (participant as ParticipantV1 | null)?.metadata?.participantContext;
-  const preliminary = selectedMode ? planReviewImpl(host, { ...opts, contextPreflightOnly: true }) : null;
-  const state = participant ? participantSession(participant, undefined, opts.dryRun) : null;
-  const reuse = !!participant && state !== 'dead' && !(participant.metadata?.pending && state !== 'alive');
-  const instructions = readGateInstructions(host, opts.stepName, reuse ? participant.metadata?.gateInstructions : null);
-  const routing = !wanted
-    ? null
-    : await (async () => {
-        // A reviewer already in the journal fixes its own harness: nothing to route, nothing to pay a
-        // preflight for. The plan still says the flag was ignored — it reads `--strategy`, not the context.
-        if (participant) return null;
-        return routingContext(host, {
-          role: opts.stepName,
-          strategy: wanted.strategy,
-          strategySource: wanted.source === 'flag' ? null : wanted.source,
-          harness: opts.harness,
-          model: opts.model,
-          effort: opts.effort,
-          allowPayg: opts.allowPayg,
-          refresh: opts.refresh,
+  let strictAdmission: StrictLaunchContext | null = null;
+  let preTarget: Exclude<ReturnType<typeof prepareReviewTarget>, { refusal: string }> | null = null;
+  let routing: RoutingContext = null;
+  let reuse: boolean;
+  let instructions: GateInstructions | null;
+  if (host.strictLaunchPolicy) {
+    const pre = prepareReviewTarget(host, opts);
+    if ('refusal' in pre) {
+      const outcome = planReviewImpl(host, { ...opts, strictAdmission: { reuseLive: true } });
+      if (outcome.refusal) fail(outcome.refusal);
+      return outcome as ReviewPlan;
+    }
+    preTarget = pre;
+    const preParticipant = participantOf(pre.taskMeta, pre.address);
+    const reuseState = reviewReuseState(preParticipant, opts.dryRun);
+    reuse = reuseState.reuse;
+    instructions = readGateInstructions(host, opts.stepName, reuse ? preParticipant?.metadata?.gateInstructions : null);
+    const recordedDriver = preParticipant ? driverOf(preParticipant) : null;
+    const harnessChange = !!(preParticipant && opts.harness && recordedDriver && opts.harness !== recordedDriver.id);
+    if (harnessChange && reuseState.sessionState !== 'dead') {
+      throw new GateError(
+        harnessChangeRefusal(host, {
+          address: pre.address,
+          taskId: pre.taskId,
+          from: recordedDriver!.id,
+          to: opts.harness!,
+          sessionState: reuseState.sessionState,
+          participant: preParticipant,
+          driver: recordedDriver!,
+          sessions: reuseState.sessions,
+        }),
+      );
+    }
+    const rebind = harnessChange && reuseState.sessionState === 'dead';
+    if (reuse) {
+      strictAdmission = { reuseLive: true };
+    } else {
+      const strictResolved = (await resolveStrictHarnesses(host, {
+        cwd: pre.repoDir,
+        role: REVIEWER,
+        catalogRole: REVIEWER,
+      }))!;
+      let chosenDriver: LibDriver;
+      if (rebind) {
+        validateStrictExplicitHarness(strictResolved, opts.harness!, { role: REVIEWER, catalogRole: REVIEWER });
+        chosenDriver = liftHarness(host, opts.harness!, strictResolved.harnesses);
+      } else if (preParticipant) {
+        chosenDriver = recordedDriver!;
+        const roleRefusal = roleHarnessRefusal(chosenDriver, REVIEWER);
+        if (roleRefusal) throw new GateError(roleRefusal);
+      } else {
+        if (opts.harness) {
+          validateStrictExplicitHarness(strictResolved, opts.harness, { role: REVIEWER, catalogRole: REVIEWER });
+        }
+        if (!strictResolved.eligible.length) {
+          await chooseStrictHarness(strictResolved, { role: REVIEWER });
+        }
+        let unratedPicked: string | null = null;
+        if (wanted) {
+          routing = await routingContext(strictRoutingHost(host, strictResolved.harnesses), {
+            role: opts.stepName,
+            strategy: wanted.strategy,
+            strategySource: wanted.source === 'flag' ? null : wanted.source,
+            harness: opts.harness,
+            model: opts.model,
+            effort: opts.effort,
+            allowPayg: opts.allowPayg,
+            refresh: opts.refresh,
+            dryRun: opts.dryRun,
+            adapterFor: opts.adapterFor,
+            liftUnrated: true,
+            chooseHarness: opts.chooseHarness,
+            onUnratedHarness: (picked) => {
+              unratedPicked = picked;
+            },
+          });
+        }
+        const routed = decideLift(routing, { taskMeta: pre.taskMeta, address: pre.address });
+        const chosenHarness = await chooseStrictHarness(strictResolved, {
+          role: REVIEWER,
+          explicitHarness: unratedPicked ?? opts.harness,
+          routedHarness: routed?.harness ?? null,
+          chooseHarness: opts.chooseHarness,
           dryRun: opts.dryRun,
-          // Test seam, like `opts.tool`: the suite routes against stand-in adapters
-          // rather than starting a harness binary. The CLI never sets it.
-          adapterFor: opts.adapterFor,
-          liftUnrated: true,
         });
-      })();
+        chosenDriver = liftHarness(host, chosenHarness, strictResolved.harnesses);
+      }
+      const taskObj = resolveStrictContextTask(host, {
+        taskId: pre.taskId,
+        options: opts,
+        participant: preParticipant,
+      });
+      strictAdmission = await authorizeStrictPreflight(strictResolved, {
+        cwd: pre.repoDir,
+        driver: chosenDriver,
+        role: REVIEWER,
+        task: taskObj,
+        mode: !preParticipant ? 'new' : rebind ? 'replace' : 'resume',
+        participant: preParticipant ? pre.address : undefined,
+      });
+    }
+  } else {
+    const state = participant ? participantSession(participant, undefined, opts.dryRun) : null;
+    reuse = !!(participant && state !== 'dead' && !(participant.metadata?.pending && state !== 'alive'));
+    instructions = readGateInstructions(
+      host,
+      opts.stepName,
+      reuse && participant ? participant.metadata?.gateInstructions : null,
+    );
+    routing = !wanted
+      ? null
+      : await (async () => {
+          // A reviewer already in the journal fixes its own harness: nothing to route, nothing to pay a
+          // preflight for. The plan still says the flag was ignored — it reads `--strategy`, not the context.
+          if (participant) return null;
+          return routingContext(host, {
+            role: opts.stepName,
+            strategy: wanted.strategy,
+            strategySource: wanted.source === 'flag' ? null : wanted.source,
+            harness: opts.harness,
+            model: opts.model,
+            effort: opts.effort,
+            allowPayg: opts.allowPayg,
+            refresh: opts.refresh,
+            dryRun: opts.dryRun,
+            // Test seam, like `opts.tool`: the suite routes against stand-in adapters
+            // rather than starting a harness binary. The CLI never sets it.
+            adapterFor: opts.adapterFor,
+            liftUnrated: true,
+          });
+        })();
+  }
+  const preliminary = selectedMode
+    ? planReviewImpl(host, {
+        ...opts,
+        contextPreflightOnly: true,
+        taskIdentity: preTarget?.identity,
+        strictAdmission,
+      })
+    : null;
   const outcome = planReviewImpl(host, {
     ...opts,
     routing,
     instructions,
     instructionsReuse: reuse,
-    taskIdentity: preliminary?.taskIdentity,
+    taskIdentity: preTarget?.identity ?? preliminary?.taskIdentity,
     preparedContext: preliminary?.selectedContext,
+    strictAdmission,
   });
   if (outcome.routingSkipped) warn(outcome.routingSkipped);
   if (outcome.routing) info(routingLine(outcome.routing));
@@ -1755,6 +1947,7 @@ async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<Rev
     ({ record } = reserved ?? reserve());
     const reservesLaunch = driverReservesLaunchId(plan.driver, plan.stepName);
     if (reservesLaunch) plan.launch.launchId = record.metadata.nativeLaunchId as string;
+    await prepareStrictLaunch(plan.strictLaunch, plan.repoDir);
     const grantResources =
       plan.driver.options.preWriteLaunchFiles || plan.launch.serviceFiles
         ? plan.launch.files.filter((file) => file.path !== plan.launch.mcpConfigPath)
