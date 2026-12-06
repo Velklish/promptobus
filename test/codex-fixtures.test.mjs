@@ -12,7 +12,7 @@ import {
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, 'fixtures', 'codex-app-server');
-const contractVersions = [MIN_CODEX_VERSION, '0.166.0', '0.167.2', '0.170.0', PROVEN_CODEX_VERSION];
+const contractVersions = [MIN_CODEX_VERSION, '0.166.0', '0.167.2', '0.170.0', '0.173.0', PROVEN_CODEX_VERSION];
 check(
   'Codex contract preserves the minimum, historical and selected versions',
   JSON.stringify(

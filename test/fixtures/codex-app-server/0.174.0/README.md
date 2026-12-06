@@ -1,0 +1,5 @@
+# Codex app-server 0.174.0 schema capture
+
+Generated on macOS on 2026-12-06 using `codex-cli 0.174.0`, `codex app-server generate-json-schema` and the repository's consumed-contract generator. Compared with [0.173.0](../0.173.0/README.md), 10 of 52 consumed schemas changed (`ServerNotification.json`, `ServerRequest.json`, `v2/ReviewStartResponse.json`, `v2/ThreadListResponse.json`, `v2/ThreadReadResponse.json`, `v2/ThreadResumeResponse.json`, `v2/ThreadStartResponse.json`, `v2/TurnCompletedNotification.json`, `v2/TurnStartResponse.json`, `v2/TurnStartedNotification.json`). The 16 requests, 16 responses, 4 notifications and 10 server request methods are unchanged.
+
+New schema definitions add `PromptWellbeingResult` in `ServerNotification.json` and `DynamicToolResultFormat` in `ServerRequest.json`; no consumed definitions or methods were removed. MCP elicitation `environmentId` registration scope handling remains unchanged from [0.173.0](../0.173.0/README.md). This capture used local schema generation without starting a model session. The [participant configuration measurement](../0.170.0/participant-config.md) belongs to its original binary.
