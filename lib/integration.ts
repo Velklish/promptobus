@@ -4,7 +4,13 @@
 import { existsSync, readFileSync } from 'node:fs';
 import * as contract from './contract.js';
 import { REGISTRY, liftDriver } from './drivers.js';
-import { INSTALL_TARGETS, SKILL_OWNERSHIP_MARKER, packageSkills, planHookInstall as planInstall } from './install.js';
+import {
+  INSTALL_TARGETS,
+  SKILL_OWNERSHIP_MARKER,
+  packageSkills,
+  planHookInstall as planInstall,
+  planHookIntents,
+} from './install.js';
 import { MAILBOX_UNREAD_MARK } from './status.js';
 import { BRANCH_CHANGED_MARK, WORKTREE_BRANCH_TEMPLATE, npmCiCommand } from './worktree.js';
 
@@ -20,6 +26,8 @@ export type {
   InstallWrite,
   InstallPlan,
   InstallPlanOptions,
+  HookIntentPlanOptions,
+  HookIntent,
 } from './install.js';
 export { inspectInstallRootOwnership, withInstallRootOwnership } from './install-ownership.js';
 export type {
@@ -126,6 +134,7 @@ export {
   WORKTREE_BRANCH_TEMPLATE,
   npmCiCommand,
   packageSkills,
+  planHookIntents,
 };
 
 function deepFreeze<T>(value: T): T {

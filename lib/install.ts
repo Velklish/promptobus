@@ -85,6 +85,26 @@ export interface InstallPlan {
 export interface InstallPlanOptions {
   rootProfile?: CodexRootProfileDescriptor | StandaloneRootProfileDescriptor;
 }
+export type HookIntentPlanOptions = InstallPlanOptions & { profileOwnerRoot?: string };
+export type HookIntent = Readonly<
+  { command: string } & (
+    | {
+        target: 'claude' | 'codex';
+        event: 'Stop';
+        owner: 'guard:Stop:0';
+        matcher?: string;
+        timeout?: number;
+      }
+    | {
+        target: 'claude' | 'codex';
+        event: 'SessionStart';
+        owner: 'guard:SessionStart:0';
+        matcher?: string;
+        timeout?: number;
+      }
+    | { target: 'cursor'; event: 'stop'; owner: 'guard:stop:0' }
+  )
+>;
 interface InstallOptions {
   env?: NodeJS.ProcessEnv;
   cwd?: string;
@@ -115,7 +135,6 @@ interface HookSpec {
   style: HookStyle;
   busEvent: string;
   guardEvents: string[];
-  events: (guardCmd: string) => HookEvents;
   wrap: (doc: Record<string, unknown>, hooks: HookEvents) => Record<string, unknown>;
 }
 
@@ -432,17 +451,6 @@ function nestedGroup(command: string, matcher?: string) {
   return matcher ? { matcher, hooks } : { hooks };
 }
 
-function claudeEvents(guardCmd: string) {
-  return {
-    [GUARD_HOOK_EVENT]: [nestedGroup(guardCmd)],
-    [GUARD_START_EVENT]: [nestedGroup(guardCmd)],
-  };
-}
-
-function cursorEvents(guardCmd: string) {
-  return { stop: [{ command: guardCmd }] };
-}
-
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PACKAGE_SKILLS_DIR = path.join(PACKAGE_ROOT, 'skills');
 
@@ -500,7 +508,6 @@ const SPECS: Record<InstallHarness, HookSpec> = {
     style: 'nested',
     busEvent: BUS_HOOK_EVENT,
     guardEvents: [GUARD_HOOK_EVENT, GUARD_START_EVENT],
-    events: claudeEvents,
     wrap(doc, hooks) {
       const next: Record<string, unknown> = { ...doc };
       if (Object.keys(hooks).length) next.hooks = hooks;
@@ -516,7 +523,6 @@ const SPECS: Record<InstallHarness, HookSpec> = {
     // Owned Cursor writes are `stop` alone, and were while the feed hook was written too.
     busEvent: 'postToolUse',
     guardEvents: ['stop'],
-    events: cursorEvents,
     wrap(doc, hooks) {
       const next: Record<string, unknown> = { ...doc };
       if (next.version === undefined) next.version = 1;
@@ -530,7 +536,6 @@ const SPECS: Record<InstallHarness, HookSpec> = {
     style: 'nested',
     busEvent: BUS_HOOK_EVENT,
     guardEvents: [GUARD_HOOK_EVENT, GUARD_START_EVENT],
-    events: claudeEvents,
     wrap(doc, hooks) {
       const next: Record<string, unknown> = { ...doc };
       next.hooks = hooks;
@@ -652,6 +657,117 @@ function isSkillFileOwned(abs: string, rel: string, prevOwnedSet: Set<string>) {
   return false;
 }
 
+const PROFILE_GATE = 'Root hook planning requires the supplied approved profile and its selected native harness';
+const SCOPE_GATE = 'Root hook planning requires the approved profile scope';
+
+function profileHarnessOf(rootProfile: NonNullable<InstallPlanOptions['rootProfile']>): InstallHarness {
+  return 'harness' in rootProfile ? rootProfile.harness : 'codex';
+}
+
+function insideDirectory(parent: string, child: string) {
+  const relative = path.relative(parent, child);
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+}
+
+function canonicalDirectory(file: string) {
+  if (typeof file !== 'string' || !path.isAbsolute(file)) throw new GateError(SCOPE_GATE);
+  let entry;
+  try {
+    entry = statSync(file);
+  } catch {
+    throw new GateError(SCOPE_GATE);
+  }
+  if (!entry.isDirectory()) throw new GateError(SCOPE_GATE);
+  let canonical;
+  try {
+    canonical = realpathSync(file);
+  } catch {
+    throw new GateError(SCOPE_GATE);
+  }
+  return { canonical, dev: entry.dev, ino: entry.ino };
+}
+
+function sameDirectory(
+  left: { canonical: string; dev: number; ino: number },
+  right: { canonical: string; dev: number; ino: number },
+) {
+  return left.canonical === right.canonical && left.dev === right.dev && left.ino === right.ino;
+}
+
+function assertCompatibleProfile(
+  wanted: readonly InstallHarness[],
+  rootProfile: NonNullable<InstallPlanOptions['rootProfile']>,
+) {
+  const rootHarness = profileHarnessOf(rootProfile);
+  if (
+    !wanted.includes(rootHarness) ||
+    (rootHarness !== 'claude' && rootHarness !== 'codex') ||
+    !rootProfile.profile ||
+    rootProfile.startHook?.type !== 'command' ||
+    !rootProfile.startHook.command.trim()
+  ) {
+    throw new GateError(PROFILE_GATE);
+  }
+  return rootHarness;
+}
+
+function hookIntents(
+  host: InstallPlanHost,
+  root: string,
+  wanted: readonly InstallHarness[],
+  rootProfile: InstallPlanOptions['rootProfile'],
+): HookIntent[] {
+  const guardCmd = guardHookCommand(hookHostOf(host, root), null, platformOf());
+  const profileTarget = rootProfile ? profileHarnessOf(rootProfile) : null;
+  const startCommand = rootProfile?.startHook.type === 'command' ? rootProfile.startHook.command : '';
+  const intents: HookIntent[] = [];
+  for (const name of INSTALL_HARNESSES) {
+    if (!wanted.includes(name)) continue;
+    if (name === 'cursor') {
+      intents.push({ target: 'cursor', event: 'stop', owner: 'guard:stop:0', command: guardCmd });
+      continue;
+    }
+    intents.push({ target: name, event: GUARD_HOOK_EVENT, owner: 'guard:Stop:0', command: guardCmd });
+    intents.push({
+      target: name,
+      event: GUARD_START_EVENT,
+      owner: 'guard:SessionStart:0',
+      command: name === profileTarget && startCommand ? startCommand : guardCmd,
+    });
+  }
+  return intents;
+}
+
+function eventsFromIntents(intents: readonly HookIntent[], style: HookStyle): HookEvents {
+  const events: HookEvents = {};
+  for (const intent of intents) {
+    const group = style === 'flat' ? { command: intent.command } : nestedGroup(intent.command);
+    events[intent.event] = [...(events[intent.event] ?? []), group];
+  }
+  return events;
+}
+
+export function planHookIntents(
+  host: InstallPlanHost,
+  root: string,
+  harnesses: readonly InstallHarness[],
+  { rootProfile, profileOwnerRoot }: HookIntentPlanOptions = {},
+): readonly HookIntent[] {
+  if (typeof root !== 'string' || !path.isAbsolute(root)) {
+    throw new GateError('Root hook planning requires an absolute layout root');
+  }
+  if (rootProfile) {
+    assertCompatibleProfile(harnesses, rootProfile);
+    const owner = canonicalDirectory(profileOwnerRoot ?? root);
+    const profileRoot = canonicalDirectory(rootProfile.root);
+    const layout = canonicalDirectory(root);
+    if (!sameDirectory(owner, profileRoot) || !insideDirectory(owner.canonical, layout.canonical)) {
+      throw new GateError(SCOPE_GATE);
+    }
+  }
+  return hookIntents(host, root, harnesses, rootProfile);
+}
+
 export function planHookInstall(
   host: InstallPlanHost,
   root: string,
@@ -675,7 +791,7 @@ export function planHookInstall(
     skillsDir?: string;
   } & InstallPlanOptions = {},
 ) {
-  const rootHarness = rootProfile && 'harness' in rootProfile ? rootProfile.harness : 'codex';
+  const rootHarness = rootProfile ? profileHarnessOf(rootProfile) : 'codex';
   if (
     rootProfile &&
     (!wanted.includes(rootHarness) ||
@@ -683,8 +799,9 @@ export function planHookInstall(
       rootProfile.startHook.type !== 'command' ||
       !rootProfile.startHook.command.trim())
   ) {
-    throw new GateError('Root hook planning requires the supplied approved profile and its selected native harness');
+    throw new GateError(PROFILE_GATE);
   }
+  const intents = hookIntents(host, root, wanted, rootProfile);
   const unproven: string[] = [];
   const hookHost = hookHostOf(host, root);
   const platform = platformOf();
@@ -748,10 +865,12 @@ export function planHookInstall(
     if (!selected && existing.missing && !prevIds.size) {
       owned[name] = [];
     } else {
-      const ourEvents = selected ? spec.events(guardCmd) : {};
-      if (selected && name === rootHarness && rootProfile) {
-        ourEvents[GUARD_START_EVENT] = [nestedGroup(rootProfile.startHook.command)];
-      }
+      const ourEvents = selected
+        ? eventsFromIntents(
+            intents.filter((intent) => intent.target === name),
+            spec.style,
+          )
+        : {};
       const ctx: HookContext = {
         style: spec.style,
         prevIds,

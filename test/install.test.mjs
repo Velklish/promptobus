@@ -14,6 +14,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -34,6 +35,7 @@ import {
   CURSOR_HOOK_EVENTS_SOURCE_VERSION,
   CURSOR_PROVEN_HOOK_EVENTS,
   HOME_HOOK_DIRS,
+  INSTALL_TARGETS,
   assertCursorHookEvents,
   cursorUnprovenHookEvents,
   install,
@@ -44,6 +46,7 @@ import {
 import { CLAUDE_SKILLS_REL } from '../lib/driver-claude.js';
 import { CURSOR_SKILLS_REL } from '../lib/driver-cursor.js';
 import { CODEX_SKILLS_REL } from '../lib/driver-codex.js';
+import { planHookInstall, planHookIntents } from '../lib/integration.js';
 import { GateError } from '../lib/store.js';
 import { prune } from '../lib/prune.js';
 import { capture } from './console.mjs';
@@ -1333,4 +1336,269 @@ test('bad control paths and an inconsistent legacy manifest cannot acquire the r
   const unconfirmed = treeState(dir);
   await assert.rejects(() => doUninstall(dir, home), /Install manifest disagrees/);
   assert.deepEqual(treeState(dir), unconfirmed);
+});
+
+function listing(dir) {
+  return existsSync(dir) ? readdirSync(dir, { recursive: true }).map(String).sort() : null;
+}
+
+function codexProfile(root, command = 'profile-session-start') {
+  return {
+    profile: 'workspace-owner',
+    busUrl: 'http://127.0.0.1:9/mcp/bus',
+    root,
+    home: path.join(root, '.promptobus'),
+    server: { url: 'http://127.0.0.1:9/mcp/bus', http_headers_helper: 'helper', required: true },
+    startHook: { type: 'command', command },
+    execPlanCommand: 'exec-plan',
+  };
+}
+
+function claudeProfile(root, command = 'claude-profile-session-start') {
+  return {
+    mode: 'standalone',
+    harness: 'claude',
+    profile: 'workspace-claude',
+    busUrl: 'http://127.0.0.1:9/mcp/bus',
+    root,
+    home: path.join(root, '.promptobus'),
+    server: { type: 'http', url: 'http://127.0.0.1:9/mcp/bus', headersHelper: 'helper' },
+    startHook: { type: 'command', command },
+    execPlanCommand: 'exec-plan',
+  };
+}
+
+function plannedCallbacks(plan, harness) {
+  const rel = INSTALL_TARGETS[harness].hooksRel;
+  const write = plan.writes.find((item) => item.rel === rel);
+  assert.equal(typeof write?.text, 'string');
+  const hooks = JSON.parse(write.text).hooks;
+  if (harness === 'cursor') {
+    return (hooks.stop ?? []).map((group) => ({
+      event: 'stop',
+      command: group.command,
+      type: group.type,
+      matcher: group.matcher,
+      timeout: group.timeout,
+    }));
+  }
+  const callbacks = [];
+  for (const event of ['Stop', 'SessionStart']) {
+    for (const group of hooks[event] ?? []) {
+      for (const hook of group.hooks ?? []) {
+        callbacks.push({
+          event,
+          command: hook.command,
+          type: hook.type,
+          matcher: group.matcher,
+          timeout: hook.timeout,
+        });
+      }
+    }
+  }
+  return callbacks;
+}
+
+function assertIntentsMatchPlan(intents, plan, harnesses) {
+  for (const harness of harnesses) {
+    const mine = intents.filter((intent) => intent.target === harness);
+    const callbacks = plannedCallbacks(plan, harness);
+    assert.equal(callbacks.length, mine.length);
+    mine.forEach((intent, index) => {
+      const callback = callbacks[index];
+      assert.deepEqual(Object.keys(intent).sort(), ['command', 'event', 'owner', 'target']);
+      assert.equal(intent.owner, `guard:${intent.event}:0`);
+      assert.equal(callback.event, intent.event);
+      assert.equal(callback.command, intent.command);
+      assert.equal(callback.matcher, undefined);
+      assert.equal(callback.timeout, undefined);
+      assert.equal(callback.type, harness === 'cursor' ? undefined : 'command');
+    });
+  }
+}
+
+test('planHookIntents matches planHookInstall callbacks without reading or writing hook files', () => {
+  const { dir } = sandbox();
+  const host = hostOf(dir);
+  const harnesses = ['claude', 'cursor', 'codex'];
+  const before = listing(dir);
+  const intents = planHookIntents(host, dir, harnesses);
+  const plan = planHookInstall(host, dir, harnesses);
+  assert.deepEqual(listing(dir), before);
+  assert.deepEqual(
+    intents.map((intent) => intent.event),
+    ['Stop', 'SessionStart', 'stop', 'Stop', 'SessionStart'],
+  );
+  assertIntentsMatchPlan(intents, plan, harnesses);
+  const broken = path.join(dir, '.claude', 'settings.json');
+  mkdirSync(path.dirname(broken), { recursive: true });
+  writeFileSync(broken, '{ not json');
+  const unread = planHookIntents(host, dir, ['claude']);
+  assert.equal(readFileSync(broken, 'utf8'), '{ not json');
+  assert.deepEqual(
+    unread.map((intent) => intent.event),
+    ['Stop', 'SessionStart'],
+  );
+  assert.equal(
+    unread.some((intent) => intent.command.includes('not json')),
+    false,
+  );
+  assert.throws(
+    () => planHookInstall(host, dir, ['claude']),
+    (error) => error instanceof GateError,
+  );
+});
+
+test('planHookIntents keeps an approved profile on its checkout and refuses a foreign root', () => {
+  const { dir } = sandbox();
+  const workspace = realpathSync(dir);
+  const nested = path.join(workspace, 'nested-checkout');
+  mkdirSync(nested);
+  const alias = path.join(workspace, 'owner-alias');
+  symlinkSync(workspace, alias);
+  const host = hostOf(workspace);
+  const codex = codexProfile(workspace);
+  const claude = claudeProfile(workspace);
+  const codexHarnesses = ['claude', 'codex'];
+  const before = listing(workspace);
+  const codexIntents = planHookIntents(host, workspace, codexHarnesses, { rootProfile: codex });
+  const codexPlan = planHookInstall(host, workspace, codexHarnesses, { rootProfile: codex });
+  assert.deepEqual(listing(workspace), before);
+  assertIntentsMatchPlan(codexIntents, codexPlan, codexHarnesses);
+  assert.equal(
+    codexIntents.find((intent) => intent.target === 'codex' && intent.event === 'SessionStart').command,
+    codex.startHook.command,
+  );
+  assert.equal(
+    codexIntents
+      .find((intent) => intent.target === 'codex' && intent.event === 'Stop')
+      .command.includes(codex.startHook.command),
+    false,
+  );
+  assert.equal(
+    codexIntents
+      .find((intent) => intent.target === 'claude' && intent.event === 'SessionStart')
+      .command.includes(codex.startHook.command),
+    false,
+  );
+  const nestedIntents = planHookIntents(host, nested, ['codex'], {
+    rootProfile: codex,
+    profileOwnerRoot: alias,
+  });
+  assert.equal(nestedIntents.find((intent) => intent.event === 'SessionStart').command, codex.startHook.command);
+  const claudeIntents = planHookIntents(host, nested, ['claude'], {
+    rootProfile: claude,
+    profileOwnerRoot: workspace,
+  });
+  assert.equal(claudeIntents.find((intent) => intent.event === 'SessionStart').command, claude.startHook.command);
+  assert.equal(
+    claudeIntents.find((intent) => intent.event === 'Stop').command.includes(claude.startHook.command),
+    false,
+  );
+  const { dir: foreignDir } = sandbox();
+  const foreign = realpathSync(foreignDir);
+  const foreignHost = hostOf(foreign);
+  assert.throws(
+    () => planHookIntents(foreignHost, foreign, ['codex'], { rootProfile: codex }),
+    (error) => error instanceof GateError && error.message.includes('approved profile scope'),
+  );
+  assert.throws(
+    () => planHookIntents(host, foreign, ['codex'], { rootProfile: codex, profileOwnerRoot: workspace }),
+    (error) => error instanceof GateError && error.message.includes('approved profile scope'),
+  );
+  assert.deepEqual(listing(foreign), []);
+  const preserved = planHookInstall(foreignHost, foreign, ['codex'], { rootProfile: codex });
+  assert.equal(
+    plannedCallbacks(preserved, 'codex').find((callback) => callback.event === 'SessionStart').command,
+    codex.startHook.command,
+  );
+});
+
+test('planHookIntents refuses an empty command, a wrong harness, and a relative root before planning', () => {
+  const { dir } = sandbox();
+  const root = realpathSync(dir);
+  const host = hostOf(root);
+  const profile = codexProfile(root);
+  const missing = path.join(root, 'not-created');
+  const before = listing(root);
+  assert.throws(
+    () =>
+      planHookIntents(host, root, ['codex'], {
+        rootProfile: { ...profile, startHook: { type: 'command', command: '   ' } },
+      }),
+    (error) => error instanceof GateError && error.message.includes('selected native harness'),
+  );
+  assert.throws(
+    () => planHookIntents(host, root, ['claude'], { rootProfile: profile }),
+    (error) => error instanceof GateError && error.message.includes('selected native harness'),
+  );
+  assert.throws(
+    () =>
+      planHookIntents(host, root, ['cursor'], {
+        rootProfile: { ...claudeProfile(root), harness: 'cursor' },
+      }),
+    (error) => error instanceof GateError && error.message.includes('selected native harness'),
+  );
+  assert.throws(
+    () => planHookIntents(host, 'relative/root', ['codex']),
+    (error) => error instanceof GateError && error.message.includes('absolute layout root'),
+  );
+  assert.throws(
+    () => planHookIntents(host, missing, ['codex'], { rootProfile: profile, profileOwnerRoot: root }),
+    (error) => error instanceof GateError && error.message.includes('approved profile scope'),
+  );
+  assert.equal(existsSync(missing), false);
+  assert.deepEqual(listing(root), before);
+});
+
+test('a user callback in the same hook group survives repeat install and uninstall', async () => {
+  const { dir, home } = sandbox();
+  const rel = path.join('.claude', 'settings.json');
+  const user = {
+    hooks: {
+      Stop: [
+        {
+          hooks: [
+            { type: 'command', command: 'echo user-stays' },
+            { type: 'command', command: 'echo user-same-group' },
+          ],
+        },
+      ],
+    },
+  };
+  mkdirSync(path.join(dir, '.claude'), { recursive: true });
+  writeFileSync(path.join(dir, rel), `${JSON.stringify(user, null, 2)}\n`);
+  const host = hostOf(dir);
+  const before = readFileSync(path.join(dir, rel), 'utf8');
+  const intents = planHookIntents(host, dir, ['claude']);
+  assert.equal(readFileSync(path.join(dir, rel), 'utf8'), before);
+  assert.equal(
+    intents.some((intent) => intent.command.includes('echo user-')),
+    false,
+  );
+  assert.equal(await doInstall(dir, home, { harnesses: 'claude' }), 0);
+  const installed = readJson(dir, rel);
+  assert.deepEqual(
+    installed.hooks.Stop[0].hooks.map((hook) => hook.command),
+    ['echo user-stays', 'echo user-same-group'],
+  );
+  assert.equal(installed.hooks.Stop[1].hooks[0].command, intents.find((intent) => intent.event === 'Stop').command);
+  assert.equal(
+    installed.hooks.SessionStart[0].hooks[0].command,
+    intents.find((intent) => intent.event === 'SessionStart').command,
+  );
+  const first = fileText(dir, rel);
+  assert.equal(await doInstall(dir, home, { harnesses: 'claude' }), 0);
+  assert.equal(fileText(dir, rel), first);
+  assert.equal(await doUninstall(dir, home), 0);
+  const left = readJson(dir, rel);
+  assert.deepEqual(
+    left.hooks.Stop[0].hooks.map((hook) => hook.command),
+    ['echo user-stays', 'echo user-same-group'],
+  );
+  assert.equal(Object.hasOwn(left.hooks, 'SessionStart'), false);
+  assert.equal(
+    left.hooks.Stop.some((group) => String(group.hooks?.[0]?.command).includes('promptobus guard')),
+    false,
+  );
 });

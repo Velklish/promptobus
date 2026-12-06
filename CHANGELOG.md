@@ -5,13 +5,15 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [Unreleased]
 
 ### Added
 
 - Standalone install and uninstall share physical root ownership with embedding workspaces. Hosts can inspect the owner, prepare a write, hand off a root, and recover interrupted operations through `promptobus/integration`. Recovery retains the original marker bytes and permissions and checks the identity of interrupted staging files before cleanup. Interrupted marker publication resumes from the recorded terminal action. Standalone preserves competing editor saves when publishing project files. Writes require physical directory addressing on the host filesystem.
 
 - Inspect, ensure, and remove owned Git exclude rules through `promptobus/integration`. Service worktrees use the same lock as embedding hosts across linked checkouts.
+
+- `promptobus/integration` exports `planHookIntents`, the native hook target, event, owner, command, and call conditions before a hook file is read or written. An approved root profile replaces only that harness's SessionStart command when the profile belongs to the layout root or to the workspace that contains it. `planHookInstall` keeps its existing writes and receipts.
 
 ## [0.36.1] — 2026-12-05
 

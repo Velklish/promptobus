@@ -1379,6 +1379,7 @@ const INTEGRATION_NAMES = [
   'npmCiCommand',
   'packageSkills',
   'planHookInstall',
+  'planHookIntents',
   'routingDiagnosis',
   'withInstallRootOwnership',
 ];

@@ -20,10 +20,13 @@ import {
   npmCiCommand,
   packageSkills,
   planHookInstall,
+  planHookIntents,
   routingDiagnosis,
   withInstallRootOwnership,
 } from 'promptobus/integration';
 import type {
+  HookIntent,
+  HookIntentPlanOptions,
   InstallPlan,
   InstallPlanHost,
   InstallPlanOptions,
@@ -55,6 +58,7 @@ const declaredExports: typeof import('promptobus/integration') = {
   npmCiCommand,
   packageSkills,
   planHookInstall,
+  planHookIntents,
   routingDiagnosis,
   withInstallRootOwnership,
 };
@@ -82,6 +86,13 @@ const host: InstallPlanHost = {
   installManifestRel: () => 'manifest.json',
 };
 const plan: InstallPlan = planHookInstall(host, process.cwd(), ['codex']);
+const intents: readonly HookIntent[] = planHookIntents(host, process.cwd(), ['claude', 'cursor', 'codex']);
+const intentCommand: string = intents[0]?.command ?? '';
+const intentOwner: HookIntent['owner'] = intents[0]?.owner ?? 'guard:Stop:0';
+const intentMatcher: string | undefined = intents[0] && 'matcher' in intents[0] ? intents[0].matcher : undefined;
+const intentTimeout: number | undefined = intents[0] && 'timeout' in intents[0] ? intents[0].timeout : undefined;
+const profileIntentOptions: HookIntentPlanOptions = { profileOwnerRoot: process.cwd() };
+const profiledIntents: readonly HookIntent[] = planHookIntents(host, process.cwd(), ['codex'], profileIntentOptions);
 const wake: Promise<boolean> = checkWake('codex', {}).then((probe) => probe.ok && probe.harness === 'codex');
 const rootProfile: Promise<{
   root: string;
@@ -148,6 +159,13 @@ export {
   targets,
   skills,
   plan,
+  intents,
+  intentCommand,
+  intentOwner,
+  intentMatcher,
+  intentTimeout,
+  profileIntentOptions,
+  profiledIntents,
   wake,
   rootProfile,
   controlledCreation,
