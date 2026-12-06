@@ -484,7 +484,7 @@ async function setupManagedServiceLaunch(
       credentialFile: first.credential.credentialFile,
       async beforeStart(record) {
         if (stagedRecord && stagedRecord !== record) throw new Error('Managed launch already owns another record');
-        await ensureStrictFinalLaunchReady(strictLaunchOfPlan(launch) ?? input.strictLaunch, { driver });
+        await ensureStrictFinalLaunchReady(strictLaunchOfPlan(launch) ?? input.strictLaunch, { driver, checkout: cwd });
         for (const { scope, credential } of registrations) {
           const ownedFile = scope.record ?? record;
           const stage = () => {
@@ -596,7 +596,7 @@ async function setupManagedServiceLaunch(
     attachStrictLaunchToPlan(launch, input.strictLaunch);
     replaceManagedMcpServers(driver, launch, servers);
     if (finalAdmission) {
-      await authorizeFinalStrictLaunch(input.strictLaunch, { driver });
+      await authorizeFinalStrictLaunch(input.strictLaunch, { driver, checkout: cwd });
     }
     return { service, env: ownEnv };
   } catch (error) {

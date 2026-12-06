@@ -361,7 +361,7 @@ export async function launchDirectManagedDriver(
 ) {
   if (strictLaunch) {
     try {
-      await ensureStrictFinalLaunchReady(strictLaunch, { driver });
+      await ensureStrictFinalLaunchReady(strictLaunch, { driver, checkout: context.cwd });
     } catch (error) {
       throw new LiveAdmissionError((error as Error).message, { cause: error });
     }
@@ -387,7 +387,7 @@ export async function reservedSpawn(
 ) {
   if (strictLaunch) {
     try {
-      await ensureStrictFinalLaunchReady(strictLaunch, { driver });
+      await ensureStrictFinalLaunchReady(strictLaunch, { driver, checkout: context.cwd });
     } catch (error) {
       throw new LiveAdmissionError((error as Error).message, { cause: error });
     }
