@@ -294,7 +294,7 @@ const rootsFrom = (cwd) => {
 const atInstallRoot = {
   root: realpathSync(installRoot),
   home: path.join(realpathSync(installRoot), '.promptobus'),
-  install: installRoot,
+  install: realpathSync(installRoot),
 };
 const repositoryFile = (doc) => writeFileSync(path.join(nested, 'promptobus.json'), json(doc));
 const declarationsOnly = [
@@ -326,7 +326,7 @@ check(
     ({ roots, step }) =>
       roots.root === realpathSync(nested) &&
       roots.home === path.join(realpathSync(nested), '.promptobus') &&
-      roots.install === nested &&
+      roots.install === realpathSync(nested) &&
       !step,
   ),
   JSON.stringify(hostFields),
@@ -337,7 +337,11 @@ mkdirSync(path.join(alone, 'src'), { recursive: true });
 check(
   ': with no promptobus.json above it, a repository file holding only trustedHooks stays the root from inside the repository',
   JSON.stringify(rootsFrom(path.join(alone, 'src'))) ===
-    JSON.stringify({ root: realpathSync(alone), home: path.join(realpathSync(alone), '.promptobus'), install: alone }),
+    JSON.stringify({
+      root: realpathSync(alone),
+      home: path.join(realpathSync(alone), '.promptobus'),
+      install: realpathSync(alone),
+    }),
   JSON.stringify(rootsFrom(path.join(alone, 'src'))),
 );
 
@@ -362,7 +366,7 @@ check(
     JSON.stringify({
       root: realpathSync(aloneWorktree),
       home: path.join(realpathSync(aloneWorktree), '.promptobus'),
-      install: aloneWorktree,
+      install: realpathSync(aloneWorktree),
     }),
   JSON.stringify(rootsFrom(aloneWorktree)),
 );
