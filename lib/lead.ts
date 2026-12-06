@@ -44,9 +44,11 @@ import { ownerOf, registryOf, requireManagedHttp, requireTaskId, sessionRefOf, W
 import {
   assertNativeContextDriver,
   contextRules,
+  mcpPermissionsSnapshot,
   nativeContextMetadata,
   nativeContextPrompt,
   prepareNativeContext,
+  verifyRecordedMcpPermissions,
 } from './native-participant-context.js';
 import {
   authorizeStrictPreflight,
@@ -103,6 +105,7 @@ export interface LeadPlan {
   name: string;
   launch: ReturnType<CodexDriver['prepare']>;
   prompt: string;
+  mcpPermissions: ReturnType<typeof mcpPermissionsSnapshot>;
   mcpNote: ReturnType<typeof mcpNote>;
   routing: NonNullable<Awaited<ReturnType<typeof routeLift>>>['metadata'] | null;
   strictLaunch?: StrictLaunchAdmission | null;
@@ -240,7 +243,7 @@ async function planLeadImpl(host: PromptobusHost, opts: LeadOptions): Promise<Le
       catalogRole: ORCHESTRATOR,
       allowedHarnesses: ['codex'],
       task: taskObj,
-      mode: resumed ? 'resume' : 'new',
+      mode: !resumed ? 'new' : opts.replaceContext ? 'replace' : 'resume',
       participant: resumed ? ORCHESTRATOR : undefined,
     });
     selectedContext = prepareNativeContext(host, {
@@ -279,6 +282,9 @@ async function planLeadImpl(host: PromptobusHost, opts: LeadOptions): Promise<Le
   const rules = contextRules(selectedContext, () => host.collectRules(root));
   const addDirs = [...new Set(rules.filter((file) => !file.startsWith(root + path.sep)).map(path.dirname))];
   const mcp = participantMcp(host, { address: ORCHESTRATOR, taskId: task, home }, driver);
+  const declaredServers = Object.keys(mcp.descriptor.servers ?? {}).filter((server) => server !== 'promptobus');
+  const mcpPermissions = mcpPermissionsSnapshot({ permissionMode, declaredServers, denyTools: [] });
+  if (resumed) verifyRecordedMcpPermissions(resumed.owner, mcpPermissions, Boolean(opts.replaceContext));
   const call = (name: string) => toolName(driver, 'promptobus', name, host);
   const prompt =
     renderOrchestratorInstructions({
@@ -338,6 +344,7 @@ async function planLeadImpl(host: PromptobusHost, opts: LeadOptions): Promise<Le
     name,
     launch,
     prompt,
+    mcpPermissions,
     mcpNote: mcpNote(mcp, 'orchestrator'),
     routing: routed?.metadata ?? null,
     strictLaunch,
@@ -505,7 +512,13 @@ async function startLead(
           const owner = participantRecord(
             ORCHESTRATOR,
             {
-              ...nativeContextMetadata(plan.selectedContext),
+              ...nativeContextMetadata(plan.selectedContext, {
+                launchId: record.launchId,
+                root: plan.root,
+                role: ORCHESTRATOR,
+              }),
+              mcpPermissions: plan.mcpPermissions,
+              healthGeneration: record.launchId,
               owner: full,
               sessionId: full,
               session: id,

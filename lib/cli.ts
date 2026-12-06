@@ -79,6 +79,7 @@ Help: ${cmd} help (same as no command, --help, -h) · version: ${cmd} --version 
 
 Participant launch options: --context-purpose technical|user-facing|author-voice
                             --context-file <JSON declaration of skills/resources>
+                            --replace-context (explicitly re-select context on relift)
 
   ${cmd} lead --brief <file> [--task <new-id>] [--title <t>]
             [--harness codex] [--model <m>] [--effort <e>]

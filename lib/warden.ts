@@ -31,7 +31,15 @@ import {
   TICK_MS,
 } from '../dist/index.js';
 import { readWardenMark } from '../dist/sidecar.js';
-import { driverOrLift, forgetSessions, knockRegistry, REGISTRY, snapshotOf } from './drivers.js';
+import {
+  driverOrLift,
+  forgetSessions,
+  knockRegistry,
+  participantsWithProvedHarness,
+  recordCoreRegistry,
+  REGISTRY,
+  snapshotOf,
+} from './drivers.js';
 import { stallLine } from './status.js';
 
 import { coreRegistry } from './driver-runtime.js';
@@ -107,12 +115,12 @@ export { beatRound, liveWatched } from '../dist/index.js';
 export function wardenRound(
   home: string,
   task: string,
-  { now = Date.now(), knock = null, sessions = null }: RoundOptions = {},
+  { now = Date.now(), knock = null, sessions = undefined }: RoundOptions = {},
 ) {
   return supervisorRound(home, task, {
     now,
     sessions,
-    registry: coreRegistry(knockRegistry(knock)),
+    registry: recordCoreRegistry(knockRegistry(knock)),
     mailboxes: participantSlots(home, task),
   });
 }
@@ -347,7 +355,7 @@ export async function runTaskWarden({
     const addrsOf = () =>
       (readTask(home, task).participants ?? []).flatMap((p) => (addressOf(p) ? [addressOf(p)!] : []));
     const snapshot = (participants: Parameters<typeof snapshotOf>[0]) =>
-      snapshotSessions(participants, coreRegistry(registry));
+      snapshotSessions(participantsWithProvedHarness(participants, registry.drivers), recordCoreRegistry(registry));
     watcher = watchInboxes(home, task, addrsOf(), signal);
     let lastBeat = Date.now(),
       failures = 0;
@@ -362,7 +370,7 @@ export async function runTaskWarden({
       try {
         if (sessions === undefined) sessions = snapshot(readTask(home, task).participants);
         const mailboxes = participantSlots(home, task);
-        const tick = await supervisorRound(home, task, { sessions, registry: coreRegistry(registry), mailboxes });
+        const tick = await supervisorRound(home, task, { sessions, registry: recordCoreRegistry(registry), mailboxes });
         if (signal?.aborted) {
           why = 'warden task aborted';
           break;

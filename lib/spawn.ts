@@ -7,6 +7,7 @@ import {
   releaseNativeReservation,
   requireNativeTerminal,
   reserveNativeParticipant,
+  restoreReplacedParticipant,
 } from './native-lifecycle.js';
 import { renderTeamleadInstructions, renderWorkerInstructions } from './prompts/roles.js';
 import {
@@ -134,9 +135,12 @@ import {
   assertNativeContextDriver,
   assertSelectedNativeFiles,
   contextRules,
+  mcpPermissionsSnapshot,
   nativeContextMetadata,
   nativeContextPrompt,
   prepareNativeContext,
+  verifyGitCheckoutLinkage,
+  verifyRecordedMcpPermissions,
   writeSelectedNativeFile,
 } from './native-participant-context.js';
 import {
@@ -276,6 +280,7 @@ export interface TeamleadPlan {
   mcpConfigPath: string;
   settingsPath: string;
   guardCommand: string;
+  mcpPermissions: ReturnType<typeof mcpPermissionsSnapshot>;
   mcpNote: McpNote;
   launch: LibLaunchPlan;
   prompt: string;
@@ -312,6 +317,7 @@ export interface SpawnPlan {
   settingsPath: string;
   guardCommand: string;
   projectGuardCommand: string;
+  mcpPermissions: ReturnType<typeof mcpPermissionsSnapshot>;
   pluginDir: string | null;
   mcpConfigPath: string;
   mcpNote: McpNote;
@@ -1466,7 +1472,7 @@ async function planTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promi
       role: 'teamlead',
       catalogRole: 'teamlead',
       task: taskObj,
-      mode: former ? 'resume' : 'new',
+      mode: !former ? 'new' : opts.replaceContext ? 'replace' : 'resume',
       participant: former ? address : undefined,
     });
     selectedContext = prepareNativeContext(host, {
@@ -1531,6 +1537,15 @@ async function planTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promi
   const commonEnv = { ...process.env, ...host.extraEnv() };
   const env = driver.sessionEnv(commonEnv);
   const mcp = participantMcp(host, { address: ORCHESTRATOR, taskId: childTask, home, reportTaskId: rootTask }, driver);
+  const teamleadServers = Object.keys(mcp.descriptor.servers ?? {}).filter((server) => server !== PROMPTOBUS_SERVER);
+  const mcpPermissions = mcpPermissionsSnapshot({ permissionMode, declaredServers: teamleadServers, denyTools: [] });
+  if (former) {
+    verifyRecordedMcpPermissions(
+      participantOf(childMeta, ORCHESTRATOR) ?? former,
+      mcpPermissions,
+      Boolean(opts.replaceContext),
+    );
+  }
   const siblings = (rootMeta.participants ?? [])
     .filter((p) => p.role === 'teamlead' && addressOf(p) !== address)
     .map(addressOf);
@@ -1605,6 +1620,7 @@ async function planTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promi
     mcpConfigPath,
     settingsPath,
     guardCommand,
+    mcpPermissions,
     mcpNote: mcpNote(mcp, 'teamlead'),
     launch,
     prompt,
@@ -1845,7 +1861,7 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
         role: ownerName,
         catalogRole,
         task: taskObj,
-        mode: 'resume',
+        mode: opts.replaceContext ? 'replace' : 'resume',
         participant: address,
       });
     } else {
@@ -2113,6 +2129,17 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
     { address, taskId, home, repoDir: repoAbs, audience: participantAudience(host, ownerName) },
     driver,
   );
+  const workerServers = Object.keys(mcp.descriptor.servers ?? {}).filter((server) => server !== PROMPTOBUS_SERVER);
+  const mcpPermissions = mcpPermissionsSnapshot({ permissionMode, declaredServers: workerServers, denyTools: [] });
+  if (participant) {
+    verifyGitCheckoutLinkage({
+      repoDir: existsSync(worktreePath) ? worktreePath : repoAbs,
+      cloneRoot: repoAbs,
+      expectedRepo: was.repo,
+      currentRepo: nsPath,
+    });
+    verifyRecordedMcpPermissions(participant, mcpPermissions, Boolean(opts.replaceContext));
+  }
 
   const collected = contextRules(selectedContext, () => host.collectRules(repoAbs));
   const module = host.moduleNote(repoAbs);
@@ -2260,6 +2287,7 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
     projectGuardCommand,
     pluginDir: pluginDirPath,
     mcpConfigPath,
+    mcpPermissions,
     mcpNote: mcpNote(mcp, 'participant'),
     retitle,
     titleKept,
@@ -2835,7 +2863,6 @@ async function spawnTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Prom
         const nextLead = participantRecord(
           plan.address,
           {
-            ...nativeContextMetadata(plan.selectedContext),
             childTask: plan.childTask,
             harness: plan.driver.id,
             mode: 'managed',
@@ -2863,6 +2890,12 @@ async function spawnTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Prom
             binaryPath: provenance.binaryPath,
             binaryVersion: provenance.binaryVersion,
             capabilities: plan.driver.capabilities,
+            mcpPermissions: plan.mcpPermissions,
+            ...nativeContextMetadata(plan.selectedContext, {
+              launchId: nativeLaunchId,
+              root: plan.root,
+              role: 'teamlead',
+            }),
           },
           registryOf(plan.host),
         );
@@ -2870,7 +2903,6 @@ async function spawnTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Prom
           const firstOwner = participantRecord(
             ORCHESTRATOR,
             {
-              ...nativeContextMetadata(plan.selectedContext),
               owner: full,
               sessionId: full,
               session: id ?? null,
@@ -2881,6 +2913,12 @@ async function spawnTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Prom
               mode: 'attached',
               mechanismVersion: plan.host.version,
               ...(nativeLaunchId ? { nativeLaunchId } : {}),
+              mcpPermissions: plan.mcpPermissions,
+              ...nativeContextMetadata(plan.selectedContext, {
+                launchId: nativeLaunchId,
+                root: plan.root,
+                role: 'teamlead',
+              }),
             },
             registryOf(plan.host),
           );
@@ -2912,7 +2950,6 @@ async function spawnTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Prom
         const nextChild = participantRecord(
           ORCHESTRATOR,
           {
-            ...nativeContextMetadata(plan.selectedContext),
             ...(nativeLaunchId ? childMetadata : childOwner.metadata),
             owner: full,
             sessionId: full,
@@ -2923,6 +2960,14 @@ async function spawnTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Prom
             sessionRef: plan.name,
             ...(plan.launch.service ? { sessionRecord: plan.launch.sessionRecord } : {}),
             tokenLogHistory: formerChildTokenLogs,
+            mcpPermissions: plan.mcpPermissions,
+            ...(plan.selectedContext
+              ? nativeContextMetadata(plan.selectedContext, {
+                  launchId: nativeLaunchId,
+                  root: plan.root,
+                  role: 'teamlead',
+                })
+              : { contextDelivery: { status: 'unknown', launchId: nativeLaunchId, compactionEpoch: 0 } }),
           },
           registryOf(plan.host),
         );
@@ -3119,7 +3164,8 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
         participantRecord(
           plan.address,
           {
-            ...nativeContextMetadata(plan.selectedContext),
+            ...nativeContextMetadata(plan.selectedContext, { root: plan.repoAbs, role: plan.ownerName }),
+            mcpPermissions: plan.mcpPermissions,
             // Record harness is the one that lifts it. Without it the registry would assign
             // the participant `fallback`, and all further work with its session — state, stop,
             // routes — would go through a FOREIGN harness's driver.
@@ -3168,7 +3214,7 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
     reserved = reserve();
   }
 
-  let record;
+  let record: ParticipantV1 | undefined = reserved?.record;
   try {
     // Worktree exclude goes FIRST, before freshenRepo: an unexcluded directory of a past
     // worker reads as an uncommitted edit, and freshenRepo deliberately does not touch a
@@ -3338,7 +3384,11 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
     }
   } catch (error) {
     return revokeFailedManagedLaunch(plan.launch, error, () => {
-      if (reserved) releaseNativeReservation(plan.home, plan.taskId, reserved.record);
+      if (record && plan.participant && (opts.replaceContext || plan.strictLaunch)) {
+        restoreReplacedParticipant(plan.home, plan.taskId, record, plan.participant);
+      } else if (reserved) {
+        releaseNativeReservation(plan.home, plan.taskId, reserved.record);
+      }
     });
   }
 
@@ -3376,15 +3426,15 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
         ' then repeat spawn with the same command.',
       persist: (id, _state, sessionId) => {
         if (reservesLaunch)
-          return persistNativeParticipant(plan.home, plan.taskId, record, {
+          return persistNativeParticipant(plan.home, plan.taskId, record!, {
             session: id ?? null,
             ...(sessionId ? { sessionId } : {}),
           });
         const sessionRecord = participantOf(readTask(plan.home, plan.taskId), plan.address)?.metadata.sessionRecord;
         return persistLegacyParticipant(plan.home, plan.taskId, {
-          ...record,
+          ...record!,
           metadata: {
-            ...record.metadata,
+            ...record!.metadata,
             session: id ?? null,
             ...(sessionId ? { sessionId } : {}),
             ...(sessionRecord ? { sessionRecord } : {}),
@@ -3396,8 +3446,10 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
     { strictLaunch: plan.strictLaunch },
   ).catch((error) =>
     revokeFailedManagedLaunch(plan.launch, error, () => {
-      if (error instanceof LiveAdmissionError && reserved)
-        releaseNativeReservation(plan.home, plan.taskId, reserved.record);
+      if (error instanceof LiveAdmissionError && record!) {
+        if (plan.participant) restoreReplacedParticipant(plan.home, plan.taskId, record!, plan.participant);
+        else if (reserved) releaseNativeReservation(plan.home, plan.taskId, reserved.record);
+      }
     }),
   );
   ok(`worker ${plan.address} lifted in ${plan.nsPath}, branch ${plan.branch}${session ? ` (session ${session})` : ''}`);

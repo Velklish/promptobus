@@ -1,4 +1,3 @@
-import { coreRegistry, libDriverFor as driverFor } from './driver-runtime.js';
 import { liveReservations, prepareRefusedOpenCodeSeatRetirement, recoverLiveSeat } from './live-reservation.js';
 import type { LiveSeat } from './live-reservation.js';
 import { opencodeDriver, prepareRefusedOpenCodeReviewRecoveryLocked, stopOpenCodeSession } from './driver-opencode.js';
@@ -24,8 +23,8 @@ import {
   unprovenOwnerLine,
   withTaskLock,
 } from './store.js';
-import { harnessOf, isManaged, snapshotSessions, stopParticipant } from '../dist/index.js';
-import { REGISTRY, driverOrLift } from './drivers.js';
+import { isManaged, snapshotSessions, stopParticipant } from '../dist/index.js';
+import { provedRecordHarness, recordCoreRegistry, REGISTRY } from './drivers.js';
 import { participantSession, unknownWhy } from './status.js';
 
 export async function stop(
@@ -112,30 +111,33 @@ export async function stop(
     return 0;
   }
   if (!p) fail(`task ${id} has no participant "${address}" — nobody to stop. ${route}`);
+  const provedHarness = provedRecordHarness(p, registry.drivers);
+  if (!provedHarness || !Object.hasOwn(registry.drivers, provedHarness)) {
+    const declared = typeof p.harness === 'string' && p.harness.trim() ? p.harness.trim() : null;
+    fail(
+      `participant ${address}: harness is unknown (${declared ?? 'not recorded and origin not proved'}) — ` +
+        'refusing to guess another harness driver',
+    );
+  }
+  const driver = registry.drivers[provedHarness];
+  const recordParticipant = p.harness === provedHarness ? p : { ...p, harness: provedHarness };
   // A session the mechanism did not start is not the mechanism's to close: an attached
   // participant is a person's own window, and `spawn` never promised to own it.
-  if (!isManaged(p)) {
+  if (!isManaged(recordParticipant)) {
     fail(
       `participant ${address} was not started by this mechanism — its session is not ours to ` +
-        `close. Close it yourself from ${driverOrLift(p).phrases.sessions}, or drop the watch: ` +
+        `close. Close it yourself from ${driver.phrases.sessions}, or drop the watch: ` +
         `${host.busCommand(['dismiss', address!, `--task ${id}`])}`,
     );
   }
-  const driver = (() => {
-    try {
-      return driverFor(registry, harnessOf(p, coreRegistry(registry)));
-    } catch {
-      return driverOrLift(p);
-    }
-  })();
   const sessions = withTaskLock(home, id, () => {
     verifySelection();
-    return snapshotSessions([p!], coreRegistry(registry));
+    return snapshotSessions([recordParticipant], recordCoreRegistry(registry));
   });
-  const state = participantSession(p, sessions);
+  const state = participantSession(recordParticipant, sessions);
   if (state === 'unknown') {
     fail(
-      `participant ${address}: its session state could not be read — ${unknownWhy(p, sessions, driver)}. ` +
+      `participant ${address}: its session state could not be read — ${unknownWhy(recordParticipant, sessions, driver)}. ` +
         `Nothing was stopped, and the session may still be running — check ${driver.phrases.sessions}`,
     );
   }
@@ -165,7 +167,7 @@ export async function stop(
           sessionId: p!.metadata.sessionId,
           verify: verifySelection,
         })
-      : stopParticipant(p!, coreRegistry(registry), deferSelf ? { deferSelf: true } : undefined);
+      : stopParticipant(recordParticipant, recordCoreRegistry(registry), deferSelf ? { deferSelf: true } : undefined);
   });
   if (r?.ok && r.deferred && !r.stopped) {
     info(

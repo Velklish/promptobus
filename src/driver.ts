@@ -1,5 +1,7 @@
 // The driver contract.
 // [reference/05-drivers.md#the-driver-contract](../docs/reference/05-drivers.md#the-driver-contract)
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { addressOf, GateError } from './protocol.js';
 import { APPROVER, REVIEWER, WORKER } from './registry.js';
 import type { ORCHESTRATOR } from './registry.js';
@@ -723,10 +725,52 @@ export function createRegistry({
   return { drivers: { ...drivers }, fallback };
 }
 
-/** Harness name of the record. Field absent entirely — the registry `fallback` is taken (a former-CLI record). */
+/** Proved harness of a specific participant record from explicit declaration or verified sessionRecord. */
+export function provedSessionRecordHarness(
+  participant: ParticipantV1 | null | undefined,
+  drivers: Readonly<Record<string, unknown>>,
+): string | null {
+  const declared = typeof participant?.harness === 'string' ? participant.harness.trim() : '';
+  if (declared && declared !== 'unknown') return declared;
+  const file = participant?.metadata?.sessionRecord;
+  if (typeof file !== 'string' || !path.isAbsolute(file) || !existsSync(file)) return null;
+  let record: Record<string, unknown> | null = null;
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8'));
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) record = parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  if (!record) return null;
+  const ref = sessionRefOf(participant);
+  const addr = addressOf(participant);
+  const sid = typeof participant?.metadata?.sessionId === 'string' ? participant.metadata.sessionId : null;
+  if (typeof record.ref === 'string' && ref && record.ref !== ref) return null;
+  if (typeof record.address === 'string' && addr && record.address !== addr) return null;
+  const candidate = [
+    record.harness,
+    (record.nativeAdmission as Record<string, unknown> | undefined)?.harness,
+    (record.nativeStartEvidence as Record<string, unknown> | undefined)?.harness,
+  ].find((h): h is string => typeof h === 'string' && Object.hasOwn(drivers, h));
+  if (!candidate) return null;
+  const proofId =
+    (typeof record.sessionId === 'string' && record.sessionId) ||
+    (typeof record.threadId === 'string' && record.threadId) ||
+    (typeof (record.nativeAdmission as Record<string, unknown> | undefined)?.nativeId === 'string' &&
+      ((record.nativeAdmission as Record<string, unknown>).nativeId as string)) ||
+    (typeof (record.nativeStartEvidence as Record<string, unknown> | undefined)?.nativeId === 'string' &&
+      ((record.nativeStartEvidence as Record<string, unknown>).nativeId as string)) ||
+    null;
+  if (sid && proofId && proofId !== sid) return null;
+  return candidate;
+}
+
+/** Harness name of the record. Absent without proof falls back to registry `fallback`. */
 export function harnessOf(participant: ParticipantV1 | null | undefined, registry: Registry): string | null {
-  const declared = participant?.harness;
-  if (typeof declared === 'string' && declared.trim()) return declared.trim();
+  const proved = provedSessionRecordHarness(participant, registry.drivers);
+  if (proved) return proved;
+  const declared = typeof participant?.harness === 'string' ? participant.harness.trim() : '';
+  if (declared) return declared;
   return registry.fallback;
 }
 

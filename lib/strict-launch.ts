@@ -251,12 +251,16 @@ export function resolveStrictContextTask(
     participant = null,
   }: {
     taskId: string;
-    options?: { dryRun?: boolean; contextDeclaration?: unknown; contextPurpose?: string };
+    options?: { dryRun?: boolean; contextDeclaration?: unknown; contextPurpose?: string; replaceContext?: boolean };
     participant?: { metadata?: Record<string, unknown> | null } | null;
   },
 ): HostParticipantContextTask {
   const prior = participant?.metadata?.participantContext as PreparedHostParticipantContextSelection | undefined;
-  let context = prior?.task.context;
+  const replacing = Boolean(options.replaceContext);
+  if (replacing && options.contextPurpose === undefined) {
+    throw new GateError('--replace-context requires explicit --context-purpose');
+  }
+  let context = replacing ? undefined : prior?.task.context;
   if (options.contextDeclaration !== undefined) {
     try {
       context = normalizeContextDeclaration(options.contextDeclaration);
@@ -264,8 +268,9 @@ export function resolveStrictContextTask(
       throw new GateError((error as Error).message);
     }
   }
-  const purpose = options.contextPurpose ?? prior?.task.purpose;
+  const purpose = options.contextPurpose ?? (replacing ? undefined : prior?.task.purpose);
   const requested =
+    replacing ||
     purpose !== undefined ||
     context !== undefined ||
     prior ||
@@ -277,7 +282,7 @@ export function resolveStrictContextTask(
   if (!PURPOSES.includes(purpose as HostParticipantContextPurpose)) {
     throw new GateError('Selected native context requires explicit --context-purpose or a recorded purpose');
   }
-  if (participant && !prior) {
+  if (participant && !prior && !replacing) {
     throw new GateError(
       'A legacy participant needs a new preparation and session before selected context can be delivered',
     );
@@ -287,7 +292,7 @@ export function resolveStrictContextTask(
     purpose: purpose as HostParticipantContextPurpose,
     ...(context === undefined ? {} : { context }),
   };
-  if (prior && !isDeepStrictEqual(prior.task, task)) {
+  if (prior && !replacing && !isDeepStrictEqual(prior.task, task)) {
     throw new GateError('Native participant context changed; prepare a new participant and session');
   }
   return task;
@@ -338,7 +343,7 @@ export async function authorizeStrictPreflight(
     const detail = decision?.status === 'refused' ? decision.detail : 'Invalid host launch decision';
     throw new GateError(`Launch refused (${code}): ${detail}`);
   }
-  if (mode === 'resume' && !resolved.harnesses.includes(driver.id)) {
+  if ((mode === 'resume' || mode === 'replace') && !resolved.harnesses.includes(driver.id)) {
     throw new GateError(
       `Launch refused (harness-disabled): recorded harness "${driver.id}" is not enabled in ${resolved.selection.sourcePath}`,
     );

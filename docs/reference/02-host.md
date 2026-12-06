@@ -1265,8 +1265,8 @@ historical call overlap.
 
 When `strictLaunchPolicy` is active for a new or replaced launch (`lead`, `spawn`, `teamlead`, `reviewer`, `approver`, `report`):
 
-- `resolveHarnesses({ kind: 'participant', cwd })` runs once before strategy selection, `liftHarness`, and `selectParticipantContext` / `planParticipantContext`. The same snapshot drives candidate eligibility, routing strategy checks, and driver selection without falling back to `claude`.
-- `tools: []` (`status: 'ready', harnesses: []`), `invalid-declaration`, `missing-tools`, `unknown-harness`, `scope-conflict`, and unrated/incompatible strategy selections refuse before selector resolution and before any store or filesystem writes. A single eligible harness auto-selects when `--harness` is omitted; multiple eligible harnesses prompt on interactive TTY CLI runs and refuse in library callers, `--dry-run`, and non-TTY CLI runs. Existing participant resumes keep their recorded driver (`mode: 'resume'`), and dead reviewer rebinds keep `mode: 'replace'`.
+- `resolveHarnesses({ kind: 'participant', cwd })` runs once before strategy selection, `liftHarness`, and `selectParticipantContext` / `planParticipantContext`. The same snapshot drives candidate eligibility, routing strategy checks, and driver selection without falling back to `claude`. Live delivery and same-session reuse of an already running participant (`mode: 'resume'` reuse or live `review` re-delivery without relaunching) proceed even after its harness is disabled in workspace config, whereas new launches, `--harness` overrides, and dead-session replacements require the selected harness to be enabled and pass both `preflight` and `final` authorization.
+- `tools: []` (`status: 'ready', harnesses: []`), `invalid-declaration`, `missing-tools`, `unknown-harness`, `scope-conflict`, and unrated/incompatible strategy selections refuse before selector resolution and before any store or filesystem writes. A single eligible harness auto-selects when `--harness` is omitted; multiple eligible harnesses prompt on interactive TTY CLI runs and refuse in library callers, `--dry-run`, and non-TTY CLI runs. Existing participant resumes keep their recorded driver (`mode: 'resume'`), and dead participant replacements carry `mode: 'replace'` (restoring the prior participant record cleanly if admission or preparation refuses before spawn).
 - `authorizeLaunch({ phase: 'preflight', target, attempt })` runs for the chosen harness before `selectParticipantContext` / `planParticipantContext` and before writes, carrying `attemptId`, `selectionRevision`, and `requestedCwd`. Live non-dry-run launches forward the same `HostLaunchAttempt` to `prepareLaunch` once the actual checkout exists and attach it to the launch input for downstream service binding.
 - `prepareLaunch` returns `checkout`, `managedPaths` (resolved physically with leaf symlinks permitted for sealed snapshots while symlinked ancestors, aliases, or conflicting paths are rejected), and optional `blockedOptional` entries (`{ resource, code, detail }`) surfaced as skipped-resource warnings. Before any driver write or managed service finalization, the runtime reconciles the full write plan (`files`, subtree replacements, and Cursor assignment notes) against `managedPaths`, tracked files, pre-existing unowned files, symlinks, and file-versus-directory collisions, and re-verifies physical targets right before `writeLaunchFiles`.
 - When `strictLaunchPolicy` launches a participant into a shared checkout (`worker` and `approver`), Codex isolates skills and hooks into its private `codexHome` without writing `.codex/.gitignore`, `.codex/hooks.json`, or `.codex/skills` into the checkout (while still rejecting untrusted project `.codex/hooks.json` or malformed `.codex/config.toml`), and Cursor omits `.cursor/.gitignore`, refuses tracked `.cursor/hooks.json` entries containing untrusted records instead of filtering them, and ignores its own `.cursor/*` launch outputs point-wise via Git `info/exclude` without hiding neighboring untracked files. Isolated roles (`reviewer`, `teamlead`, `reporter`, `lead`) remain isolated outside the checkout while undergoing the same preparation and write-plan reconciliation checks.
@@ -1333,11 +1333,21 @@ task, `spawn` names that repository and the requested one before checking for a
 context mismatch. Neither refusal changes the worker's binding or worktree.
 
 Native `lead`, `spawn` (including teamleads), `review` (including approvers) and
-`report` accept `--context-purpose technical|user-facing|author-voice` and
-`--context-file <JSON declaration>`. Library callers use `contextPurpose` and
-`contextDeclaration`. Native selected delivery requires an explicit or recorded
-purpose. Child participants do not inherit an owner's additional declaration.
-Unsupported Hosts refuse an explicit declaration instead of ignoring it.
+`report` accept `--context-purpose technical|user-facing|author-voice`,
+`--context-file <JSON declaration>`, and `--replace-context`. Library callers
+use `contextPurpose`, `contextDeclaration`, and `replaceContext`. Native selected
+delivery requires an explicit or recorded purpose. Child participants do not
+inherit an owner's additional declaration. Unsupported Hosts refuse an explicit
+declaration instead of ignoring it. Saved `participantContext` selections carry
+digest-bound `participantContextProof` metadata (SHA-256 item/composition hashes,
+task, role, root scope, and purpose); normal reuse preserves confirmed prior roots
+across canonical catalog directory moves when contents verify, while tampering,
+same-named skill or resource substitution, composition or purpose changes,
+MCP permission diffs, Git checkout linkage mismatches, and unproved saved selections
+refuse unless `--replace-context` is passed explicitly with fresh launch admission.
+Context delivery status (`contextDeliveryStatus`) stays `delivered` only on the
+same launch generation and uncompacted epoch (resetting to `unknown` after Codex
+`thread/compacted` or across runtime launch generations).
 
 Managed preparation normalizes the explicitly trusted Host store and working
 roots before appending owned task, plugin, skill or bootstrap paths. Two spellings

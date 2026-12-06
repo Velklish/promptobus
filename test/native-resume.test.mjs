@@ -4,10 +4,20 @@ import { randomUUID } from 'node:crypto';
 import childProcess from 'node:child_process';
 import fsPromises from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
-import { readFileSync, realpathSync, rmSync } from 'node:fs';
+import { chmodSync, readFileSync, realpathSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createStandaloneHost } from '../dist/host-index.js';
+import { createStandaloneHost, STRICT_LAUNCH_POLICY_VERSION } from '../dist/host-index.js';
+import { codexDriver } from '../lib/driver-codex.js';
+import { sessionFile } from '../lib/codex-session.js';
+import {
+  contextDeliveryStatus,
+  nativeContextMetadata,
+  prepareNativeContext,
+} from '../lib/native-participant-context.js';
+import { lead } from '../lib/lead.js';
+import { participantRecord, readTask, createTask, sendMessage, upsertParticipant } from '../lib/store.js';
+import { recordVersion } from '../lib/service-state.js';
 import {
   recordNativeBinding,
   requireCurrentNativeBinding,
@@ -19,6 +29,7 @@ import {
   acquireServiceLock,
   prepareServicePaths,
   privateDirectory,
+  processIdentity,
   processStateAsync,
   readPrivate,
   requireProcess,
@@ -26,6 +37,7 @@ import {
   servicePaths,
   writePrivate,
 } from '../lib/service-state.js';
+import { stopWorkspaceService } from '../lib/service-client.js';
 import { makeSandbox, writeHostConfig } from './sandbox.mjs';
 
 const root = realpathSync(makeSandbox('promptobus-native-resume-'));
@@ -317,4 +329,236 @@ try {
   child.kill('SIGTERM');
   await closed;
   rmSync(base, { recursive: true, force: true });
+}
+
+// PB-211 extensions: same-threadId resume strict two-phase admission + service verification, and delivery status reset.
+{
+  const ws = realpathSync(makeSandbox('promptobus-native-resume-'));
+  const resumeSvc = makeServiceTestDirectory('pb-resume-');
+  const origCodexStateHome = process.env.PROMPTOBUS_CODEX_HOME;
+  let strictHostForStop = null;
+  try {
+    const resumeHome = path.join(ws, '.promptobus');
+    const codexStateHome = path.join(ws, 'codex-state');
+    const codexSessionsDir = path.join(codexStateHome, 'sessions');
+    mkdirSync(codexSessionsDir, { recursive: true, mode: 0o700 });
+    chmodSync(codexStateHome, 0o700);
+    chmodSync(codexSessionsDir, 0o700);
+    process.env.PROMPTOBUS_CODEX_HOME = codexStateHome;
+    const spawnDeadIdentity = async () => {
+      const p = childProcess.spawn(process.execPath, ['-e', 'process.send("ok");setInterval(()=>{},1000)'], {
+        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+      });
+      await new Promise((r) => p.once('message', r));
+      const id = processIdentity(p.pid);
+      p.kill('SIGKILL');
+      await new Promise((r) => p.once('close', r));
+      return id;
+    };
+    const deadHolder = await spawnDeadIdentity();
+    const deadApp = await spawnDeadIdentity();
+    const ruleFile = path.join(ws, 'AGENTS.md');
+    writeFileSync(ruleFile, 'Resume workspace rules.\n');
+    const brief = path.join(ws, 'brief.md');
+    writeFileSync(brief, 'Resume same thread test.\n');
+    const resumeTask = 'lead-resume-t20261206-000001';
+    const sessionRef = 'Lead: same-thread (000001)';
+    const threadId = '01e20000000000000000000001';
+    const sessRecord = sessionFile(sessionRef, codexDriver.sessionEnv(process.env));
+    const codexHomeDir = path.join(ws, 'codex-home');
+    mkdirSync(codexHomeDir, { recursive: true, mode: 0o700 });
+    chmodSync(codexHomeDir, 0o700);
+    const nativeStore = realpathSync(codexHomeDir);
+    const resumeRecordData = {
+      harness: 'codex',
+      ref: sessionRef,
+      home: resumeHome,
+      cwd: ws,
+      task: resumeTask,
+      address: 'orchestrator',
+      threadId,
+      launchId: 'launch-gen-1',
+      codexHome: nativeStore,
+      nativeAdmissionSchema: 1,
+      holderPid: deadHolder.pid,
+      holderProcess: deadHolder,
+      appPid: deadApp.pid,
+      appProcess: deadApp,
+      nativeAdmission: { harness: 'codex', nativeStore, nativeId: threadId, process: deadApp },
+      nativeAdmissionEvidence: {
+        kind: 'codex-thread-api',
+        method: 'thread/start',
+        nativeStore,
+        nativeId: threadId,
+        process: deadApp,
+      },
+      prompt: 'Initial',
+      initialPrompt: 'Initial',
+      compactionEpoch: 0,
+    };
+    writeJsonAtomicSafe(sessRecord, resumeRecordData);
+    chmodSync(sessRecord, 0o600);
+    const hostBase = createStandaloneHost({ cwd: ws, binPath, version });
+    let enabledHarnesses = [];
+    let finalDecision = { status: 'allowed' };
+    const authCalls = [];
+    const strictHost = Object.assign(Object.create(hostBase), {
+      extraEnv: () => ({ PROMPTOBUS_SERVICE_HOME: resumeSvc, PROMPTOBUS_CODEX_HOME: codexStateHome }),
+      selectParticipantContext: () => ({
+        rules: [{ path: ruleFile, reason: 'Workspace rule' }],
+        skills: [],
+        resources: [],
+      }),
+      strictLaunchPolicy: {
+        version: STRICT_LAUNCH_POLICY_VERSION,
+        resolveHarnesses: async () => ({
+          status: 'ready',
+          harnesses: enabledHarnesses,
+          source: 'declared',
+          sourcePath: path.join(ws, 'promptobus.json'),
+          revision: 'rev-resume-1',
+        }),
+        authorizeLaunch: async (input) => {
+          authCalls.push(input);
+          if (input.phase === 'final') return finalDecision;
+          return { status: 'allowed' };
+        },
+        prepareLaunch: async ({ attempt }) => ({
+          status: 'prepared',
+          checkout: ws,
+          attemptId: attempt.attemptId,
+          selectionRevision: attempt.selectionRevision,
+          contextRevision: 'ctx-1',
+          receiptId: 'rcpt-1',
+          managedPaths: [],
+        }),
+      },
+    });
+    strictHostForStop = strictHost;
+    const ctx = prepareNativeContext(strictHost, {
+      root: ws,
+      role: 'orchestrator',
+      taskId: resumeTask,
+      options: { contextPurpose: 'technical' },
+    });
+    const initialOwner = participantRecord('orchestrator', {
+      ...nativeContextMetadata(ctx, { launchId: 'launch-gen-1', root: ws, role: 'orchestrator' }),
+      contextDelivery: { status: 'delivered', launchId: 'launch-gen-1', sessionId: threadId, compactionEpoch: 0 },
+      harness: 'codex',
+      mode: 'managed',
+      name: sessionRef,
+      owner: threadId,
+      sessionId: threadId,
+      session: threadId,
+      sessionRef,
+      sessionRecord: sessRecord,
+      nativeLaunchId: 'launch-gen-1',
+      model: codexDriver.options.defaultModel,
+    });
+    createTask(resumeHome, { id: resumeTask, title: 'Same thread resume' });
+    upsertParticipant(resumeHome, resumeTask, initialOwner);
+    sendMessage(resumeHome, resumeTask, {
+      from: 'orchestrator',
+      to: 'orchestrator',
+      type: 'status',
+      body: 'history item',
+    });
+
+    // 1. Disabled recorded harness refuses before spawn and leaves owner + history untouched.
+    const origResumeState = codexDriver.resumeState;
+    const origSpawn = codexDriver.spawn;
+    let spawnCount = 0;
+    codexDriver.resumeState = () => ({
+      ...resumeRecordData,
+      file: sessRecord,
+      sandbox: 'danger-full-access',
+      previousLaunchId: 'launch-gen-1',
+      version: recordVersion(sessRecord),
+      env: {},
+    });
+    codexDriver.spawn = async () => {
+      spawnCount += 1;
+      return { output: '', session: threadId, sessionId: threadId, seen: true };
+    };
+    try {
+      let disabledErr = null;
+      try {
+        await lead(strictHost, {
+          task: resumeTask,
+          resume: true,
+          brief,
+          contextPurpose: 'technical',
+          tool: { ok: true, bin: process.execPath, version: '0.114.0' },
+        });
+      } catch (e) {
+        disabledErr = e;
+      }
+      check(
+        'lead resume refuses disabled recorded harness and leaves owner untouched',
+        Boolean(disabledErr) &&
+          /harness-disabled/.test(disabledErr.message) &&
+          spawnCount === 0 &&
+          readTask(resumeHome, resumeTask).participants[0].metadata.nativeLaunchId === 'launch-gen-1',
+        disabledErr?.message,
+      );
+
+      // 2. Delivery status does NOT transfer across compaction or new launch generation even with saved files.
+      check(
+        'contextDeliveryStatus returns delivered on matching launchId and uncompacted epoch',
+        contextDeliveryStatus(readTask(resumeHome, resumeTask).participants[0], { compactionEpoch: 0 }) === 'delivered',
+      );
+      check(
+        'contextDeliveryStatus resets to unknown across compaction',
+        contextDeliveryStatus(readTask(resumeHome, resumeTask).participants[0], { compactionEpoch: 1 }) === 'unknown',
+      );
+      check(
+        'contextDeliveryStatus resets to unknown on new runtime launch generation',
+        contextDeliveryStatus({
+          ...initialOwner,
+          metadata: { ...initialOwner.metadata, nativeLaunchId: 'launch-gen-2' },
+        }) === 'unknown',
+      );
+
+      // 3. Re-enabling harness passes preflight + final refusal check, then final refusal leaves owner intact.
+      enabledHarnesses = ['codex'];
+      finalDecision = { status: 'refused', code: 'policy-conflict', detail: 'phase2 deny' };
+      let finalRefused = null;
+      try {
+        await lead(strictHost, {
+          task: resumeTask,
+          resume: true,
+          brief,
+          contextPurpose: 'technical',
+          tool: { ok: true, bin: process.execPath, version: '0.114.0' },
+        });
+      } catch (e) {
+        finalRefused = e;
+      }
+      check(
+        'lead resume final admission refusal runs phase 1+2, spawns 0, and preserves prior owner binding',
+        Boolean(finalRefused) &&
+          /phase2 deny/.test(finalRefused.message) &&
+          spawnCount === 0 &&
+          authCalls.some((c) => c.phase === 'preflight' && c.target.mode === 'resume') &&
+          authCalls.some((c) => c.phase === 'final') &&
+          readTask(resumeHome, resumeTask).participants[0].metadata.nativeLaunchId === 'launch-gen-1',
+        JSON.stringify({ msg: finalRefused?.message, spawnCount }),
+      );
+    } finally {
+      codexDriver.resumeState = origResumeState;
+      codexDriver.spawn = origSpawn;
+      rmSync(sessRecord, { force: true });
+    }
+  } finally {
+    if (strictHostForStop) await stopWorkspaceService(strictHostForStop).catch(() => {});
+    if (origCodexStateHome === undefined) delete process.env.PROMPTOBUS_CODEX_HOME;
+    else process.env.PROMPTOBUS_CODEX_HOME = origCodexStateHome;
+    rmSync(resumeSvc, { recursive: true, force: true });
+    rmSync(ws, { recursive: true, force: true });
+  }
+}
+
+function writeJsonAtomicSafe(file, value) {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(value, null, 2));
 }

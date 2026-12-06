@@ -7,6 +7,7 @@ import {
   releaseNativeReservation,
   requireCurrentNativeLaunch,
   reserveNativeParticipant,
+  restoreReplacedParticipant,
 } from './native-lifecycle.js';
 import { writeRecoveryReports } from './reviewer-checkpoint.js';
 import { renderReviewerInstructions, renderReviewProcedure } from './prompts/roles.js';
@@ -124,9 +125,12 @@ import { clearThroughputSidecar, sessionLogOf, tokenLogHistoryOf } from './model
 import {
   assertNativeContextDriver,
   contextRules,
+  mcpPermissionsSnapshot,
   nativeContextMetadata,
   nativeContextPrompt,
   prepareNativeContext,
+  verifyGitCheckoutLinkage,
+  verifyRecordedMcpPermissions,
 } from './native-participant-context.js';
 import {
   authorizeStrictPreflight,
@@ -196,6 +200,7 @@ export interface ReviewOptions {
   awaitOptions?: LibSpawnContext['awaitOptions'];
   contextPurpose?: string;
   contextDeclaration?: unknown;
+  replaceContext?: boolean;
   chooseHarness?: StrictHarnessChooser;
 }
 interface ReviewPlanningOptions extends ReviewOptions {
@@ -287,6 +292,7 @@ export interface ReviewPlan extends ReviewPromptInput {
   unlaunched: boolean;
   titleIgnored: boolean;
   rebind: { from: string; to: string } | null;
+  mcpPermissions: ReturnType<typeof mcpPermissionsSnapshot>;
   ruleDirs: string[];
   addDirs: string[];
   prompt: string;
@@ -891,6 +897,7 @@ function planReviewImpl(
     stepName = REVIEWER,
     contextPurpose,
     contextDeclaration,
+    replaceContext = false,
     taskIdentity,
     preparedContext,
     contextPreflightOnly = false,
@@ -1050,11 +1057,15 @@ function planReviewImpl(
       : `tracked tree dirty (modified tracked paths: ${snapshot.modifiedTracked.join(', ')})`);
 
   const participant = participantOf(taskMeta, address);
+  const { was, sessions, sessionState, unlaunched, reuse } = reviewReuseState(participant, dryRun);
+  if (replaceContext && reuse) {
+    throw new GateError(`${address}: --replace-context requires stopping the live reviewer session first`);
+  }
   const selectedContext = prepareNativeContext(host, {
     root: repoDir,
     role: REVIEWER,
     taskId,
-    options: { contextPurpose, contextDeclaration, dryRun },
+    options: { contextPurpose, contextDeclaration, replaceContext, dryRun },
     participant,
     preparedSelection: preparedContext,
   });
@@ -1072,7 +1083,6 @@ function planReviewImpl(
       },
     ],
   });
-  const { was, sessions, sessionState, unlaunched, reuse } = reviewReuseState(participant, dryRun);
   // The participant name from the journal is not rewritten: the session was started under it, and
   // re-review finds it by that line. The title is taken from the worktree owner.
   const name = (was.name ??
@@ -1286,6 +1296,16 @@ function planReviewImpl(
   const declaredServers = Object.keys(mcp.descriptor.servers ?? {}).filter((server) => server !== PROMPTOBUS_SERVER);
   const deny = reviewerDenyTools(host, driver, declaredServers, stepName, repoDir);
   const denyTools = deny.tools;
+  const mcpPermissions = mcpPermissionsSnapshot({ permissionMode, declaredServers, denyTools });
+  if (!reuse && participant) {
+    verifyGitCheckoutLinkage({
+      repoDir,
+      cloneRoot: clone.abs,
+      expectedRepo: was.repo as string | undefined,
+      currentRepo: nsPath,
+    });
+    if (!rebind) verifyRecordedMcpPermissions(participant, mcpPermissions, Boolean(replaceContext));
+  }
 
   // The lift plan is assembled by the driver, as with worker spawn: same settings plus stripped
   // tools, the same loop-guard command, default permission mode, and the driver's default model.
@@ -1359,6 +1379,7 @@ function planReviewImpl(
     unlaunched,
     titleIgnored,
     rebind: rebind ? { from: recordedDriver!.id, to: harness } : null,
+    mcpPermissions,
     skill,
     rules,
     ruleDirs,
@@ -1545,6 +1566,9 @@ async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<Rev
     }
     const rebind = harnessChange && reuseState.sessionState === 'dead';
     if (reuse) {
+      if (opts.replaceContext) {
+        throw new GateError(`${pre.address}: --replace-context requires stopping the live reviewer session first`);
+      }
       strictAdmission = { reuseLive: true };
     } else {
       const strictResolved = (await resolveStrictHarnesses(host, {
@@ -1608,7 +1632,7 @@ async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<Rev
         role: REVIEWER,
         catalogRole: REVIEWER,
         task: taskObj,
-        mode: !preParticipant ? 'new' : rebind ? 'replace' : 'resume',
+        mode: !preParticipant ? 'new' : rebind || opts.replaceContext ? 'replace' : 'resume',
         participant: preParticipant ? pre.address : undefined,
       });
     }
@@ -1788,6 +1812,7 @@ async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<Rev
     ok(`task ${plan.taskId}: ${plan.createNew.title}`);
     warnSecondTask(plan);
   }
+  const reviewLaunchId = randomUUID();
   const reserve = () =>
     withReservationIdle(plan.home, plan.taskId, plan.address, () => {
       const assignedAt = new Date().toISOString();
@@ -1799,7 +1824,13 @@ async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<Rev
         participantRecord(
           plan.address,
           {
-            ...nativeContextMetadata(plan.selectedContext),
+            ...nativeContextMetadata(plan.selectedContext, {
+              launchId: reviewLaunchId,
+              root: plan.repoDir,
+              role: REVIEWER,
+            }),
+            mcpPermissions: plan.mcpPermissions,
+            healthGeneration: reviewLaunchId,
             // Harness of the record — the one that starts it, the same rule as for the worker.
             harness: plan.driver.id,
             repo: plan.nsPath,
@@ -1813,7 +1844,7 @@ async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<Rev
             sessionRef: plan.name,
             session: null,
             started: assignedAt,
-            reviewLaunchId: randomUUID(),
+            reviewLaunchId,
             reviewAssignedAt: assignedAt,
             ...(plan.instructions ? { gateInstructions: plan.instructions } : {}),
             ...(harnessHistory.length ? { harnessHistory } : {}),
@@ -1948,10 +1979,10 @@ async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<Rev
 
     // The participant is written to the journal BEFORE the lift, the same order as for the worker, and
     // the record is laid by the registry: an unknown-harness refusal arrives before the journal entry.
-    if (!plan.reuse) clearThroughputSidecar(plan.home, plan.taskId, plan.address);
     ({ record } = reserved ?? reserve());
     const reservesLaunch = driverReservesLaunchId(plan.driver, plan.stepName);
     if (reservesLaunch) plan.launch.launchId = record.metadata.nativeLaunchId as string;
+    else plan.launch.launchId ??= record.metadata.reviewLaunchId as string;
     await prepareStrictLaunch(plan.strictLaunch, plan.repoDir);
     const strictWrite = await prepareStrictCheckoutWrite(plan.strictLaunch, plan.launch);
     const grantResources =
@@ -1969,6 +2000,7 @@ async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<Rev
         cwd: plan.repoDir,
       })
     ).env;
+    if (!plan.reuse) clearThroughputSidecar(plan.home, plan.taskId, plan.address);
     plan.mcpConfig = plan.launch.mcpConfig;
     writeLaunchFiles(
       plan.launch.files.filter((file) => !grantResources.includes(file)),
@@ -1980,7 +2012,11 @@ async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<Rev
     tool = harnessTool();
   } catch (error) {
     return revokeFailedManagedLaunch(plan.launch, error, () => {
-      if (reserved) releaseNativeReservation(plan.home, plan.taskId, reserved.record);
+      if (reserved && plan.participant && (plan.rebind || opts.replaceContext || plan.strictLaunch)) {
+        restoreReplacedParticipant(plan.home, plan.taskId, reserved.record, plan.participant);
+      } else if (reserved) {
+        releaseNativeReservation(plan.home, plan.taskId, reserved.record);
+      }
     });
   }
 
@@ -2015,8 +2051,10 @@ async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<Rev
     { strictLaunch: plan.strictLaunch },
   ).catch((error) =>
     revokeFailedManagedLaunch(plan.launch, error, () => {
-      if (error instanceof LiveAdmissionError && reserved)
-        releaseNativeReservation(plan.home, plan.taskId, reserved.record);
+      if (error instanceof LiveAdmissionError && reserved) {
+        if (plan.participant) restoreReplacedParticipant(plan.home, plan.taskId, reserved.record, plan.participant);
+        else releaseNativeReservation(plan.home, plan.taskId, reserved.record);
+      }
     }),
   );
   ok(`reviewer ${plan.address} started in ${plan.nsPath}${session ? ` (session ${session})` : ''}`);

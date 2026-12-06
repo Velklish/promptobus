@@ -656,3 +656,29 @@ export function releaseNativeReservation(home: string, task: string, reserved: P
     });
   });
 }
+
+export function restoreReplacedParticipant(
+  home: string,
+  task: string,
+  reserved: ParticipantV1,
+  prior: ParticipantV1 | null | undefined,
+) {
+  if (!prior) return;
+  return withTaskLock(home, task, () => {
+    const meta = readTask(home, task);
+    const current = participantOf(meta, addressOf(reserved));
+    if (
+      meta.status !== 'active' ||
+      !current ||
+      current.harness !== reserved.harness ||
+      current.sessionRef !== reserved.sessionRef ||
+      current.metadata.nativeLaunchId !== reserved.metadata.nativeLaunchId ||
+      current.metadata.reviewLaunchId !== reserved.metadata.reviewLaunchId ||
+      current.metadata.launchToken !== reserved.metadata.launchToken ||
+      current.metadata.nativeStop
+    ) {
+      return;
+    }
+    return upsertParticipant(home, task, prior);
+  });
+}

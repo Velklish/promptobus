@@ -6,9 +6,11 @@ import path from 'node:path';
 import {
   assertNativeContextDriver,
   contextRules,
+  mcpPermissionsSnapshot,
   nativeContextMetadata,
   nativeContextPrompt,
   prepareNativeContext,
+  verifyRecordedMcpPermissions,
 } from './native-participant-context.js';
 import {
   authorizeStrictPreflight,
@@ -23,7 +25,12 @@ import {
 import type { StrictLaunchAdmission } from './strict-launch.js';
 import { randomUUID } from 'node:crypto';
 import { GateError, registryOf, requireManagedHttp, REVIEWER, ROUTING_FIELD } from '../dist/index.js';
-import { persistNativeParticipant, releaseNativeReservation, reserveNativeParticipant } from './native-lifecycle.js';
+import {
+  persistNativeParticipant,
+  releaseNativeReservation,
+  reserveNativeParticipant,
+  restoreReplacedParticipant,
+} from './native-lifecycle.js';
 import {
   driverByHarness,
   driverOf,
@@ -113,6 +120,7 @@ interface ReportPlan extends ReporterPromptPlan {
   env: NodeJS.ProcessEnv;
   commonEnv: NodeJS.ProcessEnv;
   denyTools: DriverDenyTool[];
+  mcpPermissions: ReturnType<typeof mcpPermissionsSnapshot>;
   pluginDir: string | null;
   mcpNote: ReturnType<typeof mcpNote>;
   routing: ReportRouting['metadata'] | null;
@@ -284,7 +292,7 @@ async function planReportImpl(host: PromptobusHost, opts: ReportOptions): Promis
       role: REPORTER,
       catalogRole: REPORTER,
       task: taskObj,
-      mode: former ? 'resume' : 'new',
+      mode: !former ? 'new' : opts.replaceContext ? 'replace' : 'resume',
       participant: former ? REPORTER : undefined,
     });
     selectedContext = prepareNativeContext(host, {
@@ -351,6 +359,8 @@ async function planReportImpl(host: PromptobusHost, opts: ReportOptions): Promis
   const deny = reviewerDenyTools(host, driver, declaredServers);
   if (deny.refusal) throw new GateError(deny.refusal);
   const denyTools = [...deny.tools, ...driver.mcpDenyTools!([{ server: PROMPTOBUS_SERVER, tool: 'promptobus_send' }])];
+  const mcpPermissions = mcpPermissionsSnapshot({ permissionMode, declaredServers, denyTools });
+  if (former) verifyRecordedMcpPermissions(former, mcpPermissions, Boolean(opts.replaceContext));
   const plan = {
     host,
     home,
@@ -373,6 +383,7 @@ async function planReportImpl(host: PromptobusHost, opts: ReportOptions): Promis
     env,
     commonEnv,
     denyTools,
+    mcpPermissions,
     pluginDir: selectedContext ? null : participantPluginDir(host),
     mcpNote: mcpNote(mcp, 'reporter'),
     routing: routed?.metadata ?? null,
@@ -484,7 +495,8 @@ async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<Re
       participantRecord(
         REPORTER,
         {
-          ...nativeContextMetadata(plan.selectedContext),
+          ...nativeContextMetadata(plan.selectedContext, { root: plan.root, role: REPORTER }),
+          mcpPermissions: plan.mcpPermissions,
           harness: plan.driver.id,
           mode: 'managed',
           name: plan.name,
@@ -515,6 +527,7 @@ async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<Re
     ));
   });
   if (reservesLaunch) plan.launch.launchId = record!.metadata.nativeLaunchId as string;
+  else plan.launch.launchId ??= launchToken;
   try {
     await prepareStrictLaunch(plan.strictLaunch, plan.root);
     const strictWrite = await prepareStrictCheckoutWrite(plan.strictLaunch, plan.launch);
@@ -534,7 +547,11 @@ async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<Re
     );
   } catch (error) {
     return revokeFailedManagedLaunch(plan.launch, error, () => {
-      releaseNativeReservation(plan.home, plan.task, record!);
+      if (plan.former && (opts.replaceContext || plan.strictLaunch)) {
+        restoreReplacedParticipant(plan.home, plan.task, record!, plan.former);
+      } else {
+        releaseNativeReservation(plan.home, plan.task, record!);
+      }
     });
   }
   let lostSession: string | null = null;
@@ -595,7 +612,10 @@ async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<Re
       plan.strictLaunch,
     ).catch((error) =>
       revokeFailedManagedLaunch(plan.launch, error, () => {
-        if (error instanceof LiveAdmissionError) releaseNativeReservation(plan.home, plan.task, record!);
+        if (error instanceof LiveAdmissionError) {
+          if (plan.former) restoreReplacedParticipant(plan.home, plan.task, record!, plan.former);
+          else releaseNativeReservation(plan.home, plan.task, record!);
+        }
       }),
     );
   } catch (error) {

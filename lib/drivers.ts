@@ -1,8 +1,9 @@
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import {
   hasFeature,
-  harnessOf,
   holdsSession,
+  provedSessionRecordHarness,
   reservesLaunchId,
   roleCapabilityRefusal,
   sessionRefOf,
@@ -23,7 +24,7 @@ import {
 import { readRecordAt } from './driver-common.js';
 import { readPrivate, recordOf, recordVersion, sameRecordVersion } from './service-state.js';
 import type { ProcessIdentity, RecordVersion } from './service-state.js';
-import { realpathSync } from 'node:fs';
+import { realpathSync, existsSync, readFileSync } from 'node:fs';
 import { CLAUDE, CLAUDE_SKILLS_REL, claudeDriver, readClaudeStartupSession } from './driver-claude.js';
 import { CURSOR, CURSOR_SKILLS_REL, cursorDriver } from './driver-cursor.js';
 import { CODEX, CODEX_SKILLS_REL, codexDriver } from './driver-codex.js';
@@ -35,7 +36,7 @@ import {
   coreDriver,
   coreRegistry,
 } from './driver-runtime.js';
-import type { LibDriver, LibLaunchPlan, LibMcpServer, LibToolBin } from './driver-runtime.js';
+import type { LibDriver, LibLaunchPlan, LibMcpServer, LibRegistry, LibToolBin } from './driver-runtime.js';
 import type {
   ActivationTarget,
   ActivateResult,
@@ -259,15 +260,66 @@ const previewRegistry = {
   ),
 };
 
-/** Snapshot of participant sessions. Preview observations use local proof only. */
-export function snapshotOf(participants: ParticipantV1[] | null | undefined, preview = false) {
-  return snapshotSessions(participants, preview ? previewRegistry : coreRegistry(REGISTRY));
+/** Strictly prove a historical record harness without guessing a fallback driver. */
+export function provedRecordHarness(
+  participant: ParticipantV1 | null | undefined,
+  drivers: Readonly<Record<string, unknown>> = REGISTRY.drivers,
+): string | null {
+  const proved = provedSessionRecordHarness(participant, drivers);
+  if (proved) return proved;
+  const stop = participant?.metadata?.nativeStop as
+    | { alias?: unknown; ref?: unknown; threadId?: unknown; receiptFile?: unknown; sha256?: unknown }
+    | undefined;
+  if (
+    stop &&
+    !stop.alias &&
+    Object.hasOwn(drivers, CODEX) &&
+    typeof stop.receiptFile === 'string' &&
+    path.isAbsolute(stop.receiptFile) &&
+    existsSync(stop.receiptFile) &&
+    (!stop.ref || !sessionRefOf(participant) || stop.ref === sessionRefOf(participant)) &&
+    (!stop.threadId || !participant?.metadata?.sessionId || stop.threadId === participant.metadata.sessionId)
+  ) {
+    try {
+      const digest = createHash('sha256').update(readFileSync(stop.receiptFile)).digest('hex');
+      if (typeof stop.sha256 === 'string' && digest === stop.sha256) return CODEX;
+    } catch {
+      /* Ignore unreadable stop receipts when resolving historical provenance. */
+    }
+  }
+  return null;
 }
 
-/** Driver of a participant record, by the harness that record declared. A former-CLI record
- * carries no field and gets `fallback`; a non-empty unknown name refuses. */
+export function recordCoreRegistry(registry: LibRegistry = REGISTRY) {
+  return { ...coreRegistry(registry), fallback: null };
+}
+
+export function participantsWithProvedHarness(
+  participants: ParticipantV1[] | null | undefined,
+  drivers: Readonly<Record<string, unknown>> = REGISTRY.drivers,
+): ParticipantV1[] | null | undefined {
+  return participants?.map((p) => {
+    const declared = typeof p?.harness === 'string' ? p.harness.trim() : '';
+    if (declared && declared !== 'unknown') return p;
+    const proved = provedRecordHarness(p, drivers);
+    return proved ? { ...p, harness: proved } : p;
+  });
+}
+
+/** Snapshot of participant sessions. Preview observations use local proof only. */
+export function snapshotOf(participants: ParticipantV1[] | null | undefined, preview = false) {
+  return snapshotSessions(participantsWithProvedHarness(participants), {
+    ...(preview ? previewRegistry : coreRegistry(REGISTRY)),
+    fallback: null,
+  });
+}
+
+/** Driver of a participant record, by the declared harness or proved origin only. */
 export function driverOf(participant: ParticipantV1 | null | undefined) {
-  return driverFor(REGISTRY, harnessOf(participant, coreRegistry(REGISTRY)));
+  const proved = provedRecordHarness(participant, REGISTRY.drivers);
+  if (proved) return driverFor(REGISTRY, proved);
+  const declared = typeof participant?.harness === 'string' ? participant.harness.trim() : '';
+  return driverFor(REGISTRY, declared || null);
 }
 
 /** Lift driver: the harness a command uses to spawn. No name — the map `fallback`; a name —

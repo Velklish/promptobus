@@ -43,7 +43,6 @@ import {
 import {
   blobNamed,
   EDITS_TREE,
-  harnessOf,
   listArtifacts,
   registryOf,
   roleEntry,
@@ -53,11 +52,10 @@ import {
   withBlobLock,
   WRITES_MAIN_TREE,
 } from '../dist/index.js';
-import { REGISTRY, driverOrLift } from './drivers.js';
+import { REGISTRY, participantsWithProvedHarness, provedRecordHarness, recordCoreRegistry } from './drivers.js';
 import { participantSession, sessionReportedDead, unknownWhy } from './status.js';
 import { requireNativeIdle } from './native-lifecycle.js';
 
-import { coreRegistry, libDriverFor as driverFor } from './driver-runtime.js';
 import type { LibRegistry } from './driver-runtime.js';
 import type { ArtifactV1, ParticipantV1, PromptobusHost, StepKind, TaskV1 } from '../dist/index.js';
 
@@ -332,11 +330,11 @@ function sweepTree(
 // The driver of this record, taken from the SAME registry the liveness snapshot used: a
 // half seam would ask a stand-in who is alive and a live harness what to clear.
 function driverAt(p: ParticipantV1, registry: LibRegistry) {
-  try {
-    return driverFor(registry, harnessOf(p, coreRegistry(registry)));
-  } catch {
-    return driverOrLift(p);
-  }
+  const proved = provedRecordHarness(p, registry.drivers);
+  if (proved && Object.hasOwn(registry.drivers, proved)) return registry.drivers[proved];
+  const declared = typeof p?.harness === 'string' && p.harness.trim() ? p.harness.trim() : null;
+  if (declared && Object.hasOwn(registry.drivers, declared)) return registry.drivers[declared];
+  return null;
 }
 
 /** Who may sweep a piece — a positive proof, never the absence of one.
@@ -410,14 +408,24 @@ export function sweep(
   }
   const p = participantOf(meta, address!);
   if (!p) fail(`task ${id} has no participant "${address}" — nothing to sweep. ${route}`);
-  const sessions = snapshotSessions([p!], coreRegistry(registry));
+  const sessions = snapshotSessions(
+    participantsWithProvedHarness([p!], registry.drivers),
+    recordCoreRegistry(registry),
+  );
   const state = participantSession(p, sessions);
+  const driver = driverAt(p!, registry);
   if (state === 'unknown') {
-    const why = unknownWhy(p, sessions, driverAt(p!, registry));
+    if (!driver) {
+      fail(
+        `participant ${address}: harness is unknown (${p!.harness || 'not recorded and origin not proved'}) — ` +
+          'refusing to guess another harness driver or remove its tree',
+      );
+    }
+    const why = unknownWhy(p, sessions, driver);
     // No reference is not a read that may succeed later: only a new lift writes one.
     const next = sessionRefOf(p)
       ? `Repeat it once ${host.busCommand(['status'])} reads the session`
-      : `Repeating will not help: close its session from ${driverAt(p!, registry).phrases.sessions} and remove ` +
+      : `Repeating will not help: close its session from ${driver.phrases.sessions} and remove ` +
         'its tree by hand, or lift the participant again so its record carries a reference';
     fail(
       `participant ${address}: its session state could not be read — ${why}. ` +
@@ -425,10 +433,11 @@ export function sweep(
     );
   }
   if (state !== 'dead') {
+    const closeHint = driver ? `, or from ${driver.phrases.sessions}` : '';
     fail(
       `participant ${address} session is still alive — a sweep would ` +
         'take its worktree from under a running session and its mcp-config from under a live bus. Close it ' +
-        `first: ${host.busCommand(['stop', address!, `--task ${id}`])}, or from ${driverAt(p!, registry).phrases.sessions}`,
+        `first: ${host.busCommand(['stop', address!, `--task ${id}`])}${closeHint}`,
     );
   }
   // Named before the first removal, as `done` and `stop` name theirs: the sweep is
@@ -472,7 +481,12 @@ async function takePiece(
         `${host.busCommand(['sweep', address, `--task ${id}`])}`,
     };
   }
-  if (participantSession(p, snapshotSessions([p!], coreRegistry(registry))) !== 'dead') {
+  if (
+    participantSession(
+      p,
+      snapshotSessions(participantsWithProvedHarness([p!], registry.drivers), recordCoreRegistry(registry)),
+    ) !== 'dead'
+  ) {
     return {
       code: 1,
       refused:
@@ -504,10 +518,10 @@ async function takePiece(
   // still has an isolated home holding a copy of the owner's credentials.
   try {
     const driver = driverAt(p!, registry);
-    if (driver.sweepParticipant === REGISTRY.drivers.opencode.sweepParticipant) {
-      await driver.sweepParticipant?.(p, id, undefined, { home, task: id, taskLocked: true });
+    if (driver?.sweepParticipant === REGISTRY.drivers.opencode.sweepParticipant) {
+      await driver?.sweepParticipant?.(p, id, undefined, { home, task: id, taskLocked: true });
     } else {
-      await driver.sweepParticipant?.(p, id);
+      await driver?.sweepParticipant?.(p, id);
     }
   } catch (e) {
     return {

@@ -572,6 +572,35 @@ function brokenPreview(note: BrokenNote, now: number): NotificationMessage {
   };
 }
 
+function stoppedRuntimeRecord(p: ParticipantV1 | null | undefined): boolean {
+  const m = p?.metadata as Record<string, unknown> | undefined;
+  if (!m) return false;
+  if (typeof m.nativeLaunchId === 'string' && m.nativeUnlaunched === m.nativeLaunchId) return true;
+  const stop = m.nativeStop as { alias?: unknown; launchId?: unknown; threadId?: unknown } | undefined;
+  if (
+    stop &&
+    !stop.alias &&
+    (!m.nativeLaunchId || !stop.launchId || stop.launchId === m.nativeLaunchId) &&
+    (!m.sessionId || !stop.threadId || stop.threadId === m.sessionId)
+  ) {
+    return true;
+  }
+  const oc = m.openCodeReviewStop as
+    | { launchId?: unknown; sessionId?: unknown; refusedBeforeAdmission?: unknown }
+    | undefined;
+  if (
+    oc &&
+    typeof m.reviewLaunchId === 'string' &&
+    oc.launchId === m.reviewLaunchId &&
+    (oc.refusedBeforeAdmission === true
+      ? m.revokedReviewLaunchId === m.reviewLaunchId && !m.sessionId && !m.sessionRecord
+      : typeof oc.sessionId === 'string' && oc.sessionId === m.sessionId)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /** One watch round: look at all mailboxes, wake those with unread, update health. `sessions` is the
  * snapshot from the last heartbeat — the round runs once a second and gets no poll of its own. */
 export async function supervisorRound(
@@ -580,13 +609,13 @@ export async function supervisorRound(
   {
     now = Date.now(),
     registry,
-    sessions = null as SessionSnapshot,
+    sessions = undefined as SessionSnapshot | undefined,
     faults = NO_FAULT,
     mailboxes = null,
   }: {
     now?: number;
     registry: Registry;
-    sessions?: SessionSnapshot;
+    sessions?: SessionSnapshot | undefined;
     faults?: FaultHook;
     mailboxes?: MailboxesOf | null;
   },
@@ -773,11 +802,29 @@ export async function supervisorRound(
     // notification at the end of it anyway. A fresh mailbox's first knock does not wait.
     const since = Date.parse((addr === ORCHESTRATOR ? h.actionableSince : h.since) ?? '');
     const waited = Number.isFinite(since) ? now - since : 0;
-    // Bound of the cumulative signal: a successful activation does not confirm delivery, and one
-    // dropped by a queue limit never starts a turn — so past the threshold we knock regardless.
-    const busy = stale && waited < SILENCE_SEC * 1000 && sessionBusy(home, task, p, sessions);
+    // Do not fall back to generic idle checks when runtime liveness is stopped or unknown.
+    const hasManagedRuntime = Boolean(sessionRefOf(p)) || stoppedRuntimeRecord(p);
+    const runtimeState =
+      sessions !== undefined && hasManagedRuntime
+        ? stoppedRuntimeRecord(p)
+          ? 'dead'
+          : liveParticipant(p, sessions)
+        : null;
+    // The bound session holds the turn until its own end-of-turn hook runs or resets are clear.
+    const busy =
+      stale &&
+      waited < SILENCE_SEC * 1000 &&
+      runtimeState !== 'dead' &&
+      runtimeState !== 'unknown' &&
+      sessionBusy(home, task, p, sessions ?? null);
     // A turn held on a question to its user is not a dropped knock: the retry waits for the answer.
-    const asking = stale && !busy && pushes(driver) && awaitingUser(home, task, addr, driver, endpoint);
+    const asking =
+      stale &&
+      !busy &&
+      runtimeState !== 'dead' &&
+      runtimeState !== 'unknown' &&
+      pushes(driver) &&
+      awaitingUser(home, task, addr, driver, endpoint);
     if (asking && !h.asking) {
       h.asking = new Date(now).toISOString();
       events.push(
@@ -786,7 +833,12 @@ export async function supervisorRound(
     } else if (!asking && stale && !busy) delete h.asking;
     // A refusal with a named reset is a state, not one more failed turn: no knock before that time.
     // A time that did not parse is probed at once, then at the ordinary retry pace — never on a rewritten point.
-    const hold = pushes(driver) ? heldReset(p, sessions, now) : null;
+    const hold =
+      pushes(driver) && sessions !== undefined && runtimeState !== 'dead' && runtimeState !== 'unknown'
+        ? heldReset(p, sessions, now)
+        : pushes(driver) && sessions === undefined
+          ? heldReset(p, null, now)
+          : null;
     const probe = hold !== null && hold.at === null && !busy && (!Number.isFinite(triedAt) || stale);
     if (hold) {
       if (JSON.stringify(hold) !== JSON.stringify(was.hold ?? null)) {
@@ -797,7 +849,19 @@ export async function supervisorRound(
       }
       h.hold = hold;
     } else delete h.hold;
-    if (!pushes(driver)) {
+    if (runtimeState === 'dead' || runtimeState === 'unknown') {
+      const channel = runtimeState === 'dead' ? 'stopped' : 'unknown';
+      const why =
+        runtimeState === 'dead'
+          ? 'session runtime is stopped or gone — mail waits in mailbox without waking a process'
+          : 'session runtime liveness is unknown — mail waits in mailbox without waking a process';
+      if (h.channel !== channel || h.knockError !== why) events.push(`deferred ${addr}: ${why}`);
+      h.channel = channel;
+      h.knockError = why;
+      h.selfWake = null;
+      h.selfWakeChannel = null;
+      h.wake = null;
+    } else if (!pushes(driver)) {
       // A pull-driver does not wake the session at all — it polls. Health is kept like everyone
       // else's, so such a participant's silence is visible by the same threshold.
       if (h.channel !== 'pull') {

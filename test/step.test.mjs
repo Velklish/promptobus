@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { makeSandbox, writeHostConfig } from './sandbox.mjs';
 import { capture, captureSplit } from './console.mjs';
 import { hostOf } from '../lib/host.js';
+import { nativeContextMetadata } from '../lib/native-participant-context.js';
 import * as store from '../lib/store.js';
 import { planApprover } from '../lib/approver.js';
 import { planReview, review, step, worktreeOwner } from '../lib/review.js';
@@ -640,7 +641,7 @@ test('strict launch policy admits step/review/approver before selector and prese
         sessionId: 'oc-dead-1',
         reviewLaunchId: 'old-oc-launch',
         openCodeReviewStop: { launchId: 'old-oc-launch', sessionId: 'oc-dead-1', refusedBeforeAdmission: false },
-        participantContext: revPlan.value.selectedContext,
+        ...nativeContextMetadata(revPlan.value.selectedContext),
       },
       registry,
     ),

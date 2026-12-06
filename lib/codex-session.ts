@@ -193,6 +193,8 @@ export interface CodexSessionRecord extends HarnessSessionRecord {
   methodsCalled?: string[];
   lastEvent?: string | null;
   lastEventAt?: string | null;
+  compactionEpoch?: number;
+  compactedAt?: string | null;
   currentTurnId?: string | null;
   lastTurn?: { id?: string | null; status?: string | null; at?: string; error?: string };
   nativeAdmission?: { harness: 'codex'; nativeStore: string; nativeId: string; process: ProcessIdentity };
@@ -1939,6 +1941,11 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
       state.pendingRequest = oldestPending(state.pendingRequests);
       activity.pendingRequests = state.pendingRequests;
       activity.pendingRequest = state.pendingRequest;
+    }
+    if (msg.method === 'thread/compacted') {
+      const priorRecord = readSession(ref, env);
+      const nextEpoch = (typeof priorRecord?.compactionEpoch === 'number' ? priorRecord.compactionEpoch : 0) + 1;
+      patchHeld(ref, { compactionEpoch: nextEpoch, compactedAt: lastEventAt, ...activity }, env);
     }
     if (msg.method === 'account/rateLimits/updated') {
       state.rateLimits = p;

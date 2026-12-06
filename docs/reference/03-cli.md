@@ -1317,7 +1317,7 @@ its root slot holds root and sibling mail, and the child's `orchestrator` line b
 slot with its own. An address alias line carries no channel state; the primary line does. The child's `root:<slug>` line reads `stands for the
 orchestrator of root task <id>`. The MCP `task` reply prints the same phrases.
 
-Participant lines for each piece follow the declaration: owner step, then gate steps in order. Pieces follow their first participant's journal position; governance participants retain their order relative to one another. A later re-lift may move a participant record in the journal without moving its line out of its piece. Each line still shows that participant's own session state.
+Participant lines for each piece follow the declaration: owner step, then gate steps in order. Pieces follow their first participant's journal position; governance participants retain their order relative to one another. A later re-lift may move a participant record in the journal without moving its line out of its piece. Each line still shows that participant's own session state. When a historical participant record lacks an explicit `harness`, proven origin (`sessionRecord` or digest-verified Codex `nativeStop` receipt) is shown as `harness <h> (proven from record)`; unproved records render `harness unknown` and an unknown session alarm without falling back to `claude`, and `stop` and `sweep` refuse unproved/unknown-harness records cleanly before invoking a driver. Participant status lines also distinguish `alarm: runtime stopped`, `alarm: runtime unknown`, and `context delivery: delivered | unknown` (which resets to `unknown` on `thread/compacted` compaction or a new launch generation).
 
 `status` opens with the machine lease — `free`, the holder with address, task, command, since when and pid, or a lock left by a dead process — and one line per live waiter, before any task and also when none is active (§ Lease). Then it lists active roots and their children — each task header ends with the pipeline steps in order, `pipeline worker → reviewer → approver` without a declaration ([02-host § The pipeline declaration](02-host.md#the-pipeline-declaration)) — participants, unread counts, review-round/question/result counts, and warden health. A participant line includes `rounds N · questions N · results N` beside `unread N` whenever at least one of those counts is non-zero; the counts come from canonical message records, so they remain visible before any mailbox is fetched. A re-bound reviewer also names `harness <current>` and, for each closed generation, `prior harness <h> until <stamp>: rounds N · questions N · results N` — or `re-bound from <h> at <stamp>` when that generation sent none of those. The current line's counts start when the previous harness ended; the earlier counts stay on the prior clause, from the previous generation's end back to the one before it, or to the start of the address for the first. A participant lifted with `--strategy` also gets its routing line — the strategy, the tuple, the score, how old the availability snapshot was when the pick was made, and the warnings — read out of `metadata.routing` ([04-protocol](04-protocol.md)) through the accessor. That record also keeps `windows`: the applicable windows of the chosen tuple with the `usedPercent` they had at the lift, which is the starting value a later reader needs to say what the run spent. It is the resolver's own applicable set, and it is empty when the harness reported no window. The strategy envelope agreed before a run is therefore auditable during it, not only at its start.
 
@@ -1804,8 +1804,13 @@ filesystem notifications. An abort wakes an idle loop immediately. An activation
 already in progress must settle before its seat is cleared or a requested
 successor starts. Demands arriving after a loop's
 start coalesce into one successor, including across its natural completion;
-explicit abort cancels demand unless a later request renews it. A physically live
-legacy warden
+explicit abort cancels demand unless a later request renews it. When `wardenRound` /
+`supervisorRound` receives runtime `sessions` inspection state (`sessions !== undefined`),
+delivery wakes gate strictly on confirmed liveness: participants whose managed runtime or
+Stop receipt is `'dead'`/`'stopped'` or `'unknown'` receive `health.channel = 'stopped'` or
+`'unknown'` and leave mail waiting in the mailbox without calling `activate` or setting
+`selfWake`, while confirmed live runtimes continue receiving knocks even after their harness
+is disabled in workspace config. A physically live legacy warden
 is reported as `legacy-busy`, even with a stale heartbeat; it is neither stolen
 nor killed. A consumed demand is not restarted merely because the task's journal
 still says `active`. A new bus write or `warden` command supplies a new demand.

@@ -2621,13 +2621,12 @@ check(
   kGrew.calls[0]?.body,
 );
 
-// Session state is unknown — that is not "busy": no list, no record, no field. The re-knock
-// goes out, as it did before this fix.
+// Session state is unknown (unparsed session list) — mail waits in mailbox without waking a process.
 const kUnknown = stubKnock();
 await knockRound(kUnknown, null, T418G + wdn.KNOCK_RETRY_SEC * 1000 + 2000);
 check(
-  ': an unparsed session list is not counted as busy — the re-knock goes out',
-  kUnknown.calls.length === 1,
+  ': an unparsed session list leaves mail waiting without waking a process',
+  kUnknown.calls.length === 0,
   String(kUnknown.calls.length),
 );
 const kNoField = stubKnock();

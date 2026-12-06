@@ -40,7 +40,9 @@ import {
 import { routingLine } from './models.js';
 import { historyCountWindow, tallies } from './model-routing/telemetry.js';
 import { branchLine, worktreeBranch } from './worktree.js';
-import { driverOrLift, liftDriver, snapshotOf, stallRouteOf } from './drivers.js';
+import { driverOrLift, liftDriver, provedRecordHarness, REGISTRY, snapshotOf, stallRouteOf } from './drivers.js';
+import { contextDeliveryStatus } from './native-participant-context.js';
+import { readRecordAt } from './driver-common.js';
 import { stallLine as lineOf, stallWord } from './stalls.js';
 import { UNANSWERED_MARK, answerOwedSince, unansweredSince } from './answers.js';
 import { leaseLines } from './lease.js';
@@ -299,6 +301,12 @@ function wakePart(home: string, id: string, addr: string, participant: Participa
     // A pull participant polls; the warden never knocks for it, so no self-wake prognosis
     // applies. Judged before the fallback, which reads a missing socket as a fresh start.
     parts.push('alarm: pull — the participant polls its own mailbox; the warden does not knock');
+  } else if (h.channel === 'stopped') {
+    parts.push('alarm: runtime stopped — mail waits in mailbox without waking a process');
+  } else if (h.channel === 'unknown') {
+    parts.push('alarm: runtime liveness unknown — mail waits in mailbox without waking a process');
+  } else if (h.channel === 'no-driver') {
+    parts.push('alarm: unknown harness — mail waits in mailbox without waking a process');
   } else if (!wake?.socket && justSpawned(participant) && h.channel !== 'self-wake') {
     // No point yet inside the spawn grace; a recorded self-wake refusal still prints below.
     parts.push(`alarm: awaiting the handover of the session lifted ${participant.metadata.started}`);
@@ -490,11 +498,16 @@ export function status(rootOrHost: unknown, { task, sessions = undefined }: Stat
       const mail = unreadPart(home, meta.id, addr as string);
       parts.push(mail.line);
       const history = harnessHistoryOf(m);
+      const provedHarness = provedRecordHarness(p, REGISTRY.drivers);
+      const knownDriver = Boolean(provedHarness && Object.hasOwn(REGISTRY.drivers, provedHarness));
+      const declaredHarness = typeof p.harness === 'string' && p.harness.trim() ? p.harness.trim() : null;
       let tally = counts.get(p.id);
       if (history.length) {
         const floor = stampMs(history[history.length - 1].until);
         tally = tallies(home, meta.id, { from: floor }).get(p.id);
-        parts.push(`harness ${p.harness}`);
+        parts.push(
+          knownDriver ? `harness ${provedHarness}` : `harness unknown (${declaredHarness ?? 'origin is not proved'})`,
+        );
         for (let i = 0; i < history.length; i++) {
           const gen = history[i];
           const prior = tallies(home, meta.id, historyCountWindow(history as { until?: string }[], i)).get(p.id);
@@ -508,6 +521,10 @@ export function status(rootOrHost: unknown, { task, sessions = undefined }: Stat
               : `re-bound from ${gen.harness} at ${gen.until}`,
           );
         }
+      } else if (!knownDriver) {
+        parts.push(`harness unknown (${declaredHarness ?? 'origin is not proved'})`);
+      } else if (provedHarness && declaredHarness !== provedHarness) {
+        parts.push(`harness ${provedHarness} (proven from record)`);
       }
       if (tally && (tally.reviewRounds || tally.questions || tally.resultCount)) {
         parts.push(`rounds ${tally.reviewRounds} · questions ${tally.questions} · results ${tally.resultCount}`);
@@ -520,6 +537,15 @@ export function status(rootOrHost: unknown, { task, sessions = undefined }: Stat
       }
       const refused = handshakeRefusal(m.sessionRecord);
       if (refused) parts.push(refused);
+      if (m.contextDelivery || m.participantContext) {
+        const rec =
+          typeof m.sessionRecord === 'string' && m.sessionRecord
+            ? readRecordAt<{ compactionEpoch?: unknown; sessionId?: unknown; threadId?: unknown; launchId?: unknown }>(
+                m.sessionRecord,
+              )
+            : null;
+        parts.push(`context delivery: ${contextDeliveryStatus(p, rec)}`);
+      }
       // Dismissal from watch is visible here and only here: without the line, silence of
       // reports is indistinguishable from a broken warden.
       if (m.dismissed) parts.push(`DISMISSED FROM WATCH ${m.dismissed} — no reports about their session`);
@@ -535,55 +561,61 @@ export function status(rootOrHost: unknown, { task, sessions = undefined }: Stat
           );
         }
         const view = snap?.[addr as string] ?? null;
-        // Words about the session belong to that participant's driver. The fallback to the
-        // lift driver is what keeps a foreign harness from taking the whole print with it.
-        const driver = driverOrLift(p);
-        // We name the session — it does not match the branch name, and without it the
-        // participant cannot be found by eye in the harness session registry.
-        if (snap === null) parts.push(`session state "${m.name}" is unknown (${driver.phrases.unreadable})`);
-        // Nobody to ask: no driver for its harness, or that driver does not look. Unknown,
-        // not "no session" — saying it is not listed would call for starting it again.
-        else if (view?.state === 'unknown') {
-          parts.push(
-            `session state "${m.name}" is unknown: harness "${p.harness}" — ` +
-              (view.stall?.reason || 'there is nobody to ask about it'),
-          );
-        } else if (!view || view.state === 'gone') parts.push(`session "${m.name}" is not in the list`);
-        else if (view.state === 'stale' && justSpawned(p)) {
-          // Same registration window: "start again" is wrong on something just started.
-          parts.push(
-            `session "${m.name}" is starting — spawn just happened, pid is not announced yet;` +
-              ` state will be visible in a few seconds`,
-          );
-        } else if (view.state === 'stale') {
-          parts.push(
-            `session "${m.name}" is LISTED, but there is no process behind it — the record outlived its daemon.` +
-              ` Check: ${driver.phrases.logs((view.id ?? m.name) as string)}. There will be no messages from it`,
-          );
-        } else if (stallStands(home, meta.id, p, view.stall)) {
-          const stalled = {
-            ...view.stall!,
-            address: addr as string,
-            repoAbs: m.repoAbs as string | null,
-            harness: p.harness,
-            id: (view.id ?? m.name) as string,
-            ref: m.name as string,
-          };
-          parts.push(
-            `session "${m.name}" ${stallWord(view.stall!)}: ${view.stall!.reason} — ` +
-              stallRouteOf(
-                {
-                  ...stalled,
-                  ...routeHints(host, { ...stalled, task: meta.id }),
-                },
-                meta.id,
-              ),
-          );
-        } else if (view.stall) {
-          // A normal end of turn, and it needs its own words precisely because `blocked`
-          // here is not a sign of life.
-          parts.push(`session "${m.name}" finished the turn, waiting for a message`);
-        } else parts.push(`session "${m.name}" is alive (${view.note ?? 'running'})`);
+        if (!knownDriver) {
+          const why =
+            declaredHarness && declaredHarness !== 'unknown'
+              ? `unknown harness "${declaredHarness}"`
+              : 'unknown or unproven harness';
+          parts.push(`session state "${m.name}" is unknown: harness "${declaredHarness ?? 'unknown'}" — ${why}`);
+        } else {
+          const driver = REGISTRY.drivers[provedHarness!];
+          // We name the session — it does not match the branch name, and without it the
+          // participant cannot be found by eye in the harness session registry.
+          if (snap === null) parts.push(`session state "${m.name}" is unknown (${driver.phrases.unreadable})`);
+          // Nobody to ask: no driver for its harness, or that driver does not look. Unknown,
+          // not "no session" — saying it is not listed would call for starting it again.
+          else if (view?.state === 'unknown') {
+            parts.push(
+              `session state "${m.name}" is unknown: harness "${provedHarness}" — ` +
+                (view.stall?.reason || 'there is nobody to ask about it'),
+            );
+          } else if (!view || view.state === 'gone') parts.push(`session "${m.name}" is not in the list`);
+          else if (view.state === 'stale' && justSpawned(p)) {
+            // Same registration window: "start again" is wrong on something just started.
+            parts.push(
+              `session "${m.name}" is starting — spawn just happened, pid is not announced yet;` +
+                ` state will be visible in a few seconds`,
+            );
+          } else if (view.state === 'stale') {
+            parts.push(
+              `session "${m.name}" is LISTED, but there is no process behind it — the record outlived its daemon.` +
+                ` Check: ${driver.phrases.logs((view.id ?? m.name) as string)}. There will be no messages from it`,
+            );
+          } else if (stallStands(home, meta.id, p, view.stall)) {
+            const stalled = {
+              ...view.stall!,
+              address: addr as string,
+              repoAbs: m.repoAbs as string | null,
+              harness: provedHarness!,
+              id: (view.id ?? m.name) as string,
+              ref: m.name as string,
+            };
+            parts.push(
+              `session "${m.name}" ${stallWord(view.stall!)}: ${view.stall!.reason} — ` +
+                stallRouteOf(
+                  {
+                    ...stalled,
+                    ...routeHints(host, { ...stalled, task: meta.id }),
+                  },
+                  meta.id,
+                ),
+            );
+          } else if (view.stall) {
+            // A normal end of turn, and it needs its own words precisely because `blocked`
+            // here is not a sign of life.
+            parts.push(`session "${m.name}" finished the turn, waiting for a message`);
+          } else parts.push(`session "${m.name}" is alive (${view.note ?? 'running'})`);
+        }
       }
       line(info, `${depth ? '  ' : ''}${parts.join(' · ')}`);
     }

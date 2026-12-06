@@ -1,15 +1,20 @@
 import { check } from './check.mjs';
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { makeSandbox } from './sandbox.mjs';
-import { REGISTRY } from '../lib/drivers.js';
-import { runTaskWarden } from '../lib/warden.js';
+import { capture } from './console.mjs';
+import { REGISTRY, driverOf, snapshotOf } from '../lib/drivers.js';
+import { status } from '../lib/status.js';
+import { stop } from '../lib/stop.js';
+import { runTaskWarden, wardenRound } from '../lib/warden.js';
+import { supervisorRound, readHealth } from '../dist/index.js';
 import {
   createTask,
   participantRecord,
+  peekInbox,
   sendMessage,
   upsertParticipant,
   wardenMarkFile,
@@ -240,3 +245,193 @@ check(
   opened.length === 1 && opened[0] === inbox && pollArmed && wokeWithoutPoll && closeCalls === 1,
   JSON.stringify({ opened, pollArmed, wokeWithoutPoll, closeCalls }),
 );
+
+// Warden runtime liveness states (confirmed live vs released/stopped vs unknown) and historical harness provenance.
+const LIFE_TASK = 'warden-life-t20261206-010000';
+createTask(HOME, { id: LIFE_TASK, title: 'warden runtime liveness' });
+const sockDir = path.join(ROOT, 'socks');
+mkdirSync(sockDir, { recursive: true });
+writeJsonAtomic(path.join(ROOT, 'promptobus.json'), { tools: [] });
+const liveRec = participantRecord('worker:live', { harness: 'claude', name: 'live-sess', sessionRef: 'live-sess' });
+const deadRec = participantRecord('worker:dead', { harness: 'claude', name: 'dead-sess', sessionRef: 'dead-sess' });
+const unkRec = participantRecord('worker:unk', { harness: 'claude', name: 'unk-sess', sessionRef: 'unk-sess' });
+upsertParticipant(HOME, LIFE_TASK, liveRec);
+upsertParticipant(HOME, LIFE_TASK, deadRec);
+upsertParticipant(HOME, LIFE_TASK, unkRec);
+writeWake(HOME, LIFE_TASK, 'worker:live', { socket: path.join(sockDir, 'live.sock'), token: 't', session: 'live-1' });
+writeWake(HOME, LIFE_TASK, 'worker:dead', { socket: path.join(sockDir, 'dead.sock'), token: 't', session: 'dead-1' });
+writeWake(HOME, LIFE_TASK, 'worker:unk', { socket: path.join(sockDir, 'unk.sock'), token: 't', session: 'unk-1' });
+sendMessage(HOME, LIFE_TASK, { from: 'orchestrator', to: 'worker:live', type: 'task', body: 'for live' });
+sendMessage(HOME, LIFE_TASK, { from: 'orchestrator', to: 'worker:dead', type: 'task', body: 'for dead' });
+sendMessage(HOME, LIFE_TASK, { from: 'orchestrator', to: 'worker:unk', type: 'task', body: 'for unk' });
+
+const knockedAddresses = [];
+const lifeSessions = {
+  'worker:live': { state: 'alive', busy: false, stall: null, id: 'live-1' },
+  'worker:dead': { state: 'gone', busy: false, stall: null, id: null },
+  'worker:unk': { state: 'unknown', busy: false, stall: null, id: null },
+};
+await wardenRound(HOME, LIFE_TASK, {
+  sessions: lifeSessions,
+  knock: async (endpoint) => {
+    knockedAddresses.push(endpoint.address);
+    return { ok: true };
+  },
+});
+const lifeHealth = readHealth(HOME, LIFE_TASK);
+check(
+  'warden delivers only to confirmed live runtime even when its harness is disabled in workspace config',
+  JSON.stringify(knockedAddresses) === JSON.stringify(['worker:live']) &&
+    lifeHealth['worker:dead']?.channel === 'stopped' &&
+    lifeHealth['worker:unk']?.channel === 'unknown' &&
+    peekInbox(HOME, LIFE_TASK, 'worker:dead').messages.length === 1 &&
+    peekInbox(HOME, LIFE_TASK, 'worker:unk').messages.length === 1,
+  JSON.stringify({ knockedAddresses, lifeHealth }),
+);
+
+// After Stop mark is retained on live participant, warden stops delivering even before session snapshot refreshes.
+upsertParticipant(HOME, LIFE_TASK, {
+  ...liveRec,
+  metadata: {
+    ...liveRec.metadata,
+    nativeLaunchId: 'l-live',
+    sessionId: 'live-1',
+    nativeStop: { launchId: 'l-live', threadId: 'live-1' },
+  },
+});
+sendMessage(HOME, LIFE_TASK, { from: 'orchestrator', to: 'worker:live', type: 'task', body: 'after stop' });
+const afterStopKnocks = [];
+await wardenRound(HOME, LIFE_TASK, {
+  sessions: lifeSessions,
+  knock: async (endpoint) => {
+    afterStopKnocks.push(endpoint.address);
+    return { ok: true };
+  },
+});
+check(
+  'warden stops knocking once runtime stop is recorded and leaves mail waiting in mailbox',
+  afterStopKnocks.length === 0 && readHealth(HOME, LIFE_TASK)['worker:live']?.channel === 'stopped',
+  JSON.stringify({ afterStopKnocks, h: readHealth(HOME, LIFE_TASK)['worker:live'] }),
+);
+
+// Historical records without explicit harness: proved origin resolves its driver, unproved refuses without guessing.
+const HIST_TASK = 'hist-harness-t20261206-010000';
+createTask(HOME, { id: HIST_TASK, title: 'historical harness provenance' });
+const provedSessionFile = path.join(ROOT, 'proved-codex.session.json');
+writeJsonAtomic(provedSessionFile, {
+  harness: 'codex',
+  ref: 'hist-proved-ref',
+  address: 'worker:proved',
+  sessionId: 'th-proved-1',
+});
+const provedRec = {
+  ...participantRecord('worker:proved', {
+    harness: 'unknown',
+    name: 'hist-proved-ref',
+    sessionRef: 'hist-proved-ref',
+    sessionId: 'th-proved-1',
+    sessionRecord: provedSessionFile,
+  }),
+};
+const unprovedRec = {
+  ...participantRecord('worker:unproved', {
+    harness: 'unknown',
+    name: 'hist-unproved-ref',
+    sessionRef: 'hist-unproved-ref',
+    sessionId: 'sess-unproved-1',
+  }),
+};
+upsertParticipant(HOME, HIST_TASK, {
+  ...participantRecord('orchestrator', { harness: 'codex', sessionId: 'orch-hist-1' }),
+  metadata: {
+    ...participantRecord('orchestrator', { harness: 'codex', sessionId: 'orch-hist-1' }).metadata,
+    owner: 'orch-hist-1',
+  },
+});
+upsertParticipant(HOME, HIST_TASK, provedRec);
+upsertParticipant(HOME, HIST_TASK, unprovedRec);
+writeWake(HOME, HIST_TASK, 'worker:unproved', {
+  socket: path.join(sockDir, 'unproved.sock'),
+  token: 't',
+  session: 's',
+});
+sendMessage(HOME, HIST_TASK, { from: 'orchestrator', to: 'worker:unproved', type: 'task', body: 'unproved mail' });
+
+let claudeInspectCalls = 0;
+const origClaudeInspect = REGISTRY.drivers.claude.inspect;
+REGISTRY.drivers.claude.inspect = () => {
+  claudeInspectCalls += 1;
+  return { state: 'gone', busy: false, stall: null, id: null };
+};
+const origCodexInspect = REGISTRY.drivers.codex.inspect;
+REGISTRY.drivers.codex.inspect = () => ({ state: 'gone', busy: false, stall: null, id: null });
+try {
+  check(
+    'proved historical record without harness field resolves its proven driver',
+    driverOf(provedRec).id === 'codex',
+  );
+  let unprovedThrew = false;
+  try {
+    driverOf(unprovedRec);
+  } catch (e) {
+    unprovedThrew = /harness «unknown» is unknown/.test(e.message);
+  }
+  const snapHist = snapshotOf([provedRec, { ...unprovedRec, harness: undefined }]);
+  const statusOut = capture(() => status(ROOT, { task: HIST_TASK }));
+  let stopCode = 0;
+  const origExitCode = process.exitCode;
+  const origSessionEnv = process.env.CODEX_THREAD_ID;
+  process.env.CODEX_THREAD_ID = 'orch-hist-1';
+  let stopFailed = '';
+  const origFailExit = process.exit;
+  process.exit = (code) => {
+    stopCode = code ?? 1;
+    throw new Error('STOP_EXIT');
+  };
+  try {
+    await (async () => {
+      const chunks = [];
+      const origErr = process.stderr.write.bind(process.stderr);
+      process.stderr.write = (c) => {
+        chunks.push(String(c));
+        return true;
+      };
+      try {
+        await stop(ROOT, { task: HIST_TASK, address: 'worker:unproved' });
+      } finally {
+        process.stderr.write = origErr;
+        stopFailed = chunks.join('');
+      }
+    })();
+  } catch (e) {
+    if (e.message !== 'STOP_EXIT') stopFailed += e.message;
+  } finally {
+    process.exit = origFailExit;
+    process.exitCode = origExitCode;
+    if (origSessionEnv === undefined) delete process.env.CODEX_THREAD_ID;
+    else process.env.CODEX_THREAD_ID = origSessionEnv;
+  }
+  const roundUnproved = await supervisorRound(HOME, HIST_TASK, {
+    registry: { drivers: { claude: REGISTRY.drivers.claude, codex: REGISTRY.drivers.codex }, fallback: null },
+    sessions: { 'worker:proved': { state: 'gone', busy: false, stall: null, id: null } },
+  });
+  check(
+    'unproven historical record shows unknown harness, never guesses claude, refuses stop, and leaves mail in mailbox',
+    unprovedThrew &&
+      claudeInspectCalls === 0 &&
+      snapHist['worker:unproved']?.state === 'unknown' &&
+      snapHist['worker:proved']?.state === 'gone' &&
+      statusOut.includes('harness unknown') &&
+      statusOut.includes('harness codex (proven from record)') &&
+      !statusOut.includes('claude agents') &&
+      stopCode !== 0 &&
+      /harness is unknown/.test(stopFailed) &&
+      !/claude/.test(stopFailed) &&
+      roundUnproved.events.some((e) => e.includes('nothing to wake with worker:unproved')) &&
+      peekInbox(HOME, HIST_TASK, 'worker:unproved').messages.length === 1,
+    JSON.stringify({ unprovedThrew, claudeInspectCalls, snapHist, statusOut, stopFailed, roundUnproved }),
+  );
+} finally {
+  REGISTRY.drivers.claude.inspect = origClaudeInspect;
+  REGISTRY.drivers.codex.inspect = origCodexInspect;
+}

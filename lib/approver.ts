@@ -6,6 +6,7 @@ import {
   persistNativeParticipant,
   releaseNativeReservation,
   reserveNativeParticipant,
+  restoreReplacedParticipant,
 } from './native-lifecycle.js';
 import { renderApproverInstructions } from './prompts/roles.js';
 import { existsSync, lstatSync, realpathSync } from 'node:fs';
@@ -118,9 +119,12 @@ import { shellQuote } from './util.js';
 import {
   assertNativeContextDriver,
   contextRules,
+  mcpPermissionsSnapshot,
   nativeContextMetadata,
   nativeContextPrompt,
   prepareNativeContext,
+  verifyGitCheckoutLinkage,
+  verifyRecordedMcpPermissions,
 } from './native-participant-context.js';
 import {
   authorizeStrictPreflight,
@@ -238,6 +242,7 @@ export interface ApproverPlan {
   commonEnv: NodeJS.ProcessEnv;
   repoSkills: RepoSkillsState;
   worktreeDeps: WorktreeDepsState;
+  mcpPermissions: ReturnType<typeof mcpPermissionsSnapshot>;
   rebuild(repoSkills?: RepoSkillsState, worktreeDeps?: WorktreeDepsState): { prompt: string; launch: LibLaunchPlan };
   host: PromptobusHost;
   strictLaunch?: StrictLaunchAdmission | null;
@@ -493,6 +498,7 @@ function planApproverImpl(
     stepName = APPROVER,
     contextPurpose,
     contextDeclaration,
+    replaceContext = false,
     preparedContext,
     strictAdmission = null,
   }: ApproverOptions = {},
@@ -530,11 +536,17 @@ function planApproverImpl(
     ],
   });
   const was = participant?.metadata ?? {};
+  const sessionState = participant ? participantSession(participant, undefined, dryRun) : null;
+  const unlaunched = !!was.pending && sessionState !== 'alive';
+  const reuse = !!participant && approverRepoMatches(participant, repoDir) && sessionState !== 'dead' && !unlaunched;
+  if (replaceContext && reuse) {
+    throw new GateError(`${address}: --replace-context requires stopping the live approver session first`);
+  }
   const selectedContext = prepareNativeContext(host, {
     root: cloneRoot,
     role: APPROVER,
     taskId: task!,
-    options: { contextPurpose, contextDeclaration, dryRun },
+    options: { contextPurpose, contextDeclaration, replaceContext, dryRun },
     participant,
     preparedSelection: preparedContext,
   });
@@ -565,9 +577,6 @@ function planApproverImpl(
   if (defaultRefs(cloneRoot, base)[0] !== base) {
     throw new GateError(`the approver needs the clone's local ${base} branch before it can create a worktree`);
   }
-  const sessionState = participant ? participantSession(participant, undefined, dryRun) : null;
-  const unlaunched = !!was.pending && sessionState !== 'alive';
-  const reuse = !!participant && approverRepoMatches(participant, repoDir) && sessionState !== 'dead' && !unlaunched;
   const instructions =
     suppliedInstructions === undefined || (instructionsReuse !== undefined && instructionsReuse !== reuse)
       ? readGateInstructions(host, stepName, reuse ? was.gateInstructions : null)
@@ -604,6 +613,16 @@ function planApproverImpl(
   const mcp = participantMcp(host, { address, taskId: task!, home, repoDir: cloneRoot }, driver);
   const declaredServers = Object.keys(mcp.descriptor.servers ?? {}).filter((server) => server !== PROMPTOBUS_SERVER);
   const deny = approverDenyTools(host, driver, declaredServers, stepName, cloneRoot);
+  const mcpPermissions = mcpPermissionsSnapshot({ permissionMode, declaredServers, denyTools: deny.tools });
+  if (!reuse && participant) {
+    verifyGitCheckoutLinkage({
+      repoDir: existsSync(worktreePath) ? worktreePath : cloneRoot,
+      cloneRoot,
+      expectedRepo: was.repo as string | undefined,
+      currentRepo: nsPath,
+    });
+    verifyRecordedMcpPermissions(participant, mcpPermissions, Boolean(replaceContext));
+  }
   const resolvedModel = routed?.model ?? model ?? driver.options.defaultModel;
   const taken = (taskMeta.participants ?? []).map((p) => p.metadata.name).filter(Boolean);
   const name = (was.name ??
@@ -630,7 +649,7 @@ function planApproverImpl(
         root: cloneRoot,
         role: APPROVER,
         taskId: task!,
-        options: { contextPurpose, contextDeclaration },
+        options: { contextPurpose, contextDeclaration, replaceContext },
         participant,
         preparedSelection: selectedContext,
       });
@@ -755,6 +774,7 @@ function planApproverImpl(
     commonEnv,
     repoSkills: plannedSkills,
     worktreeDeps: plannedDeps,
+    mcpPermissions,
     rebuild: buildLaunch,
     host,
     strictLaunch: strictActive,
@@ -888,7 +908,7 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
         role: APPROVER,
         catalogRole: APPROVER,
         task: taskObj,
-        mode: participant ? 'resume' : 'new',
+        mode: !participant ? 'new' : opts.replaceContext ? 'replace' : 'resume',
         participant: participant ? pre.address : undefined,
       });
     }
@@ -1052,7 +1072,8 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
       participantRecord(
         plan.address,
         {
-          ...nativeContextMetadata(plan.selectedContext),
+          ...nativeContextMetadata(plan.selectedContext, { root: plan.cloneRoot, role: APPROVER }),
+          mcpPermissions: plan.mcpPermissions,
           harness: plan.driver.id,
           repo: plan.nsPath,
           repoAbs: plan.cloneRoot,
@@ -1088,7 +1109,7 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
       REGISTRY,
     );
   const reserved = nativeLift ? reserve() : null;
-  let record: ParticipantV1;
+  let record: ParticipantV1 | undefined = reserved?.record;
   try {
     const excluded = await excludeWorktrees(plan.cloneRoot, worktreeExcludeRoot(plan.cloneRoot, plan.worktreePath));
     if (excluded.status === 'failed') warn(`approver worktrees not excluded from clone status: ${excluded.error}`);
@@ -1138,15 +1159,16 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
       throw new GateError(`Launch checkout refuses a symbolic link: ${plan.worktreePath}`);
     }
     await prepareStrictLaunch(plan.strictLaunch, canonical(plan.worktreePath));
-    if (!plan.reuse) clearThroughputSidecar(plan.home, plan.taskId, plan.address);
     ({ record } = reserved ?? reserve());
-    if (nativeLift && (baseSha || worktreeGeneration)) {
-      const patch = {
-        ...(baseSha ? { baseSha } : {}),
-        ...(worktreeGeneration ? { worktreeGeneration } : {}),
-      };
-      persistNativeParticipant(plan.home, plan.taskId, record, patch);
-      record = { ...record, metadata: { ...record.metadata, ...patch } };
+    if (!plan.reuse) {
+      if (nativeLift && (baseSha || worktreeGeneration)) {
+        const patch = {
+          ...(baseSha ? { baseSha } : {}),
+          ...(worktreeGeneration ? { worktreeGeneration } : {}),
+        };
+        persistNativeParticipant(plan.home, plan.taskId, record, patch);
+        record = { ...record, metadata: { ...record.metadata, ...patch } };
+      }
     }
     if (worktreeGeneration) {
       recordWorktreeGeneration(plan.home, plan.taskId, plan.address, worktreeGeneration);
@@ -1168,7 +1190,7 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
     const rebuilt = plan.rebuild(repoSkills, worktreeDeps);
     plan.prompt = rebuilt.prompt;
     plan.launch = rebuilt.launch;
-    if (nativeLift) plan.launch.launchId = record.metadata.nativeLaunchId as string;
+    if (nativeLift) plan.launch.launchId = record!.metadata.nativeLaunchId as string;
     plan.argv = rebuilt.launch.argv;
     plan.mcpConfig = rebuilt.launch.mcpConfig;
     plan.settings = rebuilt.launch.settings;
@@ -1196,6 +1218,7 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
       })
     ).env;
     await ensureStrictCursorAssignmentExclude(plan.strictLaunch, plan.launch);
+    clearThroughputSidecar(plan.home, plan.taskId, plan.address);
     plan.mcpConfig = plan.launch.mcpConfig;
     writeLaunchFiles(
       plan.launch.files,
@@ -1204,9 +1227,9 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
       strictWrite ?? undefined,
     );
     record = {
-      ...record,
+      ...record!,
       metadata: {
-        ...record.metadata,
+        ...record!.metadata,
         launchLayer: approverLayer(plan.launch, plan.worktreePath, null, false),
       },
     };
@@ -1218,7 +1241,11 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
     else persistLegacyParticipant(plan.home, plan.taskId, record);
   } catch (error) {
     return revokeFailedManagedLaunch(plan.launch, error, () => {
-      if (reserved) releaseNativeReservation(plan.home, plan.taskId, reserved.record);
+      if (record && plan.participant && (opts.replaceContext || plan.strictLaunch)) {
+        restoreReplacedParticipant(plan.home, plan.taskId, record, plan.participant);
+      } else if (reserved) {
+        releaseNativeReservation(plan.home, plan.taskId, reserved.record);
+      }
     });
   }
 
@@ -1240,15 +1267,15 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
       unboundNote: unboundSessionNote(plan),
       persist: (id, state, sessionId) => {
         if (nativeLift)
-          return persistNativeParticipant(plan.home, plan.taskId, record, {
+          return persistNativeParticipant(plan.home, plan.taskId, record!, {
             session: id ?? null,
             ...(sessionId ? { sessionId } : {}),
             pending: state === 'dead',
           });
-        const { pending, ...rest } = record.metadata;
+        const { pending, ...rest } = record!.metadata;
         const sessionRecord = participantOf(readTask(plan.home, plan.taskId), plan.address)?.metadata?.sessionRecord;
         return persistLegacyParticipant(plan.home, plan.taskId, {
-          ...record,
+          ...record!,
           metadata: {
             ...rest,
             session: id ?? null,
@@ -1263,8 +1290,10 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
     plan.strictLaunch,
   ).catch((error) =>
     revokeFailedManagedLaunch(plan.launch, error, () => {
-      if (error instanceof LiveAdmissionError && reserved)
-        releaseNativeReservation(plan.home, plan.taskId, reserved.record);
+      if (error instanceof LiveAdmissionError && record) {
+        if (plan.participant) restoreReplacedParticipant(plan.home, plan.taskId, record, plan.participant);
+        else if (reserved) releaseNativeReservation(plan.home, plan.taskId, reserved.record);
+      }
     }),
   );
   ok(`approver ${plan.address} started in ${plan.nsPath}${session ? ` (session ${session})` : ''}`);

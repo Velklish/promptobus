@@ -45,7 +45,6 @@ import { PREFLIGHT_BUDGET_MS, preflight } from './model-routing/preflight.js';
 import {
   addressList,
   EDITS_TREE,
-  harnessOf,
   isManaged,
   participantFileStem,
   registryOf,
@@ -55,12 +54,20 @@ import {
   stopParticipant,
 } from '../dist/index.js';
 import { pipelineOf } from '../dist/pipeline.js';
-import { adapterOf, driverOrLift, forgetSessions, liftDriver, REGISTRY, snapshotOf } from './drivers.js';
+import {
+  adapterOf,
+  forgetSessions,
+  liftDriver,
+  participantsWithProvedHarness,
+  provedRecordHarness,
+  recordCoreRegistry,
+  REGISTRY,
+  snapshotOf,
+} from './drivers.js';
 import { participantSession, sessionReportedDead, unknownWhy } from './status.js';
 import { requireNativeIdle } from './native-lifecycle.js';
 import { requireNoLiveReservations } from './live-reservation.js';
 
-import { coreRegistry, libDriverFor as driverFor } from './driver-runtime.js';
 import type { LibRegistry } from './driver-runtime.js';
 import type { ParticipantV1, PromptobusHost, SessionSnapshot, TaskV1 } from '../dist/index.js';
 
@@ -108,15 +115,14 @@ export async function stopManaged(
   if (meta.adapter?.bb) return { stopped: 0, idle: 0, failed: 0, unconfirmed: participants.length };
   // The snapshot is built with the SAME registry that stops: a half seam would prop
   // liveness up by swapping the binary and check real `claude`, not the walk.
-  const sessions = snapshot ? snapshot(participants) : snapshotSessions(participants, coreRegistry(registry));
-  // Words about the session come from the SAME registry that stops — a second map would
-  // split them. The lift-driver fallback: a refusal here would take the other participants.
+  const sessions = snapshot
+    ? snapshot(participants)
+    : snapshotSessions(participantsWithProvedHarness(participants, registry.drivers), recordCoreRegistry(registry));
+  // Resolve only declared or strictly proved drivers without falling back to a foreign harness.
   const driverAt = (p: ParticipantV1) => {
-    try {
-      return driverFor(registry, harnessOf(p, coreRegistry(registry)));
-    } catch {
-      return liftDriver();
-    }
+    const proved = provedRecordHarness(p, registry.drivers);
+    if (proved && Object.hasOwn(registry.drivers, proved)) return registry.drivers[proved];
+    return null;
   };
   const targets = participants.filter(
     (p) =>
@@ -139,13 +145,15 @@ export async function stopManaged(
     try {
       // Awaited: a driver may wait until the harness has no session, and cleanup below
       // would otherwise read a state that is not there yet. The walk stays sequential.
-      const r = await stopParticipant(p, coreRegistry(registry));
+      const proved = provedRecordHarness(p, registry.drivers);
+      const recordParticipant = proved && p.harness !== proved ? { ...p, harness: proved } : p;
+      const r = await stopParticipant(recordParticipant, recordCoreRegistry(registry));
       if (!r?.ok) {
         failed += 1;
-        warn(
-          `could not close the session of participant ${addressOf(p)}: ${r?.note ?? 'reason unknown'}` +
-            ` — close it yourself from ${driverAt(p).phrases.sessions}, otherwise its worktree will stay in place`,
-        );
+        const closeHint = driverAt(p)
+          ? ` — close it yourself from ${driverAt(p)!.phrases.sessions}, otherwise its worktree will stay in place`
+          : '';
+        warn(`could not close the session of participant ${addressOf(p)}: ${r?.note ?? 'reason unknown'}${closeHint}`);
       } else if (r.stopped) {
         stopped += 1;
         ok(`session of participant ${addressOf(p)} closed: ${r.note}`);
@@ -153,9 +161,10 @@ export async function stopManaged(
         // The stop ran with nothing to confirm it. The walk will leave this worktree
         // behind, and a person must see that as a line rather than infer it from silence.
         unconfirmed += 1;
+        const closeHint = driverAt(p) ? `; close the session yourself from ${driverAt(p)!.phrases.sessions}` : '';
         warn(
           `stop of the session of participant ${addressOf(p)} was not confirmed: ${r.note}` +
-            ` — its worktree will stay in place; close the session yourself from ${driverAt(p).phrases.sessions}`,
+            ` — its worktree will stay in place${closeHint}`,
         );
       } else {
         // Success without a stop is its own outcome — the session vanished between the
@@ -206,13 +215,14 @@ async function sweepWorktrees(home: string, snapshot: SnapshotReader, host: Prom
       // worktree — a Codex reviewer has none and still holds a copy of the credentials.
       const state = participantSession(p, sessions);
       // Optional, and absent on every driver that keeps nothing outside the worktree.
+      const proved = provedRecordHarness(p, REGISTRY.drivers);
+      const driver = proved && Object.hasOwn(REGISTRY.drivers, proved) ? REGISTRY.drivers[proved] : null;
       if (state === 'dead') {
         try {
-          const driver = driverOrLift(p);
-          if (driver.sweepParticipant === REGISTRY.drivers.opencode.sweepParticipant) {
-            await driver.sweepParticipant?.(p, meta.id, undefined, { home, task: meta.id });
+          if (driver?.sweepParticipant === REGISTRY.drivers.opencode.sweepParticipant) {
+            await driver?.sweepParticipant?.(p, meta.id, undefined, { home, task: meta.id });
           } else {
-            await driver.sweepParticipant?.(p, meta.id);
+            await driver?.sweepParticipant?.(p, meta.id);
           }
         } catch (e) {
           warn(
@@ -222,7 +232,7 @@ async function sweepWorktrees(home: string, snapshot: SnapshotReader, host: Prom
           left += 1;
           continue;
         }
-      } else if (driverOrLift(p).sweepParticipant) {
+      } else if (driver?.sweepParticipant) {
         pending.add(meta.id);
         left += 1;
       }
@@ -241,7 +251,13 @@ async function sweepWorktrees(home: string, snapshot: SnapshotReader, host: Prom
       // `git worktree remove` looks at dirt and lock but not at processes. Unknown state is
       // left in place too, the same as re-review in review.js.
       if (state !== 'dead') {
-        const driver = driverOrLift(p);
+        if (!driver) {
+          info(
+            `worktree ${worktree} left in place: participant harness is unknown — it will stay in place until resolved`,
+          );
+          left += 1;
+          continue;
+        }
         const why = state === 'unknown' ? ` — ${unknownWhy(p, sessions, driver)}` : '';
         info(
           `worktree ${worktree} left in place: participant session is ${state === 'alive' ? 'still alive' : 'unknown'}${why}` +
