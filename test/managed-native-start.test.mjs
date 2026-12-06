@@ -237,7 +237,7 @@ export const CLIENT_FILE = 'PROMPTOBUS_CLIENT_FILE';
 export const readManagedServiceHookContext = () => fixture.context;
 export const bindManagedNativeStart = input => { fixture.bindings.push(input); return { published: false }; };
 export const realizeManagedServiceClient = async () => { throw new Error('Unpublished fixture must not realize a client'); };
-export { readClaudeStartupSession } from ${JSON.stringify(new URL('lib/drivers.js', runtime).href)};
+export { REGISTRY, driverByHarness, readClaudeStartupSession } from ${JSON.stringify(new URL('lib/drivers.js', runtime).href)};
 export const observeRootProcess = async pid => pid === process.ppid ? fixture.shell : pid === fixture.native.pid ? fixture.native : null;
 export const isSupportedPosixShell = async (identity, purpose) => identity === fixture.shell && (fixture.shellAllowed || (fixture.cursorZsh && purpose === 'cursor-hook'));
 export const processParent = async pid => pid === fixture.shell.pid ? fixture.parent : null;

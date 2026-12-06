@@ -1,7 +1,5 @@
-import { createHash } from 'node:crypto';
 import {
   acquireServiceLock,
-  contained,
   readPrivate,
   recordOf,
   processRecord,
@@ -13,17 +11,17 @@ import {
 import type { ProcessIdentity, ServicePaths } from './service-state.js';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { closeSync, constants, lstatSync, openSync, readSync, readdirSync, realpathSync } from 'node:fs';
-import { openEngine, sessionIdOf, sessionRefOf } from '../dist/index.js';
+import { lstatSync, readdirSync, realpathSync } from 'node:fs';
+import { managedHttpRefusal, openEngine, sessionIdOf, sessionRefOf } from '../dist/index.js';
 import type { PromptobusHost } from '../dist/index.js';
 import type { ServiceClientGrant } from './service.js';
-import { CURSOR_TMUX_SERVER, readTmuxSessionsAsync, freshPersistCommand, workspaceHash } from './drivers.js';
-import { processExecutable, processHasOpenFile } from './root-process.js';
+import { nativeBindingId } from './service-grant.js';
+import { REGISTRY } from './drivers.js';
 import { readRootAdmissionState } from './root-admission.js';
 import { participantOf, readTask } from './store.js';
 
 export interface NativeAdmissionBinding {
-  harness: 'codex' | 'claude' | 'cursor' | 'opencode';
+  harness: string;
   nativeStore: string | null;
   nativeId: string;
   source: 'standalone' | 'bb' | 'managed';
@@ -97,7 +95,7 @@ function bindingOf(value: unknown): value is NativeAdmissionBinding {
   return (
     recordOf(value) &&
     typeof value.harness === 'string' &&
-    ['codex', 'claude', 'cursor', 'opencode'].includes(value.harness) &&
+    Object.hasOwn(REGISTRY.drivers, value.harness) &&
     typeof value.source === 'string' &&
     ['standalone', 'bb', 'managed'].includes(value.source) &&
     (value.nativeStore === null ||
@@ -346,7 +344,8 @@ async function availableRecords(
       profile.root !== paths.root ||
       profile.home !== paths.home ||
       typeof profile.harness !== 'string' ||
-      !['codex', 'claude'].includes(profile.harness) ||
+      !Object.hasOwn(REGISTRY.drivers, profile.harness) ||
+      !REGISTRY.drivers[profile.harness]?.options.standaloneRoot ||
       typeof profile.nativeStore !== 'string' ||
       !path.isAbsolute(profile.nativeStore)
     )
@@ -378,7 +377,7 @@ async function availableRecords(
   }
   const accepts = async (record: Record<string, unknown>, actualId: unknown, harness: unknown, file: string | null) => {
     if (actualId !== binding.nativeId) return;
-    if (typeof harness !== 'string' || !['codex', 'claude', 'cursor', 'opencode'].includes(harness)) {
+    if (typeof harness !== 'string' || !Object.hasOwn(REGISTRY.drivers, harness)) {
       throw new Error('Potentially matching available managed harness provenance is unknown');
     }
     if (harness !== binding.harness) return;
@@ -440,13 +439,15 @@ async function availableRecords(
       if (recordOf(error) && error.code === 'ENOENT') names = [];
       else throw error;
     }
+    const driver = REGISTRY.drivers[binding.harness];
+    const idField = driver?.options.mcpIdentity?.idField;
     for (const name of names) {
       if (!name.endsWith('.json')) continue;
       const record = readPrivate(path.join(root, 'sessions', name));
       if (!recordOf(record)) throw new Error('Available harness registry contains an unreadable identity record');
       await accepts(
         record,
-        record.threadId ?? record.sessionId ?? record.chatId,
+        (idField ? record[idField] : undefined) ?? record.threadId ?? record.sessionId ?? record.chatId,
         binding.harness,
         path.join(root, 'sessions', name),
       );
@@ -775,9 +776,15 @@ async function managedPublication(
 ) {
   if (grant.lifetime.kind !== 'managed' || !grant.nativeBinding)
     throw new Error('Managed admission requires its owned launch lifetime');
+  const driver = REGISTRY.drivers[grant.nativeBinding.kind];
+  if (!driver) throw new Error('Unknown managed native harness');
+  const idField = driver.options.mcpIdentity?.idField ?? 'sessionId';
   const proof = grant.lifetime,
     version = recordVersion(proof.record),
     record = readPrivate(proof.record);
+  const recordNativeId = recordOf(record)
+    ? (record[idField] ?? record.threadId ?? record.sessionId ?? record.chatId)
+    : undefined;
   if (
     !recordOf(record) ||
     record.launchId !== proof.launchId ||
@@ -786,7 +793,7 @@ async function managedPublication(
     record.address !== proof.address ||
     typeof record.home !== 'string' ||
     realpathSync(record.home) !== paths.home ||
-    (record.threadId ?? record.sessionId ?? record.chatId) !== nativeId
+    recordNativeId !== nativeId
   ) {
     throw new Error('Managed native admission requires the exact current owned launch record');
   }
@@ -824,230 +831,17 @@ async function managedPublication(
     // Read-only conflict classification may retain a proved store after process exit; admission still requires alive proof.
     if (observeCurrentProcess && (await processStateAsync(process)) !== 'alive')
       throw new Error('Published managed native process identity is unavailable or replaced');
-    if (grant.nativeBinding.kind === 'codex') {
-      if (typeof record.codexHome !== 'string' || realpathSync(record.codexHome) !== nativeStore) {
-        throw new Error('Managed Codex requires its actual private CODEX_HOME provenance');
-      }
-      const evidence = record.nativeAdmissionEvidence;
-      if (evidence !== undefined) {
-        if (
-          !recordOf(evidence) ||
-          evidence.kind !== 'codex-thread-api' ||
-          typeof evidence.method !== 'string' ||
-          !['thread/start', 'thread/resume'].includes(evidence.method) ||
-          evidence.nativeStore !== nativeStore ||
-          evidence.nativeId !== nativeId ||
-          !isDeepStrictEqual(evidence.process, value.process)
-        ) {
-          throw new Error('Managed Codex native API evidence does not match its owned publication');
-        }
-      } else {
-        throw new Error(
-          'Managed Codex requires current-version owned thread API evidence; transcript-only legacy adoption is unsupported',
-        );
-      }
-    } else if (grant.nativeBinding.kind === 'claude') {
-      const evidence = record.nativeAdmissionEvidence,
-        command = record.nativeCommand,
-        provenance = record.nativeLaunchProvenance;
-      if (
-        !recordOf(provenance) ||
-        provenance.state !== 'candidate' ||
-        provenance.nativeStore !== nativeStore ||
-        !recordOf(evidence) ||
-        evidence.kind !== 'native-session-start' ||
-        evidence.source !== 'startup' ||
-        evidence.nativeStore !== nativeStore ||
-        evidence.nativeId !== nativeId ||
-        !isDeepStrictEqual(evidence.process, process) ||
-        !recordOf(command) ||
-        command.nativeStore !== nativeStore ||
-        !recordOf(command.executable) ||
-        typeof command.executable.file !== 'string' ||
-        typeof command.executable.version !== 'string' ||
-        !path.isAbsolute(command.executable.file) ||
-        realpathSync(command.executable.file) !== command.executable.file ||
-        !isDeepStrictEqual(evidence.executable, command.executable) ||
-        !sameRecordVersion(command.executable as { file: string; version: string }) ||
-        !Array.isArray(command.argv) ||
-        !command.argv.every((value) => typeof value === 'string' && !value.includes('\0')) ||
-        command.argv[0] !== '--bg' ||
-        command.argv
-          .slice(0, -1)
-          .some((value) => /^--(?:resume|continue|fork-session|init-only|remote|attach)(?:=|$)/.test(value)) ||
-        typeof evidence.transcript !== 'string' ||
-        !path.isAbsolute(evidence.transcript) ||
-        !contained(nativeStore, evidence.transcript) ||
-        path.basename(evidence.transcript) !== `${nativeId}.jsonl` ||
-        (evidence.registry !== undefined &&
-          (!recordOf(evidence.registry) ||
-            evidence.registry.sessionId !== nativeId ||
-            evidence.registry.name !== record.ref ||
-            typeof command.cwd !== 'string' ||
-            evidence.registry.cwd !== command.cwd)) ||
-        (observeCurrentProcess && (await processExecutable(process)) !== command.executable.file)
-      ) {
-        throw new Error('Managed Claude requires its actual startup/owned command/store/process publication');
-      }
-    } else if (grant.nativeBinding.kind === 'cursor') {
-      const evidence = record.nativeAdmissionEvidence,
-        command = record.nativeCommand,
-        creator = record.nativeCreationEvidence;
-      const start = record.nativeStartEvidence;
-      const correlated =
-        recordOf(command) &&
-        recordOf(creator) &&
-        recordOf(evidence) &&
-        ((creator.kind === 'cursor-create-chat' &&
-          creator.exitCode === 0 &&
-          evidence.kind === creator.kind &&
-          evidence.method === 'create-chat' &&
-          Array.isArray(command.argv) &&
-          command.argv[0] === 'persist' &&
-          command.argv[1] === '--resume' &&
-          command.argv[2] === nativeId) ||
-          (creator.kind === 'cursor-persist' &&
-            evidence.kind === creator.kind &&
-            evidence.method === 'persist' &&
-            creator.launchId === proof.launchId &&
-            typeof command.cwd === 'string' &&
-            freshPersistCommand(command.argv, command.cwd, creator.nonce) &&
-            creator.nonce === record.nativePersistNonce &&
-            record.tmuxServer === CURSOR_TMUX_SERVER &&
-            recordOf(command.nativeEnvironment) &&
-            command.nativeEnvironment.CURSOR_AGENT_TMUX_SERVER_NAME === CURSOR_TMUX_SERVER &&
-            isDeepStrictEqual(command.argv, record.argv) &&
-            typeof creator.sessionName === 'string' &&
-            /^cursor-[a-z0-9-]+$/.test(creator.sessionName) &&
-            creator.sessionName === record.sessionName &&
-            record.panePid === process.pid &&
-            record.workspaceHash === workspaceHash(command.cwd) &&
-            /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(nativeId)));
-      if (
-        !recordOf(command) ||
-        !recordOf(command.executable) ||
-        typeof command.executable.file !== 'string' ||
-        typeof command.executable.version !== 'string' ||
-        !recordOf(command.launcher) ||
-        typeof command.launcher.file !== 'string' ||
-        typeof command.launcher.version !== 'string' ||
-        !recordOf(command.bundle) ||
-        typeof command.bundle.file !== 'string' ||
-        typeof command.bundle.version !== 'string' ||
-        !sameRecordVersion(command.executable as { file: string; version: string }) ||
-        !sameRecordVersion(command.launcher as { file: string; version: string }) ||
-        !sameRecordVersion(command.bundle as { file: string; version: string }) ||
-        !recordOf(command.nativeEnvironment) ||
-        typeof command.nativeEnvironment.CURSOR_CONFIG_DIR !== 'string' ||
-        !path.isAbsolute(command.nativeEnvironment.CURSOR_CONFIG_DIR) ||
-        typeof command.cwd !== 'string' ||
-        !path.isAbsolute(command.cwd) ||
-        !correlated ||
-        !recordOf(creator) ||
-        creator.nativeId !== nativeId ||
-        creator.cwd !== command.cwd ||
-        !isDeepStrictEqual(creator.launcher, command.launcher) ||
-        !recordOf(start) ||
-        start.harness !== 'cursor' ||
-        start.nativeId !== nativeId ||
-        !isDeepStrictEqual(start.process, process) ||
-        !recordOf(evidence) ||
-        evidence.source !== 'sessionStart' ||
-        evidence.nativeStore !== nativeStore ||
-        evidence.nativeId !== nativeId ||
-        !isDeepStrictEqual(evidence.process, process) ||
-        !isDeepStrictEqual(evidence.executable, command.executable) ||
-        !isDeepStrictEqual(evidence.launcher, command.launcher) ||
-        !isDeepStrictEqual(evidence.bundle, command.bundle) ||
-        record.nativeCreationPending !== undefined
-      ) {
-        throw new Error('Managed Cursor requires its actual owned creator, native hook and current runtime generation');
-      }
-      const expected = path.join(
-        command.nativeEnvironment.CURSOR_CONFIG_DIR,
-        'chats',
-        createHash('md5').update(path.resolve(command.cwd)).digest('hex'),
-        nativeId,
-        'store.db',
-      );
-      if (nativeStore !== expected || realpathSync(expected) !== expected)
-        throw new Error('Managed Cursor database does not match its actual native storage selection');
-      let file = command.nativeEnvironment.CURSOR_CONFIG_DIR;
-      for (const part of path.relative(file, expected).split(path.sep)) {
-        file = path.join(file, part);
-        const entry = lstatSync(file);
-        if (
-          entry.isSymbolicLink() ||
-          (globalThis.process.getuid && entry.uid !== globalThis.process.getuid()) ||
-          (entry.mode & 0o022) !== 0
-        ) {
-          throw new Error('Managed Cursor database path is not owned durable native state');
-        }
-      }
-      if (!lstatSync(expected).isFile()) throw new Error('Managed Cursor database is not a regular file');
-      const fd = openSync(expected, constants.O_RDONLY | constants.O_NOFOLLOW);
-      try {
-        const header = Buffer.alloc(16);
-        if (readSync(fd, header, 0, 16, 0) !== 16 || header.toString('binary') !== 'SQLite format 3\0')
-          throw new Error('Managed Cursor database has no initialized SQLite storage');
-      } finally {
-        closeSync(fd);
-      }
-      if (observeCurrentProcess) {
-        if ((await processExecutable(process)) !== command.executable.file) {
-          throw new Error(
-            'Managed Cursor native process does not currently hold its durable database [stage: process executable]',
-          );
-        }
-        if (!(await processHasOpenFile(process, expected))) {
-          throw new Error(
-            'Managed Cursor native process does not currently hold its durable database [stage: open database]',
-          );
-        }
-      }
-    } else if (grant.nativeBinding.kind === 'opencode') {
-      const evidence = record.nativeAdmissionEvidence,
-        command = record.nativeCommand;
-      const holder = processRecord(record.holderProcess);
-      const database = lstatSync(nativeStore);
-      if (
-        !holder ||
-        !isDeepStrictEqual(holder, process) ||
-        record.holderPid !== holder.pid ||
-        typeof record.url !== 'string' ||
-        !recordOf(evidence) ||
-        evidence.kind !== 'opencode-session-api' ||
-        evidence.method !== 'session/create' ||
-        evidence.nativeStore !== nativeStore ||
-        evidence.nativeId !== nativeId ||
-        !isDeepStrictEqual(evidence.process, process) ||
-        evidence.endpoint !== record.url ||
-        !/^http:\/\/127\.0\.0\.1:\d+\/?$/.test(record.url) ||
-        !recordOf(command) ||
-        !recordOf(command.executable) ||
-        typeof command.executable.file !== 'string' ||
-        typeof command.executable.version !== 'string' ||
-        !isDeepStrictEqual(evidence.executable, command.executable) ||
-        !sameRecordVersion(command.executable as { file: string; version: string }) ||
-        !isDeepStrictEqual(command.argv, ['serve', '--port', '0', '--hostname', '127.0.0.1']) ||
-        !recordOf(command.nativeEnvironment) ||
-        command.nativeEnvironment.OPENCODE_DB !== nativeStore ||
-        command.nativeEnvironment.OPENCODE_SIMULATE ||
-        typeof command.nativeEnvironment.XDG_DATA_HOME !== 'string' ||
-        !path.isAbsolute(command.nativeEnvironment.XDG_DATA_HOME) ||
-        !database.isFile() ||
-        database.isSymbolicLink() ||
-        (globalThis.process.getuid && database.uid !== globalThis.process.getuid()) ||
-        (database.mode & 0o022) !== 0 ||
-        database.size === 0 ||
-        record.nativeCreationPending !== undefined ||
-        (observeCurrentProcess && (await processExecutable(process)) !== command.executable.file)
-      ) {
-        throw new Error(
-          'Managed OpenCode requires its own configured database/serve process and correlated create response',
-        );
-      }
+    if (typeof driver.verifyManagedNativeAdmission !== 'function') {
+      throw new Error('Managed native admission requires a driver admission verifier');
     }
+    await driver.verifyManagedNativeAdmission({
+      record,
+      nativeId,
+      nativeStore,
+      process,
+      launchId: proof.launchId,
+      observeCurrentProcess,
+    });
   }
   let primaryVersion: ReturnType<typeof recordVersion> | null = null;
   if (record.nativeAdmissionSource !== undefined) {
@@ -1111,7 +905,8 @@ export async function requireManagedNativeBinding(
   context: NativeAdmissionContext,
 ) {
   if (grant.lifetime.kind !== 'managed' || grant.nativeBinding?.state !== 'bound') return;
-  const id = grant.nativeBinding.kind === 'codex' ? grant.nativeBinding.threadId : grant.nativeBinding.sessionId;
+  const id = nativeBindingId(grant.nativeBinding);
+  if (!id) return;
   const publication = await managedPublication(paths, grant, id);
   const current = ledgerOf(paths).bindings.find(
     (value) =>
@@ -1252,6 +1047,9 @@ export async function reserveManagedNativeIdentity(
   context: NativeAdmissionContext,
 ) {
   if (grant.lifetime.kind !== 'managed' || !grant.nativeBinding) return;
+  const driver = REGISTRY.drivers[grant.nativeBinding.kind];
+  const refusal = driver ? managedHttpRefusal(driver) : 'Unsupported managed HTTP harness';
+  if (refusal) throw new Error(refusal);
   const deadline = Date.now() + 5000;
   const publication = await managedPublication(paths, grant, nativeId);
   const lock = path.join(paths.directory, 'root-admission.lock');
@@ -1265,14 +1063,16 @@ export async function reserveManagedNativeIdentity(
     if (publication.binding.process && (await processStateAsync(publication.binding.process)) !== 'alive') {
       throw new Error('Managed native process changed while waiting for its admission lock');
     }
-    if (
-      publication.binding.harness === 'cursor' &&
-      publication.binding.process &&
-      publication.binding.nativeStore &&
-      !(await processHasOpenFile(publication.binding.process, publication.binding.nativeStore))
-    ) {
-      throw new Error('Cursor durable native file proof changed while waiting for admission');
-    }
+    await driver!.verifyManagedAdmissionUnderLock?.({
+      record: publication.record,
+      nativeId,
+      nativeStore: publication.binding.nativeStore,
+      process: publication.binding.process,
+      env: context.env,
+      deadline,
+      stage: 'lock-acquired',
+      fresh: false,
+    });
     const ledger = ledgerOf(paths);
     const known = ledger.bindings.some(
       (value) =>
@@ -1280,34 +1080,14 @@ export async function reserveManagedNativeIdentity(
         value.nativeId === nativeId &&
         value.nativeStore === publication.binding.nativeStore,
     );
-    const evidence = publication.record.nativeAdmissionEvidence;
-    const freshCodex =
-      publication.binding.harness === 'codex' &&
-      publication.record.nativeAdmissionSchema === 1 &&
-      recordOf(evidence) &&
-      evidence.kind === 'codex-thread-api' &&
-      evidence.method === 'thread/start';
-    const freshClaude =
-      publication.binding.harness === 'claude' &&
-      publication.binding.nativeStore !== null &&
-      publication.binding.process !== null &&
-      recordOf(evidence) &&
-      evidence.kind === 'native-session-start' &&
-      evidence.source === 'startup';
-    const freshOpenCode =
-      publication.binding.harness === 'opencode' &&
-      publication.binding.nativeStore !== null &&
-      publication.binding.process !== null &&
-      recordOf(evidence) &&
-      evidence.kind === 'opencode-session-api' &&
-      evidence.method === 'session/create';
-    const freshCursor =
-      publication.binding.harness === 'cursor' &&
-      publication.binding.nativeStore !== null &&
-      publication.binding.process !== null &&
-      recordOf(evidence) &&
-      ['cursor-persist', 'cursor-create-chat'].includes(String(evidence.kind));
-    if (!known && !freshCodex && !freshClaude && !freshOpenCode && !freshCursor) {
+    const fresh =
+      driver!.isFreshManagedNativeAdmission?.({
+        record: publication.record,
+        nativeId,
+        nativeStore: publication.binding.nativeStore,
+        process: publication.binding.process,
+      }) === true;
+    if (!known && !fresh) {
       throw new Error(
         'First native admission requires verified fresh creation on its owned native API; native hook identity or an unknown resume ID is insufficient',
       );
@@ -1315,26 +1095,16 @@ export async function reserveManagedNativeIdentity(
     const transition = await managedTransition(paths, grant, publication.record, publication.binding, ledger);
     if (transition) await availableRecords(paths, publication.binding, context, transition.replaced);
     else await assertNativeBinding(paths, publication.binding, context);
-    if (freshCursor && recordOf(evidence) && evidence.kind === 'cursor-persist') {
-      const { sessions } = await readTmuxSessionsAsync({
-        server: CURSOR_TMUX_SERVER,
-        env: context.env,
-        deadlineAt: deadline,
-      });
-      const pane = sessions?.find((row) => row.name === publication.record.sessionName);
-      const process = publication.binding.process;
-      if (
-        !pane?.managed ||
-        pane.chatId !== nativeId ||
-        pane.hash !== publication.record.workspaceHash ||
-        !process ||
-        pane.panePid !== process.pid ||
-        (await processStateAsync(process)) !== 'alive' ||
-        Date.now() >= deadline
-      ) {
-        throw new Error('Cursor persist pane changed or could not be confirmed before service admission');
-      }
-    }
+    await driver!.verifyManagedAdmissionUnderLock?.({
+      record: publication.record,
+      nativeId,
+      nativeStore: publication.binding.nativeStore,
+      process: publication.binding.process,
+      env: context.env,
+      deadline,
+      stage: 'post-assert',
+      fresh,
+    });
     if (
       !sameRecordVersion(publication.version) ||
       (publication.primaryVersion && !sameRecordVersion(publication.primaryVersion)) ||

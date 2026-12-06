@@ -10,7 +10,7 @@ import {
   prepareNativeContext,
 } from './native-participant-context.js';
 import { randomUUID } from 'node:crypto';
-import { GateError, registryOf, REVIEWER, ROUTING_FIELD } from '../dist/index.js';
+import { GateError, registryOf, requireManagedHttp, REVIEWER, ROUTING_FIELD } from '../dist/index.js';
 import { persistNativeParticipant, releaseNativeReservation, reserveNativeParticipant } from './native-lifecycle.js';
 import {
   driverByHarness,
@@ -235,6 +235,7 @@ async function planReportImpl(host: PromptobusHost, opts: ReportOptions): Promis
   const driver = liftHarness(host, routed?.harness ?? requestedHarness ?? defaultReporter);
   const roleRefusal = roleHarnessRefusal(driver, REPORTER);
   if (roleRefusal) throw new GateError(roleRefusal);
+  requireManagedHttp(driver);
   assertNativeContextDriver(selectedContext, driver);
   const model = (opts.model ?? former?.metadata?.model ?? routed?.model ?? driver.options.defaultModel) as string;
   const effort = resolveEffort(

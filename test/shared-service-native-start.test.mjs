@@ -11,6 +11,7 @@ import { authorizeManagedNativeStart } from '../lib/native-start.js';
 import { guard } from '../lib/guard.js';
 import { PROMPTOBUS_SERVER } from '../lib/contract.js';
 import { claudeDriver } from '../lib/driver-claude.js';
+import { cursorDriver } from '../lib/driver-cursor.js';
 import { opencodeDriver } from '../lib/driver-opencode.js';
 import { readDiscovery, readPrivate, runtimeIdentity, servicePaths, writePrivate } from '../lib/service-state.js';
 import {
@@ -96,7 +97,7 @@ if (!['darwin', 'linux'].includes(process.platform)) {
         idField = harness === 'cursor' ? 'chatId' : 'sessionId';
       createTask(home, { id: task, title: 'Native start binding', owner: 'fixture-owner' });
       const driver = {
-        id: harness,
+        ...(harness === 'claude' ? claudeDriver : cursorDriver),
         replaceMcpServers(launch, servers) {
           launch.servers = servers;
         },
@@ -223,7 +224,7 @@ if (!['darwin', 'linux'].includes(process.platform)) {
       createTask(home, { id: task, title: 'Actor config is not native provenance', owner: 'fixture-owner' });
       const finalized = await finalizeManagedServiceLaunch(host, {
         launch: {},
-        driver: { id: 'claude', replaceMcpServers() {} },
+        driver: { ...claudeDriver, replaceMcpServers() {} },
         home,
         task,
         address,
@@ -344,7 +345,7 @@ if (!['darwin', 'linux'].includes(process.platform)) {
     const task = 'deferred-native-t20261101-000000',
       address = 'orchestrator',
       ref = 'deferred-native-ref';
-    const driver = { id: 'claude', replaceMcpServers() {} };
+    const driver = { ...claudeDriver, replaceMcpServers() {} };
     const deferred = await finalizeManagedServiceLaunch(host, {
       launch: {},
       driver,

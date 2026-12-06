@@ -52,7 +52,8 @@
         "teamleadLift": { "type": "boolean" },
         "reporterLift": { "type": "boolean" },
         "approverLift": { "type": "boolean" },
-        "launchReservation": { "type": "boolean" }
+        "launchReservation": { "type": "boolean" },
+        "managedHttp": { "type": "boolean" }
       }
     },
     "metadata": {

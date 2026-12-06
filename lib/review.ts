@@ -101,6 +101,7 @@ import {
   hasFeature,
   packageDenyTools,
   registryOf,
+  requireManagedHttp,
   REVIEWER,
   roleEntry,
   routingOf,
@@ -1122,6 +1123,7 @@ function planReviewImpl(
   )!;
   const roleRefusal = roleHarnessRefusal(driver, REVIEWER);
   if (roleRefusal) throw new GateError(roleRefusal);
+  if (!reuse) requireManagedHttp(driver);
   assertNativeContextDriver(selectedContext, driver);
   const retained = driver.reuseSelection?.({
     reuse,

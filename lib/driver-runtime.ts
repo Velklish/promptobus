@@ -140,6 +140,8 @@ export interface LibDriver extends Omit<
   | 'reviewMcpReuseRefusal'
   | 'finalizeTeamleadLaunch'
   | 'stopOrphanedSession'
+  | 'stageManagedLaunchProvenance'
+  | 'verifyManagedAdmissionUnderLock'
 > {
   readonly availability?: RoutingAdapter;
   inspectPreview?: Driver['inspect'];
@@ -201,6 +203,117 @@ export interface LibDriver extends Omit<
     session: string | null;
   }): void;
   stopOrphanedSession?(sessionId: string, context: { cwd: string; env: NodeJS.ProcessEnv; tool: LibToolBin }): void;
+  stageManagedLaunchProvenance?(context: { ownerEnv: NodeJS.ProcessEnv; actorEnv: NodeJS.ProcessEnv }): {
+    state: 'candidate' | 'unknown';
+    nativeStore: string | null;
+    source: string;
+    reason?: string;
+  };
+  verifyManagedAdmissionUnderLock?(context: {
+    record: Record<string, unknown>;
+    nativeId: string;
+    nativeStore: string | null;
+    process: { pid: number; birth: string } | null;
+    env: NodeJS.ProcessEnv;
+    deadline: number;
+    stage: 'lock-acquired' | 'post-assert';
+    fresh: boolean;
+  }): Promise<void> | void;
+  bindManagedStart?(context: {
+    home: string;
+    task: string;
+    address: string;
+    ref: string;
+    file: string;
+    launchId: string;
+    nativeId: string;
+    idField: string;
+    deferTaskBinding: boolean;
+    published: boolean;
+    participant: ParticipantV1 | null;
+    version: { file: string; version: string };
+    record: Record<string, unknown>;
+    transcript?: unknown;
+    nativeProcessEvidence?: {
+      version: { file: string; version: string };
+      process: { pid: number; birth: string };
+      executable: { file: string; version: string };
+    };
+    nativeProof?: {
+      version: { file: string; version: string };
+      binding: { harness: string; nativeStore: string; nativeId: string; process: { pid: number; birth: string } };
+      evidence: {
+        kind: string;
+        source: string;
+        nativeStore: string;
+        nativeId: string;
+        process: { pid: number; birth: string };
+        transcript: string;
+        executable: { file: string; version: string };
+        registry?: { sessionId: string; name: string; cwd: string };
+      };
+    };
+  }): { published: boolean };
+  proveManagedHookStart?(context: {
+    harness: string;
+    home: string;
+    task: string;
+    address: string;
+    ref: string;
+    record: string;
+    launchId: string;
+    deferTaskBinding: boolean;
+    nativeId: string;
+    event: Readonly<Record<string, unknown>>;
+    cwd: string;
+    verifyClaudeRegistry?: boolean;
+    hookParent: (purpose?: 'cursor-hook') => Promise<{ pid: number; birth: string } | null>;
+    processExecutable: (identity: { pid: number; birth: string }) => Promise<string | null>;
+    readClaudeStartupSession: (
+      source: { executable: string; nativeStore: string },
+      sessionId: string,
+      name: string,
+      cwd: string,
+    ) => { sessionId: string; name: string; cwd: string } | null;
+    recordVersion: (file: string) => { file: string; version: string };
+    sameRecordVersion: (expected: { file: string; version: string }) => boolean;
+    readPrivate: (file: string) => unknown;
+    logWarden: (home: string, task: string, line: string) => void;
+    withTaskLock: <T>(home: string, task: string, fn: () => T) => T;
+    writeJsonAtomic: (file: string, data: unknown, options?: { mode?: number }) => void;
+    taskExists: (home: string, task: string) => boolean;
+    bind: (input: {
+      harness: string;
+      home: string;
+      task: string;
+      address: string;
+      ref: string;
+      record: string;
+      launchId: string;
+      nativeId: string;
+      deferTaskBinding: boolean;
+      transcript?: unknown;
+      nativeProcessEvidence?: {
+        version: { file: string; version: string };
+        process: { pid: number; birth: string };
+        executable: { file: string; version: string };
+      };
+      nativeProof?: {
+        version: { file: string; version: string };
+        binding: { harness: string; nativeStore: string; nativeId: string; process: { pid: number; birth: string } };
+        evidence: {
+          kind: 'native-session-start';
+          source: 'startup';
+          nativeStore: string;
+          nativeId: string;
+          process: { pid: number; birth: string };
+          transcript: string;
+          executable: { file: string; version: string };
+          registry?: { sessionId: string; name: string; cwd: string };
+        };
+      };
+    }) => { published: boolean };
+  }): Promise<{ published: boolean; ready: boolean }>;
 }
 export interface LibRegistry extends Omit<Registry, 'drivers'> {
   readonly drivers: Readonly<Record<string, LibDriver>>;

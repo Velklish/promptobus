@@ -5,7 +5,7 @@ import { chmodSync, lstatSync, readdirSync, realpathSync, rmSync } from 'node:fs
 import { isDeepStrictEqual } from 'node:util';
 import path from 'node:path';
 import type { PromptobusHost } from '../dist/index.js';
-import { sessionIdOf, TICK_MS } from '../dist/index.js';
+import { managedHttpRefusal, sessionIdOf, TICK_MS } from '../dist/index.js';
 import { canonicalPath, closeTask, ORCHESTRATOR, participantOf, readTask, withTaskLock } from './store.js';
 import { participantSession } from './status.js';
 import {
@@ -67,6 +67,8 @@ import {
   environmentOf,
   nativeThreadId,
   nativeBindingOf,
+  nativeBindingId,
+  boundNativeBinding,
   filesOf,
   grantOf,
   managedParticipant,
@@ -88,11 +90,10 @@ export type ServiceClientLifetime =
   | { kind: 'reservation'; expiresAt: number }
   | { kind: 'process'; process: ProcessIdentity }
   | { kind: 'managed'; task: string; address: string; ref: string; launchId: string; record: string };
-export type ServiceNativeHarness = 'claude' | 'cursor' | 'codex' | 'opencode';
+export type ServiceNativeHarness = string;
 export type ServiceNativeBinding =
-  | { kind: ServiceNativeHarness; state: 'pending' }
-  | { kind: 'codex'; state: 'bound'; threadId: string }
-  | { kind: Exclude<ServiceNativeHarness, 'codex'>; state: 'bound'; sessionId: string };
+  | { kind: string; state: 'pending' }
+  | { kind: string; state: 'bound'; threadId?: string; sessionId?: string };
 export interface ServiceClientInput {
   cwd: string;
   env: NodeJS.ProcessEnv;
@@ -326,7 +327,7 @@ export async function runWorkspaceService({ host, createHost, env = process.env 
             grant.nativeBinding &&
             (grant.nativeBinding.kind !== 'codex' ||
               (grant.nativeBinding.state === 'bound' &&
-                grant.nativeBinding.threadId !== participant.metadata.sessionId))
+                nativeBindingId(grant.nativeBinding) !== participant.metadata.sessionId))
           )
             return false;
           const current = readPrivate(clientFile(paths, grant.id));
@@ -403,8 +404,7 @@ export async function runWorkspaceService({ host, createHost, env = process.env 
       );
       requireLifetime(current, paths.home, managedState, 401);
       requireManagedNativeIdentity(current, nativeId, 409);
-      const boundId =
-        binding?.state === 'bound' ? (binding.kind === 'codex' ? binding.threadId : binding.sessionId) : null;
+      const boundId = nativeBindingId(binding);
       if (boundId && boundId !== nativeId)
         throw new HttpFailure(409, 'Client is already bound to another native thread id');
       if (current.lifetime.kind === 'managed')
@@ -419,7 +419,7 @@ export async function runWorkspaceService({ host, createHost, env = process.env 
               other.id !== current.id &&
               otherBinding?.state === 'bound' &&
               otherBinding.kind === binding?.kind &&
-              (otherBinding.kind === 'codex' ? otherBinding.threadId : otherBinding.sessionId) === nativeId &&
+              nativeBindingId(otherBinding) === nativeId &&
               (nativeStoreForServiceClient(paths, other, nativeId) ?? nativeStore) === nativeStore
             );
           })
@@ -432,12 +432,7 @@ export async function runWorkspaceService({ host, createHost, env = process.env 
         const finalValue = readPrivate(clientFile(paths, id)),
           finalGrant = finalValue === null ? null : grantOf(finalValue);
         const finalBinding = finalGrant?.nativeBinding;
-        const finalId =
-          finalBinding?.state === 'bound'
-            ? finalBinding.kind === 'codex'
-              ? finalBinding.threadId
-              : finalBinding.sessionId
-            : null;
+        const finalId = nativeBindingId(finalBinding);
         current = currentGrant(
           binding?.state === 'pending' && finalId === nativeId ? { ...current, nativeBinding: finalBinding } : current,
         );
@@ -446,10 +441,7 @@ export async function runWorkspaceService({ host, createHost, env = process.env 
       if (binding?.state === 'pending')
         writePrivate(clientFile(paths, id), {
           ...current,
-          nativeBinding:
-            binding.kind === 'codex'
-              ? { kind: 'codex', state: 'bound', threadId: nativeId }
-              : { kind: binding.kind, state: 'bound', sessionId: nativeId },
+          nativeBinding: boundNativeBinding(binding.kind, nativeId),
         });
     };
     const finalizeStandaloneStartup = async (grant: ServiceClientGrant) => {
@@ -757,10 +749,7 @@ export async function runWorkspaceService({ host, createHost, env = process.env 
           if (closing) throw new HttpFailure(503, 'Shared service is stopping');
           const bound: ServiceClientGrant = {
             ...reserved,
-            nativeBinding:
-              profile.harness === 'codex'
-                ? { kind: 'codex', state: 'bound', threadId: input.nativeId }
-                : { kind: profile.harness, state: 'bound', sessionId: input.nativeId },
+            nativeBinding: boundNativeBinding(profile.harness, input.nativeId),
           };
           writePrivate(clientFile(paths, bound.id), bound);
           writePrivate(recoveryFile, {
@@ -810,6 +799,11 @@ export async function runWorkspaceService({ host, createHost, env = process.env 
         if (!lifetime) throw new HttpFailure(400, 'Invalid client lifetime');
         const files = filesOf(input.client.files);
         const nativeBinding = nativeBindingOf(input.client.nativeBinding);
+        if (nativeBinding) {
+          const driver = REGISTRY.drivers[nativeBinding.kind];
+          const refusal = driver ? managedHttpRefusal(driver) : 'Unsupported managed HTTP harness';
+          if (refusal) throw new HttpFailure(409, refusal);
+        }
         if (files) {
           reviewerFiles(files.roots, files.canonicalFiles);
           files.roots = files.roots.map((root) => realpathSync(root));

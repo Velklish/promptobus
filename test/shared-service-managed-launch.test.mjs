@@ -16,6 +16,7 @@ import {
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStandaloneHost } from '../dist/host-index.js';
+import { claudeDriver } from '../lib/driver-claude.js';
 import { runWorkspaceService } from '../lib/service.js';
 import { registerServiceClient, revokeServiceClient, serviceControl } from '../lib/service-client.js';
 import {
@@ -340,7 +341,7 @@ if (!['darwin', 'linux'].includes(process.platform)) {
       files: [],
     };
     const driver = {
-      id: 'claude',
+      ...claudeDriver,
       replaceMcpServers(launch, servers) {
         Object.assign(launch.mcpConfig.mcpServers, servers);
       },

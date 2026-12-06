@@ -30,6 +30,7 @@ import { GateError, REVIEWER } from '../dist/index.js';
 import { writeTask } from '../dist/v1/store.js';
 import {
   processIdentity,
+  processRecord,
   processState,
   readPrivate,
   recordOf,
@@ -2131,6 +2132,7 @@ export const opencodeDriver: LibDriver = {
     reporterLift: false,
     approverLift: true,
     launchReservation: false,
+    managedHttp: true,
   },
   options: {
     tool: OPENCODE,
@@ -2143,6 +2145,8 @@ export const opencodeDriver: LibDriver = {
     knockChannel: 'http',
     identityVar: null,
     mcpIdentity: { recordVar: SESSION_RECORD_VAR, idField: 'sessionId' },
+    nativeBindingField: 'sessionId',
+    managedBindingMode: 'api',
     envDrop: SESSION_ENV_DROP,
     launchDirs: [],
     selectedContext: true,
@@ -2166,6 +2170,66 @@ export const opencodeDriver: LibDriver = {
   },
   prepare,
   replaceMcpServers,
+  managedHttpServer: ({ url, tokenVariable }) => ({
+    type: 'http',
+    url,
+    oauth: false as const,
+    headers: { Authorization: `Bearer ${'{env:' + tokenVariable + '}'}` },
+  }),
+  verifyManagedNativeAdmission: async ({ record, nativeId, nativeStore, process: proc, observeCurrentProcess }) => {
+    const evidence = record.nativeAdmissionEvidence,
+      command = record.nativeCommand;
+    const holder = processRecord(record.holderProcess);
+    if (!nativeStore || !proc) {
+      throw new Error(
+        'Managed OpenCode requires its own configured database/serve process and correlated create response',
+      );
+    }
+    const database = lstatSync(nativeStore);
+    if (
+      !holder ||
+      !isDeepStrictEqual(holder, proc) ||
+      record.holderPid !== holder.pid ||
+      typeof record.url !== 'string' ||
+      !recordOf(evidence) ||
+      evidence.kind !== 'opencode-session-api' ||
+      evidence.method !== 'session/create' ||
+      evidence.nativeStore !== nativeStore ||
+      evidence.nativeId !== nativeId ||
+      !isDeepStrictEqual(evidence.process, proc) ||
+      evidence.endpoint !== record.url ||
+      !/^http:\/\/127\.0\.0\.1:\d+\/?$/.test(record.url) ||
+      !recordOf(command) ||
+      !recordOf(command.executable) ||
+      typeof command.executable.file !== 'string' ||
+      typeof command.executable.version !== 'string' ||
+      !isDeepStrictEqual(evidence.executable, command.executable) ||
+      !sameRecordVersion(command.executable as { file: string; version: string }) ||
+      !isDeepStrictEqual(command.argv, ['serve', '--port', '0', '--hostname', '127.0.0.1']) ||
+      !recordOf(command.nativeEnvironment) ||
+      command.nativeEnvironment.OPENCODE_DB !== nativeStore ||
+      command.nativeEnvironment.OPENCODE_SIMULATE ||
+      typeof command.nativeEnvironment.XDG_DATA_HOME !== 'string' ||
+      !path.isAbsolute(command.nativeEnvironment.XDG_DATA_HOME) ||
+      !database.isFile() ||
+      database.isSymbolicLink() ||
+      (globalThis.process.getuid && database.uid !== globalThis.process.getuid()) ||
+      (database.mode & 0o022) !== 0 ||
+      database.size === 0 ||
+      record.nativeCreationPending !== undefined ||
+      (observeCurrentProcess && (await processExecutable(proc)) !== command.executable.file)
+    ) {
+      throw new Error(
+        'Managed OpenCode requires its own configured database/serve process and correlated create response',
+      );
+    }
+  },
+  isFreshManagedNativeAdmission: ({ record, nativeStore, process: proc }) =>
+    nativeStore !== null &&
+    proc !== null &&
+    recordOf(record.nativeAdmissionEvidence) &&
+    record.nativeAdmissionEvidence.kind === 'opencode-session-api' &&
+    record.nativeAdmissionEvidence.method === 'session/create',
   mcpDenyTools,
   spawn,
   saidLiftoff,

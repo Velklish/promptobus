@@ -59,6 +59,7 @@ export interface CapabilitiesSnapshot {
   reporterLift?: boolean;
   approverLift?: boolean;
   launchReservation?: boolean;
+  managedHttp?: boolean;
 }
 
 /** Task participant. The ID is independent and the role is a field: the former bus mixed address,

@@ -21,17 +21,10 @@ import {
   writeJsonAtomic,
 } from './store.js';
 import { readRecordAt } from './driver-common.js';
-import { processState, readPrivate, recordOf, recordVersion, sameRecordVersion } from './service-state.js';
-import { isDeepStrictEqual } from 'node:util';
+import { readPrivate, recordOf, recordVersion, sameRecordVersion } from './service-state.js';
 import type { ProcessIdentity, RecordVersion } from './service-state.js';
 import { realpathSync } from 'node:fs';
-import {
-  CLAUDE,
-  CLAUDE_SKILLS_REL,
-  SESSION_RECORD_VAR,
-  claudeDriver,
-  readClaudeStartupSession,
-} from './driver-claude.js';
+import { CLAUDE, CLAUDE_SKILLS_REL, claudeDriver, readClaudeStartupSession } from './driver-claude.js';
 import { CURSOR, CURSOR_SKILLS_REL, cursorDriver } from './driver-cursor.js';
 import { CODEX, CODEX_SKILLS_REL, codexDriver } from './driver-codex.js';
 import { OPENCODE, opencodeDriver } from './driver-opencode.js';
@@ -86,7 +79,6 @@ export const REGISTRY = createRegistry({
   fallback: CLAUDE,
 });
 export { readClaudeStartupSession };
-export { CURSOR_TMUX_SERVER, readTmuxSessionsAsync, freshPersistCommand, workspaceHash } from './cursor-persist.js';
 
 export function reviewMcpLaunchRefusal(
   driver: LibDriver,
@@ -115,7 +107,7 @@ export function replaceManagedMcpServers(
 }
 
 export interface ManagedNativeStart {
-  harness: 'claude' | 'cursor' | 'codex' | 'opencode';
+  harness: string;
   home: string;
   task: string;
   address: string;
@@ -128,7 +120,7 @@ export interface ManagedNativeStart {
   nativeProcessEvidence?: { version: RecordVersion; process: ProcessIdentity; executable: RecordVersion };
   nativeProof?: {
     version: RecordVersion;
-    binding: { harness: 'claude'; nativeStore: string; nativeId: string; process: ProcessIdentity };
+    binding: { harness: string; nativeStore: string; nativeId: string; process: ProcessIdentity };
     evidence: {
       kind: 'native-session-start';
       source: 'startup';
@@ -146,6 +138,7 @@ export function bindManagedNativeStart(input: ManagedNativeStart): { published: 
   const { harness, home, task, address, ref, record: file, launchId, nativeId, deferTaskBinding = false } = input;
   if (!/^\S+$/u.test(nativeId) || !path.isAbsolute(file))
     throw new GateError('Managed native start has no owned native identity');
+  const driver = driverByHarness(harness);
   const bind = () => {
     const version = recordVersion(file);
     const record = readPrivate(file);
@@ -170,104 +163,58 @@ export function bindManagedNativeStart(input: ManagedNativeStart): { published: 
       (!deferTaskBinding || participant.metadata.sessionId === nativeId);
     if (!published && !deferTaskBinding)
       throw new GateError('Managed native start has no matching published participant');
-    const idField = driverByHarness(harness).options.mcpIdentity?.idField ?? 'sessionId';
-    const nativeProof = input.nativeProof;
-    const observed = input.nativeProcessEvidence;
-    if (
-      observed &&
-      (harness !== 'cursor' ||
-        observed.version.file !== file ||
-        !sameRecordVersion(observed.version) ||
-        !recordOf(record.nativeCommand) ||
-        !isDeepStrictEqual(record.nativeCommand.executable, observed.executable) ||
-        !sameRecordVersion(observed.executable) ||
-        processState(observed.process) !== 'alive')
-    ) {
+    const idField = driver.options.mcpIdentity?.idField ?? 'sessionId';
+    if (driver.bindManagedStart) {
+      return driver.bindManagedStart({
+        home,
+        task,
+        address,
+        ref,
+        file,
+        launchId,
+        nativeId,
+        idField,
+        deferTaskBinding,
+        published,
+        participant,
+        version,
+        record,
+        transcript: input.transcript,
+        nativeProcessEvidence: input.nativeProcessEvidence,
+        nativeProof: input.nativeProof,
+      });
+    }
+    if (input.nativeProcessEvidence) {
       throw new GateError('Cursor hook physical process evidence changed its exact owned generation');
     }
-    const pendingPersist =
-      recordOf(record.nativeCreationPending) && record.nativeCreationPending.command === 'persist'
-        ? record.nativeCreationPending
-        : null;
-    const createdPersist =
-      recordOf(record.nativeCreationEvidence) && record.nativeCreationEvidence.kind === 'cursor-persist';
-    if (harness === 'cursor' && record.nativePersistNonce !== undefined) {
-      if (!observed) return { published: false };
-      if (participant?.metadata.nativeLaunchId !== undefined && participant.metadata.nativeLaunchId !== launchId)
-        throw new GateError('Cursor hook launch owner changed');
-      if (!pendingPersist && !createdPersist) throw new GateError('Cursor persist has not issued its owned launch');
-      const start = { kind: 'native-hook', harness, nativeId, process: observed.process };
-      if (
-        (pendingPersist &&
-          (pendingPersist.launchId !== launchId ||
-            pendingPersist.nonce !== record.nativePersistNonce ||
-            record[idField] != null ||
-            record.nativeAdmission)) ||
-        (createdPersist && (record[idField] !== nativeId || !record.nativeStartEvidence)) ||
-        (record.nativeStartEvidence && !isDeepStrictEqual(record.nativeStartEvidence, start))
-      ) {
-        throw new GateError('Cursor hook changed its pending fresh launch observation');
-      }
-      if (!sameRecordVersion(version)) throw new GateError('Cursor pending hook record changed before publication');
-      if (!record.nativeStartEvidence)
-        writeJsonAtomic(file, { ...record, nativeStartEvidence: start }, { mode: 0o600 });
-      return { published: false };
-    }
-    if (
-      nativeProof &&
-      (harness !== 'claude' ||
-        nativeProof.binding.harness !== harness ||
-        nativeProof.binding.nativeId !== nativeId ||
-        !sameRecordVersion(nativeProof.version) ||
-        nativeProof.version.file !== file ||
-        !sameRecordVersion(nativeProof.evidence.executable) ||
-        processState(nativeProof.binding.process) !== 'alive' ||
-        !recordOf(record.nativeCommand) ||
-        !isDeepStrictEqual(record.nativeCommand.executable, nativeProof.evidence.executable) ||
-        (record.nativeAdmission !== undefined && !isDeepStrictEqual(record.nativeAdmission, nativeProof.binding)))
-    ) {
+    if (input.nativeProof) {
       throw new GateError('Managed native proof changed its owned record, executable or process generation');
     }
     if (record[idField] && record[idField] !== nativeId) {
       throw new GateError('Managed native start disagrees with the owned native identity');
     }
-    if (harness === 'codex' || harness === 'opencode') {
+    if (driver.options.managedBindingMode === 'api') {
       if (record[idField] !== nativeId)
         throw new GateError('Managed native start precedes the owned native API binding');
-    } else {
-      let transcript: string | null = null;
-      if (typeof input.transcript === 'string' && path.isAbsolute(input.transcript)) {
-        try {
-          transcript = realpathSync(input.transcript);
-        } catch {
-          /* A missing transcript is not native-store proof. */
-        }
+      return { published };
+    }
+    let transcript: string | null = null;
+    if (typeof input.transcript === 'string' && path.isAbsolute(input.transcript)) {
+      try {
+        transcript = realpathSync(input.transcript);
+      } catch {
+        /* A missing transcript is not native-store proof. */
       }
-      const previousStart = recordOf(record.nativeStartEvidence) ? record.nativeStartEvidence : null;
-      if (
-        harness === 'claude' &&
-        input.transcript === undefined &&
-        previousStart?.kind === 'native-hook' &&
-        previousStart.harness === harness &&
-        previousStart.nativeId === nativeId &&
-        typeof previousStart.transcript === 'string'
-      ) {
-        transcript = previousStart.transcript;
-      }
-      if (!sameRecordVersion(version)) throw new GateError('Managed native start record changed before publication');
-      const next: Record<string, unknown> = {
+    }
+    if (!sameRecordVersion(version)) throw new GateError('Managed native start record changed before publication');
+    writeJsonAtomic(
+      file,
+      {
         ...record,
         [idField]: nativeId,
         boundAt: record.boundAt ?? new Date().toISOString(),
-        nativeStartEvidence: {
-          kind: 'native-hook',
-          harness,
-          nativeId,
-          transcript,
-          ...(observed ? { process: observed.process } : {}),
-        },
-        ...(nativeProof ? { nativeAdmission: nativeProof.binding, nativeAdmissionEvidence: nativeProof.evidence } : {}),
-        ...(!record.nativeAdmission && !nativeProof
+        nativeStartEvidence: { kind: 'native-hook', harness, nativeId, transcript },
+        ...(!record.nativeAdmission
           ? {
               nativeAdmissionUnknown: {
                 harness,
@@ -276,15 +223,11 @@ export function bindManagedNativeStart(input: ManagedNativeStart): { published: 
               },
             }
           : {}),
-      };
-      if (nativeProof) {
-        delete next.nativeAdmissionUnknown;
-        delete next.nativeStartupCandidate;
-      }
-      if (!isDeepStrictEqual(record, next)) writeJsonAtomic(file, next, { mode: 0o600 });
-      if (published && participant!.metadata.sessionId !== nativeId) {
-        upsertParticipant(home, task, { ...participant!, metadata: { ...participant!.metadata, sessionId: nativeId } });
-      }
+      },
+      { mode: 0o600 },
+    );
+    if (published && participant!.metadata.sessionId !== nativeId) {
+      upsertParticipant(home, task, { ...participant!, metadata: { ...participant!.metadata, sessionId: nativeId } });
     }
     return { published };
   };
@@ -426,13 +369,23 @@ export function identityCandidates(env = process.env): IdentityCandidate[] {
   });
 }
 
+export function managedRecordVariables(): string[] {
+  return [
+    ...new Set(
+      Object.values(REGISTRY.drivers).flatMap((driver) => [
+        driver.options.mcpIdentity?.recordVar,
+        driver.options.managedSessionRecordVar,
+      ]),
+    ),
+  ].filter((name): name is string => typeof name === 'string');
+}
+
 export function actorIdentityVariables(): string[] {
   // Claude's handshake pointer carries a record but is not MCP identity fallback.
   return [
-    SESSION_RECORD_VAR,
-    ...Object.values(REGISTRY.drivers).flatMap((driver) => [
-      driver.options.identityVar,
-      driver.options.mcpIdentity?.recordVar,
+    ...new Set([
+      ...managedRecordVariables(),
+      ...Object.values(REGISTRY.drivers).map((driver) => driver.options.identityVar),
     ]),
   ].filter((name): name is string => typeof name === 'string');
 }

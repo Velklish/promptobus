@@ -98,7 +98,15 @@ import {
   worktreeExcludeRoot,
   worktreeHasLock,
 } from './worktree.js';
-import { HOST_CONFIG, registryOf, roleEntry, ROUTING_FIELD, stemOwner, WORKER } from '../dist/index.js';
+import {
+  HOST_CONFIG,
+  registryOf,
+  requireManagedHttp,
+  roleEntry,
+  ROUTING_FIELD,
+  stemOwner,
+  WORKER,
+} from '../dist/index.js';
 import { pipelineOf } from '../dist/pipeline.js';
 import {
   driverByHarness,
@@ -1379,6 +1387,7 @@ async function planTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promi
   const driver = liftHarness(host, routed?.harness ?? requestedHarness ?? defaultTeamlead);
   const roleRefusal = roleHarnessRefusal(driver, 'teamlead');
   if (roleRefusal) throw new GateError(roleRefusal);
+  requireManagedHttp(driver);
   assertNativeContextDriver(selectedContext, driver);
   const model = opts.model ?? former?.metadata?.model ?? routed?.model ?? driver.options.defaultModel;
   const effort = resolveEffort(opts.effort ?? former?.metadata?.effort ?? routed?.effort, driver);
@@ -1715,6 +1724,7 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
   const driver = participant ? driverOf(participant) : liftHarness(host, routed?.harness ?? opts.harness);
   const roleRefusal = roleHarnessRefusal(driver, roleEntry(registryOf(host), ownerName)?.catalogRole ?? WORKER);
   if (roleRefusal) throw new GateError(roleRefusal);
+  requireManagedHttp(driver);
   assertNativeContextDriver(selectedContext, driver);
   // Restart with a foreign harness is a refusal, not a silent swap: the participant
   // session is already started in another tool, its worktree and branch stayed with it,

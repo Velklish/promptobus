@@ -74,6 +74,7 @@ import {
   hasFeature,
   packageDenyTools,
   registryOf,
+  requireManagedHttp,
   roleEntry,
   ROUTING_FIELD,
   WRITES_MAIN_TREE,
@@ -589,6 +590,7 @@ function planApproverImpl(
   const driver = participant ? driverOf(participant) : routed ? liftHarness(host, routed.harness) : lifter;
   const harnessRefusal = roleHarnessRefusal(driver, APPROVER);
   if (harnessRefusal) throw new GateError(harnessRefusal);
+  if (!reuse) requireManagedHttp(driver);
   assertNativeContextDriver(selectedContext, driver);
   const effort = resolveEffort(routed ? (routed.effort ?? undefined) : effortOpt, driver);
   const permissionMode = resolvePermissionMode(permissionOpt, driver, driver.options.defaultPermissionMode);

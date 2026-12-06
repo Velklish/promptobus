@@ -678,6 +678,18 @@ phrases (`readOnlyPermissionMode`, `teamleadPermissionModes`, `teamleadGuardScop
 harness-ID branches in `spawn`, `review`, `report` or `approver`. Lead keeps its
 existing Codex-only delivery constraint.
 
+Managed HTTP transport and native session admission follow the same contract boundary:
+drivers declare `capabilities.managedHttp`, implement `replaceMcpServers`,
+`verifyManagedNativeAdmission` and `isFreshManagedNativeAdmission` (plus optional
+`managedHttpServer`, `verifyManagedToolCall`, `stageManagedLaunchProvenance` and
+`verifyManagedAdmissionUnderLock` hooks), and configure `options.nativeBindingField`
+(`'sessionId'` by default, `'threadId'` for Codex), `managedSessionRecordVar`,
+`managedHeadersHelper`, `managedTelemetryFields`, `managedBindingMode`,
+`managedStartHook` and `standaloneRoot`. `requireManagedHttp` and `managedHttpRefusal`
+refuse unsupported drivers before store writes or launch, while the shared service
+retains grant, state, and native identity verification across existing `threadId` and
+`sessionId` bindings.
+
 ### `worktreeTouchedMs` — the third liveness signal, and what the first two miss
 
 Source: `lib/cursor-persist.ts`, `worktreeTouchedMs`.

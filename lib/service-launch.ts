@@ -1,10 +1,16 @@
-import { shellQuote } from '../dist/fs/shell.js';
 import { randomUUID } from 'node:crypto';
-import { readdirSync, realpathSync, rmSync } from 'node:fs';
+import { readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
+import { managedHttpRefusal, requireManagedHttp } from '../dist/index.js';
 import type { PromptobusHost } from '../dist/index.js';
 import type { LibDriver, LibLaunchPlan, LibMcpServer, ManagedServiceLaunch } from './driver-runtime.js';
-import { actorIdentityVariables, replaceManagedMcpServers } from './drivers.js';
+import {
+  actorIdentityVariables,
+  driverByHarness,
+  managedRecordVariables,
+  REGISTRY,
+  replaceManagedMcpServers,
+} from './drivers.js';
 import { PROMPTOBUS_SERVER } from './contract.js';
 import { canonicalPath, taskExists, withTaskLock, writeJsonAtomic } from './store.js';
 import { revokeFailedManagedLaunch } from './driver-common.js';
@@ -15,7 +21,8 @@ import {
   revokeServiceClient,
 } from './service-client.js';
 import type { ServiceCallOptions } from './service-client.js';
-import type { ServiceClientInput, ServiceNativeHarness } from './service.js';
+import type { ServiceClientInput, ServiceNativeBinding, ServiceNativeHarness } from './service.js';
+import { nativeBindingId } from './service-grant.js';
 import {
   prepareServicePaths,
   readPrivate,
@@ -31,15 +38,7 @@ import { readMcpConnection } from './service-mcp-request.js';
 export const OWNER_ENV_FILE = 'PROMPTOBUS_OWNER_ENV_FILE';
 export const CLIENT_TOKEN = 'PROMPTOBUS_CLIENT_TOKEN';
 export const CLIENT_FILE = 'PROMPTOBUS_CLIENT_FILE';
-const RECORD_VARS = [
-  'PROMPTOBUS_CLAUDE_SESSION',
-  'PROMPTOBUS_CURSOR_SESSION',
-  'PROMPTOBUS_CODEX_SESSION',
-  'PROMPTOBUS_OPENCODE_SESSION',
-];
 const CLIENT_ID = /^[a-f0-9-]{36}$/;
-const nativeHarness = (value: unknown): value is ServiceNativeHarness =>
-  value === 'claude' || value === 'cursor' || value === 'codex' || value === 'opencode';
 
 export interface ManagedServiceLaunchInput {
   launch: LibLaunchPlan;
@@ -120,7 +119,7 @@ function ownerEnvironment(host: PromptobusHost, env: NodeJS.ProcessEnv, commonEn
   if (file) return { file, env: readOwnerEnvironment(host, file, { env: { ...commonEnv, ...env } }) };
   const managed = (source: NodeJS.ProcessEnv) => {
     const role = source.PROMPTOBUS_ROLE?.trim();
-    return (role && role !== 'orchestrator') || RECORD_VARS.some((name) => source[name]?.trim());
+    return (role && role !== 'orchestrator') || managedRecordVariables().some((name) => source[name]?.trim());
   };
   if (managed(env) || managed(commonEnv)) {
     throw new Error(
@@ -132,27 +131,24 @@ function ownerEnvironment(host: PromptobusHost, env: NodeJS.ProcessEnv, commonEn
 }
 
 export function managedServiceServers(
-  harness: ServiceNativeHarness,
+  harnessOrDriver: ServiceNativeHarness | LibDriver,
   credential: { busUrl: string; filesUrl: string | null },
   tokenVariable = CLIENT_TOKEN,
+  context?: { credentialFile?: string; serviceHome?: string; host?: PromptobusHost },
 ) {
+  const driver = typeof harnessOrDriver === 'string' ? driverByHarness(harnessOrDriver) : harnessOrDriver;
   const server = (url: string): LibMcpServer =>
-    harness === 'codex'
-      ? { type: 'http', url, bearer_token_env_var: tokenVariable }
-      : {
-          type: 'http',
-          url,
-          ...(harness === 'opencode' ? { oauth: false as const } : {}),
-          headers: {
-            Authorization: `Bearer ${
-              harness === 'claude'
-                ? '${' + tokenVariable + '}'
-                : harness === 'cursor'
-                  ? '${env:' + tokenVariable + '}'
-                  : '{env:' + tokenVariable + '}'
-            }`,
-          },
-        };
+    (driver.managedHttpServer?.({
+      url,
+      tokenVariable,
+      ...(context?.credentialFile ? { credentialFile: context.credentialFile } : {}),
+      ...(context?.serviceHome ? { serviceHome: context.serviceHome } : {}),
+      ...(context?.host ? { host: context.host } : {}),
+    }) as LibMcpServer | undefined) ?? {
+      type: 'http',
+      url,
+      headers: { Authorization: `Bearer ${'${' + tokenVariable + '}'}` },
+    };
   return {
     [PROMPTOBUS_SERVER]: server(credential.busUrl),
     ...(credential.filesUrl ? { reviewer_files: server(credential.filesUrl) } : {}),
@@ -215,7 +211,9 @@ export function readManagedServiceHookContext(
     value.runtime !== runtimeIdentity(host) ||
     value.home !== paths.home ||
     !recordOf(grant.nativeBinding) ||
-    !nativeHarness(value.harness) ||
+    typeof value.harness !== 'string' ||
+    !Object.hasOwn(REGISTRY.drivers, value.harness) ||
+    managedHttpRefusal(REGISTRY.drivers[value.harness]!) !== null ||
     value.harness !== grant.nativeBinding.kind ||
     typeof value.task !== 'string' ||
     typeof value.address !== 'string' ||
@@ -318,7 +316,8 @@ export async function revokeRefusedOpenCodeGrant(
 export function managedServiceHeaders(host: PromptobusHost, file: string, options: ServiceCallOptions = {}) {
   const { value } = managedCredential(host, file, options);
   const context = readManagedServiceHookContext(host, file, options);
-  if (context.harness !== 'claude' || typeof value.token !== 'string' || !value.token) {
+  const driver = REGISTRY.drivers[context.harness];
+  if (!driver?.options.managedHeadersHelper || typeof value.token !== 'string' || !value.token) {
     throw new Error('Managed headers require a staged Claude client');
   }
   return { Authorization: `Bearer ${value.token}` };
@@ -371,7 +370,9 @@ export function requireManagedClaudeMcp(host: PromptobusHost, file: string, opti
 export async function finalizeManagedServiceLaunch(host: PromptobusHost, input: ManagedServiceLaunchInput) {
   const { launch, driver, home, task, address, ref, cwd, env, commonEnv, files, deferTaskBinding = false } = input;
   if (launch.service) throw new Error('Managed HTTP launch was already finalized');
-  if (!nativeHarness(driver.id)) throw new Error('Unsupported managed HTTP harness');
+  requireManagedHttp(driver);
+  if (!Object.hasOwn(REGISTRY.drivers, driver.id))
+    throw new Error(`Managed HTTP harness "${driver.id}" is not registered`);
   if (canonicalPath(home) !== canonicalPath(host.promptobusHome()))
     throw new Error('Managed HTTP launch belongs to another store');
   const owner = ownerEnvironment(host, env, commonEnv),
@@ -477,24 +478,15 @@ export async function finalizeManagedServiceLaunch(host: PromptobusHost, input: 
               owned.launchId !== launchId
             )
               throw new Error('Managed launch record identity changed');
-            let nativeStore: string | null = null;
-            if (driver.id === 'claude') {
-              const store = (source: NodeJS.ProcessEnv) =>
-                source.CLAUDE_CONFIG_DIR ||
-                ((process.platform === 'win32' ? source.USERPROFILE : source.HOME)
-                  ? path.join((process.platform === 'win32' ? source.USERPROFILE : source.HOME)!, '.claude')
-                  : null);
-              const trustedStore = store(owner.env),
-                actualStore = store(actorEnv);
-              if (trustedStore && actualStore && path.isAbsolute(trustedStore) && path.isAbsolute(actualStore)) {
-                try {
-                  const trusted = realpathSync(trustedStore);
-                  if (trusted === realpathSync(actualStore)) nativeStore = trusted;
-                } catch {
-                  /* Missing native state is not established by an environment default. */
-                }
-              }
-            }
+            const provenance = driver.stageManagedLaunchProvenance?.({
+              ownerEnv: owner.env,
+              actorEnv,
+            }) ?? {
+              state: 'unknown' as const,
+              nativeStore: null,
+              source: 'unknown',
+              reason: 'actual native identity store is not established by the trusted launch snapshot',
+            };
             if (!sameRecordVersion(version)) throw new Error('Managed launch record changed before provenance staging');
             writeJsonAtomic(
               ownedFile,
@@ -503,16 +495,7 @@ export async function finalizeManagedServiceLaunch(host: PromptobusHost, input: 
                 nativeLaunchProvenance: {
                   harness: driver.id,
                   ownerEnvironment: owner.file,
-                  state: nativeStore ? 'candidate' : 'unknown',
-                  nativeStore,
-                  source: nativeStore
-                    ? owner.env.CLAUDE_CONFIG_DIR
-                      ? 'owner-environment/CLAUDE_CONFIG_DIR'
-                      : 'owner-environment/native-default'
-                    : 'unknown',
-                  ...(nativeStore
-                    ? {}
-                    : { reason: 'actual native identity store is not established by the trusted launch snapshot' }),
+                  ...provenance,
                 },
               },
               { mode: 0o600 },
@@ -557,8 +540,8 @@ export async function finalizeManagedServiceLaunch(host: PromptobusHost, input: 
           (client) =>
             recordOf(client.nativeBinding) &&
             client.nativeBinding.state === 'bound' &&
-            client.nativeBinding.kind === 'opencode' &&
-            client.nativeBinding.sessionId === nativeId &&
+            client.nativeBinding.kind === driver.id &&
+            nativeBindingId(client.nativeBinding as unknown as ServiceNativeBinding) === nativeId &&
             ['bus', ...(client.files ? ['reviewer_files'] : [])].every((endpoint) =>
               connections.some(
                 (connection) =>
@@ -577,26 +560,11 @@ export async function finalizeManagedServiceLaunch(host: PromptobusHost, input: 
       [CLIENT_FILE]: first.credential.credentialFile,
     };
     for (const { scope, credential, tokenVariable } of registrations) {
-      const prepared = managedServiceServers(driver.id, credential, tokenVariable);
-      if (driver.id === 'claude') {
-        const headersHelper = [
-          host.nodePath(),
-          ...host.busArgv([
-            'service',
-            'headers',
-            '--client-file',
-            credential.credentialFile,
-            '--service-home',
-            paths.base,
-          ]),
-        ]
-          .map(shellQuote)
-          .join(' ');
-        for (const descriptor of Object.values(prepared)) {
-          delete descriptor.headers;
-          descriptor.headersHelper = headersHelper;
-        }
-      }
+      const prepared = managedServiceServers(driver, credential, tokenVariable, {
+        credentialFile: credential.credentialFile,
+        serviceHome: paths.base,
+        host,
+      });
       servers[scope.server] = prepared[PROMPTOBUS_SERVER]!;
       if (prepared.reviewer_files) servers.reviewer_files = prepared.reviewer_files;
       ownEnv[tokenVariable] = credential.token;

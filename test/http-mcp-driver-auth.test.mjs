@@ -8,6 +8,9 @@ import { codexDriver, codexHomeConfig } from '../lib/driver-codex.js';
 import { claudeDriver } from '../lib/driver-claude.js';
 import { cursorDriver } from '../lib/driver-cursor.js';
 import { prepare as prepareOpenCode } from '../lib/driver-opencode.js';
+import { REGISTRY } from '../lib/drivers.js';
+import { managedServiceServers } from '../lib/service-launch.js';
+import { nativeBindingField, nativeBindingId, nativeBindingOf } from '../lib/service-grant.js';
 import { parseHomeToml } from './harness-codex.mjs';
 
 const root = makeSandbox('promptobus-driver-http-auth-');
@@ -134,6 +137,67 @@ test('Claude prepare retains HTTP headersHelper and headers in its written confi
   assert.equal(input.promptobus, remote);
 });
 
+test('managedServiceServers and nativeBinding contract support registered drivers with threadId or sessionId', () => {
+  const credential = {
+    busUrl: 'http://127.0.0.1:45678/mcp/bus',
+    filesUrl: 'http://127.0.0.1:45678/mcp/reviewer_files',
+  };
+  const customDriver = {
+    ...cursorDriver,
+    id: 'fake-auth',
+    capabilities: { ...cursorDriver.capabilities, managedHttp: true },
+    options: { ...cursorDriver.options, nativeBindingField: 'threadId' },
+    managedHttpServer: ({ url, tokenVariable }) => ({
+      type: 'http',
+      url,
+      headers: { 'X-Custom-Auth': `Bearer ${'${' + tokenVariable + '}'}` },
+    }),
+    verifyManagedToolCall: (nativeId, params) =>
+      params?._meta?.threadId === nativeId ? null : 'Fake auth requires params._meta.threadId',
+  };
+  REGISTRY.drivers['fake-auth'] = customDriver;
+  try {
+    const customServers = managedServiceServers('fake-auth', credential, 'CUSTOM_TOKEN');
+    assert.deepEqual(customServers.promptobus, {
+      type: 'http',
+      url: credential.busUrl,
+      headers: { 'X-Custom-Auth': 'Bearer ${CUSTOM_TOKEN}' },
+    });
+    assert.deepEqual(customServers.reviewer_files, {
+      type: 'http',
+      url: credential.filesUrl,
+      headers: { 'X-Custom-Auth': 'Bearer ${CUSTOM_TOKEN}' },
+    });
+    assert.equal(nativeBindingField(customDriver), 'threadId');
+    const bound = nativeBindingOf({ kind: 'fake-auth', state: 'bound', threadId: 'fake-thr-1' });
+    assert.equal(nativeBindingId(bound), 'fake-thr-1');
+    assert.equal(customDriver.verifyManagedToolCall('fake-thr-1', { _meta: { threadId: 'fake-thr-1' } }), null);
+    assert.match(
+      customDriver.verifyManagedToolCall('fake-thr-1', { _meta: { threadId: 'wrong-thr' } }) ?? '',
+      /threadId/,
+    );
+    const defaultDriver = {
+      ...cursorDriver,
+      id: 'fake-default-http',
+      capabilities: { ...cursorDriver.capabilities, managedHttp: true },
+      options: { ...cursorDriver.options, nativeBindingField: undefined },
+      managedHttpServer: undefined,
+    };
+    REGISTRY.drivers['fake-default-http'] = defaultDriver;
+    const defaultServers = managedServiceServers(defaultDriver, credential);
+    assert.deepEqual(defaultServers.promptobus, {
+      type: 'http',
+      url: credential.busUrl,
+      headers: { Authorization: 'Bearer ${PROMPTOBUS_CLIENT_TOKEN}' },
+    });
+    const sessionBound = nativeBindingOf({ kind: 'fake-default-http', state: 'bound', sessionId: 'fake-ses-1' });
+    assert.equal(nativeBindingId(sessionBound), 'fake-ses-1');
+  } finally {
+    delete REGISTRY.drivers['fake-auth'];
+    delete REGISTRY.drivers['fake-default-http'];
+  }
+});
+
 test('Cursor prepare retains HTTP Authorization references in its written config', () => {
   const remote = Object.freeze({
     url: auth.url,
@@ -146,4 +210,65 @@ test('Cursor prepare retains HTTP Authorization references in its written config
   assert.equal(written.mcpServers.promptobus.url, remote.url);
   assert.notStrictEqual(plan.mcpConfig.mcpServers, input);
   assert.equal(input.promptobus, remote);
+});
+
+test('managedServiceServers and nativeBinding contract support registered drivers with threadId or sessionId', () => {
+  const credential = {
+    busUrl: 'http://127.0.0.1:45678/mcp/bus',
+    filesUrl: 'http://127.0.0.1:45678/mcp/reviewer_files',
+  };
+  const customDriver = {
+    ...cursorDriver,
+    id: 'fake-auth',
+    capabilities: { ...cursorDriver.capabilities, managedHttp: true },
+    options: { ...cursorDriver.options, nativeBindingField: 'threadId' },
+    managedHttpServer: ({ url, tokenVariable }) => ({
+      type: 'http',
+      url,
+      headers: { 'X-Custom-Auth': `Bearer ${'${' + tokenVariable + '}'}` },
+    }),
+    verifyManagedToolCall: (nativeId, params) =>
+      params?._meta?.threadId === nativeId ? null : 'Fake auth requires params._meta.threadId',
+  };
+  REGISTRY.drivers['fake-auth'] = customDriver;
+  try {
+    const customServers = managedServiceServers('fake-auth', credential, 'CUSTOM_TOKEN');
+    assert.deepEqual(customServers.promptobus, {
+      type: 'http',
+      url: credential.busUrl,
+      headers: { 'X-Custom-Auth': 'Bearer ${CUSTOM_TOKEN}' },
+    });
+    assert.deepEqual(customServers.reviewer_files, {
+      type: 'http',
+      url: credential.filesUrl,
+      headers: { 'X-Custom-Auth': 'Bearer ${CUSTOM_TOKEN}' },
+    });
+    assert.equal(nativeBindingField(customDriver), 'threadId');
+    const bound = nativeBindingOf({ kind: 'fake-auth', state: 'bound', threadId: 'fake-thr-1' });
+    assert.equal(nativeBindingId(bound), 'fake-thr-1');
+    assert.equal(customDriver.verifyManagedToolCall('fake-thr-1', { _meta: { threadId: 'fake-thr-1' } }), null);
+    assert.match(
+      customDriver.verifyManagedToolCall('fake-thr-1', { _meta: { threadId: 'wrong-thr' } }) ?? '',
+      /threadId/,
+    );
+    const defaultDriver = {
+      ...cursorDriver,
+      id: 'fake-default-http',
+      capabilities: { ...cursorDriver.capabilities, managedHttp: true },
+      options: { ...cursorDriver.options, nativeBindingField: undefined },
+      managedHttpServer: undefined,
+    };
+    REGISTRY.drivers['fake-default-http'] = defaultDriver;
+    const defaultServers = managedServiceServers(defaultDriver, credential);
+    assert.deepEqual(defaultServers.promptobus, {
+      type: 'http',
+      url: credential.busUrl,
+      headers: { Authorization: 'Bearer ${PROMPTOBUS_CLIENT_TOKEN}' },
+    });
+    const sessionBound = nativeBindingOf({ kind: 'fake-default-http', state: 'bound', sessionId: 'fake-ses-1' });
+    assert.equal(nativeBindingId(sessionBound), 'fake-ses-1');
+  } finally {
+    delete REGISTRY.drivers['fake-auth'];
+    delete REGISTRY.drivers['fake-default-http'];
+  }
 });

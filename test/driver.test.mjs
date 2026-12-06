@@ -1188,3 +1188,26 @@ test('legacy participant snapshots remain readable alongside new role capability
   };
   assert.equal(bus.validate('participant', modern).ok, true);
 });
+
+test('requireManagedHttp checks managedHttp flag and native admission operations before any write', () => {
+  const noFlag = roleDriver('no-http');
+  assert.match(thrown(() => bus.requireManagedHttp(noFlag)).msg, /does not declare managedHttp/);
+
+  const noReplace = {
+    ...roleDriver('no-replace', { caps: { managedHttp: true } }),
+    verifyManagedNativeAdmission: () => {},
+    isFreshManagedNativeAdmission: () => true,
+  };
+  assert.match(thrown(() => bus.requireManagedHttp(noReplace)).msg, /replace its prepared MCP configuration/);
+
+  const noVerify = { ...roleDriver('no-verify', { caps: { managedHttp: true } }), replaceMcpServers: () => {} };
+  assert.match(thrown(() => bus.requireManagedHttp(noVerify)).msg, /verify native admission/);
+
+  const valid = {
+    ...noVerify,
+    verifyManagedNativeAdmission: () => {},
+    isFreshManagedNativeAdmission: () => true,
+  };
+  assert.equal(bus.managedHttpRefusal(valid), null);
+  bus.requireManagedHttp(valid);
+});

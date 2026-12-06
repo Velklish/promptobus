@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { createStandaloneHost } from '../dist/host-index.js';
+import { claudeDriver } from '../lib/driver-claude.js';
 import { cursorDriver } from '../lib/driver-cursor.js';
 import { codexDriver, participantCodexHome } from '../lib/driver-codex.js';
 import { lockFile as cursorLockFile, sessionFile as cursorFile } from '../lib/cursor-persist.js';
@@ -366,7 +367,7 @@ try {
       await finalizeManagedServiceLaunch(host, {
         launch,
         driver: {
-          id: 'claude',
+          ...claudeDriver,
           replaceMcpServers() {
             if (mode === 'config') throw configError;
           },

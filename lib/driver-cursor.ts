@@ -29,8 +29,10 @@ import {
   participantOf,
   readTask,
   taskExists,
+  upsertParticipant,
   wakeAddressOf,
   withTaskLock,
+  writeJsonAtomic,
   writeWake,
 } from './store.js';
 import {
@@ -62,6 +64,7 @@ import {
   toolKidsOf,
   turnIdleMs,
   turnState,
+  workspaceHash,
   worktreeTouchedMs,
   writeSession,
 } from './cursor-persist.js';
@@ -82,6 +85,7 @@ import { judgeHookRecords, TRUST_CONFIG, trustRule } from './project-hooks.js';
 import {
   processIdentity,
   processState,
+  processStateAsync,
   readPrivate,
   recordOf,
   recordVersion,
@@ -1745,6 +1749,7 @@ export const cursorDriver = {
     reporterLift: false,
     approverLift: true,
     launchReservation: false,
+    managedHttp: true,
     activation: 'push',
     inspect: true,
     stop: true,
@@ -1767,6 +1772,9 @@ export const cursorDriver = {
     knockChannel: 'inject',
     identityVar: 'CURSOR_CONVERSATION_ID',
     mcpIdentity: { recordVar: SESSION_ENV_VAR, idField: 'chatId' },
+    nativeBindingField: 'sessionId' as const,
+    managedBindingMode: 'hook' as const,
+    managedStartHook: { event: 'sessionStart', idField: 'conversation_id' },
     envDrop: SESSION_ENV_DROP,
     // Utilities without which the driver will not lift a session. The driver declares the name and
     // does the resolve and version check itself — the host knows nothing about harness utilities.
@@ -1810,6 +1818,378 @@ export const cursorDriver = {
   prepare,
   mcpDenyTools,
   replaceMcpServers,
+  managedHttpServer: ({ url, tokenVariable }) => ({
+    type: 'http',
+    url,
+    headers: { Authorization: `Bearer ${'${env:' + tokenVariable + '}'}` },
+  }),
+  verifyManagedNativeAdmission: async ({
+    record,
+    nativeId,
+    nativeStore,
+    process: proc,
+    launchId,
+    observeCurrentProcess,
+  }) => {
+    const evidence = record.nativeAdmissionEvidence,
+      command = record.nativeCommand,
+      creator = record.nativeCreationEvidence,
+      start = record.nativeStartEvidence;
+    const correlated =
+      recordOf(command) &&
+      recordOf(creator) &&
+      recordOf(evidence) &&
+      ((creator.kind === 'cursor-create-chat' &&
+        creator.exitCode === 0 &&
+        evidence.kind === creator.kind &&
+        evidence.method === 'create-chat' &&
+        Array.isArray(command.argv) &&
+        command.argv[0] === 'persist' &&
+        command.argv[1] === '--resume' &&
+        command.argv[2] === nativeId) ||
+        (creator.kind === 'cursor-persist' &&
+          evidence.kind === creator.kind &&
+          evidence.method === 'persist' &&
+          creator.launchId === launchId &&
+          typeof command.cwd === 'string' &&
+          freshPersistCommand(command.argv, command.cwd, creator.nonce) &&
+          creator.nonce === record.nativePersistNonce &&
+          record.tmuxServer === CURSOR_TMUX_SERVER &&
+          recordOf(command.nativeEnvironment) &&
+          command.nativeEnvironment.CURSOR_AGENT_TMUX_SERVER_NAME === CURSOR_TMUX_SERVER &&
+          isDeepStrictEqual(command.argv, record.argv) &&
+          typeof creator.sessionName === 'string' &&
+          /^cursor-[a-z0-9-]+$/.test(creator.sessionName) &&
+          creator.sessionName === record.sessionName &&
+          record.panePid === proc?.pid &&
+          record.workspaceHash === workspaceHash(command.cwd) &&
+          /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(nativeId)));
+    if (
+      !nativeStore ||
+      !proc ||
+      !recordOf(command) ||
+      !recordOf(command.executable) ||
+      typeof command.executable.file !== 'string' ||
+      typeof command.executable.version !== 'string' ||
+      !recordOf(command.launcher) ||
+      typeof command.launcher.file !== 'string' ||
+      typeof command.launcher.version !== 'string' ||
+      !recordOf(command.bundle) ||
+      typeof command.bundle.file !== 'string' ||
+      typeof command.bundle.version !== 'string' ||
+      !sameRecordVersion(command.executable as { file: string; version: string }) ||
+      !sameRecordVersion(command.launcher as { file: string; version: string }) ||
+      !sameRecordVersion(command.bundle as { file: string; version: string }) ||
+      !recordOf(command.nativeEnvironment) ||
+      typeof command.nativeEnvironment.CURSOR_CONFIG_DIR !== 'string' ||
+      !path.isAbsolute(command.nativeEnvironment.CURSOR_CONFIG_DIR) ||
+      typeof command.cwd !== 'string' ||
+      !path.isAbsolute(command.cwd) ||
+      !correlated ||
+      !recordOf(creator) ||
+      creator.nativeId !== nativeId ||
+      creator.cwd !== command.cwd ||
+      !isDeepStrictEqual(creator.launcher, command.launcher) ||
+      !recordOf(start) ||
+      start.harness !== 'cursor' ||
+      start.nativeId !== nativeId ||
+      !isDeepStrictEqual(start.process, proc) ||
+      !recordOf(evidence) ||
+      evidence.source !== 'sessionStart' ||
+      evidence.nativeStore !== nativeStore ||
+      evidence.nativeId !== nativeId ||
+      !isDeepStrictEqual(evidence.process, proc) ||
+      !isDeepStrictEqual(evidence.executable, command.executable) ||
+      !isDeepStrictEqual(evidence.launcher, command.launcher) ||
+      !isDeepStrictEqual(evidence.bundle, command.bundle) ||
+      record.nativeCreationPending !== undefined
+    ) {
+      throw new Error('Managed Cursor requires its actual owned creator, native hook and current runtime generation');
+    }
+    const expected = path.join(
+      command.nativeEnvironment.CURSOR_CONFIG_DIR,
+      'chats',
+      createHash('md5').update(path.resolve(command.cwd)).digest('hex'),
+      nativeId,
+      'store.db',
+    );
+    if (nativeStore !== expected || realpathSync(expected) !== expected)
+      throw new Error('Managed Cursor database does not match its actual native storage selection');
+    let file = command.nativeEnvironment.CURSOR_CONFIG_DIR;
+    for (const part of path.relative(file, expected).split(path.sep)) {
+      file = path.join(file, part);
+      const entry = lstatSync(file);
+      if (
+        entry.isSymbolicLink() ||
+        (globalThis.process.getuid && entry.uid !== globalThis.process.getuid()) ||
+        (entry.mode & 0o022) !== 0
+      ) {
+        throw new Error('Managed Cursor database path is not owned durable native state');
+      }
+    }
+    if (!lstatSync(expected).isFile()) throw new Error('Managed Cursor database is not a regular file');
+    const fd = openSync(expected, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const header = Buffer.alloc(16);
+      if (readSync(fd, header, 0, 16, 0) !== 16 || header.toString('binary') !== 'SQLite format 3\0')
+        throw new Error('Managed Cursor database has no initialized SQLite storage');
+    } finally {
+      closeSync(fd);
+    }
+    if (observeCurrentProcess) {
+      if ((await processExecutable(proc)) !== command.executable.file) {
+        throw new Error(
+          'Managed Cursor native process does not currently hold its durable database [stage: process executable]',
+        );
+      }
+      if (!(await processHasOpenFile(proc, expected))) {
+        throw new Error(
+          'Managed Cursor native process does not currently hold its durable database [stage: open database]',
+        );
+      }
+    }
+  },
+  isFreshManagedNativeAdmission: ({ record, nativeStore, process: proc }) =>
+    nativeStore !== null &&
+    proc !== null &&
+    recordOf(record.nativeAdmissionEvidence) &&
+    ['cursor-persist', 'cursor-create-chat'].includes(String(record.nativeAdmissionEvidence.kind)),
+  verifyManagedAdmissionUnderLock: async ({
+    record,
+    nativeId,
+    nativeStore,
+    process: proc,
+    env,
+    deadline,
+    stage,
+    fresh,
+  }) => {
+    if (stage === 'lock-acquired') {
+      if (proc && nativeStore && !(await processHasOpenFile(proc, nativeStore))) {
+        throw new Error('Cursor durable native file proof changed while waiting for admission');
+      }
+      return;
+    }
+    const evidence = record.nativeAdmissionEvidence;
+    if (fresh && recordOf(evidence) && evidence.kind === 'cursor-persist') {
+      const { sessions } = await readTmuxSessionsAsync({
+        server: CURSOR_TMUX_SERVER,
+        env,
+        deadlineAt: deadline,
+      });
+      const pane = sessions?.find((row) => row.name === record.sessionName);
+      if (
+        !pane?.managed ||
+        pane.chatId !== nativeId ||
+        pane.hash !== record.workspaceHash ||
+        !proc ||
+        pane.panePid !== proc.pid ||
+        (await processStateAsync(proc)) !== 'alive' ||
+        Date.now() >= deadline
+      ) {
+        throw new Error('Cursor persist pane changed or could not be confirmed before service admission');
+      }
+    }
+  },
+  bindManagedStart: ({
+    home,
+    task,
+    launchId,
+    nativeId,
+    idField,
+    file,
+    published,
+    participant,
+    version,
+    record,
+    transcript: rawTranscript,
+    nativeProcessEvidence: observed,
+  }) => {
+    if (
+      observed &&
+      (observed.version.file !== file ||
+        !sameRecordVersion(observed.version) ||
+        !recordOf(record.nativeCommand) ||
+        !isDeepStrictEqual(record.nativeCommand.executable, observed.executable) ||
+        !sameRecordVersion(observed.executable) ||
+        processState(observed.process) !== 'alive')
+    ) {
+      throw new GateError('Cursor hook physical process evidence changed its exact owned generation');
+    }
+    const pendingPersist =
+      recordOf(record.nativeCreationPending) && record.nativeCreationPending.command === 'persist'
+        ? record.nativeCreationPending
+        : null;
+    const createdPersist =
+      recordOf(record.nativeCreationEvidence) && record.nativeCreationEvidence.kind === 'cursor-persist';
+    if (record.nativePersistNonce !== undefined) {
+      if (!observed) return { published: false };
+      if (participant?.metadata.nativeLaunchId !== undefined && participant.metadata.nativeLaunchId !== launchId)
+        throw new GateError('Cursor hook launch owner changed');
+      if (!pendingPersist && !createdPersist) throw new GateError('Cursor persist has not issued its owned launch');
+      const start = { kind: 'native-hook', harness: CURSOR, nativeId, process: observed.process };
+      if (
+        (pendingPersist &&
+          (pendingPersist.launchId !== launchId ||
+            pendingPersist.nonce !== record.nativePersistNonce ||
+            record[idField] != null ||
+            record.nativeAdmission)) ||
+        (createdPersist && (record[idField] !== nativeId || !record.nativeStartEvidence)) ||
+        (record.nativeStartEvidence && !isDeepStrictEqual(record.nativeStartEvidence, start))
+      ) {
+        throw new GateError('Cursor hook changed its pending fresh launch observation');
+      }
+      if (!sameRecordVersion(version)) throw new GateError('Cursor pending hook record changed before publication');
+      if (!record.nativeStartEvidence)
+        writeJsonAtomic(file, { ...record, nativeStartEvidence: start }, { mode: 0o600 });
+      return { published: false };
+    }
+    if (record[idField] && record[idField] !== nativeId) {
+      throw new GateError('Managed native start disagrees with the owned native identity');
+    }
+    let transcript: string | null = null;
+    if (typeof rawTranscript === 'string' && path.isAbsolute(rawTranscript)) {
+      try {
+        transcript = realpathSync(rawTranscript);
+      } catch {
+        /* A missing transcript is not native-store proof. */
+      }
+    }
+    if (!sameRecordVersion(version)) throw new GateError('Managed native start record changed before publication');
+    const next: Record<string, unknown> = {
+      ...record,
+      [idField]: nativeId,
+      boundAt: record.boundAt ?? new Date().toISOString(),
+      nativeStartEvidence: {
+        kind: 'native-hook',
+        harness: CURSOR,
+        nativeId,
+        transcript,
+        ...(observed ? { process: observed.process } : {}),
+      },
+      ...(!record.nativeAdmission
+        ? {
+            nativeAdmissionUnknown: {
+              harness: CURSOR,
+              nativeId,
+              reason: 'actual native store and process birth require owned launch readback',
+            },
+          }
+        : {}),
+    };
+    if (!isDeepStrictEqual(record, next)) writeJsonAtomic(file, next, { mode: 0o600 });
+    if (published && participant!.metadata.sessionId !== nativeId) {
+      upsertParticipant(home, task, { ...participant!, metadata: { ...participant!.metadata, sessionId: nativeId } });
+    }
+    return { published };
+  },
+  proveManagedHookStart: async ({
+    harness,
+    home,
+    task,
+    address,
+    ref,
+    record: recordPath,
+    launchId,
+    deferTaskBinding,
+    nativeId,
+    event,
+    hookParent,
+    processExecutable: inspectExecutable,
+    recordVersion: versionOf,
+    sameRecordVersion: sameVersion,
+    readPrivate: readPriv,
+    logWarden: logWardenLine,
+    withTaskLock: underTaskLock,
+    taskExists: hasTask,
+    bind,
+  }) => {
+    let published = bind({
+      harness,
+      home,
+      task,
+      address,
+      ref,
+      record: recordPath,
+      launchId,
+      nativeId,
+      transcript: event.transcript_path,
+      deferTaskBinding,
+    }).published;
+    const snapshot = () => {
+      const read = () => ({ version: versionOf(recordPath), record: readPriv(recordPath) });
+      return hasTask(home, task) ? underTaskLock(home, task, read) : read();
+    };
+    const initial = snapshot(),
+      record = initial.record;
+    let version = initial.version;
+    const command = recordOf(record) && recordOf(record.nativeCommand) ? record.nativeCommand : null;
+    if (
+      !command ||
+      !recordOf(command.executable) ||
+      typeof command.executable.file !== 'string' ||
+      typeof command.executable.version !== 'string' ||
+      !recordOf(command.launcher) ||
+      typeof command.launcher.file !== 'string' ||
+      typeof command.launcher.version !== 'string' ||
+      !recordOf(command.bundle) ||
+      typeof command.bundle.file !== 'string' ||
+      typeof command.bundle.version !== 'string' ||
+      !sameVersion(command.executable as { file: string; version: string }) ||
+      !sameVersion(command.launcher as { file: string; version: string }) ||
+      !sameVersion(command.bundle as { file: string; version: string })
+    )
+      throw new Error('Cursor hook has no current approved native image chain');
+    let observed: Awaited<ReturnType<typeof hookParent>> = null;
+    for (let attempt = 0; ; attempt++) {
+      const native = await hookParent('cursor-hook');
+      const image = native && (await inspectExecutable(native));
+      if (!native || image !== command.executable.file || (observed && !isDeepStrictEqual(observed, native))) {
+        const reason = `Cursor sessionStart native process mismatch: ${JSON.stringify({ hookParentPid: globalThis.process.ppid, native, image })}`;
+        if (home && hasTask(home, task)) logWardenLine(home, task, reason);
+        throw new Error(reason);
+      }
+      observed = native;
+      try {
+        if (!sameVersion(version)) throw new Error('Cursor hook record changed during process observation');
+        ({ published } = bind({
+          harness,
+          home,
+          task,
+          address,
+          ref,
+          record: recordPath,
+          launchId,
+          nativeId,
+          transcript: event.transcript_path,
+          deferTaskBinding,
+          nativeProcessEvidence: {
+            version,
+            process: native,
+            executable: { file: command.executable.file, version: command.executable.version },
+          },
+        }));
+        break;
+      } catch (error) {
+        if (attempt || sameVersion(version) || !recordOf(record) || !record.nativePersistNonce) throw error;
+        const next = snapshot(),
+          latest = next.record;
+        version = next.version;
+        if (
+          !recordOf(latest) ||
+          !Number.isSafeInteger(latest.turns) ||
+          Number(latest.turns) <= (Number(record.turns) || 0) ||
+          !recordOf(latest.last) ||
+          latest.last.session !== nativeId ||
+          !isDeepStrictEqual({ ...record, turns: null, last: null }, { ...latest, turns: null, last: null })
+        )
+          throw error;
+      }
+    }
+    const current = readPriv(recordPath);
+    const ready = recordOf(current) && recordOf(current.nativeAdmission);
+    return { published, ready: Boolean(ready) };
+  },
   normalizeTool,
   spawn,
   saidLiftoff,
