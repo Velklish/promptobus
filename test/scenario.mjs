@@ -895,6 +895,14 @@ export async function runScenario({
       tail(opened.text),
     );
     harness.assertRunning?.();
+    if (wh.guard) {
+      const workerTurn = await waitFor(() => store.lastTurnAt(home, TASK, WORKER), { timeoutMs: step });
+      check(
+        'step 4: the loop guard marked the end of the turn on the worker too — bus identity is enough for it',
+        workerTurn !== null,
+        `${workerTurn} · ${wh.diagnose()}`,
+      );
+    }
     const answerBefore = notificationMark(home, TASK, WORKER);
     const sent = await mcp.tool('promptobus_send', {
       to: WORKER,
@@ -931,14 +939,6 @@ export async function runScenario({
     // yet. A Codex Stop hook was not observed, so this scenario does not require
     // an end-of-turn mark from one
     // ([10], coverage boundary).
-    if (wh.guard) {
-      const workerTurn = await waitFor(() => store.lastTurnAt(home, TASK, WORKER), { timeoutMs: step });
-      check(
-        'step 4: the loop guard marked the end of the turn on the worker too — bus identity is enough for it',
-        workerTurn !== null,
-        `${workerTurn} · ${wh.diagnose()}`,
-      );
-    }
     at(STEPS[3], Date.now() - t4);
 
     // --- step 5: knock and first result ---------------------------------------------

@@ -712,6 +712,12 @@ test('review preview pins Git attribute tree selectors before isolating refs', (
     process.env.GIT_ATTR_SOURCE = 'refs/heads/missing-attributes';
     const missing = planReview(host, { target: repo, task: planTask, base: 'HEAD' });
     assert.match(missing.refusal, /review preview cannot resolve Git attribute tree "refs\/heads\/missing-attributes"/);
+    git('config', 'filter.lfs.clean', 'cat');
+    const missingWithFilter = planReview(host, { target: repo, task: planTask, base: 'HEAD' });
+    assert.match(
+      missingWithFilter.refusal,
+      /review preview cannot resolve Git attribute tree "refs\/heads\/missing-attributes"/,
+    );
   } finally {
     if (oldSource === undefined) delete process.env.GIT_ATTR_SOURCE;
     else process.env.GIT_ATTR_SOURCE = oldSource;

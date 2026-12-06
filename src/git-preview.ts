@@ -112,10 +112,26 @@ export function previewWorktreeGit(repo: string, { timeout, maxBuffer }: { timeo
     else return { refusal: 'cannot verify external Git filters: unexpected git config output' };
   }
 
+  const rawAttrSource = preview.getStore()?.GIT_ATTR_SOURCE ?? attrTree;
+  let resolvedAttrSource: string | undefined;
+  if (rawAttrSource !== undefined) {
+    const tree = read(['rev-parse', '--verify', '--end-of-options', `${rawAttrSource}^{tree}`]);
+    const oid = tree.stdout?.trim();
+    if (tree.status !== 0 || !oid || !/^[0-9a-f]+$/.test(oid) || oid.length !== (format === 'sha1' ? 40 : 64))
+      return { refusal: `review preview cannot resolve Git attribute tree ${JSON.stringify(rawAttrSource)}` };
+    resolvedAttrSource = oid;
+  }
+
   if (names.size) {
     const index = read(['ls-files', '-z', '--cached']);
     if (index.status !== 0) return { refusal: refusal('ls-files', index) };
-    const attrs = read(['check-attr', '-z', '--stdin', 'filter'], index.stdout);
+    const attrs = spawnSync('git', previewGitArgs(['-C', repo, 'check-attr', '-z', '--stdin', 'filter']), {
+      env: { ...previewGitEnv(), ...(resolvedAttrSource !== undefined ? { GIT_ATTR_SOURCE: resolvedAttrSource } : {}) },
+      encoding: 'utf8',
+      timeout,
+      maxBuffer,
+      input: index.stdout,
+    });
     if (attrs.status !== 0) return { refusal: refusal('check-attr', attrs) };
     const fields = attrs.stdout.split('\0');
     if (fields.pop() !== '' || fields.length !== (index.stdout.split('\0').length - 1) * 3)
@@ -141,14 +157,7 @@ export function previewWorktreeGit(repo: string, { timeout, maxBuffer }: { timeo
     GIT_CONFIG_GLOBAL: devNull,
     GIT_CONFIG_NOSYSTEM: '1',
   };
-  const source = env.GIT_ATTR_SOURCE ?? attrTree;
-  if (source !== undefined) {
-    const tree = read(['rev-parse', '--verify', '--end-of-options', `${source}^{tree}`]);
-    const oid = tree.stdout?.trim();
-    if (tree.status !== 0 || !oid || !/^[0-9a-f]+$/.test(oid) || oid.length !== (format === 'sha1' ? 40 : 64))
-      return { refusal: `review preview cannot resolve Git attribute tree ${JSON.stringify(source)}` };
-    env.GIT_ATTR_SOURCE = oid;
-  }
+  if (resolvedAttrSource !== undefined) env.GIT_ATTR_SOURCE = resolvedAttrSource;
   delete env.GIT_CONFIG_PARAMETERS;
   delete env.GIT_CONFIG_COUNT;
   return { args, env, verifyInfoAttributes };

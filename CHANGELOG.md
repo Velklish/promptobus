@@ -5,6 +5,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Resolve `GIT_ATTR_SOURCE` and `attr.tree` to a validated tree object ID before running `git check-attr` for external clean filters during review previews, so missing attribute trees fail with `review preview cannot resolve Git attribute tree` even when system Git configuration defines a filter such as `filter.lfs`.
+- Wait for the worker's turn-0 `promptobus guard` Stop mark before delivering the orchestrator's answer in E2E step 4 so fast answers do not race the worker's turn-0 exit.
+
 ## [0.38.0] — 2026-12-06
 
 ### Added
