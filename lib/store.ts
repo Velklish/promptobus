@@ -1022,6 +1022,16 @@ export function upsertParticipant(home: string, id: string, participant: Partici
   return meta;
 }
 
+export function recordWorktreeGeneration(home: string, id: string, address: string, generation: string) {
+  return withTaskLock(home, id, () => {
+    const meta = readTask(home, id);
+    const prev = meta.adapter?.worktreeGenerations;
+    const generations =
+      prev && typeof prev === 'object' && !Array.isArray(prev) ? (prev as Record<string, unknown>) : {};
+    return patchTask(home, id, { adapter: { worktreeGenerations: { ...generations, [address]: generation } } });
+  });
+}
+
 export function changePeerLink(
   home: string,
   aId: string,

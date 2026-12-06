@@ -2762,7 +2762,12 @@ Source: `lib/sweep.ts`, `sweepTree`.
 
 The worktree directory of one participant and the `worktree-` branch behind it, decided by
 `inspectWorktree` and `worktreeDisposition` — the same pair `done` uses, so there is no
-second opinion about what "merged" means.
+second opinion about what "merged" means. Both `done` and `sweep` verify proven continuity
+before Git removal: matching task and participant records, repository path, absolute worktree
+path, recorded branch, current Git registration, and the `promptobus-owner.json` generation
+marker in the worktree's Git administrative directory. Legacy trees without a recorded
+generation and trees recreated at the same path and branch with a missing or different
+generation stay in place with a diagnosis.
 
 The role registry decides which tree can be taken. An `edits-tree` step may sweep its own worktree; a `writes-main-tree` step may sweep its own accepted worktree but never a path the owner step names, including an alias of the same physical directory. In that case the gate's session files can still go. A `reads-diff` step and governance participants have no worktree to remove, even if a stale record carries one. Their session files can still go. Artifact records stay on every step.
 

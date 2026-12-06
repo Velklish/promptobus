@@ -38,14 +38,20 @@ import { sourceFile } from './source-files.mjs';
 const SB = mkdtempSync(path.join(os.tmpdir(), 'promptobus-wt-'));
 const here = path.dirname(fileURLToPath(import.meta.url));
 const {
+  LEGACY_WORKTREE_DIR_REL,
+  PROMPTOBUS_WORKTREE_DIR_REL,
+  WORKTREE_DIR_REL,
+  WORKTREE_MARKER_FILE,
   branchLine,
   createWorktree,
   defaultRefs,
   excludeWorktrees,
   inspectWorktree,
   removeWorktree,
+  verifyWorktreeGeneration,
   worktreeBranch,
   worktreeDisposition,
+  worktreeExcludeRoot,
 } = await import(path.join(here, '..', 'lib', 'worktree.js'));
 // The session registry and liftoff live behind the driver's contract: `spawn.js` no longer
 // re-exports them — it doesn't import `liftoff.js` or the driver at all, and this guards the
@@ -1609,5 +1615,649 @@ check(
     .filter((l) => /from '\.\/spawn\.js'/.test(l))
     .join(' | ') || 'no imports',
 );
+
+// --- worktree generation, dual-root excludes, resume, continuity, and prune ----------
+const { ownedServiceFixture, snapshotOfList, stubCommand, writeHostConfig } = await import('./sandbox.mjs');
+const { capture, expectFail } = await import('./console.mjs');
+const store = await import(path.join(here, '..', 'lib', 'store.js'));
+const { planSpawn, spawn: spawnWorker } = await import(path.join(here, '..', 'lib', 'spawn.js'));
+const { done } = await import(path.join(here, '..', 'lib', 'done.js'));
+const { sweep } = await import(path.join(here, '..', 'lib', 'sweep.js'));
+const { prune, sweepJournals, PRUNE_DEFAULT_DAYS } = await import(path.join(here, '..', 'lib', 'prune.js'));
+const { createRegistry } = await import(path.join(here, '..', 'dist', 'index.js'));
+const { claudeDriver } = await import(path.join(here, '..', 'lib', 'driver-claude.js'));
+
+const GEN_SB = path.join(realpathSync(SB), 'generation-suite');
+mkdirSync(GEN_SB, { recursive: true });
+const WS_GEN = path.join(GEN_SB, 'ws');
+mkdirSync(WS_GEN, { recursive: true });
+writeHostConfig(WS_GEN, { tools: ['claude'] });
+writeFileSync(path.join(WS_GEN, 'AGENTS.md'), 'workspace\n');
+const HOME_GEN = path.join(WS_GEN, '.promptobus');
+const CLONE_GEN = path.join(WS_GEN, 'repos', 'team', 'svc');
+mkdirSync(CLONE_GEN, { recursive: true });
+git(CLONE_GEN, 'init', '-q', '-b', 'main');
+writeFileSync(path.join(CLONE_GEN, 'AGENTS.md'), 'repo\n');
+writeFileSync(path.join(CLONE_GEN, 'a.txt'), 'v1\n');
+git(CLONE_GEN, 'add', '.');
+git(CLONE_GEN, 'commit', '-qm', 'init');
+
+const OTHER_CLONE = path.join(GEN_SB, 'foreign-clone');
+mkdirSync(OTHER_CLONE, { recursive: true });
+git(OTHER_CLONE, 'init', '-q', '-b', 'main');
+writeFileSync(path.join(OTHER_CLONE, 'b.txt'), 'foreign\n');
+git(OTHER_CLONE, 'add', '.');
+git(OTHER_CLONE, 'commit', '-qm', 'foreign');
+
+// 1. Compatible root & independent exclude rules for both roots
+check(
+  'compatible release keeps .claude/worktrees as the creation root constant',
+  WORKTREE_DIR_REL === LEGACY_WORKTREE_DIR_REL &&
+    WORKTREE_DIR_REL === path.join('.claude', 'worktrees') &&
+    PROMPTOBUS_WORKTREE_DIR_REL === '.promptobus-worktrees',
+);
+
+const EXCL_DUAL = path.join(GEN_SB, 'excl-dual');
+mkdirSync(EXCL_DUAL, { recursive: true });
+git(EXCL_DUAL, 'init', '-q', '-b', 'main');
+const dualExcludeFile = path.join(EXCL_DUAL, '.git', 'info', 'exclude');
+writeFileSync(dualExcludeFile, '# user comment\n!.claude/worktrees/\n');
+const legacyExclAdd = await excludeWorktrees(EXCL_DUAL, LEGACY_WORKTREE_DIR_REL);
+const newExclAdd = await excludeWorktrees(EXCL_DUAL, PROMPTOBUS_WORKTREE_DIR_REL);
+const newExclRepeat = await excludeWorktrees(EXCL_DUAL, PROMPTOBUS_WORKTREE_DIR_REL);
+const dualText = readFileSync(dualExcludeFile, 'utf8');
+check(
+  'excludeWorktrees manages .claude/worktrees and .promptobus-worktrees independently without conflating rules',
+  legacyExclAdd.status === 'added' &&
+    legacyExclAdd.pattern === '**/.claude/worktrees/' &&
+    newExclAdd.status === 'added' &&
+    newExclAdd.pattern === '**/.promptobus-worktrees/' &&
+    newExclRepeat.status === 'present' &&
+    dualText.includes('# user comment\n') &&
+    dualText.includes('# promptobus-exclude:v1 promptobus service-worktrees\n**/.claude/worktrees/\n') &&
+    dualText.includes('# promptobus-exclude:v1 promptobus service-worktrees-promptobus\n**/.promptobus-worktrees/\n') &&
+    git(EXCL_DUAL, 'check-ignore', '-q', '--', '.claude/worktrees/x/f').status === 0 &&
+    git(EXCL_DUAL, 'check-ignore', '-q', '--', '.promptobus-worktrees/x/f').status === 0,
+  dualText,
+);
+
+const EXCL_ONLY_OLD = path.join(GEN_SB, 'excl-only-old');
+mkdirSync(EXCL_ONLY_OLD, { recursive: true });
+git(EXCL_ONLY_OLD, 'init', '-q', '-b', 'main');
+writeFileSync(path.join(EXCL_ONLY_OLD, '.git', 'info', 'exclude'), '.claude/worktrees/\n');
+const onlyOldNew = await excludeWorktrees(EXCL_ONLY_OLD, PROMPTOBUS_WORKTREE_DIR_REL);
+check(
+  'presence of legacy .claude/worktrees/ rule does not satisfy .promptobus-worktrees',
+  onlyOldNew.status === 'added' &&
+    readFileSync(path.join(EXCL_ONLY_OLD, '.git', 'info', 'exclude'), 'utf8').includes('**/.promptobus-worktrees/') &&
+    readFileSync(path.join(EXCL_ONLY_OLD, '.git', 'info', 'exclude'), 'utf8').includes('.claude/worktrees/\n'),
+);
+
+check(
+  'worktreeExcludeRoot selects the matching root for each path',
+  worktreeExcludeRoot(CLONE_GEN, path.join(CLONE_GEN, '.promptobus-worktrees', 'w1')) === PROMPTOBUS_WORKTREE_DIR_REL &&
+    worktreeExcludeRoot(CLONE_GEN, path.join(CLONE_GEN, '.claude', 'worktrees', 'w1')) === LEGACY_WORKTREE_DIR_REL,
+);
+
+// 2. Generation marker written in git rev-parse --absolute-git-dir, invisible to git status, distinct across recreation
+const GEN_WT = path.join(CLONE_GEN, '.claude', 'worktrees', 'gen-probe');
+const genBranch = 'worktree-promptobus-gen-probe';
+const madeGen1 = createWorktree(CLONE_GEN, GEN_WT, genBranch, 'main');
+const adminDir1 = realpathSync(git(GEN_WT, 'rev-parse', '--absolute-git-dir').stdout.trim());
+const markerPath1 = path.join(adminDir1, WORKTREE_MARKER_FILE);
+const markerJson1 = existsSync(markerPath1) ? JSON.parse(readFileSync(markerPath1, 'utf8')) : null;
+check(
+  'createWorktree writes random generation marker into git admin dir without dirtying git status',
+  madeGen1.created &&
+    typeof madeGen1.generation === 'string' &&
+    madeGen1.generation.length > 0 &&
+    existsSync(markerPath1) &&
+    markerJson1?.generation === madeGen1.generation &&
+    verifyWorktreeGeneration(CLONE_GEN, GEN_WT, madeGen1.generation).ok &&
+    git(GEN_WT, 'status', '--porcelain', '--untracked-files=all').stdout.trim() === '',
+  JSON.stringify({ madeGen1, markerJson1 }),
+);
+git(CLONE_GEN, 'worktree', 'remove', GEN_WT);
+const madeGen2 = createWorktree(CLONE_GEN, GEN_WT, genBranch, 'main');
+check(
+  'recreating worktree at same path and branch generates a different generation',
+  madeGen2.created &&
+    madeGen2.reused &&
+    typeof madeGen2.generation === 'string' &&
+    madeGen2.generation !== madeGen1.generation &&
+    verifyWorktreeGeneration(CLONE_GEN, GEN_WT, madeGen2.generation).ok &&
+    !verifyWorktreeGeneration(CLONE_GEN, GEN_WT, madeGen1.generation).ok,
+  JSON.stringify({ g1: madeGen1.generation, g2: madeGen2.generation }),
+);
+git(CLONE_GEN, 'worktree', 'remove', GEN_WT);
+git(CLONE_GEN, 'branch', '-D', genBranch);
+
+// 3. spawn writes generation to both task and participant, resumes both roots, and prints exclude hint by actual rule
+const STUB_BIN = path.join(GEN_SB, 'bin');
+const STUB_BG = path.join(GEN_SB, 'spawned.json');
+stubCommand(
+  STUB_BIN,
+  'claude',
+  `import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+const args = process.argv.slice(2);
+if (args[0] === '--version') { process.stdout.write('2.1.295\\n'); process.exit(0); }
+if (args[0] === '--bg') {
+  const name = args[args.indexOf('--name') + 1] ?? '';
+  const nativeId = args[args.indexOf('--session-id') + 1];
+  writeFileSync(${JSON.stringify(STUB_BG)}, JSON.stringify({ name, nativeId }));
+  const { publishOwnedClaudeFixtureStart } = await import(${JSON.stringify(new URL('./harness.mjs', import.meta.url).href)});
+  await publishOwnedClaudeFixtureStart({ nativeId, argv: args, pid: ${process.pid} });
+  process.stdout.write('backgrounded · cafe88 · ' + name + '\\n');
+  process.exit(0);
+}
+if (args[0] === 'agents' && existsSync(${JSON.stringify(STUB_BG)})) {
+  const raised = JSON.parse(readFileSync(${JSON.stringify(STUB_BG)}, 'utf8'));
+  process.stdout.write(JSON.stringify([{ id: 'sess-gen-spawn', name: raised.name, status: 'running', sessionId: raised.nativeId }]));
+  process.exit(0);
+}
+process.stdout.write('[]');`,
+);
+const SPAWN_BRIEF = path.join(GEN_SB, 'brief.md');
+writeFileSync(SPAWN_BRIEF, '# Worktree generation check\n\nVerify resume and continuity.\n');
+const priorHome = process.env.PROMPTOBUS_HOME;
+const priorPath = process.env.PATH;
+const priorWarden = process.env.PROMPTOBUS_WARDEN;
+const priorClaudeConfig = process.env.CLAUDE_CONFIG_DIR;
+const claudeConfigDir = path.join(GEN_SB, 'claude-config');
+mkdirSync(claudeConfigDir, { mode: 0o700, recursive: true });
+process.env.CLAUDE_CONFIG_DIR = claudeConfigDir;
+process.env.PROMPTOBUS_HOME = HOME_GEN;
+process.env.PATH = `${STUB_BIN}${path.delimiter}${path.join(here, '..', 'node_modules', '.bin')}${path.delimiter}${priorPath ?? ''}`;
+process.env.PROMPTOBUS_WARDEN = 'off';
+const spawnService = ownedServiceFixture();
+store.bindSessionIdentity(() => ({ id: 'owner-gen-suite' }));
+try {
+  const SPAWN_TASK = 'wtgen-spawn-t20261206-010000';
+  store.createTask(HOME_GEN, { id: SPAWN_TASK, title: 'worktree generation spawn', owner: 'owner-gen-suite' });
+  await capture(() =>
+    spawnWorker(WS_GEN, {
+      repo: 'repos/team/svc',
+      brief: SPAWN_BRIEF,
+      task: SPAWN_TASK,
+      worker: 'genone',
+      harness: 'claude',
+      tool: { ok: true, bin: path.join(STUB_BIN, 'claude'), version: '2.1.295' },
+    }),
+  );
+  const spawnedTask = store.readTask(HOME_GEN, SPAWN_TASK);
+  const spawnedP = store.participantOf(spawnedTask, 'worker:genone');
+  const spawnedAdmin = realpathSync(git(spawnedP.metadata.worktree, 'rev-parse', '--absolute-git-dir').stdout.trim());
+  const spawnedMarker = JSON.parse(readFileSync(path.join(spawnedAdmin, WORKTREE_MARKER_FILE), 'utf8'));
+  check(
+    'spawn records worktreeGeneration in both participant and task records matching promptobus-owner.json',
+    typeof spawnedP?.metadata?.worktreeGeneration === 'string' &&
+      spawnedP.metadata.worktree.startsWith(path.join(CLONE_GEN, '.claude', 'worktrees') + path.sep) &&
+      spawnedTask.adapter?.worktreeGenerations?.['worker:genone'] === spawnedP.metadata.worktreeGeneration &&
+      spawnedMarker.generation === spawnedP.metadata.worktreeGeneration,
+    JSON.stringify({
+      p: spawnedP?.metadata?.worktreeGeneration,
+      t: spawnedTask.adapter?.worktreeGenerations,
+      m: spawnedMarker,
+    }),
+  );
+
+  // Resume a participant recorded under .promptobus-worktrees even while WORKTREE_DIR_REL is .claude/worktrees
+  const NEW_ROOT_TASK = 'wtgen-newroot-t20261206-020000';
+  store.createTask(HOME_GEN, { id: NEW_ROOT_TASK, title: 'resume new root', owner: 'owner-gen-suite' });
+  const newRootWt = path.join(CLONE_GEN, PROMPTOBUS_WORKTREE_DIR_REL, 'promptobus-svc-newroot');
+  const newRootBranch = 'worktree-promptobus-svc-newroot';
+  const newRootMade = createWorktree(CLONE_GEN, newRootWt, newRootBranch, 'main');
+  writeFileSync(path.join(newRootWt, 'kept-diff.txt'), 'resumed work\n');
+  git(newRootWt, 'add', 'kept-diff.txt');
+  git(newRootWt, 'commit', '-qm', 'resumed work');
+  store.upsertParticipant(
+    HOME_GEN,
+    NEW_ROOT_TASK,
+    store.participantRecord('worker:newroot', {
+      harness: 'claude',
+      mode: 'managed',
+      sessionRef: 'dead-newroot-ref',
+      repo: 'repos/team/svc',
+      repoAbs: CLONE_GEN,
+      worktree: newRootWt,
+      worktreeName: 'promptobus-svc-newroot',
+      branch: newRootBranch,
+      worktreeGeneration: newRootMade.generation,
+    }),
+  );
+  store.recordWorktreeGeneration(HOME_GEN, NEW_ROOT_TASK, 'worker:newroot', newRootMade.generation);
+  const resumedNewPlan = await planSpawn(WS_GEN, {
+    repo: 'repos/team/svc',
+    brief: SPAWN_BRIEF,
+    task: NEW_ROOT_TASK,
+    worker: 'newroot',
+    harness: 'claude',
+    sessions: {},
+  });
+  check(
+    'planSpawn resumes recorded absolute metadata.worktree under .promptobus-worktrees',
+    resumedNewPlan.worktreePath === newRootWt && resumedNewPlan.knownWorktreeGeneration === newRootMade.generation,
+    JSON.stringify({ path: resumedNewPlan.worktreePath, expected: newRootWt }),
+  );
+
+  // Manual exclude hint names the actual rule for the tree being lifted (.promptobus-worktrees vs .claude/worktrees)
+  const excludeFilePath = path.join(CLONE_GEN, '.git', 'info', 'exclude');
+  const excludeLock = `${excludeFilePath}.promptobus.lock`;
+  mkdirSync(excludeLock, { recursive: true });
+  rmSync(STUB_BG, { force: true });
+  const hintNewRootOut = await capture(() =>
+    spawnWorker(WS_GEN, {
+      repo: 'repos/team/svc',
+      brief: SPAWN_BRIEF,
+      task: NEW_ROOT_TASK,
+      worker: 'newroot',
+      harness: 'claude',
+      sessions: {},
+      tool: { ok: true, bin: path.join(STUB_BIN, 'claude'), version: '2.1.295' },
+    }),
+  );
+  rmSync(excludeLock, { recursive: true, force: true });
+  check(
+    'spawn manual exclude hint names **/.promptobus-worktrees/ when resuming a .promptobus-worktrees tree',
+    hintNewRootOut.includes('**/.promptobus-worktrees/ in .git/info/exclude') &&
+      !hintNewRootOut.includes('**/.claude/worktrees/ in .git/info/exclude'),
+    hintNewRootOut,
+  );
+  const resumedNewRecord = store.participantOf(store.readTask(HOME_GEN, NEW_ROOT_TASK), 'worker:newroot');
+  check(
+    'resumed .promptobus-worktrees worker keeps its path, worktreeGeneration, and branch commit',
+    resumedNewRecord?.metadata?.worktree === newRootWt &&
+      resumedNewRecord?.metadata?.worktreeGeneration === newRootMade.generation &&
+      existsSync(path.join(newRootWt, 'kept-diff.txt')),
+  );
+
+  // Resume a legacy participant without worktreeGeneration — allowed, and does NOT invent generation or marker
+  const LEGACY_RESUME_TASK = 'wtgen-legacy-res-t20261206-030000';
+  store.createTask(HOME_GEN, { id: LEGACY_RESUME_TASK, title: 'legacy resume', owner: 'owner-gen-suite' });
+  const legacyWt = path.join(CLONE_GEN, '.claude', 'worktrees', 'legacy-resume');
+  const legacyBranch = 'worktree-promptobus-legacy-resume';
+  git(CLONE_GEN, 'worktree', 'add', '-q', '-b', legacyBranch, legacyWt, 'main');
+  const legacyAdmin = realpathSync(git(legacyWt, 'rev-parse', '--absolute-git-dir').stdout.trim());
+  store.upsertParticipant(
+    HOME_GEN,
+    LEGACY_RESUME_TASK,
+    store.participantRecord('worker:legres', {
+      harness: 'claude',
+      mode: 'managed',
+      sessionRef: 'dead-legres-ref',
+      repo: 'repos/team/svc',
+      repoAbs: CLONE_GEN,
+      worktree: legacyWt,
+      worktreeName: 'legacy-resume',
+      branch: legacyBranch,
+    }),
+  );
+  rmSync(STUB_BG, { force: true });
+  await capture(() =>
+    spawnWorker(WS_GEN, {
+      repo: 'repos/team/svc',
+      brief: SPAWN_BRIEF,
+      task: LEGACY_RESUME_TASK,
+      worker: 'legres',
+      harness: 'claude',
+      sessions: {},
+      tool: { ok: true, bin: path.join(STUB_BIN, 'claude'), version: '2.1.295' },
+    }),
+  );
+  const legResTask = store.readTask(HOME_GEN, LEGACY_RESUME_TASK);
+  const legResP = store.participantOf(legResTask, 'worker:legres');
+  check(
+    'legacy resume continues at recorded worktree without fabricating generation or marker',
+    legResP?.metadata?.worktree === legacyWt &&
+      legResP?.metadata?.worktreeGeneration === undefined &&
+      legResTask.adapter?.worktreeGenerations === undefined &&
+      !existsSync(path.join(legacyAdmin, WORKTREE_MARKER_FILE)),
+  );
+
+  // Ambiguity / mismatch refusals on resume BEFORE any new git worktree add
+  const foreignResumeWt = path.join(OTHER_CLONE, '.claude', 'worktrees', 'foreign-res');
+  git(OTHER_CLONE, 'worktree', 'add', '-q', '-b', 'worktree-foreign-res', foreignResumeWt, 'main');
+  const AMBIG_TASK = 'wtgen-ambig-t20261206-040000';
+  store.createTask(HOME_GEN, { id: AMBIG_TASK, title: 'ambiguous resume', owner: 'owner-gen-suite' });
+  store.upsertParticipant(
+    HOME_GEN,
+    AMBIG_TASK,
+    store.participantRecord('worker:foreignwt', {
+      harness: 'claude',
+      mode: 'managed',
+      sessionRef: 'dead-foreignwt',
+      repo: 'repos/team/svc',
+      repoAbs: CLONE_GEN,
+      worktree: foreignResumeWt,
+      worktreeName: 'foreign-res',
+      branch: 'worktree-foreign-res',
+    }),
+  );
+  const foreignResumeErr = await planSpawn(WS_GEN, {
+    repo: 'repos/team/svc',
+    brief: SPAWN_BRIEF,
+    task: AMBIG_TASK,
+    worker: 'foreignwt',
+    harness: 'claude',
+    sessions: {},
+  }).then(
+    () => null,
+    (e) => e.message,
+  );
+  check(
+    'planSpawn refuses a recorded worktree belonging to a different Git repository',
+    typeof foreignResumeErr === 'string' && /different git repository/.test(foreignResumeErr),
+    String(foreignResumeErr),
+  );
+
+  const missingWtPath = path.join(CLONE_GEN, '.promptobus-worktrees', 'missing-branch-elsewhere');
+  const elsewhereWtPath = path.join(CLONE_GEN, '.claude', 'worktrees', 'elsewhere-holder');
+  const conflictBranch = 'worktree-promptobus-svc-conflict';
+  git(CLONE_GEN, 'worktree', 'add', '-q', '-b', conflictBranch, elsewhereWtPath, 'main');
+  store.upsertParticipant(
+    HOME_GEN,
+    AMBIG_TASK,
+    store.participantRecord('worker:elsewhere', {
+      harness: 'claude',
+      mode: 'managed',
+      sessionRef: 'dead-elsewhere',
+      repo: 'repos/team/svc',
+      repoAbs: CLONE_GEN,
+      worktree: missingWtPath,
+      worktreeName: 'missing-branch-elsewhere',
+      branch: conflictBranch,
+    }),
+  );
+  const wtCountBeforeAmbig = git(CLONE_GEN, 'worktree', 'list', '--porcelain').stdout;
+  const branchElsewhereErr = await planSpawn(WS_GEN, {
+    repo: 'repos/team/svc',
+    brief: SPAWN_BRIEF,
+    task: AMBIG_TASK,
+    worker: 'elsewhere',
+    harness: 'claude',
+    sessions: {},
+  }).then(
+    () => null,
+    (e) => e.message,
+  );
+  check(
+    'planSpawn diagnoses branch checked out elsewhere before any git worktree add',
+    typeof branchElsewhereErr === 'string' &&
+      branchElsewhereErr.includes(conflictBranch) &&
+      !existsSync(missingWtPath) &&
+      git(CLONE_GEN, 'worktree', 'list', '--porcelain').stdout === wtCountBeforeAmbig,
+    String(branchElsewhereErr),
+  );
+
+  // 4. Continuity matrix in BOTH done and sweep
+  const deadSnapshot = (participants) => snapshotOfList(participants, []);
+  const sweepStandDriver = {
+    ...claudeDriver,
+    inspect: () => ({ state: 'gone', busy: false, stall: null, id: null, note: null }),
+    sweepParticipant: () => {},
+  };
+  const sweepRegistry = createRegistry({ drivers: { claude: sweepStandDriver }, fallback: 'claude' });
+  const branchExists = (repo, branch) => git(repo, 'rev-parse', '--verify', '--quiet', branch).status === 0;
+
+  for (const mode of ['sweep', 'done']) {
+    const setupCase = (slug, rootRel, { make, mutate }) => {
+      const taskId = `cont-${mode}-${slug}-t20261206-050000`;
+      store.createTask(HOME_GEN, { id: taskId, title: `continuity ${mode} ${slug}`, owner: 'owner-gen-suite' });
+      const addr = `worker:${slug}`;
+      const wt = path.join(CLONE_GEN, rootRel, `${mode}-${slug}`);
+      const branch = `worktree-promptobus-${mode}-${slug}`;
+      const res = make(wt, branch);
+      store.upsertParticipant(
+        HOME_GEN,
+        taskId,
+        store.participantRecord(addr, {
+          harness: 'claude',
+          mode: 'managed',
+          sessionRef: `sess-${mode}-${slug}`,
+          repoAbs: res.repoAbs ?? CLONE_GEN,
+          worktree: wt,
+          worktreeName: `${mode}-${slug}`,
+          branch,
+          ...(res.generation ? { worktreeGeneration: res.generation } : {}),
+        }),
+      );
+      if (res.taskGen ?? res.generation) {
+        store.recordWorktreeGeneration(HOME_GEN, taskId, addr, res.taskGen ?? res.generation);
+      }
+      if (mutate) mutate(wt, branch, taskId, addr);
+      return { taskId, addr, wt, branch };
+    };
+
+    const runCheck = async (c, { expectAlive = false } = {}) => {
+      if (mode === 'sweep') {
+        if (expectAlive) {
+          const aliveReg = createRegistry({
+            drivers: {
+              claude: {
+                ...claudeDriver,
+                inspect: (ref) => ({ state: 'alive', busy: false, stall: null, id: ref, note: 'running' }),
+                sweepParticipant: () => {},
+              },
+            },
+            fallback: 'claude',
+          });
+          return expectFail(() => sweep(WS_GEN, { task: c.taskId, address: c.addr }, { registry: aliveReg }));
+        }
+        return {
+          failed: false,
+          out: await capture(() => sweep(WS_GEN, { task: c.taskId, address: c.addr }, { registry: sweepRegistry })),
+        };
+      }
+      const snap = expectAlive
+        ? (participants) =>
+            snapshotOfList(
+              participants,
+              participants.map((p) => ({ id: p.sessionRef, name: p.sessionRef, pid: process.pid, state: 'working' })),
+            )
+        : deadSnapshot;
+      return {
+        failed: false,
+        out: await capture(() => done(WS_GEN, { task: c.taskId, 'keep-sessions': true, snapshot: snap })),
+      };
+    };
+
+    // (a) Recreated at same path & same branch -> old generation lost, must keep tree & branch
+    const recreated = setupCase('recreated', PROMPTOBUS_WORKTREE_DIR_REL, {
+      make: (wt, branch) => createWorktree(CLONE_GEN, wt, branch, 'main'),
+      mutate: (wt, branch) => {
+        git(CLONE_GEN, 'worktree', 'remove', wt);
+        git(CLONE_GEN, 'worktree', 'add', '-q', wt, branch);
+      },
+    });
+    const recRes = await runCheck(recreated);
+    check(
+      `${mode}: recreated worktree at same path and branch is preserved with diagnosis`,
+      existsSync(recreated.wt) && branchExists(CLONE_GEN, recreated.branch) && /left in place/.test(recRes.out),
+      recRes.out,
+    );
+
+    // (b) Legacy without generation (even if a foreign marker file was planted by hand) -> preserved
+    const legacyNoGen = setupCase('legacynogen', LEGACY_WORKTREE_DIR_REL, {
+      make: (wt, branch) => {
+        git(CLONE_GEN, 'worktree', 'add', '-q', '-b', branch, wt, 'main');
+        return { generation: null };
+      },
+      mutate: (wt) => {
+        const adm = realpathSync(git(wt, 'rev-parse', '--absolute-git-dir').stdout.trim());
+        writeFileSync(path.join(adm, WORKTREE_MARKER_FILE), JSON.stringify({ version: 1, generation: 'planted' }));
+      },
+    });
+    const legRes = await runCheck(legacyNoGen);
+    check(
+      `${mode}: legacy worktree without journal generation is preserved even with planted marker`,
+      existsSync(legacyNoGen.wt) &&
+        branchExists(CLONE_GEN, legacyNoGen.branch) &&
+        /legacy worktree record has no recorded generation/.test(legRes.out),
+      legRes.out,
+    );
+
+    // (c) Unknown / mismatched task vs participant generation -> preserved
+    const badGen = setupCase('badgen', PROMPTOBUS_WORKTREE_DIR_REL, {
+      make: (wt, branch) => {
+        const made = createWorktree(CLONE_GEN, wt, branch, 'main');
+        return { generation: made.generation, taskGen: 'different-task-generation' };
+      },
+    });
+    const badGenRes = await runCheck(badGen);
+    check(
+      `${mode}: unknown/mismatched task vs participant generation is preserved`,
+      existsSync(badGen.wt) &&
+        branchExists(CLONE_GEN, badGen.branch) &&
+        /generation does not match/.test(badGenRes.out),
+      badGenRes.out,
+    );
+
+    // (d) Foreign clone worktree (marker matches participant, but belongs to OTHER_CLONE) -> preserved
+    const foreignClone = setupCase('foreign', LEGACY_WORKTREE_DIR_REL, {
+      make: (wt, branch) => createWorktree(OTHER_CLONE, wt, branch, 'main'),
+    });
+    const foreignRes = await runCheck(foreignClone);
+    check(
+      `${mode}: worktree registered to a foreign clone is preserved`,
+      existsSync(foreignClone.wt) &&
+        branchExists(OTHER_CLONE, foreignClone.branch) &&
+        /different git repository/.test(foreignRes.out),
+      foreignRes.out,
+    );
+
+    // (e) Branch changed (even onto another merged branch) -> preserved
+    const movedBranch = setupCase('movedbr', PROMPTOBUS_WORKTREE_DIR_REL, {
+      make: (wt, branch) => createWorktree(CLONE_GEN, wt, branch, 'main'),
+      mutate: (wt) => {
+        git(wt, 'checkout', '-q', '-b', `worktree-moved-${mode}`);
+      },
+    });
+    const movedRes = await runCheck(movedBranch);
+    check(
+      `${mode}: worktree whose branch changed is preserved with branch mismatch diagnosis`,
+      existsSync(movedBranch.wt) &&
+        branchExists(CLONE_GEN, movedBranch.branch) &&
+        branchExists(CLONE_GEN, `worktree-moved-${mode}`) &&
+        /worktree branch changed/.test(movedRes.out),
+      movedRes.out,
+    );
+
+    // (f) Dirty tree with valid generation -> preserved
+    const dirtyTree = setupCase('dirty', PROMPTOBUS_WORKTREE_DIR_REL, {
+      make: (wt, branch) => createWorktree(CLONE_GEN, wt, branch, 'main'),
+      mutate: (wt) => {
+        writeFileSync(path.join(wt, 'uncommitted.txt'), 'dirty\n');
+      },
+    });
+    const dirtyRes = await runCheck(dirtyTree);
+    check(
+      `${mode}: dirty owned worktree is preserved`,
+      existsSync(dirtyTree.wt) && branchExists(CLONE_GEN, dirtyTree.branch) && /uncommitted changes/.test(dirtyRes.out),
+      dirtyRes.out,
+    );
+
+    // (g) Live session with valid generation -> preserved
+    const aliveTree = setupCase('alive', LEGACY_WORKTREE_DIR_REL, {
+      make: (wt, branch) => createWorktree(CLONE_GEN, wt, branch, 'main'),
+    });
+    const aliveRes = await runCheck(aliveTree, { expectAlive: true });
+    check(
+      `${mode}: owned worktree with live session is preserved`,
+      existsSync(aliveTree.wt) && branchExists(CLONE_GEN, aliveTree.branch) && /still alive/.test(aliveRes.out),
+      aliveRes.out,
+    );
+
+    // (h) Proven continuity under BOTH roots (.claude/worktrees and .promptobus-worktrees) -> removed
+    for (const [label, rel] of [
+      ['legacyroot', LEGACY_WORKTREE_DIR_REL],
+      ['newroot', PROMPTOBUS_WORKTREE_DIR_REL],
+    ]) {
+      const okTree = setupCase(label, rel, {
+        make: (wt, branch) => createWorktree(CLONE_GEN, wt, branch, 'main'),
+      });
+      const okRes = await runCheck(okTree);
+      check(
+        `${mode}: proven owned ${label} worktree and branch are removed`,
+        !existsSync(okTree.wt) && !branchExists(CLONE_GEN, okTree.branch) && /removed/.test(okRes.out),
+        okRes.out,
+      );
+    }
+  }
+
+  // 5. prune regression: holds journal when worktree exists, removes expired journal without touching git
+  const PRUNE_WS = path.join(GEN_SB, 'prune-ws');
+  const PRUNE_HOME = path.join(PRUNE_WS, '.promptobus');
+  mkdirSync(PRUNE_HOME, { recursive: true });
+  writeHostConfig(PRUNE_WS);
+  writeFileSync(path.join(PRUNE_WS, 'AGENTS.md'), 'prune\n');
+  const oldIso = new Date(Date.now() - (PRUNE_DEFAULT_DAYS + 5) * 24 * 60 * 60 * 1000).toISOString();
+
+  const heldPruneTask = 'prune-held-t20261206-060000';
+  store.createTask(PRUNE_HOME, { id: heldPruneTask, title: 'held by worktree', owner: 'owner-gen-suite' });
+  const heldWt = path.join(CLONE_GEN, PROMPTOBUS_WORKTREE_DIR_REL, 'prune-held-tree');
+  const heldBranch = 'worktree-promptobus-prune-held';
+  createWorktree(CLONE_GEN, heldWt, heldBranch, 'main');
+  store.upsertParticipant(
+    PRUNE_HOME,
+    heldPruneTask,
+    store.participantRecord('worker:held', {
+      harness: 'claude',
+      repoAbs: CLONE_GEN,
+      worktree: heldWt,
+      branch: heldBranch,
+    }),
+  );
+  store.closeTask(PRUNE_HOME, heldPruneTask);
+  store.patchTask(PRUNE_HOME, heldPruneTask, { adapter: { closed: oldIso } });
+
+  const expiredPruneTask = 'prune-expired-t20261206-060001';
+  store.createTask(PRUNE_HOME, { id: expiredPruneTask, title: 'expired without tree', owner: 'owner-gen-suite' });
+  const missingPruneWt = path.join(CLONE_GEN, PROMPTOBUS_WORKTREE_DIR_REL, 'prune-gone-tree');
+  const survivingGitWt = path.join(CLONE_GEN, PROMPTOBUS_WORKTREE_DIR_REL, 'unrelated-surviving');
+  const survivingGitBranch = 'worktree-promptobus-unrelated';
+  createWorktree(CLONE_GEN, survivingGitWt, survivingGitBranch, 'main');
+  store.upsertParticipant(
+    PRUNE_HOME,
+    expiredPruneTask,
+    store.participantRecord('worker:expired', {
+      harness: 'claude',
+      repoAbs: CLONE_GEN,
+      worktree: missingPruneWt,
+      branch: survivingGitBranch,
+    }),
+  );
+  store.closeTask(PRUNE_HOME, expiredPruneTask);
+  store.patchTask(PRUNE_HOME, expiredPruneTask, { adapter: { closed: oldIso } });
+
+  const pruneOut = await capture(() =>
+    prune(PRUNE_WS, { olderThan: PRUNE_DEFAULT_DAYS, yes: true, task: expiredPruneTask }),
+  );
+  check(
+    'prune holds closed journal with existing worktree, cleans expired journal, and touches no git tree or branch',
+    existsSync(store.taskDir(PRUNE_HOME, heldPruneTask)) &&
+      !existsSync(store.taskDir(PRUNE_HOME, expiredPruneTask)) &&
+      existsSync(heldWt) &&
+      branchExists(CLONE_GEN, heldBranch) &&
+      existsSync(survivingGitWt) &&
+      branchExists(CLONE_GEN, survivingGitBranch) &&
+      pruneOut.includes(heldPruneTask),
+    pruneOut,
+  );
+  sweepJournals(PRUNE_HOME, PRUNE_DEFAULT_DAYS);
+  check(
+    'sweepJournals also retains held journal and preserves git state',
+    existsSync(store.taskDir(PRUNE_HOME, heldPruneTask)) && existsSync(heldWt) && branchExists(CLONE_GEN, heldBranch),
+  );
+} finally {
+  spawnService.restore();
+  store.bindSessionIdentity(null);
+  if (priorHome === undefined) delete process.env.PROMPTOBUS_HOME;
+  else process.env.PROMPTOBUS_HOME = priorHome;
+  process.env.PATH = priorPath;
+  if (priorWarden === undefined) delete process.env.PROMPTOBUS_WARDEN;
+  else process.env.PROMPTOBUS_WARDEN = priorWarden;
+  if (priorClaudeConfig === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+  else process.env.CLAUDE_CONFIG_DIR = priorClaudeConfig;
+}
 
 rmSync(SB, { recursive: true, force: true });

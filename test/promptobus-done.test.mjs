@@ -20,6 +20,7 @@ const HOME = path.join(SB, '.promptobus');
 
 const store = await import(path.join(here, '..', 'lib', 'store.js'));
 const { stopManaged } = await import(path.join(here, '..', 'lib', 'done.js'));
+const { createWorktree } = await import(path.join(here, '..', 'lib', 'worktree.js'));
 const bus = await import(path.join(here, '..', 'dist', 'index.js'));
 
 // The owner gate is a positive proof, and the suite strips harness identity from the
@@ -751,7 +752,8 @@ function editedSquash(name, named) {
   git(TREPO, 'commit', '-qm', `base ${name}`);
   const tree = path.join(TREPO, '.claude', 'worktrees', name);
   const branch = `worktree-promptobus-${name}`;
-  git(TREPO, 'worktree', 'add', '-q', '-b', branch, tree);
+  const made = createWorktree(TREPO, tree, branch, 'master');
+  if (!made.created) throw new Error(`createWorktree failed: ${made.error}`);
   writeFileSync(path.join(tree, file), 'branch line\n');
   git(tree, 'add', file);
   git(tree, 'commit', '-qm', 'branch work');
@@ -766,6 +768,7 @@ function editedSquash(name, named) {
   return {
     tree,
     branch,
+    generation: made.generation,
     conflicted: merged.status !== 0,
     acceptance: git(TREPO, 'log', '-1', '--format=%h').stdout.trim(),
   };
@@ -788,8 +791,10 @@ for (const [address, piece] of [
       repoAbs: TREPO,
       worktree: piece.tree,
       branch: piece.branch,
+      worktreeGeneration: piece.generation,
     }),
   );
+  store.recordWorktreeGeneration(trailerHome, TRAILER_TASK, address, piece.generation);
 }
 check(
   ': both squashes conflicted and were resolved by hand — the precondition is stated',

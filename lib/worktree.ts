@@ -1,6 +1,8 @@
-import { existsSync, realpathSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { SpawnSyncReturns } from 'node:child_process';
+import type { ParticipantV1, TaskV1 } from '../dist/index.js';
 
 interface WorktreeInspection {
   branch?: string | null;
@@ -12,7 +14,7 @@ interface WorktreeInspection {
   namedBy?: string | false | null;
 }
 import { PROC_INSTALL_TIMEOUT_MS, gitIn, runLogged, shellQuote, toPosix } from './util.js';
-import { ensureServiceWorktrees } from './git-exclude.js';
+import { ensureServiceWorktrees, registeredCheckout } from './git-exclude.js';
 
 // git is the source of truth about a worker's worktree: a worker told to make their own
 // branch moves the tree onto it, and the journal keeps the service one.
@@ -20,10 +22,12 @@ import { ensureServiceWorktrees } from './git-exclude.js';
 // Prefix of the branch spawn creates: here it is used to decide whether the branch is
 // ours or someone else's.
 export const WORKTREE_BRANCH_PREFIX = 'worktree-';
+export const WORKTREE_MARKER_FILE = 'promptobus-owner.json';
+export const LEGACY_WORKTREE_DIR_REL = path.join('.claude', 'worktrees');
+export const PROMPTOBUS_WORKTREE_DIR_REL = '.promptobus-worktrees';
 
-/** Directory of service worktrees inside the clone, relative. Its home is here because the
- * `.git/info/exclude` line below cites it: two copies would leave the clone dirty forever. */
-export const WORKTREE_DIR_REL = path.join('.claude', 'worktrees');
+// Kept on .claude/worktrees for new entries until readers on all consumers are shipped.
+export const WORKTREE_DIR_REL = LEGACY_WORKTREE_DIR_REL;
 
 // Full template of the service branch name, as prose cites it (`<!-- contract:worktree-branch -->`).
 // Built FROM the prefix: otherwise a rename would leave the template and the citations behind.
@@ -292,6 +296,384 @@ export function removeWorktree(repoAbs: string, worktreePath: string, branch: st
   };
 }
 
+interface WorktreeEntry {
+  path: string;
+  branch: string | null;
+  prunable: boolean;
+}
+
+type WorktreeMarker =
+  | { status: 'absent'; generation: null; reason: string }
+  | { status: 'present'; generation: string; reason: null }
+  | { status: 'invalid'; generation: null; reason: string };
+
+type WorktreeRegistration =
+  | {
+      ok: true;
+      physicalTree: string;
+      physicalRepo: string;
+      adminDir: string;
+      commonDir: string;
+      branch: string | null;
+      marker: WorktreeMarker;
+    }
+  | { ok: false; missing: boolean; reason: string };
+
+function gitWorktreeEntries(repoAbs: string): WorktreeEntry[] | null {
+  const list = out(git(repoAbs, 'worktree', 'list', '--porcelain'));
+  if (list === null) return null;
+  const entries: WorktreeEntry[] = [];
+  let current: WorktreeEntry | null = null;
+  for (const rawLine of list.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) {
+      if (current) entries.push(current);
+      current = null;
+      continue;
+    }
+    if (line.startsWith('worktree ')) {
+      if (current) entries.push(current);
+      current = { path: line.slice('worktree '.length).trim(), branch: null, prunable: false };
+      continue;
+    }
+    if (!current) continue;
+    if (line.startsWith('branch ')) {
+      const ref = line.slice('branch '.length).trim();
+      current.branch = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : ref;
+    } else if (line === 'prunable' || line.startsWith('prunable ')) {
+      current.prunable = true;
+    }
+  }
+  if (current) entries.push(current);
+  return entries;
+}
+
+function readWorktreeMarker(adminDir: string): WorktreeMarker {
+  const file = path.join(adminDir, WORKTREE_MARKER_FILE);
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return { status: 'absent', generation: null, reason: 'worktree owner marker is absent' };
+  if (!stat.isFile())
+    return { status: 'invalid', generation: null, reason: 'worktree owner marker is not a regular file' };
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown> | null;
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      Array.isArray(parsed) ||
+      (parsed.version !== undefined && parsed.version !== 1) ||
+      typeof parsed.generation !== 'string' ||
+      !parsed.generation
+    ) {
+      return { status: 'invalid', generation: null, reason: 'worktree owner marker has invalid format' };
+    }
+    return { status: 'present', generation: parsed.generation, reason: null };
+  } catch {
+    return { status: 'invalid', generation: null, reason: 'worktree owner marker could not be parsed' };
+  }
+}
+
+function writeWorktreeMarker(adminDir: string, generation: string) {
+  const file = path.join(adminDir, WORKTREE_MARKER_FILE);
+  const temp = path.join(adminDir, `${WORKTREE_MARKER_FILE}.tmp-${process.pid}-${randomUUID()}`);
+  try {
+    writeFileSync(temp, `${JSON.stringify({ version: 1, generation })}\n`, { flag: 'wx', mode: 0o600 });
+    renameSync(temp, file);
+  } finally {
+    try {
+      unlinkSync(temp);
+    } catch {
+      /* temp already renamed or never created */
+    }
+  }
+}
+
+function inspectWorktreeRegistration(repoAbs: string, worktreePath: string): WorktreeRegistration {
+  if (!path.isAbsolute(repoAbs) || !path.isAbsolute(worktreePath)) {
+    return { ok: false, missing: false, reason: 'repository and worktree paths must be absolute' };
+  }
+  const treeStat = lstatSync(worktreePath, { throwIfNoEntry: false });
+  if (!treeStat) return { ok: false, missing: true, reason: 'worktree directory does not exist' };
+  if (!treeStat.isDirectory()) {
+    return { ok: false, missing: false, reason: 'worktree path is not a physical directory' };
+  }
+  const repoStat = lstatSync(repoAbs, { throwIfNoEntry: false });
+  if (!repoStat?.isDirectory()) {
+    return { ok: false, missing: false, reason: 'repository path is not a physical directory' };
+  }
+  let physicalTree: string;
+  let physicalRepo: string;
+  try {
+    physicalTree = realpathSync(worktreePath);
+    physicalRepo = realpathSync(repoAbs);
+  } catch {
+    return { ok: false, missing: false, reason: 'could not resolve worktree or repository path' };
+  }
+  const dotGit = path.join(physicalTree, '.git');
+  if (!lstatSync(dotGit, { throwIfNoEntry: false })?.isFile()) {
+    return { ok: false, missing: false, reason: 'worktree has no linked .git file' };
+  }
+  const repoCommonRaw = out(git(physicalRepo, 'rev-parse', '--path-format=absolute', '--git-common-dir'));
+  const wtTopRaw = out(git(physicalTree, 'rev-parse', '--path-format=absolute', '--show-toplevel'));
+  const wtAdminRaw = out(git(physicalTree, 'rev-parse', '--absolute-git-dir'));
+  const wtCommonRaw = out(git(physicalTree, 'rev-parse', '--path-format=absolute', '--git-common-dir'));
+  if (!repoCommonRaw || !wtTopRaw || !wtAdminRaw || !wtCommonRaw) {
+    return { ok: false, missing: false, reason: 'git could not confirm worktree registration' };
+  }
+  const repoCommon = realOrSelf(repoCommonRaw);
+  const wtTop = realOrSelf(wtTopRaw);
+  const adminDir = realOrSelf(wtAdminRaw);
+  const wtCommon = realOrSelf(wtCommonRaw);
+  if (wtTop !== physicalTree) {
+    return { ok: false, missing: false, reason: 'worktree path is not a registered git checkout root' };
+  }
+  if (wtCommon !== repoCommon) {
+    return { ok: false, missing: false, reason: 'worktree belongs to a different git repository' };
+  }
+  if (!registeredCheckout(adminDir, repoCommon, dotGit)) {
+    return { ok: false, missing: false, reason: 'git registration does not point back to this worktree' };
+  }
+  const entries = gitWorktreeEntries(physicalRepo);
+  const matches = (entries ?? []).filter((e) => !e.prunable && realOrSelf(e.path) === physicalTree);
+  if (matches.length !== 1) {
+    return { ok: false, missing: false, reason: 'git worktree list does not unambiguously confirm this worktree' };
+  }
+  return {
+    ok: true,
+    physicalTree,
+    physicalRepo,
+    adminDir,
+    commonDir: repoCommon,
+    branch: worktreeBranch(physicalTree),
+    marker: readWorktreeMarker(adminDir),
+  };
+}
+
+export function verifyWorktreeGeneration(repoAbs: string, worktreePath: string, expectedGeneration: string) {
+  const reg = inspectWorktreeRegistration(repoAbs, worktreePath);
+  if (!reg.ok) return { ok: false as const, reason: reg.reason };
+  if (reg.marker.status !== 'present' || reg.marker.generation !== expectedGeneration) {
+    return { ok: false as const, reason: reg.marker.reason ?? 'worktree generation marker mismatch' };
+  }
+  return { ok: true as const, adminDir: reg.adminDir, branch: reg.branch };
+}
+
+function branchConflict(repoAbs: string, worktreePath: string, branch: string) {
+  const entries = gitWorktreeEntries(repoAbs);
+  if (!entries) return 'git could not list registered worktrees';
+  const target = realOrSelf(worktreePath);
+  const pathTaken = entries.filter((e) => !e.prunable && realOrSelf(e.path) === target);
+  if (pathTaken.length > 0) return `git worktree registration already occupies ${worktreePath}`;
+  const branchTaken = entries.find((e) => !e.prunable && e.branch === branch && realOrSelf(e.path) !== target);
+  if (branchTaken) return `branch ${branch} is already checked out at ${branchTaken.path}`;
+  return null;
+}
+
+export function resolveWorktreeForResume({
+  repoAbs,
+  participant,
+  address,
+  defaultWtName,
+  defaultWorktreePath,
+  defaultBranch,
+  taskGenerations,
+}: {
+  repoAbs: string;
+  participant: ParticipantV1 | null | undefined;
+  address: string;
+  defaultWtName: () => string;
+  defaultWorktreePath: (wtName: string) => string;
+  defaultBranch: (wtName: string) => string;
+  taskGenerations?: Record<string, unknown> | null;
+}) {
+  const was = (participant?.metadata ?? {}) as Record<string, unknown>;
+  const hasRecordedTree = typeof was.worktree === 'string' && was.worktree.length > 0;
+  const hasRecordedName = typeof was.worktreeName === 'string' && was.worktreeName.length > 0;
+  if (participant && was.worktree !== undefined && !hasRecordedTree) {
+    return { ok: false as const, kind: 'invalid' as const, reason: `recorded worktree for ${address} is invalid` };
+  }
+  if (participant && (hasRecordedTree || hasRecordedName)) {
+    let worktreePath: string;
+    if (hasRecordedTree) {
+      if (!path.isAbsolute(was.worktree as string)) {
+        return {
+          ok: false as const,
+          kind: 'invalid' as const,
+          reason: `recorded worktree path for ${address} is not absolute: ${was.worktree}`,
+        };
+      }
+      worktreePath = was.worktree as string;
+    } else {
+      const name = was.worktreeName as string;
+      const candidates = [
+        path.join(repoAbs, PROMPTOBUS_WORKTREE_DIR_REL, name),
+        path.join(repoAbs, LEGACY_WORKTREE_DIR_REL, name),
+      ];
+      const present = candidates.filter((c) => lstatSync(c, { throwIfNoEntry: false }) !== undefined);
+      if (present.length > 1) {
+        return {
+          ok: false as const,
+          kind: 'ambiguous' as const,
+          reason: `ambiguous worktree directories exist for ${address}: ${present.join(', ')}`,
+        };
+      }
+      worktreePath = present[0] ?? defaultWorktreePath(name);
+    }
+    if (typeof was.repoAbs === 'string' && was.repoAbs && realOrSelf(was.repoAbs) !== realOrSelf(repoAbs)) {
+      return {
+        ok: false as const,
+        kind: 'mismatch' as const,
+        reason: `recorded repository ${was.repoAbs} for ${address} does not match ${repoAbs}`,
+      };
+    }
+    const wtName = hasRecordedName ? (was.worktreeName as string) : path.basename(worktreePath);
+    const branch = typeof was.branch === 'string' && was.branch ? was.branch : defaultBranch(wtName);
+    const recordedGen =
+      typeof was.worktreeGeneration === 'string' && was.worktreeGeneration ? was.worktreeGeneration : null;
+    if (lstatSync(worktreePath, { throwIfNoEntry: false })) {
+      const reg = inspectWorktreeRegistration(repoAbs, worktreePath);
+      if (!reg.ok) {
+        return {
+          ok: false as const,
+          kind: 'unverified' as const,
+          reason: `recorded worktree ${worktreePath} for ${address} failed Git verification: ${reg.reason}`,
+        };
+      }
+      if (recordedGen) {
+        if (taskGenerations && Object.hasOwn(taskGenerations, address) && taskGenerations[address] !== recordedGen) {
+          return {
+            ok: false as const,
+            kind: 'mismatch' as const,
+            reason: `task generation for ${address} disagrees with participant record`,
+          };
+        }
+        if (reg.marker.status !== 'present' || reg.marker.generation !== recordedGen) {
+          return {
+            ok: false as const,
+            kind: 'mismatch' as const,
+            reason: `worktree ${worktreePath} generation marker does not match ${address}: ${reg.marker.reason ?? 'generation changed'}`,
+          };
+        }
+      } else if (reg.marker.status !== 'absent') {
+        return {
+          ok: false as const,
+          kind: 'mismatch' as const,
+          reason: `legacy worktree ${worktreePath} holds an unrecorded owner marker`,
+        };
+      }
+      const entries = gitWorktreeEntries(repoAbs);
+      const conflict = (entries ?? []).find(
+        (e) => !e.prunable && e.branch === branch && realOrSelf(e.path) !== reg.physicalTree,
+      );
+      if (conflict) {
+        return {
+          ok: false as const,
+          kind: 'ambiguous' as const,
+          reason: `branch ${branch} is also checked out at ${conflict.path}`,
+        };
+      }
+      return {
+        ok: true as const,
+        worktreePath,
+        wtName,
+        branch,
+        generation: recordedGen,
+        wasWorktree: hasRecordedTree,
+        exists: true,
+      };
+    }
+    const conflict = branchConflict(repoAbs, worktreePath, branch);
+    if (conflict) {
+      return {
+        ok: false as const,
+        kind: 'ambiguous' as const,
+        reason: `cannot resume ${address} at ${worktreePath}: ${conflict}`,
+      };
+    }
+    return {
+      ok: true as const,
+      worktreePath,
+      wtName,
+      branch,
+      generation: null,
+      wasWorktree: hasRecordedTree,
+      exists: false,
+    };
+  }
+  const wtName = defaultWtName();
+  const worktreePath = defaultWorktreePath(wtName);
+  const branch = defaultBranch(wtName);
+  if (lstatSync(worktreePath, { throwIfNoEntry: false })) {
+    return {
+      ok: false as const,
+      kind: 'taken' as const,
+      worktreePath,
+      wtName,
+      branch,
+      reason: `${worktreePath} exists`,
+    };
+  }
+  return { ok: true as const, worktreePath, wtName, branch, generation: null, wasWorktree: false, exists: false };
+}
+
+export function verifyWorktreeContinuity(
+  meta: Pick<TaskV1, 'adapter'>,
+  p: ParticipantV1,
+  repoAbs: string,
+  worktreePath: string,
+) {
+  const m = p.metadata ?? {};
+  const address = typeof m.address === 'string' ? m.address : '';
+  if (!address) return { ok: false as const, reason: 'participant record has no address — preserving tree and branch' };
+  if (typeof m.repoAbs !== 'string' || !path.isAbsolute(m.repoAbs) || realOrSelf(m.repoAbs) !== realOrSelf(repoAbs)) {
+    return { ok: false as const, reason: 'participant repoAbs does not match repository — preserving tree and branch' };
+  }
+  if (
+    typeof m.worktree !== 'string' ||
+    !path.isAbsolute(m.worktree) ||
+    realOrSelf(m.worktree) !== realOrSelf(worktreePath)
+  ) {
+    return { ok: false as const, reason: 'participant worktree path does not match — preserving tree and branch' };
+  }
+  const recordedBranch = typeof m.branch === 'string' && m.branch ? m.branch : null;
+  if (!recordedBranch) {
+    return { ok: false as const, reason: 'legacy worktree record has no recorded branch — preserving tree and branch' };
+  }
+  const participantGen = typeof m.worktreeGeneration === 'string' && m.worktreeGeneration ? m.worktreeGeneration : null;
+  if (!participantGen) {
+    return {
+      ok: false as const,
+      reason: 'legacy worktree record has no recorded generation — preserving tree and branch',
+    };
+  }
+  const taskGens = meta.adapter?.worktreeGenerations;
+  const taskGen =
+    taskGens && typeof taskGens === 'object' && !Array.isArray(taskGens)
+      ? (taskGens as Record<string, unknown>)[address]
+      : undefined;
+  if (typeof taskGen !== 'string' || taskGen !== participantGen) {
+    return {
+      ok: false as const,
+      reason: 'task journal generation does not match participant generation — preserving tree and branch',
+    };
+  }
+  const reg = inspectWorktreeRegistration(repoAbs, worktreePath);
+  if (!reg.ok) return { ok: false as const, reason: `${reg.reason} — preserving tree and branch` };
+  if (!reg.branch) return { ok: false as const, reason: 'git did not name the branch (detached HEAD?)' };
+  if (reg.branch !== recordedBranch) {
+    return {
+      ok: false as const,
+      reason: `worktree branch changed to ${reg.branch} (recorded ${recordedBranch}) — preserving tree and branch`,
+    };
+  }
+  if (reg.marker.status !== 'present' || reg.marker.generation !== participantGen) {
+    return {
+      ok: false as const,
+      reason: 'worktree generation marker is missing or does not match the journal — preserving tree and branch',
+    };
+  }
+  return { ok: true as const, branch: reg.branch, adminDir: reg.adminDir, generation: participantGen };
+}
+
 // The working tree is created here, not with the `claude --worktree` flag: the flag takes
 // the base from origin, and the worker would not see unpushed local commits.
 export function createWorktree(repoAbs: string, worktreePath: string, branch: string, base: string | null | undefined) {
@@ -303,11 +685,17 @@ export function createWorktree(repoAbs: string, worktreePath: string, branch: st
     ? ['worktree', 'add', '-q', worktreePath, branch]
     : ['worktree', 'add', '-q', '-b', branch, worktreePath, ...(base ? [base] : [])];
   const r = git(repoAbs, ...args);
-  if (r.status !== 0) return { created: false, error: gitWhy(r), reused: false, baseSha: null };
+  if (r.status !== 0) return { created: false, error: gitWhy(r), reused: false, baseSha: null, generation: null };
   // The branch point is the sha right after creation: a base NAME catches up with other
   // people's commits. On a surviving branch only the journal knows it, so `null`.
   const baseSha = exists ? null : out(git(repoAbs, 'rev-parse', '--verify', '--quiet', `${branch}^{commit}`));
-  return { created: true, reused: exists, baseSha };
+  const reg = inspectWorktreeRegistration(repoAbs, worktreePath);
+  if (!reg.ok) return { created: false, error: reg.reason, reused: false, baseSha: null, generation: null };
+  const generation = randomUUID();
+  writeWorktreeMarker(reg.adminDir, generation);
+  const verified = verifyWorktreeGeneration(repoAbs, worktreePath, generation);
+  if (!verified.ok) return { created: false, error: verified.reason, reused: false, baseSha: null, generation: null };
+  return { created: true, reused: exists, baseSha, generation };
 }
 
 // The install sign and command, one for spawn and `--dry-run`. No lock, no step at all: a
@@ -350,13 +738,42 @@ export function installWorktreeDeps(worktreePath: string, { env }: { env?: NodeJ
   return { ran: true, ok: false, ms: result.ms, why: result.why, command: npmCiCommand(), logPath, ignored };
 }
 
+const EXCLUDE_RULES: Record<string, { key: string; pattern: string; barePattern: string }> = {
+  '.claude/worktrees': {
+    key: 'service-worktrees',
+    pattern: '**/.claude/worktrees/',
+    barePattern: '.claude/worktrees/',
+  },
+  '.promptobus-worktrees': {
+    key: 'service-worktrees-promptobus',
+    pattern: '**/.promptobus-worktrees/',
+    barePattern: '.promptobus-worktrees/',
+  },
+};
+
+export function worktreeExcludeRoot(repoAbs: string, worktreePath: string | null | undefined): string {
+  if (!worktreePath) return WORKTREE_DIR_REL;
+  const resolvedTree = realOrSelf(worktreePath);
+  const resolvedRepo = realOrSelf(repoAbs);
+  for (const rel of [PROMPTOBUS_WORKTREE_DIR_REL, LEGACY_WORKTREE_DIR_REL]) {
+    const root = path.join(resolvedRepo, rel);
+    if (resolvedTree.startsWith(root + path.sep)) return rel;
+  }
+  return WORKTREE_DIR_REL;
+}
+
 // A service directory must not look like an uncommitted change, or the clone stays dirty
 // and `fresh` will not touch it. Three-state: added, present, failed — a boolean merges two.
-export async function excludeWorktrees(repoAbs: string) {
-  const directory = toPosix(WORKTREE_DIR_REL) + '/';
-  const result = await ensureServiceWorktrees(repoAbs, '**/' + directory, directory);
-  if (result.status === 'refused') return { status: 'failed', error: result.reason };
-  return { status: result.status === 'changed' ? 'added' : 'present', error: null };
+export async function excludeWorktrees(repoAbs: string, rootRel: string = WORKTREE_DIR_REL) {
+  const posixRel = toPosix(rootRel).replace(/\/+$/, '');
+  const spec = EXCLUDE_RULES[posixRel] ?? {
+    key: 'service-worktrees',
+    pattern: `**/${posixRel}/`,
+    barePattern: `${posixRel}/`,
+  };
+  const result = await ensureServiceWorktrees(repoAbs, spec.pattern, spec.barePattern, spec.key);
+  if (result.status === 'refused') return { status: 'failed', error: result.reason, pattern: spec.pattern };
+  return { status: result.status === 'changed' ? 'added' : 'present', error: null, pattern: spec.pattern };
 }
 
 /** What git calls uncommitted or untracked here; `null` is "git did not answer", not clean.

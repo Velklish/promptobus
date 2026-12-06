@@ -17,6 +17,7 @@ import { withDirLockAsync } from '../dist/fs/lock.js';
 import { writeTask } from '../dist/v1/store.js';
 import { processIdentity } from '../lib/service-state.js';
 import { sweep } from '../lib/sweep.js';
+import { createWorktree } from '../lib/worktree.js';
 import { done } from '../lib/done.js';
 import { waitFor } from './harness.mjs';
 
@@ -341,6 +342,7 @@ try {
       const run = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
       if (run.status !== 0) throw new Error(`owned worktree fixture git ${args.join(' ')}: ${run.stderr}`);
     };
+    let worktreeGeneration = null;
     if (withWorktree) {
       mkdirSync(repo);
       git('init', '-q', '-b', 'main');
@@ -349,17 +351,20 @@ try {
       git('-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'baseline');
       git('update-ref', 'refs/remotes/origin/main', 'HEAD');
       git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
-      git('worktree', 'add', '-q', '-b', `race-${operation}`, worktree);
+      const made = createWorktree(repo, worktree, `race-${operation}`, 'main');
+      if (!made.created) throw new Error(`createWorktree failed: ${made.error}`);
+      worktreeGeneration = made.generation;
     }
     original.participant = {
       ...original.participant,
       metadata: {
         ...original.participant.metadata,
-        ...(withWorktree ? { worktree, repoAbs: repo, branch: `race-${operation}` } : {}),
+        ...(withWorktree ? { worktree, repoAbs: repo, branch: `race-${operation}`, worktreeGeneration } : {}),
         sessionRecord: original.record,
       },
     };
     store.upsertParticipant(HOME, task, original.participant);
+    if (worktreeGeneration) store.recordWorktreeGeneration(HOME, task, 'worker:race', worktreeGeneration);
     const ownerPointer = JSON.stringify(store.participantOf(store.readTask(HOME, task), 'worker:race'));
     const originalBytes = snapshot(original);
     const record = JSON.parse(readFileSync(original.record, 'utf8'));

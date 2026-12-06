@@ -383,8 +383,9 @@ export function ensureServiceWorktrees(
   checkout: string,
   pattern: string,
   legacyPattern: string,
+  key = 'service-worktrees',
 ): Promise<GitExcludeResult> {
-  const rule = { owner: 'promptobus', key: 'service-worktrees', pattern } as const;
+  const rule = { owner: 'promptobus', key, pattern } as const;
   return run(checkout, [rule], (entries, [inspected]) => {
     const present = entries.some((entry) =>
       [pattern, legacyPattern].includes(entry.marker ? entry.pattern : effectivePattern(entry.pattern)),

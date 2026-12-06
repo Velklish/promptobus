@@ -66,6 +66,7 @@ import {
   participantRecord,
   participantSettingsPath,
   readTask,
+  recordWorktreeGeneration,
   retitleTask,
   rootAddressOf,
   taskFile,
@@ -91,7 +92,10 @@ import {
   excludeWorktrees,
   installWorktreeDeps,
   npmCiCommand,
+  resolveWorktreeForResume,
+  verifyWorktreeGeneration,
   worktreeDirt,
+  worktreeExcludeRoot,
   worktreeHasLock,
 } from './worktree.js';
 import { HOST_CONFIG, registryOf, ROUTING_FIELD, stemOwner, WORKER } from '../dist/index.js';
@@ -148,6 +152,7 @@ interface SpawnMetadata {
   repo?: string;
   worktreeName?: string;
   worktree?: string;
+  worktreeGeneration?: string;
   baseSha?: string;
   title?: string;
   nativeLaunchId?: string;
@@ -296,6 +301,7 @@ export interface SpawnPlan {
   worktreeDeps: WorktreeDepsState;
   rebuild: (repoSkills: RepoSkillsState, worktreeDeps?: WorktreeDepsState) => { prompt: string; launch: LibLaunchPlan };
   knownBaseSha: string | null;
+  knownWorktreeGeneration: string | null;
   cwd: string;
 }
 interface NativeTeamleadState {
@@ -1790,23 +1796,27 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
       .map((p) => p.metadata.name)
       .filter(Boolean),
   });
-  // The machine name of a recorded participant is taken from the journal: a recompute
-  // would send a restart onto a new branch. An old record has no `worktreeName` field —
-  // the name is the worktree directory.
-  const known = was.worktreeName ?? (was.worktree ? path.basename(was.worktree) : null);
-  const wtName = known ?? machineName(taskMeta, { slug });
-  const worktreePath = path.join(repoAbs, WORKTREE_DIR_REL, wtName);
-  const branch = `${WORKTREE_BRANCH_PREFIX}${wtName}`;
-  // Directory is taken and the journal has no participant: the name collided with a
-  // foreign one — refuse loudly.
-  if (!known && existsSync(worktreePath)) {
-    throw new Error(
-      `${worktreePath}: worktree directory is already taken, and task ${taskId} journal has no such worker — ` +
-        'the name collided with a foreign one, and the worker would sit in a foreign working tree, on a foreign branch. ' +
-        `Take or remove the previous worker's work (git -C ${shellQuote(repoAbs)} worktree remove ${shellQuote(worktreePath)}), ` +
-        `or pick another name for this worker: --worker <name>.`,
-    );
+  const resolvedTree = resolveWorktreeForResume({
+    repoAbs,
+    participant,
+    address,
+    defaultWtName: () => machineName(taskMeta, { slug }),
+    defaultWorktreePath: (name_) => path.join(repoAbs, WORKTREE_DIR_REL, name_),
+    defaultBranch: (name_) => `${WORKTREE_BRANCH_PREFIX}${name_}`,
+    taskGenerations: taskMeta.adapter?.worktreeGenerations as Record<string, unknown> | undefined,
+  });
+  if (!resolvedTree.ok) {
+    if (resolvedTree.kind === 'taken') {
+      throw new Error(
+        `${resolvedTree.worktreePath}: worktree directory is already taken, and task ${taskId} journal has no such worker — ` +
+          'the name collided with a foreign one, and the worker would sit in a foreign working tree, on a foreign branch. ' +
+          `Take or remove the previous worker's work (git -C ${shellQuote(repoAbs)} worktree remove ${shellQuote(resolvedTree.worktreePath)}), ` +
+          `or pick another name for this worker: --worker <name>.`,
+      );
+    }
+    throw new GateError(resolvedTree.reason);
   }
+  const { wtName, worktreePath, branch, generation: knownWorktreeGeneration } = resolvedTree;
   // Base of a new worktree is the LOCAL default branch: the worker must see the person's
   // unpushed commits. Preference order comes from `defaultRefs` — the same ladder
   // cleanup compares against.
@@ -2008,6 +2018,7 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
     // A recorded branch point is not recomputed: on a branch the worker already worked
     // on, HEAD is not the branch point. A former-CLI record has no field.
     knownBaseSha: was.baseSha ?? null,
+    knownWorktreeGeneration,
     // The session is lifted right in the worker's working tree: spawn creates the directory.
     cwd: worktreePath,
   };
@@ -2829,6 +2840,7 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
   for (const f of plan.rules) console.log(`  ${f}`);
 
   let baseSha = plan.knownBaseSha;
+  let worktreeGeneration = plan.knownWorktreeGeneration;
   const reserve = () =>
     withReservationIdle(plan.home, plan.taskId, plan.address, () =>
       reserveNativeParticipant(
@@ -2848,6 +2860,7 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
             branch: plan.branch,
             // Branch point was not found — no field at all, review stays on the previous behavior.
             ...(baseSha ? { baseSha } : {}),
+            ...(worktreeGeneration ? { worktreeGeneration } : {}),
             model: plan.model,
             ...(plan.effort ? { effort: plan.effort } : {}),
             // The routing decision rides in `metadata` and nowhere else: the field is opaque
@@ -2889,7 +2902,7 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
     // Worktree exclude goes FIRST, before freshenRepo: an unexcluded directory of a past
     // worker reads as an uncommitted edit, and freshenRepo deliberately does not touch a
     // dirty tree — the default branch would not be pulled.
-    const excluded = await excludeWorktrees(plan.repoAbs);
+    const excluded = await excludeWorktrees(plan.repoAbs, worktreeExcludeRoot(plan.repoAbs, plan.worktreePath));
     if (excluded.status === 'added') {
       info(
         `${plan.nsPath}: service worktrees excluded from git status (.git/info/exclude) — otherwise the clone stays dirty forever`,
@@ -2897,36 +2910,61 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
     } else if (excluded.status === 'failed') {
       warn(
         `${plan.nsPath}: service worktrees NOT excluded from git status (${excluded.error}) — the clone will stay` +
-          ' dirty, and fresh will stop pulling its default branch. Add the line yourself:' +
-          ' **/.claude/worktrees/ in .git/info/exclude',
+          ` dirty, and fresh will stop pulling its default branch. Add the line yourself:` +
+          ` ${excluded.pattern} in .git/info/exclude`,
       );
     }
 
     plan.host.reportFresh(plan.host.freshenRepo(plan.repoAbs), plan.nsPath);
 
-    // Worktree branch point goes into the task journal: `promptobus review` counts the
-    // diff from it. git counts it at branch creation, not the plan: the plan was assembled
-    // BEFORE freshenRepo, and a sha from it would diverge from the real one by pulled commits.
+    const abortWorktree = (reason: string): never => {
+      if (plan.driver.id === 'codex') throw new GateError(reason);
+      fail(reason);
+    };
 
-    // Directory already exists — a routine restart of a dead worker: continue in its tree.
-    // The participant record is written before either repository repair step: otherwise
-    // Ctrl+C on a long generator or `npm ci` leaves a directory with no journal line, and a
-    // repeat hits "directory is taken".
     let freshWorktree = false;
     if (!existsSync(plan.worktreePath)) {
-      const made = createWorktree(plan.repoAbs, plan.worktreePath, plan.branch, plan.base);
-      if (!made.created) {
-        const reason = `git worktree add: ${made.error} — the worker has nowhere to work`;
-        if (plan.driver.id === 'codex') throw new GateError(reason);
-        fail(reason);
+      if (plan.participant) {
+        const rechecked = resolveWorktreeForResume({
+          repoAbs: plan.repoAbs,
+          participant: plan.participant,
+          address: plan.address,
+          defaultWtName: () => plan.wtName,
+          defaultWorktreePath: () => plan.worktreePath,
+          defaultBranch: () => plan.branch,
+        });
+        if (!rechecked.ok) return abortWorktree(rechecked.reason);
       }
+      const made = createWorktree(plan.repoAbs, plan.worktreePath, plan.branch, plan.base);
+      if (!made.created) return abortWorktree(`git worktree add: ${made.error} — the worker has nowhere to work`);
       if (made.reused)
         ok(
           `worktree ${plan.wtName} created on the surviving branch ${plan.branch} — previous worker's work is in place`,
         );
       else ok(`worktree ${plan.wtName} created from ${plan.base} (branch ${plan.branch})`);
       baseSha ??= made.baseSha;
+      worktreeGeneration = made.generation;
       freshWorktree = true;
+    } else if (!plan.participant) {
+      return abortWorktree(
+        `${plan.worktreePath}: worktree directory appeared before creation without a participant record`,
+      );
+    } else {
+      const rechecked = resolveWorktreeForResume({
+        repoAbs: plan.repoAbs,
+        participant: plan.participant,
+        address: plan.address,
+        defaultWtName: () => plan.wtName,
+        defaultWorktreePath: () => plan.worktreePath,
+        defaultBranch: () => plan.branch,
+      });
+      if (!rechecked.ok) return abortWorktree(rechecked.reason);
+      worktreeGeneration = rechecked.generation;
+    }
+
+    if (worktreeGeneration) {
+      const verified = verifyWorktreeGeneration(plan.repoAbs, plan.worktreePath, worktreeGeneration);
+      if (!verified.ok) return abortWorktree(`worktree registration verification failed: ${verified.reason}`);
     }
 
     if (plan.createNew && plan.driver.id !== 'codex') {
@@ -2940,18 +2978,18 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
     // only here and at the end of the turn — 03-cli § Guard and warden.
     handOverContactPoints(plan.home, { env: process.env });
 
-    // The participant goes into the journal BEFORE anything long runs in the worktree —
-    // the repository generator and the dependency install both are: refusal branches leave
-    // through `fail()`, and Ctrl+C on either would otherwise leave a directory with no
-    // record — a repeat hits "directory is taken, and the journal has none". A repeat
-    // recognizes its own directory by `worktreeName`.
-    // The record is written by the registry: it also refuses — an unknown harness and a
-    // driver that cannot lift a session — BEFORE the participant appears in the journal.
-    // It also fills harness, mode, sessionRef, and the capabilities snapshot.
     clearThroughputSidecar(plan.home, plan.taskId, plan.address);
     ({ record } = reserved ?? reserve());
-    if (plan.driver.id === 'codex' && baseSha) {
-      persistNativeParticipant(plan.home, plan.taskId, record, { baseSha });
+    if (plan.driver.id === 'codex' && (baseSha || worktreeGeneration)) {
+      const patch = {
+        ...(baseSha ? { baseSha } : {}),
+        ...(worktreeGeneration ? { worktreeGeneration } : {}),
+      };
+      persistNativeParticipant(plan.home, plan.taskId, record, patch);
+      record = { ...record, metadata: { ...record.metadata, ...patch } };
+    }
+    if (worktreeGeneration) {
+      recordWorktreeGeneration(plan.home, plan.taskId, plan.address, worktreeGeneration);
     }
 
     // Dependencies, then the repository's generator, which may run a tool the lock pins; both
