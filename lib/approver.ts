@@ -23,6 +23,7 @@ import {
   participantRecord,
   participantSettingsPath,
   readTask,
+  recordWorktreeGeneration,
   sessionIdentity,
   taskExists,
   unreadNote,
@@ -99,7 +100,10 @@ import {
   excludeWorktrees,
   installWorktreeDeps,
   npmCiCommand,
+  resolveWorktreeForResume,
+  verifyWorktreeGeneration,
   worktreeBranch,
+  worktreeExcludeRoot,
   worktreeHasLock,
 } from './worktree.js';
 import { shellQuote } from './util.js';
@@ -175,6 +179,7 @@ export interface ApproverPlan {
   wtName: string;
   branch: string;
   base: string;
+  knownWorktreeGeneration: string | null;
   brief: string | null;
   instructions: GateInstructions | null;
   briefStem: string;
@@ -545,16 +550,25 @@ function planApproverImpl(
     preparedSelection: preparedContext,
   });
   assertNativeContextDriver(selectedContext, participant ? driverOf(participant) : lifter);
-  const known = was.worktreeName ?? (was.worktree ? path.basename(was.worktree as string) : null);
-  const wtName = (known ?? machineName(taskMeta, { slug: `${stepName}-${slug}` })) as string;
-  const worktreePath = path.join(cloneRoot, WORKTREE_DIR_REL, wtName);
-  const branch = (was.branch ?? `${WORKTREE_BRANCH_PREFIX}${wtName}`) as string;
-  if (!known && existsSync(worktreePath)) {
-    throw new GateError(
-      `${worktreePath}: the approver worktree directory exists without a record for ${address} — ` +
-        'the lift refuses to reuse a directory it did not create',
-    );
+  const resolvedTree = resolveWorktreeForResume({
+    repoAbs: cloneRoot,
+    participant,
+    address,
+    defaultWtName: () => machineName(taskMeta, { slug: `${stepName}-${slug}` }),
+    defaultWorktreePath: (name_) => path.join(cloneRoot, WORKTREE_DIR_REL, name_),
+    defaultBranch: (name_) => `${WORKTREE_BRANCH_PREFIX}${name_}`,
+    taskGenerations: taskMeta.adapter?.worktreeGenerations as Record<string, unknown> | undefined,
+  });
+  if (!resolvedTree.ok) {
+    if (resolvedTree.kind === 'taken') {
+      throw new GateError(
+        `${resolvedTree.worktreePath}: the approver worktree directory exists without a record for ${address} — ` +
+          'the lift refuses to reuse a directory it did not create',
+      );
+    }
+    throw new GateError(resolvedTree.reason);
   }
+  const { wtName, worktreePath, branch, generation: knownWorktreeGeneration } = resolvedTree;
   const base = host.defaultBranch(cloneRoot);
   if (defaultRefs(cloneRoot, base)[0] !== base) {
     throw new GateError(`the approver needs the clone's local ${base} branch before it can create a worktree`);
@@ -700,6 +714,7 @@ function planApproverImpl(
     wtName,
     branch,
     base,
+    knownWorktreeGeneration,
     brief,
     instructions,
     briefStem: `brief-${stepName}-${slug}`,
@@ -936,6 +951,7 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
   const nativeLift = driverReservesLaunchId(plan.driver, plan.stepName);
   const priorLayer = (plan.participant?.metadata?.launchLayer ?? null) as Record<string, unknown> | null;
   let baseSha = plan.participant?.metadata?.baseSha ?? null;
+  let worktreeGeneration = plan.knownWorktreeGeneration;
   const reserve = () =>
     reserveNativeParticipant(
       plan.home,
@@ -952,6 +968,7 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
           worktreeName: plan.wtName,
           branch: plan.branch,
           baseSha,
+          ...(worktreeGeneration ? { worktreeGeneration } : {}),
           ...(priorLayer ? { launchLayer: priorLayer } : {}),
           model: plan.model,
           ...(plan.effort ? { effort: plan.effort } : {}),
@@ -980,23 +997,63 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
   const reserved = nativeLift ? reserve() : null;
   let record: ParticipantV1;
   try {
-    const excluded = await excludeWorktrees(plan.cloneRoot);
+    const excluded = await excludeWorktrees(plan.cloneRoot, worktreeExcludeRoot(plan.cloneRoot, plan.worktreePath));
     if (excluded.status === 'failed') warn(`approver worktrees not excluded from clone status: ${excluded.error}`);
+    const abortWorktree = (reason: string): never => {
+      if (nativeLift) throw new GateError(reason);
+      fail(reason);
+    };
+    const hasWorktreeRecord = Boolean(plan.participant?.metadata?.worktree || plan.participant?.metadata?.worktreeName);
     let fresh = false;
     if (!existsSync(plan.worktreePath)) {
-      const made = createWorktree(plan.cloneRoot, plan.worktreePath, plan.branch, plan.base);
-      if (!made.created) {
-        const reason = `git worktree add: ${made.error} — the approver has nowhere to work`;
-        if (nativeLift) throw new GateError(reason);
-        fail(reason);
+      if (hasWorktreeRecord) {
+        const rechecked = resolveWorktreeForResume({
+          repoAbs: plan.cloneRoot,
+          participant: plan.participant,
+          address: plan.address,
+          defaultWtName: () => plan.wtName,
+          defaultWorktreePath: () => plan.worktreePath,
+          defaultBranch: () => plan.branch,
+        });
+        if (!rechecked.ok) return abortWorktree(rechecked.reason);
       }
+      const made = createWorktree(plan.cloneRoot, plan.worktreePath, plan.branch, plan.base);
+      if (!made.created) return abortWorktree(`git worktree add: ${made.error} — the approver has nowhere to work`);
       fresh = true;
       baseSha = made.baseSha ?? baseSha;
+      worktreeGeneration = made.generation;
       ok(`approver worktree ${plan.wtName} created from ${plan.base} (branch ${plan.branch})`);
+    } else if (!hasWorktreeRecord) {
+      return abortWorktree(`${plan.worktreePath}: approver worktree directory appeared without a participant record`);
+    } else {
+      const rechecked = resolveWorktreeForResume({
+        repoAbs: plan.cloneRoot,
+        participant: plan.participant,
+        address: plan.address,
+        defaultWtName: () => plan.wtName,
+        defaultWorktreePath: () => plan.worktreePath,
+        defaultBranch: () => plan.branch,
+      });
+      if (!rechecked.ok) return abortWorktree(rechecked.reason);
+      worktreeGeneration = rechecked.generation;
+    }
+    if (worktreeGeneration) {
+      const verified = verifyWorktreeGeneration(plan.cloneRoot, plan.worktreePath, worktreeGeneration);
+      if (!verified.ok) return abortWorktree(`approver worktree verification failed: ${verified.reason}`);
     }
     if (!plan.reuse) clearThroughputSidecar(plan.home, plan.taskId, plan.address);
     ({ record } = reserved ?? reserve());
-    if (nativeLift && baseSha) persistNativeParticipant(plan.home, plan.taskId, record, { baseSha });
+    if (nativeLift && (baseSha || worktreeGeneration)) {
+      const patch = {
+        ...(baseSha ? { baseSha } : {}),
+        ...(worktreeGeneration ? { worktreeGeneration } : {}),
+      };
+      persistNativeParticipant(plan.home, plan.taskId, record, patch);
+      record = { ...record, metadata: { ...record.metadata, ...patch } };
+    }
+    if (worktreeGeneration) {
+      recordWorktreeGeneration(plan.home, plan.taskId, plan.address, worktreeGeneration);
+    }
 
     const worktreeDeps: WorktreeDepsState =
       fresh && worktreeHasLock(plan.worktreePath)

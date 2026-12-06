@@ -1,6 +1,6 @@
 // Clean up after ONE accepted piece and leave the task alive. Why a verb of its own
 // rather than a flag on `done`: ADR-017, and 03-cli § Status, done, dismiss…
-import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { ok, info, warn, fail, shellQuote } from './util.js';
 import { hostOf } from './host.js';
@@ -33,7 +33,13 @@ import {
   wardenLogFile,
   withTaskLockAsync,
 } from './store.js';
-import { inspectWorktree, pruneWorktrees, removeWorktree, worktreeDisposition } from './worktree.js';
+import {
+  inspectWorktree,
+  pruneWorktrees,
+  removeWorktree,
+  verifyWorktreeContinuity,
+  worktreeDisposition,
+} from './worktree.js';
 import {
   blobNamed,
   EDITS_TREE,
@@ -262,6 +268,7 @@ function treePath(worktree: unknown) {
 /** The tree and branch of one piece, on the SAME content measurements `done` uses.
  * [reference/03-cli.md#sweeptree--the-tree-and-branch-of-one-piece](../docs/reference/03-cli.md#sweeptree--the-tree-and-branch-of-one-piece) */
 function sweepTree(
+  meta: TaskV1,
   p: ParticipantV1,
   host: PromptobusHost,
   address: string,
@@ -277,7 +284,7 @@ function sweepTree(
   }
   // The directory the journal names is not on disk, so neither measurement can run. That
   // is not the state "there was no tree": the branch may hold work nobody proved was taken.
-  if (!existsSync(worktree as string)) {
+  if (!lstatSync(worktree as string, { throwIfNoEntry: false })) {
     pruneWorktrees(repoAbs as string);
     warn(
       `worktree ${worktree} is named by the journal and is not on disk: neither merge ` +
@@ -286,6 +293,12 @@ function sweepTree(
     info(`orphaned registration pruned in ${repoAbs}; the blobs and files of ${address} stay`);
     return { state: 'vanished', code: 0 };
   }
+  const continuity = verifyWorktreeContinuity(meta, p, repoAbs as string, worktree as string);
+  if (!continuity.ok) {
+    warn(`worktree ${worktree} left in place: ${continuity.reason}`);
+    info(`the piece of ${address} keeps its tree — ownership or continuity is not proven`);
+    return { state: 'kept', code: 0 };
+  }
   const found = inspectWorktree(repoAbs as string, worktree as string, host.defaultBranch(repoAbs as string));
   const { action, reason } = worktreeDisposition(found);
   if (action === 'keep') {
@@ -293,7 +306,13 @@ function sweepTree(
     info(`the piece of ${address} keeps its tree — it may be the only copy of work that is not in the base`);
     return { state: 'kept', code: 0 };
   }
-  const r = removeWorktree(repoAbs as string, worktree as string, found.branch);
+  const recheck = verifyWorktreeContinuity(meta, p, repoAbs as string, worktree as string);
+  if (!recheck.ok) {
+    warn(`worktree ${worktree} left in place: ${recheck.reason}`);
+    info(`the piece of ${address} keeps its tree — ownership or continuity is not proven`);
+    return { state: 'kept', code: 0 };
+  }
+  const r = removeWorktree(repoAbs as string, worktree as string, recheck.branch);
   if (!r.removed) {
     warn(`could not remove worktree ${worktree}: ${r.error ?? 'git did not explain'}`);
     return { state: 'kept', code: 1 };
@@ -350,6 +369,8 @@ function liftMark(p: ParticipantV1 | null | undefined) {
     p?.sessionRef ?? null,
     p?.metadata?.worktree ?? null,
     p?.metadata?.repoAbs ?? null,
+    p?.metadata?.branch ?? null,
+    p?.metadata?.worktreeGeneration ?? null,
     p?.metadata?.started ?? null,
   ]);
 }
@@ -494,7 +515,7 @@ async function takePiece(
       refused: `could not clear the harness state of participant ${address}: ${(e as Error).message}; participant files retained`,
     };
   }
-  const tree = sweepTree(p, host, address, kind, ownerTrees);
+  const tree = sweepTree(meta, p, host, address, kind, ownerTrees);
   for (const at of sweepParticipantFiles(home, id, address, kept)) {
     info(`${address}: ${at} removed — the session is dead, and the file is the lift's, not the repository's`);
   }

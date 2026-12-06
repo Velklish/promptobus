@@ -22,6 +22,7 @@ const { hostOf } = await import('../lib/host.js');
 const { refuseParticipantPrefix, spawn } = await import('../lib/spawn.js');
 const { status } = await import('../lib/status.js');
 const { sweep } = await import('../lib/sweep.js');
+const { createWorktree } = await import('../lib/worktree.js');
 const { stop } = await import('../lib/stop.js');
 const { dismiss } = await import('../lib/dismiss.js');
 const { declaredParticipant } = await import('../lib/guard.js');
@@ -778,7 +779,7 @@ function gateSweepFixture(label, ownerName) {
     inspect: () => ({ state: 'gone', busy: false, stall: null, id: null, note: null }),
   };
   const drivers = bus.createRegistry({ drivers: { claude: driver }, fallback: 'claude' });
-  const addGate = (address, worktree) => {
+  const addGate = (address, worktree, { branch = null, generation = null } = {}) => {
     store.upsertParticipant(
       home,
       task.id,
@@ -790,10 +791,13 @@ function gateSweepFixture(label, ownerName) {
           sessionRef: `session-${address}`,
           worktree,
           repoAbs: repo,
+          ...(branch ? { branch } : {}),
+          ...(generation ? { worktreeGeneration: generation } : {}),
         },
         registry,
       ),
     );
+    if (generation) store.recordWorktreeGeneration(home, task.id, address, generation);
     const proof = path.join(root, `${address.replace(':', '-')}-proof.txt`);
     writeFileSync(proof, 'gate proof');
     const artifact = store.sendMessage(
@@ -855,8 +859,9 @@ test('sweep of a main-tree gate removes its own separate accepted tree and branc
   const fixture = gateSweepFixture('separate', 'worker');
   const gateTree = path.join(fixture.root, 'gate-tree');
   const gateBranch = 'worktree-promptobus-gate-separate';
-  assert.equal(fixture.git('worktree', 'add', '-q', '-b', gateBranch, gateTree).status, 0);
-  const gate = fixture.addGate('merge:x', gateTree);
+  const made = createWorktree(fixture.repo, gateTree, gateBranch, 'main');
+  assert.equal(made.created, true, made.error ?? '');
+  const gate = fixture.addGate('merge:x', gateTree, { branch: gateBranch, generation: made.generation });
   const output = await fixture.sweepGate('merge:x');
   assert.match(output, /worktree .* removed .*branch worktree-promptobus-gate-separate deleted/);
   assert.ok(!existsSync(gateTree));

@@ -35,6 +35,11 @@ const { helpText } = await import(path.join(here, '..', 'lib', 'cli.js'));
 const { routingContext, models } = await import(path.join(here, '..', 'lib', 'models.js'));
 const { PROMPTOBUS_SERVER } = await import(path.join(here, '..', 'lib', 'contract.js'));
 const { hostOf } = await import(path.join(here, '..', 'lib', 'host.js'));
+const { PROMPTOBUS_WORKTREE_DIR_REL, WORKTREE_MARKER_FILE, createWorktree } = await import(
+  path.join(here, '..', 'lib', 'worktree.js')
+);
+const { done } = await import(path.join(here, '..', 'lib', 'done.js'));
+const { snapshotOfList } = await import('./sandbox.mjs');
 
 const WS = path.join(SB, 'ws');
 mkdirSync(WS, { recursive: true });
@@ -998,7 +1003,8 @@ writeFileSync(path.join(LIVE_REPO, 'AGENTS.md'), 'repo\n');
 g(LIVE_REPO, 'add', '.');
 g(LIVE_REPO, 'commit', '-m', 'init', '-q');
 const LIVE_WT = path.join(LIVE_REPO, '.claude', 'worktrees', 'a2a warden');
-g(LIVE_REPO, 'worktree', 'add', '-q', '-b', 'worktree-promptobus-a2a-warden', LIVE_WT, 'main');
+const liveWorkerMade = createWorktree(LIVE_REPO, LIVE_WT, 'worktree-promptobus-a2a-warden', 'main');
+if (!liveWorkerMade.created) throw new Error(`createWorktree failed: ${liveWorkerMade.error}`);
 writeFileSync(path.join(LIVE_WT, 'warden.txt'), 'work\n');
 g(LIVE_WT, 'add', '.');
 g(LIVE_WT, 'commit', '-m', 'work', '-q');
@@ -1020,8 +1026,10 @@ store.upsertParticipant(
     repoAbs: LIVE_WT,
     branch: 'worktree-promptobus-a2a-warden',
     worktree: LIVE_WT,
+    worktreeGeneration: liveWorkerMade.generation,
   }),
 );
+store.recordWorktreeGeneration(LIVE_HOME, LIVE_TASK, 'worker:warden', liveWorkerMade.generation);
 assignParticipant(
   LIVE_HOME,
   LIVE_TASK,
@@ -1048,6 +1056,7 @@ store.upsertParticipant(
     repoAbs: LIVE_WT,
     branch: 'worktree-promptobus-a2a-warden',
     worktree: LIVE_WT,
+    worktreeGeneration: liveWorkerMade.generation,
     sessionId: '00000000-0000-4000-8000-000000000099',
   }),
 );
@@ -1712,7 +1721,8 @@ check(
 
 const unmergedTree = path.join(LIVE_REPO, '.claude', 'worktrees', 'unmerged-approver');
 const unmergedBranch = 'worktree-promptobus-unmerged-approver';
-g(LIVE_REPO, 'worktree', 'add', '-q', '-b', unmergedBranch, unmergedTree, 'main');
+const unmergedMade = createWorktree(LIVE_REPO, unmergedTree, unmergedBranch, 'main');
+if (!unmergedMade.created) throw new Error(`createWorktree failed: ${unmergedMade.error}`);
 writeFileSync(path.join(unmergedTree, 'unmerged.txt'), 'unaccepted\n');
 g(unmergedTree, 'add', '.');
 g(unmergedTree, 'commit', '-m', 'unaccepted', '-q');
@@ -1726,8 +1736,10 @@ store.upsertParticipant(
     repoAbs: LIVE_REPO,
     worktree: unmergedTree,
     branch: unmergedBranch,
+    worktreeGeneration: unmergedMade.generation,
   }),
 );
+store.recordWorktreeGeneration(LIVE_HOME, LIVE_TASK, 'approver:unmerged', unmergedMade.generation);
 const unmergedSweep = await capture(() =>
   sweep(LIVE_WS, { task: LIVE_TASK, address: 'approver:unmerged' }, { registry: lifecycleRegistry }),
 );
@@ -1895,3 +1907,252 @@ check(
     ),
   `${refused.tree} · ${refused.out.slice(-600)}`,
 );
+
+// --- approver worktree resume, generation continuity, and reviewSubject protection ---
+const APPR_GEN_TASK = 'pb301-approver-gen-t20261206-010000';
+const APPR_REPO = path.join(WS, 'repos', 'demo_team', 'appr-gen');
+mkdirSync(APPR_REPO, { recursive: true });
+g(APPR_REPO, 'init', '-b', 'main');
+writeFileSync(path.join(APPR_REPO, 'AGENTS.md'), 'appr-gen\n');
+g(APPR_REPO, 'add', '.');
+g(APPR_REPO, 'commit', '-m', 'init', '-q');
+const APPR_WORKER_WT = path.join(APPR_REPO, PROMPTOBUS_WORKTREE_DIR_REL, 'worker-subject');
+const workerSubjectMade = createWorktree(APPR_REPO, APPR_WORKER_WT, 'worktree-promptobus-worker-subject', 'main');
+writeFileSync(path.join(APPR_WORKER_WT, 'piece.txt'), 'worker piece\n');
+g(APPR_WORKER_WT, 'add', 'piece.txt');
+g(APPR_WORKER_WT, 'commit', '-m', 'worker piece', '-q');
+
+store.createTask(HOME, {
+  id: APPR_GEN_TASK,
+  title: 'approver generation continuity',
+  status: 'active',
+  owner: 'owner-appr-gen',
+  adapter: { slug: 'pb301', stamp: 't20261206-010000' },
+  participants: [],
+});
+assignParticipant(
+  HOME,
+  APPR_GEN_TASK,
+  store.participantRecord('worker:appr-gen', {
+    harness: 'claude',
+    mode: 'managed',
+    sessionRef: 'dead-worker-appr-gen',
+    repo: 'repos/demo_team/appr-gen',
+    repoAbs: APPR_REPO,
+    worktree: APPR_WORKER_WT,
+    worktreeName: 'worker-subject',
+    branch: 'worktree-promptobus-worker-subject',
+    worktreeGeneration: workerSubjectMade.generation,
+    started: assignedAt,
+  }),
+);
+store.recordWorktreeGeneration(HOME, APPR_GEN_TASK, 'worker:appr-gen', workerSubjectMade.generation);
+store.sendMessage(HOME, APPR_GEN_TASK, {
+  from: 'worker:appr-gen',
+  to: store.ORCHESTRATOR,
+  type: 'result',
+  body: 'done',
+});
+assignParticipant(
+  HOME,
+  APPR_GEN_TASK,
+  store.participantRecord('reviewer:appr-gen', {
+    harness: 'claude',
+    repo: 'repos/demo_team/appr-gen',
+    repoAbs: APPR_WORKER_WT,
+    started: assignedAt,
+    reviewAssignedAt: assignedAt,
+  }),
+);
+store.sendMessage(HOME, APPR_GEN_TASK, {
+  from: 'reviewer:appr-gen',
+  to: store.ORCHESTRATOR,
+  type: 'result',
+  body: 'ok',
+});
+
+// 1. Resume approver recorded under .promptobus-worktrees
+const apprNewRootWt = path.join(APPR_REPO, PROMPTOBUS_WORKTREE_DIR_REL, 'approver-newroot');
+const apprNewRootBranch = 'worktree-promptobus-approver-newroot';
+const apprNewRootMade = createWorktree(APPR_REPO, apprNewRootWt, apprNewRootBranch, 'main');
+store.upsertParticipant(
+  HOME,
+  APPR_GEN_TASK,
+  store.participantRecord('approver:appr-gen', {
+    harness: 'claude',
+    mode: 'managed',
+    sessionRef: 'dead-appr-gen',
+    repo: 'repos/demo_team/appr-gen',
+    repoAbs: APPR_REPO,
+    reviewSubject: APPR_WORKER_WT,
+    worktree: apprNewRootWt,
+    worktreeName: 'approver-newroot',
+    branch: apprNewRootBranch,
+    worktreeGeneration: apprNewRootMade.generation,
+  }),
+);
+store.recordWorktreeGeneration(HOME, APPR_GEN_TASK, 'approver:appr-gen', apprNewRootMade.generation);
+const resumedApprPlan = planApprover(WS, {
+  target: APPR_WORKER_WT,
+  task: APPR_GEN_TASK,
+  dryRun: true,
+  harness: 'claude',
+});
+check(
+  ': planApprover resumes recorded absolute metadata.worktree under .promptobus-worktrees',
+  resumedApprPlan.worktreePath === apprNewRootWt &&
+    resumedApprPlan.knownWorktreeGeneration === apprNewRootMade.generation,
+  JSON.stringify({ wt: resumedApprPlan.worktreePath, expected: apprNewRootWt }),
+);
+
+// 2. Approver refuses mismatched generation marker before reuse or new git worktree add
+const apprAdminDir = realpathSync(
+  spawnSync('git', ['-C', apprNewRootWt, 'rev-parse', '--absolute-git-dir'], { encoding: 'utf8' }).stdout.trim(),
+);
+writeFileSync(path.join(apprAdminDir, WORKTREE_MARKER_FILE), JSON.stringify({ version: 1, generation: 'tampered' }));
+const tamperedAppr = thrown(() =>
+  planApprover(WS, { target: APPR_WORKER_WT, task: APPR_GEN_TASK, dryRun: true, harness: 'claude' }),
+);
+check(
+  ': planApprover diagnoses generation mismatch on existing approver worktree',
+  tamperedAppr.threw && /generation marker does not match/.test(tamperedAppr.msg),
+  tamperedAppr.msg,
+);
+writeFileSync(
+  path.join(apprAdminDir, WORKTREE_MARKER_FILE),
+  JSON.stringify({ version: 1, generation: apprNewRootMade.generation }),
+);
+
+// 3. Approver refuses ambiguous branch checked out elsewhere before new git worktree add
+g(APPR_REPO, 'worktree', 'remove', apprNewRootWt);
+const strayApprWt = path.join(APPR_REPO, '.claude', 'worktrees', 'stray-approver-branch');
+g(APPR_REPO, 'worktree', 'add', '-q', strayApprWt, apprNewRootBranch);
+const strayAppr = thrown(() =>
+  planApprover(WS, { target: APPR_WORKER_WT, task: APPR_GEN_TASK, dryRun: true, harness: 'claude' }),
+);
+check(
+  ': planApprover diagnoses branch checked out elsewhere before creating another worktree',
+  strayAppr.threw && strayAppr.msg.includes(apprNewRootBranch) && !existsSync(apprNewRootWt),
+  strayAppr.msg,
+);
+g(APPR_REPO, 'worktree', 'remove', strayApprWt);
+
+// 4. Recreated approver worktree at same path & branch is preserved by sweep; valid generation removes ONLY approver tree while keeping reviewSubject worker tree
+g(APPR_REPO, 'worktree', 'add', '-q', apprNewRootWt, apprNewRootBranch);
+const deadApprDriver = {
+  ...claudeDriver,
+  inspect: () => ({ state: 'gone', busy: false, stall: null, id: null, note: null }),
+  sweepParticipant: () => {},
+};
+const deadApprReg = createRegistry({ drivers: { claude: deadApprDriver }, fallback: 'claude' });
+store.bindSessionIdentity(() => ({ id: 'owner-appr-gen' }));
+const recreatedApprSweep = await capture(() =>
+  sweep(WS, { task: APPR_GEN_TASK, address: 'approver:appr-gen' }, { registry: deadApprReg }),
+);
+check(
+  ': sweep preserves recreated approver worktree at same path and branch',
+  existsSync(apprNewRootWt) &&
+    spawnSync('git', ['-C', APPR_REPO, 'rev-parse', '--verify', '--quiet', apprNewRootBranch], { encoding: 'utf8' })
+      .status === 0 &&
+    /left in place/.test(recreatedApprSweep),
+  recreatedApprSweep,
+);
+
+// Restore valid generation via createWorktree so continuity is proven, then sweep approver:
+// approver's own worktree is removed, while worker's reviewSubject worktree stays untouched!
+g(APPR_REPO, 'worktree', 'remove', apprNewRootWt);
+const restoredApprMade = createWorktree(APPR_REPO, apprNewRootWt, apprNewRootBranch, 'main');
+store.upsertParticipant(
+  HOME,
+  APPR_GEN_TASK,
+  store.participantRecord('approver:appr-gen', {
+    harness: 'claude',
+    mode: 'managed',
+    sessionRef: 'dead-appr-gen',
+    repo: 'repos/demo_team/appr-gen',
+    repoAbs: APPR_REPO,
+    reviewSubject: APPR_WORKER_WT,
+    worktree: apprNewRootWt,
+    worktreeName: 'approver-newroot',
+    branch: apprNewRootBranch,
+    worktreeGeneration: restoredApprMade.generation,
+  }),
+);
+store.recordWorktreeGeneration(HOME, APPR_GEN_TASK, 'approver:appr-gen', restoredApprMade.generation);
+const ownedApprSweep = await capture(() =>
+  sweep(WS, { task: APPR_GEN_TASK, address: 'approver:appr-gen' }, { registry: deadApprReg }),
+);
+check(
+  ': sweep removes proven owned approver worktree while preserving worker reviewSubject tree',
+  !existsSync(apprNewRootWt) &&
+    existsSync(APPR_WORKER_WT) &&
+    spawnSync('git', ['-C', APPR_REPO, 'rev-parse', '--verify', '--quiet', apprNewRootBranch], { encoding: 'utf8' })
+      .status !== 0 &&
+    spawnSync('git', ['-C', APPR_REPO, 'rev-parse', '--verify', '--quiet', 'worktree-promptobus-worker-subject'], {
+      encoding: 'utf8',
+    }).status === 0,
+  ownedApprSweep,
+);
+
+// 5. done on approver pointing to worker's tree protects worker's tree from approver step removal
+const PROTECT_TASK = 'pb301-appr-protect-t20261206-020000';
+store.createTask(HOME, {
+  id: PROTECT_TASK,
+  title: 'done protects worker tree from approver',
+  status: 'active',
+  owner: 'owner-appr-gen',
+  adapter: { slug: 'pb301', stamp: 't20261206-020000' },
+  participants: [],
+});
+store.upsertParticipant(
+  HOME,
+  PROTECT_TASK,
+  store.participantRecord('worker:appr-gen', {
+    harness: 'claude',
+    mode: 'managed',
+    sessionRef: 'alive-worker-protect',
+    repo: 'repos/demo_team/appr-gen',
+    repoAbs: APPR_REPO,
+    worktree: APPR_WORKER_WT,
+    worktreeName: 'worker-subject',
+    branch: 'worktree-promptobus-worker-subject',
+    worktreeGeneration: workerSubjectMade.generation,
+  }),
+);
+store.recordWorktreeGeneration(HOME, PROTECT_TASK, 'worker:appr-gen', workerSubjectMade.generation);
+store.upsertParticipant(
+  HOME,
+  PROTECT_TASK,
+  store.participantRecord('approver:appr-gen', {
+    harness: 'claude',
+    mode: 'managed',
+    sessionRef: 'dead-appr-protect',
+    repo: 'repos/demo_team/appr-gen',
+    repoAbs: APPR_REPO,
+    reviewSubject: APPR_WORKER_WT,
+    worktree: APPR_WORKER_WT,
+    worktreeName: 'worker-subject',
+    branch: 'worktree-promptobus-worker-subject',
+    worktreeGeneration: workerSubjectMade.generation,
+  }),
+);
+store.recordWorktreeGeneration(HOME, PROTECT_TASK, 'approver:appr-gen', workerSubjectMade.generation);
+const protectOut = await capture(() =>
+  done(WS, {
+    task: PROTECT_TASK,
+    'keep-sessions': true,
+    snapshot: (participants) =>
+      snapshotOfList(
+        participants,
+        participants
+          .filter((p) => p.sessionRef === 'alive-worker-protect')
+          .map((p) => ({ id: p.sessionRef, name: p.sessionRef, pid: process.pid, state: 'working' })),
+      ),
+  }),
+);
+check(
+  ': done protects worker tree when approver record shares its path',
+  existsSync(APPR_WORKER_WT) && /belongs to the owner step and stays in place/.test(protectOut),
+  protectOut,
+);
+store.bindSessionIdentity(null);

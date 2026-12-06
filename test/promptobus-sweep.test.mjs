@@ -27,6 +27,7 @@ const store = await import(path.join(here, '..', 'lib', 'store.js'));
 const bus = await import(path.join(here, '..', 'dist', 'index.js'));
 const telemetry = await import(path.join(here, '..', 'lib', 'model-routing', 'telemetry.js'));
 const { childOf, keptBy, keptPaths, sweep } = await import(path.join(here, '..', 'lib', 'sweep.js'));
+const { createWorktree } = await import(path.join(here, '..', 'lib', 'worktree.js'));
 const { done } = await import(path.join(here, '..', 'lib', 'done.js'));
 const { hostOf } = await import(path.join(here, '..', 'lib', 'host.js'));
 
@@ -53,9 +54,12 @@ writeFileSync(path.join(REPO, 'f'), 'base\n');
 git(REPO, 'add', '.');
 git(REPO, 'commit', '-qm', 'base');
 
+const generations = new Map();
 function worktreeAt(name, branch) {
   const at = path.join(REPO, '.claude', 'worktrees', name);
-  git(REPO, 'worktree', 'add', '-q', '-b', branch, at);
+  const made = createWorktree(REPO, at, branch, 'master');
+  if (!made.created) throw new Error(`createWorktree failed: ${made.error}`);
+  generations.set(at, { branch, generation: made.generation });
   return at;
 }
 
@@ -115,7 +119,8 @@ const TASK = 'sweep-t20260913-120000';
 const ago = (min) => new Date(Date.now() - min * 60 * 1000).toISOString();
 store.createTask(HOME, { id: TASK, title: 'cleaning up one accepted piece', owner: OWNER });
 
-const piece = (address, worktree) =>
+const piece = (address, worktree) => {
+  const info = generations.get(worktree);
   store.upsertParticipant(
     HOME,
     TASK,
@@ -129,10 +134,13 @@ const piece = (address, worktree) =>
       started: ago(120),
       repoAbs: REPO,
       worktree,
-      branch: path.basename(worktree),
+      branch: info.branch,
+      worktreeGeneration: info.generation,
       routing: { strategy: 'balanced', role: 'worker', tupleId: 'claude.opus.high', windows: [] },
     }),
   );
+  store.recordWorktreeGeneration(HOME, TASK, address, info.generation);
+};
 
 piece('worker:accepted', ACCEPTED);
 piece('worker:squashed', SQUASHED);
@@ -697,8 +705,10 @@ store.upsertParticipant(
     repoAbs: REPO,
     worktree: OFF_TREE,
     branch: 'worktree-promptobus-offpath',
+    worktreeGeneration: generations.get(OFF_TREE).generation,
   }),
 );
+store.recordWorktreeGeneration(HOME, OFFPATH, 'worker:offpath', generations.get(OFF_TREE).generation);
 store.upsertParticipant(HOME, OFFPATH, store.participantRecord('worker:noref', { harness: 'claude', mode: 'managed' }));
 
 const CLAUDE_CALLS = path.join(SB, 'claude-calls.log');
@@ -939,7 +949,8 @@ writeFileSync(path.join(TREPO, 'named.txt'), 'the shared line\n');
 git(TREPO, 'add', 'named.txt');
 git(TREPO, 'commit', '-qm', 'base');
 const NAMED = path.join(TREPO, '.claude', 'worktrees', 'named');
-git(TREPO, 'worktree', 'add', '-q', '-b', 'worktree-promptobus-named', NAMED);
+const namedMade = createWorktree(TREPO, NAMED, 'worktree-promptobus-named', 'master');
+if (!namedMade.created) throw new Error(`createWorktree failed: ${namedMade.error}`);
 writeFileSync(path.join(NAMED, 'named.txt'), 'the line as the worker wrote it\n');
 git(NAMED, 'add', 'named.txt');
 git(NAMED, 'commit', '-qm', 'the line as the worker wrote it');
@@ -964,8 +975,10 @@ store.upsertParticipant(
     repoAbs: TREPO,
     worktree: NAMED,
     branch: 'worktree-promptobus-named',
+    worktreeGeneration: namedMade.generation,
   }),
 );
+store.recordWorktreeGeneration(HOME, TRAILER_TASK, 'worker:named', namedMade.generation);
 check(
   ': the squash conflicted and was resolved by hand — the precondition is stated',
   namedMerge.status !== 0 && existsSync(NAMED),

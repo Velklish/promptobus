@@ -1,4 +1,4 @@
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { ok, info, warn, fail, shellQuote } from './util.js';
 import { hostOf } from './host.js';
@@ -14,6 +14,7 @@ import {
   ownership,
   participantDirs,
   participantMcpPath,
+  participantOf,
   participantSessionPath,
   participantSettingsPath,
   patchTask,
@@ -25,7 +26,13 @@ import {
   wakeFile,
   withTaskLock,
 } from './store.js';
-import { inspectWorktree, pruneWorktrees, removeWorktree, worktreeDisposition } from './worktree.js';
+import {
+  inspectWorktree,
+  pruneWorktrees,
+  removeWorktree,
+  verifyWorktreeContinuity,
+  worktreeDisposition,
+} from './worktree.js';
 import { parseOlderThan, PRUNE_DEFAULT_DAYS, prune, retentionCommand, sweepJournals } from './prune.js';
 import {
   appendTelemetry,
@@ -37,13 +44,17 @@ import {
 import { PREFLIGHT_BUDGET_MS, preflight } from './model-routing/preflight.js';
 import {
   addressList,
+  EDITS_TREE,
   harnessOf,
   isManaged,
   participantFileStem,
+  registryOf,
+  roleEntry,
   SHIPPED_REGISTRY,
   snapshotSessions,
   stopParticipant,
 } from '../dist/index.js';
+import { pipelineOf } from '../dist/pipeline.js';
 import { adapterOf, driverOrLift, forgetSessions, liftDriver, REGISTRY, snapshotOf } from './drivers.js';
 import { participantSession, sessionReportedDead, unknownWhy } from './status.js';
 import { requireNativeIdle } from './native-lifecycle.js';
@@ -160,9 +171,22 @@ export async function stopManaged(
   return { stopped, idle, failed, unconfirmed };
 }
 
+function sameTreePath(a: string, b: string) {
+  const resolve = (p: string) => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  return resolve(a) === resolve(b);
+}
+
 async function sweepWorktrees(home: string, snapshot: SnapshotReader, host: PromptobusHost, tasks: TaskV1[]) {
   const prune = new Set<string>();
   const pending = new Set<string>();
+  const pipeline = pipelineOf(host);
+  const registry = registryOf(host);
   for (const meta of tasks) {
     if (meta.status !== 'done') continue;
     if (meta.adapter?.bb) continue;
@@ -172,6 +196,10 @@ async function sweepWorktrees(home: string, snapshot: SnapshotReader, host: Prom
     // Over participants of THIS task: the snapshot is keyed by address, and one address
     // lives in different tasks as different sessions. Taken AFTER the tidied cutoff.
     const sessions = snapshot(meta.participants);
+    const ownerTrees = (meta.participants ?? [])
+      .filter((participant) => participant.role === pipeline[0].name)
+      .map((participant) => participant.metadata?.worktree)
+      .filter((tree): tree is string => typeof tree === 'string' && tree.length > 0);
     let left = 0;
     for (const p of meta.participants ?? []) {
       // Liveness first and for every participant: harness state can live OUTSIDE the
@@ -200,9 +228,13 @@ async function sweepWorktrees(home: string, snapshot: SnapshotReader, host: Prom
       }
       const { worktree, repoAbs } = p.metadata;
       if (!worktree || !repoAbs) continue;
-      // The directory is gone — registration in .git/worktrees may have been
-      // orphaned. We sweep the repository once, not per participant.
-      if (!existsSync(worktree as string)) {
+      const addr = addressOf(p);
+      const kind = addr ? roleEntry(registry, addr.split(':')[0])?.kind : null;
+      if (kind !== EDITS_TREE && ownerTrees.some((tree) => sameTreePath(tree, worktree as string))) {
+        info(`worktree ${worktree} belongs to the owner step and stays in place while ${addr} is swept`);
+        continue;
+      }
+      if (!lstatSync(worktree as string, { throwIfNoEntry: false })) {
         prune.add(repoAbs as string);
         continue;
       }
@@ -218,6 +250,12 @@ async function sweepWorktrees(home: string, snapshot: SnapshotReader, host: Prom
         left += 1;
         continue;
       }
+      const continuity = verifyWorktreeContinuity(meta, p, repoAbs as string, worktree as string);
+      if (!continuity.ok) {
+        info(`worktree ${worktree} left in place: ${continuity.reason}`);
+        left += 1;
+        continue;
+      }
       const info_ = inspectWorktree(repoAbs as string, worktree as string, host.defaultBranch(repoAbs as string));
       const { action, reason } = worktreeDisposition(info_);
       if (action === 'keep') {
@@ -225,7 +263,17 @@ async function sweepWorktrees(home: string, snapshot: SnapshotReader, host: Prom
         left += 1;
         continue;
       }
-      const r = removeWorktree(repoAbs as string, worktree as string, info_.branch);
+      const latestMeta = readTask(home, meta.id);
+      const latestP = addr ? participantOf(latestMeta, addr) : null;
+      const recheck = latestP
+        ? verifyWorktreeContinuity(latestMeta, latestP, repoAbs as string, worktree as string)
+        : { ok: false as const, reason: 'participant disappeared from task journal — preserving tree and branch' };
+      if (!recheck.ok) {
+        info(`worktree ${worktree} left in place: ${recheck.reason}`);
+        left += 1;
+        continue;
+      }
+      const r = removeWorktree(repoAbs as string, worktree as string, recheck.branch);
       if (r.removed) {
         ok(`worktree ${worktree} removed (${reason})${r.branchDeleted ? `, branch ${info_.branch} deleted` : ''}`);
         if (r.branchKept)
