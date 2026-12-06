@@ -22,6 +22,7 @@ for (const entry of [
   'test-socket-parent.mjs',
   'promptobus-driver-opencode.test.mjs',
   'promptobus-driver-opencode-listen.test.mjs',
+  'fixtures/opencode-config.schema.json',
   'fixtures/opencode-listen-error.mjs',
   'fixtures/opencode-refonly-stop.json',
   'fixtures/opencode-teamlead-proof.json',

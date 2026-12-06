@@ -7,15 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Let a Host report required preparation and unresolved refs during a launch preview on a cold cache.
+
+### Changed
+
+- OpenCode launches on proven 2.0.20 write MCP servers under `mcp.servers` in both the owned launch file (`OPENCODE_CONFIG`) and the late layer (`OPENCODE_CONFIG_CONTENT`). A positive `tool_timeout_sec` rounds to the nearest millisecond and is kept only when dividing that count by 1000 returns the original seconds. The launch warns when the selected binary's version is not proven 2.0.20 or cannot be read. The compatibility check distinguishes the nested map from the old flat V1 map, rejects a V1 oauth field such as `callbackPort` inside a V2 server, and diagnoses a zero timeout, a negative flat V1 field, a nested timeout left on a flat entry, and a document whose version or shape is not one of those two. On the confirmed 2.0.20 client both entries start their local servers and list tools, a remote `oauth: false` sends its header without OAuth discovery, and `timeout.execution` does not cut `tools/list`. A tool call is not issued until a model turn. Version qualification is `--version` under a private XDG layout plus the binary SHA-256. Source-identical verification against Git commit `84c9be93` is not run, because the npm metadata carries no `gitHead`. The launch resolves one absolute executable and passes that path to the version query and the holder, so `2.0.20-rc.1` is not proven `2.0.20`. A string `disabled` value, a flat V1 `oauth.callbackPort` of `0`, a non-string `protocol`, and `oauth: true` on either form are refused. A flat V1 entry is checked against that schema branch before it counts as V1, so a local `command` of `[42]` is refused. The launch path passed to `--version` and the holder keeps a file symlink. The owned serve image is the canonical target file and the version of that file.
+
 ### Fixed
 
 - Read task journals without recovery during launch previews, including `lead --resume`. Review previews leave the Git index untouched. Preview checkpoint reads share the message-order fence and quarantine checks. Launch previews use local session and availability data, including with `--refresh`.
 - Defer process proof on resume previews, report missing Git objects without fetching them, and read valid journal volumes during launch previews.
 - Refuse worktree review previews before invoking external clean filters, and refuse Git without no-lazy-fetch support before reading objects. Preview comparisons use isolated Git configuration so a filter added during preview cannot run. They retain the effective `core.attributesFile` and locally resolved attribute trees. Preview refuses repositories with `info/attributes` before comparing files.
-
-### Added
-
-- Let a Host report required preparation and unresolved refs during a launch preview on a cold cache.
 
 ## [0.37.0] — 2026-12-06
 

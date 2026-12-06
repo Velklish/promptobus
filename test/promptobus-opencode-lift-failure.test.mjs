@@ -101,7 +101,7 @@ try {
           ...(mode.startsWith('variant-') ? { modelSelection: selection } : {}),
         },
         {
-          tool: { bin: process.execPath },
+          tool: { bin: 'node' },
           home,
           task,
           address,

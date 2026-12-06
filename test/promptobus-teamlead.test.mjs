@@ -246,7 +246,7 @@ check(
   'opencode teamlead binds the session record pointer into holder env and bus entry',
   typeof opencodeLead.launch.env[SESSION_RECORD_VAR] === 'string' &&
     opencodeLead.launch.env[SESSION_RECORD_VAR].endsWith('.session.json') &&
-    opencodeLead.launch.mcpConfig.mcp?.promptobus?.environment?.[SESSION_RECORD_VAR] ===
+    opencodeLead.launch.mcpConfig.mcp?.servers?.promptobus?.environment?.[SESSION_RECORD_VAR] ===
       opencodeLead.launch.env[SESSION_RECORD_VAR],
   JSON.stringify(opencodeLead.launch.env[SESSION_RECORD_VAR]),
 );

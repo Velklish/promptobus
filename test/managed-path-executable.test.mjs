@@ -1,10 +1,11 @@
 import { check, skip } from './check.mjs';
-import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createStandaloneHost } from '../dist/host-index.js';
 import { claudeDriver } from '../lib/driver-claude.js';
 import { opencodeDriver } from '../lib/driver-opencode.js';
 import { createTask, participantRecord, participantSessionPath, upsertParticipant } from '../lib/store.js';
+import { recordVersion, sameRecordVersion } from '../lib/service-state.js';
 import { makeSandbox, writeHostConfig } from './sandbox.mjs';
 
 if (process.platform === 'win32') {
@@ -27,8 +28,10 @@ if (process.platform === 'win32') {
     const name = driver.id,
       ref = `path-${name}`,
       address = `worker:${name}`,
-      launchId = `${ref}-launch`;
-    symlinkSync(process.execPath, path.join(bin, name));
+      launchId = `${ref}-launch`,
+      link = path.join(bin, name),
+      image = realpathSync(process.execPath);
+    symlinkSync(process.execPath, link);
     // A cwd entry is deliberately not the executable selected by the child's PATH.
     writeFileSync(path.join(root, name), '#!/bin/sh\nexit 94\n', { mode: 0o700 });
     const env = {
@@ -98,8 +101,12 @@ if (process.platform === 'win32') {
       tool.bin === name &&
         failure === original &&
         revokes === 1 &&
-        staged?.nativeCommand.executable.file === realpathSync(process.execPath) &&
-        staged.nativeCommand.executable.file !== path.join(root, name),
+        lstatSync(link).isSymbolicLink() &&
+        staged?.nativeCommand.executable.file === image &&
+        staged.nativeCommand.executable.file !== link &&
+        staged.nativeCommand.executable.file !== path.join(root, name) &&
+        staged.nativeCommand.executable.version === recordVersion(image).version &&
+        sameRecordVersion(staged.nativeCommand.executable),
       failure?.stack,
     );
     const missing = { ...env, PATH: path.join(root, 'absent-path') };

@@ -127,7 +127,7 @@ const repeated = planFor(opencodeDriver, {
 });
 check(
   'OpenCode keeps a personal command whose first argument repeats it',
-  JSON.stringify(repeated.mcpConfig.mcp.repeated.command) === JSON.stringify(['node', 'node', 'x.js']),
+  JSON.stringify(repeated.mcpConfig.mcp.servers.repeated.command) === JSON.stringify(['node', 'node', 'x.js']),
 );
 
 const opencode = planFor(opencodeDriver, scoped);

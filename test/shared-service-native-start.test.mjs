@@ -310,7 +310,10 @@ if (!['darwin', 'linux'].includes(process.platform)) {
         }
         try {
           await driver.spawn(launch, {
-            tool: { bin: process.execPath, version: driver.id === 'claude' ? '2.1.295' : undefined },
+            tool: {
+              bin: driver.id === 'opencode' ? 'node' : process.execPath,
+              version: driver.id === 'claude' ? '2.1.295' : undefined,
+            },
             host,
             home,
             task,

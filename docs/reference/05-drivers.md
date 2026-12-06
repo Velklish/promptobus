@@ -1801,12 +1801,40 @@ the task record (`OPENCODE_CONFIG`) with the MCP set (`url` entries as remote se
 entries as local ones), the `model` default and the permission map (bus deny names in opencode
 lowercase spelling, plus an `external_directory` allow for the session directory and each
 `addDirs` entry at `<root>/*` and `<root>/**`; a filesystem root is omitted), and the skills canon through
-`OPENCODE_CONFIG_DIR`. `launchDirs` is empty.
+`OPENCODE_CONFIG_DIR`. `launchDirs` is empty. Promptobus owns that launch file; it is not a project
+config file.
+Proven OpenCode 2.0.20 reads MCP servers from `mcp.servers` in both `OPENCODE_CONFIG` and
+`OPENCODE_CONFIG_CONTENT`. A flat `mcp` map is the old V1 shape and is not the confirmed format.
+A positive `tool_timeout_sec` rounds to the nearest millisecond and is kept only when that count
+divided by 1000 is the original number. `1.001` becomes `1001`. Zero and a value that does not
+round-trip are refused before a config is written.
+A document whose version or shape is neither confirmed V2 nor flat V1 has undefined compatibility.
+The launch resolves the binary once and passes that absolute path to `--version` and to the holder.
+That path stays the launch path when it is a symlink. The owned serve image is the canonical target file and the version of that file.
+It warns when that version is not proven 2.0.20 or cannot be read. The full token is kept, so `2.0.20-rc.1` is not proven `2.0.20`.
+The warning does not change the written `mcp.servers` form.
+Version qualification of the published 2.0.20 client is that `--version` under a private XDG
+layout and the SHA-256 of the binary. Source-identical verification against Git commit `84c9be93` is not run: the npm metadata for `@opencode/cli@2.0.20` and
+`@opencode/cli-darwin-arm64@2.0.20` carries no `gitHead`.
+A V2 oauth object uses encoded names such as `callback_port`. `callbackPort` is not that field.
+A negative timeout or `oauth.callbackPort` on a flat V1 server is diagnosed as unsupported.
+A string `disabled` value is not the boolean the proven server requires. A flat V1
+`oauth.callbackPort` of `0` is not a port. `protocol` must be one of the strings `legacy`, `auto`,
+or `2026-07-28`. OAuth on either form is `false` or an object; `true` is neither.
+A flat V1 local `command` is an array of strings, so `[42]` is not that command.
 Remote entries retain caller-supplied `headers` and explicit `oauth: false`; omitting `oauth`
-keeps the native default. Header references such as `{env:TOKEN_NAME}` remain literal in
+keeps the native default. A confirmed 2.0.20 client loads both process entries, starts a local
+server from either one, passes that server's environment through, and lists its tools.
+`timeout.execution` does not stop a `tools/list` that runs longer than the limit. That client
+does not send `tools/call` while it is only connecting, so a tool-call abort is not visible from
+the holder alone. A remote server with `oauth: false` is requested with its header and does not
+open OAuth discovery. A remote server that omits `oauth` is requested, and the client then reads
+the well-known OAuth documents. Header references such as `{env:TOKEN_NAME}` remain literal in
 the emitted config. Claude's `headersHelper` and Cursor's `${env:TOKEN_NAME}` headers likewise
 remain in their own native config files without expansion by the driver.
-The holder puts only its launch-owned MCP entries into a late `OPENCODE_CONFIG_CONTENT` layer.
+The holder puts only its launch-owned MCP entries into a late `OPENCODE_CONFIG_CONTENT` layer,
+under the same `mcp.servers` map. Servers that belong to the launch file and not to that layer
+stay in the launch file.
 OpenCode reads it after project settings, including when it rebuilds an idle location. System-managed
 settings and the existing project-discovery policy still apply. Before the first prompt, all owned
 entries must report `connected` in the same `GET /api/mcp` response, and each exact bound grant must

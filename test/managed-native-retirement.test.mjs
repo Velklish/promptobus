@@ -5,7 +5,16 @@ import { persistReviewerSession } from '../lib/native-lifecycle.js';
 import cp from 'node:child_process';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { createStandaloneHost } from '../dist/host-index.js';
 import { opencodeDriver } from '../lib/driver-opencode.js';
@@ -136,7 +145,13 @@ fs.statSync = (file, ...args) => {
 };
 cp.spawn = (...args) => {
   const child = spawn(...args);
-  if (args[0] === realpathSync(process.execPath) && args[1]?.[0] === 'serve' && args[2]?.cwd === root) {
+  let ownedNode = false;
+  try {
+    ownedNode = typeof args[0] === 'string' && realpathSync(args[0]) === realpathSync(process.execPath);
+  } catch {
+    ownedNode = false;
+  }
+  if (ownedNode && args[1]?.[0] === 'serve' && args[2]?.cwd === root) {
     children.push(child);
     child.once('spawn', () => {
       child.ownedIdentity = requireProcess(child.pid);
@@ -236,6 +251,7 @@ function injectReviewFailure(plan, address, file, fault) {
   };
 }
 
+let sealedVersionTrace = false;
 async function openCode(ref, fail = null, beforeAdmission = false, fault = null) {
   const role = fault ? 'reviewer' : 'worker',
     address = `${role}:${ref}`,
@@ -298,9 +314,25 @@ async function openCode(ref, fail = null, beforeAdmission = false, fault = null)
     })());
   const injected = injectReviewFailure(plan, address, file, fault);
   let error;
+  const checkTrace = !sealedVersionTrace;
+  const hadSeal = Boolean(process.env.PROMPTOBUS_TEST_PATH_SEAL);
+  const hadTrace = Boolean(process.env.PROMPTOBUS_EXEC_TRACE);
+  const prevTrace = process.env.PROMPTOBUS_EXEC_TRACE;
+  let localSeal, localTrace;
+  let spawnEnv = serviceEnv;
+  if (checkTrace && !hadTrace) {
+    localTrace = path.join(root, 'local-exec-trace.log');
+    process.env.PROMPTOBUS_EXEC_TRACE = localTrace;
+    if (!hadSeal) {
+      localSeal = path.join(root, 'local-seal');
+      mkdirSync(localSeal, { recursive: true });
+      symlinkSync(process.execPath, path.join(localSeal, 'node'));
+      spawnEnv = { ...serviceEnv, PATH: `${localSeal}${path.delimiter}${serviceEnv.PATH ?? ''}` };
+    }
+  }
   try {
     await opencodeDriver.spawn(plan, {
-      tool: { bin: process.execPath },
+      tool: { bin: 'node' },
       host: serviceHost,
       home,
       task,
@@ -308,7 +340,7 @@ async function openCode(ref, fail = null, beforeAdmission = false, fault = null)
       ref,
       role,
       cwd: root,
-      env: serviceEnv,
+      env: spawnEnv,
       persist:
         injected?.persist ??
         ((_id, _state, full) => {
@@ -318,6 +350,28 @@ async function openCode(ref, fail = null, beforeAdmission = false, fault = null)
     });
   } catch (caught) {
     error = caught;
+  } finally {
+    if (checkTrace && !hadTrace) {
+      if (prevTrace === undefined) delete process.env.PROMPTOBUS_EXEC_TRACE;
+      else process.env.PROMPTOBUS_EXEC_TRACE = prevTrace;
+    }
+  }
+  if (checkTrace) {
+    sealedVersionTrace = true;
+    const seal = process.env.PROMPTOBUS_TEST_PATH_SEAL ?? localSeal;
+    const traceFile = hadTrace ? prevTrace : localTrace;
+    const launchNode = seal ? path.join(realpathSync(seal), 'node') : '';
+    const trace = traceFile && existsSync(traceFile) ? readFileSync(traceFile, 'utf8') : '';
+    const image = launchNode && existsSync(launchNode) ? realpathSync(launchNode) : '';
+    check(
+      'retirement fixture records --version through the sealed node symlink',
+      Boolean(seal) &&
+        lstatSync(launchNode).isSymbolicLink() &&
+        image === realpathSync(process.execPath) &&
+        launchNode !== image &&
+        trace.split('\n').includes(`${launchNode}\t${launchNode}`),
+      JSON.stringify({ seal, launchNode, image, traceFile, hit: trace.includes(launchNode) }),
+    );
   }
   return {
     ref,

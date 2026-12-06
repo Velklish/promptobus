@@ -6,10 +6,12 @@
 import { check, skip } from './check.mjs';
 import { createServer } from 'node:http';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
+import Ajv2020 from 'ajv/dist/2020.js';
 import { fileURLToPath } from 'node:url';
-import { listenTestSocket, makeSandbox } from './sandbox.mjs';
+import { listenTestSocket, makeSandbox, stubCommand } from './sandbox.mjs';
 import { participantRecord } from '../lib/store.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -27,6 +29,11 @@ const {
   REVIEWER_DENY,
   listSessionsSync,
   SESSION_RECORD_VAR,
+  OPENCODE_PROVEN_VERSION,
+  opencodeMcpCompatibility,
+  diagnoseSelectedOpenCode,
+  openCodeLaunchExecutable,
+  openCodeVersionLabel,
   mcpDenyTools,
   activate,
   checkWake,
@@ -50,6 +57,7 @@ const {
 const { REGISTRY } = await import(path.join(here, '..', 'lib', 'drivers.js'));
 const { TEAMLEAD_HARNESSES } = await import(path.join(here, '..', 'lib', 'contract.js'));
 const { opencodeGuardNote } = await import(path.join(here, '..', 'lib', 'spawn.js'));
+const { planRun } = await import(path.join(here, '..', 'lib', 'exec.js'));
 
 check(
   ': dry-run names the missing loop-guard hook instead of files that never land',
@@ -184,13 +192,14 @@ check(
 
 check(
   ': stdio servers become local entries, url entries remote ones, junk is dropped',
-  written.mcp.promptobus?.type === 'local' &&
-    written.mcp.promptobus?.command.join(' ') === 'node bus.mjs' &&
-    written.mcp.promptobus?.environment?.PROMPTOBUS_ROLE === 'worker:x' &&
-    written.mcp.docs?.type === 'remote' &&
-    written.mcp.docs?.url === 'https://docs.example/mcp' &&
-    written.mcp.bus?.command.join(' ') === '/bin/node /bin/node mcp' &&
-    !('skip' in written.mcp),
+  written.mcp.servers?.promptobus?.type === 'local' &&
+    written.mcp.servers?.promptobus?.command.join(' ') === 'node bus.mjs' &&
+    written.mcp.servers?.promptobus?.environment?.PROMPTOBUS_ROLE === 'worker:x' &&
+    written.mcp.servers?.docs?.type === 'remote' &&
+    written.mcp.servers?.docs?.url === 'https://docs.example/mcp' &&
+    written.mcp.servers?.bus?.command.join(' ') === '/bin/node /bin/node mcp' &&
+    !('skip' in written.mcp.servers) &&
+    !('promptobus' in written.mcp),
   JSON.stringify(written.mcp),
 );
 
@@ -260,8 +269,312 @@ check(
   Object.keys(overlay.mcp.servers).join(',') === 'promptobus,root_promptobus' &&
     overlay.mcp.servers.promptobus.headers.Authorization === 'Bearer {env:PROMPTOBUS_CLIENT_TOKEN}' &&
     overlay.mcp.servers.root_promptobus.headers.Authorization === 'Bearer {env:PROMPTOBUS_CLIENT_TOKEN_ABC}' &&
-    managedPlan.mcpConfig.mcp.docs.type === 'remote' &&
+    managedPlan.mcpConfig.mcp.servers.docs.type === 'remote' &&
+    !('docs' in overlay.mcp.servers) &&
     !('OPENCODE_CONFIG_PROJECT_DISABLE' in managedPlan.env),
+);
+
+const schemaBytes = readFileSync(path.join(here, 'fixtures', 'opencode-config.schema.json'));
+const schemaHash = createHash('sha256').update(schemaBytes).digest('hex');
+const schemaDocument = JSON.parse(schemaBytes.toString('utf8'));
+const mcpSchema = { $id: schemaDocument.$id, $defs: schemaDocument.$defs, ...schemaDocument.properties.mcp };
+const validateMcp = new Ajv2020({ strict: false, allErrors: true }).compile(mcpSchema);
+const mcpErrors = (value) => (validateMcp(value) ? '' : validateMcp.errors.map((error) => error.message).join('; '));
+const timedPlan = planFor({
+  mcp: {
+    servers: {
+      local_probe: { type: 'stdio', command: 'node', args: ['probe.mjs'], tool_timeout_sec: 1.5 },
+      remote_probe: {
+        url: 'https://example.invalid/mcp',
+        headers: { Authorization: 'Bearer {env:TOKEN}' },
+        oauth: false,
+        tool_timeout_sec: 2,
+      },
+    },
+  },
+});
+opencodeDriver.replaceMcpServers(timedPlan, {
+  remote_probe: {
+    url: 'https://example.invalid/mcp',
+    headers: { Authorization: 'Bearer {env:TOKEN}' },
+    oauth: false,
+    tool_timeout_sec: 2,
+  },
+});
+const timedFile = timedPlan.files.find((file) => file.path === timedPlan.mcpConfigPath);
+const timedWritten = JSON.parse(timedFile.text);
+const timedOverlay = JSON.parse(timedPlan.env.OPENCODE_CONFIG_CONTENT);
+const rebound = planFor({ home: 'h', task: 't', address: 'worker:bind' });
+const reboundPointer = rebound.env[SESSION_RECORD_VAR];
+opencodeDriver.replaceMcpServers(rebound, { promptobus: { type: 'stdio', command: 'node', args: ['bus.mjs'] } });
+const reboundOverlay = JSON.parse(rebound.env.OPENCODE_CONFIG_CONTENT);
+let zeroTimeout = null;
+try {
+  planFor({ mcp: { servers: { slow: { url: 'https://example.invalid/mcp', tool_timeout_sec: 0 } } } });
+} catch (error) {
+  zeroTimeout = error;
+}
+const nestedRemote = {
+  type: 'remote',
+  url: 'https://docs.example/mcp',
+  oauth: false,
+  headers: { api_key: 'k' },
+  timeout: { execution: 1500 },
+};
+const formats = {
+  v2: opencodeMcpCompatibility({ mcp: { servers: { docs: nestedRemote } } }),
+  v1: opencodeMcpCompatibility({ mcp: { docs: { type: 'remote', url: 'https://docs.example/mcp', oauth: false } } }),
+  flatNested: opencodeMcpCompatibility({ mcp: { docs: nestedRemote } }),
+  zero: opencodeMcpCompatibility({ mcp: { servers: { docs: { ...nestedRemote, timeout: { execution: 0 } } } } }),
+  mixed: opencodeMcpCompatibility({
+    mcp: { servers: { docs: nestedRemote }, docs: { type: 'remote', url: 'https://docs.example/mcp' } },
+  }),
+  otherVersion: opencodeMcpCompatibility({ mcp: { servers: { docs: nestedRemote } } }, '1.2.3'),
+};
+check(
+  ': both OpenCode inputs match proven 2.0.20 mcp.servers, including timeout, oauth and headers',
+  schemaHash === 'e0e44be6daf94879e0ba25691dbe3581f3516dbf98912b9b7088587307fbbd84' &&
+    opencodeDriver.options.provenVersion === OPENCODE_PROVEN_VERSION &&
+    timedFile.secret === true &&
+    timedFile.path === timedPlan.env.OPENCODE_CONFIG &&
+    reboundOverlay.mcp.servers.promptobus.environment[SESSION_RECORD_VAR] === reboundPointer &&
+    mcpErrors(timedWritten.mcp) === '' &&
+    mcpErrors(timedOverlay.mcp) === '' &&
+    timedWritten.mcp.servers.local_probe.timeout?.execution === 1500 &&
+    timedWritten.mcp.servers.local_probe.command.join(' ') === 'node probe.mjs' &&
+    timedOverlay.mcp.servers.remote_probe.timeout?.execution === 2000 &&
+    timedOverlay.mcp.servers.remote_probe.oauth === false &&
+    timedOverlay.mcp.servers.remote_probe.headers.Authorization === 'Bearer {env:TOKEN}' &&
+    !('local_probe' in timedOverlay.mcp.servers) &&
+    timedWritten.mcp.servers.local_probe.type === 'local' &&
+    zeroTimeout instanceof Error &&
+    /tool_timeout_sec/.test(zeroTimeout.message) &&
+    mcpErrors({ servers: { docs: { ...nestedRemote, timeout: { execution: 0 } } } }) !== '' &&
+    mcpErrors({ docs: nestedRemote }) !== '' &&
+    formats.v2.kind === 'v2' &&
+    formats.v1.kind === 'v1' &&
+    formats.flatNested.kind === 'unsupported' &&
+    formats.zero.kind === 'unsupported' &&
+    formats.mixed.kind === 'undefined' &&
+    formats.otherVersion.kind === 'undefined',
+  JSON.stringify({
+    schemaHash,
+    file: mcpErrors(timedWritten.mcp),
+    overlay: mcpErrors(timedOverlay.mcp),
+    zero: zeroTimeout?.message,
+    formats,
+  }),
+);
+
+let fractionalMs = null;
+let fractionalError = null;
+try {
+  const fractional = planFor({
+    mcp: { servers: { remote_probe: { url: 'https://example.invalid/mcp', tool_timeout_sec: 1.001 } } },
+  });
+  const fractionalWritten = JSON.parse(fractional.files.find((file) => file.path === fractional.mcpConfigPath).text);
+  fractionalMs = fractionalWritten.mcp.servers.remote_probe.timeout?.execution ?? null;
+} catch (error) {
+  fractionalError = error;
+}
+check(
+  ': 1.001 seconds round-trip to 1001 milliseconds',
+  fractionalError === null && fractionalMs === 1001 && fractionalMs / 1000 === 1.001,
+  fractionalError instanceof Error ? fractionalError.message : String(fractionalMs),
+);
+let drifted = null;
+try {
+  planFor({ mcp: { servers: { slow: { url: 'https://example.invalid/mcp', tool_timeout_sec: 1.0004 } } } });
+} catch (error) {
+  drifted = error;
+}
+check(
+  ': a fractional timeout that does not round-trip is refused',
+  drifted instanceof Error && /tool_timeout_sec/.test(drifted.message),
+  drifted?.message ?? 'no refusal',
+);
+const negativeTimeout = opencodeMcpCompatibility({
+  mcp: { docs: { type: 'remote', url: 'https://docs.example/mcp', timeout: -1 } },
+});
+const negativePort = opencodeMcpCompatibility({
+  mcp: { docs: { type: 'remote', url: 'https://docs.example/mcp', oauth: { callbackPort: -1 } } },
+});
+check(
+  ': a negative flat V1 timeout is diagnosed',
+  negativeTimeout.kind === 'unsupported' && negativeTimeout.diagnosis.includes('flat V1 timeout is negative'),
+  JSON.stringify(negativeTimeout),
+);
+check(
+  ': a negative flat V1 oauth.callbackPort is diagnosed',
+  negativePort.kind === 'unsupported' && negativePort.diagnosis.includes('flat V1 oauth.callbackPort is negative'),
+  JSON.stringify(negativePort),
+);
+const camelOauth = {
+  type: 'remote',
+  url: 'https://docs.example/mcp',
+  oauth: { callbackPort: 19876 },
+};
+const camel = opencodeMcpCompatibility({ mcp: { servers: { docs: camelOauth } } });
+const encodedOauth = opencodeMcpCompatibility({
+  mcp: { servers: { docs: { type: 'remote', url: 'https://docs.example/mcp', oauth: { callback_port: 19876 } } } },
+});
+check(
+  ': V2 oauth.callbackPort is not the proven callback_port field',
+  camel.kind === 'unsupported' &&
+    camel.diagnosis.includes('oauth.callbackPort is not in the proven') &&
+    encodedOauth.kind === 'v2' &&
+    mcpErrors({ servers: { docs: camelOauth } }) !== '' &&
+    mcpErrors({
+      servers: { docs: { type: 'remote', url: 'https://docs.example/mcp', oauth: { callback_port: 19876 } } },
+    }) === '',
+  JSON.stringify({ camel, encodedOauth, schema: mcpErrors({ servers: { docs: camelOauth } }) }),
+);
+const versionDir = path.join(SB, 'version-bins');
+const versionBody = (line) =>
+  `if (process.argv[2] === '--version') console.log(${JSON.stringify(line)});\nelse process.exitCode = 1;\n`;
+stubCommand(versionDir, 'version-opencode', versionBody('opencode v2.3.2'));
+stubCommand(versionDir, 'proven-opencode', versionBody('opencode v2.0.20'));
+stubCommand(versionDir, 'unread-opencode', versionBody('opencode build'));
+stubCommand(versionDir, 'prerelease-opencode', versionBody('opencode v2.0.20-rc.1'));
+const versionBin = path.join(versionDir, 'version-opencode');
+const provenBin = path.join(versionDir, 'proven-opencode');
+const unreadBin = path.join(versionDir, 'unread-opencode');
+const prereleaseBin = path.join(versionDir, 'prerelease-opencode');
+const v2Doc = { mcp: { servers: { docs: { type: 'remote', url: 'https://docs.example/mcp', oauth: false } } } };
+const warnings = [];
+const originalWarn = console.warn;
+console.warn = (...args) => warnings.push(args.map(String).join(' '));
+let foreignLaunch;
+let provenLaunch;
+let unreadLaunch;
+try {
+  foreignLaunch = diagnoseSelectedOpenCode(versionBin, v2Doc, process.env);
+  provenLaunch = diagnoseSelectedOpenCode(provenBin, v2Doc, process.env);
+  unreadLaunch = diagnoseSelectedOpenCode(unreadBin, v2Doc, process.env);
+} finally {
+  console.warn = originalWarn;
+}
+check(
+  ': the selected binary version is diagnosed before launch',
+  foreignLaunch.kind === 'undefined' &&
+    foreignLaunch.diagnosis.includes('2.3.2') &&
+    warnings.some((line) => line.includes('2.3.2')) &&
+    provenLaunch.kind === 'v2' &&
+    warnings.length === 2 &&
+    !warnings.some((line) => line.includes('undefined for 2.0.20')) &&
+    unreadLaunch.kind === 'undefined' &&
+    unreadLaunch.diagnosis.includes('unknown'),
+  JSON.stringify({ foreignLaunch, provenLaunch, unreadLaunch, warnings }),
+);
+const prereleaseLaunch = diagnoseSelectedOpenCode(prereleaseBin, v2Doc, process.env);
+check(
+  ': a prerelease token is not the proven OpenCode release',
+  openCodeVersionLabel('opencode v2.0.20-rc.1\n') === '2.0.20-rc.1' &&
+    openCodeVersionLabel('opencode v2.0.20\n') === '2.0.20' &&
+    prereleaseLaunch.kind === 'undefined' &&
+    prereleaseLaunch.diagnosis.includes('2.0.20-rc.1'),
+  JSON.stringify(prereleaseLaunch),
+);
+const launchDir = path.join(SB, 'launch-cwd');
+const decoyDir = path.join(SB, 'decoy-cwd');
+stubCommand(path.join(launchDir, 'bin'), 'opencode', versionBody('opencode v2.0.20'));
+stubCommand(path.join(decoyDir, 'bin'), 'opencode', versionBody('opencode v9.9.9'));
+const previousCwd = process.cwd();
+const winLaunch = path.join(SB, 'win-launch');
+const winDecoy = path.join(SB, 'win-decoy');
+stubCommand(path.join(winLaunch, 'bin'), 'opencode', versionBody('opencode v2.0.20'), { platform: 'win32' });
+stubCommand(path.join(winDecoy, 'bin'), 'opencode', versionBody('opencode v9.9.9'), { platform: 'win32' });
+process.chdir(decoyDir);
+let holder = null;
+let sameFileLaunch;
+let winHolder = null;
+try {
+  const relativePath = { ...process.env, PATH: 'bin', Path: 'bin' };
+  holder = openCodeLaunchExecutable('opencode', relativePath, launchDir);
+  sameFileLaunch = diagnoseSelectedOpenCode(holder, v2Doc, process.env, launchDir);
+  process.chdir(winDecoy);
+  winHolder = openCodeLaunchExecutable('opencode', relativePath, winLaunch, 'win32');
+} finally {
+  process.chdir(previousCwd);
+}
+const fixtureExecutable = (dir, name, platform = process.platform) => {
+  const file = path.join(dir, 'bin', platform === 'win32' ? `${name}.cmd` : name);
+  return existsSync(file) ? realpathSync(file) : file;
+};
+const launchFile = fixtureExecutable(launchDir, 'opencode');
+const winLaunchFile = fixtureExecutable(winLaunch, 'opencode', 'win32');
+const winDecoyFile = fixtureExecutable(winDecoy, 'opencode', 'win32');
+const winPlan = planRun(winLaunchFile, ['--version'], { platform: 'win32' });
+check(
+  ': version is read from the resolved binary in the launch directory',
+  holder === launchFile && sameFileLaunch.kind === 'v2',
+  JSON.stringify({ holder, launchFile, sameFileLaunch }),
+);
+check(
+  ': the Windows holder path is the launch directory executable',
+  winHolder === winLaunchFile &&
+    winHolder !== winDecoyFile &&
+    winPlan.ok === true &&
+    winPlan.verbatim === true &&
+    /(^|[\\/])cmd\.exe$/i.test(winPlan.file) &&
+    winPlan.args.join(' ').includes(path.basename(winLaunchFile)),
+  JSON.stringify({ winHolder, winLaunchFile, winDecoyFile, winPlan }),
+);
+const stringDisabled = opencodeMcpCompatibility({
+  mcp: { servers: { docs: { type: 'remote', url: 'https://docs.example/mcp', disabled: 'false' } } },
+});
+const zeroPort = opencodeMcpCompatibility({
+  mcp: { docs: { type: 'remote', url: 'https://docs.example/mcp', oauth: { callbackPort: 0 } } },
+});
+const protocolList = opencodeMcpCompatibility({
+  mcp: { servers: { docs: { type: 'remote', url: 'https://docs.example/mcp', protocol: ['auto'] } } },
+});
+const oauthTrue = opencodeMcpCompatibility({
+  mcp: { docs: { type: 'remote', url: 'https://docs.example/mcp', oauth: true } },
+});
+const encodedOauthTrue = opencodeMcpCompatibility({
+  mcp: { servers: { docs: { type: 'remote', url: 'https://docs.example/mcp', oauth: true } } },
+});
+const flatCommand = opencodeMcpCompatibility({ mcp: { docs: { type: 'local', command: [42] } } });
+const flatCwd = opencodeMcpCompatibility({ mcp: { docs: { type: 'local', command: ['node'], cwd: 1 } } });
+check(
+  ': a string disabled value is not the proven boolean',
+  stringDisabled.kind === 'unsupported' &&
+    stringDisabled.diagnosis.includes('disabled must be a boolean') &&
+    mcpErrors({ servers: { docs: { type: 'remote', url: 'https://docs.example/mcp', disabled: 'false' } } }) !== '',
+  JSON.stringify(stringDisabled),
+);
+check(
+  ': a flat V1 oauth.callbackPort of 0 is not a port',
+  zeroPort.kind === 'unsupported' &&
+    zeroPort.diagnosis.includes('oauth.callbackPort is not an integer port from 1 to 65535') &&
+    mcpErrors({ docs: { type: 'remote', url: 'https://docs.example/mcp', oauth: { callbackPort: 0 } } }) !== '',
+  JSON.stringify(zeroPort),
+);
+check(
+  ': a protocol array is not the proven protocol string',
+  protocolList.kind === 'unsupported' &&
+    protocolList.diagnosis.includes('protocol is not a proven') &&
+    mcpErrors({ servers: { docs: { type: 'remote', url: 'https://docs.example/mcp', protocol: ['auto'] } } }) !== '',
+  JSON.stringify(protocolList),
+);
+check(
+  ': oauth true is neither false nor an oauth object',
+  oauthTrue.kind === 'unsupported' &&
+    oauthTrue.diagnosis.includes('oauth is neither false nor an oauth object') &&
+    encodedOauthTrue.kind === 'unsupported' &&
+    encodedOauthTrue.diagnosis.includes('oauth is neither false nor an oauth object') &&
+    mcpErrors({ docs: { type: 'remote', url: 'https://docs.example/mcp', oauth: true } }) !== '',
+  JSON.stringify({ oauthTrue, encodedOauthTrue }),
+);
+check(
+  ': a flat V1 local command of non-strings is not a string array',
+  flatCommand.kind === 'unsupported' &&
+    flatCommand.diagnosis.includes('flat V1 local command is not a string array') &&
+    flatCwd.kind === 'unsupported' &&
+    flatCwd.diagnosis.includes('cwd must be a string') &&
+    mcpErrors({ docs: { type: 'local', command: [42] } }) !== '',
+  JSON.stringify({ flatCommand, flatCwd }),
 );
 
 const mcpNames = ['promptobus', 'root_promptobus'];
@@ -337,9 +650,9 @@ const boundPlan = planFor({ home: 'h', task: 't', address: 'worker:x' });
 const boundCfg = JSON.parse(boundPlan.files.find((f) => f.path === path.join(SB, 'opencode.json')).text);
 check(
   ': a bound lift points its bus entry and env at the session record',
-  boundCfg.mcp.promptobus?.environment?.[SESSION_RECORD_VAR] !== undefined &&
-    boundPlan.env[SESSION_RECORD_VAR] === boundCfg.mcp.promptobus.environment[SESSION_RECORD_VAR],
-  JSON.stringify(boundCfg.mcp.promptobus?.environment),
+  boundCfg.mcp.servers?.promptobus?.environment?.[SESSION_RECORD_VAR] !== undefined &&
+    boundPlan.env[SESSION_RECORD_VAR] === boundCfg.mcp.servers.promptobus.environment[SESSION_RECORD_VAR],
+  JSON.stringify(boundCfg.mcp.servers?.promptobus?.environment),
 );
 
 const slotPlan = planFor({ home: 'h', task: 't', address: 'orchestrator' });
@@ -609,8 +922,28 @@ const driversDoc = readFileSync(path.join(here, '..', 'docs', 'reference', '05-d
 check(
   ': the drivers reference names OpenCode version telemetry and actual capability boundary',
   driversDoc.includes('`OPENCODE` — opencode harness driver') &&
-    driversDoc.includes('Version labels are telemetry; actual command, auth and holder failures still refuse.'),
+    driversDoc.includes('Version labels are telemetry; actual command, auth and holder failures still refuse.') &&
+    driversDoc.includes('Proven OpenCode 2.0.20 reads MCP servers from `mcp.servers`') &&
+    driversDoc.includes('A flat `mcp` map is the old V1 shape') &&
+    driversDoc.includes('has undefined compatibility') &&
+    driversDoc.includes('passes that absolute path to `--version` and to the holder') &&
+    driversDoc.includes('The owned serve image is the canonical target file') &&
+    driversDoc.includes('`protocol` must be one of the strings `legacy`, `auto`') &&
+    driversDoc.includes('`true` is neither') &&
+    driversDoc.includes('A flat V1 local `command` is an array of strings, so `[42]` is not that command.') &&
+    driversDoc.includes('`2.0.20-rc.1` is not proven `2.0.20`') &&
+    driversDoc.includes('A string `disabled` value is not the boolean') &&
+    driversDoc.includes('`oauth.callbackPort` of `0` is not a port') &&
+    driversDoc.includes('`1.001` becomes `1001`') &&
+    driversDoc.includes('`callbackPort` is not that field'),
   '05-drivers.md lacks the OPENCODE section',
+);
+check(
+  ': source-identical verification of published OpenCode 2.0.20 is not run',
+  driversDoc.includes('under a private XDG') &&
+    driversDoc.includes('Source-identical verification against Git commit `84c9be93` is not run') &&
+    driversDoc.includes('carries no `gitHead`'),
+  '05-drivers.md lacks the source-identical boundary',
 );
 check(
   ': the drivers reference states the measured wake boundary — no hook channel in serve holders',
