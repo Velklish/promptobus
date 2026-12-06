@@ -2184,7 +2184,12 @@ only that final command confirms the physical service process exit.
 `promptobus-root` is the package's POSIX handoff wrapper for `service exec-plan`.
 It takes the same flags and command separator, sources the private plan and
 replaces itself with the native command. An approved profile, a matching runtime
-and the native headers-helper/ordered-hook path are still required. See
+and the native headers-helper/ordered-hook path are still required. When the
+Host enables `strictLaunchPolicy`, `service exec-plan` binds the Host owner
+root, physical `cwd`, and approved profile before `resolveHarnesses` and final
+`authorizeLaunch` (before `ensureWorkspaceService`, dead-launch cleanup, grant
+registration, or plan output); already-running `headers` and `SessionStart`
+callbacks keep checking their saved process binding. See
 [BB Codex root profiles](02-host.md#bb-codex-root-profiles) for the consumer's
 configuration responsibilities, and [standalone root profiles](02-host.md#standalone-root-profiles)
 for explicit process-owned native routes and recovery boundaries. The private
