@@ -1,5 +1,6 @@
 import { previewLaunch, type LaunchPreparationRequired } from './launch-preview.js';
 import { finalizeManagedServiceLaunch, revokeFailedManagedLaunch } from './service-launch.js';
+import { launchDirectManagedDriver } from './live-reservation.js';
 import { renderOrchestratorInstructions } from './prompts/roles.js';
 import { mkdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
@@ -236,6 +237,8 @@ async function planLeadImpl(host: PromptobusHost, opts: LeadOptions): Promise<Le
       cwd: root,
       driver,
       role: ORCHESTRATOR,
+      catalogRole: ORCHESTRATOR,
+      allowedHarnesses: ['codex'],
       task: taskObj,
       mode: resumed ? 'resume' : 'new',
       participant: resumed ? ORCHESTRATOR : undefined,
@@ -469,8 +472,10 @@ async function startLead(
       })
     ).env;
     if (strictWrite) reconcileStrictWriteContext(plan.launch.files, strictWrite);
-    spawned = await plan.driver
-      .spawn(plan.launch, {
+    spawned = await launchDirectManagedDriver(
+      plan.driver,
+      plan.launch,
+      {
         tool: tool as LibToolBin & { bin: string },
         host: plan.host,
         home: plan.home,
@@ -559,8 +564,9 @@ async function startLead(
           mkdirSync(inboxDir(plan.home, plan.task, ORCHESTRATOR), { recursive: true });
           mkdirSync(filesDir(plan.home, plan.task), { recursive: true });
         },
-      })
-      .catch((error) => revokeFailedManagedLaunch(plan.launch, error));
+      },
+      plan.strictLaunch,
+    ).catch((error) => revokeFailedManagedLaunch(plan.launch, error));
   } catch (error) {
     return revokeFailedManagedLaunch(plan.launch, error, clearResumeLauncher);
   }

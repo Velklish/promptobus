@@ -1606,6 +1606,7 @@ async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<Rev
         cwd: pre.repoDir,
         driver: chosenDriver,
         role: REVIEWER,
+        catalogRole: REVIEWER,
         task: taskObj,
         mode: !preParticipant ? 'new' : rebind ? 'replace' : 'resume',
         participant: preParticipant ? pre.address : undefined,
@@ -1984,30 +1985,35 @@ async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<Rev
   }
 
   // Start and the "session lifted" check — a helper shared with the worker inside the driver.
-  const { output, session, seen } = await reservedSpawn(plan.driver, plan.launch, {
-    tool: tool as LibToolBin & { bin: string },
-    // Address, task and bus home go to the driver TOGETHER with the plan: a harness whose wake
-    // channel the mechanism drives has to hand contact points to its own machinery.
-    home: plan.home,
-    // The workspace interface travels with them: a lift refused on a limit spent between the
-    // preflight and this launch is marked in the availability cache, whose file the host names.
-    host: plan.host,
-    task: plan.taskId,
-    address: plan.address,
-    cwd: plan.repoDir,
-    env: plan.env,
-    ref: plan.name,
-    role: REVIEWER,
-    launchFailNote: launchFailureNote(plan),
-    // Re-lift route of the reviewer is its own: `promptobus review` starts it, it has no worktree.
-    deadNote: deadSessionNote(plan),
-    unboundNote: unboundSessionNote(plan),
-    // The `pending` mark is cleared only by a successful lift: otherwise a repeat would take the
-    // record for a live reviewer and send a re-review into an empty mailbox.
-    persist: (id, state, sessionId) =>
-      persistReviewerSession(plan.home, plan.taskId, record, id, state === 'dead', sessionId),
-    awaitOptions: opts.awaitOptions,
-  }).catch((error) =>
+  const { output, session, seen } = await reservedSpawn(
+    plan.driver,
+    plan.launch,
+    {
+      tool: tool as LibToolBin & { bin: string },
+      // Address, task and bus home go to the driver TOGETHER with the plan: a harness whose wake
+      // channel the mechanism drives has to hand contact points to its own machinery.
+      home: plan.home,
+      // The workspace interface travels with them: a lift refused on a limit spent between the
+      // preflight and this launch is marked in the availability cache, whose file the host names.
+      host: plan.host,
+      task: plan.taskId,
+      address: plan.address,
+      cwd: plan.repoDir,
+      env: plan.env,
+      ref: plan.name,
+      role: REVIEWER,
+      launchFailNote: launchFailureNote(plan),
+      // Re-lift route of the reviewer is its own: `promptobus review` starts it, it has no worktree.
+      deadNote: deadSessionNote(plan),
+      unboundNote: unboundSessionNote(plan),
+      // The `pending` mark is cleared only by a successful lift: otherwise a repeat would take the
+      // record for a live reviewer and send a re-review into an empty mailbox.
+      persist: (id, state, sessionId) =>
+        persistReviewerSession(plan.home, plan.taskId, record, id, state === 'dead', sessionId),
+      awaitOptions: opts.awaitOptions,
+    },
+    { strictLaunch: plan.strictLaunch },
+  ).catch((error) =>
     revokeFailedManagedLaunch(plan.launch, error, () => {
       if (error instanceof LiveAdmissionError && reserved)
         releaseNativeReservation(plan.home, plan.taskId, reserved.record);

@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { createStandaloneHost } from '../dist/host-index.js';
+import { createStandaloneHost, STRICT_LAUNCH_POLICY_VERSION } from '../dist/host-index.js';
 import { claudeDriver } from '../lib/driver-claude.js';
 import { codexDriver } from '../lib/driver-codex.js';
 import { cursorDriver } from '../lib/driver-cursor.js';
@@ -23,8 +23,9 @@ import { lead } from '../lib/lead.js';
 import { review } from '../lib/review.js';
 import { report } from '../lib/report.js';
 import { spawn } from '../lib/spawn.js';
-import { bus, participantOf, participantRecord, readTask, sendMessage } from '../lib/store.js';
-import { readPrivate } from '../lib/service-state.js';
+import { bus, participantOf, participantRecord, readTask, sendMessage, writeJsonAtomic } from '../lib/store.js';
+import { readPrivate, servicePaths } from '../lib/service-state.js';
+import { registerServiceClient } from '../lib/service-client.js';
 import { abortTaskWarden, stopWorkspaceService, workspaceServiceStatus } from '../lib/service-client.js';
 import { installHarness, planParticipant, readTrace } from './harness-codex.mjs';
 import { installHarness as installCursorHarness, planParticipant as planCursorParticipant } from './harness-cursor.mjs';
@@ -848,7 +849,6 @@ try {
 
   // Strict launch policy check across all six roles (worker, teamlead, reviewer, approver, reporter, lead).
   {
-    const { STRICT_LAUNCH_POLICY_VERSION } = await import('../dist/host-index.js');
     const strictTrace = [];
     let strictHarnesses = [];
     let strictDecision = { status: 'allowed' };
@@ -1314,6 +1314,20 @@ try {
         });
         const pb203CurBrief = path.join(pb203CurWs, 'pb203-cur-brief.md');
         writeFileSync(pb203CurBrief, '# PB203 cursor brief\n');
+        const stopCursorService = async () => {
+          await abortTaskWarden(pb203CurBase, pb203CurTask, pb203CurOptions);
+          for (let attempt = 0; attempt < 20; attempt += 1) {
+            const pbSvc = await workspaceServiceStatus(pb203CurBase, pb203CurOptions);
+            if (!pbSvc.running) break;
+            try {
+              await stopWorkspaceService(pb203CurBase, pb203CurOptions);
+              break;
+            } catch (error) {
+              if (!/activeWork|pendingObservations/.test(error?.message ?? '') || attempt === 19) throw error;
+              await new Promise((resolve) => setTimeout(resolve, 100));
+            }
+          }
+        };
         try {
           const spawnsCodexBefore = launches.length;
           const spawnsCursorBefore = cursorLaunches.length;
@@ -1494,11 +1508,495 @@ try {
           }
         } finally {
           cursorDriver.spawn = originalCursorSpawn;
-          await abortTaskWarden(pb203CurBase, pb203CurTask, pb203CurOptions);
-          const pbSvc = await workspaceServiceStatus(pb203CurBase, pb203CurOptions);
-          if (pbSvc.running) await stopWorkspaceService(pb203CurBase, pb203CurOptions);
+          await stopCursorService();
           cursorHarness.restore();
           resetCliCaches();
+        }
+      }
+
+      // PB-204: final admission & grant issuance across reservedSpawn, direct driver.spawn, pending 403 separation, refusals after preparation/preliminary registration, and retry.
+      {
+        const { ws: pb204Ws, repoAbs: pb204Repo } = buildWorkspace(scratch, {
+          repo: 'pb204-live',
+          tools: ['codex'],
+        });
+        const pb204Home = path.join(pb204Ws, '.promptobus');
+        const pb204Skill = path.join(scratch, 'pb204-skill');
+        mkdirSync(pb204Skill, { recursive: true });
+        writeFileSync(path.join(pb204Skill, 'SKILL.md'), '# PB204 SKILL\n');
+        writeFileSync(path.join(pb204Repo, 'AGENTS.md'), 'Repo rules for pb204.\n');
+        writeFileSync(path.join(pb204Repo, 'src.txt'), 'pb204 base\n');
+        const pb204Git = (...args) => {
+          const r = spawnSync('git', ['-C', pb204Repo, '-c', 'user.name=test', '-c', 'user.email=test@test', ...args], {
+            encoding: 'utf8',
+          });
+          if (r.status !== 0) throw new Error(r.stderr || r.stdout);
+          return r.stdout.trim();
+        };
+        pb204Git('add', 'src.txt', 'AGENTS.md');
+        pb204Git('commit', '-m', 'pb204 commit');
+        writeFileSync(path.join(pb204Repo, 'src.txt'), 'pb204 review diff\n');
+
+        const pb204Base = createStandaloneHost({ cwd: pb204Ws, extraEnv });
+        const pb204Options = { env: { ...process.env, ...extraEnv }, cwd: pb204Ws };
+        const pb204Paths = servicePaths(pb204Base, pb204Options.env);
+        const pb204Trace = [];
+        let pb204Harnesses = ['codex'];
+        let pb204FinalMode = 'allow';
+        let pb204OnPrepare = null;
+        let pb204PendingProbe = null;
+        let pb204PendingCheckNeeded = false;
+
+        const readClientFiles = () =>
+          existsSync(pb204Paths.clients)
+            ? readdirSync(pb204Paths.clients).filter((name) => name.endsWith('.json'))
+            : [];
+
+        const probePendingToolsCall = async () => {
+          const files = readClientFiles();
+          if (files.length === 0) return { error: 'no client credential found' };
+          const grant = readPrivate(path.join(pb204Paths.clients, files.at(-1)));
+          const discovery = readPrivate(pb204Paths.discovery);
+          const url = `${discovery.url}mcp/bus`;
+          const callMcp = async (method, params, sessionHeader = null, id = 1) => {
+            const res = await fetch(url, {
+              method: 'POST',
+              signal: AbortSignal.timeout(5000),
+              headers: {
+                authorization: `Bearer ${grant.token}`,
+                accept: 'application/json, text/event-stream',
+                'content-type': 'application/json',
+                ...(sessionHeader ? { 'mcp-session-id': sessionHeader, 'mcp-protocol-version': '2025-06-18' } : {}),
+              },
+              body: JSON.stringify({ jsonrpc: '2.0', ...(id === null ? {} : { id }), method, params }),
+            });
+            return {
+              status: res.status,
+              session: res.headers.get('mcp-session-id'),
+              text: await res.text(),
+            };
+          };
+          const init = await callMcp('initialize', {
+            protocolVersion: '2025-06-18',
+            capabilities: {},
+            clientInfo: { name: 'pb204-pending-probe', version: '1' },
+          });
+          await callMcp('notifications/initialized', {}, init.session, null);
+          const denied = await callMcp('tools/call', { name: 'promptobus_task', arguments: {} }, init.session, 2);
+          if (init.session) {
+            await fetch(url, {
+              method: 'DELETE',
+              signal: AbortSignal.timeout(5000),
+              headers: {
+                authorization: `Bearer ${grant.token}`,
+                'mcp-session-id': init.session,
+                'mcp-protocol-version': '2025-06-18',
+              },
+            });
+          }
+          return {
+            status: denied.status,
+            text: denied.text,
+            bindingState: grant.nativeBinding?.state,
+            lifetimeKind: grant.lifetime?.kind,
+          };
+        };
+
+        const pb204Host = Object.create(pb204Base);
+        pb204Host.selectParticipantContext = ({ task }) => ({
+          rules: [
+            { path: path.join(pb204Ws, 'AGENTS.md'), reason: 'Workspace rule' },
+            { path: path.join(pb204Repo, 'AGENTS.md'), reason: 'Repository rule' },
+          ],
+          skills: (task.context?.skills ?? []).map((entry) => ({ ...entry, root: pb204Skill })),
+          resources: [],
+        });
+        pb204Host.strictLaunchPolicy = {
+          version: STRICT_LAUNCH_POLICY_VERSION,
+          resolveHarnesses: async (input) => {
+            pb204Trace.push({ op: 'resolveHarnesses', ...input });
+            return {
+              status: 'ready',
+              harnesses: pb204Harnesses,
+              source: 'declared',
+              sourcePath: path.join(pb204Ws, 'promptobus.json'),
+              revision: 'pb204-rev-1',
+            };
+          },
+          authorizeLaunch: async (input) => {
+            pb204Trace.push({ op: 'authorizeLaunch', input });
+            if (input.phase === 'final') {
+              if (pb204PendingCheckNeeded) {
+                pb204PendingCheckNeeded = false;
+                pb204PendingProbe = await probePendingToolsCall();
+              }
+              if (pb204FinalMode === 'refuse') {
+                return { status: 'refused', code: 'harness-disabled', detail: 'codex disabled at final admission' };
+              }
+            }
+            return { status: 'allowed' };
+          },
+          prepareLaunch: async ({ target, attempt }) => {
+            pb204Trace.push({ op: 'prepareLaunch', target, attempt });
+            const prepared = {
+              status: 'prepared',
+              checkout: target.cwd,
+              attemptId: attempt.attemptId,
+              selectionRevision: attempt.selectionRevision,
+              contextRevision: 'pb204-ctx-1',
+              receiptId: 'pb204-rcpt-1',
+              managedPaths: [],
+            };
+            if (pb204OnPrepare) await pb204OnPrepare(prepared);
+            return prepared;
+          },
+        };
+
+        const pb204Task = 'pb204-live-t20261101-000021';
+        bus(pb204Home, { cli: pb204Base.version }).createTask({
+          id: pb204Task,
+          title: 'pb204 final admission',
+          owner: participantRecord('orchestrator', { owner: 'fixture-root-owner' }),
+        });
+        const pb204Brief = path.join(pb204Ws, 'pb204-brief.md');
+        writeFileSync(pb204Brief, '# PB204 brief\n');
+        const pb204Sel = {
+          contextPurpose: 'technical',
+          contextDeclaration: { skills: [{ name: 'selected-procedure', reason: 'PB204 test' }], resources: [] },
+        };
+
+        let pb204Worker, pb204Approver, pb204Lead;
+        let pb204Spawns = 0;
+        const pb204OrigSpawn = codexDriver.spawn;
+        codexDriver.spawn = async (...args) => {
+          pb204Spawns += 1;
+          return pb204OrigSpawn(...args);
+        };
+        try {
+          // 1. Happy path with Codex enabled: worker (reservedSpawn) verifies pending 403 before grant completion, one final authorizeLaunch, one spawn, and realized grant.
+          pb204Trace.length = 0;
+          pb204PendingCheckNeeded = true;
+          pb204PendingProbe = null;
+          const spawnsBeforeOk = pb204Spawns;
+          planParticipant(harness.home, 'worker:pb204-ok', {
+            turns: [{ do: [{ tool: 'promptobus_task', args: { task: pb204Task } }] }],
+          });
+          pb204Worker = await spawn(pb204Host, {
+            repo: 'pb204-live',
+            brief: pb204Brief,
+            task: pb204Task,
+            worker: 'pb204-ok',
+            harness: 'codex',
+            ...pb204Sel,
+          });
+          const preAuth = pb204Trace.find((e) => e.op === 'authorizeLaunch' && e.input.phase === 'preflight');
+          const prepCall = pb204Trace.find((e) => e.op === 'prepareLaunch');
+          const finalCalls = pb204Trace.filter((e) => e.op === 'authorizeLaunch' && e.input.phase === 'final');
+          const finalGrant = readPrivate(pb204Worker.launch.service.credentialFile);
+          check(
+            'PB-204 enabled Codex worker calls authorizeLaunch(final) once after pending 403 and completes one spawn',
+            pb204PendingProbe?.status === 403 &&
+              pb204PendingProbe.bindingState === 'pending' &&
+              pb204PendingProbe.lifetimeKind === 'reservation' &&
+              finalCalls.length === 1 &&
+              finalCalls[0].input.attempt.attemptId === preAuth.input.attempt.attemptId &&
+              finalCalls[0].input.attempt.selectionRevision === preAuth.input.attempt.selectionRevision &&
+              finalCalls[0].input.target.cwd === prepCall.target.cwd &&
+              finalCalls[0].input.preparation.receiptId === 'pb204-rcpt-1' &&
+              pb204Spawns === spawnsBeforeOk + 1 &&
+              finalGrant?.nativeBinding?.state === 'bound' &&
+              finalGrant?.lifetime?.kind === 'managed',
+            JSON.stringify({ pb204PendingProbe, finalCalls, pb204Spawns, spawnsBeforeOk, finalGrant }),
+          );
+
+          // Stop worker before reviewer/approver checks and test pending managed 403 on live service.
+          await codexDriver.stop(pb204Worker.name);
+          await pb204Worker.launch.service.revoke();
+          pb204Worker = null;
+
+          // Pending managed grant (post-bindServiceClient, pre-realize) also returns 403 for tools/call.
+          const pendingManagedTask = 'pb204-pending-managed-t20261101-000022';
+          bus(pb204Home, { cli: pb204Base.version }).createTask({
+            id: pendingManagedTask,
+            title: 'pb204 pending managed 403',
+            owner: participantRecord('orchestrator', { owner: 'fixture-root-owner' }),
+          });
+          const pendingRecord = path.join(pb204Ws, 'pending-managed-record.json');
+          writeJsonAtomic(
+            pendingRecord,
+            {
+              home: pb204Home,
+              task: pendingManagedTask,
+              address: 'worker:pending-managed',
+              ref: 'pending-managed-ref',
+              launchId: 'pending-managed-launch',
+            },
+            { mode: 0o600 },
+          );
+          bus(pb204Home, { cli: pb204Base.version }).assignParticipant(
+            pendingManagedTask,
+            participantRecord('worker:pending-managed', {
+              harness: 'codex',
+              mode: 'managed',
+              sessionRef: 'pending-managed-ref',
+              sessionRecord: pendingRecord,
+              nativeLaunchId: 'pending-managed-launch',
+            }),
+          );
+          const pendingManagedCred = await registerServiceClient(
+            pb204Host,
+            {
+              cwd: pb204Ws,
+              env: {
+                ...pb204Options.env,
+                PROMPTOBUS_HOME: pb204Home,
+                PROMPTOBUS_TASK: pendingManagedTask,
+                PROMPTOBUS_ROLE: 'worker:pending-managed',
+              },
+              pollEnv: pb204Options.env,
+              nativeBinding: { kind: 'codex', state: 'pending' },
+              lifetime: {
+                kind: 'managed',
+                task: pendingManagedTask,
+                address: 'worker:pending-managed',
+                ref: 'pending-managed-ref',
+                launchId: 'pending-managed-launch',
+                record: pendingRecord,
+              },
+            },
+            pb204Options,
+          );
+          const managedPendingProbe = await probePendingToolsCall();
+          check(
+            'PB-204 pending managed grant returns 403 for tools/call before native session realization',
+            managedPendingProbe.status === 403 &&
+              managedPendingProbe.bindingState === 'pending' &&
+              managedPendingProbe.lifetimeKind === 'managed',
+            JSON.stringify(managedPendingProbe),
+          );
+          await (
+            await import('../lib/service-client.js')
+          ).revokeServiceClient(pb204Host, pendingManagedCred.clientId, pb204Options);
+
+          // Direct driver.spawn happy path: approver + lead.
+          bus(pb204Home, { cli: pb204Base.version }).assignParticipant(
+            pb204Task,
+            participantRecord('worker:pb204-live', {
+              harness: 'codex',
+              repoAbs: pb204Repo,
+              worktree: pb204Repo,
+              started: new Date().toISOString(),
+            }),
+          );
+          sendMessage(pb204Home, pb204Task, {
+            from: 'worker:pb204-live',
+            to: 'orchestrator',
+            type: 'result',
+            body: 'seed worker done',
+          });
+          bus(pb204Home, { cli: pb204Base.version }).assignParticipant(
+            pb204Task,
+            participantRecord('reviewer:pb204-live', {
+              harness: 'codex',
+              repoAbs: pb204Repo,
+              reviewAssignedAt: new Date().toISOString(),
+            }),
+          );
+          sendMessage(pb204Home, pb204Task, {
+            from: 'reviewer:pb204-live',
+            to: 'orchestrator',
+            type: 'result',
+            body: 'seed review done',
+          });
+
+          pb204Trace.length = 0;
+          const spawnsBeforeApprover = pb204Spawns;
+          planParticipant(harness.home, 'approver:pb204-live', {
+            turns: [{ do: [{ tool: 'promptobus_task', args: { task: pb204Task } }] }],
+          });
+          pb204Approver = await approverLift(pb204Host, {
+            target: pb204Repo,
+            task: pb204Task,
+            harness: 'codex',
+            ...pb204Sel,
+          });
+          const appFinal = pb204Trace.filter((e) => e.op === 'authorizeLaunch' && e.input.phase === 'final');
+          check(
+            'PB-204 direct driver.spawn approver passes final admission once and starts once',
+            appFinal.length === 1 &&
+              appFinal[0].input.target.role === 'approver' &&
+              appFinal[0].input.target.cwd === pb204Approver.worktreePath &&
+              pb204Spawns === spawnsBeforeApprover + 1,
+          );
+          await codexDriver.stop(pb204Approver.name);
+          await pb204Approver.launch.service.revoke();
+          pb204Approver = null;
+
+          // 2. Disable Codex AFTER preparation across all 6 role entry points -> 0 spawns, 0 grants.
+          pb204OnPrepare = () => {
+            pb204FinalMode = 'refuse';
+            pb204Harnesses = [];
+          };
+          const spawnsBeforeAfterPrep = pb204Spawns;
+          const pb204ReviewTask = 'pb204-rev-prep-t20261101-000023';
+          bus(pb204Home, { cli: pb204Base.version }).createTask({
+            id: pb204ReviewTask,
+            title: 'pb204 reviewer after-prep refusal',
+            owner: participantRecord('orchestrator', { owner: 'fixture-root-owner' }),
+          });
+          const afterPrepCases = [
+            [
+              'worker',
+              () =>
+                spawn(pb204Host, {
+                  repo: 'pb204-live',
+                  brief: pb204Brief,
+                  task: pb204Task,
+                  worker: 'pb204-after-prep',
+                  ...pb204Sel,
+                }),
+            ],
+            [
+              'teamlead',
+              () =>
+                spawn(pb204Host, {
+                  teamlead: true,
+                  task: pb204Task,
+                  brief: pb204Brief,
+                  slug: 'pb204-tl-prep',
+                  ...pb204Sel,
+                }),
+            ],
+            ['reviewer', () => review(pb204Host, { target: pb204Repo, task: pb204ReviewTask, ...pb204Sel })],
+            ['approver', () => approverLift(pb204Host, { target: pb204Repo, task: pb204Task, ...pb204Sel })],
+            ['reporter', () => report(pb204Host, { task: pb204Task, ...pb204Sel })],
+            [
+              'lead',
+              () =>
+                lead(pb204Host, {
+                  brief: pb204Brief,
+                  permissionMode: 'full-access',
+                  ...pb204Sel,
+                }),
+            ],
+          ];
+          for (const [roleName, runRole] of afterPrepCases) {
+            pb204Harnesses = ['codex'];
+            pb204FinalMode = 'allow';
+            pb204Trace.length = 0;
+            let refusedErr = null;
+            try {
+              await runRole();
+            } catch (error) {
+              refusedErr = error;
+            }
+            check(
+              `PB-204 ${roleName} disabling Codex after prepareLaunch refuses with 0 spawns and 0 grants`,
+              !!refusedErr &&
+                /harness-disabled/.test(refusedErr.message) &&
+                pb204Trace.some((e) => e.op === 'authorizeLaunch' && e.input.phase === 'final') &&
+                pb204Spawns === spawnsBeforeAfterPrep &&
+                readClientFiles().length === 0,
+              JSON.stringify({ roleName, err: refusedErr?.message, clients: readClientFiles() }),
+            );
+          }
+
+          // 3. Disable Codex AFTER preliminary registration (replaceMcpServers) -> pending 403 observed, 0 spawns, 0 grants, retry succeeds.
+          pb204OnPrepare = null;
+          pb204Harnesses = ['codex'];
+          pb204FinalMode = 'allow';
+          const origReplaceMcp = codexDriver.replaceMcpServers;
+          let prelimProbe = null;
+          codexDriver.replaceMcpServers = (...args) => {
+            origReplaceMcp(...args);
+            pb204FinalMode = 'refuse';
+            pb204Harnesses = [];
+            pb204PendingCheckNeeded = true;
+          };
+          let prelimErr = null;
+          try {
+            await spawn(pb204Host, {
+              repo: 'pb204-live',
+              brief: pb204Brief,
+              task: pb204Task,
+              worker: 'pb204-after-prelim',
+              ...pb204Sel,
+            });
+          } catch (error) {
+            prelimErr = error;
+          } finally {
+            codexDriver.replaceMcpServers = origReplaceMcp;
+            prelimProbe = pb204PendingProbe;
+          }
+          const refusedWorkerRec = participantOf(readTask(pb204Home, pb204Task), 'worker:pb204-after-prelim');
+          check(
+            'PB-204 disabling Codex after preliminary registration observes pending 403, revokes grant, marks unlaunched, and spawns 0',
+            !!prelimErr &&
+              /harness-disabled/.test(prelimErr.message) &&
+              prelimProbe?.status === 403 &&
+              prelimProbe.bindingState === 'pending' &&
+              pb204Spawns === spawnsBeforeAfterPrep &&
+              readClientFiles().length === 0 &&
+              !refusedWorkerRec?.metadata?.sessionId &&
+              refusedWorkerRec?.metadata?.nativeUnlaunched === refusedWorkerRec?.metadata?.nativeLaunchId,
+            JSON.stringify({ err: prelimErr?.message, prelimProbe, refusedWorkerRec }),
+          );
+
+          // Retry same worker operation after re-enabling Codex -> one grant, one spawn.
+          pb204Harnesses = ['codex'];
+          pb204FinalMode = 'allow';
+          planParticipant(harness.home, 'worker:pb204-after-prelim', {
+            turns: [{ do: [{ tool: 'promptobus_task', args: { task: pb204Task } }] }],
+          });
+          pb204Worker = await spawn(pb204Host, {
+            repo: 'pb204-live',
+            brief: pb204Brief,
+            task: pb204Task,
+            worker: 'pb204-after-prelim',
+            ...pb204Sel,
+          });
+          check(
+            'PB-204 retrying previously refused worker after re-enabling Codex yields 1 spawn and 1 bound grant',
+            pb204Spawns === spawnsBeforeAfterPrep + 1 &&
+              readClientFiles().length === 1 &&
+              readPrivate(pb204Worker.launch.service.credentialFile)?.nativeBinding?.state === 'bound',
+          );
+          await codexDriver.stop(pb204Worker.name);
+          await pb204Worker.launch.service.revoke();
+          pb204Worker = null;
+
+          // Also verify lead happy path (deferTaskBinding + direct driver.spawn).
+          pb204Trace.length = 0;
+          const spawnsBeforeLead = pb204Spawns;
+          planParticipant(harness.home, 'orchestrator', {
+            turns: [{ do: [{ tool: 'promptobus_task', args: { task: 'pb204-lead' } }] }],
+          });
+          pb204Lead = await lead(pb204Host, {
+            brief: pb204Brief,
+            permissionMode: 'full-access',
+            ...pb204Sel,
+          });
+          const leadFinal = pb204Trace.filter((e) => e.op === 'authorizeLaunch' && e.input.phase === 'final');
+          check(
+            'PB-204 direct driver.spawn lead passes final admission once and binds its grant',
+            leadFinal.length === 1 &&
+              leadFinal[0].input.target.role === 'orchestrator' &&
+              pb204Spawns === spawnsBeforeLead + 1 &&
+              readPrivate(pb204Lead.launch.service.credentialFile)?.nativeBinding?.state === 'bound',
+          );
+        } finally {
+          codexDriver.spawn = pb204OrigSpawn;
+          for (const live of [pb204Worker, pb204Approver, pb204Lead]) {
+            if (!live) continue;
+            if (readSession(live.name, live.env)) await codexDriver.stop(live.name);
+            if (live.launch?.service?.credentialFile && existsSync(live.launch.service.credentialFile)) {
+              await live.launch.service.revoke();
+            }
+          }
+          await abortTaskWarden(pb204Base, pb204Task, pb204Options);
+          if (pb204Lead?.task) await abortTaskWarden(pb204Base, pb204Lead.task, pb204Options);
+          const pb204Svc = await workspaceServiceStatus(pb204Base, pb204Options);
+          if (pb204Svc.running) await stopWorkspaceService(pb204Base, pb204Options);
         }
       }
     } finally {

@@ -432,7 +432,7 @@ export function createMcpRequests(
       throw error;
     }
     authorizeCurrent(grant, proof);
-    if (proof) {
+    if (proof && current.nativeBinding?.state !== 'pending') {
       let snapshot: SessionSnapshot = null;
       try {
         snapshot = await warden.observe([proof.participant], [proof.revision]);
@@ -512,7 +512,7 @@ export function createMcpRequests(
         !grant.rootLaunch &&
         !grant.bbRootNonce;
       if (!pendingNativePost) (await authorizeGrant(grant, 'authenticate'))();
-      else if (grant.lifetime.kind === 'reservation') requireLifetime(grant, paths.home, unavailableObservations, 401);
+      else requireLifetime(grant, paths.home, unavailableObservations, 401);
       if (endpoint === 'reviewer_files' && !grant.files)
         throw new HttpFailure(403, 'This client has no reviewer file grant');
       const header = request.headers['mcp-session-id'];

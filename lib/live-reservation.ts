@@ -25,6 +25,8 @@ import { pidAlive } from '../dist/index.js';
 import { releaseNativeReservation } from './native-lifecycle.js';
 import type { ParticipantV1, PromptobusHost } from '../dist/index.js';
 import type { LibDriver, LibLaunchPlan, LibSpawnContext } from './driver-runtime.js';
+import { ensureStrictFinalLaunchReady, strictLaunchOfPlan } from './strict-launch.js';
+import type { StrictLaunchContext } from './strict-launch.js';
 
 type State = 'alive' | 'dead' | 'unknown';
 export interface LiveSeat {
@@ -351,6 +353,22 @@ function changeSeat(home: string, task: string, seat: LiveSeat, update: (current
   });
 }
 
+export async function launchDirectManagedDriver(
+  driver: LibDriver,
+  plan: LibLaunchPlan,
+  context: LibSpawnContext,
+  strictLaunch: StrictLaunchContext | null = strictLaunchOfPlan(plan),
+) {
+  if (strictLaunch) {
+    try {
+      await ensureStrictFinalLaunchReady(strictLaunch, { driver });
+    } catch (error) {
+      throw new LiveAdmissionError((error as Error).message, { cause: error });
+    }
+  }
+  return driver.spawn!(plan, context);
+}
+
 export async function reservedSpawn(
   driver: LibDriver,
   plan: LibLaunchPlan,
@@ -358,9 +376,22 @@ export async function reservedSpawn(
   {
     task = context.task,
     address = context.address,
+    strictLaunch = strictLaunchOfPlan(plan),
     ...expected
-  }: { task?: string; address?: string; previous?: ParticipantV1 | null } = {},
+  }: {
+    task?: string;
+    address?: string;
+    previous?: ParticipantV1 | null;
+    strictLaunch?: StrictLaunchContext | null;
+  } = {},
 ) {
+  if (strictLaunch) {
+    try {
+      await ensureStrictFinalLaunchReady(strictLaunch, { driver });
+    } catch (error) {
+      throw new LiveAdmissionError((error as Error).message, { cause: error });
+    }
+  }
   let seat: LiveSeat;
   try {
     seat = reserveLiveSeat(

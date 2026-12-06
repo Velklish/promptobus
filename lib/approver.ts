@@ -1,5 +1,6 @@
 import { previewLaunch, type LaunchPreparationRequired } from './launch-preview.js';
 import { finalizeManagedServiceLaunch, revokeFailedManagedLaunch } from './service-launch.js';
+import { launchDirectManagedDriver, LiveAdmissionError } from './live-reservation.js';
 import {
   persistLegacyParticipant,
   persistNativeParticipant,
@@ -885,6 +886,7 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
         cwd: strictCwd,
         driver: chosenDriver,
         role: APPROVER,
+        catalogRole: APPROVER,
         task: taskObj,
         mode: participant ? 'resume' : 'new',
         participant: participant ? pre.address : undefined,
@@ -1220,41 +1222,51 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
     });
   }
 
-  const { output, session, seen } = await plan.driver.spawn!(plan.launch, {
-    tool: tool as LibToolBin & { bin: string },
-    home: plan.home,
-    host: plan.host,
-    task: plan.taskId,
-    address: plan.address,
-    cwd: plan.worktreePath,
-    env: plan.env,
-    ref: plan.name,
-    role: APPROVER,
-    launchFailNote: launchFailureNote(plan),
-    deadNote: deadSessionNote(plan),
-    unboundNote: unboundSessionNote(plan),
-    persist: (id, state, sessionId) => {
-      if (nativeLift)
-        return persistNativeParticipant(plan.home, plan.taskId, record, {
-          session: id ?? null,
-          ...(sessionId ? { sessionId } : {}),
-          pending: state === 'dead',
+  const { output, session, seen } = await launchDirectManagedDriver(
+    plan.driver,
+    plan.launch,
+    {
+      tool: tool as LibToolBin & { bin: string },
+      home: plan.home,
+      host: plan.host,
+      task: plan.taskId,
+      address: plan.address,
+      cwd: plan.worktreePath,
+      env: plan.env,
+      ref: plan.name,
+      role: APPROVER,
+      launchFailNote: launchFailureNote(plan),
+      deadNote: deadSessionNote(plan),
+      unboundNote: unboundSessionNote(plan),
+      persist: (id, state, sessionId) => {
+        if (nativeLift)
+          return persistNativeParticipant(plan.home, plan.taskId, record, {
+            session: id ?? null,
+            ...(sessionId ? { sessionId } : {}),
+            pending: state === 'dead',
+          });
+        const { pending, ...rest } = record.metadata;
+        const sessionRecord = participantOf(readTask(plan.home, plan.taskId), plan.address)?.metadata?.sessionRecord;
+        return persistLegacyParticipant(plan.home, plan.taskId, {
+          ...record,
+          metadata: {
+            ...rest,
+            session: id ?? null,
+            ...(sessionId ? { sessionId } : {}),
+            ...(sessionRecord ? { sessionRecord } : {}),
+            ...(state === 'dead' ? { pending: true } : {}),
+          },
         });
-      const { pending, ...rest } = record.metadata;
-      const sessionRecord = participantOf(readTask(plan.home, plan.taskId), plan.address)?.metadata?.sessionRecord;
-      return persistLegacyParticipant(plan.home, plan.taskId, {
-        ...record,
-        metadata: {
-          ...rest,
-          session: id ?? null,
-          ...(sessionId ? { sessionId } : {}),
-          ...(sessionRecord ? { sessionRecord } : {}),
-          ...(state === 'dead' ? { pending: true } : {}),
-        },
-      });
+      },
+      awaitOptions: opts.awaitOptions,
     },
-    awaitOptions: opts.awaitOptions,
-  }).catch((error) => revokeFailedManagedLaunch(plan.launch, error));
+    plan.strictLaunch,
+  ).catch((error) =>
+    revokeFailedManagedLaunch(plan.launch, error, () => {
+      if (error instanceof LiveAdmissionError && reserved)
+        releaseNativeReservation(plan.home, plan.taskId, reserved.record);
+    }),
+  );
   ok(`approver ${plan.address} started in ${plan.nsPath}${session ? ` (session ${session})` : ''}`);
   await ensureWarden(plan.home, plan.taskId, { host: plan.host });
   if (plan.brief) keepBrief(plan as ApproverPlan & { brief: string });

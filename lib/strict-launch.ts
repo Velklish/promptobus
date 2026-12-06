@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { GateError, STRICT_LAUNCH_POLICY_VERSION } from '../dist/index.js';
+import { requireManagedHttp, STRICT_LAUNCH_POLICY_VERSION } from '../dist/index.js';
+import { GateError } from '../dist/index.js';
 import type {
   HostHarnessSelection,
   HostLaunchAttempt,
@@ -16,6 +17,7 @@ import path from 'node:path';
 import type { StrictPreparationSnapshot, StrictWriteContext } from './checkout-write-plan.js';
 import {
   assertNonSymlinkCheckout,
+  assertPreparationSnapshotCurrent,
   ensureStrictCheckoutGitExcludes,
   reconcileStrictWriteContext,
   reportBlockedOptional,
@@ -47,8 +49,24 @@ export interface StrictLaunchAdmission {
   driver: LibDriver;
   target: Extract<HostLaunchTarget, { kind: 'participant' }>;
   attempt: HostLaunchAttempt;
+  catalogRole?: string;
+  allowedHarnesses?: readonly string[];
   preparation?: Extract<HostLaunchPreparation, { status: 'prepared' }>;
   preparationSnapshot?: StrictPreparationSnapshot;
+  finalAdmitted?: boolean;
+}
+
+const launchStrictContexts = new WeakMap<LibLaunchPlan, StrictLaunchContext>();
+
+export function attachStrictLaunchToPlan(
+  launch: LibLaunchPlan,
+  strictLaunch: StrictLaunchContext | null | undefined,
+): void {
+  if (strictLaunch) launchStrictContexts.set(launch, strictLaunch);
+}
+
+export function strictLaunchOfPlan(launch: LibLaunchPlan): StrictLaunchContext | null {
+  return launchStrictContexts.get(launch) ?? null;
 }
 
 export interface StrictLiveReuseMarker {
@@ -248,6 +266,8 @@ export async function authorizeStrictPreflight(
     cwd,
     driver,
     role,
+    catalogRole,
+    allowedHarnesses,
     task,
     mode,
     participant,
@@ -255,6 +275,8 @@ export async function authorizeStrictPreflight(
     cwd: string;
     driver: LibDriver;
     role: string;
+    catalogRole?: string;
+    allowedHarnesses?: readonly string[];
     task: HostParticipantContextTask;
     mode: 'new' | 'resume' | 'replace';
     participant?: string;
@@ -296,7 +318,100 @@ export async function authorizeStrictPreflight(
     driver,
     target,
     attempt,
+    ...(catalogRole ? { catalogRole } : {}),
+    ...(allowedHarnesses ? { allowedHarnesses: [...allowedHarnesses] } : {}),
   };
+}
+
+export function assertStrictFinalPreconditions(
+  strictLaunch: StrictLaunchContext | null | undefined,
+  { driver, checkout }: { driver: LibDriver; checkout?: string },
+): Extract<HostLaunchPreparation, { status: 'prepared' }> | null {
+  if (!strictLaunch || strictLaunch.reuseLive) return null;
+  if (!strictLaunch.preparation || !strictLaunch.preparationSnapshot) {
+    throw new GateError('Launch refused (policy-conflict): missing checkout preparation for final admission');
+  }
+  const { preparation, preparationSnapshot } = strictLaunch;
+  if (
+    preparation.attemptId !== strictLaunch.attempt.attemptId ||
+    preparation.selectionRevision !== strictLaunch.attempt.selectionRevision
+  ) {
+    throw new GateError('Launch refused (selection-changed): preparation receipt does not match launch attempt');
+  }
+  if (checkout !== undefined && assertNonSymlinkCheckout(checkout) !== preparation.checkout) {
+    throw new GateError(`Launch refused (checkout-mismatch): expected ${preparation.checkout}, got ${checkout}`);
+  }
+  assertPreparationSnapshotCurrent(preparationSnapshot);
+  if (strictLaunch.driver.id !== strictLaunch.target.harness || driver.id !== strictLaunch.target.harness) {
+    throw new GateError(
+      `Launch refused (policy-conflict): launch driver "${driver.id}" does not match admitted harness "${strictLaunch.target.harness}"`,
+    );
+  }
+  if (!Object.hasOwn(REGISTRY.drivers, driver.id)) {
+    throw new GateError(`Launch refused (role-unsupported): harness "${driver.id}" is not registered`);
+  }
+  const registered = REGISTRY.drivers[driver.id]!;
+  requireManagedHttp(driver);
+  requireManagedHttp(registered);
+  if (strictLaunch.allowedHarnesses?.length) {
+    if (!strictLaunch.allowedHarnesses.includes(driver.id)) {
+      throw new GateError(
+        `Launch refused (role-unsupported): harness "${driver.id}" is not supported for ${strictLaunch.target.role}`,
+      );
+    }
+    for (const candidate of [driver, registered]) {
+      if (
+        !candidate.capabilities?.spawn ||
+        typeof candidate.prepare !== 'function' ||
+        typeof candidate.spawn !== 'function'
+      ) {
+        throw new GateError(
+          `Launch refused (role-unsupported): harness "${driver.id}" cannot spawn ${strictLaunch.target.role}`,
+        );
+      }
+    }
+  } else {
+    const role = strictLaunch.catalogRole ?? strictLaunch.target.role;
+    const refusal = roleHarnessRefusal(driver, role) ?? roleHarnessRefusal(registered, role);
+    if (refusal) throw new GateError(`Launch refused (role-unsupported): ${refusal}`);
+  }
+  return preparation;
+}
+
+export async function authorizeFinalStrictLaunch(
+  strictLaunch: StrictLaunchContext | null | undefined,
+  context: { driver: LibDriver; checkout?: string },
+): Promise<Extract<HostLaunchPreparation, { status: 'prepared' }> | null> {
+  const preparation = assertStrictFinalPreconditions(strictLaunch, context);
+  if (!preparation || !strictLaunch || strictLaunch.reuseLive) return null;
+  const target: Extract<HostLaunchTarget, { kind: 'participant' }> = {
+    ...strictLaunch.target,
+    cwd: preparation.checkout,
+  };
+  const decision = await strictLaunch.policy.authorizeLaunch({
+    phase: 'final',
+    target,
+    attempt: strictLaunch.attempt,
+    preparation,
+  });
+  if (!decision || typeof decision !== 'object' || (decision.status !== 'allowed' && decision.status !== 'refused')) {
+    throw new GateError('Launch refused (policy-conflict): Invalid host launch decision');
+  }
+  if (decision.status === 'refused') {
+    throw new GateError(`Launch refused (${decision.code}): ${decision.detail}`);
+  }
+  assertStrictFinalPreconditions(strictLaunch, context);
+  strictLaunch.finalAdmitted = true;
+  return preparation;
+}
+
+export async function ensureStrictFinalLaunchReady(
+  strictLaunch: StrictLaunchContext | null | undefined,
+  context: { driver: LibDriver; checkout?: string },
+): Promise<Extract<HostLaunchPreparation, { status: 'prepared' }> | null> {
+  if (!strictLaunch || strictLaunch.reuseLive) return null;
+  if (!strictLaunch.finalAdmitted) return authorizeFinalStrictLaunch(strictLaunch, context);
+  return assertStrictFinalPreconditions(strictLaunch, context);
 }
 
 export async function prepareStrictLaunch(
