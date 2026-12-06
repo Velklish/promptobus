@@ -2213,11 +2213,22 @@ writeFileSync(${JSON.stringify(strictNativeOut)}, JSON.stringify({
         }).catch(() => {});
       }
     }
-    if (readDiscovery(strictPaths)) {
+    const stoppedDiscovery = readDiscovery(strictPaths);
+    if (stoppedDiscovery) {
       await serviceControl(strictPaths, { operation: 'stop', runtime: strictRuntime }).catch(() => {});
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline) {
+        let alive = false;
+        try {
+          process.kill(stoppedDiscovery.process.pid, 0);
+          alive = true;
+        } catch {}
+        if (!alive && !readDiscovery(strictPaths)) break;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
     }
-    rmSync(strictBase, { recursive: true, force: true });
-    rmSync(strictWs, { recursive: true, force: true });
-    rmSync(strictOutside, { recursive: true, force: true });
+    rmSync(strictBase, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    rmSync(strictWs, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+    rmSync(strictOutside, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   }
 }
