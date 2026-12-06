@@ -21,13 +21,13 @@ It prints `promptobus` and the version in `package.json`.
 As a local library dependency, pin the GitHub release tag (the package is not published on the npm registry):
 
 ```bash
-npm install github:Velklish/promptobus#v0.38.0
+npm install github:Velklish/promptobus#v0.38.1
 ```
 
 For a global CLI on `PATH`, install the same release globally:
 
 ```bash
-npm install -g github:Velklish/promptobus#v0.38.0
+npm install -g github:Velklish/promptobus#v0.38.1
 promptobus --version
 ```
 
