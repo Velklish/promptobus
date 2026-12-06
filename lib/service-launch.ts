@@ -23,6 +23,12 @@ import {
 import type { ServiceCallOptions } from './service-client.js';
 import type { ServiceClientInput, ServiceNativeBinding, ServiceNativeHarness } from './service.js';
 import { nativeBindingId } from './service-grant.js';
+import {
+  attachStrictLaunchToPlan,
+  authorizeFinalStrictLaunch,
+  ensureStrictFinalLaunchReady,
+  strictLaunchOfPlan,
+} from './strict-launch.js';
 import type { StrictLaunchContext } from './strict-launch.js';
 import {
   prepareServicePaths,
@@ -54,6 +60,7 @@ export interface ManagedServiceLaunchInput {
   files?: NonNullable<ServiceClientInput['files']>;
   deferTaskBinding?: boolean;
   strictLaunch?: StrictLaunchContext | null;
+  deferFinalAdmission?: boolean;
 }
 
 function stringEnvironment(value: unknown): NodeJS.ProcessEnv {
@@ -369,7 +376,19 @@ export function requireManagedClaudeMcp(host: PromptobusHost, file: string, opti
   }
 }
 
+export async function registerManagedServiceLaunch(host: PromptobusHost, input: ManagedServiceLaunchInput) {
+  return setupManagedServiceLaunch(host, input, false);
+}
+
 export async function finalizeManagedServiceLaunch(host: PromptobusHost, input: ManagedServiceLaunchInput) {
+  return setupManagedServiceLaunch(host, input, !input.deferFinalAdmission);
+}
+
+async function setupManagedServiceLaunch(
+  host: PromptobusHost,
+  input: ManagedServiceLaunchInput,
+  finalAdmission: boolean,
+) {
   const { launch, driver, home, task, address, ref, cwd, env, commonEnv, files, deferTaskBinding = false } = input;
   if (launch.service) throw new Error('Managed HTTP launch was already finalized');
   requireManagedHttp(driver);
@@ -465,6 +484,7 @@ export async function finalizeManagedServiceLaunch(host: PromptobusHost, input: 
       credentialFile: first.credential.credentialFile,
       async beforeStart(record) {
         if (stagedRecord && stagedRecord !== record) throw new Error('Managed launch already owns another record');
+        await ensureStrictFinalLaunchReady(strictLaunchOfPlan(launch) ?? input.strictLaunch, { driver });
         for (const { scope, credential } of registrations) {
           const ownedFile = scope.record ?? record;
           const stage = () => {
@@ -573,7 +593,11 @@ export async function finalizeManagedServiceLaunch(host: PromptobusHost, input: 
     }
     launch.service = service;
     launch.env = ownEnv;
+    attachStrictLaunchToPlan(launch, input.strictLaunch);
     replaceManagedMcpServers(driver, launch, servers);
+    if (finalAdmission) {
+      await authorizeFinalStrictLaunch(input.strictLaunch, { driver });
+    }
     return { service, env: ownEnv };
   } catch (error) {
     return revokeFailedManagedLaunch(launch, error, undefined, revoke);

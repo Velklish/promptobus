@@ -308,8 +308,7 @@ function assertNoManagedOverlap(targetPath: string, managedPaths: readonly strin
   }
 }
 
-export function reconcileStrictWriteContext(files: readonly LaunchFile[], context: StrictWriteContext): void {
-  const { snapshot, priorLayer, extraCheckoutPaths = [] } = context;
+export function assertPreparationSnapshotCurrent(snapshot: StrictPreparationSnapshot): void {
   const checkout = snapshot.preparation.checkout;
   const currentCheckout = verifyPhysicalTarget(checkout, {
     allowLeafSymlink: false,
@@ -335,6 +334,12 @@ export function reconcileStrictWriteContext(files: readonly LaunchFile[], contex
       );
     }
   }
+}
+
+export function reconcileStrictWriteContext(files: readonly LaunchFile[], context: StrictWriteContext): void {
+  const { snapshot, priorLayer, extraCheckoutPaths = [] } = context;
+  const checkout = snapshot.preparation.checkout;
+  assertPreparationSnapshotCurrent(snapshot);
   assertSelectedNativeFiles([...files]);
   const clearDirs = files.filter((file) => file.clearDirectory).map((file) => path.resolve(file.path));
   const managedPaths = snapshot.preparation.managedPaths;

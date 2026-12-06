@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import { createStandaloneHost } from '../dist/host-index.js';
+import { createStandaloneHost, STRICT_LAUNCH_POLICY_VERSION } from '../dist/host-index.js';
 import { claudeDriver } from '../lib/driver-claude.js';
 import { cursorDriver } from '../lib/driver-cursor.js';
 import { codexDriver, participantCodexHome } from '../lib/driver-codex.js';
@@ -18,8 +18,14 @@ import {
   writeSession,
 } from '../lib/codex-session.js';
 import { lead } from '../lib/lead.js';
+import { launchDirectManagedDriver, LiveAdmissionError, reservedSpawn } from '../lib/live-reservation.js';
 import { report } from '../lib/report.js';
-import { finalizeManagedServiceLaunch, revokeFailedManagedLaunch } from '../lib/service-launch.js';
+import {
+  finalizeManagedServiceLaunch,
+  registerManagedServiceLaunch,
+  revokeFailedManagedLaunch,
+} from '../lib/service-launch.js';
+import { authorizeStrictPreflight, prepareStrictLaunch } from '../lib/strict-launch.js';
 import {
   prepareServicePaths,
   processStateAsync,
@@ -330,7 +336,7 @@ const server = createServer(async (request, response) => {
   }
   if (input.operation === 'revoke') {
     revocations.push(input.clientId);
-    if (clients.slice(0, 2).some((client) => client.clientId === input.clientId))
+    if (mode !== 'clean' && clients.slice(0, 2).some((client) => client.clientId === input.clientId))
       return answer(503, { error: `fixture revoke refused ${input.clientId}` });
     rmSync(clients.find((client) => client.clientId === input.clientId).credentialFile, { force: true });
     return answer(200, {});
@@ -590,6 +596,285 @@ try {
         existsSync(clients[0].credentialFile),
       reporterFailure?.stack,
     );
+
+    // PB-204: final admission refusal revokes preliminary registrations, retains recovery data on intermediate revoke failure, and recovers on clean retry.
+    codexDriver.replaceMcpServers = replace;
+    let finalPhaseMode = 'refuse';
+    const strictCleanupHost = Object.create(host);
+    strictCleanupHost.strictLaunchPolicy = {
+      version: STRICT_LAUNCH_POLICY_VERSION,
+      resolveHarnesses: async () => ({
+        status: 'ready',
+        harnesses: ['codex'],
+        source: 'declared',
+        sourcePath: path.join(root, 'promptobus.json'),
+        revision: 'cleanup-rev-1',
+      }),
+      authorizeLaunch: async (input) => {
+        if (input.phase === 'final' && finalPhaseMode === 'refuse') {
+          return { status: 'refused', code: 'harness-disabled', detail: 'codex disabled before grant completion' };
+        }
+        return { status: 'allowed' };
+      },
+      prepareLaunch: async ({ target, attempt }) => ({
+        status: 'prepared',
+        checkout: target.cwd,
+        attemptId: attempt.attemptId,
+        selectionRevision: attempt.selectionRevision,
+        contextRevision: 'cleanup-ctx-1',
+        receiptId: 'cleanup-rcpt-1',
+        managedPaths: [],
+      }),
+    };
+
+    const makeStrictAdmission = async (taskId) => {
+      const resolved = {
+        policy: strictCleanupHost.strictLaunchPolicy,
+        selection: await strictCleanupHost.strictLaunchPolicy.resolveHarnesses({ kind: 'participant', cwd: root }),
+        harnesses: ['codex'],
+        eligible: ['codex'],
+      };
+      const admission = await authorizeStrictPreflight(resolved, {
+        cwd: root,
+        driver: codexDriver,
+        role: 'worker',
+        catalogRole: 'worker',
+        task: { id: taskId, purpose: 'technical' },
+        mode: 'new',
+      });
+      await prepareStrictLaunch(admission, root);
+      return admission;
+    };
+
+    // 1. Intermediate revoke failure after final admission refusal preserves failed grant references and skips caller cleanup / duplicate revoke.
+    mode = 'revoke';
+    finalPhaseMode = 'refuse';
+    registers = 0;
+    clients = [];
+    revocations = [];
+    actorEnvironments = [];
+    const multiAdmission = await makeStrictAdmission(task);
+    const multiLaunch = {
+      argv: [],
+      files: [],
+      mcpConfig: { mcpServers: {} },
+      serviceScopes: ['alias-one', 'alias-two'].map((serverName) => ({
+        server: serverName,
+        task,
+        address: 'orchestrator',
+        record: path.join(root, `${serverName}.json`),
+      })),
+    };
+    let finalRevokeFailure,
+      finalCallerFailure,
+      afterFinalRevoke = 0;
+    try {
+      await finalizeManagedServiceLaunch(strictCleanupHost, {
+        launch: multiLaunch,
+        driver: codexDriver,
+        home,
+        task,
+        address: 'worker:final-revoke',
+        ref: 'final-revoke',
+        cwd: root,
+        env: serviceEnv,
+        commonEnv: serviceEnv,
+        strictLaunch: multiAdmission,
+      });
+    } catch (error) {
+      finalRevokeFailure = error;
+    }
+    try {
+      await revokeFailedManagedLaunch(multiLaunch, finalRevokeFailure, () => {
+        afterFinalRevoke += 1;
+      });
+    } catch (error) {
+      finalCallerFailure = error;
+    }
+    check(
+      'PB-204 final admission refusal with intermediate revoke failure retains recovery references and blocks duplicate revoke',
+      finalRevokeFailure instanceof AggregateError &&
+        finalCallerFailure === finalRevokeFailure &&
+        /harness-disabled.*codex disabled before grant completion/.test(finalRevokeFailure.errors[0]?.message ?? '') &&
+        finalRevokeFailure.errors.length === 3 &&
+        clients
+          .slice(0, 2)
+          .every(
+            (client) =>
+              finalRevokeFailure.message.includes(client.clientId) &&
+              finalRevokeFailure.message.includes(client.credentialFile) &&
+              existsSync(client.credentialFile),
+          ) &&
+        !existsSync(clients[2].credentialFile) &&
+        afterFinalRevoke === 0 &&
+        revocations.length === 3,
+      finalRevokeFailure?.message,
+    );
+    try {
+      await multiLaunch.service.revoke();
+    } catch {
+      /* unknown cleanup outcome stays memoized */
+    }
+    check(
+      'PB-204 retrying service revoke after partial final-refusal cleanup does not repeat failed revocations',
+      revocations.length === 3,
+    );
+    for (const client of clients.slice(0, 2)) rmSync(client.credentialFile, { force: true });
+
+    // 2. Public report final refusal with intermediate revoke failure keeps pending native launch record until cleanup succeeds.
+    const strictReportTask = 'rollback-strict-reporter-t20261101-000001';
+    createTask(home, {
+      id: strictReportTask,
+      title: 'Strict reporter final refusal cleanup',
+      owner: 'fixture-root-owner',
+    });
+    mode = 'revoke';
+    finalPhaseMode = 'refuse';
+    registers = 0;
+    clients = [];
+    revocations = [];
+    actorEnvironments = [];
+    const origCodexSpawn = codexDriver.spawn;
+    let strictReportSpawns = 0;
+    codexDriver.spawn = async (...args) => {
+      strictReportSpawns += 1;
+      return origCodexSpawn(...args);
+    };
+    let strictReportErr;
+    try {
+      await report(strictCleanupHost, { task: strictReportTask, harness: 'codex' });
+    } catch (error) {
+      strictReportErr = error;
+    } finally {
+      codexDriver.spawn = origCodexSpawn;
+    }
+    const strictReporter = participantOf(readTask(home, strictReportTask), 'reporter');
+    check(
+      'PB-204 public report final refusal with failed revoke spawns zero processes and keeps reservation until cleanup succeeds',
+      strictReportSpawns === 0 &&
+        strictReportErr instanceof AggregateError &&
+        /harness-disabled/.test(strictReportErr.errors[0]?.message ?? '') &&
+        strictReportErr.message.includes(clients[0].clientId) &&
+        strictReportErr.message.includes(clients[0].credentialFile) &&
+        existsSync(clients[0].credentialFile) &&
+        strictReporter?.metadata.pending === true &&
+        strictReporter.metadata.nativeUnlaunched === undefined &&
+        revocations.length === 1,
+      strictReportErr?.message,
+    );
+    rmSync(clients[0].credentialFile, { force: true });
+
+    // 3. Deferred start (registerManagedServiceLaunch -> direct & reservedSpawn paths) refuses cleanly on final disable, revokes, and retries cleanly.
+    mode = 'clean';
+    registers = 0;
+    clients = [];
+    revocations = [];
+    actorEnvironments = [];
+    const deferredTask = 'deferred-strict-t20261101-000001';
+    createTask(home, { id: deferredTask, title: 'Deferred strict final check', owner: 'fixture-root-owner' });
+    for (const entryKind of ['reservedSpawn', 'direct']) {
+      registers = 0;
+      clients = [];
+      revocations = [];
+      finalPhaseMode = 'allow';
+      const deferredAdmission = await makeStrictAdmission(deferredTask);
+      const deferredLaunch = { argv: [], files: [], mcpConfig: { mcpServers: {} } };
+      await registerManagedServiceLaunch(strictCleanupHost, {
+        launch: deferredLaunch,
+        driver: codexDriver,
+        home,
+        task: deferredTask,
+        address: `worker:deferred-${entryKind}`,
+        ref: `deferred-${entryKind}`,
+        cwd: root,
+        env: serviceEnv,
+        commonEnv: serviceEnv,
+        strictLaunch: deferredAdmission,
+      });
+      check(
+        `PB-204 ${entryKind} preliminary registration leaves finalAdmitted unset until final check`,
+        clients.length === 1 && existsSync(clients[0].credentialFile) && !deferredAdmission.finalAdmitted,
+      );
+      finalPhaseMode = 'refuse';
+      let spawnInvoked = 0;
+      const stubDriver = {
+        ...codexDriver,
+        spawn: async () => {
+          spawnInvoked += 1;
+          return { output: 'unexpected', session: null, seen: {} };
+        },
+      };
+      let deferredErr;
+      try {
+        if (entryKind === 'reservedSpawn') {
+          await reservedSpawn(stubDriver, deferredLaunch, {
+            tool: { bin: process.execPath },
+            host: strictCleanupHost,
+            home,
+            task: deferredTask,
+            address: `worker:deferred-${entryKind}`,
+            cwd: root,
+            env: deferredLaunch.env,
+            ref: `deferred-${entryKind}`,
+            role: 'worker',
+            persist: () => {},
+          }).catch((error) => revokeFailedManagedLaunch(deferredLaunch, error));
+        } else {
+          await launchDirectManagedDriver(stubDriver, deferredLaunch, {
+            tool: { bin: process.execPath },
+            host: strictCleanupHost,
+            home,
+            task: deferredTask,
+            address: `worker:deferred-${entryKind}`,
+            cwd: root,
+            env: deferredLaunch.env,
+            ref: `deferred-${entryKind}`,
+            role: 'approver',
+            persist: () => {},
+          }).catch((error) => revokeFailedManagedLaunch(deferredLaunch, error));
+        }
+      } catch (error) {
+        deferredErr = error;
+      }
+      check(
+        `PB-204 deferred ${entryKind} refuses disabled harness before spawn and revokes preliminary grant`,
+        deferredErr instanceof LiveAdmissionError &&
+          /harness-disabled/.test(deferredErr.message) &&
+          spawnInvoked === 0 &&
+          revocations.length === 1 &&
+          !existsSync(clients[0].credentialFile),
+        deferredErr?.stack,
+      );
+    }
+
+    // Retry succeeds cleanly with a single credential after prior clean refusal.
+    finalPhaseMode = 'allow';
+    registers = 0;
+    clients = [];
+    revocations = [];
+    const retryAdmission = await makeStrictAdmission(deferredTask);
+    const retryLaunch = { argv: [], files: [], mcpConfig: { mcpServers: {} } };
+    await finalizeManagedServiceLaunch(strictCleanupHost, {
+      launch: retryLaunch,
+      driver: codexDriver,
+      home,
+      task: deferredTask,
+      address: 'worker:retry-ok',
+      ref: 'retry-ok',
+      cwd: root,
+      env: serviceEnv,
+      commonEnv: serviceEnv,
+      strictLaunch: retryAdmission,
+    });
+    check(
+      'PB-204 clean retry after final refusal issues one grant and marks finalAdmitted',
+      retryAdmission.finalAdmitted === true &&
+        clients.length === 1 &&
+        existsSync(clients[0].credentialFile) &&
+        revocations.length === 0,
+    );
+    await retryLaunch.service.revoke();
+    check('PB-204 cleanup after clean retry leaves zero credential files', !existsSync(clients[0].credentialFile));
   } finally {
     codexDriver.replaceMcpServers = replace;
     if (savedServiceHome === undefined) delete process.env.PROMPTOBUS_SERVICE_HOME;

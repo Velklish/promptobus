@@ -1464,6 +1464,7 @@ async function planTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promi
       cwd: root,
       driver,
       role: 'teamlead',
+      catalogRole: 'teamlead',
       task: taskObj,
       mode: former ? 'resume' : 'new',
       participant: former ? address : undefined,
@@ -1842,6 +1843,7 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
         cwd: repoAbs,
         driver,
         role: ownerName,
+        catalogRole,
         task: taskObj,
         mode: 'resume',
         participant: address,
@@ -1888,6 +1890,7 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
         cwd: repoAbs,
         driver,
         role: ownerName,
+        catalogRole,
         task: taskObj,
         mode: 'new',
       });
@@ -2963,7 +2966,7 @@ async function spawnTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Prom
         }
       },
     },
-    { task: plan.rootTask, address: plan.address, previous: plan.former },
+    { task: plan.rootTask, address: plan.address, previous: plan.former, strictLaunch: plan.strictLaunch },
   ).catch((error) =>
     revokeFailedManagedLaunch(plan.launch, error, () => {
       if (error instanceof LiveAdmissionError && nativeReservation) clearTeamleadReservation(plan, nativeLaunchId);
@@ -3343,50 +3346,55 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
   // survives only on the native binary; `claude.cmd` pulls cmd.exe, and the helper gives
   // a clear refusal instead of a mangled command. Start and the "session came up" check
   // are shared with the reviewer in liftoff.js, and they live on the driver.
-  const { output, session, seen } = await reservedSpawn(plan.driver, plan.launch, {
-    tool: tool as LibToolBin & { bin: string },
-    // Address, task, and bus home travel to the driver TOGETHER with the plan: a harness
-    // whose wake channel is driven by the mechanism itself has to hand contact points to
-    // its own machinery, and there is nothing else to address them with.
-    home: plan.home,
-    // The workspace interface travels with them: a lift refused because the
-    // account's limit was spent between the preflight and this launch is marked
-    // in the availability cache, and the cache file is named by the host.
-    host: plan.host,
-    task: plan.taskId,
-    address: plan.address,
-    cwd: plan.cwd,
-    env: plan.env,
-    ref: plan.name,
-    role: plan.ownerName,
-    launchFailNote:
-      ` Task ${plan.taskId} and participant record ${plan.address} are in place: ` +
-      'repeat spawn with the same command — the worker will sit in its directory, no need to create it again.',
-    deadNote:
-      ` Task ${plan.taskId} and participant record ${plan.address} are in place: repeat spawn with the same command.` +
-      ' There will be no messages from this address — waiting for them is pointless.',
-    unboundNote:
-      ` Stop it — its record is the only handle: ${plan.host.busCommand(['stop', plan.address, `--task ${plan.taskId}`])},` +
-      ' then repeat spawn with the same command.',
-    persist: (id, _state, sessionId) => {
-      if (reservesLaunch)
-        return persistNativeParticipant(plan.home, plan.taskId, record, {
-          session: id ?? null,
-          ...(sessionId ? { sessionId } : {}),
+  const { output, session, seen } = await reservedSpawn(
+    plan.driver,
+    plan.launch,
+    {
+      tool: tool as LibToolBin & { bin: string },
+      // Address, task, and bus home travel to the driver TOGETHER with the plan: a harness
+      // whose wake channel is driven by the mechanism itself has to hand contact points to
+      // its own machinery, and there is nothing else to address them with.
+      home: plan.home,
+      // The workspace interface travels with them: a lift refused because the
+      // account's limit was spent between the preflight and this launch is marked
+      // in the availability cache, and the cache file is named by the host.
+      host: plan.host,
+      task: plan.taskId,
+      address: plan.address,
+      cwd: plan.cwd,
+      env: plan.env,
+      ref: plan.name,
+      role: plan.ownerName,
+      launchFailNote:
+        ` Task ${plan.taskId} and participant record ${plan.address} are in place: ` +
+        'repeat spawn with the same command — the worker will sit in its directory, no need to create it again.',
+      deadNote:
+        ` Task ${plan.taskId} and participant record ${plan.address} are in place: repeat spawn with the same command.` +
+        ' There will be no messages from this address — waiting for them is pointless.',
+      unboundNote:
+        ` Stop it — its record is the only handle: ${plan.host.busCommand(['stop', plan.address, `--task ${plan.taskId}`])},` +
+        ' then repeat spawn with the same command.',
+      persist: (id, _state, sessionId) => {
+        if (reservesLaunch)
+          return persistNativeParticipant(plan.home, plan.taskId, record, {
+            session: id ?? null,
+            ...(sessionId ? { sessionId } : {}),
+          });
+        const sessionRecord = participantOf(readTask(plan.home, plan.taskId), plan.address)?.metadata.sessionRecord;
+        return persistLegacyParticipant(plan.home, plan.taskId, {
+          ...record,
+          metadata: {
+            ...record.metadata,
+            session: id ?? null,
+            ...(sessionId ? { sessionId } : {}),
+            ...(sessionRecord ? { sessionRecord } : {}),
+          },
         });
-      const sessionRecord = participantOf(readTask(plan.home, plan.taskId), plan.address)?.metadata.sessionRecord;
-      return persistLegacyParticipant(plan.home, plan.taskId, {
-        ...record,
-        metadata: {
-          ...record.metadata,
-          session: id ?? null,
-          ...(sessionId ? { sessionId } : {}),
-          ...(sessionRecord ? { sessionRecord } : {}),
-        },
-      });
+      },
+      awaitOptions: opts.awaitOptions,
     },
-    awaitOptions: opts.awaitOptions,
-  }).catch((error) =>
+    { strictLaunch: plan.strictLaunch },
+  ).catch((error) =>
     revokeFailedManagedLaunch(plan.launch, error, () => {
       if (error instanceof LiveAdmissionError && reserved)
         releaseNativeReservation(plan.home, plan.taskId, reserved.record);

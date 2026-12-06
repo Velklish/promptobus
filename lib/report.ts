@@ -1,5 +1,6 @@
 import { previewLaunch, type LaunchPreparationRequired } from './launch-preview.js';
 import { finalizeManagedServiceLaunch, revokeFailedManagedLaunch } from './service-launch.js';
+import { launchDirectManagedDriver, LiveAdmissionError } from './live-reservation.js';
 import { renderReporterInstructions } from './prompts/roles.js';
 import path from 'node:path';
 import {
@@ -281,6 +282,7 @@ async function planReportImpl(host: PromptobusHost, opts: ReportOptions): Promis
       cwd: root,
       driver,
       role: REPORTER,
+      catalogRole: REPORTER,
       task: taskObj,
       mode: former ? 'resume' : 'new',
       participant: former ? REPORTER : undefined,
@@ -538,55 +540,64 @@ async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<Re
   let lostSession: string | null = null;
   let launched: Awaited<ReturnType<NonNullable<LibDriver['spawn']>>>;
   try {
-    launched = await plan.driver.spawn!(plan.launch, {
-      tool: tool as LibSpawnContext['tool'],
-      host: plan.host,
-      home: plan.home,
-      task: plan.task,
-      address: REPORTER,
-      cwd: plan.root,
-      env: plan.env,
-      ref: plan.name,
-      role: REPORTER,
-      noun: 'reporter',
-      launchFailNote: ` Reporter record kept in task ${plan.task}; retry report --task ${plan.task}.`,
-      deadNote: ` Retry report --task ${plan.task}.`,
-      unboundNote: ` The launched session may be orphaned; inspect ${plan.driver.phrases.sessions} before retrying report --task ${plan.task}.`,
-      awaitOptions: opts.awaitOptions,
-      requireLaunchMatch: true,
-      persist: (id, state, full) =>
-        withTaskLock(plan.home, plan.task, () => {
-          const current = participantOf(readTask(plan.home, plan.task), REPORTER);
-          if (reservesLaunch)
-            return persistNativeParticipant(plan.home, plan.task, record, {
-              session: id ?? null,
-              ...(full ? { sessionId: full } : {}),
-              pending: state === 'dead' ? true : undefined,
-              launchPid: undefined,
-              launchToken: undefined,
+    launched = await launchDirectManagedDriver(
+      plan.driver,
+      plan.launch,
+      {
+        tool: tool as LibSpawnContext['tool'],
+        host: plan.host,
+        home: plan.home,
+        task: plan.task,
+        address: REPORTER,
+        cwd: plan.root,
+        env: plan.env,
+        ref: plan.name,
+        role: REPORTER,
+        noun: 'reporter',
+        launchFailNote: ` Reporter record kept in task ${plan.task}; retry report --task ${plan.task}.`,
+        deadNote: ` Retry report --task ${plan.task}.`,
+        unboundNote: ` The launched session may be orphaned; inspect ${plan.driver.phrases.sessions} before retrying report --task ${plan.task}.`,
+        awaitOptions: opts.awaitOptions,
+        requireLaunchMatch: true,
+        persist: (id, state, full) =>
+          withTaskLock(plan.home, plan.task, () => {
+            const current = participantOf(readTask(plan.home, plan.task), REPORTER);
+            if (reservesLaunch)
+              return persistNativeParticipant(plan.home, plan.task, record, {
+                session: id ?? null,
+                ...(full ? { sessionId: full } : {}),
+                pending: state === 'dead' ? true : undefined,
+                launchPid: undefined,
+                launchToken: undefined,
+              });
+            if (current?.metadata?.launchToken !== launchToken) {
+              lostSession = id ?? null;
+              throw new GateError(
+                `reporter reservation of task ${plan.task} changed during launch; refusing this session`,
+              );
+            }
+            const metadata = { ...record.metadata };
+            delete metadata.pending;
+            delete metadata.launchPid;
+            delete metadata.launchToken;
+            return upsertParticipant(plan.home, plan.task, {
+              ...record,
+              metadata: {
+                ...metadata,
+                session: id ?? null,
+                ...(full ? { sessionId: full } : {}),
+                ...(current.metadata?.sessionRecord ? { sessionRecord: current.metadata.sessionRecord } : {}),
+                ...(state === 'dead' ? { pending: true } : {}),
+              },
             });
-          if (current?.metadata?.launchToken !== launchToken) {
-            lostSession = id ?? null;
-            throw new GateError(
-              `reporter reservation of task ${plan.task} changed during launch; refusing this session`,
-            );
-          }
-          const metadata = { ...record.metadata };
-          delete metadata.pending;
-          delete metadata.launchPid;
-          delete metadata.launchToken;
-          return upsertParticipant(plan.home, plan.task, {
-            ...record,
-            metadata: {
-              ...metadata,
-              session: id ?? null,
-              ...(full ? { sessionId: full } : {}),
-              ...(current.metadata?.sessionRecord ? { sessionRecord: current.metadata.sessionRecord } : {}),
-              ...(state === 'dead' ? { pending: true } : {}),
-            },
-          });
-        }),
-    }).catch((error) => revokeFailedManagedLaunch(plan.launch, error));
+          }),
+      },
+      plan.strictLaunch,
+    ).catch((error) =>
+      revokeFailedManagedLaunch(plan.launch, error, () => {
+        if (error instanceof LiveAdmissionError) releaseNativeReservation(plan.home, plan.task, record!);
+      }),
+    );
   } catch (error) {
     return revokeFailedManagedLaunch(plan.launch, error, async () => {
       if (!lostSession) return;
