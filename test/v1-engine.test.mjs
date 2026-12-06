@@ -2663,4 +2663,74 @@ test('inspectStoreMigrationState and openEngine share one read-only marker contr
     assert.deepEqual(treeSnapshot(parentTarget), beforeParentTarget);
     assert.equal(existsSync(path.join(parentTarget, '.promptobus')), false);
   });
+
+  await t.test('aborts before recovery when a pending intent exists beside migrating.json', async () => {
+    const root = sandbox();
+    const broken = crashAt(root, 'intent');
+    const id = taskWith(broken, 'pending-t20260912-100000');
+    await refusalAsync(() => broken.send(id, { from: 'owner', to: ['w-api'], type: 'task', body: 'unrecovered' }));
+    const home = path.join(root, '.promptobus');
+    const intentsDir = path.join(home, 'tasks', id, 'intents');
+    assert.equal(openIntents(intentsDir).length, 1);
+
+    const marker = path.join(home, 'migrating.json');
+    writeFileSync(marker, '{unfinished');
+    const before = treeSnapshot(root);
+    let faultCalls = 0;
+
+    assert.deepEqual(inspectStoreMigrationState(home), {
+      status: 'unfinished-migration',
+      home: path.resolve(home),
+      marker: path.resolve(marker),
+      reason: 'migrating-marker',
+    });
+    const err = refusal(() =>
+      openEngine({
+        home,
+        policy: allowAll,
+        recover: true,
+        faults: () => {
+          faultCalls += 1;
+        },
+      }),
+    );
+    assert.equal(err.code, 'schema-invalid');
+    assert.equal(err.context.file, path.resolve(marker));
+    assert.equal(faultCalls, 0);
+    assert.equal(openIntents(intentsDir).length, 1);
+    assert.deepEqual(treeSnapshot(root), before);
+  });
+
+  await t.test('handles relative paths and dangling symlink homes without throwing', () => {
+    const root = sandbox();
+    const home = path.join(root, '.promptobus');
+    const relHome = path.relative(process.cwd(), home);
+    assert.deepEqual(inspectStoreMigrationState(relHome), { status: 'ok', home: path.resolve(home) });
+
+    const sibling = path.join(root, '.promptobus.migrating.lock');
+    writeFileSync(sibling, 'lock\n');
+    assert.deepEqual(inspectStoreMigrationState(relHome), {
+      status: 'unfinished-migration',
+      home: path.resolve(home),
+      marker: path.resolve(sibling),
+      reason: 'migrating-lock',
+    });
+
+    const danglingRoot = sandbox();
+    const danglingAlias = path.join(danglingRoot, 'dangling-home');
+    symlinkSync(path.join(danglingRoot, 'missing-target'), danglingAlias);
+    assert.deepEqual(inspectStoreMigrationState(danglingAlias), {
+      status: 'ok',
+      home: path.resolve(danglingAlias),
+    });
+
+    const danglingReserved = path.join(danglingRoot, '.promptobus.migrating');
+    symlinkSync(path.join(danglingRoot, 'missing-target'), danglingReserved);
+    assert.deepEqual(inspectStoreMigrationState(danglingReserved), {
+      status: 'unfinished-migration',
+      home: path.resolve(danglingReserved),
+      marker: path.resolve(danglingReserved),
+      reason: 'migrating-dir',
+    });
+  });
 });

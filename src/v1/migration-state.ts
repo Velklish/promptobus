@@ -1,5 +1,4 @@
 // Read-only store migration marker inspection shared by engine open and host integration.
-// [reference/01-overview.md](../../docs/reference/01-overview.md)
 import { lstatSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { ROOT_DIR } from './layout.js';

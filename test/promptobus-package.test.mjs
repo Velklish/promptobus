@@ -1433,7 +1433,7 @@ writeFileSync(
     },
   }),
 );
-const HOST_INTEGRATION_VERDICTS = 20;
+const HOST_INTEGRATION_VERDICTS = 21;
 const runtimeFixture = path.join(target, 'consumer.mjs');
 cpSync(path.join(here, 'fixtures', 'host-integration', 'consumer.mjs'), runtimeFixture);
 const fixtureEnv = { ...env, HOME: fixtureHome, USERPROFILE: fixtureHome };
