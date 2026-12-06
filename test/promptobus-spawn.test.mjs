@@ -256,7 +256,7 @@ const REPO = path.join(WS, 'orders-api');
 // path that never exists the check honestly did not find. The task stamp always
 // stands in the name and does not depend on the prefix.
 const worktreesWithStamp = (stamp) => {
-  const dir = path.join(REPO, '.claude', 'worktrees');
+  const dir = path.join(REPO, '.promptobus-worktrees');
   return (existsSync(dir) ? readdirSync(dir) : []).filter((n) => n.includes(stamp));
 };
 spawnSync('git', ['clone', '-q', ORIGIN, REPO], { encoding: 'utf8' });

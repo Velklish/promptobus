@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Create new worker and approver worktrees under `<clone>/.promptobus-worktrees` with a separate `service-worktrees-promptobus` Git `info/exclude` rule while preserving existing `.claude/worktrees` exclude rules and user lines. Verify through the Host that the target is an actual Git clone root in an allowed workspace zone (refusing the workspace root itself) before adding exclude rules or running `git worktree add`, and keep resume, `done`, and `sweep` working across both `.claude/worktrees` and `.promptobus-worktrees` via recorded `metadata.worktree` with Git registration and `promptobus-owner.json` generation continuity checks without migrating existing trees.
+
 ## [0.38.1] — 2026-12-06
 
 ### Fixed

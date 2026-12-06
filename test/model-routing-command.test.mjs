@@ -989,7 +989,7 @@ test('a strategy with no candidate refuses and leaves the store byte for byte as
   // create, and a write that moved in FRONT of the routing gate would have
   // nothing to write — the check would pass on the very regression it is for.
   const before = treeOf(HOME);
-  const worktrees = path.join(REPO, '.claude', 'worktrees');
+  const worktrees = path.join(REPO, '.promptobus-worktrees');
   const worktreesBefore = existsSync(worktrees) ? readdirSync(worktrees) : [];
 
   await assert.rejects(

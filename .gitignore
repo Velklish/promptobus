@@ -2,6 +2,7 @@ node_modules/
 dist/
 .promptobus/
 .claude/worktrees/
+.promptobus-worktrees/
 *.tgz
 coverage/
 .DS_Store

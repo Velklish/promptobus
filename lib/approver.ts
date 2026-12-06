@@ -111,6 +111,7 @@ import {
   installWorktreeDeps,
   npmCiCommand,
   resolveWorktreeForResume,
+  verifyWorktreeCloneRoot,
   verifyWorktreeGeneration,
   worktreeBranch,
   worktreeExcludeRoot,
@@ -333,6 +334,8 @@ function validateApproverPreconditions(
   }
   const clone = host.cloneOf(repoDir);
   if (!clone) throw new GateError(host.reviewLayoutError('no-clone', { repoDir })!);
+  const cloneCheck = verifyWorktreeCloneRoot(host, clone.abs);
+  if (!cloneCheck.ok) throw new GateError(cloneCheck.reason);
   const home = host.promptobusHome();
   if (!task) {
     throw new GateError(
@@ -1120,13 +1123,18 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
   const reserved = nativeLift ? reserve() : null;
   let record: ParticipantV1 | undefined = reserved?.record;
   try {
-    const excluded = await excludeWorktrees(plan.cloneRoot, worktreeExcludeRoot(plan.cloneRoot, plan.worktreePath));
-    if (excluded.status === 'failed') warn(`approver worktrees not excluded from clone status: ${excluded.error}`);
     const abortWorktree = (reason: string): never => {
       if (nativeLift) throw new GateError(reason);
       fail(reason);
     };
+    const cloneCheck = verifyWorktreeCloneRoot(plan.host, plan.cloneRoot, { requireGit: true });
+    if (!cloneCheck.ok) return abortWorktree(cloneCheck.reason);
+    const excluded = await excludeWorktrees(plan.cloneRoot, worktreeExcludeRoot(plan.cloneRoot, plan.worktreePath));
+    if (excluded.status === 'failed') warn(`approver worktrees not excluded from clone status: ${excluded.error}`);
     const hasWorktreeRecord = Boolean(plan.participant?.metadata?.worktree || plan.participant?.metadata?.worktreeName);
+    const currentTaskGenerations = readTask(plan.home, plan.taskId).adapter?.worktreeGenerations as
+      | Record<string, unknown>
+      | undefined;
     let fresh = false;
     if (!existsSync(plan.worktreePath)) {
       if (hasWorktreeRecord) {
@@ -1137,6 +1145,7 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
           defaultWtName: () => plan.wtName,
           defaultWorktreePath: () => plan.worktreePath,
           defaultBranch: () => plan.branch,
+          taskGenerations: currentTaskGenerations,
         });
         if (!rechecked.ok) return abortWorktree(rechecked.reason);
       }
@@ -1156,6 +1165,7 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
         defaultWtName: () => plan.wtName,
         defaultWorktreePath: () => plan.worktreePath,
         defaultBranch: () => plan.branch,
+        taskGenerations: currentTaskGenerations,
       });
       if (!rechecked.ok) return abortWorktree(rechecked.reason);
       worktreeGeneration = rechecked.generation;
