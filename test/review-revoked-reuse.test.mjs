@@ -11,13 +11,17 @@ import { hostOf } from '../lib/host.js';
 import { opencodeDriver } from '../lib/driver-opencode.js';
 import { claudeDriver } from '../lib/driver-claude.js';
 import {
+  contextDeliveryStatus,
+  mcpPermissionsSnapshot,
   nativeContextMetadata,
   prepareNativeContext,
   verifyGitCheckoutLinkage,
   verifyRecordedMcpPermissions,
 } from '../lib/native-participant-context.js';
 import { STRICT_LAUNCH_POLICY_VERSION } from '../dist/host-index.js';
+import { approverLift } from '../lib/approver.js';
 import { planReview, review } from '../lib/review.js';
+import { spawn } from '../lib/spawn.js';
 import * as store from '../lib/store.js';
 
 for (const phase of ['before plan', 'before publication', 'active binding'])
@@ -180,11 +184,20 @@ test('live re-review delivers without new admission after harness disable; allow
   const origOcInspect = opencodeDriver.inspect;
   const origClaudeSpawn = claudeDriver.spawn;
   let claudeSpawns = 0;
+  let preSpawnDeliveryStatus = null;
   let ocState = 'alive';
   opencodeDriver.inspect = () => ({ state: ocState, busy: false, stall: null, id: 'oc-live-1' });
-  claudeDriver.spawn = async () => {
+  claudeDriver.spawn = async (_plan, spawnCtx) => {
     claudeSpawns += 1;
-    return { output: 'ok', session: 'claude-new-1', sessionId: 'claude-new-1', seen: true };
+    preSpawnDeliveryStatus = store.participantOf(store.readTask(home, taskId), address)?.metadata?.contextDelivery
+      ?.status;
+    await spawnCtx?.persist?.('claude-new-1', 'alive', 'claude-new-1');
+    return {
+      output: 'ok',
+      session: 'claude-new-1',
+      sessionId: 'claude-new-1',
+      seen: { state: 'alive', id: 'claude-new-1' },
+    };
   };
   try {
     enabledHarnesses = [];
@@ -247,7 +260,63 @@ test('live re-review delivers without new admission after harness disable; allow
     const updated = store.participantOf(store.readTask(home, taskId), address);
     assert.equal(updated.harness, 'claude');
     assert.equal(updated.metadata.harnessHistory[0].harness, 'opencode');
+    assert.equal(preSpawnDeliveryStatus, 'unknown');
+    assert.equal(updated.metadata.contextDelivery?.status, 'delivered');
+    assert.equal(updated.metadata.contextDelivery?.launchId, updated.metadata.reviewLaunchId);
+    assert.equal(updated.metadata.contextDelivery?.sessionId, 'claude-new-1');
+    assert.equal(contextDeliveryStatus(updated), 'delivered');
+    assert.equal(contextDeliveryStatus(updated, { compactionEpoch: 1 }), 'unknown');
+    assert.equal(
+      contextDeliveryStatus({ ...updated, metadata: { ...updated.metadata, reviewLaunchId: 'relaunch-2' } }),
+      'unknown',
+    );
     assert.equal(store.peekInbox(home, taskId, address).messages.length, 2);
+
+    // Unsupported strictLaunchPolicy version on live reuse refuses cleanly via strictPolicyOf(host).
+    const invalidPolicyHost = Object.assign(Object.create(strictHost), {
+      strictLaunchPolicy: { version: 99 },
+    });
+    await assert.rejects(
+      review(invalidPolicyHost, { target: repo, task: taskId, contextPurpose: 'technical' }),
+      /Unsupported strictLaunchPolicy version/,
+    );
+    await assert.rejects(
+      approverLift(invalidPolicyHost, { target: repo, task: taskId, contextPurpose: 'technical' }),
+      /Unsupported strictLaunchPolicy version/,
+    );
+
+    // spawn --replace-context refuses when previous participant runtime is unknown (must be confirmed dead).
+    const unkTaskId = 't20261206-170099';
+    store.createTask(home, { id: unkTaskId, title: 'Unknown replace test' });
+    const unkAddr = 'worker:orders';
+    store.upsertParticipant(
+      home,
+      unkTaskId,
+      store.participantRecord(unkAddr, {
+        ...nativeContextMetadata(ctx, { launchId: 'w-l1', root: repo, role: 'worker' }),
+        harness: 'claude',
+        repo: 'orders',
+        repoAbs: repo,
+        worktree: repo,
+        branch: 'main',
+        name: 'worker-orders-unk',
+        sessionRef: 'worker-orders-unk',
+      }),
+    );
+    const briefFile = path.join(root, 'worker-brief.md');
+    writeFileSync(briefFile, 'Worker brief\n');
+    await assert.rejects(
+      spawn(strictHost, {
+        repo,
+        task: unkTaskId,
+        brief: briefFile,
+        replaceContext: true,
+        contextPurpose: 'technical',
+        sessions: null,
+      }),
+      /--replace-context requires a confirmed dead session/,
+    );
+    assert.equal(claudeSpawns, 1);
   } finally {
     opencodeDriver.inspect = origOcInspect;
     claudeDriver.spawn = origClaudeSpawn;
@@ -382,20 +451,48 @@ test('saved participantContext preserves canonical catalog moves, rejects tamper
     /lacks provenance and integrity proof/,
   );
 
-  // 7. Recorded MCP permissions diff and broken git checkout linkage refuse unless --replace-context.
-  assert.throws(
-    () =>
-      verifyRecordedMcpPermissions(
-        { metadata: { mcpPermissions: { allowedTools: ['mcp__promptobus__*'], disallowedTools: [] } } },
-        { allowedTools: ['mcp__promptobus__*', 'Bash'], disallowedTools: [] },
-      ),
-    /MCP permissions changed/,
-  );
-  verifyRecordedMcpPermissions(
-    { metadata: { mcpPermissions: { allowedTools: ['mcp__promptobus__*'], disallowedTools: [] } } },
-    { allowedTools: ['mcp__promptobus__*', 'Bash'], disallowedTools: [] },
-    { replaceContext: true },
-  );
+  // 7. Recorded MCP permissions diff (mode, servers, denyTools) and broken git checkout linkage refuse unless boolean replaceContext=true.
+  const baseSnap = mcpPermissionsSnapshot({
+    permissionMode: 'acceptEdits',
+    declaredServers: ['promptobus', 'docs-mcp'],
+    denyTools: ['Edit', { server: 'github', tool: 'push' }],
+  });
+  const identicalOrderDiffSnap = mcpPermissionsSnapshot({
+    permissionMode: 'acceptEdits',
+    declaredServers: ['docs-mcp', 'promptobus'],
+    denyTools: [{ server: 'github', tool: 'push' }, 'Edit'],
+  });
+  const recordedMcp = { metadata: { mcpPermissions: baseSnap } };
+  verifyRecordedMcpPermissions(recordedMcp, identicalOrderDiffSnap);
+  for (const [label, mutated] of [
+    [
+      'permissionMode',
+      mcpPermissionsSnapshot({
+        permissionMode: 'full-access',
+        declaredServers: ['promptobus', 'docs-mcp'],
+        denyTools: ['Edit', { server: 'github', tool: 'push' }],
+      }),
+    ],
+    [
+      'servers',
+      mcpPermissionsSnapshot({
+        permissionMode: 'acceptEdits',
+        declaredServers: ['promptobus'],
+        denyTools: ['Edit', { server: 'github', tool: 'push' }],
+      }),
+    ],
+    [
+      'denyTools',
+      mcpPermissionsSnapshot({
+        permissionMode: 'acceptEdits',
+        declaredServers: ['promptobus', 'docs-mcp'],
+        denyTools: ['Edit'],
+      }),
+    ],
+  ]) {
+    assert.throws(() => verifyRecordedMcpPermissions(recordedMcp, mutated, false), /MCP permissions changed/, label);
+    verifyRecordedMcpPermissions(recordedMcp, mutated, true);
+  }
   const brokenCheckout = path.join(root, 'detached-svc');
   mkdirSync(brokenCheckout);
   assert.throws(

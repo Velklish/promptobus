@@ -44,6 +44,7 @@ import { ownerOf, registryOf, requireManagedHttp, requireTaskId, sessionRefOf, W
 import {
   assertNativeContextDriver,
   contextRules,
+  deliveredContextState,
   mcpPermissionsSnapshot,
   nativeContextMetadata,
   nativeContextPrompt,
@@ -516,6 +517,11 @@ async function startLead(
                 launchId: record.launchId,
                 root: plan.root,
                 role: ORCHESTRATOR,
+              }),
+              ...deliveredContextState(plan.selectedContext, {
+                launchId: record.launchId,
+                sessionId: full,
+                sessionRecord: plan.launch.sessionRecord,
               }),
               mcpPermissions: plan.mcpPermissions,
               healthGeneration: record.launchId,

@@ -139,6 +139,7 @@ import {
   prepareStrictLaunch,
   resolveStrictContextTask,
   resolveStrictHarnesses,
+  strictPolicyOf,
   strictRoutingHost,
   validateStrictExplicitHarness,
 } from './strict-launch.js';
@@ -904,7 +905,7 @@ function planReviewImpl(
     strictAdmission = null,
   }: ReviewPlanningOptions & { contextPreflightOnly?: boolean } = {},
 ): ReviewPlan | ReviewPreflight | ReviewRefusal {
-  if (host.strictLaunchPolicy && !strictAdmission) {
+  if (strictPolicyOf(host) && !strictAdmission) {
     throw new GateError('Strict launch policy requires async review() or step()');
   }
   const strictActive = strictAdmission && !strictAdmission.reuseLive ? strictAdmission : null;
@@ -1536,7 +1537,7 @@ async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<Rev
   let routing: RoutingContext = null;
   let reuse: boolean;
   let instructions: GateInstructions | null;
-  if (host.strictLaunchPolicy) {
+  if (strictPolicyOf(host)) {
     const pre = prepareReviewTarget(host, opts);
     if ('refusal' in pre) {
       const outcome = planReviewImpl(host, { ...opts, strictAdmission: { reuseLive: true } });
@@ -2045,7 +2046,15 @@ async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<Rev
       // The `pending` mark is cleared only by a successful lift: otherwise a repeat would take the
       // record for a live reviewer and send a re-review into an empty mailbox.
       persist: (id, state, sessionId) =>
-        persistReviewerSession(plan.home, plan.taskId, record, id, state === 'dead', sessionId),
+        persistReviewerSession(plan.home, plan.taskId, record, id, state === 'dead', sessionId, {
+          selectedContext: plan.selectedContext,
+          launchId:
+            (record.metadata.nativeLaunchId as string | undefined) ??
+            (record.metadata.reviewLaunchId as string | undefined) ??
+            plan.launch.launchId ??
+            reviewLaunchId,
+          sessionRecord: (record.metadata.sessionRecord as string | undefined) ?? plan.launch.sessionRecord ?? null,
+        }),
       awaitOptions: opts.awaitOptions,
     },
     { strictLaunch: plan.strictLaunch },

@@ -19,6 +19,7 @@ import {
   upsertParticipant,
   withTaskLock,
 } from './store.js';
+import { deliveredContextState, type Selection } from './native-participant-context.js';
 import { ownerOf, reservesLaunchId, sessionIdOf } from '../dist/index.js';
 
 import type { CapabilitiesSnapshot, ParticipantV1, TaskV1 } from '../dist/index.js';
@@ -549,8 +550,23 @@ export function reserveNativeParticipant(
     }
     if (JSON.stringify(binding(current)) !== JSON.stringify(binding(expected))) refuse(participant.id);
     if (native(current)) requireNativeTerminal(home, meta, current);
-    const record = reserves
-      ? { ...participant, metadata: { ...participant.metadata, nativeLaunchId: randomUUID() } }
+    const launchId = reserves ? randomUUID() : null;
+    const contextDelivery =
+      launchId &&
+      participant.metadata.contextDelivery &&
+      typeof participant.metadata.contextDelivery === 'object' &&
+      !Array.isArray(participant.metadata.contextDelivery)
+        ? { ...(participant.metadata.contextDelivery as Record<string, unknown>), launchId }
+        : undefined;
+    const record = launchId
+      ? {
+          ...participant,
+          metadata: {
+            ...participant.metadata,
+            nativeLaunchId: launchId,
+            ...(contextDelivery ? { contextDelivery } : {}),
+          },
+        }
       : participant;
     return libOpenParticipant(home, task, record, registry, { assignment: true });
   });
@@ -604,6 +620,7 @@ export function persistReviewerSession(
   session: string | null | undefined,
   dead: boolean,
   sessionId?: string | null,
+  delivery?: { selectedContext?: Selection; launchId?: string | null; sessionRecord?: string | null },
 ) {
   return withTaskLock(home, task, () => {
     const current = participantOf(readTask(home, task), addressOf(reserved));
@@ -620,7 +637,23 @@ export function persistReviewerSession(
       throw new GateError(
         `reviewer ${reserved.id}: launch completion no longer matches the current session or assignment`,
       );
-    const fields = { session: session ?? current.metadata.session ?? null, ...(sessionId ? { sessionId } : {}) };
+    const deliveryPatch =
+      !dead && Boolean(session ?? sessionId) && delivery?.selectedContext
+        ? deliveredContextState(delivery.selectedContext, {
+            launchId:
+              delivery.launchId ??
+              (current.metadata.nativeLaunchId as string | undefined) ??
+              (current.metadata.reviewLaunchId as string | undefined) ??
+              null,
+            sessionId: sessionId ?? session ?? null,
+            sessionRecord: delivery.sessionRecord ?? (current.metadata.sessionRecord as string | undefined) ?? null,
+          })
+        : {};
+    const fields = {
+      session: session ?? current.metadata.session ?? null,
+      ...(sessionId ? { sessionId } : {}),
+      ...deliveryPatch,
+    };
     if (native(reserved)) return persistNativeParticipant(home, task, reserved, { ...fields, pending: dead });
     const { pending: _pending, ...metadata } = current.metadata;
     return persistLegacyParticipant(home, task, {

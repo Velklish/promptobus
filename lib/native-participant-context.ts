@@ -35,7 +35,7 @@ import type {
 import type { ParticipantContextHost, ParticipantContextCeiling } from './participant-context.js';
 export type PreservedDirectoryVerifier = (directory: string) => void;
 
-type Selection = PreparedHostParticipantContextSelection | null | undefined;
+export type Selection = PreparedHostParticipantContextSelection | null | undefined;
 interface NativeContextOptions {
   dryRun?: boolean;
   contextDeclaration?: unknown;
@@ -443,6 +443,38 @@ export function nativeContextMetadata(
       launchId: extra?.launchId ?? null,
       compactionEpoch: 0,
     } satisfies ContextDeliveryState,
+  };
+}
+
+export function deliveredContextState(
+  selection: Selection,
+  {
+    launchId = null,
+    sessionId = null,
+    sessionRecord = null,
+  }: {
+    launchId?: string | null;
+    sessionId?: string | null;
+    sessionRecord?: string | null;
+  } = {},
+): { contextDelivery: ContextDeliveryState } | Record<string, never> {
+  if (!selection) return {};
+  let compactionEpoch = 0;
+  if (typeof sessionRecord === 'string' && sessionRecord && existsSync(sessionRecord)) {
+    try {
+      const parsed = JSON.parse(readFileSync(sessionRecord, 'utf8')) as { compactionEpoch?: unknown };
+      if (typeof parsed?.compactionEpoch === 'number') compactionEpoch = parsed.compactionEpoch;
+    } catch {
+      /* Keep epoch 0 when the session record cannot be read. */
+    }
+  }
+  return {
+    contextDelivery: {
+      status: 'delivered',
+      launchId,
+      ...(sessionId ? { sessionId } : {}),
+      compactionEpoch,
+    },
   };
 }
 

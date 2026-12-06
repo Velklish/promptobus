@@ -135,6 +135,7 @@ import {
   assertNativeContextDriver,
   assertSelectedNativeFiles,
   contextRules,
+  deliveredContextState,
   mcpPermissionsSnapshot,
   nativeContextMetadata,
   nativeContextPrompt,
@@ -1418,9 +1419,15 @@ async function planTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promi
       `${address} and child task ${childTask} are bound to different sessions without a pending rebind; repair their journals before relifting`,
     );
   }
-  if (former && !pendingRebind && participantSession(former, opts.sessions, opts.dryRun) === 'alive') {
+  const formerState = former ? participantSession(former, opts.sessions, opts.dryRun) : null;
+  if (former && !pendingRebind && formerState === 'alive') {
     throw new GateError(
       `${address} is already running in root task ${rootTask}; stop that session before relifting it`,
+    );
+  }
+  if (former && opts.replaceContext && formerState !== 'dead') {
+    throw new GateError(
+      `${address} in root task ${rootTask}: --replace-context requires a confirmed dead session (current state: ${formerState}); stop that session first`,
     );
   }
   let selectedContext: Selection;
@@ -1839,7 +1846,8 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
             `its tool mid-flight — its worktree and branch stayed with it. For a second tool pick another name: --worker <name>.`,
         );
       }
-      if (participantSession(participant, opts.sessions, opts.dryRun) === 'alive') {
+      const strictSessionState = participantSession(participant, opts.sessions, opts.dryRun);
+      if (strictSessionState === 'alive') {
         const restart = driver.capabilities.stop
           ? host.busCommand(['stop', address, `--task ${taskId}`])
           : driver.phrases.stop('<id>');
@@ -1851,6 +1859,11 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
               ? 'Pick another --worker for the second slice of work.'
               : 'A second slice of work in this same repository is lifted under its own name: --worker <name>.') +
             ` If you need a restart — close the session first: ${restart}.`,
+        );
+      }
+      if (opts.replaceContext && strictSessionState !== 'dead') {
+        throw new GateError(
+          `${address} in task ${taskId}: --replace-context requires a confirmed dead session (current state: ${strictSessionState}); stop the session first`,
         );
       }
       routed = null;
@@ -1969,7 +1982,8 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
     if (participant) {
       // Test seam: the `participantSession` default fires exactly on undefined, and
       // `sessions: null` ("claude agents output was not parsed") arrives as-is.
-      if (participantSession(participant, opts.sessions, opts.dryRun) === 'alive') {
+      const prevSessionState = participantSession(participant, opts.sessions, opts.dryRun);
+      if (prevSessionState === 'alive') {
         // The bus stop takes this ONE participant through its driver; `done` would close the task.
         const restart = driver.capabilities.stop
           ? host.busCommand(['stop', address, `--task ${taskId}`])
@@ -1982,6 +1996,11 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
               ? 'Pick another --worker for the second slice of work.'
               : 'A second slice of work in this same repository is lifted under its own name: --worker <name>.') +
             ` If you need a restart — close the session first: ${restart}.`,
+        );
+      }
+      if (opts.replaceContext && prevSessionState !== 'dead') {
+        throw new GateError(
+          `${address} in task ${taskId}: --replace-context requires a confirmed dead session (current state: ${prevSessionState}); stop the session first`,
         );
       }
     }
@@ -2892,9 +2911,14 @@ async function spawnTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Prom
             capabilities: plan.driver.capabilities,
             mcpPermissions: plan.mcpPermissions,
             ...nativeContextMetadata(plan.selectedContext, {
-              launchId: nativeLaunchId,
+              launchId: nativeLaunchId ?? plan.launch.launchId ?? null,
               root: plan.root,
               role: 'teamlead',
+            }),
+            ...deliveredContextState(plan.selectedContext, {
+              launchId: nativeLaunchId ?? plan.launch.launchId ?? null,
+              sessionId: full,
+              sessionRecord: plan.launch.rootSessionRecord ?? plan.launch.sessionRecord ?? null,
             }),
           },
           registryOf(plan.host),
@@ -2915,9 +2939,14 @@ async function spawnTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Prom
               ...(nativeLaunchId ? { nativeLaunchId } : {}),
               mcpPermissions: plan.mcpPermissions,
               ...nativeContextMetadata(plan.selectedContext, {
-                launchId: nativeLaunchId,
+                launchId: nativeLaunchId ?? plan.launch.launchId ?? null,
                 root: plan.root,
                 role: 'teamlead',
+              }),
+              ...deliveredContextState(plan.selectedContext, {
+                launchId: nativeLaunchId ?? plan.launch.launchId ?? null,
+                sessionId: full,
+                sessionRecord: plan.launch.sessionRecord ?? null,
               }),
             },
             registryOf(plan.host),
@@ -2962,11 +2991,18 @@ async function spawnTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Prom
             tokenLogHistory: formerChildTokenLogs,
             mcpPermissions: plan.mcpPermissions,
             ...(plan.selectedContext
-              ? nativeContextMetadata(plan.selectedContext, {
-                  launchId: nativeLaunchId,
-                  root: plan.root,
-                  role: 'teamlead',
-                })
+              ? {
+                  ...nativeContextMetadata(plan.selectedContext, {
+                    launchId: nativeLaunchId ?? plan.launch.launchId ?? null,
+                    root: plan.root,
+                    role: 'teamlead',
+                  }),
+                  ...deliveredContextState(plan.selectedContext, {
+                    launchId: nativeLaunchId ?? plan.launch.launchId ?? null,
+                    sessionId: full,
+                    sessionRecord: plan.launch.sessionRecord ?? null,
+                  }),
+                }
               : { contextDelivery: { status: 'unknown', launchId: nativeLaunchId, compactionEpoch: 0 } }),
           },
           registryOf(plan.host),
@@ -3154,6 +3190,7 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
   info(`worker rules:`);
   for (const f of plan.rules) console.log(`  ${f}`);
 
+  const spawnLaunchId = randomUUID();
   let baseSha = plan.knownBaseSha;
   let worktreeGeneration = plan.knownWorktreeGeneration;
   const reserve = () =>
@@ -3164,7 +3201,11 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
         participantRecord(
           plan.address,
           {
-            ...nativeContextMetadata(plan.selectedContext, { root: plan.repoAbs, role: plan.ownerName }),
+            ...nativeContextMetadata(plan.selectedContext, {
+              launchId: spawnLaunchId,
+              root: plan.repoAbs,
+              role: plan.ownerName,
+            }),
             mcpPermissions: plan.mcpPermissions,
             // Record harness is the one that lifts it. Without it the registry would assign
             // the participant `fallback`, and all further work with its session — state, stop,
@@ -3336,6 +3377,7 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
     plan.prompt = rebuilt.prompt;
     plan.launch = rebuilt.launch;
     if (reservesLaunch) plan.launch.launchId = record.metadata.nativeLaunchId as string;
+    else plan.launch.launchId ??= spawnLaunchId;
     const priorLayer = (plan.participant?.metadata?.launchLayer ?? null) as Record<string, unknown> | null;
     const strictWrite = await prepareStrictCheckoutWrite(plan.strictLaunch, plan.launch, { priorLayer });
     plan.env = (
@@ -3424,11 +3466,29 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
       unboundNote:
         ` Stop it — its record is the only handle: ${plan.host.busCommand(['stop', plan.address, `--task ${plan.taskId}`])},` +
         ' then repeat spawn with the same command.',
-      persist: (id, _state, sessionId) => {
+      persist: (id, state, sessionId) => {
+        const deliveryLaunchId =
+          (record!.metadata.nativeLaunchId as string | undefined) ?? plan.launch.launchId ?? spawnLaunchId;
+        const deliveryPatch =
+          state !== 'dead' && Boolean(id ?? sessionId)
+            ? deliveredContextState(plan.selectedContext, {
+                launchId: deliveryLaunchId,
+                sessionId: sessionId ?? id ?? null,
+                sessionRecord:
+                  (reservesLaunch
+                    ? (record!.metadata.sessionRecord as string | undefined)
+                    : (participantOf(readTask(plan.home, plan.taskId), plan.address)?.metadata.sessionRecord as
+                        | string
+                        | undefined)) ??
+                  plan.launch.sessionRecord ??
+                  null,
+              })
+            : {};
         if (reservesLaunch)
           return persistNativeParticipant(plan.home, plan.taskId, record!, {
             session: id ?? null,
             ...(sessionId ? { sessionId } : {}),
+            ...deliveryPatch,
           });
         const sessionRecord = participantOf(readTask(plan.home, plan.taskId), plan.address)?.metadata.sessionRecord;
         return persistLegacyParticipant(plan.home, plan.taskId, {
@@ -3438,6 +3498,7 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
             session: id ?? null,
             ...(sessionId ? { sessionId } : {}),
             ...(sessionRecord ? { sessionRecord } : {}),
+            ...deliveryPatch,
           },
         });
       },

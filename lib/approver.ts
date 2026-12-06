@@ -1,4 +1,5 @@
 import { previewLaunch, type LaunchPreparationRequired } from './launch-preview.js';
+import { randomUUID } from 'node:crypto';
 import { finalizeManagedServiceLaunch, revokeFailedManagedLaunch } from './service-launch.js';
 import { launchDirectManagedDriver, LiveAdmissionError } from './live-reservation.js';
 import {
@@ -115,10 +116,11 @@ import {
   worktreeExcludeRoot,
   worktreeHasLock,
 } from './worktree.js';
-import { shellQuote } from './util.js';
+import { shellQuote, toPosix } from './util.js';
 import {
   assertNativeContextDriver,
   contextRules,
+  deliveredContextState,
   mcpPermissionsSnapshot,
   nativeContextMetadata,
   nativeContextPrompt,
@@ -134,6 +136,7 @@ import {
   prepareStrictLaunch,
   resolveStrictContextTask,
   resolveStrictHarnesses,
+  strictPolicyOf,
   strictRoutingHost,
   validateStrictExplicitHarness,
 } from './strict-launch.js';
@@ -264,7 +267,7 @@ export function approverLayer(
 ) {
   const layer: Record<string, string | null> = {};
   for (const file of launch.files ?? []) {
-    const rel = path.relative(worktreePath, file.path);
+    const rel = toPosix(path.relative(worktreePath, file.path));
     if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
     let parent = path.dirname(file.path);
     while (parent !== worktreePath && parent.startsWith(`${worktreePath}${path.sep}`)) {
@@ -503,7 +506,7 @@ function planApproverImpl(
     strictAdmission = null,
   }: ApproverOptions = {},
 ): ApproverPlan {
-  if (host.strictLaunchPolicy && !strictAdmission) {
+  if (strictPolicyOf(host) && !strictAdmission) {
     throw new GateError('Strict launch policy requires async approverLift() or step()');
   }
   const strictActive = strictAdmission && !strictAdmission.reuseLive ? strictAdmission : null;
@@ -829,6 +832,7 @@ export async function approverLift(
 }
 
 async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Promise<ApproverPlan> {
+  const strictPolicy = strictPolicyOf(host);
   const pre = validateApproverPreconditions(host, opts);
   const participant = pre.participant;
   const state = participant ? participantSession(participant, undefined, opts.dryRun) : null;
@@ -845,7 +849,7 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
   const wanted = effectiveStrategy(host, { strategy: opts?.strategy });
   let strictAdmission: StrictLaunchContext | null = null;
   let routing: Awaited<ReturnType<typeof routingContext>> = null;
-  if (host.strictLaunchPolicy) {
+  if (strictPolicy) {
     if (reuse) {
       strictAdmission = { reuseLive: true };
     } else {
@@ -1062,6 +1066,7 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
 
   bindIfOwner(plan.home, plan.taskId);
   const nativeLift = driverReservesLaunchId(plan.driver, plan.stepName);
+  const approverLaunchId = randomUUID();
   const priorLayer = (plan.participant?.metadata?.launchLayer ?? null) as Record<string, unknown> | null;
   let baseSha = plan.participant?.metadata?.baseSha ?? null;
   let worktreeGeneration = plan.knownWorktreeGeneration;
@@ -1072,7 +1077,11 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
       participantRecord(
         plan.address,
         {
-          ...nativeContextMetadata(plan.selectedContext, { root: plan.cloneRoot, role: APPROVER }),
+          ...nativeContextMetadata(plan.selectedContext, {
+            launchId: approverLaunchId,
+            root: plan.cloneRoot,
+            role: APPROVER,
+          }),
           mcpPermissions: plan.mcpPermissions,
           harness: plan.driver.id,
           repo: plan.nsPath,
@@ -1191,6 +1200,7 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
     plan.prompt = rebuilt.prompt;
     plan.launch = rebuilt.launch;
     if (nativeLift) plan.launch.launchId = record!.metadata.nativeLaunchId as string;
+    else plan.launch.launchId ??= approverLaunchId;
     plan.argv = rebuilt.launch.argv;
     plan.mcpConfig = rebuilt.launch.mcpConfig;
     plan.settings = rebuilt.launch.settings;
@@ -1266,11 +1276,29 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
       deadNote: deadSessionNote(plan),
       unboundNote: unboundSessionNote(plan),
       persist: (id, state, sessionId) => {
+        const deliveryLaunchId =
+          (record!.metadata.nativeLaunchId as string | undefined) ?? plan.launch.launchId ?? approverLaunchId;
+        const deliveryPatch =
+          state !== 'dead' && Boolean(id ?? sessionId)
+            ? deliveredContextState(plan.selectedContext, {
+                launchId: deliveryLaunchId,
+                sessionId: sessionId ?? id ?? null,
+                sessionRecord:
+                  (nativeLift
+                    ? (record!.metadata.sessionRecord as string | undefined)
+                    : (participantOf(readTask(plan.home, plan.taskId), plan.address)?.metadata?.sessionRecord as
+                        | string
+                        | undefined)) ??
+                  plan.launch.sessionRecord ??
+                  null,
+              })
+            : {};
         if (nativeLift)
           return persistNativeParticipant(plan.home, plan.taskId, record!, {
             session: id ?? null,
             ...(sessionId ? { sessionId } : {}),
             pending: state === 'dead',
+            ...deliveryPatch,
           });
         const { pending, ...rest } = record!.metadata;
         const sessionRecord = participantOf(readTask(plan.home, plan.taskId), plan.address)?.metadata?.sessionRecord;
@@ -1281,6 +1309,7 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
             session: id ?? null,
             ...(sessionId ? { sessionId } : {}),
             ...(sessionRecord ? { sessionRecord } : {}),
+            ...deliveryPatch,
             ...(state === 'dead' ? { pending: true } : {}),
           },
         });

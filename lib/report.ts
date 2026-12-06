@@ -6,6 +6,7 @@ import path from 'node:path';
 import {
   assertNativeContextDriver,
   contextRules,
+  deliveredContextState,
   mcpPermissionsSnapshot,
   nativeContextMetadata,
   nativeContextPrompt,
@@ -495,7 +496,11 @@ async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<Re
       participantRecord(
         REPORTER,
         {
-          ...nativeContextMetadata(plan.selectedContext, { root: plan.root, role: REPORTER }),
+          ...nativeContextMetadata(plan.selectedContext, {
+            launchId: launchToken,
+            root: plan.root,
+            role: REPORTER,
+          }),
           mcpPermissions: plan.mcpPermissions,
           harness: plan.driver.id,
           mode: 'managed',
@@ -579,6 +584,19 @@ async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<Re
         persist: (id, state, full) =>
           withTaskLock(plan.home, plan.task, () => {
             const current = participantOf(readTask(plan.home, plan.task), REPORTER);
+            const deliveryPatch =
+              state !== 'dead' && Boolean(id ?? full)
+                ? deliveredContextState(plan.selectedContext, {
+                    launchId:
+                      (record.metadata.nativeLaunchId as string | undefined) ?? plan.launch.launchId ?? launchToken,
+                    sessionId: full ?? id ?? null,
+                    sessionRecord:
+                      (current?.metadata?.sessionRecord as string | undefined) ??
+                      (record.metadata.sessionRecord as string | undefined) ??
+                      plan.launch.sessionRecord ??
+                      null,
+                  })
+                : {};
             if (reservesLaunch)
               return persistNativeParticipant(plan.home, plan.task, record, {
                 session: id ?? null,
@@ -586,6 +604,7 @@ async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<Re
                 pending: state === 'dead' ? true : undefined,
                 launchPid: undefined,
                 launchToken: undefined,
+                ...deliveryPatch,
               });
             if (current?.metadata?.launchToken !== launchToken) {
               lostSession = id ?? null;
@@ -604,6 +623,7 @@ async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<Re
                 session: id ?? null,
                 ...(full ? { sessionId: full } : {}),
                 ...(current.metadata?.sessionRecord ? { sessionRecord: current.metadata.sessionRecord } : {}),
+                ...deliveryPatch,
                 ...(state === 'dead' ? { pending: true } : {}),
               },
             });
