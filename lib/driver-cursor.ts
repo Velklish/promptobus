@@ -475,6 +475,7 @@ function prepare({
   ref = null,
   role = WORKER,
   env = process.env,
+  sharedCheckout = false,
 }: Omit<CursorPrepareContext, 'ref'> & { ref?: string | null }): LibLaunchPlan {
   const readOnly = role === REVIEWER || (role !== APPROVER && !!denyTools?.length);
   const isolated = readOnly;
@@ -502,6 +503,12 @@ function prepare({
           guard: guardCommand,
           projectGuard: projectGuardCommand,
         });
+  if (sharedCheckout && !isolated && tracked !== null && (project.refused.length || project.broken)) {
+    throw new GateError(
+      `${hooksPath}: tracked hooks contain untrusted records (${project.refused.join('; ')}). ` +
+        `${trustRule(configDir, CURSOR)}${project.broken ? `; ${project.broken}` : ''}.`,
+    );
+  }
   if (project.refused.length) {
     warn(
       `${hooksPath}: records kept out of this lift's hooks file — ${project.refused.join('; ')}. ` +
@@ -523,7 +530,9 @@ function prepare({
       secret: false,
       ...(tracked === null ? {} : { tracked }),
     },
-    { path: path.join(configDir, CURSOR_DIR, '.gitignore'), text: '*\n', secret: false },
+    ...(!sharedCheckout || isolated
+      ? [{ path: path.join(configDir, CURSOR_DIR, '.gitignore'), text: '*\n', secret: false }]
+      : []),
   ];
   const src = selectedContext ? null : workspaceSkillsDir(skillsRoot);
   const dest = path.join(configDir, CURSOR_SKILLS_REL);

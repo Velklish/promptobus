@@ -39,6 +39,7 @@ export interface LibLaunchPlan extends LaunchPlan {
   envNote?: string;
   configDir?: string;
   prepareMcpRoot?: () => void;
+  sharedCheckout?: boolean;
 }
 export interface LibPrepareContext extends Pick<
   SpawnContext,
@@ -75,6 +76,7 @@ export interface LibPrepareContext extends Pick<
   executionKind?: StepKind | null;
   sessionId?: string;
   projectGuardCommand?: string | null;
+  sharedCheckout?: boolean;
 }
 export type LibToolBin = Omit<HostToolBin, 'version'> & { version?: string | null };
 export interface LibSpawnContext extends Pick<SpawnContext, 'ref' | 'home' | 'task' | 'address' | 'cwd'> {
@@ -157,6 +159,7 @@ export interface LibDriver extends Omit<
     tool?: LibToolBin | null,
     guardCommand?: string | null,
     projectGuardCommand?: string | null,
+    options?: { writesProjectHooks?: boolean },
   ): void;
   prepare?: (context: LibPrepareContext) => LibLaunchPlan;
   spawn?: (plan: LibLaunchPlan, runtime: LibSpawnContext) => Promise<LibSpawnResult>;

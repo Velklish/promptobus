@@ -13,6 +13,7 @@ import {
   chmodSync,
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -141,12 +142,16 @@ import {
 import {
   authorizeStrictPreflight,
   chooseStrictHarness,
+  ensureStrictCursorAssignmentExclude,
+  prepareStrictCheckoutWrite,
   prepareStrictLaunch,
   resolveStrictContextTask,
   resolveStrictHarnesses,
   strictRoutingHost,
   validateStrictExplicitHarness,
 } from './strict-launch.js';
+import { collectCheckoutLaunchLayer, reconcileStrictWriteContext } from './checkout-write-plan.js';
+import type { StrictWriteContext } from './checkout-write-plan.js';
 import type { StrictHarnessChooser, StrictLaunchAdmission } from './strict-launch.js';
 
 import type {
@@ -598,7 +603,13 @@ function warnTrackedLaunchDirs(files: readonly LaunchFile[], launchDirs?: readon
  * than the whole driver, because this function writes files and asks nothing else of the
  * harness.
  */
-export function writeLaunchFiles(files: LaunchFile[], launchDirs: readonly string[] = [], prepareMcpRoot?: () => void) {
+export function writeLaunchFiles(
+  files: LaunchFile[],
+  launchDirs: readonly string[] = [],
+  prepareMcpRoot?: () => void,
+  strictContext?: StrictWriteContext,
+) {
+  if (strictContext) reconcileStrictWriteContext(files, strictContext);
   assertSelectedNativeFiles(files);
   prepareMcpRoot?.();
   warnTrackedLaunchDirs(files, launchDirs);
@@ -1563,6 +1574,7 @@ async function planTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promi
     rootTask,
     rootAddress: address,
     env,
+    sharedCheckout: Boolean(strictLaunch),
   });
   return {
     host,
@@ -2145,6 +2157,7 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
     selectedContext,
     readFiles: selectedContext ? [...rules, ...selectedContext.resources.map((resource) => resource.path)] : undefined,
     readSkillDirs: selectedContext ? selectedContext.skills.map((skill) => skill.root) : undefined,
+    sharedCheckout: Boolean(strictLaunch),
   };
   // Assembled through a closure rather than once, because two lines of the preamble are not
   // knowable here: whether the repository's generator laid its process skills out in the
@@ -2204,12 +2217,16 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
   // A missing worktree is read as the main checkout. The refusal stands here,
   // before the first write of this lift, and `--dry-run` takes the same plan.
   if (typeof driver.refuseForeignProjectLayer === 'function') {
+    const writesProjectHooks = launch.files.some(
+      (file) => file.path === path.join(worktreePath, '.codex', 'hooks.json'),
+    );
     driver.refuseForeignProjectLayer(
       existsSync(worktreePath) ? worktreePath : repoAbs,
       worktreePath,
       null,
       guardCommand,
       projectGuardCommand,
+      { writesProjectHooks },
     );
   }
 
@@ -2762,6 +2779,7 @@ async function spawnTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Prom
   if (nativeLaunchId) plan.launch.launchId = nativeLaunchId;
   try {
     await prepareStrictLaunch(plan.strictLaunch, plan.root);
+    const strictWrite = await prepareStrictCheckoutWrite(plan.strictLaunch, plan.launch);
     plan.env = (
       await finalizeManagedServiceLaunch(plan.host, {
         ...plan,
@@ -2773,7 +2791,12 @@ async function spawnTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Prom
         deferTaskBinding: true,
       })
     ).env;
-    writeLaunchFiles(plan.launch.files, plan.driver.options.launchDirs, plan.launch.prepareMcpRoot);
+    writeLaunchFiles(
+      plan.launch.files,
+      plan.driver.options.launchDirs,
+      plan.launch.prepareMcpRoot,
+      strictWrite ?? undefined,
+    );
   } catch (error) {
     return revokeFailedManagedLaunch(plan.launch, error, () => {
       if (nativeReservation) clearTeamleadReservation(plan, nativeLaunchId);
@@ -3059,12 +3082,16 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
   if (!tool.ok) fail(tool.reason);
   const ultra = optionRefusal(plan.driver, plan.effort, tool, plan.host);
   if (ultra) fail(ultra);
+  const writesProjectHooks = plan.launch.files.some(
+    (file) => file.path === path.join(plan.worktreePath, '.codex', 'hooks.json'),
+  );
   plan.driver.refuseForeignProjectLayer?.(
     plan.repoAbs,
     plan.worktreePath,
     tool,
     plan.guardCommand,
     plan.projectGuardCommand,
+    { writesProjectHooks },
   );
   const provenance = launchProvenance(plan.host, tool);
   info(provenanceLine(provenance));
@@ -3207,6 +3234,9 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
       const verified = verifyWorktreeGeneration(plan.repoAbs, plan.worktreePath, worktreeGeneration);
       if (!verified.ok) return abortWorktree(`worktree registration verification failed: ${verified.reason}`);
     }
+    if (plan.strictLaunch && !plan.strictLaunch.reuseLive && lstatSync(plan.worktreePath).isSymbolicLink()) {
+      throw new GateError(`Launch checkout refuses a symbolic link: ${plan.worktreePath}`);
+    }
     await prepareStrictLaunch(plan.strictLaunch, canonicalPath(plan.worktreePath));
 
     if (plan.createNew && !reservesLaunch) {
@@ -3257,6 +3287,8 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
     plan.prompt = rebuilt.prompt;
     plan.launch = rebuilt.launch;
     if (reservesLaunch) plan.launch.launchId = record.metadata.nativeLaunchId as string;
+    const priorLayer = (plan.participant?.metadata?.launchLayer ?? null) as Record<string, unknown> | null;
+    const strictWrite = await prepareStrictCheckoutWrite(plan.strictLaunch, plan.launch, { priorLayer });
     plan.env = (
       await finalizeManagedServiceLaunch(plan.host, {
         ...plan,
@@ -3265,11 +3297,30 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
         cwd: plan.cwd,
       })
     ).env;
+    await ensureStrictCursorAssignmentExclude(plan.strictLaunch, plan.launch);
     plan.argv = rebuilt.launch.argv;
     plan.mcpConfig = rebuilt.launch.mcpConfig;
     plan.settings = rebuilt.launch.settings;
 
-    writeLaunchFiles(plan.launch.files, plan.driver.options.launchDirs, plan.launch.prepareMcpRoot);
+    writeLaunchFiles(
+      plan.launch.files,
+      plan.driver.options.launchDirs,
+      plan.launch.prepareMcpRoot,
+      strictWrite ?? undefined,
+    );
+    if (strictWrite) {
+      const launchLayer = collectCheckoutLaunchLayer(plan.launch.files, strictWrite.snapshot.preparation.checkout);
+      if (Object.keys(launchLayer).length > 0) {
+        if (reservesLaunch) persistNativeParticipant(plan.home, plan.taskId, record, { launchLayer });
+        else {
+          persistLegacyParticipant(plan.home, plan.taskId, {
+            ...record,
+            metadata: { ...record.metadata, launchLayer },
+          });
+        }
+        record = { ...record, metadata: { ...record.metadata, launchLayer } };
+      }
+    }
 
     // The task title is extended AFTER the participant write and entirely under the lock:
     // assembly walks the journal that already has this track.

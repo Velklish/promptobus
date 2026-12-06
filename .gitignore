@@ -254,3 +254,5 @@ coverage/
 /lib/opencode-observation.d.ts
 /lib/strict-launch.js
 /lib/strict-launch.d.ts
+/lib/checkout-write-plan.js
+/lib/checkout-write-plan.d.ts

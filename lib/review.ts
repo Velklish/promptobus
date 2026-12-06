@@ -131,6 +131,7 @@ import {
 import {
   authorizeStrictPreflight,
   chooseStrictHarness,
+  prepareStrictCheckoutWrite,
   prepareStrictLaunch,
   resolveStrictContextTask,
   resolveStrictHarnesses,
@@ -1321,6 +1322,7 @@ function planReviewImpl(
     selectedContext,
     root,
     skillsRoot: selectedContext ? null : participantSkillsRoot(host, repoDir),
+    sharedCheckout: Boolean(strictActive),
   });
 
   return {
@@ -1950,11 +1952,14 @@ async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<Rev
     const reservesLaunch = driverReservesLaunchId(plan.driver, plan.stepName);
     if (reservesLaunch) plan.launch.launchId = record.metadata.nativeLaunchId as string;
     await prepareStrictLaunch(plan.strictLaunch, plan.repoDir);
+    const strictWrite = await prepareStrictCheckoutWrite(plan.strictLaunch, plan.launch);
     const grantResources =
       plan.driver.options.preWriteLaunchFiles || plan.launch.serviceFiles
         ? plan.launch.files.filter((file) => file.path !== plan.launch.mcpConfigPath)
         : [];
-    if (grantResources.length) writeLaunchFiles(grantResources, plan.driver.options.launchDirs);
+    if (grantResources.length) {
+      writeLaunchFiles(grantResources, plan.driver.options.launchDirs, undefined, strictWrite ?? undefined);
+    }
     plan.env = (
       await finalizeManagedServiceLaunch(plan.host, {
         ...plan,
@@ -1968,6 +1973,7 @@ async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<Rev
       plan.launch.files.filter((file) => !grantResources.includes(file)),
       plan.driver.options.launchDirs,
       plan.launch.prepareMcpRoot,
+      strictWrite ?? undefined,
     );
 
     tool = harnessTool();

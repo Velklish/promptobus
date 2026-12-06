@@ -7,10 +7,9 @@ import {
   reserveNativeParticipant,
 } from './native-lifecycle.js';
 import { renderApproverInstructions } from './prompts/roles.js';
-import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, readlinkSync, readdirSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { ok, info, warn, fail, runProc } from './util.js';
+import { ok, info, warn, fail } from './util.js';
 import { hostOf } from './host.js';
 import { guardHookCommand, managedGuardHookCommand } from '../dist/hooks.js';
 import {
@@ -125,19 +124,21 @@ import {
 import {
   authorizeStrictPreflight,
   chooseStrictHarness,
+  ensureStrictCursorAssignmentExclude,
+  prepareStrictCheckoutWrite,
   prepareStrictLaunch,
   resolveStrictContextTask,
   resolveStrictHarnesses,
   strictRoutingHost,
   validateStrictExplicitHarness,
 } from './strict-launch.js';
+import { holdsTrackedBlob, pathDigest } from './checkout-write-plan.js';
 import type { StrictLaunchAdmission, StrictLaunchContext } from './strict-launch.js';
 
 import type {
   DeclaredStep,
   DriverDenyTool,
   HostClone,
-  LaunchFile,
   ParticipantV1,
   PreparedHostParticipantContextSelection,
   PromptobusHost,
@@ -247,48 +248,6 @@ function canonical(p: unknown) {
   } catch {
     return String(p ?? '');
   }
-}
-
-function pathDigest(at: string): string | null {
-  let stat;
-  try {
-    stat = lstatSync(at);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw error;
-  }
-  const hash = createHash('sha256');
-  if (stat.isSymbolicLink()) hash.update(`link:${readlinkSync(at)}`);
-  else if (stat.isDirectory()) {
-    hash.update('directory');
-    for (const name of readdirSync(at).sort()) {
-      hash.update(name);
-      hash.update(pathDigest(path.join(at, name)) ?? 'missing');
-    }
-  } else if (stat.isFile()) {
-    hash.update('file');
-    hash.update(readFileSync(at));
-  } else hash.update(`other:${stat.mode}`);
-  return hash.digest('hex');
-}
-
-// A launch file merged over a tracked path may find the project's blob there: it is in Git, not lost.
-// Hashed the way `git add` would, so a checkout conversion such as `eol=crlf` is not an edit.
-function holdsTrackedBlob(file: LaunchFile, worktreePath: string) {
-  if (file.tracked === undefined) return false;
-  try {
-    if (!lstatSync(file.path).isFile()) return false;
-  } catch {
-    return false;
-  }
-  const rel = path.relative(worktreePath, file.path).split(path.sep).join('/');
-  const indexed = runProc('git', ['-C', worktreePath, 'rev-parse', '--verify', '-q', `:${rel}`]);
-  const working = runProc('git', ['-C', worktreePath, 'hash-object', `--path=${rel}`, '--', rel]);
-  return (
-    indexed.status === 0 &&
-    working.status === 0 &&
-    (indexed.stdout as string).trim() === (working.stdout as string).trim()
-  );
 }
 
 export function approverLayer(
@@ -728,6 +687,7 @@ function planApproverImpl(
         : undefined,
       readSkillDirs: selectedContext ? selectedContext.skills.map((skill) => skill.root) : undefined,
       skillsRoot: selectedContext ? null : participantSkillsRoot(host, cloneRoot),
+      sharedCheckout: Boolean(strictActive),
     });
     launch.prompt = prompt;
     return { prompt, launch };
@@ -735,7 +695,10 @@ function planApproverImpl(
   const commonEnv = { ...process.env, ...host.extraEnv() };
   const liftEnv = driver.sessionEnv(commonEnv);
   const { prompt, launch } = buildLaunch();
-  driver.refuseForeignProjectLayer?.(cloneRoot, worktreePath, null, guardCommand, projectGuardCommand);
+  const writesProjectHooks = launch.files.some((file) => file.path === path.join(worktreePath, '.codex', 'hooks.json'));
+  driver.refuseForeignProjectLayer?.(cloneRoot, worktreePath, null, guardCommand, projectGuardCommand, {
+    writesProjectHooks,
+  });
   return {
     home,
     taskId: task!,
@@ -1050,12 +1013,16 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
   if (refusal) fail(refusal);
   const hostMcp = reviewMcpLaunchRefusal(plan.driver, tool, plan.launch, plan.env);
   if (hostMcp) fail(hostMcp);
+  const writesProjectHooks = plan.launch.files.some(
+    (file) => file.path === path.join(plan.worktreePath, '.codex', 'hooks.json'),
+  );
   plan.driver.refuseForeignProjectLayer?.(
     plan.cloneRoot,
     plan.worktreePath,
     tool,
     plan.guardCommand,
     plan.projectGuardCommand,
+    { writesProjectHooks },
   );
   if (liftProvenance === null) {
     const t = harnessTool();
@@ -1165,6 +1132,9 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
       const verified = verifyWorktreeGeneration(plan.cloneRoot, plan.worktreePath, worktreeGeneration);
       if (!verified.ok) return abortWorktree(`approver worktree verification failed: ${verified.reason}`);
     }
+    if (plan.strictLaunch && !plan.strictLaunch.reuseLive && lstatSync(plan.worktreePath).isSymbolicLink()) {
+      throw new GateError(`Launch checkout refuses a symbolic link: ${plan.worktreePath}`);
+    }
     await prepareStrictLaunch(plan.strictLaunch, canonical(plan.worktreePath));
     if (!plan.reuse) clearThroughputSidecar(plan.home, plan.taskId, plan.address);
     ({ record } = reserved ?? reserve());
@@ -1202,14 +1172,19 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
     plan.settings = rebuilt.launch.settings;
     plan.repoSkills = repoSkills;
     plan.worktreeDeps = worktreeDeps;
+    const writesProjectHooks = plan.launch.files.some(
+      (file) => file.path === path.join(plan.worktreePath, '.codex', 'hooks.json'),
+    );
     plan.driver.refuseForeignProjectLayer?.(
       plan.worktreePath,
       plan.worktreePath,
       null,
       plan.guardCommand,
       plan.projectGuardCommand,
+      { writesProjectHooks },
     );
     approverLayer(plan.launch, plan.worktreePath, priorLayer);
+    const strictWrite = await prepareStrictCheckoutWrite(plan.strictLaunch, plan.launch, { priorLayer });
     plan.env = (
       await finalizeManagedServiceLaunch(plan.host, {
         ...plan,
@@ -1218,8 +1193,14 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
         cwd: plan.worktreePath,
       })
     ).env;
+    await ensureStrictCursorAssignmentExclude(plan.strictLaunch, plan.launch);
     plan.mcpConfig = plan.launch.mcpConfig;
-    writeLaunchFiles(plan.launch.files, plan.driver.options.launchDirs, plan.launch.prepareMcpRoot);
+    writeLaunchFiles(
+      plan.launch.files,
+      plan.driver.options.launchDirs,
+      plan.launch.prepareMcpRoot,
+      strictWrite ?? undefined,
+    );
     record = {
       ...record,
       metadata: {
