@@ -33,11 +33,13 @@ import {
   historyDir,
   homeOf,
   inboxDir,
-  ROOT_DIR,
   taskDir,
   taskFile,
   tasksDir,
 } from './layout.js';
+import { inspectStoreMigrationState } from './migration-state.js';
+export { inspectStoreMigrationState } from './migration-state.js';
+export type { StoreMigrationReason, StoreMigrationState } from './migration-state.js';
 import {
   acknowledgedMessage,
   commitIntent,
@@ -301,19 +303,12 @@ export function openEngine({
     fail('schema-invalid', 'the engine opens on exactly one of: the workspace root, or the store home itself');
   }
   const home = at ?? homeOf(root as string);
-  const normalizedHome = path.resolve(home);
-  const pending = [path.join(normalizedHome, 'migrating.json')];
-  const homeName = path.basename(normalizedHome);
-  if (homeName === ROOT_DIR) pending.push(`${normalizedHome}.migrating`, `${normalizedHome}.migrating.lock`);
-  const unfinished =
-    homeName === `${ROOT_DIR}.migrating` || homeName === `${ROOT_DIR}.migrating.lock`
-      ? normalizedHome
-      : pending.find(existsSync);
-  if (unfinished) {
+  const migration = inspectStoreMigrationState(home);
+  if (migration.status === 'unfinished-migration') {
     fail(
       'schema-invalid',
-      `unfinished store conversion at ${unfinished}; finish the upgrade with promptobus v0.28.0 before opening ${home}`,
-      { home, file: unfinished },
+      `unfinished store conversion at ${migration.marker}; finish the upgrade with promptobus v0.28.0 before opening ${home}`,
+      { home, file: migration.marker },
     );
   }
   let names: string[];

@@ -17,6 +17,7 @@ import {
   checkWake,
   inspectGitExclude,
   inspectInstallRootOwnership,
+  inspectStoreMigrationState,
   npmCiCommand,
   packageSkills,
   planHookInstall,
@@ -33,6 +34,8 @@ import type {
   RoutingDiagnosis,
   StandaloneRootProfileDescriptor,
   StandaloneRootProfileInput,
+  StoreMigrationReason,
+  StoreMigrationState,
 } from 'promptobus/integration';
 import { createStandaloneHost } from 'promptobus/host';
 import { createBbManagedAdmission } from 'promptobus/bb-host';
@@ -55,6 +58,7 @@ const declaredExports: typeof import('promptobus/integration') = {
   checkWake,
   inspectGitExclude,
   inspectInstallRootOwnership,
+  inspectStoreMigrationState,
   npmCiCommand,
   packageSkills,
   planHookInstall,
@@ -150,8 +154,14 @@ const completedScope: Promise<{ root: string; home: string }> = admission.comple
   { root: process.cwd(), home: process.cwd() },
 );
 
+const migrationState: StoreMigrationState = inspectStoreMigrationState(process.cwd());
+const migrationReason: StoreMigrationReason | null =
+  migrationState.status === 'unfinished-migration' ? migrationState.reason : null;
+
 export {
   declaredExports,
+  migrationState,
+  migrationReason,
   printed,
   limits,
   effort,

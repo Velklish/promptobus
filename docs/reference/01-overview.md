@@ -423,11 +423,19 @@ retains its existing validator verdict.
 A `migrating.json` inside the chosen home also refuses opening. Reserved
 `.promptobus.migrating` and `.promptobus.migrating.lock` paths block the
 canonical `.promptobus` home and cannot themselves be opened as stores.
-Arbitrary sibling directories are not interpreted as conversion evidence.
-The current runtime removes none of these paths. A completed `migrated.json`
-or preserved `migration-broken/` alone does not block a current store.
-Consumer-specific former paths and stale configuration belong to that
-consumer's upgrade diagnostic, not a new host layout member.
+`inspectStoreMigrationState(home)` (exported from `promptobus` and
+`promptobus/integration`) performs this exact read-only check before opening
+any journal, resolving both the lexical path and its physical `realpath` target
+and probing markers with `lstat` so symlinked homes, symlinked parents and
+dangling marker symlinks are caught without creating or mutating any files. It
+returns `{ status: 'ok', home }` or
+`{ status: 'unfinished-migration', home, marker, reason }` where `reason` is
+`'migrating-dir'`, `'migrating-lock'` or `'migrating-marker'`; `openEngine`
+calls the same helper. Arbitrary sibling directories are not interpreted as
+conversion evidence. The current runtime removes none of these paths. A
+completed `migrated.json` or preserved `migration-broken/` alone does not block
+a current store. Consumer-specific former paths and stale configuration belong
+to that consumer's upgrade diagnostic, not a new host layout member.
 
 ### The lock: what it guards and what it cannot
 

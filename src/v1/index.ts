@@ -16,7 +16,7 @@ export { requireValid, validate } from './validate.js';
 export type { Verdict } from './validate.js';
 export { ROOT_DIR } from './layout.js';
 export { INTENT_STALE_MS } from './messages.js';
-export { openEngine } from './engine.js';
+export { inspectStoreMigrationState, openEngine } from './engine.js';
 export type {
   Engine,
   EngineOptions,
@@ -27,6 +27,8 @@ export type {
   SendInput,
   SendResult,
   SendSyncInput,
+  StoreMigrationReason,
+  StoreMigrationState,
 } from './engine.js';
 export { blobNamed, listArtifacts } from './artifacts.js';
 export type { ArtifactSource } from './artifacts.js';

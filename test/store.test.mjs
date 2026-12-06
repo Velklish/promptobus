@@ -21,12 +21,15 @@
 // what it applies; the sentinel in tmpdir-sweep.test.mjs keeps the order.
 import './home.mjs';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
+  readlinkSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -39,6 +42,7 @@ import test from 'node:test';
 
 const store = await import('../dist/index.js');
 const coreStore = await import('../dist/v1/store.js');
+const integration = await import('../lib/integration.js');
 
 const SB = mkdtempSync(path.join(os.tmpdir(), 'promptobus-store-'));
 process.on('exit', () => rmSync(SB, { recursive: true, force: true }));
@@ -528,4 +532,131 @@ test('linkBlob places the link and does not overwrite a taken name', () => {
   // picks the next name.
   assert.equal(engine.linkBlob(task.id, placed, path.join(dir, 'contract.json')), false);
   assert.ok(engine.linkBlob(task.id, placed, path.join(dir, 'contract-2.json')));
+});
+
+function digestTree(root) {
+  if (!existsSync(root)) return [];
+  const walk = (dir) =>
+    readdirSync(dir)
+      .sort()
+      .flatMap((name) => {
+        const entry = path.join(dir, name);
+        const rel = path.relative(root, entry);
+        const stat = lstatSync(entry);
+        if (stat.isSymbolicLink()) return [[rel, `symlink:${readlinkSync(entry)}`]];
+        if (stat.isDirectory()) return [[rel, 'dir'], ...walk(entry)];
+        return [[rel, createHash('sha256').update(readFileSync(entry)).digest('hex')]];
+      });
+  return walk(root);
+}
+
+test('store migration state inspection is exported consistently and never mutates disk', async (t) => {
+  assert.equal(integration.inspectStoreMigrationState, store.inspectStoreMigrationState);
+
+  const root = path.join(SB, 'migration-matrix');
+  mkdirSync(root, { recursive: true });
+
+  await t.test('clean, non-existent, and aliased clean homes return ok with identical snapshots', () => {
+    const cleanRoot = path.join(root, 'clean-ws');
+    const cleanHome = path.join(cleanRoot, '.promptobus');
+    mkdirSync(cleanRoot, { recursive: true });
+    const beforeMissing = digestTree(cleanRoot);
+    assert.deepEqual(integration.inspectStoreMigrationState(cleanHome), {
+      status: 'ok',
+      home: path.resolve(cleanHome),
+    });
+    assert.deepEqual(digestTree(cleanRoot), beforeMissing);
+
+    mkdirSync(cleanHome, { recursive: true });
+    writeFileSync(path.join(cleanHome, 'migrated.json'), '{"completed":true}\n');
+    const alias = path.join(root, 'clean-alias');
+    symlinkSync(cleanHome, alias, 'junction');
+    const beforePresent = digestTree(cleanRoot);
+    assert.deepEqual(store.inspectStoreMigrationState(alias), {
+      status: 'ok',
+      home: path.resolve(alias),
+    });
+    assert.deepEqual(digestTree(cleanRoot), beforePresent);
+  });
+
+  await t.test('all unfinished marker variants and aliases match openEngine refusals without writes', () => {
+    const scenarios = [
+      {
+        name: 'sibling .promptobus.migrating',
+        make: (dir) => {
+          const marker = path.join(dir, '.promptobus.migrating');
+          mkdirSync(marker, { recursive: true });
+          return { home: path.join(dir, '.promptobus'), reason: 'migrating-dir', markerBase: '.promptobus.migrating' };
+        },
+      },
+      {
+        name: 'sibling .promptobus.migrating.lock',
+        make: (dir) => {
+          writeFileSync(path.join(dir, '.promptobus.migrating.lock'), 'held\n');
+          return {
+            home: path.join(dir, '.promptobus'),
+            reason: 'migrating-lock',
+            markerBase: '.promptobus.migrating.lock',
+          };
+        },
+      },
+      {
+        name: 'inside migrating.json',
+        make: (dir) => {
+          const home = path.join(dir, 'custom-store');
+          mkdirSync(home, { recursive: true });
+          writeFileSync(path.join(home, 'migrating.json'), '{"inProgress":true}\n');
+          return { home, reason: 'migrating-marker', markerBase: 'migrating.json' };
+        },
+      },
+      {
+        name: 'dangling .promptobus.migrating symlink',
+        make: (dir) => {
+          symlinkSync(path.join(dir, 'missing-target'), path.join(dir, '.promptobus.migrating'));
+          return { home: path.join(dir, '.promptobus'), reason: 'migrating-dir', markerBase: '.promptobus.migrating' };
+        },
+      },
+      {
+        name: 'symlink alias to dir with migrating.json',
+        make: (dir) => {
+          const target = path.join(dir, 'real-store');
+          mkdirSync(target, { recursive: true });
+          writeFileSync(path.join(target, 'migrating.json'), '{unfinished');
+          const alias = path.join(dir, 'store-alias');
+          symlinkSync(target, alias, 'junction');
+          return { home: alias, reason: 'migrating-marker', markerBase: 'migrating.json' };
+        },
+      },
+      {
+        name: 'symlink alias to .promptobus with sibling .promptobus.migrating',
+        make: (dir) => {
+          const target = path.join(dir, 'target-ws');
+          const realHome = path.join(target, '.promptobus');
+          mkdirSync(realHome, { recursive: true });
+          mkdirSync(path.join(target, '.promptobus.migrating'), { recursive: true });
+          const alias = path.join(dir, 'home-alias');
+          symlinkSync(realHome, alias, 'junction');
+          return { home: alias, reason: 'migrating-dir', markerBase: '.promptobus.migrating' };
+        },
+      },
+    ];
+
+    scenarios.forEach((scenario, index) => {
+      const dir = path.join(root, `case-${index}`);
+      mkdirSync(dir, { recursive: true });
+      const { home, reason, markerBase } = scenario.make(dir);
+      const before = digestTree(dir);
+      const state = integration.inspectStoreMigrationState(home);
+      assert.equal(state.status, 'unfinished-migration', scenario.name);
+      assert.equal(state.home, path.resolve(home), scenario.name);
+      assert.equal(state.reason, reason, scenario.name);
+      assert.equal(path.basename(state.marker), markerBase, scenario.name);
+
+      const failure = thrown(() => engineAt(home));
+      assert.equal(failure.threw, true, scenario.name);
+      assert.match(failure.msg, /unfinished store conversion/, scenario.name);
+      assert.ok(failure.msg.includes(state.marker), `${scenario.name}: ${failure.msg}`);
+      assert.deepEqual(digestTree(dir), before, `${scenario.name}: disk state changed`);
+    });
+  });
 });

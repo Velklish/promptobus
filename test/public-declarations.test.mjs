@@ -163,3 +163,29 @@ void [policyVersion, emptySelection, refusedSelection, target, attempt, policy, 
 `,
   );
 });
+
+test('public entries export inspectStoreMigrationState and its types', (t) => {
+  compileConsumer(
+    t,
+    `
+import { inspectStoreMigrationState } from 'promptobus';
+import type { StoreMigrationReason, StoreMigrationState } from 'promptobus';
+import { inspectStoreMigrationState as inspectIntegration } from 'promptobus/integration';
+import type {
+  StoreMigrationReason as IntegrationReason,
+  StoreMigrationState as IntegrationState,
+} from 'promptobus/integration';
+
+const coreState: StoreMigrationState = inspectStoreMigrationState('/tmp/.promptobus');
+const integrationState: IntegrationState = inspectIntegration('/tmp/.promptobus');
+const coreReason: StoreMigrationReason | null =
+  coreState.status === 'unfinished-migration' ? coreState.reason : null;
+const integrationReason: IntegrationReason | null =
+  integrationState.status === 'unfinished-migration' ? integrationState.reason : null;
+const sameHome: string = coreState.home;
+const sameMarker: string | null =
+  integrationState.status === 'unfinished-migration' ? integrationState.marker : null;
+void [coreReason, integrationReason, sameHome, sameMarker];
+`,
+  );
+});

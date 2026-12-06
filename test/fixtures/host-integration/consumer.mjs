@@ -491,6 +491,31 @@ await verdict('host integration: BB managed admission preserves its explicit own
   );
 });
 
+await verdict('host integration: inspectStoreMigrationState reports clean and unfinished homes read-only', () => {
+  const root = path.join(sandbox, 'migration-state');
+  const home = path.join(root, '.promptobus');
+  mkdirSync(root, { recursive: true });
+  const beforeClean = filesUnder(root);
+  const clean = integration.inspectStoreMigrationState(home);
+  const afterClean = filesUnder(root);
+  const marker = path.join(root, '.promptobus.migrating.lock');
+  writeFileSync(marker, 'lock\n');
+  const beforeBlocked = filesUnder(root);
+  const blocked = integration.inspectStoreMigrationState(home);
+  const afterBlocked = filesUnder(root);
+  return all(
+    same(clean, { status: 'ok', home: path.resolve(home) }),
+    same(afterClean, beforeClean),
+    same(blocked, {
+      status: 'unfinished-migration',
+      home: path.resolve(home),
+      marker: path.resolve(marker),
+      reason: 'migrating-lock',
+    }),
+    same(afterBlocked, beforeBlocked),
+  );
+});
+
 await verdict('host integration: the runtime entry exports exactly the documented names', () =>
   same(Object.keys(integration).sort(), expected.names),
 );

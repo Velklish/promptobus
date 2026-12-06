@@ -5,6 +5,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Export read-only `inspectStoreMigrationState(home)` (`StoreMigrationState`, `StoreMigrationReason`) from `promptobus` and `promptobus/integration`, and route `openEngine` through it so both lexical and physical symlink-resolved store homes refuse `.promptobus.migrating`, `.promptobus.migrating.lock`, and `migrating.json` markers (including dangling symlinks) via `lstat` without opening, writing, or creating journal files.
+
 ## [0.38.1] — 2026-12-06
 
 ### Fixed

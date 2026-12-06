@@ -294,7 +294,7 @@ creation intent for `recover()`.
 
 ## Engine
 
-`openEngine({ root, policy })` or `openEngine({ home, policy })`. Exactly one of `root` / `home`. `policy` is required at open: a callback `{ allow: true } | { deny: true, reason }` per sender/recipient pair.
+`openEngine({ root, policy })` or `openEngine({ home, policy })`. Exactly one of `root` / `home`. `policy` is required at open: a callback `{ allow: true } | { deny: true, reason }` per sender/recipient pair. Before opening or reading journals, `openEngine` runs `inspectStoreMigrationState(home)` and refuses unfinished conversion markers with `schema-invalid` (including symlinked parents, aliased homes and dangling marker symlinks). Callers that need to inspect migration markers without opening a journal call `inspectStoreMigrationState(home)` directly from `promptobus` or `promptobus/integration`.
 
 The optional `EngineOptions` fields are:
 

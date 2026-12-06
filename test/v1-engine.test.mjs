@@ -10,15 +10,18 @@
 // what it applies; the sentinel in tmpdir-sweep.test.mjs keeps the order.
 import './home.mjs';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { spawn, spawnSync } from 'node:child_process';
 import {
   existsSync,
   linkSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
+  readlinkSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -34,6 +37,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   ERROR_CODES,
+  inspectStoreMigrationState,
   MECHANISM_VERSION_FIELD,
   MESSAGE_TYPES,
   MESSAGE_TYPES_V1,
@@ -2455,4 +2459,208 @@ test('the journal is not written over itself — the new file stands through ren
   engine.patchTask(id, { title: 'renamed' });
   assert.equal(JSON.parse(readFileSync(held, 'utf8')).title, 'demo', 'the former link saw the new record');
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).title, 'renamed');
+});
+
+function treeSnapshot(dir) {
+  if (!existsSync(dir)) return [];
+  const walk = (current) =>
+    readdirSync(current)
+      .sort()
+      .flatMap((name) => {
+        const entryPath = path.join(current, name);
+        const rel = path.relative(dir, entryPath);
+        const stat = lstatSync(entryPath);
+        if (stat.isSymbolicLink()) return [[rel, `symlink:${readlinkSync(entryPath)}`]];
+        if (stat.isDirectory()) return [[rel, 'dir'], ...walk(entryPath)];
+        return [[rel, createHash('sha256').update(readFileSync(entryPath)).digest('hex')]];
+      });
+  return walk(dir);
+}
+
+test('inspectStoreMigrationState and openEngine share one read-only marker contract', async (t) => {
+  await t.test('ordinary, empty, non-existent and completed-migration homes return ok without creating files', () => {
+    const root = sandbox();
+    const missingHome = path.join(root, '.promptobus');
+    const beforeMissing = treeSnapshot(root);
+    assert.deepEqual(inspectStoreMigrationState(missingHome), { status: 'ok', home: path.resolve(missingHome) });
+    assert.deepEqual(treeSnapshot(root), beforeMissing);
+    assert.equal(existsSync(missingHome), false);
+
+    const populatedRoot = sandbox();
+    const populatedHome = path.join(populatedRoot, '.promptobus');
+    mkdirSync(path.join(populatedHome, 'migration-broken', 'old'), { recursive: true });
+    writeFileSync(path.join(populatedHome, 'migrated.json'), '{"from":"historical"}\n');
+    writeFileSync(path.join(populatedHome, 'migration-broken', 'old', 'sentinel'), 'keep\n');
+    const beforePopulated = treeSnapshot(populatedRoot);
+    for (const spelling of [populatedHome, `${populatedHome}/`, `${populatedHome}/.`]) {
+      assert.deepEqual(inspectStoreMigrationState(spelling), { status: 'ok', home: path.resolve(populatedHome) });
+    }
+    assert.deepEqual(treeSnapshot(populatedRoot), beforePopulated);
+    assert.doesNotThrow(() => openEngine({ home: populatedHome, policy: allowAll, recover: false }));
+    assert.deepEqual(treeSnapshot(populatedRoot), beforePopulated);
+
+    const fileHome = path.join(sandbox(), '.promptobus');
+    writeFileSync(fileHome, 'plain-file\n');
+    assert.deepEqual(inspectStoreMigrationState(fileHome), { status: 'ok', home: path.resolve(fileHome) });
+  });
+
+  await t.test(
+    'refuses .promptobus.migrating, .promptobus.migrating.lock, and migrating.json identically to openEngine',
+    () => {
+      const cases = [
+        {
+          label: 'sibling .promptobus.migrating directory',
+          setup: (root) => {
+            const marker = path.join(root, '.promptobus.migrating');
+            mkdirSync(marker, { recursive: true });
+            writeFileSync(path.join(marker, 'sentinel'), 'preserve\n');
+            return { home: path.join(root, '.promptobus'), marker, reason: 'migrating-dir' };
+          },
+        },
+        {
+          label: 'sibling .promptobus.migrating.lock file',
+          setup: (root) => {
+            const marker = path.join(root, '.promptobus.migrating.lock');
+            writeFileSync(marker, 'lock\n');
+            return { home: path.join(root, '.promptobus'), marker, reason: 'migrating-lock' };
+          },
+        },
+        {
+          label: 'migrating.json inside store home',
+          setup: (root) => {
+            const home = path.join(root, '.promptobus');
+            const marker = path.join(home, 'migrating.json');
+            mkdirSync(home, { recursive: true });
+            writeFileSync(marker, '{unfinished');
+            return { home, marker, reason: 'migrating-marker' };
+          },
+        },
+        {
+          label: 'reserved missing .promptobus.migrating home',
+          setup: (root) => {
+            const home = path.join(root, '.promptobus.migrating');
+            return { home, marker: home, reason: 'migrating-dir' };
+          },
+        },
+        {
+          label: 'reserved missing .promptobus.migrating.lock home',
+          setup: (root) => {
+            const home = path.join(root, '.promptobus.migrating.lock');
+            return { home, marker: home, reason: 'migrating-lock' };
+          },
+        },
+        {
+          label: 'dangling symlink named .promptobus.migrating',
+          setup: (root) => {
+            const marker = path.join(root, '.promptobus.migrating');
+            symlinkSync(path.join(root, 'does-not-exist'), marker);
+            return { home: path.join(root, '.promptobus'), marker, reason: 'migrating-dir' };
+          },
+        },
+        {
+          label: 'dangling symlink named migrating.json',
+          setup: (root) => {
+            const home = path.join(root, 'custom');
+            const marker = path.join(home, 'migrating.json');
+            mkdirSync(home, { recursive: true });
+            symlinkSync(path.join(root, 'does-not-exist'), marker);
+            return { home, marker, reason: 'migrating-marker' };
+          },
+        },
+      ];
+
+      for (const item of cases) {
+        const root = sandbox();
+        const { home, marker, reason } = item.setup(root);
+        const before = treeSnapshot(root);
+        let faultCalls = 0;
+        const state = inspectStoreMigrationState(home);
+        assert.deepEqual(
+          state,
+          {
+            status: 'unfinished-migration',
+            home: path.resolve(home),
+            marker: path.resolve(marker),
+            reason,
+          },
+          item.label,
+        );
+        const err = refusal(() =>
+          openEngine({
+            home,
+            policy: allowAll,
+            faults: () => {
+              faultCalls += 1;
+            },
+          }),
+        );
+        assert.equal(err.code, 'schema-invalid', item.label);
+        assert.equal(err.context.file, state.marker, item.label);
+        assert.equal(faultCalls, 0, `${item.label}: openEngine must refuse before recovery`);
+        assert.deepEqual(treeSnapshot(root), before, `${item.label}: directory contents and hashes must not change`);
+      }
+    },
+  );
+
+  await t.test('resolves symlink aliases and symlinked parents without mutating either side', () => {
+    for (const [name, reason] of [
+      ['.promptobus.migrating', 'migrating-dir'],
+      ['.promptobus.migrating.lock', 'migrating-lock'],
+    ]) {
+      const root = sandbox();
+      const target = sandbox();
+      const pending = path.join(target, name);
+      mkdirSync(pending, { recursive: true });
+      const alias = path.join(root, 'explicit-mail');
+      symlinkSync(pending, alias, 'junction');
+      const beforeRoot = treeSnapshot(root);
+      const beforeTarget = treeSnapshot(target);
+
+      const state = inspectStoreMigrationState(alias);
+      assert.equal(state.status, 'unfinished-migration');
+      assert.equal(state.home, path.resolve(alias));
+      assert.equal(state.reason, reason);
+      assert.equal(path.basename(state.marker), name);
+      const err = refusal(() => openEngine({ home: alias, policy: allowAll }));
+      assert.equal(err.code, 'schema-invalid');
+      assert.equal(err.context.file, state.marker);
+      assert.deepEqual(treeSnapshot(root), beforeRoot);
+      assert.deepEqual(treeSnapshot(target), beforeTarget);
+    }
+
+    const root = sandbox();
+    const target = sandbox();
+    const canonicalHome = path.join(target, '.promptobus');
+    mkdirSync(canonicalHome, { recursive: true });
+    const siblingLock = path.join(target, '.promptobus.migrating.lock');
+    writeFileSync(siblingLock, 'lock\n');
+    const alias = path.join(root, 'current-alias');
+    symlinkSync(canonicalHome, alias, 'junction');
+    const beforeTarget = treeSnapshot(target);
+    const state = inspectStoreMigrationState(alias);
+    assert.equal(state.status, 'unfinished-migration');
+    assert.equal(state.reason, 'migrating-lock');
+    assert.equal(path.basename(state.marker), '.promptobus.migrating.lock');
+    const err = refusal(() => openEngine({ home: alias, policy: allowAll }));
+    assert.equal(err.code, 'schema-invalid');
+    assert.equal(err.context.file, state.marker);
+    assert.deepEqual(treeSnapshot(target), beforeTarget);
+
+    const parentAliasRoot = sandbox();
+    const parentTarget = sandbox();
+    mkdirSync(path.join(parentTarget, '.promptobus.migrating'), { recursive: true });
+    const parentAlias = path.join(parentAliasRoot, 'ws-alias');
+    symlinkSync(parentTarget, parentAlias, 'junction');
+    const missingUnderAlias = path.join(parentAlias, '.promptobus');
+    const beforeParentTarget = treeSnapshot(parentTarget);
+    const parentState = inspectStoreMigrationState(missingUnderAlias);
+    assert.equal(parentState.status, 'unfinished-migration');
+    assert.equal(parentState.reason, 'migrating-dir');
+    assert.equal(
+      refusal(() => openEngine({ home: missingUnderAlias, policy: allowAll })).context.file,
+      parentState.marker,
+    );
+    assert.deepEqual(treeSnapshot(parentTarget), beforeParentTarget);
+    assert.equal(existsSync(path.join(parentTarget, '.promptobus')), false);
+  });
 });

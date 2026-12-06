@@ -1376,6 +1376,7 @@ const INTEGRATION_NAMES = [
   'checkWake',
   'inspectGitExclude',
   'inspectInstallRootOwnership',
+  'inspectStoreMigrationState',
   'npmCiCommand',
   'packageSkills',
   'planHookInstall',

@@ -48,6 +48,8 @@ export type {
   GitExcludeRuleResult,
   GitExcludeRuleState,
 } from './git-exclude.js';
+export { inspectStoreMigrationState } from '../dist/index.js';
+export type { StoreMigrationReason, StoreMigrationState } from '../dist/index.js';
 export { approveCodexRootProfile } from './root-launch.js';
 export { approveStandaloneRootProfile } from './standalone-root.js';
 export type { StandaloneRootProfileInput, StandaloneRootProfileDescriptor } from './standalone-root.js';

@@ -359,7 +359,7 @@ import { runPromptobus } from 'promptobus/cli';
 
 | Specifier | Contents |
 |---|---|
-| `promptobus` | Protocol and store v1: `openEngine`, tasks, participants, messages, artifacts, recoverable fan-out, history; the MCP factory; host and driver types |
+| `promptobus` | Protocol and store v1: `openEngine`, `inspectStoreMigrationState`, tasks, participants, messages, artifacts, recoverable fan-out, history; the MCP factory; host and driver types |
 | `promptobus/host` | The `PromptobusHost` contract and `createStandaloneHost` |
 | `promptobus/hooks` | Hook planner for the Stop and SessionStart loop guard; Cursor installs its stop event only |
 | `promptobus/bb-reviewer` | Constrained Codex executor and bounded file tools for the optional BB reviewer provider |
@@ -368,7 +368,7 @@ import { runPromptobus } from 'promptobus/cli';
 | `promptobus/instructions` | Pure role instruction renderers, typed runtime bindings and BB skill delivery |
 | `promptobus/driver` | Driver contract, `createRegistry`, session helpers, model-routing types |
 | `promptobus/telemetry` | Participant generation rows and role summaries: `telemetryStats(host, { task })`, `telemetrySummary` and their record types |
-| `promptobus/integration` | What a host embedding the bus reads instead of package files: the installed version, the values the CLI prints, the shipped drivers' declarations, the install plan, the routing readiness report, physical install root ownership and shared Git exclude rules |
+| `promptobus/integration` | What a host embedding the bus reads instead of package files: the installed version, the values the CLI prints, the shipped drivers' declarations, the install plan, the routing readiness report, store migration marker inspection, physical install root ownership and shared Git exclude rules |
 | `promptobus/cli` | `runPromptobus(argv, { host, cwd, env, input, output })` and `COMMANDS`, the command vocabulary |
 | `promptobus/schemas/*` | JSON schemas for task, participant, message, artifact, the gate record, the handover record and the model-routing documents |
 
