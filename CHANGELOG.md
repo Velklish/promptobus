@@ -7,8 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [Unreleased]
-
 ### Added
 
 - Declare role support (`workerLift`, `reviewerLift`, `teamleadLift`, `reporterLift`, `approverLift`), `launchReservation` / `reservesLaunchId`, read-only/MCP capability checks (`roleCapabilityRefusal`, `requireRoleCapabilities`, `eligibleDriversForRole`), and optional role preparation/validation hooks on `Driver` (`src/driver.ts`).
