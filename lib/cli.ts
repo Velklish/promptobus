@@ -12,7 +12,7 @@ import { bindHarnessBins, bindHarnessHomes } from './harness-home.js';
 import { resolveSessionIdentity } from './drivers.js';
 import { bindSessionIdentity, bus } from './store.js';
 import { CONTEXT_FLAGS, contextCliOptions } from './native-participant-context.js';
-import { interactiveHarnessChooser } from './strict-launch.js';
+import { interactiveHarnessChooser, strictPolicyOf } from './strict-launch.js';
 import type { StrictHarnessChooser } from './strict-launch.js';
 
 import type { ParseArgsConfig } from 'node:util';
@@ -412,25 +412,32 @@ export async function runPromptobus(
           if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(values.profile))
             throw new GateError('Root profile requires a scoped ID');
           const launchEnv = values['service-home'] ? { ...env, PROMPTOBUS_SERVICE_HOME: values['service-home'] } : env;
+          const strictPolicy = strictPolicyOf(host);
           const { readPrivate, servicePaths } = await import('./service-state.js');
           const profile = readPrivate(
             path.join(servicePaths(host, launchEnv).directory, `root-profile-${values.profile}.json`),
           );
           const standalone =
             profile && typeof profile === 'object' && 'mode' in profile && profile.mode === 'standalone';
+          if (strictPolicy && profile !== null && !standalone) {
+            throw new GateError(
+              'Launch refused (policy-conflict): strict launch policy requires a standalone owner profile',
+            );
+          }
           const command = { file: flags[separator + 1]!, args: flags.slice(separator + 2) };
-          const result = standalone
-            ? await (
-                await import('./standalone-root.js')
-              ).standaloneRootExecPlan(host, values.profile, command, {
-                env: launchEnv,
-                dryRun: values['dry-run'],
-                launcherPid: Number(values['launcher-pid']),
-                cwd,
-              })
-            : await (
-                await import('./root-launch.js')
-              ).codexRootExecPlan(host, values.profile, command, { env: launchEnv, dryRun: values['dry-run'] });
+          const result =
+            standalone || strictPolicy
+              ? await (
+                  await import('./standalone-root.js')
+                ).standaloneRootExecPlan(host, values.profile, command, {
+                  env: launchEnv,
+                  dryRun: values['dry-run'],
+                  launcherPid: Number(values['launcher-pid']),
+                  cwd,
+                })
+              : await (
+                  await import('./root-launch.js')
+                ).codexRootExecPlan(host, values.profile, command, { env: launchEnv, dryRun: values['dry-run'] });
           writeLine(output, typeof result === 'string' ? result : JSON.stringify(result));
           return 0;
         }

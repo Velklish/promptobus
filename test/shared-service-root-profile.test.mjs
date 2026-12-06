@@ -906,6 +906,54 @@ owner:process.env.PROMPTOBUS_OWNER_ENV_FILE,plans:readdirSync(process.env.PROMPT
         )) && readFileSync(changedFile, 'utf8') === changedBytes,
       );
     }
+    const clientsBeforeStrictBb = readdirSync(paths.clients).sort();
+    const plansBeforeStrictBb = readdirSync(paths.directory)
+      .filter((name) => /^exec-.*\.sh$/.test(name))
+      .sort();
+    const runStrictBbCli = (mode) =>
+      spawnSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `import { writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { createStandaloneHost, STRICT_LAUNCH_POLICY_VERSION } from ${JSON.stringify(new URL('../dist/host-index.js', import.meta.url).href)};
+import { runPromptobus } from ${JSON.stringify(new URL('../lib/cli.js', import.meta.url).href)};
+const base = createStandaloneHost({ cwd: ${JSON.stringify(root)}, binPath: ${JSON.stringify(binPath)}, version: ${JSON.stringify(version)} });
+const policyCallsFile = ${JSON.stringify(path.join(root, 'strict-bb-calls.txt'))};
+const strictLaunchPolicy = ${JSON.stringify('__MODE__')} === 'bad-version' ? { version: 99 } : {
+  version: STRICT_LAUNCH_POLICY_VERSION,
+  resolveHarnesses: async () => { writeFileSync(policyCallsFile, '1', { flag: 'a' }); return { status: 'ready', harnesses: ['codex'], source: 'declared', sourcePath: path.join(${JSON.stringify(root)}, 'promptobus.json'), revision: 'rev-bb-strict-1' }; },
+  authorizeLaunch: async () => { writeFileSync(policyCallsFile, '1', { flag: 'a' }); return { status: 'allowed' }; },
+  prepareLaunch: async () => { writeFileSync(policyCallsFile, '1', { flag: 'a' }); throw new Error('prepareLaunch unused'); },
+};
+await runPromptobus(${JSON.stringify(['service', 'exec-plan', '--profile', input.id, '--dry-run', '--', command.file, ...command.args])}, { host: { ...base, strictLaunchPolicy }, cwd: ${JSON.stringify(root)}, env: process.env });
+`.replace('"__MODE__"', JSON.stringify(mode)),
+        ],
+        { cwd: root, env, encoding: 'utf8' },
+      );
+    const strictBbCallsFile = path.join(root, 'strict-bb-calls.txt');
+    const bbStrictRes = runStrictBbCli('strict');
+    check(
+      'BB root profile refuses when a strict launch policy Host invokes service exec-plan',
+      bbStrictRes.status !== 0 &&
+        /policy-conflict/.test(bbStrictRes.stderr) &&
+        !existsSync(strictBbCallsFile) &&
+        JSON.stringify(readdirSync(paths.clients).sort()) === JSON.stringify(clientsBeforeStrictBb) &&
+        JSON.stringify(
+          readdirSync(paths.directory)
+            .filter((name) => /^exec-.*\.sh$/.test(name))
+            .sort(),
+        ) === JSON.stringify(plansBeforeStrictBb),
+      bbStrictRes.stderr,
+    );
+    const badVersionRes = runStrictBbCli('bad-version');
+    check(
+      'service exec-plan refuses an unsupported strictLaunchPolicy version before opening a BB root profile',
+      badVersionRes.status !== 0 && /Unsupported strictLaunchPolicy version/.test(badVersionRes.stderr),
+      badVersionRes.stderr,
+    );
   } finally {
     if (!stopped && owner.exitCode === null && owner.signalCode === null) {
       if (readDiscovery(paths)?.process.pid === owner.pid)

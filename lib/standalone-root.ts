@@ -14,6 +14,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { GateError } from '../dist/index.js';
 import type { PromptobusHost } from '../dist/index.js';
 import { shellQuote } from '../dist/fs/shell.js';
 import { actorIdentityVariables } from './drivers.js';
@@ -22,6 +23,8 @@ import type { RootExecCommand } from './launch-exec.js';
 import { readCodexRootTranscript } from './root-native.js';
 import { readRootAdmissionState } from './root-admission.js';
 import { initializeNativeAdmissionState, requireNativeAdmissionState } from './native-admission.js';
+import { canonicalPath } from './store.js';
+import { authorizeStrictOwnerLaunch, strictPolicyOf } from './strict-launch.js';
 import {
   isSupportedPosixShell,
   observeRootProcess,
@@ -39,6 +42,7 @@ import {
 import { createOwnerEnvironment, readOwnerEnvironment } from './service-launch.js';
 import {
   acquireServiceLock,
+  contained,
   prepareServicePaths,
   processStateAsync,
   readPrivate,
@@ -287,11 +291,22 @@ export async function standaloneRootExecPlan(
   }: { env?: NodeJS.ProcessEnv; dryRun?: boolean; launcherPid?: number; cwd?: string } = {},
 ) {
   ordinaryRoot(env);
+  const strictPolicy = strictPolicyOf(host);
   command = { file: command.file, args: [...command.args] };
   const paths = servicePaths(host, env),
     runtime = runtimeIdentity(host),
     profile = readStandaloneProfile(paths, runtime, id);
   requireNativeAdmissionState(paths);
+  let realCwd: string;
+  try {
+    realCwd = realpathSync(cwd);
+    if (!statSync(realCwd).isDirectory()) throw new Error('Root exec cwd must be an existing directory');
+  } catch (error) {
+    if (strictPolicy) {
+      throw new GateError(`Launch refused (checkout-mismatch): invalid cwd "${cwd}" (${(error as Error).message})`);
+    }
+    throw error;
+  }
   if (
     !path.isAbsolute(command.file) ||
     realpathSync(command.file) !== profile.executable.file ||
@@ -315,7 +330,7 @@ export async function standaloneRootExecPlan(
     profile.harness === 'codex' &&
     command.args[0] === 'exec' &&
     !beforePrompt.some((arg) => arg === 'resume' || arg === 'fork') &&
-    !codexStandaloneNewExec(command.args, realpathSync(cwd))
+    !codexStandaloneNewExec(command.args, realCwd)
   ) {
     throw new Error(
       'This standalone Codex exec command is not a supported NEW form or resume selection; it would start an unbindable native session',
@@ -327,6 +342,24 @@ export async function standaloneRootExecPlan(
     );
   }
   const snapshot = readOwnerEnvironment(host, profile.ownerEnvironment, { env });
+  if (strictPolicy) {
+    if (!contained(paths.root, realCwd)) {
+      throw new GateError(
+        `Launch refused (checkout-mismatch): cwd ${realCwd} is outside workspace owner root ${paths.root}`,
+      );
+    }
+    const foundRoot = host.findRoot(realCwd);
+    if (!foundRoot || canonicalPath(foundRoot) !== paths.root) {
+      throw new GateError(
+        `Launch refused (checkout-mismatch): cwd ${realCwd} resolves to root ${foundRoot ?? 'none'}, expected ${paths.root}`,
+      );
+    }
+    await authorizeStrictOwnerLaunch(host, {
+      cwd: realCwd,
+      harness: profile.harness,
+      profileId: profile.id,
+    });
+  }
   if (dryRun)
     return {
       mode: 'standalone',
@@ -345,7 +378,7 @@ export async function standaloneRootExecPlan(
   if (!launcher) throw new Error('Standalone launcher birth identity is unavailable');
   if (!(await isSupportedPosixShell(launcher)))
     throw new Error('Standalone preflight must observe the unexecuted POSIX launcher');
-  const options = { cwd, env: { ...snapshot, PROMPTOBUS_SERVICE_HOME: paths.base }, pollEnv: snapshot };
+  const options = { cwd: realCwd, env: { ...snapshot, PROMPTOBUS_SERVICE_HOME: paths.base }, pollEnv: snapshot };
   await ensureWorkspaceService(host, options);
   for (const name of readdirSync(paths.directory)) {
     const match = /^standalone-launch-([a-f0-9-]{36})\.json$/.exec(name);
@@ -382,7 +415,7 @@ export async function standaloneRootExecPlan(
     home: paths.home,
     runtime,
     process: launcher,
-    cwd: realpathSync(cwd),
+    cwd: realCwd,
     nonce,
     expiresAt: Date.now() + PENDING_MS,
     clientId: null,

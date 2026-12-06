@@ -24,12 +24,17 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const selectedRuntime = process.argv[2]
   ? pathToFileURL(path.resolve(process.argv[2]) + '/')
   : new URL('../', import.meta.url);
-const { createStandaloneHost } = await import(new URL('dist/host-index.js', selectedRuntime));
+const { createStandaloneHost, STRICT_LAUNCH_POLICY_VERSION } = await import(
+  new URL('dist/host-index.js', selectedRuntime)
+);
 const { approveStandaloneRootProfile, authorizeStandaloneRootStart, standaloneRootExecPlan } = await import(
   new URL('lib/standalone-root.js', selectedRuntime)
 );
 const { planHookInstall } = await import(new URL('lib/integration.js', selectedRuntime));
-const { runWorkspaceService } = await import(new URL('lib/service.js', selectedRuntime));
+const { runWorkspaceService, stopWorkspaceService } = {
+  runWorkspaceService: (await import(new URL('lib/service.js', selectedRuntime))).runWorkspaceService,
+  stopWorkspaceService: (await import(new URL('lib/service-client.js', selectedRuntime))).stopWorkspaceService,
+};
 const { serviceControl } = await import(new URL('lib/service-client.js', selectedRuntime));
 const { readStandaloneLaunch, readStandaloneProfile, standaloneProfileFile } = await import(
   new URL('lib/standalone-root-state.js', selectedRuntime)
@@ -1623,3 +1628,596 @@ writeFileSync(${JSON.stringify(execOutput)},JSON.stringify(result));
   rmSync(base, { recursive: true, force: true });
 }
 check('healthy admission owner completes without a service failure', !ownerError, ownerError?.message);
+
+{
+  const strictWs = realpathSync(makeSandbox('promptobus-standalone-root-'));
+  const strictProject = path.join(strictWs, 'repos', 'group', 'app');
+  const strictOutside = realpathSync(makeSandbox('promptobus-standalone-root-'));
+  const strictStore = path.join(strictWs, 'native');
+  const strictBase = makeServiceTestDirectory('pb-root-');
+  mkdirSync(strictProject, { recursive: true });
+  mkdirSync(strictStore, { recursive: true });
+  writeHostConfig(strictWs, { tools: [] });
+  const strictLink = path.join(strictWs, 'escaping-link');
+  symlinkSync(strictOutside, strictLink);
+  const policyStateFile = path.join(strictWs, 'strict-policy.json');
+  const traceFile = path.join(strictWs, 'strict-trace.jsonl');
+  const strictRunCountFile = path.join(strictWs, 'strict-run-count.txt');
+  const strictNativeOut = path.join(strictWs, 'strict-exec-result.json');
+  const strictCliFile = path.join(strictWs, 'strict-cli.mjs');
+  const strictWrapper = path.join(strictWs, 'strict-wrapper.sh');
+  const strictEnv = {
+    ...env,
+    PROMPTOBUS_HOME: path.join(strictWs, '.promptobus'),
+    PROMPTOBUS_SERVICE_HOME: strictBase,
+  };
+  const writePolicyState = (state) => writeFileSync(policyStateFile, JSON.stringify(state));
+  writePolicyState({ harnesses: ['codex'], decision: { status: 'allowed' }, selectionRefused: null });
+  const appendTrace = (entry) => writeFileSync(traceFile, JSON.stringify(entry) + '\n', { flag: 'a' });
+  const readTrace = () =>
+    existsSync(traceFile)
+      ? readFileSync(traceFile, 'utf8')
+          .trim()
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => JSON.parse(line))
+      : [];
+  const createStrictHost = (hostBin = strictCliFile, hostHome) => {
+    const baseHost = createStandaloneHost({
+      cwd: strictWs,
+      ...(hostHome ? { home: hostHome } : {}),
+      binPath: hostBin,
+      version,
+    });
+    return {
+      ...baseHost,
+      findRoot: (candidate) => {
+        const resolved = realpathSync(candidate);
+        const rel = path.relative(strictWs, resolved);
+        return rel === '' || (!rel.startsWith('..' + path.sep) && rel !== '..' && !path.isAbsolute(rel))
+          ? strictWs
+          : null;
+      },
+      strictLaunchPolicy: {
+        version: STRICT_LAUNCH_POLICY_VERSION,
+        resolveHarnesses: async (req) => {
+          appendTrace({ op: 'resolveHarnesses', ...req });
+          const state = JSON.parse(readFileSync(policyStateFile, 'utf8'));
+          if (state.selectionRefused) return state.selectionRefused;
+          return {
+            status: 'ready',
+            harnesses: state.harnesses,
+            source: 'declared',
+            sourcePath: path.join(strictWs, 'modules.lock'),
+            revision: 'rev-strict-owner-1',
+          };
+        },
+        authorizeLaunch: async (req) => {
+          appendTrace({ op: 'authorizeLaunch', ...req });
+          const state = JSON.parse(readFileSync(policyStateFile, 'utf8'));
+          return state.decision;
+        },
+        prepareLaunch: async () => {
+          throw new Error('prepareLaunch must not run for owner exec-plan');
+        },
+      },
+    };
+  };
+  writeFileSync(
+    strictCliFile,
+    `import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+const { createStandaloneHost, STRICT_LAUNCH_POLICY_VERSION } = await import(${JSON.stringify(new URL('dist/host-index.js', selectedRuntime).href)});
+const { runPromptobus } = await import(${JSON.stringify(new URL('lib/cli.js', selectedRuntime).href)});
+const strictWs = ${JSON.stringify(strictWs)};
+const policyStateFile = ${JSON.stringify(policyStateFile)};
+const traceFile = ${JSON.stringify(traceFile)};
+const strictCliFile = ${JSON.stringify(strictCliFile)};
+const version = ${JSON.stringify(version)};
+const makeHost = () => {
+  const baseHost = createStandaloneHost({ cwd: strictWs, binPath: strictCliFile, version });
+  const mode = process.env.PB_STRICT_HOST_MODE || 'normal';
+  const strictLaunchPolicy =
+    mode === 'bad-v2'
+      ? { version: 2 }
+      : mode === 'bad-empty'
+        ? {}
+        : mode === 'bad-null'
+          ? null
+          : {
+              version: STRICT_LAUNCH_POLICY_VERSION,
+              resolveHarnesses: async (req) => {
+                writeFileSync(traceFile, JSON.stringify({ op: 'resolveHarnesses', ...req }) + '\\n', { flag: 'a' });
+                const state = JSON.parse(readFileSync(policyStateFile, 'utf8'));
+                if (state.selectionRefused) return state.selectionRefused;
+                return { status: 'ready', harnesses: state.harnesses, source: 'declared', sourcePath: path.join(strictWs, 'modules.lock'), revision: 'rev-strict-owner-1' };
+              },
+              authorizeLaunch: async (req) => {
+                writeFileSync(traceFile, JSON.stringify({ op: 'authorizeLaunch', ...req }) + '\\n', { flag: 'a' });
+                return JSON.parse(readFileSync(policyStateFile, 'utf8')).decision;
+              },
+              prepareLaunch: async () => { throw new Error('prepareLaunch must not run for owner exec-plan'); },
+            };
+  return {
+    ...baseHost,
+    findRoot: (candidate) => {
+      if (mode === 'null-root') return null;
+      const resolved = realpathSync(candidate);
+      const rel = path.relative(strictWs, resolved);
+      return rel === '' || (!rel.startsWith('..' + path.sep) && rel !== '..' && !path.isAbsolute(rel)) ? strictWs : null;
+    },
+    strictLaunchPolicy,
+  };
+};
+const host = makeHost();
+const code = await runPromptobus(process.argv.slice(2), { host, cwd: process.cwd(), env: process.env, createHost: () => makeHost() });
+if (typeof code === 'number' && code !== 0) process.exitCode = code;
+`,
+  );
+  writeFileSync(
+    strictWrapper,
+    `#!/bin/sh
+profile=$1
+shift
+plan=$(exec "$PB_NODE" "$PB_CLI" service exec-plan --launcher-pid "$$" --profile "$profile" --service-home "$PB_BASE" -- "$@") || exit $?
+case $plan in /*) ;; *) printf '%s\\n' 'Strict owner preflight did not return an absolute exec plan' >&2; exit 1 ;; esac
+. "$plan"
+`,
+    { mode: 0o700 },
+  );
+  const strictExecEntry = path.join(strictWs, 'exec');
+  const strictNativeId = randomUUID();
+  writeFileSync(
+    strictExecEntry,
+    `(async()=>{
+const { spawn } = await import('node:child_process');
+const { existsSync, mkdirSync, readFileSync, writeFileSync } = await import('node:fs');
+const countFile = ${JSON.stringify(strictRunCountFile)};
+const count = existsSync(countFile) ? Number(readFileSync(countFile, 'utf8')) : 0;
+writeFileSync(countFile, String(count + 1));
+const launchFile = process.env.PROMPTOBUS_ROOT_LAUNCH_FILE;
+const launch = JSON.parse(readFileSync(launchFile, 'utf8'));
+const directory = launchFile.replace(/[^/]+$/, '');
+const runCli = (args, stdin) => new Promise((resolve) => {
+  const child = spawn(${JSON.stringify(process.execPath)}, [${JSON.stringify(strictCliFile)}, ...args], {
+    cwd: process.cwd(),
+    env: process.env,
+    stdio: [stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+  });
+  let out = '', err = '';
+  child.stdout.on('data', (bytes) => { out += bytes; });
+  child.stderr.on('data', (bytes) => { err += bytes; });
+  child.once('close', (code) => resolve({ code, out, err }));
+  if (stdin !== undefined) child.stdin.end(stdin);
+});
+const pendingHeaders = await runCli(['service', 'headers', '--standalone', '--profile', 'strict-codex', '--service-home', process.env.PROMPTOBUS_SERVICE_HOME]);
+writeFileSync(${JSON.stringify(policyStateFile)}, JSON.stringify({ harnesses: [], decision: { status: 'allowed' }, selectionRefused: null }));
+const traceBeforeCallbacks = existsSync(${JSON.stringify(traceFile)}) ? readFileSync(${JSON.stringify(traceFile)}, 'utf8') : '';
+const headersWhileDisabled = await runCli(['service', 'headers', '--standalone', '--profile', 'strict-codex', '--service-home', process.env.PROMPTOBUS_SERVICE_HOME]);
+const transcript = ${JSON.stringify(strictStore)} + '/sessions/' + ${JSON.stringify(strictNativeId)} + '.jsonl';
+mkdirSync(${JSON.stringify(strictStore)} + '/sessions', { recursive: true });
+writeFileSync(transcript, JSON.stringify({ type: 'session_meta', payload: { id: ${JSON.stringify(strictNativeId)}, source: 'exec' } }) + '\\n', { mode: 0o600 });
+const startHook = await runCli(
+  ['guard', '--standalone-profile', 'strict-codex', '--service-home', process.env.PROMPTOBUS_SERVICE_HOME],
+  JSON.stringify({ hook_event_name: 'SessionStart', session_id: ${JSON.stringify(strictNativeId)}, transcript_path: transcript, cwd: process.cwd() }),
+);
+const headersAfterBind = await runCli(['service', 'headers', '--standalone', '--profile', 'strict-codex', '--service-home', process.env.PROMPTOBUS_SERVICE_HOME]);
+const traceAfterCallbacks = existsSync(${JSON.stringify(traceFile)}) ? readFileSync(${JSON.stringify(traceFile)}, 'utf8') : '';
+const dryWhileDisabled = await runCli(['service', 'exec-plan', '--profile', 'strict-codex', '--service-home', process.env.PROMPTOBUS_SERVICE_HOME, '--dry-run', '--', ${JSON.stringify(nativeExecutable)}, 'exec', '--', 'blocked while disabled']);
+const grant = JSON.parse(readFileSync(directory + 'clients/' + launch.clientId + '.json', 'utf8'));
+const discovery = JSON.parse(readFileSync(directory + 'service.json', 'utf8'));
+let session, seq = 0;
+const rpc = async (method, params = {}, notification = false) => {
+  const response = await fetch(discovery.url + 'mcp/bus', {
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer ' + grant.token,
+      accept: 'application/json, text/event-stream',
+      'content-type': 'application/json',
+      ...(session ? { 'mcp-session-id': session, 'mcp-protocol-version': '2025-06-18' } : {}),
+    },
+    body: JSON.stringify({ jsonrpc: '2.0', ...(notification ? {} : { id: ++seq }), method, params }),
+  });
+  return { status: response.status, session: response.headers.get('mcp-session-id'), body: await response.text() };
+};
+const initialized = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'strict-owner', version: '1' } });
+session = initialized.session;
+await rpc('notifications/initialized', {}, true);
+const tool = await rpc('tools/call', { name: 'promptobus_status', arguments: {}, _meta: { threadId: ${JSON.stringify(strictNativeId)} } });
+writeFileSync(${JSON.stringify(strictNativeOut)}, JSON.stringify({
+  pid: process.pid,
+  launcherPid: launch.process.pid,
+  argv: launch.nativeCommand.args,
+  promptArg: process.argv.slice(2),
+  home: process.env.PROMPTOBUS_HOME,
+  pendingHeaders: pendingHeaders.code,
+  headersWhileDisabled: headersWhileDisabled.code,
+  startHook: startHook.code,
+  headersAfterBind: headersAfterBind.code,
+  callbacksUsedStrictPolicy: traceBeforeCallbacks !== traceAfterCallbacks,
+  dryWhileDisabledCode: dryWhileDisabled.code,
+  dryWhileDisabledErr: dryWhileDisabled.err,
+  toolStatus: tool.status,
+  finalLaunch: JSON.parse(readFileSync(launchFile, 'utf8')),
+}));
+})().catch((error) => { process.stderr.write(error.stack); process.exitCode = 1; });
+`,
+  );
+  for (const file of [strictCliFile, strictExecEntry]) {
+    check(
+      'strict owner fixture script parses before use',
+      spawnSync(process.execPath, ['--check', file]).status === 0,
+      file,
+    );
+  }
+  check(
+    'strict owner wrapper shell syntax parses before use',
+    spawnSync('/bin/sh', ['-n', strictWrapper]).status === 0,
+  );
+
+  const strictHost = createStrictHost();
+  const strictPaths = servicePaths(strictHost, strictEnv);
+  const strictRuntime = runtimeIdentity(strictHost);
+  const strictCommand = { file: nativeExecutable, args: ['exec', '--', 'owned strict exec'] };
+  const runStrictCli = (args, { hostMode = 'normal', cwdDir = strictWs, envObj = strictEnv } = {}) =>
+    new Promise((resolve) => {
+      const child = spawn(process.execPath, [strictCliFile, ...args], {
+        cwd: cwdDir,
+        env: { ...envObj, PB_STRICT_HOST_MODE: hostMode },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stdout = '',
+        stderr = '';
+      child.stdout.on('data', (bytes) => {
+        stdout += bytes;
+      });
+      child.stderr.on('data', (bytes) => {
+        stderr += bytes;
+      });
+      child.once('close', (code) => resolve({ code, stdout, stderr }));
+    });
+
+  try {
+    await approveStandaloneRootProfile(
+      strictHost,
+      { id: 'strict-codex', harness: 'codex', nativeStore: strictStore, executable: nativeExecutable },
+      strictEnv,
+    );
+    const stoppedInitial = await stopWorkspaceService(strictHost, { env: strictEnv });
+    const retainedStrictDiscovery = readFileSync(strictPaths.discovery, 'utf8');
+    const strictStopped = () => readFileSync(strictPaths.discovery, 'utf8') === retainedStrictDiscovery;
+    check('strict owner fixture stops initial service before cold refusal checks', stoppedInitial.stopped === true);
+
+    // Seed a dead launch record so refusals prove cleanup/revocation do not run before admission.
+    const deadNonce = randomUUID();
+    const deadLaunchFile = path.join(strictPaths.directory, `standalone-launch-${deadNonce}.json`);
+    writePrivate(deadLaunchFile, {
+      schemaVersion: 1,
+      profile: 'strict-codex',
+      root: strictPaths.root,
+      home: strictPaths.home,
+      runtime: strictRuntime,
+      process: { pid: 999999, birth: 'v2:darwin:utc-c:Sun Jan 1 00:00:00 2020' },
+      cwd: strictWs,
+      nonce: deadNonce,
+      expiresAt: Date.now() + 60_000,
+      clientId: null,
+      nativeId: null,
+      phase: 'pending',
+      revoked: false,
+      plan: null,
+      resumeNativeId: null,
+    });
+    const deadLaunchBytes = readFileSync(deadLaunchFile, 'utf8');
+
+    // Invalid strictLaunchPolicy version refuses before service, cleanup, or writes.
+    for (const hostMode of ['bad-v2', 'bad-empty', 'bad-null']) {
+      const res = await runStrictCli(
+        ['service', 'exec-plan', '--profile', 'strict-codex', '--dry-run', '--', nativeExecutable, 'exec', '--', 'bad'],
+        { hostMode },
+      );
+      check(
+        `strict exec-plan refuses unsupported strictLaunchPolicy (${hostMode}) before service or writes`,
+        res.code !== 0 &&
+          /Unsupported strictLaunchPolicy version/.test(res.stderr) &&
+          strictStopped() &&
+          readdirSync(strictPaths.clients).length === 0 &&
+          readFileSync(deadLaunchFile, 'utf8') === deadLaunchBytes,
+        res.stderr,
+      );
+    }
+
+    // Mismatched cwd (outside workspace, escaping symlink, nested/foreign root) refuses before policy calls or service.
+    for (const badCwd of [strictOutside, strictLink]) {
+      writeFileSync(traceFile, '');
+      const res = await runStrictCli(
+        [
+          'service',
+          'exec-plan',
+          '--profile',
+          'strict-codex',
+          '--dry-run',
+          '--',
+          nativeExecutable,
+          'exec',
+          '--',
+          'outside',
+        ],
+        { cwdDir: badCwd },
+      );
+      check(
+        `strict exec-plan refuses cwd outside workspace (${path.basename(badCwd)}) before policy or service`,
+        res.code !== 0 &&
+          /checkout-mismatch/.test(res.stderr) &&
+          readTrace().length === 0 &&
+          strictStopped() &&
+          readdirSync(strictPaths.clients).length === 0,
+        res.stderr,
+      );
+    }
+    {
+      writeFileSync(traceFile, '');
+      const res = await runStrictCli(
+        [
+          'service',
+          'exec-plan',
+          '--profile',
+          'strict-codex',
+          '--dry-run',
+          '--',
+          nativeExecutable,
+          'exec',
+          '--',
+          'no-root',
+        ],
+        { hostMode: 'null-root' },
+      );
+      check(
+        'strict exec-plan refuses when findRoot does not match owner root',
+        res.code !== 0 && /checkout-mismatch/.test(res.stderr) && readTrace().length === 0 && strictStopped(),
+        res.stderr,
+      );
+    }
+
+    // PROMPTOBUS_HOME does not disable strict policy or switch standalone route.
+    writePolicyState({ harnesses: [], decision: { status: 'allowed' }, selectionRefused: null });
+    const envHomeOverride = { ...strictEnv, PROMPTOBUS_HOME: path.join(strictOutside, '.promptobus') };
+    const homeBypassAttempt = await runStrictCli(
+      [
+        'service',
+        'exec-plan',
+        '--profile',
+        'strict-codex',
+        '--dry-run',
+        '--',
+        nativeExecutable,
+        'exec',
+        '--',
+        'bypass',
+      ],
+      { envObj: envHomeOverride },
+    );
+    check(
+      'PROMPTOBUS_HOME override does not bypass strict owner launch admission',
+      homeBypassAttempt.code !== 0 && /harness-disabled/.test(homeBypassAttempt.stderr) && strictStopped(),
+      homeBypassAttempt.stderr,
+    );
+
+    // Control: standalone host without strictLaunchPolicy still runs even with workspace tools: [].
+    const plainHost = createStandaloneHost({ cwd: strictWs, binPath: strictCliFile, version });
+    const plainPreview = await standaloneRootExecPlan(plainHost, 'strict-codex', strictCommand, {
+      env: strictEnv,
+      dryRun: true,
+      cwd: strictWs,
+    });
+    check(
+      'standalone host without strictLaunchPolicy preserves existing dry-run behavior',
+      plainPreview.mode === 'standalone' && plainPreview.nativeAuthorization === 'notRun',
+    );
+
+    // Nested project inside workspace passes strict owner dry-run with physical project cwd.
+    writePolicyState({ harnesses: ['codex'], decision: { status: 'allowed' }, selectionRefused: null });
+    writeFileSync(traceFile, '');
+    const nestedDry = await runStrictCli(
+      [
+        'service',
+        'exec-plan',
+        '--profile',
+        'strict-codex',
+        '--dry-run',
+        '--',
+        nativeExecutable,
+        'exec',
+        '--',
+        'nested',
+      ],
+      { cwdDir: strictProject },
+    );
+    const nestedTrace = readTrace();
+    check(
+      'strict owner dry-run inside workspace project passes physical cwd without starting service',
+      nestedDry.code === 0 &&
+        JSON.parse(nestedDry.stdout).nativeAuthorization === 'notRun' &&
+        nestedTrace.length === 2 &&
+        nestedTrace[0].op === 'resolveHarnesses' &&
+        nestedTrace[0].kind === 'owner' &&
+        nestedTrace[0].cwd === strictProject &&
+        nestedTrace[1].op === 'authorizeLaunch' &&
+        nestedTrace[1].phase === 'final' &&
+        nestedTrace[1].target.kind === 'owner' &&
+        nestedTrace[1].target.cwd === strictProject &&
+        nestedTrace[1].target.harness === 'codex' &&
+        nestedTrace[1].target.profileId === 'strict-codex' &&
+        strictStopped() &&
+        readdirSync(strictPaths.clients).length === 0,
+      JSON.stringify({ nestedDry, nestedTrace }),
+    );
+
+    // Refusals after profile approval (disabled harness, switched harness, selection-refused, authorizeLaunch refused) block before service, cleanup, grants, and exec.
+    const refusalCases = [
+      {
+        label: 'disabled codex (tools: [])',
+        state: { harnesses: [], decision: { status: 'allowed' }, selectionRefused: null },
+        pattern: /harness-disabled/,
+      },
+      {
+        label: 'only claude enabled',
+        state: { harnesses: ['claude'], decision: { status: 'allowed' }, selectionRefused: null },
+        pattern: /harness-disabled/,
+      },
+      {
+        label: 'resolveHarnesses refused',
+        state: {
+          harnesses: ['codex'],
+          decision: { status: 'allowed' },
+          selectionRefused: { status: 'refused', code: 'selection-required', detail: 'choose harness' },
+        },
+        pattern: /selection-required/,
+      },
+      {
+        label: 'authorizeLaunch final refused',
+        state: {
+          harnesses: ['codex'],
+          decision: { status: 'refused', code: 'context-mismatch', detail: 'owner receipt changed' },
+          selectionRefused: null,
+        },
+        pattern: /context-mismatch/,
+      },
+    ];
+    for (const c of refusalCases) {
+      writePolicyState(c.state);
+      writeFileSync(traceFile, '');
+      const dry = await runStrictCli([
+        'service',
+        'exec-plan',
+        '--profile',
+        'strict-codex',
+        '--dry-run',
+        '--',
+        nativeExecutable,
+        'exec',
+        '--',
+        'denied',
+      ]);
+      const spawned = await new Promise((resolve) => {
+        const child = spawn('/bin/sh', [strictWrapper, 'strict-codex', nativeExecutable, 'exec', '--', 'denied'], {
+          cwd: strictWs,
+          env: { ...strictEnv, PB_NODE: process.execPath, PB_CLI: strictCliFile, PB_BASE: strictBase },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        let err = '';
+        child.stderr.on('data', (bytes) => {
+          err += bytes;
+        });
+        child.once('close', (code) => resolve({ code, err }));
+      });
+      check(
+        `strict owner ${c.label}: refuses before service start, dead-launch cleanup, grant, and exec`,
+        dry.code !== 0 &&
+          c.pattern.test(dry.stderr) &&
+          spawned.code !== 0 &&
+          c.pattern.test(spawned.err) &&
+          strictStopped() &&
+          readdirSync(strictPaths.clients).length === 0 &&
+          readFileSync(deadLaunchFile, 'utf8') === deadLaunchBytes &&
+          !existsSync(strictRunCountFile) &&
+          readdirSync(strictPaths.directory).filter((name) => /^exec-.*\.sh$/.test(name)).length === 0,
+        JSON.stringify({ label: c.label, dry: dry.stderr, spawned }),
+      );
+    }
+
+    // Allowed strict owner launch executes exact command once, keeps headers/SessionStart working after harness is disabled mid-session.
+    writePolicyState({ harnesses: ['codex'], decision: { status: 'allowed' }, selectionRefused: null });
+    writeFileSync(traceFile, '');
+    const strictLive = await new Promise((resolve) => {
+      const child = spawn(
+        '/bin/sh',
+        [strictWrapper, 'strict-codex', nativeExecutable, 'exec', '--', 'owned strict exec'],
+        {
+          cwd: strictWs,
+          env: { ...strictEnv, PB_NODE: process.execPath, PB_CLI: strictCliFile, PB_BASE: strictBase },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        },
+      );
+      let out = '',
+        err = '';
+      child.stdout.on('data', (bytes) => {
+        out += bytes;
+      });
+      child.stderr.on('data', (bytes) => {
+        err += bytes;
+      });
+      child.once('close', (code) => resolve({ code, out, err, pid: child.pid }));
+    });
+    const liveReceipt = existsSync(strictNativeOut) ? JSON.parse(readFileSync(strictNativeOut, 'utf8')) : null;
+    const liveTrace = readTrace();
+    check(
+      'strict owner launch executes exact approved command once and retains launcher PID',
+      strictLive.code === 0 &&
+        liveReceipt?.pid === strictLive.pid &&
+        liveReceipt?.launcherPid === strictLive.pid &&
+        Number(readFileSync(strictRunCountFile, 'utf8')) === 1 &&
+        JSON.stringify(liveReceipt?.argv) === JSON.stringify(['exec', '--', 'owned strict exec']) &&
+        JSON.stringify(liveReceipt?.promptArg) === JSON.stringify(['--', 'owned strict exec']) &&
+        liveTrace[0]?.op === 'resolveHarnesses' &&
+        liveTrace[0]?.cwd === strictWs &&
+        liveTrace[1]?.op === 'authorizeLaunch' &&
+        liveTrace[1]?.phase === 'final' &&
+        liveTrace[1]?.target?.profileId === 'strict-codex',
+      JSON.stringify({ strictLive, liveReceipt, liveTrace }),
+    );
+    check(
+      'already-launched strict owner keeps headers, SessionStart, and bound MCP tools even after harness is disabled',
+      liveReceipt?.pendingHeaders === 0 &&
+        liveReceipt?.headersWhileDisabled === 0 &&
+        liveReceipt?.startHook === 0 &&
+        liveReceipt?.headersAfterBind === 0 &&
+        liveReceipt?.callbacksUsedStrictPolicy === false &&
+        liveReceipt?.toolStatus === 200 &&
+        liveReceipt?.finalLaunch?.phase === 'bound' &&
+        liveReceipt?.finalLaunch?.nativeId === strictNativeId &&
+        liveReceipt?.dryWhileDisabledCode !== 0 &&
+        /harness-disabled/.test(liveReceipt?.dryWhileDisabledErr ?? ''),
+      JSON.stringify(liveReceipt),
+    );
+
+    // Tampered executable refuses before service or exec even with policy allowed.
+    writePolicyState({ harnesses: ['codex'], decision: { status: 'allowed' }, selectionRefused: null });
+    chmodSync(nativeExecutable, 0o755);
+    const tamperedExec = await runStrictCli([
+      'service',
+      'exec-plan',
+      '--profile',
+      'strict-codex',
+      '--dry-run',
+      '--',
+      nativeExecutable,
+      'exec',
+      '--',
+      'tampered',
+    ]);
+    chmodSync(nativeExecutable, 0o700);
+    check(
+      'strict owner refuses changed native executable before service or exec',
+      tamperedExec.code !== 0 && /executable changed/.test(tamperedExec.stderr),
+      tamperedExec.stderr,
+    );
+  } finally {
+    chmodSync(nativeExecutable, 0o700);
+    for (const name of existsSync(strictPaths.clients) ? readdirSync(strictPaths.clients) : []) {
+      if (/^[a-f0-9-]{36}\.json$/.test(name)) {
+        await serviceControl(strictPaths, {
+          operation: 'revoke',
+          clientId: name.slice(0, -5),
+          runtime: strictRuntime,
+        }).catch(() => {});
+      }
+    }
+    if (readDiscovery(strictPaths)) {
+      await serviceControl(strictPaths, { operation: 'stop', runtime: strictRuntime }).catch(() => {});
+    }
+    rmSync(strictBase, { recursive: true, force: true });
+    rmSync(strictWs, { recursive: true, force: true });
+    rmSync(strictOutside, { recursive: true, force: true });
+  }
+}

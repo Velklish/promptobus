@@ -58,18 +58,11 @@ export function strictPolicyOf(host: PromptobusHost): StrictLaunchPolicy | null 
   return policy;
 }
 
-export async function resolveStrictHarnesses(
-  host: PromptobusHost,
-  {
-    cwd,
-    role,
-    catalogRole,
-    allowedHarnesses,
-  }: { cwd: string; role: string; catalogRole: string; allowedHarnesses?: readonly string[] },
-): Promise<StrictHarnessResolution | null> {
-  const policy = strictPolicyOf(host);
-  if (!policy) return null;
-  const selection = await policy.resolveHarnesses({ kind: 'participant', cwd });
+export async function resolveStrictSelection(
+  policy: StrictLaunchPolicy,
+  input: Pick<HostLaunchTarget, 'kind' | 'cwd'>,
+): Promise<Extract<HostHarnessSelection, { status: 'ready' }>> {
+  const selection = await policy.resolveHarnesses(input);
   if (!selection || typeof selection !== 'object') {
     throw new GateError('Invalid host harness selection response');
   }
@@ -86,6 +79,21 @@ export async function resolveStrictHarnesses(
       );
     }
   }
+  return selection;
+}
+
+export async function resolveStrictHarnesses(
+  host: PromptobusHost,
+  {
+    cwd,
+    role,
+    catalogRole,
+    allowedHarnesses,
+  }: { cwd: string; role: string; catalogRole: string; allowedHarnesses?: readonly string[] },
+): Promise<StrictHarnessResolution | null> {
+  const policy = strictPolicyOf(host);
+  if (!policy) return null;
+  const selection = await resolveStrictSelection(policy, { kind: 'participant', cwd });
   const harnesses = [...selection.harnesses];
   const eligible = harnesses.filter((harness) => {
     if (allowedHarnesses && !allowedHarnesses.includes(harness)) return false;
@@ -97,6 +105,31 @@ export async function resolveStrictHarnesses(
     void role;
   }
   return { policy, selection, harnesses, eligible };
+}
+
+export async function authorizeStrictOwnerLaunch(
+  host: PromptobusHost,
+  { cwd, harness, profileId }: { cwd: string; harness: string; profileId: string },
+): Promise<{ policy: StrictLaunchPolicy; selection: Extract<HostHarnessSelection, { status: 'ready' }> } | null> {
+  const policy = strictPolicyOf(host);
+  if (!policy) return null;
+  const selection = await resolveStrictSelection(policy, { kind: 'owner', cwd });
+  if (!selection.harnesses.includes(harness)) {
+    throw new GateError(
+      `Launch refused (harness-disabled): harness "${harness}" is not enabled in ${selection.sourcePath} ` +
+        `(${selection.source}: ${selection.harnesses.join(', ') || 'none'})`,
+    );
+  }
+  const decision = await policy.authorizeLaunch({
+    phase: 'final',
+    target: { kind: 'owner', cwd, harness, profileId },
+  });
+  if (!decision || decision.status !== 'allowed') {
+    const code = decision?.status === 'refused' ? decision.code : 'policy-conflict';
+    const detail = decision?.status === 'refused' ? decision.detail : 'Invalid host launch decision';
+    throw new GateError(`Launch refused (${code}): ${detail}`);
+  }
+  return { policy, selection };
 }
 
 export function strictRoutingHost(host: PromptobusHost, harnesses: readonly string[]): PromptobusHost {

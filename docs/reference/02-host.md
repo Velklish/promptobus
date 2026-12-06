@@ -1269,6 +1269,13 @@ When `strictLaunchPolicy` is active for a new or replaced launch (`lead`, `spawn
 - `tools: []` (`status: 'ready', harnesses: []`), `invalid-declaration`, `missing-tools`, `unknown-harness`, `scope-conflict`, and unrated/incompatible strategy selections refuse before selector resolution and before any store or filesystem writes. A single eligible harness auto-selects when `--harness` is omitted; multiple eligible harnesses prompt on interactive TTY CLI runs and refuse in library callers, `--dry-run`, and non-TTY CLI runs. Existing participant resumes keep their recorded driver (`mode: 'resume'`), and dead reviewer rebinds keep `mode: 'replace'`.
 - `authorizeLaunch({ phase: 'preflight', target, attempt })` runs for the chosen harness before `selectParticipantContext` / `planParticipantContext` and before writes, carrying `attemptId`, `selectionRevision`, and `requestedCwd`. Live non-dry-run launches forward the same `HostLaunchAttempt` to `prepareLaunch` once the actual checkout exists and attach it to the launch input for downstream service binding.
 
+When `strictLaunchPolicy` is active on `service exec-plan`:
+
+- `mode: 'standalone'` and `PROMPTOBUS_HOME` do not select or bypass the strict route; non-standalone BB root profiles refuse with `policy-conflict`, and unsupported `strictLaunchPolicy` versions refuse before service startup or writes.
+- The physical execution `cwd` must stay inside the approved Host owner root and resolve through `host.findRoot(cwd)` to that exact canonical root; mismatched scopes refuse with `checkout-mismatch`.
+- `resolveHarnesses({ kind: 'owner', cwd })` confirms the approved profile harness is still enabled (`harness-disabled` otherwise), and `authorizeLaunch({ phase: 'final', target: { kind: 'owner', cwd, harness, profileId } })` runs before `--dry-run` return, `ensureWorkspaceService`, dead-launch cleanup, client registration, and plan creation.
+- `service headers` and `SessionStart` hooks for already-launched owners continue checking their saved process generation, account store, executable, and birth without re-invoking `strictLaunchPolicy`. Hosts without `strictLaunchPolicy` preserve existing standalone and BB root behavior.
+
 ## Explicit participant context
 
 A Host can implement `planParticipantContext` to inspect requirements without materializing snapshots. It receives the same request shape as `selectParticipantContext`, with the physical checkout, role and task. Return one of these results.
