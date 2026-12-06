@@ -660,6 +660,24 @@ does not trust ([ADR-025](../adr/adr-025-foreign-project-hook-records.md)) or ca
 clone-root config. A harness without that project-layer concern leaves the operation
 absent, and spawn does not ask it.
 
+Role support, read-only restrictions, MCP write denial and launch reservation are
+declared on the driver contract rather than branched by harness name in the callers.
+Drivers declare `workerLift`, `reviewerLift`, `teamleadLift`, `reporterLift` and
+`approverLift` for role admission, `denyTools` for read-only roles (`reviewer` and
+`reporter`), `mcpDenyTools` (flag and method) for mechanical MCP write denial
+(`reviewer`, `reporter` and `approver`), and `launchReservation` (or
+`reservesLaunchId(role)`) when the driver reserves a `nativeLaunchId` before launch.
+Shared callers (`roleCapabilityRefusal`, `requireRoleCapabilities`,
+`eligibleDriversForRole`) check the registered driver before any store write or
+session launch. Drivers may also supply optional role hooks (`roleRefusal`,
+`reuseSelection`, `reviewMcpLaunchRefusal`, `reviewMcpReuseRefusal`,
+`dryRunGuardLines`, `finalizeTeamleadLaunch`, `stopOrphanedSession`) and options or
+phrases (`readOnlyPermissionMode`, `teamleadPermissionModes`, `teamleadGuardScope`,
+`teamleadRootServer`, `approverMcpBoundary`, `preWriteLaunchFiles`, `reporter`,
+`teamleadUnboundNote`, `reuseMcpRefusal`) so new drivers can participate without
+harness-ID branches in `spawn`, `review`, `report` or `approver`. Lead keeps its
+existing Codex-only delivery constraint.
+
 ### `worktreeTouchedMs` — the third liveness signal, and what the first two miss
 
 Source: `lib/cursor-persist.ts`, `worktreeTouchedMs`.

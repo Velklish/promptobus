@@ -108,7 +108,15 @@ import {
 } from '../dist/index.js';
 import { pipelineOf, resolveInstructionFile } from '../dist/pipeline.js';
 import { EDITS_TREE, READS_DIFF, WRITES_MAIN_TREE } from '../dist/registry.js';
-import { driverOf, REGISTRY, reviewMcpLaunchRefusal, reviewMcpReuseRefusal, snapshotOf } from './drivers.js';
+import {
+  driverOf,
+  driverReservesLaunchId,
+  REGISTRY,
+  reviewMcpLaunchRefusal,
+  reviewMcpReuseRefusal,
+  roleHarnessRefusal,
+  snapshotOf,
+} from './drivers.js';
 import { ensureWarden, handOverContactPoints } from './warden.js';
 import { clearThroughputSidecar, sessionLogOf, tokenLogHistoryOf } from './model-routing/telemetry.js';
 import {
@@ -388,7 +396,15 @@ export function reviewerDenyTools(
 ): { tools: readonly DriverDenyTool[]; refusal: string | null } {
   const registry = registryOf(host);
   const builtIn = packageDenyTools(registry, stepName, driver.options.denyTools ?? []);
-  if (!hasFeature(coreDriver(driver), 'mcpDenyTools')) return { tools: builtIn, refusal: null };
+  if (!hasFeature(coreDriver(driver), 'mcpDenyTools') || typeof driver.mcpDenyTools !== 'function') {
+    return {
+      tools: builtIn,
+      refusal:
+        `harness "${driver.id}" cannot mechanically deny MCP writes for host "${host.commandName}": ` +
+        'the driver does not declare mcpDenyTools. ' +
+        'Review is not started — take a harness that declares mcpDenyTools.',
+    };
+  }
   const classified = hostDenyClassification(host, roleEntry(registry, stepName) as DenyEntry, declaredServers, repoDir);
   if (!classified.complete)
     return {
@@ -1104,26 +1120,21 @@ function planReviewImpl(
   const driver = (
     rebind ? lifter : participant ? recordedDriver : routed ? liftHarness(host, routed.harness) : lifter
   )!;
+  const roleRefusal = roleHarnessRefusal(driver, REVIEWER);
+  if (roleRefusal) throw new GateError(roleRefusal);
   assertNativeContextDriver(selectedContext, driver);
-  const retainSelection =
-    !rebind &&
-    driver.id === 'opencode' &&
-    model == null &&
-    effortOpt == null &&
-    was.effort === 'xhigh' &&
-    typeof was.model === 'string';
-  if (
-    reuse &&
-    driver.id === 'opencode' &&
-    ((model && model !== was.model) || (effortOpt && effortOpt !== was.effort))
-  ) {
-    throw new GateError(
-      `${address} already has an OpenCode session with a different or unrecorded model/effort — stop it before requesting a new selection`,
-    );
-  }
+  const retained = driver.reuseSelection?.({
+    reuse,
+    rebind,
+    address,
+    model,
+    effort: effortOpt,
+    recordedModel: was.model,
+    recordedEffort: was.effort,
+  });
   // Legal flag values — the dictionary of THIS participant's driver; a foreign one would let a level
   // through as a model-id suffix. A routed lift's effort goes through the same gate.
-  const effort = resolveEffort(routed ? (routed.effort ?? undefined) : retainSelection ? 'xhigh' : effortOpt, driver);
+  const effort = resolveEffort(routed ? (routed.effort ?? undefined) : (retained?.effort ?? effortOpt), driver);
   // Without the flag the reviewer starts on the binary's mode — its rights are cut by tool stripping
   // in the settings file, and the flag is for one lift, like `--effort`.
   const permissionMode = resolvePermissionMode(permissionOpt, driver, null);
@@ -1199,8 +1210,7 @@ function planReviewImpl(
 
   // The lift plan is assembled by the driver, as with worker spawn: same settings plus stripped
   // tools, the same loop-guard command, default permission mode, and the driver's default model.
-  const resolvedModel =
-    routed?.model ?? model ?? (retainSelection ? (was.model as string) : driver.options.defaultModel);
+  const resolvedModel = routed?.model ?? model ?? retained?.model ?? driver.options.defaultModel;
   const commonEnv = { ...process.env, ...host.extraEnv() };
   const liftEnv = driver.sessionEnv(commonEnv);
   const launch = driver.prepare!({
@@ -1460,8 +1470,8 @@ async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<Rev
   if (outcome.refusal && !outcome.reuse) fail(outcome.refusal);
   // A re-review keeps the running session and the denies it launched with; the
   // regressed host answer is said, not swallowed — a new lift would refuse.
-  else if (outcome.refusal && (outcome as ReviewPlan).driver.id === 'cursor') {
-    fail(`${outcome.refusal} Stop the Cursor reviewer and start a new lift before sending a diff.`);
+  else if (outcome.refusal && (outcome as ReviewPlan).driver.phrases.reuseMcpRefusal) {
+    fail(`${outcome.refusal} ${(outcome as ReviewPlan).driver.phrases.reuseMcpRefusal}`);
   } else if (outcome.refusal)
     warn(`${outcome.refusal} The running reviewer keeps the deny list it was launched with; this re-review proceeds.`);
   // The refusal-only result cannot pass the fail branch above.
@@ -1743,9 +1753,12 @@ async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<Rev
     // the record is laid by the registry: an unknown-harness refusal arrives before the journal entry.
     if (!plan.reuse) clearThroughputSidecar(plan.home, plan.taskId, plan.address);
     ({ record } = reserved ?? reserve());
-    if (plan.driver.id === 'codex') plan.launch.launchId = record.metadata.nativeLaunchId as string;
+    const reservesLaunch = driverReservesLaunchId(plan.driver, plan.stepName);
+    if (reservesLaunch) plan.launch.launchId = record.metadata.nativeLaunchId as string;
     const grantResources =
-      plan.driver.id === 'codex' ? plan.launch.files.filter((file) => file.path !== plan.launch.mcpConfigPath) : [];
+      plan.driver.options.preWriteLaunchFiles || plan.launch.serviceFiles
+        ? plan.launch.files.filter((file) => file.path !== plan.launch.mcpConfigPath)
+        : [];
     if (grantResources.length) writeLaunchFiles(grantResources, plan.driver.options.launchDirs);
     plan.env = (
       await finalizeManagedServiceLaunch(plan.host, {

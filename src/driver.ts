@@ -1,7 +1,8 @@
 // The driver contract.
 // [reference/05-drivers.md#the-driver-contract](../docs/reference/05-drivers.md#the-driver-contract)
 import { addressOf, GateError } from './protocol.js';
-import type { ORCHESTRATOR, REVIEWER, WORKER } from './registry.js';
+import { APPROVER, REVIEWER, WORKER } from './registry.js';
+import type { ORCHESTRATOR } from './registry.js';
 import type { HostMcpTool, HostToolBin, PreparedHostParticipantContextSelection, PromptobusHost } from './host.js';
 import type { AvailabilityAdapter } from './model-routing.js';
 import { PromptobusError } from './v1/errors.js';
@@ -16,8 +17,8 @@ function named(participant: ParticipantV1 | null | undefined): string {
 /** How the participant is activated: the driver wakes the session itself (push) or the session polls (pull). */
 export type Activation = 'push' | 'pull';
 
-/** What the driver can do; the snapshot is stored in the participant record. Eleven flags in two
- * kinds: five declare OPERATIONS with a same-named method, six declare harness PROPERTIES. */
+/** What the driver can do; the snapshot is stored in the participant record. Five required flags
+ * declare operations with a same-named method; optional flags declare harness and role properties. */
 export interface DriverCapabilities {
   spawn: boolean;
   attach: boolean;
@@ -39,8 +40,18 @@ export interface DriverCapabilities {
   /** Whether a person can ENTER the session from a terminal. `attach` in the contract is taken by
    * the participant mode, so human entry is `enter` (glossary); the stall route is its branch. */
   enter?: boolean;
+  /** Whether `spawn` (worker / edits-tree step) may lift on this harness. */
+  workerLift?: boolean;
+  /** Whether `review` (reviewer / reads-diff step) may lift on this harness. */
+  reviewerLift?: boolean;
+  /** Whether `spawn --teamlead` may lift on this harness. */
+  teamleadLift?: boolean;
+  /** Whether `report` may lift on this harness. */
+  reporterLift?: boolean;
   /** Whether `review --approver` may lift on this harness. */
   approverLift?: boolean;
+  /** Whether the driver reserves a native launch identity before launch. */
+  launchReservation?: boolean;
 }
 
 // Participant mode — a v1 record field (`managed` | `attached`), and it has no second
@@ -270,6 +281,49 @@ export interface ReviewerCommandPhrases {
   gate: string;
 }
 
+export interface ReporterPhrases {
+  answerChannel: string;
+  fileBoundary: string;
+  askHint?: boolean;
+}
+
+export interface DriverReuseSelectionInput {
+  reuse: boolean;
+  rebind: boolean;
+  address: string;
+  model?: string | null;
+  effort?: string | null;
+  recordedModel?: unknown;
+  recordedEffort?: unknown;
+}
+
+export interface DriverReuseSelection {
+  model?: string;
+  effort?: string;
+}
+
+export interface DriverDryRunGuardInput {
+  role: string;
+  mcpConfigPath: string;
+  guardCommand?: string;
+  settings?: unknown;
+}
+
+export interface DriverTeamleadFinalizeInput {
+  home: string;
+  rootTask: string;
+  address: string;
+  launch: LaunchPlan & { rootSessionRecord?: string | null; sessionRecord?: string | null; service?: unknown };
+  env: Record<string, string | undefined>;
+  session: string | null;
+}
+
+export interface DriverOrphanStopInput {
+  cwd: string;
+  env: Record<string, string | undefined>;
+  tool: HostToolBin;
+}
+
 /** Harness words the adapter inserts into its lines. Shared text stays with the adapter; the
  * harness-specific command comes from here, or every printer would know the enter command. */
 export interface DriverPhrases {
@@ -302,6 +356,12 @@ export interface DriverPhrases {
   /** What this harness calls the session when the mechanism does not choose the name: `--dry-run`
    * prints this, because a name the binary invents at start cannot be printed in advance. */
   naming?: string;
+  /** Reporter channel and boundary wording for this harness. */
+  reporter?: ReporterPhrases;
+  /** Unbound session hint when a teamlead lift leaves a live unbound session. */
+  teamleadUnboundNote?: string;
+  /** Refusal tail when re-review detects regressed MCP classification. */
+  reuseMcpRefusal?: string;
 }
 
 /** A session record the harness puts in its participant MCP server's environment. */
@@ -359,6 +419,18 @@ export interface DriverOptions {
   /** Workspace utilities without which the driver will not launch: NAMES, not paths — resolve,
    * minimum version and refusal wording are the consumer's. Not declared means none. */
   utils?: string[];
+  /** Permission mode forced when launching a read-only role on this harness. */
+  readOnlyPermissionMode?: string;
+  /** Extra permission modes accepted exclusively for teamlead lifts. */
+  teamleadPermissionModes?: string[];
+  /** Guard identity scope used by teamlead lifts (`child` or `root`). */
+  teamleadGuardScope?: 'child' | 'root';
+  /** Secondary MCP server name exposing the root teamlead mailbox, when used. */
+  teamleadRootServer?: string;
+  /** Whether approver prompts also carry the harness `mcpBoundary` section. */
+  approverMcpBoundary?: boolean;
+  /** Whether non-MCP launch files are materialized before managed service grant finalization. */
+  preWriteLaunchFiles?: boolean;
 }
 
 /** What the wake-channel smoke saw. `endpoint === null` — the session does not hand one over at all. */
@@ -528,6 +600,26 @@ export interface Driver {
   /** Availability adapter of this harness: what the ACCOUNT can do, asked before any session exists.
    * Its absence is a state, not an error — the registry answers `unknown` / `probe_failed`. */
   readonly availability?: AvailabilityAdapter;
+  /** Harness-specific refusal message when a declared role is unsupported. */
+  roleRefusal?(role: string): string | null;
+  /** Whether this driver reserves a launch identity before launch for the given role. */
+  reservesLaunchId?(role: string): boolean;
+  /** Validate or retain recorded model/effort selection when reusing a reviewer session. */
+  reuseSelection?(input: DriverReuseSelectionInput): DriverReuseSelection | void;
+  /** Refusal check for host MCP launch compatibility before reviewer or approver start. */
+  reviewMcpLaunchRefusal?(
+    tool: HostToolBin,
+    plan: LaunchPlan | undefined,
+    env: Record<string, string | undefined>,
+  ): string | null;
+  /** Refusal check for host MCP classification when reusing a live reviewer session. */
+  reviewMcpReuseRefusal?(plan: LaunchPlan): string | null;
+  /** Custom dry-run guard lines replacing the default loop-guard hook line. */
+  dryRunGuardLines?(plan: DriverDryRunGuardInput): string[] | null;
+  /** Post-launch teamlead state finalization (root session records and wake registration). */
+  finalizeTeamleadLaunch?(context: DriverTeamleadFinalizeInput): void;
+  /** Best-effort stop for an orphaned session id after a lost race before task publication. */
+  stopOrphanedSession?(sessionId: string, context: DriverOrphanStopInput): void;
 }
 
 /** `harness → driver` map, assembled by the consumer and passed in: core neither creates nor looks up
@@ -594,12 +686,105 @@ export function requireCapability(driver: Driver, op: 'spawn' | 'attach' | 'insp
 }
 
 /** Harness properties without their own operation: asked by the flag, not by method presence. */
-export type DriverFeature = 'denyTools' | 'mcpDenyTools' | 'systemPrompt' | 'sessionList' | 'enter' | 'approverLift';
+export type DriverFeature =
+  | 'denyTools'
+  | 'mcpDenyTools'
+  | 'systemPrompt'
+  | 'sessionList'
+  | 'enter'
+  | 'workerLift'
+  | 'reviewerLift'
+  | 'teamleadLift'
+  | 'reporterLift'
+  | 'approverLift'
+  | 'launchReservation';
 
 /** Whether the driver declared a harness property. Such flags have no operation, so an undeclared one
  * is read as "no" — the silent "it probably can" is what the flag exists against. */
 export function hasFeature(driver: Driver, feature: DriverFeature): boolean {
   return driver.capabilities?.[feature] === true;
+}
+
+export type DriverRole = 'worker' | 'reviewer' | 'approver' | 'teamlead' | 'reporter';
+
+export interface RoleCapabilitySpec {
+  readonly lift: DriverFeature;
+  readonly readOnly: boolean;
+  readonly mcpDeny: boolean;
+}
+
+export interface RoleCapableDriver {
+  readonly id: string;
+  readonly capabilities: DriverCapabilities;
+  prepare?: unknown;
+  spawn?: unknown;
+  mcpDenyTools?: unknown;
+  roleRefusal?(role: string): string | null;
+  reservesLaunchId?(role: string): boolean;
+}
+
+const ROLE_CAPABILITY_SPECS: Record<DriverRole, RoleCapabilitySpec> = {
+  [WORKER]: { lift: 'workerLift', readOnly: false, mcpDeny: false },
+  [REVIEWER]: { lift: 'reviewerLift', readOnly: true, mcpDeny: true },
+  [APPROVER]: { lift: 'approverLift', readOnly: false, mcpDeny: true },
+  teamlead: { lift: 'teamleadLift', readOnly: false, mcpDeny: false },
+  reporter: { lift: 'reporterLift', readOnly: true, mcpDeny: true },
+};
+
+/** Required driver capability flags for one role, or `null` when the role is unknown. */
+export function roleCapabilitiesFor(role: string): RoleCapabilitySpec | null {
+  return Object.hasOwn(ROLE_CAPABILITY_SPECS, role) ? ROLE_CAPABILITY_SPECS[role as DriverRole] : null;
+}
+
+/** Check whether a registered driver declares the role, launch operations, `read-only` and MCP restrictions. */
+export function roleCapabilityRefusal(driver: RoleCapableDriver, role: string): string | null {
+  const spec = roleCapabilitiesFor(role);
+  if (!spec) return `driver «${driver.id}» does not recognise role «${role}»`;
+  if (!hasFeature(driver as Driver, spec.lift)) {
+    const custom = driver.roleRefusal?.(role);
+    if (custom) return custom;
+    if (role === APPROVER) {
+      return `harness "${driver.id}" cannot lift an approver — this harness does not declare approver lift.`;
+    }
+    return `harness "${driver.id}" cannot lift ${role} — this harness does not declare ${spec.lift}.`;
+  }
+  if (!driver.capabilities?.spawn || typeof driver.prepare !== 'function' || typeof driver.spawn !== 'function') {
+    return `harness "${driver.id}" cannot spawn ${role} — launch operations are not declared by it.`;
+  }
+  if (spec.readOnly && !hasFeature(driver as Driver, 'denyTools')) {
+    return (
+      `harness "${driver.id}" cannot strip session tools, and isolation of the ${role} rests ` +
+      'exactly on that: a read-only participant it started could write instead of only reading.'
+    );
+  }
+  if (spec.mcpDeny && (!hasFeature(driver as Driver, 'mcpDenyTools') || typeof driver.mcpDenyTools !== 'function')) {
+    return `harness "${driver.id}" cannot mechanically deny MCP writes — this harness does not declare mcpDenyTools.`;
+  }
+  return null;
+}
+
+/** Refuse with `GateError` before any store write when a driver lacks a required role capability. */
+export function requireRoleCapabilities(driver: RoleCapableDriver, role: string): void {
+  const refusal = roleCapabilityRefusal(driver, role);
+  if (refusal) throw new GateError(refusal);
+}
+
+/** Filter registered drivers supporting `role` and its required restrictions. */
+export function eligibleDriversForRole<D extends RoleCapableDriver>(
+  registry: { readonly drivers: Readonly<Record<string, D>> },
+  role: string,
+  candidates?: readonly string[],
+): D[] {
+  const names = candidates ?? Object.keys(registry.drivers);
+  return names
+    .map((name) => driverFor(registry, name))
+    .filter((driver) => roleCapabilityRefusal(driver, role) === null);
+}
+
+/** Whether a driver reserves a launch identity before launching `role`. */
+export function reservesLaunchId(driver: RoleCapableDriver, role: string): boolean {
+  if (typeof driver.reservesLaunchId === 'function') return driver.reservesLaunchId(role) === true;
+  return hasFeature(driver as Driver, 'launchReservation');
 }
 
 /** Whether the driver wakes on its own. A pull-driver does not wake the session — it organises its own polling. */

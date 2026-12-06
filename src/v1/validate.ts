@@ -62,7 +62,7 @@ function version(value: unknown, at: string, expected: number): Verdict | null {
   return bad(at, `expected ${expected}`);
 }
 
-// Five required and six optional: a contract extension must not make a
+// Five required and eleven optional: a contract extension must not make a
 // record written before it unreadable — those sit in live task journals.
 const CAPABILITY_KEYS = [
   'spawn',
@@ -75,7 +75,12 @@ const CAPABILITY_KEYS = [
   'systemPrompt',
   'sessionList',
   'enter',
+  'workerLift',
+  'reviewerLift',
+  'teamleadLift',
+  'reporterLift',
   'approverLift',
+  'launchReservation',
 ] as const;
 const CAPABILITY_OPTIONAL = [
   'denyTools',
@@ -83,7 +88,12 @@ const CAPABILITY_OPTIONAL = [
   'systemPrompt',
   'sessionList',
   'enter',
+  'workerLift',
+  'reviewerLift',
+  'teamleadLift',
+  'reporterLift',
   'approverLift',
+  'launchReservation',
 ] as const;
 const PARTICIPANT_KEYS = ['id', 'role', 'harness', 'mode', 'sessionRef', 'capabilities', 'metadata'] as const;
 const TASK_KEYS = [

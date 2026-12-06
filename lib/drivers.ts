@@ -1,5 +1,14 @@
 import path from 'node:path';
-import { APPROVER, hasFeature, harnessOf, holdsSession, sessionRefOf, snapshotSessions } from '../dist/index.js';
+import {
+  hasFeature,
+  harnessOf,
+  holdsSession,
+  reservesLaunchId,
+  roleCapabilityRefusal,
+  sessionRefOf,
+  snapshotSessions,
+} from '../dist/index.js';
+import { harnessName } from './contract.js';
 import {
   bindSessionIdentity,
   canonicalPath,
@@ -19,18 +28,11 @@ import { realpathSync } from 'node:fs';
 import {
   CLAUDE,
   CLAUDE_SKILLS_REL,
-  REPORTER_DENY,
   SESSION_RECORD_VAR,
   claudeDriver,
   readClaudeStartupSession,
 } from './driver-claude.js';
-import {
-  CURSOR,
-  CURSOR_SKILLS_REL,
-  cursorDriver,
-  cursorHostMcpLiftRefusal,
-  cursorReuseClassificationRefusal,
-} from './driver-cursor.js';
+import { CURSOR, CURSOR_SKILLS_REL, cursorDriver } from './driver-cursor.js';
 import { CODEX, CODEX_SKILLS_REL, codexDriver } from './driver-codex.js';
 import { OPENCODE, opencodeDriver } from './driver-opencode.js';
 import { verdict } from './model-routing/adapter-common.js';
@@ -83,7 +85,7 @@ export const REGISTRY = createRegistry({
   },
   fallback: CLAUDE,
 });
-export { REPORTER_DENY, readClaudeStartupSession };
+export { readClaudeStartupSession };
 export { CURSOR_TMUX_SERVER, readTmuxSessionsAsync, freshPersistCommand, workspaceHash } from './cursor-persist.js';
 
 export function reviewMcpLaunchRefusal(
@@ -92,14 +94,15 @@ export function reviewMcpLaunchRefusal(
   plan: LibLaunchPlan | undefined,
   env: NodeJS.ProcessEnv,
 ) {
-  if (driver.id !== CURSOR) return null;
-  return cursorHostMcpLiftRefusal(tool, plan?.mcpConfig, plan?.settings, env);
+  return driver.reviewMcpLaunchRefusal?.(tool, plan, env) ?? null;
 }
 
 export function reviewMcpReuseRefusal(driver: LibDriver, plan: LibLaunchPlan) {
-  if (driver.id !== CURSOR) return null;
-  const cliPath = plan.files.find((file) => file.path.endsWith(`${path.sep}.cursor${path.sep}cli.json`))?.path;
-  return cursorReuseClassificationRefusal(plan.mcpConfig, plan.settings, plan.mcpConfigPath, cliPath);
+  return driver.reviewMcpReuseRefusal?.(plan) ?? null;
+}
+
+export function driverReservesLaunchId(driver: LibDriver, role: string): boolean {
+  return reservesLaunchId(driver, role);
 }
 
 export function replaceManagedMcpServers(
@@ -349,18 +352,29 @@ export function driverByHarness(harness: string | null | undefined): LibDriver {
   return driverFor(REGISTRY, harness || REGISTRY.fallback);
 }
 
-/** Harnesses eligible to route a lift for the role — approver omits harnesses without `approverLift`. */
+/** Registered harness ids that satisfy all capability requirements for `role`. */
+export function harnessesForRole(role: string): string[] {
+  return Object.values(REGISTRY.drivers)
+    .filter((driver) => roleCapabilityRefusal(driver, role) === null)
+    .map((driver) => driver.id);
+}
+
+/** Harnesses eligible to route a lift for the role, filtered by driver role capabilities. */
 export function eligibleHarnessesForRole(host: Pick<PromptobusHost, 'declaredTools'>, role: string) {
-  const declared = host.declaredTools();
-  if (role !== APPROVER) return declared;
-  return declared.filter((h) => hasFeature(coreDriver(driverByHarness(h)), 'approverLift'));
+  return host.declaredTools().filter((h) => roleHarnessRefusal(driverByHarness(h), role) === null);
 }
 
 /** Refusal when a declared harness cannot lift the role — explicit `--harness` and routing diagnostics. */
 export function roleHarnessRefusal(driver: LibDriver, role: string) {
-  if (role !== APPROVER) return null;
-  if (hasFeature(coreDriver(driver), 'approverLift')) return null;
-  return `harness "${driver.id}" cannot lift an approver — this harness does not declare approver lift.`;
+  const refusal = roleCapabilityRefusal(driver, role);
+  if (!refusal) return null;
+  if (role === 'teamlead' && !hasFeature(coreDriver(driver), 'teamleadLift') && !driver.roleRefusal?.(role)) {
+    return `teamlead lift is supported only on ${harnessesForRole('teamlead').map(harnessName).join(' and ')}`;
+  }
+  if (role === 'reporter' && !hasFeature(coreDriver(driver), 'reporterLift') && !driver.roleRefusal?.(role)) {
+    return `Explicit --harness choices: ${harnessesForRole('reporter').join(', ')}.`;
+  }
+  return refusal;
 }
 
 /** Forget cached session lists on every driver, after a lift or a stop: the next reader

@@ -529,6 +529,7 @@ export const PHRASES = {
     gate: 'not run, because a reviewer runs nothing',
   },
   promptRules: '',
+  teamleadUnboundNote: ' Stop the unbound opencode session before repeating the lift.',
 };
 
 function executionTimeout(name: string, seconds: unknown): McpTimeout | undefined {
@@ -2124,7 +2125,12 @@ export const opencodeDriver: LibDriver = {
     systemPrompt: true,
     sessionList: true,
     enter: true,
+    workerLift: true,
+    reviewerLift: true,
+    teamleadLift: true,
+    reporterLift: false,
     approverLift: true,
+    launchReservation: false,
   },
   options: {
     tool: OPENCODE,
@@ -2140,9 +2146,24 @@ export const opencodeDriver: LibDriver = {
     envDrop: SESSION_ENV_DROP,
     launchDirs: [],
     selectedContext: true,
+    teamleadGuardScope: 'root',
   },
   phrases: PHRASES,
   availability: opencodeAvailability(),
+  dryRunGuardLines: ({ mcpConfigPath }) => [
+    `opencode config: ${mcpConfigPath} · no loop-guard hook: scope is prompt rules plus the permission map`,
+  ],
+  reuseSelection: ({ reuse, rebind, address, model, effort, recordedModel, recordedEffort }) => {
+    if (reuse && ((model && model !== recordedModel) || (effort && effort !== recordedEffort))) {
+      throw new GateError(
+        `${address} already has an OpenCode session with a different or unrecorded model/effort — stop it before requesting a new selection`,
+      );
+    }
+    if (!rebind && model == null && effort == null && recordedEffort === 'xhigh' && typeof recordedModel === 'string') {
+      return { model: recordedModel, effort: 'xhigh' };
+    }
+    return undefined;
+  },
   prepare,
   replaceMcpServers,
   mcpDenyTools,

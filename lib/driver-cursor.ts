@@ -299,6 +299,7 @@ export const PHRASES = {
   naming:
     'the persist session name is chosen by agent itself — cursor-<directory-slug>-<path-hash>-<number>-<rand6>; ' +
     'the mechanism learns it after start, together with the chat id, and prints it on lift',
+  reuseMcpRefusal: 'Stop the Cursor reviewer and start a new lift before sending a diff.',
 } satisfies DriverPhrases;
 
 // --- harness-neutral context into configs and argv --------------------------------
@@ -1738,7 +1739,12 @@ export const cursorDriver = {
   capabilities: {
     spawn: true,
     attach: false,
+    workerLift: true,
+    reviewerLift: true,
+    teamleadLift: false,
+    reporterLift: false,
     approverLift: true,
+    launchReservation: false,
     activation: 'push',
     inspect: true,
     stop: true,
@@ -1769,6 +1775,7 @@ export const cursorDriver = {
     // that `prepare` copies into the participant directory, not through this flag.
     skillsDir: false,
     selectedContext: true,
+    approverMcpBoundary: true,
     // Everything this driver writes sits under `.cursor/`, so that is where a launch path stops
     // being the working directory. Git is asked about those files, not about the directory.
     launchDirs: [CURSOR_DIR],
@@ -1777,6 +1784,29 @@ export const cursorDriver = {
   // Availability of the ACCOUNT, asked before any session exists — a different question with a
   // different lifetime, so it lives in its own module. The tool name is handed to it, not repeated.
   availability: cursorAvailability(CURSOR_TOOL),
+  roleRefusal: (role: string) => {
+    if (role === 'reporter') {
+      return (
+        'A Cursor reporter at the install root is refused: ' +
+        'ADR-024 found that Cursor reads the project layer from the selected cwd, ' +
+        'where placing it would mutate the shared tree.'
+      );
+    }
+    if (role === 'teamlead') {
+      return (
+        'A Cursor teamlead at the install root is refused: ADR-024 found that Cursor reads its project layer ' +
+        'from the selected cwd, where placing it would mutate the shared tree. The refusal stands until that ' +
+        'project layer can be seated without writing the shared install root.'
+      );
+    }
+    return null;
+  },
+  reviewMcpLaunchRefusal: (tool: LibToolBin, plan: LibLaunchPlan | undefined, env: NodeJS.ProcessEnv) =>
+    cursorHostMcpLiftRefusal(tool, plan?.mcpConfig, plan?.settings, env),
+  reviewMcpReuseRefusal: (plan: LibLaunchPlan) => {
+    const cliPath = plan.files.find((file) => file.path.endsWith(`${path.sep}.cursor${path.sep}cli.json`))?.path;
+    return cursorReuseClassificationRefusal(plan.mcpConfig, plan.settings, plan.mcpConfigPath, cliPath);
+  },
   prepare,
   mcpDenyTools,
   replaceMcpServers,

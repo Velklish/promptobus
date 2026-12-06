@@ -1037,3 +1037,154 @@ test('the state-machine intervals are the same numbers that were in the CLI ward
   assert.equal(bus.ROUND_FAIL_LIMIT, 3);
   assert.equal(bus.SPAWN_GRACE_SEC, 30);
 });
+
+// --- role capabilities, read-only, MCP deny, and launch reservation --------
+
+function roleDriver(id, { caps = {}, omit = [], roleRefusal, reservesLaunchId } = {}) {
+  const counts = { prepare: 0, spawn: 0 };
+  const base = fakeDriver(id, {
+    stop: true,
+    features: {
+      denyTools: true,
+      mcpDenyTools: true,
+      workerLift: true,
+      reviewerLift: true,
+      teamleadLift: true,
+      reporterLift: true,
+      approverLift: true,
+      ...caps,
+    },
+    omit,
+  });
+  if (!omit.includes('prepare')) {
+    base.prepare = () => {
+      counts.prepare += 1;
+      return { argv: [], mcpConfig: {}, settings: {}, files: [] };
+    };
+  }
+  if (!omit.includes('spawn')) {
+    base.spawn = async () => {
+      counts.spawn += 1;
+      return { ok: true };
+    };
+  }
+  if (!omit.includes('mcpDenyTools')) {
+    base.mcpDenyTools = (tools) => tools.map((t) => `${t.server}:${t.tool}`);
+  }
+  if (roleRefusal) base.roleRefusal = roleRefusal;
+  if (reservesLaunchId) base.reservesLaunchId = reservesLaunchId;
+  base.counts = counts;
+  return base;
+}
+
+test('driver selection by role capabilities and refusal when role support is absent', () => {
+  const full = roleDriver('full');
+  const workerOnly = roleDriver('worker-only', {
+    caps: {
+      reviewerLift: false,
+      teamleadLift: false,
+      reporterLift: false,
+      approverLift: false,
+      denyTools: false,
+      mcpDenyTools: false,
+    },
+    roleRefusal: (role) => (role === 'teamlead' ? 'custom teamlead refusal' : null),
+  });
+  const registry = bus.createRegistry({ drivers: { full, 'worker-only': workerOnly } });
+
+  assert.deepEqual(
+    bus.eligibleDriversForRole(registry, 'worker').map((d) => d.id),
+    ['full', 'worker-only'],
+  );
+  for (const role of ['reviewer', 'approver', 'teamlead', 'reporter']) {
+    assert.deepEqual(
+      bus.eligibleDriversForRole(registry, role).map((d) => d.id),
+      ['full'],
+      role,
+    );
+  }
+
+  const task = newTask();
+  const before = readFileSync(engine.taskFile(task), 'utf8');
+  for (const role of ['reviewer', 'approver', 'teamlead', 'reporter']) {
+    const r = thrown(() => bus.requireRoleCapabilities(workerOnly, role));
+    assert.equal(r.name, 'GateError', role);
+    if (role === 'teamlead') assert.equal(r.msg, 'custom teamlead refusal');
+  }
+  assert.equal(readFileSync(engine.taskFile(task), 'utf8'), before);
+  assert.equal(workerOnly.counts.prepare, 0);
+  assert.equal(workerOnly.counts.spawn, 0);
+});
+
+test('disabling required read-only or MCP denial refuses before any write or spawn', () => {
+  const task = newTask();
+  const before = readFileSync(engine.taskFile(task), 'utf8');
+
+  const noReadOnly = roleDriver('no-ro', { caps: { denyTools: false } });
+  for (const role of ['reviewer', 'reporter']) {
+    const r = thrown(() => bus.requireRoleCapabilities(noReadOnly, role));
+    assert.equal(r.name, 'GateError', role);
+    assert.match(r.msg, /cannot strip session tools/);
+  }
+  assert.equal(bus.roleCapabilityRefusal(noReadOnly, 'worker'), null);
+  assert.equal(bus.roleCapabilityRefusal(noReadOnly, 'teamlead'), null);
+
+  const noMcpFlag = roleDriver('no-mcp-flag', { caps: { mcpDenyTools: false } });
+  for (const role of ['reviewer', 'reporter', 'approver']) {
+    const r = thrown(() => bus.requireRoleCapabilities(noMcpFlag, role));
+    assert.equal(r.name, 'GateError', role);
+    assert.match(r.msg, /mcpDenyTools/);
+  }
+  assert.equal(bus.roleCapabilityRefusal(noMcpFlag, 'worker'), null);
+  assert.equal(bus.roleCapabilityRefusal(noMcpFlag, 'teamlead'), null);
+
+  const noMcpMethod = roleDriver('no-mcp-method', { omit: ['mcpDenyTools'] });
+  for (const role of ['reviewer', 'reporter', 'approver']) {
+    assert.match(thrown(() => bus.requireRoleCapabilities(noMcpMethod, role)).msg, /mcpDenyTools/);
+  }
+
+  assert.equal(readFileSync(engine.taskFile(task), 'utf8'), before);
+  assert.equal(noReadOnly.counts.prepare + noMcpFlag.counts.prepare + noMcpMethod.counts.prepare, 0);
+  assert.equal(noReadOnly.counts.spawn + noMcpFlag.counts.spawn + noMcpMethod.counts.spawn, 0);
+});
+
+test('driver launchReservation flag and reservesLaunchId hook control launch reservation', () => {
+  const plain = roleDriver('plain');
+  const reserved = roleDriver('reserved', { caps: { launchReservation: true } });
+  const selective = roleDriver('selective', {
+    caps: { launchReservation: false },
+    reservesLaunchId: (role) => role === 'worker' || role === 'reviewer',
+  });
+  assert.equal(bus.reservesLaunchId(plain, 'worker'), false);
+  assert.equal(bus.reservesLaunchId(reserved, 'worker'), true);
+  assert.equal(bus.reservesLaunchId(reserved, 'reviewer'), true);
+  assert.equal(bus.reservesLaunchId(selective, 'worker'), true);
+  assert.equal(bus.reservesLaunchId(selective, 'reviewer'), true);
+  assert.equal(bus.reservesLaunchId(selective, 'reporter'), false);
+});
+
+test('legacy participant snapshots remain readable alongside new role capability snapshots', () => {
+  const legacy = rec('worker:old', { harness: 'fake', mode: 'managed', sessionRef: 'old-1' });
+  legacy.capabilities = {
+    spawn: true,
+    attach: false,
+    activation: 'push',
+    inspect: true,
+    stop: true,
+    denyTools: true,
+    mcpDenyTools: true,
+    approverLift: true,
+  };
+  assert.equal(bus.validate('participant', legacy).ok, true);
+
+  const modern = rec('worker:new', { harness: 'fake', mode: 'managed', sessionRef: 'new-1' });
+  modern.capabilities = {
+    ...legacy.capabilities,
+    workerLift: true,
+    reviewerLift: true,
+    teamleadLift: true,
+    reporterLift: false,
+    launchReservation: true,
+  };
+  assert.equal(bus.validate('participant', modern).ok, true);
+});

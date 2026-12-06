@@ -19,9 +19,9 @@ import {
   upsertParticipant,
   withTaskLock,
 } from './store.js';
-import { ownerOf, sessionIdOf } from '../dist/index.js';
+import { ownerOf, reservesLaunchId, sessionIdOf } from '../dist/index.js';
 
-import type { ParticipantV1, TaskV1 } from '../dist/index.js';
+import type { CapabilitiesSnapshot, ParticipantV1, TaskV1 } from '../dist/index.js';
 import { libOpenParticipant } from './driver-runtime.js';
 import type { LibRegistry } from './driver-runtime.js';
 
@@ -49,8 +49,15 @@ interface NativeIdleOptions {
   sessionDead?: ((participant: ParticipantV1) => boolean) | null;
 }
 
-const native = <T extends { harness?: unknown }>(p: T | null | undefined): p is T & { harness: 'codex' } =>
-  p?.harness === 'codex';
+declare const NATIVE_BRAND: unique symbol;
+const native = <
+  T extends { harness?: unknown; capabilities?: CapabilitiesSnapshot | null; metadata?: Record<string, unknown> },
+>(
+  p: T | null | undefined,
+): p is NonNullable<T> & { readonly [NATIVE_BRAND]: true } =>
+  p?.harness === 'codex' ||
+  p?.capabilities?.launchReservation === true ||
+  (typeof p?.metadata?.nativeLaunchId === 'string' && Boolean(p.metadata.nativeLaunchId));
 const refuse: (address: unknown) => never = (address) => {
   throw new GateError(
     'participant ' +
@@ -142,13 +149,22 @@ function terminalProof(
 ) {
   const ref = participant.sessionRef;
   if (participant.metadata.nativePendingLaunchId) refuse(subject);
-  if (!ref || hasRecord(ref, env)) refuse(subject);
   if (
     typeof participant.metadata.nativeLaunchId === 'string' &&
     participant.metadata.nativeLaunchId &&
     participant.metadata.nativeUnlaunched === participant.metadata.nativeLaunchId
   )
     return;
+  if (participant.harness !== 'codex') {
+    if (
+      proof &&
+      typeof participant.metadata.nativeLaunchId === 'string' &&
+      proof.launchId === participant.metadata.nativeLaunchId
+    )
+      return;
+    refuse(subject);
+  }
+  if (!ref || hasRecord(ref, env)) refuse(subject);
   if (
     !proof ||
     proof.ref !== ref ||
@@ -522,7 +538,9 @@ export function reserveNativeParticipant(
     const meta = readTask(home, task);
     if (meta.status !== 'active') throw new GateError('task ' + task + ' is closed');
     const current = participantOf(meta, addressOf(participant));
-    if (!native(participant) && !native(expected) && !native(current)) {
+    const driver = registry.drivers[participant.harness];
+    const reserves = driver ? reservesLaunchId(driver, participant.role) : native(participant);
+    if (!reserves && !native(expected) && !native(current)) {
       if (!isDeepStrictEqual(current ?? null, expected ?? null))
         throw new GateError(
           `participant ${participant.id} changed while its lift was planned; no harness was launched`,
@@ -531,7 +549,7 @@ export function reserveNativeParticipant(
     }
     if (JSON.stringify(binding(current)) !== JSON.stringify(binding(expected))) refuse(participant.id);
     if (native(current)) requireNativeTerminal(home, meta, current);
-    const record = native(participant)
+    const record = reserves
       ? { ...participant, metadata: { ...participant.metadata, nativeLaunchId: randomUUID() } }
       : participant;
     return libOpenParticipant(home, task, record, registry, { assignment: true });
@@ -626,12 +644,15 @@ export function releaseNativeReservation(home: string, task: string, reserved: P
       current.metadata.nativeStop
     )
       return;
-    return withSessionLaunch(current.sessionRef!, process.env, () => {
-      if (hasRecord(current.sessionRef!)) return;
-      return upsertParticipant(home, task, {
+    const markUnlaunched = () =>
+      upsertParticipant(home, task, {
         ...current,
         metadata: { ...current.metadata, nativeUnlaunched: reserved.metadata.nativeLaunchId },
       });
+    if (current.harness !== 'codex') return markUnlaunched();
+    return withSessionLaunch(current.sessionRef!, process.env, () => {
+      if (hasRecord(current.sessionRef!)) return;
+      return markUnlaunched();
     });
   });
 }

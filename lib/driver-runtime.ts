@@ -136,6 +136,10 @@ export interface LibDriver extends Omit<
   | 'resumeState'
   | 'refuseForeignProjectLayer'
   | 'shadowedUserServers'
+  | 'reviewMcpLaunchRefusal'
+  | 'reviewMcpReuseRefusal'
+  | 'finalizeTeamleadLaunch'
+  | 'stopOrphanedSession'
 > {
   readonly availability?: RoutingAdapter;
   inspectPreview?: Driver['inspect'];
@@ -186,6 +190,17 @@ export interface LibDriver extends Omit<
     context?: { home: string; task: string; taskLocked?: true },
   ): unknown;
   mcpDenyTools?(tools: readonly HostMcpTool[]): DriverDenyTool[];
+  reviewMcpLaunchRefusal?(tool: LibToolBin, plan: LibLaunchPlan | undefined, env: NodeJS.ProcessEnv): string | null;
+  reviewMcpReuseRefusal?(plan: LibLaunchPlan): string | null;
+  finalizeTeamleadLaunch?(context: {
+    home: string;
+    rootTask: string;
+    address: string;
+    launch: LibLaunchPlan;
+    env: NodeJS.ProcessEnv;
+    session: string | null;
+  }): void;
+  stopOrphanedSession?(sessionId: string, context: { cwd: string; env: NodeJS.ProcessEnv; tool: LibToolBin }): void;
 }
 export interface LibRegistry extends Omit<Registry, 'drivers'> {
   readonly drivers: Readonly<Record<string, LibDriver>>;

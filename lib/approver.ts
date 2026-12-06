@@ -77,7 +77,7 @@ import {
   ROUTING_FIELD,
   WRITES_MAIN_TREE,
 } from '../dist/index.js';
-import { driverOf, REGISTRY, reviewMcpLaunchRefusal, roleHarnessRefusal } from './drivers.js';
+import { driverOf, driverReservesLaunchId, REGISTRY, reviewMcpLaunchRefusal, roleHarnessRefusal } from './drivers.js';
 import { ensureWarden } from './warden.js';
 import { clearThroughputSidecar } from './model-routing/telemetry.js';
 import {
@@ -395,7 +395,15 @@ function approverDenyTools(
         'Approver lift is not started — the host must return { tools, complete: true } before this harness can lift an approver.',
     };
   }
-  if (!hasFeature(coreDriver(driver), 'mcpDenyTools')) return { tools: builtIn, refusal: null };
+  if (!hasFeature(coreDriver(driver), 'mcpDenyTools') || typeof driver.mcpDenyTools !== 'function') {
+    return {
+      tools: builtIn,
+      refusal:
+        `harness "${driver.id}" cannot mechanically deny MCP writes for host "${host.commandName}": ` +
+        'the driver does not declare mcpDenyTools. ' +
+        'Approver lift is not started — take a harness that declares mcpDenyTools.',
+    };
+  }
   return {
     tools: classified.tools.length ? [...builtIn, ...driver.mcpDenyTools!(classified.tools)] : builtIn,
     refusal: null,
@@ -565,6 +573,8 @@ function planApproverImpl(
         '--strategy routes a lift, and this call would restart an approver whose harness is already fixed. The flag is ignored here.'
       : null;
   const driver = participant ? driverOf(participant) : routed ? liftHarness(host, routed.harness) : lifter;
+  const harnessRefusal = roleHarnessRefusal(driver, APPROVER);
+  if (harnessRefusal) throw new GateError(harnessRefusal);
   assertNativeContextDriver(selectedContext, driver);
   const effort = resolveEffort(routed ? (routed.effort ?? undefined) : effortOpt, driver);
   const permissionMode = resolvePermissionMode(permissionOpt, driver, driver.options.defaultPermissionMode);
@@ -581,7 +591,6 @@ function planApproverImpl(
   const mcp = participantMcp(host, { address, taskId: task!, home, repoDir: cloneRoot }, driver);
   const declaredServers = Object.keys(mcp.descriptor.servers ?? {}).filter((server) => server !== PROMPTOBUS_SERVER);
   const deny = approverDenyTools(host, driver, declaredServers, stepName, cloneRoot);
-  const harnessRefusal = roleHarnessRefusal(driver, APPROVER);
   const resolvedModel = routed?.model ?? model ?? driver.options.defaultModel;
   const taken = (taskMeta.participants ?? []).map((p) => p.metadata.name).filter(Boolean);
   const name = (was.name ??
@@ -592,9 +601,7 @@ function planApproverImpl(
       title: ownerFields.title as string | null | undefined,
     })) as string;
   const mcpBoundary =
-    (driver.id === 'cursor' || !hasFeature(coreDriver(driver), 'mcpDenyTools')) && !deny.refusal
-      ? (driver.phrases?.mcpBoundary ?? null)
-      : null;
+    driver.options.approverMcpBoundary && !deny.refusal ? (driver.phrases?.mcpBoundary ?? null) : null;
   const declaredGenerator = repoGenerator(cloneRoot);
   const plannedSkills: RepoSkillsState = declaredGenerator
     ? { kind: declaredGenerator.argv ? 'planned' : 'invalid', ...declaredGenerator }
@@ -722,7 +729,7 @@ function planApproverImpl(
     effort,
     permissionMode,
     driver,
-    refusal: harnessRefusal ?? deny.refusal,
+    refusal: deny.refusal,
     routing: routed?.metadata ?? null,
     decision: routed?.decision ?? null,
     routingSkipped,
@@ -926,7 +933,7 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
   for (const f of plan.rules) console.log(`  ${f}`);
 
   bindIfOwner(plan.home, plan.taskId);
-  const nativeLift = plan.driver.id === 'codex';
+  const nativeLift = driverReservesLaunchId(plan.driver, plan.stepName);
   const priorLayer = (plan.participant?.metadata?.launchLayer ?? null) as Record<string, unknown> | null;
   let baseSha = plan.participant?.metadata?.baseSha ?? null;
   const reserve = () =>

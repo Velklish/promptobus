@@ -1,11 +1,16 @@
 import { check } from './check.mjs';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createStandaloneHost } from '../dist/host-index.js';
+import { claudeDriver } from '../lib/driver-claude.js';
 import { codexDriver } from '../lib/driver-codex.js';
+import { eligibleHarnessesForRole, REGISTRY } from '../lib/drivers.js';
 import { readSession } from '../lib/codex-session.js';
+import { approverLift } from '../lib/approver.js';
+import { lead } from '../lib/lead.js';
 import { review } from '../lib/review.js';
 import { report } from '../lib/report.js';
+import { spawn } from '../lib/spawn.js';
 import { bus, participantOf, participantRecord, readTask } from '../lib/store.js';
 import { readPrivate } from '../lib/service-state.js';
 import { abortTaskWarden, stopWorkspaceService, workspaceServiceStatus } from '../lib/service-client.js';
@@ -273,6 +278,505 @@ try {
         const stopped = await stopWorkspaceService(host, options);
         check(`${role} fixture confirms physical exit of its own HTTP owner`, stopped.stopped === true);
       }
+    }
+  }
+
+  codexDriver.spawn = originalSpawn;
+  const { repoAbs: roleRepoAbs } = buildWorkspace(path.join(scratch, 'extra'), {
+    repo: 'extra-role-repo',
+    root: ws,
+    tools: ['codex'],
+  });
+  const roleBrief = path.join(scratch, 'role-brief.md');
+  writeFileSync(roleBrief, '# Role lift brief\nVerify standard role launch.\n');
+
+  const fakeCounts = { prepare: 0, spawn: 0 };
+  const fakeLaunches = [];
+  const fakeDriver = {
+    id: 'fake-role',
+    capabilities: {
+      spawn: true,
+      attach: false,
+      activation: 'push',
+      inspect: true,
+      stop: true,
+      denyTools: true,
+      mcpDenyTools: true,
+      systemPrompt: true,
+      sessionList: true,
+      enter: false,
+      workerLift: true,
+      reviewerLift: true,
+      teamleadLift: true,
+      reporterLift: true,
+      approverLift: true,
+      launchReservation: false,
+    },
+    options: {
+      tool: 'codex',
+      effortLevels: ['low', 'medium', 'high'],
+      permissionModes: ['read-only', 'workspace-write'],
+      defaultPermissionMode: 'workspace-write',
+      defaultModel: 'fake-model',
+      denyTools: ['Edit', 'Write'],
+      provenVersion: '1.0.0',
+      knockChannel: 'socket',
+      identityVar: null,
+      mcpIdentity: null,
+      envDrop: [],
+      launchDirs: [],
+      selectedContext: true,
+    },
+    phrases: { ...claudeDriver.phrases },
+    availability: { probe: () => ({ state: 'available', reason: null, detail: null, windows: [] }) },
+    sessionEnv: (base) => ({ ...(base ?? {}) }),
+    optionRefusal: () => null,
+    shadowedUserServers: () => [],
+    saidLiftoff: () => {},
+    inspect: () => ({ state: 'gone', busy: false, stall: null, id: null }),
+    stop: () => ({ ok: true, stopped: true, note: 'stopped' }),
+    mcpDenyTools: (tools) => tools.map((entry) => `${entry.server}:${entry.tool}`),
+    prepare: () => {
+      fakeCounts.prepare += 1;
+      return { argv: ['--fake'], mcpConfig: { mcpServers: {} }, settings: {}, files: [] };
+    },
+    spawn: async (launch, runtime) => {
+      fakeCounts.spawn += 1;
+      fakeLaunches.push({ launch, runtime });
+      runtime.persist('fake-sess', 'alive', 'fake-sess-full');
+      return { output: 'ok', session: 'fake-sess', seen: {} };
+    },
+  };
+
+  REGISTRY.drivers['fake-role'] = fakeDriver;
+  try {
+    const capHost = Object.create(host);
+    capHost.declaredTools = () => ['fake-role', 'codex'];
+    capHost.participantDenyToolsByKind = () => ({ tools: [], complete: true });
+
+    for (const [role, flag] of [
+      ['worker', 'workerLift'],
+      ['teamlead', 'teamleadLift'],
+      ['reviewer', 'reviewerLift'],
+      ['approver', 'approverLift'],
+      ['reporter', 'reporterLift'],
+    ]) {
+      fakeDriver.capabilities[flag] = true;
+      check(
+        `eligibleHarnessesForRole includes fake-role when ${flag} is enabled`,
+        eligibleHarnessesForRole(capHost, role).includes('fake-role'),
+      );
+      fakeDriver.capabilities[flag] = false;
+      check(
+        `eligibleHarnessesForRole excludes fake-role when ${flag} is disabled`,
+        !eligibleHarnessesForRole(capHost, role).includes('fake-role'),
+      );
+      fakeDriver.capabilities[flag] = true;
+    }
+
+    const fakeHost = Object.create(host);
+    fakeHost.declaredTools = () => ['fake-role'];
+    fakeHost.participantDenyToolsByKind = () => ({ tools: [], complete: true });
+    const fakeTool = { ok: true, bin: process.execPath, version: '1.0.0' };
+    const refusedTask = 'fake-refusal-t20261101-000001';
+    bus(home, { cli: host.version }).createTask({
+      id: refusedTask,
+      title: 'fake capability refusals',
+      owner: participantRecord('orchestrator', { owner: 'fixture-root-owner' }),
+    });
+    const fakeReviewRepo = path.join(ws, 'extra-role-repo');
+    const dirFile = path.join(fakeReviewRepo, 'dirty-for-fake.txt');
+    writeFileSync(dirFile, 'pending diff for fake reviewer\n');
+    const reviewTask = 'fake-review-gate-t20261101-000002';
+    bus(home, { cli: host.version }).createTask({
+      id: reviewTask,
+      title: 'fake approver gate',
+      owner: participantRecord('orchestrator', { owner: 'fixture-root-owner' }),
+    });
+    const revRec = participantRecord(
+      'reviewer:extra-role-repo',
+      { harness: 'fake-role', mode: 'managed', sessionRef: 'rev-ref', repoAbs: fakeReviewRepo },
+      bus(home, { cli: host.version }).registry,
+    );
+    bus(home, { cli: host.version }).putParticipant(reviewTask, revRec);
+    bus(home, { cli: host.version }).sendSync(reviewTask, {
+      from: 'reviewer-extra-role-repo',
+      to: ['orchestrator'],
+      type: 'result',
+      body: 'Done: reviewed\nGate: not run\nOpen: none\nDecide: approve',
+    });
+
+    const expectRefusedNoSideEffects = async (label, fn) => {
+      const beforeTasks = readdirSync(path.join(home, 'tasks')).sort();
+      const beforeRefused = readFileSync(path.join(home, 'tasks', refusedTask, 'task.json'), 'utf8');
+      const beforeReview = readFileSync(path.join(home, 'tasks', reviewTask, 'task.json'), 'utf8');
+      const beforePrepare = fakeCounts.prepare;
+      const beforeSpawn = fakeCounts.spawn;
+      let err = null;
+      try {
+        await fn();
+      } catch (e) {
+        err = e;
+      }
+      check(
+        label,
+        err !== null &&
+          fakeCounts.prepare === beforePrepare &&
+          fakeCounts.spawn === beforeSpawn &&
+          JSON.stringify(readdirSync(path.join(home, 'tasks')).sort()) === JSON.stringify(beforeTasks) &&
+          readFileSync(path.join(home, 'tasks', refusedTask, 'task.json'), 'utf8') === beforeRefused &&
+          readFileSync(path.join(home, 'tasks', reviewTask, 'task.json'), 'utf8') === beforeReview,
+        err?.message ?? 'expected refusal',
+      );
+    };
+
+    for (const [label, toggle, runCall] of [
+      [
+        'worker refuses with 0 writes/spawns when workerLift is false',
+        () => (fakeDriver.capabilities.workerLift = false),
+        () =>
+          spawn(fakeHost, {
+            repo: 'extra-role-repo',
+            brief: roleBrief,
+            task: refusedTask,
+            harness: 'fake-role',
+            tool: fakeTool,
+          }),
+      ],
+      [
+        'teamlead refuses with 0 writes/spawns when teamleadLift is false',
+        () => (fakeDriver.capabilities.teamleadLift = false),
+        () =>
+          spawn(fakeHost, {
+            teamlead: true,
+            task: refusedTask,
+            brief: roleBrief,
+            slug: 'fake-tl',
+            harness: 'fake-role',
+            tool: fakeTool,
+          }),
+      ],
+      [
+        'reviewer refuses with 0 writes/spawns when reviewerLift is false',
+        () => (fakeDriver.capabilities.reviewerLift = false),
+        () => review(fakeHost, { target: fakeReviewRepo, task: refusedTask, harness: 'fake-role', tool: fakeTool }),
+      ],
+      [
+        'approver refuses with 0 writes/spawns when approverLift is false',
+        () => (fakeDriver.capabilities.approverLift = false),
+        () =>
+          approverLift(fakeHost, {
+            target: fakeReviewRepo,
+            task: reviewTask,
+            harness: 'fake-role',
+            tool: fakeTool,
+          }),
+      ],
+      [
+        'reporter refuses with 0 writes/spawns when reporterLift is false',
+        () => (fakeDriver.capabilities.reporterLift = false),
+        () => report(fakeHost, { task: refusedTask, harness: 'fake-role', tool: fakeTool }),
+      ],
+      [
+        'reviewer refuses with 0 writes/spawns when denyTools (read-only) is false',
+        () => (fakeDriver.capabilities.denyTools = false),
+        () => review(fakeHost, { target: fakeReviewRepo, task: refusedTask, harness: 'fake-role', tool: fakeTool }),
+      ],
+      [
+        'reporter refuses with 0 writes/spawns when denyTools (read-only) is false',
+        () => (fakeDriver.capabilities.denyTools = false),
+        () => report(fakeHost, { task: refusedTask, harness: 'fake-role', tool: fakeTool }),
+      ],
+      [
+        'reviewer refuses with 0 writes/spawns when mcpDenyTools is false',
+        () => (fakeDriver.capabilities.mcpDenyTools = false),
+        () => review(fakeHost, { target: fakeReviewRepo, task: refusedTask, harness: 'fake-role', tool: fakeTool }),
+      ],
+      [
+        'reporter refuses with 0 writes/spawns when mcpDenyTools is false',
+        () => (fakeDriver.capabilities.mcpDenyTools = false),
+        () => report(fakeHost, { task: refusedTask, harness: 'fake-role', tool: fakeTool }),
+      ],
+      [
+        'approver refuses with 0 writes/spawns when mcpDenyTools is false',
+        () => (fakeDriver.capabilities.mcpDenyTools = false),
+        () =>
+          approverLift(fakeHost, {
+            target: fakeReviewRepo,
+            task: reviewTask,
+            harness: 'fake-role',
+            tool: fakeTool,
+          }),
+      ],
+    ]) {
+      const saved = { ...fakeDriver.capabilities };
+      try {
+        toggle();
+        await expectRefusedNoSideEffects(label, runCall);
+      } finally {
+        Object.assign(fakeDriver.capabilities, saved);
+      }
+    }
+
+    // Driver launch reservation decision in spawn and review
+    for (const reserve of [true, false]) {
+      const reserveCalls = [];
+      fakeDriver.reservesLaunchId = (role) => {
+        reserveCalls.push(role);
+        return reserve && (role === 'worker' || role === 'reviewer');
+      };
+      const wTask = `fake-w-${reserve ? 'res' : 'no'}-t20261101-000003`;
+      bus(home, { cli: host.version }).createTask({
+        id: wTask,
+        title: `fake worker reserve=${reserve}`,
+        owner: participantRecord('orchestrator', { owner: 'fixture-root-owner' }),
+      });
+      let wErr = null;
+      try {
+        await spawn(fakeHost, {
+          repo: 'extra-role-repo',
+          worker: `w-${reserve ? 'res' : 'no'}`,
+          brief: roleBrief,
+          task: wTask,
+          harness: 'fake-role',
+          tool: fakeTool,
+        });
+      } catch (e) {
+        wErr = e;
+      }
+      const wPart = participantOf(readTask(home, wTask), `worker:w-${reserve ? 'res' : 'no'}`);
+      check(
+        `spawn respects fake-role reservesLaunchId=${reserve}`,
+        wErr?.message === 'Unsupported managed HTTP harness' &&
+          reserveCalls.includes('worker') &&
+          (reserve
+            ? typeof wPart?.metadata?.nativeLaunchId === 'string' &&
+              wPart.metadata.nativeUnlaunched === wPart.metadata.nativeLaunchId
+            : wPart?.metadata?.nativeLaunchId === undefined),
+        JSON.stringify({ err: wErr?.message, reserveCalls, metadata: wPart?.metadata }),
+      );
+
+      reserveCalls.length = 0;
+      const rTask = `fake-r-${reserve ? 'res' : 'no'}-t20261101-000004`;
+      bus(home, { cli: host.version }).createTask({
+        id: rTask,
+        title: `fake review reserve=${reserve}`,
+        owner: participantRecord('orchestrator', { owner: 'fixture-root-owner' }),
+      });
+      let rErr = null;
+      try {
+        await review(fakeHost, {
+          target: fakeReviewRepo,
+          task: rTask,
+          harness: 'fake-role',
+          tool: fakeTool,
+        });
+      } catch (e) {
+        rErr = e;
+      }
+      const rPart = participantOf(readTask(home, rTask), 'reviewer:extra-role-repo');
+      check(
+        `review respects fake-role reservesLaunchId=${reserve}`,
+        rErr?.message === 'Unsupported managed HTTP harness' &&
+          reserveCalls.includes('reviewer') &&
+          (reserve
+            ? typeof rPart?.metadata?.nativeLaunchId === 'string' &&
+              rPart.metadata.nativeUnlaunched === rPart.metadata.nativeLaunchId
+            : rPart?.metadata?.nativeLaunchId === undefined),
+        JSON.stringify({ err: rErr?.message, reserveCalls, metadata: rPart?.metadata }),
+      );
+    }
+    delete fakeDriver.reservesLaunchId;
+    writeFileSync(dirFile, '');
+    await import('node:fs/promises').then((fs) => fs.rm(dirFile, { force: true }));
+  } finally {
+    delete REGISTRY.drivers['fake-role'];
+  }
+
+  // Standard routes for worker, approver, teamlead, and lead (Codex-only delivery preserved)
+  const stdTask = 'std-roles-t20261101-000005';
+  const stdRuns = [];
+  try {
+    bus(home, { cli: host.version }).createTask({
+      id: stdTask,
+      title: 'standard worker and approver',
+      owner: participantRecord('orchestrator', { owner: 'fixture-root-owner' }),
+    });
+    planParticipant(harness.home, 'worker:std-w', {
+      turns: [{ do: [{ tool: 'promptobus_task', args: { task: stdTask } }] }],
+    });
+    const workerPlan = await spawn(host, {
+      repo: 'extra-role-repo',
+      worker: 'std-w',
+      brief: roleBrief,
+      task: stdTask,
+      harness: 'codex',
+    });
+    stdRuns.push(workerPlan);
+    const workerNative = await waitFor(
+      () => {
+        const rec = readSession(workerPlan.name, workerPlan.env);
+        return rec?.turns >= 1 && rec.busy === false ? rec : null;
+      },
+      { timeoutMs: 15000 },
+    );
+    const workerPart = participantOf(readTask(home, stdTask), workerPlan.address);
+    check(
+      'standard Codex worker launches and records nativeLaunchId + threadId',
+      workerNative?.lastTurn?.status === 'completed' &&
+        workerPart?.metadata?.sessionId === workerNative.threadId &&
+        typeof workerPart?.metadata?.nativeLaunchId === 'string',
+    );
+    const workerStop = await codexDriver.stop(workerPlan.name);
+    check('standard Codex worker stops cleanly before approver', workerStop.ok === true, workerStop.note);
+    if (existsSync(workerPlan.launch.service.credentialFile)) await workerPlan.launch.service.revoke();
+
+    const stdBus = bus(home, { cli: host.version });
+    for (const [address, body] of [
+      ['worker:extra-role-repo', 'Done: seeded\nGate: not run\nOpen: none'],
+      ['reviewer:extra-role-repo', 'Done: reviewed\nGate: not run\nOpen: none\nDecide: approve'],
+    ]) {
+      stdBus.assignParticipant(
+        stdTask,
+        participantRecord(
+          address,
+          { harness: 'codex', repoAbs: roleRepoAbs, worktree: roleRepoAbs, reviewSubject: roleRepoAbs },
+          stdBus.registry,
+        ),
+      );
+      stdBus.sendSync(stdTask, { from: address.replace(':', '-'), to: ['orchestrator'], type: 'result', body });
+    }
+    planParticipant(harness.home, 'approver:extra-role-repo', {
+      turns: [{ do: [{ tool: 'promptobus_task', args: { task: stdTask } }] }],
+    });
+    const approverPlan = await approverLift(host, {
+      target: roleRepoAbs,
+      task: stdTask,
+      harness: 'codex',
+    });
+    stdRuns.push(approverPlan);
+    const approverNative = await waitFor(
+      () => {
+        const rec = readSession(approverPlan.name, approverPlan.env);
+        return rec?.turns >= 1 && rec.busy === false ? rec : null;
+      },
+      { timeoutMs: 15000 },
+    );
+    const approverPart = participantOf(readTask(home, stdTask), approverPlan.address);
+    check(
+      'standard Codex approver launches and records nativeLaunchId + threadId',
+      approverNative?.lastTurn?.status === 'completed' &&
+        approverPart?.metadata?.sessionId === approverNative.threadId &&
+        typeof approverPart?.metadata?.nativeLaunchId === 'string',
+    );
+    const approverStop = await codexDriver.stop(approverPlan.name);
+    check('standard Codex approver stops cleanly', approverStop.ok === true, approverStop.note);
+    if (existsSync(approverPlan.launch.service.credentialFile)) await approverPlan.launch.service.revoke();
+  } finally {
+    for (const run of stdRuns) {
+      if (readSession(run.name, run.env)) await codexDriver.stop(run.name);
+      if (existsSync(run.launch.service.credentialFile)) await run.launch.service.revoke();
+    }
+    await abortTaskWarden(host, stdTask, options);
+  }
+
+  const tlRootTask = 'std-tl-root-t20261101-000006';
+  const priorClaudeSession = process.env.CLAUDE_CODE_SESSION_ID;
+  process.env.CLAUDE_CODE_SESSION_ID = 'fixture-root-owner';
+  let tlPlan;
+  try {
+    bus(home, { cli: host.version }).createTask({
+      id: tlRootTask,
+      title: 'standard teamlead',
+      owner: participantRecord('orchestrator', { owner: 'fixture-root-owner' }),
+    });
+    planParticipant(harness.home, 'teamlead:std-tl', {
+      turns: [{ do: [{ tool: 'promptobus_task', args: { task: tlRootTask } }] }],
+    });
+    tlPlan = await spawn(host, {
+      teamlead: true,
+      task: tlRootTask,
+      brief: roleBrief,
+      slug: 'std-tl',
+      harness: 'codex',
+    });
+    const tlNative = await waitFor(
+      () => {
+        const rec = readSession(tlPlan.name, tlPlan.env);
+        return rec?.turns >= 1 && rec.busy === false ? rec : null;
+      },
+      { timeoutMs: 15000 },
+    );
+    const tlPart = participantOf(readTask(home, tlRootTask), tlPlan.address);
+    check(
+      'standard Codex teamlead launches and binds root + child tasks',
+      tlNative?.lastTurn?.status === 'completed' &&
+        tlPart?.metadata?.sessionId === tlNative.threadId &&
+        typeof tlPart?.metadata?.nativeLaunchId === 'string',
+    );
+  } finally {
+    if (priorClaudeSession === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
+    else process.env.CLAUDE_CODE_SESSION_ID = priorClaudeSession;
+    if (tlPlan) {
+      if (readSession(tlPlan.name, tlPlan.env)) {
+        const stopped = await codexDriver.stop(tlPlan.name);
+        check('standard Codex teamlead stops cleanly', stopped.ok === true, stopped.note);
+      }
+      if (existsSync(tlPlan.launch.service.credentialFile)) await tlPlan.launch.service.revoke();
+      await abortTaskWarden(host, tlPlan.childTask, options);
+    }
+    await abortTaskWarden(host, tlRootTask, options);
+  }
+
+  let leadRefusal = null;
+  try {
+    await lead(host, { brief: roleBrief, harness: 'claude', permissionMode: 'full-access' });
+  } catch (e) {
+    leadRefusal = e;
+  }
+  check(
+    'lead preserves current Codex-only delivery restriction',
+    leadRefusal !== null && /supports only Codex/.test(leadRefusal.message),
+    leadRefusal?.message,
+  );
+  const leadTask = 'std-lead-t20261101-000007';
+  let leadPlan;
+  try {
+    planParticipant(harness.home, 'orchestrator', {
+      turns: [{ do: [{ tool: 'promptobus_task', args: { task: leadTask } }] }],
+    });
+    leadPlan = await lead(host, {
+      task: leadTask,
+      brief: roleBrief,
+      permissionMode: 'full-access',
+    });
+    const leadNative = await waitFor(
+      () => {
+        const rec = readSession(leadPlan.name, leadPlan.env);
+        return rec?.turns >= 1 && rec.busy === false ? rec : null;
+      },
+      { timeoutMs: 15000 },
+    );
+    const leadOwner = participantOf(readTask(home, leadTask), 'orchestrator');
+    check(
+      'standard Codex lead launches and binds orchestrator',
+      leadNative?.lastTurn?.status === 'completed' &&
+        leadOwner?.metadata?.sessionId === leadNative.threadId &&
+        typeof leadOwner?.metadata?.nativeLaunchId === 'string',
+    );
+  } finally {
+    if (leadPlan) {
+      if (readSession(leadPlan.name, leadPlan.env)) {
+        const stopped = await codexDriver.stop(leadPlan.name);
+        check('standard Codex lead stops cleanly', stopped.ok === true, stopped.note);
+      }
+      if (existsSync(leadPlan.launch.service.credentialFile)) await leadPlan.launch.service.revoke();
+    }
+    await abortTaskWarden(host, leadTask, options);
+    const finalStatus = await workspaceServiceStatus(host, options);
+    if (finalStatus.running) {
+      const stopped = await stopWorkspaceService(host, options);
+      check('final fixture confirms physical exit of its own HTTP owner', stopped.stopped === true);
     }
   }
 } finally {

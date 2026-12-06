@@ -23,7 +23,7 @@ import {
   writeJsonAtomic,
   writeWake,
 } from './store.js';
-import { wouldResolve } from './exec.js';
+import { run, wouldResolve } from './exec.js';
 import { readPrivate, recordOf, recordVersion, sameRecordVersion } from './service-state.js';
 import { PARENT_SESSION_ENV } from './session-env.js';
 import {
@@ -227,6 +227,11 @@ export const PHRASES = {
   // Claude Code appends no rules of its own: its background-session habits are described by the
   // prompt itself and the workspace rules.
   promptRules: '',
+  teamleadUnboundNote: ' Stop the unbound Claude session by name before repeating the lift.',
+  reporter: {
+    answerChannel: 'in this window',
+    fileBoundary: 'Bash and file writes are denied.',
+  },
 } satisfies DriverPhrases;
 
 // How long we wait on the socket: waiting forever on a dead socket would halt
@@ -1285,7 +1290,7 @@ async function stop(ref: string, waitOptions: { timeoutMs?: number; stepMs?: num
   return { ok: true, stopped: true, note: `session ${id} closed` };
 }
 
-/** Claude Code driver — six optional capabilities including `approverLift`; see `capabilities` below. */
+/** Claude Code driver — capabilities including role lifts and tool/MCP denies. */
 export const claudeDriver = {
   id: CLAUDE,
   capabilities: {
@@ -1299,7 +1304,12 @@ export const claudeDriver = {
     systemPrompt: true,
     sessionList: true,
     enter: true,
+    workerLift: true,
+    reviewerLift: true,
+    teamleadLift: true,
+    reporterLift: true,
     approverLift: true,
+    launchReservation: false,
   },
   options: {
     // Binary name: the path is resolved by it, and the `--dry-run` command is
@@ -1327,6 +1337,7 @@ export const claudeDriver = {
     // Claude Code takes the workspace skills directory as a flag on one lift.
     skillsDir: true,
     selectedContext: true,
+    teamleadGuardScope: 'child' as const,
     // Nothing of this driver's lands in the participant's working directory: its mcp-config and
     // settings go to the task store, so there is no directory for a lift to overwrite.
     launchDirs: [],
@@ -1346,6 +1357,17 @@ export const claudeDriver = {
   inspectPreview: (ref: string) => inspect(ref, readBgSessions({ cachedOnly: true }).list),
   forgetSessions: resetBgSessionsCache,
   stop,
+  stopOrphanedSession: (
+    sessionId: string,
+    { cwd, env, tool }: { cwd: string; env: NodeJS.ProcessEnv; tool: { bin?: string | null } },
+  ) => {
+    const stopped = run(tool.bin!, ['stop', sessionId], { cwd, env, encoding: 'utf8' });
+    if (stopped.error || stopped.status !== 0) {
+      throw new GateError(
+        `claude stop ${sessionId} failed: ${stopped.error?.message ?? stopped.stderr ?? stopped.status}`,
+      );
+    }
+  },
   activate: (target: ActivationTarget, notification: Notification) =>
     knockSocket(target.endpoint, renderNotification(notification)),
   renderNotification,

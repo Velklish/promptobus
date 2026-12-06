@@ -12,7 +12,16 @@ import {
 import { randomUUID } from 'node:crypto';
 import { GateError, registryOf, REVIEWER, ROUTING_FIELD } from '../dist/index.js';
 import { persistNativeParticipant, releaseNativeReservation, reserveNativeParticipant } from './native-lifecycle.js';
-import { REGISTRY, REPORTER_DENY } from './drivers.js';
+import {
+  driverByHarness,
+  driverReservesLaunchId,
+  eligibleHarnessesForRole,
+  forgetSessions,
+  harnessesForRole,
+  REGISTRY,
+  roleHarnessRefusal,
+  snapshotOf,
+} from './drivers.js';
 import { hostOf } from './host.js';
 import { info, ok, fail, shellQuote, warn } from './util.js';
 import {
@@ -27,8 +36,6 @@ import {
   upsertParticipant,
   withTaskLock,
 } from './store.js';
-import { forgetSessions, snapshotOf } from './drivers.js';
-import { run } from './exec.js';
 import {
   contactsSection,
   dryRunToolNote,
@@ -105,12 +112,6 @@ interface ReportPlan extends ReporterPromptPlan {
 export { reportQuestion } from './report-channel.js';
 
 const REPORTER = 'reporter';
-const explicitReporterHarnesses = ['claude', 'codex'];
-const explicitHarnessChoices = `Explicit --harness choices: ${explicitReporterHarnesses.join(', ')}.`;
-const CURSOR_REFUSAL =
-  'A Cursor reporter at the install root is refused: ' +
-  'ADR-024 found that Cursor reads the project layer from the selected cwd, ' +
-  'where placing it would mutate the shared tree.';
 
 function requireFreeReporter(former: ParticipantV1 | null, sessions: SessionSnapshot, driver: LibDriver, task: string) {
   if (!former) return;
@@ -145,12 +146,8 @@ function reporterPrompt(plan: ReporterPromptPlan) {
       journalSources: `The root task journal and its child journals under ${plan.home}/tasks are your sources.`,
       digestView: 'the same root-tree page as digest --json',
       journalBody: 'a journal message file',
-      answerChannel:
-        plan.driver.id === 'codex' ? 'through the report question channel on this same thread' : 'in this window',
-      fileBoundary:
-        plan.driver.id === 'codex'
-          ? 'File writes, builds and tests are forbidden. Read journal files with read-only shell commands.'
-          : 'Bash and file writes are denied.',
+      answerChannel: plan.driver.phrases.reporter?.answerChannel ?? 'in this window',
+      fileBoundary: plan.driver.phrases.reporter?.fileBoundary ?? 'Bash and file writes are denied.',
     },
   });
 }
@@ -170,23 +167,34 @@ async function planReportImpl(host: PromptobusHost, opts: ReportOptions): Promis
   const meta = readTask(home, task);
   if (meta.parent) throw new GateError(`report needs a root task; ${task} is a child of ${meta.parent}`);
   if (meta.status !== 'active') throw new GateError(`task ${task} is closed — there is nobody for the reporter to ask`);
-  if (opts.harness && !explicitReporterHarnesses.includes(opts.harness))
-    throw new GateError(
-      `--harness ${opts.harness}: ${opts.harness === 'cursor' ? CURSOR_REFUSAL : explicitHarnessChoices}`,
-    );
+  const reporterHarnesses = harnessesForRole(REPORTER);
+  const defaultReporter = reporterHarnesses.includes(REGISTRY.fallback ?? '')
+    ? REGISTRY.fallback!
+    : (reporterHarnesses[0] ?? REGISTRY.fallback);
+  if (opts.harness) {
+    const refusal = Object.hasOwn(REGISTRY.drivers, opts.harness)
+      ? roleHarnessRefusal(driverByHarness(opts.harness), REPORTER)
+      : `Explicit --harness choices: ${reporterHarnesses.join(', ')}.`;
+    if (refusal) throw new GateError(`--harness ${opts.harness}: ${refusal}`);
+  }
   let modelHarness = null;
   if (opts.model) {
     const matches = (loadCatalog({ host }).tuples ?? []).filter((tuple) => tuple.model === opts.model);
-    if (matches.length && !matches.some((tuple) => explicitReporterHarnesses.includes(tuple.harness))) {
+    const eligibleMatches = matches.filter((tuple) => reporterHarnesses.includes(tuple.harness));
+    if (matches.length && !eligibleMatches.length) {
       const harnesses = [...new Set(matches.map((tuple) => tuple.harness))];
+      const customRefusal =
+        harnesses.length === 1 && Object.hasOwn(REGISTRY.drivers, harnesses[0])
+          ? driverByHarness(harnesses[0]).roleRefusal?.(REPORTER)
+          : null;
       const reason =
-        harnesses.length === 1 && harnesses[0] === 'cursor'
-          ? CURSOR_REFUSAL
-          : `An explicitly requested rated reporter model needs a catalog entry for ${explicitReporterHarnesses.join(' or ')}.`;
+        customRefusal ??
+        `An explicitly requested rated reporter model needs a catalog entry for ${reporterHarnesses.join(' or ')}.`;
       throw new GateError(`--model ${opts.model} resolves only to ${harnesses.join(', ')}. ${reason}`);
     }
-    if (matches.some((tuple) => tuple.harness === 'codex') && !matches.some((tuple) => tuple.harness === 'claude'))
-      modelHarness = 'codex';
+    if (eligibleMatches.length && !eligibleMatches.some((tuple) => tuple.harness === defaultReporter)) {
+      modelHarness = eligibleMatches[0].harness;
+    }
   }
   const former = participantOf(meta, REPORTER);
   const requestedHarness = opts.harness ?? modelHarness ?? former?.harness ?? null;
@@ -208,7 +216,7 @@ async function planReportImpl(host: PromptobusHost, opts: ReportOptions): Promis
     participant: former,
   });
   if (requestedHarness) assertNativeContextDriver(selectedContext, liftHarness(host, requestedHarness));
-  routingHost.declaredTools = () => host.declaredTools().filter((harness) => harness !== 'cursor');
+  routingHost.declaredTools = () => eligibleHarnessesForRole(host, REPORTER);
   const routed = former
     ? null
     : await routeLift(routingHost, {
@@ -224,14 +232,20 @@ async function planReportImpl(host: PromptobusHost, opts: ReportOptions): Promis
         address: REPORTER,
         adapterFor: opts.adapterFor,
       });
-  const driver = liftHarness(host, routed?.harness ?? requestedHarness ?? 'claude');
+  const driver = liftHarness(host, routed?.harness ?? requestedHarness ?? defaultReporter);
+  const roleRefusal = roleHarnessRefusal(driver, REPORTER);
+  if (roleRefusal) throw new GateError(roleRefusal);
   assertNativeContextDriver(selectedContext, driver);
   const model = (opts.model ?? former?.metadata?.model ?? routed?.model ?? driver.options.defaultModel) as string;
   const effort = resolveEffort(
     (opts.effort ?? former?.metadata?.effort ?? routed?.effort) as string | null | undefined,
     driver,
   );
-  const permissionMode = resolvePermissionMode(driver.id === 'codex' ? 'read-only' : opts.permissionMode, driver, null);
+  const permissionMode = resolvePermissionMode(
+    driver.options.readOnlyPermissionMode ?? opts.permissionMode,
+    driver,
+    null,
+  );
   const name = `Reporter: ${shortTitle(meta.title) || meta.adapter?.slug || 'task'} (${task})`;
   const rules = contextRules(selectedContext, () => host.collectRules(root));
   const ruleDirs = [...new Set(rules.filter((file) => !file.startsWith(root + path.sep)).map(path.dirname))];
@@ -245,7 +259,7 @@ async function planReportImpl(host: PromptobusHost, opts: ReportOptions): Promis
   const declaredServers = Object.keys(mcp.descriptor.servers ?? {}).filter((server) => server !== PROMPTOBUS_SERVER);
   const deny = reviewerDenyTools(host, driver, declaredServers);
   if (deny.refusal) throw new GateError(deny.refusal);
-  const denyTools = [...deny.tools, REPORTER_DENY.at(-1)!];
+  const denyTools = [...deny.tools, ...driver.mcpDenyTools!([{ server: PROMPTOBUS_SERVER, tool: 'promptobus_send' }])];
   const plan = {
     host,
     home,
@@ -359,6 +373,7 @@ async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<Re
   const provenance = launchProvenance(plan.host, tool);
   info(provenanceLine(provenance));
   sayMcp(plan);
+  const reservesLaunch = driverReservesLaunchId(plan.driver, REPORTER);
   const launchToken = randomUUID();
   let record: ParticipantV1;
   withTaskLock(plan.home, plan.task, () => {
@@ -382,7 +397,7 @@ async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<Re
           mode: 'managed',
           name: plan.name,
           sessionRef: plan.name,
-          ...(plan.driver.id === 'codex' ? { sessionRecord: plan.launch.sessionRecord } : {}),
+          ...(plan.launch.sessionRecord ? { sessionRecord: plan.launch.sessionRecord } : {}),
           session: null,
           model: plan.model,
           ...(plan.effort ? { effort: plan.effort } : {}),
@@ -407,7 +422,7 @@ async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<Re
       REGISTRY,
     ));
   });
-  if (plan.driver.id === 'codex') plan.launch.launchId = record!.metadata.nativeLaunchId as string;
+  if (reservesLaunch) plan.launch.launchId = record!.metadata.nativeLaunchId as string;
   try {
     plan.env = (
       await finalizeManagedServiceLaunch(plan.host, {
@@ -445,7 +460,7 @@ async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<Re
       persist: (id, state, full) =>
         withTaskLock(plan.home, plan.task, () => {
           const current = participantOf(readTask(plan.home, plan.task), REPORTER);
-          if (plan.driver.id === 'codex')
+          if (reservesLaunch)
             return persistNativeParticipant(plan.home, plan.task, record, {
               session: id ?? null,
               ...(full ? { sessionId: full } : {}),
@@ -478,12 +493,7 @@ async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<Re
   } catch (error) {
     return revokeFailedManagedLaunch(plan.launch, error, async () => {
       if (!lostSession) return;
-      const stopped = run(tool.bin!, ['stop', lostSession], { cwd: plan.root, env: plan.env, encoding: 'utf8' });
-      if (stopped.error || stopped.status !== 0) {
-        throw new GateError(
-          `claude stop ${lostSession} failed: ${stopped.error?.message ?? stopped.stderr ?? stopped.status}`,
-        );
-      }
+      plan.driver.stopOrphanedSession?.(lostSession, { cwd: plan.root, env: plan.env, tool });
     });
   }
   const { output, session, seen } = launched;
@@ -491,7 +501,7 @@ async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<Re
   await ensureWarden(plan.home, plan.task, { host: plan.host });
   ok(`reporter lifted for root task ${plan.task}${session ? ` (session ${session})` : ''}`);
   plan.driver.saidLiftoff!({ name: plan.name, seen, session, output });
-  if (plan.driver.id === 'codex')
+  if (plan.driver.phrases.reporter?.askHint)
     info(
       `Ask this reporter: ${plan.host.busCommand(['report', '--task', plan.task, '--question', shellQuote('What changed?')])}`,
     );

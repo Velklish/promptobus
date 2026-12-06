@@ -460,6 +460,12 @@ export const PHRASES = {
   tool: (server: string, name: string, host: Parameters<typeof codexMcpPrefix>[0]) =>
     mcpToolName(server, name, codexMcpPrefix(host)),
   ...codexPrompts,
+  teamleadUnboundNote: ' Stop the unbound Codex thread before repeating the lift.',
+  reporter: {
+    answerChannel: 'through the report question channel on this same thread',
+    fileBoundary: 'File writes, builds and tests are forbidden. Read journal files with read-only shell commands.',
+    askHint: true,
+  },
 } satisfies DriverPhrases;
 
 /** Directory inside a project that Codex reads its project layer from. */
@@ -2492,7 +2498,12 @@ export const codexDriver = {
     stop: true,
     denyTools: true,
     mcpDenyTools: true,
+    workerLift: true,
+    reviewerLift: true,
+    teamleadLift: true,
+    reporterLift: true,
     approverLift: true,
+    launchReservation: true,
     systemPrompt: true,
     sessionList: true,
     enter: true,
@@ -2502,6 +2513,11 @@ export const codexDriver = {
     effortLevels: EFFORT_LEVELS,
     permissionModes: PERMISSION_MODES,
     defaultPermissionMode: DEFAULT_PERMISSION_MODE,
+    readOnlyPermissionMode: 'read-only',
+    teamleadPermissionModes: ['full-access'],
+    teamleadGuardScope: 'root' as const,
+    teamleadRootServer: CODEX_TEAMLEAD_ROOT_SERVER,
+    preWriteLaunchFiles: true,
     defaultModel: DEFAULT_MODEL,
     denyTools: REVIEWER_DENY,
     provenVersion: PROVEN_CODEX_VERSION,
@@ -2528,6 +2544,41 @@ export const codexDriver = {
       }),
   },
   phrases: PHRASES,
+  dryRunGuardLines: ({ role, settings }: { role: string; settings?: unknown }) =>
+    role === 'teamlead'
+      ? [
+          'teamlead thread: features.hooks=false · holder completion and wake provide the loop guard',
+          `Codex sandbox: ${(settings as { sandbox?: unknown } | undefined)?.sandbox}`,
+        ]
+      : null,
+  finalizeTeamleadLaunch: ({
+    home,
+    rootTask,
+    address,
+    launch,
+    env,
+    session,
+  }: {
+    home: string;
+    rootTask: string;
+    address: string;
+    launch: LibLaunchPlan;
+    env: NodeJS.ProcessEnv;
+    session: string | null;
+  }) => {
+    if (launch.rootSessionRecord && !launch.service) {
+      writeJsonAtomic(launch.rootSessionRecord, { home, task: rootTask, address, threadId: session }, { mode: 0o600 });
+    }
+    if (launch.sessionRecord) {
+      registerWake(
+        home,
+        rootTask,
+        address,
+        { ...env, [SESSION_ENV_VAR]: launch.rootSessionRecord ?? launch.sessionRecord },
+        session,
+      );
+    }
+  },
   prepare,
   replaceMcpServers,
   resumeState,

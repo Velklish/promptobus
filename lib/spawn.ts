@@ -82,7 +82,7 @@ import {
 } from './store.js';
 import { participantAudience } from './participant-context.js';
 import { writeTask as writeTaskJournal } from '../dist/v1/store.js';
-import { PROMPTOBUS_SERVER, TEAMLEAD_HARNESSES, harnessName } from './contract.js';
+import { PROMPTOBUS_SERVER, harnessName } from './contract.js';
 import {
   WORKTREE_BRANCH_PREFIX,
   WORKTREE_DIR_REL,
@@ -94,9 +94,18 @@ import {
   worktreeDirt,
   worktreeHasLock,
 } from './worktree.js';
-import { HOST_CONFIG, registryOf, ROUTING_FIELD, stemOwner, WORKER } from '../dist/index.js';
+import { HOST_CONFIG, registryOf, roleEntry, ROUTING_FIELD, stemOwner, WORKER } from '../dist/index.js';
 import { pipelineOf } from '../dist/pipeline.js';
-import { driverOf, liftDriver, REGISTRY } from './drivers.js';
+import {
+  driverByHarness,
+  driverOf,
+  driverReservesLaunchId,
+  eligibleHarnessesForRole,
+  harnessesForRole,
+  liftDriver,
+  REGISTRY,
+  roleHarnessRefusal,
+} from './drivers.js';
 // The routing gate is one function for both lifts: `review.js` calls the same one,
 // so the decision a reviewer is lifted on is made the way a worker's is.
 import { routeLift, routingLine, sayDecision } from './models.js';
@@ -1021,10 +1030,9 @@ function teamleadPrompt({
       ) as Record<keyof ParticipantTools, string>,
       entry: 'MCP',
       installationNote: 'where promptobus.json lives',
-      secondaryMailbox:
-        driver.id === 'codex'
-          ? ` Your second entry is bound to ${address} in task ${rootTask}; its ${toolName(driver, `${PROMPTOBUS_SERVER}-root`, 'promptobus_mailbox', host)} returns the same mailbox.`
-          : '',
+      secondaryMailbox: driver.options.teamleadRootServer
+        ? ` Your second entry is bound to ${address} in task ${rootTask}; its ${toolName(driver, driver.options.teamleadRootServer, 'promptobus_mailbox', host)} returns the same mailbox.`
+        : '',
       memory: memoryRule(driver, host),
       lease: leaseRule({ host, taskId: childTask, address }),
       contacts: contactsSection(contacts, bus('promptobus_task')),
@@ -1171,11 +1179,15 @@ export function recoverTeamleadRebind(
           `teamlead rebind ${file} no longer matches the root and child journals; repair them before retrying`,
         );
       }
+      const harnessReservesLaunch = (harness: unknown) =>
+        typeof harness === 'string' &&
+        Object.hasOwn(REGISTRY.drivers, harness) &&
+        driverReservesLaunchId(driverByHarness(harness), 'teamlead');
       if (intent.native) {
         const nextRoot = nativeTeamleadState(intent.rootParticipant),
           nextChild = nativeTeamleadState(intent.childParticipant);
         const validNext = (p: NativeTeamleadState) =>
-          p.harness === 'codex' &&
+          harnessReservesLaunch(p.harness) &&
           p.metadata.nativeLaunchId === intent.native!.launchId &&
           !p.metadata.nativeStop &&
           !p.metadata.nativePendingLaunchId &&
@@ -1199,7 +1211,7 @@ export function recoverTeamleadRebind(
           unlinkSync(file);
           return true;
         }
-      } else if ([lead, owner].some((p) => p.harness === 'codex')) {
+      } else if ([lead, owner].some((p) => harnessReservesLaunch(p.harness))) {
         throw new GateError('native teamlead rebind needs its reserved launch identity');
       }
       dropStaleWake(home, intent.childTask, ORCHESTRATOR, intent.sessionId);
@@ -1266,30 +1278,38 @@ async function planTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promi
     throw new GateError(`--slug must yield at most ${SLUG_MAX} significant characters for teamlead:<slug>`);
   }
   const address = `teamlead:${slug}`;
-  const cursorRefusal =
-    'A Cursor teamlead at the install root is refused: ADR-024 found that Cursor reads its project layer from the selected cwd, where placing it would mutate the shared tree. The refusal stands until that project layer can be seated without writing the shared install root.';
-  if (opts.harness === 'cursor') throw new GateError(`--harness cursor: ${cursorRefusal}`);
-  if (opts.harness && !TEAMLEAD_HARNESSES.includes(opts.harness)) {
-    throw new GateError(
-      `--harness ${opts.harness}: teamlead lift is supported only on ${TEAMLEAD_HARNESSES.map(harnessName).join(' and ')}`,
-    );
+  const teamleadHarnesses = harnessesForRole('teamlead');
+  const defaultTeamlead = teamleadHarnesses.includes(REGISTRY.fallback ?? '')
+    ? REGISTRY.fallback!
+    : (teamleadHarnesses[0] ?? REGISTRY.fallback);
+  if (opts.harness) {
+    const refusal = Object.hasOwn(REGISTRY.drivers, opts.harness)
+      ? roleHarnessRefusal(driverByHarness(opts.harness), 'teamlead')
+      : `teamlead lift is supported only on ${teamleadHarnesses.map(harnessName).join(' and ')}`;
+    if (refusal) throw new GateError(`--harness ${opts.harness}: ${refusal}`);
   }
   let modelHarness = null;
   let modelMatches: CatalogTuple[] = [];
   if (opts.model) {
     const tuples = loadCatalog({ host }).tuples ?? [];
     modelMatches = tuples.filter((tuple) => tuple.model === opts.model);
-    if (modelMatches.length && !modelMatches.some((tuple) => TEAMLEAD_HARNESSES.includes(tuple.harness))) {
-      throw new GateError(`--model ${opts.model} resolves only to Cursor. ${cursorRefusal}`);
+    const eligibleMatches = modelMatches.filter((tuple) => teamleadHarnesses.includes(tuple.harness));
+    if (modelMatches.length && !eligibleMatches.length) {
+      const harnesses = [...new Set(modelMatches.map((tuple) => tuple.harness))];
+      const customRefusal =
+        harnesses.length === 1 && Object.hasOwn(REGISTRY.drivers, harnesses[0])
+          ? driverByHarness(harnesses[0]).roleRefusal?.('teamlead')
+          : null;
+      const reason =
+        customRefusal ?? `teamlead lift is supported only on ${teamleadHarnesses.map(harnessName).join(' and ')}`;
+      throw new GateError(`--model ${opts.model} resolves only to ${harnesses.map(harnessName).join(', ')}. ${reason}`);
     }
     if (opts.harness && modelMatches.length && !modelMatches.some((tuple) => tuple.harness === opts.harness)) {
       throw new GateError(`--model ${opts.model} has no tuple on --harness ${opts.harness}`);
     }
-    if (
-      modelMatches.some((tuple) => tuple.harness === 'codex') &&
-      !modelMatches.some((tuple) => tuple.harness === 'claude')
-    )
-      modelHarness = 'codex';
+    if (eligibleMatches.length && !eligibleMatches.some((tuple) => tuple.harness === defaultTeamlead)) {
+      modelHarness = eligibleMatches[0].harness;
+    }
   }
   const pendingRebind = existsSync(teamleadRebindFile(home, rootTask, address));
   const former = participantOf(rootMeta, address) as SpawnParticipant | null;
@@ -1334,7 +1354,7 @@ async function planTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promi
     );
   }
   const routingHost: PromptobusHost = Object.create(host);
-  routingHost.declaredTools = () => host.declaredTools().filter((harness) => harness !== 'cursor');
+  routingHost.declaredTools = () => eligibleHarnessesForRole(host, 'teamlead');
   const routed = former
     ? null
     : await routeLift(routingHost, {
@@ -1350,13 +1370,16 @@ async function planTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promi
         address,
         adapterFor: opts.adapterFor,
       });
-  const driver = liftHarness(host, routed?.harness ?? requestedHarness ?? 'claude');
+  const driver = liftHarness(host, routed?.harness ?? requestedHarness ?? defaultTeamlead);
+  const roleRefusal = roleHarnessRefusal(driver, 'teamlead');
+  if (roleRefusal) throw new GateError(roleRefusal);
   assertNativeContextDriver(selectedContext, driver);
   const model = opts.model ?? former?.metadata?.model ?? routed?.model ?? driver.options.defaultModel;
   const effort = resolveEffort(opts.effort ?? former?.metadata?.effort ?? routed?.effort, driver);
+  const extraTeamleadModes = driver.options.teamleadPermissionModes ?? [];
   const permissionMode =
-    driver.id === 'codex' && opts.permissionMode === 'full-access'
-      ? 'full-access'
+    opts.permissionMode && extraTeamleadModes.includes(opts.permissionMode)
+      ? opts.permissionMode
       : resolvePermissionMode(opts.permissionMode, driver);
   const name = `Teamlead: ${shortTitle(title) || slug} (${rootTask}, ${slug})`;
   const rules = contextRules(selectedContext, () => host.collectRules(root));
@@ -1364,7 +1387,9 @@ async function planTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promi
   const mcpConfigPath = participantMcpPath(home, rootTask, address);
   const settingsPath = participantSettingsPath(home, rootTask, address);
   const guardIdentity =
-    driver.id === 'claude' ? { address: ORCHESTRATOR, taskId: childTask, home } : { address, taskId: rootTask, home };
+    driver.options.teamleadGuardScope === 'child'
+      ? { address: ORCHESTRATOR, taskId: childTask, home }
+      : { address, taskId: rootTask, home };
   const guardCommand = managedGuardHookCommand(host, guardIdentity, process.platform);
   const projectGuardCommand = guardHookCommand(host, { address, taskId: rootTask, home }, process.platform);
   const pluginDir = selectedContext ? null : participantPluginDir(host);
@@ -1682,6 +1707,8 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
         'are already fixed. The flag is ignored here — for a routed lift take another name: --worker <name>.'
       : null;
   const driver = participant ? driverOf(participant) : liftHarness(host, routed?.harness ?? opts.harness);
+  const roleRefusal = roleHarnessRefusal(driver, roleEntry(registryOf(host), ownerName)?.catalogRole ?? WORKER);
+  if (roleRefusal) throw new GateError(roleRefusal);
   assertNativeContextDriver(selectedContext, driver);
   // Restart with a foreign harness is a refusal, not a silent swap: the participant
   // session is already started in another tool, its worktree and branch stayed with it,
@@ -2451,11 +2478,13 @@ async function spawnTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Prom
     if (plan.decision) sayDecision(plan.decision);
     info(`install root: ${plan.root}`);
     info(`mcp-config: ${plan.mcpConfigPath} · default task ${plan.childTask} · reports to ${plan.rootTask}`);
-    if (plan.driver.id === 'codex') {
-      info('teamlead thread: features.hooks=false · holder completion and wake provide the loop guard');
-      info(`Codex sandbox: ${(plan.launch.settings as { sandbox?: unknown }).sandbox}`);
-    } else if (plan.driver.id === 'opencode') info(opencodeGuardNote(plan));
-    else info(guardHookNote(plan));
+    const guardLines = plan.driver.dryRunGuardLines?.({
+      role: 'teamlead',
+      mcpConfigPath: plan.mcpConfigPath,
+      guardCommand: plan.guardCommand,
+      settings: plan.launch.settings,
+    });
+    for (const line of guardLines ?? [guardHookNote(plan)]) info(line);
     info(sessionEnvNote(plan.driver, plan.host));
     if (plan.launch.envNote) info(plan.launch.envNote);
     info(`participant MCP (${Object.keys((plan.launch.mcpConfig as McpConfigView | null)?.mcpServers ?? {}).length}):`);
@@ -2494,7 +2523,7 @@ async function spawnTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Prom
   info(`workspace skills: ${skillsNote(plan)}`);
   info('teamlead rules:');
   for (const file of plan.rules) console.log(`  ${file}`);
-  const nativeLaunchId = plan.driver.id === 'codex' ? randomUUID() : null;
+  const nativeLaunchId = driverReservesLaunchId(plan.driver, 'teamlead') ? randomUUID() : null;
   const nativeReservation = nativeLaunchId && plan.former ? reserveTeamleadRelift(plan, nativeLaunchId) : null;
   if (nativeLaunchId) plan.launch.launchId = nativeLaunchId;
   try {
@@ -2519,6 +2548,7 @@ async function spawnTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Prom
   const formerChildTokenLogs = plan.childMeta
     ? tokenLogHistoryOf(plan.host, plan.home, plan.childTask, participantOf(plan.childMeta, ORCHESTRATOR))
     : [];
+  const unboundNote = plan.driver.phrases.teamleadUnboundNote ?? ' Stop the unbound session before repeating the lift.';
   const { output, session, seen } = await reservedSpawn(
     plan.driver,
     plan.launch,
@@ -2537,10 +2567,7 @@ async function spawnTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Prom
       requireLaunchMatch: true,
       launchFailNote: ` Repeat spawn --teamlead --task ${plan.rootTask} --slug ${plan.slug} after fixing the launch.`,
       deadNote: ` Repeat spawn --teamlead --task ${plan.rootTask} --slug ${plan.slug}.`,
-      unboundNote:
-        plan.driver.id === 'codex'
-          ? ' Stop the unbound Codex thread before repeating the lift.'
-          : ' Stop the unbound Claude session by name before repeating the lift.',
+      unboundNote,
       awaitOptions: opts.awaitOptions,
       persist: (id, state, full) => {
         if (state === 'dead' || !full) return;
@@ -2684,30 +2711,14 @@ async function spawnTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Prom
       if (error instanceof LiveAdmissionError && nativeReservation) clearTeamleadReservation(plan, nativeLaunchId);
     }),
   );
-  if (plan.driver.id === 'codex' && plan.launch.rootSessionRecord && !plan.launch.service) {
-    writeJsonAtomic(
-      plan.launch.rootSessionRecord,
-      {
-        home: plan.home,
-        task: plan.rootTask,
-        address: plan.address,
-        threadId: session,
-      },
-      { mode: 0o600 },
-    );
-  }
-  if (plan.driver.id === 'codex' && plan.launch.sessionRecord) {
-    plan.driver.registerWake!(
-      plan.home,
-      plan.rootTask,
-      plan.address,
-      {
-        ...plan.env,
-        [plan.driver.options.mcpIdentity!.recordVar]: plan.launch.rootSessionRecord ?? plan.launch.sessionRecord,
-      },
-      session,
-    );
-  }
+  plan.driver.finalizeTeamleadLaunch?.({
+    home: plan.home,
+    rootTask: plan.rootTask,
+    address: plan.address,
+    launch: plan.launch,
+    env: plan.env,
+    session,
+  });
   ensureRootRecord(plan.home, plan.childTask);
   bindIfOwner(plan.home, plan.rootTask);
   handOverContactPoints(plan.home, { env: process.env });
@@ -2760,8 +2771,13 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
       info(`worktree dependencies: ${npmCiCommand()}`);
     }
     info(`mcp-config: ${plan.mcpConfigPath}`);
-    if (plan.driver.id === 'opencode') info(opencodeGuardNote(plan));
-    else info(guardHookNote(plan));
+    const guardLines = plan.driver.dryRunGuardLines?.({
+      role: plan.ownerName,
+      mcpConfigPath: plan.mcpConfigPath,
+      guardCommand: plan.guardCommand,
+      settings: plan.launch.settings,
+    });
+    for (const line of guardLines ?? [guardHookNote(plan)]) info(line);
     info(sessionEnvNote(plan.driver, plan.host));
     // A driver whose session environment is not merely stripped but REDIRECTED says
     // where to: the line above reports a dropped variable, and on its own that reads
@@ -2878,8 +2894,9 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
         REGISTRY,
       ),
     );
+  const reservesLaunch = driverReservesLaunchId(plan.driver, plan.ownerName);
   let reserved: ReturnType<typeof reserve> | undefined;
-  if (plan.driver.id === 'codex') {
+  if (reservesLaunch) {
     if (plan.createNew) createTask(plan.home, plan.createNew);
     reserved = reserve();
   }
@@ -2917,7 +2934,7 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
       const made = createWorktree(plan.repoAbs, plan.worktreePath, plan.branch, plan.base);
       if (!made.created) {
         const reason = `git worktree add: ${made.error} — the worker has nowhere to work`;
-        if (plan.driver.id === 'codex') throw new GateError(reason);
+        if (reservesLaunch) throw new GateError(reason);
         fail(reason);
       }
       if (made.reused)
@@ -2929,7 +2946,7 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
       freshWorktree = true;
     }
 
-    if (plan.createNew && plan.driver.id !== 'codex') {
+    if (plan.createNew && !reservesLaunch) {
       createTask(plan.home, plan.createNew);
       ok(`task ${plan.taskId}: ${plan.createNew.title}`);
     }
@@ -2950,7 +2967,7 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
     // It also fills harness, mode, sessionRef, and the capabilities snapshot.
     clearThroughputSidecar(plan.home, plan.taskId, plan.address);
     ({ record } = reserved ?? reserve());
-    if (plan.driver.id === 'codex' && baseSha) {
+    if (reservesLaunch && baseSha) {
       persistNativeParticipant(plan.home, plan.taskId, record, { baseSha });
     }
 
@@ -2976,7 +2993,7 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
     plan.worktreeDeps = worktreeDeps;
     plan.prompt = rebuilt.prompt;
     plan.launch = rebuilt.launch;
-    if (plan.driver.id === 'codex') plan.launch.launchId = record.metadata.nativeLaunchId as string;
+    if (reservesLaunch) plan.launch.launchId = record.metadata.nativeLaunchId as string;
     plan.env = (
       await finalizeManagedServiceLaunch(plan.host, {
         ...plan,
@@ -3038,7 +3055,7 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
       ` Stop it — its record is the only handle: ${plan.host.busCommand(['stop', plan.address, `--task ${plan.taskId}`])},` +
       ' then repeat spawn with the same command.',
     persist: (id, _state, sessionId) => {
-      if (plan.driver.id === 'codex')
+      if (reservesLaunch)
         return persistNativeParticipant(plan.home, plan.taskId, record, {
           session: id ?? null,
           ...(sessionId ? { sessionId } : {}),

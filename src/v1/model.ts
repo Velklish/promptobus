@@ -40,8 +40,8 @@ export const BLOB_PATH_RE = /^blobs\/[0-9a-f]{64}$/;
 /** Participant mode: the driver lifted the session (`managed`) or it attached itself (`attached`). */
 export type ParticipantMode = 'managed' | 'attached';
 
-/** Snapshot of the driver's capabilities at the moment the participant was lifted. Six fields are
- * optional so a previous-release task stays readable; it is evidence of what the lift declared. */
+/** Snapshot of the driver's capabilities at the moment the participant was lifted. Optional flags
+ * keep previous-release tasks readable; they record what the lift declared. */
 export interface CapabilitiesSnapshot {
   spawn: boolean;
   attach: boolean;
@@ -53,7 +53,12 @@ export interface CapabilitiesSnapshot {
   systemPrompt?: boolean;
   sessionList?: boolean;
   enter?: boolean;
+  workerLift?: boolean;
+  reviewerLift?: boolean;
+  teamleadLift?: boolean;
+  reporterLift?: boolean;
   approverLift?: boolean;
+  launchReservation?: boolean;
 }
 
 /** Task participant. The ID is independent and the role is a field: the former bus mixed address,
