@@ -17,6 +17,7 @@ for (const name of ['CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CURSOR_CONVERS
 
 const store = await import(path.join(here, '..', 'lib', 'store.js'));
 const { writeSession } = await import(path.join(here, '..', 'lib', 'codex-session.js'));
+const { createWorktree } = await import(path.join(here, '..', 'lib', 'worktree.js'));
 const { abandon } = await import(path.join(here, '..', 'lib', 'abandon.js'));
 const { done } = await import(path.join(here, '..', 'lib', 'done.js'));
 const { createStandaloneHost } = await import(path.join(here, '..', 'dist', 'host-index.js'));
@@ -45,14 +46,19 @@ git(REPO, 'init', '-q', '-b', 'master');
 git(REPO, 'commit', '-q', '--allow-empty', '-m', 'base');
 const TREE = path.join(REPO, 'wt');
 const BRANCH = 'worktree-promptobus-abandon';
-git(REPO, 'worktree', 'add', '-q', '-b', BRANCH, TREE);
+const { generation: WORKTREE_GEN } = createWorktree(REPO, TREE, BRANCH, null);
 writeFileSync(path.join(TREE, 'note.txt'), 'only on the branch\n');
 git(TREE, 'add', 'note.txt');
 git(TREE, 'commit', '-qm', 'unmerged');
 
 const DEAD = 'abandon-dead-t20261027-210000';
 as('cursor', CURSOR_OWNER);
-store.createTask(HOME, { id: DEAD, title: 'dead native holder', owner: CURSOR_OWNER });
+store.createTask(HOME, {
+  id: DEAD,
+  title: 'dead native holder',
+  owner: CURSOR_OWNER,
+  adapter: { worktreeGenerations: { 'worker:dead': WORKTREE_GEN } },
+});
 store.upsertParticipant(
   HOME,
   DEAD,
@@ -64,6 +70,7 @@ store.upsertParticipant(
     nativeLaunchId: 'launch-dead',
     repoAbs: REPO,
     worktree: TREE,
+    worktreeGeneration: WORKTREE_GEN,
     branch: BRANCH,
   }),
 );

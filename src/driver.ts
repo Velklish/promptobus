@@ -697,6 +697,8 @@ export interface Driver {
   isFreshManagedNativeAdmission?(context: ManagedNativeAdmissionFreshContext): boolean;
   /** Re-verify driver-specific native admission invariants while holding the admission lock. */
   verifyManagedAdmissionUnderLock?(context: ManagedNativeAdmissionLockContext): Promise<void> | void;
+  /** Verify and publish a managed native hook start event for this driver. */
+  proveManagedHookStart?(context: unknown): Promise<{ published: boolean }> | { published: boolean };
 }
 
 /** `harness → driver` map, assembled by the consumer and passed in: core neither creates nor looks up
@@ -825,7 +827,7 @@ export function hasFeature(driver: Driver, feature: DriverFeature): boolean {
   return driver.capabilities?.[feature] === true;
 }
 
-export type DriverRole = 'worker' | 'reviewer' | 'approver' | 'teamlead' | 'reporter';
+export type DriverRole = typeof WORKER | typeof REVIEWER | typeof APPROVER | 'teamlead' | 'reporter';
 
 export interface RoleCapabilitySpec {
   readonly lift: DriverFeature;

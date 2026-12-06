@@ -817,6 +817,11 @@ export function liftHarness(
 ): LibDriver {
   const named = String(harness ?? '').trim();
   const lifter = liftDriver(named || null);
+  const hasStrictHost =
+    rootOrHost != null &&
+    typeof rootOrHost === 'object' &&
+    (rootOrHost as { strictLaunchPolicy?: unknown }).strictLaunchPolicy !== undefined;
+  if (!named && resolvedHarnesses === undefined && !hasStrictHost) return lifter;
   const host = hostOf(rootOrHost);
   if (resolvedHarnesses === undefined && host.strictLaunchPolicy !== undefined) {
     throw new GateError('Strict launch policy requires resolveHarnesses() before liftHarness()');

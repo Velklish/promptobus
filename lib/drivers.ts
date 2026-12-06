@@ -356,7 +356,9 @@ export function harnessesForRole(role: string): string[] {
 
 /** Harnesses eligible to route a lift for the role, filtered by driver role capabilities. */
 export function eligibleHarnessesForRole(host: Pick<PromptobusHost, 'declaredTools'>, role: string) {
-  return host.declaredTools().filter((h) => roleHarnessRefusal(driverByHarness(h), role) === null);
+  return host
+    .declaredTools()
+    .filter((h) => Object.hasOwn(REGISTRY.drivers, h) && roleHarnessRefusal(REGISTRY.drivers[h], role) === null);
 }
 
 /** Refusal when a declared harness cannot lift the role — explicit `--harness` and routing diagnostics. */

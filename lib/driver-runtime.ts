@@ -144,6 +144,7 @@ export interface LibDriver extends Omit<
   | 'stopOrphanedSession'
   | 'stageManagedLaunchProvenance'
   | 'verifyManagedAdmissionUnderLock'
+  | 'proveManagedHookStart'
 > {
   readonly availability?: RoutingAdapter;
   inspectPreview?: Driver['inspect'];

@@ -5,7 +5,14 @@ import { existsSync } from 'node:fs';
 import { APPROVER, GateError, PromptobusError, registryOf, roleEntry, WORKER } from '../dist/index.js';
 import { writeFileAtomic } from '../dist/fs/atomic.js';
 import { PIPELINE_INVALID, pipelineText } from '../dist/pipeline.js';
-import { adapterOf, driverByHarness, eligibleHarnessesForRole, liftDriver, roleHarnessRefusal } from './drivers.js';
+import {
+  adapterOf,
+  driverByHarness,
+  eligibleHarnessesForRole,
+  liftDriver,
+  REGISTRY,
+  roleHarnessRefusal,
+} from './drivers.js';
 import { hostOf } from './host.js';
 import { bad, info, ok, warn } from './util.js';
 import {
@@ -375,7 +382,11 @@ export async function routingContext(
     allowPayg: allowPayg === true,
   };
   const declared = host.declaredTools();
-  const eligible = eligibleHarnessesForRole(host, catalogRole);
+  const eligible = catalogFile
+    ? declared.filter(
+        (h) => !Object.hasOwn(REGISTRY.drivers, h) || roleHarnessRefusal(REGISTRY.drivers[h], catalogRole) === null,
+      )
+    : eligibleHarnessesForRole(host, catalogRole);
   const policy = mergedCatalog({ host, constraints, catalogFile, now });
   const rates = (t: CatalogTuple) =>
     t.model === constraints.model && (!constraints.harness || t.harness === constraints.harness);

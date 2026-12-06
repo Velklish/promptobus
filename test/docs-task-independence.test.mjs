@@ -55,6 +55,7 @@ const productNames = new Map(
       'health.json',
       'holder.json',
       'hooks.json',
+      'promptobus-owner.json',
       'stalls.json',
       'task.json',
       'telemetry.jsonl',

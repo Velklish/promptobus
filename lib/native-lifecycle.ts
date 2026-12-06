@@ -154,8 +154,10 @@ function terminalProof(
     typeof participant.metadata.nativeLaunchId === 'string' &&
     participant.metadata.nativeLaunchId &&
     participant.metadata.nativeUnlaunched === participant.metadata.nativeLaunchId
-  )
+  ) {
+    if (participant.harness === 'codex' && (!ref || hasRecord(ref, env))) refuse(subject);
     return;
+  }
   if (participant.harness !== 'codex') {
     if (
       proof &&
@@ -208,8 +210,10 @@ function linkedTeamlead(
     child.parent !== parent.id ||
     leads.length !== 1 ||
     !native(lead) ||
+    lead.harness !== 'codex' ||
     lead.mode !== 'managed' ||
     !native(owner) ||
+    owner.harness !== 'codex' ||
     owner.mode !== 'attached' ||
     child.owner !== owner.id ||
     (owner.metadata.owner !== record.threadId && !(allowClosedClaim && child.status === 'done')) ||

@@ -46,6 +46,8 @@ for (const failure of [
     addressOf: () => null,
     snapshotSessions: () => ({}),
     coreRegistry: (value) => value,
+    participantsWithProvedHarness: (participants) => participants,
+    recordCoreRegistry: (value) => value,
     participantSlots: () => [],
     WARDEN_BEAT_SEC: 60,
     ROUND_FAIL_LIMIT: 1,
