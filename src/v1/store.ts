@@ -227,12 +227,18 @@ export function taskExists(home: string, task: string): boolean {
  * Read the journal. Unreadable or invalid — `task-broken`: a damaged task
  * blocks only itself, the rest work (`listTasks` skips it).
  */
-export function readTask(home: string, task: string, cli: ReaderVersion = null, fault: FaultHook = NO_FAULT): TaskV1 {
+export function readTask(
+  home: string,
+  task: string,
+  cli: ReaderVersion = null,
+  fault: FaultHook = NO_FAULT,
+  read: (file: string) => string | null = (file) => readFileSync(file, 'utf8'),
+): TaskV1 {
   const file = taskFile(home, task);
   let raw;
   try {
     fault('task-read', { task, file });
-    raw = readFileSync(file, 'utf8');
+    raw = read(file);
   } catch (e) {
     const errno = (e as NodeJS.ErrnoException).code;
     if (errno === 'ENOENT') {
@@ -245,6 +251,7 @@ export function readTask(home: string, task: string, cli: ReaderVersion = null, 
       errno,
     });
   }
+  if (raw === null) fail('task-not-found', `task ${task} is not in ${tasksDir(home)}`, { task, file });
   let meta: unknown;
   try {
     meta = JSON.parse(raw);

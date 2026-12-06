@@ -93,6 +93,7 @@ import {
   turnIdleMs,
   turnFailed,
   holderLockState,
+  managedCodexResumeBinding,
   managedCodexResumeDeath,
   retireCodexResumeHolderLock,
 } from './codex-session.js';
@@ -1593,8 +1594,7 @@ function pendingRequestReason(pending: CodexPendingRequest | null | undefined) {
   return `waiting on ${method}${server}${since}`;
 }
 
-function inspect(ref: string): SessionView {
-  const record = readSession(ref);
+function inspect(ref: string, record = readSession(ref)): SessionView {
   if (!record) {
     return {
       state: 'gone',
@@ -1826,6 +1826,7 @@ function resumeState(
     address,
     threadId,
     launcherPid,
+    deferProcessCheck = false,
     env = process.env,
   }: Parameters<NonNullable<LibDriver['resumeState']>>[1],
 ) {
@@ -1847,6 +1848,10 @@ function resumeState(
     canonicalPath(record.codexHome) !== canonicalPath(expectedHome)
   ) {
     throw new GateError(`task ${task} has no matching active managed Codex root owner to resume`);
+  }
+  if (deferProcessCheck) {
+    managedCodexResumeBinding(ref, record, env);
+    return record;
   }
   if (pidAlive(launcherPid)) {
     throw new GateError(`task ${task} still has a live Codex launcher; resume cannot start a second owner`);
@@ -2554,6 +2559,10 @@ export const codexDriver = {
   spawn,
   saidLiftoff,
   inspect,
+  inspectPreview: (ref: string) => {
+    const record = readSession(ref);
+    return record ? inspect(ref, record) : null;
+  },
   stop,
   stopSelf: (ref: string) => stop(ref, { deferSelf: true }),
   activate,

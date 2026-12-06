@@ -8,6 +8,7 @@
   "files": [
     "bin",
     "dist",
+    "git-preview",
     "lib",
     "models",
     "schemas",

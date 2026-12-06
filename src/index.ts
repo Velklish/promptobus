@@ -237,6 +237,7 @@ export type {
   HostParticipantContextPurpose,
   HostParticipantContextTask,
   HostParticipantContextRequest,
+  HostParticipantContextPlan,
   HostParticipantContextSelection,
   HostContextRef,
   HostTaskContextDeclaration,

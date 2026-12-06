@@ -85,6 +85,10 @@ export interface HostParticipantContextRequest {
   task: HostParticipantContextTask;
 }
 
+export type HostParticipantContextPlan =
+  | { status: 'ready' }
+  | { status: 'preparation-required'; requirements: readonly { source: string; ref: string }[] };
+
 export interface HostParticipantContextSelection {
   rules: { path: string; reason: string; requires?: string[] }[];
   skills: { name: string; root: string; reason: string; requires?: HostContextRef[] }[];
@@ -195,6 +199,8 @@ export interface PromptobusHost {
 
   declaredTools(): string[];
   collectRules(repoDir: string): string[];
+  /** Inspect requirements locally for a launch preview while leaving snapshots unmaterialized. */
+  planParticipantContext?(input: HostParticipantContextRequest): HostParticipantContextPlan;
   /** Select the complete declared rule closure and skill roots for this task and role. */
   selectParticipantContext?(input: HostParticipantContextRequest): HostParticipantContextSelection;
   moduleNote(repoDir: string): HostModuleNote;

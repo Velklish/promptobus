@@ -16,7 +16,7 @@ import {
 } from '../dist/index.js';
 import { OwnedReadChanged, ownedReader, type OwnedReader } from '../dist/fs/owned-reader.js';
 import { taskFile } from '../dist/v1/layout.js';
-import { readMessageFence, strictCommittedMessages, validOrderId } from '../dist/v1/message-order.js';
+import { readFencedMessages, validOrderId } from '../dist/v1/message-order.js';
 import { requireValid } from '../dist/v1/validate.js';
 import { resolveSessionIdentity } from './drivers.js';
 
@@ -143,19 +143,15 @@ function page(
   const scope = hash([home, id, task.created, identity.harness, identity.id]);
   if (cursor && cursor.scope !== scope) throw new GateError('cursor belongs to a different store, task or owner');
   const before = cursor ?? { v: 1 as const, scope, last: null, closed: false, stalls: {} };
-  const fence = readMessageFence(home, reader);
-  if (fence.busy) return BUSY;
   let records;
   try {
-    records = strictCommittedMessages(home, id, reader);
+    records = readFencedMessages(home, id, reader);
   } catch (error) {
+    if (error instanceof OwnedReadChanged) throw error;
     if (error instanceof PromptobusError && error.context.pending === 'fan-out') return INCOMPLETE;
     throw new GateError(`task ${id} canonical mail: ${(error as Error).message}`);
   }
-  const after = readMessageFence(home, reader);
-  if (after.busy || after.head !== fence.head) return BUSY;
-  if (records.some((m) => !fence.head || m.id > fence.head))
-    throw new GateError('selected journal is incomplete: canonical mail exceeds the message-order head');
+  if (!records) return BUSY;
 
   const visible = records.filter(
     (m) => MAIL_TYPES.has(m.type) && (m.sender === owner.id || m.recipients.includes(owner.id)),

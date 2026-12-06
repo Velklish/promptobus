@@ -1,3 +1,4 @@
+import { checkPreviewGit, previewGitArgs, previewGitEnv } from './git-preview.js';
 // The standalone host.
 // [reference/02-host.md#the-standalone-host](../docs/reference/02-host.md#the-standalone-host)
 
@@ -123,12 +124,14 @@ function readBinVersion(bin: string, timeoutMs: number): string | null {
 }
 
 function git(repo: string, args: string[]): string | null {
-  const r = spawnSync('git', ['-C', repo, ...args], {
+  const r = spawnSync('git', previewGitArgs(['-C', repo, ...args]), {
     encoding: 'utf8',
+    env: previewGitEnv(),
     timeout: GIT_TIMEOUT_MS,
     maxBuffer: GIT_MAX_OUTPUT,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  checkPreviewGit(r.status, r.stderr);
   return r.status === 0 ? (r.stdout ?? '').trim() : null;
 }
 

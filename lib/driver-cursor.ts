@@ -1,3 +1,4 @@
+import { checkPreviewGit, previewGitArgs, previewGitEnv } from '../dist/git-preview.js';
 import { replaceLaunchMcpConfig } from './driver-runtime.js';
 import {
   closeSync,
@@ -412,10 +413,13 @@ function hooksFile(guardCommand: string | undefined, accepted: { key: string; co
 
 // The project's version of a tracked file, from the index: a relift reads past its own earlier write.
 function trackedText(dir: string, rel: string) {
-  const shown = run('git', ['-C', dir, 'show', `:./${rel.split(path.sep).join('/')}`], {
+  const env = previewGitEnv();
+  const shown = run('git', previewGitArgs(['-C', dir, 'show', `:./${rel.split(path.sep).join('/')}`]), {
     encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
+    env,
+    stdio: ['ignore', 'pipe', env ? 'pipe' : 'ignore'],
   });
+  checkPreviewGit(shown.status, shown.stderr);
   return shown.status === 0 ? shown.stdout : null;
 }
 

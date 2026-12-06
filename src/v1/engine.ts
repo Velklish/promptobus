@@ -1,4 +1,12 @@
-import { rebuildMessageOrder, strictCommittedMessages, validOrderId, withMessageCommit } from './message-order.js';
+import { isDeepStrictEqual } from 'node:util';
+import { ownedReader } from '../fs/owned-reader.js';
+import {
+  readFencedMessages,
+  rebuildMessageOrder,
+  strictCommittedMessages,
+  validOrderId,
+  withMessageCommit,
+} from './message-order.js';
 // The engine: the door every protocol write goes through.
 // [reference/04-protocol.md#the-engine-the-door-every-protocol-write-goes-through](../../docs/reference/04-protocol.md#the-engine-the-door-every-protocol-write-goes-through)
 import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
@@ -242,6 +250,36 @@ export interface Engine {
   prune(task: string): PruneResult;
 }
 
+function requireAssignmentBoundaries(meta: TaskV1, task: string) {
+  for (const participant of meta.participants) {
+    const boundary = participant.metadata.assignmentAfterId;
+    if (boundary !== undefined && boundary !== null && !validOrderId(boundary))
+      fail('schema-invalid', 'Canonical assignment boundary requires explicit repair', { task });
+  }
+}
+
+export function previewTaskFacts(home: string, task: string, cli: string) {
+  const reader = ownedReader(home, { bounded: false });
+  const read = () => readTask(reader.root, task, cli, NO_FAULT, reader.text);
+  const meta = read();
+  requireAssignmentBoundaries(meta, task);
+  const messages = readFencedMessages(reader.root, task, reader);
+  if (!messages) fail('schema-invalid', 'message order is busy or changed during preview; retry', { task });
+  if (!isDeepStrictEqual(meta, read())) fail('schema-invalid', 'task journal changed during preview; retry', { task });
+  return { task: meta, messages };
+}
+
+function readTaskFacts(home: string, task: string, cli: string | null, faults = NO_FAULT) {
+  const meta = readTask(home, task, cli, faults);
+  requireAssignmentBoundaries(meta, task);
+  try {
+    return { task: meta, messages: strictCommittedMessages(home, task) };
+  } catch (error) {
+    if (/unresolved task intent/.test((error as Error).message)) throw error;
+    return fail('schema-invalid', 'Canonical committed evidence requires explicit repair before facts', { task });
+  }
+}
+
 /**
  * Open the engine. Without a routing policy — a refusal HERE, not on the
  * first send: a bus whose rule will appear later lets everything through
@@ -456,24 +494,7 @@ export function openEngine({
       const recovery = engine.recover(task);
       if (recovery.broken.length || recovery.failed.length || recovery.linkFailures.length)
         fail('schema-invalid', 'Canonical committed evidence requires explicit repair before facts', { task });
-      return withTaskLock(home, task, () =>
-        withMessageCommit(home, () => {
-          const meta = readTask(home, task, cli, faults);
-          for (const participant of meta.participants) {
-            const boundary = participant.metadata.assignmentAfterId;
-            if (boundary !== undefined && boundary !== null && !validOrderId(boundary))
-              fail('schema-invalid', 'Canonical assignment boundary requires explicit repair', { task });
-          }
-          try {
-            return { task: meta, messages: strictCommittedMessages(home, task) };
-          } catch (error) {
-            if (/unresolved task intent/.test((error as Error).message)) throw error;
-            return fail('schema-invalid', 'Canonical committed evidence requires explicit repair before facts', {
-              task,
-            });
-          }
-        }),
-      );
+      return withTaskLock(home, task, () => withMessageCommit(home, () => readTaskFacts(home, task, cli, faults)));
     },
     closeTask: (task, patch = {}) => closeTask(home, task, now, patch.adapter, cli),
     patchTask: (task, patch) =>

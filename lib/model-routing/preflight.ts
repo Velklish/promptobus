@@ -285,12 +285,13 @@ export async function preflight({
   host,
   harnesses,
   adapterFor,
-  refresh = false,
+  refresh: refreshRequested = false,
   dryRun = false,
   recheckTimedExhaustion = false,
   budgetMs = PREFLIGHT_BUDGET_MS,
   rated = () => false,
 }: PreflightRequest) {
+  const refresh = refreshRequested && !dryRun;
   const names = [...new Set(harnesses)];
   const stored = readSnapshot(host);
   // Asked only when the cache came back empty, so an ordinary run reads the file once. An
@@ -298,12 +299,10 @@ export async function preflight({
   const discardedVersion = stored ? null : staleVersionAt(host);
   const held = heldOf(stored, {
     refresh,
-    recheckTimedExhaustion: recheckTimedExhaustion && (!dryRun || refresh),
+    recheckTimedExhaustion: recheckTimedExhaustion && !dryRun,
   });
   const wanted = names.filter((name) => !held[name]);
-  // A dry run without --refresh is the one path that asks nothing: it reads the
-  // cache and stops there.
-  const probeNames = dryRun && !refresh ? [] : wanted;
+  const probeNames = dryRun ? [] : wanted;
   // The deadline covers both halves of the ask — resolving binaries and running adapters:
   // both are what a person waits through, and the resolve is the half nothing else bounds.
   const deadline = Date.now() + budgetMs;

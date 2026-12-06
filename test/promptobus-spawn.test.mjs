@@ -299,6 +299,34 @@ process.exit(${bgStatus});`,
 
 const HOME = store.promptobusHome(WS, hostOf(WS));
 const TASK = 'sobytie-t20260827-120000';
+
+const { planningJournal, planningTreeHash } = await import('./planning-journal.mjs');
+const coldHost = Object.create(hostOf(WS));
+const coldHome = path.join(SB, 'cold-spawn-journal');
+coldHost.promptobusHome = () => coldHome;
+const coldTask = 'cold-spawn-t20261001-000001';
+const coldEngine = planningJournal(coldHome, coldTask);
+const pendingContext = {
+  status: 'preparation-required',
+  requirements: [{ source: 'project checkout declaration', ref: 'example-module#stable' }],
+};
+coldHost.planParticipantContext = () => pendingContext;
+coldHost.selectParticipantContext = () => {
+  throw new Error('an unresolved preview must not select files in the missing snapshot');
+};
+const coldHash = planningTreeHash(coldHome);
+const coldPlan = await planSpawn(coldHost, {
+  repo: 'orders-api',
+  brief: BRIEF,
+  task: coldTask,
+  contextPurpose: 'technical',
+});
+check(
+  'library spawn returns typed preparation from a fresh interrupted journal without healing it',
+  JSON.stringify(coldPlan) === JSON.stringify(pendingContext) &&
+    coldEngine.readTask(coldTask).participants.length === 1 &&
+    planningTreeHash(coldHome) === coldHash,
+);
 // We create the task ourselves: a new one's id is assembled from the current
 // second, and the session name computed before spawn for the stubbed `claude`
 // would diverge from the one computed inside.
@@ -308,6 +336,30 @@ store.createTask(HOME, {
   slug: 'sobytie',
   stamp: 't20260827-120000',
 });
+
+const cacheOnlyHost = Object.create(hostOf(WS));
+cacheOnlyHost.promptobusHome = () => coldHome;
+const cacheFile = path.join(SB, 'empty-planner-cache.json');
+cacheOnlyHost.routingPaths = () => ({ cacheFile, overlays: [] });
+let previewsWithProbes = 0;
+const cacheOnlyPlan = await planSpawn(cacheOnlyHost, {
+  repo: 'orders-api',
+  brief: BRIEF,
+  task: coldTask,
+  strategy: 'balanced',
+  refresh: true,
+  adapterFor: () => {
+    previewsWithProbes++;
+    return null;
+  },
+});
+check(
+  'library routing reads the cache without probing even when refresh is requested',
+  cacheOnlyPlan.routing?.strategy === 'balanced' &&
+    !existsSync(cacheFile) &&
+    previewsWithProbes === 0 &&
+    planningTreeHash(coldHome) === coldHash,
+);
 
 const opts = { repo: 'orders-api', brief: BRIEF, task: TASK, effort: 'high' };
 const plan = await planSpawn(WS, opts);

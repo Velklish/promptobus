@@ -35,6 +35,7 @@ The table below is pinned to the current `PromptobusHost` declaration in `src/ho
 | `pluginSkillsRel` | `pluginSkillsRel(): string` | Never absent; it is the workspace-relative plugin-skills path. |
 | `declaredTools` | `declaredTools(): string[]` | Never `null`; an empty array means the workspace declares no harnesses. |
 | `collectRules` | `collectRules(repoDir: string): string[]` | Never `null`; an empty array means no rule files were found for the repository. |
+| `planParticipantContext` | `planParticipantContext?(input: HostParticipantContextRequest): HostParticipantContextPlan` | Optional read-only launch preview for context that may require preparation. |
 | `selectParticipantContext` | `selectParticipantContext?(input: HostParticipantContextRequest): HostParticipantContextSelection` | Optional task/role selection of exact rules, skill roots and resource files, with reasons and declared required dependencies. Absent preserves unselected collection but refuses an explicit context declaration; selected delivery requires a task id and purpose. |
 | `moduleNote` | `moduleNote(repoDir: string): HostModuleNote` | Never absent; the note is `info` or `warn` even when the repository has no module-specific guidance. |
 | `resolveRepoModule` | `resolveRepoModule(repoDir: string): HostRepoModule \| null` | `null` means no repository module metadata applies. |
@@ -1252,6 +1253,14 @@ with the shipped instructions; they do not establish a live BB queue defect or
 historical call overlap.
 
 ## Explicit participant context
+
+A Host can implement `planParticipantContext` to inspect requirements without materializing snapshots. It receives the same request shape as `selectParticipantContext`, with the physical checkout, role and task. Return one of these results.
+
+- `{ status: 'ready' }` continues through exact context selection and validation.
+- `{ status: 'preparation-required', requirements: [{ source, ref }] }` ends the preview. Provide at least one entry with a nonempty, single-line source and requested ref. Use identifiers safe to print in CLI output.
+
+Library launch previews return the second result directly. The CLI prints each requirement and exits successfully. The hook runs only for previews of a new selection. A recorded or confirmed selection uses exact validation. Real launches use `selectParticipantContext` and validate the resolved files. Errors raised by the Host and missing files in a ready selection remain errors.
+
 
 `promptobus/participant-context` exports `normalizeContextDeclaration(value)`,
 `selectParticipantContext(host, { root, role, task, preparedSelection? })` and

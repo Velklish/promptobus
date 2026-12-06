@@ -162,9 +162,10 @@ export function blockedParticipants(
  * exactly one participant — a snapshot is built from a list, this question needs none. */
 export function participantSession(
   participant: ParticipantV1 | null | undefined,
-  sessions: SessionSnapshot = snapshotOf([participant!]),
+  sessions?: SessionSnapshot,
+  preview = false,
 ) {
-  return liveParticipant(participant, sessions);
+  return liveParticipant(participant, sessions === undefined ? snapshotOf([participant!], preview) : sessions);
 }
 
 /** Whether this participant's harness reports the session dead. Unknown is not death. */

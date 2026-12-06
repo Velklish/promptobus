@@ -1,3 +1,5 @@
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import {
@@ -13,25 +15,23 @@ import {
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { check } from './check.mjs';
-import { makeSandbox, writeHostConfig } from './sandbox.mjs';
+import { recoveryCount } from './planning-recover-counter.mjs';
 import { capture, expectFail } from './console.mjs';
-import { hostOf } from '../lib/host.js';
-import { planLead, lead } from '../lib/lead.js';
-import {
-  bus,
-  claimWarden,
-  clearWarden,
-  participantRecord,
-  taskExists,
-  taskFile,
-  upsertParticipant,
-} from '../lib/store.js';
-import { wardenLine } from '../lib/status.js';
-import { runPromptobus, helpText } from '../lib/cli.js';
-import { dropSession, readSession, writeSession, threadStartConfig, recoveryPrompt } from '../lib/codex-session.js';
-import { codexDriver, participantCodexHome } from '../lib/driver-codex.js';
-import { reviewerFiles } from '../lib/reviewer-files.js';
-import { requireProcess } from '../lib/service-state.js';
+
+const { makeSandbox, writeHostConfig } = await import('./sandbox.mjs');
+const { planningJournal, planningTreeHash } = await import('./planning-journal.mjs');
+const { hostOf } = await import('../lib/host.js');
+const { planLead, lead } = await import('../lib/lead.js');
+const { bus, claimWarden, clearWarden, participantRecord, taskExists, taskFile, upsertParticipant } =
+  await import('../lib/store.js');
+const { wardenLine } = await import('../lib/status.js');
+const { runPromptobus, helpText } = await import('../lib/cli.js');
+const { dropSession, readSession, writeSession, threadStartConfig, recoveryPrompt } =
+  await import('../lib/codex-session.js');
+const { codexDriver, participantCodexHome } = await import('../lib/driver-codex.js');
+const { reviewerFiles } = await import('../lib/reviewer-files.js');
+const { requireProcess } = await import('../lib/service-state.js');
+const { prepareNativeContext } = await import('../lib/native-participant-context.js');
 
 const root = makeSandbox('promptobus-lead-');
 writeHostConfig(root, { tools: ['codex'] });
@@ -154,6 +154,135 @@ check(
     /dry-run: nothing written/.test(cliOutput) &&
     !taskExists(host.promptobusHome(), opts.task),
 );
+const newLeadArgs = ['lead', '--permission-mode', 'full-access', '--brief', brief, '--task', opts.task];
+for (const pending of [false, true]) {
+  const state = pending ? 'interrupted' : 'clean';
+  const launchHost = Object.create(host);
+  const home = path.join(root, `${state}-new-lead`);
+  launchHost.promptobusHome = () => home;
+  const journal = 'planning-journal-t20261001-000004';
+  const journalEngine = planningJournal(home, journal, { pending });
+  const before = planningTreeHash(root);
+  const api = await planLead(launchHost, opts);
+  check(
+    `first lead API recover() calls on the ${state} journal: 0`,
+    api.task === opts.task && recoveryCount(home) === 0 && planningTreeHash(root) === before,
+    `recover() calls: ${recoveryCount(home)}`,
+  );
+  let code;
+  const out = await capture(async () => {
+    code = await runPromptobus([...newLeadArgs, '--dry-run'], { host: launchHost, cwd: root, env: {} });
+  });
+  check(
+    `first lead CLI recover() calls on the ${state} journal: 0`,
+    code === 0 &&
+      /dry-run: nothing written/.test(out) &&
+      recoveryCount(home) === 0 &&
+      planningTreeHash(root) === before &&
+      journalEngine.readTask(journal).participants.length === 1,
+    `recover() calls: ${recoveryCount(home)}; CLI exit ${code}`,
+  );
+  if (pending) {
+    launchHost.resolveToolBin = () => ({ ok: false, reason: 'fixture stops first lead after recovery' });
+    const real = await expectFail(() => runPromptobus(newLeadArgs, { host: launchHost, cwd: root, env: {} }));
+    check(
+      'first lead runtime invokes recover() and completes the interrupted task-link',
+      real.failed &&
+        /fixture stops first lead after recovery/.test(real.out) &&
+        recoveryCount(home) === 1 &&
+        journalEngine.readTask(journal).participants.length === 2,
+      `recover() calls: ${recoveryCount(home)}; ${real.out}`,
+    );
+  }
+}
+const coldHost = Object.create(host);
+coldHost.promptobusHome = () => path.join(root, 'cold-journal');
+const coldResource = path.join(root, 'snapshots', 'required.md');
+const pendingContext = {
+  status: 'preparation-required',
+  requirements: [{ source: 'workspace resource inventory', ref: 'example-module#stable' }],
+};
+let planCalls = 0;
+let selectCalls = 0;
+coldHost.planParticipantContext = ({ repoDir, role, task }) => {
+  assert.equal(repoDir, realpathSync(root));
+  assert.equal(role, 'orchestrator');
+  assert.equal(task.id, opts.task);
+  planCalls++;
+  return pendingContext;
+};
+coldHost.selectParticipantContext = () => {
+  selectCalls++;
+  return { rules: [], skills: [], resources: [{ path: coldResource, reason: 'Required reference' }] };
+};
+coldHost.resolveToolBin = () => assert.fail('context planning resolved a launch executable');
+const coldOpts = { ...opts, contextPurpose: 'technical' };
+const coldBefore = planningTreeHash(root);
+assert.deepEqual(await planLead(coldHost, coldOpts), pendingContext);
+check(
+  'cold context preview leaves the journal, snapshot cache and workspace untouched',
+  planCalls === 1 && selectCalls === 0 && planningTreeHash(root) === coldBefore,
+);
+let coldExit;
+const coldOutput = await capture(async () => {
+  coldExit = await runPromptobus(
+    [
+      'lead',
+      '--task',
+      opts.task,
+      '--brief',
+      brief,
+      '--permission-mode',
+      'full-access',
+      '--context-purpose',
+      'technical',
+      '--dry-run',
+    ],
+    { host: coldHost, cwd: root, env: {} },
+  );
+});
+check(
+  'cold context CLI prints the source and unresolved ref and returns success',
+  coldExit === 0 &&
+    /workspace resource inventory · unresolved ref: example-module#stable/.test(coldOutput) &&
+    planCalls === 2 &&
+    selectCalls === 0 &&
+    planningTreeHash(root) === coldBefore,
+  coldOutput,
+);
+await assert.rejects(lead(coldHost, { ...coldOpts, dryRun: false }), /Selected Host resource .* unavailable: ENOENT/);
+check(
+  'real lead uses the exact selector and preserves the missing resource error',
+  planCalls === 2 && selectCalls === 1 && planningTreeHash(root) === coldBefore,
+);
+coldHost.planParticipantContext = () => ({ status: 'ready' });
+await assert.rejects(planLead(coldHost, coldOpts), /Selected Host resource .* unavailable: ENOENT/);
+check('a missing confirmed resource stays an error during a preview', selectCalls === 2);
+mkdirSync(path.dirname(coldResource));
+writeFileSync(coldResource, 'Cached fixture bytes');
+const cachedBefore = planningTreeHash(root);
+const cachedPlan = await planLead(coldHost, coldOpts);
+check(
+  'after cache materialization a ready preview uses the existing exact context path',
+  cachedPlan.selectedContext.resources[0].path === realpathSync(coldResource) &&
+    cachedPlan.prompt.includes('Cached fixture bytes') &&
+    planningTreeHash(root) === cachedBefore &&
+    selectCalls === 3,
+);
+rmSync(coldResource);
+coldHost.planParticipantContext = () => pendingContext;
+assert.throws(
+  () =>
+    prepareNativeContext(coldHost, {
+      root: realpathSync(root),
+      role: 'orchestrator',
+      taskId: opts.task,
+      options: coldOpts,
+      participant: { metadata: { participantContext: cachedPlan.selectedContext } },
+    }),
+  /Selected Host resource .* unavailable: ENOENT/,
+);
+check('a previously confirmed selection cannot become an unprepared preview result', selectCalls === 4);
 check(
   'CLI help exposes the managed root and both explicit reporter harness choices',
   /lead --brief/.test(helpText(host)) &&
@@ -259,6 +388,49 @@ const retained = {
 };
 writeSession(retained);
 const resumeOpts = { task: opts.task, resume: true, dryRun: true };
+const processCalls = new Map(
+  ['spawn', 'spawnSync', 'exec', 'execFile', 'execFileSync', 'execSync', 'fork'].map((name) => [
+    name,
+    childProcess[name],
+  ]),
+);
+const previewProcesses = [];
+let previewFailure;
+let previewWithDeferredCheck;
+let previewCli;
+const previewBefore = planningTreeHash(root);
+for (const [name, call] of processCalls) {
+  childProcess[name] = (command, ...args) => {
+    previewProcesses.push(command);
+    if (name === 'spawnSync' && command === '/bin/ps')
+      return { status: null, error: Object.assign(new Error('fixture denies ps'), { code: 'EPERM' }) };
+    return call(command, ...args);
+  };
+}
+syncBuiltinESMExports();
+try {
+  previewWithDeferredCheck = await planLead(host, resumeOpts);
+  previewCli = await capture(async () => {
+    assert.equal(
+      await runPromptobus(['lead', '--resume', '--task', opts.task, '--dry-run'], { host, cwd: root, env: {} }),
+      0,
+    );
+  });
+} catch (error) {
+  previewFailure = error.message;
+} finally {
+  for (const [name, call] of processCalls) childProcess[name] = call;
+  syncBuiltinESMExports();
+}
+check(
+  'retained lead CLI and library previews start zero processes and defer process proof',
+  previewProcesses.length === 0 &&
+    !previewFailure &&
+    previewWithDeferredCheck?.resume?.processCheck === 'deferred' &&
+    previewCli?.includes('will verify that the previous launcher, holder and app-server have stopped') &&
+    planningTreeHash(root) === previewBefore,
+  JSON.stringify({ previewProcesses, previewFailure, processCheck: previewWithDeferredCheck?.resume?.processCheck }),
+);
 const resumed = await planLead(host, resumeOpts);
 check(
   'resume uses the same managed owner thread and its retained private home',
@@ -283,9 +455,60 @@ check(
     resumeBefore === readFileSync(taskFile(host.promptobusHome(), opts.task), 'utf8') &&
     readSession(retained.ref).threadId === retained.threadId,
 );
-const resumeRefusal = async () => {
+for (const pending of [true, false]) {
+  const resumeHost = Object.create(host);
+  const resumeHome = path.join(root, pending ? 'interrupted-resume' : 'clean-resume');
+  resumeHost.promptobusHome = () => resumeHome;
+  const engine = planningJournal(resumeHome, opts.task, { pending, owner: existing.participants[0] });
+  writeSession({ ...retained, home: resumeHome });
+  const before = planningTreeHash(root);
+  const result = await planLead(resumeHost, resumeOpts);
+  const state = pending ? 'interrupted' : 'clean';
+  check(
+    `lead resume API recover() calls on the ${state} journal: 0`,
+    result.launch.resumeThreadId === retained.threadId &&
+      recoveryCount(resumeHome) === 0 &&
+      planningTreeHash(root) === before,
+    `recover() calls: ${recoveryCount(resumeHome)}`,
+  );
+  let code;
+  const cli = await capture(async () => {
+    code = await runPromptobus(['lead', '--resume', '--task', opts.task, '--dry-run'], {
+      host: resumeHost,
+      cwd: root,
+      env: {},
+    });
+  });
+  check(
+    `lead resume CLI recover() calls on the ${state} journal: 0`,
+    result.launch.resumeThreadId === retained.threadId &&
+      code === 0 &&
+      !/bus recovery/.test(cli) &&
+      recoveryCount(resumeHome) === 0 &&
+      before === planningTreeHash(root) &&
+      engine.readTask(opts.task).participants.length === 1,
+    `recover() calls: ${recoveryCount(resumeHome)}; ${cli}`,
+  );
+  if (pending) {
+    resumeHost.resolveToolBin = () => ({ ok: false, reason: 'fixture stops lead resume after recovery' });
+    const real = await expectFail(() =>
+      runPromptobus(['lead', '--resume', '--task', opts.task], { host: resumeHost, cwd: root, env: {} }),
+    );
+    check(
+      'lead resume runtime invokes recover() and completes the interrupted task-link',
+      real.failed &&
+        /fixture stops lead resume after recovery/.test(real.out) &&
+        recoveryCount(resumeHome) === 1 &&
+        engine.readTask(opts.task).participants.length === 2,
+      `recover() calls: ${recoveryCount(resumeHome)}; ${real.out}`,
+    );
+  }
+}
+writeSession(retained);
+const resumeRefusal = async (runtime = false) => {
   try {
-    await planLead(host, resumeOpts);
+    if (runtime) await lead(host, { ...resumeOpts, dryRun: false });
+    else await planLead(host, resumeOpts);
     return '';
   } catch (error) {
     return error.message;
@@ -293,8 +516,8 @@ const resumeRefusal = async () => {
 };
 writeSession({ ...retained, holderPid: process.pid, holderProcess: requireProcess() });
 check(
-  'resume refuses an active holder instead of starting another owner',
-  /Managed Codex resume has incomplete or live native process proof/.test(await resumeRefusal()),
+  'runtime resume refuses an active holder instead of starting another owner',
+  /Managed Codex resume has incomplete or live native process proof/.test(await resumeRefusal(true)),
 );
 writeSession({ ...retained, threadId: 'another-thread' });
 check(
@@ -324,8 +547,8 @@ upsertParticipant(host.promptobusHome(), opts.task, {
   },
 });
 check(
-  'resume refuses a concurrent launcher while the holder is not ready',
-  /live Codex launcher/.test(await resumeRefusal()),
+  'runtime resume refuses a concurrent launcher while the holder is not ready',
+  /live Codex launcher/.test(await resumeRefusal(true)),
 );
 upsertParticipant(host.promptobusHome(), opts.task, originalOwner);
 engine.closeTask(opts.task);

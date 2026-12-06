@@ -1,8 +1,8 @@
 import './home.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -11,6 +11,12 @@ import { boundSessionOf, createMcpServer, openEngine } from '../dist/index.js';
 import { persistReviewerSession } from '../lib/native-lifecycle.js';
 import { bindBeforeLaunch, revokeFailedPointerLaunch } from '../lib/driver-common.js';
 import * as store from '../lib/store.js';
+
+import { createStandaloneHost } from '../dist/host-index.js';
+import { planReview } from '../lib/review.js';
+import { runPromptobus } from '../lib/cli.js';
+import { capture, expectFail } from './console.mjs';
+import { interruptPlanningLink, planningTreeHash } from './planning-journal.mjs';
 
 const hash = (text) => createHash('sha256').update(text).digest('hex');
 const subject = { head: '1'.repeat(40), base: '2'.repeat(40), diffSha256: '3'.repeat(64) };
@@ -516,6 +522,49 @@ test('two preterminal checkpoints recover complete original reports and detect d
     code: 'artifact-integrity',
   });
 });
+for (const entry of ['CLI', 'library']) {
+  test(`${entry} completed reviewer preview reads checkpoints without recovering the store`, async (t) => {
+    const f = fixture(t, {
+      harness: 'opencode',
+      sessionRef: 'completed-reviewer',
+      openCodeReviewStop: { launchId: 'lift-1', sessionId: 'session-r1' },
+    });
+    const checkpoint = f.send();
+    const repo = path.join(f.home, 'orders');
+    mkdirSync(repo);
+    const git = (...args) => execFileSync('git', args, { cwd: repo, stdio: 'pipe' });
+    git('init', '-b', 'main');
+    const tracked = path.join(repo, 'tracked');
+    writeFileSync(tracked, 'before\n');
+    git('add', 'tracked');
+    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'fixture');
+    writeFileSync(tracked, 'after\n');
+    const host = createStandaloneHost({ cwd: f.home, home: f.home, config: { tools: ['opencode'] } });
+    host.resolveToolBin = () => ({ ok: false, reason: 'fixture refuses real launch before starting a process' });
+    interruptPlanningLink(f.home, f.task);
+    const before = planningTreeHash(f.home);
+    const args = ['review', repo, '--task', f.task, '--base', 'HEAD', '--harness', 'opencode'];
+    const run = (argv) => runPromptobus(argv, { host, cwd: f.home, env: {} });
+    if (entry === 'CLI') {
+      const out = await capture(async () => assert.equal(await run([...args, '--dry-run']), 0));
+      assert.match(out, /checkpoints/i);
+    } else {
+      const plan = planReview(host, { target: repo, task: f.task, base: 'HEAD', harness: 'opencode' });
+      assert.deepEqual(
+        plan.checkpointRefs.map((entry) => entry.artifactId),
+        [checkpoint.artifact.id],
+      );
+    }
+    assert.equal(planningTreeHash(f.home), before, 'preview recovered a pending journal link');
+    assert.equal(f.engine().readTask(f.task).participants.length, 2);
+
+    const real = await expectFail(() => run(args));
+    assert.equal(real.failed, true);
+    assert.match(real.out, /fixture refuses real launch/);
+    assert.equal(f.engine().readTask(f.task).participants.length, 3, 'real launch still recovers pending links');
+  });
+}
+
 test('a well-formed but different head, base or diff digest refuses the checkpoint', async (t) => {
   const f = fixture(t),
     before = files(f.home);

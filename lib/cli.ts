@@ -65,20 +65,7 @@ export const COMMANDS = Object.freeze([
 ]);
 // `send` and `ask` are not store commands on purpose: each resolves its own home and primes the store
 // after the resolve, so priming the host's here would open a second one for nothing.
-const STORE_COMMANDS = new Set([
-  'spawn',
-  'step',
-  'review',
-  'report',
-  'status',
-  'digest',
-  'done',
-  'abandon',
-  'stop',
-  'sweep',
-  'dismiss',
-  'history',
-]);
+const STORE_COMMANDS = new Set(['status', 'digest', 'done', 'abandon', 'stop', 'sweep', 'dismiss', 'history']);
 
 export function helpText(host: Pick<PromptobusHost, 'commandName'>) {
   const cmd = host.commandName;
@@ -637,6 +624,7 @@ export async function runPromptobus(
           },
           positionals: 1,
         });
+        if (!values['dry-run']) bus(host.promptobusHome(), { cli: host.version });
         await (
           await import('./review.js')
         ).review(host, {
@@ -676,6 +664,7 @@ export async function runPromptobus(
           },
           positionals: 2,
         });
+        if (!values['dry-run']) bus(host.promptobusHome(), { cli: host.version });
         await (
           await import('./review.js')
         ).step(host, {
@@ -837,6 +826,7 @@ export async function runPromptobus(
             'dry-run': { type: 'boolean' },
           },
         });
+        if (!values['dry-run']) bus(host.promptobusHome(), { cli: host.version });
         if (values.question !== undefined) {
           const incompatible = Object.keys(values).filter((key) => !['task', 'question'].includes(key));
           if (incompatible.length)
@@ -936,6 +926,7 @@ export async function runPromptobus(
             teamlead: { type: 'boolean' },
           },
         });
+        if (!values['dry-run']) bus(host.promptobusHome(), { cli: host.version });
         await (
           await import('./spawn.js')
         ).spawn(host, {

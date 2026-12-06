@@ -1057,6 +1057,7 @@ check(
 // The scheduler checks the reviewer's liveness via `claude agents --json` — the binary
 // is replaced with a PATH fake: the test doesn't need a live claude, but it does need to
 // set the session's state.
+const { readBgSessions, resetBgSessionsCache } = await import('../lib/liftoff.js');
 const BIN = path.join(SB, 'bin');
 mkdirSync(BIN, { recursive: true });
 const PATH0 = process.env.PATH;
@@ -1111,8 +1112,13 @@ ${body}`,
   );
   rmSync(BG_RAISED, { force: true });
   process.env.PATH = `${BIN}${path.delimiter}${PATH0}`;
+  resetBgSessionsCache();
 };
-const claudeSays = (out) => claudeStub(`process.stdout.write(${JSON.stringify(out)});`);
+const claudeSays = (out) => {
+  claudeStub(`process.stdout.write(${JSON.stringify(out)});`);
+  // Explicit fixture observation before the preview. The planner uses the cached list.
+  if (out.startsWith('[')) readBgSessions({ fresh: true });
+};
 const claudeFails = () => claudeStub('process.exit(1);', false);
 const bgArgv = () => (existsSync(BG_ARGV) ? readFileSync(BG_ARGV, 'utf8') : '');
 

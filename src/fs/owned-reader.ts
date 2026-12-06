@@ -10,7 +10,7 @@ const sameInode = (a: { dev: number; ino: number }, b: { dev: number; ino: numbe
 
 export class OwnedReadChanged extends Error {}
 
-export function ownedReader(configured: string) {
+export function ownedReader(configured: string, { bounded = true } = {}) {
   const uid = process.getuid?.();
   if (uid === undefined || !constants.O_NOFOLLOW)
     throw new Error('cannot verify store file ownership on this platform');
@@ -19,7 +19,7 @@ export function ownedReader(configured: string) {
   if (!base.isDirectory() || !owned(base)) throw new Error('store root is not an owned directory');
   const root = realpathSync(configured);
   if (!sameInode(base, lstatSync(root))) throw new Error('store root changed during resolution');
-  let bytesLeft = READ_BUDGET;
+  let bytesLeft = bounded ? READ_BUDGET : Infinity;
   const refuse = (file: string): never => {
     throw new Error(`store entry crosses the owned regular-file boundary: ${path.relative(root, file)}`);
   };
@@ -35,7 +35,7 @@ export function ownedReader(configured: string) {
       if (!stat.isDirectory() || !owned(stat)) refuse(current);
     }
   };
-  const text = (file: string, max = DEFAULT_BYTES): string | null => {
+  const text = (file: string, max = bounded ? DEFAULT_BYTES : Infinity): string | null => {
     let fd: number | undefined;
     try {
       if (path.resolve(file) !== file) refuse(file);
@@ -77,7 +77,7 @@ export function ownedReader(configured: string) {
     try {
       const out: string[] = [];
       for (let entry = handle.readSync(); entry; entry = handle.readSync()) {
-        if (out.length >= MAX_ENTRIES)
+        if (bounded && out.length >= MAX_ENTRIES)
           throw new Error(`store directory exceeds ${MAX_ENTRIES} entries: ${path.relative(root, dir)}`);
         out.push(entry.name);
       }
@@ -102,7 +102,7 @@ export function ownedReader(configured: string) {
     names,
     hasDirectory,
     resetBudget() {
-      bytesLeft = READ_BUDGET;
+      bytesLeft = bounded ? READ_BUDGET : Infinity;
     },
   };
 }

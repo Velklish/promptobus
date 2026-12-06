@@ -303,10 +303,19 @@ export function standInAdapter(driver: Pick<LibDriver, 'id'>) {
   };
 }
 
-/** Snapshot of participant sessions — input to the state machine. Taken once per heartbeat:
- * a driver reply is an external harness poll, and the loop runs once a second. */
-export function snapshotOf(participants: ParticipantV1[] | null | undefined) {
-  return snapshotSessions(participants, coreRegistry(REGISTRY));
+const previewRegistry = {
+  ...coreRegistry(REGISTRY),
+  drivers: Object.fromEntries(
+    Object.entries(REGISTRY.drivers).map(([id, driver]) => [
+      id,
+      { ...coreDriver(driver), inspect: driver.inspectPreview },
+    ]),
+  ),
+};
+
+/** Snapshot of participant sessions. Preview observations use local proof only. */
+export function snapshotOf(participants: ParticipantV1[] | null | undefined, preview = false) {
+  return snapshotSessions(participants, preview ? previewRegistry : coreRegistry(REGISTRY));
 }
 
 /** Driver of a participant record, by the harness that record declared. A former-CLI record

@@ -1423,15 +1423,18 @@ test('an unknown probe with a new window keeps that reading over the old cache',
 
 test('a dry run writes nothing — in either mode', async () => {
   const cold = sandboxHost();
-  await preflight({
+  const count = counter();
+  const snapshot = await preflight({
     host: cold,
     harnesses: ['a'],
-    adapterFor: adapterMap({ a: availableStub() }),
+    adapterFor: adapterMap({ a: availableStub(count) }),
     dryRun: true,
     refresh: true,
     budgetMs: 500,
   });
-  assert.equal(readSnapshot(cold), null, '--refresh --dry-run probes and still writes nothing');
+  assert.equal(count.probes, 0, 'refresh does not probe during a dry run');
+  assert.equal(snapshot.harnesses.a.reason, 'stale_cache');
+  assert.equal(readSnapshot(cold), null, 'the cold cache stays absent');
   assert.deepEqual(readdirSync(cold.dir), [], 'not even the directory is created');
 
   const warm = sandboxHost();
