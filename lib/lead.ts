@@ -47,6 +47,17 @@ import {
   nativeContextPrompt,
   prepareNativeContext,
 } from './native-participant-context.js';
+import {
+  authorizeStrictPreflight,
+  chooseStrictHarness,
+  prepareStrictLaunch,
+  resolveStrictContextTask,
+  resolveStrictHarnesses,
+  strictRoutingHost,
+  validateStrictExplicitHarness,
+} from './strict-launch.js';
+import type { StrictLaunchAdmission } from './strict-launch.js';
+import { driverByHarness } from './drivers.js';
 import { recordVersion, sameRecordVersion } from './service-state.js';
 import { managedCodexResumeDeath, readSession } from './codex-session.js';
 
@@ -91,6 +102,7 @@ export interface LeadPlan {
   prompt: string;
   mcpNote: ReturnType<typeof mcpNote>;
   routing: NonNullable<Awaited<ReturnType<typeof routeLift>>>['metadata'] | null;
+  strictLaunch?: StrictLaunchAdmission | null;
 }
 
 function resumeOwner(
@@ -145,7 +157,31 @@ async function planLeadImpl(host: PromptobusHost, opts: LeadOptions): Promise<Le
   }
   if (opts.task !== undefined) requireTaskId(opts.task);
   if (opts.resume && !opts.task) throw new GateError('lead --resume requires --task <existing-id>');
-  const driver = liftHarness(host, 'codex');
+  const root = canonicalPath(host.workspaceRoot());
+  const strictResolved = await resolveStrictHarnesses(host, {
+    cwd: root,
+    role: ORCHESTRATOR,
+    catalogRole: ORCHESTRATOR,
+    allowedHarnesses: ['codex'],
+  });
+  let driver: CodexDriver;
+  if (strictResolved) {
+    if (opts.harness) {
+      validateStrictExplicitHarness(strictResolved, opts.harness, {
+        role: ORCHESTRATOR,
+        catalogRole: ORCHESTRATOR,
+        allowedHarnesses: ['codex'],
+      });
+    }
+    if (!opts.resume && !strictResolved.eligible.length) {
+      await chooseStrictHarness(strictResolved, { role: ORCHESTRATOR });
+    }
+    driver = (
+      opts.resume ? driverByHarness('codex') : liftHarness(host, 'codex', strictResolved.harnesses)
+    ) as CodexDriver;
+  } else {
+    driver = liftHarness(host, 'codex');
+  }
   const commonEnv = { ...process.env, ...host.extraEnv() };
   const env = driver.sessionEnv(commonEnv);
   const resumed = opts.resume ? resumeOwner(host, opts.task!, driver, env, opts.dryRun) : null;
@@ -172,27 +208,65 @@ async function planLeadImpl(host: PromptobusHost, opts: LeadOptions): Promise<Le
   if (!resumed && taskExists(home, task)) {
     throw new GateError(`task ${task} already exists; lead opens a new root and cannot replace its mailbox owner`);
   }
-  const root = canonicalPath(host.workspaceRoot());
-  const selectedContext = prepareNativeContext(host, {
-    root,
-    role: ORCHESTRATOR,
-    taskId: task,
-    options: opts,
-    participant: resumed?.owner,
-  });
-  assertNativeContextDriver(selectedContext, driver);
-  const routed = await routeLift(host, {
-    role: WORKER,
-    harness: 'codex',
-    model: opts.model ?? resumed?.owner.metadata?.model,
-    effort: opts.effort ?? resumed?.owner.metadata?.effort,
-    strategy: opts.strategy,
-    allowPayg: opts.allowPayg,
-    refresh: opts.refresh,
-    dryRun: opts.dryRun,
-    address: ORCHESTRATOR,
-    adapterFor: opts.adapterFor,
-  });
+  let selectedContext: Selection;
+  let routed: Awaited<ReturnType<typeof routeLift>>;
+  let strictLaunch: StrictLaunchAdmission | null = null;
+  if (strictResolved) {
+    const routingHost = strictRoutingHost(host, strictResolved.eligible);
+    routed = await routeLift(routingHost, {
+      role: WORKER,
+      harness: 'codex',
+      model: opts.model ?? resumed?.owner.metadata?.model,
+      effort: opts.effort ?? resumed?.owner.metadata?.effort,
+      strategy: opts.strategy,
+      allowPayg: opts.allowPayg,
+      refresh: opts.refresh,
+      dryRun: opts.dryRun,
+      address: ORCHESTRATOR,
+      adapterFor: opts.adapterFor,
+    });
+    if (routed && routed.harness !== 'codex') {
+      throw new GateError(`Routing strategy selected "${routed.harness}", which is not supported for lead`);
+    }
+    const taskObj = resolveStrictContextTask(host, { taskId: task, options: opts, participant: resumed?.owner });
+    strictLaunch = await authorizeStrictPreflight(strictResolved, {
+      cwd: root,
+      driver,
+      role: ORCHESTRATOR,
+      task: taskObj,
+      mode: resumed ? 'resume' : 'new',
+      participant: resumed ? ORCHESTRATOR : undefined,
+    });
+    selectedContext = prepareNativeContext(host, {
+      root,
+      role: ORCHESTRATOR,
+      taskId: task,
+      options: opts,
+      participant: resumed?.owner,
+    });
+    assertNativeContextDriver(selectedContext, driver);
+  } else {
+    selectedContext = prepareNativeContext(host, {
+      root,
+      role: ORCHESTRATOR,
+      taskId: task,
+      options: opts,
+      participant: resumed?.owner,
+    });
+    assertNativeContextDriver(selectedContext, driver);
+    routed = await routeLift(host, {
+      role: WORKER,
+      harness: 'codex',
+      model: opts.model ?? resumed?.owner.metadata?.model,
+      effort: opts.effort ?? resumed?.owner.metadata?.effort,
+      strategy: opts.strategy,
+      allowPayg: opts.allowPayg,
+      refresh: opts.refresh,
+      dryRun: opts.dryRun,
+      address: ORCHESTRATOR,
+      adapterFor: opts.adapterFor,
+    });
+  }
   const model = opts.model ?? resumed?.owner.metadata?.model ?? routed?.model ?? driver.options.defaultModel;
   const effort = resolveEffort(opts.effort ?? resumed?.owner.metadata?.effort ?? routed?.effort, driver);
   const permissionMode = 'full-access';
@@ -259,6 +333,7 @@ async function planLeadImpl(host: PromptobusHost, opts: LeadOptions): Promise<Le
     prompt,
     mcpNote: mcpNote(mcp, 'orchestrator'),
     routing: routed?.metadata ?? null,
+    strictLaunch,
   };
 }
 
@@ -379,6 +454,7 @@ async function startLead(
   };
   let spawned;
   try {
+    await prepareStrictLaunch(plan.strictLaunch, plan.root);
     plan.env = (
       await finalizeManagedServiceLaunch(plan.host, {
         ...plan,

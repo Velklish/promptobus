@@ -78,7 +78,14 @@ import {
   ROUTING_FIELD,
   WRITES_MAIN_TREE,
 } from '../dist/index.js';
-import { driverOf, driverReservesLaunchId, REGISTRY, reviewMcpLaunchRefusal, roleHarnessRefusal } from './drivers.js';
+import {
+  driverOf,
+  driverReservesLaunchId,
+  liftDriver,
+  REGISTRY,
+  reviewMcpLaunchRefusal,
+  roleHarnessRefusal,
+} from './drivers.js';
 import { ensureWarden } from './warden.js';
 import { clearThroughputSidecar } from './model-routing/telemetry.js';
 import {
@@ -114,6 +121,16 @@ import {
   nativeContextPrompt,
   prepareNativeContext,
 } from './native-participant-context.js';
+import {
+  authorizeStrictPreflight,
+  chooseStrictHarness,
+  prepareStrictLaunch,
+  resolveStrictContextTask,
+  resolveStrictHarnesses,
+  strictRoutingHost,
+  validateStrictExplicitHarness,
+} from './strict-launch.js';
+import type { StrictLaunchAdmission, StrictLaunchContext } from './strict-launch.js';
 
 import type {
   DeclaredStep,
@@ -139,6 +156,7 @@ export interface ApproverOptions extends ReviewOptions {
   instructions?: GateInstructions | null;
   instructionsReuse?: boolean;
   preparedContext?: NativeSelection;
+  strictAdmission?: StrictLaunchContext | null;
 }
 interface ApproverPromptInput {
   taskId: string;
@@ -219,6 +237,7 @@ export interface ApproverPlan {
   worktreeDeps: WorktreeDepsState;
   rebuild(repoSkills?: RepoSkillsState, worktreeDeps?: WorktreeDepsState): { prompt: string; launch: LibLaunchPlan };
   host: PromptobusHost;
+  strictLaunch?: StrictLaunchAdmission | null;
 }
 
 function canonical(p: unknown) {
@@ -514,10 +533,19 @@ function planApproverImpl(
     contextPurpose,
     contextDeclaration,
     preparedContext,
+    strictAdmission = null,
   }: ApproverOptions = {},
 ): ApproverPlan {
+  if (host.strictLaunchPolicy && !strictAdmission) {
+    throw new GateError('Strict launch policy requires async approverLift() or step()');
+  }
+  const strictActive = strictAdmission && !strictAdmission.reuseLive ? strictAdmission : null;
   const ownerStep = pipelineOf(host)[0];
-  const lifter = liftHarness(host, harness);
+  const lifter = strictActive
+    ? strictActive.driver
+    : strictAdmission?.reuseLive
+      ? liftDriver(harness ?? null)
+      : liftHarness(host, harness);
   const root = realpathSync(host.workspaceRoot());
   const pre = validateApproverPreconditions(host, { target, task, harness, dryRun, stepName });
   const { home, taskMeta, repoDir, clone, slug, address, reviewAddr, participant: existing } = pre;
@@ -549,7 +577,10 @@ function planApproverImpl(
     participant,
     preparedSelection: preparedContext,
   });
-  assertNativeContextDriver(selectedContext, participant ? driverOf(participant) : lifter);
+  assertNativeContextDriver(
+    selectedContext,
+    strictActive ? strictActive.driver : participant ? driverOf(participant) : lifter,
+  );
   const resolvedTree = resolveWorktreeForResume({
     repoAbs: cloneRoot,
     participant,
@@ -586,7 +617,13 @@ function planApproverImpl(
       ? `${address} in task ${task} is already in the journal, started by harness ${participant.harness}: ` +
         '--strategy routes a lift, and this call would restart an approver whose harness is already fixed. The flag is ignored here.'
       : null;
-  const driver = participant ? driverOf(participant) : routed ? liftHarness(host, routed.harness) : lifter;
+  const driver = strictActive
+    ? strictActive.driver
+    : participant
+      ? driverOf(participant)
+      : routed
+        ? liftHarness(host, routed.harness)
+        : lifter;
   const harnessRefusal = roleHarnessRefusal(driver, APPROVER);
   if (harnessRefusal) throw new GateError(harnessRefusal);
   assertNativeContextDriver(selectedContext, driver);
@@ -754,6 +791,7 @@ function planApproverImpl(
     worktreeDeps: plannedDeps,
     rebuild: buildLaunch,
     host,
+    strictLaunch: strictActive,
   };
 }
 
@@ -807,14 +845,6 @@ export async function approverLift(
 async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Promise<ApproverPlan> {
   const pre = validateApproverPreconditions(host, opts);
   const participant = pre.participant;
-  const preparedContext = prepareNativeContext(host, {
-    root: pre.clone.abs,
-    role: APPROVER,
-    taskId: opts.task!,
-    options: opts,
-    participant,
-  });
-  assertNativeContextDriver(preparedContext, participant ? driverOf(participant) : liftHarness(host, opts.harness));
   const state = participant ? participantSession(participant, undefined, opts.dryRun) : null;
   const reuse =
     !!participant &&
@@ -827,25 +857,117 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
     reuse ? participant.metadata?.gateInstructions : null,
   );
   const wanted = effectiveStrategy(host, { strategy: opts?.strategy });
-  const routing = !wanted
-    ? null
-    : await (async () => {
-        if (participant && approverRepoMatches(participant, pre.repoDir)) return null;
-        return routingContext(host, {
-          role: opts.stepName ?? APPROVER,
-          strategy: wanted.strategy,
-          strategySource: wanted.source === 'flag' ? null : wanted.source,
-          harness: opts.harness,
-          model: opts.model,
-          effort: opts.effort,
-          allowPayg: opts.allowPayg,
-          refresh: opts.refresh,
+  let strictAdmission: StrictLaunchContext | null = null;
+  let routing: Awaited<ReturnType<typeof routingContext>> = null;
+  if (host.strictLaunchPolicy) {
+    if (reuse) {
+      strictAdmission = { reuseLive: true };
+    } else {
+      const strictCwd = canonical(pre.clone.abs);
+      const strictResolved = (await resolveStrictHarnesses(host, {
+        cwd: strictCwd,
+        role: APPROVER,
+        catalogRole: APPROVER,
+      }))!;
+      let chosenDriver: LibDriver;
+      if (participant) {
+        chosenDriver = driverOf(participant);
+        const roleRefusal = roleHarnessRefusal(chosenDriver, APPROVER);
+        if (roleRefusal) throw new GateError(roleRefusal);
+      } else {
+        if (opts.harness) {
+          validateStrictExplicitHarness(strictResolved, opts.harness, { role: APPROVER, catalogRole: APPROVER });
+        }
+        if (!strictResolved.eligible.length) {
+          await chooseStrictHarness(strictResolved, { role: APPROVER });
+        }
+        let unratedPicked: string | null = null;
+        if (wanted) {
+          routing = await routingContext(strictRoutingHost(host, strictResolved.harnesses), {
+            role: opts.stepName ?? APPROVER,
+            strategy: wanted.strategy,
+            strategySource: wanted.source === 'flag' ? null : wanted.source,
+            harness: opts.harness,
+            model: opts.model,
+            effort: opts.effort,
+            allowPayg: opts.allowPayg,
+            refresh: opts.refresh,
+            dryRun: opts.dryRun,
+            adapterFor: opts.adapterFor,
+            liftUnrated: true,
+            chooseHarness: opts.chooseHarness,
+            onUnratedHarness: (picked) => {
+              unratedPicked = picked;
+            },
+          });
+        }
+        const routed = decideLift(routing, { taskMeta: pre.taskMeta, address: pre.address });
+        const chosenHarness = await chooseStrictHarness(strictResolved, {
+          role: APPROVER,
+          explicitHarness: unratedPicked ?? opts.harness,
+          routedHarness: routed?.harness ?? null,
+          chooseHarness: opts.chooseHarness,
           dryRun: opts.dryRun,
-          adapterFor: opts.adapterFor,
-          liftUnrated: true,
         });
-      })();
-  const plan = planApproverImpl(host, { ...opts, routing, instructions, instructionsReuse: reuse, preparedContext });
+        chosenDriver = liftHarness(host, chosenHarness, strictResolved.harnesses);
+      }
+      const taskObj = resolveStrictContextTask(host, {
+        taskId: opts.task!,
+        options: opts,
+        participant,
+      });
+      strictAdmission = await authorizeStrictPreflight(strictResolved, {
+        cwd: strictCwd,
+        driver: chosenDriver,
+        role: APPROVER,
+        task: taskObj,
+        mode: participant ? 'resume' : 'new',
+        participant: participant ? pre.address : undefined,
+      });
+    }
+  } else {
+    routing = !wanted
+      ? null
+      : await (async () => {
+          if (participant && approverRepoMatches(participant, pre.repoDir)) return null;
+          return routingContext(host, {
+            role: opts.stepName ?? APPROVER,
+            strategy: wanted.strategy,
+            strategySource: wanted.source === 'flag' ? null : wanted.source,
+            harness: opts.harness,
+            model: opts.model,
+            effort: opts.effort,
+            allowPayg: opts.allowPayg,
+            refresh: opts.refresh,
+            dryRun: opts.dryRun,
+            adapterFor: opts.adapterFor,
+            liftUnrated: true,
+          });
+        })();
+  }
+  const preparedContext = prepareNativeContext(host, {
+    root: pre.clone.abs,
+    role: APPROVER,
+    taskId: opts.task!,
+    options: opts,
+    participant,
+  });
+  assertNativeContextDriver(
+    preparedContext,
+    strictAdmission && !strictAdmission.reuseLive
+      ? strictAdmission.driver
+      : participant
+        ? driverOf(participant)
+        : liftHarness(host, opts.harness),
+  );
+  const plan = planApproverImpl(host, {
+    ...opts,
+    routing,
+    instructions,
+    instructionsReuse: reuse,
+    preparedContext,
+    strictAdmission,
+  });
   if (plan.brief && plan.reuse) {
     warn(
       `--brief is not delivered to ${plan.address}: that approver is already on the bus, and the assignment is handed over at lift. A message to the address still reaches it.`,
@@ -1041,6 +1163,7 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
       const verified = verifyWorktreeGeneration(plan.cloneRoot, plan.worktreePath, worktreeGeneration);
       if (!verified.ok) return abortWorktree(`approver worktree verification failed: ${verified.reason}`);
     }
+    await prepareStrictLaunch(plan.strictLaunch, canonical(plan.worktreePath));
     if (!plan.reuse) clearThroughputSidecar(plan.home, plan.taskId, plan.address);
     ({ record } = reserved ?? reserve());
     if (nativeLift && (baseSha || worktreeGeneration)) {

@@ -39,7 +39,7 @@ import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { check } from './check.mjs';
 import { ownedServiceFixture, resetCliCaches, stubCommand, writeHostConfig } from './sandbox.mjs';
-import { capture, quiet } from './console.mjs';
+import { capture, expectFail, quiet } from './console.mjs';
 import { scriptedHttpHelperBinary } from './participant-http.mjs';
 import {
   ATTACHMENT_CONTRACT,
@@ -3694,6 +3694,410 @@ check(
     error: ownerAcceptanceError,
   }),
 );
+
+// --- strict launch policy preflight & admission ordering ---------------------
+{
+  const { STRICT_LAUNCH_POLICY_VERSION } = await import(path.join(here, '..', 'dist', 'host-index.js'));
+  const { runPromptobus } = await import(path.join(here, '..', 'lib', 'cli.js'));
+  check('promptobus/host exports STRICT_LAUNCH_POLICY_VERSION = 1', STRICT_LAUNCH_POLICY_VERSION === 1);
+
+  const strictHome = path.join(SB, 'strict-spawn-home');
+  const strictRepo = 'orders-api';
+  const strictRepoAbs = realpathSync(REPO);
+  const strictSkill = path.join(SB, 'strict-spawn-skill');
+  mkdirSync(strictSkill, { recursive: true });
+  writeFileSync(path.join(strictSkill, 'SKILL.md'), '# STRICT_SPAWN_SKILL\n');
+  const strictCli = fileURLToPath(new URL('../bin/promptobus.js', import.meta.url));
+  const cliSub = spawnSync(
+    process.execPath,
+    [strictCli, 'spawn', '--repo', strictRepo, '--brief', BRIEF, '--dry-run'],
+    { cwd: WS, encoding: 'utf8', env: { ...process.env, PROMPTOBUS_HOME: strictHome } },
+  );
+  check(
+    './bin/promptobus.js preserves standalone host fallback without strictLaunchPolicy',
+    cliSub.status === 0 && cliSub.stdout.includes('dry-run: nothing written to disk'),
+    cliSub.stderr,
+  );
+
+  const calls = [];
+  let currentSelection = {
+    status: 'ready',
+    harnesses: [],
+    source: 'declared',
+    sourcePath: path.join(WS, 'promptobus.json'),
+    revision: 'rev-strict-0',
+  };
+  let currentDecision = { status: 'allowed' };
+  let currentPrep = { status: 'prepared' };
+  const makeStrictHost = (useIsolatedHome = true) => {
+    const base = hostOf(WS);
+    return {
+      ...base,
+      ...(useIsolatedHome
+        ? {
+            promptobusHome: () => strictHome,
+            declaredTools: () => {
+              calls.push({ op: 'declaredTools' });
+              return ['claude'];
+            },
+            resolveToolBin: (name) => {
+              calls.push({ op: 'resolveToolBin', name });
+              return { ok: true, bin: name === 'claude' ? stubClaude() : name, version: '2.1.295 (Claude Code)' };
+            },
+          }
+        : {}),
+      planParticipantContext: (req) => {
+        calls.push({ op: 'planParticipantContext', req });
+        return { status: 'ready' };
+      },
+      selectParticipantContext: (req) => {
+        calls.push({ op: 'selectParticipantContext', req });
+        return {
+          rules: [],
+          skills: [{ name: 'strict-spawn-skill', root: strictSkill, reason: 'Worker skill' }],
+          resources: [],
+        };
+      },
+      strictLaunchPolicy: {
+        version: STRICT_LAUNCH_POLICY_VERSION,
+        resolveHarnesses: async (input) => {
+          calls.push({ op: 'resolveHarnesses', input });
+          return currentSelection;
+        },
+        authorizeLaunch: async (input) => {
+          calls.push({ op: 'authorizeLaunch', input });
+          return currentDecision;
+        },
+        prepareLaunch: async (input) => {
+          calls.push({ op: 'prepareLaunch', input });
+          if (currentPrep.status !== 'prepared') return currentPrep;
+          return {
+            status: 'prepared',
+            checkout: input.target.cwd,
+            attemptId: input.attempt.attemptId,
+            selectionRevision: input.attempt.selectionRevision,
+            contextRevision: 'ctx-1',
+            receiptId: 'rcpt-1',
+            managedPaths: [],
+          };
+        },
+      },
+    };
+  };
+
+  const strictHost = makeStrictHost();
+  for (const [label, sel, expectedRe] of [
+    [
+      'tools: []',
+      {
+        status: 'ready',
+        harnesses: [],
+        source: 'declared',
+        sourcePath: path.join(WS, 'promptobus.json'),
+        revision: 'r0',
+      },
+      /tools: \[\]/,
+    ],
+    [
+      'unknown-harness refusal',
+      { status: 'refused', code: 'unknown-harness', detail: 'bad tool id' },
+      /unknown-harness.*bad tool id/,
+    ],
+    [
+      'unknown harness id inside ready list',
+      {
+        status: 'ready',
+        harnesses: ['bogus'],
+        source: 'declared',
+        sourcePath: path.join(WS, 'promptobus.json'),
+        revision: 'r1',
+      },
+      /unknown-harness/,
+    ],
+    [
+      'invalid-declaration refusal',
+      { status: 'refused', code: 'invalid-declaration', detail: 'malformed manifest' },
+      /invalid-declaration.*malformed manifest/,
+    ],
+    [
+      'selection-required refusal',
+      { status: 'refused', code: 'selection-required', detail: 'no proven choice' },
+      /selection-required.*no proven choice/,
+    ],
+    [
+      'missing-tools refusal',
+      { status: 'refused', code: 'missing-tools', detail: 'tools key missing' },
+      /missing-tools.*tools key missing/,
+    ],
+    [
+      'scope-conflict refusal',
+      { status: 'refused', code: 'scope-conflict', detail: 'workspace scope conflict' },
+      /scope-conflict.*workspace scope conflict/,
+    ],
+  ]) {
+    calls.length = 0;
+    currentSelection = sel;
+    let err = null;
+    try {
+      await spawnRaw(strictHost, { repo: strictRepo, brief: BRIEF, contextPurpose: 'technical' });
+    } catch (error) {
+      err = error;
+    }
+    check(
+      `strict spawn early refusal (${label}) stops before selector, writer and driver`,
+      !!err &&
+        expectedRe.test(err.message) &&
+        !existsSync(strictHome) &&
+        calls.every((c) => c.op === 'resolveHarnesses'),
+      JSON.stringify({ msg: err?.message, calls }),
+    );
+  }
+
+  // Explicit authorizeLaunch refusal stops before selector, writer and driver.
+  calls.length = 0;
+  currentSelection = {
+    status: 'ready',
+    harnesses: ['codex'],
+    source: 'verified-legacy',
+    sourcePath: path.join(WS, 'promptobus.json'),
+    revision: 'rev-legacy-1',
+  };
+  currentDecision = { status: 'refused', code: 'policy-conflict', detail: 'blocked by host policy' };
+  let authErr = null;
+  try {
+    await spawnRaw(strictHost, { repo: strictRepo, brief: BRIEF, contextPurpose: 'technical' });
+  } catch (error) {
+    authErr = error;
+  }
+  check(
+    'strict spawn preflight authorizeLaunch refusal stops before selector and driver',
+    !!authErr &&
+      /policy-conflict.*blocked by host policy/.test(authErr.message) &&
+      !existsSync(strictHome) &&
+      calls.map((c) => c.op).join(',') === 'resolveHarnesses,authorizeLaunch',
+    JSON.stringify({ msg: authErr?.message, calls }),
+  );
+
+  // Single codex with empty --harness auto-selects codex and never touches claude.
+  calls.length = 0;
+  currentDecision = { status: 'allowed' };
+  const dryCodex = await quiet(() =>
+    planSpawn(strictHost, { repo: strictRepo, brief: BRIEF, contextPurpose: 'technical' }),
+  );
+  const dryOps = calls.map((c) => c.op);
+  check(
+    'strict planSpawn with sole codex and empty --harness picks codex without claude or prepareLaunch',
+    dryCodex.driver.id === 'codex' &&
+      !dryOps.includes('declaredTools') &&
+      !dryOps.includes('prepareLaunch') &&
+      !calls.some((c) => c.op === 'resolveToolBin' && c.name === 'claude') &&
+      dryOps.indexOf('resolveHarnesses') < dryOps.indexOf('authorizeLaunch') &&
+      dryOps.indexOf('authorizeLaunch') < dryOps.indexOf('selectParticipantContext'),
+    JSON.stringify(dryOps),
+  );
+
+  // Multiple eligible harnesses refuse in library and non-TTY/dry-run CLI, and prompt in interactive CLI.
+  currentSelection = {
+    status: 'ready',
+    harnesses: ['claude', 'codex'],
+    source: 'declared',
+    sourcePath: path.join(WS, 'promptobus.json'),
+    revision: 'rev-multi-1',
+  };
+  calls.length = 0;
+  let multiLibErr = null;
+  try {
+    await planSpawn(strictHost, { repo: strictRepo, brief: BRIEF, contextPurpose: 'technical' });
+  } catch (error) {
+    multiLibErr = error;
+  }
+  check(
+    'multiple eligible harnesses without --harness or strategy refuse in library calls',
+    !!multiLibErr &&
+      /Multiple harnesses are eligible/.test(multiLibErr.message) &&
+      !calls.some((c) => c.op === 'selectParticipantContext'),
+    multiLibErr?.message,
+  );
+
+  const runCliRefusal = async (argv, extra = {}) => {
+    let out = '';
+    const res = await expectFail(() =>
+      runPromptobus(argv, {
+        host: strictHost,
+        cwd: WS,
+        output: { write: (s) => (out += s) },
+        ...extra,
+      }),
+    );
+    return { out: `${out}${res.out}`, failed: res.failed };
+  };
+
+  const dryCli = await runCliRefusal(
+    ['spawn', '--repo', strictRepo, '--brief', BRIEF, '--context-purpose', 'technical', '--dry-run'],
+    {
+      chooseHarness: async () => {
+        throw new Error('dry-run CLI must never prompt');
+      },
+    },
+  );
+  check(
+    'dry-run CLI refuses multiple harnesses without prompting',
+    dryCli.failed && /Multiple harnesses/.test(dryCli.out),
+  );
+
+  const nonTtyCli = await runCliRefusal(
+    ['spawn', '--repo', strictRepo, '--brief', BRIEF, '--context-purpose', 'technical'],
+    { input: { isTTY: false, setEncoding() {}, async *[Symbol.asyncIterator]() {} } },
+  );
+  check(
+    'non-TTY CLI refuses multiple harnesses without prompting',
+    nonTtyCli.failed && /Multiple harnesses/.test(nonTtyCli.out),
+  );
+
+  // Interactive CLI chooser picks claude and completes real spawn calling prepareLaunch with same HostLaunchAttempt.
+  const strictLiveHost = makeStrictHost(false);
+  const strictLiveTask = 'strict-live-t20261206-000001';
+  store.createTask(HOME, { id: strictLiveTask, title: 'Strict Launch Live Test', status: 'active', participants: [] });
+  currentSelection = {
+    status: 'ready',
+    harnesses: ['claude', 'codex'],
+    source: 'declared',
+    sourcePath: path.join(WS, 'promptobus.json'),
+    revision: 'rev-multi-1',
+  };
+  const strictLivePlan = await quiet(() =>
+    planSpawn(strictLiveHost, {
+      repo: strictRepo,
+      brief: BRIEF,
+      task: strictLiveTask,
+      worker: 'strict-interactive',
+      harness: 'claude',
+      contextPurpose: 'technical',
+    }),
+  );
+  claudeSays([{ id: 'sess-strict-1', name: strictLivePlan.name, state: 'working', pid: process.pid }]);
+  calls.length = 0;
+  let promptChoices = null;
+  const originalClaudeSpawn = claudeDriver.spawn;
+  let claudeSpawnCount = 0;
+  claudeDriver.spawn = async (launch, runtime) => {
+    claudeSpawnCount++;
+    return originalClaudeSpawn(launch, runtime);
+  };
+  try {
+    await quiet(() =>
+      runPromptobus(
+        [
+          'spawn',
+          '--repo',
+          strictRepo,
+          '--brief',
+          BRIEF,
+          '--task',
+          strictLiveTask,
+          '--worker',
+          'strict-interactive',
+          '--context-purpose',
+          'technical',
+        ],
+        {
+          host: strictLiveHost,
+          cwd: WS,
+          output: { write: () => {} },
+          chooseHarness: async (choices) => {
+            promptChoices = choices;
+            return 'claude';
+          },
+        },
+      ),
+    );
+    const authCall = calls.find((c) => c.op === 'authorizeLaunch');
+    const prepCall = calls.find((c) => c.op === 'prepareLaunch');
+    check(
+      'interactive CLI prompts on multiple harnesses and passes same HostLaunchAttempt to prepareLaunch',
+      Array.isArray(promptChoices) &&
+        promptChoices.join(',') === 'claude,codex' &&
+        !!authCall &&
+        !!prepCall &&
+        authCall.input.phase === 'preflight' &&
+        authCall.input.target.harness === 'claude' &&
+        authCall.input.attempt.requestedCwd === strictRepoAbs &&
+        prepCall.input.attempt.attemptId === authCall.input.attempt.attemptId &&
+        prepCall.input.attempt.selectionRevision === authCall.input.attempt.selectionRevision &&
+        prepCall.input.attempt.requestedCwd === authCall.input.attempt.requestedCwd &&
+        prepCall.input.target.cwd !== strictRepoAbs &&
+        claudeSpawnCount === 1,
+      JSON.stringify({ promptChoices, auth: authCall?.input, prep: prepCall?.input, claudeSpawnCount }),
+    );
+
+    // Existing participant resume uses recorded driver and refuses if disabled in selection/authorizeLaunch.
+    claudeSays([]);
+    calls.length = 0;
+    currentSelection = {
+      status: 'ready',
+      harnesses: [],
+      source: 'declared',
+      sourcePath: path.join(WS, 'promptobus.json'),
+      revision: 'rev-disabled-1',
+    };
+    currentDecision = { status: 'refused', code: 'harness-disabled', detail: 'claude disabled' };
+    let resumeErr = null;
+    try {
+      await spawnRaw(strictLiveHost, {
+        repo: strictRepo,
+        brief: BRIEF,
+        task: strictLiveTask,
+        worker: 'strict-interactive',
+        contextPurpose: 'technical',
+      });
+    } catch (error) {
+      resumeErr = error;
+    }
+    const resumeAuth = calls.find((c) => c.op === 'authorizeLaunch');
+    check(
+      'existing participant resume sends recorded driver with mode=resume and refuses before selector when disabled',
+      !!resumeErr &&
+        /harness-disabled.*claude disabled/.test(resumeErr.message) &&
+        resumeAuth?.input.target.mode === 'resume' &&
+        resumeAuth?.input.target.participant === 'worker:strict-interactive' &&
+        resumeAuth?.input.target.harness === 'claude' &&
+        !calls.some((c) => c.op === 'selectParticipantContext'),
+      JSON.stringify({ msg: resumeErr?.message, resumeAuth }),
+    );
+
+    // prepareLaunch refusal stops before driver spawn.
+    currentSelection = {
+      status: 'ready',
+      harnesses: ['claude'],
+      source: 'declared',
+      sourcePath: path.join(WS, 'promptobus.json'),
+      revision: 'rev-prep-refuse',
+    };
+    currentDecision = { status: 'allowed' };
+    currentPrep = { status: 'refused', code: 'checkout-mismatch', detail: 'worktree mismatch' };
+    calls.length = 0;
+    claudeSpawnCount = 0;
+    let prepErr = null;
+    try {
+      await spawnRaw(strictLiveHost, {
+        repo: strictRepo,
+        brief: BRIEF,
+        task: strictLiveTask,
+        worker: 'strict-interactive',
+        contextPurpose: 'technical',
+      });
+    } catch (error) {
+      prepErr = error;
+    }
+    check(
+      'prepareLaunch refusal stops before driver spawn',
+      !!prepErr && /checkout-mismatch.*worktree mismatch/.test(prepErr.message) && claudeSpawnCount === 0,
+      JSON.stringify({ msg: prepErr?.message, claudeSpawnCount }),
+    );
+  } finally {
+    claudeDriver.spawn = originalClaudeSpawn;
+  }
+}
 
 process.env.PATH = PATH0;
 const serviceCleanup = spawnSync(

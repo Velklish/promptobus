@@ -16,6 +16,7 @@ import {
 } from './service-client.js';
 import type { ServiceCallOptions } from './service-client.js';
 import type { ServiceClientInput, ServiceNativeHarness } from './service.js';
+import type { StrictLaunchContext } from './strict-launch.js';
 import {
   prepareServicePaths,
   readPrivate,
@@ -53,6 +54,7 @@ export interface ManagedServiceLaunchInput {
   commonEnv: NodeJS.ProcessEnv;
   files?: NonNullable<ServiceClientInput['files']>;
   deferTaskBinding?: boolean;
+  strictLaunch?: StrictLaunchContext | null;
 }
 
 function stringEnvironment(value: unknown): NodeJS.ProcessEnv {

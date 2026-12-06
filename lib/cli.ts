@@ -12,6 +12,8 @@ import { bindHarnessBins, bindHarnessHomes } from './harness-home.js';
 import { resolveSessionIdentity } from './drivers.js';
 import { bindSessionIdentity, bus } from './store.js';
 import { CONTEXT_FLAGS, contextCliOptions } from './native-participant-context.js';
+import { interactiveHarnessChooser } from './strict-launch.js';
+import type { StrictHarnessChooser } from './strict-launch.js';
 
 import type { ParseArgsConfig } from 'node:util';
 type ParseArgsOptionsConfig = NonNullable<ParseArgsConfig['options']>;
@@ -30,6 +32,7 @@ interface RunOptions {
   input?: GuardInput;
   output?: CommandOutput;
   createHost?: ServiceHostFactory;
+  chooseHarness?: StrictHarnessChooser;
 }
 
 // The command vocabulary, exported so a host's passthrough and refusal read it rather than a copy.
@@ -339,7 +342,7 @@ function writeLine(stream: CommandOutput, text: string) {
 
 export async function runPromptobus(
   argv: readonly string[] | null | undefined,
-  { host: suppliedHost, cwd, env, input, output, createHost }: RunOptions = {},
+  { host: suppliedHost, cwd, env, input, output, createHost, chooseHarness }: RunOptions = {},
 ) {
   const host = suppliedHost as PromptobusHost | null | undefined;
   if (!host || typeof host.commandName !== 'string') {
@@ -567,6 +570,9 @@ export async function runPromptobus(
           permissionMode: values['permission-mode'],
           allowPayg: values['allow-payg'],
           dryRun: values['dry-run'],
+          chooseHarness: values['dry-run']
+            ? undefined
+            : (chooseHarness ?? interactiveHarnessChooser(input, values['dry-run'])),
         });
         return 0;
       }
@@ -643,6 +649,9 @@ export async function runPromptobus(
           dryRun: values['dry-run'],
           approver: values.approver,
           brief: values.brief,
+          chooseHarness: values['dry-run']
+            ? undefined
+            : (chooseHarness ?? interactiveHarnessChooser(input, values['dry-run'])),
         });
         return 0;
       }
@@ -682,6 +691,9 @@ export async function runPromptobus(
           allowPayg: values['allow-payg'],
           refresh: values.refresh,
           dryRun: values['dry-run'],
+          chooseHarness: values['dry-run']
+            ? undefined
+            : (chooseHarness ?? interactiveHarnessChooser(input, values['dry-run'])),
         });
         return 0;
       }
@@ -846,6 +858,9 @@ export async function runPromptobus(
           permissionMode: values['permission-mode'],
           allowPayg: values['allow-payg'],
           dryRun: values['dry-run'],
+          chooseHarness: values['dry-run']
+            ? undefined
+            : (chooseHarness ?? interactiveHarnessChooser(input, values['dry-run'])),
         });
         return 0;
       }
@@ -937,6 +952,9 @@ export async function runPromptobus(
           permissionMode: values['permission-mode'],
           taskTitle: values['task-title'],
           allowPayg: values['allow-payg'],
+          chooseHarness: values['dry-run']
+            ? undefined
+            : (chooseHarness ?? interactiveHarnessChooser(input, values['dry-run'])),
         });
         return 0;
       }

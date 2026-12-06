@@ -8,7 +8,7 @@ The bus does not search for a workspace. The caller passes `PromptobusHost` (`sr
 
 ## What the host must answer
 
-The table below is pinned to the current `PromptobusHost` declaration in `src/host.ts`: five readonly identity fields and 50 methods. The last column records the meaning of a nullable or absent result; an empty array, empty string, `false`, or an object with optional fields absent has the ordinary meaning stated there.
+The table below is pinned to the current `PromptobusHost` declaration in `src/host.ts`: six readonly fields (five identity fields and optional `strictLaunchPolicy`) and 50 methods. The last column records the meaning of a nullable or absent result; an empty array, empty string, `false`, or an object with optional fields absent has the ordinary meaning stated there.
 
 | Member | Signature | Meaning of `null` or an absent answer |
 |---|---|---|
@@ -17,6 +17,7 @@ The table below is pinned to the current `PromptobusHost` declaration in `src/ho
 | `commandName` | `readonly commandName: string` | Never absent; it is the command word used in diagnostics and consumer tool names. |
 | `version` | `readonly version: string` | Never absent; it is the reader version selected for this host's store. |
 | `locale` | `readonly locale: string` | Never absent; it selects the host's presentation locale. |
+| `strictLaunchPolicy` | `readonly strictLaunchPolicy?: StrictLaunchPolicy` | Optional strict launch-admission policy (`version: STRICT_LAUNCH_POLICY_VERSION`). Absent preserves standalone host harness selection and fallback. |
 | `workspaceRoot` | `workspaceRoot(): string` | Never absent; it is the workspace root. |
 | `promptobusHome` | `promptobusHome(): string` | Never absent; it is the authoritative task-store home. |
 | `findRoot` | `findRoot(cwd: string): string \| null` | `null` means no host root was found for the path; standalone falls back to the resolved `cwd`. |
@@ -1257,6 +1258,16 @@ call. Native commands outside existing Promptobus entry points and provider
 permission enforcement remain separate. Controlled-delivery tests model compliance
 with the shipped instructions; they do not establish a live BB queue defect or
 historical call overlap.
+
+## Strict launch policy
+
+`promptobus/host` exports `STRICT_LAUNCH_POLICY_VERSION = 1` and the `StrictLaunchPolicy` contract (`HostHarnessSelection`, `HostLaunchTarget`, `HostLaunchDecision`, `HostLaunchAttempt`, `HostLaunchPreparation`). A Host opts in by setting `strictLaunchPolicy: { version: STRICT_LAUNCH_POLICY_VERSION, resolveHarnesses, authorizeLaunch, prepareLaunch }`. Hosts without `strictLaunchPolicy` preserve the standalone selection and fallback rules.
+
+When `strictLaunchPolicy` is active for a new or replaced launch (`lead`, `spawn`, `teamlead`, `reviewer`, `approver`, `report`):
+
+- `resolveHarnesses({ kind: 'participant', cwd })` runs once before strategy selection, `liftHarness`, and `selectParticipantContext` / `planParticipantContext`. The same snapshot drives candidate eligibility, routing strategy checks, and driver selection without falling back to `claude`.
+- `tools: []` (`status: 'ready', harnesses: []`), `invalid-declaration`, `missing-tools`, `unknown-harness`, `scope-conflict`, and unrated/incompatible strategy selections refuse before selector resolution and before any store or filesystem writes. A single eligible harness auto-selects when `--harness` is omitted; multiple eligible harnesses prompt on interactive TTY CLI runs and refuse in library callers, `--dry-run`, and non-TTY CLI runs. Existing participant resumes keep their recorded driver (`mode: 'resume'`), and dead reviewer rebinds keep `mode: 'replace'`.
+- `authorizeLaunch({ phase: 'preflight', target, attempt })` runs for the chosen harness before `selectParticipantContext` / `planParticipantContext` and before writes, carrying `attemptId`, `selectionRevision`, and `requestedCwd`. Live non-dry-run launches forward the same `HostLaunchAttempt` to `prepareLaunch` once the actual checkout exists and attach it to the launch input for downstream service binding.
 
 ## Explicit participant context
 

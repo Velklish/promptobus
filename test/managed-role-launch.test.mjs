@@ -11,7 +11,7 @@ import { lead } from '../lib/lead.js';
 import { review } from '../lib/review.js';
 import { report } from '../lib/report.js';
 import { spawn } from '../lib/spawn.js';
-import { bus, participantOf, participantRecord, readTask } from '../lib/store.js';
+import { bus, participantOf, participantRecord, readTask, sendMessage } from '../lib/store.js';
 import { readPrivate } from '../lib/service-state.js';
 import { abortTaskWarden, stopWorkspaceService, workspaceServiceStatus } from '../lib/service-client.js';
 import { installHarness, planParticipant, readTrace } from './harness-codex.mjs';
@@ -777,6 +777,240 @@ try {
     if (finalStatus.running) {
       const stopped = await stopWorkspaceService(host, options);
       check('final fixture confirms physical exit of its own HTTP owner', stopped.stopped === true);
+    }
+  }
+
+  // Strict launch policy check across all six roles (worker, teamlead, reviewer, approver, reporter, lead).
+  {
+    const { STRICT_LAUNCH_POLICY_VERSION } = await import('../dist/host-index.js');
+    const strictTrace = [];
+    let strictHarnesses = [];
+    let strictDecision = { status: 'allowed' };
+    const strictRoleHost = Object.create(selectedHost);
+    strictRoleHost.selectParticipantContext = (req) => {
+      strictTrace.push({ op: 'selectParticipantContext', role: req.role });
+      return selectedHost.selectParticipantContext(req);
+    };
+    strictRoleHost.strictLaunchPolicy = {
+      version: STRICT_LAUNCH_POLICY_VERSION,
+      resolveHarnesses: async (input) => {
+        strictTrace.push({ op: 'resolveHarnesses', ...input });
+        return {
+          status: 'ready',
+          harnesses: strictHarnesses,
+          source: 'declared',
+          sourcePath: path.join(ws, 'promptobus.json'),
+          revision: 'rev-roles-1',
+        };
+      },
+      authorizeLaunch: async (input) => {
+        strictTrace.push({ op: 'authorizeLaunch', phase: input.phase, target: input.target, attempt: input.attempt });
+        return strictDecision;
+      },
+      prepareLaunch: async (input) => {
+        strictTrace.push({ op: 'prepareLaunch', target: input.target, attempt: input.attempt });
+        return {
+          status: 'prepared',
+          checkout: input.target.cwd,
+          attemptId: input.attempt.attemptId,
+          selectionRevision: input.attempt.selectionRevision,
+          contextRevision: 'ctx-roles-1',
+          receiptId: 'rcpt-roles-1',
+          managedPaths: [],
+        };
+      },
+    };
+
+    const strictTask = 'strict-roles-t20261101-000008';
+    bus(home, { cli: host.version }).createTask({
+      id: strictTask,
+      title: 'strict all roles',
+      owner: participantRecord('orchestrator', { owner: 'fixture-root-owner' }),
+    });
+    bus(home, { cli: host.version }).assignParticipant(
+      strictTask,
+      participantRecord('worker:strict-role-piece', {
+        harness: 'codex',
+        repoAbs,
+        worktree: repoAbs,
+        started: new Date().toISOString(),
+      }),
+    );
+    sendMessage(home, strictTask, {
+      from: 'worker:strict-role-piece',
+      to: 'orchestrator',
+      type: 'result',
+      body: 'worker done',
+    });
+    bus(home, { cli: host.version }).assignParticipant(
+      strictTask,
+      participantRecord('reviewer:strict-role-piece', {
+        harness: 'codex',
+        repoAbs,
+        reviewAssignedAt: new Date().toISOString(),
+      }),
+    );
+    sendMessage(home, strictTask, {
+      from: 'reviewer:strict-role-piece',
+      to: 'orchestrator',
+      type: 'result',
+      body: 'review done',
+    });
+
+    const launchCountBefore = launches.length;
+    const priorClaudeSid = process.env.CLAUDE_CODE_SESSION_ID;
+    process.env.CLAUDE_CODE_SESSION_ID = 'fixture-root-owner';
+    try {
+      const roleRuns = [
+        [
+          'worker',
+          () =>
+            spawn(strictRoleHost, {
+              repo: 'role-review',
+              brief: roleBrief,
+              task: strictTask,
+              worker: 'w2',
+              contextPurpose: 'technical',
+            }),
+        ],
+        [
+          'teamlead',
+          () =>
+            spawn(strictRoleHost, {
+              teamlead: true,
+              task: strictTask,
+              brief: roleBrief,
+              slug: 'tl2',
+              contextPurpose: 'technical',
+            }),
+        ],
+        ['reviewer', () => review(strictRoleHost, { target: repoAbs, task: strictTask, contextPurpose: 'technical' })],
+        [
+          'approver',
+          () => approverLift(strictRoleHost, { target: repoAbs, task: strictTask, contextPurpose: 'technical' }),
+        ],
+        ['reporter', () => report(strictRoleHost, { task: strictTask, contextPurpose: 'technical' })],
+        [
+          'lead',
+          () => lead(strictRoleHost, { brief: roleBrief, permissionMode: 'full-access', contextPurpose: 'technical' }),
+        ],
+      ];
+
+      // With tools: [], every role refuses before selector, prepareLaunch, and driver spawn.
+      strictHarnesses = [];
+      for (const [roleName, fn] of roleRuns) {
+        strictTrace.length = 0;
+        let refused = null;
+        try {
+          await fn();
+        } catch (err) {
+          refused = err;
+        }
+        check(
+          `strict launch refusal with tools: [] blocks ${roleName} before selector and driver`,
+          !!refused && strictTrace.every((e) => e.op === 'resolveHarnesses') && launches.length === launchCountBefore,
+          JSON.stringify({ roleName, msg: refused?.message, strictTrace }),
+        );
+      }
+
+      // With tools: ['claude'], lead refuses before selector (Codex-only restriction).
+      strictHarnesses = ['claude'];
+      strictTrace.length = 0;
+      let leadClaudeErr = null;
+      try {
+        await lead(strictRoleHost, {
+          brief: roleBrief,
+          permissionMode: 'full-access',
+          contextPurpose: 'technical',
+          dryRun: true,
+        });
+      } catch (err) {
+        leadClaudeErr = err;
+      }
+      check(
+        'strict lead refuses before selector when codex is absent from resolveHarnesses',
+        !!leadClaudeErr && strictTrace.every((e) => e.op === 'resolveHarnesses'),
+        JSON.stringify({ msg: leadClaudeErr?.message, strictTrace }),
+      );
+
+      // With tools: ['codex'] and empty --harness, teamlead, reporter and lead auto-select codex before selector.
+      strictHarnesses = ['codex'];
+      strictDecision = { status: 'allowed' };
+      for (const [roleName, fn] of [
+        [
+          'teamlead',
+          () =>
+            spawn(strictRoleHost, {
+              teamlead: true,
+              task: strictTask,
+              brief: roleBrief,
+              slug: 'tl3',
+              contextPurpose: 'technical',
+              dryRun: true,
+            }),
+        ],
+        ['reporter', () => report(strictRoleHost, { task: strictTask, contextPurpose: 'technical', dryRun: true })],
+        [
+          'lead',
+          () =>
+            lead(strictRoleHost, {
+              brief: roleBrief,
+              permissionMode: 'full-access',
+              contextPurpose: 'technical',
+              dryRun: true,
+            }),
+        ],
+      ]) {
+        strictTrace.length = 0;
+        const plan = await fn();
+        check(
+          `strict ${roleName} auto-selects sole codex with empty --harness before selector`,
+          plan.driver.id === 'codex' &&
+            strictTrace[0]?.op === 'resolveHarnesses' &&
+            strictTrace[1]?.op === 'authorizeLaunch' &&
+            strictTrace[1]?.target?.harness === 'codex' &&
+            strictTrace[2]?.op === 'selectParticipantContext' &&
+            !strictTrace.some((e) => e.op === 'prepareLaunch'),
+          JSON.stringify({ roleName, strictTrace }),
+        );
+      }
+
+      // Real reporter launch passes exact same HostLaunchAttempt to prepareLaunch.
+      strictTrace.length = 0;
+      let liveStrictReporter;
+      try {
+        planParticipant(harness.home, 'reporter', {
+          turns: [{ do: [{ tool: 'promptobus_task', args: { task: strictTask } }] }],
+        });
+        liveStrictReporter = await report(strictRoleHost, { task: strictTask, contextPurpose: 'technical' });
+        const pre = strictTrace.find((e) => e.op === 'authorizeLaunch');
+        const prep = strictTrace.find((e) => e.op === 'prepareLaunch');
+        check(
+          'strict live reporter passes same HostLaunchAttempt from preflight to prepareLaunch',
+          !!pre &&
+            !!prep &&
+            prep.attempt.attemptId === pre.attempt.attemptId &&
+            prep.attempt.selectionRevision === pre.attempt.selectionRevision &&
+            prep.attempt.requestedCwd === pre.attempt.requestedCwd &&
+            prep.target.cwd === liveStrictReporter.root,
+          JSON.stringify({ pre, prep }),
+        );
+      } finally {
+        if (liveStrictReporter) {
+          if (readSession(liveStrictReporter.name, liveStrictReporter.env)) {
+            await codexDriver.stop(liveStrictReporter.name);
+          }
+          if (existsSync(liveStrictReporter.launch.service.credentialFile)) {
+            await liveStrictReporter.launch.service.revoke();
+          }
+        }
+        await abortTaskWarden(host, strictTask, options);
+        const strictService = await workspaceServiceStatus(host, options);
+        if (strictService.running) await stopWorkspaceService(host, options);
+      }
+    } finally {
+      if (priorClaudeSid === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
+      else process.env.CLAUDE_CODE_SESSION_ID = priorClaudeSid;
     }
   }
 } finally {

@@ -11,6 +11,7 @@ import { hostOf } from '../lib/host.js';
 import * as store from '../lib/store.js';
 import { planApprover } from '../lib/approver.js';
 import { planReview, review, step, worktreeOwner } from '../lib/review.js';
+import { STRICT_LAUNCH_POLICY_VERSION } from '../dist/host-index.js';
 import { addressList, admitsAddress, registryOf } from '../dist/index.js';
 
 const box = realpathSync(makeSandbox('promptobus-test-registry-'));
@@ -472,4 +473,244 @@ test('a renamed first review gate keeps solo review pickup on repeat', async () 
   assert.equal(repeated.value.taskId, soloTask);
   assert.equal(repeated.value.address, 'security:project');
   assert.match(repeated.value.routingSkipped, /--strategy routes a lift/);
+});
+
+test('strict launch policy admits step/review/approver before selector and preserves sync planners', async () => {
+  const strictTask = 'step-strict-t20260927-000010';
+  store.createTask(home, { id: strictTask, title: 'strict step gates', status: 'active', participants: [] });
+  store
+    .bus(home, { cli: '0.28.0' })
+    .assignParticipant(
+      strictTask,
+      store.participantRecord(
+        'worker:piece',
+        { harness: 'claude', worktree: subject, baseSha: base, started: assignedAt },
+        registry,
+      ),
+    );
+  store.sendMessage(home, strictTask, {
+    from: 'worker:piece',
+    to: store.ORCHESTRATOR,
+    type: 'result',
+    body: 'done',
+  });
+  const contextSkill = path.join(box, 'strict-step-skill');
+  mkdirSync(contextSkill, { recursive: true });
+  writeFileSync(path.join(contextSkill, 'SKILL.md'), '# STRICT_STEP_SKILL\n');
+  writeFileSync(path.join(ws, 'AGENTS.md'), '# Workspace rule\n');
+
+  const events = [];
+  let preflightMode = 'allow';
+  let resolvedSelection = {
+    status: 'ready',
+    harnesses: ['codex'],
+    source: 'declared',
+    sourcePath: path.join(ws, 'promptobus.json'),
+    revision: 'rev-step-1',
+  };
+  const strictHost = {
+    ...host,
+    strictLaunchPolicy: {
+      version: STRICT_LAUNCH_POLICY_VERSION,
+      resolveHarnesses: async (input) => {
+        events.push({ op: 'resolveHarnesses', ...input });
+        return resolvedSelection;
+      },
+      authorizeLaunch: async (input) => {
+        events.push({ op: 'authorizeLaunch', phase: input.phase, target: input.target, attempt: input.attempt });
+        if (preflightMode === 'refuse') {
+          return { status: 'refused', code: 'trust-required', detail: 'trust missing for step' };
+        }
+        return { status: 'allowed' };
+      },
+      prepareLaunch: async () => {
+        throw new Error('dryRun must not call prepareLaunch');
+      },
+    },
+    planParticipantContext: (req) => {
+      events.push({ op: 'planParticipantContext', req });
+      return { status: 'ready' };
+    },
+    selectParticipantContext: (req) => {
+      events.push({ op: 'selectParticipantContext', req });
+      return {
+        rules: [{ path: path.join(ws, 'AGENTS.md'), reason: 'Workspace rule' }],
+        skills: [{ name: 'strict-step-skill', root: contextSkill, reason: 'Step skill' }],
+        resources: [],
+      };
+    },
+  };
+
+  // Direct synchronous calls refuse cleanly before touching selector on a strict host.
+  assert.throws(
+    () =>
+      planReview(strictHost, { target: subject, task: strictTask, stepName: 'reviewer', contextPurpose: 'technical' }),
+    /Strict launch policy requires async/,
+  );
+  assert.throws(
+    () =>
+      planApprover(strictHost, {
+        target: subject,
+        task: strictTask,
+        stepName: 'approver',
+        contextPurpose: 'technical',
+      }),
+    /Strict launch policy requires async/,
+  );
+  assert.equal(events.length, 0);
+
+  // Refusals from resolveHarnesses and authorizeLaunch stop before selector and writes.
+  resolvedSelection = {
+    status: 'ready',
+    harnesses: [],
+    source: 'declared',
+    sourcePath: path.join(ws, 'promptobus.json'),
+    revision: 'rev-empty',
+  };
+  await assert.rejects(
+    () =>
+      step(strictHost, {
+        stepName: 'reviewer',
+        target: subject,
+        task: strictTask,
+        contextPurpose: 'technical',
+        dryRun: true,
+      }),
+    /tools: \[\]/,
+  );
+  assert.deepEqual(
+    events.map((e) => e.op),
+    ['resolveHarnesses'],
+  );
+
+  events.length = 0;
+  resolvedSelection = {
+    status: 'ready',
+    harnesses: ['codex'],
+    source: 'declared',
+    sourcePath: path.join(ws, 'promptobus.json'),
+    revision: 'rev-step-1',
+  };
+  preflightMode = 'refuse';
+  await assert.rejects(
+    () =>
+      step(strictHost, {
+        stepName: 'reviewer',
+        target: subject,
+        task: strictTask,
+        contextPurpose: 'technical',
+        dryRun: true,
+      }),
+    /Launch refused \(trust-required\): trust missing for step/,
+  );
+  assert.deepEqual(
+    events.map((e) => e.op),
+    ['resolveHarnesses', 'authorizeLaunch'],
+  );
+
+  // Allowed path auto-selects sole codex before contextPreflightOnly selector and approverLift.
+  events.length = 0;
+  preflightMode = 'allow';
+  const revPlan = await captureSplit(() =>
+    step(strictHost, {
+      stepName: 'reviewer',
+      target: subject,
+      task: strictTask,
+      contextPurpose: 'technical',
+      dryRun: true,
+    }),
+  );
+  assert.equal(revPlan.value.driver.id, 'codex');
+  assert.equal(events[0].op, 'resolveHarnesses');
+  assert.equal(events[1].op, 'authorizeLaunch');
+  assert.equal(events[1].target.harness, 'codex');
+  assert.equal(events[1].target.mode, 'new');
+  assert.ok(events.findIndex((e) => e.op === 'selectParticipantContext') > 1);
+
+  // Dead reviewer rebind sends mode: 'replace' with participant address.
+  store.bus(home, { cli: '0.28.0' }).assignParticipant(
+    strictTask,
+    store.participantRecord(
+      'reviewer:piece',
+      {
+        harness: 'opencode',
+        repoAbs: subject,
+        reviewAssignedAt: assignedAt,
+        sessionRef: 'dead-oc-reviewer',
+        sessionId: 'oc-dead-1',
+        reviewLaunchId: 'old-oc-launch',
+        openCodeReviewStop: { launchId: 'old-oc-launch', sessionId: 'oc-dead-1', refusedBeforeAdmission: false },
+        participantContext: revPlan.value.selectedContext,
+      },
+      registry,
+    ),
+  );
+  store.sendMessage(home, strictTask, {
+    from: 'reviewer:piece',
+    to: store.ORCHESTRATOR,
+    type: 'result',
+    body: 'reviewed',
+  });
+  // Dead security step unlocks approver while testing replace on dead reviewer.
+  resolvedSelection = {
+    status: 'ready',
+    harnesses: ['claude', 'codex'],
+    source: 'declared',
+    sourcePath: path.join(ws, 'promptobus.json'),
+    revision: 'rev-step-2',
+  };
+  events.length = 0;
+  const rebindPlan = await captureSplit(() =>
+    review(strictHost, {
+      target: subject,
+      task: strictTask,
+      harness: 'codex',
+      contextPurpose: 'technical',
+      dryRun: true,
+    }),
+  );
+  assert.equal(rebindPlan.value.driver.id, 'codex');
+  assert.equal(events[1].target.mode, 'replace');
+  assert.equal(events[1].target.participant, 'reviewer:piece');
+
+  // Approver through step uses the same preflight ordering.
+  store
+    .bus(home, { cli: '0.28.0' })
+    .assignParticipant(
+      strictTask,
+      store.participantRecord(
+        'security:piece',
+        { harness: 'claude', repoAbs: subject, reviewAssignedAt: assignedAt },
+        registry,
+      ),
+    );
+  store.sendMessage(home, strictTask, {
+    from: 'security:piece',
+    to: store.ORCHESTRATOR,
+    type: 'result',
+    body: 'security ok',
+  });
+  resolvedSelection = {
+    status: 'ready',
+    harnesses: ['codex'],
+    source: 'declared',
+    sourcePath: path.join(ws, 'promptobus.json'),
+    revision: 'rev-step-3',
+  };
+  events.length = 0;
+  const appPlan = await captureSplit(() =>
+    step(strictHost, {
+      stepName: 'approver',
+      target: subject,
+      task: strictTask,
+      contextPurpose: 'technical',
+      dryRun: true,
+    }),
+  );
+  assert.equal(appPlan.value.driver.id, 'codex');
+  assert.equal(events[0].op, 'resolveHarnesses');
+  assert.equal(events[0].target, undefined);
+  assert.equal(events[1].op, 'authorizeLaunch');
+  assert.equal(events[1].target.role, 'approver');
+  assert.ok(events.findIndex((e) => e.op === 'selectParticipantContext') > 1);
 });
