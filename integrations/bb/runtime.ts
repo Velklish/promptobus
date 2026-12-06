@@ -867,10 +867,25 @@ export function registerRuntime(bb: BbPluginApi) {
             const entries = await Promise.all(
               ['promptobus', 'promptobus-native-panel']
                 .filter((id) => plugins.some((plugin) => plugin.id === id))
-                .map(
-                  async (pluginId) =>
-                    [pluginId, await bb.sdk.plugins.getSource({ pluginId, signal: context.signal })] as const,
-                ),
+                .map(async (pluginId) => {
+                  try {
+                    return [pluginId, await bb.sdk.plugins.getSource({ pluginId, signal: context.signal })] as const;
+                  } catch (error) {
+                    if (
+                      error instanceof Error &&
+                      error.name === 'BbHttpError' &&
+                      'status' in error &&
+                      error.status === 404 &&
+                      'body' in error &&
+                      typeof error.body === 'object' &&
+                      error.body !== null &&
+                      'error' in error.body &&
+                      error.body.error === 'unknown plugin'
+                    )
+                      return [pluginId, undefined] as const;
+                    throw error;
+                  }
+                }),
             );
             const report = inspectInstallation(plugins, Object.fromEntries(entries), BUILD_IDENTITY);
             return { exitCode: report.status === 'complete' ? 0 : 1, stdout: JSON.stringify(report, null, 2) };

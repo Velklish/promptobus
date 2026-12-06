@@ -1,10 +1,33 @@
+import { fileURLToPath } from 'node:url';
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
 import semver from 'semver';
 import type { BuildIdentity } from './build-identity.js';
 
 type Plugins = Awaited<ReturnType<BbPluginApi['sdk']['plugins']['list']>>['plugins'];
 type Source = Awaited<ReturnType<BbPluginApi['sdk']['plugins']['getSource']>>;
-export function inspectInstallation(plugins: Plugins, sources: Record<string, Source>, identity: BuildIdentity | null) {
+
+function localInstallPath(requested: string): string | null {
+  if (/^git:file:/i.test(requested)) {
+    try {
+      const url = new URL(requested.slice(4).replace(/@[^@]+$/, ''));
+      const windows = url.hostname !== '' || /^\/[A-Za-z]:\//.test(url.pathname);
+      const path = fileURLToPath(url, { windows });
+      return windows ? path.replaceAll('\\', '/') : path;
+    } catch {
+      return null;
+    }
+  }
+  if (requested.startsWith('path:')) requested = requested.slice(5);
+  else if (/^git:(?:\/|[A-Za-z]:[\\/])/.test(requested)) requested = requested.slice(4).replace(/@[^@]+$/, '');
+  else if (/^(?:git:|https?:\/\/|npm:|builtin:)/i.test(requested)) return null;
+  return requested.replaceAll('\\', '/');
+}
+
+export function inspectInstallation(
+  plugins: Plugins,
+  sources: Record<string, Source | undefined>,
+  identity: BuildIdentity | null,
+) {
   const sdk = identity?.inputs.dependencies.find((dependency) => dependency.name === '@get-bb/plugin-sdk')?.version;
   const components = ['promptobus', 'promptobus-native-panel'].map((id) => {
     const plugin = plugins.find((plugin) => plugin.id === id),
@@ -17,7 +40,12 @@ export function inspectInstallation(plugins: Plugins, sources: Record<string, So
       if (!source?.requested.startsWith('git:') || !source.range || !source.resolvedTag)
         issues.push('release-tracking-source-required');
       if (source && source.resolvedTag !== `bb/v${plugin.version}`) issues.push('release-tag-mismatch');
-      if (/\.claude[\\/]worktrees|[\\/](?:sandbox|tmp|var[\\/]folders)[\\/]/.test(source?.requested ?? plugin.rootDir))
+      const sourcePath = source?.requested ?? plugin.rootDir;
+      const localPath = source ? localInstallPath(source.requested) : plugin.rootDir.replaceAll('\\', '/');
+      if (
+        (localPath !== null && /(?:^|\/)(?:\.claude\/worktrees|\.promptobus-worktrees)(?:\/|$)/.test(localPath)) ||
+        /[\\/](?:sandbox|tmp|var[\\/]folders)[\\/]/.test(sourcePath)
+      )
         issues.push('disposable-install-source');
       const sdkRange = source?.engines.bbPluginSdk;
       const bundle = plugin.app.bundle;
