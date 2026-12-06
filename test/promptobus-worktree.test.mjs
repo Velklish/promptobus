@@ -48,6 +48,7 @@ const {
   excludeWorktrees,
   inspectWorktree,
   removeWorktree,
+  verifyWorktreeCloneRoot,
   verifyWorktreeGeneration,
   worktreeBranch,
   worktreeDisposition,
@@ -715,16 +716,17 @@ check(
 git(REPO, 'worktree', 'remove', '--force', FRESH);
 
 // --- the service directory does not dirty the clone --------------------------------
-const DIRT = path.join(REPO, '.claude', 'worktrees', 'dirt');
+const DIRT = path.join(REPO, '.promptobus-worktrees', 'dirt');
 createWorktree(REPO, DIRT, 'worktree-a2a-dirt', 'master');
 check(
   'fixture: before exclusion, the service directory shows up as an uncommitted change',
-  git(REPO, 'status', '--porcelain').stdout.includes('.claude'),
+  git(REPO, 'status', '--porcelain').stdout.includes('.promptobus-worktrees'),
   git(REPO, 'status', '--porcelain').stdout.trim(),
 );
 check(
   'after excludeWorktrees, git status does not see the directory',
-  (await excludeWorktrees(REPO)).status === 'added' && !git(REPO, 'status', '--porcelain').stdout.includes('.claude'),
+  (await excludeWorktrees(REPO)).status === 'added' &&
+    !git(REPO, 'status', '--porcelain').stdout.includes('.promptobus-worktrees'),
   git(REPO, 'status', '--porcelain').stdout.trim(),
 );
 // A tri-state, not a boolean: "already there" and "the write failed" are different
@@ -738,7 +740,7 @@ check(
 check(
   'the line is marked with its own marker — you can see who put it there',
   readFileSync(path.join(REPO, '.git', 'info', 'exclude'), 'utf8').includes(
-    '# promptobus-exclude:v1 promptobus service-worktrees',
+    '# promptobus-exclude:v1 promptobus service-worktrees-promptobus',
   ),
 );
 check(
@@ -770,7 +772,7 @@ check(
   "someone else's exclude lines survive the append",
   exclAdded.status === 'added' &&
     readFileSync(exclFile, 'utf8').includes('my-junk/') &&
-    readFileSync(exclFile, 'utf8').includes('**/.claude/worktrees/'),
+    readFileSync(exclFile, 'utf8').includes('**/.promptobus-worktrees/'),
   readFileSync(exclFile, 'utf8'),
 );
 check(
@@ -801,7 +803,7 @@ check(
   "the write goes through tmp+rename, not over someone else's file",
   (await excludeWorktrees(EXCL2)).status === 'added' &&
     readFileSync(excl2Alias, 'utf8') === '# a human line\n' &&
-    readFileSync(excl2File, 'utf8').includes('**/.claude/worktrees/'),
+    readFileSync(excl2File, 'utf8').includes('**/.promptobus-worktrees/'),
   readFileSync(excl2Alias, 'utf8'),
 );
 
@@ -1213,34 +1215,37 @@ check(
   historical.rules[0].before === 'foreign' &&
     (await applyGitExclude(REPO, [{ rule: legacyRule, expected: 'foreign', action: 'ensure' }])).status ===
       'unchanged' &&
-    (await excludeWorktrees(REPO)).status === 'present' &&
+    (await excludeWorktrees(REPO, LEGACY_WORKTREE_DIR_REL)).status === 'present' &&
     text() === legacy,
 );
 writeFileSync(shared, '.claude/worktrees/\n');
 check(
   'the previous service-directory spelling stays in place',
-  (await excludeWorktrees(REPO)).status === 'present' && text() === '.claude/worktrees/\n',
+  (await excludeWorktrees(REPO, LEGACY_WORKTREE_DIR_REL)).status === 'present' && text() === '.claude/worktrees/\n',
 );
 
 for (const ending of ['\n', '']) {
-  const negative = '!**/.claude/worktrees/' + ending;
+  const negative = '!**/.promptobus-worktrees/' + ending;
   writeFileSync(shared, negative);
   const added = await excludeWorktrees(REPO);
-  const ignored = git(REPO, 'check-ignore', '-q', '--', '.claude/worktrees/example/file').status;
-  const pattern = selected('.claude/worktrees')[1];
+  const ignored = git(REPO, 'check-ignore', '-q', '--', '.promptobus-worktrees/example/file').status;
+  const pattern = selected('.promptobus-worktrees')[1];
   check(
     `service exclusion supersedes a negation or refuses without writing (final LF: ${!!ending})`,
     ending
-      ? added.status === 'added' && ignored === 0 && pattern === '**/.claude/worktrees/'
-      : (added.status === 'failed' && text() === negative && ignored === 1 && pattern === '!**/.claude/worktrees/') ||
-          (added.status === 'added' && ignored === 0 && pattern === '**/.claude/worktrees/'),
+      ? added.status === 'added' && ignored === 0 && pattern === '**/.promptobus-worktrees/'
+      : (added.status === 'failed' &&
+          text() === negative &&
+          ignored === 1 &&
+          pattern === '!**/.promptobus-worktrees/') ||
+          (added.status === 'added' && ignored === 0 && pattern === '**/.promptobus-worktrees/'),
   );
 }
 
 for (const spelling of ['.claude/worktrees/', '**/.claude/worktrees/']) {
   const userRules = spelling + '  \n!.claude/worktrees/\n';
   writeFileSync(shared, userRules);
-  const service = await excludeWorktrees(REPO);
+  const service = await excludeWorktrees(REPO, LEGACY_WORKTREE_DIR_REL);
   check(
     `historical ${spelling} with trailing spaces preserves the following negation`,
     service.status === 'present' &&
@@ -1249,7 +1254,7 @@ for (const spelling of ['.claude/worktrees/', '**/.claude/worktrees/']) {
   );
 }
 for (const initialLegacy of [false, true]) {
-  const line = '.claude/worktrees/\n';
+  const line = '.promptobus-worktrees/\n';
   writeFileSync(shared, initialLegacy ? line : '');
   mkdirSync(lock);
   const service = startWriter(REPO);
@@ -1261,7 +1266,7 @@ for (const initialLegacy of [false, true]) {
     `service decides under lock after a historical line is ${initialLegacy ? 'removed' : 'added'}`,
     waited &&
       (initialLegacy
-        ? verdict.status === 'added' && text().includes('promptobus service-worktrees')
+        ? verdict.status === 'added' && text().includes('promptobus service-worktrees-promptobus')
         : verdict.status === 'present' && text() === line),
   );
 }
@@ -1274,7 +1279,7 @@ const managedHistorical = text();
 const historicalSelection = selected('.claude/worktrees');
 check(
   'service recognizes an exact historical spelling in a foreign managed pair',
-  (await excludeWorktrees(REPO)).status === 'present' &&
+  (await excludeWorktrees(REPO, LEGACY_WORKTREE_DIR_REL)).status === 'present' &&
     text() === managedHistorical &&
     historicalSelection[0] === 1 &&
     JSON.stringify(selected('.claude/worktrees')) === JSON.stringify(historicalSelection),
@@ -1649,12 +1654,12 @@ writeFileSync(path.join(OTHER_CLONE, 'b.txt'), 'foreign\n');
 git(OTHER_CLONE, 'add', '.');
 git(OTHER_CLONE, 'commit', '-qm', 'foreign');
 
-// 1. Compatible root & independent exclude rules for both roots
+// 1. Neutral creation root & independent exclude rules for both roots
 check(
-  'compatible release keeps .claude/worktrees as the creation root constant',
-  WORKTREE_DIR_REL === LEGACY_WORKTREE_DIR_REL &&
-    WORKTREE_DIR_REL === path.join('.claude', 'worktrees') &&
-    PROMPTOBUS_WORKTREE_DIR_REL === '.promptobus-worktrees',
+  'new worktrees use .promptobus-worktrees while legacy .claude/worktrees remains recognized',
+  WORKTREE_DIR_REL === PROMPTOBUS_WORKTREE_DIR_REL &&
+    WORKTREE_DIR_REL === '.promptobus-worktrees' &&
+    LEGACY_WORKTREE_DIR_REL === path.join('.claude', 'worktrees'),
 );
 
 const EXCL_DUAL = path.join(GEN_SB, 'excl-dual');
@@ -1789,9 +1794,9 @@ try {
   const spawnedAdmin = realpathSync(git(spawnedP.metadata.worktree, 'rev-parse', '--absolute-git-dir').stdout.trim());
   const spawnedMarker = JSON.parse(readFileSync(path.join(spawnedAdmin, WORKTREE_MARKER_FILE), 'utf8'));
   check(
-    'spawn records worktreeGeneration in both participant and task records matching promptobus-owner.json',
+    'spawn records worktreeGeneration in both participant and task records matching promptobus-owner.json under .promptobus-worktrees',
     typeof spawnedP?.metadata?.worktreeGeneration === 'string' &&
-      spawnedP.metadata.worktree.startsWith(path.join(CLONE_GEN, '.claude', 'worktrees') + path.sep) &&
+      spawnedP.metadata.worktree.startsWith(path.join(CLONE_GEN, '.promptobus-worktrees') + path.sep) &&
       spawnedTask.adapter?.worktreeGenerations?.['worker:genone'] === spawnedP.metadata.worktreeGeneration &&
       spawnedMarker.generation === spawnedP.metadata.worktreeGeneration,
     JSON.stringify({
@@ -2247,6 +2252,290 @@ try {
   check(
     'sweepJournals also retains held journal and preserves git state',
     existsSync(store.taskDir(PRUNE_HOME, heldPruneTask)) && existsSync(heldWt) && branchExists(CLONE_GEN, heldBranch),
+  );
+
+  // 6. Dual-root coexistence, git check-ignore -v with user rules, and workspace root / zone refusal
+  const COEXIST_SB = realpathSync(mkdtempSync(path.join(GEN_SB, 'coexist-')));
+  const COEXIST_WS = path.join(COEXIST_SB, 'ws');
+  const COEXIST_CLONE = path.join(COEXIST_WS, 'repos', 'team', 'dual');
+  const COEXIST_SANDBOX_CLONE = path.join(COEXIST_WS, 'sandbox', 'exp');
+  const COEXIST_SUBDIR = path.join(COEXIST_CLONE, 'nested');
+  mkdirSync(COEXIST_CLONE, { recursive: true });
+  mkdirSync(COEXIST_SANDBOX_CLONE, { recursive: true });
+  mkdirSync(COEXIST_SUBDIR, { recursive: true });
+  writeHostConfig(COEXIST_WS, { tools: ['claude'] });
+  writeFileSync(path.join(COEXIST_WS, 'AGENTS.md'), 'workspace root rules\n');
+  git(COEXIST_WS, 'init', '-q', '-b', 'main');
+  git(COEXIST_WS, 'add', 'AGENTS.md');
+  git(COEXIST_WS, 'commit', '-qm', 'ws root init');
+  for (const dir of [COEXIST_CLONE, COEXIST_SANDBOX_CLONE]) {
+    git(dir, 'init', '-q', '-b', 'main');
+    writeFileSync(path.join(dir, 'README.md'), 'init\n');
+    git(dir, 'add', 'README.md');
+    git(dir, 'commit', '-qm', 'init');
+  }
+  const coexistExclude = path.join(COEXIST_CLONE, '.git', 'info', 'exclude');
+  const coexistUserRules = '# user exclude comment\ncustom-ignore/\n.claude/worktrees/\n';
+  writeFileSync(coexistExclude, coexistUserRules);
+
+  const coexistTask = 'dualroot-coexist-t20261206-070000';
+  const coexistHome = path.join(COEXIST_WS, '.promptobus');
+  store.createTask(coexistHome, { id: coexistTask, title: 'dual root coexistence', owner: 'owner-gen-suite' });
+  const oldCoexistWt = path.join(COEXIST_CLONE, LEGACY_WORKTREE_DIR_REL, 'promptobus-dual-old');
+  const oldCoexistBranch = 'worktree-promptobus-dual-old';
+  const oldCoexistMade = createWorktree(COEXIST_CLONE, oldCoexistWt, oldCoexistBranch, 'main');
+  writeFileSync(path.join(oldCoexistWt, 'old-work.txt'), 'old root diff\n');
+  git(oldCoexistWt, 'add', 'old-work.txt');
+  git(oldCoexistWt, 'commit', '-qm', 'old root work');
+  store.upsertParticipant(
+    coexistHome,
+    coexistTask,
+    store.participantRecord('worker:oldone', {
+      harness: 'claude',
+      mode: 'managed',
+      sessionRef: 'dead-oldone',
+      repo: 'repos/team/dual',
+      repoAbs: COEXIST_CLONE,
+      worktree: oldCoexistWt,
+      worktreeName: 'promptobus-dual-old',
+      branch: oldCoexistBranch,
+      worktreeGeneration: oldCoexistMade.generation,
+    }),
+  );
+  store.recordWorktreeGeneration(coexistHome, coexistTask, 'worker:oldone', oldCoexistMade.generation);
+
+  // Spawn a brand-new worker in the SAME clone -> lands in .promptobus-worktrees while legacy tree stays in place
+  rmSync(STUB_BG, { force: true });
+  await capture(() =>
+    spawnWorker(COEXIST_WS, {
+      repo: 'repos/team/dual',
+      brief: SPAWN_BRIEF,
+      task: coexistTask,
+      worker: 'newone',
+      harness: 'claude',
+      tool: { ok: true, bin: path.join(STUB_BIN, 'claude'), version: '2.1.295' },
+    }),
+  );
+  const newOneRecord = store.participantOf(store.readTask(coexistHome, coexistTask), 'worker:newone');
+  const newCoexistWt = newOneRecord?.metadata?.worktree;
+  const newCoexistBranch = newOneRecord?.metadata?.branch;
+  check(
+    'new worker lands in .promptobus-worktrees alongside existing .claude/worktrees tree in the same clone without migrating it',
+    typeof newCoexistWt === 'string' &&
+      newCoexistWt.startsWith(path.join(COEXIST_CLONE, PROMPTOBUS_WORKTREE_DIR_REL) + path.sep) &&
+      existsSync(newCoexistWt) &&
+      existsSync(oldCoexistWt) &&
+      existsSync(path.join(oldCoexistWt, 'old-work.txt')),
+    JSON.stringify({ oldCoexistWt, newCoexistWt }),
+  );
+
+  // Verify git check-ignore -v for BOTH roots and preserved user rules
+  const ciOld = git(COEXIST_CLONE, 'check-ignore', '-v', '--', '.claude/worktrees/a/file');
+  const ciNew = git(COEXIST_CLONE, 'check-ignore', '-v', '--', '.promptobus-worktrees/b/file');
+  const ciUser = git(COEXIST_CLONE, 'check-ignore', '-v', '--', 'custom-ignore/file');
+  const excludeAfterSpawn = readFileSync(coexistExclude, 'utf8');
+  check(
+    'git check-ignore -v confirms both roots in info/exclude while preserving legacy and user rules',
+    ciOld.status === 0 &&
+      ciOld.stdout.includes('.git/info/exclude') &&
+      ciOld.stdout.includes('.claude/worktrees/') &&
+      ciNew.status === 0 &&
+      ciNew.stdout.includes('.git/info/exclude') &&
+      ciNew.stdout.includes('**/.promptobus-worktrees/') &&
+      ciUser.status === 0 &&
+      ciUser.stdout.includes('custom-ignore/') &&
+      excludeAfterSpawn.includes('# user exclude comment\ncustom-ignore/\n.claude/worktrees/\n') &&
+      excludeAfterSpawn.includes(
+        '# promptobus-exclude:v1 promptobus service-worktrees-promptobus\n**/.promptobus-worktrees/\n',
+      ),
+    JSON.stringify({ ciOld: ciOld.stdout, ciNew: ciNew.stdout, ciUser: ciUser.stdout, excludeAfterSpawn }),
+  );
+
+  // Relaunch / resume BOTH old (.claude/worktrees) and new (.promptobus-worktrees) workers in the same clone
+  writeFileSync(path.join(newCoexistWt, 'new-work.txt'), 'new root diff\n');
+  git(newCoexistWt, 'add', 'new-work.txt');
+  git(newCoexistWt, 'commit', '-qm', 'new root work');
+  rmSync(STUB_BG, { force: true });
+  await capture(() =>
+    spawnWorker(COEXIST_WS, {
+      repo: 'repos/team/dual',
+      brief: SPAWN_BRIEF,
+      task: coexistTask,
+      worker: 'oldone',
+      harness: 'claude',
+      sessions: {},
+      tool: { ok: true, bin: path.join(STUB_BIN, 'claude'), version: '2.1.295' },
+    }),
+  );
+  rmSync(STUB_BG, { force: true });
+  await capture(() =>
+    spawnWorker(COEXIST_WS, {
+      repo: 'repos/team/dual',
+      brief: SPAWN_BRIEF,
+      task: coexistTask,
+      worker: 'newone',
+      harness: 'claude',
+      sessions: {},
+      tool: { ok: true, bin: path.join(STUB_BIN, 'claude'), version: '2.1.295' },
+    }),
+  );
+  const afterRelaunchTask = store.readTask(coexistHome, coexistTask);
+  const oldAfter = store.participantOf(afterRelaunchTask, 'worker:oldone');
+  const newAfter = store.participantOf(afterRelaunchTask, 'worker:newone');
+  check(
+    'relaunching both old and new workers in the same clone keeps each recorded path, generation, and commit',
+    oldAfter?.metadata?.worktree === oldCoexistWt &&
+      oldAfter?.metadata?.worktreeGeneration === oldCoexistMade.generation &&
+      existsSync(path.join(oldCoexistWt, 'old-work.txt')) &&
+      newAfter?.metadata?.worktree === newCoexistWt &&
+      newAfter?.metadata?.worktreeGeneration === newOneRecord?.metadata?.worktreeGeneration &&
+      existsSync(path.join(newCoexistWt, 'new-work.txt')),
+  );
+
+  // Merge both branches into main, replace registration on oldCoexistWt (same path & branch) -> sweep refuses old, removes proven new
+  git(COEXIST_CLONE, 'merge', '--ff-only', oldCoexistBranch);
+  git(COEXIST_CLONE, 'merge', '-q', '--no-edit', newCoexistBranch);
+  git(COEXIST_CLONE, 'worktree', 'remove', oldCoexistWt);
+  git(COEXIST_CLONE, 'worktree', 'add', '-q', oldCoexistWt, oldCoexistBranch);
+  const sweepOldReplaced = await capture(() =>
+    sweep(COEXIST_WS, { task: coexistTask, address: 'worker:oldone' }, { registry: sweepRegistry }),
+  );
+  const sweepNewProven = await capture(() =>
+    sweep(COEXIST_WS, { task: coexistTask, address: 'worker:newone' }, { registry: sweepRegistry }),
+  );
+  check(
+    'sweep preserves replaced registration at same path and branch under .claude/worktrees and removes proven .promptobus-worktrees tree',
+    existsSync(oldCoexistWt) &&
+      branchExists(COEXIST_CLONE, oldCoexistBranch) &&
+      /left in place/.test(sweepOldReplaced) &&
+      !existsSync(newCoexistWt) &&
+      !branchExists(COEXIST_CLONE, newCoexistBranch) &&
+      /removed/.test(sweepNewProven),
+    JSON.stringify({ sweepOldReplaced, sweepNewProven }),
+  );
+
+  // Workspace root and non-allowed zone refusal before git worktree add / info/exclude writes
+  const { hostOf } = await import(path.join(here, '..', 'lib', 'host.js'));
+  const { planApprover } = await import(path.join(here, '..', 'lib', 'approver.js'));
+  const baseZoneHost = hostOf(COEXIST_WS);
+  const wsExcludeFile = path.join(COEXIST_WS, '.git', 'info', 'exclude');
+  const wsExcludeBefore = existsSync(wsExcludeFile) ? readFileSync(wsExcludeFile, 'utf8') : null;
+  const zoneHost = {
+    ...baseZoneHost,
+    id: 'zone-checked-host',
+    workspaceRoot: () => COEXIST_WS,
+    inWorkspace: (abs) => {
+      const resolved = realpathSync(abs);
+      return (
+        resolved.startsWith(path.join(COEXIST_WS, 'repos') + path.sep) ||
+        resolved.startsWith(path.join(COEXIST_WS, 'external') + path.sep)
+      );
+    },
+    cloneOf: (abs) => {
+      const resolved = realpathSync(abs);
+      if (resolved === COEXIST_CLONE || resolved.startsWith(COEXIST_CLONE + path.sep)) {
+        return { abs: COEXIST_CLONE, nsPath: 'team/dual' };
+      }
+      return null;
+    },
+    resolveRepo: async (query) => {
+      if (query === 'ws-root') return { nsPath: '.', abs: COEXIST_WS, via: 'root' };
+      if (query === 'sandbox-exp') return { nsPath: 'sandbox/exp', abs: COEXIST_SANDBOX_CLONE, via: 'sandbox' };
+      if (query === 'nested-sub') return { nsPath: 'repos/team/dual/nested', abs: COEXIST_SUBDIR, via: 'nested' };
+      return { nsPath: 'team/dual', abs: COEXIST_CLONE, via: 'zone' };
+    },
+    repoAbsPath: (nsPath) => {
+      if (nsPath === '.') return COEXIST_WS;
+      if (nsPath === 'sandbox/exp') return COEXIST_SANDBOX_CLONE;
+      if (nsPath === 'repos/team/dual/nested') return COEXIST_SUBDIR;
+      return COEXIST_CLONE;
+    },
+    isClone: (abs) => existsSync(path.join(abs, '.git')) || realpathSync(abs) === COEXIST_SUBDIR,
+    reviewLayoutError: (kind, ctx = {}) => {
+      if (kind === 'outside') return `${ctx.repoDir}: outside allowed clone zones`;
+      if (kind === 'no-clone') return `${ctx.repoDir}: no allowed clone root here`;
+      return baseZoneHost.reviewLayoutError(kind, ctx);
+    },
+  };
+  check(
+    'verifyWorktreeCloneRoot refuses workspace root, outside-zone clone, and nested subdir while accepting allowed clone root',
+    !verifyWorktreeCloneRoot(zoneHost, COEXIST_WS, { requireGit: true }).ok &&
+      !verifyWorktreeCloneRoot(zoneHost, COEXIST_SANDBOX_CLONE, { requireGit: true }).ok &&
+      !verifyWorktreeCloneRoot(zoneHost, COEXIST_SUBDIR, { requireGit: true }).ok &&
+      verifyWorktreeCloneRoot(zoneHost, COEXIST_CLONE, { requireGit: true }).ok,
+  );
+  const wsRootSpawnErr = await spawnWorker(zoneHost, {
+    repo: 'ws-root',
+    brief: SPAWN_BRIEF,
+    task: coexistTask,
+    worker: 'rootbad',
+    harness: 'claude',
+    tool: { ok: true, bin: path.join(STUB_BIN, 'claude'), version: '2.1.295' },
+  }).then(
+    () => null,
+    (e) => e.message,
+  );
+  const sandboxSpawnErr = await spawnWorker(zoneHost, {
+    repo: 'sandbox-exp',
+    brief: SPAWN_BRIEF,
+    task: coexistTask,
+    worker: 'sandboxbad',
+    harness: 'claude',
+    tool: { ok: true, bin: path.join(STUB_BIN, 'claude'), version: '2.1.295' },
+  }).then(
+    () => null,
+    (e) => e.message,
+  );
+  const nestedSpawnErr = await spawnWorker(zoneHost, {
+    repo: 'nested-sub',
+    brief: SPAWN_BRIEF,
+    task: coexistTask,
+    worker: 'nestedbad',
+    harness: 'claude',
+    tool: { ok: true, bin: path.join(STUB_BIN, 'claude'), version: '2.1.295' },
+  }).then(
+    () => null,
+    (e) => e.message,
+  );
+  let wsRootApprErr = null;
+  try {
+    planApprover(zoneHost, { target: COEXIST_WS, task: coexistTask, dryRun: true, harness: 'claude' });
+  } catch (e) {
+    wsRootApprErr = e.message;
+  }
+  const wsExcludeAfter = existsSync(wsExcludeFile) ? readFileSync(wsExcludeFile, 'utf8') : null;
+  check(
+    'workspace root, outside-zone clone, and nested subdir are refused before exclude writes or git worktree add',
+    typeof wsRootSpawnErr === 'string' &&
+      wsRootSpawnErr.includes(COEXIST_WS) &&
+      typeof sandboxSpawnErr === 'string' &&
+      sandboxSpawnErr.includes('outside allowed clone zones') &&
+      typeof nestedSpawnErr === 'string' &&
+      nestedSpawnErr.includes('no allowed clone root here') &&
+      typeof wsRootApprErr === 'string' &&
+      !existsSync(path.join(COEXIST_WS, PROMPTOBUS_WORKTREE_DIR_REL)) &&
+      !existsSync(path.join(COEXIST_SANDBOX_CLONE, PROMPTOBUS_WORKTREE_DIR_REL)) &&
+      wsExcludeAfter === wsExcludeBefore,
+    JSON.stringify({ wsRootSpawnErr, sandboxSpawnErr, nestedSpawnErr, wsRootApprErr }),
+  );
+  rmSync(STUB_BG, { force: true });
+  await capture(() =>
+    spawnWorker(zoneHost, {
+      repo: 'team/dual',
+      brief: SPAWN_BRIEF,
+      task: coexistTask,
+      worker: 'zoneok',
+      harness: 'claude',
+      tool: { ok: true, bin: path.join(STUB_BIN, 'claude'), version: '2.1.295' },
+    }),
+  );
+  const zoneOkP = store.participantOf(store.readTask(coexistHome, coexistTask), 'worker:zoneok');
+  check(
+    'zone-checked host places new worktree inside the allowed clone under .promptobus-worktrees, never in workspace root',
+    typeof zoneOkP?.metadata?.worktree === 'string' &&
+      zoneOkP.metadata.worktree.startsWith(path.join(COEXIST_CLONE, PROMPTOBUS_WORKTREE_DIR_REL) + path.sep) &&
+      !existsSync(path.join(COEXIST_WS, PROMPTOBUS_WORKTREE_DIR_REL)),
+    JSON.stringify(zoneOkP?.metadata),
   );
 } finally {
   spawnService.restore();

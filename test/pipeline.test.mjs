@@ -427,7 +427,7 @@ process.exit(0);`,
     const cacheFile = cacheFileOf(host);
     mkdirSync(path.dirname(cacheFile), { recursive: true });
     writeFileSync(cacheFile, 'cache sentinel\n');
-    const worktrees = path.join(repo, '.claude', 'worktrees');
+    const worktrees = path.join(repo, '.promptobus-worktrees');
     const refusesWithoutWrites = async (stepName, taskId, file) => {
       const before = {
         journal: snapshotJournal(),

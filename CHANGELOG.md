@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Export read-only `inspectStoreMigrationState(home)` (`StoreMigrationState`, `StoreMigrationReason`) from `promptobus` and `promptobus/integration`, and route `openEngine` through it so both lexical and physical symlink-resolved store homes refuse `.promptobus.migrating`, `.promptobus.migrating.lock`, and `migrating.json` markers (including dangling symlinks) via `lstat` without opening, writing, or creating journal files.
 
+### Changed
+
+- Create new worker and approver worktrees under `<clone>/.promptobus-worktrees` with a separate `service-worktrees-promptobus` Git `info/exclude` rule while preserving existing `.claude/worktrees` exclude rules and user lines. Verify through the Host that the target is an actual Git clone root in an allowed workspace zone (refusing the workspace root itself) before adding exclude rules or running `git worktree add`, and keep resume, `done`, and `sweep` working across both `.claude/worktrees` and `.promptobus-worktrees` via recorded `metadata.worktree` with Git registration and `promptobus-owner.json` generation continuity checks without migrating existing trees.
+
 ## [0.38.1] — 2026-12-06
 
 ### Fixed

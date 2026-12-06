@@ -110,7 +110,7 @@ test('a main-tree gate needs both predecessor and owner results', () => {
   const planned = planApprover(host, { target: subject, task, stepName: 'approver', dryRun: true });
   assert.equal(planned.address, 'approver:piece');
   assert.equal(planned.repoDir, subject);
-  assert.ok(planned.worktreePath.startsWith(path.join(clone, '.claude', 'worktrees')));
+  assert.ok(planned.worktreePath.startsWith(path.join(clone, '.promptobus-worktrees')));
   assert.ok(planned.addDirs.includes(subject));
 });
 
@@ -434,7 +434,7 @@ test('the one direct route joins the declared owner and writes-main-tree step on
     }),
   };
   const merge = planApprover(keyedHost, { target: subject, task: routedTask, stepName: 'merge', dryRun: true });
-  assert.ok(merge.worktreePath.startsWith(path.join(clone, '.claude', 'worktrees')));
+  assert.ok(merge.worktreePath.startsWith(path.join(clone, '.promptobus-worktrees')));
   assert.ok(merge.prompt.includes(`session cwd is the approver worktree ${merge.worktreePath}`));
   assert.ok(merge.addDirs.includes(subject));
   assert.ok(merge.settings.permissions.deny.includes('mcp__catalog__create_entry'));

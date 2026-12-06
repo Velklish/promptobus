@@ -373,7 +373,7 @@ check(
   ': planApprover names an approver worktree under the clone',
   plan.address === 'approver:orders-api' &&
     plan.cloneRoot === REPO &&
-    plan.worktreePath.startsWith(path.join(REPO, '.claude', 'worktrees') + path.sep) &&
+    plan.worktreePath.startsWith(path.join(REPO, '.promptobus-worktrees') + path.sep) &&
     plan.launch.cwd === undefined,
   JSON.stringify({ address: plan.address, cloneRoot: plan.cloneRoot, worktree: plan.worktreePath }),
 );
@@ -1116,7 +1116,7 @@ check(
 );
 check(
   ': approver lift names its own worktree cwd',
-  liveLift.stdout.includes(`approver cwd: ${path.join(LIVE_REPO, '.claude', 'worktrees')}`) &&
+  liveLift.stdout.includes(`approver cwd: ${path.join(LIVE_REPO, '.promptobus-worktrees')}`) &&
     !liveLift.stdout.includes('approver cwd: undefined'),
   liveLift.stdout,
 );
@@ -1127,7 +1127,7 @@ check(
   liveApprover?.metadata?.repoAbs === LIVE_REPO &&
     typeof liveApprover?.metadata.assignmentAfterId === 'string' &&
     liveApprover?.metadata?.reviewSubject === LIVE_WT &&
-    liveApprover?.metadata?.worktree?.startsWith(path.join(LIVE_REPO, '.claude', 'worktrees') + path.sep) &&
+    liveApprover?.metadata?.worktree?.startsWith(path.join(LIVE_REPO, '.promptobus-worktrees') + path.sep) &&
     existsSync(liveApprover.metadata.worktree),
   JSON.stringify(liveApprover?.metadata),
 );

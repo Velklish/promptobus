@@ -4018,6 +4018,7 @@ liveCodex: {
         refusedDry.out.includes('another harness') &&
         refusedUp.status !== 0 &&
         refusedPart == null &&
+        !existsSync(path.join(fbox.repoAbs, '.promptobus-worktrees')) &&
         !existsSync(path.join(fbox.repoAbs, '.claude', 'worktrees')),
       `${refusedDry.out.slice(-400)}\n${refusedUp.out.slice(-400)}`,
     );
@@ -4056,6 +4057,7 @@ liveCodex: {
       refusedConfig.status !== 0 &&
         refusedConfig.out.includes(mainConfig) &&
         refusedConfig.out.includes('cannot parse clone-root project config') &&
+        !existsSync(path.join(fbox.repoAbs, '.promptobus-worktrees')) &&
         !existsSync(path.join(fbox.repoAbs, '.claude', 'worktrees')),
       refusedConfig.out.slice(-400),
     );

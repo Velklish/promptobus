@@ -60,7 +60,7 @@ test('BB skills retain the shared role protocol outside the dynamic instruction 
     assert.match(body, /not a participant binding or permission grant/);
     assert.doesNotMatch(
       body,
-      /warden|MCP-server|MCP server|Stop hooks are required|where promptobus\.json lives|\.claude\/worktrees|spawn created/,
+      /warden|MCP-server|MCP server|Stop hooks are required|where promptobus\.json lives|\.claude\/worktrees|\.promptobus-worktrees|spawn created/,
     );
     if (role !== 'reporter') assert.match(body, /mailbox|mail.*turn/s);
     if (['worker', 'reviewer', 'approver'].includes(role)) {

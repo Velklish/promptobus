@@ -95,6 +95,7 @@ import {
   installWorktreeDeps,
   npmCiCommand,
   resolveWorktreeForResume,
+  verifyWorktreeCloneRoot,
   verifyWorktreeGeneration,
   worktreeDirt,
   worktreeExcludeRoot,
@@ -1739,6 +1740,17 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
     );
   }
   const repoAbs = canonicalPath(host.repoAbsPath(nsPath));
+  if (repoAbs === root) {
+    throw new GateError(
+      host.reviewLayoutError('no-clone', { repoDir: repoAbs }) ??
+        `${repoAbs}: workspace root cannot be used for worktree placement`,
+    );
+  }
+  if (!host.inWorkspace(repoAbs)) {
+    throw new GateError(
+      host.reviewLayoutError('outside', { repoDir: repoAbs }) ?? `${repoAbs}: outside allowed workspace clone zones`,
+    );
+  }
   // A clone, not just a directory: `repos/` also holds group directories with no `.git` of
   // their own, and `git` inside one of those would answer about the workspace. Same
   // signal as the resolver and `fresh`.
@@ -1828,6 +1840,8 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
         `and spawn is going to ${nsPath}. The worker name is one per task: pick another --worker.`,
     );
   }
+  const cloneCheck = verifyWorktreeCloneRoot(host, repoAbs);
+  if (!cloneCheck.ok) throw new GateError(cloneCheck.reason);
   const catalogRole = roleEntry(registryOf(host), ownerName)?.catalogRole ?? WORKER;
   const strictResolved = await resolveStrictHarnesses(host, {
     cwd: repoAbs,
@@ -3262,6 +3276,13 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
 
   let record: ParticipantV1 | undefined = reserved?.record;
   try {
+    const abortWorktree = (reason: string): never => {
+      if (reservesLaunch) throw new GateError(reason);
+      fail(reason);
+    };
+    const cloneCheck = verifyWorktreeCloneRoot(plan.host, plan.repoAbs, { requireGit: true });
+    if (!cloneCheck.ok) return abortWorktree(cloneCheck.reason);
+
     // Worktree exclude goes FIRST, before freshenRepo: an unexcluded directory of a past
     // worker reads as an uncommitted edit, and freshenRepo deliberately does not touch a
     // dirty tree — the default branch would not be pulled.
@@ -3280,11 +3301,9 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
 
     plan.host.reportFresh(plan.host.freshenRepo(plan.repoAbs), plan.nsPath);
 
-    const abortWorktree = (reason: string): never => {
-      if (reservesLaunch) throw new GateError(reason);
-      fail(reason);
-    };
-
+    const currentTaskGenerations = taskExists(plan.home, plan.taskId)
+      ? (readTask(plan.home, plan.taskId).adapter?.worktreeGenerations as Record<string, unknown> | undefined)
+      : undefined;
     let freshWorktree = false;
     if (!existsSync(plan.worktreePath)) {
       if (plan.participant) {
@@ -3295,6 +3314,7 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
           defaultWtName: () => plan.wtName,
           defaultWorktreePath: () => plan.worktreePath,
           defaultBranch: () => plan.branch,
+          taskGenerations: currentTaskGenerations,
         });
         if (!rechecked.ok) return abortWorktree(rechecked.reason);
       }
@@ -3320,6 +3340,7 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
         defaultWtName: () => plan.wtName,
         defaultWorktreePath: () => plan.worktreePath,
         defaultBranch: () => plan.branch,
+        taskGenerations: currentTaskGenerations,
       });
       if (!rechecked.ok) return abortWorktree(rechecked.reason);
       worktreeGeneration = rechecked.generation;

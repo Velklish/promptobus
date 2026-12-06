@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { SpawnSyncReturns } from 'node:child_process';
-import type { ParticipantV1, TaskV1 } from '../dist/index.js';
+import type { ParticipantV1, PromptobusHost, TaskV1 } from '../dist/index.js';
 
 interface WorktreeInspection {
   branch?: string | null;
@@ -26,8 +26,8 @@ export const WORKTREE_MARKER_FILE = 'promptobus-owner.json';
 export const LEGACY_WORKTREE_DIR_REL = path.join('.claude', 'worktrees');
 export const PROMPTOBUS_WORKTREE_DIR_REL = '.promptobus-worktrees';
 
-// Kept on .claude/worktrees for new entries until readers on all consumers are shipped.
-export const WORKTREE_DIR_REL = LEGACY_WORKTREE_DIR_REL;
+// Neutral worktree root for new entries; legacy .claude/worktrees trees stay readable by recorded path.
+export const WORKTREE_DIR_REL = PROMPTOBUS_WORKTREE_DIR_REL;
 
 // Full template of the service branch name, as prose cites it (`<!-- contract:worktree-branch -->`).
 // Built FROM the prefix: otherwise a rename would leave the template and the citations behind.
@@ -446,6 +446,64 @@ function inspectWorktreeRegistration(repoAbs: string, worktreePath: string): Wor
     branch: worktreeBranch(physicalTree),
     marker: readWorktreeMarker(adminDir),
   };
+}
+
+export function verifyWorktreeCloneRoot(
+  host: Pick<PromptobusHost, 'workspaceRoot' | 'inWorkspace' | 'cloneOf' | 'isClone' | 'reviewLayoutError'>,
+  repoAbs: string,
+  { requireGit = false }: { requireGit?: boolean } = {},
+): { ok: true; cloneRoot: string } | { ok: false; reason: string } {
+  const root = realOrSelf(host.workspaceRoot());
+  const target = realOrSelf(repoAbs);
+  if (target === root) {
+    return {
+      ok: false,
+      reason:
+        host.reviewLayoutError('no-clone', { repoDir: target }) ??
+        `${target}: workspace root cannot be used for worktree placement`,
+    };
+  }
+  if (!host.inWorkspace(target)) {
+    return {
+      ok: false,
+      reason:
+        host.reviewLayoutError('outside', { repoDir: target }) ?? `${target}: outside allowed workspace clone zones`,
+    };
+  }
+  if (!host.isClone(target)) {
+    return {
+      ok: false,
+      reason: host.reviewLayoutError('no-clone', { repoDir: target }) ?? `${target}: not a cloned git repository`,
+    };
+  }
+  const clone = host.cloneOf(target);
+  if (!clone) {
+    return {
+      ok: false,
+      reason:
+        host.reviewLayoutError('no-clone', { repoDir: target }) ??
+        `${target}: not an allowed clone root for worktree placement`,
+    };
+  }
+  const cloneRoot = realOrSelf(clone.abs);
+  if (cloneRoot === root || cloneRoot !== target) {
+    return {
+      ok: false,
+      reason:
+        host.reviewLayoutError('no-clone', { repoDir: target }) ??
+        `${target}: worktree target must be a clone root, not ${cloneRoot === root ? 'the workspace root' : cloneRoot}`,
+    };
+  }
+  if (requireGit) {
+    const top = out(git(target, 'rev-parse', '--path-format=absolute', '--show-toplevel'));
+    if (!top || realOrSelf(top) !== target) {
+      return {
+        ok: false,
+        reason: `${target}: git did not confirm a clone root for worktree placement`,
+      };
+    }
+  }
+  return { ok: true, cloneRoot };
 }
 
 export function verifyWorktreeGeneration(repoAbs: string, worktreePath: string, expectedGeneration: string) {
