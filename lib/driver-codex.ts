@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { replaceLaunchMcpConfig } from './driver-runtime.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn as spawnProcess, spawnSync } from 'node:child_process';
@@ -2504,6 +2505,7 @@ export const codexDriver = {
     reporterLift: true,
     approverLift: true,
     launchReservation: true,
+    managedHttp: true,
     systemPrompt: true,
     sessionList: true,
     enter: true,
@@ -2518,6 +2520,10 @@ export const codexDriver = {
     teamleadGuardScope: 'root' as const,
     teamleadRootServer: CODEX_TEAMLEAD_ROOT_SERVER,
     preWriteLaunchFiles: true,
+    nativeBindingField: 'threadId' as const,
+    managedTelemetryFields: ['lastEvent', 'lastEventAt', 'rateLimits'],
+    standaloneRoot: true,
+    managedBindingMode: 'api' as const,
     defaultModel: DEFAULT_MODEL,
     denyTools: REVIEWER_DENY,
     provenVersion: PROVEN_CODEX_VERSION,
@@ -2581,6 +2587,46 @@ export const codexDriver = {
   },
   prepare,
   replaceMcpServers,
+  managedHttpServer: ({ url, tokenVariable }) => ({ type: 'http', url, bearer_token_env_var: tokenVariable }),
+  verifyManagedToolCall: (nativeId, params) => {
+    const meta = params?._meta;
+    if (
+      !recordOf(meta) ||
+      typeof meta.threadId !== 'string' ||
+      !/^\S+$/u.test(meta.threadId) ||
+      meta.threadId !== nativeId
+    ) {
+      return 'Codex tool call requires the bound native thread id in params._meta.threadId';
+    }
+    return null;
+  },
+  verifyManagedNativeAdmission: ({ record, nativeId, nativeStore, process }) => {
+    if (typeof record.codexHome !== 'string' || realpathSync(record.codexHome) !== nativeStore) {
+      throw new Error('Managed Codex requires its actual private CODEX_HOME provenance');
+    }
+    const evidence = record.nativeAdmissionEvidence;
+    if (evidence === undefined) {
+      throw new Error(
+        'Managed Codex requires current-version owned thread API evidence; transcript-only legacy adoption is unsupported',
+      );
+    }
+    if (
+      !recordOf(evidence) ||
+      evidence.kind !== 'codex-thread-api' ||
+      typeof evidence.method !== 'string' ||
+      !['thread/start', 'thread/resume'].includes(evidence.method) ||
+      evidence.nativeStore !== nativeStore ||
+      evidence.nativeId !== nativeId ||
+      !isDeepStrictEqual(evidence.process, process)
+    ) {
+      throw new Error('Managed Codex native API evidence does not match its owned publication');
+    }
+  },
+  isFreshManagedNativeAdmission: ({ record }) =>
+    record.nativeAdmissionSchema === 1 &&
+    recordOf(record.nativeAdmissionEvidence) &&
+    record.nativeAdmissionEvidence.kind === 'codex-thread-api' &&
+    record.nativeAdmissionEvidence.method === 'thread/start',
   resumeState,
   prepareRootLaunch: ({ home, task, env }: Parameters<NonNullable<LibDriver['prepareRootLaunch']>>[0]) => {
     const retained = registrySessions(env).filter(

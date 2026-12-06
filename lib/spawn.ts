@@ -98,7 +98,15 @@ import {
   worktreeExcludeRoot,
   worktreeHasLock,
 } from './worktree.js';
-import { HOST_CONFIG, registryOf, roleEntry, ROUTING_FIELD, stemOwner, WORKER } from '../dist/index.js';
+import {
+  HOST_CONFIG,
+  registryOf,
+  requireManagedHttp,
+  roleEntry,
+  ROUTING_FIELD,
+  stemOwner,
+  WORKER,
+} from '../dist/index.js';
 import { pipelineOf } from '../dist/pipeline.js';
 import {
   driverByHarness,
@@ -1439,6 +1447,7 @@ async function planTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promi
     driver = former ? driverOf(former) : liftHarness(host, chosenHarness, strictResolved.harnesses);
     const roleRefusal = roleHarnessRefusal(driver, 'teamlead');
     if (roleRefusal) throw new GateError(roleRefusal);
+    requireManagedHttp(driver);
     const taskObj = resolveStrictContextTask(host, { taskId: childTask, options: opts, participant: former });
     strictLaunch = await authorizeStrictPreflight(strictResolved, {
       cwd: root,
@@ -1485,6 +1494,7 @@ async function planTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promi
     driver = liftHarness(host, routed?.harness ?? requestedHarness ?? defaultTeamlead);
     const roleRefusal = roleHarnessRefusal(driver, 'teamlead');
     if (roleRefusal) throw new GateError(roleRefusal);
+    requireManagedHttp(driver);
     assertNativeContextDriver(selectedContext, driver);
   }
   const model = opts.model ?? former?.metadata?.model ?? routed?.model ?? driver.options.defaultModel;
@@ -1792,6 +1802,7 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
       driver = driverOf(participant);
       const roleRefusal = roleHarnessRefusal(driver, catalogRole);
       if (roleRefusal) throw new GateError(roleRefusal);
+      requireManagedHttp(driver);
       if (opts.harness && opts.harness !== driver.id) {
         throw new GateError(
           `${address} in task ${taskId} was lifted by harness ${driver.id}, and --harness asks for ` +
@@ -1859,6 +1870,7 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
       driver = liftHarness(host, chosenHarness, strictResolved.harnesses);
       const roleRefusal = roleHarnessRefusal(driver, catalogRole);
       if (roleRefusal) throw new GateError(roleRefusal);
+      requireManagedHttp(driver);
       const taskObj = resolveStrictContextTask(host, { taskId, options: opts, participant: null });
       strictLaunch = await authorizeStrictPreflight(strictResolved, {
         cwd: repoAbs,
@@ -1908,6 +1920,7 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
     driver = participant ? driverOf(participant) : liftHarness(host, routed?.harness ?? opts.harness);
     const roleRefusal = roleHarnessRefusal(driver, catalogRole);
     if (roleRefusal) throw new GateError(roleRefusal);
+    requireManagedHttp(driver);
     assertNativeContextDriver(selectedContext, driver);
     // Restart with a foreign harness is a refusal, not a silent swap: the participant
     // session is already started in another tool, its worktree and branch stayed with it,

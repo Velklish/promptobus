@@ -33,7 +33,7 @@ import {
   CLIENT_ID,
   tokenEquals,
   clientFile,
-  nativeThreadId,
+  nativeBindingId,
   grantOf,
   managedParticipant,
   unavailableObservations,
@@ -64,17 +64,16 @@ interface ManagedAuthorization {
   revision: RecordVersion;
   participant: ParticipantV1;
   record: Record<string, unknown> | null;
+  telemetryFields: readonly string[] | null;
 }
 const HTTP_PROTOCOLS = PROTOCOL_VERSIONS.filter((version) => version !== '2024-11-05');
-function codexAuthorityRecord(record: Record<string, unknown>) {
+function authorityRecord(record: Record<string, unknown>, telemetryFields: readonly string[]) {
   const authority = { ...record };
-  delete authority.lastEvent;
-  delete authority.lastEventAt;
-  delete authority.rateLimits;
+  for (const field of telemetryFields) delete authority[field];
   return authority;
 }
-function refreshCodexTelemetry(proof: ManagedAuthorization) {
-  if (!proof.record) return false;
+function refreshTelemetryRecord(proof: ManagedAuthorization) {
+  if (!proof.record || !proof.telemetryFields?.length) return false;
   try {
     const revision = recordVersion(proof.revision.file),
       record = readPrivate(revision.file);
@@ -82,7 +81,10 @@ function refreshCodexTelemetry(proof: ManagedAuthorization) {
       !recordOf(record) ||
       !sameRecordVersion(revision) ||
       isDeepStrictEqual(record, proof.record) ||
-      !isDeepStrictEqual(codexAuthorityRecord(record), codexAuthorityRecord(proof.record))
+      !isDeepStrictEqual(
+        authorityRecord(record, proof.telemetryFields),
+        authorityRecord(proof.record, proof.telemetryFields),
+      )
     )
       return false;
     proof.revision = revision;
@@ -100,13 +102,12 @@ function clientEnvironment(grant: ServiceClientGrant): Readonly<NodeJS.ProcessEn
     if (grant.nativeBinding.state !== 'bound')
       throw new HttpFailure(403, 'Native binding is pending owner realization');
     for (const name of [...actorIdentityVariables(), 'OPENCODE_SESSION_ID']) delete env[name];
-    const driver = REGISTRY.drivers[grant.nativeBinding.kind]!;
-    const recordVar =
-      driver.options.mcpIdentity?.recordVar ?? (driver.id === 'claude' ? 'PROMPTOBUS_CLAUDE_SESSION' : null);
+    const driver = REGISTRY.drivers[grant.nativeBinding.kind];
+    if (!driver) throw new HttpFailure(403, 'Native binding harness is unknown');
+    const recordVar = driver.options.mcpIdentity?.recordVar ?? driver.options.managedSessionRecordVar ?? null;
     if (grant.lifetime.kind === 'managed' && recordVar) env[recordVar] = grant.lifetime.record;
-    if (driver.options.identityVar)
-      env[driver.options.identityVar] =
-        grant.nativeBinding.kind === 'codex' ? grant.nativeBinding.threadId : grant.nativeBinding.sessionId;
+    const boundId = nativeBindingId(grant.nativeBinding);
+    if (driver.options.identityVar && boundId) env[driver.options.identityVar] = boundId;
   }
   return Object.freeze(env);
 }
@@ -114,11 +115,12 @@ function clientEnvironment(grant: ServiceClientGrant): Readonly<NodeJS.ProcessEn
 function requireNativeCall(grant: ServiceClientGrant, message: JsonRpcMessage) {
   if (!grant.nativeBinding || message.method !== 'tools/call') return;
   if (grant.nativeBinding.state !== 'bound') throw new HttpFailure(403, 'Native binding is pending owner realization');
-  if (grant.nativeBinding.kind !== 'codex') return;
-  const meta = message.params?._meta;
-  if (!recordOf(meta) || !nativeThreadId(meta.threadId) || meta.threadId !== grant.nativeBinding.threadId) {
-    throw new HttpFailure(403, 'Codex tool call requires the bound native thread id in params._meta.threadId');
-  }
+  const driver = REGISTRY.drivers[grant.nativeBinding.kind];
+  if (!driver) throw new HttpFailure(403, 'Native binding harness is unknown');
+  const boundId = nativeBindingId(grant.nativeBinding);
+  if (!boundId) throw new HttpFailure(403, 'Native binding has no bound native identity');
+  const refusal = driver.verifyManagedToolCall?.(boundId, message.params);
+  if (refusal) throw new HttpFailure(403, refusal);
 }
 
 function connectionOf(value: unknown): ConnectionRecord | null {
@@ -358,12 +360,7 @@ export function createMcpRequests(
     }
     if (
       !sameRecordVersion(proof.revision) &&
-      !(
-        returned &&
-        participant.harness === 'codex' &&
-        current.nativeBinding?.kind === 'codex' &&
-        refreshCodexTelemetry(proof)
-      )
+      !(returned && proof.telemetryFields?.length && refreshTelemetryRecord(proof))
     )
       throw new ManagedRevisionDrift('within attempt');
   };
@@ -416,13 +413,17 @@ export function createMcpRequests(
       }
       pin.identity ??= managedIdentity(participant);
       let record: Record<string, unknown> | null = null;
-      if (participant.harness === 'codex' && current.nativeBinding?.kind === 'codex') {
+      const telemetryFields =
+        current.nativeBinding?.kind === participant.harness
+          ? (REGISTRY.drivers[participant.harness]?.options.managedTelemetryFields ?? null)
+          : null;
+      if (telemetryFields?.length) {
         const value = readPrivate(revision.file);
         if (!recordOf(value))
           throw new HttpFailure(401, 'Managed lifetime has no matching task, participant and launch record');
         record = value;
       }
-      proof = { revision, participant, record };
+      proof = { revision, participant, record, telemetryFields };
     }
     try {
       await proveNativeBinding(current);

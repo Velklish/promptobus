@@ -20,7 +20,7 @@ import {
 } from './strict-launch.js';
 import type { StrictLaunchAdmission } from './strict-launch.js';
 import { randomUUID } from 'node:crypto';
-import { GateError, registryOf, REVIEWER, ROUTING_FIELD } from '../dist/index.js';
+import { GateError, registryOf, requireManagedHttp, REVIEWER, ROUTING_FIELD } from '../dist/index.js';
 import { persistNativeParticipant, releaseNativeReservation, reserveNativeParticipant } from './native-lifecycle.js';
 import {
   driverByHarness,
@@ -274,6 +274,7 @@ async function planReportImpl(host: PromptobusHost, opts: ReportOptions): Promis
     driver = former ? driverOf(former) : liftHarness(host, chosenHarness, strictResolved.harnesses);
     const roleRefusal = roleHarnessRefusal(driver, REPORTER);
     if (roleRefusal) throw new GateError(roleRefusal);
+    requireManagedHttp(driver);
     const taskObj = resolveStrictContextTask(host, { taskId: task, options: opts, participant: former });
     strictLaunch = await authorizeStrictPreflight(strictResolved, {
       cwd: root,
@@ -320,6 +321,7 @@ async function planReportImpl(host: PromptobusHost, opts: ReportOptions): Promis
     driver = liftHarness(host, routed?.harness ?? requestedHarness ?? defaultReporter);
     const roleRefusal = roleHarnessRefusal(driver, REPORTER);
     if (roleRefusal) throw new GateError(roleRefusal);
+    requireManagedHttp(driver);
     assertNativeContextDriver(selectedContext, driver);
   }
   const model = (opts.model ?? former?.metadata?.model ?? routed?.model ?? driver.options.defaultModel) as string;

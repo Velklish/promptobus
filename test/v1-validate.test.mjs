@@ -90,6 +90,15 @@ test('the optional MCP denial capability is valid at the participant id bound an
   assert.equal(verdict.code, 'schema-invalid');
   assert.equal(verdict.at, 'capabilities.mcpDenyTools');
   assert.equal(reference.participant(malformed), false);
+
+  const withManagedHttp = structuredClone(atBound);
+  withManagedHttp.capabilities.managedHttp = true;
+  assert.equal(validate('participant', withManagedHttp).ok, true);
+  assert.equal(reference.participant(withManagedHttp), true);
+  const badManagedHttp = structuredClone(atBound);
+  badManagedHttp.capabilities.managedHttp = 'yes';
+  assert.equal(validate('participant', badManagedHttp).at, 'capabilities.managedHttp');
+  assert.equal(reference.participant(badManagedHttp), false);
 });
 
 test('parity: valid fixtures are accepted by both validators', () => {

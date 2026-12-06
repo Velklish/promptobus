@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { ParticipantV1 } from '../dist/index.js';
 import { sessionRefOf } from '../dist/index.js';
 import { canonicalPath, participantOf, readTask } from './store.js';
+import type { LibDriver } from './driver-runtime.js';
 import { REGISTRY } from './drivers.js';
 import { reviewerFiles } from './reviewer-files.js';
 import { contained, processRecord, recordOf } from './service-state.js';
@@ -68,18 +69,35 @@ export function environmentOf(value: unknown): NodeJS.ProcessEnv {
 
 export const nativeThreadId = (value: unknown): value is string => typeof value === 'string' && /^\S+$/u.test(value);
 
+export function nativeBindingField(driver: Pick<LibDriver, 'options'> | undefined): 'threadId' | 'sessionId' {
+  return driver?.options?.nativeBindingField === 'threadId' ? 'threadId' : 'sessionId';
+}
+
+export function nativeBindingId(binding: ServiceNativeBinding | undefined): string | null {
+  if (!binding || binding.state !== 'bound') return null;
+  const driver = REGISTRY.drivers[binding.kind];
+  const field = nativeBindingField(driver);
+  const id = binding[field] ?? binding.threadId ?? binding.sessionId;
+  return typeof id === 'string' && id ? id : null;
+}
+
+export function boundNativeBinding(kind: string, nativeId: string): ServiceNativeBinding {
+  const field = nativeBindingField(REGISTRY.drivers[kind]);
+  return field === 'threadId'
+    ? { kind, state: 'bound', threadId: nativeId }
+    : { kind, state: 'bound', sessionId: nativeId };
+}
+
 export function nativeBindingOf(value: unknown): ServiceNativeBinding | undefined {
   if (value === undefined) return undefined;
-  if (
-    recordOf(value) &&
-    (value.kind === 'claude' || value.kind === 'cursor' || value.kind === 'codex' || value.kind === 'opencode')
-  ) {
+  if (recordOf(value) && typeof value.kind === 'string' && Object.hasOwn(REGISTRY.drivers, value.kind)) {
+    const driver = REGISTRY.drivers[value.kind]!;
+    const idField = nativeBindingField(driver);
+    const otherField = idField === 'threadId' ? 'sessionId' : 'threadId';
     if (value.state === 'pending' && value.threadId === undefined && value.sessionId === undefined)
       return { kind: value.kind, state: 'pending' };
-    if (value.state === 'bound' && value.kind === 'codex' && nativeThreadId(value.threadId))
-      return { kind: 'codex', state: 'bound', threadId: value.threadId };
-    if (value.state === 'bound' && value.kind !== 'codex' && nativeThreadId(value.sessionId))
-      return { kind: value.kind, state: 'bound', sessionId: value.sessionId };
+    if (value.state === 'bound' && nativeThreadId(value[idField]) && value[otherField] === undefined)
+      return boundNativeBinding(value.kind, value[idField] as string);
   }
   throw new HttpFailure(400, 'Invalid native binding');
 }
@@ -194,7 +212,8 @@ export function lifetimeState(grant: ServiceClientGrant, home: string, observe: 
 export function requireManagedNativeIdentity(grant: ServiceClientGrant, nativeId: string, status: number) {
   if (grant.lifetime.kind !== 'managed' || !grant.nativeBinding) return;
   const record: unknown = JSON.parse(readFileSync(grant.lifetime.record, 'utf8'));
-  const driver = REGISTRY.drivers[grant.nativeBinding.kind]!;
+  const driver = REGISTRY.drivers[grant.nativeBinding.kind];
+  if (!driver) throw new HttpFailure(status, 'Unknown managed native harness');
   const idField = driver.options.mcpIdentity?.idField ?? 'sessionId';
   if (!recordOf(record) || record[idField] !== nativeId)
     throw new HttpFailure(status, 'Native identity does not match the owned launch record');
@@ -207,12 +226,8 @@ export function requireLifetime(grant: ServiceClientGrant, home: string, observe
     } catch {
       throw new HttpFailure(status, 'Managed lifetime has no matching task, participant and launch record');
     }
-    if (grant.nativeBinding?.state === 'bound')
-      requireManagedNativeIdentity(
-        grant,
-        grant.nativeBinding.kind === 'codex' ? grant.nativeBinding.threadId : grant.nativeBinding.sessionId,
-        status,
-      );
+    const boundId = nativeBindingId(grant.nativeBinding);
+    if (boundId) requireManagedNativeIdentity(grant, boundId, status);
   }
   if (lifetimeState(grant, home, observe) === 'dead')
     throw new HttpFailure(status, 'Client lifetime is already expired or replaced');

@@ -311,6 +311,7 @@ try {
       reporterLift: true,
       approverLift: true,
       launchReservation: false,
+      managedHttp: true,
     },
     options: {
       tool: 'codex',
@@ -336,6 +337,11 @@ try {
     inspect: () => ({ state: 'gone', busy: false, stall: null, id: null }),
     stop: () => ({ ok: true, stopped: true, note: 'stopped' }),
     mcpDenyTools: (tools) => tools.map((entry) => `${entry.server}:${entry.tool}`),
+    replaceMcpServers: () => {
+      throw new Error('fixture managed launch stopped after reserve');
+    },
+    verifyManagedNativeAdmission: () => {},
+    isFreshManagedNativeAdmission: () => false,
     prepare: () => {
       fakeCounts.prepare += 1;
       return { argv: ['--fake'], mcpConfig: { mcpServers: {} }, settings: {}, files: [] };
@@ -508,6 +514,52 @@ try {
             tool: fakeTool,
           }),
       ],
+      [
+        'worker refuses with 0 writes/spawns when managedHttp is false',
+        () => (fakeDriver.capabilities.managedHttp = false),
+        () =>
+          spawn(fakeHost, {
+            repo: 'extra-role-repo',
+            brief: roleBrief,
+            task: refusedTask,
+            harness: 'fake-role',
+            tool: fakeTool,
+          }),
+      ],
+      [
+        'teamlead refuses with 0 writes/spawns when managedHttp is false',
+        () => (fakeDriver.capabilities.managedHttp = false),
+        () =>
+          spawn(fakeHost, {
+            teamlead: true,
+            task: refusedTask,
+            brief: roleBrief,
+            slug: 'fake-tl',
+            harness: 'fake-role',
+            tool: fakeTool,
+          }),
+      ],
+      [
+        'reviewer refuses with 0 writes/spawns when managedHttp is false',
+        () => (fakeDriver.capabilities.managedHttp = false),
+        () => review(fakeHost, { target: fakeReviewRepo, task: refusedTask, harness: 'fake-role', tool: fakeTool }),
+      ],
+      [
+        'approver refuses with 0 writes/spawns when managedHttp is false',
+        () => (fakeDriver.capabilities.managedHttp = false),
+        () =>
+          approverLift(fakeHost, {
+            target: fakeReviewRepo,
+            task: reviewTask,
+            harness: 'fake-role',
+            tool: fakeTool,
+          }),
+      ],
+      [
+        'reporter refuses with 0 writes/spawns when managedHttp is false',
+        () => (fakeDriver.capabilities.managedHttp = false),
+        () => report(fakeHost, { task: refusedTask, harness: 'fake-role', tool: fakeTool }),
+      ],
     ]) {
       const saved = { ...fakeDriver.capabilities };
       try {
@@ -547,7 +599,7 @@ try {
       const wPart = participantOf(readTask(home, wTask), `worker:w-${reserve ? 'res' : 'no'}`);
       check(
         `spawn respects fake-role reservesLaunchId=${reserve}`,
-        wErr?.message === 'Unsupported managed HTTP harness' &&
+        wErr?.message === 'Invalid native binding' &&
           reserveCalls.includes('worker') &&
           (reserve
             ? typeof wPart?.metadata?.nativeLaunchId === 'string' &&
@@ -577,7 +629,7 @@ try {
       const rPart = participantOf(readTask(home, rTask), 'reviewer:extra-role-repo');
       check(
         `review respects fake-role reservesLaunchId=${reserve}`,
-        rErr?.message === 'Unsupported managed HTTP harness' &&
+        rErr?.message === 'Invalid native binding' &&
           reserveCalls.includes('reviewer') &&
           (reserve
             ? typeof rPart?.metadata?.nativeLaunchId === 'string' &&

@@ -81,6 +81,7 @@ const CAPABILITY_KEYS = [
   'reporterLift',
   'approverLift',
   'launchReservation',
+  'managedHttp',
 ] as const;
 const CAPABILITY_OPTIONAL = [
   'denyTools',
@@ -94,6 +95,7 @@ const CAPABILITY_OPTIONAL = [
   'reporterLift',
   'approverLift',
   'launchReservation',
+  'managedHttp',
 ] as const;
 const PARTICIPANT_KEYS = ['id', 'role', 'harness', 'mode', 'sessionRef', 'capabilities', 'metadata'] as const;
 const TASK_KEYS = [

@@ -39,7 +39,7 @@ import { routeLift, routingLine } from './models.js';
 import { launchProvenance, provenanceLine } from './provenance.js';
 import { ensureWarden } from './warden.js';
 import { withDirLockAsync } from '../dist/fs/lock.js';
-import { ownerOf, registryOf, requireTaskId, sessionRefOf, WORKER } from '../dist/index.js';
+import { ownerOf, registryOf, requireManagedHttp, requireTaskId, sessionRefOf, WORKER } from '../dist/index.js';
 import {
   assertNativeContextDriver,
   contextRules,
@@ -182,6 +182,7 @@ async function planLeadImpl(host: PromptobusHost, opts: LeadOptions): Promise<Le
   } else {
     driver = liftHarness(host, 'codex');
   }
+  requireManagedHttp(driver);
   const commonEnv = { ...process.env, ...host.extraEnv() };
   const env = driver.sessionEnv(commonEnv);
   const resumed = opts.resume ? resumeOwner(host, opts.task!, driver, env, opts.dryRun) : null;

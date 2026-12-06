@@ -5,7 +5,16 @@ import { readFileSync, realpathSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStandaloneHost } from '../dist/host-index.js';
-import { assertNativeBinding, recordNativeBinding } from '../lib/native-admission.js';
+import { claudeDriver } from '../lib/driver-claude.js';
+import { REGISTRY } from '../lib/drivers.js';
+import {
+  assertNativeBinding,
+  recordNativeBinding,
+  requireManagedNativeBinding,
+  reserveManagedNativeIdentity,
+} from '../lib/native-admission.js';
+import { nativeBindingId, nativeBindingOf } from '../lib/service-grant.js';
+import { createTask, participantRecord, upsertParticipant } from '../lib/store.js';
 import {
   acquireServiceLock,
   prepareServicePaths,
@@ -185,6 +194,141 @@ try {
     !(await refused(() => assertNativeBinding(paths, { ...binding, nativeId: 'unrelated-native' }, context))),
   );
   host.harnessStateHome = previous;
+
+  // Registered fake driver admission through contract without closed-list harness IDs.
+  freshLedgerFixture();
+  const fakeTask = 'fake-admit-t20261105-000001';
+  const fakeAddress = 'worker:fake-admit';
+  const fakeRef = 'Fake Admit';
+  const fakeNativeId = 'fake-native-admit-1';
+  const fakeLaunchId = randomUUID();
+  const fakeRecord = path.join(paths.directory, 'fake-admit-record.json');
+  const fakeStore = path.join(base, 'fake-native-store');
+  privateDirectory(fakeStore);
+  const proc = requireProcess();
+  let verifyCalls = 0;
+  let freshCalls = 0;
+  const fakeDriver = {
+    ...claudeDriver,
+    id: 'fake-admit',
+    capabilities: { ...claudeDriver.capabilities, managedHttp: true },
+    options: {
+      ...claudeDriver.options,
+      mcpIdentity: { recordVar: 'PROMPTOBUS_FAKE_ADMIT_SESSION', idField: 'sessionId' },
+      nativeBindingField: 'sessionId',
+    },
+    replaceMcpServers: () => {},
+    verifyManagedNativeAdmission: ({ record, nativeId, nativeStore, process: observedProc }) => {
+      verifyCalls += 1;
+      if (
+        record.nativeAdmissionEvidence?.kind !== 'fake-admit-api' ||
+        nativeId !== fakeNativeId ||
+        nativeStore !== fakeStore ||
+        JSON.stringify(observedProc) !== JSON.stringify(proc)
+      ) {
+        throw new Error('Fake admission verifier rejected unproved record');
+      }
+    },
+    isFreshManagedNativeAdmission: ({ record, nativeStore, process: observedProc }) => {
+      freshCalls += 1;
+      return nativeStore !== null && observedProc !== null && record.nativeAdmissionEvidence?.method === 'create';
+    },
+  };
+  REGISTRY.drivers['fake-admit'] = fakeDriver;
+  try {
+    createTask(paths.home, { id: fakeTask, title: 'fake admission' });
+    upsertParticipant(
+      paths.home,
+      fakeTask,
+      participantRecord(fakeAddress, {
+        harness: 'fake-admit',
+        mode: 'managed',
+        sessionRef: fakeRef,
+        sessionId: fakeNativeId,
+        sessionRecord: fakeRecord,
+      }),
+    );
+    const fakeGrant = {
+      runtime: runtimeIdentity(host),
+      lifetime: {
+        kind: 'managed',
+        task: fakeTask,
+        address: fakeAddress,
+        ref: fakeRef,
+        launchId: fakeLaunchId,
+        record: fakeRecord,
+      },
+      nativeBinding: { kind: 'fake-admit', state: 'pending' },
+    };
+    writePrivate(fakeRecord, {
+      home: paths.home,
+      task: fakeTask,
+      address: fakeAddress,
+      ref: fakeRef,
+      launchId: fakeLaunchId,
+      sessionId: fakeNativeId,
+      nativeAdmission: { harness: 'fake-admit', nativeStore: fakeStore, nativeId: fakeNativeId, process: proc },
+      nativeAdmissionEvidence: { kind: 'fake-admit-api', method: 'resume' },
+    });
+    check(
+      'fake driver refuses first native admission when isFreshManagedNativeAdmission returns false',
+      (await refused(() => reserveManagedNativeIdentity(paths, fakeGrant, fakeNativeId, context))) &&
+        verifyCalls === 1 &&
+        freshCalls === 1 &&
+        readPrivate(ledger) === null,
+    );
+    writePrivate(fakeRecord, {
+      home: paths.home,
+      task: fakeTask,
+      address: fakeAddress,
+      ref: fakeRef,
+      launchId: fakeLaunchId,
+      sessionId: fakeNativeId,
+      nativeAdmission: { harness: 'fake-admit', nativeStore: fakeStore, nativeId: fakeNativeId, process: proc },
+      nativeAdmissionEvidence: { kind: 'fake-admit-api', method: 'create' },
+    });
+    await reserveManagedNativeIdentity(paths, fakeGrant, fakeNativeId, context);
+    const savedBindings = readPrivate(ledger)?.bindings ?? [];
+    check(
+      'fake driver admits fresh managed native identity into ledger via contract',
+      savedBindings.length === 1 &&
+        savedBindings[0].harness === 'fake-admit' &&
+        savedBindings[0].nativeId === fakeNativeId &&
+        savedBindings[0].nativeStore === fakeStore,
+    );
+    await requireManagedNativeBinding(
+      paths,
+      { ...fakeGrant, nativeBinding: { kind: 'fake-admit', state: 'bound', sessionId: fakeNativeId } },
+      context,
+    );
+    check('requireManagedNativeBinding re-verifies bound fake driver through contract', verifyCalls >= 3);
+    fakeDriver.capabilities.managedHttp = false;
+    check(
+      'disabling managedHttp refuses reserveManagedNativeIdentity before lock or ledger write',
+      await refused(() => reserveManagedNativeIdentity(paths, fakeGrant, fakeNativeId, context)),
+    );
+    fakeDriver.capabilities.managedHttp = true;
+  } finally {
+    delete REGISTRY.drivers['fake-admit'];
+  }
+
+  // Confirmed threadId (Codex) and sessionId (Claude/Cursor/OpenCode) bindings remain readable.
+  const codexBound = nativeBindingOf({ kind: 'codex', state: 'bound', threadId: 'thr-1' });
+  const claudeBound = nativeBindingOf({ kind: 'claude', state: 'bound', sessionId: 'ses-1' });
+  const cursorBound = nativeBindingOf({ kind: 'cursor', state: 'bound', sessionId: 'cur-1' });
+  const opencodeBound = nativeBindingOf({ kind: 'opencode', state: 'bound', sessionId: 'opc-1' });
+  check(
+    'existing confirmed threadId and sessionId bindings remain readable',
+    nativeBindingId(codexBound) === 'thr-1' &&
+      nativeBindingId(claudeBound) === 'ses-1' &&
+      nativeBindingId(cursorBound) === 'cur-1' &&
+      nativeBindingId(opencodeBound) === 'opc-1',
+  );
+  check(
+    'mismatched nativeBinding id field (codex sessionId or claude threadId) is refused',
+    (await refused(() => nativeBindingOf({ kind: 'codex', state: 'bound', sessionId: 'wrong' }))) &&
+      (await refused(() => nativeBindingOf({ kind: 'claude', state: 'bound', threadId: 'wrong' }))),
+  );
 } finally {
   rmSync(base, { recursive: true, force: true });
 }

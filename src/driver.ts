@@ -52,6 +52,8 @@ export interface DriverCapabilities {
   approverLift?: boolean;
   /** Whether the driver reserves a native launch identity before launch. */
   launchReservation?: boolean;
+  /** Whether the driver supports managed HTTP MCP transport and verified native admission. */
+  managedHttp?: boolean;
 }
 
 // Participant mode — a v1 record field (`managed` | `attached`), and it has no second
@@ -324,6 +326,53 @@ export interface DriverOrphanStopInput {
   tool: HostToolBin;
 }
 
+export interface ManagedHttpServerInput {
+  url: string;
+  tokenVariable: string;
+  credentialFile?: string;
+  serviceHome?: string;
+  host?: PromptobusHost;
+}
+
+export interface ManagedLaunchProvenanceInput {
+  ownerEnv: Record<string, string | undefined>;
+  actorEnv: Record<string, string | undefined>;
+}
+
+export interface ManagedLaunchProvenance {
+  state: 'candidate' | 'unknown';
+  nativeStore: string | null;
+  source: string;
+  reason?: string;
+}
+
+export interface ManagedNativeAdmissionContext {
+  record: Record<string, unknown>;
+  nativeId: string;
+  nativeStore: string | null;
+  process: { pid: number; birth: string } | null;
+  launchId: string;
+  observeCurrentProcess: boolean;
+}
+
+export interface ManagedNativeAdmissionFreshContext {
+  record: Record<string, unknown>;
+  nativeId: string;
+  nativeStore: string | null;
+  process: { pid: number; birth: string } | null;
+}
+
+export interface ManagedNativeAdmissionLockContext {
+  record: Record<string, unknown>;
+  nativeId: string;
+  nativeStore: string | null;
+  process: { pid: number; birth: string } | null;
+  env: Record<string, string | undefined>;
+  deadline: number;
+  stage: 'lock-acquired' | 'post-assert';
+  fresh: boolean;
+}
+
 /** Harness words the adapter inserts into its lines. Shared text stays with the adapter; the
  * harness-specific command comes from here, or every printer would know the enter command. */
 export interface DriverPhrases {
@@ -431,6 +480,20 @@ export interface DriverOptions {
   approverMcpBoundary?: boolean;
   /** Whether non-MCP launch files are materialized before managed service grant finalization. */
   preWriteLaunchFiles?: boolean;
+  /** Bound grant field carrying native identity (`sessionId` by default, or `threadId`). */
+  nativeBindingField?: 'sessionId' | 'threadId';
+  /** Session record env var injected for managed HTTP actors when `mcpIdentity` is absent. */
+  managedSessionRecordVar?: string | null;
+  /** Whether managed HTTP uses `service headers` helper instead of inline Authorization header. */
+  managedHeadersHelper?: boolean;
+  /** Record fields treated as telemetry-only updates during synchronous managed proof rechecks. */
+  managedTelemetryFields?: string[];
+  /** Whether this driver supports standalone root profile launch admission. */
+  standaloneRoot?: boolean;
+  /** How managed native identity binds (`api` before hooks vs `hook` at startup). */
+  managedBindingMode?: 'api' | 'hook';
+  /** Native hook event and identity field used at managed startup. */
+  managedStartHook?: { event: string; idField: string };
 }
 
 /** What the wake-channel smoke saw. `endpoint === null` — the session does not hand one over at all. */
@@ -620,6 +683,18 @@ export interface Driver {
   finalizeTeamleadLaunch?(context: DriverTeamleadFinalizeInput): void;
   /** Best-effort stop for an orphaned session id after a lost race before task publication. */
   stopOrphanedSession?(sessionId: string, context: DriverOrphanStopInput): void;
+  /** Build this harness's HTTP MCP server descriptor for a managed service client. */
+  managedHttpServer?(input: ManagedHttpServerInput): Record<string, unknown>;
+  /** Verify a bound native tool call against driver-specific call metadata; return refusal or `null`. */
+  verifyManagedToolCall?(nativeId: string, params: Record<string, unknown> | undefined): string | null;
+  /** Stage candidate native store provenance from owner/actor environments before launch. */
+  stageManagedLaunchProvenance?(context: ManagedLaunchProvenanceInput): ManagedLaunchProvenance;
+  /** Verify published managed native admission evidence and current process state for this driver. */
+  verifyManagedNativeAdmission?(context: ManagedNativeAdmissionContext): Promise<void> | void;
+  /** Whether the launch record proves fresh native creation for first admission. */
+  isFreshManagedNativeAdmission?(context: ManagedNativeAdmissionFreshContext): boolean;
+  /** Re-verify driver-specific native admission invariants while holding the admission lock. */
+  verifyManagedAdmissionUnderLock?(context: ManagedNativeAdmissionLockContext): Promise<void> | void;
 }
 
 /** `harness → driver` map, assembled by the consumer and passed in: core neither creates nor looks up
@@ -697,7 +772,8 @@ export type DriverFeature =
   | 'teamleadLift'
   | 'reporterLift'
   | 'approverLift'
-  | 'launchReservation';
+  | 'launchReservation'
+  | 'managedHttp';
 
 /** Whether the driver declared a harness property. Such flags have no operation, so an undeclared one
  * is read as "no" — the silent "it probably can" is what the flag exists against. */
@@ -785,6 +861,37 @@ export function eligibleDriversForRole<D extends RoleCapableDriver>(
 export function reservesLaunchId(driver: RoleCapableDriver, role: string): boolean {
   if (typeof driver.reservesLaunchId === 'function') return driver.reservesLaunchId(role) === true;
   return hasFeature(driver as Driver, 'launchReservation');
+}
+
+export interface ManagedHttpCapableDriver {
+  readonly id: string;
+  readonly capabilities: DriverCapabilities;
+  replaceMcpServers?: unknown;
+  verifyManagedNativeAdmission?: unknown;
+  isFreshManagedNativeAdmission?: unknown;
+}
+
+/** Check whether a driver declares `managedHttp` and its required preparation/verification operations. */
+export function managedHttpRefusal(driver: ManagedHttpCapableDriver): string | null {
+  if (!hasFeature(driver as Driver, 'managedHttp')) {
+    return `harness "${driver.id}" does not support managed HTTP admission — this harness does not declare managedHttp.`;
+  }
+  if (typeof driver.replaceMcpServers !== 'function') {
+    return `harness "${driver.id}" declared managedHttp but cannot replace its prepared MCP configuration.`;
+  }
+  if (
+    typeof driver.verifyManagedNativeAdmission !== 'function' ||
+    typeof driver.isFreshManagedNativeAdmission !== 'function'
+  ) {
+    return `harness "${driver.id}" declared managedHttp but cannot verify native admission.`;
+  }
+  return null;
+}
+
+/** Refuse with `GateError` before any store write or launch when a driver lacks managed HTTP support. */
+export function requireManagedHttp(driver: ManagedHttpCapableDriver): void {
+  const refusal = managedHttpRefusal(driver);
+  if (refusal) throw new GateError(refusal);
 }
 
 /** Whether the driver wakes on its own. A pull-driver does not wake the session — it organises its own polling. */

@@ -11,6 +11,8 @@ import { bindHandshake, claudeDriver, SESSION_RECORD_VAR } from '../lib/driver-c
 import { cursorDriver } from '../lib/driver-cursor.js';
 import { codexDriver } from '../lib/driver-codex.js';
 import { opencodeDriver } from '../lib/driver-opencode.js';
+import { REGISTRY } from '../lib/drivers.js';
+import { bindServiceHarnessContext } from '../lib/harness-home.js';
 import { sessionKey } from '../lib/harness-registry.js';
 import {
   createTask,
@@ -22,7 +24,9 @@ import {
   taskExists,
   taskFile,
   upsertParticipant,
+  writeJsonAtomic,
 } from '../lib/store.js';
+import { spawn as spawnParticipant } from '../lib/spawn.js';
 import {
   createOwnerEnvironment,
   finalizeManagedServiceLaunch,
@@ -32,8 +36,17 @@ import { reapHolder } from '../lib/opencode-session.js';
 import { sessionFile as cursorSessionFile } from '../lib/cursor-persist.js';
 import { createStandaloneHost } from '../dist/host-index.js';
 import { runWorkspaceService } from '../lib/service.js';
-import { revokeServiceClient, serviceControl } from '../lib/service-client.js';
-import { processIdentity, processState, readDiscovery, runtimeIdentity, servicePaths } from '../lib/service-state.js';
+import { createMcpRequests } from '../lib/service-mcp-request.js';
+import { registerServiceClient, revokeServiceClient, serviceControl } from '../lib/service-client.js';
+import {
+  processIdentity,
+  processState,
+  readDiscovery,
+  readPrivate,
+  requireProcess,
+  runtimeIdentity,
+  servicePaths,
+} from '../lib/service-state.js';
 import { persistLegacyParticipant } from '../lib/native-lifecycle.js';
 import { planReview, review } from '../lib/review.js';
 import { liveReservations, reservationFile, reservedSpawn } from '../lib/live-reservation.js';
@@ -1762,3 +1775,515 @@ check(
       replacementParticipant,
   JSON.stringify({ message: swappedFailure?.message, swappedPersistCalls, swappedRealizations }),
 );
+
+// Registered fake driver managed HTTP admission and MCP call verification without closed-list IDs.
+{
+  const fakeBox = fs.realpathSync(makeSandbox('promptobus-harness-'));
+  const fakeRepo = path.join(fakeBox, 'demo', 'app');
+  mkdirSync(fakeRepo, { recursive: true });
+  for (const args of [
+    ['init', '-q', '-b', 'main'],
+    ['commit', '--allow-empty', '-qm', 'seed'],
+  ]) {
+    const res = spawnSync('git', ['-C', fakeRepo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      encoding: 'utf8',
+    });
+    if (res.status !== 0) throw new Error(res.stderr);
+  }
+  writeHostConfig(fakeBox, {
+    tools: ['fake-http'],
+    pipeline: { owner: { name: 'worker', kind: 'edits-tree' }, gates: [] },
+  });
+  const fakeHome = path.join(fakeBox, '.promptobus');
+  const fakeServiceHome = makeSockDir('pb-http-order-').dir;
+  const fakeEnv = {
+    ...process.env,
+    PROMPTOBUS_HOME: fakeHome,
+    PROMPTOBUS_SERVICE_HOME: fakeServiceHome,
+    PROMPTOBUS_WARDEN: 'off',
+  };
+  const fakeHost = createStandaloneHost({ cwd: fakeBox, binPath, version });
+  const fakePaths = servicePaths(fakeHost, fakeEnv);
+  const fakeStore = path.join(fakeBox, 'fake-native-store');
+  mkdirSync(fakeStore, { mode: 0o700 });
+  const fakeCounts = { prepare: 0, spawn: 0 };
+  const fakeLive = new Set();
+  const fakeDriver = {
+    ...claudeDriver,
+    id: 'fake-http',
+    capabilities: { ...claudeDriver.capabilities, managedHttp: true, launchReservation: false },
+    options: {
+      ...claudeDriver.options,
+      tool: 'node',
+      readsVersion: false,
+      identityVar: 'FAKE_HTTP_SESSION_ID',
+      mcpIdentity: { recordVar: 'PROMPTOBUS_FAKE_HTTP_SESSION', idField: 'sessionId' },
+      nativeBindingField: 'sessionId',
+      managedSessionRecordVar: null,
+      managedHeadersHelper: false,
+      standaloneRoot: false,
+      managedBindingMode: 'api',
+    },
+    managedHttpServer: ({ url, tokenVariable }) => ({
+      type: 'http',
+      url,
+      headers: { Authorization: `Bearer ${'${' + tokenVariable + '}'}` },
+    }),
+    verifyManagedToolCall: (nativeId, params) => {
+      const meta = params?._meta;
+      if (!meta || typeof meta !== 'object' || meta.sessionId !== nativeId) {
+        return 'Fake driver tool call requires the bound native sessionId in params._meta.sessionId';
+      }
+      return null;
+    },
+    verifyManagedNativeAdmission: ({ record, nativeId, nativeStore, process: proc }) => {
+      const evidence = record.nativeAdmissionEvidence;
+      if (
+        !nativeStore ||
+        !proc ||
+        !evidence ||
+        typeof evidence !== 'object' ||
+        evidence.kind !== 'fake-http-api' ||
+        evidence.nativeStore !== nativeStore ||
+        evidence.nativeId !== nativeId ||
+        JSON.stringify(evidence.process) !== JSON.stringify(proc)
+      ) {
+        throw new Error('Fake driver requires owned nativeAdmissionEvidence');
+      }
+    },
+    isFreshManagedNativeAdmission: ({ record, nativeStore, process: proc }) =>
+      nativeStore !== null &&
+      proc !== null &&
+      record.nativeAdmissionEvidence?.kind === 'fake-http-api' &&
+      record.nativeAdmissionEvidence?.method === 'session/create',
+    inspect: (refName) => ({
+      state: fakeLive.has(refName) ? 'alive' : 'gone',
+      busy: false,
+      stall: null,
+      id: refName,
+    }),
+    prepare: (ctx) => {
+      fakeCounts.prepare += 1;
+      const mcpConfig = { mcpServers: { ...ctx.mcp.servers } };
+      return {
+        argv: ['--fake-http'],
+        mcpConfig,
+        settings: {},
+        mcpConfigPath: ctx.mcpConfigPath,
+        files: [{ path: ctx.mcpConfigPath, text: JSON.stringify(mcpConfig, null, 2), secret: false }],
+      };
+    },
+    replaceMcpServers: (launch, servers) => {
+      const next = { ...launch.mcpConfig, mcpServers: { ...launch.mcpConfig.mcpServers, ...servers } };
+      launch.mcpConfig = next;
+      const entry = launch.files.find((f) => f.path === launch.mcpConfigPath);
+      if (entry) entry.text = JSON.stringify(next, null, 2);
+    },
+    spawn: async (launch, runtime) => {
+      fakeCounts.spawn += 1;
+      const recordPath = participantSessionPath(runtime.home, runtime.task, runtime.address);
+      const nativeId = `fake-native-${randomUUID().slice(0, 8)}`;
+      const proc = requireProcess();
+      mkdirSync(path.dirname(recordPath), { recursive: true });
+      writeJsonAtomic(
+        recordPath,
+        {
+          home: runtime.home,
+          task: runtime.task,
+          address: runtime.address,
+          ref: runtime.ref,
+          launchId: launch.service.launchId,
+          sessionId: null,
+        },
+        { mode: 0o600 },
+      );
+      await launch.service.beforeStart(recordPath);
+      const admission = { harness: 'fake-http', nativeStore: fakeStore, nativeId, process: proc };
+      writeJsonAtomic(
+        recordPath,
+        {
+          home: runtime.home,
+          task: runtime.task,
+          address: runtime.address,
+          ref: runtime.ref,
+          launchId: launch.service.launchId,
+          sessionId: nativeId,
+          nativeAdmission: admission,
+          nativeAdmissionEvidence: {
+            kind: 'fake-http-api',
+            method: 'session/create',
+            nativeStore: fakeStore,
+            nativeId,
+            process: proc,
+          },
+        },
+        { mode: 0o600 },
+      );
+      fakeLive.add(runtime.ref);
+      runtime.persist(runtime.ref, 'alive', nativeId);
+      await launch.service.realize(nativeId);
+      return { output: 'fake-http ok', session: runtime.ref, seen: { nativeId, recordPath } };
+    },
+  };
+  REGISTRY.drivers['fake-http'] = fakeDriver;
+  let fakeServiceError = null;
+  let fakeServiceRun = null;
+  const fakeLaunches = [];
+  try {
+    const createFakeHost = ({ cwd }) => createStandaloneHost({ cwd, binPath, version });
+    fakeServiceRun = runWorkspaceService({ host: fakeHost, createHost: createFakeHost, env: fakeEnv }).catch((err) => {
+      fakeServiceError = err;
+    });
+    const fakeEdge = Date.now() + 5000;
+    while (!readDiscovery(fakePaths) && !fakeServiceError && Date.now() < fakeEdge) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    if (fakeServiceError) throw fakeServiceError;
+    if (!readDiscovery(fakePaths)) throw new Error('Fake HTTP test service did not become ready');
+
+    const fakeBrief = path.join(fakeBox, 'fake-brief.md');
+    writeFileSync(fakeBrief, '# Fake HTTP brief\n');
+    const refusedTask = 'fake-disabled-t20261105-000001';
+    createTask(fakeHome, { id: refusedTask, title: 'disabled managedHttp', owner: 'fixture-owner' });
+    const beforeTaskJson = readFileSync(taskFile(fakeHome, refusedTask), 'utf8');
+    const beforeClients = existsSync(fakePaths.clients) ? readdirSync(fakePaths.clients).sort() : [];
+
+    fakeDriver.capabilities.managedHttp = false;
+    let disabledSpawnErr = null;
+    try {
+      await spawnParticipant(fakeHost, {
+        repo: 'demo/app',
+        brief: fakeBrief,
+        task: refusedTask,
+        harness: 'fake-http',
+        tool: { ok: true, bin: process.execPath, version: '1.0.0' },
+      });
+    } catch (err) {
+      disabledSpawnErr = err;
+    }
+    let disabledRegisterErr = null;
+    try {
+      await registerServiceClient(
+        fakeHost,
+        {
+          cwd: fakeBox,
+          env: { ...fakeEnv, PROMPTOBUS_TASK: refusedTask, PROMPTOBUS_ROLE: 'orchestrator' },
+          nativeBinding: { kind: 'fake-http', state: 'pending' },
+        },
+        { cwd: fakeBox, env: fakeEnv, pollEnv: fakeEnv },
+      );
+    } catch (err) {
+      disabledRegisterErr = err;
+    }
+    const afterClients = existsSync(fakePaths.clients) ? readdirSync(fakePaths.clients).sort() : [];
+    check(
+      ': disabling managedHttp on a registered driver refuses spawn and registration with 0 writes and 0 spawns',
+      disabledSpawnErr !== null &&
+        /managedHttp/.test(disabledSpawnErr.message) &&
+        disabledRegisterErr !== null &&
+        /managedHttp/.test(disabledRegisterErr.message) &&
+        fakeCounts.prepare === 0 &&
+        fakeCounts.spawn === 0 &&
+        readFileSync(taskFile(fakeHome, refusedTask), 'utf8') === beforeTaskJson &&
+        JSON.stringify(afterClients) === JSON.stringify(beforeClients),
+      JSON.stringify({
+        disabledSpawnErr: disabledSpawnErr?.message,
+        disabledRegisterErr: disabledRegisterErr?.message,
+        fakeCounts,
+      }),
+    );
+    fakeDriver.capabilities.managedHttp = true;
+
+    const fakeTask = 'fake-http-t20261105-000002';
+    createTask(fakeHome, { id: fakeTask, title: 'fake managed HTTP', owner: 'fixture-owner' });
+    const fakeOwnerEnvFile = createOwnerEnvironment(fakeHost, fakeEnv);
+    const fakeAddress = 'worker:fake-http-piece';
+    const fakeRef = 'Fake HTTP Worker';
+    upsertParticipant(
+      fakeHome,
+      fakeTask,
+      participantRecord(fakeAddress, {
+        harness: 'fake-http',
+        mode: 'managed',
+        sessionRef: fakeRef,
+        sessionRecord: participantSessionPath(fakeHome, fakeTask, fakeAddress),
+      }),
+    );
+    const fakeLaunch = fakeDriver.prepare({
+      ref: fakeRef,
+      role: 'worker',
+      model: fakeDriver.options.defaultModel,
+      mcp: {
+        servers: { promptobus: { command: 'stdio-placeholder' } },
+        home: fakeHome,
+        task: fakeTask,
+        address: fakeAddress,
+      },
+      prompt: 'fake prompt',
+      cwd: fakeBox,
+      home: fakeHome,
+      task: fakeTask,
+      address: fakeAddress,
+      mcpConfigPath: path.join(fakeBox, 'fake-mcp.json'),
+      settingsPath: path.join(fakeBox, 'fake-settings.json'),
+      env: fakeEnv,
+    });
+    const finalizedFake = await finalizeManagedServiceLaunch(fakeHost, {
+      launch: fakeLaunch,
+      driver: fakeDriver,
+      home: fakeHome,
+      task: fakeTask,
+      address: fakeAddress,
+      ref: fakeRef,
+      cwd: fakeBox,
+      env: { ...fakeEnv, PROMPTOBUS_OWNER_ENV_FILE: fakeOwnerEnvFile },
+      commonEnv: fakeEnv,
+    });
+    fakeLaunches.push(finalizedFake);
+    const fakeServerUrl = fakeLaunch.mcpConfig.mcpServers.promptobus.url;
+    const fakeAuth = `Bearer ${finalizedFake.env.PROMPTOBUS_CLIENT_TOKEN}`;
+    const postFakeHttp = async (method, params, sessionHeader = null, id = 1) => {
+      const headers = {
+        authorization: fakeAuth,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        ...(sessionHeader ? { 'mcp-session-id': sessionHeader } : {}),
+      };
+      const res = await fetch(fakeServerUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ jsonrpc: '2.0', ...(id === null ? {} : { id }), method, params }),
+      });
+      return {
+        status: res.status,
+        session: res.headers.get('mcp-session-id'),
+        text: await res.text(),
+      };
+    };
+    const fakeInit = await postFakeHttp('initialize', {
+      protocolVersion: '2025-06-18',
+      capabilities: {},
+      clientInfo: { name: 'fake-http-client', version: '1' },
+    });
+    await postFakeHttp('notifications/initialized', {}, fakeInit.session, null);
+    const pendingCall = await postFakeHttp(
+      'tools/call',
+      { name: 'promptobus_task', arguments: {} },
+      fakeInit.session,
+      2,
+    );
+    check(
+      ': fake driver managed HTTP tools/call returns 403 before native binding realization',
+      fakeInit.status === 200 && pendingCall.status === 403,
+      JSON.stringify({ fakeInit, pendingCall }),
+    );
+
+    const fakeSpawned = await fakeDriver.spawn(fakeLaunch, {
+      tool: { bin: process.execPath },
+      host: fakeHost,
+      home: fakeHome,
+      task: fakeTask,
+      address: fakeAddress,
+      cwd: fakeBox,
+      env: finalizedFake.env,
+      ref: fakeRef,
+      role: 'worker',
+      persist: (sessRef, _state, nativeId) => {
+        upsertParticipant(
+          fakeHome,
+          fakeTask,
+          participantRecord(fakeAddress, {
+            harness: 'fake-http',
+            mode: 'managed',
+            sessionRef: sessRef,
+            sessionId: nativeId,
+            sessionRecord: participantSessionPath(fakeHome, fakeTask, fakeAddress),
+          }),
+        );
+      },
+    });
+    const boundGrant = readPrivate(finalizedFake.service.credentialFile);
+    const boundId = fakeSpawned.seen.nativeId;
+    check(
+      ': fake driver managed launch binds its native identity through driver admission contract',
+      boundGrant.nativeBinding?.kind === 'fake-http' &&
+        boundGrant.nativeBinding?.state === 'bound' &&
+        boundGrant.nativeBinding?.sessionId === boundId,
+      JSON.stringify(boundGrant.nativeBinding),
+    );
+
+    const fakeMcp = createMcpRequests({
+      paths: fakePaths,
+      host: fakeHost,
+      runtime: runtimeIdentity(fakeHost),
+      env: fakeEnv,
+      createHost: createFakeHost,
+      expectedHarness: bindServiceHarnessContext(fakeHost, fakeEnv, REGISTRY),
+      warden: {
+        observe: async (participants) =>
+          Object.fromEntries(participants.map((p) => [p.metadata.address, fakeDriver.inspect(p.sessionRef)])),
+      },
+      requireProcessLifetime: async () => {},
+      proveNativeBinding: async () => {},
+      finalizeStandaloneStartup: async () => {},
+      isClosing: () => false,
+    });
+    const callFakeMcp = (method, params, session = null, id = 1) =>
+      fakeMcp.handle({
+        endpoint: 'bus',
+        method: 'POST',
+        headers: {
+          authorization: fakeAuth,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          ...(session ? { 'mcp-session-id': session } : {}),
+        },
+        readBody: async () => ({ jsonrpc: '2.0', ...(id === null ? {} : { id }), method, params }),
+      });
+
+    const allowedCall = await callFakeMcp(
+      'tools/call',
+      { name: 'promptobus_task', arguments: {}, _meta: { sessionId: boundId } },
+      fakeInit.session,
+      3,
+    );
+    const spoofedCall = await callFakeMcp(
+      'tools/call',
+      { name: 'promptobus_task', arguments: {}, _meta: { sessionId: 'spoofed-native-id' } },
+      fakeInit.session,
+      4,
+    );
+    check(
+      ': bound fake driver allows matching native identity and rejects spoofed identity with 403',
+      allowedCall.status === 200 && !allowedCall.body?.result?.isError && spoofedCall.status === 403,
+      JSON.stringify({ allowedCall, spoofedCall }),
+    );
+
+    // Second independent native binding on the same fake driver.
+    const secondAddr = 'worker:fake-http-second';
+    const secondRef = 'Fake HTTP Second';
+    upsertParticipant(
+      fakeHome,
+      fakeTask,
+      participantRecord(secondAddr, {
+        harness: 'fake-http',
+        mode: 'managed',
+        sessionRef: secondRef,
+        sessionRecord: participantSessionPath(fakeHome, fakeTask, secondAddr),
+      }),
+    );
+    const secondLaunch = fakeDriver.prepare({
+      ref: secondRef,
+      role: 'worker',
+      model: fakeDriver.options.defaultModel,
+      mcp: {
+        servers: { promptobus: { command: 'stdio-placeholder' } },
+        home: fakeHome,
+        task: fakeTask,
+        address: secondAddr,
+      },
+      prompt: 'second prompt',
+      cwd: fakeBox,
+      home: fakeHome,
+      task: fakeTask,
+      address: secondAddr,
+      mcpConfigPath: path.join(fakeBox, 'fake-mcp-2.json'),
+      settingsPath: path.join(fakeBox, 'fake-settings-2.json'),
+      env: fakeEnv,
+    });
+    const finalizedSecond = await finalizeManagedServiceLaunch(fakeHost, {
+      launch: secondLaunch,
+      driver: fakeDriver,
+      home: fakeHome,
+      task: fakeTask,
+      address: secondAddr,
+      ref: secondRef,
+      cwd: fakeBox,
+      env: { ...fakeEnv, PROMPTOBUS_OWNER_ENV_FILE: fakeOwnerEnvFile },
+      commonEnv: fakeEnv,
+    });
+    fakeLaunches.push(finalizedSecond);
+    const secondSpawned = await fakeDriver.spawn(secondLaunch, {
+      tool: { bin: process.execPath },
+      host: fakeHost,
+      home: fakeHome,
+      task: fakeTask,
+      address: secondAddr,
+      cwd: fakeBox,
+      env: finalizedSecond.env,
+      ref: secondRef,
+      role: 'worker',
+      persist: (sessRef, _state, nativeId) => {
+        upsertParticipant(
+          fakeHome,
+          fakeTask,
+          participantRecord(secondAddr, {
+            harness: 'fake-http',
+            mode: 'managed',
+            sessionRef: sessRef,
+            sessionId: nativeId,
+            sessionRecord: participantSessionPath(fakeHome, fakeTask, secondAddr),
+          }),
+        );
+      },
+    });
+    const secondId = secondSpawned.seen.nativeId;
+    const secondAuth = `Bearer ${finalizedSecond.env.PROMPTOBUS_CLIENT_TOKEN}`;
+    const callSecondMcp = (method, params, session = null, id = 1) =>
+      fakeMcp.handle({
+        endpoint: 'bus',
+        method: 'POST',
+        headers: {
+          authorization: secondAuth,
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          ...(session ? { 'mcp-session-id': session } : {}),
+        },
+        readBody: async () => ({ jsonrpc: '2.0', ...(id === null ? {} : { id }), method, params }),
+      });
+    const secondInit = await callSecondMcp('initialize', {
+      protocolVersion: '2025-06-18',
+      capabilities: {},
+      clientInfo: { name: 'fake-http-second', version: '1' },
+    });
+    await callSecondMcp('notifications/initialized', {}, secondInit.headers['mcp-session-id'], null);
+    const crossBoundRefused = await callSecondMcp(
+      'tools/call',
+      { name: 'promptobus_task', arguments: {}, _meta: { sessionId: boundId } },
+      secondInit.headers['mcp-session-id'],
+      2,
+    );
+    const secondAllowed = await callSecondMcp(
+      'tools/call',
+      { name: 'promptobus_task', arguments: {}, _meta: { sessionId: secondId } },
+      secondInit.headers['mcp-session-id'],
+      3,
+    );
+    check(
+      ': second fake binding rejects first binding identity (403) and succeeds with its own identity (200)',
+      boundId !== secondId &&
+        crossBoundRefused.status === 403 &&
+        secondAllowed.status === 200 &&
+        !secondAllowed.body?.result?.isError,
+      JSON.stringify({ boundId, secondId, crossBoundRefused, secondAllowed }),
+    );
+  } finally {
+    for (const launch of fakeLaunches) {
+      try {
+        await launch.service.revoke();
+      } catch {
+        /* ignore if already revoked */
+      }
+    }
+    if (fakeServiceRun) {
+      try {
+        await serviceControl(fakePaths, { operation: 'stop', runtime: runtimeIdentity(fakeHost) });
+      } catch {
+        /* ignore if already stopped */
+      }
+      await fakeServiceRun;
+    }
+    delete REGISTRY.drivers['fake-http'];
+    rmSync(fakeServiceHome, { recursive: true, force: true });
+  }
+}

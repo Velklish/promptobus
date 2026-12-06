@@ -1,7 +1,18 @@
+import { isDeepStrictEqual } from 'node:util';
 import { shellQuote } from '../dist/fs/shell.js';
 import { replaceLaunchMcpConfig } from './driver-runtime.js';
 import { randomUUID } from 'node:crypto';
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readSync,
+  realpathSync,
+  statSync,
+} from 'node:fs';
 import { connect } from 'node:net';
 import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
@@ -24,7 +35,8 @@ import {
   writeWake,
 } from './store.js';
 import { run, wouldResolve } from './exec.js';
-import { readPrivate, recordOf, recordVersion, sameRecordVersion } from './service-state.js';
+import { contained, processState, readPrivate, recordOf, recordVersion, sameRecordVersion } from './service-state.js';
+import { processExecutable } from './root-process.js';
 import { PARENT_SESSION_ENV } from './session-env.js';
 import {
   findSession,
@@ -1310,6 +1322,7 @@ export const claudeDriver = {
     reporterLift: true,
     approverLift: true,
     launchReservation: false,
+    managedHttp: true,
   },
   options: {
     // Binary name: the path is resolved by it, and the `--dry-run` command is
@@ -1333,6 +1346,12 @@ export const claudeDriver = {
     knockChannel: 'socket',
     identityVar: 'CLAUDE_CODE_SESSION_ID',
     mcpIdentity: null,
+    managedSessionRecordVar: SESSION_RECORD_VAR,
+    managedHeadersHelper: true,
+    nativeBindingField: 'sessionId' as const,
+    standaloneRoot: true,
+    managedBindingMode: 'hook' as const,
+    managedStartHook: { event: 'SessionStart', idField: 'session_id' },
     envDrop: SESSION_ENV_DROP,
     // Claude Code takes the workspace skills directory as a flag on one lift.
     skillsDir: true,
@@ -1350,6 +1369,331 @@ export const claudeDriver = {
   // there is no `spawn`, and declaring it separately would declare half an operation.
   prepare,
   replaceMcpServers,
+  managedHttpServer: ({ url, tokenVariable, credentialFile, serviceHome, host }) => {
+    if (credentialFile && serviceHome && host) {
+      const headersHelper = [
+        host.nodePath(),
+        ...host.busArgv(['service', 'headers', '--client-file', credentialFile, '--service-home', serviceHome]),
+      ]
+        .map(shellQuote)
+        .join(' ');
+      return { type: 'http', url, headersHelper };
+    }
+    return { type: 'http', url, headers: { Authorization: `Bearer ${'${' + tokenVariable + '}'}` } };
+  },
+  stageManagedLaunchProvenance: ({ ownerEnv, actorEnv }) => {
+    const store = (source: NodeJS.ProcessEnv) =>
+      source.CLAUDE_CONFIG_DIR ||
+      ((process.platform === 'win32' ? source.USERPROFILE : source.HOME)
+        ? path.join((process.platform === 'win32' ? source.USERPROFILE : source.HOME)!, '.claude')
+        : null);
+    let nativeStore: string | null = null;
+    const trustedStore = store(ownerEnv),
+      actualStore = store(actorEnv);
+    if (trustedStore && actualStore && path.isAbsolute(trustedStore) && path.isAbsolute(actualStore)) {
+      try {
+        const trusted = realpathSync(trustedStore);
+        if (trusted === realpathSync(actualStore)) nativeStore = trusted;
+      } catch {
+        /* Missing native state is not established by an environment default. */
+      }
+    }
+    return {
+      state: nativeStore ? 'candidate' : 'unknown',
+      nativeStore,
+      source: nativeStore
+        ? ownerEnv.CLAUDE_CONFIG_DIR
+          ? 'owner-environment/CLAUDE_CONFIG_DIR'
+          : 'owner-environment/native-default'
+        : 'unknown',
+      ...(nativeStore
+        ? {}
+        : { reason: 'actual native identity store is not established by the trusted launch snapshot' }),
+    };
+  },
+  verifyManagedNativeAdmission: async ({ record, nativeId, nativeStore, process: proc, observeCurrentProcess }) => {
+    const evidence = record.nativeAdmissionEvidence,
+      command = record.nativeCommand,
+      provenance = record.nativeLaunchProvenance;
+    if (
+      !nativeStore ||
+      !proc ||
+      !recordOf(provenance) ||
+      provenance.state !== 'candidate' ||
+      provenance.nativeStore !== nativeStore ||
+      !recordOf(evidence) ||
+      evidence.kind !== 'native-session-start' ||
+      evidence.source !== 'startup' ||
+      evidence.nativeStore !== nativeStore ||
+      evidence.nativeId !== nativeId ||
+      !isDeepStrictEqual(evidence.process, proc) ||
+      !recordOf(command) ||
+      command.nativeStore !== nativeStore ||
+      !recordOf(command.executable) ||
+      typeof command.executable.file !== 'string' ||
+      typeof command.executable.version !== 'string' ||
+      !path.isAbsolute(command.executable.file) ||
+      realpathSync(command.executable.file) !== command.executable.file ||
+      !isDeepStrictEqual(evidence.executable, command.executable) ||
+      !sameRecordVersion(command.executable as { file: string; version: string }) ||
+      !Array.isArray(command.argv) ||
+      !command.argv.every((value) => typeof value === 'string' && !value.includes('\0')) ||
+      command.argv[0] !== '--bg' ||
+      command.argv
+        .slice(0, -1)
+        .some((value) => /^--(?:resume|continue|fork-session|init-only|remote|attach)(?:=|$)/.test(value)) ||
+      typeof evidence.transcript !== 'string' ||
+      !path.isAbsolute(evidence.transcript) ||
+      !contained(nativeStore, evidence.transcript) ||
+      path.basename(evidence.transcript) !== `${nativeId}.jsonl` ||
+      (evidence.registry !== undefined &&
+        (!recordOf(evidence.registry) ||
+          evidence.registry.sessionId !== nativeId ||
+          evidence.registry.name !== record.ref ||
+          typeof command.cwd !== 'string' ||
+          evidence.registry.cwd !== command.cwd)) ||
+      (observeCurrentProcess && (await processExecutable(proc)) !== command.executable.file)
+    ) {
+      throw new Error('Managed Claude requires its actual startup/owned command/store/process publication');
+    }
+  },
+  isFreshManagedNativeAdmission: ({ record, nativeStore, process: proc }) =>
+    nativeStore !== null &&
+    proc !== null &&
+    recordOf(record.nativeAdmissionEvidence) &&
+    record.nativeAdmissionEvidence.kind === 'native-session-start' &&
+    record.nativeAdmissionEvidence.source === 'startup',
+  bindManagedStart: ({
+    home,
+    task,
+    nativeId,
+    idField,
+    file,
+    published,
+    participant,
+    version,
+    record,
+    transcript: rawTranscript,
+    nativeProof,
+  }) => {
+    if (
+      nativeProof &&
+      (nativeProof.binding.harness !== CLAUDE ||
+        nativeProof.binding.nativeId !== nativeId ||
+        !sameRecordVersion(nativeProof.version) ||
+        nativeProof.version.file !== file ||
+        !sameRecordVersion(nativeProof.evidence.executable) ||
+        processState(nativeProof.binding.process) !== 'alive' ||
+        !recordOf(record.nativeCommand) ||
+        !isDeepStrictEqual(record.nativeCommand.executable, nativeProof.evidence.executable) ||
+        (record.nativeAdmission !== undefined && !isDeepStrictEqual(record.nativeAdmission, nativeProof.binding)))
+    ) {
+      throw new GateError('Managed native proof changed its owned record, executable or process generation');
+    }
+    if (record[idField] && record[idField] !== nativeId) {
+      throw new GateError('Managed native start disagrees with the owned native identity');
+    }
+    let transcript: string | null = null;
+    if (typeof rawTranscript === 'string' && path.isAbsolute(rawTranscript)) {
+      try {
+        transcript = realpathSync(rawTranscript);
+      } catch {
+        /* A missing transcript is not native-store proof. */
+      }
+    }
+    const previousStart = recordOf(record.nativeStartEvidence) ? record.nativeStartEvidence : null;
+    if (
+      rawTranscript === undefined &&
+      previousStart?.kind === 'native-hook' &&
+      previousStart.harness === CLAUDE &&
+      previousStart.nativeId === nativeId &&
+      typeof previousStart.transcript === 'string'
+    ) {
+      transcript = previousStart.transcript;
+    }
+    if (!sameRecordVersion(version)) throw new GateError('Managed native start record changed before publication');
+    const next: Record<string, unknown> = {
+      ...record,
+      [idField]: nativeId,
+      boundAt: record.boundAt ?? new Date().toISOString(),
+      nativeStartEvidence: { kind: 'native-hook', harness: CLAUDE, nativeId, transcript },
+      ...(nativeProof ? { nativeAdmission: nativeProof.binding, nativeAdmissionEvidence: nativeProof.evidence } : {}),
+      ...(!record.nativeAdmission && !nativeProof
+        ? {
+            nativeAdmissionUnknown: {
+              harness: CLAUDE,
+              nativeId,
+              reason: 'actual native store and process birth require owned launch readback',
+            },
+          }
+        : {}),
+    };
+    if (nativeProof) {
+      delete next.nativeAdmissionUnknown;
+      delete next.nativeStartupCandidate;
+    }
+    if (!isDeepStrictEqual(record, next)) writeJsonAtomic(file, next, { mode: 0o600 });
+    if (published && participant!.metadata.sessionId !== nativeId) {
+      upsertParticipant(home, task, { ...participant!, metadata: { ...participant!.metadata, sessionId: nativeId } });
+    }
+    return { published };
+  },
+  proveManagedHookStart: async ({
+    harness,
+    home,
+    task,
+    address,
+    ref,
+    record: recordPath,
+    launchId,
+    deferTaskBinding,
+    nativeId,
+    event,
+    cwd,
+    verifyClaudeRegistry,
+    hookParent,
+    processExecutable: inspectExecutable,
+    readClaudeStartupSession: readStartupSession,
+    recordVersion: versionOf,
+    sameRecordVersion: sameVersion,
+    readPrivate: readPriv,
+    withTaskLock: underTaskLock,
+    writeJsonAtomic: writeAtomic,
+    taskExists: hasTask,
+    bind,
+  }) => {
+    let { published } = bind({
+      harness,
+      home,
+      task,
+      address,
+      ref,
+      record: recordPath,
+      launchId,
+      nativeId,
+      deferTaskBinding,
+      transcript: event.transcript_path,
+    });
+    if (event.source !== 'startup') return { published, ready: published };
+    const version = versionOf(recordPath),
+      record = readPriv(recordPath);
+    const command = recordOf(record) && recordOf(record.nativeCommand) ? record.nativeCommand : null;
+    const provenance =
+      recordOf(record) && recordOf(record.nativeLaunchProvenance) ? record.nativeLaunchProvenance : null;
+    if (
+      !command ||
+      !provenance ||
+      provenance.state !== 'candidate' ||
+      provenance.nativeStore !== command.nativeStore ||
+      !recordOf(command.executable) ||
+      typeof command.executable.file !== 'string' ||
+      typeof command.executable.version !== 'string' ||
+      !path.isAbsolute(command.executable.file) ||
+      realpathSync(command.executable.file) !== command.executable.file ||
+      !sameVersion(command.executable as { file: string; version: string }) ||
+      !Array.isArray(command.argv) ||
+      !command.argv.every((value) => typeof value === 'string' && !value.includes('\0')) ||
+      command.argv[0] !== '--bg' ||
+      command.argv
+        .slice(0, -1)
+        .some((value) => /^--(?:resume|continue|fork-session|init-only|remote|attach)(?:=|$)/.test(value)) ||
+      typeof command.nativeStore !== 'string' ||
+      !path.isAbsolute(command.nativeStore) ||
+      realpathSync(command.nativeStore) !== command.nativeStore ||
+      typeof event.transcript_path !== 'string' ||
+      !path.isAbsolute(event.transcript_path) ||
+      !contained(command.nativeStore, event.transcript_path) ||
+      path.basename(event.transcript_path) !== `${nativeId}.jsonl`
+    ) {
+      throw new Error('Claude startup lacks its exact owned command and same-ID native transcript/store');
+    }
+    const nativeProcess = await hookParent();
+    if (!nativeProcess || (await inspectExecutable(nativeProcess)) !== command.executable.file) {
+      throw new Error('Claude startup has no exact owned native process/image generation');
+    }
+    const executable = { file: command.executable.file, version: command.executable.version };
+    const evidence = {
+      kind: 'native-session-start' as const,
+      source: 'startup' as const,
+      nativeStore: command.nativeStore,
+      nativeId,
+      process: nativeProcess,
+      transcript: event.transcript_path,
+      executable,
+    };
+    const candidate = { ...evidence, launchId, ref };
+    if (
+      recordOf(record) &&
+      record.nativeStartupCandidate !== undefined &&
+      !isDeepStrictEqual(record.nativeStartupCandidate, candidate)
+    ) {
+      throw new Error('Claude startup candidate changed its exact launch, native process or store');
+    }
+    const staged = { ...(record as Record<string, unknown>), nativeStartupCandidate: candidate };
+    const sameStagedCandidate = () => isDeepStrictEqual(readPriv(recordPath), staged);
+    if (!sameVersion(version)) {
+      if (sameStagedCandidate()) return { published: false, ready: false };
+      throw new Error('Claude startup record changed during native observation');
+    }
+    let transcript = command.nativeStore;
+    let missing = false;
+    for (const part of path.relative(command.nativeStore, event.transcript_path).split(path.sep)) {
+      transcript = path.join(transcript, part);
+      let entry;
+      try {
+        entry = lstatSync(transcript);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        missing = true;
+        break;
+      }
+      if (entry.isSymbolicLink() || (process.getuid && entry.uid !== process.getuid()) || (entry.mode & 0o022) !== 0)
+        throw new Error('Claude native transcript path is not owned');
+    }
+    if (missing && !verifyClaudeRegistry) {
+      const stage = () => {
+        if (sameStagedCandidate()) return;
+        if (!sameVersion(version)) throw new Error('Claude startup record changed before candidate publication');
+        writeAtomic(recordPath, staged, { mode: 0o600 });
+      };
+      if (hasTask(home, task)) underTaskLock(home, task, stage);
+      else stage();
+      return { published: false, ready: false };
+    }
+    let registry;
+    if (missing) {
+      const nativeCwd = realpathSync(cwd);
+      registry = readStartupSession(
+        { executable: command.executable.file, nativeStore: command.nativeStore },
+        nativeId,
+        ref,
+        nativeCwd,
+      );
+      if (command.cwd !== nativeCwd || !registry)
+        throw new Error('Claude startup has no exact owned native registry session');
+    } else if (!lstatSync(transcript).isFile() || realpathSync(transcript) !== transcript) {
+      throw new Error('Claude native transcript is not a regular file');
+    }
+    if (!sameVersion(version)) throw new Error('Claude startup record changed during native observation');
+    ({ published } = bind({
+      harness,
+      home,
+      task,
+      address,
+      ref,
+      record: recordPath,
+      launchId,
+      nativeId,
+      deferTaskBinding,
+      transcript: event.transcript_path,
+      nativeProof: {
+        version,
+        binding: { harness: CLAUDE, nativeStore: command.nativeStore, nativeId, process: nativeProcess },
+        evidence: { ...evidence, ...(registry ? { registry } : {}) },
+      },
+    }));
+    return { published, ready: published };
+  },
   mcpDenyTools,
   spawn,
   saidLiftoff: sayLiftoff,
