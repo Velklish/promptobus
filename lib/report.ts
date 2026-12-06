@@ -12,6 +12,7 @@ import {
 import {
   authorizeStrictPreflight,
   chooseStrictHarness,
+  prepareStrictCheckoutWrite,
   prepareStrictLaunch,
   resolveStrictContextTask,
   resolveStrictHarnesses,
@@ -408,6 +409,7 @@ async function planReportImpl(host: PromptobusHost, opts: ReportOptions): Promis
     task,
     address: REPORTER,
     env,
+    sharedCheckout: Boolean(strictLaunch),
   });
   return { ...plan, prompt, launch, strictLaunch };
 }
@@ -511,6 +513,7 @@ async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<Re
   if (reservesLaunch) plan.launch.launchId = record!.metadata.nativeLaunchId as string;
   try {
     await prepareStrictLaunch(plan.strictLaunch, plan.root);
+    const strictWrite = await prepareStrictCheckoutWrite(plan.strictLaunch, plan.launch);
     plan.env = (
       await finalizeManagedServiceLaunch(plan.host, {
         ...plan,
@@ -519,7 +522,12 @@ async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<Re
         cwd: plan.root,
       })
     ).env;
-    writeLaunchFiles(plan.launch.files, plan.driver.options.launchDirs, plan.launch.prepareMcpRoot);
+    writeLaunchFiles(
+      plan.launch.files,
+      plan.driver.options.launchDirs,
+      plan.launch.prepareMcpRoot,
+      strictWrite ?? undefined,
+    );
   } catch (error) {
     return revokeFailedManagedLaunch(plan.launch, error, () => {
       releaseNativeReservation(plan.home, plan.task, record!);

@@ -12,7 +12,17 @@ import type {
   PromptobusHost,
   StrictLaunchPolicy,
 } from '../dist/index.js';
-import type { LibDriver } from './driver-runtime.js';
+import path from 'node:path';
+import type { StrictPreparationSnapshot, StrictWriteContext } from './checkout-write-plan.js';
+import {
+  assertNonSymlinkCheckout,
+  ensureStrictCheckoutGitExcludes,
+  reconcileStrictWriteContext,
+  reportBlockedOptional,
+  validateHostPreparation,
+} from './checkout-write-plan.js';
+import type { GitExcludeRule } from './git-exclude.js';
+import type { LibDriver, LibLaunchPlan } from './driver-runtime.js';
 import { driverByHarness, liftDriver, REGISTRY, roleHarnessRefusal } from './drivers.js';
 import type { GuardInput } from './guard.js';
 import { normalizeContextDeclaration } from './participant-context.js';
@@ -38,6 +48,7 @@ export interface StrictLaunchAdmission {
   target: Extract<HostLaunchTarget, { kind: 'participant' }>;
   attempt: HostLaunchAttempt;
   preparation?: Extract<HostLaunchPreparation, { status: 'prepared' }>;
+  preparationSnapshot?: StrictPreparationSnapshot;
 }
 
 export interface StrictLiveReuseMarker {
@@ -293,9 +304,10 @@ export async function prepareStrictLaunch(
   actualCheckout: string,
 ): Promise<Extract<HostLaunchPreparation, { status: 'prepared' }> | null> {
   if (!strictLaunch || strictLaunch.reuseLive) return null;
+  const checkout = assertNonSymlinkCheckout(actualCheckout);
   const target: Extract<HostLaunchTarget, { kind: 'participant' }> = {
     ...strictLaunch.target,
-    cwd: actualCheckout,
+    cwd: checkout,
   };
   const preparation = await strictLaunch.policy.prepareLaunch({
     target,
@@ -312,8 +324,59 @@ export async function prepareStrictLaunch(
   ) {
     throw new GateError('Launch refused (selection-changed): preparation receipt does not match launch attempt');
   }
+  const snapshot = validateHostPreparation(preparation, checkout);
+  reportBlockedOptional(preparation);
   strictLaunch.preparation = preparation;
+  strictLaunch.preparationSnapshot = snapshot;
   return preparation;
+}
+
+const CURSOR_ASSIGNMENT_EXCLUDE: GitExcludeRule = {
+  owner: 'promptobus',
+  key: 'pb-cursor-assignment',
+  pattern: '/.cursor/promptobus-*.md',
+};
+
+function cursorAssignmentPaths(
+  strictLaunch: StrictLaunchAdmission,
+  launch: Pick<LibLaunchPlan, 'files'>,
+  checkout: string,
+): { extraCheckoutPaths: string[]; usesCheckoutCursor: boolean } {
+  if (strictLaunch.driver.id !== 'cursor') return { extraCheckoutPaths: [], usesCheckoutCursor: false };
+  const prefix = `${path.join(checkout, '.cursor')}${path.sep}`;
+  const usesCheckoutCursor = launch.files.some((file) => path.resolve(file.path).startsWith(prefix));
+  return {
+    usesCheckoutCursor,
+    extraCheckoutPaths: usesCheckoutCursor ? [path.join(checkout, '.cursor', 'promptobus-assignment.md')] : [],
+  };
+}
+
+export async function prepareStrictCheckoutWrite(
+  strictLaunch: StrictLaunchContext | null | undefined,
+  launch: Pick<LibLaunchPlan, 'files'>,
+  { priorLayer = null }: { priorLayer?: Record<string, unknown> | null } = {},
+): Promise<StrictWriteContext | null> {
+  if (!strictLaunch || strictLaunch.reuseLive || !strictLaunch.preparationSnapshot) return null;
+  const checkout = strictLaunch.preparationSnapshot.preparation.checkout;
+  const { extraCheckoutPaths } = cursorAssignmentPaths(strictLaunch, launch, checkout);
+  const context: StrictWriteContext = {
+    snapshot: strictLaunch.preparationSnapshot,
+    priorLayer,
+    extraCheckoutPaths,
+  };
+  reconcileStrictWriteContext(launch.files, context);
+  await ensureStrictCheckoutGitExcludes(checkout, launch.files);
+  return context;
+}
+
+export async function ensureStrictCursorAssignmentExclude(
+  strictLaunch: StrictLaunchContext | null | undefined,
+  launch: Pick<LibLaunchPlan, 'files' | 'service'>,
+): Promise<void> {
+  if (!strictLaunch || strictLaunch.reuseLive || !strictLaunch.preparationSnapshot || !launch.service) return;
+  const checkout = strictLaunch.preparationSnapshot.preparation.checkout;
+  if (!cursorAssignmentPaths(strictLaunch, launch, checkout).usesCheckoutCursor) return;
+  await ensureStrictCheckoutGitExcludes(checkout, [], [CURSOR_ASSIGNMENT_EXCLUDE]);
 }
 
 export function interactiveHarnessChooser(

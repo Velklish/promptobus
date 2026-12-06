@@ -1,9 +1,21 @@
 import { check } from './check.mjs';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { createStandaloneHost } from '../dist/host-index.js';
 import { claudeDriver } from '../lib/driver-claude.js';
 import { codexDriver } from '../lib/driver-codex.js';
+import { cursorDriver } from '../lib/driver-cursor.js';
 import { eligibleHarnessesForRole, REGISTRY } from '../lib/drivers.js';
 import { readSession } from '../lib/codex-session.js';
 import { approverLift } from '../lib/approver.js';
@@ -15,9 +27,11 @@ import { bus, participantOf, participantRecord, readTask, sendMessage } from '..
 import { readPrivate } from '../lib/service-state.js';
 import { abortTaskWarden, stopWorkspaceService, workspaceServiceStatus } from '../lib/service-client.js';
 import { installHarness, planParticipant, readTrace } from './harness-codex.mjs';
+import { installHarness as installCursorHarness, planParticipant as planCursorParticipant } from './harness-cursor.mjs';
+import { capture } from './console.mjs';
 import { waitFor } from './harness.mjs';
 import { buildWorkspace } from './scenario.mjs';
-import { makeSandbox } from './sandbox.mjs';
+import { makeSandbox, resetCliCaches } from './sandbox.mjs';
 
 const scratch = realpathSync(makeSandbox('promptobus-managed-roles-'));
 const { ws, repoAbs } = buildWorkspace(scratch, { repo: 'role-review', tools: ['codex'] });
@@ -1007,6 +1021,433 @@ try {
         await abortTaskWarden(host, strictTask, options);
         const strictService = await workspaceServiceStatus(host, options);
         if (strictService.running) await stopWorkspaceService(host, options);
+      }
+
+      // PB-203 live strict launch checks: blockedOptional, private Codex home layer, Cursor point-wise excludes, and pre-write refusal with 0 spawns.
+      {
+        const { ws: pb203Ws, repoAbs: pb203Repo } = buildWorkspace(scratch, {
+          repo: 'pb203-live',
+          tools: ['codex', 'cursor'],
+        });
+        const pb203Home = path.join(pb203Ws, '.promptobus');
+        const pb203Skill = path.join(scratch, 'pb203-skill');
+        mkdirSync(pb203Skill, { recursive: true });
+        writeFileSync(path.join(pb203Skill, 'SKILL.md'), '# PB203 SKILL\n');
+        writeFileSync(path.join(pb203Repo, 'AGENTS.md'), 'Repo rules for pb203.\n');
+        writeFileSync(path.join(pb203Repo, 'src.txt'), 'tracked line\n');
+        const userCodex = path.join(pb203Repo, '.codex', 'user-note.md');
+        const userCursor = path.join(pb203Repo, '.cursor', 'rules', 'user.mdc');
+        mkdirSync(path.dirname(userCodex), { recursive: true });
+        mkdirSync(path.dirname(userCursor), { recursive: true });
+        writeFileSync(userCodex, 'user codex keep\n');
+        writeFileSync(userCursor, 'user cursor keep\n');
+        chmodSync(userCursor, 0o640);
+        const pb203Git = (...args) => {
+          const r = spawnSync('git', ['-C', pb203Repo, '-c', 'user.name=test', '-c', 'user.email=test@test', ...args], {
+            encoding: 'utf8',
+          });
+          if (r.status !== 0) throw new Error(r.stderr || r.stdout);
+          return r.stdout.trim();
+        };
+        pb203Git('add', 'src.txt', 'AGENTS.md');
+        pb203Git('commit', '-m', 'pb203 commit');
+        writeFileSync(path.join(pb203Repo, 'src.txt'), 'tracked diff for review\n');
+
+        let pb203Harness = 'codex';
+        let pb203Blocked = [{ resource: 'optional-telemetry', code: 'opt-skipped', detail: 'skipped optional' }];
+        let pb203Managed = [];
+        let pb203OnPrepare = null;
+        const pb203Base = createStandaloneHost({ cwd: pb203Ws, extraEnv });
+        const pb203Host = Object.create(pb203Base);
+        pb203Host.selectParticipantContext = ({ task }) => ({
+          rules: [
+            { path: path.join(pb203Ws, 'AGENTS.md'), reason: 'Workspace rule' },
+            { path: path.join(pb203Repo, 'AGENTS.md'), reason: 'Repository rule' },
+          ],
+          skills: (task.context?.skills ?? []).map((entry) => ({ ...entry, root: pb203Skill })),
+          resources: [],
+        });
+        pb203Host.strictLaunchPolicy = {
+          version: STRICT_LAUNCH_POLICY_VERSION,
+          resolveHarnesses: () => ({
+            status: 'ready',
+            harnesses: [pb203Harness],
+            source: 'declared',
+            sourcePath: path.join(pb203Ws, 'promptobus.json'),
+            revision: 'pb203-rev',
+          }),
+          authorizeLaunch: () => ({ status: 'allowed' }),
+          prepareLaunch: async ({ target, attempt }) => {
+            const extra = pb203OnPrepare ? await pb203OnPrepare(target.cwd) : null;
+            return {
+              status: 'prepared',
+              attemptId: attempt.attemptId,
+              selectionRevision: attempt.selectionRevision,
+              contextRevision: 'pb203-ctx',
+              receiptId: 'pb203-rcpt',
+              checkout: target.cwd,
+              managedPaths: typeof pb203Managed === 'function' ? pb203Managed(target.cwd) : pb203Managed,
+              blockedOptional: pb203Blocked,
+              ...(extra ?? {}),
+            };
+          },
+        };
+
+        const pb203Task = 'pb203-live-t20261101-000011';
+        bus(pb203Home, { cli: pb203Base.version }).createTask({
+          id: pb203Task,
+          title: 'pb203 live shared launch',
+          owner: participantRecord('orchestrator', { owner: 'fixture-root-owner' }),
+        });
+        const pb203Brief = path.join(pb203Ws, 'pb203-brief.md');
+        writeFileSync(pb203Brief, '# PB203 task brief\n');
+        const pb203Sel = {
+          contextPurpose: 'technical',
+          contextDeclaration: { skills: [{ name: 'selected-procedure', reason: 'Strict shared test' }], resources: [] },
+        };
+
+        // Live strict Codex worker + isolated reviewer + approver.
+        const pb203Options = { env: { ...process.env, ...extraEnv }, cwd: pb203Ws };
+        let liveCodexWorker;
+        let liveCodexReviewer;
+        let liveCodexApprover;
+        try {
+          planParticipant(harness.home, 'worker:pb203w1', {
+            turns: [{ do: [{ tool: 'promptobus_task', args: { task: pb203Task } }] }],
+          });
+          const codexWorkerOut = await capture(async () => {
+            liveCodexWorker = await spawn(pb203Host, {
+              repo: 'pb203-live',
+              brief: pb203Brief,
+              task: pb203Task,
+              worker: 'pb203w1',
+              harness: 'codex',
+              ...pb203Sel,
+            });
+          });
+          check(
+            'PB-203 live Codex worker prints blockedOptional and isolates .codex into private home',
+            /skipped optional resource optional-telemetry \(opt-skipped\): skipped optional/.test(codexWorkerOut) &&
+              !existsSync(path.join(liveCodexWorker.worktreePath, '.codex', '.gitignore')) &&
+              !existsSync(path.join(liveCodexWorker.worktreePath, '.codex', 'hooks.json')) &&
+              !existsSync(path.join(liveCodexWorker.worktreePath, '.codex', 'skills')) &&
+              statSync(path.join(liveCodexWorker.launch.codexHome, 'hooks.json')).isFile() &&
+              statSync(
+                path.join(liveCodexWorker.launch.codexHome, 'skills', 'selected-procedure', 'SKILL.md'),
+              ).isFile(),
+            codexWorkerOut,
+          );
+
+          // Isolated Codex reviewer leaves clone clean.
+          planParticipant(harness.home, 'reviewer:pb203-live', {
+            turns: [{ do: [{ tool: 'promptobus_task', args: { task: pb203Task } }] }],
+          });
+          liveCodexReviewer = await review(pb203Host, {
+            target: pb203Repo,
+            task: pb203Task,
+            harness: 'codex',
+            ...pb203Sel,
+          });
+          sendMessage(pb203Home, pb203Task, {
+            from: liveCodexReviewer.address,
+            to: 'orchestrator',
+            type: 'result',
+            body: 'pb203 codex review result',
+          });
+          check(
+            'PB-203 live Codex reviewer preserves neighbor user files and isolated private catalog',
+            readFileSync(userCodex, 'utf8') === 'user codex keep\n' &&
+              readFileSync(userCursor, 'utf8') === 'user cursor keep\n' &&
+              statSync(path.join(liveCodexReviewer.launch.codexHome, 'hooks.json')).isFile(),
+          );
+
+          // Live Codex approver in shared repo isolates .codex into private home.
+          bus(pb203Home, { cli: pb203Base.version }).assignParticipant(
+            pb203Task,
+            participantRecord('worker:pb203-live', {
+              harness: 'codex',
+              repoAbs: pb203Repo,
+              worktree: pb203Repo,
+              started: new Date().toISOString(),
+            }),
+          );
+          sendMessage(pb203Home, pb203Task, {
+            from: 'worker:pb203-live',
+            to: 'orchestrator',
+            type: 'result',
+            body: 'pb203 worker done',
+          });
+          planParticipant(harness.home, 'approver:pb203-live', {
+            turns: [{ do: [{ tool: 'promptobus_task', args: { task: pb203Task } }] }],
+          });
+          liveCodexApprover = await approverLift(pb203Host, {
+            target: pb203Repo,
+            task: pb203Task,
+            harness: 'codex',
+            ...pb203Sel,
+          });
+          check(
+            'PB-203 live Codex approver writes private home resources without .codex checkout pollution',
+            !existsSync(path.join(liveCodexApprover.worktreePath, '.codex', '.gitignore')) &&
+              !existsSync(path.join(liveCodexApprover.worktreePath, '.codex', 'hooks.json')) &&
+              statSync(path.join(liveCodexApprover.launch.codexHome, 'hooks.json')).isFile(),
+          );
+        } finally {
+          for (const live of [liveCodexApprover, liveCodexReviewer, liveCodexWorker]) {
+            if (!live) continue;
+            if (readSession(live.name, live.env)) await codexDriver.stop(live.name);
+            if (live.launch?.service?.credentialFile && existsSync(live.launch.service.credentialFile)) {
+              await live.launch.service.revoke();
+            }
+          }
+          await abortTaskWarden(pb203Base, pb203Task, pb203Options);
+          const pbCodexSvc = await workspaceServiceStatus(pb203Base, pb203Options);
+          if (pbCodexSvc.running) await stopWorkspaceService(pb203Base, pb203Options);
+        }
+
+        // Refusal before write + live shared-checkout Cursor worker/reviewer with clean workspace service.
+        const originalCursorSpawn = cursorDriver.spawn;
+        const cursorLaunches = [];
+        cursorDriver.spawn = async (launch, runtime) => {
+          cursorLaunches.push({ launch, runtime });
+          return originalCursorSpawn(launch, runtime);
+        };
+        const curBinDir = path.join(scratch, 'pb203-cursor-bin');
+        const cursorHarness = await installCursorHarness({ binDir: curBinDir, bundledRuntime: true });
+        resetCliCaches();
+        const { ws: pb203CurWs, repoAbs: pb203CurRepo } = buildWorkspace(scratch, {
+          repo: 'pb203-cur-live',
+          tools: ['codex', 'cursor'],
+        });
+        const pb203CurHome = path.join(pb203CurWs, '.promptobus');
+        writeFileSync(path.join(pb203CurRepo, 'AGENTS.md'), 'Repo rules for pb203 cursor.\n');
+        writeFileSync(path.join(pb203CurRepo, 'src.txt'), 'tracked cursor line\n');
+        const userCurClone = path.join(pb203CurRepo, '.cursor', 'rules', 'user.mdc');
+        mkdirSync(path.dirname(userCurClone), { recursive: true });
+        writeFileSync(userCurClone, 'user cursor keep\n');
+        chmodSync(userCurClone, 0o640);
+        const curGit = (...args) => {
+          const r = spawnSync(
+            'git',
+            ['-C', pb203CurRepo, '-c', 'user.name=test', '-c', 'user.email=test@test', ...args],
+            {
+              encoding: 'utf8',
+            },
+          );
+          if (r.status !== 0) throw new Error(r.stderr || r.stdout);
+          return r.stdout.trim();
+        };
+        curGit('add', 'src.txt', 'AGENTS.md');
+        curGit('commit', '-m', 'pb203 cursor commit');
+        writeFileSync(path.join(pb203CurRepo, 'src.txt'), 'tracked cursor diff for review\n');
+        const pb203CurOptions = { cwd: pb203CurWs };
+        const pb203CurBase = createStandaloneHost({ cwd: pb203CurWs });
+        const pb203CurHost = Object.create(pb203CurBase);
+        pb203CurHost.selectParticipantContext = ({ task }) => ({
+          rules: [
+            { path: path.join(pb203CurWs, 'AGENTS.md'), reason: 'Workspace rule' },
+            { path: path.join(pb203CurRepo, 'AGENTS.md'), reason: 'Repository rule' },
+          ],
+          skills: (task.context?.skills ?? []).map((entry) => ({ ...entry, root: pb203Skill })),
+          resources: [],
+        });
+        pb203Harness = 'cursor';
+        pb203Blocked = [{ resource: 'opt-cursor', code: 'blocked-opt', detail: 'cursor optional blocked' }];
+        pb203CurHost.strictLaunchPolicy = pb203Host.strictLaunchPolicy;
+        const pb203CurTask = 'pb203-cur-t20261101-000012';
+        bus(pb203CurHome, { cli: pb203CurBase.version }).createTask({
+          id: pb203CurTask,
+          title: 'pb203 cursor live shared launch',
+          owner: participantRecord('orchestrator', { owner: 'fixture-root-owner' }),
+        });
+        const pb203CurBrief = path.join(pb203CurWs, 'pb203-cur-brief.md');
+        writeFileSync(pb203CurBrief, '# PB203 cursor brief\n');
+        try {
+          const spawnsCodexBefore = launches.length;
+          const spawnsCursorBefore = cursorLaunches.length;
+          pb203Managed = (dir) => [path.join(dir, '.cursor', 'hooks.json')];
+          let refusedCursor = null;
+          try {
+            await spawn(pb203CurHost, {
+              repo: 'pb203-cur-live',
+              brief: pb203CurBrief,
+              task: pb203CurTask,
+              worker: 'pb203cur-refuse',
+              harness: 'cursor',
+              ...pb203Sel,
+            });
+          } catch (err) {
+            refusedCursor = err;
+          }
+          check(
+            'PB-203 live strict Cursor refuses managedPaths collision before write with 0 spawns',
+            !!refusedCursor &&
+              /managed path|overlap|collision/i.test(refusedCursor.message) &&
+              launches.length === spawnsCodexBefore &&
+              cursorLaunches.length === spawnsCursorBefore,
+            JSON.stringify({ msg: refusedCursor?.message }),
+          );
+
+          // Live strict Cursor worker + reviewer with clean point-wise info/exclude and intact neighbor files.
+          pb203Managed = [];
+          const swappedTarget = path.join(scratch, 'pb203-swapped-target');
+          mkdirSync(swappedTarget, { recursive: true });
+          pb203OnPrepare = (dir) => {
+            mkdirSync(path.dirname(path.join(dir, '.cursor')), { recursive: true });
+            symlinkSync(swappedTarget, path.join(dir, '.cursor'));
+          };
+          let swapErr = null;
+          try {
+            await spawn(pb203CurHost, {
+              repo: 'pb203-cur-live',
+              brief: pb203CurBrief,
+              task: pb203CurTask,
+              worker: 'pb203cur-swap',
+              harness: 'cursor',
+              ...pb203Sel,
+            });
+          } catch (err) {
+            swapErr = err;
+          }
+          check(
+            'PB-203 live strict Cursor refuses symlinked .cursor created at prepare with 0 writes and 0 spawns',
+            !!swapErr &&
+              /symbolic link|symlink/i.test(swapErr.message) &&
+              readdirSync(swappedTarget).length === 0 &&
+              cursorLaunches.length === spawnsCursorBefore,
+            JSON.stringify({ msg: swapErr?.message }),
+          );
+
+          pb203OnPrepare = (dir) => {
+            const wtUserCursor = path.join(dir, '.cursor', 'rules', 'user.mdc');
+            mkdirSync(path.dirname(wtUserCursor), { recursive: true });
+            writeFileSync(wtUserCursor, 'user cursor keep\n');
+            chmodSync(wtUserCursor, 0o640);
+          };
+          planCursorParticipant(cursorHarness.home, 'worker:pb203curw', {
+            turns: [{ do: [{ tool: 'promptobus_task', args: { task: pb203CurTask } }] }],
+          });
+          const liveCursorWorker = await spawn(pb203CurHost, {
+            repo: 'pb203-cur-live',
+            brief: pb203CurBrief,
+            task: pb203CurTask,
+            worker: 'pb203curw',
+            harness: 'cursor',
+            ...pb203Sel,
+          });
+          const wtCursorStatus = spawnSync(
+            'git',
+            ['-C', liveCursorWorker.worktreePath, 'status', '--porcelain', '--untracked-files=all'],
+            { encoding: 'utf8' },
+          );
+          const wtExcludeCheck = spawnSync(
+            'git',
+            ['-C', liveCursorWorker.worktreePath, 'check-ignore', '-v', '--', '.cursor/hooks.json'],
+            { encoding: 'utf8' },
+          );
+          const wtNeighborCheck = spawnSync(
+            'git',
+            ['-C', liveCursorWorker.worktreePath, 'check-ignore', '-v', '--', '.cursor/rules/user.mdc'],
+            { encoding: 'utf8' },
+          );
+          check(
+            'PB-203 live Cursor worker omits .cursor/.gitignore and leaves neighbor visible via point-wise info/exclude',
+            !existsSync(path.join(liveCursorWorker.worktreePath, '.cursor', '.gitignore')) &&
+              wtExcludeCheck.status === 0 &&
+              wtNeighborCheck.status === 1 &&
+              wtCursorStatus.stdout.includes('?? .cursor/rules/user.mdc') &&
+              readFileSync(path.join(liveCursorWorker.worktreePath, '.cursor', 'rules', 'user.mdc'), 'utf8') ===
+                'user cursor keep\n' &&
+              (statSync(path.join(liveCursorWorker.worktreePath, '.cursor', 'rules', 'user.mdc')).mode & 0o777) ===
+                0o640,
+            wtCursorStatus.stdout,
+          );
+          await cursorDriver.stop(liveCursorWorker.name);
+          if (
+            liveCursorWorker.launch?.service?.credentialFile &&
+            existsSync(liveCursorWorker.launch.service.credentialFile)
+          ) {
+            await liveCursorWorker.launch.service.revoke();
+          }
+
+          pb203OnPrepare = null;
+          planCursorParticipant(cursorHarness.home, 'reviewer:pb203-cur-live', {
+            turns: [{ do: [{ tool: 'promptobus_task', args: { task: pb203CurTask } }] }],
+          });
+          const liveCursorReviewer = await review(pb203CurHost, {
+            target: pb203CurRepo,
+            task: pb203CurTask,
+            harness: 'cursor',
+            ...pb203Sel,
+          });
+          check(
+            'PB-203 live Cursor reviewer leaves clone .cursor untouched',
+            readFileSync(userCurClone, 'utf8') === 'user cursor keep\n' &&
+              !existsSync(path.join(pb203CurRepo, '.cursor', 'hooks.json')),
+          );
+          await cursorDriver.stop(liveCursorReviewer.name);
+          if (
+            liveCursorReviewer.launch?.service?.credentialFile &&
+            existsSync(liveCursorReviewer.launch.service.credentialFile)
+          ) {
+            await liveCursorReviewer.launch.service.revoke();
+          }
+
+          bus(pb203CurHome, { cli: pb203CurBase.version }).assignParticipant(
+            pb203CurTask,
+            participantRecord('worker:pb203-cur-live', {
+              harness: 'cursor',
+              repoAbs: pb203CurRepo,
+              worktree: pb203CurRepo,
+              started: new Date().toISOString(),
+            }),
+          );
+          sendMessage(pb203CurHome, pb203CurTask, {
+            from: 'worker:pb203-cur-live',
+            to: 'orchestrator',
+            type: 'result',
+            body: 'pb203 cursor worker done',
+          });
+          sendMessage(pb203CurHome, pb203CurTask, {
+            from: liveCursorReviewer.address,
+            to: 'orchestrator',
+            type: 'result',
+            body: 'pb203 cursor review result',
+          });
+          planCursorParticipant(cursorHarness.home, 'approver:pb203-cur-live', {
+            turns: [{ do: [{ tool: 'promptobus_task', args: { task: pb203CurTask } }] }],
+          });
+          const liveCursorApprover = await approverLift(pb203CurHost, {
+            target: pb203CurRepo,
+            task: pb203CurTask,
+            harness: 'cursor',
+            ...pb203Sel,
+          });
+          const appExclude = spawnSync(
+            'git',
+            ['-C', liveCursorApprover.worktreePath, 'check-ignore', '-v', '--', '.cursor/hooks.json'],
+            { encoding: 'utf8' },
+          );
+          check(
+            'PB-203 live Cursor approver isolates with point-wise info/exclude and no .cursor/.gitignore',
+            !existsSync(path.join(liveCursorApprover.worktreePath, '.cursor', '.gitignore')) && appExclude.status === 0,
+            appExclude.stderr,
+          );
+          await cursorDriver.stop(liveCursorApprover.name);
+          if (
+            liveCursorApprover.launch?.service?.credentialFile &&
+            existsSync(liveCursorApprover.launch.service.credentialFile)
+          ) {
+            await liveCursorApprover.launch.service.revoke();
+          }
+        } finally {
+          cursorDriver.spawn = originalCursorSpawn;
+          await abortTaskWarden(pb203CurBase, pb203CurTask, pb203CurOptions);
+          const pbSvc = await workspaceServiceStatus(pb203CurBase, pb203CurOptions);
+          if (pbSvc.running) await stopWorkspaceService(pb203CurBase, pb203CurOptions);
+          cursorHarness.restore();
+          resetCliCaches();
+        }
       }
     } finally {
       if (priorClaudeSid === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;

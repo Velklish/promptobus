@@ -50,12 +50,14 @@ import {
 import {
   authorizeStrictPreflight,
   chooseStrictHarness,
+  prepareStrictCheckoutWrite,
   prepareStrictLaunch,
   resolveStrictContextTask,
   resolveStrictHarnesses,
   strictRoutingHost,
   validateStrictExplicitHarness,
 } from './strict-launch.js';
+import { reconcileStrictWriteContext } from './checkout-write-plan.js';
 import type { StrictLaunchAdmission } from './strict-launch.js';
 import { driverByHarness } from './drivers.js';
 import { recordVersion, sameRecordVersion } from './service-state.js';
@@ -307,6 +309,7 @@ async function planLeadImpl(host: PromptobusHost, opts: LeadOptions): Promise<Le
     skillsRoot: selectedContext ? null : root,
     readFiles: selectedContext ? [...rules, ...selectedContext.resources.map((resource) => resource.path)] : undefined,
     readSkillDirs: selectedContext ? selectedContext.skills.map((skill) => skill.root) : undefined,
+    sharedCheckout: Boolean(strictLaunch),
   });
   launch.retainFailedSession = true;
   if (resumed) launch.resumeThreadId = resumed.record.threadId!;
@@ -455,6 +458,7 @@ async function startLead(
   let spawned;
   try {
     await prepareStrictLaunch(plan.strictLaunch, plan.root);
+    const strictWrite = await prepareStrictCheckoutWrite(plan.strictLaunch, plan.launch);
     plan.env = (
       await finalizeManagedServiceLaunch(plan.host, {
         ...plan,
@@ -463,6 +467,7 @@ async function startLead(
         deferTaskBinding: true,
       })
     ).env;
+    if (strictWrite) reconcileStrictWriteContext(plan.launch.files, strictWrite);
     spawned = await plan.driver
       .spawn(plan.launch, {
         tool: tool as LibToolBin & { bin: string },

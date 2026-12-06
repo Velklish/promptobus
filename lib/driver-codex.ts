@@ -178,6 +178,7 @@ interface CodexLaunchPlan extends LibLaunchPlan {
   privateHomeFiles?: LaunchFile[];
   canonicalSkillsDir?: string | null;
   homeHooks?: string | null;
+  sharedCheckout?: boolean;
   bindBeforeFirstTurn?: boolean;
   trustProject?: boolean;
   untrustedMcpRoot?: string;
@@ -497,10 +498,10 @@ function canonicalHooksFile(file: string) {
   }
 }
 
-function foreignProjectFile(lookupDir: string, writtenDir: string, name: string) {
+function foreignProjectFile(lookupDir: string, writtenDir: string | null, name: string) {
   const discovered = path.join(projectHooksDir(lookupDir), name);
-  const written = path.join(writtenDir, CODEX_DIR, name);
-  if (canonicalHooksFile(discovered) === canonicalHooksFile(written)) return null;
+  const written = writtenDir ? path.join(writtenDir, CODEX_DIR, name) : null;
+  if (written && canonicalHooksFile(discovered) === canonicalHooksFile(written)) return null;
   try {
     lstatSync(discovered);
   } catch (error) {
@@ -531,14 +532,16 @@ export function refuseForeignProjectLayer(
   tool: LibToolBin | null = null,
   guardCommand: string | null = null,
   projectGuardCommand: string | null = null,
+  options?: { writesProjectHooks?: boolean },
 ) {
-  const hooks = foreignProjectFile(lookupDir, writtenDir, 'hooks.json');
+  const hooksWrittenDir = options?.writesProjectHooks === false ? null : writtenDir || null;
+  const hooks = foreignProjectFile(lookupDir, hooksWrittenDir, 'hooks.json');
   const judged: { refused: string[]; broken?: string | null } = hooks
     ? judgedProjectHooks(hooks, guardCommand, projectGuardCommand)
     : { refused: [] };
   if (judged.refused.length) throw new GateError(foreignHooksMessage(hooks!, judged));
   if (!tool?.bin) return;
-  const config = foreignProjectFile(lookupDir, writtenDir, 'config.toml');
+  const config = foreignProjectFile(lookupDir, null, 'config.toml');
   if (!config) return;
   const probeHome = mkdtempSync(path.join(tmpdir(), 'promptobus-codex-config-'));
   try {
@@ -820,9 +823,16 @@ function linkedWorktree(dir: string) {
 
 /** The home hooks file is written here, after the home exists. A launch-file write
  * would go through a path the home guard has not checked. */
-export function writeRedirectedHooks(plan: Pick<CodexLaunchPlan, 'homeHooks'>, workdir: string, codexHome: string) {
-  if (!plan.homeHooks || !linkedWorktree(workdir)) return null;
+export function writeRedirectedHooks(
+  plan: Pick<CodexLaunchPlan, 'homeHooks' | 'sharedCheckout'>,
+  workdir: string,
+  codexHome: string,
+) {
+  if (!plan.homeHooks || (!plan.sharedCheckout && !linkedWorktree(workdir))) return null;
   const dest = path.join(codexHome, 'hooks.json');
+  if (lstatSync(dest, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw new GateError(`Codex participant hooks destination is a symbolic link: ${dest}`);
+  }
   writeFileSync(dest, plan.homeHooks);
   return dest;
 }
@@ -1079,6 +1089,7 @@ function skillsCount(dir: string) {
 }
 
 function copyPrivateSkills(src: string, dest: string) {
+  ownDirectory(dest);
   rmSync(dest, { recursive: true, force: true });
   mkdirSync(dest, { recursive: true });
   for (const entry of readdirSync(src, { withFileTypes: true })) {
@@ -1232,6 +1243,7 @@ function prepare({
   guardCommand = null,
   projectGuardCommand = guardCommand,
   env = process.env,
+  sharedCheckout = false,
 }: CodexPrepareContext): CodexLaunchPlan {
   checkSessionDirectory(env);
   const privateHome = ['teamlead', 'reporter', 'orchestrator'].includes(role);
@@ -1289,11 +1301,12 @@ function prepare({
     }
   }
   const src = selectedContext ? null : workspaceSkillsDir(skillsRoot);
-  const dest = privateHome
+  const privateProjectLayer = privateHome || (Boolean(sharedCheckout) && !isolated);
+  const dest = privateProjectLayer
     ? path.join(realpathSync(tmpdir()), HOMES_DIR, path.basename(home), 'skills')
     : path.join(fileRoot, CODEX_SKILLS_REL);
   const selectedFiles = selectedContext
-    ? selectedNativeFiles(selectedContext, dest, privateHome ? '.system' : undefined)
+    ? selectedNativeFiles(selectedContext, dest, privateProjectLayer ? '.system' : undefined)
     : [];
   if (isolated) {
     const busHome = cfg.mcpServers[PROMPTOBUS_SERVER]?.env?.PROMPTOBUS_HOME;
@@ -1340,20 +1353,24 @@ function prepare({
       },
     };
   }
-  const files: LaunchFile[] = privateHome
+  const files: LaunchFile[] = privateProjectLayer
     ? []
     : [{ path: path.join(fileRoot, CODEX_DIR, '.gitignore'), text: '*\n', secret: false }];
-  if (!privateHome) refuseForeignProjectLayer(sessionDir, fileRoot, null, guardCommand, projectGuardCommand);
   // A linked worktree's own hooks file is not read by Codex, and a tracked one must stay clean.
-  const homeHooks = guardCommand && !privateHome && linkedWorktree(fileRoot) ? hooksDocument(guardCommand) : null;
-  if (guardCommand && !privateHome && !homeHooks)
+  const homeHooks =
+    guardCommand && !privateHome && (sharedCheckout || linkedWorktree(fileRoot)) ? hooksDocument(guardCommand) : null;
+  const writesProjectHooks = Boolean(guardCommand && !privateProjectLayer && !homeHooks);
+  if (!privateHome) {
+    refuseForeignProjectLayer(sessionDir, fileRoot, null, guardCommand, projectGuardCommand, { writesProjectHooks });
+  }
+  if (writesProjectHooks)
     files.push({
       path: path.join(fileRoot, CODEX_HOOKS_REL),
-      text: hooksDocument(guardCommand),
+      text: hooksDocument(guardCommand!),
       secret: false,
     });
-  if (src && !privateHome) files.push({ path: dest, copyFrom: src, text: '', secret: false });
-  if (!privateHome) files.push(...selectedFiles);
+  if (src && !privateProjectLayer) files.push({ path: dest, copyFrom: src, text: '', secret: false });
+  if (!privateProjectLayer) files.push(...selectedFiles);
   return {
     prelaunchBinding: ref && !privateHome ? { sessionRecord: sessionFile(ref, env) } : {},
     sessionRecord: ref ? sessionFile(ref, env) : null,
@@ -1383,10 +1400,11 @@ function prepare({
       ? `${selectedContext.skills.length} selected skills → ${dest}`
       : skillsNoteOf({ src, dest, count: src ? skillsCount(src) : 0 }),
     codexHome: home,
-    privateHomeSkills: privateHome ? src : null,
-    ...(privateHome && selectedContext ? { privateHomeFiles: selectedFiles } : {}),
+    privateHomeSkills: privateProjectLayer ? src : null,
+    ...(privateProjectLayer && selectedContext ? { privateHomeFiles: selectedFiles } : {}),
     canonicalSkillsDir: src || selectedContext ? dest : null,
     homeHooks,
+    ...(sharedCheckout ? { sharedCheckout: true } : {}),
     bindBeforeFirstTurn: privateHome,
     trustProject: !privateHome,
     ...(mcp.isolateProject && root ? { untrustedMcpRoot: trustPath(root) } : {}),
@@ -2208,8 +2226,24 @@ async function spawn(
   try {
     if (role === REVIEWER && runtimeHome && runtimeTask)
       mkdirSync(filesDir(runtimeHome, runtimeTask), { recursive: true });
-    if (plan.trustProject === false) installPrivateHomeLayer(plan, codexHome, verifySystem);
-    else writeRedirectedHooks(plan, workdir, codexHome);
+    if (plan.privateHomeFiles || plan.privateHomeSkills) installPrivateHomeLayer(plan, codexHome, verifySystem);
+    if (plan.trustProject !== false) writeRedirectedHooks(plan, workdir, codexHome);
+    if (plan.privateHomeFiles) {
+      for (const entry of plan.privateHomeFiles) {
+        if (entry.copyFileFrom && !lstatSync(entry.path).isFile()) {
+          throw new GateError(`Codex private resource missing after write: ${entry.path}`);
+        }
+      }
+    } else if (plan.privateHomeSkills && !lstatSync(path.join(codexHome, 'skills')).isDirectory()) {
+      throw new GateError(`Codex private skills missing after write: ${path.join(codexHome, 'skills')}`);
+    }
+    if (plan.homeHooks && (plan.sharedCheckout || linkedWorktree(workdir))) {
+      const hooksDest = path.join(codexHome, 'hooks.json');
+      const st = lstatSync(hooksDest, { throwIfNoEntry: false });
+      if (!st || st.isSymbolicLink() || !st.isFile()) {
+        throw new GateError(`Codex private hooks missing after write: ${hooksDest}`);
+      }
+    }
   } catch (error) {
     return revokeFailedManagedLaunch(plan, error, discardLaunch);
   }

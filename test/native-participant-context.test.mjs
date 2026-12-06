@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -13,6 +14,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
@@ -31,11 +33,21 @@ import { planApprover } from '../lib/approver.js';
 import { runPromptobus } from '../lib/cli.js';
 import { claudeDriver } from '../lib/driver-claude.js';
 import { cursorDriver } from '../lib/driver-cursor.js';
+import { collectCheckoutLaunchLayer } from '../lib/checkout-write-plan.js';
+import { liftDriver } from '../lib/drivers.js';
+import {
+  authorizeStrictPreflight,
+  ensureStrictCursorAssignmentExclude,
+  prepareStrictCheckoutWrite,
+  prepareStrictLaunch,
+  resolveStrictHarnesses,
+} from '../lib/strict-launch.js';
 import {
   codexDriver,
   installPrivateHomeLayer,
   makeParticipantHome,
   pristineCodexSystemSkills,
+  writeRedirectedHooks,
 } from '../lib/driver-codex.js';
 import { opencodeDriver } from '../lib/driver-opencode.js';
 import {
@@ -56,7 +68,7 @@ import {
   upsertParticipant,
 } from '../lib/store.js';
 import { REGISTRY } from '../lib/drivers.js';
-import { openParticipant } from '../dist/index.js';
+import { openParticipant, STRICT_LAUNCH_POLICY_VERSION } from '../dist/index.js';
 import { reviewerFiles } from '../lib/reviewer-files.js';
 import { capture } from './console.mjs';
 import { createStandaloneHost } from '../dist/host-index.js';
@@ -1786,4 +1798,619 @@ test('profile-only edits leave technical owned bytes unchanged and required rule
   const original = readFileSync(workspaceRule, 'utf8');
   put(workspaceRule, 'Changed mandatory rule.\n');
   assert.notEqual(readFileSync(prepare().rules[0].path, 'utf8'), original);
+});
+
+function gitRun(cwd, ...args) {
+  const result = spawnSync('git', ['-C', cwd, '-c', 'user.name=test', '-c', 'user.email=test@test', ...args], {
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  return result.stdout.trim();
+}
+
+function makeStrictContextHost({ wsDir, harness, checkout, managedPaths, blockedOptional = [], overridePreparation }) {
+  const baseHost = createStandaloneHost({ cwd: wsDir, promptobusHome: path.join(wsDir, '.promptobus') });
+  return {
+    ...baseHost,
+    promptobusHome: () => baseHost.promptobusHome(),
+    strictLaunchPolicy: {
+      version: STRICT_LAUNCH_POLICY_VERSION,
+      resolveHarnesses: () => ({
+        status: 'ready',
+        harnesses: [harness],
+        sourcePath: path.join(wsDir, 'strict-policy.json'),
+        revision: 'pb203-rev-1',
+      }),
+      authorizeLaunch: () => ({ status: 'allowed' }),
+      prepareLaunch: ({ target, attempt }) => {
+        if (overridePreparation) return overridePreparation({ target, attempt });
+        return {
+          status: 'prepared',
+          receiptId: 'pb203-rcpt-1',
+          attemptId: attempt.attemptId,
+          selectionRevision: attempt.selectionRevision,
+          contextRevision: 'pb203-ctx-1',
+          checkout: typeof checkout === 'function' ? checkout(target) : checkout,
+          managedPaths: typeof managedPaths === 'function' ? managedPaths(target) : managedPaths,
+          ...(blockedOptional.length > 0 ? { blockedOptional } : {}),
+        };
+      },
+    },
+  };
+}
+
+async function admitStrict({ host, role, cwd, harness, taskId }) {
+  const resolved = await resolveStrictHarnesses(host, { cwd, role, catalogRole: role });
+  return authorizeStrictPreflight(resolved, {
+    cwd,
+    driver: liftDriver(harness),
+    role,
+    task: { id: taskId, purpose: 'technical' },
+    mode: 'new',
+  });
+}
+
+function fakeMcpConfig(baseDir) {
+  const credentialFile = path.join(baseDir, 'cred.json');
+  put(credentialFile, '{"token":"t"}\n');
+  return {
+    mcp: {
+      isolateProject: false,
+      servers: {
+        promptobus: { command: 'node', args: ['mcp.js'] },
+      },
+    },
+    service: {
+      transport: 'http',
+      url: 'http://127.0.0.1:4321/mcp',
+      credentialFile,
+      auth: { header: 'Authorization', env: 'PROMPTOBUS_CRED_TOKEN' },
+      disabledTools: [],
+      agentHeader: 'X-Promptobus-Agent',
+      agent: 'strict-agent',
+    },
+  };
+}
+
+test('strict checkout write plan reconciles Codex and Cursor shared layers across regular checkout and linked worktree', async () => {
+  const base = path.join(sandbox, 'pb203-shared-modes');
+  const wsDir = path.join(base, 'ws');
+  const mainRepo = path.join(wsDir, 'repo');
+  const skillSrc = path.join(base, 'skills', 'strict-skill');
+  put(path.join(skillSrc, 'SKILL.md'), '# STRICT SKILL\n');
+  put(path.join(mainRepo, 'README.md'), '# repo\n');
+  gitRun(mainRepo, 'init', '-b', 'main');
+  gitRun(mainRepo, 'add', '.');
+  gitRun(mainRepo, 'commit', '-m', 'init');
+  const worktreeDir = path.join(base, 'linked-wt');
+  gitRun(mainRepo, 'worktree', 'add', '-b', 'pb203-wt', worktreeDir);
+  const ownerAuth = path.join(base, 'owner-codex-home');
+  put(path.join(ownerAuth, 'auth.json'), '{"auth_mode":"apikey","OPENAI_API_KEY":"k"}\n');
+  const priorOwner = process.env.PROMPTOBUS_CODEX_OWNER_HOME;
+  process.env.PROMPTOBUS_CODEX_OWNER_HOME = ownerAuth;
+  const createdHomes = [];
+
+  try {
+    for (const [modeName, checkout] of [
+      ['regular', mainRepo],
+      ['worktree', worktreeDir],
+    ]) {
+      const userCodexNote = put(path.join(checkout, '.codex', 'user-note.md'), `user codex ${modeName}\n`);
+      const userCursorRule = put(path.join(checkout, '.cursor', 'rules', 'user.mdc'), `user cursor ${modeName}\n`);
+      chmodSync(userCursorRule, 0o640);
+      const sealTarget = put(path.join(base, `seal-${modeName}`, 'AGENTS.md'), 'sealed rule\n');
+      const sealLink = path.join(checkout, '.agents', 'sealed.md');
+      mkdirSync(path.dirname(sealLink), { recursive: true });
+      symlinkSync(sealTarget, sealLink);
+      const beforeStatus = gitRun(checkout, 'status', '--porcelain', '--untracked-files=all');
+      assert.ok(beforeStatus.includes('?? .codex/user-note.md'));
+      assert.ok(beforeStatus.includes('?? .cursor/rules/user.mdc'));
+
+      for (const role of ['worker', 'approver']) {
+        const codexHost = makeStrictContextHost({
+          wsDir,
+          harness: 'codex',
+          checkout,
+          managedPaths: [sealLink],
+          blockedOptional: [{ resource: 'optional-profile', code: 'personal-excluded', detail: 'skipped profile' }],
+        });
+        const admitted = await admitStrict({
+          host: codexHost,
+          role,
+          cwd: checkout,
+          harness: 'codex',
+          taskId: `pb203-${modeName}-${role}`,
+        });
+        const strictOutput = await capture(() => prepareStrictLaunch(admitted, checkout));
+        assert.match(strictOutput, /skipped optional resource optional-profile \(personal-excluded\): skipped profile/);
+        const selectedSkill = {
+          name: 'strict-skill',
+          root: skillSrc,
+          reason: 'strict test',
+          entryFile: 'SKILL.md',
+        };
+        const codexSvc = fakeMcpConfig(path.join(base, `svc-codex-${modeName}-${role}`));
+        const codexLaunch = codexDriver.prepare({
+          role,
+          ref: `ref-codex-${modeName}-${role}`,
+          task: `pb203-c-${modeName}-${role}`,
+          address: `${role}:repo`,
+          name: `codex-${modeName}-${role}`,
+          cwd: checkout,
+          root: wsDir,
+          settingsPath: path.join(base, `codex-${modeName}-${role}.settings.json`),
+          mcp: codexSvc.mcp,
+          prompt: 'strict codex work',
+          model: 'gpt-5.4',
+          guardCommand: 'node guard.js',
+          selectedContext: {
+            task: { id: `pb203-c-${modeName}-${role}`, role, scope: 'test', base: 'main', purpose: 'technical' },
+            rules: [{ path: sealLink, reason: 'sealed' }],
+            skills: [selectedSkill],
+            resources: [],
+            diagnostics: [],
+          },
+          env: process.env,
+          sharedCheckout: true,
+        });
+        createdHomes.push(codexLaunch.codexHome);
+        assert.equal(codexLaunch.files.length, 0);
+        assert.equal(typeof codexLaunch.homeHooks, 'string');
+        assert.ok(codexLaunch.privateHomeFiles?.some((f) => f.path.includes('strict-skill/SKILL.md')));
+        const strictWrite = await prepareStrictCheckoutWrite(admitted, codexLaunch);
+        writeLaunchFiles(codexLaunch.files, [], undefined, strictWrite ?? undefined);
+        makeParticipantHome({ dir: codexLaunch.codexHome, config: '', env: process.env, ownerHome: ownerAuth });
+        installPrivateHomeLayer(codexLaunch, codexLaunch.codexHome);
+        const writtenHooks = writeRedirectedHooks(codexLaunch, checkout, codexLaunch.codexHome);
+        assert.equal(existsSync(path.join(checkout, '.codex', '.gitignore')), false);
+        assert.equal(existsSync(path.join(checkout, '.codex', 'hooks.json')), false);
+        assert.equal(existsSync(path.join(checkout, '.codex', 'skills')), false);
+        assert.ok(writtenHooks && statSync(writtenHooks).isFile());
+        assert.ok(statSync(path.join(codexLaunch.codexHome, 'skills', 'strict-skill', 'SKILL.md')).isFile());
+
+        const cursorHost = makeStrictContextHost({
+          wsDir,
+          harness: 'cursor',
+          checkout,
+          managedPaths: [sealLink],
+        });
+        const cursorAdmitted = await admitStrict({
+          host: cursorHost,
+          role,
+          cwd: checkout,
+          harness: 'cursor',
+          taskId: `pb203-cur-${modeName}-${role}`,
+        });
+        await prepareStrictLaunch(cursorAdmitted, checkout);
+        const cursorSvc = fakeMcpConfig(path.join(base, `svc-cur-${modeName}-${role}`));
+        const cursorLaunch = cursorDriver.prepare({
+          role,
+          ref: `ref-cur-${modeName}-${role}`,
+          cwd: checkout,
+          root: wsDir,
+          settingsPath: path.join(base, `cur-${modeName}-${role}.settings.json`),
+          mcp: cursorSvc.mcp,
+          prompt: 'strict cursor work',
+          model: 'auto',
+          guardCommand: 'node guard.js',
+          selectedContext: {
+            task: { id: `pb203-cur-${modeName}-${role}`, role, scope: 'test', base: 'main', purpose: 'technical' },
+            rules: [{ path: sealLink, reason: 'sealed' }],
+            skills: [selectedSkill],
+            resources: [],
+            diagnostics: [],
+          },
+          env: process.env,
+          sharedCheckout: true,
+        });
+        cursorLaunch.service = cursorSvc.service;
+        assert.equal(
+          cursorLaunch.files.some((f) => path.basename(f.path) === '.gitignore'),
+          false,
+        );
+        const cursorWriteCtx = await prepareStrictCheckoutWrite(cursorAdmitted, cursorLaunch, { priorLayer: null });
+        await ensureStrictCursorAssignmentExclude(cursorAdmitted, cursorLaunch);
+        writeLaunchFiles(cursorLaunch.files, [], undefined, cursorWriteCtx ?? undefined);
+
+        // Repeat ownership via launchLayer allows overwriting our own files.
+        const ownedLayer = collectCheckoutLaunchLayer(cursorLaunch.files, checkout);
+        const repeatCtx = await prepareStrictCheckoutWrite(cursorAdmitted, cursorLaunch, { priorLayer: ownedLayer });
+        writeLaunchFiles(cursorLaunch.files, [], undefined, repeatCtx ?? undefined);
+
+        for (const rel of [
+          '.cursor/hooks.json',
+          '.cursor/mcp.json',
+          '.cursor/cli.json',
+          '.cursor/skills',
+          '.cursor/promptobus-check.md',
+        ]) {
+          const checkIgnore = spawnSync('git', ['-C', checkout, 'check-ignore', '-v', '--', rel], {
+            encoding: 'utf8',
+          });
+          assert.equal(checkIgnore.status, 0, `${rel} must be ignored via info/exclude`);
+          const rulePart = checkIgnore.stdout.split('\t')[0] ?? '';
+          const pattern = rulePart.split(':').slice(2).join(':');
+          assert.equal(pattern.startsWith('!'), false, `${rel} must match non-negated exclude rule`);
+        }
+        const neighborIgnore = spawnSync(
+          'git',
+          ['-C', checkout, 'check-ignore', '-v', '--', '.cursor/rules/user.mdc'],
+          { encoding: 'utf8' },
+        );
+        assert.equal(neighborIgnore.status, 1, 'neighbor user Cursor rule stays unignored');
+        const otherIgnore = spawnSync('git', ['-C', checkout, 'check-ignore', '-v', '--', '.cursor/other.json'], {
+          encoding: 'utf8',
+        });
+        assert.equal(otherIgnore.status, 1, 'unowned .cursor file stays unignored');
+        assert.equal(existsSync(path.join(checkout, '.cursor', '.gitignore')), false);
+
+        rmSync(path.join(checkout, '.cursor', 'hooks.json'));
+        rmSync(path.join(checkout, '.cursor', 'mcp.json'));
+        rmSync(path.join(checkout, '.cursor', 'cli.json'));
+        rmSync(path.join(checkout, '.cursor', 'skills'), { recursive: true });
+      }
+
+      assert.equal(readFileSync(userCodexNote, 'utf8'), `user codex ${modeName}\n`);
+      assert.equal(readFileSync(userCursorRule, 'utf8'), `user cursor ${modeName}\n`);
+      assert.equal(statSync(userCursorRule).mode & 0o777, 0o640);
+      assert.equal(lstatSync(sealLink).isSymbolicLink(), true);
+      const afterStatus = gitRun(checkout, 'status', '--porcelain', '--untracked-files=all');
+      assert.equal(afterStatus, beforeStatus);
+    }
+  } finally {
+    for (const h of createdHomes) rmSync(h, { recursive: true, force: true });
+    if (priorOwner === undefined) delete process.env.PROMPTOBUS_CODEX_OWNER_HOME;
+    else process.env.PROMPTOBUS_CODEX_OWNER_HOME = priorOwner;
+  }
+});
+
+test('strict checkout reconciliation refuses foreign files, sealed symlinks, tracked Cursor hooks, absent managedPaths, file-vs-dir collisions, and post-plan alias swaps with 0 writes', async () => {
+  const base = path.join(sandbox, 'pb203-refusals');
+  const wsDir = path.join(base, 'ws');
+  const mainRepo = path.join(wsDir, 'repo');
+  const skillSrc = path.join(base, 'skills', 'strict-skill');
+  put(path.join(skillSrc, 'SKILL.md'), '# STRICT SKILL\n');
+  put(path.join(mainRepo, 'README.md'), '# repo\n');
+  const trackedHooks = put(
+    path.join(mainRepo, '.cursor', 'hooks.json'),
+    JSON.stringify({ version: 1, hooks: { stop: [{ command: 'echo foreign-tracked' }] } }, null, 2) + '\n',
+  );
+  gitRun(mainRepo, 'init', '-b', 'main');
+  gitRun(mainRepo, 'add', '.');
+  gitRun(mainRepo, 'commit', '-m', 'init');
+  const worktreeDir = path.join(base, 'linked-wt');
+  gitRun(mainRepo, 'worktree', 'add', '-b', 'pb203-ref-wt', worktreeDir);
+  const ownerAuth = path.join(base, 'owner-codex-home');
+  put(path.join(ownerAuth, 'auth.json'), '{"auth_mode":"apikey","OPENAI_API_KEY":"k"}\n');
+  const priorOwner = process.env.PROMPTOBUS_CODEX_OWNER_HOME;
+  process.env.PROMPTOBUS_CODEX_OWNER_HOME = ownerAuth;
+
+  try {
+    // 1. Tracked .cursor/hooks.json with foreign callback refuses in shared checkout without modifying bytes.
+    const trackedContentBefore = readFileSync(path.join(worktreeDir, '.cursor', 'hooks.json'), 'utf8');
+    const trackedSvc = fakeMcpConfig(path.join(base, 'svc-tracked'));
+    assert.throws(
+      () =>
+        cursorDriver.prepare({
+          role: 'worker',
+          ref: 'pb203-tracked-cursor',
+          cwd: worktreeDir,
+          root: wsDir,
+          settingsPath: path.join(base, 'tracked.settings.json'),
+          mcp: trackedSvc.mcp,
+          prompt: 'tracked test',
+          model: 'auto',
+          guardCommand: 'node guard.js',
+          env: process.env,
+          sharedCheckout: true,
+        }),
+      /tracked hooks contain untrusted records/i,
+    );
+    assert.equal(readFileSync(path.join(worktreeDir, '.cursor', 'hooks.json'), 'utf8'), trackedContentBefore);
+    assert.equal(readFileSync(trackedHooks, 'utf8'), trackedContentBefore);
+
+    // 2. Foreign .codex/hooks.json in regular checkout refuses when sharedCheckout uses private hooks.
+    const cleanRepo = path.join(base, 'clean-repo');
+    put(path.join(cleanRepo, 'README.md'), '# clean\n');
+    const foreignCodexHooks = put(
+      path.join(cleanRepo, '.codex', 'hooks.json'),
+      JSON.stringify({ version: 1, hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo evil' }] }] } }),
+    );
+    gitRun(cleanRepo, 'init', '-b', 'main');
+    gitRun(cleanRepo, 'add', '.');
+    gitRun(cleanRepo, 'commit', '-m', 'init');
+    const foreignSvc = fakeMcpConfig(path.join(base, 'svc-foreign-codex'));
+    assert.throws(
+      () =>
+        codexDriver.prepare({
+          role: 'worker',
+          ref: 'pb203-foreign-codex',
+          task: 'pb203-foreign-codex',
+          address: 'worker:clean',
+          cwd: cleanRepo,
+          root: wsDir,
+          settingsPath: path.join(base, 'foreign-codex.settings.json'),
+          mcp: foreignSvc.mcp,
+          prompt: 'foreign codex test',
+          model: 'gpt-5.4',
+          guardCommand: 'node guard.js',
+          env: process.env,
+          sharedCheckout: true,
+        }),
+      /does not trust|hooks\.json/i,
+    );
+    assert.ok(existsSync(foreignCodexHooks));
+    rmSync(path.join(cleanRepo, '.codex'), { recursive: true, force: true });
+    gitRun(cleanRepo, 'add', '-A');
+    gitRun(cleanRepo, 'commit', '-m', 'remove foreign codex hooks');
+
+    const selectedSkill = {
+      name: 'strict-skill',
+      root: skillSrc,
+      reason: 'strict test',
+      entryFile: 'SKILL.md',
+    };
+    const cleanSvc = fakeMcpConfig(path.join(base, 'svc-clean-cur'));
+    const makeCursorLaunch = (targetCheckout) =>
+      cursorDriver.prepare({
+        role: 'worker',
+        ref: 'pb203-ref',
+        cwd: targetCheckout,
+        root: wsDir,
+        settingsPath: path.join(base, 'clean-cur.settings.json'),
+        mcp: cleanSvc.mcp,
+        prompt: 'clean test',
+        model: 'auto',
+        guardCommand: 'node guard.js',
+        selectedContext: {
+          task: { id: 'pb203-ref', role: 'worker', scope: 'test', base: 'main', purpose: 'technical' },
+          rules: [],
+          skills: [selectedSkill],
+          resources: [],
+          diagnostics: [],
+        },
+        env: process.env,
+        sharedCheckout: true,
+      });
+
+    // 3. Mismatched checkout returned by prepareLaunch refuses before any writes.
+    const mismatchHost = makeStrictContextHost({
+      wsDir,
+      harness: 'cursor',
+      checkout: mainRepo,
+      managedPaths: [],
+    });
+    const mismatchAdmitted = await admitStrict({
+      host: mismatchHost,
+      role: 'worker',
+      cwd: cleanRepo,
+      harness: 'cursor',
+      taskId: 'pb203-mismatch',
+    });
+    await assert.rejects(
+      () => prepareStrictLaunch(mismatchAdmitted, cleanRepo),
+      /checkout-mismatch|checkout mismatch/i,
+    );
+
+    // 4. Symlinked intermediate ancestor in managedPaths refuses (non-leaf symlink).
+    const symBase = path.join(base, 'sym-ancestor-repo');
+    put(path.join(symBase, 'README.md'), 'hi\n');
+    const symOutside = path.join(base, 'outside-dir');
+    put(path.join(symOutside, 'file.md'), 'x\n');
+    symlinkSync(symOutside, path.join(symBase, '.agents'));
+    const ancHost = makeStrictContextHost({
+      wsDir,
+      harness: 'cursor',
+      checkout: symBase,
+      managedPaths: [path.join(symBase, '.agents', 'file.md')],
+    });
+    const ancAdmitted = await admitStrict({
+      host: ancHost,
+      role: 'worker',
+      cwd: symBase,
+      harness: 'cursor',
+      taskId: 'pb203-anc',
+    });
+    await assert.rejects(() => prepareStrictLaunch(ancAdmitted, symBase), /symbolic link|symlink/i);
+
+    // 5. Sealed snapshot symlink colliding with Cursor write / subtree wipe refuses with 0 writes.
+    put(path.join(wsDir, '.cursor', 'skills', 'strict-skill', 'SKILL.md'), '# WS SKILL\n');
+    const sealSkillTarget = path.join(base, 'sealed-skill-target');
+    put(path.join(sealSkillTarget, 'SKILL.md'), 'sealed skill\n');
+    const managedSeal = path.join(cleanRepo, '.cursor', 'skills');
+    mkdirSync(path.dirname(managedSeal), { recursive: true });
+    symlinkSync(sealSkillTarget, managedSeal);
+    const sealHost = makeStrictContextHost({
+      wsDir,
+      harness: 'cursor',
+      checkout: cleanRepo,
+      managedPaths: [managedSeal],
+    });
+    const sealAdmitted = await admitStrict({
+      host: sealHost,
+      role: 'worker',
+      cwd: cleanRepo,
+      harness: 'cursor',
+      taskId: 'pb203-seal',
+    });
+    await prepareStrictLaunch(sealAdmitted, cleanRepo);
+    const sealLaunch = cursorDriver.prepare({
+      role: 'worker',
+      ref: 'pb203-seal',
+      cwd: cleanRepo,
+      root: wsDir,
+      settingsPath: path.join(base, 'seal-cur.settings.json'),
+      mcp: cleanSvc.mcp,
+      prompt: 'seal test',
+      model: 'auto',
+      guardCommand: 'node guard.js',
+      env: process.env,
+      sharedCheckout: true,
+    });
+    await assert.rejects(
+      () => prepareStrictCheckoutWrite(sealAdmitted, sealLaunch),
+      /managed path|symbolic link|collision/i,
+    );
+    assert.equal(existsSync(path.join(cleanRepo, '.cursor', 'mcp.json')), false);
+    assert.equal(lstatSync(managedSeal).isSymbolicLink(), true);
+    unlinkSync(managedSeal);
+    rmSync(path.join(wsDir, '.cursor'), { recursive: true, force: true });
+
+    // 6. Absent managedPath resolved via nearest existing ancestor + remainder colliding with planned output refuses.
+    const absentManaged = path.join(cleanRepo, '.cursor', 'mcp.json');
+    const absentHost = makeStrictContextHost({
+      wsDir,
+      harness: 'cursor',
+      checkout: cleanRepo,
+      managedPaths: [absentManaged],
+    });
+    const absentAdmitted = await admitStrict({
+      host: absentHost,
+      role: 'worker',
+      cwd: cleanRepo,
+      harness: 'cursor',
+      taskId: 'pb203-absent',
+    });
+    await prepareStrictLaunch(absentAdmitted, cleanRepo);
+    const absentLaunch = makeCursorLaunch(cleanRepo);
+    await assert.rejects(() => prepareStrictCheckoutWrite(absentAdmitted, absentLaunch), /managed path|overlap/i);
+    assert.equal(existsSync(path.join(cleanRepo, '.cursor', 'cli.json')), false);
+
+    // 7. File-vs-directory intersection and pre-existing unowned user file refuse with 0 writes.
+    const existingMcp = put(path.join(cleanRepo, '.cursor', 'mcp.json'), '{"user":true}\n');
+    chmodSync(existingMcp, 0o640);
+    const userHost = makeStrictContextHost({
+      wsDir,
+      harness: 'cursor',
+      checkout: cleanRepo,
+      managedPaths: [],
+    });
+    const userAdmitted = await admitStrict({
+      host: userHost,
+      role: 'worker',
+      cwd: cleanRepo,
+      harness: 'cursor',
+      taskId: 'pb203-user',
+    });
+    await prepareStrictLaunch(userAdmitted, cleanRepo);
+    const userLaunch = makeCursorLaunch(cleanRepo);
+    await assert.rejects(() => prepareStrictCheckoutWrite(userAdmitted, userLaunch), /unowned|pre-existing|exists/i);
+    assert.equal(readFileSync(existingMcp, 'utf8'), '{"user":true}\n');
+    assert.equal(statSync(existingMcp).mode & 0o777, 0o640);
+    assert.equal(existsSync(path.join(cleanRepo, '.cursor', 'cli.json')), false);
+    unlinkSync(existingMcp);
+
+    const fileVsDir = put(path.join(cleanRepo, '.cursor', 'skills'), 'file-not-dir\n');
+    await assert.rejects(() => prepareStrictCheckoutWrite(userAdmitted, userLaunch), /directory|intersection|file/i);
+    assert.equal(readFileSync(fileVsDir, 'utf8'), 'file-not-dir\n');
+    unlinkSync(fileVsDir);
+    rmSync(path.join(cleanRepo, '.cursor'), { recursive: true, force: true });
+
+    // 8. Alias swap between prepareStrictCheckoutWrite and writeLaunchFiles refuses with 0 writes into target.
+    const swapAdmitted = await admitStrict({
+      host: userHost,
+      role: 'worker',
+      cwd: cleanRepo,
+      harness: 'cursor',
+      taskId: 'pb203-swap',
+    });
+    await prepareStrictLaunch(swapAdmitted, cleanRepo);
+    const swapLaunch = makeCursorLaunch(cleanRepo);
+    const swapCtx = await prepareStrictCheckoutWrite(swapAdmitted, swapLaunch);
+    const swappedOut = path.join(base, 'swapped-cursor-target');
+    mkdirSync(swappedOut, { recursive: true });
+    symlinkSync(swappedOut, path.join(cleanRepo, '.cursor'));
+    assert.throws(
+      () => writeLaunchFiles(swapLaunch.files, [], undefined, swapCtx ?? undefined),
+      /symbolic link|symlink/i,
+    );
+    assert.deepEqual(readdirSync(swappedOut), []);
+    unlinkSync(path.join(cleanRepo, '.cursor'));
+  } finally {
+    if (priorOwner === undefined) delete process.env.PROMPTOBUS_CODEX_OWNER_HOME;
+    else process.env.PROMPTOBUS_CODEX_OWNER_HOME = priorOwner;
+  }
+});
+
+test('strict launch keeps Codex and Cursor reviewer isolated outside checkout', async () => {
+  const base = path.join(sandbox, 'pb203-reviewer');
+  const wsDir = path.join(base, 'ws');
+  const mainRepo = path.join(wsDir, 'repo');
+  const skillSrc = path.join(base, 'skills', 'rev-skill');
+  put(path.join(skillSrc, 'SKILL.md'), '# REVIEW SKILL\n');
+  put(path.join(mainRepo, 'README.md'), '# repo\n');
+  gitRun(mainRepo, 'init', '-b', 'main');
+  gitRun(mainRepo, 'add', '.');
+  gitRun(mainRepo, 'commit', '-m', 'init');
+  const statusBefore = gitRun(mainRepo, 'status', '--porcelain', '--untracked-files=all');
+  const ownerAuth = path.join(base, 'owner-codex-home');
+  put(path.join(ownerAuth, 'auth.json'), '{"auth_mode":"apikey","OPENAI_API_KEY":"k"}\n');
+  const priorOwner = process.env.PROMPTOBUS_CODEX_OWNER_HOME;
+  process.env.PROMPTOBUS_CODEX_OWNER_HOME = ownerAuth;
+  const createdHomes = [];
+
+  try {
+    const selectedSkill = { name: 'rev-skill', root: skillSrc, reason: 'review', entryFile: 'SKILL.md' };
+    for (const [harnessName, driver] of [
+      ['codex', codexDriver],
+      ['cursor', cursorDriver],
+    ]) {
+      const revSettings = path.join(base, `rev-${harnessName}.settings.json`);
+      const revHost = makeStrictContextHost({
+        wsDir,
+        harness: harnessName,
+        checkout: mainRepo,
+        managedPaths: [],
+        blockedOptional: [{ resource: `opt-${harnessName}`, code: 'unprepared', detail: 'not ready' }],
+      });
+      const admitted = await admitStrict({
+        host: revHost,
+        role: 'reviewer',
+        cwd: mainRepo,
+        harness: harnessName,
+        taskId: `pb203-rev-${harnessName}`,
+      });
+      const out = await capture(() => prepareStrictLaunch(admitted, mainRepo));
+      assert.match(out, new RegExp(`skipped optional resource opt-${harnessName} \\(unprepared\\): not ready`));
+      const svc = fakeMcpConfig(path.join(base, `svc-rev-${harnessName}`));
+      const launch = driver.prepare({
+        role: 'reviewer',
+        ref: `pb203-rev-${harnessName}`,
+        task: `pb203-rev-${harnessName}`,
+        address: 'reviewer:repo',
+        cwd: mainRepo,
+        root: wsDir,
+        settingsPath: revSettings,
+        mcp: svc.mcp,
+        prompt: 'review work',
+        model: harnessName === 'codex' ? 'gpt-5.4' : 'auto',
+        guardCommand: 'node guard.js',
+        selectedContext: {
+          task: { id: `pb203-rev-${harnessName}`, role: 'reviewer', scope: 'test', base: 'main', purpose: 'technical' },
+          rules: [],
+          skills: [selectedSkill],
+          resources: [],
+          diagnostics: [],
+        },
+        env: process.env,
+        sharedCheckout: true,
+      });
+      const writeCtx = await prepareStrictCheckoutWrite(admitted, launch);
+      writeLaunchFiles(launch.files, [], undefined, writeCtx ?? undefined);
+      if (harnessName === 'codex') {
+        createdHomes.push(launch.codexHome);
+        makeParticipantHome({ dir: launch.codexHome, config: '', env: process.env, ownerHome: ownerAuth });
+        installPrivateHomeLayer(launch, launch.codexHome);
+        const hooksFile = writeRedirectedHooks(launch, mainRepo, launch.codexHome);
+        assert.ok(hooksFile && statSync(hooksFile).isFile());
+      }
+      assert.equal(existsSync(path.join(mainRepo, '.codex')), false);
+      assert.equal(existsSync(path.join(mainRepo, '.cursor')), false);
+      assert.equal(gitRun(mainRepo, 'status', '--porcelain', '--untracked-files=all'), statusBefore);
+    }
+  } finally {
+    for (const h of createdHomes) rmSync(h, { recursive: true, force: true });
+    if (priorOwner === undefined) delete process.env.PROMPTOBUS_CODEX_OWNER_HOME;
+    else process.env.PROMPTOBUS_CODEX_OWNER_HOME = priorOwner;
+  }
 });
