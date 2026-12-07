@@ -55,12 +55,22 @@ export function bad(msg: unknown) {
 // waits on one dropped VPN (in worktree.js the calls are local — a stuck index.lock).
 export const GIT_NET_TIMEOUT_MS = 30_000;
 
+const AMBIENT_GIT_ENV = ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE'] as const;
+
+function cleanGitEnv(base: NodeJS.ProcessEnv | undefined): NodeJS.ProcessEnv | undefined {
+  const source = base ?? process.env;
+  if (!base && !AMBIENT_GIT_ENV.some((key) => source[key] !== undefined)) return undefined;
+  const env = { ...source };
+  for (const key of AMBIENT_GIT_ENV) delete env[key];
+  return env;
+}
+
 // Git is deliberately direct rather than routed through `run`: Windows needs the native
 // executable, not a possible `.cmd` wrapper. Output, wait and path contract are the same.
 export const gitIn = (dir: string, args: readonly string[], input?: string | Buffer) => {
   const r = spawnSync('git', previewGitArgs(['-c', 'core.quotePath=false', '-C', dir, ...args]), {
     encoding: 'utf8',
-    env: previewGitEnv(),
+    env: cleanGitEnv(previewGitEnv()),
     maxBuffer: PROC_MAX_OUTPUT,
     timeout: GIT_NET_TIMEOUT_MS,
     ...(input === undefined ? {} : { input }),

@@ -15,6 +15,7 @@ interface WorktreeInspection {
 }
 import { PROC_INSTALL_TIMEOUT_MS, gitIn, runLogged, shellQuote, toPosix } from './util.js';
 import { ensureServiceWorktrees, registeredCheckout } from './git-exclude.js';
+import { canonicalPath } from './store.js';
 
 // git is the source of truth about a worker's worktree: a worker told to make their own
 // branch moves the tree onto it, and the journal keeps the service one.
@@ -451,13 +452,14 @@ function inspectWorktreeRegistration(repoAbs: string, worktreePath: string): Wor
 export function verifyWorktreeCloneRoot(
   host: Pick<PromptobusHost, 'workspaceRoot' | 'inWorkspace' | 'cloneOf' | 'isClone' | 'reviewLayoutError'>,
   repoAbs: string,
-  { requireGit = false }: { requireGit?: boolean } = {},
-): { ok: true; cloneRoot: string } | { ok: false; reason: string } {
+  { requireGit = false, checkCloneOf = true }: { requireGit?: boolean; checkCloneOf?: boolean } = {},
+): { ok: true; cloneRoot: string } | { ok: false; code: 'no-clone' | 'outside' | 'not-cloned'; reason: string } {
   const root = realOrSelf(host.workspaceRoot());
   const target = realOrSelf(repoAbs);
   if (target === root) {
     return {
       ok: false,
+      code: 'no-clone',
       reason:
         host.reviewLayoutError('no-clone', { repoDir: target }) ??
         `${target}: workspace root cannot be used for worktree placement`,
@@ -466,6 +468,7 @@ export function verifyWorktreeCloneRoot(
   if (!host.inWorkspace(target)) {
     return {
       ok: false,
+      code: 'outside',
       reason:
         host.reviewLayoutError('outside', { repoDir: target }) ?? `${target}: outside allowed workspace clone zones`,
     };
@@ -473,13 +476,16 @@ export function verifyWorktreeCloneRoot(
   if (!host.isClone(target)) {
     return {
       ok: false,
+      code: 'not-cloned',
       reason: host.reviewLayoutError('no-clone', { repoDir: target }) ?? `${target}: not a cloned git repository`,
     };
   }
+  if (!checkCloneOf) return { ok: true, cloneRoot: target };
   const clone = host.cloneOf(target);
   if (!clone) {
     return {
       ok: false,
+      code: 'no-clone',
       reason:
         host.reviewLayoutError('no-clone', { repoDir: target }) ??
         `${target}: not an allowed clone root for worktree placement`,
@@ -489,6 +495,7 @@ export function verifyWorktreeCloneRoot(
   if (cloneRoot === root || cloneRoot !== target) {
     return {
       ok: false,
+      code: 'no-clone',
       reason:
         host.reviewLayoutError('no-clone', { repoDir: target }) ??
         `${target}: worktree target must be a clone root, not ${cloneRoot === root ? 'the workspace root' : cloneRoot}`,
@@ -499,6 +506,7 @@ export function verifyWorktreeCloneRoot(
     if (!top || realOrSelf(top) !== target) {
       return {
         ok: false,
+        code: 'no-clone',
         reason: `${target}: git did not confirm a clone root for worktree placement`,
       };
     }
@@ -811,8 +819,8 @@ const EXCLUDE_RULES: Record<string, { key: string; pattern: string; barePattern:
 
 export function worktreeExcludeRoot(repoAbs: string, worktreePath: string | null | undefined): string {
   if (!worktreePath) return WORKTREE_DIR_REL;
-  const resolvedTree = realOrSelf(worktreePath);
-  const resolvedRepo = realOrSelf(repoAbs);
+  const resolvedTree = canonicalPath(worktreePath);
+  const resolvedRepo = canonicalPath(repoAbs);
   for (const rel of [PROMPTOBUS_WORKTREE_DIR_REL, LEGACY_WORKTREE_DIR_REL]) {
     const root = path.join(resolvedRepo, rel);
     if (resolvedTree.startsWith(root + path.sep)) return rel;

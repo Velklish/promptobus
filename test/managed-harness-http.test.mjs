@@ -38,6 +38,7 @@ import { createStandaloneHost } from '../dist/host-index.js';
 import { runWorkspaceService } from '../lib/service.js';
 import { createMcpRequests } from '../lib/service-mcp-request.js';
 import { registerServiceClient, revokeServiceClient, serviceControl } from '../lib/service-client.js';
+import { requireManagedNativeBinding } from '../lib/native-admission.js';
 import {
   processIdentity,
   processState,
@@ -2124,7 +2125,8 @@ check(
           Object.fromEntries(participants.map((p) => [p.metadata.address, fakeDriver.inspect(p.sessionRef)])),
       },
       requireProcessLifetime: async () => {},
-      proveNativeBinding: async () => {},
+      proveNativeBinding: (grant) =>
+        requireManagedNativeBinding(fakePaths, grant, { host: fakeHost, env: grant.pollEnv }),
       finalizeStandaloneStartup: async () => {},
       isClosing: () => false,
     });

@@ -18,7 +18,7 @@ import {
 import type { ServiceDiscovery, ServicePaths } from './service-state.js';
 import type { WardenDiagnostics } from './service-warden.js';
 import { canonicalPath } from './store.js';
-import { actorIdentityVariables, REGISTRY } from './drivers.js';
+import { actorIdentityVariables, managedRecordVariables, REGISTRY } from './drivers.js';
 import { serviceHarnessContext } from './harness-home.js';
 
 /** pollEnv is the full owner bootstrap snapshot; cwd remains caller context, not the daemon cwd. */
@@ -28,12 +28,6 @@ export interface ServiceCallOptions {
   pollEnv?: NodeJS.ProcessEnv;
 }
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-const OWNER_RECORD_ENV = [
-  'PROMPTOBUS_CLAUDE_SESSION',
-  'PROMPTOBUS_CODEX_SESSION',
-  'PROMPTOBUS_CURSOR_SESSION',
-  'PROMPTOBUS_OPENCODE_SESSION',
-] as const;
 const OWNER_ACTOR_ENV = [
   'PROMPTOBUS_ROLE',
   'PROMPTOBUS_TASK',
@@ -65,7 +59,7 @@ function ownerStartupEnvironment(
   common: NodeJS.ProcessEnv | undefined,
 ): NodeJS.ProcessEnv {
   const role = env.PROMPTOBUS_ROLE?.trim();
-  if (!common && ((role && role !== 'orchestrator') || OWNER_RECORD_ENV.some((name) => env[name]?.trim()))) {
+  if (!common && ((role && role !== 'orchestrator') || managedRecordVariables().some((name) => env[name]?.trim()))) {
     throw new Error(
       'Managed cold startup requires the common owner environment; run owner preflight with the root snapshot before launching or reconnecting this participant',
     );

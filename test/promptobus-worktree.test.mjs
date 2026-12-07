@@ -2457,6 +2457,27 @@ try {
       return baseZoneHost.reviewLayoutError(kind, ctx);
     },
   };
+  const linkToClone = path.join(GEN_SB, 'clone-link');
+  symlinkSync(COEXIST_CLONE, linkToClone);
+  const prevGitDir = process.env.GIT_DIR;
+  const prevWorkTree = process.env.GIT_WORK_TREE;
+  process.env.GIT_DIR = path.join(COEXIST_WS, '.git');
+  process.env.GIT_WORK_TREE = COEXIST_WS;
+  try {
+    check(
+      'verifyWorktreeCloneRoot ignores ambient GIT_DIR/GIT_WORK_TREE and worktreeExcludeRoot resolves absent symlinked paths',
+      verifyWorktreeCloneRoot(zoneHost, COEXIST_CLONE, { requireGit: true }).ok &&
+        worktreeExcludeRoot(COEXIST_CLONE, path.join(linkToClone, '.claude', 'worktrees', 'absent-wt')) ===
+          LEGACY_WORKTREE_DIR_REL &&
+        worktreeExcludeRoot(COEXIST_CLONE, path.join(linkToClone, '.promptobus-worktrees', 'absent-wt')) ===
+          PROMPTOBUS_WORKTREE_DIR_REL,
+    );
+  } finally {
+    if (prevGitDir === undefined) delete process.env.GIT_DIR;
+    else process.env.GIT_DIR = prevGitDir;
+    if (prevWorkTree === undefined) delete process.env.GIT_WORK_TREE;
+    else process.env.GIT_WORK_TREE = prevWorkTree;
+  }
   check(
     'verifyWorktreeCloneRoot refuses workspace root, outside-zone clone, and nested subdir while accepting allowed clone root',
     !verifyWorktreeCloneRoot(zoneHost, COEXIST_WS, { requireGit: true }).ok &&

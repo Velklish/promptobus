@@ -47,8 +47,8 @@ function operationRuntimeState(data: {
 }
 
 export function effectiveRuntimeLiveness(observation: BbObservation, state: DeliveryState): RuntimeLiveness {
-  if (observation.status === 'active' && observation.thread?.status === 'active') return 'live';
   if (observation.runtimeLiveness.state === 'released' || state.runtimeLiveness === 'released') return 'released';
+  if (observation.status === 'active' && observation.thread?.status === 'active') return 'live';
   if (observation.runtimeLiveness.state === 'live' || state.runtimeLiveness === 'live') return 'live';
   return 'unknown';
 }

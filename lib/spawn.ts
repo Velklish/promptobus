@@ -1740,22 +1740,12 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
     );
   }
   const repoAbs = canonicalPath(host.repoAbsPath(nsPath));
-  if (repoAbs === root) {
-    throw new GateError(
-      host.reviewLayoutError('no-clone', { repoDir: repoAbs }) ??
-        `${repoAbs}: workspace root cannot be used for worktree placement`,
-    );
-  }
-  if (!host.inWorkspace(repoAbs)) {
-    throw new GateError(
-      host.reviewLayoutError('outside', { repoDir: repoAbs }) ?? `${repoAbs}: outside allowed workspace clone zones`,
-    );
-  }
-  // A clone, not just a directory: `repos/` also holds group directories with no `.git` of
-  // their own, and `git` inside one of those would answer about the workspace. Same
-  // signal as the resolver and `fresh`.
-  if (!host.isClone(repoAbs)) {
-    throw new Error(`${nsPath} is not cloned — the worker has nowhere to work: ${host.cloneHint(nsPath)}`);
+  const preCloneCheck = verifyWorktreeCloneRoot(host, repoAbs, { checkCloneOf: false });
+  if (!preCloneCheck.ok) {
+    if (preCloneCheck.code === 'not-cloned') {
+      throw new Error(`${nsPath} is not cloned — the worker has nowhere to work: ${host.cloneHint(nsPath)}`);
+    }
+    throw new GateError(preCloneCheck.reason);
   }
 
   const active = activeTasks(home);

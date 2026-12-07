@@ -466,7 +466,7 @@ export async function ensureStrictCheckoutGitExcludes(
       String(checked.stdout ?? '')
         .trim()
         .split('\t')[0] ?? '';
-    const patternPart = matched.split(':').slice(2).join(':');
+    const patternPart = /:\d+:([\s\S]*)$/.exec(matched)?.[1] ?? '';
     if (checked.status !== 0 || !patternPart || patternPart.startsWith('!')) {
       throw new GateError(
         `Launch refused (policy-conflict): Git exclude rule ${rule.pattern} leaves ${queryPath} visible in ${checkout}`,

@@ -603,8 +603,16 @@ export function registerRuntime(bb: BbPluginApi) {
           signal.throwIfAborted();
           if (policy.mode === 'strict') {
             const currentDelivery = store.delivery(b.threadId!);
+            const isAdmittedPendingPhase =
+              b.phaseAssignmentPending === true && !!b.phaseAssignment && context.input.text === b.phaseAssignment;
+            const isAdmittedInitialLaunch =
+              !b.phaseAssignment &&
+              currentDelivery.lastCompleted === 0 &&
+              currentDelivery.runtimeLiveness === 'unknown' &&
+              context.input.text.includes(LAUNCH_HEADER);
             const isAdmittedLaunch =
-              context.input.text.includes(LAUNCH_HEADER) ||
+              isAdmittedPendingPhase ||
+              isAdmittedInitialLaunch ||
               (currentDelivery.admittedLaunchPending && currentDelivery.admittedLaunchEpoch === epoch) ||
               (currentDelivery.admittedLaunchMarker !== null &&
                 context.input.text.includes(currentDelivery.admittedLaunchMarker));

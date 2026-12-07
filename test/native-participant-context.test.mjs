@@ -2048,6 +2048,22 @@ test('strict checkout write plan reconciles Codex and Cursor shared layers acros
         rmSync(path.join(checkout, '.cursor', 'mcp.json'));
         rmSync(path.join(checkout, '.cursor', 'cli.json'));
         rmSync(path.join(checkout, '.cursor', 'skills'), { recursive: true });
+
+        // Negated ignore rule in .gitignore leaves Cursor hooks visible -> policy-conflict with 0 writes.
+        const gitignorePath = path.join(checkout, '.gitignore');
+        const prevGitignore = existsSync(gitignorePath) ? readFileSync(gitignorePath, 'utf8') : null;
+        writeFileSync(gitignorePath, `${prevGitignore ?? ''}!.cursor/hooks.json\n`);
+        try {
+          await assert.rejects(
+            () => prepareStrictCheckoutWrite(cursorAdmitted, cursorLaunch, { priorLayer: null }),
+            /policy-conflict/,
+          );
+          assert.equal(existsSync(path.join(checkout, '.cursor', 'mcp.json')), false);
+          assert.equal(existsSync(path.join(checkout, '.cursor', 'hooks.json')), false);
+        } finally {
+          if (prevGitignore === null) rmSync(gitignorePath, { force: true });
+          else writeFileSync(gitignorePath, prevGitignore);
+        }
       }
 
       assert.equal(readFileSync(userCodexNote, 'utf8'), `user codex ${modeName}\n`);

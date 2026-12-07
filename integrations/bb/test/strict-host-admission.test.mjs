@@ -574,6 +574,35 @@ test('strict Host distinguishes idle proven live, idle external release, and unk
   assert.equal(releasedDispatch.action, 'reject');
   assert.match(releasedDispatch.message, /released outside participant resume/i);
 
+  // Explicit released state wins even when thread/observation status reports active.
+  workerThread.status = 'active';
+  workerThread.runtime = { displayStatus: 'active', live: false, state: 'released' };
+  const releasedOverActive = await hook(
+    makeMessageDispatchHookContext({
+      thread: workerThread,
+      originPluginId: null,
+      input: { blocks: [{ type: 'text', text: 'Active status while released' }], text: 'Active status while released' },
+    }),
+  );
+  assert.equal(releasedOverActive.action, 'reject');
+  assert.match(releasedOverActive.message, /released outside participant resume/i);
+
+  // Non-prepare replay carrying LAUNCH_HEADER must not bypass strict admission after release.
+  const workerBinding = s.store.thread(workerThreadId);
+  const workerIntent = s.store.launchIntent(workerBinding);
+  const replayLaunchHeader = await hook(
+    makeMessageDispatchHookContext({
+      thread: workerThread,
+      originPluginId: 'promptobus',
+      input: {
+        blocks: [{ type: 'text', text: `Promptobus launch: ${workerIntent.attemptId}\nreplay` }],
+        text: `Promptobus launch: ${workerIntent.attemptId}\nreplay`,
+      },
+    }),
+  );
+  assert.equal(replayLaunchHeader.action, 'reject');
+  assert.match(replayLaunchHeader.message, /released outside participant resume/i);
+
   // 3) unknown liveness (plain idle status without live proof) -> keeps mail in mailbox, 0 queue-if-active.
   const added2 = await (async () => {
     s.policyState.harnesses = ['codex'];

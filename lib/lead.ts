@@ -220,6 +220,20 @@ async function planLeadImpl(host: PromptobusHost, opts: LeadOptions): Promise<Le
   let routed: Awaited<ReturnType<typeof routeLift>>;
   let strictLaunch: StrictLaunchAdmission | null = null;
   if (strictResolved) {
+    const taskObj = resolveStrictContextTask(host, { taskId: task, options: opts, participant: resumed?.owner });
+    const preflightInput = {
+      cwd: root,
+      driver,
+      role: ORCHESTRATOR,
+      catalogRole: ORCHESTRATOR,
+      allowedHarnesses: ['codex'],
+      task: taskObj,
+      mode: (!resumed ? 'new' : opts.replaceContext ? 'replace' : 'resume') as 'new' | 'replace' | 'resume',
+      participant: resumed ? ORCHESTRATOR : undefined,
+    };
+    if (resumed && !strictResolved.eligible.includes('codex')) {
+      strictLaunch = await authorizeStrictPreflight(strictResolved, preflightInput);
+    }
     const routingHost = strictRoutingHost(host, strictResolved.eligible);
     routed = await routeLift(routingHost, {
       role: WORKER,
@@ -236,17 +250,7 @@ async function planLeadImpl(host: PromptobusHost, opts: LeadOptions): Promise<Le
     if (routed && routed.harness !== 'codex') {
       throw new GateError(`Routing strategy selected "${routed.harness}", which is not supported for lead`);
     }
-    const taskObj = resolveStrictContextTask(host, { taskId: task, options: opts, participant: resumed?.owner });
-    strictLaunch = await authorizeStrictPreflight(strictResolved, {
-      cwd: root,
-      driver,
-      role: ORCHESTRATOR,
-      catalogRole: ORCHESTRATOR,
-      allowedHarnesses: ['codex'],
-      task: taskObj,
-      mode: !resumed ? 'new' : opts.replaceContext ? 'replace' : 'resume',
-      participant: resumed ? ORCHESTRATOR : undefined,
-    });
+    strictLaunch ??= await authorizeStrictPreflight(strictResolved, preflightInput);
     selectedContext = prepareNativeContext(host, {
       root,
       role: ORCHESTRATOR,

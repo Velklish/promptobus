@@ -50,6 +50,26 @@ These structural types are exported by `promptobus/driver` and `promptobus`.
 They carry no provider environment or private session record. Codex implements
 both methods; other built-in drivers use the strict generic fallback.
 
+### Managed HTTP and native admission
+
+Drivers that connect over the shared managed HTTP MCP transport declare
+`capabilities.managedHttp = true` and `options.managedBindingMode` (`'api'` or
+`'hook'`). Related `DriverOptions` metadata declares `nativeBindingField`
+(`'sessionId'` or `'threadId'`), `managedSessionRecordVar`,
+`managedHeadersHelper`, `managedTelemetryFields`, `standaloneRoot`, and
+`managedStartHook`.
+
+Optional `Driver` hooks customize transport and native proof for these drivers:
+
+- `managedHttpServer({ url, tokenVariable })` renders the harness-specific HTTP
+  MCP server entry.
+- `verifyManagedToolCall(nativeId, params)` checks bound native identity on
+  incoming `tools/call` metadata and returns a refusal string or `null`.
+- `stageManagedLaunchProvenance(context)` stages store provenance before launch;
+  `verifyManagedNativeAdmission(context)`, `isFreshManagedNativeAdmission(context)`,
+  `verifyManagedAdmissionUnderLock(context)`, and `proveManagedHookStart(context)`
+  verify and publish owned native admission state.
+
 ## BB provider selection
 
 The optional BB facade selects an explicit SDK provider and model. It records

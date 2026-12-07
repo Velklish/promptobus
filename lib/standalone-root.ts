@@ -17,7 +17,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { GateError } from '../dist/index.js';
 import type { PromptobusHost } from '../dist/index.js';
 import { shellQuote } from '../dist/fs/shell.js';
-import { actorIdentityVariables } from './drivers.js';
+import { actorIdentityVariables, managedRecordVariables } from './drivers.js';
 import { writeRootExecPlan } from './launch-exec.js';
 import type { RootExecCommand } from './launch-exec.js';
 import { readCodexRootTranscript } from './root-native.js';
@@ -113,14 +113,7 @@ export function standaloneResumeId(harness: StandaloneRootHarness, args: readonl
 function ordinaryRoot(env: NodeJS.ProcessEnv) {
   if (
     (env.PROMPTOBUS_ROLE && env.PROMPTOBUS_ROLE !== 'orchestrator') ||
-    [
-      'PROMPTOBUS_CLAUDE_SESSION',
-      'PROMPTOBUS_CURSOR_SESSION',
-      'PROMPTOBUS_CODEX_SESSION',
-      'PROMPTOBUS_OPENCODE_SESSION',
-      'PROMPTOBUS_CLIENT_FILE',
-      'BB_THREAD_ID',
-    ].some((name) => env[name])
+    [...managedRecordVariables(), 'PROMPTOBUS_CLIENT_FILE', 'BB_THREAD_ID'].some((name) => env[name])
   )
     throw new Error('Managed and BB sessions cannot borrow standalone root admission');
 }
