@@ -18,7 +18,26 @@ import { openBbReviewer, queryBbReviewer } from 'promptobus/bb-reviewer';
 import { renderBbInstructionSkill } from 'promptobus/instructions';
 import { REVIEWER } from 'promptobus';
 
-export function reviewerBridge(write?: (line: string) => void, open = openBbReviewer, query = queryBbReviewer) {
+export interface ReviewerBridgeLaunchContext {
+  method: 'thread/start' | 'thread/resume';
+  threadId: string;
+  providerThreadId: string | null;
+  cwd: string;
+  providerId: 'promptobus-codex-reviewer';
+  harness: 'codex';
+  role: 'reviewer';
+}
+export type ReviewerBridgeLaunchAuthorizer = (
+  input: ReviewerBridgeLaunchContext,
+  signal?: AbortSignal,
+) => void | Promise<void>;
+
+export function reviewerBridge(
+  write?: (line: string) => void,
+  open = openBbReviewer,
+  query = queryBbReviewer,
+  authorizeLaunch?: ReviewerBridgeLaunchAuthorizer,
+) {
   const io = createBridgeIo({ write });
   const tools = createPendingToolCallTracker({ sendToolCall: io.send });
   type Session = Awaited<ReturnType<typeof openBbReviewer>>;
@@ -106,6 +125,23 @@ export function reviewerBridge(write?: (line: string) => void, open = openBbRevi
       if (sessions.has(input.threadId)) throw new Error('Reviewer thread already has an executor');
       let session: Session;
       const abort = new AbortController();
+      const providerThreadId = typeof input.providerThreadId === 'string' ? input.providerThreadId : null;
+      if (authorizeLaunch) {
+        await authorizeLaunch(
+          {
+            method: request.method,
+            threadId: input.threadId,
+            providerThreadId,
+            cwd: input.cwd,
+            providerId: 'promptobus-codex-reviewer',
+            harness: 'codex',
+            role: REVIEWER,
+          },
+          abort.signal,
+        );
+        if (closing) throw new Error('Reviewer bridge is closing');
+        if (sessions.has(input.threadId)) throw new Error('Reviewer thread already has an executor');
+      }
       const emit = (message: Notification) => {
         if (slot.stopped) return;
         const p = message.params ?? {};
@@ -210,7 +246,7 @@ export function reviewerBridge(write?: (line: string) => void, open = openBbRevi
             effort: input.options.reasoningLevel,
             instructions: [renderBbInstructionSkill(REVIEWER), input.options.instructions].filter(Boolean).join('\n\n'),
             tools: input.dynamicTools,
-            threadId: typeof input.providerThreadId === 'string' ? input.providerThreadId : null,
+            threadId: providerThreadId,
             invoke: async (call) => {
               const result = await tools.forwardToolCall({
                 scope: session,

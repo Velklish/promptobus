@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
 import { observeBbParticipant } from './lifecycle.js';
+import type { BbObservation, BbRuntimeLiveness } from './lifecycle.js';
 import { pendingSchema } from './protocol.js';
-import type { Binding } from './protocol.js';
+import type { Binding, DeliveryState, RuntimeLiveness } from './protocol.js';
 import type { bindingStore } from './bindings.js';
 
 const HEADER = 'Promptobus mailbox wake: ';
@@ -13,8 +14,46 @@ const CONTINUATIONS = 2;
 const RECONCILE_MS = 30_000;
 type Store = ReturnType<typeof bindingStore>;
 type OnHost = (binding: Binding, request: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
+type Thread = Awaited<ReturnType<BbPluginApi['sdk']['threads']['get']>>;
 
-export function registerDelivery(bb: BbPluginApi, store: Store, onHost: OnHost) {
+export interface DeliveryOptions {
+  hostPolicyMode?: (binding: Binding, signal?: AbortSignal) => Promise<'standalone' | 'strict'>;
+  observeLiveness?: (
+    binding: Binding,
+    thread: Thread,
+    signal?: AbortSignal,
+  ) => BbRuntimeLiveness | null | Promise<BbRuntimeLiveness | null>;
+}
+
+function operationRuntimeState(data: {
+  operation?: string;
+  metadata?: Record<string, unknown>;
+}): RuntimeLiveness | null {
+  const metadata = data.metadata;
+  if (metadata?.runtimeReleased === true || metadata?.runtimeState === 'released' || metadata?.runtimeLive === false) {
+    return 'released';
+  }
+  if (
+    typeof data.operation === 'string' &&
+    /(?:^|[/:_.-])(release|released|evict|evicted|stop|stopped|close|closed|shutdown|disconnect|disconnected|terminate|terminated)(?:$|[/:_.-])/i.test(
+      data.operation,
+    )
+  ) {
+    return 'released';
+  }
+  if (metadata?.runtimeLive === true || metadata?.runtimeState === 'live') return 'live';
+  if (metadata?.runtimeLive === null || metadata?.runtimeState === 'unknown') return 'unknown';
+  return null;
+}
+
+export function effectiveRuntimeLiveness(observation: BbObservation, state: DeliveryState): RuntimeLiveness {
+  if (observation.status === 'active' && observation.thread?.status === 'active') return 'live';
+  if (observation.runtimeLiveness.state === 'released' || state.runtimeLiveness === 'released') return 'released';
+  if (observation.runtimeLiveness.state === 'live' || state.runtimeLiveness === 'live') return 'live';
+  return 'unknown';
+}
+
+export function registerDelivery(bb: BbPluginApi, store: Store, onHost: OnHost, options?: DeliveryOptions) {
   const running = new Map<string, Promise<void>>();
   let disposed = false;
   const matches = (
@@ -73,6 +112,37 @@ export function registerDelivery(bb: BbPluginApi, store: Store, onHost: OnHost) 
       state.paused = true;
       state.epoch += 1;
       state.reason = reason;
+      state.admittedLaunchPending = false;
+      state.admittedLaunchEpoch = null;
+      state.admittedLaunchMarker = null;
+    });
+  const markReleased = (b: Binding, reason: string) =>
+    store.updateDelivery(b.threadId!, (state) => {
+      state.runtimeLiveness = 'released';
+      state.runtimeLivenessSeq = state.cursor;
+      state.runtimeLivenessReason = reason;
+      state.admittedLaunchPending = false;
+      state.admittedLaunchEpoch = null;
+      state.admittedLaunchMarker = null;
+    });
+  const recordAdmittedLaunch = (b: Binding, epoch: number) =>
+    store.updateDelivery(b.threadId!, (state) => {
+      if (state.epoch !== epoch) return;
+      state.admittedLaunchEpoch = epoch;
+      state.admittedLaunchCursor = state.cursor;
+      state.admittedLaunchPending = true;
+      state.admittedLaunchMarker = null;
+      if (state.runtimeLiveness === 'released') {
+        state.runtimeLiveness = 'unknown';
+        state.runtimeLivenessReason = 'Strict launch admission granted for resume';
+      }
+    });
+  const clearAdmittedLaunch = (b: Binding, epoch: number) =>
+    store.updateDelivery(b.threadId!, (state) => {
+      if (state.admittedLaunchEpoch === epoch) {
+        state.admittedLaunchPending = false;
+        state.admittedLaunchEpoch = null;
+      }
     });
   const replay = async (b: Binding, signal?: AbortSignal) => {
     for (;;) {
@@ -89,6 +159,12 @@ export function registerDelivery(bb: BbPluginApi, store: Store, onHost: OnHost) 
           'client/turn/requested',
           'client/turn/rejected',
           'system/interaction/lifecycle',
+          'system/operation',
+          'provider/error',
+          'system/error',
+          'thread/context/cleared',
+          'thread/started',
+          'turn/started',
         ],
       });
       signal?.throwIfAborted();
@@ -128,6 +204,50 @@ export function registerDelivery(bb: BbPluginApi, store: Store, onHost: OnHost) 
             state.paused = true;
             state.epoch += 1;
             state.reason = `BB ${row.type}; explicit resume is required`;
+            state.admittedLaunchPending = false;
+            state.admittedLaunchEpoch = null;
+            state.admittedLaunchMarker = null;
+          }
+          if (
+            row.type === 'system/thread/interrupted' ||
+            row.type === 'thread/context/cleared' ||
+            row.type === 'provider/error' ||
+            row.type === 'system/error' ||
+            (row.type === 'turn/completed' && row.data.status !== 'completed')
+          ) {
+            state.runtimeLiveness = 'released';
+            state.runtimeLivenessSeq = row.seq;
+            state.runtimeLivenessReason = `BB ${row.type}`;
+            if (state.admittedLaunchCursor === null || row.seq > state.admittedLaunchCursor) {
+              state.admittedLaunchPending = false;
+              state.admittedLaunchEpoch = null;
+              state.admittedLaunchMarker = null;
+            }
+          } else if (row.type === 'system/operation') {
+            const opState = operationRuntimeState(
+              row.data as { operation?: string; metadata?: Record<string, unknown> },
+            );
+            if (opState) {
+              state.runtimeLiveness = opState;
+              state.runtimeLivenessSeq = row.seq;
+              state.runtimeLivenessReason = `BB system/operation ${String((row.data as { operation?: string }).operation ?? '')}`;
+              if (
+                opState === 'released' &&
+                (state.admittedLaunchCursor === null || row.seq > state.admittedLaunchCursor)
+              ) {
+                state.admittedLaunchPending = false;
+                state.admittedLaunchEpoch = null;
+                state.admittedLaunchMarker = null;
+              }
+            }
+          } else if (
+            (row.type === 'thread/started' || row.type === 'turn/started') &&
+            state.runtimeLiveness === 'released' &&
+            row.seq > state.runtimeLivenessSeq
+          ) {
+            state.runtimeLiveness = 'unknown';
+            state.runtimeLivenessSeq = row.seq;
+            state.runtimeLivenessReason = `BB ${row.type}`;
           }
           if (row.type === 'turn/completed' && row.data.status === 'completed') state.lastCompleted = row.seq;
           const initial = store.thread(b.threadId!);
@@ -193,7 +313,7 @@ export function registerDelivery(bb: BbPluginApi, store: Store, onHost: OnHost) 
       pause(b, 'BB primary host changed');
       return;
     }
-    const observation = await observeBbParticipant(bb, b, signal);
+    const observation = await observeBbParticipant(bb, b, signal, { observeLiveness: options?.observeLiveness });
     if (
       (observation.thread?.archivedAt !== null && observation.thread?.archivedAt !== undefined) ||
       (observation.thread?.deletedAt !== null && observation.thread?.deletedAt !== undefined)
@@ -273,6 +393,27 @@ export function registerDelivery(bb: BbPluginApi, store: Store, onHost: OnHost) 
       });
       return;
     }
+    const policyMode = options?.hostPolicyMode ? await options.hostPolicyMode(b, signal) : 'standalone';
+    const currentState = store.delivery(id);
+    if (disposed || store.thread(id)?.phase !== 'ready' || currentState.epoch !== epoch || currentState.paused) return;
+    let consumeAdmittedLaunch = false;
+    if (policyMode === 'strict') {
+      const liveness = effectiveRuntimeLiveness(observation, currentState);
+      const admitted = currentState.admittedLaunchPending && currentState.admittedLaunchEpoch === epoch;
+      if (liveness !== 'live' && !admitted) {
+        store.updateDelivery(id, (current) => {
+          if (current.epoch === epoch) {
+            current.runtimeLiveness = liveness;
+            current.reason =
+              liveness === 'released'
+                ? 'BB runtime was released outside participant resume; strict launch admission is required before delivery'
+                : 'BB runtime liveness is unknown; delivery waits until live runtime or strict launch admission is confirmed';
+          }
+        });
+        return;
+      }
+      consumeAdmittedLaunch = liveness !== 'live';
+    }
     const marker = `${HEADER}${randomUUID()}`;
     const key = isMail ? `mail:${mail.revision}` : `result:${mail.obligation}`;
     const text =
@@ -283,6 +424,14 @@ export function registerDelivery(bb: BbPluginApi, store: Store, onHost: OnHost) 
       '\nUse the supplied assignment, canonical messages and artifacts as the source of work. This hint is not mailbox ACK or acceptance. End the turn when waiting.';
     const saved = store.updateDelivery(id, (current) => {
       if (current.epoch !== epoch || current.paused) return;
+      if (consumeAdmittedLaunch) {
+        if (!current.admittedLaunchPending || current.admittedLaunchEpoch !== epoch) return;
+        current.admittedLaunchPending = false;
+        current.admittedLaunchEpoch = null;
+        current.admittedLaunchMarker = marker;
+      } else {
+        current.admittedLaunchMarker = null;
+      }
       if (isMail) current.attempts += 1;
       else current.continuations += 1;
       retire(current);
@@ -429,6 +578,9 @@ export function registerDelivery(bb: BbPluginApi, store: Store, onHost: OnHost) 
     run,
     replay,
     pause,
+    markReleased,
+    recordAdmittedLaunch,
+    clearAdmittedLaunch,
     cancelQueued,
     rejection(id: string, text: string) {
       const receipt = store.delivery(id).retired.find((receipt) => receipt.text === text);

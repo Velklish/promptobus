@@ -5,11 +5,14 @@ import { buildIdentitySchema } from './build-identity.js';
 import {
   artifactSchema,
   bindingSchema,
+  contextDeclarationSchema,
+  contextPurposeSchema,
   emptySchema,
   hostCallSchema,
   hostContextSchema,
   hostReadSchema,
   mailboxSchema,
+  roleSchema,
   sendSchema,
 } from './protocol.js';
 
@@ -48,8 +51,92 @@ export const engineInput = z.discriminatedUnion('operation', [
 ]);
 
 const ownerScope = z.object({ root: z.string().min(1), home: z.string().min(1) }).strict();
+const sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
+export const collectionIdentitySchema = z
+  .object({
+    buildId: z.string().uuid(),
+    pluginVersion: z.string().min(1),
+    inputSha256: sha256Schema,
+    sourceRevision: z
+      .string()
+      .regex(/^[a-f0-9]{40,64}$/)
+      .nullable(),
+    consumerIntegrationSha256: sha256Schema.nullable(),
+    consumerBundleSha256: sha256Schema.nullable(),
+  })
+  .strict();
+export type CollectionIdentity = z.infer<typeof collectionIdentitySchema>;
+export const launchAdmissionInputSchema = z
+  .object({
+    phase: z.enum(['mode', 'preflight', 'final']),
+    entryPoint: z.enum(['task-create', 'participant-add', 'participant-resume', 'delivery', 'reviewer-resume']),
+    mode: z.enum(['new', 'resume', 'replace']),
+    cwd: z.string().min(1),
+    projectId: z.string().min(1),
+    environmentId: z.string().min(1),
+    providerId: z.string().min(1),
+    threadId: z.string().nullable(),
+    task: z.string().min(1),
+    participant: z.string().min(1),
+    role: roleSchema,
+    contextPurpose: contextPurposeSchema.optional(),
+    contextDeclaration: contextDeclarationSchema.optional(),
+    attemptId: z.string().uuid().optional(),
+    collection: collectionIdentitySchema.nullable().optional(),
+  })
+  .strict();
+export type LaunchAdmissionInput = z.infer<typeof launchAdmissionInputSchema>;
+export const launchAdmissionOutputSchema = z
+  .object({
+    mode: z.enum(['standalone', 'strict']),
+    status: z.enum(['allowed', 'refused']),
+    code: z.string().nullable(),
+    detail: z.string().nullable(),
+    host: z
+      .object({
+        id: z.string(),
+        version: z.string(),
+        policyVersion: z.number().int().nullable(),
+      })
+      .strict(),
+    collection: collectionIdentitySchema.nullable(),
+    binding: z
+      .object({
+        projectId: z.string(),
+        environmentId: z.string(),
+        providerId: z.string(),
+        harness: z.string().nullable(),
+        threadId: z.string().nullable(),
+        task: z.string(),
+        participant: z.string(),
+        role: roleSchema,
+        cwd: z.string(),
+      })
+      .strict(),
+    selection: z
+      .object({
+        source: z.enum(['declared', 'verified-legacy']),
+        sourcePath: z.string(),
+        revision: z.string(),
+        harnesses: z.array(z.string()),
+      })
+      .strict()
+      .nullable(),
+    attemptId: z.string().nullable(),
+    preparation: z
+      .object({
+        checkout: z.string(),
+        contextRevision: z.string(),
+        receiptId: z.string(),
+      })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+export type LaunchAdmissionOutput = z.infer<typeof launchAdmissionOutputSchema>;
 
 export const hostContract = defineRpcContract({
+  launchAdmission: { input: launchAdmissionInputSchema, output: launchAdmissionOutputSchema },
   rootScope: { input: z.object({ root: z.string().min(1) }).strict(), output: ownerScope },
   rootLaunch: {
     input: z.discriminatedUnion('operation', [

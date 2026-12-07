@@ -427,6 +427,8 @@ async function stand(t, options = {}) {
         return createHostEntry().handlers.rootScope(input, { signal: signal ?? new AbortController().signal });
       if (hostEntry && method !== 'engine')
         return hostEntry.handlers[method](input, { signal: new AbortController().signal });
+      if (method === 'launchAdmission')
+        return createHostEntry().handlers.launchAdmission(input, { signal: signal ?? new AbortController().signal });
       if (method === 'prepareContext')
         return options.hostContext?.(input.binding) ?? { rules: [], skills: [], tools: [] };
       if (method === 'controlPublish')

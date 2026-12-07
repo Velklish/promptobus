@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Export read-only `inspectStoreMigrationState(home)` (`StoreMigrationState`, `StoreMigrationReason`) from `promptobus` and `promptobus/integration`, and route `openEngine` through it so both lexical and physical symlink-resolved store homes refuse `.promptobus.migrating`, `.promptobus.migrating.lock`, and `migrating.json` markers (including dangling symlinks) via `lstat` without opening, writing, or creating journal files.
+- Support explicit strict-Host collection builds in the BB plugin adapter and `npm run bb:release` (`--integration <module>` and `--require-strict-host`), adding the Host `launchAdmission` RPC and `openBbReviewer` `beforeStart` guard so strict-Host collections bind launch admission to exact collection build identity plus `project`, `environment`, `provider`, and `thread` before `task create`, `participant add`, `participant resume`, reviewer `thread/start`/`thread/resume`, and automatic delivery, while preserving the standard standalone BB collection as its own independent default route.
+- Distinguish `idle` runtime liveness in the BB adapter between proven live runtimes (which continue delivering even when a harness is disabled without new launch admission), externally released runtimes outside `participant resume`, and unknown liveness (both of which keep messages in the canonical mailbox with zero `queue-if-active` calls and zero grants until liveness or strict launch admission is confirmed).
 
 ### Changed
 

@@ -30,11 +30,19 @@ interface ConnectInput {
   env?: NodeJS.ProcessEnv;
   signal?: AbortSignal;
 }
+export interface BbReviewerLaunchContext {
+  cwd: string;
+  mode: 'new' | 'resume';
+  threadId: string | null;
+  harness: 'codex';
+  role: 'reviewer';
+}
 interface OpenInput extends ConnectInput {
   model: string;
   effort?: string;
   instructions?: string;
   threadId?: string | null;
+  beforeStart?: (context: BbReviewerLaunchContext) => void | Promise<void>;
   invoke: (params: ToolCall) => Promise<unknown>;
 }
 interface ThreadResult {
@@ -262,6 +270,7 @@ export function openBbReviewer(input: {
   instructions?: string;
   tools?: ReviewerTool[];
   threadId?: string | null;
+  beforeStart?: (context: BbReviewerLaunchContext) => void | Promise<void>;
   invoke: (params: {
     threadId: string;
     turnId: string | null;
@@ -282,6 +291,15 @@ export function openBbReviewer(input: {
 }>;
 export async function openBbReviewer(input: OpenInput) {
   const { model, effort, instructions, tools = [], threadId = null } = input;
+  input.signal?.throwIfAborted();
+  await input.beforeStart?.({
+    cwd: input.directory,
+    mode: threadId ? 'resume' : 'new',
+    threadId,
+    harness: 'codex',
+    role: 'reviewer',
+  });
+  input.signal?.throwIfAborted();
   const transport = await connect(input);
   const { cwd, request, close } = transport;
   try {

@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { observeBbParticipant, stopBbParticipant, recordBbWorkspace } from '../.test-build/lifecycle.js';
+import {
+  classifyThreadRuntimeLiveness,
+  observeBbParticipant,
+  stopBbParticipant,
+  recordBbWorkspace,
+} from '../.test-build/lifecycle.js';
 
 const binding = {
   phase: 'ready',
@@ -182,4 +187,39 @@ test('existing path workspace recording refuses a different SDK path before chan
   assert.equal(b.baseSha, 'b'.repeat(40));
   assert.equal(b.branch, 'actual-branch');
   assert.equal(reads, 1);
+});
+
+test('runtime liveness distinguishes proven live idle, externally released idle, and unknown idle', async () => {
+  const s = sdk('idle');
+  const plainIdle = await observeBbParticipant(s.bb, binding);
+  assert.equal(plainIdle.view.state, 'alive');
+  assert.equal(plainIdle.runtimeLiveness.state, 'unknown');
+  assert.equal(plainIdle.runtimeLiveness.source, 'none');
+
+  s.thread.runtime = { displayStatus: 'idle', live: true };
+  const liveIdle = await observeBbParticipant(s.bb, binding);
+  assert.equal(liveIdle.runtimeLiveness.state, 'live');
+  assert.equal(liveIdle.runtimeLiveness.source, 'thread-runtime');
+
+  s.thread.runtime = { displayStatus: 'idle', state: 'released' };
+  const releasedIdle = await observeBbParticipant(s.bb, binding);
+  assert.equal(releasedIdle.runtimeLiveness.state, 'released');
+  assert.equal(releasedIdle.runtimeLiveness.source, 'thread-runtime');
+
+  s.thread.runtime = { displayStatus: 'idle', live: false, releasedAt: Date.now() };
+  assert.equal(classifyThreadRuntimeLiveness(s.thread).state, 'released');
+
+  s.thread.runtime = { displayStatus: 'idle', live: null };
+  assert.equal((await observeBbParticipant(s.bb, binding)).runtimeLiveness.state, 'unknown');
+
+  s.thread.runtime = { displayStatus: 'idle' };
+  const probedLive = await observeBbParticipant(s.bb, binding, undefined, {
+    observeLiveness: async () => ({ state: 'live', reason: 'Provider confirmed live process', source: 'provider' }),
+  });
+  assert.equal(probedLive.runtimeLiveness.state, 'live');
+  assert.equal(probedLive.runtimeLiveness.source, 'provider');
+
+  s.thread.status = 'active';
+  s.thread.runtime = { displayStatus: 'active' };
+  assert.equal((await observeBbParticipant(s.bb, binding)).runtimeLiveness.state, 'live');
 });

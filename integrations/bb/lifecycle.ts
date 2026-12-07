@@ -1,24 +1,76 @@
 import type { BbPluginApi } from '@get-bb/plugin-sdk';
 import type { SessionView } from 'promptobus';
-import type { Binding } from './protocol.js';
+import type { Binding, RuntimeLiveness } from './protocol.js';
 import { readBbGitPatches, readBbGitStatus } from './git-reads.js';
 
 type Thread = Awaited<ReturnType<BbPluginApi['sdk']['threads']['get']>>;
 type Environment = Awaited<ReturnType<BbPluginApi['sdk']['environments']['get']>>;
 type Host = Awaited<ReturnType<BbPluginApi['sdk']['hosts']['get']>>;
+export interface BbRuntimeLiveness {
+  state: RuntimeLiveness;
+  reason: string;
+  source: 'thread-runtime' | 'event' | 'provider' | 'delivery-state' | 'none';
+  seq?: number;
+}
 export interface BbObservation {
   view: SessionView;
   status: string;
+  runtimeLiveness: BbRuntimeLiveness;
   thread?: Thread;
   environment?: Environment;
   host?: Host;
 }
 const unknown = (b: Binding, note: string): BbObservation => ({
   status: note,
+  runtimeLiveness: { state: 'unknown', reason: note, source: 'none' },
   view: { state: 'unknown', busy: false, stall: null, id: b.threadId, note },
 });
 
-export async function observeBbParticipant(bb: BbPluginApi, b: Binding, signal?: AbortSignal): Promise<BbObservation> {
+export function classifyThreadRuntimeLiveness(thread: Thread): BbRuntimeLiveness {
+  if (thread.deletedAt !== null) {
+    return { state: 'released', reason: 'BB thread is deleted', source: 'thread-runtime' };
+  }
+  if (thread.archivedAt !== null) {
+    return { state: 'released', reason: 'BB thread is archived', source: 'thread-runtime' };
+  }
+  const status = thread.runtime.displayStatus;
+  if (status === 'error' || status === 'stopping') {
+    return { state: 'released', reason: `BB runtime is ${status}`, source: 'thread-runtime' };
+  }
+  const runtime = thread.runtime as Record<string, unknown>;
+  const explicitState = runtime.state ?? runtime.executorState ?? runtime.processState;
+  if (
+    runtime.released === true ||
+    runtime.live === false ||
+    explicitState === 'released' ||
+    typeof runtime.releasedAt === 'number'
+  ) {
+    return { state: 'released', reason: 'BB runtime reported released', source: 'thread-runtime' };
+  }
+  if (runtime.live === true || explicitState === 'live') {
+    return { state: 'live', reason: 'BB runtime reported live', source: 'thread-runtime' };
+  }
+  if (runtime.live === null || explicitState === 'unknown') {
+    return { state: 'unknown', reason: 'BB runtime reported unknown liveness', source: 'thread-runtime' };
+  }
+  if (thread.status === 'active' && status === 'active') {
+    return { state: 'live', reason: 'BB thread has an active turn', source: 'thread-runtime' };
+  }
+  return { state: 'unknown', reason: `BB ${status} status alone does not confirm a live runtime`, source: 'none' };
+}
+
+export async function observeBbParticipant(
+  bb: BbPluginApi,
+  b: Binding,
+  signal?: AbortSignal,
+  options?: {
+    observeLiveness?: (
+      binding: Binding,
+      thread: Thread,
+      signal?: AbortSignal,
+    ) => BbRuntimeLiveness | null | Promise<BbRuntimeLiveness | null>;
+  },
+): Promise<BbObservation> {
   if (!b.threadId) return unknown(b, 'BB unbound');
   let observed: Thread | undefined;
   try {
@@ -55,6 +107,11 @@ export async function observeBbParticipant(bb: BbPluginApi, b: Binding, signal?:
         host,
       };
     const status = thread.runtime.displayStatus;
+    let runtimeLiveness = classifyThreadRuntimeLiveness(thread);
+    if (runtimeLiveness.state === 'unknown' && options?.observeLiveness) {
+      const probed = await options.observeLiveness(b, thread, signal);
+      if (probed) runtimeLiveness = probed;
+    }
     const view: SessionView = {
       state:
         thread.deletedAt !== null
@@ -69,7 +126,7 @@ export async function observeBbParticipant(bb: BbPluginApi, b: Binding, signal?:
       id: b.threadId,
       note: `BB ${status}`,
     };
-    return { view, status, thread, environment, host };
+    return { view, status, runtimeLiveness, thread, environment, host };
   } catch (error) {
     return {
       ...unknown(b, `BB unknown: ${(error as Error).message}`),

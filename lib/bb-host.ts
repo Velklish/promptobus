@@ -3,6 +3,7 @@ import type {
   MessageV1,
   PreparedHostParticipantContextSelection,
   PromptobusHost,
+  StrictLaunchPolicy,
   TaskV1,
 } from '../dist/index.js';
 import type { ParticipantContextCeiling } from './participant-context.js';
@@ -39,7 +40,11 @@ export type BbContextHost = Pick<
   | 'participantDenyToolsByKind'
   | 'pipeline'
   | 'selectParticipantContext'
->;
+> & {
+  readonly id?: string;
+  readonly version?: string;
+  readonly strictLaunchPolicy?: StrictLaunchPolicy;
+};
 export interface BbCanonicalInput {
   server: string;
   configuration: unknown;
@@ -160,8 +165,11 @@ export function renderBbHostContext(context: BbHostContext): string {
   ].join('\n\n');
 }
 
-interface BbHostOptions {
+export interface BbHostOptions {
   resolveHost(root: string): BbContextHost | Promise<BbContextHost>;
+  resolveOwnerHost?(root: string): PromptobusHost | Promise<PromptobusHost>;
+  resolveStrictHost?(root: string): BbContextHost | PromptobusHost | Promise<BbContextHost | PromptobusHost>;
+  requireStrictPolicy?: boolean;
   listTools?(input: BbCanonicalInput): Promise<BbCanonicalTool[]>;
   invokeTool?(input: BbCanonicalCall): Promise<unknown>;
   prepareEnvironment?(input: BbHostInput): void | Promise<void>;

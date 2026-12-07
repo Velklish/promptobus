@@ -66,8 +66,16 @@ Then run from the repository root:
 npm run bb:release -- --directory /absolute/new/release-directory
 ```
 
+To build a separate host-resolved collection with an explicit consumer Host resolver and required strict launch admission (leaving the default standalone collection route independent):
+
+```sh
+npm run bb:release -- --directory /absolute/new/release-directory --integration /absolute/host-resolver.mjs --require-strict-host
+```
+
 The command requires a clean committed checkout. The output contains
-`.bb/plugins.json`, both plugin packages and `release.json`.
+`.bb/plugins.json`, both plugin packages and `release.json` (which records `hostMode` and `requireStrictPolicy`).
+In a strict host-resolved collection, Host launch admission binds every decision to the collection build identity plus `project`, `environment`, `provider` and `thread` before `task create`, `participant add`, `participant resume`, reviewer `thread/start` / `thread/resume`, or any automatic delivery that could restart a runtime.
+An `idle` thread with a proven live runtime continues receiving messages even after its harness is disabled; an `idle` thread after external runtime release or with unknown liveness retains its unread mailbox without calling `queue-if-active` until live runtime proof or fresh strict launch admission succeeds.
 The adapter's frozen source identity remains embedded in its server and Host.
 The Host carries its exact public core package for package-relative root admission;
 command modules retain a collection-local core dependency. Bundles live in

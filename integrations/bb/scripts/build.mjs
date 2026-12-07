@@ -106,12 +106,19 @@ function freezeDependencies(from, to, names, ancestors = []) {
 }
 
 const hostSource = (root) => (existsSync(path.join(root, 'host.mjs')) ? 'host.mjs' : 'host.ts');
-function consumerIntegration(root) {
+function consumerIntegration(root, explicitFile = null) {
+  if (explicitFile) {
+    const file = path.resolve(explicitFile);
+    if (!existsSync(file) || !statSync(file).isFile()) {
+      throw new Error(`Consumer Host integration module is missing: ${file}`);
+    }
+    return { file, declaration: null, synthetic: true };
+  }
   if (hostSource(root) !== 'host.mjs') return null;
   const entry = readFileSync(path.join(root, 'host.mjs'), 'utf8');
   const selected = entry.match(/^import options from ("(?:[^"\\]|\\.)*");$/m);
   if (!selected) throw new Error('Generated consumer Host entry must declare its selected integration');
-  return { file: path.resolve(root, JSON.parse(selected[1])), declaration: selected[0] };
+  return { file: path.resolve(root, JSON.parse(selected[1])), declaration: selected[0], synthetic: false };
 }
 
 function commandToolchain(root) {
@@ -141,7 +148,7 @@ const toolchainIdentity = (packages) =>
     sha256: contentDigest(input.directory, input.files),
   }));
 
-function inspectInputs(root, builderVersion) {
+function inspectInputs(root, builderVersion, explicitIntegrationFile = null) {
   const manifest = readJson(path.join(root, 'package.json'));
   const selected = [
     ...readdirSync(root).filter((file) => file.endsWith('.ts')),
@@ -172,7 +179,7 @@ function inspectInputs(root, builderVersion) {
         ...selected.filter((file) => !file.endsWith('.ts')),
       )
     : null;
-  const integration = consumerIntegration(root);
+  const integration = consumerIntegration(root, explicitIntegrationFile);
   if (integration) integration.bytes = readFileSync(integration.file);
   const consumerIntegrationSha256 = integration ? sha256(integration.bytes) : null;
   const compiler = toolchainIdentity(commandToolchain(root));
@@ -223,13 +230,13 @@ function runBuild(bb, root) {
   });
 }
 
-export async function build(root) {
+export async function build(root, { integrationFile = null, requireStrictPolicy = false } = {}) {
   const bb = process.env.BB_CLI || 'bb';
   const version = spawnSync(bb, ['--version'], { encoding: 'utf8' });
   const versionText = version.stdout?.trim();
   const builderVersion =
     version.status === 0 && /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/.test(versionText) ? versionText : null;
-  const before = inspectInputs(root, builderVersion);
+  const before = inspectInputs(root, builderVersion, integrationFile);
   const stage = mkdtempSync(path.join(root, '.runtime-stage-'));
   let generation;
   try {
@@ -294,15 +301,34 @@ export async function build(root) {
       );
       consumerBundleSha256 = sha256(options);
       writeFileSync(path.join(stage, 'consumer-options.mjs'), options);
-      const entry = readFileSync(path.join(capturedRoot, 'host.mjs'), 'utf8');
-      writeFileSync(
-        path.join(stage, 'source/host.mjs'),
-        entry.replace(before.integration.declaration, "import options from '../consumer-options.mjs';"),
-      );
+      if (before.integration.synthetic) {
+        writeFileSync(
+          path.join(stage, 'source/host.mjs'),
+          [
+            '// Generated host-resolved collection entry.',
+            "import { createHostEntry, createHostReviewerBridge } from './host-integration.js';",
+            "import { createBbHostIntegration } from 'promptobus/bb-host';",
+            "import options from '../consumer-options.mjs';",
+            `export const experimental_providerBridge = createHostReviewerBridge({ ...options${requireStrictPolicy ? ', requireStrictPolicy: true' : ''} });`,
+            'export default createHostEntry(createBbHostIntegration(options), options.resolveOwnerHost, {',
+            '  resolveStrictHost: options.resolveStrictHost ?? options.resolveOwnerHost ?? options.resolveHost,',
+            `  requireStrictPolicy: ${requireStrictPolicy ? 'true' : 'options.requireStrictPolicy === true'},`,
+            '});',
+            '',
+          ].join('\n'),
+        );
+      } else {
+        const entry = readFileSync(path.join(capturedRoot, 'host.mjs'), 'utf8');
+        writeFileSync(
+          path.join(stage, 'source/host.mjs'),
+          entry.replace(before.integration.declaration, "import options from '../consumer-options.mjs';"),
+        );
+      }
       rmSync(path.join(stage, 'consumer-entry.mjs'));
       rmSync(path.join(stage, 'dist'), { recursive: true });
     }
-    if (!unchanged(inspectInputs(root, builderVersion).inputs)) throw new Error('Build inputs changed during capture');
+    if (!unchanged(inspectInputs(root, builderVersion, integrationFile).inputs))
+      throw new Error('Build inputs changed during capture');
     const identity = identityOf(manifest.version, { ...captured, consumerBundleSha256 });
     const encoded = Buffer.from(JSON.stringify(identity)).toString('base64');
     const runtimePackage = path.join(stage, 'source/runtime-package.ts');
@@ -330,7 +356,8 @@ export async function build(root) {
     mkdirSync(path.dirname(generation), { recursive: true });
     renameSync(stage, generation);
     await runBuild(bb, generation);
-    if (!unchanged(inspectInputs(root, builderVersion).inputs)) throw new Error('Build inputs changed during capture');
+    if (!unchanged(inspectInputs(root, builderVersion, integrationFile).inputs))
+      throw new Error('Build inputs changed during capture');
     const artifacts = {};
     const commandEntries = ['command-runner', 'record-command', 'evidence-prepare'].filter((name) =>
       existsSync(path.join(generation, 'source', `${name}.ts`)),

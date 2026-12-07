@@ -1,16 +1,357 @@
-import { realpathSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { existsSync, realpathSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import path from 'node:path';
 import { Readable } from 'node:stream';
-import { openEngine, withTaskLock, ORCHESTRATOR, WORKER, REVIEWER, APPROVER } from 'promptobus';
-import type { ParticipantV1 } from 'promptobus';
-import { engineInput } from './contract.js';
+import {
+  openEngine,
+  withTaskLock,
+  ORCHESTRATOR,
+  WORKER,
+  REVIEWER,
+  APPROVER,
+  STRICT_LAUNCH_POLICY_VERSION,
+} from 'promptobus';
+import type { HostLaunchAttempt, HostLaunchTarget, ParticipantV1, StrictLaunchPolicy } from 'promptobus';
+import { engineInput, launchAdmissionInputSchema, launchAdmissionOutputSchema } from './contract.js';
+import type { CollectionIdentity, LaunchAdmissionInput, LaunchAdmissionOutput } from './contract.js';
+import type { BuildIdentity } from './build-identity.js';
 import { readCurrentControl } from './control.js';
 import { readDeclaredFile } from './launch-context.js';
 import { parseReviewDecision, reviewEvidenceIdentity } from './task-acceptance.js';
 import { validateReviewEvidence } from './review-evidence.js';
 import type { EvidenceArtifact } from './review-evidence.js';
+
+export interface StrictPolicyHost {
+  readonly id?: string;
+  readonly version?: string;
+  readonly strictLaunchPolicy?: StrictLaunchPolicy;
+}
+
+export type StrictHostResolver = (root: string) => StrictPolicyHost | Promise<StrictPolicyHost>;
+
+export function collectionIdentityOf(identity: BuildIdentity | null | undefined): CollectionIdentity | null {
+  if (!identity) return null;
+  return {
+    buildId: identity.buildId,
+    pluginVersion: identity.pluginVersion,
+    inputSha256: identity.inputSha256,
+    sourceRevision: identity.inputs.sourceRevision,
+    consumerIntegrationSha256: identity.inputs.consumerIntegrationSha256,
+    consumerBundleSha256: identity.inputs.consumerBundleSha256,
+  };
+}
+
+export function bbProviderToHarness(providerId: string): 'codex' | 'cursor' | 'opencode' | null {
+  if (providerId === 'codex' || providerId === 'promptobus-codex-reviewer') return 'codex';
+  if (providerId === 'acp-cursor') return 'cursor';
+  if (providerId === 'acp-opencode') return 'opencode';
+  return null;
+}
+
+export async function evaluateStrictHostLaunch(
+  rawInput: unknown,
+  {
+    resolveHost,
+    requireStrictPolicy = false,
+    buildIdentity = null,
+    defaultHostVersion = 'unknown',
+    signal,
+  }: {
+    resolveHost?: StrictHostResolver;
+    requireStrictPolicy?: boolean;
+    buildIdentity?: BuildIdentity | null;
+    defaultHostVersion?: string;
+    signal?: AbortSignal;
+  },
+): Promise<LaunchAdmissionOutput> {
+  signal?.throwIfAborted();
+  const request: LaunchAdmissionInput = launchAdmissionInputSchema.parse(rawInput);
+  const collection = collectionIdentityOf(buildIdentity);
+  const harness = bbProviderToHarness(request.providerId);
+  const makeResponse = (
+    overrides: Partial<LaunchAdmissionOutput> & {
+      mode: 'standalone' | 'strict';
+      status: 'allowed' | 'refused';
+      cwd?: string;
+      host?: LaunchAdmissionOutput['host'];
+    },
+  ): LaunchAdmissionOutput =>
+    launchAdmissionOutputSchema.parse({
+      mode: overrides.mode,
+      status: overrides.status,
+      code: overrides.code ?? null,
+      detail: overrides.detail ?? null,
+      host: overrides.host ?? { id: 'unknown', version: defaultHostVersion, policyVersion: null },
+      collection,
+      binding: {
+        projectId: request.projectId,
+        environmentId: request.environmentId,
+        providerId: request.providerId,
+        harness,
+        threadId: request.threadId,
+        task: request.task,
+        participant: request.participant,
+        role: request.role,
+        cwd: overrides.cwd ?? request.cwd,
+      },
+      selection: overrides.selection ?? null,
+      attemptId: overrides.attemptId ?? null,
+      preparation: overrides.preparation ?? null,
+    });
+
+  if (!path.isAbsolute(request.cwd)) {
+    return makeResponse({
+      mode: requireStrictPolicy ? 'strict' : 'standalone',
+      status: 'refused',
+      code: 'checkout-mismatch',
+      detail: 'Strict Host launch admission requires an absolute checkout path',
+    });
+  }
+  const cwdExists = existsSync(request.cwd);
+  const canonicalCwd = cwdExists ? realpathSync(request.cwd) : request.cwd;
+  if (request.collection !== undefined && !isDeepStrictEqual(request.collection, collection)) {
+    return makeResponse({
+      mode: 'strict',
+      status: 'refused',
+      code: 'policy-conflict',
+      detail: 'Collection server and Host build identities do not match',
+      cwd: canonicalCwd,
+    });
+  }
+  if (!resolveHost) {
+    if (requireStrictPolicy) {
+      return makeResponse({
+        mode: 'strict',
+        status: 'refused',
+        code: 'policy-conflict',
+        detail: 'An explicit strict Host resolver is required for this BB collection build',
+        cwd: canonicalCwd,
+      });
+    }
+    return makeResponse({ mode: 'standalone', status: 'allowed', cwd: canonicalCwd });
+  }
+  const resolved = await resolveHost(canonicalCwd);
+  signal?.throwIfAborted();
+  const hostInfo = {
+    id: typeof resolved?.id === 'string' && resolved.id ? resolved.id : 'custom',
+    version: typeof resolved?.version === 'string' && resolved.version ? resolved.version : defaultHostVersion,
+    policyVersion:
+      typeof resolved?.strictLaunchPolicy?.version === 'number' ? resolved.strictLaunchPolicy.version : null,
+  };
+  const policy = resolved?.strictLaunchPolicy;
+  if (policy === undefined) {
+    if (requireStrictPolicy) {
+      return makeResponse({
+        mode: 'strict',
+        status: 'refused',
+        code: 'policy-conflict',
+        detail: 'Strict Host launch policy is required for this BB collection build',
+        cwd: canonicalCwd,
+        host: hostInfo,
+      });
+    }
+    return makeResponse({ mode: 'standalone', status: 'allowed', cwd: canonicalCwd, host: hostInfo });
+  }
+  if (!policy || typeof policy !== 'object' || policy.version !== STRICT_LAUNCH_POLICY_VERSION) {
+    return makeResponse({
+      mode: 'strict',
+      status: 'refused',
+      code: 'policy-conflict',
+      detail: `Unsupported strictLaunchPolicy version: ${String((policy as { version?: unknown } | null)?.version)} (expected ${STRICT_LAUNCH_POLICY_VERSION})`,
+      cwd: canonicalCwd,
+      host: hostInfo,
+    });
+  }
+  if (request.phase === 'mode') {
+    return makeResponse({ mode: 'strict', status: 'allowed', cwd: canonicalCwd, host: hostInfo });
+  }
+  if (request.phase === 'final' && !cwdExists) {
+    return makeResponse({
+      mode: 'strict',
+      status: 'refused',
+      code: 'checkout-mismatch',
+      detail: `Checkout path does not exist for final launch admission: ${request.cwd}`,
+      cwd: canonicalCwd,
+      host: hostInfo,
+    });
+  }
+  if (!harness) {
+    return makeResponse({
+      mode: 'strict',
+      status: 'refused',
+      code: 'role-unsupported',
+      detail: `Unsupported BB provider for strict launch admission: ${request.providerId}`,
+      cwd: canonicalCwd,
+      host: hostInfo,
+    });
+  }
+  const selection = await policy.resolveHarnesses({ kind: 'participant', cwd: canonicalCwd });
+  signal?.throwIfAborted();
+  if (!selection || typeof selection !== 'object') {
+    return makeResponse({
+      mode: 'strict',
+      status: 'refused',
+      code: 'policy-conflict',
+      detail: 'Invalid host harness selection response',
+      cwd: canonicalCwd,
+      host: hostInfo,
+    });
+  }
+  if (selection.status === 'refused') {
+    return makeResponse({
+      mode: 'strict',
+      status: 'refused',
+      code: selection.code,
+      detail: selection.detail,
+      cwd: canonicalCwd,
+      host: hostInfo,
+    });
+  }
+  if (selection.status !== 'ready' || !Array.isArray(selection.harnesses)) {
+    return makeResponse({
+      mode: 'strict',
+      status: 'refused',
+      code: 'policy-conflict',
+      detail: 'Invalid host harness selection response',
+      cwd: canonicalCwd,
+      host: hostInfo,
+    });
+  }
+  const selectionSummary = {
+    source: selection.source,
+    sourcePath: selection.sourcePath,
+    revision: selection.revision,
+    harnesses: [...selection.harnesses],
+  };
+  if (!selection.harnesses.includes(harness)) {
+    return makeResponse({
+      mode: 'strict',
+      status: 'refused',
+      code: 'harness-disabled',
+      detail: `Harness "${harness}" (provider "${request.providerId}") is not enabled in ${selection.sourcePath} (${selection.source}: ${selection.harnesses.join(', ') || 'none'})`,
+      cwd: canonicalCwd,
+      host: hostInfo,
+      selection: selectionSummary,
+    });
+  }
+  const target: Extract<HostLaunchTarget, { kind: 'participant' }> = {
+    kind: 'participant',
+    cwd: canonicalCwd,
+    harness,
+    role: request.role,
+    task: {
+      id: request.task,
+      purpose: request.contextPurpose ?? 'technical',
+      ...(request.contextDeclaration ? { context: request.contextDeclaration } : {}),
+    },
+    mode: request.mode,
+    participant: request.participant,
+  };
+  const attempt: HostLaunchAttempt = {
+    attemptId: request.attemptId ?? randomUUID(),
+    selectionRevision: selection.revision,
+    requestedCwd: canonicalCwd,
+  };
+  const preflight = await policy.authorizeLaunch({ phase: 'preflight', target, attempt });
+  signal?.throwIfAborted();
+  if (!preflight || preflight.status !== 'allowed') {
+    return makeResponse({
+      mode: 'strict',
+      status: 'refused',
+      code: preflight?.status === 'refused' ? preflight.code : 'policy-conflict',
+      detail: preflight?.status === 'refused' ? preflight.detail : 'Invalid host launch decision',
+      cwd: canonicalCwd,
+      host: hostInfo,
+      selection: selectionSummary,
+      attemptId: attempt.attemptId,
+    });
+  }
+  if (request.phase === 'preflight') {
+    return makeResponse({
+      mode: 'strict',
+      status: 'allowed',
+      cwd: canonicalCwd,
+      host: hostInfo,
+      selection: selectionSummary,
+      attemptId: attempt.attemptId,
+    });
+  }
+  const preparation = await policy.prepareLaunch({ target, attempt });
+  signal?.throwIfAborted();
+  if (!preparation || preparation.status !== 'prepared') {
+    return makeResponse({
+      mode: 'strict',
+      status: 'refused',
+      code: preparation?.status === 'refused' ? preparation.code : 'policy-conflict',
+      detail: preparation?.status === 'refused' ? preparation.detail : 'Invalid host launch preparation',
+      cwd: canonicalCwd,
+      host: hostInfo,
+      selection: selectionSummary,
+      attemptId: attempt.attemptId,
+    });
+  }
+  if (preparation.attemptId !== attempt.attemptId || preparation.selectionRevision !== attempt.selectionRevision) {
+    return makeResponse({
+      mode: 'strict',
+      status: 'refused',
+      code: 'selection-changed',
+      detail: 'Preparation receipt does not match launch attempt',
+      cwd: canonicalCwd,
+      host: hostInfo,
+      selection: selectionSummary,
+      attemptId: attempt.attemptId,
+    });
+  }
+  if (
+    !path.isAbsolute(preparation.checkout) ||
+    !existsSync(preparation.checkout) ||
+    realpathSync(preparation.checkout) !== canonicalCwd
+  ) {
+    return makeResponse({
+      mode: 'strict',
+      status: 'refused',
+      code: 'checkout-mismatch',
+      detail: `Prepared checkout mismatch: expected ${canonicalCwd}, got ${preparation.checkout}`,
+      cwd: canonicalCwd,
+      host: hostInfo,
+      selection: selectionSummary,
+      attemptId: attempt.attemptId,
+    });
+  }
+  const finalDecision = await policy.authorizeLaunch({
+    phase: 'final',
+    target: { ...target, cwd: preparation.checkout },
+    attempt,
+    preparation,
+  });
+  signal?.throwIfAborted();
+  if (!finalDecision || finalDecision.status !== 'allowed') {
+    return makeResponse({
+      mode: 'strict',
+      status: 'refused',
+      code: finalDecision?.status === 'refused' ? finalDecision.code : 'policy-conflict',
+      detail: finalDecision?.status === 'refused' ? finalDecision.detail : 'Invalid host launch decision',
+      cwd: canonicalCwd,
+      host: hostInfo,
+      selection: selectionSummary,
+      attemptId: attempt.attemptId,
+    });
+  }
+  return makeResponse({
+    mode: 'strict',
+    status: 'allowed',
+    cwd: preparation.checkout,
+    host: hostInfo,
+    selection: selectionSummary,
+    attemptId: attempt.attemptId,
+    preparation: {
+      checkout: preparation.checkout,
+      contextRevision: preparation.contextRevision,
+      receiptId: preparation.receiptId,
+    },
+  });
+}
 
 export async function engineOperation(input: unknown) {
   const request = engineInput.parse(input);

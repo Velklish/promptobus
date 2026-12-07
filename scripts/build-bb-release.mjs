@@ -24,8 +24,32 @@ function portableSourceMaps(directory) {
   }
 }
 const args = process.argv.slice(2);
-if (args.length !== 2 || args[0] !== '--directory') throw new Error('Use --directory <new release directory>');
-const destination = path.resolve(args[1]);
+let directoryArg = null;
+let integrationArg = null;
+let requireStrictHost = false;
+for (let i = 0; i < args.length; i++) {
+  const arg = args[i];
+  if (arg === '--directory' && args[i + 1]) {
+    directoryArg = args[++i];
+  } else if (arg === '--integration' && args[i + 1]) {
+    integrationArg = args[++i];
+  } else if (arg === '--require-strict-host') {
+    requireStrictHost = true;
+  } else {
+    throw new Error('Use --directory <new release directory> [--integration <source module> [--require-strict-host]]');
+  }
+}
+if (!directoryArg) {
+  throw new Error('Use --directory <new release directory> [--integration <source module> [--require-strict-host]]');
+}
+if (requireStrictHost && !integrationArg) {
+  throw new Error('--require-strict-host requires --integration <source module>');
+}
+const destination = path.resolve(directoryArg);
+const integrationFile = integrationArg ? path.resolve(integrationArg) : null;
+if (integrationFile && !existsSync(integrationFile)) {
+  throw new Error(`Host integration module does not exist: ${integrationFile}`);
+}
 if (existsSync(destination)) throw new Error('Release directory must not already exist');
 const state = spawnSync('git', ['status', '--porcelain', '--untracked-files=normal'], { cwd: root, encoding: 'utf8' });
 if (state.status !== 0 || state.stdout.trim()) throw new Error('BB release requires a clean committed source checkout');
@@ -37,7 +61,7 @@ const adapterManifest = readJson(path.join(adapter, 'package.json')),
   panelManifest = readJson(path.join(panel, 'package.json'));
 if (adapterManifest.version !== panelManifest.version)
   throw new Error('Both BB plugins must use the same release version');
-const receipt = await build(adapter),
+const receipt = await build(adapter, { integrationFile, requireStrictPolicy: requireStrictHost }),
   generation = path.join(adapter, receipt.installationDirectory);
 const revision = receipt.identity.inputs.sourceRevision;
 if (!revision || revision !== initialRevision.stdout.trim()) throw new Error('source changed during BB release');
@@ -121,6 +145,8 @@ if (
 json(path.join(destination, 'release.json'), {
   format: 1,
   version: adapterManifest.version,
+  hostMode: integrationFile ? 'host-resolved' : 'standalone',
+  requireStrictPolicy: requireStrictHost,
   sourceRevision: receipt.identity.inputs.sourceRevision,
   adapterIdentity: receipt.identity,
   files,
@@ -129,6 +155,8 @@ console.log(
   JSON.stringify({
     directory: destination,
     version: adapterManifest.version,
+    hostMode: integrationFile ? 'host-resolved' : 'standalone',
+    requireStrictPolicy: requireStrictHost,
     sourceRevision: receipt.identity.inputs.sourceRevision,
     files: files.length,
   }),

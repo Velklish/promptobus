@@ -194,6 +194,7 @@ export const bindingSchema = z
       })
       .strict()
       .optional(),
+    hostPolicyMode: z.enum(['standalone', 'strict']).optional(),
     predecessors: z
       .object({ worker: z.string().regex(PARTICIPANT_ID_RE), reviewer: z.string().regex(PARTICIPANT_ID_RE) })
       .strict()
@@ -238,6 +239,8 @@ export const launchSchema = z
     status: z.enum(['prepared', 'requested', 'recorded', 'ready', 'unknown']),
   })
   .strict();
+export const runtimeLivenessSchema = z.enum(['live', 'released', 'unknown']);
+export type RuntimeLiveness = z.infer<typeof runtimeLivenessSchema>;
 export const deliverySchema = z
   .object({
     paused: z.boolean().default(true),
@@ -249,6 +252,13 @@ export const deliverySchema = z
     lastCompleted: z.number().int().nonnegative().default(0),
     obligation: z.string().nullable().default(null),
     continuations: z.number().int().nonnegative().default(0),
+    runtimeLiveness: runtimeLivenessSchema.default('unknown'),
+    runtimeLivenessSeq: z.number().int().nonnegative().default(0),
+    runtimeLivenessReason: z.string().default(''),
+    admittedLaunchEpoch: z.number().int().nonnegative().nullable().default(null),
+    admittedLaunchCursor: z.number().int().nonnegative().nullable().default(null),
+    admittedLaunchPending: z.boolean().default(false),
+    admittedLaunchMarker: z.string().nullable().default(null),
     retired: z
       .array(
         z

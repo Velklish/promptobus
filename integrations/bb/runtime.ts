@@ -9,8 +9,10 @@ import { BB_REVIEWER_HOST_TOOLS, BB_REVIEWER_TOOLS } from 'promptobus/bb-reviewe
 import { renderBbHostContext } from 'promptobus/bb-host';
 import { normalizeContextDeclaration } from 'promptobus/participant-context';
 import { ORCHESTRATOR, REVIEWER, APPROVER } from 'promptobus';
-import { engineInput, hostContract } from './contract.js';
+import { engineInput, hostContract, launchAdmissionOutputSchema } from './contract.js';
+import type { LaunchAdmissionInput } from './contract.js';
 import { BUILD_IDENTITY } from './build-identity.js';
+import { collectionIdentityOf } from './engine-host.js';
 import { inspectInstallation } from './installation.js';
 import { bindingStore } from './bindings.js';
 import {
@@ -29,7 +31,7 @@ import {
 } from './protocol.js';
 import type { Binding } from './protocol.js';
 import { captureBbWorkspace, observeBbParticipant, recordBbWorkspace, stopBbParticipant } from './lifecycle.js';
-import { registerDelivery, LAUNCH_HEADER } from './delivery.js';
+import { registerDelivery, effectiveRuntimeLiveness, LAUNCH_HEADER } from './delivery.js';
 import { REVIEWER_PROVIDER, selectBbExecution, SUPPORTED_PROVIDERS } from './routing.js';
 import { launchContextSchema, underRoots, validateLaunchContext } from './launch-context.js';
 import { controlOutcomeSchema, controlPublicationSchema } from './control-schema.js';
@@ -229,7 +231,73 @@ export function registerRuntime(bb: BbPluginApi) {
     if (environment.hostId !== b.hostId || environment.path !== b.environmentPath || b.hostId !== local)
       throw new Error('BB environment binding mismatch');
   };
-  const recovery = registerDelivery(bb, store, onHost);
+  const strictLaunchAdmission = async (
+    b: Binding,
+    input: {
+      phase: LaunchAdmissionInput['phase'];
+      entryPoint: LaunchAdmissionInput['entryPoint'];
+      mode: LaunchAdmissionInput['mode'];
+      cwd?: string;
+      attemptId?: string;
+      signal?: AbortSignal;
+    },
+  ) => {
+    const collection = collectionIdentityOf(BUILD_IDENTITY);
+    const cwd = input.cwd ?? b.environmentPath;
+    const response = launchAdmissionOutputSchema.parse(
+      await host.call(
+        'launchAdmission',
+        {
+          phase: input.phase,
+          entryPoint: input.entryPoint,
+          mode: input.mode,
+          cwd,
+          projectId: b.projectId,
+          environmentId: b.environmentId,
+          providerId: b.providerId,
+          threadId: b.threadId,
+          task: b.task,
+          participant: b.participant,
+          role: b.role,
+          ...(b.contextPurpose ? { contextPurpose: b.contextPurpose } : {}),
+          ...(b.contextDeclaration ? { contextDeclaration: b.contextDeclaration } : {}),
+          ...(input.attemptId ? { attemptId: input.attemptId } : {}),
+          collection,
+        },
+        { hostId: b.hostId, signal: input.signal },
+      ),
+    );
+    if (
+      response.binding.projectId !== b.projectId ||
+      response.binding.environmentId !== b.environmentId ||
+      response.binding.providerId !== b.providerId ||
+      response.binding.threadId !== b.threadId ||
+      response.binding.task !== b.task ||
+      response.binding.participant !== b.participant ||
+      response.binding.role !== b.role ||
+      !isDeepStrictEqual(response.collection, collection)
+    ) {
+      throw new Error('Strict Host launch admission binding or collection identity mismatch');
+    }
+    if (response.status !== 'allowed') {
+      throw new Error(
+        `Launch refused (${response.code ?? 'policy-conflict'}): ${response.detail ?? 'Strict Host launch policy refused launch'}`,
+      );
+    }
+    return response;
+  };
+  const recovery = registerDelivery(bb, store, onHost, {
+    hostPolicyMode: async (b, signal) =>
+      (
+        await strictLaunchAdmission(b, {
+          phase: 'mode',
+          entryPoint: 'delivery',
+          mode: 'resume',
+          cwd: b.environmentPath,
+          signal,
+        })
+      ).mode,
+  });
   const participantTransitions = new Map<string, Promise<unknown>>();
   const withParticipantTransition = async <T>(parentId: string, operation: () => Promise<T>) => {
     const previous = participantTransitions.get(parentId);
@@ -288,7 +356,7 @@ export function registerRuntime(bb: BbPluginApi) {
       observation.thread.queuedMessageCount === 0;
     return { confirmed, observation, childNotifications: { complete: notifications.status === 'fulfilled', error } };
   };
-  const resumeDelivery = async (b: Binding, wake: boolean, epoch: number) => {
+  const resumeDelivery = async (b: Binding, wake: boolean, epoch: number, admittedLaunch = false) => {
     const resumed = await recovery.resume(b, false, epoch);
     try {
       await syncChildNotifications(b);
@@ -303,7 +371,14 @@ export function registerRuntime(bb: BbPluginApi) {
     }
     if (store.delivery(b.threadId!).paused || store.delivery(b.threadId!).epoch !== resumed.epoch)
       throw new Error('A newer Stop wins over child notification restore');
-    if (wake) await recovery.run(b.threadId!);
+    if (admittedLaunch) recovery.recordAdmittedLaunch(b, resumed.epoch);
+    if (wake) {
+      try {
+        await recovery.run(b.threadId!);
+      } finally {
+        if (admittedLaunch) recovery.clearAdmittedLaunch(b, resumed.epoch);
+      }
+    }
     return store.delivery(b.threadId!);
   };
   const sendPhaseAssignment = async (b: Binding, signal?: AbortSignal) => {
@@ -518,6 +593,34 @@ export function registerRuntime(bb: BbPluginApi) {
           signal.throwIfAborted();
           await admit(b, signal);
           signal.throwIfAborted();
+          const policy = await strictLaunchAdmission(b, {
+            phase: 'mode',
+            entryPoint: 'delivery',
+            mode: 'resume',
+            cwd: b.environmentPath,
+            signal,
+          });
+          signal.throwIfAborted();
+          if (policy.mode === 'strict') {
+            const currentDelivery = store.delivery(b.threadId!);
+            const isAdmittedLaunch =
+              context.input.text.includes(LAUNCH_HEADER) ||
+              (currentDelivery.admittedLaunchPending && currentDelivery.admittedLaunchEpoch === epoch) ||
+              (currentDelivery.admittedLaunchMarker !== null &&
+                context.input.text.includes(currentDelivery.admittedLaunchMarker));
+            if (!isAdmittedLaunch) {
+              const observed = await observeBbParticipant(bb, b, signal);
+              signal.throwIfAborted();
+              const liveness = effectiveRuntimeLiveness(observed, store.delivery(b.threadId!));
+              if (liveness !== 'live') {
+                throw new Error(
+                  liveness === 'released'
+                    ? 'Current control blocked: BB runtime was released outside participant resume; strict launch admission is required'
+                    : 'Current control blocked: BB runtime liveness is unknown; strict launch admission is required',
+                );
+              }
+            }
+          }
         })(),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
@@ -596,6 +699,7 @@ export function registerRuntime(bb: BbPluginApi) {
     baseBranch?: string,
     environmentPath?: string,
     displayOverrides: Partial<NonNullable<Binding['display']>> = {},
+    entryPoint: 'task-create' | 'participant-add' = 'participant-add',
   ) => {
     let recorded = false;
     const provision = Boolean(baseBranch || environmentPath);
@@ -612,6 +716,14 @@ export function registerRuntime(bb: BbPluginApi) {
       ...(environmentPath ? { environmentPath } : {}),
       status: 'requested' as const,
     };
+    const preSpawnCwd = provision ? (environmentPath ?? b.root) : b.environmentPath;
+    await strictLaunchAdmission(b, {
+      phase: provision ? 'preflight' : 'final',
+      entryPoint,
+      mode: 'new',
+      cwd: preSpawnCwd,
+      attemptId: intent.attemptId,
+    });
     store.launch(b, intent);
     const delivery = () =>
       createBbInstructionDelivery(b.role, {
@@ -790,8 +902,21 @@ export function registerRuntime(bb: BbPluginApi) {
           syncChildNotifications(store.thread(b.parentThreadId!)!),
         );
       if (prepare) {
-        b.phaseAssignment = initialPrompt();
-        await sendPhaseAssignment(b);
+        await strictLaunchAdmission(b, {
+          phase: 'final',
+          entryPoint,
+          mode: 'new',
+          cwd: b.environmentPath,
+          attemptId: intent.attemptId,
+        });
+        const sendEpoch = store.delivery(b.threadId!).epoch;
+        recovery.recordAdmittedLaunch(b, sendEpoch);
+        try {
+          b.phaseAssignment = initialPrompt();
+          await sendPhaseAssignment(b);
+        } finally {
+          recovery.clearAdmittedLaunch(b, sendEpoch);
+        }
       }
       await bb.experimental_hooks.recheck('message.dispatch');
       store.launch(b, { ...intent, status: 'ready' });
@@ -1157,6 +1282,14 @@ export function registerRuntime(bb: BbPluginApi) {
               context.signal,
             );
             b.providerId = b.execution.providerId;
+            const hostPreflight = await strictLaunchAdmission(b, {
+              phase: 'preflight',
+              entryPoint: 'task-create',
+              mode: 'new',
+              cwd: b.environmentPath,
+              signal: context.signal,
+            });
+            b.hostPolicyMode = hostPreflight.mode;
             await prepareContext(b, context.signal);
             b.launchContext = validateLaunchContext(
               b,
@@ -1199,7 +1332,10 @@ export function registerRuntime(bb: BbPluginApi) {
               )) as { root: string };
               b.root = result.root;
               store.save(b);
-              return { exitCode: 0, stdout: JSON.stringify(await spawn(b, options.assignment)) };
+              return {
+                exitCode: 0,
+                stdout: JSON.stringify(await spawn(b, options.assignment, undefined, undefined, {}, 'task-create')),
+              };
             } catch (error) {
               b.phase = 'orphan';
               store.save(b);
@@ -1335,6 +1471,14 @@ export function registerRuntime(bb: BbPluginApi) {
               context.signal,
             );
             b.providerId = b.execution.providerId;
+            const hostPreflight = await strictLaunchAdmission(b, {
+              phase: 'preflight',
+              entryPoint: 'participant-add',
+              mode: 'new',
+              cwd: provision ? (environmentPath ? path.normalize(environmentPath) : owner.root) : b.environmentPath,
+              signal: context.signal,
+            });
+            b.hostPolicyMode = hostPreflight.mode;
             if (!provision) await prepareContext(b, context.signal);
             b.launchContext = boundedJson(options['launch-context'], 'launch context') as Binding['launchContext'];
             if (!provision) await admit(b, context.signal);
@@ -1513,6 +1657,7 @@ export function registerRuntime(bb: BbPluginApi) {
           async run({ options }) {
             const b = boundParticipant(options.task, options.participant);
             recovery.pause(b, 'Operator Stop; explicit resume is required');
+            recovery.markReleased(b, 'Operator Stop; explicit resume is required');
             const stopping = stopBbParticipant(bb, b);
             void stopping.catch(() => {});
             return withParticipantTransition(b.threadId!, async () => {
@@ -1570,6 +1715,13 @@ export function registerRuntime(bb: BbPluginApi) {
                   throw new Error('A terminal grant requires a fresh token and bounded phase; old token cannot resume');
                 }
                 await currentControl(next, context.signal, b.launchContext.grant);
+                await strictLaunchAdmission(next, {
+                  phase: 'final',
+                  entryPoint: 'participant-resume',
+                  mode: 'resume',
+                  cwd: next.environmentPath,
+                  signal: context.signal,
+                });
                 if (b.role === REVIEWER) await checkEvidence(next, store.task(b.task)!, context.signal);
                 if (store.delivery(b.threadId!).epoch !== startEpoch)
                   throw new Error('A newer Stop wins over phase transfer');
@@ -1597,10 +1749,15 @@ export function registerRuntime(bb: BbPluginApi) {
                 next.phaseAssignment = prompt;
                 next.phaseAssignmentPending = true;
                 store.save(next);
-                await resumeDelivery(next, false, transferEpoch);
+                const resumed = await resumeDelivery(next, false, transferEpoch, true);
                 if (store.delivery(b.threadId!).paused)
                   throw new Error('Fresh phase remains paused; no assignment sent');
-                const sent = await sendPhaseAssignment(next, context.signal);
+                let sent;
+                try {
+                  sent = await sendPhaseAssignment(next, context.signal);
+                } finally {
+                  recovery.clearAdmittedLaunch(next, resumed.epoch);
+                }
                 store.launch(next, { ...intent, assignment: options.assignment });
                 return {
                   exitCode: 0,
@@ -1614,16 +1771,28 @@ export function registerRuntime(bb: BbPluginApi) {
               if (options.assignment !== undefined || options['evidence-manifest'] !== undefined)
                 throw new Error('Fresh assignment/evidence requires --launch-context');
               await admit(b, context.signal);
+              await strictLaunchAdmission(b, {
+                phase: 'final',
+                entryPoint: 'participant-resume',
+                mode: 'resume',
+                cwd: b.environmentPath,
+                signal: context.signal,
+              });
               if (b.phaseAssignmentPending) {
                 if (!b.phaseAssignment) throw new Error('Pending initial assignment has no complete context');
                 if (b.phaseAssignmentDelivery?.state === 'queued')
                   throw new Error('Complete initial assignment is still queued; cancel or wait before retry');
                 if (b.role === REVIEWER) await checkEvidence(b, store.task(b.task)!, context.signal);
-                await resumeDelivery(b, false, startEpoch);
-                const sent = await sendPhaseAssignment(b, context.signal);
+                const resumed = await resumeDelivery(b, false, startEpoch, true);
+                let sent;
+                try {
+                  sent = await sendPhaseAssignment(b, context.signal);
+                } finally {
+                  recovery.clearAdmittedLaunch(b, resumed.epoch);
+                }
                 return { exitCode: 0, stdout: JSON.stringify({ ...store.delivery(b.threadId!), sent }) };
               }
-              return { exitCode: 0, stdout: JSON.stringify(await resumeDelivery(b, true, startEpoch)) };
+              return { exitCode: 0, stdout: JSON.stringify(await resumeDelivery(b, true, startEpoch, true)) };
             });
           },
         }),

@@ -31,11 +31,14 @@ writeFileSync(
   path.join(destination, 'host.mjs'),
   [
     '// Generated entry. Change the consumer source integration and regenerate.',
-    "import { createHostEntry } from './host-integration.js';",
+    "import { createHostEntry, createHostReviewerBridge } from './host-integration.js';",
     "import { createBbHostIntegration } from 'promptobus/bb-host';",
     `import options from ${JSON.stringify(relativeIntegration.startsWith('.') ? relativeIntegration : './' + relativeIntegration)};`,
-    "export { experimental_providerBridge } from './reviewer-bridge.js';",
-    'export default createHostEntry(createBbHostIntegration(options), options.resolveOwnerHost);',
+    'export const experimental_providerBridge = createHostReviewerBridge(options);',
+    'export default createHostEntry(createBbHostIntegration(options), options.resolveOwnerHost, {',
+    '  resolveStrictHost: options.resolveStrictHost ?? options.resolveOwnerHost ?? options.resolveHost,',
+    '  requireStrictPolicy: options.requireStrictPolicy === true,',
+    '});',
     '',
   ].join('\n'),
 );
