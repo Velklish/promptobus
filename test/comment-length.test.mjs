@@ -79,7 +79,7 @@ test('the pending list only ever shrinks', () => {
   // in the fixture passes every other check here, and raising one is an edit review can see.
   assert.ok(PENDING.size <= 9, `the pending list names ${PENDING.size} files, and the ceiling is 9`);
   const ids = [...PENDING.values()].flat().length;
-  assert.ok(ids <= 157, `the pending list owes ${ids} runs, and the ceiling is 157`);
+  assert.ok(ids <= 156, `the pending list owes ${ids} runs, and the ceiling is 156`);
 });
 
 /** The walk, with a count of what it actually read and judged beside its three verdict lists. */
