@@ -59,16 +59,18 @@ Drivers that connect over the shared managed HTTP MCP transport declare
 `managedHeadersHelper`, `managedTelemetryFields`, `standaloneRoot`, and
 `managedStartHook`.
 
-Optional `Driver` hooks customize transport and native proof for these drivers:
+Drivers with `capabilities.managedHttp = true` must provide `replaceMcpServers` on
+`ManagedHttpCapableDriver` plus `verifyManagedNativeAdmission(context)`,
+`isFreshManagedNativeAdmission(context)`, `verifyManagedAdmissionUnderLock(context)`,
+and `proveManagedHookStart(context)` to verify and publish owned native admission state.
 
-- `managedHttpServer({ url, tokenVariable })` renders the harness-specific HTTP
-  MCP server entry.
+Optional `Driver` hooks customize transport and additional call checks:
+
+- `managedHttpServer({ url, tokenVariable, credentialFile, serviceHome, host })` renders
+  the harness-specific HTTP MCP server entry.
 - `verifyManagedToolCall(nativeId, params)` checks bound native identity on
   incoming `tools/call` metadata and returns a refusal string or `null`.
-- `stageManagedLaunchProvenance(context)` stages store provenance before launch;
-  `verifyManagedNativeAdmission(context)`, `isFreshManagedNativeAdmission(context)`,
-  `verifyManagedAdmissionUnderLock(context)`, and `proveManagedHookStart(context)`
-  verify and publish owned native admission state.
+- `stageManagedLaunchProvenance(context)` stages store provenance before launch.
 
 ## BB provider selection
 

@@ -615,6 +615,38 @@ test('strict Host distinguishes idle proven live, idle external release, and unk
   const worker2Thread = s.threads.get(worker2ThreadId);
   worker2Thread.status = 'idle';
   worker2Thread.runtime = { displayStatus: 'idle' };
+
+  // Non-prepare worker with lastCompleted === 0 must reject LAUNCH_HEADER replays when liveness is unknown or released.
+  const worker2Binding = s.store.thread(worker2ThreadId);
+  const worker2Intent = s.store.launchIntent(worker2Binding);
+  const worker2ReplayUnknown = await hook(
+    makeMessageDispatchHookContext({
+      thread: worker2Thread,
+      originPluginId: 'promptobus',
+      input: {
+        blocks: [{ type: 'text', text: `Promptobus launch: ${worker2Intent.attemptId}\nreplay` }],
+        text: `Promptobus launch: ${worker2Intent.attemptId}\nreplay`,
+      },
+    }),
+  );
+  assert.equal(worker2ReplayUnknown.action, 'reject');
+  assert.match(worker2ReplayUnknown.message, /liveness is unknown/i);
+
+  worker2Thread.runtime = { displayStatus: 'idle', live: false, state: 'released' };
+  const worker2ReplayReleased = await hook(
+    makeMessageDispatchHookContext({
+      thread: worker2Thread,
+      originPluginId: 'promptobus',
+      input: {
+        blocks: [{ type: 'text', text: `Promptobus launch: ${worker2Intent.attemptId}\nreplay` }],
+        text: `Promptobus launch: ${worker2Intent.attemptId}\nreplay`,
+      },
+    }),
+  );
+  assert.equal(worker2ReplayReleased.action, 'reject');
+  assert.match(worker2ReplayReleased.message, /released outside participant resume/i);
+
+  worker2Thread.runtime = { displayStatus: 'idle' };
   const sendsBeforeUnknown = s.sends.length;
   await s.sendCanonicalMail('worker-2', 'Must wait while liveness is unknown.');
   const unknownRun = await s.runCli(['recovery', 'run']);

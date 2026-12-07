@@ -5,7 +5,7 @@ import type { PromptobusHost } from '../dist/index.js';
 import { shellQuote } from '../dist/fs/shell.js';
 import { runAsync } from './exec.js';
 import { createRootAdmission, readRootAdmissionState } from './root-admission.js';
-import { actorIdentityVariables } from './drivers.js';
+import { actorIdentityVariables, managedRecordVariables } from './drivers.js';
 import { observeCodexAppServer, readCodexRootTranscript } from './root-native.js';
 import { createOwnerEnvironment, readOwnerEnvironment } from './service-launch.js';
 import { writeRootExecPlan } from './launch-exec.js';
@@ -124,13 +124,7 @@ export async function approveCodexRootProfile(
   if (!path.isAbsolute(input.nativeStore)) throw new Error('Root profile requires an absolute native account store');
   if (
     (env.PROMPTOBUS_ROLE && env.PROMPTOBUS_ROLE !== 'orchestrator') ||
-    [
-      'PROMPTOBUS_CLAUDE_SESSION',
-      'PROMPTOBUS_CURSOR_SESSION',
-      'PROMPTOBUS_CODEX_SESSION',
-      'PROMPTOBUS_OPENCODE_SESSION',
-      'PROMPTOBUS_CLIENT_FILE',
-    ].some((name) => env[name])
+    [...managedRecordVariables(), 'PROMPTOBUS_CLIENT_FILE'].some((name) => env[name])
   )
     throw new Error('A managed participant cannot approve a root profile');
   const candidates = [
@@ -302,13 +296,7 @@ export async function codexRootExecPlan(
   }
   if (
     (env.PROMPTOBUS_ROLE && env.PROMPTOBUS_ROLE !== 'orchestrator') ||
-    [
-      'PROMPTOBUS_CLAUDE_SESSION',
-      'PROMPTOBUS_CURSOR_SESSION',
-      'PROMPTOBUS_CODEX_SESSION',
-      'PROMPTOBUS_OPENCODE_SESSION',
-      'PROMPTOBUS_CLIENT_FILE',
-    ].some((name) => env[name])
+    [...managedRecordVariables(), 'PROMPTOBUS_CLIENT_FILE'].some((name) => env[name])
   )
     throw new Error('A managed participant cannot run an ordinary root preflight');
   const profile = readProfile(host, id, env),

@@ -42,8 +42,8 @@ function conflict(message: string): never {
 export function registeredCheckout(metadata: string, common: string, dotGit: string): boolean {
   if (path.dirname(metadata) !== path.join(common, 'worktrees')) return false;
   const backlinkFile = path.join(metadata, 'gitdir');
-  if (!lstatSync(backlinkFile, { throwIfNoEntry: false })?.isFile()) return false;
   try {
+    if (!lstatSync(backlinkFile, { throwIfNoEntry: false })?.isFile()) return false;
     const backlink = readFileSync(backlinkFile, 'utf8').replace(/\r?\n$/, '');
     return realpathSync(path.resolve(metadata, backlink)) === dotGit;
   } catch {

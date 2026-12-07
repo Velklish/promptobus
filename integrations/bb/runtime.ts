@@ -605,14 +605,8 @@ export function registerRuntime(bb: BbPluginApi) {
             const currentDelivery = store.delivery(b.threadId!);
             const isAdmittedPendingPhase =
               b.phaseAssignmentPending === true && !!b.phaseAssignment && context.input.text === b.phaseAssignment;
-            const isAdmittedInitialLaunch =
-              !b.phaseAssignment &&
-              currentDelivery.lastCompleted === 0 &&
-              currentDelivery.runtimeLiveness === 'unknown' &&
-              context.input.text.includes(LAUNCH_HEADER);
             const isAdmittedLaunch =
               isAdmittedPendingPhase ||
-              isAdmittedInitialLaunch ||
               (currentDelivery.admittedLaunchPending && currentDelivery.admittedLaunchEpoch === epoch) ||
               (currentDelivery.admittedLaunchMarker !== null &&
                 context.input.text.includes(currentDelivery.admittedLaunchMarker));
@@ -925,8 +919,16 @@ export function registerRuntime(bb: BbPluginApi) {
         } finally {
           recovery.clearAdmittedLaunch(b, sendEpoch);
         }
+        await bb.experimental_hooks.recheck('message.dispatch');
+      } else {
+        const sendEpoch = store.delivery(b.threadId!).epoch;
+        recovery.recordAdmittedLaunch(b, sendEpoch);
+        try {
+          await bb.experimental_hooks.recheck('message.dispatch');
+        } finally {
+          recovery.clearAdmittedLaunch(b, sendEpoch);
+        }
       }
-      await bb.experimental_hooks.recheck('message.dispatch');
       store.launch(b, { ...intent, status: 'ready' });
       return {
         task: b.task,
