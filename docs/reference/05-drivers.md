@@ -60,17 +60,19 @@ Drivers that connect over the shared managed HTTP MCP transport declare
 `managedStartHook`.
 
 Drivers with `capabilities.managedHttp = true` must provide `replaceMcpServers` on
-`ManagedHttpCapableDriver` plus `verifyManagedNativeAdmission(context)`,
-`isFreshManagedNativeAdmission(context)`, `verifyManagedAdmissionUnderLock(context)`,
-and `proveManagedHookStart(context)` to verify and publish owned native admission state.
+`ManagedHttpCapableDriver` plus `verifyManagedNativeAdmission(context)` and
+`isFreshManagedNativeAdmission(context)` to verify and publish owned native
+admission state.
 
-Optional `Driver` hooks customize transport and additional call checks:
+Optional `Driver` hooks customize transport, locking, and additional call checks:
 
 - `managedHttpServer({ url, tokenVariable, credentialFile, serviceHome, host })` renders
   the harness-specific HTTP MCP server entry.
 - `verifyManagedToolCall(nativeId, params)` checks bound native identity on
   incoming `tools/call` metadata and returns a refusal string or `null`.
-- `stageManagedLaunchProvenance(context)` stages store provenance before launch.
+- `stageManagedLaunchProvenance(context)` stages store provenance before launch;
+  `verifyManagedAdmissionUnderLock(context)` and `proveManagedHookStart(context)`
+  provide driver-specific lock verification and hook-start proof.
 
 ## BB provider selection
 
@@ -80,12 +82,12 @@ The optional BB facade selects an explicit SDK provider and model. It records
 reasoning, selection source and observation scope/time in participant metadata.
 It does not introduce a native `bb` harness or share a quota bucket across providers.
 
-| BB provider | Admitted roles | Model/effort source | Account windows |
-| --- | --- | --- | --- |
-| `codex` | orchestrator, worker, approver, teamlead, reporter | Actual scoped SDK catalog; explicit supported effort or its catalog default | Selected provider's SDK usage on its host; unknown if unavailable |
-| `promptobus-codex-reviewer` | reviewer | Actual SDK catalog through the constrained Codex bridge | Unknown: this provider exposes no usage API |
-| `acp-cursor` | worker, approver | Actual scoped SDK catalog; supported reasoning level separate from the BB model id | Selected provider's SDK usage on its host; unknown if unavailable |
-| `acp-opencode` | worker | Actual scoped SDK catalog; explicit supported effort or its catalog default | Selected provider's SDK usage on its host; unknown if unavailable |
+| BB provider                 | Admitted roles                                     | Model/effort source                                                                | Account windows                                                   |
+| --------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `codex`                     | orchestrator, worker, approver, teamlead, reporter | Actual scoped SDK catalog; explicit supported effort or its catalog default        | Selected provider's SDK usage on its host; unknown if unavailable |
+| `promptobus-codex-reviewer` | reviewer                                           | Actual SDK catalog through the constrained Codex bridge                            | Unknown: this provider exposes no usage API                       |
+| `acp-cursor`                | worker, approver                                   | Actual scoped SDK catalog; supported reasoning level separate from the BB model id | Selected provider's SDK usage on its host; unknown if unavailable |
+| `acp-opencode`              | worker                                             | Actual scoped SDK catalog; explicit supported effort or its catalog default        | Selected provider's SDK usage on its host; unknown if unavailable |
 
 In stock BB, reporter status is the bound task’s recorded status, not live session state.
 Questions are answered in the BB conversation using task, mailbox and artifact reads.
@@ -746,15 +748,15 @@ Source: `lib/cursor-persist.ts`, `injectText`.
 Each step of the protocol pays for a
 live miss:
 
-  1. **the input field is cleared**, otherwise leftover from a previous failure
-     rides out with the new text;
-  2. **text rides in a tmux buffer**, not `send-keys -l`: a multiline message via
-     bracketed paste lands in the transcript as ONE message, and line-by-line input
-     would send it as several;
-  3. **a pause stands between paste and `Enter`** — without it Enter is lost, the
-     text stays in the field and glues onto the next message;
-  4. **paste and send are checked against `capture-pane`**: empty in the field
-     means it went.
+1. **the input field is cleared**, otherwise leftover from a previous failure
+   rides out with the new text;
+2. **text rides in a tmux buffer**, not `send-keys -l`: a multiline message via
+   bracketed paste lands in the transcript as ONE message, and line-by-line input
+   would send it as several;
+3. **a pause stands between paste and `Enter`** — without it Enter is lost, the
+   text stays in the field and glues onto the next message;
+4. **paste and send are checked against `capture-pane`**: empty in the field
+   means it went.
 
 If `capture-pane` fails before the paste, delivery stops without sending the new
 message. If it fails after `Enter`, delivery is unconfirmed: the message may have
@@ -1074,7 +1076,6 @@ and [hook input](https://code.claude.com/docs/en/hooks), and Cursor
 [configuration](https://cursor.com/docs/cli/reference/configuration) and
 [nullable transcript input](https://cursor.com/docs/hooks).
 
-
 A shared HTTP bearer identifies a client grant, while one Codex app-server may
 host several native threads. A native grant binds to one exact actual thread ID
 through trusted private owner control. `tools/call` metadata verifies this binding;
@@ -1335,8 +1336,8 @@ The workspace MCP set is written into the `[mcp_servers]` tables of the particip
 `config.toml`, and Codex has two transports whose fields do not overlap:
 `streamable_http` knows `url`, `http_headers`, `bearer_token_env_var` and `env_http_headers`; `stdio` knows
 `command`, `args`, `env` and `cwd`. A foreign field is not ignored — it kills the config
-load entirely and the participant does not lift at all, with the reply *"failed to load
-configuration: args is not supported for streamable_http in `mcp_servers.<name>`"*.
+load entirely and the participant does not lift at all, with the reply _"failed to load
+configuration: args is not supported for streamable_http in `mcp_servers.<name>`"_.
 Measured on codex-cli 0.146.0 with `thread/start` into an isolated `CODEX_HOME`: `{args,
 env}` on top of a url-server produced exactly that refusal, `{url, http_headers}` lifted the
 thread. An unknown transport — Claude Code's `sse` has no Codex counterpart — is not emitted
@@ -2227,7 +2228,6 @@ measured.
 
 Source: `lib/driver-claude.ts`, `sessionStall`.
 
-
 `sessionStall` answers `null` for no stall, otherwise `{ kind, reason }`. `kind` is `permission`
 — a dialog mark stands on the record — `limit`, which clears itself, or `unknown`, for which no
 route is derived.
@@ -2399,6 +2399,7 @@ The constrained provider requests and verifies the effective Codex read-only
 sandbox, approval policy never and explicit model before starting a turn.
 
 <!-- quote:../../README.md -->
+
 The optional plugin's constrained reviewer verifies the runtime restrictions without a numeric Codex version limit.
 <!-- /quote -->
 
@@ -2428,6 +2429,7 @@ and launch paths are unchanged.
 The ADR retains the original proof profile separately from current admission:
 
 <!-- quote:../adr/adr-029-bb-constrained-codex-reviewer.md -->
+
 The historical permission proof used BB 0.45.0, SDK 0.6.15, Codex CLI
 0.162.0-alpha.2 and model gpt-6.1-sol with low effort on one local macOS host.
 That provider version refused another Codex version before creating a thread.
