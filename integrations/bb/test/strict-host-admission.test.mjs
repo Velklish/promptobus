@@ -947,28 +947,25 @@ test('strict launch evaluator refuses collection build-identity mismatch and mis
 
   const legacySelectionHost = {
     ...standalone,
-    harnessSelection: () => ({
-      status: 'ready',
-      source: 'verified-legacy',
-      sourcePath: path.join(root, '.agents', 'tools.json'),
-      revision: 'legacy-rev',
-      harnesses: ['codex'],
-    }),
     strictLaunchPolicy: {
       version: 1,
       resolveHarnesses: async () => ({
         status: 'ready',
-        selection: {
-          status: 'ready',
-          source: 'verified-legacy',
-          sourcePath: path.join(root, '.agents', 'tools.json'),
-          revision: 'legacy-rev',
-          harnesses: ['codex'],
-        },
         harnesses: ['codex'],
+        source: 'verified-legacy',
+        sourcePath: path.join(root, '.agents', 'tools.json'),
+        revision: 'legacy-rev',
       }),
       authorizeLaunch: async () => ({ status: 'allowed' }),
-      prepareLaunch: async () => ({ status: 'prepared', checkout: root, contextRevision: 'rev', receiptId: 'r-1' }),
+      prepareLaunch: async (input) => ({
+        status: 'prepared',
+        checkout: root,
+        attemptId: input.attempt.attemptId,
+        selectionRevision: input.attempt.selectionRevision,
+        contextRevision: 'rev',
+        receiptId: 'r-1',
+        managedPaths: [],
+      }),
     },
   };
   const refusedLegacySelection = await evaluateStrictHostLaunch(request, {
