@@ -115,7 +115,7 @@ export const launchAdmissionOutputSchema = z
       .strict(),
     selection: z
       .object({
-        source: z.enum(['declared', 'verified-legacy']),
+        source: z.literal('declared'),
         sourcePath: z.string(),
         revision: z.string(),
         harnesses: z.array(z.string()),

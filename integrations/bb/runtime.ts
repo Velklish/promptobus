@@ -356,7 +356,15 @@ export function registerRuntime(bb: BbPluginApi) {
       observation.thread.queuedMessageCount === 0;
     return { confirmed, observation, childNotifications: { complete: notifications.status === 'fulfilled', error } };
   };
-  const resumeDelivery = async (b: Binding, wake: boolean, epoch: number, admittedLaunch = false) => {
+  const withAdmittedLaunch = async <T>(target: Binding, launchEpoch: number, work: () => Promise<T>): Promise<T> => {
+    recovery.recordAdmittedLaunch(target, launchEpoch);
+    try {
+      return await work();
+    } finally {
+      recovery.clearAdmittedLaunch(target, launchEpoch);
+    }
+  };
+  const resumeDelivery = async (b: Binding, wake: boolean, epoch: number) => {
     const resumed = await recovery.resume(b, false, epoch);
     try {
       await syncChildNotifications(b);
@@ -371,14 +379,23 @@ export function registerRuntime(bb: BbPluginApi) {
     }
     if (store.delivery(b.threadId!).paused || store.delivery(b.threadId!).epoch !== resumed.epoch)
       throw new Error('A newer Stop wins over child notification restore');
-    if (admittedLaunch) recovery.recordAdmittedLaunch(b, resumed.epoch);
     if (wake) {
-      try {
+      return await withAdmittedLaunch(b, resumed.epoch, async () => {
         await recovery.run(b.threadId!);
-      } finally {
-        if (admittedLaunch) recovery.clearAdmittedLaunch(b, resumed.epoch);
-      }
+        const state = store.delivery(b.threadId!);
+        if (
+          !state.paused &&
+          state.epoch === resumed.epoch &&
+          state.admittedLaunchPending &&
+          typeof state.reason === 'string' &&
+          /strict launch admission is required/.test(state.reason)
+        ) {
+          await recovery.run(b.threadId!);
+        }
+        return store.delivery(b.threadId!);
+      });
     }
+    recovery.recordAdmittedLaunch(b, resumed.epoch);
     return store.delivery(b.threadId!);
   };
   const sendPhaseAssignment = async (b: Binding, signal?: AbortSignal) => {
@@ -602,19 +619,22 @@ export function registerRuntime(bb: BbPluginApi) {
           });
           signal.throwIfAborted();
           if (policy.mode === 'strict') {
+            const currentBinding = store.thread(b.threadId!) ?? b;
             const currentDelivery = store.delivery(b.threadId!);
-            const isAdmittedPendingPhase =
-              b.phaseAssignmentPending === true && !!b.phaseAssignment && context.input.text === b.phaseAssignment;
-            const isAdmittedLaunch =
-              isAdmittedPendingPhase ||
+            const isExplicitAdmitted =
               (currentDelivery.admittedLaunchPending && currentDelivery.admittedLaunchEpoch === epoch) ||
               (currentDelivery.admittedLaunchMarker !== null &&
                 context.input.text.includes(currentDelivery.admittedLaunchMarker));
-            if (!isAdmittedLaunch) {
-              const observed = await observeBbParticipant(bb, b, signal);
+            const isAdmittedPendingPhase =
+              currentBinding.phaseAssignmentPending === true &&
+              currentBinding.phaseAssignmentDelivery?.epoch === epoch &&
+              !!currentBinding.phaseAssignment &&
+              context.input.text === currentBinding.phaseAssignment;
+            if (!isExplicitAdmitted) {
+              const observed = await observeBbParticipant(bb, currentBinding, signal);
               signal.throwIfAborted();
               const liveness = effectiveRuntimeLiveness(observed, store.delivery(b.threadId!));
-              if (liveness !== 'live') {
+              if (liveness === 'released' || (liveness !== 'live' && !isAdmittedPendingPhase)) {
                 throw new Error(
                   liveness === 'released'
                     ? 'Current control blocked: BB runtime was released outside participant resume; strict launch admission is required'
@@ -636,7 +656,7 @@ export function registerRuntime(bb: BbPluginApi) {
       return { action: 'proceed' };
     } catch (error) {
       const message = String((error as Error).message);
-      return /Current control blocked|binding mismatch|task is closed|requires explicit|requires the shipped.*pipeline/i.test(
+      return /Current control blocked|Launch refused|Strict Host launch admission|binding mismatch|task is closed|requires explicit|requires the shipped.*pipeline/i.test(
         message,
       )
         ? { action: 'reject', message }
@@ -911,24 +931,15 @@ export function registerRuntime(bb: BbPluginApi) {
           cwd: b.environmentPath,
           attemptId: intent.attemptId,
         });
-        const sendEpoch = store.delivery(b.threadId!).epoch;
-        recovery.recordAdmittedLaunch(b, sendEpoch);
-        try {
+      }
+      const sendEpoch = store.delivery(b.threadId!).epoch;
+      await withAdmittedLaunch(b, sendEpoch, async () => {
+        if (prepare) {
           b.phaseAssignment = initialPrompt();
           await sendPhaseAssignment(b);
-        } finally {
-          recovery.clearAdmittedLaunch(b, sendEpoch);
         }
         await bb.experimental_hooks.recheck('message.dispatch');
-      } else {
-        const sendEpoch = store.delivery(b.threadId!).epoch;
-        recovery.recordAdmittedLaunch(b, sendEpoch);
-        try {
-          await bb.experimental_hooks.recheck('message.dispatch');
-        } finally {
-          recovery.clearAdmittedLaunch(b, sendEpoch);
-        }
-      }
+      });
       store.launch(b, { ...intent, status: 'ready' });
       return {
         task: b.task,
@@ -1759,11 +1770,11 @@ export function registerRuntime(bb: BbPluginApi) {
                 next.phaseAssignment = prompt;
                 next.phaseAssignmentPending = true;
                 store.save(next);
-                const resumed = await resumeDelivery(next, false, transferEpoch, true);
-                if (store.delivery(b.threadId!).paused)
-                  throw new Error('Fresh phase remains paused; no assignment sent');
+                const resumed = await resumeDelivery(next, false, transferEpoch);
                 let sent;
                 try {
+                  if (store.delivery(next.threadId!).paused)
+                    throw new Error('Fresh phase remains paused; no assignment sent');
                   sent = await sendPhaseAssignment(next, context.signal);
                 } finally {
                   recovery.clearAdmittedLaunch(next, resumed.epoch);
@@ -1793,7 +1804,7 @@ export function registerRuntime(bb: BbPluginApi) {
                 if (b.phaseAssignmentDelivery?.state === 'queued')
                   throw new Error('Complete initial assignment is still queued; cancel or wait before retry');
                 if (b.role === REVIEWER) await checkEvidence(b, store.task(b.task)!, context.signal);
-                const resumed = await resumeDelivery(b, false, startEpoch, true);
+                const resumed = await resumeDelivery(b, false, startEpoch);
                 let sent;
                 try {
                   sent = await sendPhaseAssignment(b, context.signal);
@@ -1802,7 +1813,7 @@ export function registerRuntime(bb: BbPluginApi) {
                 }
                 return { exitCode: 0, stdout: JSON.stringify({ ...store.delivery(b.threadId!), sent }) };
               }
-              return { exitCode: 0, stdout: JSON.stringify(await resumeDelivery(b, true, startEpoch, true)) };
+              return { exitCode: 0, stdout: JSON.stringify(await resumeDelivery(b, true, startEpoch)) };
             });
           },
         }),

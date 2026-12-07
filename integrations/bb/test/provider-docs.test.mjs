@@ -32,7 +32,7 @@ test('BB driver reference names every execution harness and admitted provider', 
   for (const harness of executionSchema.shape.harness.options)
     assert.ok(drivers.includes(`harness: ${harness}`), harness);
   for (const provider of executionSchema.shape.providerId.options)
-    assert.ok(drivers.includes(`| \`${provider}\` |`), provider);
+    assert.match(drivers, new RegExp(`^\\| \\\`${provider}\\\`\\s+\\|`, 'm'), provider);
 });
 
 test('BB support limits distinguish ACP fixture coverage from the historical Codex live profile', () => {

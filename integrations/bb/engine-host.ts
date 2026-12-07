@@ -218,6 +218,16 @@ export async function evaluateStrictHostLaunch(
       host: hostInfo,
     });
   }
+  if (selection.source !== 'declared') {
+    return makeResponse({
+      mode: 'strict',
+      status: 'refused',
+      code: 'policy-conflict',
+      detail: 'Strict BB launch admission requires an explicit declared harness selection',
+      cwd: canonicalCwd,
+      host: hostInfo,
+    });
+  }
   const selectionSummary = {
     source: selection.source,
     sourcePath: selection.sourcePath,

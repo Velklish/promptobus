@@ -438,6 +438,7 @@ async function createSdkFixture(t, { strict = true, initialHarnesses = ['codex']
     root,
     task,
     fake,
+    hostEntry,
     policyState,
     strictSetup,
     threads,
@@ -602,6 +603,66 @@ test('strict Host distinguishes idle proven live, idle external release, and unk
   );
   assert.equal(replayLaunchHeader.action, 'reject');
   assert.match(replayLaunchHeader.message, /released outside participant resume/i);
+
+  // Queued phaseAssignmentPending must not bypass strict admission after external release,
+  // and strict Launch refused during message.dispatch mode check rejects immediately instead of waiting.
+  const origPhaseAssignment = workerBinding.phaseAssignment;
+  const origPhaseAssignmentPending = workerBinding.phaseAssignmentPending;
+  const origPhaseAssignmentDelivery = workerBinding.phaseAssignmentDelivery;
+  workerBinding.phaseAssignment = 'Initial phase assignment after release';
+  workerBinding.phaseAssignmentPending = true;
+  workerBinding.phaseAssignmentDelivery = {
+    state: 'queued',
+    epoch: s.store.delivery(workerThreadId).epoch,
+    queuedId: 'q-rel',
+    requestId: null,
+    cancelledQueueIds: [],
+  };
+  s.store.save(workerBinding);
+  const queuedAfterRelease = await hook(
+    makeMessageDispatchHookContext({
+      thread: workerThread,
+      originPluginId: 'promptobus',
+      input: {
+        blocks: [{ type: 'text', text: workerBinding.phaseAssignment }],
+        text: workerBinding.phaseAssignment,
+      },
+    }),
+  );
+  assert.equal(queuedAfterRelease.action, 'reject');
+  assert.match(queuedAfterRelease.message, /released outside participant resume/i);
+  workerBinding.phaseAssignment = origPhaseAssignment;
+  workerBinding.phaseAssignmentPending = origPhaseAssignmentPending;
+  if (origPhaseAssignmentDelivery === undefined) delete workerBinding.phaseAssignmentDelivery;
+  else workerBinding.phaseAssignmentDelivery = origPhaseAssignmentDelivery;
+  s.store.save(workerBinding);
+
+  const origAdmission = s.hostEntry.handlers.launchAdmission;
+  s.hostEntry.handlers.launchAdmission = async (input, ctx) => {
+    const baseRes = await origAdmission(input, ctx);
+    return {
+      ...baseRes,
+      status: 'refused',
+      code: 'harness-disabled',
+      detail: 'Launch refused from host mode gate',
+    };
+  };
+  try {
+    const modeRefusedDispatch = await hook(
+      makeMessageDispatchHookContext({
+        thread: workerThread,
+        originPluginId: null,
+        input: {
+          blocks: [{ type: 'text', text: 'Manual input while mode refused' }],
+          text: 'Manual input while mode refused',
+        },
+      }),
+    );
+    assert.equal(modeRefusedDispatch.action, 'reject');
+    assert.match(modeRefusedDispatch.message, /Launch refused \(harness-disabled\)/);
+  } finally {
+    s.hostEntry.handlers.launchAdmission = origAdmission;
+  }
 
   // 3) unknown liveness (plain idle status without live proof) -> keeps mail in mailbox, 0 queue-if-active.
   const added2 = await (async () => {
@@ -883,6 +944,40 @@ test('strict launch evaluator refuses collection build-identity mismatch and mis
   assert.equal(mismatched.status, 'refused');
   assert.equal(mismatched.code, 'policy-conflict');
   assert.match(mismatched.detail, /build identities do not match/i);
+
+  const legacySelectionHost = {
+    ...standalone,
+    harnessSelection: () => ({
+      status: 'ready',
+      source: 'verified-legacy',
+      sourcePath: path.join(root, '.agents', 'tools.json'),
+      revision: 'legacy-rev',
+      harnesses: ['codex'],
+    }),
+    strictLaunchPolicy: {
+      version: 1,
+      resolveHarnesses: async () => ({
+        status: 'ready',
+        selection: {
+          status: 'ready',
+          source: 'verified-legacy',
+          sourcePath: path.join(root, '.agents', 'tools.json'),
+          revision: 'legacy-rev',
+          harnesses: ['codex'],
+        },
+        harnesses: ['codex'],
+      }),
+      authorizeLaunch: async () => ({ status: 'allowed' }),
+      prepareLaunch: async () => ({ status: 'prepared', checkout: root, contextRevision: 'rev', receiptId: 'r-1' }),
+    },
+  };
+  const refusedLegacySelection = await evaluateStrictHostLaunch(request, {
+    resolveHost: () => legacySelectionHost,
+    requireStrictPolicy: true,
+  });
+  assert.equal(refusedLegacySelection.status, 'refused');
+  assert.equal(refusedLegacySelection.code, 'policy-conflict');
+  assert.match(refusedLegacySelection.detail, /explicit declared harness selection/i);
 });
 
 test('control: standard standalone BB collection preserves default standalone lifecycle untouched', async (t) => {
