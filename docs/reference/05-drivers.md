@@ -705,8 +705,8 @@ existing Codex-only delivery constraint.
 Managed HTTP transport and native session admission follow the same contract boundary:
 drivers declare `capabilities.managedHttp`, implement `replaceMcpServers`,
 `verifyManagedNativeAdmission` and `isFreshManagedNativeAdmission` (plus optional
-`managedHttpServer`, `verifyManagedToolCall`, `stageManagedLaunchProvenance` and
-`verifyManagedAdmissionUnderLock` hooks), and configure `options.nativeBindingField`
+`managedHttpServer`, `verifyManagedToolCall`, `stageManagedLaunchProvenance`,
+`verifyManagedAdmissionUnderLock` and `proveManagedHookStart` hooks), and configure `options.nativeBindingField`
 (`'sessionId'` by default, `'threadId'` for Codex), `managedSessionRecordVar`,
 `managedHeadersHelper`, `managedTelemetryFields`, `managedBindingMode`,
 `managedStartHook` and `standaloneRoot`. `requireManagedHttp` and `managedHttpRefusal`

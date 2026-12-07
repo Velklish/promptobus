@@ -1456,3 +1456,61 @@ check(
       'A performed probe requires both establishes and doesNotEstablish',
     ),
 );
+
+check(
+  'docs: managedHttp reference lists proveManagedHookStart as optional and BB host/lifecycle docs record strict Host admission',
+  has(
+    drivers,
+    'stageManagedLaunchProvenance`, `verifyManagedAdmissionUnderLock` and `proveManagedHookStart` hooks), and configure `options.nativeBindingField`',
+  ) &&
+    !has(
+      drivers,
+      '`stageManagedLaunchProvenance` and `verifyManagedAdmissionUnderLock` hooks), and configure `options.nativeBindingField`',
+    ) &&
+    has(
+      hostReference,
+      'returning a `BbContextHost` (which also accepts optional `id`, `version` and `strictLaunchPolicy`)',
+    ) &&
+    has(
+      hostReference,
+      '`BbHostOptions` also accepts optional `resolveOwnerHost`, `resolveStrictHost` and `requireStrictPolicy`.',
+    ) &&
+    has(
+      hostReference,
+      '`openBbReviewer` also accepts an optional `beforeStart` hook (`BbReviewerLaunchContext`), awaited before `connect`, for direct callers, while strict host-resolved BB collections enforce Host launch admission before `thread/start` and `thread/resume` through `createHostReviewerBridge` passing an `authorizeLaunch` callback to `reviewerBridge` before calling `openBbReviewer`',
+    ) &&
+    has(
+      section(cli, '## BB participant lifecycle'),
+      "In a strict host-resolved BB collection (`launchAdmission` RPC on `hostContract`), strict Host launch admission requires an explicit `declared` harness selection (refusing non-declared selections with `policy-conflict`) and binds `collection` build identity plus `projectId`, `environmentId`, `providerId`, `threadId`, `task`, `participant`, `role` and `cwd` through `preflight`, `prepareLaunch` and `final` before `task create`, `participant add`, `participant resume`, and reviewer `thread/start` / `thread/resume`. Automatic delivery checks `launchAdmission` (`phase: 'mode'`)",
+    ),
+);
+
+check(
+  'docs: guides reflect declared strict-Host BB selection and current worktree ignore roots',
+  has(
+    read('docs/guides/bb-plugins.md'),
+    'Host launch admission requires an explicit `declared` harness selection (refusing non-declared selections with `policy-conflict`) and binds every decision',
+  ) &&
+    has(
+      read('docs/guides/contributing.md'),
+      'agent worktrees under `.promptobus-worktrees` and `.claude/worktrees` — stay out',
+    ) &&
+    !has(read('docs/guides/contributing.md'), 'agent worktrees under `.claude/worktrees` — stay out'),
+);
+
+const changelogText = read('CHANGELOG.md');
+const releaseEntry =
+  section(changelogText, '## [Unreleased]').trim() || section(changelogText, '## [0.39.0] — 2026-12-07');
+check(
+  'docs: Unreleased changelog records declared strict-Host selection and ambient git/resume fixes',
+  has(
+    releaseEntry,
+    'require an explicit `declared` harness selection (refusing non-declared selections with `policy-conflict`)',
+  ) &&
+    has(releaseEntry, 'through `preflight`, `prepareLaunch`, and `final` before `task create`') &&
+    has(releaseEntry, 'Clear ambient `GIT_DIR`, `GIT_COMMON_DIR`, `GIT_WORK_TREE`, and `GIT_INDEX_FILE` in `gitIn`') &&
+    has(
+      releaseEntry,
+      'Run strict Host preflight authorization before `routeLift` refuses an ineligible `codex` harness on `lead --resume`',
+    ),
+);

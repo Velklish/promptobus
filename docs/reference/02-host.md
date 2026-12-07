@@ -1395,9 +1395,11 @@ not measured input, cache, output or tool tokens.
 
 `promptobus/bb-host` exports `createBbHostIntegration`, `renderBbHostContext`
 and the additive `createBbManagedAdmission`, with [public types](../../lib/bb-host.ts). The consumer
-supplies `resolveHost(root)` returning a `BbContextHost`, optional
+supplies `resolveHost(root)` returning a `BbContextHost` (which also accepts optional
+`id`, `version` and `strictLaunchPolicy`), optional
 `prepareEnvironment({root, role, signal})`, and `listTools` / `invokeTool` when
-canonical servers are declared. Registry, pipeline and MCP audience lookup use
+canonical servers are declared. `BbHostOptions` also accepts optional
+`resolveOwnerHost`, `resolveStrictHost` and `requireStrictPolicy`. Registry, pipeline and MCP audience lookup use
 only the context Host's `pipeline` field; they do not require a full `PromptobusHost`.
 The default plugin resolves the standalone Host and refuses declared servers
 without those adapters. Hosts without a selector retain existing unselected
@@ -1481,7 +1483,12 @@ Native review remains owner-invoked.
 
 The [reviewer transport](../../lib/bb-reviewer.ts) admits Codex through the
 required effective runtime restrictions, without an exact or maximum numeric
-version requirement. The provider verifies effective `readOnly` with network
+version requirement. `openBbReviewer` also accepts an optional `beforeStart` hook
+(`BbReviewerLaunchContext`), awaited before `connect`, for direct callers, while
+strict host-resolved BB collections enforce Host launch admission before
+`thread/start` and `thread/resume` through `createHostReviewerBridge` passing
+an `authorizeLaunch` callback to `reviewerBridge` before calling
+`openBbReviewer`. The provider verifies effective `readOnly` with network
 access disabled, approval policy `never`, the requested model and effort, and
 thread identity. It checks the private Codex home, every disabled feature and an
 empty MCP server configuration before starting a thread. Only `auth.json` is

@@ -2912,7 +2912,24 @@ replayed from interruption history. Already-idle BB Stop has no replayable marke
 in SDK0.6.15; use plugin Stop for a durable pause. `recovery run` reconciles recorded
 threads and canonical mail once, without clearing pause or creating another thread.
 Unknown/offline state waits; errors, stopping, rejected/interrupted turns and denied
-interactions require operator recovery. See [wake recovery](../../integrations/bb/README.md#wake-and-recovery).
+interactions require operator recovery. In a strict host-resolved BB collection
+(`launchAdmission` RPC on `hostContract`), strict Host launch admission requires an
+explicit `declared` harness selection (refusing non-declared selections with
+`policy-conflict`) and binds `collection` build identity plus `projectId`,
+`environmentId`, `providerId`, `threadId`, `task`, `participant`, `role` and `cwd`
+through `preflight`, `prepareLaunch` and `final` before `task create`,
+`participant add`, `participant resume`, and reviewer
+`thread/start` / `thread/resume`. Automatic delivery checks `launchAdmission`
+(`phase: 'mode'`) for `collection` build identity and policy mode and relies on prior
+strict admission from `spawn` or `participant resume` rather than running
+`preflight`/`prepareLaunch`/`final`. In that mode, `idle` runtime
+liveness distinguishes `live` (which continues delivery even when the harness is
+disabled, without new launch admission), `released` (including `participant stop`,
+`system/thread/interrupted`, `thread/context/cleared`, `provider/error`,
+`system/error`, non-completed `turn/completed`, and release/stop `system/operation`)
+and `unknown`: both `released` and `unknown` keep unread mail in the canonical
+mailbox with zero `queue-if-active` calls and zero grants until live runtime proof
+or explicit `participant resume` strict launch admission succeeds. See [wake recovery](../../integrations/bb/README.md#wake-and-recovery).
 
 See [plugin lifecycle](../../integrations/bb/README.md#lifecycle) and
 [ADR-031](../adr/adr-031-bb-environment-lifecycle.md).
