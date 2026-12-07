@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, chmodSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { REVIEWER } from '../dist/index.js';
 import { CodexRpc } from './codex-rpc.js';
 import { reviewerFiles as readReviewerFiles, REVIEW_FILE_TOOLS as readReviewerTools } from './reviewer-files.js';
 
@@ -35,7 +36,7 @@ export interface BbReviewerLaunchContext {
   mode: 'new' | 'resume';
   threadId: string | null;
   harness: 'codex';
-  role: 'reviewer';
+  role: typeof REVIEWER;
 }
 interface OpenInput extends ConnectInput {
   model: string;
@@ -297,7 +298,7 @@ export async function openBbReviewer(input: OpenInput) {
     mode: threadId ? 'resume' : 'new',
     threadId,
     harness: 'codex',
-    role: 'reviewer',
+    role: REVIEWER,
   });
   input.signal?.throwIfAborted();
   const transport = await connect(input);

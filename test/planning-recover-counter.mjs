@@ -33,7 +33,7 @@ const hook = registerHooks({
     if (!source.includes(entry)) throw new Error('recover instrumentation missed its entry');
     return {
       ...loaded,
-      source: source.replace(entry, `${entry} process.emit(${JSON.stringify(event)}, normalizedHome);`),
+      source: source.replace(entry, `${entry} process.emit(${JSON.stringify(event)}, home);`),
     };
   },
 });
