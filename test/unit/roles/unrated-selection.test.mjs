@@ -17,7 +17,7 @@ for (const [role, launch] of [
   ['reporter', report],
 ]) {
   test(`an unrated model asks once for ${role} and never on dry-run`, async (t) => {
-    const root = realpathSync(makeSandbox('pb-root-'));
+    const root = realpathSync(makeSandbox('promptobus-test-unrated-selection-'));
     writeHostConfig(root, { tools: ['codex', 'opencode'] });
     const host = hostOf(root);
     const task = 'owner-t20261001-000001';

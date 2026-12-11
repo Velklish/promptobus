@@ -149,7 +149,7 @@ await test('an external import placed after such a string is reported, not passe
 await test('the runtime import scan rejects external packages and paths outside package code', () =>
   assert.ok(
     forbidden('zod', path.join(REPO, 'lib', 'stand-in.ts')) === 'external package' &&
-      forbidden('../test/check.mjs', path.join(REPO, 'lib', 'stand-in.ts')) === 'path outside package code' &&
+      forbidden('../test/home.mjs', path.join(REPO, 'lib', 'stand-in.ts')) === 'path outside package code' &&
       forbidden('../dist/index.js', path.join(REPO, 'lib', 'stand-in.ts')) === null,
     'runtime sources may import their own lib/bin/dist files and Node built-ins',
   ));

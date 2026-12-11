@@ -1222,25 +1222,28 @@ try {
     } else owner.kill('SIGTERM');
   }
   await running;
-  assert.ok(
-    owner.exitCode !== null || owner.signalCode !== null,
-    'retirement fixture confirms terminal service exit after releasing its owned observation',
-  );
-  console.log(
-    '  retirement-drain-terminal: ' +
-      JSON.stringify({
+  try {
+    await test('retirement fixture confirms terminal service exit after releasing its owned observation', () => {
+      const terminal = {
         at: Date.now(),
         pid: owner.pid,
         code: owner.exitCode,
         signal: owner.signalCode,
         runtime: runtimeIdentity(serviceHost),
-      }),
-  );
-  if (!reviewersOnly && existsSync(drain.trace))
-    console.log('  retirement-drain-evidence: ' + readFileSync(drain.trace, 'utf8').trim().split('\n').join(' | '));
-  rmSync(serviceHome, { recursive: true, force: true });
-  harness.restore();
-  if (priorConfig === undefined) delete process.env.CURSOR_CONFIG_DIR;
-  else process.env.CURSOR_CONFIG_DIR = priorConfig;
+      };
+      assert.ifError(service.error);
+      assert.ok(terminal.code !== null || terminal.signal !== null, JSON.stringify(terminal));
+      console.log('  retirement-drain-terminal: ' + JSON.stringify(terminal));
+    });
+    if (!reviewersOnly && existsSync(drain.trace))
+      console.log('  retirement-drain-evidence: ' + readFileSync(drain.trace, 'utf8').trim().split('\n').join(' | '));
+  } finally {
+    try {
+      rmSync(serviceHome, { recursive: true, force: true });
+    } finally {
+      harness.restore();
+      if (priorConfig === undefined) delete process.env.CURSOR_CONFIG_DIR;
+      else process.env.CURSOR_CONFIG_DIR = priorConfig;
+    }
+  }
 }
-if (service.error) throw service.error;

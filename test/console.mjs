@@ -11,25 +11,11 @@
 // capture was created for: a person sees a failed test and not one
 // line of diagnostics. Here the bail-out is one for every consumer.
 //
-// Three `console` methods are captured, not descriptors: the CLI writes
-// through them (`info`/`warn`/`fail` in util.js), and suite verdicts
-// go past the console, straight to descriptor 1 ([check.mjs](check.mjs))
-// — so the capture does not swallow them.
+// Capture CLI console calls without intercepting the test reporter.
 import { writeSync } from 'node:fs';
 import process from 'node:process';
 
-// The bail-out prints from the `exit` handler, and it has to print
-// past `console`: on macOS `process.stderr.write` into a pipe is
-// async, and output from this handler is lost entirely — the same
-// reason [check.mjs](check.mjs) writes past the console. EAGAIN on a
-// full non-blocking pipe is not the end of the write, but a reason to
-// finish the rest. The pause between write attempts is the same as in
-// [check.mjs](check.mjs), and for the same reason: without it EAGAIN
-// spins a hot loop, the process burns a core and gets in the way of
-// the one who should drain the pipe. Here it is more expensive — the
-// bail-out dumps the whole accumulated output at once. There is no
-// event loop here at all (`exit` handler), nothing to yield a tick
-// to — we sleep for real.
+// Exit handlers cannot wait for async writes. Retry a full pipe without spinning.
 const PAUSE = new Int32Array(new SharedArrayBuffer(4));
 
 function writeErr(text) {
@@ -45,12 +31,7 @@ function writeErr(text) {
   }
 }
 
-// The return follows `fn`: a sync call stays sync, an async one
-// returns a promise. Otherwise moving fifteen files onto a shared
-// module would mean sprinkling `await` in a hundred-plus places,
-// including expressions inside `check(...)` itself — a change three
-// times the fix, at the same risk. Both branches end in the same
-// console restore.
+// Preserve synchronous results and restore the console after asynchronous calls settle.
 const isThenable = (v) => !!v && typeof v.then === 'function';
 const after = (v, cb) => (isThenable(v) ? v.then(cb) : cb(v));
 

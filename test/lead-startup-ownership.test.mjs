@@ -1,27 +1,14 @@
-import { spawnSync } from 'node:child_process';
+import './home.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { check } from './check.mjs';
-import { codexLeadFixture } from './lead-fixture.mjs';
+import { cli, exitAfterFork, leadFixture } from './lead-cli.mjs';
 import { waitFor } from './harness.mjs';
-import { hostOf } from '../lib/host.js';
 import { bus, participantRecord, taskExists } from '../lib/store.js';
 import { codexDriver } from '../lib/driver-codex.js';
 import { readStopConfirmation } from '../lib/codex-command-receipts.js';
-import {
-  holderAlive,
-  holderLogFile,
-  pidAlive,
-  readSession,
-  registrySessions,
-  sessionFile,
-  writeSession,
-} from '../lib/codex-session.js';
-
-const { root, harness, env } = await codexLeadFixture();
-const host = hostOf(root),
-  cli = path.resolve('bin/promptobus.js');
+import { holderAlive, holderLogFile, pidAlive, readSession, sessionFile, writeSession } from '../lib/codex-session.js';
 const readyForStop = (record, launchId) =>
   record?.launchId === launchId &&
   record.state === 'binding' &&
@@ -31,18 +18,12 @@ const readyForStop = (record, launchId) =>
   record.appPid
     ? record
     : null;
-const cleanupConfirmed = (stopped, record) =>
-  stopped.ok === true &&
-  stopped.stopped === true &&
-  !holderAlive(record.ref, env) &&
-  !pidAlive(record.appPid) &&
-  readStopConfirmation(record.commandReceiptFile, record).ok;
-const brief = path.join(root, 'brief.md');
-writeFileSync(brief, '# Startup root\nPreserve its only native holder.\n');
-const preload = path.join(root, 'hold-listen.cjs');
-writeFileSync(
-  preload,
-  `
+
+function listenerBarrier(root, harness) {
+  const preload = path.join(root, 'hold-listen.cjs');
+  writeFileSync(
+    preload,
+    `
 const { readFileSync, writeFileSync, renameSync, existsSync } = require('node:fs');
 const path = require('node:path');
 const { Server } = require('node:net');
@@ -98,29 +79,22 @@ Server.prototype.listen = function (...args) {
   return this;
 };
 `,
-);
-const child = path.join(root, 'fork-exit.mjs');
-writeFileSync(
-  child,
-  `
-import cp from 'node:child_process';
-import { syncBuiltinESMExports } from 'node:module';
-const original = cp.spawn;
-cp.spawn = (...args) => {
-  const holder = args[1]?.[0]?.endsWith('/codex-hold.js');
-  if (holder) args[1] = ['--require', ${JSON.stringify(preload)}, ...args[1]];
-  const result = original(...args);
-  if (holder) process.exit(0);
-  return result;
-};
-syncBuiltinESMExports();
-await import(${JSON.stringify(pathToFileURL(cli).href)});
-`,
-);
-const controlled = path.join(root, 'delayed-poll.cjs');
-writeFileSync(
-  controlled,
-  `
+  );
+
+  return preload;
+}
+for (const present of [true, false]) {
+  test(
+    present
+      ? 'listener deadline consumes a durable release before the delayed poll'
+      : 'listener deadline refuses a missing release before the delayed poll',
+    async (t) => {
+      const { root, harness, env, run } = await leadFixture(t, 'controlled-listener-' + present);
+      const preload = listenerBarrier(root, harness);
+      const controlled = path.join(root, 'delayed-poll.cjs');
+      writeFileSync(
+        controlled,
+        `
 const fs = require('node:fs');
 const { Server } = require('node:net');
 const file = process.argv[2], present = process.argv[3] === 'present';
@@ -169,233 +143,168 @@ mock.timers.tick(1);
 mock.timers.reset();
 process.once('beforeExit', () => console.log(JSON.stringify(events)));
 `,
-);
-for (const present of [true, false]) {
-  const record = {
-    ref: 'controlled-listener-' + present,
-    launchId: 'owned-listener-' + present,
-    task: 'controlled-listener-' + present,
-    rpcSocket: 0,
-  };
-  const file = sessionFile(record.ref, env);
-  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  writeFileSync(file, JSON.stringify(record), { mode: 0o600 });
-  let result;
-  try {
-    result = spawnSync(process.execPath, [controlled, file, present ? 'present' : 'absent'], {
-      cwd: root,
-      env,
-      encoding: 'utf8',
-      timeout: 15000,
-    });
-  } finally {
-    rmSync(file, { force: true });
-  }
-  const events = result.stdout.trim() ? JSON.parse(result.stdout.trim()) : [];
-  const diagnostic = JSON.stringify({
-    present,
-    status: result.status,
-    signal: result.signal,
-    error: result.error?.message,
-    events,
-  });
-  console.log('controlled owned listener schedule: ' + diagnostic);
-  const at = (name) => events.findIndex((value) => value.event === name);
-  const ordered = (names) => names.every((name, i) => at(name) >= 0 && (i === 0 || at(names[i - 1]) < at(name)));
-  check(
-    'controlled listener holds poll delivery through the unchanged timer: release ' + present,
-    result.status === 0 &&
-      ordered([
-        'listen',
-        'timer-armed',
-        'poll-held',
-        'marker',
-        'listen-return',
-        'before-deadline',
-        'timer',
-        'poll-delivered',
-      ]) &&
-      (!present || ordered(['listen-return', 'release', 'before-deadline', 'timer'])) &&
-      events[at('listen-return')]?.release === false &&
-      events[at('timer')]?.release === present,
-    result.stderr + diagnostic,
-  );
-  check(
-    present
-      ? 'owned listener timer consumes a durable release while its poll callback is held'
-      : 'owned listener timer refuses an absent release while its poll callback is held',
-    present
-      ? ordered(['timer', 'actual-listen', 'listening', 'server-closed']) &&
-          !events.some((value) => value.event.startsWith('error:'))
-      : at('error:owned listener barrier was not released') > at('timer') && at('actual-listen') === -1,
-    diagnostic,
-  );
-  check(
-    'controlled listener clears its owned poll at the timer: release ' + present,
-    ordered(['timer', 'poll-cleared', 'poll-delivered']) &&
-      events.filter((value) => value.event === 'poll-cleared').length === 1,
-    diagnostic,
+      );
+      const record = {
+        ref: 'controlled-listener-' + present,
+        launchId: 'owned-listener-' + present,
+        task: 'controlled-listener-' + present,
+        rpcSocket: 0,
+      };
+      const file = sessionFile(record.ref, env);
+      mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+      writeFileSync(file, JSON.stringify(record), { mode: 0o600 });
+
+      t.after(() => rmSync(file, { force: true }));
+      const result = run([controlled, file, present ? 'present' : 'absent'], 15000);
+      assert.equal(result.status, 0, result.output);
+      const events = JSON.parse(result.stdout);
+      t.diagnostic('controlled owned listener schedule: ' + JSON.stringify({ present, events }));
+      assert.deepEqual(
+        events.map((e) => e.event),
+        [
+          'listen',
+          'timer-armed',
+          'poll-held',
+          'marker',
+          'listen-return',
+          ...(present ? ['release'] : []),
+          'before-deadline',
+          'timer',
+          ...(present ? ['actual-listen'] : ['error:owned listener barrier was not released']),
+          'poll-cleared',
+          'poll-delivered',
+          ...(present ? ['listening', 'server-closed'] : []),
+        ],
+      );
+      assert.equal(events.find((e) => e.event === 'listen-return').release, false);
+      assert.equal(events.find((e) => e.event === 'timer').release, present);
+    },
   );
 }
 for (const [index, title] of ['Startup root', 'Different startup root', 'Unbound startup root'].entries()) {
-  const task = `lead-startup-t20261001-00000${index + 1}`;
-  const args = ['lead', '--permission-mode', 'full-access', '--brief', brief, '--task', task];
-  const launched = spawnSync(process.execPath, [child, ...args], {
-    cwd: root,
-    env,
-    encoding: 'utf8',
-    timeout: 15000,
-  });
-  const retained = await waitFor(
-    () => {
-      const marker = path.join(root, task + '.forked');
-      if (!existsSync(marker)) return null;
-      const fork = JSON.parse(readFileSync(marker, 'utf8'));
-      const record = readSession(fork.ref, env);
-      return record?.launchId === fork.launchId && pidAlive(fork.appPid) ? { record, appPid: fork.appPid } : null;
-    },
-    { timeoutMs: 10000 },
-  );
-  if (!retained) {
-    check(
-      `${title}: owned holder reaches its app-server startup barrier`,
-      false,
-      `${launched.status} ${launched.stdout}${launched.stderr}`,
+  test(title + ': lock excludes retry before PID publication and Stop waits for the owned listener', async (t) => {
+    const task = `lead-startup-t20261001-00000${index + 1}`;
+
+    const { root, harness, env, host, run, start, sessions } = await leadFixture(
+      t,
+      task,
+      '# Startup root\nPreserve its only native holder.\n',
     );
-    break;
-  }
-  const before = retained.record;
-  check(
-    `${title}: launcher exits after fork before either holder PID is published`,
-    launched.status === 0 &&
-      before.holderPid === null &&
-      before.appPid === null &&
-      !taskExists(host.promptobusHome(), task) &&
-      holderAlive(before.ref, env),
-  );
-  const retry = spawnSync(process.execPath, [cli, ...args, '--title', title], {
-    cwd: root,
-    env,
-    encoding: 'utf8',
-    timeout: 15000,
-  });
-  const after = readSession(before.ref, env);
-  check(
-    `${title}: live holder lock prevents retry from adopting or replacing an unpublished launch`,
-    retry.status === 1 &&
-      /live unbound Codex root/.test(retry.stdout + retry.stderr) &&
-      after?.launchId === before.launchId &&
-      after?.prompt === before.prompt &&
-      registrySessions(env).filter((value) => value.task === task).length === 1,
-    `${retry.status} ${retry.stdout}${retry.stderr}`,
-  );
-  writeFileSync(path.join(root, task + '.fork-release'), 'release\n');
-  const published = await waitFor(
-    () => {
-      const file = path.join(root, task + '.listening');
-      return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null;
-    },
-    { timeoutMs: 10000 },
-  );
-  if (!published) throw new Error(`${title}: holder did not reach its owned listener barrier`);
-  check(
-    `${title}: owned publication precedes listener readiness despite complete PID and thread fields`,
-    published.launchId === before.launchId &&
-      published.threadId &&
-      published.holderPid &&
-      published.appPid &&
-      published.state === 'starting' &&
-      !existsSync(published.rpcSocket),
-    JSON.stringify(published),
-  );
-  if (index < 2)
-    bus(host.promptobusHome(), { cli: host.version }).createTask({
-      id: task,
-      title,
-      owner: participantRecord('orchestrator', {
-        harness: 'codex',
-        mode: 'managed',
-        owner: published.threadId,
-        sessionRef: published.ref,
-        sessionId: published.threadId,
-        nativeLaunchId: published.launchId,
-      }),
-    });
-  let stopCalls = 0;
-  const cleanup = (async () => {
-    const bound = await waitFor(() => readyForStop(readSession(before.ref, env), before.launchId), {
-      timeoutMs: 10000,
-    });
-    if (!bound)
-      throw new Error(
-        `${title}: owned listener readiness was not published: ${JSON.stringify(readSession(before.ref, env))}`,
-      );
-    stopCalls += 1;
-    return { bound, stopped: await codexDriver.stop(before.ref) };
-  })();
-  await new Promise(setImmediate);
-  check(`${title}: cleanup cannot call Stop before the owned listener barrier is released`, stopCalls === 0);
-  writeFileSync(path.join(root, task + '.release'), 'release\n');
-  const { bound, stopped } = await cleanup;
-  if (index < 2) {
-    check(
-      `${title}: fixture cleanup waits for published ownership before Stop and directory removal`,
-      stopCalls === 1 && cleanupConfirmed(stopped, bound),
-      JSON.stringify(stopped),
+    const preload = listenerBarrier(root, harness);
+    const child = exitAfterFork(root, preload);
+    const launched = run([child, ...start], 15000);
+    assert.equal(launched.status, 0, launched.output);
+    const retained = await waitFor(
+      () => {
+        const marker = path.join(root, task + '.forked');
+        if (!existsSync(marker)) return null;
+        const fork = JSON.parse(readFileSync(marker, 'utf8'));
+        const record = readSession(fork.ref, env);
+        return record?.launchId === fork.launchId && pidAlive(fork.appPid) ? { record, appPid: fork.appPid } : null;
+      },
+      { timeoutMs: 10000 },
     );
-  } else {
-    const file = sessionFile(bound.ref, env),
-      auth = path.join(bound.codexHome, 'auth.json');
-    const recordBytes = readFileSync(file, 'utf8'),
-      authBytes = readFileSync(auth, 'utf8');
-    const receiptBytes = readFileSync(bound.commandReceiptFile, 'utf8');
+
+    assert.ok(retained, 'timeout at app-server fork barrier');
+    const before = retained.record;
+    assert.equal(before.holderPid, null);
+    assert.equal(before.appPid, null);
+    assert.equal(taskExists(host.promptobusHome(), task), false);
+    assert.ok(holderAlive(before.ref, env));
+    const retry = run([cli, ...start, '--title', title], 15000);
+    assert.equal(retry.status, 1, retry.output);
+    assert.match(retry.output, /live unbound Codex root/);
+    const after = readSession(before.ref, env);
+    assert.equal(after.launchId, before.launchId);
+    assert.equal(after.prompt, before.prompt);
+    assert.equal(sessions().length, 1);
+    writeFileSync(path.join(root, task + '.fork-release'), 'release\n');
+    const published = await waitFor(
+      () => {
+        const file = path.join(root, task + '.listening');
+        return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null;
+      },
+      { timeoutMs: 10000 },
+    );
+
+    assert.ok(published, 'timeout at listener barrier');
+    assert.equal(published.launchId, before.launchId);
+    assert.ok(published.threadId);
+    assert.ok(published.holderPid);
+    assert.equal(published.appPid, retained.appPid);
+    assert.equal(published.state, 'starting');
+    assert.equal(existsSync(published.rpcSocket), false);
+    if (index < 2)
+      bus(host.promptobusHome(), { cli: host.version }).createTask({
+        id: task,
+        title,
+        owner: participantRecord('orchestrator', {
+          harness: 'codex',
+          mode: 'managed',
+          owner: published.threadId,
+          sessionRef: published.ref,
+          sessionId: published.threadId,
+          nativeLaunchId: published.launchId,
+        }),
+      });
+    let stopCalls = 0;
+    const cleanup = (async () => {
+      const bound = await waitFor(() => readyForStop(readSession(before.ref, env), before.launchId), {
+        timeoutMs: 10000,
+      });
+
+      assert.ok(bound, 'listener did not publish binding for ' + before.launchId);
+      stopCalls += 1;
+      return { bound, stopped: await codexDriver.stop(before.ref) };
+    })();
     await new Promise(setImmediate);
-    check(
-      'a missing task keeps Stop unresolved and retains record, home and receipts despite confirmed physical exit',
-      stopCalls === 1 &&
-        stopped.ok === false &&
-        stopped.stopped === false &&
-        stopped.attempted === true &&
-        /record retirement unresolved: task .* is not in/.test(stopped.note) &&
-        !cleanupConfirmed(stopped, bound) &&
-        !holderAlive(bound.ref, env) &&
-        !pidAlive(bound.appPid) &&
-        !taskExists(host.promptobusHome(), task) &&
-        readStopConfirmation(bound.commandReceiptFile, bound).ok &&
-        readSession(bound.ref, env)?.launchId === bound.launchId &&
-        existsSync(bound.codexHome) &&
-        readFileSync(file, 'utf8') === recordBytes &&
-        readFileSync(auth, 'utf8') === authBytes &&
-        readFileSync(bound.commandReceiptFile, 'utf8') === receiptBytes,
-      JSON.stringify(stopped),
-    );
-  }
+
+    assert.equal(stopCalls, 0);
+    writeFileSync(path.join(root, task + '.release'), 'release\n');
+    const { bound, stopped } = await cleanup;
+
+    assert.equal(stopCalls, 1);
+    assert.equal(holderAlive(bound.ref, env), false);
+    assert.equal(pidAlive(bound.appPid), false);
+    assert.ok(readStopConfirmation(bound.commandReceiptFile, bound).ok);
+    if (index < 2) {
+      assert.equal(stopped.ok, true, stopped.note);
+      assert.equal(stopped.stopped, true, stopped.note);
+      return;
+    }
+    assert.equal(stopped.ok, false);
+    assert.equal(stopped.stopped, false);
+    assert.equal(stopped.attempted, true);
+    assert.match(stopped.note, /record retirement unresolved: task .* is not in/);
+    const files = [sessionFile(bound.ref, env), path.join(bound.codexHome, 'auth.json'), bound.commandReceiptFile];
+    const bytes = files.map((file) => readFileSync(file, 'utf8'));
+    await new Promise(setImmediate);
+    assert.equal(taskExists(host.promptobusHome(), task), false);
+    assert.equal(readSession(bound.ref, env).launchId, bound.launchId);
+    assert.ok(existsSync(bound.codexHome));
+    assert.ok(readStopConfirmation(bound.commandReceiptFile, bound).ok);
+    for (const [i, file] of files.entries()) assert.equal(readFileSync(file, 'utf8'), bytes[i], file);
+  });
 }
-const ref = 'delayed-old-holder';
-const replacement = {
-  ref,
-  launchId: 'replacement-nonce',
-  state: 'starting',
-  prompt: 'Replacement scope',
-  bin: '/fixture/must-not-start',
-  cwd: root,
-  codexHome: path.join(root, 'replacement-private'),
-};
-writeSession(replacement, env);
-const file = sessionFile(ref, env);
-const originalBytes = readFileSync(file, 'utf8');
-const old = spawnSync(process.execPath, [path.resolve('lib/codex-hold.js'), file, 'original-nonce'], {
-  cwd: root,
-  env,
-  encoding: 'utf8',
-  timeout: 10000,
+test('delayed holder refuses a replacement nonce before writing its log', async (t) => {
+  const { root, env, run } = await leadFixture(t, 'delayed-old-holder');
+  const ref = 'delayed-old-holder';
+  const replacement = {
+    ref,
+    launchId: 'replacement-nonce',
+    state: 'starting',
+    prompt: 'Replacement scope',
+    bin: '/fixture/must-not-start',
+    cwd: root,
+    codexHome: path.join(root, 'replacement-private'),
+  };
+  writeSession(replacement, env);
+  const file = sessionFile(ref, env);
+  const originalBytes = readFileSync(file, 'utf8');
+
+  const old = run([path.resolve('lib/codex-hold.js'), file, 'original-nonce'], 10000);
+  assert.equal(old.status, 3, old.output);
+  assert.match(old.stderr, /launch ownership changed/);
+  assert.equal(readFileSync(file, 'utf8'), originalBytes);
+  assert.equal(existsSync(holderLogFile(ref, env)), false);
 });
-check(
-  'a delayed holder carries immutable launch ownership and refuses another launch record',
-  old.status === 3 &&
-    /launch ownership changed/.test(old.stderr) &&
-    readFileSync(file, 'utf8') === originalBytes &&
-    !existsSync(holderLogFile(ref, env)),
-  `${old.status} ${old.stderr}`,
-);
-harness.restore();

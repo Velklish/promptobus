@@ -13,7 +13,7 @@ import { rootFile, databaseIdentity, confirmRootSession, rootServerEmpty } from 
 import { recordVersion, requireProcess, writePrivate } from '../lib/service-state.js';
 import { lead, planLead } from '../lib/lead.js';
 
-const root = realpathSync(makeSandbox('pb-root-'));
+const root = realpathSync(makeSandbox('promptobus-test-lead-contract-'));
 writeHostConfig(root, { tools: ['opencode', 'codex'] });
 const host = hostOf(root),
   home = host.promptobusHome(),

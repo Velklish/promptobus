@@ -18,7 +18,8 @@ import { fileURLToPath } from 'node:url';
 import './home.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { suiteSources } from './discovery.mjs';
+import { parseSync } from 'oxc-parser';
+import { testFiles, suiteSources } from './discovery.mjs';
 import { listenTestSocket, makeSandbox, makeSockDir } from './sandbox.mjs';
 import { SUITE_PREFIXES, sweepTestSandboxes, sweepTestSockets } from './tmpdir-sweep.mjs';
 import { LIVE_SERVICE_PREFIXES, SERVICE_TEST_PREFIXES, makeServiceTestDirectory } from './service-test-directory.mjs';
@@ -575,18 +576,21 @@ await test('the runner sends both socket roots through the guarded service fixtu
     /\[\.\.\.socketParents\]\.flatMap\(\s*(?:parent|\(parent\))\s*=>\s*sweepTestServiceHomes\(parent,/.test(runSrc),
   ));
 
-const suiteFiles = sources.filter((n) => n.endsWith('.test.mjs'));
-const importsOf = (name) =>
-  [
-    ...readFileSync(path.join(here, name), 'utf8')
-      .replace(/^\s*\/\/.*$/gm, '')
-      .matchAll(/^import\s+(?:[^;]*?\s+from\s+)?'([^']+)';/gm),
-  ].map(([, spec]) => (spec.startsWith('.') ? './' + path.posix.join(path.posix.dirname(name), spec) : spec));
-const APPLY = ['./home.mjs', './check.mjs'];
+const suiteFiles = testFiles(here);
+function importsOf(name) {
+  const { program, errors } = parseSync(name, readFileSync(path.join(here, name), 'utf8'));
+  assert.deepEqual(errors, [], name);
+  return program.body
+    .filter((node) => node.source)
+    .map(({ source }) => {
+      const spec = source.value;
+      return spec.startsWith('.') ? './' + path.posix.join(path.posix.dirname(name), spec) : spec;
+    });
+}
 const placed = suiteFiles.map((name) => [name, importsOf(name)]);
-const noApply = placed.filter(([, imports]) => !imports.some((i) => APPLY.includes(i))).map(([n]) => n);
+const noApply = placed.filter(([, imports]) => !imports.includes('./home.mjs')).map(([n]) => n);
 
-await test('every suite file reaches the home diversion — by home.mjs or by check.mjs', () =>
+await test('every suite file imports the home diversion', () =>
   assert.ok(
     suiteFiles.length > 20 && noApply.length === 0,
     `suite files: ${suiteFiles.length} · with no apply: ${noApply.join(', ') || '—'}`,
@@ -594,25 +598,19 @@ await test('every suite file reaches the home diversion — by home.mjs or by ch
 
 const tooLate = placed
   .filter(([, imports]) => {
-    const at = imports.findIndex((i) => APPLY.includes(i));
+    const at = imports.indexOf('./home.mjs');
     return at >= 0 && imports.slice(0, at).some((i) => !i.startsWith('node:'));
   })
   .map(
     ([name, imports]) =>
       `${name} (${imports
-        .slice(
-          0,
-          imports.findIndex((i) => APPLY.includes(i)),
-        )
+        .slice(0, imports.indexOf('./home.mjs'))
         .filter((i) => !i.startsWith('node:'))
         .join(', ')})`,
   );
 
 await test('the apply point is imported before any module that is not a Node built-in', () =>
   assert.ok(placed.length > 20 && tooLate.length === 0, `late in: ${tooLate.join(' · ') || '—'}`));
-
-await test('check.mjs reaches the diversion by importing home.mjs, so naming the helper is enough', () =>
-  assert.ok(importsOf('check.mjs')[0] === './home.mjs', importsOf('check.mjs').join(', ')));
 
 const homeImports = importsOf('home.mjs');
 const hygieneImports = importsOf('hygiene.mjs');

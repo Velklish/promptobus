@@ -52,6 +52,7 @@ const LIFECYCLE_CONSUMERS = [
 ];
 const GROUPS = ['integration', 'lifecycle', 'model-routing', 'reviewer-files', 'store'];
 const PRODUCTION = {
+  'test/lead-cli.mjs': ['lifecycle'],
   'test/codex-stop-receipt.mjs': ['integration', 'lifecycle'],
   'lib/stop.ts': ['lifecycle'],
   'lib/stop.js': ['lifecycle'],

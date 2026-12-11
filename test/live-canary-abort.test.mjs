@@ -387,13 +387,15 @@ try {
     import { LIVE_RECORD } from '../scripts/live-run.mjs';
     import { once } from 'node:events';
     export const MECHANISM_ROOT = process.env.PROMPTOBUS_E2E_ROOT, STEPS = ['fake provider turn'];
-    export async function runScenario({ check, harness, sandbox }) {
+    import assert from 'node:assert/strict';
+    export async function runScenario({ test, harness, sandbox }) {
       const provider = spawn(process.execPath, ['-e', "process.stdin.resume(); console.log('ready')"], { stdio: ['pipe', 'pipe', 'ignore'] });
       const closed = once(provider, 'close');
       try {
         await once(provider.stdout, 'data');
         harness.child(provider);
-        check('fake provider completed the turn', true);
+        if (process.env.mode === 'assertion') await test('first step', () => assert.fail('denied'));
+        await test('fake provider completed the turn', () => assert.ok(provider.pid));
       } finally { provider.stdin.end(); await closed; }
       writeFileSync(process.env.receipt, JSON.stringify({ sandbox, socket: harness.sock('fixture') }));
       if (process.env.mode === 'cleanup-io') {
@@ -408,7 +410,7 @@ try {
     }
   `,
   );
-  for (const mode of ['completed', 'partial', 'cleanup-io']) {
+  for (const mode of ['completed', 'partial', 'assertion', 'cleanup-io']) {
     const receipt = path.join(runs, mode + '.json');
     const wrapper = spawn(process.execPath, wrapperArgv, {
       env: { ...process.env, PATH: `${bins}:${process.env.PATH}`, TMPDIR: runs, receipt, mode },
@@ -421,7 +423,8 @@ try {
     const reportPath = /^▸ report: (.+)$/m.exec(output)?.[1];
     const report = reportPath && readFileSync(reportPath, 'utf8');
     await test(`canary ${mode}: report the actual functional outcome and retain unconfirmed cleanup`, () => {
-      const stamp = mode === 'partial' ? '✖' : '✔';
+      const stamp = mode === 'partial' || mode === 'assertion' ? '✖' : '✔';
+      if (mode === 'assertion') assert.match(report, /✖ first step — denied[\s\S]*✔ fake provider completed the turn/);
       assert.ok(
         code === 1 &&
           report?.includes(`${stamp} canary: the live orchestration loop passed in full`) &&

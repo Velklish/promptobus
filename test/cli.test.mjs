@@ -224,7 +224,7 @@ test('recovery cannot turn an admitted new launch into a relift', (t) => {
 
 for (const stage of ['before', 'after']) {
   test(`a removed reporter harness stops launch ${stage} recovery without switching`, async (t) => {
-    const root = mkdtempSync(path.join(os.tmpdir(), 'promptobus-launch-declaration-'));
+    const root = mkdtempSync(path.join(os.tmpdir(), 'promptobus-test-launch-declaration-'));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     const home = path.join(root, '.promptobus');
     const engine = planningJournal(home, planTask);

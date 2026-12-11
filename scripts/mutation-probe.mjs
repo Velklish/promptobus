@@ -1,5 +1,6 @@
 // Mutation probe: prove a check fails when its subject is broken, and passes when it is not.
 // Why it is a script and not a rule: docs/guides/contributing.md.
+import { testArgs } from '../test/discovery.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -15,9 +16,10 @@ const die = (s) => {
 
 const USAGE =
   'usage: npm run probe -- <file> (--mutate s<sep><js-regexp><sep><replacement><sep>[gi] | --stdin-patch) [--run <command>]; the separator is arbitrary (s|…|…|)';
-// A run cut off before its verdicts: the suite's abort line (test/check.mjs), or the runner's line for a
+// A run cut off before its verdicts: the suite's abort line (test/verdict.mjs), or the runner's line for a
 // file it took down or never started (test/run.mjs). Column 0 only: an indented or mid-line one is a quote.
-const CUT_OFF = /^✖ abort: process exited|^✖ \S+ — failed \((?:signal |did not finish|did not start)/;
+const CUT_OFF =
+  /^✖ abort: process exited|^✖ notRun: all checks skipped|^✖ \S+ — failed \((?:signal |did not finish|did not start|notRun:)/;
 const HELD = ['SIGINT', 'SIGTERM'];
 
 function parse(argv) {
@@ -161,8 +163,10 @@ async function main() {
 
   // The command whose red is being proven. A test file runs itself, the way test/run.mjs runs it, its
   // name an argument and never shell text; anything else the repository gates with is named with --run.
-  const command = opts.run ?? `node ${JSON.stringify(rel)}`;
-  const argv = opts.run === null ? [process.execPath, rel] : null;
+  const suite = path.join(ROOT, 'test');
+  const args = rel.endsWith('.test.mjs') ? testArgs(suite, path.relative(suite, abs)) : [rel];
+  const command = opts.run ?? `node ${args.map((arg) => JSON.stringify(arg)).join(' ')}`;
+  const argv = opts.run === null ? [process.execPath, ...args] : null;
 
   // A probe requires a clean, committed baseline. The restore uses the pre-mutation snapshot, not Git.
   const dirty = sh('git status --porcelain').out.trim();

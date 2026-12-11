@@ -12,7 +12,7 @@ import { planReport } from '../../../lib/report.js';
 
 for (const strict of [false, true]) {
   test(`report intersects a shared model with ${strict ? 'strict' : 'declared'} harnesses`, async (t) => {
-    const root = fs.realpathSync(makeSandbox('report-model-'));
+    const root = fs.realpathSync(makeSandbox('promptobus-test-report-model-'));
     const task = 'model-t20261102-000001';
     const model = 'fixture/shared';
     const owners = ['codex', 'claude'];

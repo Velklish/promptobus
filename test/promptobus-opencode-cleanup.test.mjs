@@ -1,5 +1,7 @@
 // Participant cleanup through the public sweep and closed-task done, with dummy holders.
-import { check } from './check.mjs';
+import './home.mjs';
+import assert from 'node:assert/strict';
+import test, { after, before } from 'node:test';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -42,8 +44,22 @@ const server = createServer((req, res) => {
   res.writeHead(200, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify({ data: [] }));
 });
-await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-const url = `http://127.0.0.1:${server.address().port}`;
+
+let url, other, otherBefore;
+before(async () => {
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  url = `http://127.0.0.1:${server.address().port}`;
+  other = fixture(OTHER, 'worker:accepted', await holder(), 'other');
+  otherBefore = snapshot(other);
+});
+after(async () => {
+  try {
+    await Promise.all(children.map((child) => reapHolder(child.pid, { identity: child.ownedIdentity })));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 const children = [];
 async function holder() {
   const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
@@ -86,10 +102,29 @@ function fixture(task, address, child, session) {
 }
 const files = (f) => [f.record, f.log, f.registry];
 const snapshot = (f) => files(f).map((p) => readFileSync(p, 'utf8'));
-const preserved = (f, before) =>
-  pidAlive(f.child.pid) && files(f).every((p, i) => existsSync(p) && readFileSync(p, 'utf8') === before[i]);
-const removed = (f) => !pidAlive(f.child.pid) && files(f).every((p) => !existsSync(p));
-const registry = createRegistry({ drivers: { opencode: opencodeDriver }, fallback: 'opencode' });
+
+async function deadHolder() {
+  const child = await holder();
+  const exited = once(child, 'exit');
+  await reapHolder(child.pid, { identity: child.ownedIdentity });
+  await exited;
+  return child;
+}
+
+function assertPreserved(f, before) {
+  assert.ok(pidAlive(f.child.pid), f.session);
+  assert.deepEqual(snapshot(f), before, f.session);
+}
+
+function assertRemoved(f) {
+  assert.equal(pidAlive(f.child.pid), false, f.session);
+  for (const file of files(f)) assert.equal(existsSync(file), false, file);
+}
+const endedSessions = (participants) =>
+  Object.fromEntries(
+    participants.map((p) => [store.addressOf(p), { state: 'gone', busy: false, stall: null, id: p.sessionRef }]),
+  );
+const registry = createRegistry({ drivers: { opencode: opencodeDriver } });
 
 async function scopedStopFixture(task, observed = false) {
   store.createTask(HOME, { id: task, title: 'Scoped Stop fixture', owner: OWNER });
@@ -126,141 +161,95 @@ async function scopedStopFixture(task, observed = false) {
   return { ...f, task, ref, selected };
 }
 
-const driverDoc = readFileSync(new URL('../docs/reference/05-drivers.md', import.meta.url), 'utf8');
-const cliDoc = readFileSync(new URL('../docs/reference/03-cli.md', import.meta.url), 'utf8');
-const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
-check(
-  ': opencode cleanup documentation names participant scope and awaited closed-task cleanup',
-  driverDoc.includes('registry records matching both task and\nparticipant address') &&
-    cliDoc.includes('matches both task and participant address and preserves live peers') &&
-    readme.includes("`done` awaits each dead participant's cleanup"),
-  'cleanup contract drift',
-);
-check(
-  ': cleanup documentation retains a later pass for reviewers without a worktree',
-  driverDoc.includes('keep the sweep pending, even without a worktree') &&
-    cliDoc.includes('keep the sweep pending, even without a worktree') &&
-    readme.includes('keep the sweep pending, even without a worktree'),
-  'pending cleanup contract drift',
-);
+test('cleanup docs specify participant scope, awaited done and pending reviewers without worktrees', () => {
+  const driverDoc = readFileSync(new URL('../docs/reference/05-drivers.md', import.meta.url), 'utf8');
+  const cliDoc = readFileSync(new URL('../docs/reference/03-cli.md', import.meta.url), 'utf8');
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
 
-try {
-  const acceptedChild = await holder();
-  const exited = once(acceptedChild, 'exit');
-  await reapHolder(acceptedChild.pid, { identity: acceptedChild.ownedIdentity });
-  await exited;
-  const accepted = fixture(TASK, 'worker:accepted', acceptedChild, 'accepted');
-  const peer = fixture(TASK, 'worker:peer', await holder(), 'peer');
-  const other = fixture(OTHER, 'worker:accepted', await holder(), 'other');
-  const peerBefore = snapshot(peer);
-  const otherBefore = snapshot(other);
-  check(
-    ': cleanup fixture has live same-task and other-task holders',
-    pidAlive(peer.child.pid) && pidAlive(other.child.pid),
-    'dummy holder liveness',
-  );
+  assert.ok(driverDoc.includes('registry records matching both task and\nparticipant address'), 'driver scope');
+  assert.ok(cliDoc.includes('matches both task and participant address and preserves live peers'), 'CLI scope');
+  assert.ok(readme.includes("`done` awaits each dead participant's cleanup"), 'README done');
+  for (const [name, text] of Object.entries({ driverDoc, cliDoc, readme }))
+    assert.ok(text.includes('keep the sweep pending, even without a worktree'), name);
+});
 
-  const acceptedBefore = snapshot(accepted);
-  let unrelatedBorrow, unborrowed;
-  await store.withTaskLockAsync(HOME, TASK, async () => {
-    try {
-      await opencodeDriver.sweepParticipant(accepted.participant, TASK, undefined, {
+test('a foreign context cannot borrow a held task lock or bypass self-refusal', async () => {
+  const task = 'opencode-borrow-t20261006-140000';
+  store.createTask(HOME, { id: task, title: 'foreign lock', owner: OWNER });
+  const accepted = fixture(task, 'worker:accepted', await deadHolder(), 'borrow');
+  const before = snapshot(accepted);
+  const count = deleted.length;
+  await store.withTaskLockAsync(HOME, task, async () => {
+    await assert.rejects(
+      opencodeDriver.sweepParticipant(accepted.participant, task, undefined, {
         home: `${HOME}-foreign`,
-        task: TASK,
+        task,
         taskLocked: true,
-      });
-    } catch (error) {
-      unrelatedBorrow = error;
-    }
-    try {
-      await opencodeDriver.sweepParticipant(accepted.participant, TASK);
-    } catch (error) {
-      unborrowed = error;
-    }
+      }),
+      /belongs to another task scope/,
+    );
+    await assert.rejects(opencodeDriver.sweepParticipant(accepted.participant, task), /asynchronous.*synchronous/);
   });
-  check(
-    ': a foreign private lock context cannot borrow the held async task lock or bypass its self-refusal',
-    /belongs to another task scope/.test(unrelatedBorrow?.message ?? '') &&
-      /asynchronous.*synchronous/.test(unborrowed?.message ?? '') &&
-      deleted.length === 0 &&
-      files(accepted).every((file, i) => existsSync(file) && readFileSync(file, 'utf8') === acceptedBefore[i]),
-    unrelatedBorrow?.stack,
-  );
+  assert.equal(deleted.length, count);
+  assert.deepEqual(snapshot(accepted), before);
+});
 
+test('public sweep removes only the dead participant and done later removes the remaining task sessions', async () => {
+  const accepted = fixture(TASK, 'worker:accepted', await deadHolder(), 'accepted');
+  const peer = fixture(TASK, 'worker:peer', await holder(), 'peer');
+  const peerBefore = snapshot(peer);
+
+  assert.ok(pidAlive(peer.child.pid));
+  assert.ok(pidAlive(other.child.pid));
+  const count = deleted.length;
   await capture(async () => sweep(SB, { task: TASK, address: 'worker:accepted' }, { registry }));
-  check(
-    ': public opencode sweep removes only the selected dead participant',
-    removed(accepted) && deleted.join(',') === '/api/session/accepted',
-    JSON.stringify(deleted),
-  );
-  check(
-    ': public opencode sweep preserves the live same-task peer holder and all files',
-    preserved(peer, peerBefore),
-    'peer holder, registry, record or log changed',
-  );
-  check(
-    ': public opencode sweep preserves another task with the same participant address',
-    preserved(other, otherBefore) && store.readTask(HOME, TASK).status === 'active',
-    'other task changed',
-  );
+
+  assertRemoved(accepted);
+  assert.deepEqual(deleted.slice(count), ['/api/session/accepted']);
+  assertPreserved(peer, peerBefore);
+  assertPreserved(other, otherBefore);
+  assert.equal(store.readTask(HOME, TASK).status, 'active');
   const repeated = await opencodeDriver.sweepParticipant(accepted.participant, TASK, undefined, {
     home: HOME,
     task: TASK,
   });
-  check(
-    ': repeated opencode participant cleanup is idempotent and preserves peers',
-    repeated.swept === 0 && preserved(peer, peerBefore) && preserved(other, otherBefore),
-    JSON.stringify(repeated),
-  );
-  const unnamed = await opencodeDriver.sweepParticipant({ metadata: {} }, TASK);
-  let wrongTask;
-  try {
-    await opencodeDriver.sweepParticipant(peer.participant, OTHER, undefined, { home: HOME, task: OTHER });
-  } catch (error) {
-    wrongTask = error;
-  }
-  check(
-    ': opencode cleanup requires both a named participant and its task',
-    unnamed.swept === 0 &&
-      /selected participant changed/.test(wrongTask?.message ?? '') &&
-      preserved(peer, peerBefore) &&
-      preserved(other, otherBefore),
-    JSON.stringify({ unnamed, wrongTask }),
-  );
 
+  assert.equal(repeated.swept, 0);
+  assertPreserved(peer, peerBefore);
+  assertPreserved(other, otherBefore);
+  const unnamed = await opencodeDriver.sweepParticipant({ metadata: {} }, TASK);
+
+  assert.equal(unnamed.swept, 0);
+  await assert.rejects(
+    opencodeDriver.sweepParticipant(peer.participant, OTHER, undefined, { home: HOME, task: OTHER }),
+    /selected participant changed/,
+  );
+  assertPreserved(peer, peerBefore);
+  assertPreserved(other, otherBefore);
   const remaining = fixture(TASK, 'reviewer:remaining', await holder(), 'remaining');
-  const endedSessions = (participants) =>
-    Object.fromEntries(
-      participants.map((p) => [store.addressOf(p), { state: 'gone', busy: false, stall: null, id: p.sessionRef }]),
-    );
   await capture(async () => done(SB, { task: TASK, 'keep-sessions': true, snapshot: endedSessions }));
   await waitFor(() => !pidAlive(peer.child.pid) && !pidAlive(remaining.child.pid), { timeoutMs: 5000 });
-  check(
-    ': closed-task opencode cleanup completes for every participant before done returns',
-    removed(peer) && removed(remaining) && store.readTask(HOME, TASK).status === 'done',
-    JSON.stringify({ peer: removed(peer), remaining: removed(remaining) }),
-  );
-  check(
-    ': closed-task opencode cleanup preserves other-task holder and all files',
-    preserved(other, otherBefore) &&
-      deleted.slice().sort().join(',') === '/api/session/accepted,/api/session/peer,/api/session/remaining',
-    JSON.stringify(deleted),
-  );
-  await capture(async () => done(SB, { task: TASK, 'keep-sessions': true, snapshot: endedSessions }));
-  check(
-    ': repeated closed-task opencode cleanup leaves other tasks untouched',
-    preserved(other, otherBefore) && deleted.length === 3,
-    JSON.stringify(deleted),
-  );
 
-  for (const state of ['alive', 'unknown']) {
+  assertRemoved(peer);
+  assertRemoved(remaining);
+  assert.equal(store.readTask(HOME, TASK).status, 'done');
+  assertPreserved(other, otherBefore);
+  assert.deepEqual(deleted.slice(count).sort(), [
+    '/api/session/accepted',
+    '/api/session/peer',
+    '/api/session/remaining',
+  ]);
+  await capture(async () => done(SB, { task: TASK, 'keep-sessions': true, snapshot: endedSessions }));
+
+  assertPreserved(other, otherBefore);
+  assert.equal(deleted.length, count + 3);
+});
+
+for (const state of ['alive', 'unknown']) {
+  test(`done retains a ${state} reviewer without a worktree until a later snapshot proves it gone`, async () => {
     const task = `opencode-retained-${state}-t20261006-140000`;
     store.createTask(HOME, { id: task, title: 'retained reviewer cleanup', owner: OWNER });
-    const deadChild = await holder();
-    const deadExit = once(deadChild, 'exit');
-    await reapHolder(deadChild.pid, { identity: deadChild.ownedIdentity });
-    await deadExit;
-    const worker = fixture(task, 'worker:finished', deadChild, `finished-${state}`);
+    const worker = fixture(task, 'worker:finished', await deadHolder(), `finished-${state}`);
     const reviewer = fixture(task, 'reviewer:retained', await holder(), `retained-${state}`);
     const reviewerBefore = snapshot(reviewer);
     const deletionsBefore = deleted.length;
@@ -276,53 +265,47 @@ try {
           },
         ]),
       );
-    check(
-      `: ${state} reviewer cleanup fixture has no worktree and a dead worker`,
-      !reviewer.participant.metadata.worktree &&
-        !worker.participant.metadata.worktree &&
-        !pidAlive(worker.child.pid) &&
-        pidAlive(reviewer.child.pid),
-      'fixture ownership or liveness',
-    );
+
+    assert.ok(!reviewer.participant.metadata.worktree);
+    assert.ok(!worker.participant.metadata.worktree);
+    assert.equal(pidAlive(worker.child.pid), false);
+    assert.ok(pidAlive(reviewer.child.pid));
     await capture(async () =>
       done(SB, { task, 'keep-sessions': true, snapshot: retainedSessions, 'older-than': 0, yes: true }),
     );
-    check(
-      `: first done preserves ${state} reviewer and keeps harness cleanup pending`,
-      store.readTask(HOME, task).status === 'done' &&
-        !store.readTask(HOME, task).adapter.worktreesSwept &&
-        removed(worker) &&
-        preserved(reviewer, reviewerBefore) &&
-        preserved(other, otherBefore) &&
-        deleted.slice(deletionsBefore).join(',') === `/api/session/finished-${state}`,
-      JSON.stringify({ adapter: store.readTask(HOME, task).adapter, deleted }),
-    );
 
+    assert.equal(store.readTask(HOME, task).status, 'done');
+    assert.ok(!store.readTask(HOME, task).adapter.worktreesSwept);
+    assertRemoved(worker);
+    assertPreserved(reviewer, reviewerBefore);
+    assertPreserved(other, otherBefore);
+    assert.deepEqual(deleted.slice(deletionsBefore), [`/api/session/finished-${state}`]);
     await capture(async () => done(SB, { task, 'keep-sessions': true, snapshot: endedSessions }));
     await waitFor(() => !pidAlive(reviewer.child.pid), { timeoutMs: 5000 });
-    check(
-      `: second done removes the now-gone ${state} reviewer holder and all files`,
-      removed(reviewer) &&
-        Boolean(store.readTask(HOME, task).adapter.worktreesSwept) &&
-        preserved(other, otherBefore) &&
-        deleted.slice(deletionsBefore).join(',') === `/api/session/finished-${state},/api/session/retained-${state}`,
-      JSON.stringify({ holderAlive: pidAlive(reviewer.child.pid), files: files(reviewer).map(existsSync), deleted }),
-    );
+
+    assertRemoved(reviewer);
+    assert.ok(store.readTask(HOME, task).adapter.worktreesSwept);
+    assertPreserved(other, otherBefore);
+    assert.deepEqual(deleted.slice(deletionsBefore), [
+      `/api/session/finished-${state}`,
+      `/api/session/retained-${state}`,
+    ]);
     await capture(async () => done(SB, { task, 'keep-sessions': true, snapshot: endedSessions }));
-    check(
-      `: repeated done after ${state} reviewer cleanup preserves other-task live peers`,
-      removed(worker) && removed(reviewer) && preserved(other, otherBefore) && deleted.length === deletionsBefore + 2,
-      JSON.stringify(deleted),
-    );
-  }
-  for (const operation of ['sweep', 'done', 'done-no-worktree']) {
+
+    assertRemoved(worker);
+    assertRemoved(reviewer);
+    assertPreserved(other, otherBefore);
+    assert.equal(deleted.length, deletionsBefore + 2);
+  });
+}
+
+for (const operation of ['sweep', 'done', 'done-no-worktree']) {
+  test(`${operation} preserves a replacement during native cleanup and removes only reconciled resources`, async () => {
     const withWorktree = operation !== 'done-no-worktree';
     const task = `opencode-race-${operation}-t20261101-000001`;
     store.createTask(HOME, { id: task, title: 'retained native replacement', owner: OWNER });
-    const old = await holder(),
-      exited = once(old, 'exit');
-    await reapHolder(old.pid, { identity: old.ownedIdentity });
-    await exited;
+
+    const old = await deadHolder();
     const original = fixture(task, 'worker:race', old, `${operation}-old-native`),
       successor = await holder();
     const config = store.participantMcpPath(HOME, task, 'worker:race'),
@@ -417,50 +400,45 @@ try {
     } finally {
       opencodeDriver.sweepParticipant = sweepNative;
     }
-    check(
-      `: public ${operation} retains actual private replacement evidence after awaited real driver cleanup instead of deleting it in the caller tail`,
-      !!replacement &&
-        files(original).every((file, i) => existsSync(file) && readFileSync(file, 'utf8') === replacement[i]) &&
-        [config, settings, account].every(
-          (file, i) => existsSync(file) && readFileSync(file, 'utf8') === secretBytes[i],
-        ) &&
-        (withWorktree
-          ? existsSync(worktree) &&
-            readFileSync(path.join(worktree, 'README.md'), 'utf8') === 'owned worktree baseline\n'
-          : !store.participantOf(store.readTask(HOME, task), 'worker:race').metadata.worktree) &&
-        JSON.stringify(store.participantOf(store.readTask(HOME, task), 'worker:race')) === ownerPointer &&
-        pidAlive(successor.pid) &&
-        deleted.slice(deletionsBefore).includes(`/api/session/${operation}-old-native`) &&
-        (operation === 'sweep'
-          ? outcome.failed && /could not clear the harness state/.test(outcome.out)
-          : store.taskExists(HOME, task) &&
-            !store.readTask(HOME, task).adapter.worktreesSwept &&
-            /could not clear the harness state/.test(outcome)),
-      typeof outcome === 'string' ? outcome : outcome?.out,
-    );
+
+    assert.ok(replacement, 'replacement was not installed');
+    assert.deepEqual(snapshot(original), replacement);
+    for (const [i, file] of [config, settings, account].entries())
+      assert.equal(readFileSync(file, 'utf8'), secretBytes[i], file);
+    if (withWorktree) assert.equal(readFileSync(path.join(worktree, 'README.md'), 'utf8'), 'owned worktree baseline\n');
+    else assert.ok(!store.participantOf(store.readTask(HOME, task), 'worker:race').metadata.worktree);
+    assert.equal(JSON.stringify(store.participantOf(store.readTask(HOME, task), 'worker:race')), ownerPointer);
+    assert.ok(pidAlive(successor.pid));
+    assert.deepEqual(deleted.slice(deletionsBefore), [`/api/session/${operation}-old-native`]);
+    if (operation === 'sweep') {
+      assert.ok(outcome.failed);
+      assert.match(outcome.out, /could not clear the harness state/);
+    } else {
+      assert.ok(store.taskExists(HOME, task));
+      assert.ok(!store.readTask(HOME, task).adapter.worktreesSwept);
+      assert.match(outcome, /could not clear the harness state/);
+    }
     await reapHolder(successor.pid, { identity: successor.ownedIdentity });
     files(original).forEach((file, i) => writeFileSync(file, originalBytes[i], { mode: 0o600 }));
     if (operation === 'sweep') await capture(() => sweep(SB, { task, address: 'worker:race' }, { registry }));
     else await capture(() => done(SB, { task, 'keep-sessions': true, snapshot: endedSessions }));
-    check(
-      `: public ${operation} cleans the confirmed unchanged owned resources after fixture reconciliation instead of refusing every cleanup`,
-      files(original).every((file) => !existsSync(file)) &&
-        [config, settings, nativeHome, worktree].every((file) => !existsSync(file)) &&
-        !pidAlive(old.pid) &&
-        !pidAlive(successor.pid) &&
-        (operation === 'sweep' ||
-          (store.taskExists(HOME, task) && Boolean(store.readTask(HOME, task).adapter.worktreesSwept))),
-    );
-  }
-  for (const operation of ['sweep', 'done'])
-    for (const state of ['absent', 'orphan', 'unreadable-entry', 'mismatched-entry']) {
+
+    assertRemoved(original);
+    for (const file of [config, settings, nativeHome, worktree]) assert.equal(existsSync(file), false, file);
+    assert.equal(pidAlive(successor.pid), false);
+    if (operation !== 'sweep') {
+      assert.ok(store.taskExists(HOME, task));
+      assert.ok(store.readTask(HOME, task).adapter.worktreesSwept);
+    }
+  });
+}
+
+for (const operation of ['sweep', 'done'])
+  for (const state of ['absent', 'orphan', 'unreadable-entry', 'mismatched-entry']) {
+    test(`${operation} with ${state} registry evidence ${operation === 'done' && state === 'absent' ? 'clears' : 'retains'} local secrets without native Stop`, async () => {
       const task = `opencode-empty-${operation}-${state}-t20261101-000001`;
       store.createTask(HOME, { id: task, title: 'exact empty registry proof', owner: OWNER });
-      const child = await holder(),
-        exited = once(child, 'exit');
-      await reapHolder(child.pid, { identity: child.ownedIdentity });
-      await exited;
-      const owned = fixture(task, 'reviewer:empty', child, `${operation}-${state}`);
+      const owned = fixture(task, 'reviewer:empty', await deadHolder(), `${operation}-${state}`);
       const config = store.participantMcpPath(HOME, task, 'reviewer:empty');
       const localHome = path.join(
         store.workersDir(HOME, task),
@@ -501,53 +479,40 @@ try {
                 yes: true,
               }),
             );
-      if (operation === 'sweep' && state !== 'mismatched-entry') {
-        check(
-          `: public sweep retains ${state} selected evidence when native inspect is unknown instead of inferring death from registry absence`,
-          result.failed &&
-            /session state could not be read/.test(result.out) &&
-            readFileSync(config, 'utf8') === 'owned local config' &&
-            readFileSync(secret, 'utf8') === 'owned local home' &&
-            (recordBytes === null || readFileSync(owned.record, 'utf8') === recordBytes) &&
-            (entryBytes === null || readFileSync(owned.registry, 'utf8') === entryBytes) &&
-            (state !== 'unreadable-entry' ||
-              readFileSync(path.join(owned.registry, 'retained'), 'utf8') === 'unreadable as registry JSON') &&
-            JSON.stringify(store.participantOf(store.readTask(HOME, task), 'reviewer:empty')) === pointer &&
-            deleted.length === beforeDeletes,
+
+      assert.equal(deleted.length, beforeDeletes);
+      if (operation === 'done' && state === 'absent') {
+        assert.equal(existsSync(config), false);
+        assert.equal(existsSync(localHome), false);
+        assertRemoved(owned);
+        assert.ok(store.taskExists(HOME, task));
+        assert.ok(store.readTask(HOME, task).adapter.worktreesSwept);
+        return;
+      }
+      assert.equal(readFileSync(config, 'utf8'), 'owned local config');
+      assert.equal(readFileSync(secret, 'utf8'), 'owned local home');
+      if (recordBytes !== null) assert.equal(readFileSync(owned.record, 'utf8'), recordBytes);
+      if (entryBytes !== null) assert.equal(readFileSync(owned.registry, 'utf8'), entryBytes);
+      if (state === 'unreadable-entry')
+        assert.equal(readFileSync(path.join(owned.registry, 'retained'), 'utf8'), 'unreadable as registry JSON');
+      assert.equal(JSON.stringify(store.participantOf(store.readTask(HOME, task), 'reviewer:empty')), pointer);
+      if (operation === 'sweep') {
+        assert.ok(result.failed);
+        assert.match(
           result.out,
-        );
-      } else if (state === 'absent') {
-        check(
-          `: public ${operation} accepts exact selected registry and legacy primary absence without inventing a native Stop`,
-          !existsSync(config) &&
-            !existsSync(localHome) &&
-            files(owned).every((file) => !existsSync(file)) &&
-            deleted.length === beforeDeletes &&
-            (operation === 'sweep'
-              ? !result.failed
-              : store.taskExists(HOME, task) && Boolean(store.readTask(HOME, task).adapter.worktreesSwept)),
-          typeof result === 'string' ? result : result.out,
+          state === 'mismatched-entry'
+            ? /selected record without a matching registry entry/
+            : /session state could not be read/,
         );
       } else {
-        check(
-          `: public ${operation} retains ${state} evidence and local secrets when a zero-count registry scan cannot prove native absence`,
-          readFileSync(config, 'utf8') === 'owned local config' &&
-            readFileSync(secret, 'utf8') === 'owned local home' &&
-            (recordBytes === null || readFileSync(owned.record, 'utf8') === recordBytes) &&
-            (entryBytes === null || readFileSync(owned.registry, 'utf8') === entryBytes) &&
-            (state !== 'unreadable-entry' ||
-              readFileSync(path.join(owned.registry, 'retained'), 'utf8') === 'unreadable as registry JSON') &&
-            JSON.stringify(store.participantOf(store.readTask(HOME, task), 'reviewer:empty')) === pointer &&
-            deleted.length === beforeDeletes &&
-            (operation === 'sweep'
-              ? result.failed && /selected record without a matching registry entry/.test(result.out)
-              : store.taskExists(HOME, task) &&
-                !store.readTask(HOME, task).adapter.worktreesSwept &&
-                /cleanup remains pending/.test(result)),
-          typeof result === 'string' ? result : result.out,
-        );
+        assert.ok(store.taskExists(HOME, task));
+        assert.ok(!store.readTask(HOME, task).adapter.worktreesSwept);
+        assert.match(result, /cleanup remains pending/);
       }
-    }
+    });
+  }
+
+test('Stop rechecks ownership after the observation writer wait before interrupt or delete', async () => {
   const observing = await scopedStopFixture('opencode-stop-writer', true);
   const observed = openObservedSession(HOME, observing.task, 'opencode', observing.session, 'Scoped Stop');
   const entered = Promise.withResolvers(),
@@ -572,19 +537,14 @@ try {
     await writer;
   }
   const writerResult = await waitingStop;
-  check(
-    ': scoped OpenCode Stop rechecks ownership after the observation writer wait and sends zero interrupts',
-    /Stop authority changed/.test(writerResult?.message) &&
-      interrupted.length === beforeInterrupts &&
-      deleted.length === beforeDeletes &&
-      preserved(observing, beforeWriter),
-    JSON.stringify({
-      error: writerResult?.message,
-      interrupts: interrupted.slice(beforeInterrupts),
-      deletes: deleted.slice(beforeDeletes),
-    }),
-  );
 
+  assert.match(writerResult.message, /Stop authority changed/);
+  assert.equal(interrupted.length, beforeInterrupts);
+  assert.equal(deleted.length, beforeDeletes);
+  assertPreserved(observing, beforeWriter);
+});
+
+test('Stop rechecks authority after SIGTERM grace and the current owner can still stop the exact holder', async () => {
   const duringGrace = await scopedStopFixture('opencode-stop-grace');
   const graceBefore = snapshot(duringGrace);
   const signals = [];
@@ -602,27 +562,15 @@ try {
   } finally {
     process.kill = kill;
   }
-  check(
-    ': scoped OpenCode Stop rechecks ownership after SIGTERM grace and sends no stale SIGKILL',
-    /Stop authority changed/.test(graceResult?.message) &&
-      signals.join(',') === 'SIGTERM' &&
-      preserved(duringGrace, graceBefore),
-    JSON.stringify({ error: graceResult?.message, signals }),
-  );
+
+  assert.match(graceResult.message, /Stop authority changed/);
+  assert.deepEqual(signals, ['SIGTERM']);
+  assertPreserved(duringGrace, graceBefore);
   store.claimOwnership(HOME, duringGrace.task, OWNER);
   const graceHolderExit = once(duringGrace.child, 'exit');
   const scopedRetry = await stopOpenCodeSession(duringGrace.ref, duringGrace.selected);
   if (scopedRetry.stopped) await graceHolderExit;
-  check(
-    ': the current owner can still stop the exact scoped holder',
-    scopedRetry.stopped && removed(duringGrace),
-    JSON.stringify({
-      outcome: scopedRetry,
-      holderAlive: pidAlive(duringGrace.child.pid),
-      remaining: files(duringGrace).filter(existsSync),
-    }),
-  );
-} finally {
-  for (const child of children) await reapHolder(child.pid, { identity: child.ownedIdentity });
-  await new Promise((resolve) => server.close(resolve));
-}
+
+  assert.ok(scopedRetry.stopped);
+  assertRemoved(duringGrace);
+});

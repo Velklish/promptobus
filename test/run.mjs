@@ -31,16 +31,11 @@
 // stays green while the pending work stays visible in the file's
 // `todo N` line. Two rules go with it: the title says which task turns
 // it green, and the `todo` reason says why it cannot be green yet.
-// Files that use the shared verdict helper ([check.mjs](check.mjs))
-// have no such mark — `check` has one axis, pass or fail — so a file
-// with pending checks is written against `node:test`.
 // Subject today: [model-routing.test.mjs](model-routing.test.mjs).
 //
 // Output is buffered per file and printed whole when the file ends:
 // `stdio: 'inherit'` in parallel would mash six files' lines into one
-// mess. Inside a file the order is unchanged — verdicts are printed by
-// the shared helper [check.mjs](check.mjs) as they accumulate, so a
-// cut-off file shows what passed and where it stopped.
+// mess. The spec reporter prints completed tests in order.
 import {
   closeSync,
   mkdirSync,
@@ -501,10 +496,7 @@ function failureTail(out) {
 // One file: own process, own environment, own output buffer. The buffer
 // is a file on disk, not a string in memory: one descriptor for the
 // child's stdout and stderr, so the two streams land in the order they
-// were written — two pipes cannot reconstruct that order. The same
-// removes the EAGAIN loop in the verdict helper ([check.mjs](check.mjs)):
-// `writeSync` into a file does not refuse, and a non-blocking pipe
-// under six writers overflows.
+// were written — two pipes cannot reconstruct that order.
 function runFile(name) {
   return new Promise((resolve) => {
     const started = Date.now();
@@ -555,7 +547,18 @@ function runFile(name) {
       else if (status !== 0) why = `code ${status}`;
       let verdict;
       try {
-        verdict = JSON.parse(readFileSync(metadata, 'utf8'));
+        const record = JSON.parse(readFileSync(metadata, 'utf8'));
+        if (
+          Number.isSafeInteger(record?.passed) &&
+          record.passed >= 0 &&
+          Array.isArray(record.skips) &&
+          record.skips.every(
+            (item) => Array.isArray(item) && item.length === 2 && item.every((part) => typeof part === 'string'),
+          ) &&
+          (record.passed || record.skips.length)
+        )
+          verdict = record;
+        else why ??= 'notRun: incomplete verdict metadata';
       } catch {
         why ??= 'notRun: missing verdict metadata';
       }
@@ -584,7 +587,7 @@ function report({ name, verdict, ms, out, why, loadAtStart, loadAtEnd }) {
   if (idle) idled.push({ name, seconds: idle[1] });
   if (!why && !verdict.passed) fullySkipped.push(name);
   if (why) {
-    console.error(`✖ ${name} — failed (${why})`);
+    console.log(`✖ ${name} — failed (${why})`);
     failed.push({ name, why, tail: failureTail(out), loadAtStart, loadAtEnd });
   }
 }
@@ -866,7 +869,7 @@ if (interrupted) {
   if (idled.length) {
     console.log(
       `\n⏸ ${idled.length} file${idled.length === 1 ? '' : 's'} idled after the last verdict` +
-        ' — a timer or handle outlived the checks (check.mjs IDLE_REPORT_MS):',
+        ' — a timer or handle outlived the checks (verdict.mjs IDLE_REPORT_MS):',
     );
     for (const file of idled) console.log(`  ${file.name}: ${file.seconds} s`);
   }

@@ -5,8 +5,7 @@
 // Four readers. The runner [run.mjs](run.mjs) builds the environment
 // for each file of the run; [home.mjs](home.mjs) covers running one
 // file by hand — i.e. debugging, where there is no runner at all —
-// and every suite file imports it, the verdict helper
-// [check.mjs](check.mjs) included; and the live scripts —
+// and every suite file imports it. The live scripts
 // [live-e2e.mjs](../scripts/live-e2e.mjs),
 // [live-canary.mjs](../scripts/live-canary.mjs) — strip session
 // identity from the environment they give their children

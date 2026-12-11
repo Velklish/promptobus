@@ -8,36 +8,19 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { makeSandbox } from './sandbox.mjs';
 import { HARNESS_IDENTITY_VARS, INHERITED_VARS, RUN_VARS, applyHygiene, envKey } from './hygiene.mjs';
-import { testFiles } from './discovery.mjs';
+import { testArgs, testFiles } from './discovery.mjs';
 import { LEDGER_ENV } from './ledger.mjs';
 import { privateRunnerCopySource } from './runner-copy.mjs';
 
 const SB = makeSandbox('promptobus-runner-');
 const here = path.dirname(fileURLToPath(import.meta.url));
-const checkUrl = JSON.stringify(pathToFileURL(path.join(here, 'check.mjs')).href);
-const verdictProcess = (body) =>
-  spawnSync(process.execPath, ['--input-type=module', '--eval', `import { check, skip } from ${checkUrl}; ${body}`], {
-    encoding: 'utf8',
-  });
-const ordinaryFailure = verdictProcess(
-  "check('ordinary failure', false, 'probe'); skip('socket-dependent group', 'listen EPERM: probe');",
-);
-await test('an ordinary failed verdict stays red when skip exists', () =>
-  assert.ok(
-    ordinaryFailure.status === 1 &&
-      /✖ ordinary failure — probe/.test(ordinaryFailure.stdout) &&
-      /↷ SKIP socket-dependent group — listen EPERM: probe/.test(ordinaryFailure.stdout) &&
-      /0\/2 passed, 1 skipped/.test(ordinaryFailure.stdout),
-    `status=${ordinaryFailure.status} · ${ordinaryFailure.stdout}`,
-  ));
-const explicitSkip = verdictProcess("skip('socket-dependent group', 'listen EPERM: probe');");
-await test('an explicit skip is not passed and exits cleanly with its reason', () =>
-  assert.ok(
-    explicitSkip.status === 0 &&
-      /↷ SKIP socket-dependent group — listen EPERM: probe/.test(explicitSkip.stdout) &&
-      /0\/1 passed, 1 skipped/.test(explicitSkip.stdout),
-    `status=${explicitSkip.status} · ${explicitSkip.stdout}`,
-  ));
+function verdictProcess(body) {
+  const metadata = path.join(SB, 'summary.json');
+  writeFileSync(path.join(SB, 'case.mjs'), "import test from 'node:test'; " + body);
+  writeFileSync(metadata, '');
+  const result = spawnSync(process.execPath, testArgs(SB, 'case.mjs', metadata), { encoding: 'utf8' });
+  return { ...result, verdict: JSON.parse(readFileSync(metadata, 'utf8')) };
+}
 
 const src = privateRunnerCopySource();
 const CAP_MS = 2000;
@@ -68,26 +51,37 @@ await test('file timeout in the roomy copy is swapped — the watchdog probe is 
   assert.ok(roomyCopy !== src && roomyCopy.includes(`const FILE_TIMEOUT_MS = ${ROOMY_CAP_MS};`)));
 
 // Set the idle threshold below both reported durations in the copied helper.
-const checkSrc = readFileSync(path.join(here, 'check.mjs'), 'utf8');
+const reporterSrc = readFileSync(path.join(here, 'verdict.mjs'), 'utf8');
 const IDLE_CAP_MS = 300;
-const checkCopy = checkSrc.replace(
-  /export const IDLE_REPORT_MS = [\d_]+;/,
-  `export const IDLE_REPORT_MS = ${IDLE_CAP_MS};`,
-);
+const reporterCopy = reporterSrc.replace(/const IDLE_REPORT_MS = [\d_]+;/, `const IDLE_REPORT_MS = ${IDLE_CAP_MS};`);
 await test('idle threshold in the helper copy is swapped — we exercise the shortened one, not the real one', () =>
-  assert.ok(checkCopy !== checkSrc && checkCopy.includes(`export const IDLE_REPORT_MS = ${IDLE_CAP_MS};`)));
+  assert.ok(reporterCopy !== reporterSrc && reporterCopy.includes(`const IDLE_REPORT_MS = ${IDLE_CAP_MS};`)));
 
-function plant(dir, source, { watchdog = false, helper = checkSrc } = {}) {
+function plant(dir, source, { watchdog = false, helper = reporterSrc } = {}) {
   writeFileSync(path.join(dir, 'run.mjs'), source);
   copyFileSync(path.join(here, 'hygiene.mjs'), path.join(dir, 'hygiene.mjs'));
   copyFileSync(path.join(here, 'kernel-read-shapes.mjs'), path.join(dir, 'kernel-read-shapes.mjs'));
   writeFileSync(path.join(dir, 'home.mjs'), watchdog ? homeCopy : homeSrc);
-  writeFileSync(path.join(dir, 'check.mjs'), helper);
-  for (const file of ['ledger.mjs', 'discovery.mjs', 'verdict.mjs'])
-    copyFileSync(path.join(here, file), path.join(dir, file));
+  writeFileSync(path.join(dir, 'verdict.mjs'), helper);
+  for (const file of ['ledger.mjs', 'discovery.mjs']) copyFileSync(path.join(here, file), path.join(dir, file));
   writeFileSync(path.join(dir, 'tmpdir-sweep.mjs'), sweepCopy);
 }
 plant(SB, copy);
+const skipCase = "test('socket-dependent group', {skip:'listen EPERM: probe'}, () => {});";
+const skipped = [['socket-dependent group', 'listen EPERM: probe']];
+await test('an ordinary failed verdict stays red when skip exists', () => {
+  const result = verdictProcess("test('ordinary failure', () => { throw Error('probe'); });" + skipCase);
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /✖ ordinary failure/);
+  assert.match(result.stdout, /probe/);
+  assert.doesNotMatch(result.stderr, /abort:/);
+  assert.deepEqual(result.verdict, { passed: 0, skips: skipped });
+});
+await test('an explicit skip is not passed and exits cleanly with its reason', () => {
+  const result = verdictProcess(skipCase);
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.verdict, { passed: 0, skips: skipped });
+});
 
 writeFileSync(path.join(SB, 'a-visyachiy.test.mjs'), 'setInterval(() => {}, 1000);\nawait new Promise(() => {});\n');
 writeFileSync(
@@ -127,7 +121,7 @@ const SB_SKIP = makeSandbox('promptobus-runner-skip-');
 plant(SB_SKIP, src);
 writeFileSync(
   path.join(SB_SKIP, 'a-skip.test.mjs'),
-  "import { skip } from './check.mjs';\nskip('socket-dependent group', 'listen EPERM: denied');\n",
+  "import test from 'node:test'; test('socket-dependent group',{skip:'listen EPERM: denied'},()=>{});\n",
 );
 writeFileSync(
   path.join(SB_SKIP, 'b-live.test.mjs'),
@@ -172,7 +166,7 @@ await test('a run-directory cleanup failure names the affected path and makes th
   ));
 
 const SB_IDLE = makeSandbox('promptobus-runner-idle-');
-plant(SB_IDLE, src, { helper: checkCopy });
+plant(SB_IDLE, src, { helper: reporterCopy });
 for (const [name, elapsed] of [
   ['a-idle', 1200],
   ['b-idle', 2000],
@@ -180,11 +174,8 @@ for (const [name, elapsed] of [
 ]) {
   writeFileSync(
     path.join(SB_IDLE, name + '.test.mjs'),
-    "import { check } from './check.mjs';\nlet clock = 1000; Date.now = () => clock;\n" +
-      "check('last verdict', true);\n" +
-      'clock += ' +
-      elapsed +
-      ';\n',
+    "import test from 'node:test';\nlet clock = 1000; Date.now = () => clock;\n" +
+      `await test('last verdict', () => {}); setImmediate(() => {clock += ${elapsed}});`,
   );
 }
 const idleRun = await runCopy(SB_IDLE);
@@ -211,14 +202,17 @@ const SB_LEDGER = makeSandbox('promptobus-runner-ledger-');
 plant(SB_LEDGER, slowCopy);
 writeFileSync(
   path.join(SB_LEDGER, 'a-long.test.mjs'),
-  "import { check } from './check.mjs';\nawait new Promise((r) => { setTimeout(r, 1500); });\ncheck('long', true);\n",
+  "import test from 'node:test';\nawait new Promise((r) => { setTimeout(r, 1500); });\ntest('long', () => {});\n",
 );
 writeFileSync(path.join(SB_LEDGER, 'b-new.test.mjs'), "import test from 'node:test'; test('new file', () => {});\n");
 writeFileSync(
   path.join(SB_LEDGER, 'c-short.test.mjs'),
   "import test from 'node:test'; test('short file', () => {});\n",
 );
-writeFileSync(path.join(SB_LEDGER, 'd-red.test.mjs'), "import { check } from './check.mjs';\ncheck('red', false);\n");
+writeFileSync(
+  path.join(SB_LEDGER, 'd-red.test.mjs'),
+  "import test from 'node:test';\ntest('red', () => {throw Error('red')});\n",
+);
 const seededLedger = path.join(SB_LEDGER, 'ledger.jsonl');
 writeFileSync(
   seededLedger,
@@ -286,18 +280,17 @@ await test('an invalid pool width refuses before any file starts', () =>
 
 writeFileSync(
   path.join(SB_SKIP, 'c-red.test.mjs'),
-  `import { check } from './check.mjs';
-   import test from 'node:test';
-   check('legacy passed', true);
+  `import test from 'node:test';
+   await test('first completed', () => {});
    await test('first native', () => {});
-   console.log('first native finished');
+   await new Promise(setImmediate);
    await test('last native', () => process.exit(0));`,
 );
 const skippedRedRun = await runCopy(SB_SKIP);
-await test('an interrupted final scenario fails even after legacy and native successes', () => {
+await test('an interrupted final scenario fails even after two completed tests', () => {
   assert.equal(skippedRedRun.status, 1, skippedRedRun.out);
-  assert.match(skippedRedRun.out, /✔ legacy passed/);
-  assert.match(skippedRedRun.out, /first native finished/);
+  assert.match(skippedRedRun.out, /✔ first completed/);
+  assert.match(skippedRedRun.out, /✔ first native/);
   assert.match(skippedRedRun.out, /notRun: premature exit/);
   assert.match(skippedRedRun.out, /c-red[.]test[.]mjs — failed /);
 });
@@ -664,6 +657,10 @@ const piped = spawnSync(process.execPath, [path.join(SB4, 'run.mjs')], {
   killSignal: 'SIGKILL',
 });
 const arrived = (piped.stdout ?? '').split('\n').filter((l) => l.startsWith('output line number ')).length;
+await test('the complete failure marker follows the long file output on the same pipe', () => {
+  assert.match(piped.stdout, /output line number 3999[\s\S]*\n✖ a-mnogo[.]test[.]mjs — failed [(]code 1[)]\n/);
+  assert.match(piped.stderr, /1 of 1 files failed/);
+});
 await test('a red run finishes the buffer into the pipe, and does not cut it off on exit', () =>
   assert.ok(arrived === LINES && piped.status === 1, `${arrived} of ${LINES} lines arrived, code ${piped.status}`));
 

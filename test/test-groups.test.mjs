@@ -15,6 +15,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
+import { parseSync, Visitor } from 'oxc-parser';
 import * as selector from './groups.mjs';
 import { testFiles, selectFiles, suiteSources } from './discovery.mjs';
 import { makeSandbox, stubCommand } from './sandbox.mjs';
@@ -85,9 +86,16 @@ test('the lead diff and explicit lifecycle set cover managed launches and Stop',
   const lead = selector.selectTests(['lib/lead.ts'], all);
   assert.deepEqual(lead.selectedGroups, ['lifecycle']);
   assert.deepEqual(selector.selectTests([], all, true).files, lead.files);
+  assert.deepEqual(selector.selectTests(['test/lead-cli.mjs'], all).files, lead.files);
   assert.deepEqual(selector.selectTests(['test/registry.test.mjs'], all).selectedGroups, ['integration', 'lifecycle']);
   const selected = lead.files.map((file) => path.posix.basename(file));
   for (const name of [
+    'lead-concurrency.test.mjs',
+    'lead-empty-recovery.test.mjs',
+    'lead-lifecycle.test.mjs',
+    'lead-startup-cleanup-race.test.mjs',
+    'lead-startup-ownership.test.mjs',
+    'lead-unbound-launcher.test.mjs',
     'cursor-shared-root.test.mjs',
     'driver-service.test.mjs',
     'lead-contract.test.mjs',
@@ -221,7 +229,6 @@ function runnerCopy() {
   for (const name of [
     'hygiene.mjs',
     'home.mjs',
-    'check.mjs',
     'kernel-read-shapes.mjs',
     'ledger.mjs',
     'discovery.mjs',
@@ -309,7 +316,13 @@ test('a deliberately broken dependent test is selected and actually reddens its 
 test('runner refuses empty, unknown, duplicate and escaping file selections before execution', () => {
   const dir = runnerCopy();
   writeFileSync(path.join(dir, 'chosen.test.mjs'), "console.log('FILE EXECUTED');\n");
-  for (const names of [[], ['missing.test.mjs'], ['../chosen.test.mjs'], ['chosen.test.mjs', 'chosen.test.mjs']]) {
+  for (const names of [
+    [],
+    ['*.test.mjs'],
+    ['missing.test.mjs'],
+    ['../chosen.test.mjs'],
+    ['chosen.test.mjs', 'chosen.test.mjs'],
+  ]) {
     const result = run(dir, names);
     assert.equal(result.status, 1, result.stdout + result.stderr);
     assert.doesNotMatch(result.stdout, /FILE EXECUTED/);
@@ -396,7 +409,6 @@ function localCopy() {
     'run.mjs',
     'hygiene.mjs',
     'home.mjs',
-    'check.mjs',
     'tmpdir-sweep.mjs',
     'kernel-read-shapes.mjs',
     'ledger.mjs',
@@ -477,37 +489,68 @@ test('Git inventory independently covers every runnable file and excludes fixtur
   assert.deepEqual(selector.selectTests([], tracked).files, tracked);
 });
 
-test('legacy verdict imports stay confined to the remaining consumers', () => {
-  const rule = `id: legacy-verdict
-language: JavaScript
-rule:
-  kind: string
-  regex: '[/](check|discovery)[.]mjs'
-  inside:
-    any:
-      - kind: import_statement
-      - kind: export_statement
-      - kind: arguments
-        inside:
-          kind: call_expression
-          has: {kind: import}`;
-  const result = spawnSync('ast-grep', ['scan', '--inline-rules', rule, '--json=compact', ...suiteSources(here)], {
-    cwd: here,
-    encoding: 'utf8',
-  });
-  assert.equal(result.status, 0, result.stderr);
-  const matches = JSON.parse(result.stdout);
-  assert.ok(
-    matches.some(({ file, text }) => file === 'test-groups.test.mjs' && text.includes('/discovery.mjs')),
-    'import scanner missed its control',
+function verifySuiteSource(file, source) {
+  const { program, errors } = parseSync(file, source);
+  assert.deepEqual(errors, [], file);
+  const declarations = program.body.filter((node) => node.type === 'ImportDeclaration');
+  if (file.endsWith('.test.mjs')) {
+    assert.ok(
+      declarations.some(
+        (node) =>
+          node.source.value === 'node:test' &&
+          node.specifiers.some((s) => s.type === 'ImportDefaultSpecifier' || ['test', 'it'].includes(s.imported?.name)),
+      ),
+      file + ': missing node:test',
+    );
+  }
+  function checkBinding(id, fn) {
+    const [label, condition] = fn.params;
+    if (!condition) return;
+    if (
+      id?.name === 'check' ||
+      (['name', 'title', 'label'].includes(label.name) &&
+        ['ok', 'passed', 'cond', 'condition'].includes(condition.name))
+    ) {
+      assert.fail(file + ': verdict wrapper ' + id?.name);
+    }
+  }
+  function dependency({ source }) {
+    assert.doesNotMatch(source?.value ?? '', /\/check[.]mjs(?:[?#]|$)/, file + ': old verdict import');
+  }
+  new Visitor({
+    ImportDeclaration: dependency,
+    ImportExpression: dependency,
+    ExportNamedDeclaration: dependency,
+    ExportAllDeclaration: dependency,
+    FunctionDeclaration(fn) {
+      checkBinding(fn.id, fn);
+    },
+    VariableDeclarator({ id, init }) {
+      if (init?.params) checkBinding(id, init);
+    },
+    CallExpression({ callee, arguments: args }) {
+      if (callee.name === 'check' && ['Literal', 'TemplateLiteral'].includes(args[0]?.type))
+        assert.fail(file + ': check call');
+    },
+  }).visit(program);
+}
+
+test('discovered tests use node:test and suite helpers cannot restore a verdict wrapper', () => {
+  for (const file of suiteSources(here)) verifySuiteSource(file, readFileSync(path.join(here, file), 'utf8'));
+});
+test('the suite policy rejects a missing registration import and renamed verdict wrappers', () => {
+  assert.throws(() => verifySuiteSource('empty.test.mjs', "import {mock} from 'node:test'"), /missing node:test/);
+  assert.throws(
+    () => verifySuiteSource('helper.mjs', "import {check as foo} from './check.mjs'"),
+    /old verdict import/,
   );
-  const listed = readFileSync(path.join(here, 'legacy-imports.txt'), 'utf8').split(/\r?\n/).filter(Boolean);
-  const allowed = new Set(listed);
-  assert.equal(allowed.size, listed.length, 'duplicate check.mjs permission');
-  for (const { file, text } of matches)
-    if (text.includes('/check.mjs'))
-      assert.ok(allowed.delete(file.replaceAll('\\', '/')), `new check.mjs import in ${file}`);
-  assert.deepEqual([...allowed], [], 'unused check.mjs permissions');
+  assert.throws(() => verifySuiteSource('helper.mjs', 'function check(a,b){}'), /verdict wrapper/);
+  assert.throws(
+    () => verifySuiteSource('helper.mjs', 'const verdict = (name, condition, detail) => {}'),
+    /verdict wrapper/,
+  );
+  assert.throws(() => verifySuiteSource('helper.mjs', "check('case', true)"), /check call/);
+  assert.doesNotThrow(() => verifySuiteSource('helper.mjs', 'const check = files => inspect(files); check([])'));
 });
 
 test('nested selection preserves identity and excludes fixtures and symlink targets', () => {
@@ -551,6 +594,10 @@ test('a summary on stdout cannot certify an empty file or an interrupted final s
     broken: "import './missing.mjs'",
     signal: "process.kill(process.pid, 'SIGKILL')",
     code: 'process.exit(7)',
+    cancelled:
+      "import test from 'node:test'; test('ordinary failure',()=>{throw Error()}); test('interrupted',{signal:AbortSignal.abort()},()=>{})",
+    unnamed: "import test from 'node:test'; test(() => {})",
+    unsettled: "import test from 'node:test'; await test('read input',()=>{}); await new Promise(()=>{})",
   };
   const names = Object.keys(cases).map((key) => key + '.test.mjs');
   for (const [key, body] of Object.entries(cases)) writeFileSync(path.join(dir, key + '.test.mjs'), body);
@@ -561,7 +608,27 @@ test('a summary on stdout cannot certify an empty file or an interrupted final s
   assert.match(result.stdout, /ERR_MODULE_NOT_FOUND/);
   assert.match(result.stderr, /signal SIGKILL/);
   assert.match(result.stderr, /code 7/);
-  assert.match(result.stderr, /5 of 5 files failed/);
+  assert.match(result.stdout, /notRun: unnamed test/);
+  assert.match(result.stdout, /notRun: cancelled test/);
+  assert.match(result.stdout, /abort: process exited with code 13 after "read input"/);
+  assert.match(result.stderr, /8 of 8 files failed/);
+});
+
+test('a truncated verdict record cannot certify an otherwise successful process', () => {
+  const dir = runnerCopy();
+  writeFileSync(
+    path.join(dir, 'incomplete.test.mjs'),
+    `
+    import { writeFileSync } from 'node:fs';
+    import test from 'node:test';
+    test('completed', () => {});
+    const metadata = new URL(process.execArgv[process.execArgv.indexOf('--import')+1]).searchParams.get('metadata');
+    process.on('exit', () => writeFileSync(metadata, '{"passed":1}'));
+  `,
+  );
+  const result = run(dir, ['incomplete.test.mjs']);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /^✖ incomplete[.]test[.]mjs — failed [(]notRun: incomplete verdict metadata[)]$/m);
 });
 
 test('a skipped node:test file preserves its multiline reason and cannot certify a run', () => {

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Live Claude Code scenario; see docs/guides/contributing.md#live-harness-scenarios.
+import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { finishLiveArgs, parseLiveArgs } from './live-args.mjs';
 import { guardStubLaunch, liveRoutingEnv, refuseImportedEntry } from './live-entry.mjs';
@@ -144,12 +145,21 @@ const harness = {
   cleanup,
 };
 
-const verdicts = [];
-const check = (name, cond, detail = '') => {
-  const ok = !!cond;
-  verdicts.push({ name, ok, detail: ok ? '' : String(detail).slice(0, 500) });
-  process.stdout.write(`${ok ? '✔' : '✖'} ${name}${ok ? '' : ` — ${String(detail).slice(0, 500)}`}\n`);
-};
+let passed = 0;
+let total = 0;
+async function recordStep(name, verify) {
+  try {
+    await verify();
+  } catch (error) {
+    if (!(error instanceof assert.AssertionError)) throw error;
+    total++;
+    process.stdout.write(`✖ ${name} — ${error.message.slice(0, 500)}\n`);
+    return;
+  }
+  total++;
+  passed++;
+  process.stdout.write(`✔ ${name}\n`);
+}
 
 // A caller may supply the prepared install workspace instead of letting the stand build one.
 const WS = process.env.PROMPTOBUS_E2E_WORKSPACE || null;
@@ -164,7 +174,7 @@ let failure = null;
 try {
   // Live turns need larger ceilings than the stub; a stall also waits for a warden heartbeat.
   report = await runScenario({
-    check,
+    test: recordStep,
     harness,
     sandbox: SB,
     env: liveRoutingEnv(SB),
@@ -179,8 +189,7 @@ try {
   disposeAbort();
 }
 
-const passed = verdicts.filter((v) => v.ok).length;
-process.stdout.write(`\n${passed}/${verdicts.length} verdicts passed\n`);
+process.stdout.write(`\n${passed}/${total} verdicts passed\n`);
 if (report) {
   process.stdout.write(
     `durations: ${report.timings.map((t) => `${t.name} ${(t.ms / 1000).toFixed(1)} s`).join(' · ')}\n`,
@@ -192,6 +201,6 @@ if (report) {
 if (failure) {
   process.stdout.write(`✖ run broken: ${failure.message}\n`);
 }
-const scenario = { completed: !!report && !failure, passed, total: verdicts.length };
+const scenario = { completed: !!report && !failure, passed, total };
 process.stdout.write(`▸ cleanup: ${JSON.stringify({ ...cleanupResult, scenario })}\n`);
 process.exitCode = scenario.completed && scenario.total > 0 && passed === scenario.total && cleanupResult?.safe ? 0 : 1;

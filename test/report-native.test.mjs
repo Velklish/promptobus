@@ -11,9 +11,9 @@ import { hostOf } from '../lib/host.js';
 import { createTask, participantRecord, upsertParticipant, writeWake } from '../lib/store.js';
 import { planReport, reportQuestion } from '../lib/report.js';
 import { processIdentity } from '../lib/service-state.js';
-import { makeSandbox, writeHostConfig, stubCommand } from './sandbox.mjs';
+import { makeSandbox, makeSockPath, writeHostConfig, stubCommand } from './sandbox.mjs';
 
-const root = realpathSync(makeSandbox('rn-')),
+const root = realpathSync(makeSandbox('promptobus-test-report-native-')),
   home = root + '/.promptobus';
 writeHostConfig(root, { tools: ['opencode', 'claude', 'cursor'] });
 const host = hostOf(root),
@@ -174,7 +174,7 @@ test('OpenCode correlates the acknowledged user message, not the last idle reply
 test('Claude requires the injected user message and a completed descendant in its own transcript', async (t) => {
   const { task, bind, ask } = fixture('claude');
   const transcript = root + '/' + nativeId + '.jsonl',
-    socket = root + '/w';
+    socket = makeSockPath('a2s-')('report');
   writeFileSync(transcript, '');
   bind({ kind: 'native-session-start', source: 'startup', transcript });
   writeWake(home, task, 'reporter', { session: nativeId, socket });

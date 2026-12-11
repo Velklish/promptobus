@@ -29,7 +29,7 @@ import {
 } from '../lib/store.js';
 import { writeLaunchFiles } from '../lib/spawn.js';
 
-const cwd = realpathSync(makeSandbox('claude-root-'));
+const cwd = realpathSync(makeSandbox('promptobus-test-claude-root-'));
 const home = path.join(cwd, 'bus'),
   store = path.join(cwd, 'account');
 mkdirSync(store);

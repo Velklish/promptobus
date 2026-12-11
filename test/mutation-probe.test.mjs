@@ -17,12 +17,14 @@ const MARKER = 'the-marker-the-check-looks-for';
 const git = (...args) => execFileSync('git', args, { cwd: REPO, encoding: 'utf8' });
 
 mkdirSync(path.join(REPO, 'scripts'), { recursive: true });
+mkdirSync(path.join(REPO, 'test'));
+for (const name of ['discovery.mjs', 'verdict.mjs']) copyFileSync(path.join(here, name), path.join(REPO, 'test', name));
 copyFileSync(path.join(here, '..', 'scripts', 'mutation-probe.mjs'), SCRIPT);
 writeFileSync(SUBJECT, `${MARKER}\n`);
 // The stand's own check: green only while the subject still carries the marker. `other.txt` is
 // what the check does NOT read, and is how the "does not see the file" outcome is reached.
 writeFileSync(
-  path.join(REPO, 'check.mjs'),
+  path.join(REPO, 'verify.mjs'),
   [
     "import { readFileSync } from 'node:fs';",
     `const text = readFileSync(new URL('subject.txt', import.meta.url), 'utf8');`,
@@ -70,16 +72,20 @@ writeFileSync(
     "console.log('✔ green');",
   ].join('\n'),
 );
-// Cut off by the suite's own helper, so the abort line the probe reads is the real one.
 writeFileSync(
-  path.join(REPO, 'crash.mjs'),
+  path.join(REPO, 'test', 'optional.test.mjs'),
+  "import test from 'node:test'; test('optional', { skip: false }, () => {});",
+);
+// Let the suite reporter identify a crash between tests.
+writeFileSync(
+  path.join(REPO, 'test', 'crash.test.mjs'),
   [
-    `import { check } from ${JSON.stringify(pathToFileURL(path.join(here, 'check.mjs')).href)};`,
+    "import test from 'node:test';",
     "import { readFileSync } from 'node:fs';",
-    "const text = readFileSync(new URL('subject.txt', import.meta.url), 'utf8');",
-    "check(': the subject is read', true);",
+    "const text = readFileSync(new URL('../subject.txt', import.meta.url), 'utf8');",
+    "await test('the subject is read', () => {});",
     `if (!text.includes(${JSON.stringify(MARKER)})) throw new Error('the setup broke before the verdict');`,
-    "check(': the marker is there', true);",
+    "await test('the marker is there', () => {});",
   ].join('\n'),
 );
 writeFileSync(
@@ -196,7 +202,7 @@ const fed = (input, ...args) => {
 };
 const probe = (...args) => fed(undefined, ...args);
 const subject = () => readFileSync(SUBJECT, 'utf8');
-const RUN = ['--run', `${JSON.stringify(process.execPath)} check.mjs`];
+const RUN = ['--run', `${JSON.stringify(process.execPath)} verify.mjs`];
 const runWith = (file, ...rest) => ['--run', [JSON.stringify(process.execPath), file, ...rest].join(' ')];
 const status = () => git('status', '--porcelain');
 const OTHER = path.join(REPO, 'other.txt');
@@ -519,9 +525,14 @@ const cuts = [
     () => probe(...BREAK, '--run', `${JSON.stringify(process.execPath)} killed.mjs; exit $?`),
   ],
   [
+    'that skipped all its tests',
+    /notRun: all checks skipped/,
+    () => probe('test/optional.test.mjs', '--mutate', 's/skip: false/skip: true/'),
+  ],
+  [
     'that crashed before its verdicts',
     /✖ abort: process exited with code 1/,
-    () => probe(...BREAK, ...runWith('crash.mjs')),
+    () => probe('test/crash.test.mjs', '--mutate', `s/${MARKER}/broken/`),
   ],
   [
     'holding a file the runner took down by a signal',

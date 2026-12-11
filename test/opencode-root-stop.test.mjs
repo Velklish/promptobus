@@ -38,7 +38,7 @@ const supported = ['darwin', 'linux'].includes(process.platform);
 const options = { skip: supported ? false : 'The holder database observer requires Darwin or Linux' };
 
 async function fixture(t, { mockInspect = true } = {}) {
-  const cwd = realpathSync(makeSandbox('pb-root-'));
+  const cwd = realpathSync(makeSandbox('promptobus-test-opencode-stop-'));
   writeHostConfig(cwd, { tools: [harness] });
   process.env.PROMPTOBUS_OPENCODE_HOME = path.join(cwd, 'registry');
   process.env.PROMPTOBUS_CODEX_HOME = path.join(cwd, 'codex');

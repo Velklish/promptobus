@@ -1,57 +1,57 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import './home.mjs';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { rmSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { check } from './check.mjs';
 import { testFiles } from './discovery.mjs';
 import { makeSandbox } from './sandbox.mjs';
 import { readCompleteJson, waitFor } from './harness.mjs';
 
-const root = makeSandbox('promptobus-test-read-complete-json-');
-const file = path.join(root, 'raised.json');
+function marker(t) {
+  const root = makeSandbox('promptobus-test-read-complete-json-');
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  return path.join(root, 'raised.json');
+}
 const complete = { ref: 'worker', pane: { pid: 7 } };
 const torn = JSON.stringify(complete).slice(0, 12);
-const attempt = (read) => {
-  try {
-    return read();
-  } catch (error) {
-    return error;
+
+test('missing and unfinished markers read as null until a complete value is available', (t) => {
+  const file = marker(t);
+  assert.equal(readCompleteJson(file), null);
+  writeFileSync(file, torn);
+  assert.throws(() => JSON.parse(readFileSync(file, 'utf8')), SyntaxError);
+  assert.equal(readCompleteJson(file), null);
+  writeFileSync(file, JSON.stringify(complete));
+  assert.deepEqual(readCompleteJson(file), complete);
+});
+
+test('waitFor retries after observing torn JSON and returns the completed marker', async (t) => {
+  const file = marker(t);
+  writeFileSync(file, torn);
+  const reads = [];
+  const result = await waitFor(
+    () => {
+      const value = readCompleteJson(file);
+      reads.push(value);
+      if (reads.length === 1) writeFileSync(file, JSON.stringify(complete));
+      return value;
+    },
+    { timeoutMs: 5000, stepMs: 20 },
+  );
+  assert.deepEqual(reads, [null, complete]);
+  assert.deepEqual(result, complete);
+});
+
+test('no waitFor probe parses a marker bare after an existence check', () => {
+  const here = import.meta.dirname;
+  const bare = [];
+  for (const name of testFiles(here)) {
+    readFileSync(path.join(here, name), 'utf8')
+      .split('\n')
+      .forEach((line, index) => {
+        if (/waitFor\(.*existsSync\(.*JSON\.parse\(readFileSync/.test(line)) bare.push(`${name}:${index + 1}`);
+      });
   }
-};
 
-check('a missing file reads as null', attempt(() => readCompleteJson(file)) === null);
-
-writeFileSync(file, torn);
-const unguarded = attempt(() => JSON.parse(readFileSync(file, 'utf8')));
-check(
-  'the fixture content is a torn read: an unguarded parse throws on it',
-  unguarded instanceof SyntaxError,
-  String(unguarded),
-);
-const tornRead = attempt(() => readCompleteJson(file));
-check('an unfinished file reads as null instead of throwing', tornRead === null, String(tornRead));
-
-writeFileSync(file, JSON.stringify(complete));
-check(
-  'a finished file reads as its value',
-  JSON.stringify(attempt(() => readCompleteJson(file))) === JSON.stringify(complete),
-);
-
-writeFileSync(file, torn);
-setTimeout(() => writeFileSync(file, JSON.stringify(complete)), 300);
-const waited = await waitFor(() => readCompleteJson(file), { timeoutMs: 5000, stepMs: 20 }).catch((error) => error);
-check(
-  'a wait that meets a torn file retries until the file is finished',
-  JSON.stringify(waited) === JSON.stringify(complete),
-  String(waited),
-);
-
-const here = path.dirname(fileURLToPath(import.meta.url));
-const bare = [];
-for (const name of testFiles(here)) {
-  readFileSync(path.join(here, name), 'utf8')
-    .split('\n')
-    .forEach((line, index) => {
-      if (/waitFor\(.*existsSync\(.*JSON\.parse\(readFileSync/.test(line)) bare.push(`${name}:${index + 1}`);
-    });
-}
-check('no waitFor probe parses a marker file bare after an existence check', bare.length === 0, bare.join(' '));
+  assert.deepEqual(bare, []);
+});

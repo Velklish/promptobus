@@ -11,13 +11,7 @@
 // `promptobus-promptobus*` 38, `promptobus-bushook-` 9; some prefixes
 // predate the rename, so the leftovers survived more than one release.
 //
-// **Called from [run.mjs](run.mjs), not from the shared helper
-// [check.mjs](check.mjs).** The runner is the only suite process that
-// sees the REAL `$TMPDIR`: it sends children `TMPDIR`/`TMP`/`TEMP`
-// into the run directory, and `os.tmpdir()` for them returns that.
-// A sweep in `check.mjs` would therefore sweep the run directory —
-// with live sandboxes of neighbouring files of the same wave — and
-// would not touch what piled up in system `$TMPDIR` at all.
+// Only [run.mjs](run.mjs) sees the system temp root. A child would sweep its neighbours.
 //
 // Sweep and thresholds are shared with the canary
 // ([canary-runs.mjs](../scripts/canary-runs.mjs)): the problem is
@@ -62,12 +56,7 @@ export { sweepTestServiceHomes } from './service-test-directory.mjs';
 // qualified `os.tmpdir()` and the imported `tmpdir()`, with `path.join`
 // or a bare `join`. While it required the qualified one, a file that
 // imported `tmpdir` was invisible: its prefix was never demanded and
-// never swept, and the check stayed green. Live case, measured
-// 2026-09-05 on this tree: the qualified pattern found 44 literals and
-// nothing uncovered, the widened one 61 and eight uncovered prefixes —
-// `promptobus-routing-`, `promptobus-legacy-`, `pb-hooks-`,
-// `pb-hooks-home-`, `pb-home-`, `pb-install-` and the two
-// `promptobus-routing-a-`/`-b-` that the family entry covers.
+// never swept, and the check stayed green.
 //
 // An entry covers everything that starts with it, so families are
 // given by a shared start: `promptobus-promptobus` is `-review-`,
@@ -113,13 +102,7 @@ export const SUITE_PREFIXES = [
   'promptobus-lead-',
   'promptobus-review-files-',
   'promptobus-release-fixture-',
-  // Three prefixes without the package name, and they stay as the files spell
-  // them: `hooks.test.mjs` and `install.test.mjs` write `pb-`, and renaming
-  // their literals to match the list would be an edit in someone else's file
-  // for the sweep's convenience. Each is specific enough not to catch a
-  // stranger in a shared `$TMPDIR`; `pb-hooks-` covers `pb-hooks-home-`.
   'pb-home-',
-  'pb-hooks-',
   'pb-install-',
   'pb-bb-native-',
   'pb-direct-receipt-',

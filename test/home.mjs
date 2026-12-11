@@ -2,22 +2,7 @@
 // runner (run.mjs) takes only those from the directory, so this file is not in
 // the run.
 //
-// Home was diverted in two places and neither covered a file run BY HAND.
-// [run.mjs](run.mjs) builds a per-file home for every child of a run;
-// [check.mjs](check.mjs) applied the shared hygiene list at module load — but
-// only for the files that IMPORT it. A file written against `node:test` imports
-// the verdict helper not at all, so run alone it saw `os.homedir()` and wrote
-// there. That is why this lives on its own: `check.mjs` is a verdict printer,
-// and half the suite has no use for one.
-//
-// Measured on this tree, 2026-09-05: 22 of the 46 suite files import no verdict
-// helper. NONE of them writes under home today, and that is not luck — the two
-// that did (`model-routing.test.mjs`, `model-routing-command.test.mjs`) each
-// carried a copy of this diversion. With those two copies removed, both write
-// `~/.promptobus/model-routing/cache.json` on a hand run, measured by watching a
-// probe home rather than by reading the code. So what is closed here is the
-// absence of an apply, not a leak in progress — and one apply point instead of
-// two copies and twenty files with nothing.
+// Each suite imports this before local dependencies so a direct run also diverts home.
 //
 // **This module borrows nothing, and that is the point.** It has to run before
 // any module that could resolve a home path at load, so it cannot import one on
@@ -124,19 +109,7 @@ applyHygiene(process.env, { home });
 // and the same reason SIGTERM did not touch it — no JS handler of any kind runs
 // there. Only the runner's SIGKILL reaches that one, and only under a run.
 //
-// Written to descriptor 2 past `console` for the reason [check.mjs](check.mjs)
-// writes past it — suite files swap `console` to catch CLI output — and the exit
-// goes through the `process.exit` captured above, for the reason the signal hooks
-// use it: files swap it with a thrower to catch `fail()` refusals.
-//
-// The write goes through the same drain loop as the verdict printer, and for the same
-// reason: a bare `writeSync` onto a non-blocking pipe raises EAGAIN, and here that
-// would be an uncaught exception at the exact moment the diagnostic matters — the
-// process would still exit non-zero and the message this whole mechanism exists to
-// print would be gone. Under the runner descriptor 2 is a file and cannot refuse;
-// a hand run into a pipe can, and a hand run is what this watchdog is for. The loop
-// is written out rather than imported: `check.mjs` is where it lives, and `check.mjs`
-// imports THIS file — the one direction the dependency may not take.
+// Tests replace console and process.exit. Write directly and retry a full pipe before exiting.
 const PAUSE = new Int32Array(new SharedArrayBuffer(4));
 
 function out(line) {

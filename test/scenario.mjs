@@ -429,10 +429,6 @@ export function notificationMark(home, task, addr) {
 export async function runStubScenario(t, options) {
   const report = await runScenario({ ...options, test: t.test.bind(t) });
   if (report.skipped) {
-    // The current file runner counts explicit socket skips separately from node:test.
-    const name = options.harness.label === 'mixed' ? 'the mixed-harness' : 'the full E2E';
-    console.log(`↷ SKIP ${name} orchestration loop requires a local Unix socket — ${report.skipped}`);
-    if (options.harness.label !== 'mixed') console.log('0/1 passed, 1 skipped');
     t.skip(report.skipped);
   } else {
     const steps = report.timings.map(({ name, ms }) => `${name} ${(ms / 1000).toFixed(1)} s`);
@@ -441,22 +437,8 @@ export async function runStubScenario(t, options) {
   return report;
 }
 
-// The paid canary supplies a synchronous collector and continues after assertion failures.
-function liveVerdicts(check) {
-  return (name, verify) => {
-    try {
-      verify();
-    } catch (error) {
-      if (!(error instanceof assert.AssertionError)) throw error;
-      return check(name, false, error.message);
-    }
-    check(name, true);
-  };
-}
-
 export async function runScenario({
-  check,
-  test = liveVerdicts(check),
+  test,
   harness,
   sandbox,
   workspace = null,

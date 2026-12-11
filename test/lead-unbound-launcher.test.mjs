@@ -1,87 +1,74 @@
-import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import './home.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { spawn } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { check } from './check.mjs';
-import { codexLeadFixture } from './lead-fixture.mjs';
+import { cli, leadFixture } from './lead-cli.mjs';
 import { THREAD_DELAY_VAR } from './harness-codex.mjs';
 import { waitFor } from './harness.mjs';
-import { hostOf } from '../lib/host.js';
 import { taskExists } from '../lib/store.js';
-import { codexDriver, participantCodexHome } from '../lib/driver-codex.js';
-import { holderLogFile, pidAlive, registrySessions, sessionFile } from '../lib/codex-session.js';
-
-const { root, harness, env } = await codexLeadFixture();
-const host = hostOf(root);
-const brief = path.join(root, 'brief.md');
-writeFileSync(brief, '# Original root\nKeep its holder isolated.\n');
-const cli = path.resolve('bin/promptobus.js');
+import { participantCodexHome } from '../lib/driver-codex.js';
+import { holderLogFile, pidAlive, sessionFile } from '../lib/codex-session.js';
 for (const [index, title] of ['Original root', 'Different root'].entries()) {
-  const task = `lead-unbound-t20261001-00000${index + 1}`;
-  const args = ['lead', '--permission-mode', 'full-access', '--brief', brief, '--task', task];
-  const launcher = spawn(process.execPath, [cli, ...args], {
-    cwd: root,
-    env: { ...env, [THREAD_DELAY_VAR]: '3000' },
-    stdio: 'ignore',
+  test(`${title}: retry waits for both unbound processes to exit before reusing the home`, async (t) => {
+    const task = `lead-unbound-t20261001-00000${index + 1}`;
+    const { host, env, root, sessions, start, run } = await leadFixture(
+      t,
+      task,
+      '# Original root\nKeep its holder isolated.\n',
+    );
+    const launcher = spawn(process.execPath, [cli, ...start], {
+      cwd: root,
+      env: { ...env, [THREAD_DELAY_VAR]: '3000' },
+      stdio: 'ignore',
+    });
+    const completion = new Promise((resolve) => launcher.once('exit', resolve));
+    let retained;
+    try {
+      retained = await waitFor(
+        () => {
+          const record = sessions().find((record) => pidAlive(record.holderPid));
+          if (!record || !existsSync(holderLogFile(record.ref, env))) return null;
+          const appPid = Number(
+            readFileSync(holderLogFile(record.ref, env), 'utf8').match(/app-server pid (\d+)/)?.[1],
+          );
+          return pidAlive(appPid) ? { ...record, appPid } : null;
+        },
+        { timeoutMs: 10000 },
+      );
+
+      assert.ok(retained, 'expected a detached holder with a live app-server');
+      assert.equal(taskExists(host.promptobusHome(), task), false);
+    } finally {
+      launcher.kill('SIGKILL');
+      await completion;
+    }
+    const privateHome = participantCodexHome({ task, address: 'orchestrator' }, env);
+    const file = sessionFile(retained.ref, env);
+    const original = JSON.parse(readFileSync(file, 'utf8'));
+    const authFile = path.join(privateHome, 'auth.json');
+    const auth = readFileSync(authFile, 'utf8');
+    const retryArgs = [cli, ...start, '--title', title];
+    const retry = run(retryArgs, 20000);
+    assert.equal(retry.status, 1, retry.output);
+    assert.match(retry.output, /live unbound Codex root/);
+    const after = JSON.parse(readFileSync(file, 'utf8'));
+    for (const key of ['ref', 'launchId', 'launcherPid', 'holderPid', 'codexHome', 'prompt', 'startedAt'])
+      assert.equal(after[key], original[key], key);
+    assert.equal(readFileSync(authFile, 'utf8'), auth);
+    assert.ok(pidAlive(retained.holderPid));
+    assert.ok(pidAlive(retained.appPid));
+    assert.equal(sessions().length, 1);
+
+    process.kill(retained.appPid, 'SIGKILL');
+    assert.ok(await waitFor(() => !pidAlive(retained.appPid) && !pidAlive(retained.holderPid), { timeoutMs: 10000 }));
+    const replacement = run(retryArgs, 30000);
+    assert.equal(replacement.status, 0, replacement.output);
+    assert.ok(taskExists(host.promptobusHome(), task));
+    assert.ok(existsSync(privateHome));
+    const records = sessions();
+    assert.equal(records.length, 1);
+    assert.notEqual(records[0].launchId, original.launchId);
   });
-  const completion = new Promise((resolve) => launcher.once('exit', resolve));
-  const retained = await waitFor(
-    () => {
-      const record = registrySessions(env).find((record) => record.task === task && pidAlive(record.holderPid));
-      if (!record || !existsSync(holderLogFile(record.ref, env))) return null;
-      const appPid = Number(readFileSync(holderLogFile(record.ref, env), 'utf8').match(/app-server pid (\d+)/)?.[1]);
-      return pidAlive(appPid) ? { ...record, appPid } : null;
-    },
-    { timeoutMs: 10000 },
-  );
-  const privateHome = participantCodexHome({ task, address: 'orchestrator' }, env);
-  check(`${title}: detached holder exists before task birth`, retained && !taskExists(host.promptobusHome(), task));
-  launcher.kill('SIGKILL');
-  await completion;
-  const before = readFileSync(sessionFile(retained.ref, env), 'utf8');
-  const auth = readFileSync(path.join(privateHome, 'auth.json'), 'utf8');
-  const retry = spawnSync(process.execPath, [cli, ...args, '--title', title], {
-    cwd: root,
-    env,
-    encoding: 'utf8',
-    timeout: 20000,
-  });
-  const file = sessionFile(retained.ref, env);
-  const after = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
-  const original = JSON.parse(before);
-  check(
-    `${title}: dead launcher lease cannot replace its live unbound holder`,
-    retry.status === 1 &&
-      /live unbound Codex root/.test(retry.stdout + retry.stderr) &&
-      ['ref', 'launchId', 'launcherPid', 'holderPid', 'codexHome', 'prompt', 'startedAt'].every(
-        (key) => after[key] === original[key],
-      ) &&
-      existsSync(path.join(privateHome, 'auth.json')) &&
-      readFileSync(path.join(privateHome, 'auth.json'), 'utf8') === auth &&
-      pidAlive(retained.holderPid) &&
-      pidAlive(retained.appPid) &&
-      registrySessions(env).filter((record) => record.task === task).length === 1,
-    `${retry.status} ${retry.stdout}${retry.stderr}`,
-  );
-  if (pidAlive(retained.appPid)) process.kill(retained.appPid, 'SIGKILL');
-  const retired = await waitFor(() => !pidAlive(retained.appPid) && !pidAlive(retained.holderPid), {
-    timeoutMs: 10000,
-  });
-  if (!retired) throw new Error(`Owned unbound holder ${retained.ref} did not finish app-server exit cleanup`);
-  const replacement = spawnSync(process.execPath, [cli, ...args, '--title', title], {
-    cwd: root,
-    env,
-    encoding: 'utf8',
-    timeout: 30000,
-  });
-  check(
-    `${title}: a dead unbound record is removed before a new root reuses its private home`,
-    replacement.status === 0 &&
-      taskExists(host.promptobusHome(), task) &&
-      existsSync(privateHome) &&
-      registrySessions(env).filter((record) => record.task === task).length === 1,
-    `${replacement.status} ${replacement.stdout}${replacement.stderr}`,
-  );
-  const current = registrySessions(env).find((record) => record.task === task);
-  await codexDriver.stop(current.ref);
 }
-harness.restore();
