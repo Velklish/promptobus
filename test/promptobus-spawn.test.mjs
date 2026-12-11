@@ -21,6 +21,7 @@
 //   worktree dependency-install checks: the real `npm` is never called.
 import {
   chmodSync,
+  cpSync,
   mkdirSync,
   writeFileSync,
   existsSync,
@@ -38,6 +39,7 @@ import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { check } from './check.mjs';
+import { captureLaunch, checkOldClaude, checkRole, oldClaudeTool, rulesDifference, runRole } from './role-launch.mjs';
 import { ownedServiceFixture, resetCliCaches, stubCommand, writeHostConfig } from './sandbox.mjs';
 import { capture, expectFail, quiet } from './console.mjs';
 import { scriptedHttpHelperBinary } from './participant-http.mjs';
@@ -80,7 +82,6 @@ const {
   writeSecret,
   SKILL_KEYS,
   skillSettings,
-  withToolVersion,
 } = await import(spawnUrl);
 const serviceFixture = ownedServiceFixture();
 const NATIVE_SESSIONS = path.join(SB, 'native-sessions.json');
@@ -158,16 +159,6 @@ const { GUARD_HOOK_EVENT, managedGuardHookCommand, guardHookSettings } = await i
 );
 const { shellQuote } = await import(path.join(here, '..', 'lib', 'util.js'));
 
-function rulesBlock(text, role, expectedFiles) {
-  const lines = String(text).split('\n');
-  const start = lines.findIndex((line) => line.trim() === `${role} rules:`);
-  if (start < 0 || expectedFiles.length === 0) return null;
-  const printed = lines.slice(start + 1, start + 1 + expectedFiles.length).map((line) => line.trim());
-  if (printed.length !== expectedFiles.length || printed.some((line, index) => line !== expectedFiles[index]))
-    return null;
-  return [`${role} rules:`, ...printed].join('\n');
-}
-
 check(
   `: participant keys — skillOverrides, and spawn reads them from workspace settings`,
   SKILL_KEYS.length > 0 && SKILL_KEYS.includes('skillOverrides'),
@@ -184,7 +175,7 @@ const g = (cwd, ...args) => {
 const WS = path.join(SB, 'ws');
 mkdirSync(WS, { recursive: true });
 writeFileSync(path.join(WS, 'AGENTS.md'), 'workspace\n');
-writeHostConfig(WS, { tools: ['claude', 'cursor', 'codex'] });
+writeHostConfig(WS, { tools: ['claude'] });
 mkdirSync(path.join(WS, '.claude'), { recursive: true });
 writeFileSync(
   path.join(WS, '.claude', 'settings.json'),
@@ -259,7 +250,13 @@ const worktreesWithStamp = (stamp) => {
   const dir = path.join(REPO, '.promptobus-worktrees');
   return (existsSync(dir) ? readdirSync(dir) : []).filter((n) => n.includes(stamp));
 };
-spawnSync('git', ['clone', '-q', ORIGIN, REPO], { encoding: 'utf8' });
+// Copy the entire local clone before any worktrees are registered. Each copy owns its refs, index and objects.
+const cloneTemplate = path.join(SB, 'clone-template');
+g(SB, 'clone', '--no-hardlinks', '-q', ORIGIN, cloneTemplate);
+function copyClone(repo) {
+  cpSync(cloneTemplate, repo, { recursive: true, errorOnExist: true, force: false });
+}
+copyClone(REPO);
 
 const BRIEF = path.join(SB, 'brief.md');
 writeFileSync(BRIEF, '# Add a source field to the OrderCreated event\n\nEdits to the contract and the publishing.\n');
@@ -295,9 +292,24 @@ process.exit(${bgStatus});`,
   process.env.PATH = `${BIN}${path.delimiter}${PATH0}`;
 };
 
+function briefSession(id, pid, stamp) {
+  const name = `Worker: Add a source field to the OrderCreated event (${stamp})`;
+  claudeSays([{ id, name, state: 'working', pid }]);
+  return () => {
+    const actual = JSON.parse(readFileSync(NATIVE_SESSIONS, 'utf8'))[name]?.alias;
+    check(`worker ${id}: --bg receives --name ${name}`, actual === id, `expected ${id}, got ${actual}`);
+  };
+}
+
 // --- participant record on a successful spawn ------------------------------------
 
 const HOME = store.promptobusHome(WS, hostOf(WS));
+function createTask(slug, stamp, title) {
+  const id = `${slug}-${stamp}`;
+  store.createTask(HOME, { id, title, slug, stamp });
+  return id;
+}
+
 const TASK = 'sobytie-t20260827-120000';
 
 const { planningJournal, planningTreeHash } = await import('./planning-journal.mjs');
@@ -615,16 +627,9 @@ check(
 // a read-only directory does not stop one — there the case is unreachable, not skipped
 // silently.
 if (process.platform !== 'win32') {
-  const RO_TASK = 'readonly-t20260902-110000';
-  store.createTask(HOME, {
-    id: RO_TASK,
-    title: 'a files folder that cannot be written',
-    slug: 'readonly',
-    stamp: 't20260902-110000',
-  });
+  const RO_TASK = createTask('readonly', 't20260902-110000', 'a files folder that cannot be written');
   const roOpts = { repo: 'orders-api', brief: BRIEF, task: RO_TASK, worker: 'kept' };
-  const roPlan = await planSpawn(WS, roOpts);
-  claudeSays([{ id: 'sess-ro', name: roPlan.name, state: 'working', pid: 4711 }]);
+  const checkReadonlyName = briefSession('sess-ro', 4711, '0902-1100');
   resetCliCaches();
   const roFiles = store.filesDir(HOME, RO_TASK);
   chmodSync(roFiles, 0o500);
@@ -637,6 +642,7 @@ if (process.platform !== 'win32') {
   } finally {
     chmodSync(roFiles, 0o700);
   }
+  checkReadonlyName();
   check(
     ': a files folder that cannot be written costs the brief, not the lift',
     !roThrew &&
@@ -833,41 +839,14 @@ check(
   `status=${badOlderThan.status} ${badOlderThan.text}`,
 );
 
-const badEffort = cliRun([
-  'promptobus',
-  'spawn',
-  '--repo',
-  'orders-api',
-  '--brief',
-  BRIEF,
-  '--task',
-  TASK,
-  '--worker',
-  'bad-effort',
-  '--effort',
-  'turbo',
-  '--dry-run',
-]);
+const spawnArgs = ['spawn', '--repo', 'orders-api', '--brief', BRIEF, '--task', TASK];
+const badEffort = cliRun(['promptobus', ...spawnArgs, '--worker', 'bad-effort', '--effort', 'turbo', '--dry-run']);
 check(
   ': spawn --effort with an unknown value is printed without a stack',
   noStack(badEffort) && /--effort: unknown value "turbo"/.test(badEffort.text),
   `status=${badEffort.status} ${badEffort.text}`,
 );
-const badMode = cliRun([
-  'promptobus',
-  'spawn',
-  '--repo',
-  'orders-api',
-  '--brief',
-  BRIEF,
-  '--task',
-  TASK,
-  '--worker',
-  'bad-mode',
-  '--permission-mode',
-  'svoy',
-  '--dry-run',
-]);
+const badMode = cliRun(['promptobus', ...spawnArgs, '--worker', 'bad-mode', '--permission-mode', 'svoy', '--dry-run']);
 check(
   ': spawn --permission-mode with an unknown value refuses without a stack and names the list',
   noStack(badMode) &&
@@ -876,14 +855,9 @@ check(
   `status=${badMode.status} ${badMode.text}`,
 );
 
+writeHostConfig(WS, { tools: ['claude', 'codex'] });
 const codexWorkerMode = cliRun([
-  'spawn',
-  '--repo',
-  'orders-api',
-  '--brief',
-  BRIEF,
-  '--task',
-  TASK,
+  ...spawnArgs,
   '--harness',
   'codex',
   '--worker',
@@ -902,19 +876,8 @@ check(
   codexWorkerMode.text,
 );
 
-const badWorker = cliRun([
-  'promptobus',
-  'spawn',
-  '--repo',
-  'orders-api',
-  '--brief',
-  BRIEF,
-  '--task',
-  TASK,
-  '--worker',
-  '!!!',
-  '--dry-run',
-]);
+writeHostConfig(WS, { tools: ['claude'] });
+const badWorker = cliRun(['promptobus', ...spawnArgs, '--worker', '!!!', '--dry-run']);
 check(
   ': spawn --worker with an invalid name is printed without a stack',
   noStack(badWorker) && /--worker "!!!" does not yield a worker name/.test(badWorker.text),
@@ -922,19 +885,7 @@ check(
 );
 
 for (const role of ['reviewer', 'approver']) {
-  const reservedWorker = cliRun([
-    'promptobus',
-    'spawn',
-    '--repo',
-    'orders-api',
-    '--brief',
-    BRIEF,
-    '--task',
-    TASK,
-    '--worker',
-    `${role}-orders-api`,
-    '--dry-run',
-  ]);
+  const reservedWorker = cliRun(['promptobus', ...spawnArgs, '--worker', `${role}-orders-api`, '--dry-run']);
   check(
     `: spawn reserves the ${role}- sidecar prefix from worker names`,
     noStack(reservedWorker) &&
@@ -967,13 +918,7 @@ check(
   `status=${missingSpawnTask.status} ${missingSpawnTask.text}`,
 );
 
-const DONE_TASK = 'bl-394-zakryta-t20260831-120000';
-store.createTask(HOME, {
-  id: DONE_TASK,
-  title: 'closed task ',
-  slug: 'bl-394-zakryta',
-  stamp: 't20260831-120000',
-});
+const DONE_TASK = createTask('bl-394-zakryta', 't20260831-120000', 'closed task ');
 store.closeTask(HOME, DONE_TASK);
 const closedSpawnTask = cliRun([
   'promptobus',
@@ -1304,38 +1249,21 @@ check(
 // The refusal takes the process through fail(), so spawn is executed in a
 // separate process. We look at two things at once: what was said and what stayed
 // on disk after that.
-const OLD_TASK = 'staryy-t20260827-140000';
-store.createTask(HOME, {
-  id: OLD_TASK,
-  title: 'spawn on an old binary',
-  slug: 'staryy',
-  stamp: 't20260827-140000',
-});
+const OLD_TASK = createTask('staryy', 't20260827-140000', 'spawn on an old binary');
 claudeSays([], 0, '2.1.100 (Claude Code)');
 // Standalone resolveToolBin does not probe --version. The version gate is the
 // tool object spawn already accepts: pass the declared HostToolBin refusal.
-const oldTool = {
-  ok: false,
-  found: true,
-  version: '2.1.100',
-  reason: 'Claude Code: found version 2.1.100, need 2.1.169 or newer',
-};
-const oldRun = spawnSync(
-  process.execPath,
-  [
-    '--input-type=module',
-    '-e',
-    `const m = await import(${JSON.stringify(spawnUrl)});\n` +
-      `await m.spawn(${JSON.stringify(WS)}, ${JSON.stringify({ repo: 'orders-api', brief: BRIEF, task: OLD_TASK, worker: 'staryy', tool: oldTool })});`,
-  ],
-  { encoding: 'utf8', env: { ...process.env, PATH: `${BIN}${path.delimiter}${PATH0}` } },
-);
+const spawnRun = (options, env = { ...process.env, PATH: `${BIN}${path.delimiter}${PATH0}` }) =>
+  runRole('spawn', WS, options, env);
+const oldRun = spawnRun({
+  repo: 'orders-api',
+  brief: BRIEF,
+  task: OLD_TASK,
+  worker: 'staryy',
+  tool: { ...oldClaudeTool, version: '2.1.100' },
+});
+checkOldClaude(check, 'worker', oldRun);
 const oldText = `${oldRun.stdout}${oldRun.stderr}`;
-check(
-  ': the refusal names the version, not an unknown flag',
-  oldRun.status === 1 && /2\.1\.100/.test(oldText) && /2\.1\.169/.test(oldText) && !/unknown flag/.test(oldText),
-  `status=${oldRun.status} ${oldText}`,
-);
 // The same text must not arrive twice in a row, ⚠ and ✖: for `note` `sayTool`
 // moved in front of the refusal, but the reason is printed by `fail`, not by it.
 check(
@@ -1354,65 +1282,7 @@ check(
 );
 
 // Effort remains requested configuration; labels cannot establish its effective value.
-const ULTRA_TASK = 'ultracode-t20260828-170000';
-store.createTask(HOME, {
-  id: ULTRA_TASK,
-  title: 'requested effort reporting',
-  slug: 'ultracode',
-  stamp: 't20260828-170000',
-});
-const spawnRun = (opts) =>
-  spawnSync(
-    process.execPath,
-    [
-      '--input-type=module',
-      '-e',
-      `const m = await import(${JSON.stringify(spawnUrl)});\n` +
-        `await m.spawn(${JSON.stringify(WS)}, ${JSON.stringify(opts)});`,
-    ],
-    { encoding: 'utf8', env: { ...process.env, PATH: `${BIN}${path.delimiter}${PATH0}` } },
-  );
-check(
-  'Claude retains an empty legacy effortMinVersion compatibility map',
-  JSON.stringify(claudeDriver.options.effortMinVersion) === '{}',
-);
-for (const version of ['2.0.0', 'v2.1.100', '99.0.0', 'Claude unknown', null]) {
-  check(
-    `Claude effort ultracode is not refused by version label ${JSON.stringify(version)}`,
-    claudeDriver.optionRefusal({ effort: 'ultracode' }, { version }) === null,
-  );
-}
-const savedEffortMinVersion = claudeDriver.options.effortMinVersion;
-claudeDriver.options.effortMinVersion = { max: '9.9.9' };
-try {
-  check(
-    'legacy effortMinVersion entries cannot re-enable numeric admission',
-    claudeDriver.optionRefusal({ effort: 'max' }, { version: '2.0.0' }) === null,
-  );
-} finally {
-  claudeDriver.options.effortMinVersion = savedEffortMinVersion;
-}
-{
-  let calls = 0;
-  const host = {
-    readToolVersion() {
-      calls += 1;
-      return '2.1.100 (Claude Code)';
-    },
-  };
-  const filled = withToolVersion(claudeDriver, host, { ok: true, bin: 'claude' });
-  const kept = withToolVersion(claudeDriver, host, filled);
-  const quiet = withToolVersion({ options: { tool: 'cursor-agent' } }, host, { ok: true, bin: 'cursor-agent' });
-  check(
-    ': a declared driver is read once, and a driver that does not declare it is not',
-    filled.version === '2.1.100 (Claude Code)' &&
-      calls === 1 &&
-      kept === filled &&
-      quiet.version === undefined &&
-      calls === 1,
-    `calls=${calls} filled=${filled.version} quiet=${quiet.version}`,
-  );
-}
+const ULTRA_TASK = createTask('ultracode', 't20260828-170000', 'requested effort reporting');
 const ignoreEffortWarning =
   "Warning: Unknown --effort value 'ultracode' — ignoring it and using the default effort. Valid values: low, medium, high, xhigh, max.";
 for (const [worker, status, output] of [
@@ -1472,13 +1342,7 @@ check(
 const GITONLY = path.join(SB, 'gitonly');
 mkdirSync(GITONLY, { recursive: true });
 symlinkSync(spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim(), path.join(GITONLY, 'git'));
-const FOUND_TASK = 'naydennyy-t20260827-150000';
-store.createTask(HOME, {
-  id: FOUND_TASK,
-  title: 'spawn with a binary outside PATH',
-  slug: 'naydennyy',
-  stamp: 't20260827-150000',
-});
+const FOUND_TASK = createTask('naydennyy', 't20260827-150000', 'spawn with a binary outside PATH');
 const foundPlan = await planSpawn(WS, { repo: 'orders-api', brief: BRIEF, task: FOUND_TASK, worker: 'naydennyy' });
 const offPathBin = path.join(SB, 'off-path');
 claudeSays([{ id: 'sess-0003', name: foundPlan.name, state: 'working', pid: 4244 }]);
@@ -1495,21 +1359,15 @@ const foundBin = path.join(offPathBin, process.platform === 'win32' ? 'claude.cm
 const foundNote = `claude not found in PATH — taken from ${offPathBin}`;
 const foundEnv = { ...process.env, PATH: GITONLY };
 ownedServiceFixture(foundEnv);
-const foundRun = spawnSync(
-  process.execPath,
-  [
-    '--input-type=module',
-    '-e',
-    `const m = await import(${JSON.stringify(spawnUrl)});\n` +
-      `await m.spawn(${JSON.stringify(WS)}, ${JSON.stringify({
-        repo: 'orders-api',
-        brief: BRIEF,
-        task: FOUND_TASK,
-        worker: 'naydennyy',
-        tool: { ok: true, bin: foundBin, note: foundNote },
-      })});`,
-  ],
-  { encoding: 'utf8', env: foundEnv },
+const foundRun = spawnRun(
+  {
+    repo: 'orders-api',
+    brief: BRIEF,
+    task: FOUND_TASK,
+    worker: 'naydennyy',
+    tool: { ok: true, bin: foundBin, note: foundNote },
+  },
+  foundEnv,
 );
 const foundText = `${foundRun.stdout}${foundRun.stderr}`;
 check(
@@ -1524,29 +1382,17 @@ check(
   foundText,
 );
 
-const NONE_TASK = 'nekem-t20260827-160000';
-store.createTask(HOME, {
-  id: NONE_TASK,
-  title: 'spawn without a binary',
-  slug: 'nekem',
-  stamp: 't20260827-160000',
-});
+const NONE_TASK = createTask('nekem', 't20260827-160000', 'spawn without a binary');
 const noneReason = 'claude: not found in PATH. Install: npm install -g @anthropic-ai/claude-code';
-const noneRun = spawnSync(
-  process.execPath,
-  [
-    '--input-type=module',
-    '-e',
-    `const m = await import(${JSON.stringify(spawnUrl)});\n` +
-      `await m.spawn(${JSON.stringify(WS)}, ${JSON.stringify({
-        repo: 'orders-api',
-        brief: BRIEF,
-        task: NONE_TASK,
-        worker: 'nekem',
-        tool: { ok: false, reason: noneReason },
-      })});`,
-  ],
-  { encoding: 'utf8', env: { ...process.env, PATH: GITONLY } },
+const noneRun = spawnRun(
+  {
+    repo: 'orders-api',
+    brief: BRIEF,
+    task: NONE_TASK,
+    worker: 'nekem',
+    tool: { ok: false, reason: noneReason },
+  },
+  { ...process.env, PATH: GITONLY },
 );
 const noneText = `${noneRun.stdout}${noneRun.stderr}`;
 check(
@@ -1567,24 +1413,9 @@ claudeSays([], 0);
 // so spawn is executed in a separate process: otherwise it would take the test
 // with it. We then look at the journal — the participant must be in place, even
 // though the session did not come up.
-const FAIL_TASK = 'sboy-t20260827-130000';
-store.createTask(HOME, {
-  id: FAIL_TASK,
-  title: 'a spawn that did not come up',
-  slug: 'sboy',
-  stamp: 't20260827-130000',
-});
+const FAIL_TASK = createTask('sboy', 't20260827-130000', 'a spawn that did not come up');
 claudeSays([], 3);
-const failed = spawnSync(
-  process.execPath,
-  [
-    '--input-type=module',
-    '-e',
-    `const m = await import(${JSON.stringify(spawnUrl)});\n` +
-      `await m.spawn(${JSON.stringify(WS)}, ${JSON.stringify({ repo: 'orders-api', brief: BRIEF, task: FAIL_TASK, worker: 'sboy' })});`,
-  ],
-  { encoding: 'utf8', env: { ...process.env, PATH: `${BIN}${path.delimiter}${PATH0}` } },
-);
+const failed = spawnRun({ repo: 'orders-api', brief: BRIEF, task: FAIL_TASK, worker: 'sboy' });
 const failText = `${failed.stdout}${failed.stderr}`;
 check(
   ': spawn with a claude that did not come up refuses, rather than staying silent',
@@ -1655,13 +1486,7 @@ check(
 // line would also pass on a launched probe — the subject here is the process
 // launch itself.
 const PROBE_MARK = path.join(SB, 'probe-calls.log');
-const DRY_TASK = 'suhoy-t20260828-160000';
-store.createTask(HOME, {
-  id: DRY_TASK,
-  title: 'a dry spawn',
-  slug: 'suhoy',
-  stamp: 't20260828-160000',
-});
+const DRY_TASK = createTask('suhoy', 't20260828-160000', 'a dry spawn');
 const dryPlan = await planSpawn(WS, { repo: 'orders-api', brief: BRIEF, task: DRY_TASK, worker: 'suhoy' });
 const drySessions = JSON.stringify([{ id: 'sess-dry', name: dryPlan.name, state: 'working', pid: 4245 }]);
 stubCommand(
@@ -1728,30 +1553,15 @@ check(
 // code 0), and there is no session in the list — that silent daemon failure the
 // check was opened for. In a separate process: the refusal goes through fail()
 // → process.exit(1).
-const SILENT_TASK = 'tihiy-t20260829-110000';
-store.createTask(HOME, {
-  id: SILENT_TASK,
-  title: 'spawn with a silent daemon failure',
-  slug: 'tihiy',
-  stamp: 't20260829-110000',
-});
+const SILENT_TASK = createTask('tihiy', 't20260829-110000', 'spawn with a silent daemon failure');
 claudeSays([], 0);
-const silent = spawnSync(
-  process.execPath,
-  [
-    '--input-type=module',
-    '-e',
-    `const m = await import(${JSON.stringify(spawnUrl)});\n` +
-      `await m.spawn(${JSON.stringify(WS)}, ${JSON.stringify({
-        repo: 'orders-api',
-        brief: BRIEF,
-        task: SILENT_TASK,
-        worker: 'tihiy',
-        awaitOptions: { tries: 2, delayMs: 1 },
-      })});`,
-  ],
-  { encoding: 'utf8', env: { ...process.env, PATH: `${BIN}${path.delimiter}${PATH0}` } },
-);
+const silent = spawnRun({
+  repo: 'orders-api',
+  brief: BRIEF,
+  task: SILENT_TASK,
+  worker: 'tihiy',
+  awaitOptions: { tries: 2, delayMs: 1 },
+});
 const silentText = `${silent.stdout}${silent.stderr}`;
 check(
   `: there is no worker session in claude agents — a refusal, not a success report`,
@@ -1819,12 +1629,15 @@ resetCliCaches();
 // file would break on a refusal instead of a red check, and a mutation probe
 // would name nothing.
 const optsNew453 = { repo: 'orders-api', brief: BRIEF_NEW, task: TASK453, worker: 'store', sessions: {} };
-const dry453 = await capture(() => spawnWorker(WS, { ...optsNew453, dryRun: true }));
+const rulesHost = hostOf(WS, { config: { rules: ['AGENTS.md'] } });
+const rulesOptions = { ...optsNew453, harness: 'claude' };
+const dry453 = await capture(() => spawnWorker(rulesHost, { ...rulesOptions, dryRun: true }));
 resetCliCaches();
-const planNew453 = await planSpawn(WS, optsNew453);
+const planNew453 = await planSpawn(rulesHost, rulesOptions);
+await checkRole(check, 'worker:store', rulesOptions.harness, planNew453, false);
 claudeSays([{ id: 'sess-0447', name: planNew453.name, state: 'working', pid: 4447 }]);
 resetCliCaches();
-const live453 = await capture(() => spawnWorker(WS, optsNew453));
+const live453 = await capture(() => spawnWorker(rulesHost, rulesOptions));
 const backRec = store.participantOf(store.readTask(HOME, TASK453), 'worker:store');
 const back = backRec?.metadata;
 const reusedSidecar = throughput.throughputSidecarFile(HOME, TASK453, 'worker:store');
@@ -1833,15 +1646,13 @@ check(
   existsSync(reusedSidecar) && throughput.readThroughputSidecar(HOME, TASK453, 'worker:store') === null,
   JSON.stringify(throughput.readThroughputSidecar(HOME, TASK453, 'worker:store')),
 );
-const dryWorkerRules = rulesBlock(dry453, 'worker', planNew453.rules);
-const liveWorkerRules = rulesBlock(live453, 'worker', planNew453.rules);
+const workerRule = path.join(back?.worktree ?? '', 'AGENTS.md');
+const expectedWorkerRules = [workerRule, path.join(WS, 'AGENTS.md')];
+const workerDiff = rulesDifference('worker', expectedWorkerRules, planNew453, dry453, live453);
 check(
   ': dry-run and real spawn print the same worker rules block',
-  planNew453.rules.length > 0 &&
-    dryWorkerRules !== null &&
-    liveWorkerRules !== null &&
-    dryWorkerRules === liveWorkerRules,
-  `dry-run=${dryWorkerRules} · real=${liveWorkerRules}`,
+  workerDiff === null && existsSync(workerRule),
+  workerDiff ?? `missing worker rule ${workerRule}`,
 );
 
 // A failed telemetry cleanup must not turn a new assignment into a failed lift.
@@ -1998,44 +1809,26 @@ const clearNpm = () => {
   if (existsSync(NPM_MARK)) rmSync(NPM_MARK);
 };
 
+function writeLockedPackage(repo, name) {
+  const lock = { name, lockfileVersion: 3, requires: true, packages: {} };
+  writeFileSync(path.join(repo, 'package.json'), `${JSON.stringify({ name, private: true })}\n`);
+  writeFileSync(path.join(repo, 'package-lock.json'), `${JSON.stringify(lock)}\n`);
+}
+
 const NODE_REPO = path.join(WS, 'node-svc');
-spawnSync('git', ['clone', '-q', ORIGIN, NODE_REPO], { encoding: 'utf8' });
-writeFileSync(path.join(NODE_REPO, 'package.json'), `${JSON.stringify({ name: 'node-svc', private: true })}\n`);
-writeFileSync(
-  path.join(NODE_REPO, 'package-lock.json'),
-  `${JSON.stringify({
-    name: 'node-svc',
-    lockfileVersion: 3,
-    requires: true,
-    packages: {},
-  })}\n`,
-);
+copyClone(NODE_REPO);
+writeLockedPackage(NODE_REPO, 'node-svc');
 writeFileSync(path.join(NODE_REPO, '.gitignore'), 'node_modules\n');
 g(NODE_REPO, 'add', '.');
 g(NODE_REPO, 'commit', '-m', 'lock', '-q');
 
 const BARE_REPO = path.join(WS, 'node-bare');
-spawnSync('git', ['clone', '-q', ORIGIN, BARE_REPO], { encoding: 'utf8' });
-writeFileSync(path.join(BARE_REPO, 'package.json'), `${JSON.stringify({ name: 'node-bare', private: true })}\n`);
-writeFileSync(
-  path.join(BARE_REPO, 'package-lock.json'),
-  `${JSON.stringify({
-    name: 'node-bare',
-    lockfileVersion: 3,
-    requires: true,
-    packages: {},
-  })}\n`,
-);
+copyClone(BARE_REPO);
+writeLockedPackage(BARE_REPO, 'node-bare');
 g(BARE_REPO, 'add', '.');
 g(BARE_REPO, 'commit', '-m', 'lock without ignore', '-q');
 
-const DEPS_TASK = 'deps-t20260903-180000';
-store.createTask(HOME, {
-  id: DEPS_TASK,
-  title: 'worktree dependencies',
-  slug: 'deps',
-  stamp: 't20260903-180000',
-});
+const DEPS_TASK = createTask('deps', 't20260903-180000', 'worktree dependencies');
 
 clearNpm();
 npmSays(0, { stdout: 'added 1 package in 12ms\n' });
@@ -2050,12 +1843,7 @@ check(
 );
 claudeSays([{ id: 'sess-lock', name: planLock.name, state: 'working', pid: 4501 }]);
 resetCliCaches();
-let lockRun = null;
-const lockOut = await capture(() =>
-  spawnWorker(WS, optsLock).then((r) => {
-    lockRun = r;
-  }),
-);
+const { plan: lockRun, output: lockOut } = await captureLaunch(() => spawnWorker(WS, optsLock));
 const lockCalls = npmCalls();
 const lockLog = `${planLock.worktreePath}.npm-ci.log`;
 const ciArgs = npmCiCommand().split(' ').slice(1).join(' ');
@@ -2101,12 +1889,7 @@ check(
 );
 claudeSays([{ id: 'sess-lock-repeat', name: repeatPlan.name, state: 'working', pid: 4506 }]);
 resetCliCaches();
-let repeatRun = null;
-await capture(() =>
-  spawnWorker(WS, repeatOpts).then((r) => {
-    repeatRun = r;
-  }),
-);
+const repeatRun = await quiet(() => spawnWorker(WS, repeatOpts));
 check(
   ': a repeat spawn keeps the dependency warning and does not call npm again',
   npmCalls().length === 1 &&
@@ -2136,15 +1919,10 @@ check(
 clearNpm();
 npmSays(0);
 const optsNoLock = { repo: 'orders-api', brief: BRIEF, task: DEPS_TASK, worker: 'nolock' };
-const planNoLock = await planSpawn(WS, optsNoLock);
-claudeSays([{ id: 'sess-nolock', name: planNoLock.name, state: 'working', pid: 4502 }]);
+const checkNoLockName = briefSession('sess-nolock', 4502, '0903-1800, nolock');
 resetCliCaches();
-let noLockRun = null;
-const noLockOut = await capture(() =>
-  spawnWorker(WS, optsNoLock).then((r) => {
-    noLockRun = r;
-  }),
-);
+const { plan: noLockRun, output: noLockOut } = await captureLaunch(() => spawnWorker(WS, optsNoLock));
+checkNoLockName();
 check(
   ': without package-lock.json npm is not called and the preamble says there is nothing to install',
   npmCalls().length === 0 &&
@@ -2164,12 +1942,7 @@ const optsFail = { repo: 'node-svc', brief: BRIEF, task: DEPS_TASK, worker: 'fai
 const planFail = await planSpawn(WS, optsFail);
 claudeSays([{ id: 'sess-fail', name: planFail.name, state: 'working', pid: 4503 }]);
 resetCliCaches();
-let failRun = null;
-const failDepsOut = await capture(() =>
-  spawnWorker(WS, optsFail).then((r) => {
-    failRun = r;
-  }),
-);
+const { plan: failRun, output: failDepsOut } = await captureLaunch(() => spawnWorker(WS, optsFail));
 const failLog = `${planFail.worktreePath}.npm-ci.log`;
 check(
   ': an npm ci refusal does not break spawn — the worker is lifted, there is a warning with the code and the command',
@@ -2218,10 +1991,10 @@ check(
 clearNpm();
 npmSays(0);
 const optsBare = { repo: 'node-bare', brief: BRIEF, task: DEPS_TASK, worker: 'barelock' };
-const planBare = await planSpawn(WS, optsBare);
-claudeSays([{ id: 'sess-bare', name: planBare.name, state: 'working', pid: 4505 }]);
+const checkBareName = briefSession('sess-bare', 4505, '0903-1800, barelock');
 resetCliCaches();
 const bareOut = await capture(() => spawnWorker(WS, optsBare));
+checkBareName();
 check(
   ': node_modules is outside ignore — a warning, spawn passed',
   bareOut.includes('git does not ignore node_modules in the worktree') &&
@@ -2233,13 +2006,7 @@ check(
 // HostToolBin: consumers read `bin`. A host that returns only the declared
 // fields must still launch. A consumer that reads `path` again throws
 // "file must be of type string" here — that is the mutation probe target.
-const CONTRACT_TASK = 'bin-only-t20260904-000000';
-store.createTask(HOME, {
-  id: CONTRACT_TASK,
-  title: 'host tool bin contract',
-  slug: 'bin-only',
-  stamp: 't20260904-000000',
-});
+const CONTRACT_TASK = createTask('bin-only', 't20260904-000000', 'host tool bin contract');
 const contractHost = hostOf(WS);
 const resolveContractTool = contractHost.resolveToolBin;
 contractHost.resolveToolBin = (name) => {
@@ -2269,13 +2036,7 @@ check(
 // Every generator here is `node`, which is on the suite's reachable-binary list: a fixture
 // reaching for anything else would not resolve under the sealed PATH at all.
 const GENERATED = 'generated-skill.md';
-const GEN_TASK = 'generator-t20260905-000000';
-store.createTask(HOME, {
-  id: GEN_TASK,
-  title: 'a repository with its own generator',
-  slug: 'generator',
-  stamp: 't20260905-000000',
-});
+const GEN_TASK = createTask('generator', 't20260905-000000', 'a repository with its own generator');
 // The generator copies the task journal as it sees it. That is the ORDER under test: the
 // participant record must already be in the journal when a long generator starts, or a
 // Ctrl+C inside one leaves a directory the next spawn refuses to reuse.
@@ -2286,18 +2047,13 @@ const GEN_SCRIPT = [
   `fs.copyFileSync(${JSON.stringify(store.taskFile(HOME, GEN_TASK))}, ${JSON.stringify(ORDER_MARK)});`,
 ].join('');
 
+function writeGenerator(repo, generate) {
+  writeFileSync(path.join(repo, 'promptobus.json'), `${JSON.stringify({ generate }, null, 2)}\n`);
+}
+
 const GEN_REPO = path.join(WS, 'gen-svc');
-spawnSync('git', ['clone', '-q', ORIGIN, GEN_REPO], { encoding: 'utf8' });
-writeFileSync(
-  path.join(GEN_REPO, 'promptobus.json'),
-  `${JSON.stringify(
-    {
-      generate: ['node', '-e', GEN_SCRIPT],
-    },
-    null,
-    2,
-  )}\n`,
-);
+copyClone(GEN_REPO);
+writeGenerator(GEN_REPO, ['node', '-e', GEN_SCRIPT]);
 // The generated file is ignored, which is the whole point of the field: a repository that
 // kept its skills in git would need no generator.
 writeFileSync(path.join(GEN_REPO, '.gitignore'), `${GENERATED}\n`);
@@ -2317,12 +2073,7 @@ check(
 
 claudeSays([{ id: 'sess-gen', name: genPlan.name, state: 'working', pid: 4700 }]);
 resetCliCaches();
-let genRun = null;
-const genOut = await capture(() =>
-  spawnWorker(WS, genOpts).then((r) => {
-    genRun = r;
-  }),
-);
+const { plan: genRun, output: genOut } = await captureLaunch(() => spawnWorker(WS, genOpts));
 check(
   ': the generator ran in the fresh worktree and its files are there',
   existsSync(path.join(genPlan.worktreePath, GENERATED)) && /repository skills generated in the worktree/.test(genOut),
@@ -2388,23 +2139,8 @@ check(
 // the two disagree on purpose: the clone's working file declares a different generator,
 // and the branch still declares the first one.
 const CLONE_ONLY = 'from-the-clone.md';
-writeFileSync(
-  path.join(GEN_REPO, 'promptobus.json'),
-  `${JSON.stringify(
-    {
-      generate: ['node', '-e', `require('node:fs').writeFileSync(${JSON.stringify(CLONE_ONLY)}, 'x')`],
-    },
-    null,
-    2,
-  )}\n`,
-);
-const GEN2_TASK = 'generator-two-t20260905-000000';
-store.createTask(HOME, {
-  id: GEN2_TASK,
-  title: 'the clone and the working tree diverged',
-  slug: 'generator-two',
-  stamp: 't20260905-000000',
-});
+writeGenerator(GEN_REPO, ['node', '-e', `require('node:fs').writeFileSync(${JSON.stringify(CLONE_ONLY)}, 'x')`]);
+const GEN2_TASK = createTask('generator-two', 't20260905-000000', 'the clone and the working tree diverged');
 const gen2Opts = { repo: 'gen-svc', brief: BRIEF, task: GEN2_TASK, worker: 'gentwo' };
 const gen2Plan = await planSpawn(WS, gen2Opts);
 claudeSays([{ id: 'sess-gen2', name: gen2Plan.name, state: 'working', pid: 4704 }]);
@@ -2420,37 +2156,17 @@ check(
 // A generator that refuses does NOT refuse the lift: the participant comes up and is told
 // the exit code, and decides. Killing a lift over missing skills costs more than the skills.
 const BAD_REPO = path.join(WS, 'gen-bad');
-spawnSync('git', ['clone', '-q', ORIGIN, BAD_REPO], { encoding: 'utf8' });
-writeFileSync(
-  path.join(BAD_REPO, 'promptobus.json'),
-  `${JSON.stringify(
-    {
-      generate: ['node', '-e', 'process.stderr.write("no network"); process.exit(3)'],
-    },
-    null,
-    2,
-  )}\n`,
-);
+copyClone(BAD_REPO);
+writeGenerator(BAD_REPO, ['node', '-e', 'process.stderr.write("no network"); process.exit(3)']);
 g(BAD_REPO, 'add', '.');
 g(BAD_REPO, 'commit', '-m', 'declare a generator that refuses', '-q');
 
-const BAD_TASK = 'generator-bad-t20260905-000000';
-store.createTask(HOME, {
-  id: BAD_TASK,
-  title: 'a generator that refused',
-  slug: 'generator-bad',
-  stamp: 't20260905-000000',
-});
+const BAD_TASK = createTask('generator-bad', 't20260905-000000', 'a generator that refused');
 const badOpts = { repo: 'gen-bad', brief: BRIEF, task: BAD_TASK, worker: 'genbad' };
-const badPlan = await planSpawn(WS, badOpts);
-claudeSays([{ id: 'sess-genbad', name: badPlan.name, state: 'working', pid: 4701 }]);
+const checkBadName = briefSession('sess-genbad', 4701, '0905-0000');
 resetCliCaches();
-let badRun = null;
-const badOut = await capture(() =>
-  spawnWorker(WS, badOpts).then((r) => {
-    badRun = r;
-  }),
-);
+const { plan: badRun, output: badOut } = await captureLaunch(() => spawnWorker(WS, badOpts));
+checkBadName();
 const badRecord = store.participantOf(store.readTask(HOME, BAD_TASK), 'worker:genbad');
 check(
   ': a refusing generator does not refuse the lift, and the operator is warned',
@@ -2543,27 +2259,12 @@ check(
 // preamble alike. Reading it as "no generator" would print the opposite of what the
 // participant is told, and hide the reason a repository's skills went missing (review).
 const ILL_REPO = path.join(WS, 'gen-ill');
-spawnSync('git', ['clone', '-q', ORIGIN, ILL_REPO], { encoding: 'utf8' });
-writeFileSync(
-  path.join(ILL_REPO, 'promptobus.json'),
-  `${JSON.stringify(
-    {
-      generate: 'npx --yes some-tool init',
-    },
-    null,
-    2,
-  )}\n`,
-);
+copyClone(ILL_REPO);
+writeGenerator(ILL_REPO, 'npx --yes some-tool init');
 g(ILL_REPO, 'add', '.');
 g(ILL_REPO, 'commit', '-m', 'declare a generator as a shell line', '-q');
 
-const ILL_TASK = 'generator-ill-t20260905-000000';
-store.createTask(HOME, {
-  id: ILL_TASK,
-  title: 'a generator as a string, not argv',
-  slug: 'generator-ill',
-  stamp: 't20260905-000000',
-});
+const ILL_TASK = createTask('generator-ill', 't20260905-000000', 'a generator as a string, not argv');
 const illOpts = { repo: 'gen-ill', brief: BRIEF, task: ILL_TASK, worker: 'genill' };
 const illPlan = await planSpawn(WS, illOpts);
 const illDry = await capture(() => spawnWorker(WS, { ...illOpts, dryRun: true }));
@@ -2577,12 +2278,7 @@ check(
 );
 claudeSays([{ id: 'sess-genill', name: illPlan.name, state: 'working', pid: 4702 }]);
 resetCliCaches();
-let illRun = null;
-await capture(() =>
-  spawnWorker(WS, illOpts).then((r) => {
-    illRun = r;
-  }),
-);
+const illRun = await quiet(() => spawnWorker(WS, illOpts));
 check(
   ': the lift happens anyway and the preamble names the broken declaration',
   illRun?.repoSkills?.kind === 'failed' &&
@@ -2596,32 +2292,17 @@ check(
 // from its first second, and `done` never sweeps a dirty directory. It is not a refusal —
 // the files are there and useful — but it must be said out loud (review).
 const DIRT_REPO = path.join(WS, 'gen-dirt');
-spawnSync('git', ['clone', '-q', ORIGIN, DIRT_REPO], { encoding: 'utf8' });
-writeFileSync(
-  path.join(DIRT_REPO, 'promptobus.json'),
-  `${JSON.stringify(
-    {
-      generate: ['node', '-e', "require('node:fs').writeFileSync('not-ignored.md', 'skills')"],
-    },
-    null,
-    2,
-  )}\n`,
-);
+copyClone(DIRT_REPO);
+writeGenerator(DIRT_REPO, ['node', '-e', "require('node:fs').writeFileSync('not-ignored.md', 'skills')"]);
 g(DIRT_REPO, 'add', '.');
 g(DIRT_REPO, 'commit', '-m', 'declare a generator whose output is not ignored', '-q');
 
-const DIRT_TASK = 'generator-dirt-t20260905-000000';
-store.createTask(HOME, {
-  id: DIRT_TASK,
-  title: 'a generator leaves dirt',
-  slug: 'generator-dirt',
-  stamp: 't20260905-000000',
-});
+const DIRT_TASK = createTask('generator-dirt', 't20260905-000000', 'a generator leaves dirt');
 const dirtOpts = { repo: 'gen-dirt', brief: BRIEF, task: DIRT_TASK, worker: 'gendirt' };
-const dirtPlan = await planSpawn(WS, dirtOpts);
-claudeSays([{ id: 'sess-gendirt', name: dirtPlan.name, state: 'working', pid: 4703 }]);
+const checkDirtName = briefSession('sess-gendirt', 4703, '0905-0000');
 resetCliCaches();
 const dirtOut = await capture(() => spawnWorker(WS, dirtOpts));
+checkDirtName();
 check(
   ': a generator that leaves untracked files is reported, and the lift still passes',
   /repository skills generated in the worktree/.test(dirtOut) &&
@@ -2649,52 +2330,23 @@ writeFileSync(${JSON.stringify(GEN_TOOL)}, ${JSON.stringify(GEN_TOOL_CODE)});`,
 process.env.PATH = `${BIN}${path.delimiter}${PATH0}`;
 
 const DEPS_GEN_REPO = path.join(WS, 'gen-deps');
-spawnSync('git', ['clone', '-q', ORIGIN, DEPS_GEN_REPO], { encoding: 'utf8' });
-writeFileSync(path.join(DEPS_GEN_REPO, 'package.json'), `${JSON.stringify({ name: 'gen-deps', private: true })}\n`);
-writeFileSync(
-  path.join(DEPS_GEN_REPO, 'package-lock.json'),
-  `${JSON.stringify({
-    name: 'gen-deps',
-    lockfileVersion: 3,
-    requires: true,
-    packages: {},
-  })}\n`,
-);
+copyClone(DEPS_GEN_REPO);
+writeLockedPackage(DEPS_GEN_REPO, 'gen-deps');
 const nestedPackage = path.join('integrations', 'bb');
 mkdirSync(path.join(DEPS_GEN_REPO, nestedPackage), { recursive: true });
 writeFileSync(path.join(DEPS_GEN_REPO, nestedPackage, 'package-lock.json'), '{"lockfileVersion":3}\n');
 writeFileSync(path.join(DEPS_GEN_REPO, '.gitignore'), `node_modules\n${ADAPTER}\n`);
-writeFileSync(
-  path.join(DEPS_GEN_REPO, 'promptobus.json'),
-  `${JSON.stringify(
-    {
-      generate: ['node', GEN_TOOL],
-    },
-    null,
-    2,
-  )}\n`,
-);
+writeGenerator(DEPS_GEN_REPO, ['node', GEN_TOOL]);
 g(DEPS_GEN_REPO, 'add', '.');
 g(DEPS_GEN_REPO, 'commit', '-m', 'declare a generator that runs an installed tool', '-q');
 
-const DEPS_GEN_TASK = 'generator-deps-t20261004-000000';
-store.createTask(HOME, {
-  id: DEPS_GEN_TASK,
-  title: 'generator after the dependency install',
-  slug: 'generator-deps',
-  stamp: 't20261004-000000',
-});
+const DEPS_GEN_TASK = createTask('generator-deps', 't20261004-000000', 'generator after the dependency install');
 clearNpm();
 const depsGenOpts = { repo: 'gen-deps', brief: BRIEF, task: DEPS_GEN_TASK, worker: 'gendeps' };
 const depsGenPlan = await planSpawn(WS, depsGenOpts);
 claudeSays([{ id: 'sess-gendeps', name: depsGenPlan.name, state: 'working', pid: 4705 }]);
 resetCliCaches();
-let depsGenRun = null;
-const depsGenOut = await capture(() =>
-  spawnWorker(WS, depsGenOpts).then((r) => {
-    depsGenRun = r;
-  }),
-);
+const { plan: depsGenRun, output: depsGenOut } = await captureLaunch(() => spawnWorker(WS, depsGenOpts));
 const depsGenStatus = spawnSync('git', ['-C', depsGenPlan.worktreePath, 'status', '--porcelain'], { encoding: 'utf8' });
 check(
   ': a generator that runs an installed tool lays out its ignored files after npm ci, and tracked files stay clean',
@@ -2741,18 +2393,9 @@ check(
 // What git already saw before the generator started — an unignored `node_modules` the install
 // left — is not the generator's: only paths new since it started are reported as its own.
 const ATTR_REPO = path.join(SB, 'gen-attribution');
-spawnSync('git', ['clone', '-q', ORIGIN, ATTR_REPO], { encoding: 'utf8' });
+copyClone(ATTR_REPO);
 writeFileSync(path.join(ATTR_REPO, '.gitignore'), `${ADAPTER}\n`);
-writeFileSync(
-  path.join(ATTR_REPO, 'promptobus.json'),
-  `${JSON.stringify(
-    {
-      generate: ['node', '-e', GEN_TOOL_CODE],
-    },
-    null,
-    2,
-  )}\n`,
-);
+writeGenerator(ATTR_REPO, ['node', '-e', GEN_TOOL_CODE]);
 g(ATTR_REPO, 'add', '.');
 g(ATTR_REPO, 'commit', '-m', 'declare a generator', '-q');
 mkdirSync(path.join(ATTR_REPO, 'node_modules'), { recursive: true });
@@ -2771,50 +2414,21 @@ check(
 // tool upward — `npx --no-install` does, and so does `require` — reaches the clone root's copy and
 // succeeds. Its report must say the install refused, or that copy reads as the locked one.
 const ENCL_REPO = path.join(WS, 'gen-enclosing');
-spawnSync('git', ['clone', '-q', ORIGIN, ENCL_REPO], { encoding: 'utf8' });
-writeFileSync(path.join(ENCL_REPO, 'package.json'), `${JSON.stringify({ name: 'gen-enclosing', private: true })}\n`);
-writeFileSync(
-  path.join(ENCL_REPO, 'package-lock.json'),
-  `${JSON.stringify({
-    name: 'gen-enclosing',
-    lockfileVersion: 3,
-    requires: true,
-    packages: {},
-  })}\n`,
-);
+copyClone(ENCL_REPO);
+writeLockedPackage(ENCL_REPO, 'gen-enclosing');
 writeFileSync(path.join(ENCL_REPO, '.gitignore'), `node_modules\n${ADAPTER}\n`);
-writeFileSync(
-  path.join(ENCL_REPO, 'promptobus.json'),
-  `${JSON.stringify(
-    {
-      generate: ['node', '-e', "require('gen-tool/gen.js')"],
-    },
-    null,
-    2,
-  )}\n`,
-);
+writeGenerator(ENCL_REPO, ['node', '-e', "require('gen-tool/gen.js')"]);
 g(ENCL_REPO, 'add', '.');
 g(ENCL_REPO, 'commit', '-m', 'declare a generator that resolves its tool upward', '-q');
 mkdirSync(path.join(ENCL_REPO, path.dirname(GEN_TOOL)), { recursive: true });
 writeFileSync(path.join(ENCL_REPO, GEN_TOOL), GEN_TOOL_CODE);
 npmSays(7, { stderr: 'ERESOLVE unable to resolve dependency tree\n' });
-const ENCL_TASK = 'generator-enclosing-t20261004-000000';
-store.createTask(HOME, {
-  id: ENCL_TASK,
-  title: 'generator after a refused install',
-  slug: 'generator-enclosing',
-  stamp: 't20261004-000000',
-});
+const ENCL_TASK = createTask('generator-enclosing', 't20261004-000000', 'generator after a refused install');
 const enclOpts = { repo: 'gen-enclosing', brief: BRIEF, task: ENCL_TASK, worker: 'genencl' };
 const enclPlan = await planSpawn(WS, enclOpts);
 claudeSays([{ id: 'sess-genencl', name: enclPlan.name, state: 'working', pid: 4706 }]);
 resetCliCaches();
-let enclRun = null;
-const enclOut = await capture(() =>
-  spawnWorker(WS, enclOpts).then((r) => {
-    enclRun = r;
-  }),
-);
+const { plan: enclRun, output: enclOut } = await captureLaunch(() => spawnWorker(WS, enclOpts));
 check(
   ': a generator that succeeds after a refused install carries the refusal to the operator and the preamble',
   enclRun?.repoSkills?.kind === 'ok' &&
@@ -2832,18 +2446,9 @@ check(
 // A lock-less repository installs nothing, so its worktree has no `node_modules` either: the same
 // upward resolution reaches the clone root's copy, and the preamble says why that can happen.
 const NOLOCK_REPO = path.join(WS, 'gen-upward-nolock');
-spawnSync('git', ['clone', '-q', ORIGIN, NOLOCK_REPO], { encoding: 'utf8' });
+copyClone(NOLOCK_REPO);
 writeFileSync(path.join(NOLOCK_REPO, '.gitignore'), `node_modules\n${ADAPTER}\n`);
-writeFileSync(
-  path.join(NOLOCK_REPO, 'promptobus.json'),
-  `${JSON.stringify(
-    {
-      generate: ['node', '-e', "require('gen-tool/gen.js')"],
-    },
-    null,
-    2,
-  )}\n`,
-);
+writeGenerator(NOLOCK_REPO, ['node', '-e', "require('gen-tool/gen.js')"]);
 g(NOLOCK_REPO, 'add', '.');
 g(NOLOCK_REPO, 'commit', '-m', 'declare an upward-resolving generator without a lock', '-q');
 mkdirSync(path.join(NOLOCK_REPO, path.dirname(GEN_TOOL)), { recursive: true });
@@ -2853,12 +2458,7 @@ const nolockOpts = { repo: 'gen-upward-nolock', brief: BRIEF, task: ENCL_TASK, w
 const nolockPlan = await planSpawn(WS, nolockOpts);
 claudeSays([{ id: 'sess-gennolock', name: nolockPlan.name, state: 'working', pid: 4707 }]);
 resetCliCaches();
-let nolockRun = null;
-await capture(() =>
-  spawnWorker(WS, nolockOpts).then((r) => {
-    nolockRun = r;
-  }),
-);
+const nolockRun = await quiet(() => spawnWorker(WS, nolockOpts));
 check(
   ': a lock-less repository whose generator resolves upward is told it ran without node_modules',
   nolockRun?.repoSkills?.kind === 'ok' &&
@@ -2878,17 +2478,8 @@ check(
 // A generator that fails after a refused install is not sent to run itself again as if nothing
 // else were wrong: the first step is to get the install working.
 const FAILDEPS_REPO = path.join(SB, 'gen-fail-after-refusal');
-spawnSync('git', ['clone', '-q', ORIGIN, FAILDEPS_REPO], { encoding: 'utf8' });
-writeFileSync(
-  path.join(FAILDEPS_REPO, 'promptobus.json'),
-  `${JSON.stringify(
-    {
-      generate: ['node', '-e', 'process.exit(3)'],
-    },
-    null,
-    2,
-  )}\n`,
-);
+copyClone(FAILDEPS_REPO);
+writeGenerator(FAILDEPS_REPO, ['node', '-e', 'process.exit(3)']);
 g(FAILDEPS_REPO, 'add', '.');
 g(FAILDEPS_REPO, 'commit', '-m', 'declare a generator that needs dependencies', '-q');
 const failDepsState = runRepoGenerator({ worktreePath: FAILDEPS_REPO }, { fresh: true, depsRefused: true });
@@ -2910,16 +2501,7 @@ check(
 // "git did not answer" is not "clean": what the generator left is then reported as unchecked.
 const NOGIT_DIR = path.join(SB, 'gen-not-a-repository');
 mkdirSync(NOGIT_DIR, { recursive: true });
-writeFileSync(
-  path.join(NOGIT_DIR, 'promptobus.json'),
-  `${JSON.stringify(
-    {
-      generate: ['node', '-e', GEN_TOOL_CODE],
-    },
-    null,
-    2,
-  )}\n`,
-);
+writeGenerator(NOGIT_DIR, ['node', '-e', GEN_TOOL_CODE]);
 const nogitState = runRepoGenerator({ worktreePath: NOGIT_DIR }, { fresh: true });
 const nogitSay = await capture(() => sayRepoSkills(nogitState));
 check(
@@ -2934,22 +2516,13 @@ check(
 // A generator that edits a tracked file is a different fault from one that leaves untracked
 // output: a `.gitignore` entry cures only the second, and the first must not be committed.
 const TRACKED_REPO = path.join(SB, 'gen-tracked');
-spawnSync('git', ['clone', '-q', ORIGIN, TRACKED_REPO], { encoding: 'utf8' });
-writeFileSync(
-  path.join(TRACKED_REPO, 'promptobus.json'),
-  `${JSON.stringify(
-    {
-      generate: [
-        'node',
-        '-e',
-        "const fs = require('node:fs'); fs.appendFileSync('a.txt', 'generated\\n'); " +
-          "fs.mkdirSync('loose', { recursive: true }); fs.writeFileSync('loose/skill.md', 'x');",
-      ],
-    },
-    null,
-    2,
-  )}\n`,
-);
+copyClone(TRACKED_REPO);
+writeGenerator(TRACKED_REPO, [
+  'node',
+  '-e',
+  "const fs = require('node:fs'); fs.appendFileSync('a.txt', 'generated\\n'); " +
+    "fs.mkdirSync('loose', { recursive: true }); fs.writeFileSync('loose/skill.md', 'x');",
+]);
 g(TRACKED_REPO, 'add', '.');
 g(TRACKED_REPO, 'commit', '-m', 'declare a generator that edits a tracked file', '-q');
 const trackedState = runRepoGenerator({ worktreePath: TRACKED_REPO }, { fresh: true });
@@ -3569,9 +3142,9 @@ const asSpawnSession = async (fn) => {
 };
 const spawnLiftOpts = { repo: 'orders-api', brief: BRIEF, task: SPAWN_LIFT_HERE, worker: 'pb233' };
 await asSpawnSession(async () => {
-  const spawnLiftPlan = await planSpawn(WS, spawnLiftOpts);
-  claudeSays([{ id: 'sess-pb233-w', name: spawnLiftPlan.name, state: 'working', pid: 4242 }]);
+  const checkLiftName = briefSession('sess-pb233-w', 4242, '0917-1200');
   await quiet(() => spawnWorker(WS, spawnLiftOpts));
+  checkLiftName();
 });
 check(
   'PB-233: spawn hands the contact point to the task it spawns into AND to the other task this session orchestrates',
@@ -3586,13 +3159,7 @@ check(
 
 // PB-252: the refusal at a live address names the route to restart THAT participant. For Codex
 // it used to be `done`, which closes the whole task and every session in it.
-const RESTART_TASK = 'pb252-t20260924-120000';
-store.createTask(HOME, {
-  id: RESTART_TASK,
-  title: 'restart route',
-  slug: 'pb252',
-  stamp: 't20260924-120000',
-});
+const RESTART_TASK = createTask('pb252', 't20260924-120000', 'restart route');
 const restartRefusals = {};
 for (const harness of ['codex', 'claude', 'cursor']) {
   const address = `worker:pb252-${harness}`;
@@ -3708,25 +3275,33 @@ check(
   mkdirSync(strictSkill, { recursive: true });
   writeFileSync(path.join(strictSkill, 'SKILL.md'), '# STRICT_SPAWN_SKILL\n');
   const strictCli = fileURLToPath(new URL('../bin/promptobus.js', import.meta.url));
+  writeHostConfig(WS, { tools: ['claude', 'codex'] });
   const cliSub = spawnSync(
     process.execPath,
     [strictCli, 'spawn', '--repo', strictRepo, '--brief', BRIEF, '--dry-run'],
     { cwd: WS, encoding: 'utf8', env: { ...process.env, PROMPTOBUS_HOME: strictHome } },
   );
   check(
-    './bin/promptobus.js preserves standalone host fallback without strictLaunchPolicy',
-    cliSub.status === 0 && cliSub.stdout.includes('dry-run: nothing written to disk'),
-    cliSub.stderr,
+    './bin/promptobus.js refuses ambiguous standalone launches without strictLaunchPolicy',
+    cliSub.status === 1 &&
+      !cliSub.signal &&
+      /Multiple harnesses.*--harness/.test(cliSub.stderr) &&
+      /\bclaude\b/.test(cliSub.stderr) &&
+      /\bcodex\b/.test(cliSub.stderr) &&
+      !existsSync(strictHome),
+    `status=${cliSub.status} signal=${cliSub.signal}\n${cliSub.stdout}\n${cliSub.stderr}`,
   );
+  writeHostConfig(WS, { tools: ['claude'] });
 
   const calls = [];
-  let currentSelection = {
+  const declaredSelection = (harnesses, revision) => ({
     status: 'ready',
-    harnesses: [],
+    harnesses,
     source: 'declared',
     sourcePath: path.join(WS, 'promptobus.json'),
-    revision: 'rev-strict-0',
-  };
+    revision,
+  });
+  let currentSelection = declaredSelection([], 'rev-strict-0');
   let currentDecision = { status: 'allowed' };
   let currentPrep = { status: 'prepared' };
   const makeStrictHost = (useIsolatedHome = true) => {
@@ -3897,13 +3472,7 @@ check(
   );
 
   // Multiple eligible harnesses refuse in library and non-TTY/dry-run CLI, and prompt in interactive CLI.
-  currentSelection = {
-    status: 'ready',
-    harnesses: ['claude', 'codex'],
-    source: 'declared',
-    sourcePath: path.join(WS, 'promptobus.json'),
-    revision: 'rev-multi-1',
-  };
+  currentSelection = declaredSelection(['claude', 'codex'], 'rev-multi-1');
   calls.length = 0;
   let multiLibErr = null;
   try {
@@ -3958,13 +3527,7 @@ check(
   const strictLiveHost = makeStrictHost(false);
   const strictLiveTask = 'strict-live-t20261206-000001';
   store.createTask(HOME, { id: strictLiveTask, title: 'Strict Launch Live Test', status: 'active', participants: [] });
-  currentSelection = {
-    status: 'ready',
-    harnesses: ['claude', 'codex'],
-    source: 'declared',
-    sourcePath: path.join(WS, 'promptobus.json'),
-    revision: 'rev-multi-1',
-  };
+  currentSelection = declaredSelection(['claude', 'codex'], 'rev-multi-1');
   const strictLivePlan = await quiet(() =>
     planSpawn(strictLiveHost, {
       repo: strictRepo,
@@ -4033,13 +3596,7 @@ check(
     // Existing participant resume uses recorded driver and refuses if disabled in selection/authorizeLaunch.
     claudeSays([]);
     calls.length = 0;
-    currentSelection = {
-      status: 'ready',
-      harnesses: [],
-      source: 'declared',
-      sourcePath: path.join(WS, 'promptobus.json'),
-      revision: 'rev-disabled-1',
-    };
+    currentSelection = declaredSelection([], 'rev-disabled-1');
     currentDecision = { status: 'refused', code: 'harness-disabled', detail: 'claude disabled' };
     let resumeErr = null;
     try {
@@ -4066,13 +3623,7 @@ check(
     );
 
     // prepareLaunch refusal stops before driver spawn.
-    currentSelection = {
-      status: 'ready',
-      harnesses: ['claude'],
-      source: 'declared',
-      sourcePath: path.join(WS, 'promptobus.json'),
-      revision: 'rev-prep-refuse',
-    };
+    currentSelection = declaredSelection(['claude'], 'rev-prep-refuse');
     currentDecision = { status: 'allowed' };
     currentPrep = { status: 'refused', code: 'checkout-mismatch', detail: 'worktree mismatch' };
     calls.length = 0;

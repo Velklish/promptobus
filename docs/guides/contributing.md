@@ -260,6 +260,21 @@ result from another SHA certifies full acceptance. The fixtures in
 [test/test-groups.test.mjs](../../test/test-groups.test.mjs) exercise selection,
 Git input, the actual runner and a selected dependent assertion that fails.
 
+### Worker and reviewer launch tests
+
+Run each file separately from the repository root with the usual integration prerequisites.
+
+```sh
+node scripts/integration-preflight.mjs -- env PROMPTOBUS_TEST_POOL=1 npm test -- --files promptobus-spawn.test.mjs
+node scripts/integration-preflight.mjs -- env PROMPTOBUS_TEST_POOL=1 npm test -- --files promptobus-review.test.mjs
+```
+
+The launch tests use local Git repositories and fixture executables. For each
+role they compare the plan, dry-run output and launch output against the
+ordered rule paths in the checkout and workspace. The worker socket case
+creates attached owners before supplying the session contact. It checks both
+tasks of that session and verifies that a different owner's task stays unchanged.
+
 ## Suite isolation
 
 The keyed-publication fixture uses a local repository and fake publishers. Its publisher result file is a fixture artifact. The test drains the lease CLI's stderr and checks its exit outcome, publisher entry and exit stamps, and result-file presence before parsing the file. A zero-wait refusal and a missing executable exercise separate pre-entry failures without waiting for a file. These controls do not identify the cause of the historical missing result.
