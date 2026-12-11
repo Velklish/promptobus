@@ -1,4 +1,7 @@
-import { check } from './check.mjs';
+import './home.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -7,21 +10,22 @@ import { makeSandbox } from './sandbox.mjs';
 import { serverDir } from './harness-cursor.mjs';
 import { waitFor } from './harness.mjs';
 
-const SB = makeSandbox('promptobus-cursor-session-atomic-');
-const home = path.join(SB, 'home');
-const server = 'cursor-agent';
-const name = 'atomic-session';
-const file = path.join(serverDir(home, server), 'sessions', `${name}.json`);
-mkdirSync(path.dirname(file), { recursive: true });
-const session = { name, server, panePid: process.pid, options: {}, busy: false };
-writeFileSync(file, JSON.stringify(session));
-const entered = path.join(SB, 'entered');
-const release = path.join(SB, 'release');
-const script = path.join(SB, 'writer.mjs');
-const harness = fileURLToPath(new URL('./harness-cursor.mjs', import.meta.url));
-writeFileSync(
-  script,
-  `
+await test('Cursor readers see only committed sessions across a paused set-option', async (t) => {
+  const SB = makeSandbox('promptobus-cursor-session-atomic-');
+  const home = path.join(SB, 'home');
+  const server = 'cursor-agent';
+  const name = 'atomic-session';
+  const file = path.join(serverDir(home, server), 'sessions', `${name}.json`);
+  mkdirSync(path.dirname(file), { recursive: true });
+  const session = { name, server, panePid: process.pid, options: {}, busy: false };
+  writeFileSync(file, JSON.stringify(session));
+  const entered = path.join(SB, 'entered');
+  const release = path.join(SB, 'release');
+  const script = path.join(SB, 'writer.mjs');
+  const harness = fileURLToPath(new URL('./harness-cursor.mjs', import.meta.url));
+  writeFileSync(
+    script,
+    `
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 const original = fs.writeFileSync;
@@ -39,50 +43,48 @@ syncBuiltinESMExports();
 const { tmuxMain } = await import(${JSON.stringify(harness)});
 await tmuxMain(['-L', ${JSON.stringify(server)}, 'set-option', '-t', ${JSON.stringify(name)}, '@probe', 'committed']);
 `,
-);
-const env = { ...process.env, PROMPTOBUS_E2E_CURSOR: home };
-const child = spawn(process.execPath, [script], { env, stdio: 'pipe' });
-let error = '';
-child.stderr.on('data', (chunk) => {
-  error += chunk;
-});
-try {
-  const paused = await waitFor(() => existsSync(entered), { timeoutMs: 10000 });
-  check('Cursor stand exposes a deterministic pending session-write window', paused === true, error);
-  let visible = null;
+  );
+  const env = { ...process.env, PROMPTOBUS_E2E_CURSOR: home };
+  const child = spawn(process.execPath, [script], { env, stdio: 'pipe' });
+  let error = '';
+  child.stderr.on('data', (chunk) => {
+    error += chunk;
+  });
   try {
-    visible = JSON.parse(readFileSync(file, 'utf8'));
-  } catch {
-    /* the verdict names a torn record */
+    await t.test('Cursor stand exposes a deterministic pending session-write window', async () => {
+      const paused = await waitFor(() => existsSync(entered), { timeoutMs: 10000 });
+      assert.equal(paused, true, error);
+    });
+    await t.test('Cursor queue reader retains the complete session while an update is pending', () => {
+      const visible = JSON.parse(readFileSync(file, 'utf8'));
+      const context = JSON.stringify(visible);
+      assert.equal(visible?.name, name, context);
+      assert.equal(visible?.panePid, process.pid, context);
+    });
+    writeFileSync(`${file}.unpublished`, JSON.stringify(session));
+    await t.test('Cursor tmux listing sees exactly one published session during a pending write', async () => {
+      const listed = spawnSync(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `import { tmuxMain } from ${JSON.stringify(harness)}; await tmuxMain(['-L', '${server}', 'list-sessions', '-F', '#{session_name}']);`,
+        ],
+        { env, encoding: 'utf8' },
+      );
+      const context = `${listed.status} · ${listed.stdout}${listed.stderr}`;
+      assert.equal(listed.status, 0, context);
+      assert.equal(listed.stdout.trim(), name, context);
+    });
+  } finally {
+    writeFileSync(release, 'release');
+    await waitFor(() => child.exitCode !== null || child.signalCode !== null, { timeoutMs: 10000 });
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
   }
-  check(
-    'Cursor queue reader retains the complete session while an update is pending',
-    visible?.name === name && visible?.panePid === process.pid,
-    JSON.stringify(visible),
-  );
-  writeFileSync(`${file}.unpublished`, JSON.stringify(session));
-  const listed = spawnSync(
-    process.execPath,
-    [
-      '--input-type=module',
-      '-e',
-      `import { tmuxMain } from ${JSON.stringify(harness)}; await tmuxMain(['-L', '${server}', 'list-sessions', '-F', '#{session_name}']);`,
-    ],
-    { env, encoding: 'utf8' },
-  );
-  check(
-    'Cursor tmux listing sees exactly one published session during a pending write',
-    listed.status === 0 && listed.stdout.trim() === name,
-    `${listed.status} · ${listed.stdout}${listed.stderr}`,
-  );
-} finally {
-  writeFileSync(release, 'release');
-  await waitFor(() => child.exitCode !== null || child.signalCode !== null, { timeoutMs: 10000 });
-  if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-}
-const published = JSON.parse(readFileSync(file, 'utf8'));
-check(
-  'Cursor session update is published after the write completes',
-  child.exitCode === 0 && published.options?.['@probe'] === 'committed',
-  `${child.exitCode} · ${error}`,
-);
+  await t.test('Cursor session update is published after the write completes', () => {
+    const context = `${child.exitCode} · ${error}`;
+    assert.equal(child.exitCode, 0, context);
+    const published = JSON.parse(readFileSync(file, 'utf8'));
+    assert.equal(published.options?.['@probe'], 'committed', context);
+  });
+});

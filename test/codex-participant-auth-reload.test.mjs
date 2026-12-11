@@ -1,7 +1,10 @@
+import './home.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { check } from './check.mjs';
+
 import { createParticipantAuthGuard, participantAuthSnapshot } from '../lib/codex-participant-auth.js';
 
 const scratch = mkdtempSync(path.join(os.tmpdir(), 'promptobus-auth-'));
@@ -57,101 +60,106 @@ const refusal = async (fn) => {
 };
 const freshLift = (message) => /fresh lift/.test(message) && /owner|snapshot/.test(message);
 
+const updated = auth('changed');
 try {
-  const f = fixture();
-  await f.turn();
-  check('unchanged snapshot admits a model turn without account/read', f.calls.join() === 'turn/start');
-  f.calls.length = 0;
-  const before = readFileSync(f.privateFile, 'utf8');
-  const updated = auth('changed');
-  f.setOwner(updated);
-  const ownerBytes = readFileSync(f.ownerFile, 'utf8');
-  const message = await refusal(() => f.turn());
-  check(
-    'same-account owner access change refuses before turn/start and requires a fresh lift',
-    freshLift(message) && /sign-in|sign in/.test(message) && f.calls.length === 0,
-    message,
-  );
-  check(
-    'changed owner access leaves private snapshot and owner fixture untouched',
-    readFileSync(f.privateFile, 'utf8') === before && readFileSync(f.ownerFile, 'utf8') === ownerBytes,
-  );
-  check(
-    'refusal exposes no owner or private token bytes',
-    ![updated.tokens.access_token, updated.tokens.refresh_token, auth('initial').tokens.access_token].some((value) =>
-      message.includes(value),
-    ),
-  );
-  check(
-    'private copy has no refresh credential and remains mode 0600',
-    JSON.parse(before).tokens.refresh_token === '' && (statSync(f.privateFile).mode & 0o777) === 0o600,
-  );
-  const repeated = await refusal(() => f.turn());
-  check('repeated attempts cannot revive a refused holder', freshLift(repeated) && f.calls.length === 0);
-  f.setOwner(auth('initial'));
-  check(
-    'restoring the old owner snapshot cannot revive a refused holder',
-    freshLift(await refusal(() => f.turn())) && f.calls.length === 0,
-  );
+  await test(`same-account sign-in invalidates only the running holder`, async (t) => {
+    const f = fixture();
+    await f.turn();
+    await t.test('unchanged snapshot admits a model turn without account/read', () =>
+      assert.equal(f.calls.join(), 'turn/start'),
+    );
+    f.calls.length = 0;
+    const before = readFileSync(f.privateFile, 'utf8');
 
-  const refreshed = fixture();
-  refreshed.setOwner({
-    ...auth('initial'),
-    tokens: { ...auth('initial').tokens, refresh_token: 'rotated-owner-only' },
+    f.setOwner(updated);
+    const ownerBytes = readFileSync(f.ownerFile, 'utf8');
+    const message = await refusal(() => f.turn());
+    await t.test('same-account owner access change refuses before turn/start and requires a fresh lift', () => {
+      assert.ok(freshLift(message), message);
+      assert.match(String(message), /sign-in|sign in/, message);
+      assert.equal(f.calls.length, 0, message);
+    });
+    await t.test('changed owner access leaves private snapshot and owner fixture untouched', () => {
+      assert.equal(readFileSync(f.privateFile, 'utf8'), before);
+      assert.equal(readFileSync(f.ownerFile, 'utf8'), ownerBytes);
+    });
+    await t.test('refusal exposes no owner or private token bytes', () =>
+      assert.ok(
+        ![updated.tokens.access_token, updated.tokens.refresh_token, auth('initial').tokens.access_token].some(
+          (value) => message.includes(value),
+        ),
+      ),
+    );
+    await t.test('private copy has no refresh credential and remains mode 0600', () => {
+      assert.equal(JSON.parse(before).tokens.refresh_token, '');
+      assert.equal(statSync(f.privateFile).mode & 0o777, 0o600);
+    });
+    const repeated = await refusal(() => f.turn());
+    await t.test('repeated attempts cannot revive a refused holder', () => {
+      assert.ok(freshLift(repeated));
+      assert.equal(f.calls.length, 0);
+    });
+    f.setOwner(auth('initial'));
+    await t.test('restoring the old owner snapshot cannot revive a refused holder', async () => {
+      assert.ok(freshLift(await refusal(() => f.turn())));
+      assert.equal(f.calls.length, 0);
+    });
   });
-  await refreshed.turn();
-  check(
-    'owner refresh-token-only rotation does not change the access snapshot',
-    refreshed.calls.join() === 'turn/start',
-  );
 
-  const rewritten = fixture();
-  rewritten.setOwner(updated);
-  writeFileSync(rewritten.privateFile, participantAuthSnapshot(JSON.stringify(updated), rewritten.ownerHome));
-  check(
-    'rewriting both files cannot replace the original holder access snapshot',
-    freshLift(await refusal(() => rewritten.turn())) && rewritten.calls.length === 0,
-  );
-  const privateOnly = fixture();
-  writeFileSync(privateOnly.privateFile, participantAuthSnapshot(JSON.stringify(updated), privateOnly.ownerHome));
-  check(
-    'private-only snapshot change refuses cached credential reuse',
-    freshLift(await refusal(() => privateOnly.turn())) && privateOnly.calls.length === 0,
-  );
+  await test('owner refresh-token-only rotation does not change the access snapshot', async () => {
+    const refreshed = fixture();
+    const initial = auth('initial');
+    refreshed.setOwner({ ...initial, tokens: { ...initial.tokens, refresh_token: 'rotated-owner-only' } });
+    await refreshed.turn();
+    assert.deepEqual(refreshed.calls, ['turn/start']);
+  });
 
-  const active = fixture();
-  await active.turn({ busy: true });
-  check('active steering with unchanged credentials stays available', active.calls.join() === 'turn/start');
-  active.calls.length = 0;
-  const activeBefore = readFileSync(active.privateFile, 'utf8');
-  active.setOwner(updated);
-  check(
-    'active turn refuses changed credentials before writing or reloading them',
-    /active turn/.test(await refusal(() => active.turn({ busy: true }))) &&
-      readFileSync(active.privateFile, 'utf8') === activeBefore &&
-      active.calls.length === 0,
-  );
-  check(
-    'ending the active turn does not revive a changed owner snapshot',
-    freshLift(await refusal(() => active.turn())) && active.calls.length === 0,
-  );
+  for (const replaceOwner of [true, false]) {
+    const files = replaceOwner ? 'both snapshots' : 'only the private snapshot';
+    await test(`rewriting ${files} cannot replace the original holder access`, async () => {
+      const current = fixture();
+      if (replaceOwner) current.setOwner(updated);
+      writeFileSync(current.privateFile, participantAuthSnapshot(JSON.stringify(updated), current.ownerHome));
+      assert.ok(freshLift(await refusal(() => current.turn())));
+      assert.equal(current.calls.length, 0);
+    });
+  }
+
+  await test(`access changes during the active turn`, async (t) => {
+    const active = fixture();
+    await active.turn({ busy: true });
+    await t.test('active steering with unchanged credentials stays available', () =>
+      assert.equal(active.calls.join(), 'turn/start'),
+    );
+    active.calls.length = 0;
+    const activeBefore = readFileSync(active.privateFile, 'utf8');
+    active.setOwner(updated);
+    await t.test('active turn refuses changed credentials before writing or reloading them', async () => {
+      assert.match(String(await refusal(() => active.turn({ busy: true }))), /active turn/);
+      assert.equal(readFileSync(active.privateFile, 'utf8'), activeBefore);
+      assert.equal(active.calls.length, 0);
+    });
+    await t.test('ending the active turn does not revive a changed owner snapshot', async () => {
+      assert.ok(freshLift(await refusal(() => active.turn())));
+      assert.equal(active.calls.length, 0);
+    });
+  });
 
   for (const [name, replacement] of [
     ['another ChatGPT account', { ...updated, tokens: { ...updated.tokens, account_id: 'other-account' } }],
     ['unknown ChatGPT account', { ...updated, tokens: { ...updated.tokens, account_id: undefined } }],
     ['another auth mode', { auth_mode: 'apikey', OPENAI_API_KEY: 'fixture-api' }],
   ]) {
-    const identity = fixture();
-    const original = readFileSync(identity.privateFile, 'utf8');
-    identity.setOwner(replacement);
-    const reason = await refusal(() => identity.turn());
-    check(
-      `${name} refuses before replacing credentials or calling account/read`,
-      /identity/.test(reason) &&
-        freshLift(reason) &&
-        identity.calls.length === 0 &&
-        readFileSync(identity.privateFile, 'utf8') === original,
-    );
+    await test(`${name} refuses before replacing credentials or calling account/read`, async () => {
+      const identity = fixture();
+      const original = readFileSync(identity.privateFile, 'utf8');
+      identity.setOwner(replacement);
+      const reason = await refusal(() => identity.turn());
+      assert.match(String(reason), /identity/);
+      assert.ok(freshLift(reason));
+      assert.equal(identity.calls.length, 0);
+      assert.equal(readFileSync(identity.privateFile, 'utf8'), original);
+    });
   }
 
   for (const [label, exp] of [
@@ -159,87 +167,99 @@ try {
     ['near-expiry', now + 300],
     ['unknown-expiry', undefined],
   ]) {
-    const expiry = fixture();
-    const untouched = readFileSync(expiry.privateFile, 'utf8');
-    expiry.setOwner({
-      ...updated,
-      tokens: {
-        ...updated.tokens,
-        access_token: exp === undefined ? 'malformed-fixture-token' : token('changed', exp),
-      },
+    await test(`${label} owner access refuses without writing or performing owner refresh`, async () => {
+      const expiry = fixture();
+      const untouched = readFileSync(expiry.privateFile, 'utf8');
+      expiry.setOwner({
+        ...updated,
+        tokens: {
+          ...updated.tokens,
+          access_token: exp === undefined ? 'malformed-fixture-token' : token('changed', exp),
+        },
+      });
+      const reason = await refusal(() => expiry.turn());
+      assert.match(String(reason), /expires|expiry/);
+      assert.ok(freshLift(reason));
+      assert.equal(expiry.calls.length, 0);
+      assert.equal(readFileSync(expiry.privateFile, 'utf8'), untouched);
     });
-    const reason = await refusal(() => expiry.turn());
-    check(
-      `${label} owner access refuses without writing or performing owner refresh`,
-      /expires|expiry/.test(reason) &&
-        freshLift(reason) &&
-        expiry.calls.length === 0 &&
-        readFileSync(expiry.privateFile, 'utf8') === untouched,
-    );
   }
-  const missing = fixture();
-  rmSync(missing.ownerFile);
-  const missingMessage = await refusal(() => missing.turn());
-  check(
-    'missing owner auth refuses stale private credentials',
-    /missing/.test(missingMessage) && freshLift(missingMessage) && missing.calls.length === 0,
-  );
-  missing.setOwner(auth('initial'));
-  check(
-    'restoring missing owner auth still requires a fresh lift',
-    freshLift(await refusal(() => missing.turn())) && missing.calls.length === 0,
-  );
-  const missingPrivate = fixture();
-  rmSync(missingPrivate.privateFile);
-  check(
-    'missing private auth cannot be recreated inside a running holder',
-    freshLift(await refusal(() => missingPrivate.turn())) && missingPrivate.calls.length === 0,
-  );
-
-  const api = fixture({ auth_mode: 'apikey', OPENAI_API_KEY: 'old-fixture-key' });
-  await api.turn();
-  check('unchanged API-key snapshot admits a turn without JWT expiry rules', api.calls.join() === 'turn/start');
-  api.calls.length = 0;
-  api.setOwner({ auth_mode: 'apikey', OPENAI_API_KEY: 'new-fixture-key' });
-  check(
-    'API-key changes also require a fresh lift without changing the private file',
-    freshLift(await refusal(() => api.turn())) &&
-      api.calls.length === 0 &&
-      JSON.parse(readFileSync(api.privateFile)).OPENAI_API_KEY === 'old-fixture-key',
-  );
-  const absent = fixture(null);
-  await absent.turn();
-  check(
-    'without auth files an environment API-key participant needs no snapshot reload',
-    absent.calls.join() === 'turn/start',
-  );
-  absent.calls.length = 0;
-  absent.setOwner(auth('initial'));
-  check(
-    'auth appearing after holder creation requires a fresh lift',
-    freshLift(await refusal(() => absent.turn())) && absent.calls.length === 0,
-  );
-
-  const malformed = fixture();
-  writeFileSync(malformed.ownerFile, 'broken-json-secret-fixture');
-  const malformedMessage = await refusal(() => malformed.turn());
-  check(
-    'malformed owner auth refuses without exposing file contents',
-    /valid auth JSON/.test(malformedMessage) &&
-      freshLift(malformedMessage) &&
-      !malformedMessage.includes('secret-fixture') &&
-      malformed.calls.length === 0,
-  );
-  check(
-    'current authentication documentation requires a fresh lift after changed owner access',
-    readFileSync('README.md', 'utf8').includes('the holder refuses changed owner access and requires a fresh lift') &&
+  await test(`owner auth disappears and returns`, async (t) => {
+    const missing = fixture();
+    rmSync(missing.ownerFile);
+    await t.test('missing owner auth refuses stale private credentials', async () => {
+      const missingMessage = await refusal(() => missing.turn());
+      assert.match(String(missingMessage), /missing/);
+      assert.ok(freshLift(missingMessage));
+      assert.equal(missing.calls.length, 0);
+    });
+    missing.setOwner(auth('initial'));
+    await t.test('restoring missing owner auth still requires a fresh lift', async () => {
+      assert.ok(freshLift(await refusal(() => missing.turn())));
+      assert.equal(missing.calls.length, 0);
+    });
+  });
+  await test(`private auth disappears`, async (t) => {
+    const missingPrivate = fixture();
+    rmSync(missingPrivate.privateFile);
+    await t.test('missing private auth cannot be recreated inside a running holder', async () => {
+      assert.ok(freshLift(await refusal(() => missingPrivate.turn())));
+      assert.equal(missingPrivate.calls.length, 0);
+    });
+  });
+  await test(`API-key rotation`, async (t) => {
+    const api = fixture({ auth_mode: 'apikey', OPENAI_API_KEY: 'old-fixture-key' });
+    await api.turn();
+    await t.test('unchanged API-key snapshot admits a turn without JWT expiry rules', () =>
+      assert.equal(api.calls.join(), 'turn/start'),
+    );
+    api.calls.length = 0;
+    api.setOwner({ auth_mode: 'apikey', OPENAI_API_KEY: 'new-fixture-key' });
+    await t.test('API-key changes also require a fresh lift without changing the private file', async () => {
+      assert.ok(freshLift(await refusal(() => api.turn())));
+      assert.equal(api.calls.length, 0);
+      assert.equal(JSON.parse(readFileSync(api.privateFile)).OPENAI_API_KEY, 'old-fixture-key');
+    });
+  });
+  await test(`owner file appears after environment-based launch`, async (t) => {
+    const absent = fixture(null);
+    await absent.turn();
+    await t.test('without auth files an environment API-key participant needs no snapshot reload', () =>
+      assert.equal(absent.calls.join(), 'turn/start'),
+    );
+    absent.calls.length = 0;
+    absent.setOwner(auth('initial'));
+    await t.test('auth appearing after holder creation requires a fresh lift', async () => {
+      assert.ok(freshLift(await refusal(() => absent.turn())));
+      assert.equal(absent.calls.length, 0);
+    });
+  });
+  await test(`malformed owner file`, async (t) => {
+    const malformed = fixture();
+    writeFileSync(malformed.ownerFile, 'broken-json-secret-fixture');
+    await t.test('malformed owner auth refuses without exposing file contents', async () => {
+      const malformedMessage = await refusal(() => malformed.turn());
+      assert.match(String(malformedMessage), /valid auth JSON/);
+      assert.ok(freshLift(malformedMessage));
+      assert.ok(!malformedMessage.includes('secret-fixture'));
+      assert.equal(malformed.calls.length, 0);
+    });
+  });
+  await test('current authentication documentation requires a fresh lift after changed owner access', () => {
+    assert.ok(
+      readFileSync('README.md', 'utf8').includes('the holder refuses changed owner access and requires a fresh lift'),
+    );
+    assert.ok(
       readFileSync('docs/reference/03-cli.md', 'utf8').includes(
         'Long-lived holders refuse changed owner access before the next model input',
-      ) &&
+      ),
+    );
+    assert.ok(
       readFileSync('docs/reference/05-drivers.md', 'utf8').includes(
         'A changed owner sign-in/access snapshot requires a fresh lift before another model turn.',
       ),
-  );
+    );
+  });
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }

@@ -1,3 +1,6 @@
+import './home.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
 // Codex holder spawn failures: a missing binary must fail the record with
 // ENOENT instead of an unhandled 'error' event and a ready-budget timeout.
 // A child that dies under a write must not take the holder down with an
@@ -7,7 +10,7 @@ import { spawn } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { check } from './check.mjs';
+
 import { scheduled, observe, receipt } from './fixture-order.mjs';
 import {
   dropSession,
@@ -77,7 +80,7 @@ function runHold(file) {
   });
 }
 
-{
+await test(`missing executable fails before ready timeout`, async (t) => {
   const ref = 'missing-bin';
   writeSession(recordOf(ref, '/nonexistent/codex-binary'), env);
   const t0 = Date.now();
@@ -87,55 +90,51 @@ function runHold(file) {
   child.stderr.on('data', (c) => {
     stderr += c;
   });
-  const lifted = await waitReady(ref, env, 4_000);
-  const took = Date.now() - t0;
-  const rec = readSession(ref, env);
-  check(
-    ': a missing app-server binary fails the record with the spawn error, not the ready timeout',
-    lifted.ok === false &&
-      rec?.state === 'failed' &&
-      /did not start|ENOENT/i.test(String(lifted.error ?? rec?.error ?? '')) &&
-      !/did not confirm lift/i.test(String(lifted.error ?? '')) &&
-      took < READY_MS,
-    `took ${took} ms · ready budget ${READY_MS} ms · ${JSON.stringify({ lifted, rec })}`,
-  );
-  check(
-    ': the missing-binary holder does not die on an unhandled spawn error',
-    !/Unhandled ['"]error['"] event/i.test(stderr),
-    stderr.slice(0, 400),
+  await t.test('a missing app-server binary fails the record with the spawn error, not the ready timeout', async () => {
+    const lifted = await waitReady(ref, env, 4_000);
+    const took = Date.now() - t0;
+    const rec = readSession(ref, env);
+    const context = `took ${took} ms · ready budget ${READY_MS} ms · ${JSON.stringify({ lifted, rec })}`;
+    assert.equal(lifted.ok, false, context);
+    assert.equal(rec?.state, 'failed', context);
+    assert.match(String(lifted.error ?? rec?.error ?? ''), /did not start|ENOENT/i, context);
+    assert.doesNotMatch(String(lifted.error ?? ''), /did not confirm lift/i, context);
+    assert.ok(took < READY_MS, context);
+  });
+  await t.test('the missing-binary holder does not die on an unhandled spawn error', () =>
+    assert.doesNotMatch(String(stderr), /Unhandled ['"]error['"] event/i, stderr.slice(0, 400)),
   );
   await new Promise((r) => {
     child.once('exit', r);
     setTimeout(r, 500);
   });
   dropSession(ref, env);
-}
+});
 
-{
+await test(`restarted holder replaces its journal`, async (t) => {
   const ref = 'holder-restart-provenance';
   const bin = '/nonexistent/restarted-codex-binary';
   writeSession(recordOf(ref, bin), env);
   const logFile = holderLogFile(ref, env);
   writeFileSync(logFile, 'old holder provenance OLD-RESTART\nstale event\n');
   const child = runHold(sessionFile(ref, env));
-  const lifted = await waitReady(ref, env, 4_000);
-  const log = readFileSync(logFile, 'utf8');
-  const firstLine = log.split('\n')[0];
-  check(
-    ': a replacement holder truncates the old journal before writing provenance',
-    lifted.ok === false &&
-      firstLine.includes('participant=' + bin + ' version=codex-cli 0.146.0') &&
-      !log.includes('OLD-RESTART'),
-    firstLine + ' · ' + log.slice(0, 300),
-  );
+  await t.test('a replacement holder truncates the old journal before writing provenance', async () => {
+    const lifted = await waitReady(ref, env, 4_000);
+    const log = readFileSync(logFile, 'utf8');
+    const firstLine = log.split('\n')[0];
+    const context = firstLine + ' · ' + log.slice(0, 300);
+    assert.equal(lifted.ok, false, context);
+    assert.ok(firstLine.includes('participant=' + bin + ' version=codex-cli 0.146.0'), context);
+    assert.ok(!log.includes('OLD-RESTART'), context);
+  });
   await new Promise((r) => {
     child.once('exit', r);
     setTimeout(r, 500);
   });
   dropSession(ref, env);
-}
+});
 
-{
+await test(`EPIPE after initialize preserves notification and process evidence`, async (t) => {
   // Handshake-ordered EPIPE. Node will not close fd 0, so a Node stub that
   // destroy()s stdin still accepts the next write. A /bin/sh stub closes the
   // pipe with `exec 0<&-`, replies to the first client request (initialize,
@@ -217,31 +216,30 @@ function runHold(file) {
     }
     if (splitNotices) {
       receipt('original log snapshot', { log, outcome });
-      check(
-        'only the first notification is visible at the original snapshot',
-        /debug event account\/rateLimits\/updated payload=/.test(log) && !/event item\/completed mcp/.test(log),
-        log,
-      );
+      await t.test('only the first notification is visible at the original snapshot', () => {
+        assert.match(String(log), /debug event account\/rateLimits\/updated payload=/, log);
+        assert.doesNotMatch(String(log), /event item\/completed mcp/, log);
+      });
       const live = pidAlive(child.pid) && child.exitCode === null && child.signalCode === null;
       if (!live) throw new Error(`holder exited before notification handoff: ${JSON.stringify(outcome)}`);
       writeFileSync(release, 'release');
-      const expected = scheduled('missing-notice') ? 'withheld' : 'emitted';
-      const ack = await observe(
-        'producer handoff',
-        () => {
-          try {
-            return readFileSync(producer, 'utf8').trim();
-          } catch {
-            return false;
-          }
-        },
-        2000,
-      );
-      check(
-        'live holder at producer acknowledgment',
-        ack === expected && pidAlive(child.pid),
-        JSON.stringify({ ack, expected }),
-      );
+      await t.test('live holder at producer acknowledgment', async () => {
+        const expected = scheduled('missing-notice') ? 'withheld' : 'emitted';
+        const ack = await observe(
+          'producer handoff',
+          () => {
+            try {
+              return readFileSync(producer, 'utf8').trim();
+            } catch {
+              return false;
+            }
+          },
+          2000,
+        );
+        const context = JSON.stringify({ ack, expected });
+        assert.equal(ack, expected, context);
+        assert.ok(pidAlive(child.pid), context);
+      });
     }
     let latest = log;
     const rateNotice = /debug event account\/rateLimits\/updated payload=\{"primary":\{"usedPercent":0\}\}/;
@@ -258,58 +256,54 @@ function runHold(file) {
       },
       4000,
     );
-    check('both specific notifications reached the log within the watchdog', !!logged, latest);
+    await t.test('both specific notifications reached the log within the watchdog', () => assert.ok(!!logged, latest));
     log = latest;
-    const firstLine = log.split('\n')[0];
-    check(
-      ': holder journal starts with the lift provenance',
-      firstLine.includes(
-        'promptobus copy: cli=/stand/promptobus.js package=' +
-          PACKAGE_PATH +
-          '@' +
-          PACKAGE_VERSION +
-          ' host=unknown' +
-          ' participant=' +
-          dying +
-          ' version=codex-cli 0.146.0',
-      ),
-      firstLine,
-    );
+    await t.test('holder journal starts with the lift provenance', () => {
+      const firstLine = log.split('\n')[0];
+      assert.ok(
+        firstLine.includes(
+          'promptobus copy: cli=/stand/promptobus.js package=' +
+            PACKAGE_PATH +
+            '@' +
+            PACKAGE_VERSION +
+            ' host=unknown' +
+            ' participant=' +
+            dying +
+            ' version=codex-cli 0.146.0',
+        ),
+        firstLine,
+      );
+    });
     let initRequest = null;
     try {
       initRequest = JSON.parse(readFileSync(initCapture, 'utf8'));
     } catch {
       /* none */
     }
-    check(
-      ': holder initialize carries the package version',
-      initRequest?.method === 'initialize' && initRequest.params?.clientInfo?.version === PACKAGE_VERSION,
-      JSON.stringify({ initRequest, packageVersion: PACKAGE_VERSION }),
-    );
-    // PB-160: a failed MCP call is named in the holder log with server, tool, status and
+    await t.test('holder initialize carries the package version', () => {
+      const context = JSON.stringify({ initRequest, packageVersion: PACKAGE_VERSION });
+      assert.equal(initRequest?.method, 'initialize', context);
+      assert.equal(initRequest.params?.clientInfo?.version, PACKAGE_VERSION, context);
+    });
+    // a failed MCP call is named in the holder log with server, tool, status and
     // the reason — before this line the log said only `event item/completed`, and a bus
     // call dying in 0 ms looked exactly like a dead server.
-    check(
-      ': a rate-limit notification is logged with its complete params',
-      rateNotice.test(log),
-      `log=${log.slice(0, 600)}`,
+    await t.test('a rate-limit notification is logged with its complete params', () =>
+      assert.ok(rateNotice.test(log), `log=${log.slice(0, 600)}`),
     );
-    check(
-      ': a failed MCP call reaches the holder log with server, tool, status and reason',
-      toolNotice.test(log),
-      `log=${log.slice(0, 600)}`,
+    await t.test('a failed MCP call reaches the holder log with server, tool, status and reason', () =>
+      assert.ok(toolNotice.test(log), `log=${log.slice(0, 600)}`),
     );
-    check(
-      ': the stub answered initialize only after closing stdin',
-      initialized && /initialize ok/.test(log),
-      `log=${log.slice(0, 400)} stderr=${stderr.slice(0, 200)}`,
-    );
-    check(
-      ': a write into a dead app-server stdin does not raise an unhandled pipe error',
-      !/Unhandled ['"]error['"] event/i.test(stderr) &&
-        (outcome.code === 'running' || outcome.code === 1 || outcome.code === 0),
-      `outcome=${JSON.stringify(outcome)} stderr=${stderr.slice(0, 400)} log=${log.slice(0, 300)}`,
-    );
+    await t.test('the stub answered initialize only after closing stdin', () => {
+      const context = `log=${log.slice(0, 400)} stderr=${stderr.slice(0, 200)}`;
+      assert.ok(initialized, context);
+      assert.match(String(log), /initialize ok/, context);
+    });
+    await t.test('a write into a dead app-server stdin does not raise an unhandled pipe error', () => {
+      const context = `outcome=${JSON.stringify(outcome)} stderr=${stderr.slice(0, 400)} log=${log.slice(0, 300)}`;
+      assert.doesNotMatch(String(stderr), /Unhandled ['"]error['"] event/i, context);
+      assert.ok(outcome.code === 'running' || outcome.code === 1 || outcome.code === 0, context);
+    });
   } finally {
     const rec = readSession(ref, env);
     const appPid = rec?.appPid ?? Number((log.match(/app-server pid (\d+)/) ?? [])[1]);
@@ -325,30 +319,35 @@ function runHold(file) {
         /* already gone */
       }
     }
-    check(
-      'notification fixture holder and producer exited',
-      Number.isInteger(appPid) &&
+    await t.test('notification fixture holder and producer exited', async () => {
+      assert.ok(Number.isInteger(appPid));
+      assert.ok(
         !!(await observe(
           'owned notification PIDs exited',
           () => !pidAlive(child.pid) && !pidAlive(appPid) && { holderPid: child.pid, appPid },
           3000,
         )),
-    );
+      );
+    });
     dropSession(ref, env);
   }
-}
+});
 
-{
+await test(`startHolder reports a failed executable`, async (t) => {
   const ref = 'missing-via-startHolder';
   writeSession(recordOf(ref, '/nonexistent/codex-binary'), env);
   const t0 = Date.now();
   startHolder(ref, env);
-  const lifted = await waitReady(ref, env, 4_000);
-  const took = Date.now() - t0;
-  check(
-    ': startHolder surfaces the spawn failure through waitReady instead of sitting out the budget',
-    lifted.ok === false && /did not start|ENOENT/i.test(String(lifted.error ?? '')) && took < READY_MS,
-    `took ${took} ms · ready budget ${READY_MS} ms · ${JSON.stringify(lifted)}`,
+  await t.test(
+    'startHolder surfaces the spawn failure through waitReady instead of sitting out the budget',
+    async () => {
+      const lifted = await waitReady(ref, env, 4_000);
+      const took = Date.now() - t0;
+      const context = `took ${took} ms · ready budget ${READY_MS} ms · ${JSON.stringify(lifted)}`;
+      assert.equal(lifted.ok, false, context);
+      assert.match(String(lifted.error ?? ''), /did not start|ENOENT/i, context);
+      assert.ok(took < READY_MS, context);
+    },
   );
   dropSession(ref, env);
-}
+});

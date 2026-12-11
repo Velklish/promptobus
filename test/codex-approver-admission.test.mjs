@@ -1,4 +1,7 @@
-import { check } from './check.mjs';
+import './home.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
@@ -26,8 +29,6 @@ const env = {
 const task = 'approver-native-t20261026-000000';
 const address = 'approver:orders-api';
 const worktree = path.join(repoAbs, '.claude', 'worktrees', 'worker-fixture');
-const git = spawnSync('git', ['worktree', 'add', '-b', 'worker-fixture', worktree], { cwd: repoAbs, encoding: 'utf8' });
-if (git.status !== 0) throw new Error(git.stderr);
 const home = env.PROMPTOBUS_HOME;
 const bus = store.bus(home, { cli: '0.29.0' });
 function seed(id) {
@@ -46,84 +47,59 @@ function seed(id) {
     store.sendMessage(home, id, { from, to: store.ORCHESTRATOR, type: 'result', body: 'Owned fixture result.' });
   }
 }
-seed(task);
-planParticipant(stand, address, { turns: [{ do: [] }] });
-const lift = () => cli(['review', worktree, '--task', task, '--approver', '--harness', 'codex'], { cwd: ws, env });
+const lift = (id = task) =>
+  cli(['review', worktree, '--task', id, '--approver', '--harness', 'codex'], { cwd: ws, env });
 const participant = () => store.participantOf(store.readTask(home, task), address);
-const first = lift();
-check('native approver CLI: a fresh first launch reaches the Codex holder', first.status === 0, first.out);
-const p = participant();
-const native = readSession(p?.sessionRef ?? '', env);
-check(
-  'native approver CLI: canonical reservation and native registry share the launch identity',
-  !!p?.metadata.nativeLaunchId && native?.launchId === p.metadata.nativeLaunchId,
-  JSON.stringify({ participant: p, native }),
-);
-check(
-  'native approver CLI: startup persists the actual thread and prelaunch pointer',
-  !!native?.threadId &&
-    p?.metadata.sessionId === native.threadId &&
-    p.metadata.sessionRecord === sessionFile(p.sessionRef, env) &&
-    !p.metadata.pending,
-  JSON.stringify({ participant: p, native }),
-);
-const base = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repoAbs, encoding: 'utf8' }).stdout.trim();
-check(
-  'native approver CLI: the reservation retains the actual worktree base',
-  p?.metadata.baseSha === base,
-  JSON.stringify({ expected: base, actual: p?.metadata.baseSha }),
-);
-const before = readFileSync(store.taskFile(home, task));
-const again = lift();
-check(
-  'native approver CLI: an active session is reused without replacing its reservation',
-  first.status === 0 &&
-    again.status === 0 &&
-    again.out.includes('already on the bus') &&
-    readFileSync(store.taskFile(home, task)).equals(before),
-  again.out,
-);
-await waitFor(() => readSession(p?.sessionRef ?? '', env)?.busy === false, { timeoutMs: 3000 });
-const stopped = cli(['stop', address, '--task', task], { cwd: ws, env });
-check(
-  'native approver CLI: Stop retains proof for the reserved launch',
-  first.status === 0 &&
-    stopped.status === 0 &&
-    participant()?.metadata.nativeStop?.launchId === p?.metadata.nativeLaunchId,
-  stopped.out,
-);
-const relaunched = lift();
-const next = participant();
-check(
-  'native approver CLI: a confirmed Stop permits a new reserved generation',
-  first.status === 0 &&
-    relaunched.status === 0 &&
-    !!next?.metadata.nativeLaunchId &&
-    next.metadata.nativeLaunchId !== p?.metadata.nativeLaunchId &&
-    !next.metadata.nativeStop &&
-    !next.metadata.nativeUnlaunched &&
-    readSession(next.sessionRef, env)?.launchId === next.metadata.nativeLaunchId,
-  relaunched.out,
-);
-await waitFor(() => readSession(next?.sessionRef ?? '', env)?.busy === false, { timeoutMs: 3000 });
-const finalStop = cli(['stop', address, '--task', task], { cwd: ws, env });
-check(
-  'native approver CLI: the replacement launch also retains terminal proof',
-  first.status === 0 &&
-    finalStop.status === 0 &&
-    participant()?.metadata.nativeStop?.launchId === next?.metadata.nativeLaunchId,
-  finalStop.out,
-);
-let guardNumber = 0;
-for (const [name, metadata, registry] of [
-  ['legacy-unknown', {}],
-  ['unresolved-reservation', { nativeLaunchId: 'unresolved' }],
-  ['orphan-registry', { nativeLaunchId: 'orphan', nativeUnlaunched: 'orphan' }, true],
-  ['invalid-proof', { nativeLaunchId: 'invalid', nativeStop: { launchId: 'invalid' } }],
-]) {
-  const id = `approver-${name}-t20261026-${String(++guardNumber).padStart(6, '0')}`;
-  seed(id);
-  const plan = planApprover(ws, { target: worktree, task: id, harness: 'codex' });
+function launchApprover() {
+  const result = lift();
+  assert.equal(result.status, 0, result.out);
+  const current = participant();
+  const native = readSession(current.sessionRef, env);
+  assert.ok(current.metadata.nativeLaunchId);
+  assert.equal(native?.launchId, current.metadata.nativeLaunchId);
+  return { current, native };
+}
+async function stopApprover(current) {
+  await waitFor(() => readSession(current.sessionRef, env)?.busy === false, { timeoutMs: 3000 });
+  const result = cli(['stop', address, '--task', task], { cwd: ws, env });
+  assert.equal(result.status, 0, result.out);
+  assert.equal(participant()?.metadata.nativeStop?.launchId, current.metadata.nativeLaunchId);
+}
+await test('native approver reuses an active reservation and rotates identity only after confirmed Stop', async (t) => {
+  const git = spawnSync('git', ['worktree', 'add', '-b', 'worker-fixture', worktree], {
+    cwd: repoAbs,
+    encoding: 'utf8',
+  });
+  assert.equal(git.status, 0, git.stderr);
+  seed(task);
+  planParticipant(stand, address, { turns: [{ do: [] }] });
+  const { current, native } = launchApprover();
+  await t.test('reservation records actual thread, record and worktree base', () => {
+    assert.ok(native.threadId);
+    assert.equal(current.metadata.sessionId, native.threadId);
+    assert.equal(current.metadata.sessionRecord, sessionFile(current.sessionRef, env));
+    assert.ok(!current.metadata.pending);
+    const git = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repoAbs, encoding: 'utf8' });
+    assert.equal(git.status, 0, git.stderr);
+    assert.equal(current.metadata.baseSha, git.stdout.trim());
+  });
+  await t.test('active reuse preserves task bytes', () => {
+    const before = readFileSync(store.taskFile(home, task));
+    const again = lift();
+    assert.equal(again.status, 0, again.out);
+    assert.match(again.out, /already on the bus/);
+    assert.deepEqual(readFileSync(store.taskFile(home, task)), before);
+  });
+  await stopApprover(current);
+  const { current: next } = launchApprover();
+  await t.test('replacement has no stale proof', () => {
+    assert.notEqual(next.metadata.nativeLaunchId, current.metadata.nativeLaunchId);
+    assert.ok(!next.metadata.nativeStop);
+    assert.ok(!next.metadata.nativeUnlaunched);
+  });
+  await stopApprover(next);
+});
+function pending(id, plan, metadata) {
   store.upsertParticipant(
     home,
     id,
@@ -140,34 +116,49 @@ for (const [name, metadata, registry] of [
       ...metadata,
     }),
   );
-  if (registry)
-    writeSession(
-      {
-        ref: plan.name,
-        launchId: metadata.nativeLaunchId,
-        home,
-        task: id,
-        address,
-        state: 'failed',
-        error: 'owned fixture with no holder',
-      },
-      env,
-    );
-  const taskBefore = readFileSync(store.taskFile(home, id));
-  const registryFile = sessionFile(plan.name, env);
-  const recordBefore = existsSync(registryFile) ? readFileSync(registryFile) : null;
-  const refused = cli(['review', worktree, '--task', id, '--approver', '--harness', 'codex'], { cwd: ws, env });
-  check(
-    `native approver CLI: ${name} refuses before worktree or canonical mutation`,
-    refused.status !== 0 &&
-      refused.out.includes('native work is active or unresolved') &&
-      !existsSync(plan.worktreePath) &&
-      readFileSync(store.taskFile(home, id)).equals(taskBefore) &&
-      (recordBefore ? readFileSync(registryFile).equals(recordBefore) : !existsSync(registryFile)),
-    refused.out,
-  );
 }
-{
+function assertRefused(id) {
+  const file = store.taskFile(home, id);
+  const before = readFileSync(file);
+  const refused = lift(id);
+  assert.notEqual(refused.status, 0, refused.out);
+  assert.match(refused.out, /native work is active or unresolved/);
+  assert.deepEqual(readFileSync(file), before);
+}
+let guardNumber = 0;
+for (const [name, metadata, registry] of [
+  ['legacy-unknown', {}],
+  ['unresolved-reservation', { nativeLaunchId: 'unresolved' }],
+  ['orphan-registry', { nativeLaunchId: 'orphan', nativeUnlaunched: 'orphan' }, true],
+  ['invalid-proof', { nativeLaunchId: 'invalid', nativeStop: { launchId: 'invalid' } }],
+]) {
+  await test(`native approver CLI: ${name} refuses before worktree or canonical mutation`, () => {
+    const id = `approver-${name}-t20261026-${String(++guardNumber).padStart(6, '0')}`;
+    seed(id);
+    const plan = planApprover(ws, { target: worktree, task: id, harness: 'codex' });
+    pending(id, plan, metadata);
+    if (registry)
+      writeSession(
+        {
+          ref: plan.name,
+          launchId: metadata.nativeLaunchId,
+          home,
+          task: id,
+          address,
+          state: 'failed',
+          error: 'owned fixture with no holder',
+        },
+        env,
+      );
+    const file = sessionFile(plan.name, env);
+    const readRecord = () => (existsSync(file) ? readFileSync(file) : null);
+    const before = readRecord();
+    assertRefused(id);
+    assert.equal(existsSync(plan.worktreePath), false);
+    assert.deepEqual(readRecord(), before);
+  });
+}
+await test('native approver CLI: old pending record at E3 stays fail closed in its existing worktree', () => {
   const id = 'approver-old-pending-t20261026-000005';
   seed(id);
   const plan = planApprover(ws, { target: worktree, task: id, harness: 'codex' });
@@ -175,36 +166,12 @@ for (const [name, metadata, registry] of [
     cwd: repoAbs,
     encoding: 'utf8',
   });
-  if (made.status !== 0) throw new Error(made.stderr);
-  store.upsertParticipant(
-    home,
-    id,
-    store.participantRecord(address, {
-      harness: 'codex',
-      repoAbs,
-      reviewSubject: worktree,
-      worktree: plan.worktreePath,
-      worktreeName: plan.wtName,
-      branch: plan.branch,
-      sessionRef: plan.name,
-      name: plan.name,
-      session: null,
-      pending: true,
-      baseSha: 'e3e5b5e6fd3cefbeef07f0e9d4085e4e03604e7e',
-    }),
-  );
-  const before = readFileSync(store.taskFile(home, id));
+  assert.equal(made.status, 0, made.stderr);
+  pending(id, plan, { name: plan.name, baseSha: 'e3e5b5e6fd3cefbeef07f0e9d4085e4e03604e7e' });
   const rules = path.join(plan.worktreePath, 'AGENTS.md');
-  const rulesBefore = readFileSync(rules);
-  const refused = cli(['review', worktree, '--task', id, '--approver', '--harness', 'codex'], { cwd: ws, env });
-  check(
-    'native approver CLI: old pending record at E3 stays fail closed in its existing worktree',
-    refused.status !== 0 &&
-      refused.out.includes('native work is active or unresolved') &&
-      readFileSync(store.taskFile(home, id)).equals(before) &&
-      readFileSync(rules).equals(rulesBefore) &&
-      !existsSync(sessionFile(plan.name, env)),
-    refused.out,
-  );
-}
+  const before = readFileSync(rules);
+  assertRefused(id);
+  assert.deepEqual(readFileSync(rules), before);
+  assert.equal(existsSync(sessionFile(plan.name, env)), false);
+});
 restore();

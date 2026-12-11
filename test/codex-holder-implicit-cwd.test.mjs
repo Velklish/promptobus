@@ -1,4 +1,7 @@
-import { check } from './check.mjs';
+import './home.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -81,156 +84,161 @@ const selectorKeys = [
   'CODEX_EXEC_SERVER_NOISE_CHATGPT_ACCOUNT_ID',
 ];
 async function scenario(name, mutation, acceptedCwd = 'matching', startup = {}) {
-  const dir = path.join(root, name);
-  mkdirSync(dir);
-  const alias = `${dir}-alias`;
-  if (acceptedCwd === 'alias') symlinkSync(dir, alias, 'dir');
-  const codexHome = path.join(dir, 'private-home');
-  if (startup.home !== 'missing') mkdirSync(codexHome);
-  if (startup.environmentFile === 'file')
-    writeFileSync(path.join(codexHome, 'environments.toml'), '# Owned unproved environment configuration.\n');
-  if (startup.environmentFile === 'directory') mkdirSync(path.join(codexHome, 'environments.toml'));
-  if (startup.environmentFile === 'symlink')
-    symlinkSync('absent-owned-target', path.join(codexHome, 'environments.toml'));
-  const env = {
-    ...process.env,
-    PROMPTOBUS_CODEX_HOME: dir,
-    PROMPTOBUS_CODEX_RAW_TOOL_RECEIPTS: '1',
-    PROMPTOBUS_CODEX_LIMIT_MS: '20',
-    CODEX_HOME: startup.home === 'mismatch' ? dir : codexHome,
-    FIXTURE_TRACE: path.join(dir, 'requests.jsonl'),
-    FIXTURE_CWD: acceptedCwd,
-    FIXTURE_ALIAS_CWD: alias,
-  };
-  for (const key of selectorKeys) delete env[key];
-  Object.assign(env, startup.selectors ?? {});
-  if (startup.legacy) delete env.PROMPTOBUS_CODEX_RAW_TOOL_RECEIPTS;
-  const ref = name,
-    launchId = 'launch-' + name;
-  writeSession(
-    {
-      ref,
-      launchId,
-      bin: path.join(bin, 'codex'),
-      cwd: dir,
-      codexHome,
-      role: 'worker',
-      state: 'starting',
-      sandbox: 'read-only',
-      approvalPolicy: 'on-request',
-      prompt: 'First',
-      addDirs: [],
-      model: null,
-    },
-    env,
-  );
-  const holder = spawn(process.execPath, [path.resolve('lib/codex-hold.js'), sessionFile(ref, env)], {
-    env,
-    stdio: 'ignore',
-  });
-  const exited = new Promise((resolve) => holder.once('exit', resolve));
-  let held;
-  try {
-    const ready = await waitReady(ref, env, 5000);
-    if (startup.refuse) {
-      held = readSession(ref, env);
-      const rows =
-        held?.commandReceiptFile && existsSync(held.commandReceiptFile) ? selected(held.commandReceiptFile).rows : [];
-      check(
-        `holder startup ${name}: unproved executor configuration refuses admission`,
-        !ready.ok,
-        JSON.stringify(ready),
-      );
-      check(
-        `holder startup ${name}: no child RPC or trusted context is produced`,
-        !existsSync(env.FIXTURE_TRACE) && !rows.some((row) => row.kind === 'execution-context/thread/accepted'),
-      );
-      const log = readFileSync(holderLogFile(ref, env), 'utf8');
-      check(
-        `holder startup ${name}: refusal never logs selector values`,
-        !JSON.stringify(held).includes('UNRETAINED-SELECTOR-VALUE') && !log.includes('UNRETAINED-SELECTOR-VALUE'),
-      );
-      return;
-    }
-    check(`holder implicit ${name}: owned fake holder is ready`, ready.ok, JSON.stringify(ready));
-    if (!ready.ok) return;
-    held = readSession(ref, env);
-    if (startup.legacy) {
-      check(
-        'holder startup legacy: non-opt-in admission preserves unsupported environment inputs without claiming fixed context',
-        existsSync(env.FIXTURE_TRACE) &&
-          !selected(held.commandReceiptFile).rows.some((row) => row.kind.startsWith('execution-context/')),
-      );
-      return;
-    }
-    await waitFor(
-      () =>
-        selected(held.commandReceiptFile).rows.some(
-          (row) => row.kind === 'execution-context/turn/accepted' && row.turnId === 'turn-1',
-        ),
-      { timeoutMs: 3000 },
+  await test(`holder admission and context: ${name}`, async (t) => {
+    const dir = path.join(root, name);
+    mkdirSync(dir);
+    const alias = `${dir}-alias`;
+    if (acceptedCwd === 'alias') symlinkSync(dir, alias, 'dir');
+    const codexHome = path.join(dir, 'private-home');
+    if (startup.home !== 'missing') mkdirSync(codexHome);
+    if (startup.environmentFile === 'file')
+      writeFileSync(path.join(codexHome, 'environments.toml'), '# Owned unproved environment configuration.\n');
+    if (startup.environmentFile === 'directory') mkdirSync(path.join(codexHome, 'environments.toml'));
+    if (startup.environmentFile === 'symlink')
+      symlinkSync('absent-owned-target', path.join(codexHome, 'environments.toml'));
+    const env = {
+      ...process.env,
+      PROMPTOBUS_CODEX_HOME: dir,
+      PROMPTOBUS_CODEX_RAW_TOOL_RECEIPTS: '1',
+      PROMPTOBUS_CODEX_LIMIT_MS: '20',
+      CODEX_HOME: startup.home === 'mismatch' ? dir : codexHome,
+      FIXTURE_TRACE: path.join(dir, 'requests.jsonl'),
+      FIXTURE_CWD: acceptedCwd,
+      FIXTURE_ALIAS_CWD: alias,
+    };
+    for (const key of selectorKeys) delete env[key];
+    Object.assign(env, startup.selectors ?? {});
+    if (startup.legacy) delete env.PROMPTOBUS_CODEX_RAW_TOOL_RECEIPTS;
+    const ref = name,
+      launchId = 'launch-' + name;
+    writeSession(
+      {
+        ref,
+        launchId,
+        bin: path.join(bin, 'codex'),
+        cwd: dir,
+        codexHome,
+        role: 'worker',
+        state: 'starting',
+        sandbox: 'read-only',
+        approvalPolicy: 'on-request',
+        prompt: 'First',
+        addDirs: [],
+        model: null,
+      },
+      env,
     );
-    const initial = selected(held.commandReceiptFile);
-    check(
-      `holder implicit ${name}: accepted cwd is required independently of lifecycle cwd`,
-      initial.bindings.length === (acceptedCwd === 'matching' ? 1 : 0),
-      JSON.stringify(initial),
-    );
-    const requests = readFileSync(env.FIXTURE_TRACE, 'utf8').trim().split('\n').map(JSON.parse);
-    check(
-      `holder implicit ${name}: experimental advertisement flag is requested independently of executor admission`,
-      requests.find((row) => row.method === 'thread/start')?.params.config['features.stable_environment_tools'] ===
-        false,
-    );
-    if (acceptedCwd === 'matching')
-      check(
-        `holder implicit ${name}: raw-before-ACK uses actual later turn identity`,
-        initial.rows.findIndex((row) => row.kind === 'rawResponseItem/completed') <
-          initial.rows.findIndex((row) => row.kind === 'execution-context/turn/accepted') &&
-          initial.bindings[0]?.defaultContext?.launchId === launchId,
-      );
-    const rpc = (method, params) => holderAsk(ref, 'rpc', { method, params, timeoutMs: 3000 }, env);
-    let next = { threadId: 'thread', input: [{ type: 'text', text: 'Second' }] };
-    if (mutation) {
-      if (mutation.method === 'turn/start') next = { ...next, ...mutation.params };
-      else await rpc(mutation.method, mutation.params ?? { threadId: 'thread' });
-    }
-    await rpc('turn/start', next);
-    const replay = selected(held.commandReceiptFile);
-    const supported = !mutation && acceptedCwd === 'matching';
-    check(
-      `holder implicit ${name}: ${supported ? 'ordinary next turn inherits fixed context' : 'unsupported context cannot use implicit proof'}`,
-      supported
-        ? replay.bindings.length === 2 && replay.pending.length === 0
-        : replay.bindings.length === 0 && replay.pending.length >= 4,
-      JSON.stringify(replay),
-    );
-    const stop = await holderAsk(ref, 'shutdown', { launchId, deadlineAt: Date.now() + 500 }, env, 2000);
-    check(
-      `holder implicit ${name}: durable Stop agrees with selected original proof`,
-      stop.ok === supported,
-      JSON.stringify(stop),
-    );
-    if (supported && stop.ok) {
-      await exited;
-      check(
-        'holder implicit replay: durable receipt validates independent context after holder exit',
-        readStopConfirmation(held.commandReceiptFile, held).ok,
-      );
-    }
-  } finally {
-    held ??= readSession(ref, env);
-    if (pidAlive(holder.pid)) holder.kill('SIGKILL');
-    if (pidAlive(held?.appPid)) {
-      try {
-        process.kill(held.appPid, 'SIGKILL');
-      } catch {
-        /* owned fixture already gone */
+    const holder = spawn(process.execPath, [path.resolve('lib/codex-hold.js'), sessionFile(ref, env)], {
+      env,
+      stdio: 'ignore',
+    });
+    const exited = new Promise((resolve) => holder.once('exit', resolve));
+    let held;
+    try {
+      const ready = await waitReady(ref, env, 5000);
+      if (startup.refuse) {
+        held = readSession(ref, env);
+        const rows =
+          held?.commandReceiptFile && existsSync(held.commandReceiptFile) ? selected(held.commandReceiptFile).rows : [];
+        await t.test(`holder startup ${name}: unproved executor configuration refuses admission`, () =>
+          assert.ok(!ready.ok, JSON.stringify(ready)),
+        );
+        await t.test(`holder startup ${name}: no child RPC or trusted context is produced`, () => {
+          assert.ok(!existsSync(env.FIXTURE_TRACE));
+          assert.ok(!rows.some((row) => row.kind === 'execution-context/thread/accepted'));
+        });
+        await t.test(`holder startup ${name}: refusal never logs selector values`, () => {
+          const log = readFileSync(holderLogFile(ref, env), 'utf8');
+          assert.ok(!JSON.stringify(held).includes('UNRETAINED-SELECTOR-VALUE'));
+          assert.ok(!log.includes('UNRETAINED-SELECTOR-VALUE'));
+        });
+        return;
       }
+      await t.test(`holder implicit ${name}: owned fake holder is ready`, () =>
+        assert.ok(ready.ok, JSON.stringify(ready)),
+      );
+      if (!ready.ok) return;
+      held = readSession(ref, env);
+      if (startup.legacy) {
+        await t.test(
+          'holder startup legacy: non-opt-in admission preserves unsupported environment inputs without claiming fixed context',
+          () => {
+            assert.ok(existsSync(env.FIXTURE_TRACE));
+            assert.ok(!selected(held.commandReceiptFile).rows.some((row) => row.kind.startsWith('execution-context/')));
+          },
+        );
+        return;
+      }
+      await waitFor(
+        () =>
+          selected(held.commandReceiptFile).rows.some(
+            (row) => row.kind === 'execution-context/turn/accepted' && row.turnId === 'turn-1',
+          ),
+        { timeoutMs: 3000 },
+      );
+      const initial = selected(held.commandReceiptFile);
+      await t.test(`holder implicit ${name}: accepted cwd is required independently of lifecycle cwd`, () =>
+        assert.equal(initial.bindings.length, acceptedCwd === 'matching' ? 1 : 0, JSON.stringify(initial)),
+      );
+      await t.test(
+        `holder implicit ${name}: experimental advertisement flag is requested independently of executor admission`,
+        () => {
+          const requests = readFileSync(env.FIXTURE_TRACE, 'utf8').trim().split('\n').map(JSON.parse);
+          assert.equal(
+            requests.find((row) => row.method === 'thread/start')?.params.config['features.stable_environment_tools'],
+            false,
+          );
+        },
+      );
+      if (acceptedCwd === 'matching')
+        await t.test(`holder implicit ${name}: raw-before-ACK uses actual later turn identity`, () => {
+          assert.ok(
+            initial.rows.findIndex((row) => row.kind === 'rawResponseItem/completed') <
+              initial.rows.findIndex((row) => row.kind === 'execution-context/turn/accepted'),
+          );
+          assert.equal(initial.bindings[0]?.defaultContext?.launchId, launchId);
+        });
+      const rpc = (method, params) => holderAsk(ref, 'rpc', { method, params, timeoutMs: 3000 }, env);
+      let next = { threadId: 'thread', input: [{ type: 'text', text: 'Second' }] };
+      if (mutation) {
+        if (mutation.method === 'turn/start') next = { ...next, ...mutation.params };
+        else await rpc(mutation.method, mutation.params ?? { threadId: 'thread' });
+      }
+      await rpc('turn/start', next);
+      const replay = selected(held.commandReceiptFile);
+      const supported = !mutation && acceptedCwd === 'matching';
+      await t.test(
+        `holder implicit ${name}: ${supported ? 'ordinary next turn inherits fixed context' : 'unsupported context cannot use implicit proof'}`,
+        () => {
+          assert.equal(replay.bindings.length, supported ? 2 : 0, JSON.stringify(replay));
+          if (supported) assert.equal(replay.pending.length, 0);
+          else assert.ok(replay.pending.length >= 4, JSON.stringify(replay.pending));
+        },
+      );
+      const stop = await holderAsk(ref, 'shutdown', { launchId, deadlineAt: Date.now() + 500 }, env, 2000);
+      await t.test(`holder implicit ${name}: durable Stop agrees with selected original proof`, () =>
+        assert.equal(stop.ok, supported, JSON.stringify(stop)),
+      );
+      if (supported && stop.ok) {
+        await exited;
+        await t.test('holder implicit replay: durable receipt validates independent context after holder exit', () =>
+          assert.ok(readStopConfirmation(held.commandReceiptFile, held).ok),
+        );
+      }
+    } finally {
+      held ??= readSession(ref, env);
+      if (pidAlive(holder.pid)) holder.kill('SIGKILL');
+      if (pidAlive(held?.appPid)) {
+        try {
+          process.kill(held.appPid, 'SIGKILL');
+        } catch {
+          /* owned fixture already gone */
+        }
+      }
+      await waitFor(() => !pidAlive(holder.pid), { timeoutMs: 3000 });
+      dropSession(ref, env);
     }
-    await waitFor(() => !pidAlive(holder.pid), { timeoutMs: 3000 });
-    dropSession(ref, env);
-  }
+  });
 }
 await scenario('fixed-two-turns');
 await scenario('missing-accepted-cwd', null, 'missing');

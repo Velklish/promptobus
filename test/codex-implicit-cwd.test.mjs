@@ -1,4 +1,7 @@
-import { check } from './check.mjs';
+import './home.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -159,63 +162,63 @@ function single(
   return { ...receipts.snapshot(), pendingBeforeAcceptance };
 }
 try {
-  const replayed = replay(),
-    actual = replayed.snapshot();
-  check(
-    'implicit cwd actual14: independently trusted fixed context binds all fourteen original pairs',
-    actual.error === null && actual.rawTools.bindings.length === 14 && actual.rawTools.pending.length === 0,
-    JSON.stringify({
-      error: actual.error,
-      bindings: actual.rawTools.bindings.length,
-      pending: actual.rawTools.pending,
-    }),
-  );
-  check(
-    'implicit cwd actual14: actual terminal exit1 outcomes remain failures',
-    actual.rawTools.bindings.filter((item) => item.exitCode === 1).length === 2,
-  );
-  const unknown = replay(false).snapshot();
-  check(
-    'implicit cwd actual14: historical receipts without accepted context remain unresolved',
-    unknown.rawTools.bindings.length === 0 && unknown.rawTools.pending.length === 28,
-  );
-  check(
-    'implicit cwd replay: accepted context and both accepted turns survive durable revalidation',
-    confirm(replayed).ok,
-  );
-  check(
-    'implicit cwd replay: registry cwd cannot be replaced after launch',
-    !readStopConfirmation(replayed.file, { ...record, cwd: '/foreign' }).ok,
-  );
-  const original = readFileSync(replayed.file, 'utf8');
-  const withoutTurn = original
-    .trim()
-    .split('\n')
-    .map(JSON.parse)
-    .filter((row) => !(row.kind === 'execution-context/turn/accepted' && row.turnId === turnIds[0]));
-  writeFileSync(
-    replayed.file,
-    withoutTurn.map((row, i) => JSON.stringify({ ...row, sequence: i + 1 })).join('\n') + '\n',
-  );
-  check(
-    'implicit cwd replay: deleting first-turn proof cannot reuse final-turn context or final snapshot',
-    !readStopConfirmation(replayed.file, record).ok,
-  );
-  writeFileSync(replayed.file, original);
+  await test(`durable context of the original fourteen commands`, async (t) => {
+    const replayed = replay(),
+      actual = replayed.snapshot();
+    await t.test('implicit cwd actual14: independently trusted fixed context binds all fourteen original pairs', () => {
+      const context = JSON.stringify({
+        error: actual.error,
+        bindings: actual.rawTools.bindings.length,
+        pending: actual.rawTools.pending,
+      });
+      assert.equal(actual.error, null, context);
+      assert.equal(actual.rawTools.bindings.length, 14, context);
+      assert.equal(actual.rawTools.pending.length, 0, context);
+    });
+    await t.test('implicit cwd actual14: actual terminal exit1 outcomes remain failures', () =>
+      assert.equal(actual.rawTools.bindings.filter((item) => item.exitCode === 1).length, 2),
+    );
+    const unknown = replay(false).snapshot();
+    await t.test('implicit cwd actual14: historical receipts without accepted context remain unresolved', () => {
+      assert.equal(unknown.rawTools.bindings.length, 0);
+      assert.equal(unknown.rawTools.pending.length, 28);
+    });
+    await t.test('implicit cwd replay: accepted context and both accepted turns survive durable revalidation', () =>
+      assert.ok(confirm(replayed).ok),
+    );
+    await t.test('implicit cwd replay: registry cwd cannot be replaced after launch', () =>
+      assert.ok(!readStopConfirmation(replayed.file, { ...record, cwd: '/foreign' }).ok),
+    );
+    const original = readFileSync(replayed.file, 'utf8');
+    const withoutTurn = original
+      .trim()
+      .split('\n')
+      .map(JSON.parse)
+      .filter((row) => !(row.kind === 'execution-context/turn/accepted' && row.turnId === turnIds[0]));
+    writeFileSync(
+      replayed.file,
+      withoutTurn.map((row, i) => JSON.stringify({ ...row, sequence: i + 1 })).join('\n') + '\n',
+    );
+    await t.test(
+      'implicit cwd replay: deleting first-turn proof cannot reuse final-turn context or final snapshot',
+      () => assert.ok(!readStopConfirmation(replayed.file, record).ok),
+    );
+
+    writeFileSync(replayed.file, original);
+  });
   for (const [name, args] of [
     ['missing', {}],
     ['null', { workdir: null }],
     ['empty', { workdir: '' }],
     ['null environment', { environment_id: null }],
   ]) {
-    const value = single(args);
-    check(
-      `implicit cwd ${name}: raw before turn ACK binds only after actual accepted ID`,
-      value.pendingBeforeAcceptance === 2 &&
-        value.rawTools.bindings.length === 1 &&
-        value.rawTools.pending.length === 0 &&
-        value.rawTools.bindings[0].cwdSource === 'accepted-fixed-context',
-    );
+    await test(`implicit cwd ${name}: raw before turn ACK binds only after actual accepted ID`, () => {
+      const value = single(args);
+      assert.equal(value.pendingBeforeAcceptance, 2);
+      assert.equal(value.rawTools.bindings.length, 1);
+      assert.equal(value.rawTools.pending.length, 0);
+      assert.equal(value.rawTools.bindings[0].cwdSource, 'accepted-fixed-context');
+    });
   }
   for (const [name, args, options] of [
     ['no accepted default', {}, { proof: false }],
@@ -234,71 +237,75 @@ try {
     ['foreign environment ID', { environment_id: 'foreign' }, {}],
     ['explicit foreign environment', { workdir: identity.cwd, environment_id: 'foreign' }, {}],
   ]) {
-    const value = single(args, options);
-    check(
-      `implicit cwd negative: ${name} cannot borrow lifecycle cwd`,
-      value.rawTools.bindings.length === 0 && value.rawTools.pending.length > 0,
-    );
+    await test(`implicit cwd negative: ${name} cannot borrow lifecycle cwd`, () => {
+      const value = single(args, options);
+      assert.equal(value.rawTools.bindings.length, 0);
+      assert.ok(value.rawTools.pending.length > 0);
+    });
   }
-  const explicit = single({ workdir: '/explicit' }, { cwd: '/explicit' });
-  check(
-    'implicit cwd explicit: independently supplied absolute path stays strict and needs no default',
-    explicit.rawTools.bindings.length === 1 &&
-      !explicit.rawTools.bindings[0].cwdSource &&
-      single({ workdir: '/explicit' }, { cwd: '/explicit', proof: false }).rawTools.bindings.length === 1,
-  );
-  const invalidated = single(
-    {},
-    { before: (receipts) => receipts.context?.('invalidated', { launchId: identity.launchId, threadId }) },
-  );
-  check(
-    'implicit cwd invalidation: later implicit commands cannot reuse accepted thread proof',
-    invalidated.rawTools.bindings.length === 0,
-  );
-  const lateInvalidation = single(
-    {},
-    {
-      after: (receipts) => {
-        receipts.context?.('invalidated', { launchId: identity.launchId, threadId });
-        receipts.context?.('thread/accepted', {
-          launchId: identity.launchId,
-          threadId,
-          cwd: identity.cwd,
-          profile: 'fixed-single-local',
-        });
+  await test(`explicit cwd without a default`, async (t) => {
+    const explicit = single({ workdir: '/explicit' }, { cwd: '/explicit' });
+    await t.test(
+      'implicit cwd explicit: independently supplied absolute path stays strict and needs no default',
+      () => {
+        assert.equal(explicit.rawTools.bindings.length, 1);
+        assert.ok(!explicit.rawTools.bindings[0].cwdSource);
+        assert.equal(single({ workdir: '/explicit' }, { cwd: '/explicit', proof: false }).rawTools.bindings.length, 1);
       },
-    },
-  );
-  check(
-    'implicit cwd invalidation: context cannot be re-established within a mutable launch',
-    lateInvalidation.rawTools.bindings.length === 0,
-  );
-  const lateThread = single(
-    {},
-    {
-      proof: false,
-      after: (receipts) => {
-        receipts.context?.('thread/accepted', {
-          launchId: identity.launchId,
-          threadId,
-          cwd: identity.cwd,
-          profile: 'fixed-single-local',
-        });
-        receipts.context?.('turn/accepted', { launchId: identity.launchId, threadId, turnId: turnIds[0] });
+    );
+  });
+  await test(`invalidated default context`, async (t) => {
+    const invalidated = single(
+      {},
+      { before: (receipts) => receipts.context?.('invalidated', { launchId: identity.launchId, threadId }) },
+    );
+    await t.test('implicit cwd invalidation: later implicit commands cannot reuse accepted thread proof', () =>
+      assert.equal(invalidated.rawTools.bindings.length, 0),
+    );
+  });
+  await test('implicit cwd invalidation: context cannot be re-established within a mutable launch', () => {
+    const lateInvalidation = single(
+      {},
+      {
+        after: (receipts) => {
+          receipts.context?.('invalidated', { launchId: identity.launchId, threadId });
+          receipts.context?.('thread/accepted', {
+            launchId: identity.launchId,
+            threadId,
+            cwd: identity.cwd,
+            profile: 'fixed-single-local',
+          });
+        },
       },
-    },
-  );
-  check(
-    'implicit cwd ordering: late default proof cannot backfill an earlier original call',
-    lateThread.rawTools.bindings.length === 0,
-  );
-  const carrier = single({}, { custom: true });
-  check(
-    'implicit cwd code carrier: accepted default cannot invent a nested child identity edge',
-    carrier.rawTools.calls[0]?.type === 'custom_tool_call' &&
-      carrier.rawTools.bindings.length === 0 &&
-      carrier.rawTools.pending.length > 0,
-  );
+    );
+    assert.equal(lateInvalidation.rawTools.bindings.length, 0);
+  });
+  await test('implicit cwd ordering: late default proof cannot backfill an earlier original call', () => {
+    const lateThread = single(
+      {},
+      {
+        proof: false,
+        after: (receipts) => {
+          receipts.context?.('thread/accepted', {
+            launchId: identity.launchId,
+            threadId,
+            cwd: identity.cwd,
+            profile: 'fixed-single-local',
+          });
+          receipts.context?.('turn/accepted', { launchId: identity.launchId, threadId, turnId: turnIds[0] });
+        },
+      },
+    );
+    assert.equal(lateThread.rawTools.bindings.length, 0);
+  });
+  await test(`code mode cannot claim an implicit nested command`, async (t) => {
+    const carrier = single({}, { custom: true });
+    await t.test('implicit cwd code carrier: accepted default cannot invent a nested child identity edge', () => {
+      assert.equal(carrier.rawTools.calls[0]?.type, 'custom_tool_call');
+      assert.equal(carrier.rawTools.bindings.length, 0);
+      assert.ok(carrier.rawTools.pending.length > 0);
+    });
+  });
 } finally {
   rmSync(root, { recursive: true, force: true });
 }

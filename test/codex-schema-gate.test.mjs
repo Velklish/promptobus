@@ -51,6 +51,9 @@ function changed(name, mutate) {
   result.set(name, value);
   return result;
 }
+function validateChange(name, mutate) {
+  return validateConsumedContract(changed(name, mutate));
+}
 function gate(label, generation = null, version = {}) {
   const calls = [],
     lines = [],
@@ -80,7 +83,10 @@ test('schema gate treats old future prefixed and unreadable version labels as te
       result.calls.map((c) => c.args.slice(0, 3)),
       [['--version'], ['app-server', 'generate-json-schema', '--out']],
     );
-    assert.ok(result.calls.every((c) => c.options.timeout === 20_000 && c.options.maxBuffer === 2 * 1024 * 1024));
+    for (const { options } of result.calls) {
+      assert.equal(options.timeout, 20000);
+      assert.equal(options.maxBuffer, 2 * 1024 * 1024);
+    }
     assert.ok(!result.calls[1].args[3].includes(label || '\0'));
   }
 });
@@ -206,44 +212,36 @@ test('consumed request fields and new required outgoing fields are checked in th
       s.definitions.TurnEnvironmentParams.properties.runtimeWorkspaceRoots.type = 'integer';
     },
   ])
-    assert.throws(() => validateConsumedContract(changed('ClientRequest.json', change)), /ClientRequest/);
+    assert.throws(() => validateChange('ClientRequest.json', change), /ClientRequest/);
 });
 
 test('consumed responses retain their actual fields types and malformed-witness refusals', () => {
   assert.throws(
     () =>
-      validateConsumedContract(
-        changed('v2/TurnStartResponse.json', (s) => {
-          delete s.definitions.Turn.properties.id;
-        }),
-      ),
+      validateChange('v2/TurnStartResponse.json', (s) => {
+        delete s.definitions.Turn.properties.id;
+      }),
     /turn.id/,
   );
   assert.throws(
     () =>
-      validateConsumedContract(
-        changed('v2/TurnSteerResponse.json', (s) => {
-          s.properties.turnId.type = 'integer';
-        }),
-      ),
+      validateChange('v2/TurnSteerResponse.json', (s) => {
+        s.properties.turnId.type = 'integer';
+      }),
     /TurnSteerResponse/,
   );
   assert.throws(
     () =>
-      validateConsumedContract(
-        changed('v2/TurnSteerResponse.json', (s) => {
-          s.properties.turnId.type = ['string', 'integer'];
-        }),
-      ),
+      validateChange('v2/TurnSteerResponse.json', (s) => {
+        s.properties.turnId.type = ['string', 'integer'];
+      }),
     /type/,
   );
   assert.throws(
     () =>
-      validateConsumedContract(
-        changed('v2/TurnInterruptParams.json', (s) => {
-          s.required = s.required.filter((n) => n !== 'turnId');
-        }),
-      ),
+      validateChange('v2/TurnInterruptParams.json', (s) => {
+        s.required = s.required.filter((n) => n !== 'turnId');
+      }),
     /malformed consumed witness was accepted/,
   );
 });
@@ -251,50 +249,40 @@ test('consumed responses retain their actual fields types and malformed-witness 
 test('security inventory and actual approval reply semantics cannot silently widen', () => {
   assert.throws(
     () =>
-      validateConsumedContract(
-        changed('ServerRequest.json', (s) => {
-          s.oneOf.push({
-            type: 'object',
-            properties: { method: { enum: ['new/requestApproval'] }, id: {}, params: {} },
-          });
-        }),
-      ),
+      validateChange('ServerRequest.json', (s) => {
+        s.oneOf.push({
+          type: 'object',
+          properties: { method: { enum: ['new/requestApproval'] }, id: {}, params: {} },
+        });
+      }),
     /explicit security review required/,
   );
   assert.throws(
     () =>
-      validateConsumedContract(
-        changed('CommandExecutionRequestApprovalParams.json', (s) => {
-          delete s.properties.networkApprovalContext;
-        }),
-      ),
+      validateChange('CommandExecutionRequestApprovalParams.json', (s) => {
+        delete s.properties.networkApprovalContext;
+      }),
     /networkApprovalContext: (consumed field is not declared|required security field missing)/,
   );
   assert.throws(
     () =>
-      validateConsumedContract(
-        changed('ServerRequest.json', (s) => {
-          delete s.definitions.CommandExecutionRequestApprovalParams.properties.proposedNetworkPolicyAmendments;
-        }),
-      ),
+      validateChange('ServerRequest.json', (s) => {
+        delete s.definitions.CommandExecutionRequestApprovalParams.properties.proposedNetworkPolicyAmendments;
+      }),
     /proposedNetworkPolicyAmendments/,
   );
   assert.throws(
     () =>
-      validateConsumedContract(
-        changed('CommandExecutionRequestApprovalResponse.json', (s) => {
-          s.definitions.CommandExecutionApprovalDecision.oneOf.push({ type: 'string', enum: ['allow-everything'] });
-        }),
-      ),
+      validateChange('CommandExecutionRequestApprovalResponse.json', (s) => {
+        s.definitions.CommandExecutionApprovalDecision.oneOf.push({ type: 'string', enum: ['allow-everything'] });
+      }),
     /malformed consumed witness was accepted/,
   );
   assert.throws(
     () =>
-      validateConsumedContract(
-        changed('CommandExecutionRequestApprovalParams.json', (s) => {
-          s.definitions.CommandExecutionApprovalKind.enum = ['command'];
-        }),
-      ),
+      validateChange('CommandExecutionRequestApprovalParams.json', (s) => {
+        s.definitions.CommandExecutionApprovalKind.enum = ['command'];
+      }),
     /CommandExecutionApprovalKind/,
   );
 });
@@ -322,7 +310,7 @@ test('reviewed human approval inventory cannot widen or diverge between the two 
       },
     ])
       assert.throws(
-        () => validateConsumedContract(changed(name, (s) => change(s.definitions.CommandExecutionApprovalKind))),
+        () => validateChange(name, (s) => change(s.definitions.CommandExecutionApprovalKind)),
         /CommandExecutionApprovalKind|\/(?:params\.)?kind:/,
       );
   }
@@ -342,7 +330,7 @@ test('reviewed human approval capability cannot be missing or accept a non-boole
       },
     ])
       assert.throws(
-        () => validateConsumedContract(changed(name, (s) => change(s.definitions.InitializeCapabilities.properties))),
+        () => validateChange(name, (s) => change(s.definitions.InitializeCapabilities.properties)),
         /requiredHumanApproval/,
       );
   }
@@ -511,23 +499,19 @@ for (const response of ['ThreadStartResponse', 'ThreadResumeResponse']) {
     test(`${response} requires the consumed ${field} declaration`, () => {
       assert.throws(
         () =>
-          validateConsumedContract(
-            changed(`v2/${response}.json`, (s) => {
-              delete s.properties[field];
-              s.required = s.required.filter((key) => key !== field);
-            }),
-          ),
+          validateChange(`v2/${response}.json`, (s) => {
+            delete s.properties[field];
+            s.required = s.required.filter((key) => key !== field);
+          }),
         new RegExp(field),
       );
     });
     test(`${response} rejects a boolean alternative for ${field}`, () => {
       assert.throws(
         () =>
-          validateConsumedContract(
-            changed(`v2/${response}.json`, (s) => {
-              s.properties[field] = { anyOf: [s.properties[field], { type: 'boolean' }] };
-            }),
-          ),
+          validateChange(`v2/${response}.json`, (s) => {
+            s.properties[field] = { anyOf: [s.properties[field], { type: 'boolean' }] };
+          }),
         new RegExp(field),
       );
     });
@@ -536,20 +520,16 @@ for (const response of ['ThreadStartResponse', 'ThreadResumeResponse']) {
     for (const field of ['sandbox', 'approvalPolicy']) {
       assert.throws(
         () =>
-          validateConsumedContract(
-            changed(`v2/${response}.json`, (s) => {
-              s.required = s.required.filter((key) => key !== field);
-            }),
-          ),
+          validateChange(`v2/${response}.json`, (s) => {
+            s.required = s.required.filter((key) => key !== field);
+          }),
         /malformed consumed witness was accepted/,
       );
     }
     assert.equal(
-      validateConsumedContract(
-        changed(`v2/${response}.json`, (s) => {
-          s.required = s.required.filter((key) => key !== 'reasoningEffort');
-        }),
-      ).responses,
+      validateChange(`v2/${response}.json`, (s) => {
+        s.required = s.required.filter((key) => key !== 'reasoningEffort');
+      }).responses,
       16,
     );
   });
@@ -559,14 +539,12 @@ for (const mutation of ['declaration', 'type', 'requiredness']) {
   test(`model visibility rejects missing or widened hidden ${mutation}`, () => {
     assert.throws(
       () =>
-        validateConsumedContract(
-          changed('v2/ModelListResponse.json', (s) => {
-            const model = s.definitions.Model;
-            if (mutation === 'declaration') delete model.properties.hidden;
-            if (mutation === 'type') model.properties.hidden.type = ['boolean', 'string'];
-            if (mutation === 'requiredness') model.required = model.required.filter((key) => key !== 'hidden');
-          }),
-        ),
+        validateChange('v2/ModelListResponse.json', (s) => {
+          const model = s.definitions.Model;
+          if (mutation === 'declaration') delete model.properties.hidden;
+          if (mutation === 'type') model.properties.hidden.type = ['boolean', 'string'];
+          if (mutation === 'requiredness') model.required = model.required.filter((key) => key !== 'hidden');
+        }),
       /hidden|malformed consumed witness/,
     );
   });
@@ -580,12 +558,10 @@ for (const [name, field, first] of [
     test(`${field} rejects unrestricted or unsupported union arm ${JSON.stringify(arm)}`, () => {
       assert.throws(
         () =>
-          validateConsumedContract(
-            changed(name, (s) => {
-              const properties = field === 'usedPercent' ? s.definitions.RateLimitWindow.properties : s.properties;
-              properties[field] = { anyOf: [{ type: first }, arm] };
-            }),
-          ),
+          validateChange(name, (s) => {
+            const properties = field === 'usedPercent' ? s.definitions.RateLimitWindow.properties : s.properties;
+            properties[field] = { anyOf: [{ type: first }, arm] };
+          }),
         new RegExp(field),
       );
     });
@@ -618,11 +594,9 @@ for (const file of ['ServerNotification.json', 'v2/AccountRateLimitsUpdatedNotif
     test(`${file} rejects nonnumeric notification usage ${type.join('|')}`, () => {
       assert.throws(
         () =>
-          validateConsumedContract(
-            changed(file, (s) => {
-              s.definitions.RateLimitWindow.properties.usedPercent.type = type;
-            }),
-          ),
+          validateChange(file, (s) => {
+            s.definitions.RateLimitWindow.properties.usedPercent.type = type;
+          }),
         /usedPercent/,
       );
     });
@@ -633,16 +607,14 @@ for (const file of ['ServerNotification.json', 'v2/TurnCompletedNotification.jso
     test(`${file} keeps completion ${field} required`, () => {
       assert.throws(
         () =>
-          validateConsumedContract(
-            changed(file, (s) => {
-              const target = ['id', 'status'].includes(field)
-                ? s.definitions.Turn
-                : file === 'ServerNotification.json'
-                  ? s.definitions.TurnCompletedNotification
-                  : s;
-              target.required = target.required.filter((key) => key !== field);
-            }),
-          ),
+          validateChange(file, (s) => {
+            const target = ['id', 'status'].includes(field)
+              ? s.definitions.Turn
+              : file === 'ServerNotification.json'
+                ? s.definitions.TurnCompletedNotification
+                : s;
+            target.required = target.required.filter((key) => key !== field);
+          }),
         /malformed consumed witness was accepted/,
       );
     });
@@ -653,12 +625,10 @@ for (const file of ['ServerRequest.json', 'CommandExecutionRequestApprovalParams
     test(`${file} refuses a string representation of ${field}`, () => {
       assert.throws(
         () =>
-          validateConsumedContract(
-            changed(file, (s) => {
-              const params = file === 'ServerRequest.json' ? s.definitions.CommandExecutionRequestApprovalParams : s;
-              params.properties[field] = { anyOf: [params.properties[field], { type: 'string' }] };
-            }),
-          ),
+          validateChange(file, (s) => {
+            const params = file === 'ServerRequest.json' ? s.definitions.CommandExecutionRequestApprovalParams : s;
+            params.properties[field] = { anyOf: [params.properties[field], { type: 'string' }] };
+          }),
         new RegExp(field),
       );
     });
@@ -667,20 +637,16 @@ for (const file of ['ServerRequest.json', 'CommandExecutionRequestApprovalParams
     for (const definition of ['NetworkApprovalContext', 'NetworkPolicyAmendment']) {
       assert.throws(
         () =>
-          validateConsumedContract(
-            changed(file, (s) => {
-              s.definitions[definition].required = s.definitions[definition].required.filter((key) => key !== 'host');
-            }),
-          ),
+          validateChange(file, (s) => {
+            s.definitions[definition].required = s.definitions[definition].required.filter((key) => key !== 'host');
+          }),
         /host|security fields|malformed consumed witness/,
       );
       assert.throws(
         () =>
-          validateConsumedContract(
-            changed(file, (s) => {
-              s.definitions[definition].properties.host = { type: ['string', 'boolean'] };
-            }),
-          ),
+          validateChange(file, (s) => {
+            s.definitions[definition].properties.host = { type: ['string', 'boolean'] };
+          }),
         /host/,
       );
     }
@@ -688,12 +654,10 @@ for (const file of ['ServerRequest.json', 'CommandExecutionRequestApprovalParams
   for (const definition of ['NetworkApprovalContext', 'NetworkPolicyAmendment']) {
     test(`${file} accepts required additive metadata in ${definition}`, () => {
       assert.equal(
-        validateConsumedContract(
-          changed(file, (s) => {
-            s.definitions[definition].properties.futureMetadata = { type: 'string' };
-            s.definitions[definition].required.push('futureMetadata');
-          }),
-        ).responses,
+        validateChange(file, (s) => {
+          s.definitions[definition].properties.futureMetadata = { type: 'string' };
+          s.definitions[definition].required.push('futureMetadata');
+        }).responses,
         16,
       );
     });
@@ -708,18 +672,16 @@ test('incoming notifications and approvals preserve nullable optional and unrela
     'CommandExecutionRequestApprovalParams.json',
   ]) {
     assert.equal(
-      validateConsumedContract(
-        changed(file, (s) => {
-          const params =
-            file === 'ServerNotification.json'
-              ? s.definitions.TurnCompletedNotification
-              : file === 'ServerRequest.json'
-                ? s.definitions.CommandExecutionRequestApprovalParams
-                : s;
-          params.properties.unrelatedMetadata = { type: 'string' };
-          params.required.push('unrelatedMetadata');
-        }),
-      ).responses,
+      validateChange(file, (s) => {
+        const params =
+          file === 'ServerNotification.json'
+            ? s.definitions.TurnCompletedNotification
+            : file === 'ServerRequest.json'
+              ? s.definitions.CommandExecutionRequestApprovalParams
+              : s;
+        params.properties.unrelatedMetadata = { type: 'string' };
+        params.required.push('unrelatedMetadata');
+      }).responses,
       16,
     );
   }
@@ -770,29 +732,25 @@ for (const file of [
     test(`${file} requires usedPercent in a present ${window} window`, () => {
       assert.throws(
         () =>
-          validateConsumedContract(
-            changed(file, (s) => {
-              const present = structuredClone(s.definitions.RateLimitWindow);
-              present.required = present.required.filter((key) => key !== 'usedPercent');
-              s.definitions.RateLimitSnapshot.properties[window] = { anyOf: [present, { type: 'null' }] };
-            }),
-          ),
+          validateChange(file, (s) => {
+            const present = structuredClone(s.definitions.RateLimitWindow);
+            present.required = present.required.filter((key) => key !== 'usedPercent');
+            s.definitions.RateLimitSnapshot.properties[window] = { anyOf: [present, { type: 'null' }] };
+          }),
         /usedPercent.*malformed consumed witness was accepted/,
       );
     });
   }
   test(`${file} keeps rate windows optional and nullable with unrelated required metadata`, () => {
     assert.equal(
-      validateConsumedContract(
-        changed(file, (s) => {
-          const snapshot = s.definitions.RateLimitSnapshot;
-          snapshot.required = ['futureMetadata'];
-          snapshot.properties.futureMetadata = { type: 'string' };
-          for (const window of ['primary', 'secondary']) {
-            snapshot.properties[window] = { anyOf: [{ $ref: '#/definitions/RateLimitWindow' }, { type: 'null' }] };
-          }
-        }),
-      ).responses,
+      validateChange(file, (s) => {
+        const snapshot = s.definitions.RateLimitSnapshot;
+        snapshot.required = ['futureMetadata'];
+        snapshot.properties.futureMetadata = { type: 'string' };
+        for (const window of ['primary', 'secondary']) {
+          snapshot.properties[window] = { anyOf: [{ $ref: '#/definitions/RateLimitWindow' }, { type: 'null' }] };
+        }
+      }).responses,
       16,
     );
   });
@@ -802,13 +760,11 @@ for (const type of [['integer', 'boolean'], ['number', 'string'], 'boolean']) {
   test(`secondary response usage rejects ${JSON.stringify(type)} without changing primary`, () => {
     assert.throws(
       () =>
-        validateConsumedContract(
-          changed('v2/GetAccountRateLimitsResponse.json', (s) => {
-            const secondary = structuredClone(s.definitions.RateLimitWindow);
-            secondary.properties.usedPercent.type = type;
-            s.definitions.RateLimitSnapshot.properties.secondary = { anyOf: [secondary, { type: 'null' }] };
-          }),
-        ),
+        validateChange('v2/GetAccountRateLimitsResponse.json', (s) => {
+          const secondary = structuredClone(s.definitions.RateLimitWindow);
+          secondary.properties.usedPercent.type = type;
+          s.definitions.RateLimitSnapshot.properties.secondary = { anyOf: [secondary, { type: 'null' }] };
+        }),
       /secondary.usedPercent/,
     );
   });
@@ -816,13 +772,11 @@ for (const type of [['integer', 'boolean'], ['number', 'string'], 'boolean']) {
 for (const type of ['integer', 'number', ['integer', 'number']]) {
   test(`secondary response usage accepts ${JSON.stringify(type)} with nullable optional windows`, () => {
     assert.equal(
-      validateConsumedContract(
-        changed('v2/GetAccountRateLimitsResponse.json', (s) => {
-          const secondary = structuredClone(s.definitions.RateLimitWindow);
-          secondary.properties.usedPercent.type = type;
-          s.definitions.RateLimitSnapshot.properties.secondary = { anyOf: [secondary, { type: 'null' }] };
-        }),
-      ).responses,
+      validateChange('v2/GetAccountRateLimitsResponse.json', (s) => {
+        const secondary = structuredClone(s.definitions.RateLimitWindow);
+        secondary.properties.usedPercent.type = type;
+        s.definitions.RateLimitSnapshot.properties.secondary = { anyOf: [secondary, { type: 'null' }] };
+      }).responses,
       16,
     );
   });
@@ -830,30 +784,18 @@ for (const type of ['integer', 'number', ['integer', 'number']]) {
 
 for (const kind of ['anyOf', 'oneOf']) {
   for (const restriction of ['direct', 'allOf']) {
+    function validateArm(arm) {
+      return validateChange('v2/TurnStartResponse.json', (s) => {
+        const choices = { [kind]: [s.properties.turn, arm] };
+        s.properties.turn =
+          restriction === 'direct' ? { type: 'object', ...choices } : { allOf: [{ type: 'object' }, choices] };
+      });
+    }
     test(`${kind} nested fields ignore string arms excluded by ${restriction} object constraints`, () => {
-      assert.equal(
-        validateConsumedContract(
-          changed('v2/TurnStartResponse.json', (s) => {
-            const choices = { [kind]: [s.properties.turn, { type: 'string' }] };
-            s.properties.turn =
-              restriction === 'direct' ? { type: 'object', ...choices } : { allOf: [{ type: 'object' }, choices] };
-          }),
-        ).responses,
-        16,
-      );
+      assert.equal(validateArm({ type: 'string' }).responses, 16);
     });
     test(`${kind} nested fields retain unrestricted object arms under ${restriction} constraints`, () => {
-      assert.throws(
-        () =>
-          validateConsumedContract(
-            changed('v2/TurnStartResponse.json', (s) => {
-              const choices = { [kind]: [s.properties.turn, {}] };
-              s.properties.turn =
-                restriction === 'direct' ? { type: 'object', ...choices } : { allOf: [{ type: 'object' }, choices] };
-            }),
-          ),
-        /turn.id/,
-      );
+      assert.throws(() => validateArm({}), /turn.id/);
     });
   }
 }
@@ -881,13 +823,11 @@ for (const file of [
       ]) {
         assert.throws(
           () =>
-            validateConsumedContract(
-              changed(file, (s) => {
-                const present = structuredClone(s.definitions.RateLimitWindow);
-                present.properties.windowDurationMins = duration;
-                s.definitions.RateLimitSnapshot.properties[window] = { anyOf: [present, { type: 'null' }] };
-              }),
-            ),
+            validateChange(file, (s) => {
+              const present = structuredClone(s.definitions.RateLimitWindow);
+              present.properties.windowDurationMins = duration;
+              s.definitions.RateLimitSnapshot.properties[window] = { anyOf: [present, { type: 'null' }] };
+            }),
           new RegExp(`${window}\\.windowDurationMins`),
           JSON.stringify(duration),
         );
@@ -896,13 +836,11 @@ for (const file of [
     test(`${file} requires the optional consumed duration declaration in ${window}`, () => {
       assert.throws(
         () =>
-          validateConsumedContract(
-            changed(file, (s) => {
-              const present = structuredClone(s.definitions.RateLimitWindow);
-              delete present.properties.windowDurationMins;
-              s.definitions.RateLimitSnapshot.properties[window] = { anyOf: [present, { type: 'null' }] };
-            }),
-          ),
+          validateChange(file, (s) => {
+            const present = structuredClone(s.definitions.RateLimitWindow);
+            delete present.properties.windowDurationMins;
+            s.definitions.RateLimitSnapshot.properties[window] = { anyOf: [present, { type: 'null' }] };
+          }),
         new RegExp(`${window}\\.windowDurationMins: consumed field is not declared`),
       );
     });
@@ -915,18 +853,16 @@ for (const file of [
         { anyOf: [{ type: 'integer' }, { type: 'null' }] },
       ]) {
         assert.equal(
-          validateConsumedContract(
-            changed(file, (s) => {
-              const snapshot = s.definitions.RateLimitSnapshot;
-              snapshot.properties.futureMetadata = { type: 'string' };
-              snapshot.required = ['futureMetadata'];
-              const present = structuredClone(s.definitions.RateLimitWindow);
-              present.properties.windowDurationMins = duration;
-              present.properties.futureMetadata = { type: 'string' };
-              present.required = ['usedPercent', 'futureMetadata'];
-              snapshot.properties[window] = { anyOf: [present, { type: 'null' }] };
-            }),
-          ).responses,
+          validateChange(file, (s) => {
+            const snapshot = s.definitions.RateLimitSnapshot;
+            snapshot.properties.futureMetadata = { type: 'string' };
+            snapshot.required = ['futureMetadata'];
+            const present = structuredClone(s.definitions.RateLimitWindow);
+            present.properties.windowDurationMins = duration;
+            present.properties.futureMetadata = { type: 'string' };
+            present.required = ['usedPercent', 'futureMetadata'];
+            snapshot.properties[window] = { anyOf: [present, { type: 'null' }] };
+          }).responses,
           16,
         );
       }

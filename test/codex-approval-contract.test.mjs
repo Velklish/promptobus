@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import Ajv from 'ajv';
+import { codexValidator } from './codex-validator.mjs';
 import { makeSandbox } from './sandbox.mjs';
 import { approvalReply, codexInitParams, decideApproval } from '../lib/codex-session.js';
 import { readConsumedContract } from '../scripts/codex-schema-contract.mjs';
@@ -87,13 +87,10 @@ for (const kind of [undefined, 'command', 'writeStdin']) {
   }
 }
 
-const formats = Object.fromEntries(
-  ['int64', 'uint64', 'uint32', 'uint', 'double', 'int32', 'uint16'].map((n) => [n, true]),
-);
 for (const version of ['0.158.0', '0.166.0', '0.167.2', '0.170.0', '0.173.0', '0.174.0']) {
   test(`Codex ${version} exact approval kind alternatives in both schema locations`, () => {
     const schemas = readConsumedContract(`test/fixtures/codex-app-server/${version}`, version);
-    const ajv = new Ajv({ strict: false, allErrors: true, formats });
+    const ajv = codexValidator();
     for (const name of ['ServerRequest', 'CommandExecutionRequestApprovalParams']) {
       const schema = schemas.get(`${name}.json`);
       const validate = ajv.compile({
@@ -116,7 +113,7 @@ for (const version of ['0.158.0', '0.166.0', '0.167.2', '0.170.0', '0.173.0', '0
 
 test('Codex 0.167.2 human capability is an optional boolean in both schema locations', () => {
   const schemas = readConsumedContract('test/fixtures/codex-app-server/0.167.2', '0.167.2');
-  const ajv = new Ajv({ strict: false, formats });
+  const ajv = codexValidator({ allErrors: false });
   for (const name of ['ClientRequest', 'v1/InitializeParams']) {
     const schema = schemas.get(`${name}.json`);
     const validate = ajv.compile({ $ref: '#/definitions/InitializeCapabilities', definitions: schema.definitions });
@@ -138,7 +135,7 @@ test('Codex 0.167.2 human capability is an optional boolean in both schema locat
 
 test('Codex 0.167.2 audio witnesses retain exact fileId or url alternatives without changing holder input', () => {
   const schemas = readConsumedContract('test/fixtures/codex-app-server/0.167.2', '0.167.2');
-  const ajv = new Ajv({ strict: false, formats });
+  const ajv = codexValidator({ allErrors: false });
   for (const [name, schema] of schemas) {
     if (!schema.definitions?.UserInput) continue;
     const validate = ajv.compile({ $ref: '#/definitions/UserInput', definitions: schema.definitions });

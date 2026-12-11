@@ -1,3 +1,6 @@
+import './home.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
 // Unit on the stub harness itself. Run: npm test
 //
 // Subject — the stand, not the mechanism: until it is proven that the stub `claude`
@@ -17,7 +20,7 @@ import net from 'node:net';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { check, skip } from './check.mjs';
+
 import { listenTestSocket, makeSandbox, makeSockPath, writeHostConfig } from './sandbox.mjs';
 import {
   authorErrors,
@@ -98,15 +101,11 @@ if (socketPermission.ok) {
 const explicitServiceHome = path.join(SB, 'explicit-service');
 const explicitEnv = { ...process.env, PROMPTOBUS_SERVICE_HOME: explicitServiceHome };
 const explicitHarness = await installHarness({ binDir: path.join(SB, 'explicit-bin'), sock, env: explicitEnv });
-check(
-  'the harness preserves an explicitly owned child service override',
-  explicitEnv.PROMPTOBUS_SERVICE_HOME === explicitServiceHome,
-);
+await test('the harness preserves an explicitly owned child service override', () =>
+  assert.equal(explicitEnv.PROMPTOBUS_SERVICE_HOME, explicitServiceHome));
 explicitHarness.restore();
-check(
-  'restoring the harness keeps the explicit service override',
-  explicitEnv.PROMPTOBUS_SERVICE_HOME === explicitServiceHome,
-);
+await test('restoring the harness keeps the explicit service override', () =>
+  assert.equal(explicitEnv.PROMPTOBUS_SERVICE_HOME, explicitServiceHome));
 const { home: HARNESS, restore } = await installHarness({ binDir: path.join(SB, 'bin'), sock });
 const { createStandaloneHost } = await import('../dist/host-index.js');
 const { ensureWorkspaceService, stopWorkspaceService, workspaceServiceStatus } =
@@ -120,14 +119,15 @@ try {
 } catch (error) {
   serviceError = error;
 }
-check(
-  'the harness-owned service cold-starts under the suite HOME',
-  !!service && (await workspaceServiceStatus(serviceHost)).running,
-  serviceError?.message,
-);
+await test('the harness-owned service cold-starts under the suite HOME', async () => {
+  const context = serviceError?.message;
+  assert.ok(!!service, context);
+  assert.ok((await workspaceServiceStatus(serviceHost)).running, context);
+});
 if (service) {
   await stopWorkspaceService(serviceHost);
-  check('the harness-owned service physically exits before fixture removal', !sameProcess(service.process));
+  await test('the harness-owned service physically exits before fixture removal', () =>
+    assert.ok(!sameProcess(service.process)));
 }
 const { run } = await import(path.join(here, '..', 'lib', 'exec.js'));
 const claude = (...args) => run('claude', args, { cwd: SB, encoding: 'utf8' });
@@ -150,21 +150,18 @@ planParticipant(HARNESS, ADDR, {
   ],
 });
 
-// --- lift ---------------------------------------------------------------------
-
 // The fixture declares managed hook support without changing the historically proven native version.
 const version = claude('--version');
-check(
-  'the stub claude declares the managed hook capability version',
-  version.stdout.trim().startsWith('2.1.295'),
-  version.stdout,
-);
-const emptyList = claude('agents', '--json');
-check('an empty registry prints as an empty array, not a refusal', emptyList.stdout.trim() === '[]', emptyList.stdout);
+await test('the stub claude declares the managed hook capability version', () =>
+  assert.ok(version.stdout.trim().startsWith('2.1.295'), version.stdout));
+await test('an empty registry prints as an empty array, not a refusal', () => {
+  const emptyList = claude('agents', '--json');
+  assert.equal(emptyList.stdout.trim(), '[]', emptyList.stdout);
+});
 
 liveHarness: {
   if (!socketPermission.ok) {
-    skip('live harness socket integration', socketPermission.reason);
+    await test('live harness socket integration', { skip: socketPermission.reason }, () => {});
     break liveHarness;
   }
   const preboundSessionId = randomUUID();
@@ -185,36 +182,37 @@ liveHarness: {
     preboundSessionId,
     'participant prompt',
   );
-  check(
-    'claude --bg reported in the form the mechanism parses the session id from',
-    bg.status === 0 && /backgrounded · [0-9a-f]{6,} · /.test(bg.stdout),
-    `${bg.status}: ${bg.stdout}${bg.stderr}`,
-  );
+  await test('claude --bg reported in the form the mechanism parses the session id from', () => {
+    const context = `${bg.status}: ${bg.stdout}${bg.stderr}`;
+    assert.equal(bg.status, 0, context);
+    assert.match(String(bg.stdout), /backgrounded · [0-9a-f]{6,} · /, context);
+  });
 
   resetBgSessionsCache();
   const listed = bgSessions();
   const record = sessionByName(HARNESS, NAME);
-  const REQUIRED = ['pid', 'cwd', 'kind', 'startedAt', 'sessionId', 'name', 'id', 'status', 'state'];
-  check(
-    'agents --json prints the lifted one — a bare array and the 2.1.280 form fields',
-    Array.isArray(listed) && listed.length === 1 && REQUIRED.every((f) => listed[0][f] !== undefined),
-    JSON.stringify(listed),
-  );
-  check(
-    'the stub writes startedAt as epoch milliseconds',
-    typeof record?.startedAt === 'number' && Number.isFinite(record.startedAt),
-    JSON.stringify(record?.startedAt),
-  );
-  check(
-    'the record is found by the same findSession the mechanism uses, and is judged alive',
-    findSession(listed, NAME)?.id === record?.id && sessionLiveness(findSession(listed, NAME), listed) === 'alive',
-    JSON.stringify(record),
-  );
-  check(
-    'the stub honors the session id chosen before launch',
-    record?.sessionId === preboundSessionId,
-    JSON.stringify(record?.sessionId),
-  );
+  await test('agents --json prints the lifted one — a bare array and the 2.1.280 form fields', () => {
+    const REQUIRED = ['pid', 'cwd', 'kind', 'startedAt', 'sessionId', 'name', 'id', 'status', 'state'];
+    const context = JSON.stringify(listed);
+    assert.ok(Array.isArray(listed), context);
+    assert.equal(listed.length, 1, context);
+    assert.ok(
+      REQUIRED.every((f) => listed[0][f] !== undefined),
+      context,
+    );
+  });
+  await test('the stub writes startedAt as epoch milliseconds', () => {
+    const context = JSON.stringify(record?.startedAt);
+    assert.equal(typeof record?.startedAt, 'number', context);
+    assert.ok(Number.isFinite(record.startedAt), context);
+  });
+  await test('the record is found by the same findSession the mechanism uses, and is judged alive', () => {
+    const context = JSON.stringify(record);
+    assert.equal(findSession(listed, NAME)?.id, record?.id, context);
+    assert.equal(sessionLiveness(findSession(listed, NAME), listed), 'alive', context);
+  });
+  await test('the stub honors the session id chosen before launch', () =>
+    assert.equal(record?.sessionId, preboundSessionId, JSON.stringify(record?.sessionId)));
 
   const wake = await waitFor(
     () => {
@@ -223,11 +221,12 @@ liveHarness: {
     },
     { timeoutMs: 20000 },
   );
-  check(
-    'the participant handed over a contact point through onJoin of a live MCP server, not by hand into the store',
-    !!wake?.socket && !!wake?.token && wake.session === record?.sessionId,
-    `${JSON.stringify(wake)} · log: ${readLog(HARNESS, record?.id)}`,
-  );
+  await test('the participant handed over a contact point through onJoin of a live MCP server, not by hand into the store', () => {
+    const context = `${JSON.stringify(wake)} · log: ${readLog(HARNESS, record?.id)}`;
+    assert.ok(!!wake?.socket, context);
+    assert.ok(!!wake?.token, context);
+    assert.equal(wake.session, record?.sessionId, context);
+  });
 
   const first = await waitFor(
     () => {
@@ -236,18 +235,16 @@ liveHarness: {
     },
     { timeoutMs: 20000 },
   );
-  check(
-    'the first participant turn reached the orchestrator by a real send',
-    first?.[0]?.sender === store.addrDir(ADDR) && first?.[0]?.body === 'the participant’s first turn',
-    `${JSON.stringify(first)} · trace: ${JSON.stringify(readTrace(HARNESS, ADDR))} · log: ${readLog(HARNESS, record?.id)}`,
-  );
+  await test('the first participant turn reached the orchestrator by a real send', () => {
+    const context = `${JSON.stringify(first)} · trace: ${JSON.stringify(readTrace(HARNESS, ADDR))} · log: ${readLog(HARNESS, record?.id)}`;
+    assert.equal(first?.[0]?.sender, store.addrDir(ADDR), context);
+    assert.equal(first?.[0]?.body, 'the participant’s first turn', context);
+  });
   const lifted = store.participantOf(store.readTask(HOME, TASK), ADDR);
   store.upsertParticipant(HOME, TASK, {
     ...lifted,
     metadata: { ...lifted.metadata, session: record?.id ?? null, sessionId: record?.sessionId ?? null },
   });
-
-  // --- end of turn --------------------------------------------------------------
 
   const idle = await waitFor(
     () => {
@@ -256,30 +253,23 @@ liveHarness: {
     },
     { timeoutMs: 20000 },
   );
-  check(
-    'end of turn is marked in the registry the way the harness marks it: idle + done',
-    idle?.status === 'idle' && idle?.state === 'done',
-    JSON.stringify(idle),
-  );
-  const stateFile = path.join(claudeConfigDir(HARNESS), 'jobs', String(record?.id), 'state.json');
-  check(
-    'the stall reason sits in jobs/<id>/state.json — where the driver reads it',
-    JSON.parse(readFileSync(stateFile, 'utf8')).detail === 'status sent; awaiting next cycle',
-    stateFile,
-  );
+  await test('end of turn is marked in the registry the way the harness marks it: idle + done', () => {
+    assert.equal(idle?.status, 'idle', JSON.stringify(idle));
+    assert.equal(idle?.state, 'done', JSON.stringify(idle));
+  });
+  await test('the stall reason sits in jobs/<id>/state.json — where the driver reads it', () => {
+    const stateFile = path.join(claudeConfigDir(HARNESS), 'jobs', String(record?.id), 'state.json');
+    assert.equal(JSON.parse(readFileSync(stateFile, 'utf8')).detail, 'status sent; awaiting next cycle', stateFile);
+  });
 
   resetBgSessionsCache();
-  const view = claudeDriver.inspect(NAME);
-  check(
-    'the driver sees the participant alive, free, and with its own stall reason',
-    view?.state === 'alive' &&
-      view.busy === false &&
-      view.stall?.kind === 'unknown' &&
-      view.stall?.reason === 'status sent; awaiting next cycle',
-    JSON.stringify(view),
-  );
-
-  // --- knock --------------------------------------------------------------------
+  await test('the driver sees the participant alive, free, and with its own stall reason', () => {
+    const view = claudeDriver.inspect(NAME);
+    assert.equal(view?.state, 'alive', JSON.stringify(view));
+    assert.equal(view.busy, false, JSON.stringify(view));
+    assert.equal(view.stall?.kind, 'unknown', JSON.stringify(view));
+    assert.equal(view.stall?.reason, 'status sent; awaiting next cycle', JSON.stringify(view));
+  });
 
   store.sendMessage(HOME, TASK, {
     from: store.ORCHESTRATOR,
@@ -287,80 +277,75 @@ liveHarness: {
     type: 'answer',
     body: 'the orchestrator’s answer to the participant\nsecond line of the answer',
   });
-  const knocked = await knockSocket({ socket: wake.socket, token: wake.token }, 'the probe’s service knock');
-  check(
-    'a knock by the real driver knockSocket was accepted by the participant',
-    knocked.ok === true,
-    JSON.stringify(knocked),
-  );
+  await test('a knock by the real driver knockSocket was accepted by the participant', async () => {
+    const knocked = await knockSocket({ socket: wake.socket, token: wake.token }, 'the probe’s service knock');
+    assert.equal(knocked.ok, true, JSON.stringify(knocked));
+  });
 
-  const answered = await waitFor(
-    () => {
-      const hit = store.glanceInbox(HOME, TASK, store.ORCHESTRATOR).find((m) => m.type === 'result');
-      return hit ?? null;
-    },
-    { timeoutMs: 20000 },
-  );
-  check(
-    'on the knock the participant played the next turn and replied',
-    answered?.body === 'an answer after the knock',
-    `${JSON.stringify(answered)} · log: ${readLog(HARNESS, record?.id)}`,
-  );
+  await test('on the knock the participant played the next turn and replied', async () => {
+    const answered = await waitFor(
+      () => {
+        const hit = store.glanceInbox(HOME, TASK, store.ORCHESTRATOR).find((m) => m.type === 'result');
+        return hit ?? null;
+      },
+      { timeoutMs: 20000 },
+    );
+    assert.equal(
+      answered?.body,
+      'an answer after the knock',
+      `${JSON.stringify(answered)} · log: ${readLog(HARNESS, record?.id)}`,
+    );
+  });
 
   const trace = readTrace(HARNESS, ADDR);
-  const knock = trace.find((e) => e.kind === 'knock');
-  check(
-    'the wire reached the participant whole: auth on the first line, the token matches, the body is from the warden',
-    knock?.lines === 2 &&
-      knock.auth === true &&
-      knock.tokenOk === true &&
-      knock.msgV === 1 &&
-      knock.from === 'promptobus-warden' &&
-      knock.body === 'the probe’s service knock',
-    JSON.stringify(knock),
-  );
-  const box = trace.find((e) => e.kind === 'mailbox');
-  check(
-    'the participant fetched the headers with the real tool, then the orchestrator reply by its id',
-    typeof box?.text === 'string' &&
-      box.text.includes('answer from the orchestrator') &&
-      !box.text.includes('second line of the answer') &&
-      Array.isArray(box.bodies) &&
-      box.bodies.some((b) => b.includes('second line of the answer')),
-    JSON.stringify(box),
-  );
-  check(
-    'the protocol channel wrote no unreadable lines',
-    !trace.some((e) => e.kind === 'stray'),
-    JSON.stringify(trace.filter((e) => e.kind === 'stray')),
-  );
+  await test('the wire reached the participant whole: auth on the first line, the token matches, the body is from the warden', () => {
+    const knock = trace.find((e) => e.kind === 'knock');
 
-  // --- teardown -----------------------------------------------------------------
+    const context = JSON.stringify(knock);
+    assert.equal(knock?.lines, 2, context);
+    assert.equal(knock.auth, true, context);
+    assert.equal(knock.tokenOk, true, context);
+    assert.equal(knock.msgV, 1, context);
+    assert.equal(knock.from, 'promptobus-warden', context);
+    assert.equal(knock.body, 'the probe’s service knock', context);
+  });
+  await test('the participant fetched the headers with the real tool, then the orchestrator reply by its id', () => {
+    const box = trace.find((e) => e.kind === 'mailbox');
+    assert.equal(typeof box?.text, 'string', JSON.stringify(box));
+    assert.ok(box.text.includes('answer from the orchestrator'), JSON.stringify(box));
+    assert.ok(!box.text.includes('second line of the answer'), JSON.stringify(box));
+    assert.ok(Array.isArray(box.bodies), JSON.stringify(box));
+    assert.ok(
+      box.bodies.some((b) => b.includes('second line of the answer')),
+      JSON.stringify(box),
+    );
+  });
+  await test('the protocol channel wrote no unreadable lines', () =>
+    assert.ok(!trace.some((e) => e.kind === 'stray'), JSON.stringify(trace.filter((e) => e.kind === 'stray'))));
 
   const stopped = await claudeDriver.stop(NAME);
-  check(
-    'the driver stopped the session through claude stop and said so',
-    stopped.ok === true && stopped.stopped === true,
-    JSON.stringify(stopped),
-  );
+  await test('the driver stopped the session through claude stop and said so', () => {
+    const context = JSON.stringify(stopped);
+    assert.equal(stopped.ok, true, context);
+    assert.equal(stopped.stopped, true, context);
+  });
   // Judge by the pid taken BEFORE stop: the stub `claude stop` drops the record, and a
   // verdict from registry lines would be green by construction — a broken teardown would
   // stay invisible (review note). A short wait is needed: `stop` itself waits for the
   // process to die, but the system does not free it in the same millisecond.
-  const dead = await waitFor(() => !pidAlive(record.pid), { timeoutMs: 5000 });
-  check(
-    'after stop the participant process is gone, and the record left the registry',
-    dead === true && harnessSessions(HARNESS).length === 0,
-    `pid ${record?.pid} alive: ${pidAlive(record?.pid)} · ${JSON.stringify(harnessSessions(HARNESS))}`,
-  );
-  const idempotent = await claudeDriver.stop(NAME);
-  check(
-    'a second stop is an outcome with its own words, not a refusal',
-    idempotent.ok === true && idempotent.stopped === false,
-    JSON.stringify(idempotent),
-  );
+  await test('after stop the participant process is gone, and the record left the registry', async () => {
+    const dead = await waitFor(() => !pidAlive(record.pid), { timeoutMs: 5000 });
+    const context = `pid ${record?.pid} alive: ${pidAlive(record?.pid)} · ${JSON.stringify(harnessSessions(HARNESS))}`;
+    assert.equal(dead, true, context);
+    assert.equal(harnessSessions(HARNESS).length, 0, context);
+  });
+  await test('a second stop is an outcome with its own words, not a refusal', async () => {
+    const idempotent = await claudeDriver.stop(NAME);
+    const context = JSON.stringify(idempotent);
+    assert.equal(idempotent.ok, true, context);
+    assert.equal(idempotent.stopped, false, context);
+  });
 }
-// --- diagnosis from the trace -------------------------------------------------
 
 // Scenario errors do not stop the participant, and E2E goes red on later steps: the
 // diagnosis must name them first, not leave them at the start of a tail-trimmed trace.
@@ -379,23 +364,19 @@ const probeTrace = [
 ];
 mkdirSync(path.dirname(traceFile(HARNESS, PROBE)), { recursive: true });
 writeFileSync(traceFile(HARNESS, PROBE), probeTrace.map((e) => JSON.stringify(e)).join('\n') + '\n');
-const errs = authorErrors(readTrace(HARNESS, PROBE));
-check(
-  ': scenario errors are taken from the whole trace and in order',
-  errs.length === 2 && errs[0].kind === 'unknown-action' && errs[1].kind === 'action-failed',
-  JSON.stringify(errs),
-);
+await test('scenario errors are taken from the whole trace and in order', () => {
+  const errs = authorErrors(readTrace(HARNESS, PROBE));
+  assert.equal(errs.length, 2, JSON.stringify(errs));
+  assert.equal(errs[0].kind, 'unknown-action', JSON.stringify(errs));
+  assert.equal(errs[1].kind, 'action-failed', JSON.stringify(errs));
+});
 const diag = diagnoseTrace(HARNESS, PROBE);
-check(
-  ': the diagnosis names scenario errors first, before the trace tail',
-  diag.startsWith(`scenario errors for ${PROBE}`) && diag.indexOf('unknown-action') < diag.indexOf('trace for '),
-  diag.slice(0, 160),
-);
-check(
-  ': the trace tail stayed in the diagnosis — the last six records',
-  diag.endsWith(JSON.stringify(probeTrace.slice(-6))),
-  diag.slice(-120),
-);
+await test('the diagnosis names scenario errors first, before the trace tail', () => {
+  assert.ok(diag.startsWith(`scenario errors for ${PROBE}`), diag.slice(0, 160));
+  assert.ok(diag.indexOf('unknown-action') < diag.indexOf('trace for '), diag.slice(0, 160));
+});
+await test('the trace tail stayed in the diagnosis — the last six records', () =>
+  assert.ok(diag.endsWith(JSON.stringify(probeTrace.slice(-6))), diag.slice(-120)));
 writeFileSync(
   traceFile(HARNESS, PROBE),
   probeTrace
@@ -403,11 +384,11 @@ writeFileSync(
     .map((e) => JSON.stringify(e))
     .join('\n') + '\n',
 );
-check(
-  ': without scenario errors the diagnosis starts with the trace — no prefix',
-  diagnoseTrace(HARNESS, PROBE).startsWith(`trace for ${PROBE}`),
-  diagnoseTrace(HARNESS, PROBE).slice(0, 80),
-);
+await test('without scenario errors the diagnosis starts with the trace — no prefix', () =>
+  assert.ok(
+    diagnoseTrace(HARNESS, PROBE).startsWith(`trace for ${PROBE}`),
+    diagnoseTrace(HARNESS, PROBE).slice(0, 80),
+  ));
 
 await stopAll(HARNESS);
 restore();

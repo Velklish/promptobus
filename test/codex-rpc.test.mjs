@@ -1,9 +1,12 @@
+import './home.mjs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
 // CodexRpc dispatch: a server-to-client request is not a reply to a pending
 // client call, even when the integer ids collide. The module's first unit
 // test; the app-server stub elsewhere allocates `srv-<uuid>`, so it cannot
 // reach this branch. Run: npm test
 import { PassThrough } from 'node:stream';
-import { check } from './check.mjs';
+
 import { CodexRpc } from '../lib/codex-rpc.js';
 
 function streams() {
@@ -24,7 +27,7 @@ function linesOf(buf) {
     .map((l) => JSON.parse(l));
 }
 
-{
+await test(`server approval and pending turn/start share an integer id`, async (t) => {
   const { incoming, outgoing, rpc } = streams();
   let out = '';
   outgoing.on('data', (c) => {
@@ -42,11 +45,11 @@ function linesOf(buf) {
   });
   const sent = linesOf(out);
   const clientId = sent[0]?.id;
-  check(
-    ': the client request went out with an integer id',
-    sent.length === 1 && sent[0].method === 'turn/start' && Number.isInteger(clientId),
-    JSON.stringify(sent),
-  );
+  await t.test('the client request went out with an integer id', () => {
+    assert.equal(sent.length, 1, JSON.stringify(sent));
+    assert.equal(sent[0].method, 'turn/start', JSON.stringify(sent));
+    assert.ok(Number.isInteger(clientId), JSON.stringify(sent));
+  });
 
   feed(incoming, {
     jsonrpc: '2.0',
@@ -65,28 +68,29 @@ function linesOf(buf) {
     }),
   ]);
   const replies = linesOf(out).slice(1);
-  check(
-    ': a colliding server request runs the handler, not the pending client promise',
-    handled.length === 1 && handled[0].method === 'item/commandExecution/requestApproval' && raced.settled === false,
-    `handled=${handled.length} settled=${raced.settled} msg=${JSON.stringify(raced.msg ?? null)}`,
-  );
-  check(
-    ': a reply to the approval is written while turn/start stays pending',
-    replies.some((m) => m.id === clientId && m.result?.decision === 'accept' && !m.method),
-    JSON.stringify(replies),
+  await t.test('a colliding server request runs the handler, not the pending client promise', () => {
+    const context = `handled=${handled.length} settled=${raced.settled} msg=${JSON.stringify(raced.msg ?? null)}`;
+    assert.equal(handled.length, 1, context);
+    assert.equal(handled[0].method, 'item/commandExecution/requestApproval', context);
+    assert.equal(raced.settled, false, context);
+  });
+  await t.test('a reply to the approval is written while turn/start stays pending', () =>
+    assert.ok(
+      replies.some((m) => m.id === clientId && m.result?.decision === 'accept' && !m.method),
+      JSON.stringify(replies),
+    ),
   );
 
   feed(incoming, { jsonrpc: '2.0', id: clientId, result: { turn: { id: 'turn-ok' } } });
-  const ans = await pending;
-  check(
-    ': the client request later resolves to its own JSON-RPC result',
-    ans.result?.turn?.id === 'turn-ok' && !ans.method,
-    JSON.stringify(ans),
-  );
+  await t.test('the client request later resolves to its own JSON-RPC result', async () => {
+    const ans = await pending;
+    assert.equal(ans.result?.turn?.id, 'turn-ok', JSON.stringify(ans));
+    assert.ok(!ans.method, JSON.stringify(ans));
+  });
   rpc.close();
-}
+});
 
-{
+await test(`close reports an incomplete JSON fragment`, async (t) => {
   const incoming = new PassThrough();
   const logs = [];
   const rpc = CodexRpc(
@@ -97,14 +101,15 @@ function linesOf(buf) {
   );
   incoming.write('{"unfinished":');
   rpc.close();
-  check(
-    ': an unterminated final JSON-RPC fragment is retained as a broken stream',
-    logs.some((e) => e.dir === 'raw' && e.msg === '{"unfinished":'),
-    JSON.stringify(logs),
+  await t.test('an unterminated final JSON-RPC fragment is retained as a broken stream', () =>
+    assert.ok(
+      logs.some((e) => e.dir === 'raw' && e.msg === '{"unfinished":'),
+      JSON.stringify(logs),
+    ),
   );
-}
+});
 
-{
+await test(`unsolicited JSON-RPC result reaches the orphan log`, async (t) => {
   const incoming = new PassThrough();
   const outgoing = new PassThrough();
   const logs = [];
@@ -120,10 +125,11 @@ function linesOf(buf) {
   await new Promise((r) => {
     setTimeout(r, 40);
   });
-  check(
-    ': an unmatched response is logged as orphan rather than dropped in silence',
-    logs.some((e) => e.dir === 'orphan' && e.msg?.id === 999001),
-    JSON.stringify(logs),
+  await t.test('an unmatched response is logged as orphan rather than dropped in silence', () =>
+    assert.ok(
+      logs.some((e) => e.dir === 'orphan' && e.msg?.id === 999001),
+      JSON.stringify(logs),
+    ),
   );
   rpc.close();
-}
+});
