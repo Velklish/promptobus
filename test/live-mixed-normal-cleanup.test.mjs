@@ -1,18 +1,11 @@
+import './home.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
 // Force a normal failure after a real Cursor lift; inspect Stop before sandbox teardown.
 import { spawn } from 'node:child_process';
-import {
-  appendFileSync,
-  cpSync,
-  existsSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-  writeSync,
-} from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { check } from './check.mjs';
+import { observeStand, copyMechanism, packageRoot } from './live-mechanism.mjs';
 import { makeSandbox, stubCommand } from './sandbox.mjs';
 import { proveStandIsolation, STUB_BIN } from '../scripts/live-entry.mjs';
 import * as cursorStub from './harness-cursor.mjs';
@@ -23,18 +16,13 @@ import { processState } from '../lib/service-state.js';
 import { readCompleteJson, waitFor } from './harness.mjs';
 import { RUN_OWNER_FILE, sweepLiveRuns } from '../scripts/canary-runs.mjs';
 
-const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 async function runCase(unread) {
   const label = unread ? 'mixed normal unknown' : 'mixed normal failure';
   const SB = makeSandbox('promptobus-promptobus-mixed-normal-cleanup-');
   const binDir = path.join(SB, 'bin');
   const cursorHarness = await cursorStub.installHarness({ binDir, bundledRuntime: true });
   const codexHarness = await codexStub.installHarness({ binDir });
-  const mechanism = path.join(SB, 'mechanism');
-  for (const name of ['bin', 'dist', 'lib', 'models', 'schemas', 'skills', 'scripts', 'test', 'package.json']) {
-    cpSync(path.join(root, name), path.join(mechanism, name), { recursive: true });
-  }
-  symlinkSync(path.join(root, 'node_modules'), path.join(mechanism, 'node_modules'), 'dir');
+  const mechanism = copyMechanism(SB);
   const raisedFile = path.join(SB, 'raised.json'),
     release = path.join(SB, 'release');
   const stoppedFile = path.join(SB, 'normal-stop.json'),
@@ -80,7 +68,7 @@ async function runCase(unread) {
       'tmux',
       `
   import { existsSync } from 'node:fs';
-  import { tmuxMain } from ${JSON.stringify(path.join(root, 'test', 'harness-cursor.mjs'))};
+  import { tmuxMain } from ${JSON.stringify(path.join(packageRoot, 'test', 'harness-cursor.mjs'))};
   if (process.argv.includes('list-sessions') && existsSync(${JSON.stringify(arm)})) {
     process.stderr.write('fixture tmux Stop observation unavailable\\n'); process.exitCode = 1;
   } else await tmuxMain(process.argv.slice(2), { ...process.env, ${cursorStub.CURSOR_HOME_VAR}: ${JSON.stringify(cursorHarness.home)} });
@@ -103,31 +91,16 @@ async function runCase(unread) {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, [STUB_BIN]: binDir },
   });
-  let out = '',
-    exit = null;
-  child.stdout.on('data', (data) => {
-    out += data;
-  });
-  child.stderr.on('data', (data) => {
-    out += data;
-  });
-  const done = new Promise((resolve) =>
-    child.on('close', (code, signal) => {
-      exit = { code, signal };
-      resolve(exit);
-    }),
-  );
-  const raised = await waitFor(() => readCompleteJson(raisedFile) ?? (exit ? { earlyExit: exit } : null), {
+  const run = observeStand(child);
+  const raised = await waitFor(() => readCompleteJson(raisedFile) ?? (run.exit ? { earlyExit: run.exit } : null), {
     timeoutMs: 120000,
   });
   const aliveBeforeFailure = !!raised?.process && processState(raised.process) === 'alive';
-  check(
-    `${label}: the owned Cursor pane is physically alive before the injected exception`,
-    aliveBeforeFailure,
-    JSON.stringify({ raised, out }),
-  );
+  await test(`${label}: the owned Cursor pane is physically alive before the injected exception`, () =>
+    assert.ok(aliveBeforeFailure, JSON.stringify({ raised, out: run.out })));
   writeFileSync(release, 'raise the fixture exception');
-  await Promise.race([done, new Promise((resolve) => setTimeout(resolve, 30000).unref())]);
+  await run.wait(30000);
+  const { exit, out } = run;
   const stopped = existsSync(stoppedFile) ? JSON.parse(readFileSync(stoppedFile, 'utf8')) : null;
   const sandbox = /^▸ sandbox: (\S+) ·/m.exec(out)?.[1] ?? null;
   const retained = raised?.ref ? cursorSession.readSession(raised.ref) : null;
@@ -144,62 +117,62 @@ async function runCase(unread) {
       participantHomePresentAfterExit: retained?.cwd ? existsSync(retained.cwd) : null,
     })}\n`,
   );
-  check(
-    `${label}: the exception still fails the run after awaited cleanup`,
-    exit?.code === 1 && out.includes('fixture failure after owned Cursor lift'),
-    JSON.stringify({ exit, stopped, out }),
-  );
+  await test(`${label}: the exception still fails the run after awaited cleanup`, () =>
+    assert.ok(
+      exit?.code === 1 && out.includes('fixture failure after owned Cursor lift'),
+      JSON.stringify({ exit, stopped, out }),
+    ));
   if (!unread) {
-    check(
-      'mixed normal failure: actual Cursor Stop removes the same owned pane and registry record before teardown',
-      stopped?.ref === raised?.ref &&
-        stopped?.pane?.pid === raised?.process?.pid &&
-        stopped?.pane?.birth === raised?.process?.birth &&
-        stopped?.timeoutMs > 0 &&
-        stopped?.timeoutMs <= 5000 &&
-        stopped?.result?.ok === true &&
-        stopped?.result?.stopped === true &&
-        stopped?.stateBeforeTeardown === 'dead' &&
-        stopped?.recordPresent === false &&
-        processState(raised.process) === 'dead',
-      JSON.stringify({ exit, raised, stopped, out }),
-    );
+    await test('mixed normal failure: actual Cursor Stop removes the same owned pane and registry record before teardown', () =>
+      assert.ok(
+        stopped?.ref === raised?.ref &&
+          stopped?.pane?.pid === raised?.process?.pid &&
+          stopped?.pane?.birth === raised?.process?.birth &&
+          stopped?.timeoutMs > 0 &&
+          stopped?.timeoutMs <= 5000 &&
+          stopped?.result?.ok === true &&
+          stopped?.result?.stopped === true &&
+          stopped?.stateBeforeTeardown === 'dead' &&
+          stopped?.recordPresent === false &&
+          processState(raised.process) === 'dead',
+        JSON.stringify({ exit, raised, stopped, out }),
+      ));
   } else {
     const markerFile = sandbox ? path.join(sandbox, RUN_OWNER_FILE) : null;
     const marker = markerFile && existsSync(markerFile) ? JSON.parse(readFileSync(markerFile, 'utf8')) : null;
-    check(
-      'mixed normal unknown: child exit retains the same live pane record and participant home with an unresolved owner marker',
-      stopped?.result?.ok === false &&
-        stopped?.pane?.pid === raised?.process?.pid &&
-        stopped?.pane?.birth === raised?.process?.birth &&
-        stopped?.stateBeforeTeardown === 'alive' &&
-        stopped?.recordPresent === true &&
-        !!retained?.cwd &&
-        existsSync(retained.cwd) &&
-        !!sandbox &&
-        existsSync(sandbox) &&
-        marker?.cleanup?.state === 'unresolved',
-      JSON.stringify({ raised, stopped, sandbox, retainedHome: retained?.cwd, marker, out }),
-    );
+    await test('mixed normal unknown: child exit retains the same live pane record and participant home with an unresolved owner marker', () =>
+      assert.ok(
+        stopped?.result?.ok === false &&
+          stopped?.pane?.pid === raised?.process?.pid &&
+          stopped?.pane?.birth === raised?.process?.birth &&
+          stopped?.stateBeforeTeardown === 'alive' &&
+          stopped?.recordPresent === true &&
+          !!retained?.cwd &&
+          existsSync(retained.cwd) &&
+          !!sandbox &&
+          existsSync(sandbox) &&
+          marker?.cleanup?.state === 'unresolved',
+        JSON.stringify({ raised, stopped, sandbox, retainedHome: retained?.cwd, marker, out }),
+      ));
     const swept = sandbox
       ? sweepLiveRuns(path.dirname(sandbox), { prefix: path.basename(sandbox), current: null })
       : [];
-    check(
-      'mixed normal unknown: a subsequent scoped sweep keeps the retained sandbox, record and home and diagnoses unresolved cleanup',
-      !!sandbox &&
-        existsSync(sandbox) &&
-        !!retained?.cwd &&
-        existsSync(retained.cwd) &&
-        !!cursorSession.readSession(raised.ref) &&
-        swept.some((line) => line.startsWith('held, cleanup unresolved:')),
-      JSON.stringify({ sandbox, swept }),
-    );
+    await test('mixed normal unknown: a subsequent scoped sweep keeps the retained sandbox, record and home and diagnoses unresolved cleanup', () =>
+      assert.ok(
+        !!sandbox &&
+          existsSync(sandbox) &&
+          !!retained?.cwd &&
+          existsSync(retained.cwd) &&
+          !!cursorSession.readSession(raised.ref) &&
+          swept.some((line) => line.startsWith('held, cleanup unresolved:')),
+        JSON.stringify({ sandbox, swept }),
+      ));
   }
 
   // Insurance after the verdict uses only this fixture's retained session, never a foreign pane.
-  if (!exit) {
+  if (!run.exit) {
     child.kill('SIGKILL');
-    await done;
+    await run.done;
   }
   rmSync(arm, { force: true });
   if (raised?.ref && cursorSession.readSession(raised.ref)) {

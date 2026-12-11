@@ -1,4 +1,6 @@
-import { check } from './check.mjs';
+import './home.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
@@ -7,6 +9,40 @@ import { proveStandIsolation, STUB_BIN } from '../scripts/live-entry.mjs';
 import { makeSandbox, makeSockPath } from './sandbox.mjs';
 import { claudeConfigDir, harnessSessions, installHarness, planParticipant, stopAll, waitFor } from './harness.mjs';
 import { LIVE_RECORD, processTable } from '../scripts/live-run.mjs';
+
+function launchFailure(child, output, dir) {
+  const details = {
+    output: output.slice(-1000),
+    dir,
+    child: {
+      pid: child.pid,
+      exitCode: child.exitCode,
+      signalCode: child.signalCode,
+      exitObserved: child.exitCode !== null || child.signalCode !== null,
+    },
+  };
+  if (dir) {
+    try {
+      details.record = JSON.parse(readFileSync(path.join(dir, LIVE_RECORD), 'utf8'));
+    } catch (error) {
+      details.recordReadError = error.code ?? error.message;
+    }
+    try {
+      details.wardenTail = readFileSync(path.join(dir, 'warden.out'), 'utf8')
+        .split('\n')
+        .map((line) =>
+          /bearer|authorization|token|api[_-]?key|secret/i.test(line)
+            ? '[redacted credential line]'
+            : line.replace(/\b(?:[a-f\d]{64}|sk-[a-z\d_-]+)\b/gi, '[redacted]'),
+        )
+        .join('\n')
+        .slice(-1500);
+    } catch (error) {
+      details.wardenReadError = error.code ?? error.message;
+    }
+  }
+  return JSON.stringify(details);
+}
 
 const SB = makeSandbox('promptobus-e2e-live-script-');
 const runs = path.join(SB, 'runs');
@@ -23,7 +59,8 @@ const proved = proveStandIsolation({
   },
   env: process.env,
 });
-check('live-e2e stand proves stub claude and isolated homes before launch', proved.ok, proved.reason ?? '');
+await test('live-e2e stand proves stub claude and isolated homes before launch', () =>
+  assert.ok(proved.ok, proved.reason ?? ''));
 const env = proved.ok ? { ...process.env, TMPDIR: runs, TMP: runs, TEMP: runs, [STUB_BIN]: binDir } : null;
 if (env) for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key];
 const script = fileURLToPath(new URL('../scripts/live-e2e.mjs', import.meta.url));
@@ -38,6 +75,7 @@ if (child) {
   });
 }
 const own = [];
+const owns = (row) => own.some((record) => record.pid === row.pid && record.birth === row.birth);
 if (child)
   try {
     let observedRuns = [];
@@ -57,43 +95,19 @@ if (child)
       },
       { timeoutMs: 30_000 },
     );
-    const launchedOwnParticipants = !!launched && launched.sessions.every((s) => s.cwd.startsWith(realpathSync(SB)));
-    let launchFailure = '';
-    if (!launchedOwnParticipants) {
-      const dir = launched?.dir ?? (observedRuns.length ? path.join(runs, observedRuns[0]) : null);
-      const details = {
-        output: output.slice(-1000),
-        dir,
-        child: {
-          pid: child.pid,
-          exitCode: child.exitCode,
-          signalCode: child.signalCode,
-          exitObserved: child.exitCode !== null || child.signalCode !== null,
-        },
-      };
-      if (dir) {
-        try {
-          details.record = JSON.parse(readFileSync(path.join(dir, LIVE_RECORD), 'utf8'));
-        } catch (error) {
-          details.recordReadError = error.code ?? error.message;
-        }
-        try {
-          details.wardenTail = readFileSync(path.join(dir, 'warden.out'), 'utf8')
-            .split('\n')
-            .map((line) =>
-              /bearer|authorization|token|api[_-]?key|secret/i.test(line)
-                ? '[redacted credential line]'
-                : line.replace(/\b(?:[a-f\d]{64}|sk-[a-z\d_-]+)\b/gi, '[redacted]'),
-            )
-            .join('\n')
-            .slice(-1500);
-        } catch (error) {
-          details.wardenReadError = error.code ?? error.message;
-        }
-      }
-      launchFailure = JSON.stringify(details);
-    }
-    check('actual live-e2e starts only stub participants in the private stand', launchedOwnParticipants, launchFailure);
+    const launchedOwnParticipants =
+      !!launched && launched.sessions.every((s) => s.cwd.startsWith(realpathSync(SB) + path.sep));
+    await test('actual live-e2e starts only stub participants in the private stand', () =>
+      assert.ok(
+        launchedOwnParticipants,
+        launchedOwnParticipants
+          ? undefined
+          : launchFailure(
+              child,
+              output,
+              launched?.dir ?? (observedRuns.length ? path.join(runs, observedRuns[0]) : null),
+            ),
+      ));
     if (launched) {
       own.push(
         ...launched.record.processes,
@@ -103,31 +117,29 @@ if (child)
       const exited = await waitFor(() => child.exitCode !== null || child.signalCode !== null, { timeoutMs: 30_000 });
       const lines = output.split('\n').filter((line) => line.startsWith('▸ aborted (SIGTERM): '));
       const result = lines.length ? JSON.parse(lines.at(-1).split(': ').slice(1).join(': ')) : null;
-      check(
-        'actual live-e2e abort awaits cleanup and reports held ancestry',
-        exited &&
-          child.exitCode === 143 &&
-          result?.safe === false &&
-          result.livePids.length === 0 &&
-          result.failures.some((reason) => reason.includes('ancestry')),
-        output.slice(-1500),
-      );
+      await test('actual live-e2e abort awaits cleanup and reports held ancestry', () =>
+        assert.ok(
+          exited &&
+            child.exitCode === 143 &&
+            result?.safe === false &&
+            result.livePids.length === 0 &&
+            result.failures.some((reason) => reason.includes('ancestry')),
+          output.slice(-1500),
+        ));
       const standPresent = existsSync(launched.dir);
       const sessionsAfter = harnessSessions(harness.home);
-      const ownProcessesAfter = processTable().filter((p) =>
-        own.some((record) => record.pid === p.pid && record.birth === p.birth),
-      );
-      check(
-        'actual live-e2e preserves the stand after recorded session and process death',
-        standPresent && sessionsAfter.length === 0 && ownProcessesAfter.length === 0,
-        JSON.stringify({
-          standPresent,
-          sessionCount: sessionsAfter.length,
-          sessions: sessionsAfter.map(({ id, sessionId, name, pid }) => ({ id, sessionId, name, pid })),
-          ownProcesses: ownProcessesAfter.map(({ pid, birth }) => ({ pid, birth })),
-          output: output.slice(-1500),
-        }),
-      );
+      const ownProcessesAfter = processTable().filter(owns);
+      await test('actual live-e2e preserves the stand after recorded session and process death', () =>
+        assert.ok(
+          standPresent && sessionsAfter.length === 0 && ownProcessesAfter.length === 0,
+          JSON.stringify({
+            standPresent,
+            sessionCount: sessionsAfter.length,
+            sessions: sessionsAfter.map(({ id, sessionId, name, pid }) => ({ id, sessionId, name, pid })),
+            ownProcesses: ownProcessesAfter.map(({ pid, birth }) => ({ pid, birth })),
+            output: output.slice(-1500),
+          }),
+        ));
     }
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
@@ -142,7 +154,7 @@ if (child)
         }
       }
     }
-    await waitFor(() => !processTable().some((p) => own.some((r) => p.pid === r.pid && p.birth === r.birth)), {
+    await waitFor(() => !processTable().some(owns), {
       timeoutMs: 10_000,
     });
     harness.restore();

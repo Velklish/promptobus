@@ -87,11 +87,17 @@ test('BB reviewer refuses effective model substitution and approval escalation',
   );
 });
 
-test('BB reviewer refuses actual shell, edit and canonical write requests before dispatch', async () => {
-  const directory = mkdtempSync(path.join(os.tmpdir(), 'promptobus-review-files-bb-test-'));
+function reviewerServer(t, prefix) {
+  const directory = mkdtempSync(path.join(os.tmpdir(), prefix));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
   const executable = path.join(directory, 'codex-fake');
   copyFileSync(new URL('./fixtures/bb-reviewer/app-server.mjs', import.meta.url), executable);
   chmodSync(executable, 0o755);
+  return { directory, executable };
+}
+
+test('BB reviewer refuses actual shell, edit and canonical write requests before dispatch', async (t) => {
+  const { directory, executable } = reviewerServer(t, 'promptobus-review-files-bb-test-');
   let calls = 0;
   const session = await openBbReviewer({
     directory,
@@ -121,39 +127,28 @@ test('BB reviewer refuses actual shell, edit and canonical write requests before
     }
   } finally {
     await session.close();
-    rmSync(directory, { recursive: true, force: true });
   }
 });
 
-test('BB reviewer admits Codex versions by effective restrictions without a version bound', async () => {
-  const directory = mkdtempSync(path.join(os.tmpdir(), 'promptobus-review-files-bb-version-'));
-  const executable = path.join(directory, 'codex-fake');
-  copyFileSync(new URL('./fixtures/bb-reviewer/app-server.mjs', import.meta.url), executable);
-  chmodSync(executable, 0o755);
-  try {
-    for (const version of ['0.162.0-alpha.2', '0.162.0-alpha.17.2', '0.162.1', '0.163.0', '1.0.0']) {
-      const session = await openBbReviewer({
-        directory,
-        executable,
-        model: 'model',
-        env: { ...process.env, CODEX_HOME: directory, PB_TEST_CODEX_VERSION: version },
-      });
-      try {
-        assert.equal(session.threadId, 'review-thread');
-      } finally {
-        await session.close();
-      }
+test('BB reviewer admits Codex versions by effective restrictions without a version bound', async (t) => {
+  const { directory, executable } = reviewerServer(t, 'promptobus-review-files-bb-version-');
+  for (const version of ['0.162.0-alpha.2', '0.162.0-alpha.17.2', '0.162.1', '0.163.0', '1.0.0']) {
+    const session = await openBbReviewer({
+      directory,
+      executable,
+      model: 'model',
+      env: { ...process.env, CODEX_HOME: directory, PB_TEST_CODEX_VERSION: version },
+    });
+    try {
+      assert.equal(session.threadId, 'review-thread');
+    } finally {
+      await session.close();
     }
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
   }
 });
 
-test('native reviewer forwards the classified Host bridge but canonical writes fail before the consumer invocation', async () => {
-  const directory = mkdtempSync(path.join(os.tmpdir(), 'promptobus-review-files-host-probe-'));
-  const executable = path.join(directory, 'codex-fake');
-  copyFileSync(new URL('./fixtures/bb-reviewer/app-server.mjs', import.meta.url), executable);
-  chmodSync(executable, 0o755);
+test('native reviewer forwards the classified Host bridge but canonical writes fail before the consumer invocation', async (t) => {
+  const { directory, executable } = reviewerServer(t, 'promptobus-review-files-host-probe-');
   const calls = [];
   const integration = createBbHostIntegration({
     resolveHost: () => ({
@@ -191,15 +186,11 @@ test('native reviewer forwards the classified Host bridge but canonical writes f
     assert.deepEqual(calls, ['read']);
   } finally {
     await session.close();
-    rmSync(directory, { recursive: true, force: true });
   }
 });
 
-test('BB reviewer reaps a cancelled initial connection', async () => {
-  const directory = mkdtempSync(path.join(os.tmpdir(), 'promptobus-review-files-bb-abort-'));
-  const executable = path.join(directory, 'codex-fake');
-  copyFileSync(new URL('./fixtures/bb-reviewer/app-server.mjs', import.meta.url), executable);
-  chmodSync(executable, 0o755);
+test('BB reviewer reaps a cancelled initial connection', async (t) => {
+  const { directory, executable } = reviewerServer(t, 'promptobus-review-files-bb-abort-');
   const abort = new AbortController();
   const opening = openBbReviewer({
     directory,
@@ -213,7 +204,6 @@ test('BB reviewer reaps a cancelled initial connection', async () => {
     await assert.rejects(opening, /stream is closed/);
   } finally {
     clearTimeout(timer);
-    rmSync(directory, { recursive: true, force: true });
   }
 });
 
@@ -257,24 +247,17 @@ test('BB reviewer rejects startup config that re-enables Apps or injects canonic
   }
 });
 
-test('BB reviewer refuses canonical MCP injection before native thread start', async () => {
-  const directory = mkdtempSync(path.join(os.tmpdir(), 'promptobus-review-files-bb-mcp-'));
-  const executable = path.join(directory, 'codex-fake');
-  copyFileSync(new URL('./fixtures/bb-reviewer/app-server.mjs', import.meta.url), executable);
-  chmodSync(executable, 0o755);
-  try {
-    await assert.rejects(
-      openBbReviewer({
-        directory,
-        executable,
-        model: 'model',
-        env: { ...process.env, CODEX_HOME: directory, PB_TEST_MCP: '1' },
-      }),
-      /startup restrictions unavailable/,
-    );
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
+test('BB reviewer refuses canonical MCP injection before native thread start', async (t) => {
+  const { directory, executable } = reviewerServer(t, 'promptobus-review-files-bb-mcp-');
+  await assert.rejects(
+    openBbReviewer({
+      directory,
+      executable,
+      model: 'model',
+      env: { ...process.env, CODEX_HOME: directory, PB_TEST_MCP: '1' },
+    }),
+    /startup restrictions unavailable/,
+  );
 });
 
 test('closing reviewer RPC discards a late tool response without an unhandled rejection', () => {
@@ -304,11 +287,8 @@ test('closing reviewer RPC discards a late tool response without an unhandled re
   assert.equal(result.status, 0, result.stderr);
 });
 
-test('BB reviewer reports unexpected native exit after an acknowledged turn', async () => {
-  const directory = mkdtempSync(path.join(os.tmpdir(), 'promptobus-review-files-bb-exit-'));
-  const executable = path.join(directory, 'codex-fake');
-  copyFileSync(new URL('./fixtures/bb-reviewer/app-server.mjs', import.meta.url), executable);
-  chmodSync(executable, 0o755);
+test('BB reviewer reports unexpected native exit after an acknowledged turn', async (t) => {
+  const { directory, executable } = reviewerServer(t, 'promptobus-review-files-bb-exit-');
   let closed;
   const exited = new Promise((resolve) => {
     closed = resolve;
@@ -334,77 +314,62 @@ test('BB reviewer reports unexpected native exit after an acknowledged turn', as
     assert.equal(result?.code, 17);
   } finally {
     await session.close();
-    rmSync(directory, { recursive: true, force: true });
   }
 });
 
-test('BB reviewer admits the installed Codex version in the deterministic fixture', async () => {
-  const directory = mkdtempSync(path.join(os.tmpdir(), 'promptobus-review-files-bb-version-'));
-  const executable = path.join(directory, 'codex-fake');
-  copyFileSync(new URL('./fixtures/bb-reviewer/app-server.mjs', import.meta.url), executable);
-  chmodSync(executable, 0o755);
+test('BB reviewer admits the installed Codex version in the deterministic fixture', async (t) => {
+  const { directory, executable } = reviewerServer(t, 'promptobus-review-files-bb-version-');
+  const session = await openBbReviewer({
+    directory,
+    executable,
+    model: 'model',
+    effort: 'high',
+    env: { ...process.env, CODEX_HOME: directory, PB_TEST_CODEX_VERSION: '0.162.1' },
+  });
   try {
-    const session = await openBbReviewer({
-      directory,
-      executable,
-      model: 'model',
-      effort: 'high',
-      env: { ...process.env, CODEX_HOME: directory, PB_TEST_CODEX_VERSION: '0.162.1' },
-    });
+    assert.equal(session.threadId, 'review-thread');
+  } finally {
+    await session.close();
+  }
+});
+
+test('BB reviewer fixture rejects substituted startup restrictions, private home, effort and thread identity', async (t) => {
+  const { directory, executable } = reviewerServer(t, 'promptobus-review-files-bb-version-');
+  for (const [control, expected] of [
+    ['home', /private home/],
+    ['feature', /startup restrictions unavailable/],
+    ['missing-sandbox', /profile mismatch/],
+    ['widened-sandbox', /profile mismatch/],
+    ['missing-network', /profile mismatch/],
+    ['network', /profile mismatch/],
+    ['approval', /profile mismatch/],
+    ['model', /profile mismatch/],
+    ['effort', /effective effort mismatch/],
+    ['identity', /different thread identity/],
+  ]) {
+    let session;
     try {
-      assert.equal(session.threadId, 'review-thread');
+      await assert.rejects(
+        async () => {
+          session = await openBbReviewer({
+            directory,
+            executable,
+            model: 'model',
+            effort: 'high',
+            threadId: 'review-thread',
+            env: {
+              ...process.env,
+              CODEX_HOME: directory,
+              PB_TEST_CONTROL: control,
+              PB_TEST_CODEX_VERSION: '0.162.1',
+            },
+          });
+        },
+        expected,
+        control,
+      );
     } finally {
-      await session.close();
+      await session?.close();
     }
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
-  }
-});
-
-test('BB reviewer fixture rejects substituted startup restrictions, private home, effort and thread identity', async () => {
-  const directory = mkdtempSync(path.join(os.tmpdir(), 'promptobus-review-files-bb-version-'));
-  const executable = path.join(directory, 'codex-fake');
-  copyFileSync(new URL('./fixtures/bb-reviewer/app-server.mjs', import.meta.url), executable);
-  chmodSync(executable, 0o755);
-  try {
-    for (const [control, expected] of [
-      ['home', /private home/],
-      ['feature', /startup restrictions unavailable/],
-      ['missing-sandbox', /profile mismatch/],
-      ['widened-sandbox', /profile mismatch/],
-      ['missing-network', /profile mismatch/],
-      ['network', /profile mismatch/],
-      ['approval', /profile mismatch/],
-      ['model', /profile mismatch/],
-      ['effort', /effective effort mismatch/],
-      ['identity', /different thread identity/],
-    ]) {
-      let session;
-      try {
-        await assert.rejects(
-          async () => {
-            session = await openBbReviewer({
-              directory,
-              executable,
-              model: 'model',
-              effort: 'high',
-              threadId: 'review-thread',
-              env: {
-                ...process.env,
-                CODEX_HOME: directory,
-                PB_TEST_CONTROL: control,
-                PB_TEST_CODEX_VERSION: '0.162.1',
-              },
-            });
-          },
-          expected,
-          control,
-        );
-      } finally {
-        await session?.close();
-      }
-    }
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
   }
 });

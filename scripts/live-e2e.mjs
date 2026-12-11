@@ -101,8 +101,8 @@ const harness = {
   scripted: false,
   sock,
   // The canary checks the loop, not the reasoning: a cheap model and low effort.
-  spawnFlags: ['--model', 'sonnet', '--effort', 'low'],
-  reviewFlags: ['--model', 'sonnet', '--effort', 'low'],
+  spawnFlags: ['--harness', 'claude', '--model', 'sonnet', '--effort', 'low'],
+  reviewFlags: ['--harness', 'claude', '--model', 'sonnet', '--effort', 'low'],
   // Live role turns are set by the brief the scenario already built from the same
   // scripts — there is nothing to write to disk here.
   plan: () => {},

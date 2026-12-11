@@ -1,4 +1,6 @@
-import { check } from './check.mjs';
+import './home.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
 import { makeServiceTestDirectory } from './service-test-directory.mjs';
 import { spawn } from 'node:child_process';
 import childProcess from 'node:child_process';
@@ -49,14 +51,9 @@ const priorBirth = (birth) => {
   const [weekday, , month, year, time] = date.toUTCString().split(' ');
   return `v2:darwin:utc-c:${weekday.slice(0, -1)} ${month} ${date.getUTCDate()} ${time} ${year}`;
 };
-const refused = async (action) => {
-  try {
-    await action();
-    return false;
-  } catch {
-    return true;
-  }
-};
+const noCreation = /First BB binding requires its approved ordinary creation/;
+const priorLifetime = /BB successor requires positive exit of the exact prior native process lifetime/;
+const staleProcess = /Root app-server process identity is unavailable or no longer current/;
 try {
   await new Promise((resolve) => child.once('message', resolve));
   const oldProcess = await observeRootProcess(child.pid);
@@ -69,10 +66,10 @@ try {
     admission.realizeRoot({ profileId: 'bb-native', nativeStore: root, generation }, lookup, async () => {
       callbacks += 1;
     });
-  check(
-    'a complete BB correspondence alone cannot prove fresh native creation',
-    (await refused(() => realize(generation))) && callbacks === 0,
-  );
+  await test('a complete BB correspondence alone cannot prove fresh native creation', async () => {
+    await assert.rejects(realize(generation), noCreation);
+    assert.equal(callbacks, 0);
+  });
   // Seed a known new-version binding to exercise successor policy, not native genesis.
   writePrivate(path.join(paths.directory, 'native-admission.json'), {
     schemaVersion: 2,
@@ -94,20 +91,18 @@ try {
   });
   await realize(generation);
   const successor = { ...generation, appServer: requireProcess(), nonce: randomUUID() };
-  check(
-    'a fresh complete BB lookup cannot replace a still-live prior app-server',
-    (await refused(() => realize(successor))) && callbacks === 1,
-  );
+  await test('a fresh complete BB lookup cannot replace a still-live prior app-server', async () => {
+    await assert.rejects(realize(successor), priorLifetime);
+    assert.equal(callbacks, 1);
+  });
   child.kill('SIGTERM');
   await closed;
   const receiptDirectory = path.join(paths.requests, `root-${generation.nonce}`, randomUUID());
   privateDirectory(receiptDirectory);
   const receiptFile = path.join(receiptDirectory, `${'a'.repeat(64)}.json`);
   writePrivate(receiptFile, { digest: 'owned-fixture', state: 'started', readOnly: false });
-  check(
-    'unknown predecessor mutation blocks BB generation succession after physical exit',
-    await refused(() => realize(successor)),
-  );
+  await test('unknown predecessor mutation blocks BB generation succession after physical exit', async () =>
+    await assert.rejects(realize(successor), /Native mutation outcome is uncertain/));
   writePrivate(receiptFile, {
     digest: 'owned-fixture',
     state: 'completed',
@@ -115,36 +110,35 @@ try {
     response: { ownedFixture: true },
   });
   const contenders = [successor, { ...successor, nonce: randomUUID() }];
-  const outcomes = await Promise.all(
-    contenders.map(async (candidate) => ({ candidate, refused: await refused(() => realize(candidate)) })),
-  );
-  check(
-    'only one exact BB successor wins the existing owner transaction',
-    outcomes.filter((result) => !result.refused).length === 1 &&
-      outcomes.filter((result) => result.refused).length === 1 &&
-      callbacks === 2,
-  );
-  const winner = outcomes.find((result) => !result.refused).candidate;
-  await realize(winner);
-  check(
-    'the exact new BB generation repeats without creating another successor',
-    readPrivate(path.join(paths.directory, 'native-admission.json')).bindings.length === 1 && callbacks === 3,
-  );
-  check(
-    'a delayed predecessor callback cannot become live after succession',
-    (await refused(() => realize(generation))) && callbacks === 3,
-  );
+  const outcomes = await Promise.allSettled(contenders.map(realize));
+  await test('only one exact BB successor wins the existing owner transaction', () => {
+    assert.deepEqual(outcomes.map(({ status }) => status).sort(), ['fulfilled', 'rejected']);
+    assert.match(outcomes.find((result) => result.status === 'rejected').reason.message, priorLifetime);
+    assert.equal(callbacks, 2);
+  });
+  const winner = contenders[outcomes.findIndex((result) => result.status === 'fulfilled')];
+  await test('the exact new BB generation repeats without creating another successor', async () => {
+    await realize(winner);
+    const { bindings } = readPrivate(path.join(paths.directory, 'native-admission.json'));
+    assert.equal(bindings.length, 1);
+    assert.equal(bindings[0].nonce, winner.nonce);
+    assert.deepEqual(bindings[0].process, winner.appServer);
+    assert.equal(callbacks, 3);
+  });
+  await test('a delayed predecessor callback cannot become live after succession', async () => {
+    await assert.rejects(realize(generation), staleProcess);
+    assert.equal(callbacks, 3);
+  });
   const otherOwner = async () => ({ complete: true, eligibility: 'eligible', bbThreadId: 'thr_foreign' });
-  check(
-    'a successor cannot change the canonical BB owner',
-    await refused(() =>
+  await test('a successor cannot change the canonical BB owner', async () =>
+    assert.rejects(
       admission.realizeRoot(
         { profileId: 'bb-native', nativeStore: root, generation: { ...winner, nonce: randomUUID() } },
         otherOwner,
         async () => {},
       ),
-    ),
-  );
+      /BB successor cannot replace another origin, owner/,
+    ));
   occupantChild = spawn(process.execPath, ['-e', 'process.send("ready");setInterval(()=>{},1000)'], {
     stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
   });
@@ -217,29 +211,36 @@ try {
       signals.length = 0;
       const beforeCallbacks = callbacks,
         beforeLedger = readFileSync(ledgerFile, 'utf8');
-      const denied = await refused(() => realize(successor));
-      check(
-        `BB ${historyOnly ? 'unknown-history refusal' : 'ledger-successor'} guard follows ${proof} lifetime proof`,
-        proof === 'ended' && !historyOnly
-          ? !denied
-          : denied &&
-              (!historyOnly || (callbacks === beforeCallbacks && readFileSync(ledgerFile, 'utf8') === beforeLedger)),
-      );
+      await test(`BB ${historyOnly ? 'unknown-history refusal' : 'ledger-successor'} guard follows ${proof} lifetime proof`, async () => {
+        if (proof === 'ended' && !historyOnly) {
+          await realize(successor);
+          assert.equal(callbacks, beforeCallbacks + 1);
+          const current = readPrivate(ledgerFile).bindings.find((entry) => entry.nativeId === previous.nativeThreadId);
+          assert.equal(current.nonce, successor.nonce);
+          assert.equal(current.previousNonce, previous.nonce);
+          return;
+        }
+        await assert.rejects(realize(successor), historyOnly ? noCreation : priorLifetime);
+        assert.equal(callbacks, beforeCallbacks);
+        assert.equal(readFileSync(ledgerFile, 'utf8'), beforeLedger);
+      });
       childProcess.spawn = originalSpawn;
       fsPromises.readFile = originalRead;
       syncBuiltinESMExports();
       if (proof === 'ended') {
-        check(
-          'BB delayed old generation stays excluded while reused occupant remains alive and untouched',
-          (await refused(() => requireCurrentNativeBinding(paths, oldBinding))) &&
-            (await processStateAsync(occupant)) === 'alive' &&
-            signals.length === 0,
-        );
-        check(
+        const title = historyOnly
+          ? 'BB history without a binding leaves a reused occupant alive and untouched'
+          : 'BB delayed old generation stays excluded while reused occupant remains alive and untouched';
+        await test(title, async () => {
+          assert.throws(() => requireCurrentNativeBinding(paths, oldBinding), /Native admission reservation is absent/);
+          assert.equal(await processStateAsync(occupant), 'alive');
+          assert.equal(signals.length, 0);
+        });
+        await test(
           historyOnly
             ? 'BB unknown historical ID cannot acquire first binding after a proved old lifetime ends'
             : 'BB old callback cannot revive the former lifetime after the successor',
-          await refused(() => realize(previous)),
+          async () => assert.rejects(realize(previous), staleProcess),
         );
       }
     }

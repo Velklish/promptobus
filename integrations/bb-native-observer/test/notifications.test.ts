@@ -398,7 +398,7 @@ test('server validates Settings before host access and forwards only the current
 
 test('owner binding validates actual metadata.owner against BB thread identity and ignores existing messages', async () => {
   const f = harness(),
-    disk = fixture('actual-owner-feed');
+    disk = fixture(null, 'actual-owner-feed');
   try {
     const owner = disk.engine.readTask(disk.selection.taskId).participants.find((row) => row.id === 'owner')!;
     disk.engine.patchParticipant(disk.selection.taskId, owner.id, {

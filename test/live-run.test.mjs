@@ -1,4 +1,6 @@
-import { check } from './check.mjs';
+import './home.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -30,39 +32,49 @@ const processRow = (pid, parent = 1, group = pid, birth = `born-${pid}`) => ({ p
 const participant = (sessionId, cwd) => ({ metadata: { sessionId, worktree: cwd } });
 const session = (sessionId, cwd, pid = 31001) => ({ sessionId, cwd, id: `id-${sessionId}`, pid });
 
+function descendantIdentity(output) {
+  return waitFor(
+    () => {
+      try {
+        return JSON.parse(output().split('\n')[1]);
+      } catch {
+        return null;
+      }
+    },
+    { timeoutMs: 10_000 },
+  );
+}
+
 const clock = new Date('2026-10-03T00:00:00Z');
 const identityA = freshScenarioIdentity('e2ebus', clock);
 const identityB = freshScenarioIdentity('e2ebus', clock);
-check(
-  'consecutive scenario identities and visible titles differ',
-  identityA.id !== identityB.id && identityA.title !== identityB.title,
-);
-check(
-  'native visible participant names differ for consecutive runs',
-  sessionName(
-    { title: identityA.title, adapter: { stamp: identityA.stamp } },
-    { slug: 'e2e', title: identityA.title },
-  ) !==
+await test('consecutive scenario identities and visible titles differ', () => {
+  assert.notEqual(identityA.id, identityB.id);
+  assert.notEqual(identityA.title, identityB.title);
+});
+await test('native visible participant names differ for consecutive runs', () =>
+  assert.notEqual(
+    sessionName(
+      { title: identityA.title, adapter: { stamp: identityA.stamp } },
+      { slug: 'e2e', title: identityA.title },
+    ),
     sessionName(
       { title: identityB.title, adapter: { stamp: identityA.stamp } },
       { slug: 'e2e', title: identityB.title },
     ),
-);
-check(
-  'scenario identities retain the canonical machine stamp',
-  identityA.stamp === store.stampOfId(identityA.id) && identityA.title.includes(identityA.id),
-);
+  ));
+await test('scenario identities retain the canonical machine stamp', () => {
+  assert.equal(identityA.stamp, store.stampOfId(identityA.id));
+  assert.ok(identityA.title.includes(identityA.id));
+});
 
 for (const value of ['{}', 'null', '{"agents":{}}', '[null]', '[{}]', '[{"sessionId":"own"}]']) {
-  let refused = false;
-  try {
-    parseLiveSessions({ status: 0, stdout: value });
-  } catch {
-    refused = true;
-  }
-  check(`malformed native registry ${value} refuses`, refused);
+  test(`malformed native registry ${value} refuses`, () => {
+    assert.throws(() => parseLiveSessions({ status: 0, stdout: value }));
+  });
 }
-check('an explicit empty native registry is readable', parseLiveSessions({ status: 0, stdout: '[]' }).length === 0);
+await test('an explicit empty native registry is readable', () =>
+  assert.equal(parseLiveSessions({ status: 0, stdout: '[]' }).length, 0));
 
 {
   const dir = stand('sweep-groups');
@@ -87,39 +99,42 @@ check('an explicit empty native registry is readable', parseLiveSessions({ statu
     ['a member of a watched group', processRow(31004, 1, watchedGroup), true],
     ['an unrelated group', processRow(31004), false],
   ]) {
-    check(
-      `previous-run sweep classifies ${name} by process birth or group`,
-      priorRunIsLive(dir, { readProcesses: () => [row] }) === retained,
-    );
+    await test(`previous-run sweep classifies ${name} by process birth or group`, () =>
+      assert.equal(priorRunIsLive(dir, { readProcesses: () => [row] }), retained));
   }
 }
 
-const emitter = new EventEmitter();
-let release;
-let finished = false;
-let exited = null;
-const dispose = onAbort(
-  async () => {
-    await new Promise((r) => {
-      release = r;
-    });
-    finished = true;
-  },
-  {
-    emitter,
-    exit: (code) => {
-      exited = code;
+test('abort waits for cleanup and coalesces repeated signals', async (t) => {
+  const emitter = new EventEmitter();
+  const gate = Promise.withResolvers();
+  let calls = 0,
+    finished = false;
+  const exits = [];
+  const dispose = onAbort(
+    async () => {
+      calls++;
+      await gate.promise;
+      finished = true;
     },
-  },
-);
-emitter.emit('SIGINT');
-emitter.emit('SIGTERM');
-check('abort waits for cleanup and coalesces repeated signals', exited === null && !!release && !finished);
-release();
-await new Promise((r) => setImmediate(r));
-check('abort exits only after cleanup completes', finished && exited === 130);
-dispose();
-check('abort hooks can be removed', emitter.listenerCount('SIGINT') === 0 && emitter.listenerCount('SIGTERM') === 0);
+    { emitter, exit: (code) => exits.push(code) },
+  );
+  emitter.emit('SIGINT');
+  emitter.emit('SIGTERM');
+  assert.equal(calls, 1);
+  assert.deepEqual(exits, []);
+  assert.equal(finished, false);
+  gate.resolve();
+  await t.test('abort exits only after cleanup completes', async () => {
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(finished);
+    assert.deepEqual(exits, [130]);
+  });
+  await t.test('abort hooks can be removed', () => {
+    dispose();
+    assert.equal(emitter.listenerCount('SIGINT'), 0);
+    assert.equal(emitter.listenerCount('SIGTERM'), 0);
+  });
+});
 
 for (const [name, readSessions, stopSession, rows] of [
   ['unreadable-registry', () => null, async () => ({ ok: true, stopped: true }), []],
@@ -150,12 +165,10 @@ for (const [name, readSessions, stopSession, rows] of [
   });
   if (name === 'surviving-process') run.child({ pid: 31001, exitCode: null, signalCode: null }, { detached: true });
   const result = await run.cleanup();
-  check(
-    `${name} preserves the stand and reports uncertainty`,
-    !result.safe && existsSync(dir) && result.failures.length > 0,
-    JSON.stringify(result),
-  );
-  check(`${name} refuses the previous-run sweep`, priorRunIsLive(dir, { readProcesses: () => rows }));
+  await test(`${name} preserves the stand and reports uncertainty`, () =>
+    assert.ok(!result.safe && existsSync(dir) && result.failures.length > 0, JSON.stringify(result)));
+  await test(`${name} refuses the previous-run sweep`, () =>
+    assert.ok(priorRunIsLive(dir, { readProcesses: () => rows })));
 }
 
 for (const [name, bad] of [
@@ -177,10 +190,11 @@ for (const [name, bad] of [
   });
   run.start({ workspace: dir, participants: () => [participant('own', path.join(dir, 'wt'))] });
   const result = await run.cleanup();
-  check(
-    `${name} refuses a malformed session without stopping it`,
-    !result.safe && stopped.length === 0 && existsSync(dir),
-  );
+  await test(`${name} refuses a malformed session without stopping it`, () => {
+    assert.ok(!result.safe);
+    assert.equal(stopped.length, 0);
+    assert.ok(existsSync(dir));
+  });
 }
 
 {
@@ -207,18 +221,22 @@ for (const [name, bad] of [
   run.start({ workspace: dir, participants: () => [participant('own', own.cwd)] });
   run.captureSessions();
   const result = await run.cleanup();
-  check(
-    'cleanup stops only the exact task-bound full session identity',
-    !result.safe && existsSync(dir) && stopped.join(',') === 'own' && registry[0] === foreign && signalled.length === 0,
-    JSON.stringify(result),
-  );
+  await test('cleanup stops only the exact task-bound full session identity', () =>
+    assert.ok(
+      !result.safe &&
+        existsSync(dir) &&
+        stopped.join(',') === 'own' &&
+        registry[0] === foreign &&
+        signalled.length === 0,
+      JSON.stringify(result),
+    ));
   let denied = false;
   try {
     run.assertRunning();
   } catch {
     denied = true;
   }
-  check('cleanup prevents subsequent scenario commands', denied);
+  await test('cleanup prevents subsequent scenario commands', () => assert.ok(denied));
 }
 
 {
@@ -236,10 +254,11 @@ for (const [name, bad] of [
   run.child({ pid: 32001, exitCode: null, signalCode: null });
   rows = [processRow(32001, 1, 33001, 'replacement')];
   const result = await run.cleanup();
-  check(
-    'a reused pid is never signalled as the old owned process',
-    !result.safe && existsSync(dir) && signalled.length === 0,
-  );
+  await test('a reused pid is never signalled as the old owned process', () => {
+    assert.ok(!result.safe);
+    assert.ok(existsSync(dir));
+    assert.equal(signalled.length, 0);
+  });
 }
 
 for (const mode of ['absent-first-row', 'absent-after-observation', 'changed-birth', 'changed-session-pid']) {
@@ -271,11 +290,8 @@ for (const mode of ['absent-first-row', 'absent-after-observation', 'changed-bir
     }
   }
   const result = await run.cleanup();
-  check(
-    `${mode} cannot prove death or stop a changed process`,
-    !result.safe && existsSync(dir) && stopped.length === 0,
-    JSON.stringify(result),
-  );
+  await test(`${mode} cannot prove death or stop a changed process`, () =>
+    assert.ok(!result.safe && existsSync(dir) && stopped.length === 0, JSON.stringify(result)));
 }
 
 {
@@ -299,11 +315,11 @@ for (const mode of ['absent-first-row', 'absent-after-observation', 'changed-bir
   run.start({ workspace: dir, participants: () => [participant('own', own.cwd)] });
   run.captureSessions();
   const result = await run.cleanup();
-  check(
-    'a surviving native descendant holds the stand without raw native signals',
-    !result.safe && existsSync(dir) && result.livePids.includes(31003) && signalled.length === 0,
-    JSON.stringify(result),
-  );
+  await test('a surviving native descendant holds the stand without raw native signals', () =>
+    assert.ok(
+      !result.safe && existsSync(dir) && result.livePids.includes(31003) && signalled.length === 0,
+      JSON.stringify(result),
+    ));
 }
 
 const fixtureChildren = new Set();
@@ -368,11 +384,11 @@ const ownedAlive = (receipt) => ownedState(receipt) === 'alive';
     const neighbour = processTable().find((row) => row.pid === foreign.pid && row.parent === process.pid);
     const liveState = ownedState(neighbour);
     const missingBirthState = ownedState({ ...neighbour, birth: null });
-    check(
-      'discovery observation without birth cannot declare a live fixture child dead',
-      liveState === 'alive' && missingBirthState === 'unknown',
-      JSON.stringify({ neighbour, liveState, missingBirthState }),
-    );
+    await test('discovery observation without birth cannot declare a live fixture child dead', () =>
+      assert.ok(
+        liveState === 'alive' && missingBirthState === 'unknown',
+        JSON.stringify({ neighbour, liveState, missingBirthState }),
+      ));
     const ended = await waitFor(() => parent.exitCode !== null, { timeoutMs: 5000 });
     owned = JSON.parse(readFileSync(path.join(dir, 'receipt.json')));
     const validParent = owned?.parent === parent.pid;
@@ -383,16 +399,16 @@ const ownedAlive = (receipt) => ownedState(receipt) === 'alive';
       'discovery fault:',
       JSON.stringify({ owned, childState, neighbour, neighbourState, parentExit: parent.exitCode }),
     );
-    check(
-      'discovery failure before abort registration releases the exact child and preserves its neighbour',
-      ended &&
-        parent.exitCode === 1 &&
-        err.includes('injected discovery failure') &&
-        dead &&
-        childState === 'dead' &&
-        neighbourState === 'alive',
-      err,
-    );
+    await test('discovery failure before abort registration releases the exact child and preserves its neighbour', () =>
+      assert.ok(
+        ended &&
+          parent.exitCode === 1 &&
+          err.includes('injected discovery failure') &&
+          dead &&
+          childState === 'dead' &&
+          neighbourState === 'alive',
+        err,
+      ));
   } finally {
     parent.kill('SIGKILL');
     foreign.kill();
@@ -439,12 +455,12 @@ for (const [signal, code] of [
   try {
     run.parent.kill(signal);
     const dead = await waitFor(() => run.parent.exitCode !== null, { timeoutMs: 10_000 });
-    check(
-      `${signal} performs awaited cleanup of real owned Node children`,
-      dead && run.parent.exitCode === code && !samePid(run.pid) && existsSync(run.dir) && priorRunIsLive(run.dir),
-      `${run.output()} ${run.errors()}`,
-    );
-    check(`${signal} leaves an unrelated Node process alive`, samePid(foreign.pid));
+    await test(`${signal} performs awaited cleanup of real owned Node children`, () =>
+      assert.ok(
+        dead && run.parent.exitCode === code && !samePid(run.pid) && existsSync(run.dir) && priorRunIsLive(run.dir),
+        `${run.output()} ${run.errors()}`,
+      ));
+    await test(`${signal} leaves an unrelated Node process alive`, () => assert.ok(samePid(foreign.pid)));
   } finally {
     if (ownedAlive(run.receipt)) process.kill(run.pid, 'SIGKILL');
     if (run.parent.exitCode === null) run.parent.kill('SIGKILL');
@@ -466,18 +482,20 @@ for (const [signal, code] of [
       now: Date.now() + MIN_AGE_MS + 1000,
       isLive: priorRunIsLive,
     });
-    check(
-      'SIGKILL parent leaves the recorded orphan stand held by the sweep',
-      samePid(run.pid) && existsSync(run.dir) && swept.length === 0,
-    );
+    await test('SIGKILL parent leaves the recorded orphan stand held by the sweep', () => {
+      assert.ok(samePid(run.pid));
+      assert.ok(existsSync(run.dir));
+      assert.equal(swept.length, 0);
+    });
     const next = freshScenarioIdentity('e2ebus', clock);
-    check(
-      'a new run cannot reuse the interrupted task id or visible title',
-      next.id !== identityA.id && next.title !== identityA.title,
-    );
+    await test('a new run cannot reuse the interrupted task id or visible title', () => {
+      assert.notEqual(next.id, identityA.id);
+      assert.notEqual(next.title, identityA.title);
+    });
     if (ownedAlive(run.receipt)) process.kill(run.pid, 'SIGKILL');
     await waitFor(() => !samePid(run.pid), { timeoutMs: 10_000 });
-    check('an unverified old lifecycle remains held even after orphan death', priorRunIsLive(run.dir));
+    await test('an unverified old lifecycle remains held even after orphan death', () =>
+      assert.ok(priorRunIsLive(run.dir)));
     const record = JSON.parse(readFileSync(path.join(run.dir, LIVE_RECORD), 'utf8'));
     record.deathVerified = true;
     record.ancestryIncomplete = false;
@@ -488,18 +506,18 @@ for (const [signal, code] of [
       now: Date.now() + MIN_AGE_MS + 1000,
       isLive: priorRunIsLive,
     });
-    check(
-      'a confirmed dead old lifecycle is eligible for the shared sweep',
-      removed.length === 1 && !existsSync(run.dir),
-      JSON.stringify({
-        record,
-        removed,
-        held: priorRunIsLive(run.dir),
-        processes: processTable().filter(
-          (p) => record.processes.some((own) => own.pid === p.pid) || record.groups.includes(p.group),
-        ),
-      }),
-    );
+    await test('a confirmed dead old lifecycle is eligible for the shared sweep', () =>
+      assert.ok(
+        removed.length === 1 && !existsSync(run.dir),
+        JSON.stringify({
+          record,
+          removed,
+          held: priorRunIsLive(run.dir),
+          processes: processTable().filter(
+            (p) => record.processes.some((own) => own.pid === p.pid) || record.groups.includes(p.group),
+          ),
+        }),
+      ));
   } finally {
     if (ownedAlive(run.receipt)) process.kill(run.pid, 'SIGKILL');
     if (run.parent.exitCode === null && run.parent.signalCode === null) run.parent.kill('SIGKILL');
@@ -534,30 +552,21 @@ process.stdout.write('ready\\n');
     const run = liveRun({ sandbox: dir, readSessions: () => [], stopSession: async () => {}, timeoutMs: 0 });
     run.child(parent);
     parent.stdin.end('spawn');
-    const spawned = await waitFor(
-      () => {
-        try {
-          return JSON.parse(output.split('\n')[1]);
-        } catch {
-          return null;
-        }
-      },
-      { timeoutMs: 10_000 },
-    );
+    const spawned = await descendantIdentity(() => output);
     if (!spawned?.pid) throw new Error('detached grandchild identity missing');
     grandchild = processTable().find((p) => p.pid === spawned.pid);
     await waitFor(() => parent.exitCode !== null, { timeoutMs: 10_000 });
     const result = await run.cleanup();
-    check(
-      'lost parent ancestry preserves a real detached grandchild stand',
-      !!grandchild &&
-        samePid(grandchild.pid) &&
-        !result.safe &&
-        existsSync(dir) &&
-        result.failures.some((reason) => reason.includes('ancestry')),
-      JSON.stringify(result),
-    );
-    check('lost ancestry remains held by the previous-run sweep', priorRunIsLive(dir));
+    await test('lost parent ancestry preserves a real detached grandchild stand', () =>
+      assert.ok(
+        !!grandchild &&
+          samePid(grandchild.pid) &&
+          !result.safe &&
+          existsSync(dir) &&
+          result.failures.some((reason) => reason.includes('ancestry')),
+        JSON.stringify(result),
+      ));
+    await test('lost ancestry remains held by the previous-run sweep', () => assert.ok(priorRunIsLive(dir)));
   } finally {
     parent.kill('SIGKILL');
     if (grandchild && processTable().some((p) => p.pid === grandchild.pid && p.birth === grandchild.birth)) {
@@ -616,16 +625,7 @@ process.stdout.write('ready\\n');
       run.captureSessions();
     } else run.child(parent, { detached: true });
     const result = await run.cleanup();
-    const spawned = await waitFor(
-      () => {
-        try {
-          return JSON.parse(output.split('\n')[1]);
-        } catch {
-          return null;
-        }
-      },
-      { timeoutMs: 10_000 },
-    );
+    const spawned = await descendantIdentity(() => output);
     if (!spawned?.pid) throw new Error('stop descendant identity missing');
     descendant = processTable().find((p) => p.pid === spawned.pid);
     const standPresent = existsSync(dir);
@@ -657,8 +657,9 @@ process.stdout.write('ready\\n');
       };
       failure = JSON.stringify(details);
     }
-    check(`${mode} cannot grant deletion when a real detached descendant makes ancestry incomplete`, retained, failure);
-    check(`${mode} uncertainty remains held by the previous-run sweep`, priorRunIsLive(dir));
+    await test(`${mode} cannot grant deletion when a real detached descendant makes ancestry incomplete`, () =>
+      assert.ok(retained, failure));
+    await test(`${mode} uncertainty remains held by the previous-run sweep`, () => assert.ok(priorRunIsLive(dir)));
   } finally {
     if (!descendant) {
       try {
@@ -693,48 +694,51 @@ process.stdout.write('ready\\n');
     },
   });
   const result = await run.cleanup().catch((error) => ({ rejected: error.message }));
-  check(
-    'a filesystem refusal returns an unconfirmed cleanup result and preserves the stand',
-    result.safe === false &&
-      result.sandboxRemoved === false &&
-      result.failures.includes('socket removal refused') &&
-      existsSync(dir),
-    JSON.stringify(result),
-  );
+  await test('a filesystem refusal returns an unconfirmed cleanup result and preserves the stand', () =>
+    assert.ok(
+      result.safe === false &&
+        result.sandboxRemoved === false &&
+        result.failures.includes('socket removal refused') &&
+        existsSync(dir),
+      JSON.stringify(result),
+    ));
 }
 
 {
   const dir = stand('empty-run');
   const run = liveRun({ sandbox: dir, readSessions: () => [], stopSession: async () => {}, readProcesses: () => [] });
   const result = await run.cleanup();
-  check('an empty run with complete observations can remove its stand', result.safe && !existsSync(dir));
+  await test('an empty run with complete observations can remove its stand', () => {
+    assert.ok(result.safe);
+    assert.ok(!existsSync(dir));
+  });
 }
 
-const e2e = readFileSync(path.join(sourceRoot, 'scripts/live-e2e.mjs'), 'utf8');
-check(
-  'live-e2e wires awaited abort cleanup and guarded prior-run sweeping',
-  /onAbort\(async/.test(e2e) &&
-    /await cleanup\(\)/.test(e2e) &&
-    /isLive: priorRunIsLive/.test(e2e) &&
-    !/makeSandbox\(/.test(e2e) &&
-    !/import.*makeSockDir/.test(e2e),
-);
+test('live-e2e wires awaited abort cleanup and guarded prior-run sweeping', () => {
+  const e2e = readFileSync(path.join(sourceRoot, 'scripts/live-e2e.mjs'), 'utf8');
+  assert.ok(/onAbort\(async/.test(e2e));
+  assert.ok(/await cleanup\(\)/.test(e2e));
+  assert.ok(/isLive: priorRunIsLive/.test(e2e));
+  assert.ok(!/makeSandbox\(/.test(e2e));
+  assert.ok(!/import.*makeSockDir/.test(e2e));
+});
 for (const name of ['cursor', 'codex', 'mixed']) {
   const src = readFileSync(path.join(sourceRoot, `scripts/live-${name}.mjs`), 'utf8');
-  check(
-    `live-${name} consumes the fresh task identity and visible title`,
-    src.includes(`freshScenarioIdentity('live${name}')`) && /createTask\(home, \{ \.\.\.identity/.test(src),
-  );
+  await test(`live-${name} consumes the fresh task identity and visible title`, () => {
+    assert.ok(src.includes(`freshScenarioIdentity('live${name}')`));
+    assert.ok(/createTask\(home, \{ \.\.\.identity/.test(src));
+  });
   for (const match of src.matchAll(/from ['"]([^'"]+)['"]/g)) {
     const target = match[1];
-    check(
-      `live-${name} standalone import ${target}`,
-      target.startsWith('node:') || (target.startsWith('.') && existsSync(path.resolve(sourceRoot, 'scripts', target))),
-    );
+    await test(`live-${name} standalone import ${target}`, () =>
+      assert.ok(
+        target.startsWith('node:') ||
+          (target.startsWith('.') && existsSync(path.resolve(sourceRoot, 'scripts', target))),
+      ));
   }
 }
 const cursor = readFileSync(path.join(sourceRoot, 'scripts/live-cursor.mjs'), 'utf8');
-check(
-  'live Cursor reads state through the host state-home route',
-  /const STATE_HOME = cursorStateHome\(\)/.test(cursor) && /path\.join\(STATE_HOME, 'sessions'\)/.test(cursor),
-);
+await test('live Cursor reads state through the host state-home route', () => {
+  assert.ok(/const STATE_HOME = cursorStateHome\(\)/.test(cursor));
+  assert.ok(/path\.join\(STATE_HOME, 'sessions'\)/.test(cursor));
+});

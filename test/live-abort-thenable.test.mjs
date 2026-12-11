@@ -1,4 +1,6 @@
-import { check } from './check.mjs';
+import './home.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
 import { onAbort, exitCodeOf } from '../scripts/live-abort.mjs';
 import { readFileSync } from 'node:fs';
 
@@ -23,106 +25,82 @@ function fixture(cleanup, waitMs = 100) {
   return { exits, diagnostics, escaped };
 }
 
-for (const kind of ['getter', 'invocation']) {
-  const value =
-    kind === 'getter'
-      ? {
-          get then() {
-            throw new Error('then getter fault');
-          },
-        }
-      : {
-          then() {
-            throw new Error('then invocation fault');
-          },
-        };
-  const run = fixture(() => value);
-  await settle();
-  check(
-    `thenable: a throwing ${kind} is diagnosed once and keeps the first signal code`,
-    run.escaped === null &&
-      run.exits.join(',') === String(exitCodeOf('SIGTERM')) &&
-      run.diagnostics.length === 1 &&
-      run.diagnostics[0].includes(`then ${kind} fault`),
-    JSON.stringify(run),
-  );
+function throwing(kind, value) {
+  const fail = () => {
+    throw value;
+  };
+  if (kind === 'cleanup') return fail;
+  if (kind === 'getter')
+    return () => ({
+      get then() {
+        return fail();
+      },
+    });
+  return () => ({ then: fail });
 }
 
-for (const value of [null, 0, false, undefined, '']) {
-  for (const kind of ['cleanup', 'getter', 'invocation']) {
-    const run = fixture(() => {
-      if (kind === 'cleanup') throw value;
-      return kind === 'getter'
-        ? {
-            get then() {
-              throw value;
-            },
-          }
-        : {
-            then() {
-              throw value;
-            },
-          };
+for (const kind of ['cleanup', 'getter', 'invocation']) {
+  const fault = new Error(`then ${kind} fault`);
+  for (const value of [null, 0, false, undefined, '', ...(kind === 'cleanup' ? [] : [fault])]) {
+    const name =
+      value === fault
+        ? `thenable: a throwing ${kind} is diagnosed once and keeps the first signal code`
+        : `thenable: falsy ${String(value) || 'empty string'} thrown by ${kind} is diagnosed once with the first signal code`;
+    test(name, async () => {
+      const run = fixture(throwing(kind, value));
+      await settle();
+      assert.equal(run.escaped, null);
+      assert.deepEqual(run.exits, [exitCodeOf('SIGTERM')]);
+      assert.equal(run.diagnostics.length, 1);
+      if (value === fault) assert.ok(run.diagnostics[0].includes(fault.message), run.diagnostics[0]);
+      else assert.equal(run.diagnostics[0], `✖ cleanup after SIGTERM broke off: ${value}\n`);
     });
-    await settle();
-    check(
-      `thenable: falsy ${String(value) || 'empty string'} thrown by ${kind} is diagnosed once with the first signal code`,
-      run.escaped === null &&
-        run.exits.join(',') === String(exitCodeOf('SIGTERM')) &&
-        run.diagnostics.length === 1 &&
-        run.diagnostics[0] === `✖ cleanup after SIGTERM broke off: ${value}\n`,
-      JSON.stringify(run),
-    );
   }
 }
 
-let release;
-const pending = new Promise((resolve) => {
-  release = resolve;
-});
-const adopted = fixture(() => ({
-  then(resolve, reject) {
-    resolve(pending);
-    reject(new Error('late rejection'));
-  },
-}));
-await settle();
-check(
-  'thenable: resolving to a pending promise holds the exit until the adopted promise ends',
-  adopted.exits.length === 0 && adopted.diagnostics.length === 0,
-  JSON.stringify(adopted),
-);
-release();
-await settle();
-check(
-  'thenable: adopted completion exits once with the original signal despite a second settlement',
-  adopted.exits.join(',') === String(exitCodeOf('SIGTERM')) && adopted.diagnostics.length === 0,
-  JSON.stringify(adopted),
-);
-
-let releaseLate;
-const overdue = fixture(
-  () => ({
-    then(resolve) {
-      releaseLate = resolve;
+test('thenable: resolving to a pending promise holds the exit until the adopted promise ends', async (t) => {
+  const pending = Promise.withResolvers();
+  const run = fixture(() => ({
+    then(resolve, reject) {
+      resolve(pending.promise);
+      reject(new Error('late rejection'));
     },
-  }),
-  20,
-);
-await new Promise((resolve) => setTimeout(resolve, 50));
-releaseLate();
-await settle();
-check(
-  'thenable: timeout and late settlement keep one exit and the original signal code',
-  overdue.exits.join(',') === String(exitCodeOf('SIGTERM')) &&
-    overdue.diagnostics.length === 1 &&
-    overdue.diagnostics[0].includes('did not end in 20 ms'),
-  JSON.stringify(overdue),
-);
+  }));
+  await settle();
+  assert.deepEqual(run.exits, []);
+  assert.deepEqual(run.diagnostics, []);
+  pending.resolve();
+  await t.test(
+    'thenable: adopted completion exits once with the original signal despite a second settlement',
+    async () => {
+      await settle();
+      assert.deepEqual(run.exits, [exitCodeOf('SIGTERM')]);
+      assert.deepEqual(run.diagnostics, []);
+    },
+  );
+});
 
-check(
-  'thenable docs: the guide states adoption, fault handling and the first signal code',
-  readFileSync(new URL('../docs/guides/contributing.md', import.meta.url), 'utf8').includes(
-    'A throwing `then` getter or invocation is diagnosed, and a timeout or repeated settlement preserves the first signal code and one exit.',
-  ),
-);
+test('thenable: timeout and late settlement keep one exit and the original signal code', async () => {
+  let release;
+  const run = fixture(
+    () => ({
+      then(resolve) {
+        release = resolve;
+      },
+    }),
+    20,
+  );
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  release();
+  await settle();
+  assert.deepEqual(run.exits, [exitCodeOf('SIGTERM')]);
+  assert.equal(run.diagnostics.length, 1);
+  assert.match(run.diagnostics[0], /did not end in 20 ms/);
+});
+
+test('thenable docs: the guide states adoption, fault handling and the first signal code', () =>
+  assert.ok(
+    readFileSync(new URL('../docs/guides/contributing.md', import.meta.url), 'utf8').includes(
+      'A throwing `then` getter or invocation is diagnosed, and a timeout or repeated settlement preserves the first signal code and one exit.',
+    ),
+  ));

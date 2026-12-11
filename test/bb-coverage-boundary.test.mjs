@@ -1,9 +1,10 @@
 // The BB worker and its evidence validator must agree on complete probe coverage.
 import './home.mjs';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { check } from './check.mjs';
 import { sourceFile } from './source-files.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -28,14 +29,9 @@ function validatorRequiresCoverage(source) {
   );
 }
 
-const workerSource = readFileSync(sourceFile(path.join(ROOT, 'lib/prompts/bb.js')), 'utf8');
-const workerSkill = read('integrations/bb/skills/promptobus-worker/SKILL.md');
-const validator = read('integrations/bb/review-evidence.ts');
-const worker = requiresCoverageNow(workerSource) && requiresCoverageNow(workerSkill);
-const required = validatorRequiresCoverage(validator);
-
-check(
-  'BB worker text and the evidence validator agree that a complete probe requires coverage',
-  worker === required && worker === true,
-  `worker ${worker}, validator ${required}`,
-);
+test('BB worker text and the evidence validator agree that a complete probe requires coverage', () => {
+  const prompt = readFileSync(sourceFile(path.join(ROOT, 'lib/prompts/bb.js')), 'utf8');
+  assert.ok(requiresCoverageNow(prompt), 'worker prompt');
+  assert.ok(requiresCoverageNow(read('integrations/bb/skills/promptobus-worker/SKILL.md')), 'worker skill');
+  assert.ok(validatorRequiresCoverage(read('integrations/bb/review-evidence.ts')), 'evidence validator');
+});

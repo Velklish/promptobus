@@ -1,3 +1,6 @@
+import './home.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
 // Package packing gates for the public promptobus repo. Does not recurse into npm test.
 import {
   chmodSync,
@@ -13,11 +16,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { installDeclaration, hookImports, specifiersOf, tsFiles } from './package-sources.mjs';
 import { isBuiltin } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { check, skip } from './check.mjs';
 import { makeServiceTestDirectory } from './service-test-directory.mjs';
 import { run } from '../lib/exec.js';
 
@@ -29,9 +32,10 @@ const SB = mkdtempSync(path.join(os.tmpdir(), 'promptobus-package-'));
 process.on('exit', () => rmSync(SB, { recursive: true, force: true }));
 
 const DEPS = path.join(REPO, 'node_modules', 'typescript');
-const depsReady = existsSync(DEPS);
-check('build dependencies are installed', depsReady, `missing ${DEPS} — run npm install at the repo root`);
-if (!depsReady) process.exit(1);
+await test('build dependencies are installed', () => {
+  const depsReady = existsSync(DEPS);
+  assert.ok(depsReady, `missing ${DEPS} — run npm install at the repo root`);
+});
 
 const COPY_ROOT = path.join(SB, 'repo');
 // The fixture is the tree git knows — tracked files and new unignored ones — not the whole checkout:
@@ -40,7 +44,8 @@ const listed = run('git', ['ls-files', '-z', '--cached', '--others', '--exclude-
   cwd: REPO,
   encoding: 'utf8',
 });
-check('the fixture file list comes from git', listed.status === 0, listed.error?.message ?? listed.stderr);
+await test('the fixture file list comes from git', () =>
+  assert.equal(listed.status, 0, listed.error?.message ?? listed.stderr));
 const copied = [...new Set(listed.stdout.split('\0').filter(Boolean))].filter((rel) =>
   existsSync(path.join(REPO, rel)),
 );
@@ -48,15 +53,17 @@ for (const rel of copied) {
   mkdirSync(path.dirname(path.join(COPY_ROOT, rel)), { recursive: true });
   cpSync(path.join(REPO, rel), path.join(COPY_ROOT, rel));
 }
-const inCopy = readdirSync(COPY_ROOT, { recursive: true, withFileTypes: true })
-  .filter((entry) => !entry.isDirectory())
-  .map((entry) => path.relative(COPY_ROOT, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'));
-const strays = inCopy.filter((rel) => !copied.includes(rel));
-check(
-  'the copy holds exactly the files git lists, no ignored or generated one',
-  copied.length > 0 && inCopy.length === copied.length && strays.length === 0,
-  `${inCopy.length} in the copy, ${copied.length} listed; first strays: ${strays.slice(0, 5).join(', ')}`,
-);
+await test('the copy holds exactly the files git lists, no ignored or generated one', () => {
+  const inCopy = readdirSync(COPY_ROOT, { recursive: true, withFileTypes: true })
+    .filter((entry) => !entry.isDirectory())
+    .map((entry) => path.relative(COPY_ROOT, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'));
+  const expectedFiles = new Set(copied);
+  const strays = inCopy.filter((rel) => !expectedFiles.has(rel));
+  assert.ok(
+    copied.length > 0 && inCopy.length === copied.length && strays.length === 0,
+    `${inCopy.length} in the copy, ${copied.length} listed; first strays: ${strays.slice(0, 5).join(', ')}`,
+  );
+});
 symlinkSync(path.join(REPO, 'node_modules'), path.join(COPY_ROOT, 'node_modules'), 'junction');
 const BIN = path.join(REPO, 'node_modules', '.bin');
 const PATH_KEY = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH') ?? 'PATH';
@@ -67,11 +74,8 @@ const env = {
 const npm = (args, cwd) => run('npm', args, { cwd, encoding: 'utf8', env });
 
 const tsconfig = JSON.parse(readFileSync(path.join(REPO, 'tsconfig.json'), 'utf8'));
-check(
-  'package tsconfig does not emit dist on type errors',
-  tsconfig.compilerOptions?.noEmitOnError === true,
-  JSON.stringify(tsconfig.compilerOptions ?? {}),
-);
+await test('package tsconfig does not emit dist on type errors', () =>
+  assert.equal(tsconfig.compilerOptions?.noEmitOnError, true, JSON.stringify(tsconfig.compilerOptions ?? {})));
 
 const tail = (text, lines) =>
   (text || '')
@@ -80,288 +84,6 @@ const tail = (text, lines) =>
     .slice(-lines)
     .join('\n');
 const why = (r) => (r.error ? r.error.message : [tail(r.stderr, 8), tail(r.stdout, 30)].filter(Boolean).join('\n'));
-
-/**
- * Module specifiers of one TypeScript source, read as TOKENS rather than as text.
- *
- * A pattern cannot do this job. `src/mcp/render.ts` holds
- * `export const MESSAGE_FROM = ' from ';` — a message fragment, not an import — and a
- * scan for `from` next to a quote takes it for a specifier. That supposed specifier
- * ends at a `;` rather than a quote, so the rest of the file is read from inside a
- * string that never closes: whatever the gate guarantees, it guarantees only for the
- * part before the first sentence containing the word "from". Nothing raises. The
- * answer is confident and about a file the scanner never finished.
- *
- * Regular expressions carry the same trap: `src/hooks.ts` has `/'/g` and `/"/g`, one
- * quote each, and a scanner that cannot tell a regex literal from division opens a
- * string on that quote and loses the file from there.
- *
- * So the file is read once by a tokenizer that knows comments, strings, template
- * literals with interpolation, and regex literals; then a reader consumes the exact
- * shape of an import or re-export clause and gives up the moment the shape does not
- * hold. The word `from` inside a string is never a token, and a declaration that runs
- * away is never accepted.
- *
- * What it deliberately does not resolve: a specifier written as a template literal
- * (`import(`./${name}.js`)`). Its value is not knowable without running the code, and
- * a guess would be a worse answer than none.
- *
- * The traps live as files in `test/fixtures/import-scan/`, and the two checks below
- * point the scanner at them: a scanner is only as good as the file that breaks it.
- */
-const WORD = /[A-Za-z0-9_$]/;
-// After these words a `/` opens a regular expression. After a value — an identifier, a
-// number, a string, a closing bracket — it is division.
-const REGEX_AFTER = new Set([
-  'return',
-  'typeof',
-  'instanceof',
-  'in',
-  'of',
-  'new',
-  'delete',
-  'void',
-  'throw',
-  'case',
-  'do',
-  'else',
-  'yield',
-  'await',
-]);
-const VALUE_END = new Set([')', ']', '}']);
-
-function regexAllowed(prev) {
-  if (!prev) return true;
-  if (prev.kind === 'word') return REGEX_AFTER.has(prev.value);
-  if (prev.kind === 'string' || prev.kind === 'template' || prev.kind === 'regex') return false;
-  return !VALUE_END.has(prev.value);
-}
-
-// A quoted string from its opening quote. A line break ends it: an unterminated quote
-// is a typo in the source, and swallowing the rest of the file over one is the very
-// failure this scanner replaces.
-function readQuoted(text, start) {
-  const quote = text[start];
-  let i = start + 1;
-  let value = '';
-  while (i < text.length) {
-    const c = text[i];
-    if (c === '\\') {
-      value += text.slice(i, i + 2);
-      i += 2;
-      continue;
-    }
-    if (c === quote) return { at: i + 1, value };
-    if (c === '\n') return { at: i, value };
-    value += c;
-    i += 1;
-  }
-  return { at: i, value };
-}
-
-// A regular expression literal from its opening slash. `[...]` is tracked because a
-// `/` inside a character class does not close the literal — `src/hooks.ts` has one.
-function skipRegex(text, start) {
-  let i = start + 1;
-  let inClass = false;
-  while (i < text.length) {
-    const c = text[i];
-    if (c === '\\') {
-      i += 2;
-      continue;
-    }
-    if (c === '\n') return i;
-    if (c === '[') inClass = true;
-    else if (c === ']') inClass = false;
-    else if (c === '/' && !inClass) {
-      i += 1;
-      while (i < text.length && /[a-z]/.test(text[i])) i += 1;
-      return i;
-    }
-    i += 1;
-  }
-  return i;
-}
-
-function tokenize(text) {
-  const tokens = [];
-  let prev = null;
-  const push = (kind, value) => {
-    prev = { kind, value };
-    tokens.push(prev);
-  };
-  // Brace depth, and the depths at which an open template interpolation resumes its
-  // template: `${` is an opening brace whose match goes back into the string, not into
-  // code, and without the pair a `}` inside a template would unbalance the count.
-  let depth = 0;
-  const templates = [];
-  let i = 0;
-
-  // Template body from `start`: it ends either at the closing backtick or at an
-  // interpolation, and the caller continues in code from there.
-  const template = (start) => {
-    let j = start;
-    while (j < text.length) {
-      const c = text[j];
-      if (c === '\\') {
-        j += 2;
-        continue;
-      }
-      if (c === '`') return { at: j + 1, interp: false };
-      if (c === '$' && text[j + 1] === '{') return { at: j + 2, interp: true };
-      j += 1;
-    }
-    return { at: j, interp: false };
-  };
-  const enterTemplate = (start) => {
-    const body = template(start);
-    i = body.at;
-    if (body.interp) {
-      templates.push(depth);
-      depth += 1;
-    }
-  };
-
-  while (i < text.length) {
-    const c = text[i];
-    if (c === '/' && text[i + 1] === '/') {
-      while (i < text.length && text[i] !== '\n') i += 1;
-      continue;
-    }
-    if (c === '/' && text[i + 1] === '*') {
-      const end = text.indexOf('*/', i + 2);
-      i = end < 0 ? text.length : end + 2;
-      continue;
-    }
-    if (c === '/' && regexAllowed(prev)) {
-      i = skipRegex(text, i);
-      push('regex', '');
-      continue;
-    }
-    if (c === "'" || c === '"') {
-      const read = readQuoted(text, i);
-      push('string', read.value);
-      i = read.at;
-      continue;
-    }
-    // A template is a token with no value: it is never a static specifier, and giving
-    // it an empty string value would make it read as an unnamed external package.
-    if (c === '`') {
-      push('template', '');
-      enterTemplate(i + 1);
-      continue;
-    }
-    if (WORD.test(c)) {
-      let j = i;
-      while (j < text.length && WORD.test(text[j])) j += 1;
-      push('word', text.slice(i, j));
-      i = j;
-      continue;
-    }
-    if (c === '{') {
-      depth += 1;
-      push('punct', c);
-      i += 1;
-      continue;
-    }
-    if (c === '}') {
-      if (templates.length && depth - 1 === templates[templates.length - 1]) {
-        templates.pop();
-        depth -= 1;
-        enterTemplate(i + 1);
-        continue;
-      }
-      depth -= 1;
-      push('punct', c);
-      i += 1;
-      continue;
-    }
-    if (/\s/.test(c)) {
-      i += 1;
-      continue;
-    }
-    push('punct', c);
-    i += 1;
-  }
-  return tokens;
-}
-
-function matchBrace(tokens, open) {
-  let depth = 0;
-  for (let i = open; i < tokens.length; i += 1) {
-    const value = tokens[i].kind === 'punct' ? tokens[i].value : null;
-    if (value === '{') depth += 1;
-    else if (value === '}') {
-      depth -= 1;
-      if (depth === 0) return i;
-    }
-  }
-  return -1;
-}
-
-/**
- * The specifier of the declaration starting at token `i`, or `null` when the tokens
- * there are not an import or a re-export.
- *
- * The reader consumes the exact clause shape — an optional `type`, then `*` with an
- * optional alias, a braced list, or a bare name, in the combinations the grammar
- * allows — and returns `null` the moment the shape does not hold. That is what keeps
- * `export const MESSAGE_FROM = ' from ';` from ever reaching a `from`: the reader
- * stops at `MESSAGE_FROM` instead of scanning ahead for the word.
- */
-function declarationSpecifier(tokens, i) {
-  const head = tokens[i].value;
-  if (head === 'require' || head === 'import') {
-    if (tokens[i + 1]?.value === '(' && tokens[i + 2]?.kind === 'string') return tokens[i + 2].value;
-  }
-  if (head !== 'import' && head !== 'export') return null;
-  let j = i + 1;
-  if (tokens[j]?.kind === 'string') return tokens[j].value;
-  if (tokens[j]?.value === 'type') j += 1;
-  let clause = false;
-  for (;;) {
-    const t = tokens[j];
-    if (!t) return null;
-    if (t.kind === 'punct' && t.value === '*') {
-      j += 1;
-      if (tokens[j]?.value === 'as') j += 2;
-    } else if (t.kind === 'punct' && t.value === '{') {
-      const end = matchBrace(tokens, j);
-      if (end < 0) return null;
-      j = end + 1;
-    } else if (t.kind === 'word' && t.value !== 'from') {
-      j += 1;
-    } else break;
-    clause = true;
-    if (tokens[j]?.value === ',') {
-      j += 1;
-      continue;
-    }
-    break;
-  }
-  if (!clause || tokens[j]?.value !== 'from') return null;
-  return tokens[j + 1]?.kind === 'string' ? tokens[j + 1].value : null;
-}
-
-function specifiersOf(text) {
-  const tokens = tokenize(text);
-  const found = [];
-  for (let i = 0; i < tokens.length; i += 1) {
-    if (tokens[i].kind !== 'word') continue;
-    const spec = declarationSpecifier(tokens, i);
-    if (spec) found.push(spec);
-  }
-  return found;
-}
-
-function tsFiles(dir, out = []) {
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
-    const abs = path.join(dir, e.name);
-    if (e.isDirectory()) tsFiles(abs, out);
-    else if (e.name.endsWith('.ts')) out.push(abs);
-  }
-  return out;
-}
 
 function forbidden(spec, fileAbs) {
   if (isBuiltin(spec)) return null;
@@ -372,166 +94,152 @@ function forbidden(spec, fileAbs) {
   return 'path outside package code';
 }
 
-// The scanner's own gate, on files rather than on inline strings: the trap is a file
-// SHAPE — a constant, then declarations after it — and a file is what the scanner is
-// pointed at everywhere else.
 const TRAPS = path.join(here, 'fixtures', 'import-scan');
-const TRAP_SPECS = [
-  'node:fs',
-  'node:path',
-  'node:os',
-  './neighbour.js',
-  './lazy.js',
-  'node:url',
-  'node:assert',
-  'node:events',
-  'node:tty',
-  'node:querystring',
-  'node:url',
-  'node:url',
-];
-const trapSeen = specifiersOf(readFileSync(path.join(TRAPS, 'trap.ts'), 'utf8'));
-check(
-  'import scan reads every declaration past strings, regexes and comments that look like imports',
-  trapSeen.length === TRAP_SPECS.length && trapSeen.every((s, k) => s === TRAP_SPECS[k]),
-  `saw: ${trapSeen.join(', ')} · wanted: ${TRAP_SPECS.join(', ')}`,
-);
+await test('import scan reads every declaration past strings, regexes and comments that look like imports', () => {
+  const TRAP_SPECS = [
+    'node:fs',
+    'node:path',
+    'node:os',
+    './neighbour.js',
+    './lazy.js',
+    'node:url',
+    'node:assert',
+    'node:events',
+    'node:tty',
+    'node:querystring',
+    'node:url',
+    'node:url',
+  ];
+  const trapSeen = specifiersOf(readFileSync(path.join(TRAPS, 'trap.ts'), 'utf8'));
+  assert.deepEqual(trapSeen, TRAP_SPECS);
+});
+
+for (const statement of [
+  "import 'external'",
+  "import type { T } from 'external'",
+  "export * from 'external'",
+  "export type { T } from 'external'",
+  "type Lazy = typeof import('external')",
+  "const lazy = () => import('external')",
+  "import legacy = require('external')",
+  "const value = require('external')",
+  "export { value } from 'external'",
+  'const lazy = () => import(`external`)',
+  "module.require('external')",
+]) {
+  test(`package boundary detects ${statement}`, () => {
+    const source = `/* import 'ignored' */ const sample = "export * from 'ignored'"; ${statement};`;
+    const found = specifiersOf(source);
+    assert.deepEqual(found, ['external']);
+    assert.equal(forbidden(found[0], path.join(SRC, 'stand-in.ts')), 'external package');
+  });
+}
 
 // The half that matters for the gate: seeing the file is worth nothing if the verdict
 // about it is still green. `forbidden` is asked about a path INSIDE src — the fixture
 // stands in for a package source, and its own directory would change the answer.
-const afterTrap = specifiersOf(readFileSync(path.join(TRAPS, 'external-after-trap.ts'), 'utf8'));
-const caught = afterTrap.filter((spec) => forbidden(spec, path.join(SRC, 'stand-in.ts')));
-check(
-  'an external import placed after such a string is reported, not passed over',
-  caught.length === 1 && caught[0] === 'zod',
-  `saw: ${afterTrap.join(', ')} · reported: ${caught.join(', ')}`,
-);
-check(
-  'the runtime import scan rejects external packages and paths outside package code',
-  forbidden('zod', path.join(REPO, 'lib', 'stand-in.ts')) === 'external package' &&
-    forbidden('../test/check.mjs', path.join(REPO, 'lib', 'stand-in.ts')) === 'path outside package code' &&
-    forbidden('../dist/index.js', path.join(REPO, 'lib', 'stand-in.ts')) === null,
-  'runtime sources may import their own lib/bin/dist files and Node built-ins',
-);
+await test('an external import placed after such a string is reported, not passed over', () => {
+  const afterTrap = specifiersOf(readFileSync(path.join(TRAPS, 'external-after-trap.ts'), 'utf8'));
+  const caught = afterTrap.filter((spec) => forbidden(spec, path.join(SRC, 'stand-in.ts')));
+  assert.ok(
+    caught.length === 1 && caught[0] === 'zod',
+    `saw: ${afterTrap.join(', ')} · reported: ${caught.join(', ')}`,
+  );
+});
+await test('the runtime import scan rejects external packages and paths outside package code', () =>
+  assert.ok(
+    forbidden('zod', path.join(REPO, 'lib', 'stand-in.ts')) === 'external package' &&
+      forbidden('../test/check.mjs', path.join(REPO, 'lib', 'stand-in.ts')) === 'path outside package code' &&
+      forbidden('../dist/index.js', path.join(REPO, 'lib', 'stand-in.ts')) === null,
+    'runtime sources may import their own lib/bin/dist files and Node built-ins',
+  ));
 
-const breaches = [];
-for (const file of ['src', 'lib', 'bin'].flatMap((dir) => tsFiles(path.join(REPO, dir)))) {
-  for (const spec of specifiersOf(readFileSync(file, 'utf8'))) {
-    const reason = forbidden(spec, file);
-    if (reason) breaches.push(`${path.relative(REPO, file)}: ${spec} — ${reason}`);
+await test('package sources import only Node built-ins and their own files', () => {
+  const breaches = [];
+  for (const dir of ['src', 'lib', 'bin']) {
+    for (const file of tsFiles(path.join(REPO, dir))) {
+      for (const spec of specifiersOf(readFileSync(file, 'utf8'), file)) {
+        const reason = forbidden(spec, file);
+        if (reason) breaches.push(`${path.relative(REPO, file)}: ${spec} — ${reason}`);
+      }
+    }
   }
-}
-check('package sources import only Node built-ins and their own files', breaches.length === 0, breaches.join('; '));
+  assert.deepEqual(breaches, []);
+});
 
 const untypedRuntime = ['lib', 'bin'].flatMap((dir) =>
   readdirSync(path.join(COPY_ROOT, dir), { recursive: true })
     .filter((name) => /\.[cm]?js$/i.test(String(name)))
     .map((name) => `${dir}/${String(name).split(path.sep).join('/')}`),
 );
-check('maintained runtime implementations are TypeScript', untypedRuntime.length === 0, untypedRuntime.join(', '));
+await test('maintained runtime implementations are TypeScript', () =>
+  assert.equal(untypedRuntime.length, 0, untypedRuntime.join(', ')));
 
 const built = npm(['run', 'build'], COPY_ROOT);
-check('copy of the repo builds', built.status === 0, why(built));
+await test('copy of the repo builds', () => assert.equal(built.status, 0, why(built)));
 if (process.platform === 'win32')
-  skip('fresh build emits an executable CLI', 'POSIX executable mode is unavailable on Windows');
+  test('fresh build emits an executable CLI', (t) => {
+    const reason = 'POSIX executable mode is unavailable on Windows';
+    console.log(`↷ SKIP ${t.name} — ${reason}`);
+    t.skip(reason);
+  });
 else {
   const cli = path.join(COPY_ROOT, 'bin', 'promptobus.js');
-  check(
-    'fresh build emits an executable CLI',
-    built.status === 0 && existsSync(cli) && (statSync(cli).mode & 0o100) !== 0,
-    cli,
-  );
+  await test('fresh build emits an executable CLI', () =>
+    assert.ok(built.status === 0 && existsSync(cli) && (statSync(cli).mode & 0o100) !== 0, cli));
 }
 
-let serverContract = { adapter: null, hook: null, error: '' };
-if (built.status === 0) {
-  try {
-    const adapter = await import(pathToFileURL(path.join(COPY_ROOT, 'lib', 'contract.js')).href);
-    const hooks = await import(pathToFileURL(path.join(COPY_ROOT, 'dist', 'hooks.js')).href);
-    serverContract = {
-      adapter: adapter.PROMPTOBUS_SERVER,
-      hook: hooks.BUS_SERVER,
-      error: '',
-    };
-  } catch (e) {
-    serverContract.error = e.message;
-  }
-}
-check(
-  'PB-119 server contract: the shipped server name is promptobus on both doors',
-  serverContract.adapter === serverContract.hook && serverContract.adapter === 'promptobus',
-  JSON.stringify(serverContract),
-);
+const copyLib = (rel) => import(pathToFileURL(path.join(COPY_ROOT, 'lib', rel)).href);
+const hooks = await import(pathToFileURL(path.join(COPY_ROOT, 'dist', 'hooks.js')).href);
+const copyInstall = await copyLib('install.js');
+const copyContract = await copyLib('contract.js');
+await test('PB-119 server contract: the shipped server name is promptobus on both doors', () => {
+  assert.equal(copyContract.PROMPTOBUS_SERVER, 'promptobus');
+  assert.equal(hooks.BUS_SERVER, copyContract.PROMPTOBUS_SERVER);
+});
 
-let hookContract = {
-  compiled: [],
-  generated: [],
-  imported: [],
-  literals: [],
-  busEvent: null,
-  wroteBus: null,
-  error: '',
-};
-if (built.status === 0) {
-  try {
-    const hooks = await import(pathToFileURL(path.join(COPY_ROOT, 'dist', 'hooks.js')).href);
-    const installer = await import(pathToFileURL(path.join(COPY_ROOT, 'lib', 'install.js')).href);
-    const root = path.join(SB, 'hook-plan');
-    const host = {
-      commandName: 'promptobus',
-      syncHint: () => 'promptobus install',
-      nodePath: () => process.execPath,
-      guardArgv: () => ['/bin/promptobus.js', 'guard'],
-      workspaceRoot: () => root,
-      busHookRel: () => path.join('.promptobus', 'hooks', 'bus.mjs'),
-      installManifestRel: () => path.join('.promptobus', 'manifest.json'),
-    };
-    const plan = installer.planHookInstall(host, root, ['claude']);
-    const settingsWrite = plan.writes.find((write) => write.rel === path.join('.claude', 'settings.json'));
-    const generated = settingsWrite ? (JSON.parse(settingsWrite.text).hooks ?? {}) : {};
-    const compiled = [hooks.GUARD_HOOK_EVENT, hooks.GUARD_START_EVENT];
-    const source = readFileSync(path.join(COPY_ROOT, 'lib', 'install.js'), 'utf8');
-    const importBlock = source.match(/import \{([\s\S]*?)\} from '\.\.\/dist\/hooks\.js';/)?.[1] ?? '';
-    const imported = ['BUS_HOOK_EVENT', 'GUARD_HOOK_EVENT', 'GUARD_START_EVENT'].filter((name) =>
-      new RegExp(`\\b${name}\\b`).test(importBlock),
-    );
-    const literals = [...source.matchAll(/(['"])(PostToolUse|Stop|SessionStart)\1/g)].map((match) => match[0]);
-    hookContract = {
-      compiled,
-      generated: Object.keys(generated),
-      imported,
-      literals,
-      // PB-173: the feed hook is not written any more, and this name is what
-      // `install` still finds an older one by. Losing it loses the removal.
-      busEvent: hooks.BUS_HOOK_EVENT,
-      wroteBus: Object.hasOwn(generated, hooks.BUS_HOOK_EVENT),
-      error: '',
-    };
-  } catch (e) {
-    hookContract.error = e.message;
-  }
+function installedHooks() {
+  const root = path.join(SB, 'hook-plan');
+  const host = {
+    commandName: 'promptobus',
+    syncHint: () => 'promptobus install',
+    nodePath: () => process.execPath,
+    guardArgv: () => ['/bin/promptobus.js', 'guard'],
+    workspaceRoot: () => root,
+    busHookRel: () => path.join('.promptobus', 'hooks', 'bus.mjs'),
+    installManifestRel: () => path.join('.promptobus', 'manifest.json'),
+  };
+  const plan = copyInstall.planHookInstall(host, root, ['claude']);
+  const settings = plan.writes.find((write) => write.rel === path.join('.claude', 'settings.json'));
+  assert.ok(settings, 'missing Claude settings in install plan');
+  return JSON.parse(settings.text).hooks;
 }
-const hookNames = ['BUS_HOOK_EVENT', 'GUARD_HOOK_EVENT', 'GUARD_START_EVENT'];
-check(
-  'PB-119.1 installed hook events follow the compiled hook declarations',
-  hookContract.error === '' &&
-    hookContract.imported.length === hookNames.length &&
-    hookContract.generated.length === hookContract.compiled.length &&
-    hookContract.generated.every((event, index) => event === hookContract.compiled[index]) &&
-    hookContract.literals.length === 0,
-  JSON.stringify(hookContract),
-);
-// PB-173: the third imported name is not written and must not be. It is the needle
-// `install` removes an older feed hook by, so a pass that deletes it as unused takes
-// the removal with it — and nothing else in the suite would notice.
-check(
-  'PB-173 the bus event name is still declared and imported, and nothing writes it',
-  hookContract.busEvent === 'PostToolUse' &&
-    hookContract.imported.includes('BUS_HOOK_EVENT') &&
-    hookContract.wroteBus === false,
-  JSON.stringify(hookContract),
-);
+
+const installerSource = readFileSync(path.join(COPY_ROOT, 'lib', 'install.js'), 'utf8');
+const events = ['BUS_HOOK_EVENT', 'GUARD_HOOK_EVENT', 'GUARD_START_EVENT'];
+const declarations = ['claude', 'codex'].map((harness) => {
+  const source = readFileSync(path.join(COPY_ROOT, 'lib', `driver-${harness}.js`), 'utf8');
+  return { harness, names: hookImports(source), declaration: installDeclaration(source, harness) };
+});
+
+await test('PB-119.1 installed hook events follow the compiled hook declarations', () => {
+  assert.deepEqual(Object.keys(installedHooks()), [hooks.GUARD_HOOK_EVENT, hooks.GUARD_START_EVENT]);
+  assert.doesNotMatch(installerSource, /(['"`])(PostToolUse|Stop|SessionStart)\1/);
+  for (const { harness, names, declaration } of declarations) {
+    for (const event of events) assert.ok(names.includes(event), `${harness}: missing import ${event}`);
+    assert.deepEqual(declaration.guardEvents, ['GUARD_HOOK_EVENT', 'GUARD_START_EVENT'], harness);
+    assert.doesNotMatch(declaration.text, /(['"`])(PostToolUse|Stop|SessionStart)\1/, harness);
+  }
+});
+
+await test('PB-173 the bus event name is still declared and imported, and nothing writes it', () => {
+  assert.equal(hooks.BUS_HOOK_EVENT, 'PostToolUse');
+  for (const { harness, names, declaration } of declarations) {
+    assert.ok(names.includes('BUS_HOOK_EVENT'), harness);
+    assert.equal(declaration.busEvent, 'BUS_HOOK_EVENT', harness);
+  }
+  assert.equal(Object.hasOwn(installedHooks(), hooks.BUS_HOOK_EVENT), false);
+});
 
 const packDir = path.join(SB, 'pack');
 mkdirSync(packDir);
@@ -547,41 +255,39 @@ function packList() {
 }
 
 const packed = packList();
-check('npm pack created the artifact and its file inventory', packed.ok, packed.detail);
+await test('npm pack created the artifact and its file inventory', () => assert.ok(packed.ok, packed.detail));
 const files = packed.files;
 
-check('tarball contains package.json', files.includes('package.json'), files.join(', '));
-check(
-  'tarball contains built dist with declarations',
-  files.includes('dist/index.js') &&
-    files.includes('dist/index.d.ts') &&
-    files.includes('dist/driver.js') &&
-    files.includes('dist/host-index.js') &&
-    files.includes('dist/hooks.js') &&
-    files.includes('dist/contract.js') &&
-    files.includes('dist/telemetry.js') &&
-    files.includes('dist/telemetry.d.ts'),
-  files.filter((f) => f.startsWith('dist/')).join(', '),
-);
+await test('tarball contains package.json', () => assert.ok(files.includes('package.json'), files.join(', ')));
+await test('tarball contains built dist with declarations', () =>
+  assert.ok(
+    files.includes('dist/index.js') &&
+      files.includes('dist/index.d.ts') &&
+      files.includes('dist/driver.js') &&
+      files.includes('dist/host-index.js') &&
+      files.includes('dist/hooks.js') &&
+      files.includes('dist/contract.js') &&
+      files.includes('dist/telemetry.js') &&
+      files.includes('dist/telemetry.d.ts'),
+    files.filter((f) => f.startsWith('dist/')).join(', '),
+  ));
 // PB-173: the feed hook was the only template, and it is gone. A tarball that ships
 // one again means someone brought the hook back without re-deciding it.
-check(
-  'PB-173 the tarball ships no hook template',
-  packed.ok && files.filter((f) => f.startsWith('templates/')).length === 0,
-  files.filter((f) => f.startsWith('templates/')).join(', ') || '(none)',
-);
-const SCHEMAS_V1 = ['task', 'participant', 'message', 'artifact'].map((model) => `schemas/v1/${model}.schema.json`);
-const missingSchemas = SCHEMAS_V1.filter((f) => !files.includes(f));
-check(
-  'tarball contains all four protocol v1 schemas',
-  packed.ok && missingSchemas.length === 0,
-  `missing: ${missingSchemas.join(', ')}`,
-);
-check(
-  'tarball contains the model catalog',
-  packed.ok && files.includes('models/catalog.json'),
-  files.filter((f) => f.startsWith('models/')).join(', ') || files.join(', '),
-);
+await test('PB-173 the tarball ships no hook template', () =>
+  assert.ok(
+    packed.ok && files.filter((f) => f.startsWith('templates/')).length === 0,
+    files.filter((f) => f.startsWith('templates/')).join(', ') || '(none)',
+  ));
+await test('tarball contains all four protocol v1 schemas', () => {
+  const SCHEMAS_V1 = ['task', 'participant', 'message', 'artifact'].map((model) => `schemas/v1/${model}.schema.json`);
+  const missingSchemas = SCHEMAS_V1.filter((f) => !files.includes(f));
+  assert.ok(packed.ok && missingSchemas.length === 0, `missing: ${missingSchemas.join(', ')}`);
+});
+await test('tarball contains the model catalog', () =>
+  assert.ok(
+    packed.ok && files.includes('models/catalog.json'),
+    files.filter((f) => f.startsWith('models/')).join(', ') || files.join(', '),
+  ));
 
 const pkg = JSON.parse(readFileSync(path.join(REPO, 'package.json'), 'utf8'));
 const publicityAudit = readFileSync(path.join(REPO, 'scripts', 'audit-public.mjs'), 'utf8');
@@ -596,11 +302,12 @@ const {
   trackerLeaks,
 } = await import(pathToFileURL(path.join(REPO, 'scripts', 'audit-public.mjs')).href);
 const homePath = (...parts) => parts.join('');
-check(
-  'publicity audit rejects a bare owner-home fixture',
-  absoluteOwnerHomePath('test/fixtures/owner-home.txt', homePath('/', 'home', '/', 'someone')) === true,
-  'a home path with no child segment must be a finding',
-);
+await test('publicity audit rejects a bare owner-home fixture', () =>
+  assert.equal(
+    absoluteOwnerHomePath('test/fixtures/owner-home.txt', homePath('/', 'home', '/', 'someone')),
+    true,
+    'a home path with no child segment must be a finding',
+  ));
 const syntheticHomeFixtures = [
   [
     'test/model-routing-adapter-claude.test.mjs',
@@ -624,50 +331,50 @@ const syntheticHomeFixtures = [
   ],
   ['test/session-env.test.mjs', homePath('/', 'home', '/', 'parent'), homePath('/', 'home', '/', 'different/foreign')],
 ];
-check(
-  'publicity audit exempts only named synthetic home literals',
-  syntheticHomeFixtures.every(([name, value]) => absoluteOwnerHomePath(name, value) === false),
-  syntheticHomeFixtures.map(([name]) => name).join(', '),
-);
-check(
-  'publicity audit does not exempt a whole synthetic fixture file',
-  syntheticHomeFixtures.every(([name, , other]) => absoluteOwnerHomePath(name, other) === true),
-  syntheticHomeFixtures.map(([name]) => name).join(', '),
-);
+await test('publicity audit exempts only named synthetic home literals', () =>
+  assert.ok(
+    syntheticHomeFixtures.every(([name, value]) => absoluteOwnerHomePath(name, value) === false),
+    syntheticHomeFixtures.map(([name]) => name).join(', '),
+  ));
+await test('publicity audit does not exempt a whole synthetic fixture file', () =>
+  assert.ok(
+    syntheticHomeFixtures.every(([name, , other]) => absoluteOwnerHomePath(name, other) === true),
+    syntheticHomeFixtures.map(([name]) => name).join(', '),
+  ));
 // Detection and stripping read the SAME token boundary: every character the
 // detector accepts, and a delimiter it does not, against each exemption.
-const samePrefixTails = ['~', '%', ':', '\\', '/', '.', '-', 'x'];
-const boundaryEscapes = syntheticHomeFixtures.flatMap(([name, value]) =>
-  samePrefixTails
-    .filter((tail) => absoluteOwnerHomePath(name, `${value}${tail}leak`) !== true)
-    .map((tail) => `${name} + ${JSON.stringify(tail)}`),
-);
-check(
-  'publicity audit reports a longer path built on an exempt prefix, whatever joins them',
-  boundaryEscapes.length === 0,
-  boundaryEscapes.join(', '),
-);
-check(
-  'publicity audit still exempts the literal against a delimiter the detector refuses',
-  syntheticHomeFixtures.every(([name, value]) =>
-    ['"', "'", '<', '>', ' '].every((edge) => absoluteOwnerHomePath(name, `${edge}${value}${edge}`) === false),
-  ),
-  syntheticHomeFixtures.map(([name]) => name).join(', '),
-);
-const extensionlessHome = Buffer.from(homePath('/', 'home', '/', 'extensionless', '/secret'));
-check(
-  'publicity audit recognizes extensionless text by contents',
-  isTextContent(extensionlessHome) && absoluteOwnerHomePath('LICENSE', extensionlessHome.toString('utf8')) === true,
-  'a LICENSE-like UTF-8 surface must be checked without an extension allowlist',
-);
-check(
-  'publicity audit does not mistake a nested home directory for an owner home',
-  absoluteOwnerHomePath(
-    'test/promptobus-driver-cursor.test.mjs',
-    homePath('/', 'tmp', '/', 'home', '/tasks/t/workers/cur.mcp.json'),
-  ) === false,
-  'the /home segment is nested below /tmp',
-);
+await test('publicity audit reports a longer path built on an exempt prefix, whatever joins them', () => {
+  const samePrefixTails = ['~', '%', ':', '\\', '/', '.', '-', 'x'];
+  const boundaryEscapes = syntheticHomeFixtures.flatMap(([name, value]) =>
+    samePrefixTails
+      .filter((tail) => absoluteOwnerHomePath(name, `${value}${tail}leak`) !== true)
+      .map((tail) => `${name} + ${JSON.stringify(tail)}`),
+  );
+  assert.equal(boundaryEscapes.length, 0, boundaryEscapes.join(', '));
+});
+await test('publicity audit still exempts the literal against a delimiter the detector refuses', () =>
+  assert.ok(
+    syntheticHomeFixtures.every(([name, value]) =>
+      ['"', "'", '<', '>', ' '].every((edge) => absoluteOwnerHomePath(name, `${edge}${value}${edge}`) === false),
+    ),
+    syntheticHomeFixtures.map(([name]) => name).join(', '),
+  ));
+await test('publicity audit recognizes extensionless text by contents', () => {
+  const extensionlessHome = Buffer.from(homePath('/', 'home', '/', 'extensionless', '/secret'));
+  assert.ok(
+    isTextContent(extensionlessHome) && absoluteOwnerHomePath('LICENSE', extensionlessHome.toString('utf8')) === true,
+    'a LICENSE-like UTF-8 surface must be checked without an extension allowlist',
+  );
+});
+await test('publicity audit does not mistake a nested home directory for an owner home', () =>
+  assert.equal(
+    absoluteOwnerHomePath(
+      'test/promptobus-driver-cursor.test.mjs',
+      homePath('/', 'tmp', '/', 'home', '/tasks/t/workers/cur.mcp.json'),
+    ),
+    false,
+    'the /home segment is nested below /tmp',
+  ));
 // No fragment is the brand word alone: the publicity audit reads this file for it.
 const brand = ['A', 'TI'].join('');
 const organizationSamples = [
@@ -694,14 +401,12 @@ const organizationSamples = [
   ['test/promptobus-guard.test.mjs', `'${brand.toLowerCase()}_agents_root'`, ['organization brand']],
   ['docs/archive/LOG.md', `the ${brand.toLowerCase()}_workspace_0a1b id`, ['organization brand']],
 ];
-const organizationMisses = organizationSamples
-  .filter(([name, text, labels]) => organizationLeaks(name, text).join() !== labels.join())
-  .map(([name, text]) => `${name}: ${organizationLeaks(name, text).join(', ') || '(none)'}`);
-check(
-  'publicity audit refuses the organization in a fixture, the changelog and a tracker record',
-  organizationMisses.length === 0,
-  organizationMisses.join(' · '),
-);
+await test('publicity audit refuses the organization in a fixture, the changelog and a tracker record', () => {
+  const organizationMisses = organizationSamples
+    .filter(([name, text, labels]) => organizationLeaks(name, text).join() !== labels.join())
+    .map(([name, text]) => `${name}: ${organizationLeaks(name, text).join(', ') || '(none)'}`);
+  assert.equal(organizationMisses.length, 0, organizationMisses.join(' · '));
+});
 const everyDirectory = [
   'bin/x.js',
   'lib/x.js',
@@ -715,162 +420,153 @@ const everyDirectory = [
   'CHANGELOG.md',
   'tarball:package/README.md',
 ];
-const labelSamples = [
-  ['organization brand', `the ${brand} host`],
-  ['organization namespace', `repos/${['loads', '_search'].join('')}/x`],
-  ['organization service', `repos/x/${['cargos', '-api'].join('')}`],
-  ['organization forge group', `${['agent', '-workspace'].join('')}/x`],
-  ['organization tracker ids', `${['LS', '-1'].join('')}: x`],
-  ['organization tools', `${['team', 'ly'].join('')}-mcp`],
-];
-const exemptDirectories = everyDirectory.flatMap((name) =>
-  labelSamples
-    .filter(([label, text]) => !organizationLeaks(name, text).includes(label))
-    .map(([label]) => `${name}: ${label}`),
-);
-check(
-  'publicity audit reads the organization under every directory alike',
-  exemptDirectories.length === 0,
-  exemptDirectories.join(', '),
-);
-const neutralSamples = [
-  "{ ns = 'demo_team', repo = 'orders-api' }",
-  "pkg: ['a', 'ti-agents'].join(''), gitlab: ['gitlab.a', 'ti'].join('')",
-  "'tracker-mcp': { url: 'http://tracker.invalid/mcp' } · payloads-search and uploads_search · TLS-1.3",
-];
-const neutralHits = neutralSamples
-  .map((text) => `${text}: ${organizationLeaks('test/x.mjs', text).join(', ')}`)
-  .filter((line) => !line.endsWith(': '));
-check(
-  'publicity audit passes the fictional workspace and fragment-built detectors',
-  neutralHits.length === 0,
-  neutralHits.join(' · '),
-);
+await test('publicity audit reads the organization under every directory alike', () => {
+  const labelSamples = [
+    ['organization brand', `the ${brand} host`],
+    ['organization namespace', `repos/${['loads', '_search'].join('')}/x`],
+    ['organization service', `repos/x/${['cargos', '-api'].join('')}`],
+    ['organization forge group', `${['agent', '-workspace'].join('')}/x`],
+    ['organization tracker ids', `${['LS', '-1'].join('')}: x`],
+    ['organization tools', `${['team', 'ly'].join('')}-mcp`],
+  ];
+  const exemptDirectories = everyDirectory.flatMap((name) =>
+    labelSamples
+      .filter(([label, text]) => !organizationLeaks(name, text).includes(label))
+      .map(([label]) => `${name}: ${label}`),
+  );
+  assert.equal(exemptDirectories.length, 0, exemptDirectories.join(', '));
+});
+await test('publicity audit passes the fictional workspace and fragment-built detectors', () => {
+  const neutralSamples = [
+    "{ ns = 'demo_team', repo = 'orders-api' }",
+    "pkg: ['a', 'ti-agents'].join(''), gitlab: ['gitlab.a', 'ti'].join('')",
+    "'tracker-mcp': { url: 'http://tracker.invalid/mcp' } · payloads-search and uploads_search · TLS-1.3",
+  ];
+  const neutralHits = neutralSamples
+    .map((text) => `${text}: ${organizationLeaks('test/x.mjs', text).join(', ')}`)
+    .filter((line) => !line.endsWith(': '));
+  assert.equal(neutralHits.length, 0, neutralHits.join(' · '));
+});
 // The tracker boundary reads packed entries: the samples are the README, skill and manifest lines
 // that once shipped, and the shipped code comments and schema descriptions that carried task ids.
 const manifest = (fields) => JSON.stringify({ name: 'promptobus', ...fields }, null, 2);
-const trackerSamples = [
-  [
-    'tarball:package/README.md',
-    'npm run audit\nnpm run lint:backslop\n',
-    ['tracker name in a packed entry: tarball:package/README.md:2'],
-  ],
-  [
-    'tarball:package/README.md',
-    'run `npx --no-install backslop init --hooks claude` after `npm ci`.',
-    ['tracker name in a packed entry: tarball:package/README.md:1'],
-  ],
-  [
-    'tarball:package/README.md',
-    'The gates are listed under `gates` in [backslop.json](https://github.com/Velklish/promptobus/blob/v0.24.0/backslop.json).',
-    ['tracker name in a packed entry: tarball:package/README.md:1'],
-  ],
-  [
-    'tarball:package/README.md',
-    'Commit subjects start with the task number: `PB-N: <what was done>`.',
-    ['tracker task id in a packed entry: tarball:package/README.md:1'],
-  ],
-  [
-    'tarball:package/skills/orchestrate/SKILL.md',
-    '## Not this skill\n\n- Contribution tracker: [docs/guides/contributing.md](https://github.com/Velklish/promptobus/blob/v0.24.0/docs/guides/contributing.md)\n',
-    ['contributor procedure in an installed skill: tarball:package/skills/orchestrate/SKILL.md:3'],
-  ],
-  [
-    'tarball:package/package.json',
-    manifest({ scripts: { 'lint:backslop': 'npx --no-install backslop lint' } }),
-    ['tracker name in a packed entry: tarball:package/package.json scripts.lint:backslop'],
-  ],
-  [
-    'tarball:package/package.json',
-    manifest({ dependencies: { backslop: '1.0.0' } }),
-    ['tracker name in a packed entry: tarball:package/package.json dependencies.backslop'],
-  ],
-  [
-    'tarball:package/lib/install.js',
-    '// an install that finds one deletes it (PB-173).\n',
-    ['tracker task id in a packed entry: tarball:package/lib/install.js:1'],
-  ],
-  [
-    'tarball:package/dist/host.d.ts',
-    '/** the path `install` recognises an older feed hook by (PB-161.4). */\n',
-    ['tracker task id in a packed entry: tarball:package/dist/host.d.ts:1'],
-  ],
-  [
-    'tarball:package/schemas/model-routing/catalog.schema.json',
-    '"evidence": "the shipped catalog is PB-13"',
-    ['tracker task id in a packed entry: tarball:package/schemas/model-routing/catalog.schema.json:1'],
-  ],
-  [
-    'tarball:package/lib/exec.js',
-    '// Resolve trace: the sealed-PATH gate reads\n// it — [contributing.md § Suite isolation](../docs/guides/contributing.md#suite-isolation).\n',
-    ['unshipped contributor procedure in a packed entry: tarball:package/lib/exec.js:2'],
-  ],
-  [
-    'tarball:package/README.md',
-    'Full procedure: [docs/guides/contributing.md](https://github.com/Velklish/promptobus/blob/v0.24.0/docs/guides/contributing.md).',
-    ['unshipped contributor procedure in a packed entry: tarball:package/README.md:1'],
-  ],
-  [
-    'tarball:package/package.json',
-    '{ "name": "promptobus",',
-    ['unreadable manifest in a packed entry: tarball:package/package.json'],
-  ],
-];
-const trackerMisses = trackerSamples
-  .filter(([name, text, expected]) => trackerLeaks(name, text).join() !== expected.join())
-  .map(([name, text]) => `${name}: ${trackerLeaks(name, text).join(', ') || '(none)'}`);
-check(
-  'publicity audit refuses the tracker in a packed README, installed skill, manifest, comment and schema',
-  trackerMisses.length === 0,
-  trackerMisses.join(' · '),
-);
-const trackerNeutral = [
-  ['tarball:package/package.json', manifest({ devDependencies: { backslop: '1.0.0' } })],
-  [
-    'tarball:package/README.md',
-    'Full procedure: [contributing guide](https://github.com/Velklish/promptobus/blob/v0.24.0/docs/guides/contributing.md).',
-  ],
-  ['tarball:package/skills/solo-review/SKILL.md', 'name each finding you filed in your tracker (with its id)'],
-  ['tarball:package/skills/orchestrate/SKILL.md', '- One diff, no workers: [solo-review](../solo-review/SKILL.md)'],
-  ['tarball:package/lib/x.js', "const SUBJECT = 'PB-NOTE'; // PBX-12, APB-3"],
-];
-const trackerHits = trackerNeutral
-  .map(([name, text]) => `${name}: ${trackerLeaks(name, text).join(', ')}`)
-  .filter((line) => !line.endsWith(': '));
-check(
-  'publicity audit passes the manifest remainder, a contributor pointer in the README and a consumer tracker',
-  trackerHits.length === 0,
-  trackerHits.join(' · '),
-);
-check(
-  'the manifest remainder is the one tracker field the source manifest carries',
-  MANIFEST_REMAINDER === 'devDependencies.backslop' &&
-    typeof pkg.devDependencies?.backslop === 'string' &&
-    Object.keys(pkg.scripts ?? {})
-      .concat(Object.values(pkg.scripts ?? {}))
-      .every((s) => !/backslop/i.test(s)),
-  `remainder ${MANIFEST_REMAINDER}; devDependencies ${JSON.stringify(pkg.devDependencies ?? {})}`,
-);
-const packedSurface = publicityAudit.slice(publicityAudit.indexOf('// --- surface 2'));
-const trackedSurface = publicityAudit.slice(
-  publicityAudit.indexOf('// --- surface 1'),
-  publicityAudit.indexOf('// --- surface 2'),
-);
-check(
-  'publicity audit reads the tracker boundary in packed entries and not in tracked files',
-  /scanTracker\('tarball:' \+ entry, text\)/.test(packedSurface) && !trackedSurface.includes('scanTracker('),
-  'scanTracker must run in the packed-entry loop alone',
-);
+await test('publicity audit refuses the tracker in a packed README, installed skill, manifest, comment and schema', () => {
+  const trackerSamples = [
+    [
+      'tarball:package/README.md',
+      'npm run audit\nnpm run lint:backslop\n',
+      ['tracker name in a packed entry: tarball:package/README.md:2'],
+    ],
+    [
+      'tarball:package/README.md',
+      'run `npx --no-install backslop init --hooks claude` after `npm ci`.',
+      ['tracker name in a packed entry: tarball:package/README.md:1'],
+    ],
+    [
+      'tarball:package/README.md',
+      'The gates are listed under `gates` in [backslop.json](https://github.com/Velklish/promptobus/blob/v0.24.0/backslop.json).',
+      ['tracker name in a packed entry: tarball:package/README.md:1'],
+    ],
+    [
+      'tarball:package/README.md',
+      'Commit subjects start with the task number: `PB-N: <what was done>`.',
+      ['tracker task id in a packed entry: tarball:package/README.md:1'],
+    ],
+    [
+      'tarball:package/skills/orchestrate/SKILL.md',
+      '## Not this skill\n\n- Contribution tracker: [docs/guides/contributing.md](https://github.com/Velklish/promptobus/blob/v0.24.0/docs/guides/contributing.md)\n',
+      ['contributor procedure in an installed skill: tarball:package/skills/orchestrate/SKILL.md:3'],
+    ],
+    [
+      'tarball:package/package.json',
+      manifest({ scripts: { 'lint:backslop': 'npx --no-install backslop lint' } }),
+      ['tracker name in a packed entry: tarball:package/package.json scripts.lint:backslop'],
+    ],
+    [
+      'tarball:package/package.json',
+      manifest({ dependencies: { backslop: '1.0.0' } }),
+      ['tracker name in a packed entry: tarball:package/package.json dependencies.backslop'],
+    ],
+    [
+      'tarball:package/lib/install.js',
+      '// an install that finds one deletes it (PB-173).\n',
+      ['tracker task id in a packed entry: tarball:package/lib/install.js:1'],
+    ],
+    [
+      'tarball:package/dist/host.d.ts',
+      '/** the path `install` recognises an older feed hook by (PB-161.4). */\n',
+      ['tracker task id in a packed entry: tarball:package/dist/host.d.ts:1'],
+    ],
+    [
+      'tarball:package/schemas/model-routing/catalog.schema.json',
+      '"evidence": "the shipped catalog is PB-13"',
+      ['tracker task id in a packed entry: tarball:package/schemas/model-routing/catalog.schema.json:1'],
+    ],
+    [
+      'tarball:package/lib/exec.js',
+      '// Resolve trace: the sealed-PATH gate reads\n// it — [contributing.md § Suite isolation](../docs/guides/contributing.md#suite-isolation).\n',
+      ['unshipped contributor procedure in a packed entry: tarball:package/lib/exec.js:2'],
+    ],
+    [
+      'tarball:package/README.md',
+      'Full procedure: [docs/guides/contributing.md](https://github.com/Velklish/promptobus/blob/v0.24.0/docs/guides/contributing.md).',
+      ['unshipped contributor procedure in a packed entry: tarball:package/README.md:1'],
+    ],
+    [
+      'tarball:package/package.json',
+      '{ "name": "promptobus",',
+      ['unreadable manifest in a packed entry: tarball:package/package.json'],
+    ],
+  ];
+  const trackerMisses = trackerSamples
+    .filter(([name, text, expected]) => trackerLeaks(name, text).join() !== expected.join())
+    .map(([name, text]) => `${name}: ${trackerLeaks(name, text).join(', ') || '(none)'}`);
+  assert.equal(trackerMisses.length, 0, trackerMisses.join(' · '));
+});
+await test('publicity audit passes the manifest remainder, a contributor pointer in the README and a consumer tracker', () => {
+  const trackerNeutral = [
+    ['tarball:package/package.json', manifest({ devDependencies: { backslop: '1.0.0' } })],
+    [
+      'tarball:package/README.md',
+      'Full procedure: [contributing guide](https://github.com/Velklish/promptobus/blob/v0.24.0/docs/guides/contributing.md).',
+    ],
+    ['tarball:package/skills/solo-review/SKILL.md', 'name each finding you filed in your tracker (with its id)'],
+    ['tarball:package/skills/orchestrate/SKILL.md', '- One diff, no workers: [solo-review](../solo-review/SKILL.md)'],
+    ['tarball:package/lib/x.js', "const SUBJECT = 'PB-NOTE'; // PBX-12, APB-3"],
+  ];
+  const trackerHits = trackerNeutral
+    .map(([name, text]) => `${name}: ${trackerLeaks(name, text).join(', ')}`)
+    .filter((line) => !line.endsWith(': '));
+  assert.equal(trackerHits.length, 0, trackerHits.join(' · '));
+});
+await test('the manifest remainder is the one tracker field the source manifest carries', () =>
+  assert.ok(
+    MANIFEST_REMAINDER === 'devDependencies.backslop' &&
+      typeof pkg.devDependencies?.backslop === 'string' &&
+      Object.keys(pkg.scripts ?? {})
+        .concat(Object.values(pkg.scripts ?? {}))
+        .every((s) => !/backslop/i.test(s)),
+    `remainder ${MANIFEST_REMAINDER}; devDependencies ${JSON.stringify(pkg.devDependencies ?? {})}`,
+  ));
+await test('publicity audit reads the tracker boundary in packed entries and not in tracked files', () => {
+  const packedSurface = publicityAudit.slice(publicityAudit.indexOf('// --- surface 2'));
+  const trackedSurface = publicityAudit.slice(
+    publicityAudit.indexOf('// --- surface 1'),
+    publicityAudit.indexOf('// --- surface 2'),
+  );
+  assert.ok(
+    /scanTracker\('tarball:' \+ entry, text\)/.test(packedSurface) && !trackedSurface.includes('scanTracker('),
+    'scanTracker must run in the packed-entry loop alone',
+  );
+});
 // The family named without its trailing underscore is the sample a needle ending in `_` let through.
-const memoryPrefix = ['CONTEXT', '_STORE'].join('');
-const originMisses = [`the ${memoryPrefix} family`, `${memoryPrefix}_STOP_GATE=0`].filter(
-  (text) => !originLeaks('test/x.mjs', text).includes('origin memory service environment prefix'),
-);
-check(
-  'publicity audit refuses the origin memory service environment prefix, with or without its underscore',
-  originMisses.length === 0,
-  originMisses.join(' · '),
-);
+await test('publicity audit refuses the origin memory service environment prefix, with or without its underscore', () => {
+  const memoryPrefix = ['CONTEXT', '_STORE'].join('');
+  const originMisses = [`the ${memoryPrefix} family`, `${memoryPrefix}_STOP_GATE=0`].filter(
+    (text) => !originLeaks('test/x.mjs', text).includes('origin memory service environment prefix'),
+  );
+  assert.equal(originMisses.length, 0, originMisses.join(' · '));
+});
 // English authoring is read under every directory alike; Cyrillic passes only in a named
 // snapshot or, outside the runtime paths, inside a region whose marker says why.
 // english-authoring: input — the Russian review instruction a live harness script carried, and a Russian note
@@ -880,136 +576,141 @@ const RU_INSTRUCTION =
 const RU_NOTE = 'пояснение';
 // english-authoring: end
 const authoredIn = (name, text) => authoringFindings(name, text).filter((f) => f.startsWith('Cyrillic authored text:'));
-const authoringDirectories = [
-  ...everyDirectory,
-  'scripts/live-mixed.mjs',
-  'test/scenario.mjs',
-  'README.ru.md',
-  'skills/orchestrate/SKILL.md',
-  'schemas/v1/task.schema.json',
-  'tarball:package/dist/protocol.js',
-];
-const unread = authoringDirectories.filter(
-  (name) =>
-    authoredIn(name, `const note = \`\n${RU_INSTRUCTION}\n\`;\n`).join() !== `Cyrillic authored text: ${name}:2`,
-);
-check(
-  'publicity audit refuses a Russian review instruction under every directory',
-  unread.length === 0,
-  unread.join(', '),
-);
+await test('publicity audit refuses a Russian review instruction under every directory', () => {
+  const authoringDirectories = [
+    ...everyDirectory,
+    'scripts/live-mixed.mjs',
+    'test/scenario.mjs',
+    'README.ru.md',
+    'skills/orchestrate/SKILL.md',
+    'schemas/v1/task.schema.json',
+    'tarball:package/dist/protocol.js',
+  ];
+  const unread = authoringDirectories.filter(
+    (name) =>
+      authoredIn(name, `const note = \`\n${RU_INSTRUCTION}\n\`;\n`).join() !== `Cyrillic authored text: ${name}:2`,
+  );
+  assert.equal(unread.length, 0, unread.join(', '));
+});
 const opener = ['//', 'english-authoring:'].join(' ');
 const region = (reason, body) => [`${opener} input${reason}`, body, `${opener} end`].join('\n');
-const regionCases = [
-  ['a reasoned region excuses its Cyrillic', region(' — a deliberate input', `'${RU_NOTE}'`), []],
-  [
-    'Cyrillic after the region is still refused',
-    `${region(' — a deliberate input', `'${RU_NOTE}'`)}\n'${RU_NOTE}'`,
-    ['Cyrillic authored text: test/x.mjs:4'],
-  ],
-  [
-    'a region without a reason is a finding',
-    region('', `'${RU_NOTE}'`),
-    ['english-authoring region without a reason: test/x.mjs:1'],
-  ],
-  [
-    'a region that excuses nothing is a finding',
-    region(' — a deliberate input', "'english'"),
-    ['english-authoring region excuses nothing: test/x.mjs:1'],
-  ],
-  [
-    'a region never closed is a finding',
-    `${opener} input — a deliberate input\n'${RU_NOTE}'`,
-    ['english-authoring region never closed: test/x.mjs:1'],
-  ],
-  [
-    'an end without a region is a finding',
-    `'english'\n${opener} end`,
-    ['english-authoring end without a region: test/x.mjs:2'],
-  ],
-];
-const regionMisses = regionCases
-  .filter(([, text, expected]) => authoringFindings('test/x.mjs', text).join() !== expected.join())
-  .map(([what, text]) => `${what}: ${authoringFindings('test/x.mjs', text).join(', ') || '(none)'}`);
-check(
-  'publicity audit excuses Cyrillic only inside a marked region that gives its reason',
-  regionMisses.length === 0,
-  regionMisses.join(' · '),
-);
-const runtimeRegion = region(' — a deliberate input', `'${RU_NOTE}'`);
-const runtimeMisses = ['lib/x.js', 'src/x.ts', 'schemas/x.json', 'tarball:package/dist/x.js'].filter(
-  (name) =>
-    authoringFindings(name, runtimeRegion).join() !==
-    [`english-authoring region in a runtime path: ${name}:1`, `Cyrillic authored text: ${name}:2`].join(),
-);
-check(
-  'publicity audit refuses a marked region in a runtime path and still reads the Cyrillic in it',
-  runtimeMisses.length === 0,
-  runtimeMisses.map((name) => `${name}: ${authoringFindings(name, runtimeRegion).join(', ')}`).join(' · '),
-);
-const protocolSource = readFileSync(path.join(REPO, 'src', 'protocol.ts'), 'utf8');
-const protocolBuilt = path.join(REPO, 'dist', 'protocol.js');
-check(
-  'publicity audit keeps the transliteration table and nothing more of protocol.ts',
-  authoringFindings('src/protocol.ts', protocolSource).length === 0 &&
-    authoredIn('src/protocol.ts', `${protocolSource}// ${RU_NOTE}\n`).length === 1 &&
-    (!existsSync(protocolBuilt) ||
-      authoringFindings('tarball:package/dist/protocol.js', readFileSync(protocolBuilt, 'utf8')).length === 0),
-  authoringFindings('src/protocol.ts', protocolSource).join(', '),
-);
-const traceCard = 'docs/backlog/queue/PB-278.1-mixed-step7-delivered-after-own-send.md';
-const returnedTrace = `# x\n✖ step 7: the worker closed the note and sent a second result — ${RU_NOTE}\n${RU_NOTE}\n`;
-check(
-  'publicity audit refuses the former trace in a live card',
-  authoredIn(traceCard, returnedTrace).join() === `Cyrillic authored text: ${traceCard}:2`,
-  authoringFindings(traceCard, returnedTrace).join(', '),
-);
-check(
-  'publicity audit names a snapshot that no longer excuses anything as stale',
-  staleAuthoringSnapshots(new Map([['docs/archive/LOG.md', 'history in English']])).includes('docs/archive/LOG.md') &&
-    !staleAuthoringSnapshots(new Map([['docs/archive/LOG.md', RU_NOTE]])).includes('docs/archive/LOG.md'),
-  staleAuthoringSnapshots(new Map([['docs/archive/LOG.md', 'history in English']])).join(', '),
-);
+await test('publicity audit excuses Cyrillic only inside a marked region that gives its reason', () => {
+  const regionCases = [
+    ['a reasoned region excuses its Cyrillic', region(' — a deliberate input', `'${RU_NOTE}'`), []],
+    [
+      'Cyrillic after the region is still refused',
+      `${region(' — a deliberate input', `'${RU_NOTE}'`)}\n'${RU_NOTE}'`,
+      ['Cyrillic authored text: test/x.mjs:4'],
+    ],
+    [
+      'a region without a reason is a finding',
+      region('', `'${RU_NOTE}'`),
+      ['english-authoring region without a reason: test/x.mjs:1'],
+    ],
+    [
+      'a region that excuses nothing is a finding',
+      region(' — a deliberate input', "'english'"),
+      ['english-authoring region excuses nothing: test/x.mjs:1'],
+    ],
+    [
+      'a region never closed is a finding',
+      `${opener} input — a deliberate input\n'${RU_NOTE}'`,
+      ['english-authoring region never closed: test/x.mjs:1'],
+    ],
+    [
+      'an end without a region is a finding',
+      `'english'\n${opener} end`,
+      ['english-authoring end without a region: test/x.mjs:2'],
+    ],
+  ];
+  const regionMisses = regionCases
+    .filter(([, text, expected]) => authoringFindings('test/x.mjs', text).join() !== expected.join())
+    .map(([what, text]) => `${what}: ${authoringFindings('test/x.mjs', text).join(', ') || '(none)'}`);
+  assert.equal(regionMisses.length, 0, regionMisses.join(' · '));
+});
+await test('publicity audit refuses a marked region in a runtime path and still reads the Cyrillic in it', () => {
+  const runtimeRegion = region(' — a deliberate input', `'${RU_NOTE}'`);
+  const runtimeMisses = ['lib/x.js', 'src/x.ts', 'schemas/x.json', 'tarball:package/dist/x.js'].filter(
+    (name) =>
+      authoringFindings(name, runtimeRegion).join() !==
+      [`english-authoring region in a runtime path: ${name}:1`, `Cyrillic authored text: ${name}:2`].join(),
+  );
+  assert.equal(
+    runtimeMisses.length,
+    0,
+    runtimeMisses.map((name) => `${name}: ${authoringFindings(name, runtimeRegion).join(', ')}`).join(' · '),
+  );
+});
+await test('publicity audit keeps the transliteration table and nothing more of protocol.ts', () => {
+  const protocolSource = readFileSync(path.join(REPO, 'src', 'protocol.ts'), 'utf8');
+  const protocolBuilt = path.join(REPO, 'dist', 'protocol.js');
+  assert.ok(
+    authoringFindings('src/protocol.ts', protocolSource).length === 0 &&
+      authoredIn('src/protocol.ts', `${protocolSource}// ${RU_NOTE}\n`).length === 1 &&
+      (!existsSync(protocolBuilt) ||
+        authoringFindings('tarball:package/dist/protocol.js', readFileSync(protocolBuilt, 'utf8')).length === 0),
+    authoringFindings('src/protocol.ts', protocolSource).join(', '),
+  );
+});
+await test('publicity audit refuses the former trace in a live card', () => {
+  const traceCard = 'docs/backlog/queue/PB-278.1-mixed-step7-delivered-after-own-send.md';
+  const returnedTrace = `# x\n✖ step 7: the worker closed the note and sent a second result — ${RU_NOTE}\n${RU_NOTE}\n`;
+  assert.equal(
+    authoredIn(traceCard, returnedTrace).join(),
+    `Cyrillic authored text: ${traceCard}:2`,
+    authoringFindings(traceCard, returnedTrace).join(', '),
+  );
+});
+await test('publicity audit names a snapshot that no longer excuses anything as stale', () =>
+  assert.ok(
+    staleAuthoringSnapshots(new Map([['docs/archive/LOG.md', 'history in English']])).includes('docs/archive/LOG.md') &&
+      !staleAuthoringSnapshots(new Map([['docs/archive/LOG.md', RU_NOTE]])).includes('docs/archive/LOG.md'),
+    staleAuthoringSnapshots(new Map([['docs/archive/LOG.md', 'history in English']])).join(', '),
+  ));
 const contributingRule = readFileSync(path.join(REPO, 'docs', 'guides', 'contributing.md'), 'utf8');
 const readmeRule = readFileSync(path.join(REPO, 'README.md'), 'utf8');
-check(
-  'contributing guide and README hold every tracked surface to English, with no translated README',
-  contributingRule.includes('**Everything the repository tracks and ships is written in English.**') &&
-    contributingRule.includes('`english-authoring: input — <reason>`') &&
-    !/README\.ru|exempt from the current sweep/.test(contributingRule) &&
-    readmeRule.includes('Everything the repository tracks and ships is English') &&
-    !/README\.ru|\[Russian\]/.test(readmeRule) &&
-    !existsSync(path.join(REPO, 'README.ru.md')) &&
-    !pkg.files.includes('README.ru.md'),
-  'contributing, README or package.json still carry the runtime-only rule or the translated README',
-);
-const declaredGates = JSON.parse(readFileSync(path.join(REPO, 'backslop.json'), 'utf8')).gates.map((entry) =>
-  typeof entry === 'string' ? entry : entry.command,
-);
-const gateStep =
-  contributingRule.split('\n').find((line) => line.startsWith('4. **Gates on an unchanged tree.**')) ?? '';
-const gateList = gateStep.match(/must exit 0: (.*?)\.(?: |$)/u)?.[1] ?? '';
-const unlistedGates = declaredGates.filter((command) => !gateList.includes(`\`${command}\``));
-check(
-  'the contributing guide lists every declared gate the README points to',
-  declaredGates.length > 0 &&
-    unlistedGates.length === 0 &&
-    readmeRule.includes('every gate the contributing guide lists exits 0'),
-  `unlisted: ${unlistedGates.join(', ') || '(none)'}`,
-);
-check(
-  'publicity audit derives its root through import.meta.url',
-  /path\.dirname\(fileURLToPath\(import\.meta\.url\)\)/.test(publicityAudit),
-  'audit-public.mjs must use path.dirname(fileURLToPath(import.meta.url))',
-);
-const rawAuditLaunches = [...publicityAudit.matchAll(/\bexecFileSync\(\s*['"](npm|tar)['"]/g)].map((match) => match[1]);
-check(
-  'publicity audit launches npm and tar through the shared process runner',
-  rawAuditLaunches.length === 0 &&
-    /\brun\(\s*['"]npm['"]/.test(publicityAudit) &&
-    /\brun\(\s*['"]tar['"]/.test(publicityAudit),
-  rawAuditLaunches.length ? `raw launchers: ${rawAuditLaunches.join(', ')}` : 'missing run() launchers',
-);
+await test('contributing guide and README hold every tracked surface to English, with no translated README', () =>
+  assert.ok(
+    contributingRule.includes('**Everything the repository tracks and ships is written in English.**') &&
+      contributingRule.includes('`english-authoring: input — <reason>`') &&
+      !/README\.ru|exempt from the current sweep/.test(contributingRule) &&
+      readmeRule.includes('Everything the repository tracks and ships is English') &&
+      !/README\.ru|\[Russian\]/.test(readmeRule) &&
+      !existsSync(path.join(REPO, 'README.ru.md')) &&
+      !pkg.files.includes('README.ru.md'),
+    'contributing, README or package.json still carry the runtime-only rule or the translated README',
+  ));
+await test('the contributing guide lists every declared gate the README points to', () => {
+  const declaredGates = JSON.parse(readFileSync(path.join(REPO, 'backslop.json'), 'utf8')).gates.map((entry) =>
+    typeof entry === 'string' ? entry : entry.command,
+  );
+  const gateStep =
+    contributingRule.split('\n').find((line) => line.startsWith('4. **Gates on an unchanged tree.**')) ?? '';
+  const gateList = gateStep.match(/must exit 0: (.*?)\.(?: |$)/u)?.[1] ?? '';
+  const unlistedGates = declaredGates.filter((command) => !gateList.includes(`\`${command}\``));
+  assert.ok(
+    declaredGates.length > 0 &&
+      unlistedGates.length === 0 &&
+      readmeRule.includes('every gate the contributing guide lists exits 0'),
+    `unlisted: ${unlistedGates.join(', ') || '(none)'}`,
+  );
+});
+await test('publicity audit derives its root through import.meta.url', () =>
+  assert.ok(
+    /path\.dirname\(fileURLToPath\(import\.meta\.url\)\)/.test(publicityAudit),
+    'audit-public.mjs must use path.dirname(fileURLToPath(import.meta.url))',
+  ));
+await test('publicity audit launches npm and tar through the shared process runner', () => {
+  const rawAuditLaunches = [...publicityAudit.matchAll(/\bexecFileSync\(\s*['"](npm|tar)['"]/g)].map(
+    (match) => match[1],
+  );
+  assert.ok(
+    rawAuditLaunches.length === 0 &&
+      /\brun\(\s*['"]npm['"]/.test(publicityAudit) &&
+      /\brun\(\s*['"]tar['"]/.test(publicityAudit),
+    rawAuditLaunches.length ? `raw launchers: ${rawAuditLaunches.join(', ')}` : 'missing run() launchers',
+  );
+});
 const failingNpmDir = path.join(SB, 'failing-audit-bin');
 mkdirSync(failingNpmDir);
 const npmFailure = process.platform === 'win32' ? path.join(failingNpmDir, 'npm.cmd') : path.join(failingNpmDir, 'npm');
@@ -1020,133 +721,135 @@ writeFileSync(
     : '#!/usr/bin/env node\nprocess.exit(17);\n',
 );
 if (process.platform !== 'win32') chmodSync(npmFailure, 0o755);
-const failingAudit = spawnSync(process.execPath, [path.join(REPO, 'scripts', 'audit-public.mjs')], {
-  cwd: REPO,
-  encoding: 'utf8',
-  env: {
-    ...env,
-    [PATH_KEY]: `${failingNpmDir}${path.delimiter}${env[PATH_KEY] ?? ''}`,
-  },
+await test('publicity audit refuses a failed build', () => {
+  const failingAudit = spawnSync(process.execPath, [path.join(REPO, 'scripts', 'audit-public.mjs')], {
+    cwd: REPO,
+    encoding: 'utf8',
+    env: {
+      ...env,
+      [PATH_KEY]: `${failingNpmDir}${path.delimiter}${env[PATH_KEY] ?? ''}`,
+    },
+  });
+  const failureOutput = `${failingAudit.stdout ?? ''}${failingAudit.stderr ?? ''}`;
+  assert.ok(failingAudit.status !== 0 && failureOutput.includes('npm run build failed'), failureOutput.slice(-400));
 });
-const failureOutput = `${failingAudit.stdout ?? ''}${failingAudit.stderr ?? ''}`;
-check(
-  'publicity audit refuses a failed build',
-  failingAudit.status !== 0 && failureOutput.includes('npm run build failed'),
-  failureOutput.slice(-400),
-);
 // The overview writes the version out by hand and says it moves only with a release
 // (PB-20.2): this is the gate that line said it did not have. Both READMEs and the
 // install guide had drifted a whole minor version before anything noticed.
 const overview = readFileSync(path.join(REPO, 'docs', 'reference', '01-overview.md'), 'utf8');
-const overviewVersion = overview.match(/Version in `package\.json` is `([^`]+)`/)?.[1] ?? null;
-check(
-  'docs/reference/01-overview.md names the version package.json carries',
-  overviewVersion === pkg.version,
-  `overview says ${overviewVersion}, package.json says ${pkg.version}`,
-);
-const changelog = readFileSync(path.join(REPO, 'CHANGELOG.md'), 'utf8');
-const firstReleaseHeading = changelog.match(/^## \[(\d+\.\d+\.\d+)\]\s+(?:-|—)\s+([^\r\n]+)$/m);
-const changelogVersion = firstReleaseHeading?.[1] ?? null;
-const changelogDate = firstReleaseHeading?.[2] ?? null;
-check(
-  'CHANGELOG first release heading names package version and a date',
-  changelogVersion === pkg.version && /^\d{4}-\d{2}-\d{2}$/.test(changelogDate ?? ''),
-  `CHANGELOG says ${changelogVersion ?? 'none'} — ${changelogDate ?? 'none'}, package.json says ${pkg.version}`,
-);
-const exactTag = run('git', ['describe', '--exact-match', '--tags', 'HEAD'], {
-  cwd: REPO,
-  encoding: 'utf8',
+await test('docs/reference/01-overview.md names the version package.json carries', () => {
+  const overviewVersion = overview.match(/Version in `package\.json` is `([^`]+)`/)?.[1] ?? null;
+  assert.equal(overviewVersion, pkg.version, `overview says ${overviewVersion}, package.json says ${pkg.version}`);
 });
-const tagName = exactTag.status === 0 ? exactTag.stdout.trim() : null;
-check(
-  'exact git tag matches package version when HEAD has one',
-  exactTag.status !== 0 || tagName === `v${pkg.version}`,
-  exactTag.status === 0 ? `tag ${tagName}, package.json says ${pkg.version}` : 'HEAD is not exactly tagged',
-);
+const changelog = readFileSync(path.join(REPO, 'CHANGELOG.md'), 'utf8');
+await test('CHANGELOG first release heading names package version and a date', () => {
+  const firstReleaseHeading = changelog.match(/^## \[(\d+\.\d+\.\d+)\]\s+(?:-|—)\s+([^\r\n]+)$/m);
+  const changelogVersion = firstReleaseHeading?.[1] ?? null;
+  const changelogDate = firstReleaseHeading?.[2] ?? null;
+  assert.ok(
+    changelogVersion === pkg.version && /^\d{4}-\d{2}-\d{2}$/.test(changelogDate ?? ''),
+    `CHANGELOG says ${changelogVersion ?? 'none'} — ${changelogDate ?? 'none'}, package.json says ${pkg.version}`,
+  );
+});
+await test('exact git tag matches package version when HEAD has one', () => {
+  const exactTag = run('git', ['describe', '--exact-match', '--tags', 'HEAD'], {
+    cwd: REPO,
+    encoding: 'utf8',
+  });
+  const tagName = exactTag.status === 0 ? exactTag.stdout.trim() : null;
+  assert.ok(
+    exactTag.status !== 0 || tagName === `v${pkg.version}`,
+    exactTag.status === 0 ? `tag ${tagName}, package.json says ${pkg.version}` : 'HEAD is not exactly tagged',
+  );
+});
 const workflow = readFileSync(path.join(REPO, '.github', 'workflows', 'ci.yml'), 'utf8');
-const astGrepVersion = workflow.match(/^\s+run: npm install -g @ast-grep\/cli@(\d+\.\d+\.\d+)$/m)?.[1] ?? null;
-check(
-  'CI pins ast-grep to an exact version',
-  astGrepVersion === '0.45.3',
-  `CI says ${astGrepVersion ?? 'no exact version'}, wanted 0.45.3`,
-);
+await test('CI pins ast-grep to an exact version', () => {
+  const astGrepVersion = workflow.match(/^\s+run: npm install -g @ast-grep\/cli@(\d+\.\d+\.\d+)$/m)?.[1] ?? null;
+  assert.equal(astGrepVersion, '0.45.3', `CI says ${astGrepVersion ?? 'no exact version'}, wanted 0.45.3`);
+});
 // The pin gate checks the devDependency; this check covers CI's use of that installation.
-const installedBackslop = 'npx --no-install backslop';
-check(
-  'CI initializes and lints with the installed backslop, and no package script calls it',
-  workflow.includes(`run: ${installedBackslop} init --hooks claude`) &&
-    workflow.includes(`run: ${installedBackslop} lint`) &&
-    !Object.values(pkg.scripts ?? {}).some((script) => script.includes(installedBackslop)),
-  `package scripts: ${JSON.stringify(pkg.scripts ?? {})}`,
-);
-const buildStep = workflow.match(/^\s+- name: Build\n\s+run: npm run build$/m);
-const testStep = workflow.indexOf('- name: Test');
-check(
-  'CI names the build before the test step',
-  buildStep !== null && testStep >= 0 && buildStep.index < testStep,
-  'the workflow must run npm run build before Test',
-);
-const nodeMatrix =
-  workflow
-    .match(/^\s+node:\s*\[([^\]]+)\]$/m)?.[1]
-    ?.split(',')
-    .map((major) => Number(major.trim()))
-    .filter(Number.isInteger) ?? [];
-check(
-  'CI covers the declared Node 26 minimum',
-  nodeMatrix.length === 1 && nodeMatrix[0] === 26 && pkg.engines?.node === '>=26',
-  `Node matrix: ${nodeMatrix.join(', ') || 'none'}; package engines: ${pkg.engines?.node ?? 'none'}`,
-);
-check(
-  'CI does not duplicate package tarball coverage',
-  !/^\s+- name: Pack dry-run$/m.test(workflow) && !/^\s+run: npm pack --dry-run$/m.test(workflow),
-  'remove the standalone Pack dry-run step; package tests already pack and install the tarball',
-);
-const runtimeDeps = ['dependencies', 'peerDependencies', 'optionalDependencies', 'bundleDependencies'].flatMap(
-  (field) => Object.keys(pkg[field] ?? {}),
-);
-check('package has no runtime dependencies', runtimeDeps.length === 0, runtimeDeps.join(', '));
-check(
-  'package.json declares ./host and ./hooks entry points',
-  Boolean(pkg.exports?.['./host']) && Boolean(pkg.exports?.['./hooks']),
-  JSON.stringify(pkg.exports ?? {}),
-);
+await test('CI initializes and lints with the installed backslop, and no package script calls it', () => {
+  const installedBackslop = 'npx --no-install backslop';
+  assert.ok(
+    workflow.includes(`run: ${installedBackslop} init --hooks claude`) &&
+      workflow.includes(`run: ${installedBackslop} lint`) &&
+      !Object.values(pkg.scripts ?? {}).some((script) => script.includes(installedBackslop)),
+    `package scripts: ${JSON.stringify(pkg.scripts ?? {})}`,
+  );
+});
+await test('CI names the build before the test step', () => {
+  const buildStep = workflow.match(/^\s+- name: Build\n\s+run: npm run build$/m);
+  const testStep = workflow.indexOf('- name: Test');
+  assert.ok(
+    buildStep !== null && testStep >= 0 && buildStep.index < testStep,
+    'the workflow must run npm run build before Test',
+  );
+});
+await test('CI covers the declared Node 26 minimum', () => {
+  const nodeMatrix =
+    workflow
+      .match(/^\s+node:\s*\[([^\]]+)\]$/m)?.[1]
+      ?.split(',')
+      .map((major) => Number(major.trim()))
+      .filter(Number.isInteger) ?? [];
+  assert.ok(
+    nodeMatrix.length === 1 && nodeMatrix[0] === 26 && pkg.engines?.node === '>=26',
+    `Node matrix: ${nodeMatrix.join(', ') || 'none'}; package engines: ${pkg.engines?.node ?? 'none'}`,
+  );
+});
+await test('CI does not duplicate package tarball coverage', () =>
+  assert.ok(
+    !/^\s+- name: Pack dry-run$/m.test(workflow) && !/^\s+run: npm pack --dry-run$/m.test(workflow),
+    'remove the standalone Pack dry-run step; package tests already pack and install the tarball',
+  ));
+await test('package has no runtime dependencies', () => {
+  const runtimeDeps = ['dependencies', 'peerDependencies', 'optionalDependencies', 'bundleDependencies'].flatMap(
+    (field) => Object.keys(pkg[field] ?? {}),
+  );
+  assert.equal(runtimeDeps.length, 0, runtimeDeps.join(', '));
+});
+await test('package.json declares ./host and ./hooks entry points', () =>
+  assert.ok(Boolean(pkg.exports?.['./host']) && Boolean(pkg.exports?.['./hooks']), JSON.stringify(pkg.exports ?? {})));
 
-const leaked = files.filter(
-  (f) =>
-    f.startsWith('src/') ||
-    f.startsWith('test/') ||
-    /^tsconfig.*\.json$/.test(f) ||
-    (/^(lib|bin)\/.+\.ts$/.test(f) && !f.endsWith('.d.ts')),
-);
-check('tarball does not include source, tests, or tsconfig', packed.ok && leaked.length === 0, leaked.join(', '));
+await test('tarball does not include source, tests, or tsconfig', () => {
+  const leaked = files.filter(
+    (f) =>
+      f.startsWith('src/') ||
+      f.startsWith('test/') ||
+      /^tsconfig.*\.json$/.test(f) ||
+      (/^(lib|bin)\/.+\.ts$/.test(f) && !f.endsWith('.d.ts')),
+  );
+  assert.ok(packed.ok && leaked.length === 0, leaked.join(', '));
+});
 
 const target = path.join(SB, 'install');
 mkdirSync(target);
 const tgz = packed.filename;
-check('npm pack produced a tarball', packed.ok && !!tgz && existsSync(path.join(packDir, tgz)), packed.detail);
+await test('npm pack produced a tarball', () =>
+  assert.ok(packed.ok && !!tgz && existsSync(path.join(packDir, tgz)), packed.detail));
 
 const installed = tgz
   ? npm(['install', '--no-audit', '--no-fund', '--ignore-scripts', '--offline', path.join(packDir, tgz)], target)
   : { status: 1, stderr: 'tarball was not built' };
 const installedPkg = path.join(target, 'node_modules', 'promptobus');
 const entry = path.join(installedPkg, 'dist', 'index.js');
-const targetModules = path.join(target, 'node_modules');
-const strangers = existsSync(targetModules)
-  ? readdirSync(targetModules).filter((n) => !n.startsWith('.') && n !== 'promptobus')
-  : ['no node_modules'];
-check(
-  'the tarball installs without the reference validator or compiler',
-  installed.status === 0 && strangers.length === 0,
-  installed.status === 0 ? strangers.join(', ') : why(installed),
-);
-check(
-  'installed tree has no package source or tests',
-  existsSync(installedPkg) &&
-    !existsSync(path.join(installedPkg, 'src')) &&
-    !existsSync(path.join(installedPkg, 'test')),
-  installedPkg,
-);
+await test('the tarball installs without the reference validator or compiler', () => {
+  const targetModules = path.join(target, 'node_modules');
+  const strangers = existsSync(targetModules)
+    ? readdirSync(targetModules).filter((n) => !n.startsWith('.') && n !== 'promptobus')
+    : ['no node_modules'];
+  assert.ok(
+    installed.status === 0 && strangers.length === 0,
+    installed.status === 0 ? strangers.join(', ') : why(installed),
+  );
+});
+await test('installed tree has no package source or tests', () =>
+  assert.ok(
+    existsSync(installedPkg) &&
+      !existsSync(path.join(installedPkg, 'src')) &&
+      !existsSync(path.join(installedPkg, 'test')),
+    installedPkg,
+  ));
 
 // A project hook record is kept only by the repository's own trust declaration: in the installed
 // package a tracker config naming its cli trusts nothing, and no runtime file names that tracker.
@@ -1180,44 +883,47 @@ try {
 } catch {
   // The check below names the child process output when it could not return JSON.
 }
-check(
-  'installed package refuses tracker hook records that only a tracker config names',
-  trackerJudged.status === 0 && trackerVerdict?.accepted?.length === 0 && trackerVerdict?.refused?.length === 2,
-  trackerJudged.stdout || why(trackerJudged),
-);
-const runtimeFiles = ['bin', 'dist', 'lib']
-  .flatMap((dir) => {
-    const abs = path.join(installedPkg, dir);
-    return existsSync(abs) ? readdirSync(abs, { recursive: true }).map((rel) => path.join(dir, String(rel))) : [];
-  })
-  .filter((rel) => statSync(path.join(installedPkg, rel)).isFile());
-const namesTracker = runtimeFiles.filter((rel) =>
-  readFileSync(path.join(installedPkg, rel), 'utf8').includes('backslop'),
-);
-check(
-  'installed runtime files name no development tracker',
-  runtimeFiles.length > 0 && namesTracker.length === 0,
-  namesTracker.join(', ') || `${runtimeFiles.length} files`,
-);
+await test('installed package refuses tracker hook records that only a tracker config names', () =>
+  assert.ok(
+    trackerJudged.status === 0 && trackerVerdict?.accepted?.length === 0 && trackerVerdict?.refused?.length === 2,
+    trackerJudged.stdout || why(trackerJudged),
+  ));
+await test('installed runtime files name no development tracker', () => {
+  const runtimeFiles = ['bin', 'dist', 'lib']
+    .flatMap((dir) => {
+      const abs = path.join(installedPkg, dir);
+      return existsSync(abs) ? readdirSync(abs, { recursive: true }).map((rel) => path.join(dir, String(rel))) : [];
+    })
+    .filter((rel) => statSync(path.join(installedPkg, rel)).isFile());
+  const namesTracker = runtimeFiles.filter((rel) =>
+    readFileSync(path.join(installedPkg, rel), 'utf8').includes('backslop'),
+  );
+  assert.ok(
+    runtimeFiles.length > 0 && namesTracker.length === 0,
+    namesTracker.join(', ') || `${runtimeFiles.length} files`,
+  );
+});
 // What a consumer receives, every text file of it, judged by the audit's own tracker boundary.
-const installedTexts = existsSync(installedPkg)
-  ? readdirSync(installedPkg, { recursive: true })
-      .map((rel) => String(rel).split(path.sep).join('/'))
-      .filter(
-        (rel) =>
-          statSync(path.join(installedPkg, rel)).isFile() && isTextContent(readFileSync(path.join(installedPkg, rel))),
-      )
-  : [];
-const installedLeaks = installedTexts.flatMap((rel) =>
-  trackerLeaks(`tarball:package/${rel}`, readFileSync(path.join(installedPkg, rel), 'utf8')),
-);
-check(
-  'the installed package carries no tracker name, task id or contributor procedure',
-  installedTexts.includes('package.json') &&
-    installedTexts.includes('skills/orchestrate/SKILL.md') &&
-    installedLeaks.length === 0,
-  installedLeaks.join(' · ') || `${installedTexts.length} text files`,
-);
+await test('the installed package carries no tracker name, task id or contributor procedure', () => {
+  const installedTexts = existsSync(installedPkg)
+    ? readdirSync(installedPkg, { recursive: true })
+        .map((rel) => String(rel).split(path.sep).join('/'))
+        .filter(
+          (rel) =>
+            statSync(path.join(installedPkg, rel)).isFile() &&
+            isTextContent(readFileSync(path.join(installedPkg, rel))),
+        )
+    : [];
+  const installedLeaks = installedTexts.flatMap((rel) =>
+    trackerLeaks(`tarball:package/${rel}`, readFileSync(path.join(installedPkg, rel), 'utf8')),
+  );
+  assert.ok(
+    installedTexts.includes('package.json') &&
+      installedTexts.includes('skills/orchestrate/SKILL.md') &&
+      installedLeaks.length === 0,
+    installedLeaks.join(' · ') || `${installedTexts.length} text files`,
+  );
+});
 
 // The exports map is the list: a pattern key resolves through one concrete file under it, and a
 // pattern key with no sample stays a pattern, which the install probe below refuses to resolve.
@@ -1225,22 +931,24 @@ const exportKeys = Object.keys(pkg.exports ?? {});
 const specifierOf = (key) => (key === '.' ? 'promptobus' : `promptobus/${key.slice(2)}`);
 const PATTERN_SAMPLES = { './schemas/*': 'promptobus/schemas/v1/task.schema.json' };
 const exportedSpecifiers = exportKeys.map((key) => PATTERN_SAMPLES[key] ?? specifierOf(key));
-const readme = readFileSync(path.join(REPO, 'README.md'), 'utf8');
-const librarySection = readme.split('\n## Library\n')[1]?.split('\n## ')[0] ?? '';
-const libraryRows = [...librarySection.matchAll(/^\| `(promptobus[^`]*)` \|/gm)].map((m) => m[1]).sort();
-const exportRows = exportKeys.map(specifierOf).sort();
-check(
-  'README Library table names every exports key and nothing else',
-  librarySection !== '' && JSON.stringify(libraryRows) === JSON.stringify(exportRows),
-  `table: ${libraryRows.join(', ')} · exports: ${exportRows.join(', ')}`,
-);
-const entrySection = overview.split('\n## Entry points\n')[1]?.split(/\n#{2,3} /)[0] ?? '';
-const entryKeys = [...entrySection.matchAll(/→ `(\.\/[^`]*|\.)`/g)].map((m) => m[1]).sort();
-check(
-  '01-overview Entry points table maps a source to every exports key and nothing else',
-  entrySection !== '' && JSON.stringify(entryKeys) === JSON.stringify([...exportKeys].sort()),
-  `table: ${entryKeys.join(', ')} · exports: ${[...exportKeys].sort().join(', ')}`,
-);
+await test('README Library table names every exports key and nothing else', () => {
+  const readme = readFileSync(path.join(REPO, 'README.md'), 'utf8');
+  const librarySection = readme.split('\n## Library\n')[1]?.split('\n## ')[0] ?? '';
+  const libraryRows = [...librarySection.matchAll(/^\| `(promptobus[^`]*)` \|/gm)].map((m) => m[1]).sort();
+  const exportRows = exportKeys.map(specifierOf).sort();
+  assert.ok(
+    librarySection !== '' && JSON.stringify(libraryRows) === JSON.stringify(exportRows),
+    `table: ${libraryRows.join(', ')} · exports: ${exportRows.join(', ')}`,
+  );
+});
+await test('01-overview Entry points table maps a source to every exports key and nothing else', () => {
+  const entrySection = overview.split('\n## Entry points\n')[1]?.split(/\n#{2,3} /)[0] ?? '';
+  const entryKeys = [...entrySection.matchAll(/→ `(\.\/[^`]*|\.)`/g)].map((m) => m[1]).sort();
+  assert.ok(
+    entrySection !== '' && JSON.stringify(entryKeys) === JSON.stringify([...exportKeys].sort()),
+    `table: ${entryKeys.join(', ')} · exports: ${[...exportKeys].sort().join(', ')}`,
+  );
+});
 const specifierProbe =
   installed.status === 0
     ? spawnSync(
@@ -1305,11 +1013,8 @@ try {
 }
 for (const specifier of exportedSpecifiers) {
   const result = resolvedSpecifiers.find((entry) => entry.specifier === specifier);
-  check(
-    `installed package specifier ${specifier} resolves through exports`,
-    specifierProbe.status === 0 && result?.ok === true,
-    result?.error || why(specifierProbe),
-  );
+  await test(`installed package specifier ${specifier} resolves through exports`, () =>
+    assert.ok(specifierProbe.status === 0 && result?.ok === true, result?.error || why(specifierProbe)));
 }
 
 const probe = existsSync(entry)
@@ -1324,17 +1029,13 @@ const probe = existsSync(entry)
       { encoding: 'utf8' },
     )
   : { stdout: '', stderr: `missing ${entry}` };
-check(
-  'package imports from the installed tree',
-  probe.stdout.trim() === 'promptobus 1',
-  `${probe.stdout.trim()} ${why(probe)}`,
-);
+await test('package imports from the installed tree', () =>
+  assert.equal(probe.stdout.trim(), 'promptobus 1', `${probe.stdout.trim()} ${why(probe)}`));
 
 // Each operation a host integration takes from the package, run by a consumer fixture from the
 // installed tree through public specifiers; the expected values come from the packed copy's modules.
-const copyLib = (rel) => import(pathToFileURL(path.join(COPY_ROOT, 'lib', rel)).href);
-const [copyContract, copyDrivers, copyStatus, copyWorktree, copyInstall, copyCli] = await Promise.all(
-  ['contract.js', 'drivers.js', 'status.js', 'worktree.js', 'install.js', 'cli.js'].map(copyLib),
+const [copyDrivers, copyStatus, copyWorktree, copyCli] = await Promise.all(
+  ['drivers.js', 'status.js', 'worktree.js', 'cli.js'].map(copyLib),
 );
 const PRIVATE_SPECIFIERS = [
   'lib/contract.js',
@@ -1385,17 +1086,15 @@ const INTEGRATION_NAMES = [
   'routingDiagnosis',
   'withInstallRootOwnership',
 ];
-const hostReference = readFileSync(path.join(REPO, 'docs', 'reference', '02-host.md'), 'utf8');
-const integrationTable = hostReference.split('\n## The host integration entry point\n')[1]?.split('\n### ')[0] ?? '';
-const undocumented = INTEGRATION_NAMES.filter(
-  (name) =>
-    !new RegExp(`^\\| \`${name}[\`(]`, 'm').test(integrationTable) && !integrationTable.includes(`, \`${name}\``),
-);
-check(
-  '02-host names every host integration export in its table',
-  integrationTable !== '' && undocumented.length === 0,
-  undocumented.join(', ') || 'section not found',
-);
+await test('02-host names every host integration export in its table', () => {
+  const hostReference = readFileSync(path.join(REPO, 'docs', 'reference', '02-host.md'), 'utf8');
+  const integrationTable = hostReference.split('\n## The host integration entry point\n')[1]?.split('\n### ')[0] ?? '';
+  const undocumented = INTEGRATION_NAMES.filter(
+    (name) =>
+      !new RegExp(`^\\| \`${name}[\`(]`, 'm').test(integrationTable) && !integrationTable.includes(`, \`${name}\``),
+  );
+  assert.ok(integrationTable !== '' && undocumented.length === 0, undocumented.join(', ') || 'section not found');
+});
 const fixtureSandbox = path.join(SB, 'host-integration');
 const fixtureHome = makeServiceTestDirectory('pb-host-consumer-');
 process.on('exit', () => rmSync(fixtureHome, { recursive: true, force: true }));
@@ -1453,12 +1152,12 @@ try {
 } catch {
   // The check below names the child process output when it could not return JSON.
 }
-check(
-  `host integration fixture ran all ${HOST_INTEGRATION_VERDICTS} operations from the installed tree`,
-  fixtureRun.status === 0 && fixtureVerdicts.length === HOST_INTEGRATION_VERDICTS,
-  `${fixtureVerdicts.length} verdicts · ${why(fixtureRun)}`,
-);
-for (const v of fixtureVerdicts) check(v.name, v.ok, v.detail);
+await test(`host integration fixture ran all ${HOST_INTEGRATION_VERDICTS} operations from the installed tree`, () =>
+  assert.ok(
+    fixtureRun.status === 0 && fixtureVerdicts.length === HOST_INTEGRATION_VERDICTS,
+    `${fixtureVerdicts.length} verdicts · ${why(fixtureRun)}`,
+  ));
+for (const v of fixtureVerdicts) await test(v.name, () => assert.ok(v.ok, v.detail));
 
 // The same fixture's typed half: the `types` condition resolves and the declarations hold against dist.
 const typedFixture = path.join(target, 'consumer.ts');
@@ -1488,11 +1187,8 @@ const typed =
         env,
       })
     : { status: 1, stdout: '', stderr: 'tarball was not installed' };
-check(
-  'host integration: TypeScript verifies the exact exported names and their declared types',
-  typed.status === 0,
-  why(typed),
-);
+await test('host integration: TypeScript verifies the exact exported names and their declared types', () =>
+  assert.equal(typed.status, 0, why(typed)));
 
 const invalidRuntime = path.join(COPY_ROOT, 'lib', 'type-error.ts');
 let invalidBuild = { status: 1, stderr: 'the clean build failed' };
@@ -1504,21 +1200,21 @@ try {
     );
     invalidBuild = npm(['run', 'build'], COPY_ROOT);
   }
-  check(
-    'runtime type errors fail the build',
-    built.status === 0 &&
-      invalidBuild.status !== 0 &&
-      /type-error\.ts[^\n]*TS2322/.test(`${invalidBuild.stdout}\n${invalidBuild.stderr}`) &&
-      /type-error\.ts[^\n]*TS7006/.test(`${invalidBuild.stdout}\n${invalidBuild.stderr}`),
-    why(invalidBuild),
-  );
-  check(
-    'runtime type errors do not emit JavaScript or declarations',
-    built.status === 0 &&
-      !existsSync(invalidRuntime.replace(/\.ts$/, '.js')) &&
-      !existsSync(invalidRuntime.replace(/\.ts$/, '.d.ts')),
-    'the invalid runtime source must have no emitted counterpart',
-  );
+  await test('runtime type errors fail the build', () =>
+    assert.ok(
+      built.status === 0 &&
+        invalidBuild.status !== 0 &&
+        /type-error\.ts[^\n]*TS2322/.test(`${invalidBuild.stdout}\n${invalidBuild.stderr}`) &&
+        /type-error\.ts[^\n]*TS7006/.test(`${invalidBuild.stdout}\n${invalidBuild.stderr}`),
+      why(invalidBuild),
+    ));
+  await test('runtime type errors do not emit JavaScript or declarations', () =>
+    assert.ok(
+      built.status === 0 &&
+        !existsSync(invalidRuntime.replace(/\.ts$/, '.js')) &&
+        !existsSync(invalidRuntime.replace(/\.ts$/, '.d.ts')),
+      'the invalid runtime source must have no emitted counterpart',
+    ));
 } finally {
   rmSync(invalidRuntime, { force: true });
 }

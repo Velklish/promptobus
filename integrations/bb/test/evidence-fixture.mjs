@@ -136,3 +136,20 @@ export async function evidenceFixture(
     land,
   };
 }
+
+export function commandEnvironment(tmp, cache, leases) {
+  return {
+    TMPDIR: tmp,
+    TMP: tmp,
+    TEMP: tmp,
+    XDG_CACHE_HOME: cache,
+    XDG_CONFIG_HOME: cache,
+    XDG_STATE_HOME: cache,
+    XDG_DATA_HOME: cache,
+    npm_config_cache: cache,
+    NPM_CONFIG_CACHE: cache,
+    npm_config_logs_dir: cache,
+    NPM_CONFIG_LOGS_DIR: cache,
+    PROMPTOBUS_LEASE_DIR: leases,
+  };
+}

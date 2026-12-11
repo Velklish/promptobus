@@ -1,12 +1,13 @@
+import './home.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
 // Execute the production scenario and abort block with a held hello and stop, without binaries.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { check } from './check.mjs';
 import { makeSandbox } from './sandbox.mjs';
-import * as cursorPersist from '../lib/cursor-persist.js';
-import { recordVersion, sameRecordVersion } from '../lib/service-state.js';
+import { transcriptFixture } from './live-transcript.mjs';
 import { wardenMarkFile } from '../dist/sidecar.js';
 import { markRunOwner, RUN_OWNER_FILE, runOwnerIsLive } from '../scripts/canary-runs.mjs';
 import { optionalEntries } from '../scripts/live-home.mjs';
@@ -55,70 +56,23 @@ const rememberTranscript = new AsyncFunction(
   'existsSync',
   `let transcriptPath = null; ${source.slice(transcriptStart, transcriptEnd)}; return rememberTranscript();`,
 );
-const transcriptRoot = makeSandbox('promptobus-promptobus-live-mixed-stand-');
-const transcriptEnv = {
-  ...process.env,
-  PROMPTOBUS_CURSOR_HOME: path.join(transcriptRoot, 'state'),
-  PROMPTOBUS_CURSOR_USER_HOME: path.join(transcriptRoot, 'user'),
-};
-const chatId = 'owned-transcript',
-  ref = 'owned transcript bookkeeping';
-const transcript = path.join(
-  transcriptEnv.PROMPTOBUS_CURSOR_USER_HOME,
-  'projects',
-  'owned',
-  'agent-transcripts',
-  chatId,
-  `${chatId}.jsonl`,
-);
-mkdirSync(path.dirname(transcript), { recursive: true });
-writeFileSync(transcript, JSON.stringify({ role: 'user', message: { content: [] } }) + '\n');
-const knownTranscript = path.join(transcriptRoot, 'known.jsonl');
-copyFileSync(transcript, knownTranscript);
-const transcriptContext = {
-  readSession: (owned) => cursorPersist.readSession(owned, transcriptEnv),
-  findTranscript: (id) => cursorPersist.findTranscript(id, transcriptEnv),
-};
 for (const cache of ['known', 'absent', 'deleted']) {
-  cursorPersist.writeSession(
-    {
-      ref,
-      chatId,
-      transcript:
-        cache === 'known'
-          ? knownTranscript
-          : cache === 'deleted'
-            ? path.join(transcriptRoot, 'deleted.jsonl')
-            : undefined,
-    },
-    transcriptEnv,
-  );
-  const file = cursorPersist.sessionFile(ref, transcriptEnv),
-    before = readFileSync(file),
-    revision = recordVersion(file);
-  const remembered = await rememberTranscript(transcriptContext, ref, existsSync);
-  check(
-    `mixed transcript logs: ${cache} cache resolves the actual file without changing registry bytes or revision`,
-    remembered === (cache === 'known' ? knownTranscript : transcript) &&
-      sameRecordVersion(revision) &&
-      readFileSync(file).equals(before),
-    JSON.stringify({ cache, remembered, transcript, unchanged: sameRecordVersion(revision) }),
-  );
-}
-const deferred = () => {
-  let resolve, reject;
-  const promise = new Promise((done, fail) => {
-    resolve = done;
-    reject = fail;
+  test(`mixed transcript logs: ${cache} cache resolves the actual file without changing registry bytes or revision`, async () => {
+    const fixture = transcriptFixture('promptobus-promptobus-live-mixed-stand-', cache, {
+      role: 'user',
+      message: { content: [] },
+    });
+    const remembered = await rememberTranscript(fixture.reader, fixture.ref, existsSync);
+    assert.equal(remembered, fixture.expected);
+    fixture.assertUnchanged();
   });
-  return { promise, resolve, reject };
-};
+}
 
 async function runCase(boundary) {
-  const hello = deferred(),
-    stop = deferred(),
-    waiting = deferred(),
-    stopping = deferred();
+  const hello = Promise.withResolvers(),
+    stop = Promise.withResolvers(),
+    waiting = Promise.withResolvers(),
+    stopping = Promise.withResolvers();
   const actions = [],
     lines = [];
   let abort,
@@ -234,25 +188,25 @@ async function runCase(boundary) {
 
 for (const boundary of ['result', 'timeout']) {
   const run = await runCase(boundary);
-  check(
-    `mixed pending retention: ${boundary} transfers owned sandbox exit cleanup before awaiting the held native Stop`,
-    run.retainedBeforeStop && run.actions.filter((action) => action === 'retain sandbox').length === 1,
-    JSON.stringify(run),
-  );
-  check(
-    `mixed cancellation: ${boundary} released while worker stop is held cannot raise a reviewer or perform later actions`,
-    run.aborted &&
-      run.held &&
-      run.afterHello.length === 0 &&
-      !run.actions.includes('review') &&
-      !run.actions.includes('bus send'),
-    JSON.stringify(run),
-  );
-  check(
-    `mixed cancellation: ${boundary} leaves cleanup with the owned worker and sandbox until its stop completes`,
-    run.stopCalls === 1 && run.held && run.lines.some((line) => line.includes('"ref":"owned-worker"')),
-    JSON.stringify(run),
-  );
+  await test(`mixed pending retention: ${boundary} transfers owned sandbox exit cleanup before awaiting the held native Stop`, () =>
+    assert.ok(
+      run.retainedBeforeStop && run.actions.filter((action) => action === 'retain sandbox').length === 1,
+      JSON.stringify(run),
+    ));
+  await test(`mixed cancellation: ${boundary} released while worker stop is held cannot raise a reviewer or perform later actions`, () =>
+    assert.ok(
+      run.aborted &&
+        run.held &&
+        run.afterHello.length === 0 &&
+        !run.actions.includes('review') &&
+        !run.actions.includes('bus send'),
+      JSON.stringify(run),
+    ));
+  await test(`mixed cancellation: ${boundary} leaves cleanup with the owned worker and sandbox until its stop completes`, () =>
+    assert.ok(
+      run.stopCalls === 1 && run.held && run.lines.some((line) => line.includes('"ref":"owned-worker"')),
+      JSON.stringify(run),
+    ));
 }
 
 const abortBlock = source.slice(source.indexOf('const ABORT_STOP_MS ='), source.indexOf('const t0 = Date.now();'));
@@ -306,19 +260,19 @@ const abortBlock = source.slice(source.indexOf('const ABORT_STOP_MS ='), source.
     const normalRemoval = source.match(/^[ \t]*if \(checkMachineCleanup\(\)\) rmSync\(SB, .*\);$/m)?.[0];
     if (!normalRemoval) throw new Error('Mixed normal sandbox removal boundary is missing');
     await executeMixed(context, machineCleanup + normalRemoval);
-    check(
-      'mixed shared TMPDIR: unconfirmed cleanup retains both stands',
-      existsSync(SB) && runOwnerIsLive(later) && readFileSync(marker).equals(neighborBefore),
-      JSON.stringify(failures),
-    );
+    await test('mixed shared TMPDIR: unconfirmed cleanup retains both stands', () =>
+      assert.ok(
+        existsSync(SB) && runOwnerIsLive(later) && readFileSync(marker).equals(neighborBefore),
+        JSON.stringify(failures),
+      ));
     failures.length = 0;
     processesGone = true;
     await executeMixed(context, machineCleanup + normalRemoval);
-    check(
-      'mixed shared TMPDIR: confirmed cleanup removes only the earlier owned stand',
-      !existsSync(SB) && runOwnerIsLive(later) && readFileSync(marker).equals(neighborBefore),
-      JSON.stringify(failures),
-    );
+    await test('mixed shared TMPDIR: confirmed cleanup removes only the earlier owned stand', () =>
+      assert.ok(
+        !existsSync(SB) && runOwnerIsLive(later) && readFileSync(marker).equals(neighborBefore),
+        JSON.stringify(failures),
+      ));
   } finally {
     neighbor.stdin.end();
     await closed;
@@ -373,16 +327,16 @@ for (const unavailable of ['status', 'close']) {
   await abort('SIGTERM').catch((failure) => {
     error = failure.message;
   });
-  check(
-    `mixed abort: unavailable service ${unavailable} still attempts both native stops and service close`,
-    error === null &&
-      actions.includes('worker stop owned-worker') &&
-      actions.includes('reviewer stop owned-reviewer') &&
-      actions.includes('service close') &&
-      lines.some((line) => line.includes('stop returned for the Cursor worker owned-worker')) &&
-      lines.some((line) => line.includes('stop returned for the Codex reviewer owned-reviewer')),
-    JSON.stringify({ error, actions, lines }),
-  );
+  await test(`mixed abort: unavailable service ${unavailable} still attempts both native stops and service close`, () =>
+    assert.ok(
+      error === null &&
+        actions.includes('worker stop owned-worker') &&
+        actions.includes('reviewer stop owned-reviewer') &&
+        actions.includes('service close') &&
+        lines.some((line) => line.includes('stop returned for the Cursor worker owned-worker')) &&
+        lines.some((line) => line.includes('stop returned for the Codex reviewer owned-reviewer')),
+      JSON.stringify({ error, actions, lines }),
+    ));
 }
 
 const cleanupCases = [
@@ -396,8 +350,8 @@ const cleanupCases = [
   ]),
 ];
 for (const [abortDuringClose, failClose, seatState = 'absent'] of cleanupCases) {
-  const closing = deferred(),
-    closed = deferred();
+  const closing = Promise.withResolvers(),
+    closed = Promise.withResolvers();
   const actions = [],
     lines = [];
   let abort,
@@ -478,40 +432,41 @@ for (const [abortDuringClose, failClose, seatState = 'absent'] of cleanupCases) 
   const seatErrorPrefix = 'Task warden seat cleanup unconfirmed: ';
   const seatError = normalResult.causes?.find((cause) => cause.startsWith(seatErrorPrefix));
   const seat = abortDuringClose ? warden?.seat : seatError ? JSON.parse(seatError.slice(seatErrorPrefix.length)) : null;
-  check(
-    name,
-    serviceCloses === 1 &&
-      workerStops === 1 &&
-      normalResult.ok === (abortDuringClose || !(failClose || retainedSeat)) &&
-      heldBeforeClose &&
-      sandboxKept === (failClose || retainedSeat) &&
-      (!(abortDuringClose || retainedSeat) ||
-        (seat?.state === seatState && seat.file === wardenMarkFile(seatHomes[seatState], seatTask))) &&
-      (seatState !== 'unknown' || seat?.code === 'ENOTDIR') &&
-      (!abortDuringClose ||
-        failClose ||
-        (warden?.stopped === true &&
-          warden.process?.pid === 42 &&
-          warden.process?.birth === 'owned-fixture' &&
-          lines.some((line) =>
-            line.includes(
-              retainedSeat
-                ? 'owned service physically stopped. Task seat cleanup unconfirmed'
-                : 'task warden and owned service physically stopped',
-            ),
-          ))) &&
-      (!failClose ||
-        !abortDuringClose ||
-        (lines.some((line) => line.includes('owned service stop unconfirmed: held service close failed')) &&
-          !lines.some((line) => line.includes('physically stopped')))),
-    JSON.stringify({ actions, workerStops, serviceCloses, normalResult, lines }),
+  await test(name, () =>
+    assert.ok(
+      serviceCloses === 1 &&
+        workerStops === 1 &&
+        normalResult.ok === (abortDuringClose || !(failClose || retainedSeat)) &&
+        heldBeforeClose &&
+        sandboxKept === (failClose || retainedSeat) &&
+        (!(abortDuringClose || retainedSeat) ||
+          (seat?.state === seatState && seat.file === wardenMarkFile(seatHomes[seatState], seatTask))) &&
+        (seatState !== 'unknown' || seat?.code === 'ENOTDIR') &&
+        (!abortDuringClose ||
+          failClose ||
+          (warden?.stopped === true &&
+            warden.process?.pid === 42 &&
+            warden.process?.birth === 'owned-fixture' &&
+            lines.some((line) =>
+              line.includes(
+                retainedSeat
+                  ? 'owned service physically stopped. Task seat cleanup unconfirmed'
+                  : 'task warden and owned service physically stopped',
+              ),
+            ))) &&
+        (!failClose ||
+          !abortDuringClose ||
+          (lines.some((line) => line.includes('owned service stop unconfirmed: held service close failed')) &&
+            !lines.some((line) => line.includes('physically stopped')))),
+      JSON.stringify({ actions, workerStops, serviceCloses, normalResult, lines }),
+    ),
   );
 }
 
 {
-  const workerStarted = deferred(),
-    reviewerStarted = deferred(),
-    released = deferred();
+  const workerStarted = Promise.withResolvers(),
+    reviewerStarted = Promise.withResolvers(),
+    released = Promise.withResolvers();
   const actions = [],
     budgets = {},
     lines = [];
@@ -573,41 +528,44 @@ for (const [abortDuringClose, failClose, seatState = 'absent'] of cleanupCases) 
   const cleanup = await executeMixed(context, prelude + abortBlock + `return async () => { try {} ${cleanupBlock} };`);
   const normal = cleanup();
   await Promise.all([workerStarted.promise, reviewerStarted.promise]);
-  check(
-    'mixed normal cleanup: both native Stops start while Cursor remains held',
-    workerStops === 1 &&
-      reviewerStops === 1 &&
-      actions.includes('retain sandbox') &&
-      !actions.includes('service close') &&
-      !actions.includes('remove sandbox'),
-    JSON.stringify({ workerStops, reviewerStops, budgets, actions }),
-  );
-  check(
-    'mixed normal cleanup: Cursor and Codex receive the exact remaining budgets from one 5s deadline',
-    budgets.cursor === 3_750 && budgets.codex === 2_250,
-    JSON.stringify({ budgets, expected: { cursor: 3_750, codex: 2_250 } }),
-  );
+  await test('mixed normal cleanup: both native Stops start while Cursor remains held', () =>
+    assert.ok(
+      workerStops === 1 &&
+        reviewerStops === 1 &&
+        actions.includes('retain sandbox') &&
+        !actions.includes('service close') &&
+        !actions.includes('remove sandbox'),
+      JSON.stringify({ workerStops, reviewerStops, budgets, actions }),
+    ));
+  await test('mixed normal cleanup: Cursor and Codex receive the exact remaining budgets from one 5s deadline', () =>
+    assert.ok(
+      budgets.cursor === 3_750 && budgets.codex === 2_250,
+      JSON.stringify({ budgets, expected: { cursor: 3_750, codex: 2_250 } }),
+    ));
   const cancelling = abort('SIGTERM');
   await Promise.resolve();
   const sameStops = workerStops === 1 && reviewerStops === 1 && !actions.includes('remove sandbox');
   released.resolve();
   await Promise.all([normal, cancelling]);
-  check(
-    'mixed abort: a signal during normal native Stop reuses both outcomes without another Stop or early sandbox removal',
-    sameStops &&
-      workerStops === 1 &&
-      reviewerStops === 1 &&
-      actions.filter((action) => action === 'remove sandbox').length === 1,
-    JSON.stringify({ workerStops, reviewerStops, budgets, actions, lines }),
-  );
+  await test('mixed abort: a signal during normal native Stop reuses both outcomes without another Stop or early sandbox removal', () =>
+    assert.ok(
+      sameStops &&
+        workerStops === 1 &&
+        reviewerStops === 1 &&
+        actions.filter((action) => action === 'remove sandbox').length === 1,
+      JSON.stringify({ workerStops, reviewerStops, budgets, actions, lines }),
+    ));
 }
 
-check(
-  'mixed cancellation docs: pending waits and synchronous lift ownership are explicit',
-  readFileSync(new URL('../docs/guides/contributing.md', import.meta.url), 'utf8').includes(
-    'Each synchronous lift records its owned session reference before the event loop can deliver a signal.',
-  ) &&
+await test('mixed cancellation docs: pending waits and synchronous lift ownership are explicit', () => {
+  assert.ok(
+    readFileSync(new URL('../docs/guides/contributing.md', import.meta.url), 'utf8').includes(
+      'Each synchronous lift records its owned session reference before the event loop can deliver a signal.',
+    ),
+  );
+  assert.ok(
     readFileSync(new URL('../docs/guides/contributing.md', import.meta.url), 'utf8').includes(
       'Service inspection cannot prevent either native stop attempt.',
     ),
-);
+  );
+});

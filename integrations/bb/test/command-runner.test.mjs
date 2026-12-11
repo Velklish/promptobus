@@ -54,7 +54,7 @@ import {
 } from '../.test-build/control.js';
 import { afterLeaseRelease, claimPresent } from '../.test-build/command-runner.js';
 import { engineOperation } from '../.test-build/engine-host.js';
-import { launchFixture } from './evidence-fixture.mjs';
+import { commandEnvironment, launchFixture } from './evidence-fixture.mjs';
 const runner =
   process.env.PB_COMMAND_RUNNER ?? fileURLToPath(new URL('../.test-build/command-runner.js', import.meta.url));
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -263,20 +263,7 @@ async function fixture(t, shared = null) {
       id: 'run',
       argv,
       cwd: directory,
-      env: {
-        TMPDIR: tmp,
-        TMP: tmp,
-        TEMP: tmp,
-        XDG_CACHE_HOME: cache,
-        XDG_CONFIG_HOME: cache,
-        XDG_STATE_HOME: cache,
-        XDG_DATA_HOME: cache,
-        npm_config_cache: cache,
-        NPM_CONFIG_CACHE: cache,
-        npm_config_logs_dir: cache,
-        NPM_CONFIG_LOGS_DIR: cache,
-        PROMPTOBUS_LEASE_DIR: leases,
-      },
+      env: commandEnvironment(tmp, cache, leases),
       output,
       buildRoot: build,
       tmpRoot: tmp,
@@ -375,20 +362,7 @@ function setupFixture(t) {
     id: 'run',
     argv: [process.execPath, '-e', `require('fs').writeFileSync(${JSON.stringify(marker)},'unexpected execution')`],
     cwd: repository,
-    env: {
-      TMPDIR: tmp,
-      TMP: tmp,
-      TEMP: tmp,
-      XDG_CACHE_HOME: cache,
-      XDG_CONFIG_HOME: cache,
-      XDG_STATE_HOME: cache,
-      XDG_DATA_HOME: cache,
-      npm_config_cache: cache,
-      NPM_CONFIG_CACHE: cache,
-      npm_config_logs_dir: cache,
-      NPM_CONFIG_LOGS_DIR: cache,
-      PROMPTOBUS_LEASE_DIR: leases,
-    },
+    env: commandEnvironment(tmp, cache, leases),
     output,
     buildRoot: build,
     tmpRoot: tmp,

@@ -1,19 +1,12 @@
+import './home.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
 // Hold an owned native cleanup past the abort wait; exit must retain UNKNOWN. Only the abort mode waits the real 30 s;
 // the transfer mode proves the same retained state on a shortened copy (contributing § Live harness scenarios).
 import { spawn } from 'node:child_process';
-import {
-  appendFileSync,
-  cpSync,
-  existsSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-  writeSync,
-} from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { check } from './check.mjs';
+import { observeStand, copyMechanism } from './live-mechanism.mjs';
 import { loadScale, makeSandbox } from './sandbox.mjs';
 import { readCompleteJson, waitFor } from './harness.mjs';
 import { proveStandIsolation, STUB_BIN } from '../scripts/live-entry.mjs';
@@ -24,7 +17,6 @@ import * as cursorSession from '../lib/cursor-persist.js';
 import { cursorDriver } from '../lib/driver-cursor.js';
 import { processState } from '../lib/service-state.js';
 
-const PACKAGE = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const REAL_ABORT_WAIT = /\}\s*,\s*\{\s*waitMs: 30_000\s*\}\s*,?\s*\);/g;
 for (const mode of ['confirmed abort', 'abort cleanup', 'normal cleanup transfer']) {
   const waitMs =
@@ -33,10 +25,7 @@ for (const mode of ['confirmed abort', 'abort cleanup', 'normal cleanup transfer
     bins = path.join(ROOT, 'bin');
   const cursor = await cursorStub.installHarness({ binDir: bins, bundledRuntime: true }),
     codex = await codexStub.installHarness({ binDir: bins });
-  const mechanism = path.join(ROOT, 'mechanism');
-  for (const name of ['bin', 'dist', 'lib', 'models', 'schemas', 'skills', 'scripts', 'test', 'package.json'])
-    cpSync(path.join(PACKAGE, name), path.join(mechanism, name), { recursive: true });
-  symlinkSync(path.join(PACKAGE, 'node_modules'), path.join(mechanism, 'node_modules'), 'dir');
+  const mechanism = copyMechanism(ROOT);
   const entry = path.join(mechanism, 'scripts', 'live-mixed.mjs');
   const raisedFile = path.join(ROOT, 'raised.json'),
     scenarioRelease = path.join(ROOT, 'scenario-release');
@@ -94,39 +83,25 @@ for (const mode of ['confirmed abort', 'abort cleanup', 'normal cleanup transfer
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, TMPDIR: ROOT, [STUB_BIN]: bins },
   });
-  let out = '',
-    exit = null,
-    raised,
-    signalledAt = null;
-  child.stdout.on('data', (bytes) => {
-    out += bytes;
-  });
-  child.stderr.on('data', (bytes) => {
-    out += bytes;
-  });
-  const done = new Promise((resolve) =>
-    child.on('close', (code, signal) => {
-      exit = { code, signal, elapsedMs: signalledAt === null ? null : Date.now() - signalledAt };
-      resolve(exit);
-    }),
-  );
+  const run = observeStand(child);
+  let raised;
   try {
-    raised = await waitFor(() => readCompleteJson(raisedFile) ?? (exit ? { earlyExit: exit } : null), {
+    raised = await waitFor(() => readCompleteJson(raisedFile) ?? (run.exit ? { earlyExit: run.exit } : null), {
       timeoutMs: 120000,
     });
-    check(
-      `mixed ${mode} timeout: actual owned native pane and service owner are alive before cancellation`,
-      !!raised?.pane &&
-        !!raised?.owner &&
-        processState(raised.pane) === 'alive' &&
-        processState(raised.owner) === 'alive',
-      JSON.stringify({ raised, out }),
-    );
+    await test(`mixed ${mode} timeout: actual owned native pane and service owner are alive before cancellation`, () =>
+      assert.ok(
+        !!raised?.pane &&
+          !!raised?.owner &&
+          processState(raised.pane) === 'alive' &&
+          processState(raised.owner) === 'alive',
+        JSON.stringify({ raised, out: run.out }),
+      ));
     if (mode === 'normal cleanup transfer') {
       writeFileSync(scenarioRelease, 'enter normal cleanup');
       await waitFor(() => existsSync(stopStarted), { timeoutMs: 10000 });
     }
-    signalledAt = Date.now();
+    const signalledAt = Date.now();
     const foreign = { ref: 'foreign-fixture', cwd: ROOT };
     cursorSession.writeSession(foreign);
     const foreignFile = cursorSession.sessionFile(foreign.ref),
@@ -134,13 +109,15 @@ for (const mode of ['confirmed abort', 'abort cleanup', 'normal cleanup transfer
     child.kill('SIGTERM');
     if (mode === 'confirmed abort') {
       if (!(await waitFor(() => existsSync(stopStarted), { timeoutMs: 5000 }))) throw Error('native Stop not entered');
-      check(
-        'mixed confirmed abort awaits the native Stop with its live record intact',
-        !exit && !!cursorSession.readSession(raised.ref),
-      );
+      await test('mixed confirmed abort awaits the native Stop with its live record intact', () => {
+        assert.equal(run.exit, null);
+        assert.ok(!!cursorSession.readSession(raised.ref));
+      });
       writeFileSync(stopRelease, 'complete the exact owned Stop');
     }
-    await Promise.race([done, new Promise((resolve) => setTimeout(resolve, waitMs + 15000).unref())]);
+    await run.wait(waitMs + 15000);
+    const { out } = run;
+    const exit = run.exit && { ...run.exit, elapsedMs: run.closedAt < signalledAt ? null : run.closedAt - signalledAt };
     const stopped = existsSync(stopStarted) ? JSON.parse(readFileSync(stopStarted, 'utf8')) : null;
     const calls = existsSync(stopStarted + '.calls.jsonl')
       ? readFileSync(stopStarted + '.calls.jsonl', 'utf8')
@@ -174,74 +151,77 @@ for (const mode of ['confirmed abort', 'abort cleanup', 'normal cleanup transfer
         ownerStateAfterExit: raised?.owner ? processState(raised.owner) : 'unknown',
       })}\n`,
     );
-    check(
-      `mixed ${mode}: foreign registry bytes survived`,
-      existsSync(foreignFile) && before.equals(readFileSync(foreignFile)),
-    );
+    await test(`mixed ${mode}: foreign registry bytes survived`, () => {
+      assert.ok(existsSync(foreignFile));
+      assert.ok(before.equals(readFileSync(foreignFile)));
+    });
     if (mode === 'confirmed abort') {
-      check(
-        'mixed confirmed abort: exact native Stop removed the owned record and pane before exit',
-        exit?.code === 143 &&
-          calls.length === 1 &&
-          stopped?.ref === raised.ref &&
-          returned?.ref === raised.ref &&
-          returned?.result?.stopped === true &&
-          returned.result.ok &&
-          !returned.recordPresent &&
-          !record &&
-          processState(raised.pane) === 'dead' &&
-          !out.includes('exiting without it') &&
-          (existsSync(sandbox)
-            ? out.includes('cleanup unconfirmed')
-            : out.includes('sandbox removed after confirmed cleanup')),
-        JSON.stringify({ exit, stopped, returned, out }),
-      );
+      await test('mixed confirmed abort: exact native Stop removed the owned record and pane before exit', () =>
+        assert.ok(
+          exit?.code === 143 &&
+            calls.length === 1 &&
+            stopped?.ref === raised.ref &&
+            returned?.ref === raised.ref &&
+            returned?.result?.stopped === true &&
+            returned.result.ok &&
+            !returned.recordPresent &&
+            !record &&
+            processState(raised.pane) === 'dead' &&
+            !out.includes('exiting without it') &&
+            (existsSync(sandbox)
+              ? out.includes('cleanup unconfirmed')
+              : out.includes('sandbox removed after confirmed cleanup')),
+          JSON.stringify({ exit, stopped, returned, out }),
+        ));
       continue;
     }
-    check(
-      `mixed ${mode} timeout: the abort wait runs out in full, then exits 143 while the native Stop outcome is still pending`,
-      exit?.code === 143 &&
-        exit.elapsedMs >= waitMs - 100 &&
-        calls.length === 1 &&
-        stopped?.ref === raised?.ref &&
-        stopped?.timeoutMs > 0 &&
-        stopped?.timeoutMs <= 5000 &&
-        out.includes(`cleanup after SIGTERM did not end in ${waitMs} ms`),
-      JSON.stringify({ exit, waitMs, stopped, out }),
-    );
-    check(
-      `mixed ${mode} timeout: child exit preserves the same live pane record, home and unresolved sandbox`,
-      !!record?.cwd &&
-        existsSync(record.cwd) &&
-        !!sandbox &&
-        existsSync(sandbox) &&
-        marker?.cleanup?.state === 'unresolved' &&
-        processState(raised.pane) === 'alive',
-      JSON.stringify({ raised, stopped, marker, recordHome: record?.cwd, out }),
-    );
-    const swept = sandbox
-      ? sweepLiveRuns(path.dirname(sandbox), { prefix: path.basename(sandbox), current: null })
-      : [];
-    check(
-      `mixed ${mode} timeout: next scoped sweep preserves the pending record/home/sandbox instead of treating parent exit as Stop`,
-      !!record?.cwd &&
-        existsSync(record.cwd) &&
-        !!cursorSession.readSession(raised.ref) &&
-        existsSync(sandbox) &&
-        swept.some((line) => line.startsWith('held, cleanup unresolved:')),
-      JSON.stringify({ sandbox, swept }),
-    );
-    check(
-      `mixed ${mode} timeout: independent owned service closure finishes without claiming the held native Stop`,
-      !!raised?.owner && processState(raised.owner) === 'dead' && !out.includes('stop returned for the Cursor worker'),
-      JSON.stringify({ raised, out }),
-    );
+    await test(`mixed ${mode} timeout: the abort wait runs out in full, then exits 143 while the native Stop outcome is still pending`, () =>
+      assert.ok(
+        exit?.code === 143 &&
+          exit.elapsedMs >= waitMs - 100 &&
+          calls.length === 1 &&
+          stopped?.ref === raised?.ref &&
+          stopped?.timeoutMs > 0 &&
+          stopped?.timeoutMs <= 5000 &&
+          out.includes(`cleanup after SIGTERM did not end in ${waitMs} ms`),
+        JSON.stringify({ exit, waitMs, stopped, out }),
+      ));
+    await test(`mixed ${mode} timeout: child exit preserves the same live pane record, home and unresolved sandbox`, () =>
+      assert.ok(
+        !!record?.cwd &&
+          existsSync(record.cwd) &&
+          !!sandbox &&
+          existsSync(sandbox) &&
+          marker?.cleanup?.state === 'unresolved' &&
+          processState(raised.pane) === 'alive',
+        JSON.stringify({ raised, stopped, marker, recordHome: record?.cwd, out }),
+      ));
+    await test(`mixed ${mode} timeout: next scoped sweep preserves the pending record/home/sandbox instead of treating parent exit as Stop`, () => {
+      const swept = sandbox
+        ? sweepLiveRuns(path.dirname(sandbox), { prefix: path.basename(sandbox), current: null })
+        : [];
+      assert.ok(
+        !!record?.cwd &&
+          existsSync(record.cwd) &&
+          !!cursorSession.readSession(raised.ref) &&
+          existsSync(sandbox) &&
+          swept.some((line) => line.startsWith('held, cleanup unresolved:')),
+        JSON.stringify({ sandbox, swept }),
+      );
+    });
+    await test(`mixed ${mode} timeout: independent owned service closure finishes without claiming the held native Stop`, () =>
+      assert.ok(
+        !!raised?.owner &&
+          processState(raised.owner) === 'dead' &&
+          !out.includes('stop returned for the Cursor worker'),
+        JSON.stringify({ raised, out }),
+      ));
   } finally {
     writeFileSync(scenarioRelease, 'fixture insurance release');
     writeFileSync(stopRelease, 'fixture insurance release');
-    if (!exit) {
+    if (!run.exit) {
       child.kill('SIGKILL');
-      await done;
+      await run.done;
     }
     if (raised?.ref && cursorSession.readSession(raised.ref)) {
       const insurance = await cursorDriver.stop(raised.ref, { timeoutMs: 5000 });

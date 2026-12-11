@@ -1,3 +1,6 @@
+import './home.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
 // Abort cleanup and argv of the live scripts, on neutral fixtures: no harness binary is started.
 // Run: npm test
 import { spawn, spawnSync } from 'node:child_process';
@@ -5,7 +8,6 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { fileURLToPath } from 'node:url';
-import { check } from './check.mjs';
 import { listenTestSocket, makeSandbox, makeSockPath } from './sandbox.mjs';
 import { harnessSessions, installHarness, pidAlive, planParticipant, stopAll, waitFor } from './harness.mjs';
 import { runScenario, store } from './scenario.mjs';
@@ -19,153 +21,99 @@ const SB = makeSandbox('promptobus-promptobus-live-abort-');
 
 // --- the helper on injected seams ---------------------------------------------------------------
 
-const table = { SIGINT: 2, SIGTERM: 15, SIGHUP: 1 };
-check(
-  'abort: the exit code is 128 + the signal number, and 1 for a signal the table lacks',
-  exitCodeOf('SIGTERM', table) === 143 && exitCodeOf('SIGINT', table) === 130 && exitCodeOf('SIGNONE', table) === 1,
-  `${exitCodeOf('SIGTERM', table)} ${exitCodeOf('SIGINT', table)} ${exitCodeOf('SIGNONE', table)}`,
-);
+test('abort: the exit code is 128 + the signal number, and 1 for a signal the table lacks', () => {
+  const table = { SIGINT: 2, SIGTERM: 15, SIGHUP: 1 };
+  assert.equal(exitCodeOf('SIGTERM', table), 143);
+  assert.equal(exitCodeOf('SIGINT', table), 130);
+  assert.equal(exitCodeOf('SIGNONE', table), 1);
+});
 
-const handlers = new Map();
-const exits = [];
-const cleaned = [];
-const said = [];
-onAbort(
-  (signal) => {
-    cleaned.push(signal);
-    if (cleaned.length === 1) throw new Error('cleanup fault');
-  },
-  {
+function signals(cleanup, waitMs) {
+  const handlers = new Map(),
+    exits = [],
+    said = [];
+  onAbort(cleanup, {
     on: (sig, fn) => handlers.set(sig, fn),
     exit: (code) => exits.push(code),
     say: (line) => said.push(line),
-  },
-);
-handlers.get('SIGHUP')?.();
-handlers.get('SIGTERM')?.();
-check(
-  'abort: handlers on SIGINT, SIGTERM and SIGHUP; the first signal cleans once, a second does not repeat it',
-  [...handlers.keys()].join(',') === ABORT_SIGNALS.join(',') &&
-    cleaned.join(',') === 'SIGHUP' &&
-    exits.join(',') === String(exitCodeOf('SIGHUP')),
-  `handlers ${[...handlers.keys()]} · cleaned ${cleaned} · exits ${exits}`,
-);
-check(
-  'abort: a cleanup that throws still exits, and names its fault',
-  exits.length === 1 && said.some((line) => line.includes('SIGHUP') && line.includes('cleanup fault')),
-  said.join(''),
-);
+    waitMs,
+  });
+  return { handlers, exits, said };
+}
 
-// --- an awaited cleanup on the same seams ---------------------------------------------------------
-
-const awaited = [];
-const awaitedExits = [];
-let releaseAwaited;
-const gate = new Promise((resolve) => {
-  releaseAwaited = resolve;
+test('abort: handlers on SIGINT, SIGTERM and SIGHUP; the first signal cleans once, a second does not repeat it', async (t) => {
+  const cleaned = [];
+  const { handlers, exits, said } = signals((signal) => {
+    cleaned.push(signal);
+    if (cleaned.length === 1) throw new Error('cleanup fault');
+  });
+  assert.deepEqual([...handlers.keys()], ABORT_SIGNALS);
+  handlers.get('SIGHUP')();
+  handlers.get('SIGTERM')();
+  assert.deepEqual(cleaned, ['SIGHUP']);
+  assert.deepEqual(exits, [exitCodeOf('SIGHUP')]);
+  await t.test('abort: a cleanup that throws still exits, and names its fault', () => {
+    assert.ok(
+      said.some((line) => line.includes('SIGHUP') && line.includes('cleanup fault')),
+      said.join(''),
+    );
+  });
 });
-onAbort(
-  async (signal) => {
+
+test('abort: an async cleanup that has not ended yet does not exit', async (t) => {
+  const gate = Promise.withResolvers();
+  const awaited = [];
+  const { handlers, exits } = signals(async (signal) => {
     awaited.push(signal);
-    await gate;
+    await gate.promise;
     awaited.push('ended');
-  },
-  {
-    on: (sig, fn) => handlers.set(sig, fn),
-    exit: (code) => awaitedExits.push(code),
-    say: (line) => said.push(line),
-  },
-);
-handlers.get('SIGINT')?.();
-check(
-  'abort: an async cleanup that has not ended yet does not exit',
-  awaited.join(',') === 'SIGINT' && awaitedExits.length === 0,
-  `${awaited} · ${awaitedExits}`,
-);
-releaseAwaited();
-await new Promise((resolve) => {
-  setTimeout(resolve, 10);
+  });
+  handlers.get('SIGINT')();
+  assert.deepEqual(awaited, ['SIGINT']);
+  assert.deepEqual(exits, []);
+  gate.resolve();
+  await t.test("abort: an ended async cleanup exits with the signal's code", async () => {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(awaited, ['SIGINT', 'ended']);
+    assert.deepEqual(exits, [exitCodeOf('SIGINT')]);
+  });
 });
-check(
-  "abort: an ended async cleanup exits with the signal's code",
-  awaited.join(',') === 'SIGINT,ended' && awaitedExits.join(',') === String(exitCodeOf('SIGINT')),
-  `${awaited} · ${awaitedExits}`,
-);
 
-const hungExits = [];
-let hungSaid = 0;
-const hungBefore = Date.now();
-onAbort(() => new Promise(() => {}), {
-  on: (sig, fn) => handlers.set(sig, fn),
-  exit: (code) => hungExits.push(code),
-  say: (line) => {
-    hungSaid += 1;
-    said.push(line);
-  },
-  waitMs: 60,
+test('abort: a cleanup that never ends is left at its budget, and the exit keeps its code', async () => {
+  const start = Date.now();
+  const { handlers, exits, said } = signals(() => new Promise(() => {}), 60);
+  handlers.get('SIGHUP')();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.deepEqual(exits, [exitCodeOf('SIGHUP')]);
+  assert.equal(said.length, 1, said.join(''));
+  assert.ok(Date.now() - start >= 60);
 });
-handlers.get('SIGHUP')?.();
-await new Promise((resolve) => {
-  setTimeout(resolve, 100);
-});
-check(
-  'abort: a cleanup that never ends is left at its budget, and the exit keeps its code',
-  hungExits.length === 1 && hungExits[0] === exitCodeOf('SIGHUP') && hungSaid === 1 && Date.now() - hungBefore >= 60,
-  `${hungExits} · ${said.slice(-1)} · ${Date.now() - hungBefore} ms`,
-);
 
-const rejectedExits = [];
-onAbort(
-  async () => {
+test('abort: an async cleanup that rejects still exits, and names its fault', async () => {
+  const { handlers, exits, said } = signals(async () => {
     throw new Error('async fault');
-  },
-  {
-    on: (sig, fn) => handlers.set(sig, fn),
-    exit: (code) => rejectedExits.push(code),
-    say: (line) => said.push(line),
-  },
-);
-handlers.get('SIGTERM')?.();
-await new Promise((resolve) => {
-  setTimeout(resolve, 10);
+  });
+  handlers.get('SIGTERM')();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(exits, [exitCodeOf('SIGTERM')]);
+  assert.ok(
+    said.some((line) => line.includes('async fault')),
+    said.join(''),
+  );
 });
-check(
-  'abort: an async cleanup that rejects still exits, and names its fault',
-  rejectedExits.join(',') === String(exitCodeOf('SIGTERM')) && said.some((line) => line.includes('async fault')),
-  `${rejectedExits} · ${said.slice(-2)}`,
-);
 
 // --- a real signal to a real process --------------------------------------------------------------
 
 // The fixture raises a sandbox BEFORE its cleanup, as every live script does: the sandbox helper's
 // own handler exits 130 and, registered first, would run first unless the cleanup is prepended.
-function writeFixture(dir, register) {
-  const file = path.join(dir, 'fixture.mjs');
-  writeFileSync(
-    file,
-    `import { existsSync, rmSync, writeFileSync, writeSync } from 'node:fs';
-import path from 'node:path';
-import { makeSandbox } from ${JSON.stringify(path.join(here, 'sandbox.mjs'))};
-import { onAbort } from ${JSON.stringify(path.join(scriptsDir, 'live-abort.mjs'))};
-const dir = ${JSON.stringify(dir)};
-const sb = makeSandbox('promptobus-promptobus-live-abort-run-');
-writeFileSync(path.join(sb, 'record.json'), '{}');
-onAbort((signal) => {
-  writeFileSync(path.join(dir, 'trace.json'), JSON.stringify({ signal, sandboxThere: existsSync(path.join(sb, 'record.json')) }));
-  rmSync(path.join(dir, 'owned'), { force: true });
-}${register ? `, { on: ${register} }` : ''});
-writeSync(1, 'READY ' + sb + '\\n');
-setInterval(() => {}, 1000);
-`,
-  );
-  return file;
-}
-
-// The awaited fixture: the cleanup ends after a wait, and the sandbox is outside the helper's
-// signal cleanup — an awaited cleanup needs what lives under it until its stops return.
-function writeAsyncFixture(dir, { signalCleanup = true } = {}) {
+function writeFixture(dir, register, { signalCleanup = true, awaited = false } = {}) {
   mkdirSync(dir, { recursive: true });
   const file = path.join(dir, 'fixture.mjs');
+  const delay = awaited
+    ? `
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    writeFileSync(path.join(dir, 'trace2.json'), JSON.stringify({ signal }));`
+    : '';
   writeFileSync(
     file,
     `import { existsSync, rmSync, writeFileSync, writeSync } from 'node:fs';
@@ -173,14 +121,13 @@ import path from 'node:path';
 import { makeSandbox } from ${JSON.stringify(path.join(here, 'sandbox.mjs'))};
 import { onAbort } from ${JSON.stringify(path.join(scriptsDir, 'live-abort.mjs'))};
 const dir = ${JSON.stringify(dir)};
-const sb = makeSandbox('promptobus-promptobus-live-abort-run-', { signalCleanup: ${signalCleanup ? 'true' : 'false'} });
+const sb = makeSandbox('promptobus-promptobus-live-abort-run-', ${awaited ? JSON.stringify({ signalCleanup }) : 'undefined'});
 writeFileSync(path.join(sb, 'record.json'), '{}');
-onAbort(async (signal) => {
+onAbort(${awaited ? 'async ' : ''}(signal) => {
   writeFileSync(path.join(dir, 'trace.json'), JSON.stringify({ signal, sandboxThere: existsSync(path.join(sb, 'record.json')) }));
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  writeFileSync(path.join(dir, 'trace2.json'), JSON.stringify({ signal }));
+  ${delay}
   rmSync(path.join(dir, 'owned'), { force: true });
-});
+}${register ? `, { on: ${register} }` : ''});
 writeSync(1, 'READY ' + sb + '\\n');
 setInterval(() => {}, 1000);
 `,
@@ -256,94 +203,84 @@ for (const [name, executable, expected] of [
 ]) {
   const started = Date.now();
   const result = await abortRun(name, null, 'SIGTERM', earlyFixture, executable);
-  check(
-    `abort: ${name} before READY keeps its diagnostic without exhausting the ready timeout`,
-    !result.ready &&
-      result.err.includes(expected) &&
-      (name !== 'early exit' || result.code === 17) &&
-      Date.now() - started < 15000,
-    JSON.stringify(result),
-  );
+  await test(`abort: ${name} before READY keeps its diagnostic without exhausting the ready timeout`, () =>
+    assert.ok(
+      !result.ready &&
+        result.err.includes(expected) &&
+        (name !== 'early exit' || result.code === 17) &&
+        Date.now() - started < 15000,
+      JSON.stringify(result),
+    ));
 }
 
 const term = await abortRun('prepended');
-check(
-  'abort: before the signal the fixture is up and has cleaned nothing',
-  !!term.ready && term.traceBefore === false,
-  JSON.stringify(term),
-);
-check(
-  'abort: SIGTERM runs the cleanup while the sandbox is still there, and exits 143 — its own handler ended the process',
-  term.code === 143 && term.trace?.signal === 'SIGTERM' && term.trace?.sandboxThere === true,
-  JSON.stringify(term),
-);
-check(
-  'abort: the cleanup removed only what the run owns; the neighbour is intact and the exit hook took the sandbox',
-  term.owned === false && term.neighbour === true && term.sandboxLeft === false,
-  JSON.stringify(term),
-);
+await test('abort: before the signal the fixture is up and has cleaned nothing', () =>
+  assert.ok(!!term.ready && term.traceBefore === false, JSON.stringify(term)));
+await test('abort: SIGTERM runs the cleanup while the sandbox is still there, and exits 143 — its own handler ended the process', () =>
+  assert.ok(
+    term.code === 143 && term.trace?.signal === 'SIGTERM' && term.trace?.sandboxThere === true,
+    JSON.stringify(term),
+  ));
+await test('abort: the cleanup removed only what the run owns; the neighbour is intact and the exit hook took the sandbox', () =>
+  assert.ok(term.owned === false && term.neighbour === true && term.sandboxLeft === false, JSON.stringify(term)));
 
-const hup = await abortRun('hangup', null, 'SIGHUP');
-check(
-  'abort: SIGHUP takes the same cleanup and exits 129',
-  hup.code === 129 && hup.trace?.signal === 'SIGHUP' && hup.owned === false && hup.neighbour === true,
-  JSON.stringify(hup),
-);
+await test('abort: SIGHUP takes the same cleanup and exits 129', async () => {
+  const hup = await abortRun('hangup', null, 'SIGHUP');
+  assert.ok(
+    hup.code === 129 && hup.trace?.signal === 'SIGHUP' && hup.owned === false && hup.neighbour === true,
+    JSON.stringify(hup),
+  );
+});
 
 // Negative control: the same cleanup appended with `process.on` loses to the sandbox handler.
 const appended = await abortRun('appended', '(sig, fn) => process.on(sig, fn)');
-check(
-  'abort: control — an appended cleanup never runs, the sandbox handler exits 130 first',
-  appended.code === 130 && appended.trace === null && appended.owned === true,
-  JSON.stringify(appended),
-);
+await test('abort: control — an appended cleanup never runs, the sandbox handler exits 130 first', () =>
+  assert.ok(appended.code === 130 && appended.trace === null && appended.owned === true, JSON.stringify(appended)));
 
 const asyncHeld = await abortRun(
   'awaited',
   null,
   'SIGTERM',
-  writeAsyncFixture(path.join(SB, 'awaited'), { signalCleanup: false }),
+  writeFixture(path.join(SB, 'awaited'), null, { awaited: true, signalCleanup: false }),
 );
-check(
-  'abort: an awaited cleanup ends before the exit — its async half ran, the owned went, exit 143',
-  asyncHeld.code === 143 &&
-    asyncHeld.trace?.signal === 'SIGTERM' &&
-    asyncHeld.trace?.sandboxThere === true &&
-    existsSync(path.join(SB, 'awaited', 'trace2.json')) &&
-    asyncHeld.owned === false,
-  JSON.stringify(asyncHeld),
-);
-check(
-  "abort: the awaited run's sandbox went on the exit hook, and the neighbour is intact",
-  asyncHeld.sandboxLeft === false && asyncHeld.neighbour === true,
-  JSON.stringify(asyncHeld),
-);
+await test('abort: an awaited cleanup ends before the exit — its async half ran, the owned went, exit 143', () =>
+  assert.ok(
+    asyncHeld.code === 143 &&
+      asyncHeld.trace?.signal === 'SIGTERM' &&
+      asyncHeld.trace?.sandboxThere === true &&
+      existsSync(path.join(SB, 'awaited', 'trace2.json')) &&
+      asyncHeld.owned === false,
+    JSON.stringify(asyncHeld),
+  ));
+await test("abort: the awaited run's sandbox went on the exit hook, and the neighbour is intact", () =>
+  assert.ok(asyncHeld.sandboxLeft === false && asyncHeld.neighbour === true, JSON.stringify(asyncHeld)));
 
-const asyncSandboxed = await abortRun(
-  'awaited-in-sandbox',
-  null,
-  'SIGTERM',
-  writeAsyncFixture(path.join(SB, 'awaited-in-sandbox')),
-);
-check(
-  "abort: control — an awaited cleanup inside the sandbox helper's signal handler never ends: exit 130, the async half never ran",
-  asyncSandboxed.code === 130 &&
-    asyncSandboxed.trace?.sandboxThere === true &&
-    !existsSync(path.join(SB, 'awaited-in-sandbox', 'trace2.json')) &&
-    asyncSandboxed.owned === true,
-  JSON.stringify(asyncSandboxed),
-);
+await test("abort: control — an awaited cleanup inside the sandbox helper's signal handler never ends: exit 130, the async half never ran", async () => {
+  const asyncSandboxed = await abortRun(
+    'awaited-in-sandbox',
+    null,
+    'SIGTERM',
+    writeFixture(path.join(SB, 'awaited-in-sandbox'), null, { awaited: true }),
+  );
+  assert.ok(
+    asyncSandboxed.code === 130 &&
+      asyncSandboxed.trace?.sandboxThere === true &&
+      !existsSync(path.join(SB, 'awaited-in-sandbox', 'trace2.json')) &&
+      asyncSandboxed.owned === true,
+    JSON.stringify(asyncSandboxed),
+  );
+});
 
 // --- argv of every live script, before anything is raised ---------------------------------------
 
-check(
-  'args: values by flag, --help, and refusals for an unknown flag and a flag without a value',
-  JSON.stringify(parseLiveArgs(['--model', 'm1'], { '--model': { key: 'model' } }).values) === '{"model":"m1"}' &&
-    parseLiveArgs(['--help'], {}).help === true &&
-    parseLiveArgs(['--bogus'], {}).errors[0] === 'unknown argument "--bogus"' &&
-    parseLiveArgs(['--model', '--help'], { '--model': { key: 'model' } }).errors[0] === 'flag --model needs a value',
-  JSON.stringify(parseLiveArgs(['--model', '--help'], { '--model': { key: 'model' } })),
-);
+await test('args: values by flag, --help, and refusals for an unknown flag and a flag without a value', () =>
+  assert.ok(
+    JSON.stringify(parseLiveArgs(['--model', 'm1'], { '--model': { key: 'model' } }).values) === '{"model":"m1"}' &&
+      parseLiveArgs(['--help'], {}).help === true &&
+      parseLiveArgs(['--bogus'], {}).errors[0] === 'unknown argument "--bogus"' &&
+      parseLiveArgs(['--model', '--help'], { '--model': { key: 'model' } }).errors[0] === 'flag --model needs a value',
+    JSON.stringify(parseLiveArgs(['--model', '--help'], { '--model': { key: 'model' } })),
+  ));
 
 const LIVE = {
   'live-codex.mjs': '--model',
@@ -360,25 +297,21 @@ for (const [script, flag] of Object.entries(LIVE)) {
       timeout: 60000,
       env: { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp },
     });
-  const help = run('--help');
-  check(
-    `args: ${script} --help prints purpose and price and exits 0 with nothing created`,
-    help.status === 0 &&
-      /^Purpose: /m.test(help.stdout) &&
-      /^Price of a run: /m.test(help.stdout) &&
-      (!flag || help.stdout.includes(flag)) &&
-      readdirSync(tmp).length === 0,
-    `${help.status} · ${help.stdout}${help.stderr} · tmp: ${readdirSync(tmp).join(', ')}`,
-  );
-  const bogus = run('--bogus');
-  check(
-    `args: ${script} refuses an unknown flag with exit 1, naming the known ones, with nothing created`,
-    bogus.status === 1 &&
-      bogus.stderr.includes('unknown argument "--bogus"') &&
-      bogus.stderr.includes('--help') &&
-      readdirSync(tmp).length === 0,
-    `${bogus.status} · ${bogus.stderr} · tmp: ${readdirSync(tmp).join(', ')}`,
-  );
+  test(`args: ${script} --help prints purpose and price and exits 0 with nothing created`, () => {
+    const help = run('--help');
+    assert.equal(help.status, 0, help.stdout + help.stderr);
+    assert.match(help.stdout, /^Purpose: /m);
+    assert.match(help.stdout, /^Price of a run: /m);
+    if (flag) assert.ok(help.stdout.includes(flag), help.stdout);
+    assert.deepEqual(readdirSync(tmp), []);
+  });
+  test(`args: ${script} refuses an unknown flag with exit 1, naming the known ones, with nothing created`, () => {
+    const bogus = run('--bogus');
+    assert.equal(bogus.status, 1, bogus.stderr);
+    assert.match(bogus.stderr, /unknown argument "--bogus"/);
+    assert.match(bogus.stderr, /--help/);
+    assert.deepEqual(readdirSync(tmp), []);
+  });
 }
 
 // --- every live script wires the abort cleanup and owns its sandbox ------------------------------
@@ -386,35 +319,33 @@ for (const [script, flag] of Object.entries(LIVE)) {
 const sourceOf = (script) => readFileSync(path.join(scriptsDir, script), 'utf8').replace(/^\s*\/\/.*$/gm, '');
 for (const script of Object.keys(LIVE).filter((script) => script !== 'live-e2e.mjs')) {
   const src = sourceOf(script);
-  check(
-    `wiring: ${script} registers an abort cleanup, marks its sandbox and sweeps only its own prefix`,
-    /\bonAbort\(\s*(?:async )?\(signal\) =>/.test(src) &&
-      /markRunOwner\(SB\)/.test(src) &&
-      /sweepLiveRuns\((?:os\.)?tmpdir\(\), \{ prefix: RUN_PREFIX, current: SB \}\)/.test(src) &&
-      /const SB = makeSandbox\(RUN_PREFIX/.test(src),
-    script,
-  );
+  await test(`wiring: ${script} registers an abort cleanup, marks its sandbox and sweeps only its own prefix`, () =>
+    assert.ok(
+      /\bonAbort\(\s*(?:async )?\(signal\) =>/.test(src) &&
+        /markRunOwner\(SB\)/.test(src) &&
+        /sweepLiveRuns\((?:os\.)?tmpdir\(\), \{ prefix: RUN_PREFIX, current: SB \}\)/.test(src) &&
+        /const SB = makeSandbox\(RUN_PREFIX/.test(src),
+      script,
+    ));
 }
 for (const script of ['live-codex.mjs', 'live-mixed.mjs']) {
   const src = sourceOf(script);
-  check(
-    `wiring: ${script} keeps its sandbox out of the sandbox helper's signal cleanup for its awaited stops`,
-    /makeSandbox\(RUN_PREFIX, \{ signalCleanup: false \}\)/.test(src),
-    script,
-  );
+  await test(`wiring: ${script} keeps its sandbox out of the sandbox helper's signal cleanup for its awaited stops`, () =>
+    assert.ok(/makeSandbox\(RUN_PREFIX, \{ signalCleanup: false \}\)/.test(src), script));
 }
 
-const e2eSource = sourceOf('live-e2e.mjs');
-check(
-  'wiring: live-e2e awaits owned cleanup and preserves uncertain prior runs',
-  /onAbort\(async \(signal\) => \{\s*const result = await cleanup\(\)/.test(e2eSource) &&
-    /cleanupResult = await run\.cleanup\(\)/.test(e2eSource) &&
-    /liveRun\(\{\s*sandbox: SB,\s*socketDir: sockDir/.test(e2eSource) &&
-    /prefix: RUN_PREFIX,\s*current: SB/.test(e2eSource) &&
-    /isLive: priorRunIsLive,\s*held: refusedRuns/.test(e2eSource) &&
-    !/\b(?:makeSandbox|sweepLiveRuns|markRunOwner)\(/.test(e2eSource),
-  'live-e2e.mjs',
-);
+await test('wiring: live-e2e awaits owned cleanup and preserves uncertain prior runs', async () => {
+  const e2eSource = sourceOf('live-e2e.mjs');
+  assert.ok(
+    /onAbort\(async \(signal\) => \{\s*const result = await cleanup\(\)/.test(e2eSource) &&
+      /cleanupResult = await run\.cleanup\(\)/.test(e2eSource) &&
+      /liveRun\(\{\s*sandbox: SB,\s*socketDir: sockDir/.test(e2eSource) &&
+      /prefix: RUN_PREFIX,\s*current: SB/.test(e2eSource) &&
+      /isLive: priorRunIsLive,\s*held: refusedRuns/.test(e2eSource) &&
+      !/\b(?:makeSandbox|sweepLiveRuns|markRunOwner)\(/.test(e2eSource),
+    'live-e2e.mjs',
+  );
+});
 
 // The ported fixes that no stand reaches are pinned by source, the way the suite already reads these scripts.
 const PORTED = {
@@ -468,30 +399,24 @@ for (const [script, wants] of Object.entries(PORTED)) {
   const missing = Object.entries(wants)
     .filter(([, re]) => !re.test(src))
     .map(([name]) => name);
-  check(
-    `ported: ${script} keeps ${Object.keys(wants).join('; ')}`,
-    missing.length === 0,
-    `missing: ${missing.join('; ')}`,
-  );
+  await test(`ported: ${script} keeps ${Object.keys(wants).join('; ')}`, () =>
+    assert.equal(missing.length, 0, `missing: ${missing.join('; ')}`));
 }
 
 const guide = readFileSync(path.join(here, '..', 'docs', 'guides', 'contributing.md'), 'utf8');
-check(
-  'guide: no real-binary run is in npm test or the gates, while the --help and stand runs are',
-  guide.includes('no run against a real binary is in `npm test` or in the gates') &&
-    !guide.includes('none of them is in `npm test`'),
-);
-check(
-  'guide: the live-cursor review verdict is the report naming the round diff file, not a marker echo',
-  guide.includes("the reviewer's report has to name that diff file") &&
-    !guide.includes("and the reviewer's report has to name it."),
-);
-check(
-  "guide: the abort stop budget is one shared deadline over command and polling, and the stop verdict is the run's own pre-exit sample",
-  guide.includes('under the SAME deadline as the polling after it') &&
-    guide.includes('pre-exit liveness sample') &&
-    !guide.includes("both are gone at the run's exit"),
-);
+await test('guide: no real-binary run is in npm test or the gates, while the --help and stand runs are', () => {
+  assert.ok(guide.includes('no run against a real binary is in `npm test` or in the gates'));
+  assert.ok(!guide.includes('none of them is in `npm test`'));
+});
+await test('guide: the live-cursor review verdict is the report naming the round diff file, not a marker echo', () => {
+  assert.ok(guide.includes("the reviewer's report has to name that diff file"));
+  assert.ok(!guide.includes("and the reviewer's report has to name it."));
+});
+await test("guide: the abort stop budget is one shared deadline over command and polling, and the stop verdict is the run's own pre-exit sample", () => {
+  assert.ok(guide.includes('under the SAME deadline as the polling after it'));
+  assert.ok(guide.includes('pre-exit liveness sample'));
+  assert.ok(!guide.includes("both are gone at the run's exit"));
+});
 
 // Hold an actual scenario postcard until awaited native-stop cleanup has begun.
 async function scenarioPostcardAbort() {
@@ -551,8 +476,8 @@ async function scenarioPostcardAbort() {
   const harness = {
     scripted: true,
     sock,
-    spawnFlags: [],
-    reviewFlags: [],
+    spawnFlags: ['--harness', 'claude'],
+    reviewFlags: ['--harness', 'claude'],
     plan: (address, script) => planParticipant(installed.home, address, script),
     sessions: () => harnessSessions(installed.home),
     liveSessions: (refs) => harnessSessions(installed.home).filter((s) => refs.includes(s.name) && pidAlive(s.pid)),
@@ -594,8 +519,8 @@ async function scenarioPostcardAbort() {
       });
       return listenTestSocket(server, file);
     },
-    check: (name, condition, detail) => {
-      if (!condition) throw new Error(`${name}: ${detail ?? ''}`);
+    test: (name, verify) => {
+      verify();
       if (name.startsWith('step 3: the first worker status')) {
         firstStatus = true;
         readyToAbort();
@@ -638,17 +563,15 @@ async function scenarioPostcardAbort() {
   }
 }
 
-const abortedScenario = await scenarioPostcardAbort();
-check(
-  'scenario abort: queued postcard cannot dispatch MCP while native stop is held',
-  abortedScenario.initialized &&
-    abortedScenario.cleanupHeld &&
-    abortedScenario.ended === 'live run aborted' &&
-    abortedScenario.calls.length === 0,
-  JSON.stringify(abortedScenario),
-);
-check(
-  'scenario abort: queued postcard cannot mutate the worker note while native stop is held',
-  abortedScenario.before === false && abortedScenario.after === false && abortedScenario.cleanupHeld,
-  JSON.stringify(abortedScenario),
-);
+test('scenario abort: queued postcard cannot dispatch MCP while native stop is held', async (t) => {
+  const result = await scenarioPostcardAbort();
+  const detail = JSON.stringify(result);
+  assert.equal(result.initialized, true, detail);
+  assert.equal(result.cleanupHeld, true, detail);
+  assert.equal(result.ended, 'live run aborted', detail);
+  assert.deepEqual(result.calls, [], detail);
+  await t.test('scenario abort: queued postcard cannot mutate the worker note while native stop is held', () => {
+    assert.equal(result.before, false, detail);
+    assert.equal(result.after, false, detail);
+  });
+});

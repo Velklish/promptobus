@@ -1,11 +1,9 @@
+import './home.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
 // Execute the production cleanup boundary with held participant outcomes, without native binaries.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
-import { check } from './check.mjs';
-import { makeSandbox } from './sandbox.mjs';
-import * as cursorPersist from '../lib/cursor-persist.js';
-import { recordVersion, sameRecordVersion } from '../lib/service-state.js';
-
+import { existsSync, readFileSync } from 'node:fs';
+import { transcriptFixture } from './live-transcript.mjs';
 const source = readFileSync(new URL('../scripts/live-cursor.mjs', import.meta.url), 'utf8');
 const begin = source.indexOf('const PARTICIPANT_STOP_MS =');
 const end = source.indexOf('const t0 = Date.now();', begin);
@@ -19,82 +17,42 @@ const callsEnd = source.indexOf('  const calledBus =', callsStart);
 if (transcriptStart < 0 || transcriptEnd <= transcriptStart || callsStart < 0 || callsEnd <= callsStart) {
   throw new Error('Cursor transcript read boundaries are missing');
 }
-const transcriptRoot = makeSandbox('promptobus-promptobus-live-cursor-cleanup-');
-const transcriptEnv = {
-  ...process.env,
-  PROMPTOBUS_CURSOR_HOME: path.join(transcriptRoot, 'state'),
-  PROMPTOBUS_CURSOR_USER_HOME: path.join(transcriptRoot, 'user'),
-};
-const chatId = 'owned-transcript',
-  ref = 'owned transcript bookkeeping';
-const transcript = path.join(
-  transcriptEnv.PROMPTOBUS_CURSOR_USER_HOME,
-  'projects',
-  'owned',
-  'agent-transcripts',
-  chatId,
-  `${chatId}.jsonl`,
-);
-mkdirSync(path.dirname(transcript), { recursive: true });
-writeFileSync(
-  transcript,
-  JSON.stringify({ message: { content: [{ type: 'tool_use', name: 'promptobus_send' }] } }) + '\n',
-);
-const knownTranscript = path.join(transcriptRoot, 'known.jsonl');
-writeFileSync(
-  knownTranscript,
-  JSON.stringify({ message: { content: [{ type: 'tool_use', name: 'promptobus_mailbox' }] } }) + '\n',
-);
-const transcriptContext = {
-  ref,
-  home: transcriptRoot,
-  TASK: 'fixture',
-  transcripts: new Map(),
-  existsSync,
-  readFileSync,
-  store: { readTask: () => ({}), participantOf: () => ({ sessionRef: ref }) },
-  readSession: (owned) => cursorPersist.readSession(owned, transcriptEnv),
-  findTranscript: (id) => cursorPersist.findTranscript(id, transcriptEnv),
-};
-const remember = new AsyncFunction(
-  ...Object.keys(transcriptContext),
-  source.slice(transcriptStart, transcriptEnd) + '; return rememberTranscript("worker:live");',
-);
-const calls = new AsyncFunction(
-  ...Object.keys(transcriptContext),
-  source.slice(callsStart, callsEnd) + '; return toolCalls();',
-);
+const toolUse = (name) => ({ message: { content: [{ type: 'tool_use', name }] } });
 for (const cache of ['known', 'absent', 'deleted']) {
-  for (const [name, read] of [
-    ['logs', remember],
-    ['tool evidence', calls],
+  for (const [name, body] of [
+    ['logs', source.slice(transcriptStart, transcriptEnd) + '; return rememberTranscript("worker:live");'],
+    ['tool evidence', source.slice(callsStart, callsEnd) + '; return toolCalls();'],
   ]) {
-    cursorPersist.writeSession(
-      {
+    test(`live Cursor ${name}: ${cache} cache reads the actual transcript without changing registry bytes or revision`, async () => {
+      const fixture = transcriptFixture(
+        'promptobus-promptobus-live-cursor-cleanup-',
+        cache,
+        toolUse('promptobus_send'),
+        toolUse('promptobus_mailbox'),
+      );
+      const { ref, home } = fixture;
+      const context = {
         ref,
-        chatId,
-        transcript:
-          cache === 'known'
-            ? knownTranscript
-            : cache === 'deleted'
-              ? path.join(transcriptRoot, 'deleted.jsonl')
-              : undefined,
-      },
-      transcriptEnv,
-    );
-    const file = cursorPersist.sessionFile(ref, transcriptEnv),
-      before = readFileSync(file),
-      revision = recordVersion(file);
-    const result = await read(...Object.values(transcriptContext));
-    check(
-      `live Cursor ${name}: ${cache} cache reads the actual transcript without changing registry bytes or revision`,
-      (name === 'logs'
-        ? result === (cache === 'known' ? knownTranscript : transcript)
-        : result.length === 1 && result[0].includes(cache === 'known' ? 'promptobus_mailbox' : 'promptobus_send')) &&
-        sameRecordVersion(revision) &&
-        readFileSync(file).equals(before),
-      JSON.stringify({ cache, result, unchanged: sameRecordVersion(revision) }),
-    );
+        home,
+        TASK: 'fixture',
+        transcripts: new Map(),
+        existsSync,
+        readFileSync,
+        store: { readTask: () => ({}), participantOf: () => ({ sessionRef: ref }) },
+        ...fixture.reader,
+      };
+      const read = new AsyncFunction(...Object.keys(context), body);
+      const result = await read(...Object.values(context));
+      if (name === 'logs') assert.equal(result, fixture.expected);
+      else {
+        assert.equal(result.length, 1, JSON.stringify(result));
+        assert.ok(
+          result[0].includes(cache === 'known' ? 'promptobus_mailbox' : 'promptobus_send'),
+          JSON.stringify(result),
+        );
+      }
+      fixture.assertUnchanged();
+    });
   }
 }
 for (const unknown of [false, true]) {
@@ -161,26 +119,26 @@ for (const unknown of [false, true]) {
   });
   await Promise.resolve();
   await Promise.resolve();
-  check(
-    `live Cursor cleanup: ${unknown ? 'unknown' : 'positive'} starts both native Stops with one positive allowance and waits before service close`,
-    awaited &&
-      !finished &&
-      budgets.length === 2 &&
-      budgets.every((ms) => ms > 4000 && ms <= 5000) &&
-      !actions.includes('service close') &&
-      !actions.includes('legacy CLI group kill'),
-    JSON.stringify({ awaited, finished, budgets, actions }),
-  );
+  await test(`live Cursor cleanup: ${unknown ? 'unknown' : 'positive'} starts both native Stops with one positive allowance and waits before service close`, () =>
+    assert.ok(
+      awaited &&
+        !finished &&
+        budgets.length === 2 &&
+        budgets.every((ms) => ms > 4000 && ms <= 5000) &&
+        !actions.includes('service close') &&
+        !actions.includes('legacy CLI group kill'),
+      JSON.stringify({ awaited, finished, budgets, actions }),
+    ));
   release();
   await done;
   if (normal) await normal;
-  check(
-    `live Cursor cleanup: ${unknown ? 'unknown' : 'positive'} closes only its owned service and retains uncertainty`,
-    actions.filter((action) => action === 'service close').length === 1 &&
-      actions.filter((action) => action.startsWith('Stop ')).length === 2 &&
-      actions.includes('retain sandbox') &&
-      actions.includes('remove sandbox') === !unknown &&
-      !actions.includes('legacy CLI group kill'),
-    JSON.stringify({ actions, lines }),
-  );
+  await test(`live Cursor cleanup: ${unknown ? 'unknown' : 'positive'} closes only its owned service and retains uncertainty`, () =>
+    assert.ok(
+      actions.filter((action) => action === 'service close').length === 1 &&
+        actions.filter((action) => action.startsWith('Stop ')).length === 2 &&
+        actions.includes('retain sandbox') &&
+        actions.includes('remove sandbox') === !unknown &&
+        !actions.includes('legacy CLI group kill'),
+      JSON.stringify({ actions, lines }),
+    ));
 }

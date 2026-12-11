@@ -1,6 +1,6 @@
 import './home.mjs';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -37,14 +37,9 @@ test('install guide points to automatic release pin updates', () => {
   assert.match(step, /npm run release -- prepare /);
 });
 
-function fixture({ viaNpm = false } = {}) {
-  const owner = makeSandbox('promptobus-release-fixture-');
-  const root = path.join(owner, 'source');
-  const file = path.join(owner, 'receipts', 'candidate.json');
-  const put = (name, text) => {
-    mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
-    writeFileSync(path.join(root, name), text);
-  };
+// Only the immutable initial tag is shared. Every test prepares and verifies its own candidate.
+let base;
+function seedRelease(put, git) {
   put(
     'package.json',
     JSON.stringify(
@@ -93,7 +88,7 @@ process.exitCode = fs.existsSync('.fixture/fail') && name==='test' ? 7 : 0;
   put('scripts/release.mjs', read(path.join(repo, 'scripts/release.mjs')));
   put(
     'scripts/integration-preflight.mjs',
-    `import { existsSync } from 'node:fs';
+    `import { cpSync, existsSync } from 'node:fs';
 const refused = existsSync('.fixture/preflight-refused');
 console.log(JSON.stringify(refused ? { status: 'failed', failure: { operation: 'listen', error: 'listen EPERM: fixture' } }
   : { status: 'passed' }));
@@ -102,6 +97,20 @@ process.exitCode = refused ? 1 : 0;
 `,
   );
   put('lib/exec.js', read(path.join(repo, 'lib/exec.js')));
+  git('init', '-q');
+  git('add', '.');
+  git('commit', '-qm', 'fixture base');
+  git('tag', '-a', 'v1.0.0', '-m', 'previous release');
+}
+
+function fixture({ viaNpm = false } = {}) {
+  const owner = makeSandbox('promptobus-release-fixture-');
+  const root = path.join(owner, 'source');
+  const file = path.join(owner, 'receipts', 'candidate.json');
+  const put = (name, text) => {
+    mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    writeFileSync(path.join(root, name), text);
+  };
   const exec = (argv, env = {}) =>
     run(argv[0], argv.slice(1), {
       cwd: root,
@@ -123,10 +132,11 @@ process.exitCode = refused ? 1 : 0;
     assert.equal(result.status, 0, `${args.join(' ')}\n${result.stderr}`);
     return result.stdout.trim();
   };
-  git('init', '-q');
-  git('add', '.');
-  git('commit', '-qm', 'fixture base');
-  git('tag', '-a', 'v1.0.0', '-m', 'previous release');
+  if (!base) {
+    seedRelease(put, git);
+    base = makeSandbox('promptobus-release-fixture-');
+    cpSync(root, base, { recursive: true });
+  } else cpSync(base, root, { recursive: true });
   mkdirSync(path.join(root, '.fixture'));
   stubCommand(
     path.join(root, 'node_modules/.bin'),
@@ -154,6 +164,12 @@ console.log('fixture lint');
       : [];
   return { owner, root, file, put, git, command, prepare, verify, receipt, trace };
 }
+function preparedCandidate() {
+  const f = fixture();
+  passed(f.prepare());
+  return f;
+}
+
 const passed = (result) => assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
 const refused = (result, message) => {
   assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
@@ -209,8 +225,7 @@ test('guide commands repair stale metadata over an exact previous tag, commit fi
 });
 
 test('preflight refusal retains original diagnostics and prevents the suite from starting', () => {
-  const f = fixture();
-  passed(f.prepare());
+  const f = preparedCandidate();
   f.put('.fixture/preflight-refused', 'yes');
   refused(f.verify(), /Integration preflight refused: listen EPERM: fixture/);
   const red = f.receipt();
@@ -231,8 +246,7 @@ test('preflight refusal retains original diagnostics and prevents the suite from
 });
 
 test('failure retains exact exit/logs and notRun steps, then retries only failed and unreached commands', () => {
-  const f = fixture();
-  passed(f.prepare());
+  const f = preparedCandidate();
   f.put('.fixture/fail', 'yes');
   const result = f.verify();
   assert.equal(result.status, 1, result.stderr);
@@ -252,8 +266,7 @@ test('failure retains exact exit/logs and notRun steps, then retries only failed
 });
 
 test('an interrupted running receipt does not pass and gets a fresh attempt', () => {
-  const f = fixture();
-  passed(f.prepare());
+  const f = preparedCandidate();
   const receipt = f.receipt();
   receipt.steps[0].status = 'running';
   receipt.steps[0].attempts.push({ argv: receipt.steps[0].argv, exitCode: null, signal: null });
@@ -264,8 +277,7 @@ test('an interrupted running receipt does not pass and gets a fresh attempt', ()
 });
 
 test('preparation recovers a committed candidate whose receipt was lost', () => {
-  const f = fixture();
-  passed(f.prepare());
+  const f = preparedCandidate();
   const head = f.git('rev-parse', 'HEAD');
   rmSync(f.file);
   passed(f.prepare());
@@ -276,8 +288,7 @@ test('preparation recovers a committed candidate whose receipt was lost', () => 
 });
 
 test('receipt recovery refuses an amended candidate containing unrelated source', () => {
-  const f = fixture();
-  passed(f.prepare());
+  const f = preparedCandidate();
   rmSync(f.file);
   f.put('unrelated.cjs', 'module.exports = true;');
   f.git('add', 'unrelated.cjs');
@@ -289,8 +300,7 @@ test('receipt recovery refuses an amended candidate containing unrelated source'
 });
 
 test('inconsistent release metadata is rejected before the sentinel suite', () => {
-  const f = fixture();
-  passed(f.prepare());
+  const f = preparedCandidate();
   const receipt = f.receipt();
   const readCandidate = (file) => read(path.join(f.root, file));
   checkMetadata(receipt.version, receipt.date, readCandidate);
@@ -325,8 +335,7 @@ test('inconsistent release metadata is rejected before the sentinel suite', () =
 });
 
 test('dirty candidate and unrelated new commit refuse reuse and preparation', () => {
-  const f = fixture();
-  passed(f.prepare());
+  const f = preparedCandidate();
   f.put('unrelated.txt', 'unrelated');
   refused(f.verify(), /clean committed tree/);
   refused(f.prepare(), /clean committed tree/);
@@ -338,8 +347,7 @@ test('dirty candidate and unrelated new commit refuse reuse and preparation', ()
 });
 
 test('changed command or required runtime invalidates reuse, while a fresh receipt reruns all checks', () => {
-  const f = fixture();
-  passed(f.prepare());
+  const f = preparedCandidate();
   passed(f.verify());
   const saved = read(f.file);
   const receipt = f.receipt();
@@ -366,8 +374,7 @@ test('changed command or required runtime invalidates reuse, while a fresh recei
 });
 
 test('a command dirtying source is never saved as a reusable success', () => {
-  const f = fixture();
-  passed(f.prepare());
+  const f = preparedCandidate();
   f.put('.fixture/dirty', 'yes');
   refused(f.verify(), /clean committed tree/);
   assert.equal(f.receipt().steps[0].status, 'failed');

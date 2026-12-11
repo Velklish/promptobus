@@ -175,26 +175,27 @@ for (const [signal, nested, cooperative] of [
     },
   );
 }
-test('BB direct recorder preserves complete stdout/stderr, hashes and the nonzero runner return code', (t) => {
+function outputDirectory(t) {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'pb-direct-receipt-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
+  return directory;
+}
+
+function record(stem, command, hook) {
+  const args = [script, '--output', stem, '--by', 'fixture-recorder', '--', ...command];
+  if (hook) args.unshift('--import', hook);
+  return spawnSync(process.execPath, args, { encoding: 'utf8' });
+}
+
+test('BB direct recorder preserves complete stdout/stderr, hashes and the nonzero runner return code', (t) => {
+  const directory = outputDirectory(t);
   const stem = path.join(directory, 'original');
   const output = 'résumé 東京 '.repeat(100_000) + '\nORIGINAL_TAIL\n';
-  const result = spawnSync(
+  const result = record(stem, [
     process.execPath,
-    [
-      script,
-      '--output',
-      stem,
-      '--by',
-      'fixture-recorder',
-      '--',
-      process.execPath,
-      '-e',
-      "process.stdout.write('résumé 東京 '.repeat(100_000)+'\\nORIGINAL_TAIL\\n');process.stderr.write('FULL_ASSERTION\\n');process.exitCode=7;",
-    ],
-    { encoding: 'utf8' },
-  );
+    '-e',
+    "process.stdout.write('résumé 東京 '.repeat(100_000)+'\\nORIGINAL_TAIL\\n');process.stderr.write('FULL_ASSERTION\\n');process.exitCode=7;",
+  ]);
   assert.equal(result.status, 7, result.stderr);
   const receipt = JSON.parse(readFileSync(`${stem}.receipt.txt`, 'utf8'));
   assert.equal(readFileSync(`${stem}.stdout.txt`, 'utf8'), output);
@@ -208,64 +209,34 @@ test('BB direct recorder preserves complete stdout/stderr, hashes and the nonzer
   assert.equal(receipt.by, 'fixture-recorder');
 });
 
-test('BB direct recorder refuses a shell pipeline before executing a masked runner', () => {
-  const result = spawnSync(
-    process.execPath,
-    [script, '--output', '/tmp/unused-pb-recorder', '--by', 'fixture-recorder', '--', 'sh', '-c', 'exit 7 | cat'],
-    { encoding: 'utf8' },
-  );
+test('BB direct recorder refuses a shell pipeline before executing a masked runner', (t) => {
+  const stem = path.join(outputDirectory(t), 'unused');
+  const result = record(stem, ['sh', '-c', 'exit 7 | cat']);
+  assert.equal(existsSync(`${stem}.receipt.txt`), false);
   assert.equal(result.status, 1);
   assert.match(result.stderr, /runner executable directly/);
 });
 
 test('review boundary: env cannot mask a shell runner exit with a pipeline', (t) => {
-  const directory = mkdtempSync(path.join(os.tmpdir(), 'pb-direct-receipt-'));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const directory = outputDirectory(t);
   const stem = path.join(directory, 'wrapped');
-  const result = spawnSync(
-    process.execPath,
-    [
-      script,
-      '--output',
-      stem,
-      '--by',
-      'fixture-recorder',
-      '--',
-      'env',
-      'CACHE=fixture',
-      '/bin/sh',
-      '-c',
-      'exit 7 | /bin/cat',
-    ],
-    { encoding: 'utf8' },
-  );
+  const result = record(stem, ['env', 'CACHE=fixture', '/bin/sh', '-c', 'exit 7 | /bin/cat']);
   assert.equal(result.status, 1, 'The shell must be rejected before a pipeline can mask its original exit 7');
   assert.match(result.stderr, /runner executable directly/);
   assert.throws(() => readFileSync(`${stem}.receipt.txt`), /ENOENT/);
 });
 
 test('review command launcher: env assignments preserve a supported direct executable exit', (t) => {
-  const directory = mkdtempSync(path.join(os.tmpdir(), 'pb-direct-receipt-'));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const directory = outputDirectory(t);
   const stem = path.join(directory, 'direct-env');
-  const result = spawnSync(
+  const result = record(stem, [
+    'env',
+    '--',
+    'FIXTURE_VALUE=original',
     process.execPath,
-    [
-      script,
-      '--output',
-      stem,
-      '--by',
-      'fixture-recorder',
-      '--',
-      'env',
-      '--',
-      'FIXTURE_VALUE=original',
-      process.execPath,
-      '-e',
-      'process.stdout.write(process.env.FIXTURE_VALUE);process.exitCode=7',
-    ],
-    { encoding: 'utf8' },
-  );
+    '-e',
+    'process.stdout.write(process.env.FIXTURE_VALUE);process.exitCode=7',
+  ]);
   assert.equal(result.status, 7, result.stderr);
   const receipt = JSON.parse(readFileSync(`${stem}.receipt.txt`, 'utf8'));
   assert.equal(receipt.exit, 7);
@@ -275,16 +246,11 @@ test('review command launcher: env assignments preserve a supported direct execu
 
 for (const shell of ['dash', 'ash', 'ksh'])
   test(`review2 boundary: ${shell} cannot mask exit 7 through the direct recorder`, (t) => {
-    const directory = mkdtempSync(path.join(os.tmpdir(), 'pb-direct-receipt-'));
-    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const directory = outputDirectory(t);
     const executable = path.join(directory, shell);
     symlinkSync('/bin/sh', executable);
     const stem = path.join(directory, 'original');
-    const result = spawnSync(
-      process.execPath,
-      [script, '--output', stem, '--by', 'fixture-recorder', '--', executable, '-c', 'exit 7 | /bin/cat'],
-      { encoding: 'utf8' },
-    );
+    const result = record(stem, [executable, '-c', 'exit 7 | /bin/cat']);
     assert.equal(
       result.status,
       1,
@@ -295,8 +261,7 @@ for (const shell of ['dash', 'ash', 'ksh'])
   });
 
 function recorderFixture(t, sink = null) {
-  const directory = mkdtempSync(path.join(os.tmpdir(), 'pb-direct-receipt-'));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const directory = outputDirectory(t);
   const stem = path.join(directory, 'original'),
     marker = path.join(directory, 'spawned.txt'),
     pidFile = path.join(directory, 'pid.txt');
@@ -315,7 +280,7 @@ return stream; }; syncBuiltinESMExports();`,
       ['--import', hook, script, '--output', stem, '--by', 'fixture-recorder', '--', process.execPath, '-e', code],
       { encoding: 'utf8', timeout: 15000 },
     );
-  return { directory, stem, marker, pidFile, run };
+  return { directory, stem, marker, pidFile, hook, run };
 }
 
 for (const shell of ['csh', 'tcsh'])
@@ -330,21 +295,7 @@ const spawn = cp.spawn; cp.spawn = (...args) => { fs.writeFileSync(${JSON.string
       [`/bin/${shell}`, '-f', '-c', 'unset anyerror; /usr/bin/false | /bin/cat'],
       ['env', 'CACHE=fixture', `/bin/${shell}`, '-f', '-c', 'unset anyerror; /usr/bin/false | /bin/cat'],
     ]) {
-      const result = spawnSync(
-        process.execPath,
-        [
-          '--import',
-          path.join(f.directory, 'hook.mjs'),
-          script,
-          '--output',
-          f.stem,
-          '--by',
-          'fixture-recorder',
-          '--',
-          ...command,
-        ],
-        { encoding: 'utf8' },
-      );
+      const result = record(f.stem, command, f.hook);
       assert.equal(result.status, 1, result.stderr);
       assert.equal(existsSync(f.marker), false, 'Refused shell must never reach runner spawn');
       assert.equal(existsSync(`${f.stem}.receipt.txt`), false);
@@ -369,22 +320,10 @@ for (const stream of ['stdout', 'stderr', 'receipt'])
 
 test('recorder reservation: missing output directory refuses before the runner starts', (t) => {
   const f = recorderFixture(t);
-  const result = spawnSync(
-    process.execPath,
-    [
-      '--import',
-      path.join(f.directory, 'hook.mjs'),
-      script,
-      '--output',
-      path.join(f.directory, 'missing', 'run'),
-      '--by',
-      'fixture-recorder',
-      '--',
-      process.execPath,
-      '-e',
-      'process.stdout.write("runner started");',
-    ],
-    { encoding: 'utf8' },
+  const result = record(
+    path.join(f.directory, 'missing', 'run'),
+    [process.execPath, '-e', 'process.stdout.write("runner started");'],
+    f.hook,
   );
   assert.equal(result.status, 1, result.stderr);
   assert.equal(existsSync(f.marker), false, 'Missing directory must refuse before spawn starts the runner');
@@ -440,8 +379,7 @@ test('recorder spawn failure records an incomplete receipt and exits nonzero', (
 
 for (const fault of ['callback', 'lock-release', 'raw-read', 'raw-read-and-close', 'receipt-write', 'receipt-close']) {
   test(`post-spawn ${fault} failure preserves owned child close and original exit 7`, (t) => {
-    const directory = mkdtempSync(path.join(os.tmpdir(), 'pb-direct-receipt-'));
-    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const directory = outputDirectory(t);
     const stem = path.join(directory, 'run'),
       harness = path.join(directory, 'harness.mjs');
     const recorder = new URL('../lib/bb-direct-command.js', import.meta.url).href;

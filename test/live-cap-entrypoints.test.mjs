@@ -1,9 +1,10 @@
+import assert from 'node:assert/strict';
 import './home.mjs';
+import { test } from 'node:test';
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { homedir, tmpdir } from 'node:os';
-import { check } from './check.mjs';
 import { buildWorkspace } from './scenario.mjs';
 import { quiet } from './console.mjs';
 import { ownedServiceFixture, stubCommand } from './sandbox.mjs';
@@ -91,33 +92,30 @@ try {
               ? review(host, options)
               : spawnTeamlead(host, options);
         if (role === 'reviewer')
-          check(
-            `${harness} reviewer subject contains the committed fixture diff`,
-            !!planReview(host, options).diff.trim(),
+          await test(`${harness} reviewer subject contains the committed fixture diff`, () =>
+            assert.ok(!!planReview(host, options).diff.trim()));
+        await test(`${harness} ${role} actual entrypoint refuses cap zero before its driver`, async () => {
+          await assert.rejects(
+            quiet(async () => lift()),
+            (error) => {
+              assert.ok(error.message.includes(`caps.liveParticipants.${harness}=0`), error.message);
+              assert.ok(error.message.includes(overlay), error.message);
+              return true;
+            },
           );
-        let refusal = '';
-        await quiet(async () => {
-          try {
-            await lift();
-          } catch (error) {
-            refusal = error.message;
-          }
+          assert.equal(calls, 0);
         });
-        check(
-          `${harness} ${role} actual entrypoint refuses cap zero before its driver`,
-          calls === 0 && refusal.includes(`caps.liveParticipants.${harness}=0`) && refusal.includes(overlay),
-          refusal,
-        );
       }
-      const task = `preview-t20261110-${String(++serial).padStart(6, '0')}`;
-      store.createTask(home, { id: task, title: 'Synthetic preview', owner: 'synthetic-owner' });
-      await quiet(() => spawn(host, { task, harness, brief, repo: repoAbs, worker: 'preview', dryRun: true }));
-      await quiet(() => review(host, { task, harness, target: repoAbs, title: 'Synthetic preview', dryRun: true }));
-      await quiet(() => models(host, { strategy: 'balance', noProbe: true, output: { write: () => {} } }));
-      check(
-        `${harness} models and worker reviewer dry runs create no reservation`,
-        !fs.existsSync(reservationFile(home, task)) && calls === 0,
-      );
+      await test(`${harness} models and worker reviewer dry runs create no reservation`, async () => {
+        const task = `preview-t20261110-${String(++serial).padStart(6, '0')}`;
+        store.createTask(home, { id: task, title: 'Synthetic preview', owner: 'synthetic-owner' });
+        await quiet(() => spawn(host, { task, harness, brief, repo: repoAbs, worker: 'preview', dryRun: true }));
+        await quiet(() => review(host, { task, harness, target: repoAbs, title: 'Synthetic preview', dryRun: true }));
+        await quiet(() => models(host, { strategy: 'balance', noProbe: true, output: { write: () => {} } }));
+
+        assert.ok(!fs.existsSync(reservationFile(home, task)));
+        assert.equal(calls, 0);
+      });
     } finally {
       driver.spawn = original;
     }

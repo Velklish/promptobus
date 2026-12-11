@@ -42,107 +42,83 @@ test('absent selected store remains absent without recovery or creation', () => 
     rmSync(root, { recursive: true, force: true });
   }
 });
-test('arbitrary task and three actors retain bytes, unread inbox and launch identity across observer generations', () => {
-  const f = fixture('ordinary-task-42', { launchBound: true });
-  try {
-    const before = treeDigest(f.root),
-      inbox = f.engine.inboxIdentity(f.selection.taskId, 'actor-0');
-    const first = snapshotSchema.parse(readProjection(f.selection, 'observer-a', 1));
-    const second = snapshotSchema.parse(readProjection(f.selection, 'observer-b', 2));
-    assert.equal(first.task.id, 'ordinary-task-42');
-    assert.equal(first.actors.length, 3);
-    assert.equal(first.actors[0].launchId, second.actors[0].launchId);
-    assert.deepEqual(first.actors[0].commands, { starts: 1, terminals: 1, rawSelected: 0, incompleteTail: false });
-    assert.equal(first.messages.length, 2);
-    assert.equal(first.task.title, 'SECRET-TITLE');
-    assert(first.messages.some((message) => message.body === 'SECRET-UNREAD-BODY'));
-    assert.doesNotMatch(
-      JSON.stringify(first),
-      /SECRET-OWNER|SECRET-RECORD|SECRET-PARTICIPANT|SECRET-COMMAND|SECRET-OUTPUT|token|commandReceiptFile|sourceHead/,
-    );
-    assert.equal(treeDigest(f.root), before);
-    assert.deepEqual(f.engine.inboxIdentity(f.selection.taskId, 'actor-0'), inbox);
-  } finally {
-    f.cleanup();
-  }
+test('arbitrary task and three actors retain bytes, unread inbox and launch identity across observer generations', (t) => {
+  const f = fixture(t, 'ordinary-task-42', { launchBound: true });
+  const before = treeDigest(f.root),
+    inbox = f.engine.inboxIdentity(f.selection.taskId, 'actor-0');
+  const first = snapshotSchema.parse(readProjection(f.selection, 'observer-a', 1));
+  const second = snapshotSchema.parse(readProjection(f.selection, 'observer-b', 2));
+  assert.equal(first.task.id, 'ordinary-task-42');
+  assert.equal(first.actors.length, 3);
+  assert.equal(first.actors[0].launchId, second.actors[0].launchId);
+  assert.deepEqual(first.actors[0].commands, { starts: 1, terminals: 1, rawSelected: 0, incompleteTail: false });
+  assert.equal(first.messages.length, 2);
+  assert.equal(first.task.title, 'SECRET-TITLE');
+  assert(first.messages.some((message) => message.body === 'SECRET-UNREAD-BODY'));
+  assert.doesNotMatch(
+    JSON.stringify(first),
+    /SECRET-OWNER|SECRET-RECORD|SECRET-PARTICIPANT|SECRET-COMMAND|SECRET-OUTPUT|token|commandReceiptFile|sourceHead/,
+  );
+  assert.equal(treeDigest(f.root), before);
+  assert.deepEqual(f.engine.inboxIdentity(f.selection.taskId, 'actor-0'), inbox);
 });
-test('only canonical session files are opened; a foreign malformed registry file is ignored', () => {
-  const f = fixture(undefined, { launchBound: true });
-  try {
-    writeFileSync(path.join(f.selection.nativeRoot, 'sessions', 'foreign.json'), 'FOREIGN-INVALID-JSON');
-    assert.equal(readProjection(f.selection, 'observer', 1).actors.length, 3);
-    rmSync(path.join(f.selection.nativeRoot, 'sessions', sessionFileName(f.records[0].ref)));
-    const actor = readProjection(f.selection, 'observer', 1).actors[0];
-    assert.equal(actor.busy, null);
-    assert.equal(actor.state, 'native record unavailable');
-    assert.equal(actor.launchId, f.records[0].launchId);
-    assert.equal(actor.commands, null);
-  } finally {
-    f.cleanup();
-  }
+test('only canonical session files are opened; a foreign malformed registry file is ignored', (t) => {
+  const f = fixture(t, undefined, { launchBound: true });
+  writeFileSync(path.join(f.selection.nativeRoot, 'sessions', 'foreign.json'), 'FOREIGN-INVALID-JSON');
+  assert.equal(readProjection(f.selection, 'observer', 1).actors.length, 3);
+  rmSync(path.join(f.selection.nativeRoot, 'sessions', sessionFileName(f.records[0].ref)));
+  const actor = readProjection(f.selection, 'observer', 1).actors[0];
+  assert.equal(actor.busy, null);
+  assert.equal(actor.state, 'native record unavailable');
+  assert.equal(actor.launchId, f.records[0].launchId);
+  assert.equal(actor.commands, null);
 });
-test('launch substitution and foreign receipt paths are refused', () => {
-  const f = fixture(undefined, { launchBound: true });
-  try {
-    const file = path.join(f.selection.nativeRoot, 'sessions', sessionFileName(f.records[0].ref));
-    writeFileSync(file, JSON.stringify({ ...f.records[0], launchId: 'another-launch', commandReceiptFile: null }));
-    assert.throws(() => readProjection(f.selection, 'observer', 1), /launch identity mismatch/);
-    writeFileSync(file, JSON.stringify({ ...f.records[0], commandReceiptFile: path.join(f.root, 'foreign') }));
-    assert.throws(() => readProjection(f.selection, 'observer', 1), /outside/);
-  } finally {
-    f.cleanup();
-  }
+test('launch substitution and foreign receipt paths are refused', (t) => {
+  const f = fixture(t, undefined, { launchBound: true });
+  const file = path.join(f.selection.nativeRoot, 'sessions', sessionFileName(f.records[0].ref));
+  writeFileSync(file, JSON.stringify({ ...f.records[0], launchId: 'another-launch', commandReceiptFile: null }));
+  assert.throws(() => readProjection(f.selection, 'observer', 1), /launch identity mismatch/);
+  writeFileSync(file, JSON.stringify({ ...f.records[0], commandReceiptFile: path.join(f.root, 'foreign') }));
+  assert.throws(() => readProjection(f.selection, 'observer', 1), /outside/);
 });
-test('malformed selected records and receipt rows do not expose source fragments in errors', () => {
-  const f = fixture(undefined, { launchBound: true });
-  try {
-    const file = path.join(f.selection.nativeRoot, 'sessions', sessionFileName(f.records[0].ref));
-    writeFileSync(file, '{"token":"SECRET-TOKEN"');
-    assert.throws(
-      () => readProjection(f.selection, 'observer', 1),
-      (error) => error instanceof Error && error.message === 'Selected native JSON is malformed',
-    );
-    writeFileSync(file, JSON.stringify(f.records[0]));
-    writeFileSync(f.records[0].commandReceiptFile, 'SECRET-COMMAND-OUTPUT\n');
-    assert.throws(
-      () => readProjection(f.selection, 'observer', 1),
-      (error) => error instanceof Error && error.message === 'Selected native JSON is malformed',
-    );
-  } finally {
-    f.cleanup();
-  }
+test('malformed selected records and receipt rows do not expose source fragments in errors', (t) => {
+  const f = fixture(t, undefined, { launchBound: true });
+  const file = path.join(f.selection.nativeRoot, 'sessions', sessionFileName(f.records[0].ref));
+  writeFileSync(file, '{"token":"SECRET-TOKEN"');
+  assert.throws(
+    () => readProjection(f.selection, 'observer', 1),
+    (error) => error instanceof Error && error.message === 'Selected native JSON is malformed',
+  );
+  writeFileSync(file, JSON.stringify(f.records[0]));
+  writeFileSync(f.records[0].commandReceiptFile, 'SECRET-COMMAND-OUTPUT\n');
+  assert.throws(
+    () => readProjection(f.selection, 'observer', 1),
+    (error) => error instanceof Error && error.message === 'Selected native JSON is malformed',
+  );
 });
-test('owned reads reject symlinks, oversized files and aliased selected roots', () => {
-  const f = fixture();
-  try {
-    const file = path.join(f.selection.nativeRoot, 'link');
-    symlinkSync(f.records[0].commandReceiptFile, file);
-    assert.throws(() => ownedText(f.selection.nativeRoot, file), /symlink/);
-    assert.throws(() => ownedText(f.selection.nativeRoot, f.records[0].commandReceiptFile, 2), /boundary/);
-    const alias = path.join(f.root, 'alias');
-    symlinkSync(f.selection.storeRoot, alias);
-    assert.throws(() => readProjection({ ...f.selection, storeRoot: alias }, 'observer', 1), /symlinks/);
-  } finally {
-    f.cleanup();
-  }
+test('owned reads reject symlinks, oversized files and aliased selected roots', (t) => {
+  const f = fixture(t);
+  const file = path.join(f.selection.nativeRoot, 'link');
+  symlinkSync(f.records[0].commandReceiptFile, file);
+  assert.throws(() => ownedText(f.selection.nativeRoot, file), /symlink/);
+  assert.throws(() => ownedText(f.selection.nativeRoot, f.records[0].commandReceiptFile, 2), /boundary/);
+  const alias = path.join(f.root, 'alias');
+  symlinkSync(f.selection.storeRoot, alias);
+  assert.throws(() => readProjection({ ...f.selection, storeRoot: alias }, 'observer', 1), /symlinks/);
 });
-test('partial final receipt remains explicit while sequence gaps and wrong launch headers fail', () => {
-  const f = fixture(undefined, { launchBound: true });
-  try {
-    const file = f.records[0].commandReceiptFile,
-      content = readFileSync(file, 'utf8');
-    writeFileSync(file, content + '{');
-    assert.equal(readProjection(f.selection, 'observer', 1).actors[0].commands?.incompleteTail, true);
-    writeFileSync(file, content.replace('"sequence":2', '"sequence":4'));
-    assert.throws(() => readProjection(f.selection, 'observer', 1), /sequence/);
-    writeFileSync(file, content.replace('"launch-0"', '"foreign-launch"'));
-    assert.throws(() => readProjection(f.selection, 'observer', 1), /receipt launch identity/);
-  } finally {
-    f.cleanup();
-  }
+test('partial final receipt remains explicit while sequence gaps and wrong launch headers fail', (t) => {
+  const f = fixture(t, undefined, { launchBound: true });
+  const file = f.records[0].commandReceiptFile,
+    content = readFileSync(file, 'utf8');
+  writeFileSync(file, content + '{');
+  assert.equal(readProjection(f.selection, 'observer', 1).actors[0].commands?.incompleteTail, true);
+  writeFileSync(file, content.replace('"sequence":2', '"sequence":4'));
+  assert.throws(() => readProjection(f.selection, 'observer', 1), /sequence/);
+  writeFileSync(file, content.replace('"launch-0"', '"foreign-launch"'));
+  assert.throws(() => readProjection(f.selection, 'observer', 1), /receipt launch identity/);
 });
 test('real typed host boundary admits snapshot only and preserves the fixture', async () => {
-  const f = fixture(),
+  const f = fixture(null),
     harness = experimental_createHostEntryHarness(hostEntry);
   try {
     const before = treeDigest(f.root);
@@ -160,108 +136,88 @@ test('real typed host boundary admits snapshot only and preserves the fixture', 
     f.cleanup();
   }
 });
-test('task discovery and projection include unread mail without consuming or duplicating it', () => {
-  const f = fixture('selected-feed');
-  try {
-    f.engine.sendSync(f.selection.taskId, {
-      from: 'actor-0',
-      to: ['owner'],
-      type: 'question',
-      body: 'Please choose the next task',
-    });
-    const inbox = f.engine.inboxIdentity(f.selection.taskId, 'owner'),
-      before = treeDigest(f.root);
-    const catalogue = readTasks({ storeRoot: f.selection.storeRoot, nativeRoot: f.selection.nativeRoot });
-    assert.deepEqual(
-      catalogue.tasks.map((task) => task.id),
-      ['selected-feed'],
-    );
-    const view = readProjection(f.selection, 'dashboard', 3);
-    assert.equal(view.messages.filter((message) => message.type === 'question').length, 1);
-    assert.equal(view.messages.find((message) => message.type === 'question')?.body, 'Please choose the next task');
-    assert.deepEqual(f.engine.inboxIdentity(f.selection.taskId, 'owner'), inbox);
-    assert.equal(treeDigest(f.root), before);
-    f.engine.read(f.selection.taskId, 'owner');
-    assert.deepEqual(readProjection(f.selection, 'dashboard', 4).messages, view.messages);
-  } finally {
-    f.cleanup();
-  }
+test('task discovery and projection include unread mail without consuming or duplicating it', (t) => {
+  const f = fixture(t, 'selected-feed');
+  f.engine.sendSync(f.selection.taskId, {
+    from: 'actor-0',
+    to: ['owner'],
+    type: 'question',
+    body: 'Please choose the next task',
+  });
+  const inbox = f.engine.inboxIdentity(f.selection.taskId, 'owner'),
+    before = treeDigest(f.root);
+  const catalogue = readTasks({ storeRoot: f.selection.storeRoot, nativeRoot: f.selection.nativeRoot });
+  assert.deepEqual(
+    catalogue.tasks.map((task) => task.id),
+    ['selected-feed'],
+  );
+  const view = readProjection(f.selection, 'dashboard', 3);
+  assert.equal(view.messages.filter((message) => message.type === 'question').length, 1);
+  assert.equal(view.messages.find((message) => message.type === 'question')?.body, 'Please choose the next task');
+  assert.deepEqual(f.engine.inboxIdentity(f.selection.taskId, 'owner'), inbox);
+  assert.equal(treeDigest(f.root), before);
+  f.engine.read(f.selection.taskId, 'owner');
+  assert.deepEqual(readProjection(f.selection, 'dashboard', 4).messages, view.messages);
 });
-test('message preview truncates explicitly and leaves original canonical bytes intact', () => {
-  const f = fixture();
-  try {
-    const body = 'x'.repeat(17000);
-    f.engine.sendSync(f.selection.taskId, { from: 'actor-0', to: ['owner'], type: 'result', body });
-    const before = treeDigest(f.root),
-      view = readProjection(f.selection, 'dashboard', 3);
-    const result = view.messages.find((message) => message.type === 'result')!;
-    assert.equal(result.body.length, 16000);
-    assert.equal(result.bodyTruncated, true);
-    assert.equal(treeDigest(f.root), before);
-  } finally {
-    f.cleanup();
-  }
+test('message preview truncates explicitly and leaves original canonical bytes intact', (t) => {
+  const f = fixture(t);
+  const body = 'x'.repeat(17000);
+  f.engine.sendSync(f.selection.taskId, { from: 'actor-0', to: ['owner'], type: 'result', body });
+  const before = treeDigest(f.root),
+    view = readProjection(f.selection, 'dashboard', 3);
+  const result = view.messages.find((message) => message.type === 'result')!;
+  assert.equal(result.body.length, 16000);
+  assert.equal(result.bodyTruncated, true);
+  assert.equal(treeDigest(f.root), before);
 });
-test('selected canonical task errors omit source fragments', () => {
-  const f = fixture('malformed-selected');
-  try {
-    writeFileSync(path.join(f.selection.storeRoot, 'tasks', f.selection.taskId, 'task.json'), 'SECRET-PANEL-TASK-DATA');
-    assert.throws(
-      () => readProjection(f.selection, 'review', 1),
-      (error) => {
-        assert(error instanceof Error);
-        assert.doesNotMatch(error.message, /SECRET-PAN/);
-        assert.match(error.message, /Selected canonical task/);
-        return true;
-      },
-    );
-  } finally {
-    f.cleanup();
-  }
+test('selected canonical task errors omit source fragments', (t) => {
+  const f = fixture(t, 'malformed-selected');
+  writeFileSync(path.join(f.selection.storeRoot, 'tasks', f.selection.taskId, 'task.json'), 'SECRET-PANEL-TASK-DATA');
+  assert.throws(
+    () => readProjection(f.selection, 'review', 1),
+    (error) => {
+      assert(error instanceof Error);
+      assert.doesNotMatch(error.message, /SECRET-PAN/);
+      assert.match(error.message, /Selected canonical task/);
+      return true;
+    },
+  );
 });
-test('an unrelated legacy sibling cannot break the selected task snapshot', () => {
-  const f = fixture('selected-valid');
-  try {
-    const before = readProjection(f.selection, 'review', 1);
-    const foreign = path.join(f.selection.storeRoot, 'tasks', 'unselected-legacy');
-    mkdirSync(foreign);
-    writeFileSync(
-      path.join(foreign, 'task.json'),
-      JSON.stringify({ id: 'unselected-legacy', status: 'active', participants: [{ address: 'worker:legacy' }] }),
-    );
-    const bytes = treeDigest(f.root),
-      after = readProjection(f.selection, 'review', 1);
-    assert.deepEqual(after.actors, before.actors);
-    assert.deepEqual(after.messages, before.messages);
-    assert.equal(treeDigest(f.root), bytes);
-  } finally {
-    f.cleanup();
-  }
+test('an unrelated legacy sibling cannot break the selected task snapshot', (t) => {
+  const f = fixture(t, 'selected-valid');
+  const before = readProjection(f.selection, 'review', 1);
+  const foreign = path.join(f.selection.storeRoot, 'tasks', 'unselected-legacy');
+  mkdirSync(foreign);
+  writeFileSync(
+    path.join(foreign, 'task.json'),
+    JSON.stringify({ id: 'unselected-legacy', status: 'active', participants: [{ address: 'worker:legacy' }] }),
+  );
+  const bytes = treeDigest(f.root),
+    after = readProjection(f.selection, 'review', 1);
+  assert.deepEqual(after.actors, before.actors);
+  assert.deepEqual(after.messages, before.messages);
+  assert.equal(treeDigest(f.root), bytes);
 });
-test('selected history refuses a symlink outside the owned store', () => {
-  const f = fixture('history-boundary');
-  try {
-    const entry = f.engine.history({ task: f.selection.taskId, limit: 1, strict: true }).entries[0];
-    const file = path.join(
-      f.selection.storeRoot,
-      'tasks',
-      f.selection.taskId,
-      'history',
-      entry.participant,
-      entry.message.id + '.json',
-    );
-    const foreign = path.join(f.root, 'outside-selected-store.json');
-    writeFileSync(foreign, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), sender: 'foreign-reader' }));
-    rmSync(file);
-    symlinkSync(foreign, file);
-    assert.throws(() => readProjection(f.selection, 'review', 1), /Selected canonical history/);
-  } finally {
-    f.cleanup();
-  }
+test('selected history refuses a symlink outside the owned store', (t) => {
+  const f = fixture(t, 'history-boundary');
+  const entry = f.engine.history({ task: f.selection.taskId, limit: 1, strict: true }).entries[0];
+  const file = path.join(
+    f.selection.storeRoot,
+    'tasks',
+    f.selection.taskId,
+    'history',
+    entry.participant,
+    entry.message.id + '.json',
+  );
+  const foreign = path.join(f.root, 'outside-selected-store.json');
+  writeFileSync(foreign, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), sender: 'foreign-reader' }));
+  rmSync(file);
+  symlinkSync(foreign, file);
+  assert.throws(() => readProjection(f.selection, 'review', 1), /Selected canonical history/);
 });
 test('canonical task reads reject invalid schemas, identity mismatches and nonregular or oversized files', () => {
   for (const variant of ['schema', 'identity', 'directory', 'oversized']) {
-    const f = fixture();
+    const f = fixture(null);
     try {
       const file = path.join(f.selection.storeRoot, 'tasks', f.selection.taskId, 'task.json');
       const value = JSON.parse(readFileSync(file, 'utf8'));
@@ -289,7 +245,7 @@ test('canonical task reads reject invalid schemas, identity mismatches and nonre
 });
 test('canonical history reads reject malformed or oversized content, nonregular files and wrong task identity', () => {
   for (const variant of ['json', 'identity', 'directory', 'oversized']) {
-    const f = fixture();
+    const f = fixture(null);
     try {
       const entry = f.engine.history({ task: f.selection.taskId, limit: 1, strict: true }).entries[0];
       const file = path.join(
@@ -324,105 +280,93 @@ test('canonical history reads reject malformed or oversized content, nonregular 
   }
 });
 
-test('selected task identity excludes messages and actors from a sibling task', () => {
-  const f = fixture('chosen-task');
-  try {
-    const owner = f.engine.readTask(f.selection.taskId).participants[0];
-    f.engine.createTask({ id: 'sibling-task', title: 'Sibling only', owner });
-    f.engine.addParticipant('sibling-task', {
-      ...owner,
-      id: 'foreign-worker',
-      role: 'worker',
-      mode: 'managed',
-      sessionRef: null,
-      metadata: { address: 'worker:foreign' },
-    });
-    f.engine.sendSync('sibling-task', {
-      from: owner.id,
-      to: ['foreign-worker'],
-      type: 'question',
-      body: 'SIBLING-ONLY-MESSAGE',
-    });
-    f.engine.sendSync(f.selection.taskId, {
-      from: 'actor-1',
-      to: [owner.id],
-      type: 'result',
-      body: 'Review: zero findings',
-    });
-    const snapshot = readProjection(f.selection, 'test', 1);
-    assert.deepEqual(snapshot.selection, f.selection);
-    assert(snapshot.messages.some((message) => message.body === 'Review: zero findings'));
-    assert.doesNotMatch(JSON.stringify(snapshot), /SIBLING-ONLY|worker:foreign|Sibling only/);
-    assert.deepEqual(
-      snapshot.actors.map((actor) => [actor.participantId, actor.role]),
-      [
-        ['actor-0', 'worker'],
-        ['actor-1', 'reviewer'],
-        ['actor-2', 'worker'],
-      ],
+test('selected task identity excludes messages and actors from a sibling task', (t) => {
+  const f = fixture(t, 'chosen-task');
+  const owner = f.engine.readTask(f.selection.taskId).participants[0];
+  f.engine.createTask({ id: 'sibling-task', title: 'Sibling only', owner });
+  f.engine.addParticipant('sibling-task', {
+    ...owner,
+    id: 'foreign-worker',
+    role: 'worker',
+    mode: 'managed',
+    sessionRef: null,
+    metadata: { address: 'worker:foreign' },
+  });
+  f.engine.sendSync('sibling-task', {
+    from: owner.id,
+    to: ['foreign-worker'],
+    type: 'question',
+    body: 'SIBLING-ONLY-MESSAGE',
+  });
+  f.engine.sendSync(f.selection.taskId, {
+    from: 'actor-1',
+    to: [owner.id],
+    type: 'result',
+    body: 'Review: zero findings',
+  });
+  const snapshot = readProjection(f.selection, 'test', 1);
+  assert.deepEqual(snapshot.selection, f.selection);
+  assert(snapshot.messages.some((message) => message.body === 'Review: zero findings'));
+  assert.doesNotMatch(JSON.stringify(snapshot), /SIBLING-ONLY|worker:foreign|Sibling only/);
+  assert.deepEqual(
+    snapshot.actors.map((actor) => [actor.participantId, actor.role]),
+    [
+      ['actor-0', 'worker'],
+      ['actor-1', 'reviewer'],
+      ['actor-2', 'worker'],
+    ],
+  );
+  const sibling = readProjection({ ...f.selection, taskId: 'sibling-task' }, 'test', 1);
+  assert.equal(sibling.messages.length, 1);
+  assert.equal(sibling.actors.length, 1);
+  assert.equal(sibling.messages[0].body, 'SIBLING-ONLY-MESSAGE');
+});
+
+test('discovery counts valid tasks after more than 256 raw legacy entries', (t) => {
+  const f = fixture(t, 'valid-first');
+  const owner = f.engine.readTask(f.selection.taskId).participants[0];
+  f.engine.createTask({ id: 'valid-second', title: 'Second', owner });
+  for (let index = 0; index < 255; index++) {
+    const directory = path.join(f.selection.storeRoot, 'tasks', `legacy-${index}`);
+    mkdirSync(directory);
+    writeFileSync(path.join(directory, 'task.json'), '{INVALID-LEGACY');
+  }
+  const before = treeDigest(f.root),
+    catalogue = readTasks({ storeRoot: f.selection.storeRoot, nativeRoot: f.selection.nativeRoot });
+  assert.deepEqual(catalogue.tasks.map((task) => task.id).sort(), ['valid-first', 'valid-second']);
+  assert.equal(catalogue.scanned, 257);
+  assert.equal(catalogue.truncated, false);
+  assert.equal(readProjection(f.selection, 'test', 1).task.id, 'valid-first');
+  assert.equal(treeDigest(f.root), before);
+});
+
+test('discovery keeps an older active task ahead of newer finished ones when it drops tasks past 256', (t) => {
+  const f = fixture(t, 'older-active-task');
+  const task = f.engine.readTask(f.selection.taskId),
+    owner = task.participants.find((p) => p.id === task.owner)!;
+  for (let index = 0; index < 260; index++) {
+    const id = `finished-${index}`,
+      directory = path.join(f.selection.storeRoot, 'tasks', id);
+    mkdirSync(directory);
+    writeFileSync(
+      path.join(directory, 'task.json'),
+      JSON.stringify({ ...task, id, status: 'done', updated: '2999-01-01T00:00:00.000Z', participants: [owner] }),
     );
-    const sibling = readProjection({ ...f.selection, taskId: 'sibling-task' }, 'test', 1);
-    assert.equal(sibling.messages.length, 1);
-    assert.equal(sibling.actors.length, 1);
-    assert.equal(sibling.messages[0].body, 'SIBLING-ONLY-MESSAGE');
-  } finally {
-    f.cleanup();
   }
-});
-
-test('discovery counts valid tasks after more than 256 raw legacy entries', () => {
-  const f = fixture('valid-first');
-  try {
-    const owner = f.engine.readTask(f.selection.taskId).participants[0];
-    f.engine.createTask({ id: 'valid-second', title: 'Second', owner });
-    for (let index = 0; index < 255; index++) {
-      const directory = path.join(f.selection.storeRoot, 'tasks', `legacy-${index}`);
-      mkdirSync(directory);
-      writeFileSync(path.join(directory, 'task.json'), '{INVALID-LEGACY');
-    }
-    const before = treeDigest(f.root),
-      catalogue = readTasks({ storeRoot: f.selection.storeRoot, nativeRoot: f.selection.nativeRoot });
-    assert.deepEqual(catalogue.tasks.map((task) => task.id).sort(), ['valid-first', 'valid-second']);
-    assert.equal(catalogue.scanned, 257);
-    assert.equal(catalogue.truncated, false);
-    assert.equal(readProjection(f.selection, 'test', 1).task.id, 'valid-first');
-    assert.equal(treeDigest(f.root), before);
-  } finally {
-    f.cleanup();
-  }
-});
-
-test('discovery keeps an older active task ahead of newer finished ones when it drops tasks past 256', () => {
-  const f = fixture('older-active-task');
-  try {
-    const task = f.engine.readTask(f.selection.taskId),
-      owner = task.participants.find((p) => p.id === task.owner)!;
-    for (let index = 0; index < 260; index++) {
-      const id = `finished-${index}`,
-        directory = path.join(f.selection.storeRoot, 'tasks', id);
-      mkdirSync(directory);
-      writeFileSync(
-        path.join(directory, 'task.json'),
-        JSON.stringify({ ...task, id, status: 'done', updated: '2999-01-01T00:00:00.000Z', participants: [owner] }),
-      );
-    }
-    const catalogue = readTasks({ storeRoot: f.selection.storeRoot, nativeRoot: f.selection.nativeRoot });
-    assert.equal(catalogue.truncated, true);
-    assert.equal(catalogue.tasks.length, 256);
-    assert.deepEqual(catalogue.tasks[0], {
-      id: 'older-active-task',
-      title: 'SECRET-TITLE',
-      state: 'active',
-      updated: task.updated,
-    });
-  } finally {
-    f.cleanup();
-  }
+  const catalogue = readTasks({ storeRoot: f.selection.storeRoot, nativeRoot: f.selection.nativeRoot });
+  assert.equal(catalogue.truncated, true);
+  assert.equal(catalogue.tasks.length, 256);
+  assert.deepEqual(catalogue.tasks[0], {
+    id: 'older-active-task',
+    title: 'SECRET-TITLE',
+    state: 'active',
+    updated: task.updated,
+  });
 });
 
 test('discovery reports valid-task and scan truncation without blocking a selected task', () => {
   for (const variant of ['valid', 'scan']) {
-    const f = fixture('selected-outside-catalogue');
+    const f = fixture(null, 'selected-outside-catalogue');
     try {
       const task = f.engine.readTask(f.selection.taskId),
         owner = task.participants.find((p) => p.id === task.owner)!;

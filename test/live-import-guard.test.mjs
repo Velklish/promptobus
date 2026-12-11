@@ -1,10 +1,12 @@
+import './home.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
 // Accidental import of a live script, and a stand that lacks stub isolation.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { check } from './check.mjs';
 import { proveStandIsolation, STUB_BIN } from '../scripts/live-entry.mjs';
 import { makeSandbox, stubCommand } from './sandbox.mjs';
 
@@ -40,22 +42,30 @@ function childEnv(bin, log) {
   return env;
 }
 
-const syntaxLog = path.join(SB, 'syntax.log');
-writeFileSync(syntaxLog, '');
-const syntaxBin = detector(syntaxLog);
-const syntaxFaults = [];
-for (const name of SCRIPTS) {
-  const ran = spawnSync(process.execPath, ['--check', path.join(scriptsDir, name)], {
-    encoding: 'utf8',
-    env: childEnv(syntaxBin, syntaxLog),
+for (const [title, scripts, mode] of [
+  ['syntax: node --check parses every live script and starts no harness binary', SCRIPTS, 'syntax'],
+  ['cli: node scripts/live-*.mjs --help remains the live route and starts no harness binary', HELP_SCRIPTS, 'help'],
+]) {
+  test(title, async (t) => {
+    const log = path.join(SB, `${mode}.log`);
+    writeFileSync(log, '');
+    const env = childEnv(detector(log), log);
+    for (const name of scripts) {
+      await t.test(`${name} ${mode}`, () => {
+        const file = path.join(scriptsDir, name);
+        const help = mode === 'help';
+        const ran = spawnSync(process.execPath, help ? [file, '--help'] : ['--check', file], {
+          encoding: 'utf8',
+          env,
+          ...(help ? { timeout: 60000 } : {}),
+        });
+        assert.equal(ran.status, 0, `${name} ${ran.stdout} ${ran.stderr}`);
+        if (help) assert.match(ran.stdout, /^Purpose: /m);
+        assert.equal(readLog(log), '');
+      });
+    }
   });
-  if (ran.status !== 0) syntaxFaults.push(`${name} exit ${ran.status}: ${ran.stderr}`);
 }
-check(
-  'syntax: node --check parses every live script and starts no harness binary',
-  syntaxFaults.length === 0 && readLog(syntaxLog) === '',
-  `${syntaxFaults.join(' · ')} · log ${JSON.stringify(readLog(syntaxLog))}`,
-);
 
 const importLog = path.join(SB, 'import.log');
 writeFileSync(importLog, '');
@@ -86,36 +96,18 @@ const imported = spawnSync(process.execPath, [childFile], {
   },
 });
 const importText = readLog(importLog);
-const harnessLines = importText.split('\n').filter((line) => line && !line.startsWith('IMPORT_'));
-check(
-  'import: loading a live script starts no harness binary',
-  imported.status === 0 && harnessLines.length === 0,
-  `exit ${imported.status} signal ${imported.signal} · ${importText} · ${(imported.stderr ?? '').slice(-500)}`,
-);
-check(
-  'import: the load is refused as not a syntax check',
-  SCRIPTS.every((name) => importText.includes(`IMPORT_REJECTED LIVE_SCRIPT_IMPORT ${path.join(scriptsDir, name)}`)),
-  importText,
-);
-
-const helpLog = path.join(SB, 'help.log');
-writeFileSync(helpLog, '');
-const helpBin = detector(helpLog);
-const helpFaults = [];
-for (const name of HELP_SCRIPTS) {
-  const ran = spawnSync(process.execPath, [path.join(scriptsDir, name), '--help'], {
-    encoding: 'utf8',
-    timeout: 60000,
-    env: childEnv(helpBin, helpLog),
-  });
-  if (ran.status !== 0 || !/^Purpose: /m.test(ran.stdout))
-    helpFaults.push(`${name} ${ran.status} ${ran.stdout} ${ran.stderr}`);
-}
-check(
-  'cli: node scripts/live-*.mjs --help remains the live route and starts no harness binary',
-  helpFaults.length === 0 && readLog(helpLog) === '',
-  `${helpFaults.join(' · ')} · log ${JSON.stringify(readLog(helpLog))}`,
-);
+await test('import: loading a live script starts no harness binary', () => {
+  const harnessLines = importText.split('\n').filter((line) => line && !line.startsWith('IMPORT_'));
+  assert.ok(
+    imported.status === 0 && harnessLines.length === 0,
+    `exit ${imported.status} signal ${imported.signal} · ${importText} · ${(imported.stderr ?? '').slice(-500)}`,
+  );
+});
+await test('import: the load is refused as not a syntax check', () =>
+  assert.ok(
+    SCRIPTS.every((name) => importText.includes(`IMPORT_REJECTED LIVE_SCRIPT_IMPORT ${path.join(scriptsDir, name)}`)),
+    importText,
+  ));
 
 const missingLog = path.join(SB, 'missing.log');
 writeFileSync(missingLog, '');
@@ -127,42 +119,44 @@ const missing = spawnSync(process.execPath, [path.join(scriptsDir, 'live-codex.m
   timeout: 60000,
   env: { ...childEnv(missingBin, missingLog), [STUB_BIN]: emptyBin },
 });
-const missingOut = `${missing.stdout ?? ''}${missing.stderr ?? ''}`;
-check(
-  'isolation: a stand bin with no stub refuses before a scenario and does not call an installed binary',
-  missing.status === 1 &&
-    missingOut.includes('✖ live run not started:') &&
-    missingOut.includes('refusing to search PATH') &&
-    !/^▸ sandbox: /m.test(missingOut) &&
-    readLog(missingLog) === '',
-  `exit ${missing.status} · ${missingOut.slice(-600)} · log ${JSON.stringify(readLog(missingLog))}`,
-);
+await test('isolation: a stand bin with no stub refuses before a scenario and does not call an installed binary', () => {
+  const missingOut = `${missing.stdout ?? ''}${missing.stderr ?? ''}`;
+  assert.ok(
+    missing.status === 1 &&
+      missingOut.includes('✖ live run not started:') &&
+      missingOut.includes('refusing to search PATH') &&
+      !/^▸ sandbox: /m.test(missingOut) &&
+      readLog(missingLog) === '',
+    `exit ${missing.status} · ${missingOut.slice(-600)} · log ${JSON.stringify(readLog(missingLog))}`,
+  );
+});
 
 const homeLog = path.join(SB, 'home.log');
 writeFileSync(homeLog, '');
 const homeDecoy = detector(homeLog);
 const stubBin = path.join(SB, 'real-stub');
 stubCommand(stubBin, 'codex', 'process.stdout.write(`stub-version harness\\n`);\n');
-const userCodex = path.join(homedir(), '.codex', 'promptobus-import-guard-unset');
-const homeRun = spawnSync(process.execPath, [path.join(scriptsDir, 'live-codex.mjs')], {
-  encoding: 'utf8',
-  timeout: 60000,
-  env: {
-    ...childEnv(homeDecoy, homeLog),
-    [STUB_BIN]: stubBin,
-    PROMPTOBUS_E2E_CODEX: userCodex,
-    PROMPTOBUS_CODEX_HOME: userCodex,
-  },
+await test('isolation: a state home under the user harness directory refuses and does not call an installed binary', () => {
+  const userCodex = path.join(homedir(), '.codex', 'promptobus-import-guard-unset');
+  const homeRun = spawnSync(process.execPath, [path.join(scriptsDir, 'live-codex.mjs')], {
+    encoding: 'utf8',
+    timeout: 60000,
+    env: {
+      ...childEnv(homeDecoy, homeLog),
+      [STUB_BIN]: stubBin,
+      PROMPTOBUS_E2E_CODEX: userCodex,
+      PROMPTOBUS_CODEX_HOME: userCodex,
+    },
+  });
+  const homeOut = `${homeRun.stdout ?? ''}${homeRun.stderr ?? ''}`;
+  assert.ok(
+    homeRun.status === 1 &&
+      homeOut.includes('under the user home') &&
+      !/^▸ sandbox: /m.test(homeOut) &&
+      readLog(homeLog) === '',
+    `exit ${homeRun.status} · ${homeOut.slice(-600)} · log ${JSON.stringify(readLog(homeLog))}`,
+  );
 });
-const homeOut = `${homeRun.stdout ?? ''}${homeRun.stderr ?? ''}`;
-check(
-  'isolation: a state home under the user harness directory refuses and does not call an installed binary',
-  homeRun.status === 1 &&
-    homeOut.includes('under the user home') &&
-    !/^▸ sandbox: /m.test(homeOut) &&
-    readLog(homeLog) === '',
-  `exit ${homeRun.status} · ${homeOut.slice(-600)} · log ${JSON.stringify(readLog(homeLog))}`,
-);
 
 const provedLog = path.join(SB, 'proved.log');
 writeFileSync(provedLog, '');
@@ -175,11 +169,11 @@ const proved = proveStandIsolation({
   homes: { PROMPTOBUS_CODEX_HOME: isolatedHome },
   env: { ...childEnv(provedDecoy, provedLog), PROMPTOBUS_CODEX_HOME: isolatedHome },
 });
-check(
-  'isolation: proveStandIsolation refuses a missing stub without calling a later PATH entry',
-  proved.ok === false && proved.reason.includes('refusing to search PATH') && readLog(provedLog) === '',
-  `${proved.reason} · log ${JSON.stringify(readLog(provedLog))}`,
-);
+await test('isolation: proveStandIsolation refuses a missing stub without calling a later PATH entry', () =>
+  assert.ok(
+    proved.ok === false && proved.reason.includes('refusing to search PATH') && readLog(provedLog) === '',
+    `${proved.reason} · log ${JSON.stringify(readLog(provedLog))}`,
+  ));
 
 const aheadLog = path.join(SB, 'detector-ahead.log');
 const installLog = path.join(SB, 'detector-install.log');
@@ -247,22 +241,23 @@ const sealEnv = {
 };
 delete sealEnv.PROMPTOBUS_TEST_PATH_SEAL;
 const sealed = spawnSync(process.execPath, [sealChild], { encoding: 'utf8', timeout: 60000, env: sealEnv });
-const sealedOut = `${sealed.stdout ?? ''}${sealed.stderr ?? ''}`;
-const sealedPath = sealedOut.match(/^SEALED_PATH (.*)$/m)?.[1] ?? '';
-const sealedInstall = sealedOut.match(/^SEALED_INSTALL (.*)$/m)?.[1] ?? '';
-check(
-  'isolation: a detector ahead on PATH and in a Cursor install directory is not executed',
-  sealed.status === 0 &&
-    readLog(aheadLog) === '' &&
-    readLog(installLog) === '' &&
-    readLog(stubLog).includes('--version') &&
-    readLog(stubLog).includes('-V') &&
-    sealedPath.split(path.delimiter).includes(sealedBin) &&
-    !sealedPath.split(path.delimiter).includes(aheadBin) &&
-    !sealedPath.split(path.delimiter).includes(installBin) &&
-    sealedInstall === '""',
-  `exit ${sealed.status} path ${sealedPath} install ${sealedInstall} ahead ${JSON.stringify(readLog(aheadLog))} install-log ${JSON.stringify(readLog(installLog))} stub ${JSON.stringify(readLog(stubLog))} ${sealedOut.slice(-500)}`,
-);
+await test('isolation: a detector ahead on PATH and in a Cursor install directory is not executed', () => {
+  const sealedOut = `${sealed.stdout ?? ''}${sealed.stderr ?? ''}`;
+  const sealedPath = sealedOut.match(/^SEALED_PATH (.*)$/m)?.[1] ?? '';
+  const sealedInstall = sealedOut.match(/^SEALED_INSTALL (.*)$/m)?.[1] ?? '';
+  assert.ok(
+    sealed.status === 0 &&
+      readLog(aheadLog) === '' &&
+      readLog(installLog) === '' &&
+      readLog(stubLog).includes('--version') &&
+      readLog(stubLog).includes('-V') &&
+      sealedPath.split(path.delimiter).includes(sealedBin) &&
+      !sealedPath.split(path.delimiter).includes(aheadBin) &&
+      !sealedPath.split(path.delimiter).includes(installBin) &&
+      sealedInstall === '""',
+    `exit ${sealed.status} path ${sealedPath} install ${sealedInstall} ahead ${JSON.stringify(readLog(aheadLog))} install-log ${JSON.stringify(readLog(installLog))} stub ${JSON.stringify(readLog(stubLog))} ${sealedOut.slice(-500)}`,
+  );
+});
 
 const foreign = path.join(SB, 'foreign-session.json');
 writeFileSync(foreign, '{"address":"worker:foreign","owned":false}\n');
@@ -305,16 +300,16 @@ const cleaned = await new Promise((resolve) => {
     resolve(true);
   });
 });
-check(
-  'cleanup: an interrupted fixture removes its own record and leaves an unrelated session',
-  ownedReady &&
-    cleaned &&
-    cleaner.exitCode === 130 &&
-    !existsSync(ownedRecord) &&
-    existsSync(foreign) &&
-    readFileSync(foreign, 'utf8').includes('worker:foreign'),
-  `ready ${ownedReady} cleaned ${cleaned} exit ${cleaner.exitCode} owned ${ownedRecord} exists ${existsSync(ownedRecord)} foreign ${existsSync(foreign)}`,
-);
+await test('cleanup: an interrupted fixture removes its own record and leaves an unrelated session', () =>
+  assert.ok(
+    ownedReady &&
+      cleaned &&
+      cleaner.exitCode === 130 &&
+      !existsSync(ownedRecord) &&
+      existsSync(foreign) &&
+      readFileSync(foreign, 'utf8').includes('worker:foreign'),
+    `ready ${ownedReady} cleaned ${cleaned} exit ${cleaner.exitCode} owned ${ownedRecord} exists ${existsSync(ownedRecord)} foreign ${existsSync(foreign)}`,
+  ));
 
 const docs = {
   'docs/guides/contributing.md': readFileSync(path.join(root, 'docs/guides/contributing.md'), 'utf8'),
@@ -335,11 +330,8 @@ if (!docs['docs/reference/02-host.md'].includes('PROMPTOBUS_CURSOR_INSTALL_DIRS'
   docFaults.push('02-host lacks the install-directory seal');
 if (!docs['docs/guides/contributing.md'].includes('PROMPTOBUS_CURSOR_INSTALL_DIRS'))
   docFaults.push('contributing lacks the install-directory seal');
-check(
-  'docs: syntax check, stub bin and PATH refusal are stated where a reader meets the live scripts',
-  docFaults.length === 0,
-  docFaults.join('; '),
-);
+await test('docs: syntax check, stub bin and PATH refusal are stated where a reader meets the live scripts', () =>
+  assert.equal(docFaults.length, 0, docFaults.join('; ')));
 const guardFaults = [];
 for (const [file, needle] of [
   ['scripts/live-mixed.mjs', 'cursor-agent'],
@@ -349,8 +341,5 @@ for (const [file, needle] of [
 ]) {
   if (!readFileSync(path.join(root, file), 'utf8').includes(needle)) guardFaults.push(`${file} lacks ${needle}`);
 }
-check(
-  'isolation: cursor, codex and claude stands guard the names a raise searches',
-  guardFaults.length === 0,
-  guardFaults.join('; '),
-);
+await test('isolation: cursor, codex and claude stands guard the names a raise searches', () =>
+  assert.equal(guardFaults.length, 0, guardFaults.join('; ')));

@@ -1,3 +1,6 @@
+import './home.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
 // The running bus reads record schemas from the installed package. Two small schema
 // directories stand in for the checkout and that package; resolution is the real one.
 import { spawnSync } from 'node:child_process';
@@ -5,7 +8,6 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { check } from './check.mjs';
 
 const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const script = path.join(repo, 'scripts', 'check-schema-skew.mjs');
@@ -58,181 +60,190 @@ function refused(result, fragment) {
 const closed = { type: 'object', additionalProperties: false };
 
 const property = pair({ ...closed, properties: { note: { type: 'string' } } }, { ...closed, properties: {} });
-check(
-  'schema-skew: a property the installed schema does not define exits red',
-  refused(property, 'schemas/v1/sample-record.schema.json: /note — property the installed schema does not define'),
-  property.out,
-);
+await test('schema-skew: a property the installed schema does not define exits red', () =>
+  assert.ok(
+    refused(property, 'schemas/v1/sample-record.schema.json: /note — property the installed schema does not define'),
+    property.out,
+  ));
 
 const required = pair(
   { ...closed, required: ['id'], properties: { id: { type: 'string' } } },
   { ...closed, properties: {} },
 );
-check(
-  'schema-skew: a required property the installed schema does not define exits red',
-  refused(
-    required,
-    'schemas/v1/sample-record.schema.json: /id — required property the installed schema does not define',
-  ),
-  required.out,
-);
+await test('schema-skew: a required property the installed schema does not define exits red', () =>
+  assert.ok(
+    refused(
+      required,
+      'schemas/v1/sample-record.schema.json: /id — required property the installed schema does not define',
+    ),
+    required.out,
+  ));
 
-const typed = pair(
-  { ...closed, properties: { count: { type: 'number' } } },
-  { ...closed, properties: { count: { type: 'string' } } },
-);
-check(
-  'schema-skew: a changed type the installed schema does not accept exits red',
-  refused(typed, 'schemas/v1/sample-record.schema.json: /count — type the installed schema does not accept'),
-  typed.out,
-);
+await test('schema-skew: a changed type the installed schema does not accept exits red', () => {
+  const typed = pair(
+    { ...closed, properties: { count: { type: 'number' } } },
+    { ...closed, properties: { count: { type: 'string' } } },
+  );
+  assert.ok(
+    refused(typed, 'schemas/v1/sample-record.schema.json: /count — type the installed schema does not accept'),
+    typed.out,
+  );
+});
 
-const fixed = pair({ ...closed, properties: { n: { const: 2 } } }, { ...closed, properties: { n: { const: 1 } } });
-check(
-  'schema-skew: a const the installed schema does not accept exits red',
-  refused(fixed, 'schemas/v1/sample-record.schema.json: /n — const 2 the installed schema does not accept'),
-  fixed.out,
-);
+await test('schema-skew: a const the installed schema does not accept exits red', () => {
+  const fixed = pair({ ...closed, properties: { n: { const: 2 } } }, { ...closed, properties: { n: { const: 1 } } });
+  assert.ok(
+    refused(fixed, 'schemas/v1/sample-record.schema.json: /n — const 2 the installed schema does not accept'),
+    fixed.out,
+  );
+});
 
-const branched = pair(
-  {
-    oneOf: [
-      { ...closed, required: ['a'], properties: { a: { const: 1 } } },
-      { ...closed, required: ['b'], properties: { b: { const: 2 } } },
-    ],
-  },
-  { oneOf: [{ ...closed, required: ['a'], properties: { a: { const: 1 } } }] },
-);
-check(
-  'schema-skew: a oneOf shape the installed schema does not accept exits red',
-  refused(branched, 'schemas/v1/sample-record.schema.json: / — shape the installed schema does not accept'),
-  branched.out,
-);
+await test('schema-skew: a oneOf shape the installed schema does not accept exits red', () => {
+  const branched = pair(
+    {
+      oneOf: [
+        { ...closed, required: ['a'], properties: { a: { const: 1 } } },
+        { ...closed, required: ['b'], properties: { b: { const: 2 } } },
+      ],
+    },
+    { oneOf: [{ ...closed, required: ['a'], properties: { a: { const: 1 } } }] },
+  );
+  assert.ok(
+    refused(branched, 'schemas/v1/sample-record.schema.json: / — shape the installed schema does not accept'),
+    branched.out,
+  );
+});
 
 const grammar = { type: 'string', pattern: '^[0-9a-f]{40}$' };
-const namesNow = { ...closed, required: ['tree'], properties: { tree: grammar } };
-const namesThen = { ...closed, required: ['removed'], properties: { removed: { type: 'array' } } };
-const skipped = { ...closed, required: ['notRun'], properties: { notRun: { type: 'string', minLength: 8 } } };
-const widened = pair({ oneOf: [namesNow, skipped] }, { oneOf: [namesThen, skipped] });
-check(
-  'schema-skew: an unmatched oneOf branch with a pattern the installed branches refuse exits red',
-  refused(widened, 'schemas/v1/sample-record.schema.json: / — shape the installed schema does not accept') &&
-    widened.out.includes('1 record schema(s) compared, 1 the running bus would refuse'),
-  widened.out,
-);
+await test('schema-skew: an unmatched oneOf branch with a pattern the installed branches refuse exits red', () => {
+  const namesNow = { ...closed, required: ['tree'], properties: { tree: grammar } };
+  const namesThen = { ...closed, required: ['removed'], properties: { removed: { type: 'array' } } };
+  const skipped = { ...closed, required: ['notRun'], properties: { notRun: { type: 'string', minLength: 8 } } };
+  const widened = pair({ oneOf: [namesNow, skipped] }, { oneOf: [namesThen, skipped] });
+  assert.ok(
+    refused(widened, 'schemas/v1/sample-record.schema.json: / — shape the installed schema does not accept') &&
+      widened.out.includes('1 record schema(s) compared, 1 the running bus would refuse'),
+    widened.out,
+  );
+});
 
-const kept = { ...closed, required: ['x'], properties: { x: { const: 1 }, y: grammar } };
-const tightened = { ...closed, required: ['x', 'y'], properties: { x: { const: 1 }, y: grammar } };
-const otherShape = { ...closed, required: ['z'], properties: { z: { const: true } } };
-const stillAccepted = pair({ oneOf: [kept, otherShape, tightened] }, { oneOf: [kept, otherShape] });
-check(
-  'schema-skew: an unmatched oneOf branch the installed schema still accepts exits green',
-  stillAccepted.code === 0 &&
-    stillAccepted.out.includes('agrees with the installed schema') &&
-    stillAccepted.out.includes('0 the running bus would refuse') &&
-    !stillAccepted.out.includes(RELEASE),
-  stillAccepted.out,
-);
+await test('schema-skew: an unmatched oneOf branch the installed schema still accepts exits green', () => {
+  const kept = { ...closed, required: ['x'], properties: { x: { const: 1 }, y: grammar } };
+  const tightened = { ...closed, required: ['x', 'y'], properties: { x: { const: 1 }, y: grammar } };
+  const otherShape = { ...closed, required: ['z'], properties: { z: { const: true } } };
+  const stillAccepted = pair({ oneOf: [kept, otherShape, tightened] }, { oneOf: [kept, otherShape] });
+  assert.ok(
+    stillAccepted.code === 0 &&
+      stillAccepted.out.includes('agrees with the installed schema') &&
+      stillAccepted.out.includes('0 the running bus would refuse') &&
+      !stillAccepted.out.includes(RELEASE),
+    stillAccepted.out,
+  );
+});
 
-const plain = { ...closed, required: ['a'], properties: { a: { type: 'integer' } } };
-const acceptedAsOneOf = pair(
-  {
-    ...closed,
-    properties: {
-      verdicts: {
-        oneOf: [
-          { ...closed, required: ['a'], properties: { a: { const: 1 } } },
-          { ...closed, required: ['a'], properties: { a: { const: 2 } } },
-        ],
+await test('schema-skew: an installed node without oneOf that accepts every checkout branch exits green', () => {
+  const plain = { ...closed, required: ['a'], properties: { a: { type: 'integer' } } };
+  const acceptedAsOneOf = pair(
+    {
+      ...closed,
+      properties: {
+        verdicts: {
+          oneOf: [
+            { ...closed, required: ['a'], properties: { a: { const: 1 } } },
+            { ...closed, required: ['a'], properties: { a: { const: 2 } } },
+          ],
+        },
       },
     },
-  },
-  { ...closed, properties: { verdicts: plain } },
-);
-check(
-  'schema-skew: an installed node without oneOf that accepts every checkout branch exits green',
-  acceptedAsOneOf.code === 0 &&
-    acceptedAsOneOf.out.includes('agrees with the installed schema') &&
-    acceptedAsOneOf.out.includes('0 the running bus would refuse') &&
-    !acceptedAsOneOf.out.includes(RELEASE),
-  acceptedAsOneOf.out,
-);
+    { ...closed, properties: { verdicts: plain } },
+  );
+  assert.ok(
+    acceptedAsOneOf.code === 0 &&
+      acceptedAsOneOf.out.includes('agrees with the installed schema') &&
+      acceptedAsOneOf.out.includes('0 the running bus would refuse') &&
+      !acceptedAsOneOf.out.includes(RELEASE),
+    acceptedAsOneOf.out,
+  );
+});
 
-const rows = pair(
-  {
-    ...closed,
-    properties: {
-      rows: {
-        type: 'array',
-        items: { ...closed, properties: { note: { type: 'string' } } },
+await test('schema-skew: a property on an array item the installed schema does not define exits red', () => {
+  const rows = pair(
+    {
+      ...closed,
+      properties: {
+        rows: {
+          type: 'array',
+          items: { ...closed, properties: { note: { type: 'string' } } },
+        },
       },
     },
-  },
-  {
-    ...closed,
-    properties: {
-      rows: { type: 'array', items: { ...closed, properties: {} } },
+    {
+      ...closed,
+      properties: {
+        rows: { type: 'array', items: { ...closed, properties: {} } },
+      },
     },
-  },
-);
-check(
-  'schema-skew: a property on an array item the installed schema does not define exits red',
-  refused(rows, 'schemas/v1/sample-record.schema.json: /rows/0/note — property the installed schema does not define'),
-  rows.out,
-);
+  );
+  assert.ok(
+    refused(rows, 'schemas/v1/sample-record.schema.json: /rows/0/note — property the installed schema does not define'),
+    rows.out,
+  );
+});
 
-const stillRequired = pair(
-  { ...closed, properties: { keep: { type: 'string' } } },
-  { ...closed, required: ['keep'], properties: { keep: { type: 'string' } } },
-);
-check(
-  'schema-skew: a required field the installed schema still requires exits red',
-  refused(
-    stillRequired,
-    'schemas/v1/sample-record.schema.json: /keep — required field the installed schema still requires',
-  ),
-  stillRequired.out,
-);
+await test('schema-skew: a required field the installed schema still requires exits red', () => {
+  const stillRequired = pair(
+    { ...closed, properties: { keep: { type: 'string' } } },
+    { ...closed, required: ['keep'], properties: { keep: { type: 'string' } } },
+  );
+  assert.ok(
+    refused(
+      stillRequired,
+      'schemas/v1/sample-record.schema.json: /keep — required field the installed schema still requires',
+    ),
+    stillRequired.out,
+  );
+});
 
 const same = { ...closed, properties: { a: { type: 'string' } } };
-const agreed = pair(same, same);
-check(
-  'schema-skew: agreeing record schemas exit green',
-  agreed.code === 0 &&
-    agreed.out.includes('✔ schemas/v1/sample-record.schema.json agrees with the installed schema') &&
-    agreed.out.includes('0 the running bus would refuse') &&
-    !agreed.out.includes(RELEASE),
-  agreed.out,
-);
+await test('schema-skew: agreeing record schemas exit green', () => {
+  const agreed = pair(same, same);
+  assert.ok(
+    agreed.code === 0 &&
+      agreed.out.includes('✔ schemas/v1/sample-record.schema.json agrees with the installed schema') &&
+      agreed.out.includes('0 the running bus would refuse') &&
+      !agreed.out.includes(RELEASE),
+    agreed.out,
+  );
+});
 
-const described = pair({ ...same, description: 'checkout wording' }, { ...same, description: 'installed wording' });
-check(
-  'schema-skew: a description change is not a refusal',
-  described.code === 0 &&
-    described.out.includes('agrees with the installed schema') &&
-    !described.out.includes(RELEASE),
-  described.out,
-);
+await test('schema-skew: a description change is not a refusal', () => {
+  const described = pair({ ...same, description: 'checkout wording' }, { ...same, description: 'installed wording' });
+  assert.ok(
+    described.code === 0 &&
+      described.out.includes('agrees with the installed schema') &&
+      !described.out.includes(RELEASE),
+    described.out,
+  );
+});
 
-const opened = pair(
-  { type: 'object', additionalProperties: true, properties: { a: { type: 'string' }, note: { type: 'string' } } },
-  { type: 'object', additionalProperties: true, properties: { a: { type: 'string' } } },
-);
-check(
-  'schema-skew: a property the installed schema allows exits green',
-  opened.code === 0 && opened.out.includes('0 the running bus would refuse') && !opened.out.includes(RELEASE),
-  opened.out,
-);
+await test('schema-skew: a property the installed schema allows exits green', () => {
+  const opened = pair(
+    { type: 'object', additionalProperties: true, properties: { a: { type: 'string' }, note: { type: 'string' } } },
+    { type: 'object', additionalProperties: true, properties: { a: { type: 'string' } } },
+  );
+  assert.ok(
+    opened.code === 0 && opened.out.includes('0 the running bus would refuse') && !opened.out.includes(RELEASE),
+    opened.out,
+  );
+});
 
-const alreadyThere = pair(
-  { ...closed, required: ['a'], properties: { a: { type: 'string' } } },
-  { ...closed, properties: { a: { type: 'string' } } },
-);
-check(
-  'schema-skew: a newly required property the installed schema already defines exits green',
-  alreadyThere.code === 0 && !alreadyThere.out.includes(RELEASE),
-  alreadyThere.out,
-);
+await test('schema-skew: a newly required property the installed schema already defines exits green', () => {
+  const alreadyThere = pair(
+    { ...closed, required: ['a'], properties: { a: { type: 'string' } } },
+    { ...closed, properties: { a: { type: 'string' } } },
+  );
+  assert.ok(alreadyThere.code === 0 && !alreadyThere.out.includes(RELEASE), alreadyThere.out);
+});
 
 function readJson(file) {
   return JSON.parse(readFileSync(file, 'utf8'));
@@ -257,20 +268,21 @@ try {
   const handover = readJson(handoverFile);
   delete handover.$defs.mutationProbe.properties.expected;
   writeFileSync(handoverFile, JSON.stringify(handover));
-  const dropped = run(['--checkout', repo, '--resolve-from', realFrom]);
-  check(
-    'schema-skew: a field added on a single probe and on list items in the real handover schema exits red',
-    dropped.code === 1 &&
-      dropped.out.includes(
-        'schemas/v1/handover-record.schema.json: /checks/mutationProbe/expected — property the installed schema does not define',
-      ) &&
-      dropped.out.includes(
-        'schemas/v1/handover-record.schema.json: /checks/mutationProbe/0/expected — property the installed schema does not define',
-      ) &&
-      dropped.out.includes(RELEASE) &&
-      dropped.out.includes('2 record schema(s) compared, 2 the running bus would refuse'),
-    dropped.out,
-  );
+  await test('schema-skew: a field added on a single probe and on list items in the real handover schema exits red', () => {
+    const dropped = run(['--checkout', repo, '--resolve-from', realFrom]);
+    assert.ok(
+      dropped.code === 1 &&
+        dropped.out.includes(
+          'schemas/v1/handover-record.schema.json: /checks/mutationProbe/expected — property the installed schema does not define',
+        ) &&
+        dropped.out.includes(
+          'schemas/v1/handover-record.schema.json: /checks/mutationProbe/0/expected — property the installed schema does not define',
+        ) &&
+        dropped.out.includes(RELEASE) &&
+        dropped.out.includes('2 record schema(s) compared, 2 the running bus would refuse'),
+      dropped.out,
+    );
+  });
 
   const checkout = path.join(realRoot, 'checkout');
   const checkoutRecords = writeRecords(checkout);
@@ -280,40 +292,41 @@ try {
   writeFileSync(gateFile, JSON.stringify(gate));
   writeRecords(realInstalled);
   const added = run(['--checkout', checkout, '--resolve-from', realFrom]);
-  check(
-    'schema-skew: a new field on the real gate-record entry exits red',
-    added.code === 1 &&
-      added.out.includes(
-        'schemas/v1/gate-record.schema.json: /records/0/skewMark — property the installed schema does not define',
-      ) &&
-      added.out.includes(RELEASE) &&
-      added.out.includes('2 record schema(s) compared, 1 the running bus would refuse'),
-    added.out,
-  );
+  await test('schema-skew: a new field on the real gate-record entry exits red', () =>
+    assert.ok(
+      added.code === 1 &&
+        added.out.includes(
+          'schemas/v1/gate-record.schema.json: /records/0/skewMark — property the installed schema does not define',
+        ) &&
+        added.out.includes(RELEASE) &&
+        added.out.includes('2 record schema(s) compared, 1 the running bus would refuse'),
+      added.out,
+    ));
 } finally {
   rmSync(realRoot, { recursive: true, force: true });
 }
 
 const missing = pair({ ...closed, properties: { note: { type: 'string' } } }, null);
-check(
-  'schema-skew: a record schema missing from the installed package exits red',
-  missing.code === 1 &&
-    missing.out.includes('schemas/v1/sample-record.schema.json: no copy in the installed package') &&
-    missing.out.includes(RELEASE),
-  missing.out,
-);
+await test('schema-skew: a record schema missing from the installed package exits red', () =>
+  assert.ok(
+    missing.code === 1 &&
+      missing.out.includes('schemas/v1/sample-record.schema.json: no copy in the installed package') &&
+      missing.out.includes(RELEASE),
+    missing.out,
+  ));
 
 const nowhere = mkdtempSync(path.join(tmpdir(), 'schema-skew-missing-'));
 try {
-  const absent = run(['--resolve-from', nowhere, '--checkout', nowhere]);
-  check(
-    'schema-skew: no installed package prints not run and exits green',
-    absent.code === 0 &&
-      absent.out.split('\n').includes('not run: no installed promptobus package found') &&
-      absent.out.includes(`resolved: Node resolve.paths("promptobus") from ${nowhere} upward`) &&
-      !absent.out.includes('agrees with the installed schema'),
-    absent.out,
-  );
+  await test('schema-skew: no installed package prints not run and exits green', () => {
+    const absent = run(['--resolve-from', nowhere, '--checkout', nowhere]);
+    assert.ok(
+      absent.code === 0 &&
+        absent.out.split('\n').includes('not run: no installed promptobus package found') &&
+        absent.out.includes(`resolved: Node resolve.paths("promptobus") from ${nowhere} upward`) &&
+        !absent.out.includes('agrees with the installed schema'),
+      absent.out,
+    );
+  });
 } finally {
   rmSync(nowhere, { recursive: true, force: true });
 }

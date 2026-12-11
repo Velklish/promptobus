@@ -1,9 +1,11 @@
+import './home.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
 // refuseImportedEntry rejects imports of the live entry point before any session starts.
 // Exercise the review matcher and run the production verdict blocks with fixture dependencies.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { check } from './check.mjs';
 import { makeSandbox } from './sandbox.mjs';
 import { REVIEWER, sentBy, store, WORKER } from './scenario.mjs';
 import { tmuxAbsenceVerdict } from '../scripts/tmux-check.mjs';
@@ -25,22 +27,17 @@ for (const [type, body] of [
 const messages = store.glanceInbox(home, task, 'orchestrator');
 const here = path.dirname(fileURLToPath(import.meta.url));
 const liveCursor = readFileSync(path.join(here, '..', 'scripts', 'live-cursor.mjs'), 'utf8');
-const step5 = liveCursor.slice(
-  liveCursor.indexOf('const reviewSaid'),
-  liveCursor.indexOf("check('step 5: the Cursor reviewer report"),
-);
-check(
-  'live-cursor step 5 matcher requires the reviewer sender',
-  /sentBy\(m, REVIEWER\)\s*&&\s*m\.type === 'result'/.test(step5),
-  step5,
-);
+await test('live-cursor step 5 matcher requires the reviewer sender', () => {
+  const step5 = liveCursor.slice(
+    liveCursor.indexOf('const reviewSaid'),
+    liveCursor.indexOf("check('step 5: the Cursor reviewer report"),
+  );
+  assert.ok(/sentBy\(m, REVIEWER\)\s*&&\s*m\.type === 'result'/.test(step5), step5);
+});
 
 const reviewSaid = messages.filter((m) => sentBy(m, REVIEWER) && m.type === 'result').pop() ?? null;
-check(
-  'live-cursor review matcher ignores four earlier worker messages',
-  reviewSaid === null && messages.every((m) => !sentBy(m, REVIEWER)),
-  JSON.stringify(messages),
-);
+await test('live-cursor review matcher ignores four earlier worker messages', () =>
+  assert.ok(reviewSaid === null && messages.every((m) => !sentBy(m, REVIEWER)), JSON.stringify(messages)));
 
 function sourceBetween(start, end) {
   const first = liveCursor.indexOf(start);
@@ -134,23 +131,24 @@ for (const { label, startup = startupSuccess, final = success, rejected, diagnos
       sessions: [{ name: 'foreign' }, ...(rejected === tmuxName ? [{ name: ownedName }] : [])],
     }),
   });
-  const expected = [tool.path, ['persist', 'list'], { encoding: 'utf8' }];
-  const names = [
-    startupName,
-    'step 6: promptobus done closed the task and stopped the Cursor participants',
-    registryName,
-    tmuxName,
-    finalName,
-  ];
-  check(
-    `live-cursor scenario: ${label} ${rejected ? 'fails the scenario' : 'passes'}`,
-    !runFailed &&
-      JSON.stringify(calls) === JSON.stringify([expected, expected]) &&
-      JSON.stringify(verdicts.map(({ name, ok }) => [name, ok])) ===
-        JSON.stringify(names.map((name) => [name, name !== rejected])) &&
-      process.exitCode === (rejected ? 1 : 0) &&
-      output.includes(`\n${rejected ? 4 : 5}/5 verdicts passed\n`) &&
-      diagnostic.every((text) => verdicts.at(-1)?.detail.includes(text)),
-    output + (runFailure?.stack ?? ''),
-  );
+  await test(`live-cursor scenario: ${label} ${rejected ? 'fails the scenario' : 'passes'}`, () => {
+    const expected = [tool.path, ['persist', 'list'], { encoding: 'utf8' }];
+    const names = [
+      startupName,
+      'step 6: promptobus done closed the task and stopped the Cursor participants',
+      registryName,
+      tmuxName,
+      finalName,
+    ];
+    assert.ok(
+      !runFailed &&
+        JSON.stringify(calls) === JSON.stringify([expected, expected]) &&
+        JSON.stringify(verdicts.map(({ name, ok }) => [name, ok])) ===
+          JSON.stringify(names.map((name) => [name, name !== rejected])) &&
+        process.exitCode === (rejected ? 1 : 0) &&
+        output.includes(`\n${rejected ? 4 : 5}/5 verdicts passed\n`) &&
+        diagnostic.every((text) => verdicts.at(-1)?.detail.includes(text)),
+      output + (runFailure?.stack ?? ''),
+    );
+  });
 }

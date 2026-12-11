@@ -1,7 +1,7 @@
 import './home.mjs';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { check } from './check.mjs';
 import { checkCodexHygiene, readCodexHygiene } from '../scripts/codex-hygiene.mjs';
 import { entrypoint } from './live-hygiene-entrypoint.mjs';
 
@@ -46,12 +46,13 @@ function stubIO({ pgrep = {}, configError, text = 'model = "fake"\n' } = {}) {
   }
 
   const absent = { configError: 'ENOENT' };
-  const clean = run(absent, absent);
-  check(
-    `hygiene: pgrep exit 1 and two missing configs pass`,
-    clean.code === 0 && clean.began && clean.verdicts.length === 3 && clean.verdicts.every((v) => v.ok),
-    JSON.stringify(clean),
-  );
+  await test(`hygiene: pgrep exit 1 and two missing configs pass`, () => {
+    const clean = run(absent, absent);
+    assert.ok(
+      clean.code === 0 && clean.began && clean.verdicts.length === 3 && clean.verdicts.every((v) => v.ok),
+      JSON.stringify(clean),
+    );
+  });
 
   for (const pattern of patterns) {
     const foreign = { pgrep: { [pattern]: match(101) } };
@@ -62,16 +63,10 @@ function stubIO({ pgrep = {}, configError, text = 'model = "fake"\n' } = {}) {
     const failsOn202 = (result) =>
       result.code === 1 &&
       result.verdicts.filter((v) => !v.ok).some((v) => v.name.includes(pattern) && v.detail === '202');
-    check(
-      `hygiene: ${pattern} subtracts foreign PIDs, but fails for a new PID`,
-      existing.code === 0 && gone.code === 0 && failsOn202(added),
-      JSON.stringify(added),
-    );
-    check(
-      `hygiene: ${pattern} fails when a new PID replaces a foreign one at the same count`,
-      failsOn202(replaced),
-      JSON.stringify(replaced),
-    );
+    await test(`hygiene: ${pattern} subtracts foreign PIDs, but fails for a new PID`, () =>
+      assert.ok(existing.code === 0 && gone.code === 0 && failsOn202(added), JSON.stringify(added)));
+    await test(`hygiene: ${pattern} fails when a new PID replaces a foreign one at the same count`, () =>
+      assert.ok(failsOn202(replaced), JSON.stringify(replaced)));
   }
 
   const failures = [
@@ -91,44 +86,44 @@ function stubIO({ pgrep = {}, configError, text = 'model = "fake"\n' } = {}) {
   for (const [label, failure, fragments] of failures) {
     const before = run(failure, absent);
     const after = run(absent, failure);
-    check(
-      `hygiene: ${label} before the run refuses before launch`,
-      before.code === 1 &&
-        !before.began &&
-        before.verdicts.length === 0 &&
-        fragments.every((part) => before.errors[0]?.includes(part)),
-      JSON.stringify(before),
-    );
-    check(
-      `hygiene: ${label} after cleanup cannot produce a passing hygiene verdict`,
-      after.code === 1 &&
-        after.began &&
-        after.verdicts.length === 1 &&
-        after.verdicts[0].ok === false &&
-        fragments.every((part) => after.verdicts[0].detail.includes(part)),
-      JSON.stringify(after),
-    );
+    await test(`hygiene: ${label} before the run refuses before launch`, () =>
+      assert.ok(
+        before.code === 1 &&
+          !before.began &&
+          before.verdicts.length === 0 &&
+          fragments.every((part) => before.errors[0]?.includes(part)),
+        JSON.stringify(before),
+      ));
+    await test(`hygiene: ${label} after cleanup cannot produce a passing hygiene verdict`, () =>
+      assert.ok(
+        after.code === 1 &&
+          after.began &&
+          after.verdicts.length === 1 &&
+          after.verdicts[0].ok === false &&
+          fragments.every((part) => after.verdicts[0].detail.includes(part)),
+        JSON.stringify(after),
+      ));
   }
 
   for (const [before, after] of [
     [absent, {}],
     [{}, absent],
   ]) {
-    const changed = run(before, after);
-    check(
-      `hygiene: a config ${before === absent ? 'appearing' : 'disappearing'} is a change`,
-      changed.code === 1 && changed.verdicts.some((v) => v.name.includes('config.toml') && !v.ok),
-      JSON.stringify(changed),
-    );
+    await test(`hygiene: a config ${before === absent ? 'appearing' : 'disappearing'} is a change`, () => {
+      const changed = run(before, after);
+      assert.ok(
+        changed.code === 1 && changed.verdicts.some((v) => v.name.includes('config.toml') && !v.ok),
+        JSON.stringify(changed),
+      );
+    });
   }
 }
 
 const reference = readFileSync(new URL('../docs/reference/03-cli.md', import.meta.url), 'utf8');
-check(
-  'CLI reference distinguishes no matches and missing config from unavailable observations',
-  reference.includes('Only a normal `pgrep` exit 1 means no matches.') &&
-    reference.includes('Only `ENOENT` counts as a missing config file.'),
-);
+await test('CLI reference distinguishes no matches and missing config from unavailable observations', () => {
+  assert.ok(reference.includes('Only a normal `pgrep` exit 1 means no matches.'));
+  assert.ok(reference.includes('Only `ENOENT` counts as a missing config file.'));
+});
 
 for (const stage of [0, 1, 2, 3]) await entrypoint('codex', stage);
 await entrypoint('cursor', 1, true);

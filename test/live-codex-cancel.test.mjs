@@ -1,7 +1,9 @@
+import './home.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
 // Execute the entire production script with deterministic dependency seams, without binaries.
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { check } from './check.mjs';
 import { checkCodexHygiene, readCodexHygiene } from '../scripts/codex-hygiene.mjs';
 import { liveRoutingEnv } from '../scripts/live-entry.mjs';
 
@@ -12,19 +14,11 @@ const executable = source
   .replace(/^const \{[^\n]+\} = await import\([^\n]+\);$/gm, '')
   .replace(/^refuseImportedEntry\(import\.meta\.url\);\n/m, '');
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-const deferred = () => {
-  let resolve;
-  const promise = new Promise((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-};
-
 async function runCase(boundary) {
-  const reached = deferred(),
-    release = deferred(),
-    abortEntered = deferred(),
-    abortRelease = deferred();
+  const reached = Promise.withResolvers(),
+    release = Promise.withResolvers(),
+    abortEntered = Promise.withResolvers(),
+    abortRelease = Promise.withResolvers();
   const actions = [],
     lines = [];
   let abort,
@@ -176,46 +170,48 @@ async function runCase(boundary) {
 
 for (const boundary of ['hello', 'idle', 'normal stop', 'normal finally']) {
   const run = await runCase(boundary);
-  check(
-    `codex cancellation: ${boundary} keeps the sandbox and withholds the sample while abort stop is held`,
-    run.duringAbort.sandbox && !run.duringAbort.sampled,
-    JSON.stringify(run),
-  );
-  check(
-    `codex cancellation: ${boundary} resumes no normal verdicts, cleanup or hygiene after cancellation`,
-    run.duringAbort.laterActions.length === 0 &&
-      run.actions.filter((action) => action === 'remove sandbox').length === 1,
-    JSON.stringify(run),
-  );
-  check(
-    `codex cancellation: ${boundary} samples the owned stream only after abort stop completes`,
-    run.sample?.sandboxPresent === true &&
-      run.sample.stream.ref === 'owned-stream' &&
-      run.sample.stream.stop?.stopped === true &&
-      run.stopCalls === (boundary === 'normal finally' ? 3 : boundary === 'normal stop' ? 2 : 1) &&
-      (boundary !== 'normal stop' || JSON.stringify(run.sample.stream.pids) === '[44,45]'),
-    JSON.stringify(run),
-  );
+  await test(`codex cancellation: ${boundary} keeps the sandbox and withholds the sample while abort stop is held`, () =>
+    assert.ok(run.duringAbort.sandbox && !run.duringAbort.sampled, JSON.stringify(run)));
+  await test(`codex cancellation: ${boundary} resumes no normal verdicts, cleanup or hygiene after cancellation`, () =>
+    assert.ok(
+      run.duringAbort.laterActions.length === 0 &&
+        run.actions.filter((action) => action === 'remove sandbox').length === 1,
+      JSON.stringify(run),
+    ));
+  await test(`codex cancellation: ${boundary} samples the owned stream only after abort stop completes`, () =>
+    assert.ok(
+      run.sample?.sandboxPresent === true &&
+        run.sample.stream.ref === 'owned-stream' &&
+        run.sample.stream.stop?.stopped === true &&
+        run.stopCalls === (boundary === 'normal finally' ? 3 : boundary === 'normal stop' ? 2 : 1) &&
+        (boundary !== 'normal stop' || JSON.stringify(run.sample.stream.pids) === '[44,45]'),
+      JSON.stringify(run),
+    ));
 }
 const normal = await runCase('normal');
-check(
-  'codex cancellation: the uninterrupted production script still stops, removes its sandbox and reports hygiene',
-  normal.stopCalls === 2 &&
-    !normal.sandbox &&
-    normal.actions.includes('remove sandbox') &&
-    normal.lines.some((line) => line.includes('13/13 verdicts passed')),
-  JSON.stringify(normal),
-);
+await test('codex cancellation: the uninterrupted production script still stops, removes its sandbox and reports hygiene', () =>
+  assert.ok(
+    normal.stopCalls === 2 &&
+      !normal.sandbox &&
+      normal.actions.includes('remove sandbox') &&
+      normal.lines.some((line) => line.includes('13/13 verdicts passed')),
+    JSON.stringify(normal),
+  ));
 
-check(
-  'codex cancellation docs: normal stop overlap transfers sandbox ownership before cleanup yields',
-  readFileSync(new URL('../docs/guides/contributing.md', import.meta.url), 'utf8').includes(
-    'Codex cancellation is latched synchronously, including when a normal stop or normal cleanup stop is already awaiting.',
-  ) &&
+await test('codex cancellation docs: normal stop overlap transfers sandbox ownership before cleanup yields', () => {
+  assert.ok(
+    readFileSync(new URL('../docs/guides/contributing.md', import.meta.url), 'utf8').includes(
+      'Codex cancellation is latched synchronously, including when a normal stop or normal cleanup stop is already awaiting.',
+    ),
+  );
+  assert.ok(
     readFileSync(new URL('../docs/reference/05-drivers.md', import.meta.url), 'utf8').includes(
       'An already\npending normal stop retains its owned reference',
-    ) &&
+    ),
+  );
+  assert.ok(
     readFileSync(new URL('../README.md', import.meta.url), 'utf8').includes(
       'normal cleanup cannot remove the sandbox while abort cleanup is awaiting its stop.',
     ),
-);
+  );
+});

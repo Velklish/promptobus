@@ -1,3 +1,7 @@
+import './home.mjs';
+import { observeStand } from './live-mechanism.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import {
   copyFileSync,
@@ -10,7 +14,6 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
-import { check } from './check.mjs';
 import { makeSandbox, stubCommand } from './sandbox.mjs';
 import { readCompleteJson, waitFor } from './harness.mjs';
 import { processTable } from '../scripts/live-run.mjs';
@@ -196,121 +199,121 @@ try {
         else parent.kill('SIGTERM');
         if (mode !== 'pending') {
           const forwarded = await waitFor(() => existsSync(receipt + '.signals'), { timeoutMs: 3000 });
-          check(
-            `canary ${mode}: wrapper is still waiting while owned termination is held`,
-            forwarded && processTable().some((row) => row.pid === parent.pid && row.group === parent.pid),
-          );
+          await test(`canary ${mode}: wrapper is still waiting while owned termination is held`, () => {
+            assert.ok(forwarded);
+            assert.ok(processTable().some((row) => row.pid === parent.pid && row.group === parent.pid));
+          });
           writeFileSync(receipt + '.release', 'allow the child to terminate');
         }
       }
       await waitFor(() => parent.exitCode !== null || parent.signalCode !== null, { timeoutMs: 18000 });
       if (mode === 'empty-registry') {
-        check(
-          'canary registry: actual agents --json returned [] and confirmed cleanup completed',
-          readFileSync(path.join(root, 'registry-read'), 'utf8') === '[]' &&
-            parent.exitCode === 0 &&
-            !existsSync(child.tree) &&
-            output.includes('sessions in the harness registry after the run: 0') &&
-            readCompleteJson(path.join(stand, RUN_OWNER_FILE))?.canaryReport === 'complete',
-          output,
-        );
+        await test('canary registry: actual agents --json returned [] and confirmed cleanup completed', () =>
+          assert.ok(
+            readFileSync(path.join(root, 'registry-read'), 'utf8') === '[]' &&
+              parent.exitCode === 0 &&
+              !existsSync(child.tree) &&
+              output.includes('sessions in the harness registry after the run: 0') &&
+              readCompleteJson(path.join(stand, RUN_OWNER_FILE))?.canaryReport === 'complete',
+            output,
+          ));
         continue;
       }
       if (mode === 'malformed-receipt') {
         const log = readFileSync(path.join(stand, 'live-e2e.out'), 'utf8').trimEnd();
         const report = readFileSync(path.join(stand, 'live-canary.md'), 'utf8');
-        check(
-          'canary: malformed terminal receipt refuses functional success and retains the stand',
-          log.endsWith('1/1 verdicts passed\n▸ cleanup: {"safe":true,') &&
-            parent.exitCode === 1 &&
-            !parent.signalCode &&
-            report.includes('canary — RED') &&
-            !report.includes('✔ canary: the live orchestration loop passed in full') &&
-            existsSync(child.tree) &&
-            existsSync(path.join(stand, 'pack')) &&
-            readCompleteJson(path.join(stand, RUN_OWNER_FILE))?.cleanup?.state === 'unresolved',
-          output,
-        );
+        await test('canary: malformed terminal receipt refuses functional success and retains the stand', () =>
+          assert.ok(
+            log.endsWith('1/1 verdicts passed\n▸ cleanup: {"safe":true,') &&
+              parent.exitCode === 1 &&
+              !parent.signalCode &&
+              report.includes('canary — RED') &&
+              !report.includes('✔ canary: the live orchestration loop passed in full') &&
+              existsSync(child.tree) &&
+              existsSync(path.join(stand, 'pack')) &&
+              readCompleteJson(path.join(stand, RUN_OWNER_FILE))?.cleanup?.state === 'unresolved',
+            output,
+          ));
         continue;
       }
       if (mode === 'version-error') {
-        check(
-          'canary version failure: report stays red although owned cleanup was confirmed',
-          parent.exitCode === 1 &&
-            !existsSync(child.tree) &&
-            readCompleteJson(path.join(stand, RUN_OWNER_FILE))?.canaryReport === 'complete' &&
-            readFileSync(path.join(stand, 'live-canary.md'), 'utf8').includes('canary — RED'),
-          output,
-        );
+        await test('canary version failure: report stays red although owned cleanup was confirmed', () =>
+          assert.ok(
+            parent.exitCode === 1 &&
+              !existsSync(child.tree) &&
+              readCompleteJson(path.join(stand, RUN_OWNER_FILE))?.canaryReport === 'complete' &&
+              readFileSync(path.join(stand, 'live-canary.md'), 'utf8').includes('canary — RED'),
+            output,
+          ));
         continue;
       }
       if (mode === 'unsafe' || mode === 'unknown-registry') {
         if (mode === 'unsafe')
-          check(
-            'canary: a surviving owned process keeps cleanup unconfirmed after a successful scenario',
-            output.includes('✔ canary: the live orchestration loop passed in full') &&
-              output.includes(
-                '✖ cleanup: the child confirmed its process tree and sessions are gone — owned processes remain',
-              ),
-            output,
-          );
+          await test('canary: a surviving owned process keeps cleanup unconfirmed after a successful scenario', () =>
+            assert.ok(
+              output.includes('✔ canary: the live orchestration loop passed in full') &&
+                output.includes(
+                  '✖ cleanup: the child confirmed its process tree and sessions are gone — owned processes remain',
+                ),
+              output,
+            ));
         if (mode === 'unknown-registry')
-          check(
-            'canary registry: actual agents --json returned {} and its envelope was rejected',
-            readFileSync(path.join(root, 'registry-read'), 'utf8') === '{}' &&
-              output.includes('malformed session registry'),
+          await test('canary registry: actual agents --json returned {} and its envelope was rejected', () =>
+            assert.ok(
+              readFileSync(path.join(root, 'registry-read'), 'utf8') === '{}' &&
+                output.includes('malformed session registry'),
+              output,
+            ));
+        await test(`canary ${mode}: no-signal failure retains the workspace, pack, report and unresolved marker`, () =>
+          assert.ok(
+            parent.exitCode === 1 &&
+              !parent.signalCode &&
+              existsSync(child.tree) &&
+              existsSync(path.join(stand, 'pack')) &&
+              existsSync(path.join(stand, 'live-canary.md')) &&
+              readCompleteJson(path.join(stand, RUN_OWNER_FILE))?.cleanup?.state === 'unresolved' &&
+              output.includes('cleanup unconfirmed; stand retained'),
             output,
-          );
-        check(
-          `canary ${mode}: no-signal failure retains the workspace, pack, report and unresolved marker`,
-          parent.exitCode === 1 &&
-            !parent.signalCode &&
-            existsSync(child.tree) &&
-            existsSync(path.join(stand, 'pack')) &&
-            existsSync(path.join(stand, 'live-canary.md')) &&
-            readCompleteJson(path.join(stand, RUN_OWNER_FILE))?.cleanup?.state === 'unresolved' &&
-            output.includes('cleanup unconfirmed; stand retained'),
-          output,
-        );
+          ));
         continue;
       }
       if (mode === 'sweep') {
-        check(
-          'canary sweep past age and count thresholds removes only the completed owned report',
-          parent.exitCode === 0 &&
-            !existsSync(stands.normal) &&
-            held.every((dir) => existsSync(path.join(dir, 'live-e2e.out'))) &&
-            output.includes(`swept: 1 (${path.basename(stands.normal)})`),
-          output,
-        );
+        await test('canary sweep past age and count thresholds removes only the completed owned report', () =>
+          assert.ok(
+            parent.exitCode === 0 &&
+              !existsSync(stands.normal) &&
+              held.every((dir) => existsSync(path.join(dir, 'live-e2e.out'))) &&
+              output.includes(`swept: 1 (${path.basename(stands.normal)})`),
+            output,
+          ));
         continue;
       }
       if (mode === 'normal') {
-        check(
-          'canary normal: installed fake, clean environment, home and cleanup verdicts pass',
-          parent.exitCode === 0 &&
-            /sessions in the harness registry after the run: 1/.test(output) &&
-            !existsSync(child.tree),
-          output,
-        );
+        await test('canary normal: installed fake, clean environment, home and cleanup verdicts pass', () =>
+          assert.ok(
+            parent.exitCode === 0 &&
+              /sessions in the harness registry after the run: 1/.test(output) &&
+              !existsSync(child.tree),
+            output,
+          ));
         continue;
       }
       const alive = processTable().some((row) => row.pid === owned.pid && row.birth === owned.birth);
       const signals = existsSync(receipt + '.signals') && readFileSync(receipt + '.signals', 'utf8');
       console.log('canary receipt:', JSON.stringify({ mode, owned, exit: parent.exitCode, signals, alive, stand }));
-      check(
-        `canary ${mode}: one forwarded signal, bounded and truthful owned-child outcome`,
-        parent.exitCode === 143 &&
-          signals === 'SIGTERM\n' &&
-          alive === (mode === 'pending') &&
-          existsSync(receipt + '.ended') === !alive &&
-          output.includes(alive ? 'termination UNKNOWN' : 'terminated;') &&
-          existsSync(child.tree) &&
-          runOwnerIsLive(stand) &&
-          foreign.exitCode === null &&
-          foreign.signalCode === null,
-        output,
-      );
+      await test(`canary ${mode}: one forwarded signal, bounded and truthful owned-child outcome`, () =>
+        assert.ok(
+          parent.exitCode === 143 &&
+            signals === 'SIGTERM\n' &&
+            alive === (mode === 'pending') &&
+            existsSync(receipt + '.ended') === !alive &&
+            output.includes(alive ? 'termination UNKNOWN' : 'terminated;') &&
+            existsSync(child.tree) &&
+            runOwnerIsLive(stand) &&
+            foreign.exitCode === null &&
+            foreign.signalCode === null,
+          output,
+        ));
     } finally {
       parent.kill('SIGKILL');
       if (owned && processTable().some((row) => row.pid === owned.pid && row.birth === owned.birth)) {
@@ -359,22 +362,19 @@ try {
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    let output = '';
-    for (const stream of [wrapper.stdout, wrapper.stderr])
-      stream.on('data', (chunk) => {
-        output += chunk;
-      });
-    const code = await new Promise((resolve) => wrapper.once('close', resolve));
+    const run = observeStand(wrapper);
+    const { code } = await run.done;
+    const output = run.out;
     const malformed = ['bad-baseline', 'bad-final'].includes(mode);
-    check(
-      `canary home: ${mode} reaches the report and exit status`,
-      code === expectedExit &&
-        output.includes(verdict) &&
-        (!detail || output.includes(detail)) &&
-        (!malformed || output.includes(market)) &&
-        existsSync(receipt) === (mode !== 'bad-baseline'),
-      output,
-    );
+    await test(`canary home: ${mode} reaches the report and exit status`, () =>
+      assert.ok(
+        code === expectedExit &&
+          output.includes(verdict) &&
+          (!detail || output.includes(detail)) &&
+          (!malformed || output.includes(market)) &&
+          existsSync(receipt) === (mode !== 'bad-baseline'),
+        output,
+      ));
   }
   // Exercise both production entrypoints. Only the paid Claude scenario is replaced.
   for (const file of ['live-args.mjs', 'live-e2e.mjs'])
@@ -414,27 +414,25 @@ try {
       env: { ...process.env, PATH: `${bins}:${process.env.PATH}`, TMPDIR: runs, receipt, mode },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    let output = '';
-    for (const stream of [wrapper.stdout, wrapper.stderr])
-      stream.on('data', (chunk) => {
-        output += chunk;
-      });
-    const code = await new Promise((resolve) => wrapper.once('close', resolve));
+    const run = observeStand(wrapper);
+    const { code } = await run.done;
+    const output = run.out;
     const owned = readCompleteJson(receipt);
     const reportPath = /^▸ report: (.+)$/m.exec(output)?.[1];
     const report = reportPath && readFileSync(reportPath, 'utf8');
-    const stamp = mode === 'partial' ? '✖' : '✔';
-    check(
-      `canary ${mode}: report the actual functional outcome and retain unconfirmed cleanup`,
-      code === 1 &&
-        report?.includes(`${stamp} canary: the live orchestration loop passed in full`) &&
-        report.includes('✖ cleanup: the child confirmed its process tree and sessions are gone') &&
-        report.includes(mode === 'cleanup-io' ? 'EISDIR' : 'process ancestry became unobservable') &&
-        owned &&
-        existsSync(owned.sandbox) &&
-        existsSync(path.join(path.dirname(reportPath), 'ws')),
-      output,
-    );
+    await test(`canary ${mode}: report the actual functional outcome and retain unconfirmed cleanup`, () => {
+      const stamp = mode === 'partial' ? '✖' : '✔';
+      assert.ok(
+        code === 1 &&
+          report?.includes(`${stamp} canary: the live orchestration loop passed in full`) &&
+          report.includes('✖ cleanup: the child confirmed its process tree and sessions are gone') &&
+          report.includes(mode === 'cleanup-io' ? 'EISDIR' : 'process ancestry became unobservable') &&
+          owned &&
+          existsSync(owned.sandbox) &&
+          existsSync(path.join(path.dirname(reportPath), 'ws')),
+        output,
+      );
+    });
     // The fake provider exited through its stdin and started no descendants.
     if (owned?.socket) rmSync(path.dirname(owned.socket), { recursive: true, force: true });
   }

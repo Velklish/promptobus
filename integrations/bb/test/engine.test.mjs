@@ -28,7 +28,7 @@ import { engineOperation } from '../.test-build/engine-host.js';
 import { bindingStore } from '../.test-build/bindings.js';
 import { createHostEntry } from '../.test-build/host-integration.js';
 import { createBbHostIntegration } from 'promptobus/bb-host';
-import { launchFixture, evidenceFixture } from './evidence-fixture.mjs';
+import { commandEnvironment, launchFixture, evidenceFixture } from './evidence-fixture.mjs';
 import { digest, evidenceManifestSchema } from '../.test-build/review-evidence.js';
 import { contextDeclarationSchema } from '../.test-build/protocol.js';
 
@@ -644,6 +644,12 @@ async function stand(t, options = {}) {
   };
 }
 
+async function createdTask(t) {
+  const s = await stand(t);
+  await s.create();
+  return s;
+}
+
 test('task create stores the calling BB thread for native lifts only when the observation API exists', async (t) => {
   for (const protocol of ['no-api', 'legacy', 'native-v1', 'native-v2']) {
     const originThreadId = 'thr_controller';
@@ -703,48 +709,57 @@ test('failed admission refuses SDK spawn while failed completion preserves the r
   }
 });
 
+async function rootAdmissionStand(t) {
+  const entered = deferred(),
+    release = deferred();
+  let held = false;
+  const s = await stand(t, {
+    beforeRootLaunch: async ({ operation }) => {
+      if (held && operation === 'begin') {
+        entered.resolve();
+        await release.promise;
+      }
+    },
+  });
+  assert.equal((await s.create()).exitCode, 0);
+  async function holdLaunch(start, change) {
+    held = true;
+    const launching = start();
+    try {
+      await Promise.race([
+        entered.promise,
+        launching.then((result) => {
+          throw new Error(`Root admission was not held: ${result.stderr}`);
+        }),
+      ]);
+      await change();
+    } finally {
+      release.resolve();
+    }
+    return launching;
+  }
+  return { s, holdLaunch };
+}
+
+function revokeLaunch(s, condition) {
+  if (condition === 'STOP') return s.publish(null, { STOP: true });
+  const owner = bindingStore(s.host.bb).task(s.task);
+  return s.publish(null, { grants: { orchestrator: owner.launchContext.grant } });
+}
+
 for (const provision of [false, true])
   for (const condition of ['STOP', 'ended']) {
     test(
       `SDK spawn rechecks ${condition} after root admission (provision ${provision})`,
       { timeout: 10_000 },
       async (t) => {
-        const entered = deferred(),
-          release = deferred();
-        let held = false;
-        const s = await stand(t, {
-          beforeRootLaunch: async (input) => {
-            if (held && input.operation === 'begin') {
-              entered.resolve();
-              await release.promise;
-            }
-          },
-        });
-        assert.equal((await s.create()).exitCode, 0);
+        const { s, holdLaunch } = await rootAdmissionStand(t);
         const before = s.spawns.length,
           rootCalls = s.rootLaunches.length;
-        held = true;
-        const launching = s.add(
-          'held-worker',
-          'worker',
-          provision ? ['--new-environment', '--base-branch', 'main'] : [],
+        const result = await holdLaunch(
+          () => s.add('held-worker', 'worker', provision ? ['--new-environment', '--base-branch', 'main'] : []),
+          () => revokeLaunch(s, condition),
         );
-        try {
-          await Promise.race([
-            entered.promise,
-            launching.then((result) => {
-              throw new Error(`Root admission was not held: ${result.stderr}`);
-            }),
-          ]);
-          const owner = bindingStore(s.host.bb).task(s.task);
-          await s.publish(
-            null,
-            condition === 'STOP' ? { STOP: true } : { grants: { orchestrator: owner.launchContext.grant } },
-          );
-        } finally {
-          release.resolve();
-        }
-        const result = await launching;
         assert.equal(result.exitCode, 1);
         assert.equal(s.spawns.length, before, 'Revoked authority must refuse before the SDK creates a child');
         assert.match(result.stderr, /STOP|grant-mismatch/);
@@ -765,33 +780,14 @@ for (const provision of [false, true])
   }
 
 test('SDK spawn rechecks reviewer evidence after root admission', { timeout: 10_000 }, async (t) => {
-  const entered = deferred(),
-    release = deferred();
-  let held = false;
-  const s = await stand(t, {
-    beforeRootLaunch: async (input) => {
-      if (held && input.operation === 'begin') {
-        entered.resolve();
-        await release.promise;
-      }
-    },
-  });
-  assert.equal((await s.create()).exitCode, 0);
+  const { s, holdLaunch } = await rootAdmissionStand(t);
   const before = s.spawns.length;
-  held = true;
-  const launching = s.add('held-reviewer', 'reviewer');
-  try {
-    await Promise.race([
-      entered.promise,
-      launching.then((result) => {
-        throw new Error(`Root admission was not held: ${result.stderr}`);
-      }),
-    ]);
-    s.headSha = 'c'.repeat(40);
-  } finally {
-    release.resolve();
-  }
-  const result = await launching;
+  const result = await holdLaunch(
+    () => s.add('held-reviewer', 'reviewer'),
+    () => {
+      s.headSha = 'c'.repeat(40);
+    },
+  );
   assert.equal(result.exitCode, 1);
   assert.equal(s.spawns.length, before, 'Changed review evidence must refuse before the SDK creates a child');
   assert.match(result.stderr, /source|SHA|manifest/i);
@@ -799,41 +795,22 @@ test('SDK spawn rechecks reviewer evidence after root admission', { timeout: 10_
 });
 
 test('SDK spawn rechecks approver predecessors after root admission', { timeout: 10_000 }, async (t) => {
-  const entered = deferred(),
-    release = deferred();
-  let held = false;
-  const s = await stand(t, {
-    beforeRootLaunch: async (input) => {
-      if (held && input.operation === 'begin') {
-        entered.resolve();
-        await release.promise;
-      }
-    },
-  });
-  assert.equal((await s.create()).exitCode, 0);
+  const { s, holdLaunch } = await rootAdmissionStand(t);
   assert.equal((await s.add('alpha')).exitCode, 0);
   assert.equal((await s.add('beta', 'reviewer')).exitCode, 0);
   const engine = openEngine({ root: s.root, policy: () => ({ allow: true }) });
   await engine.send(s.task, { from: 'alpha', to: ['orchestrator'], type: 'result', body: 'Worker evidence' });
   await engine.send(s.task, { from: 'beta', to: ['orchestrator'], type: 'result', body: 'Reviewer evidence' });
   const before = s.spawns.length;
-  held = true;
-  const launching = s.add('held-approver', 'approver', ['--worker', 'alpha', '--reviewer', 'beta']);
-  try {
-    await Promise.race([
-      entered.promise,
-      launching.then((result) => {
-        throw new Error(`Root admission was not held: ${result.stderr}`);
-      }),
-    ]);
-    engine.assignParticipant(
-      s.task,
-      engine.readTask(s.task).participants.find((participant) => participant.id === 'alpha'),
-    );
-  } finally {
-    release.resolve();
-  }
-  const result = await launching;
+  const result = await holdLaunch(
+    () => s.add('held-approver', 'approver', ['--worker', 'alpha', '--reviewer', 'beta']),
+    () => {
+      engine.assignParticipant(
+        s.task,
+        engine.readTask(s.task).participants.find((participant) => participant.id === 'alpha'),
+      );
+    },
+  );
   assert.equal(result.exitCode, 1);
   assert.equal(s.spawns.length, before, 'Changed predecessor evidence must refuse before the SDK creates a child');
   assert.match(result.stderr, /requires a type=result/);
@@ -977,8 +954,7 @@ test('minimal owner execution and independent review repairs findings and accept
 });
 
 test('logical acceptance refuses wrong decision scope, malformed metadata and a superseded result or assignment', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('independent', 'reviewer');
   for (const changes of [
     { source: 'c'.repeat(40) },
@@ -1065,8 +1041,7 @@ for (const gate of ['failed', 'notRun'])
   });
 
 test('logical acceptance refuses missing original receipts and denied owner current authority', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('independent', 'reviewer');
   const passed = await reviewResult(s),
     store = bindingStore(s.host.bb),
@@ -1086,8 +1061,7 @@ test('logical acceptance refuses missing original receipts and denied owner curr
 });
 
 test('logical acceptance reauthenticates the owner after asynchronous evidence reads', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('independent', 'reviewer');
   const result = await reviewResult(s),
     store = bindingStore(s.host.bb);
@@ -1241,20 +1215,7 @@ test('public launch supplies token-free command input that executes the exact ch
         id: 'actual',
         argv,
         cwd: s.root,
-        env: {
-          TMPDIR: tmp,
-          TMP: tmp,
-          TEMP: tmp,
-          XDG_CACHE_HOME: cache,
-          XDG_CONFIG_HOME: cache,
-          XDG_STATE_HOME: cache,
-          XDG_DATA_HOME: cache,
-          npm_config_cache: cache,
-          NPM_CONFIG_CACHE: cache,
-          npm_config_logs_dir: cache,
-          NPM_CONFIG_LOGS_DIR: cache,
-          PROMPTOBUS_LEASE_DIR: leases,
-        },
+        env: commandEnvironment(tmp, cache, leases),
         output,
         buildRoot: build,
         tmpRoot: tmp,
@@ -1290,8 +1251,7 @@ test('public launch supplies token-free command input that executes the exact ch
 });
 
 test('review initial immutable assignment holds every original ID readable through the bound BB artifact tool', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   assert.equal((await s.add('original-review', 'reviewer')).exitCode, 0);
   const launch = s.initialArgs.prompt;
   const b = bindingStore(s.host.bb).thread('thr-2');
@@ -1334,8 +1294,7 @@ test('retained missing-ID review failure blocks zero reviewer starts until the c
 });
 
 test('complete evidence upload lands UTF-8 raw parts and actual artifact IDs without another model turn', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   const content = '東京 Δ '.repeat(200_000) + '\nORIGINAL_TAIL\n';
   const file = path.join(s.root, 'original-raw.txt');
   writeFileSync(file, content);
@@ -2070,8 +2029,7 @@ test('BB launches pin default service tier instead of inheriting project Fast', 
 });
 
 test('BB role policy refuses an explicit provider mismatch without canonical reservation or spawn', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   const before = s.host.harness.inspection.experimental_hostRpcCalls.length;
   const result = await s.add('unsafe-reviewer', 'reviewer', ['--provider', 'codex']);
   assert.equal(result.exitCode, 1);
@@ -2155,8 +2113,7 @@ test('an unconfirmed child notification policy retains an orphan and stops its t
 });
 
 test('Stop disables existing child attention and explicit Resume restores stuck', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-one');
   await s.add('worker-two');
   assert.equal((await s.control('stop', 'orchestrator')).exitCode, 0);
@@ -2242,8 +2199,7 @@ test('Stop rereads parent runtime after the last child notification update', asy
 });
 
 test('a new child of a stopped parent disables attention before spawn', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   assert.equal((await s.control('stop', 'orchestrator')).exitCode, 0);
   const child = await s.add('worker-one');
   assert.equal(child.exitCode, 0, child.stderr);
@@ -2355,8 +2311,7 @@ test('a lost child spawn response makes notification suppression explicitly inco
 });
 
 test('changed child parent identity is refused without modifying its notification setting', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-one');
   s.threads.get('thr-2').parentThreadId = 'another-parent';
   const result = await s.control('stop', 'orchestrator');
@@ -2367,8 +2322,7 @@ test('changed child parent identity is refused without modifying its notificatio
 });
 
 test('synthetic child completion replay leaves coordinator idle until one canonical result', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-one');
   assert.equal(s.spawns[1].parentNotifications, 'stuck');
   const messages = [];
@@ -2511,8 +2465,7 @@ for (const resume of [false, true])
   });
 
 test('paused system-only group is rejected rather than held for a later resume', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-one');
   const row = (id, text) => ({
     id,
@@ -2544,8 +2497,7 @@ test('paused system-only group is rejected rather than held for a later resume',
 });
 
 test('senderless system admission replays an unannounced parent interruption', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-one');
   s.append('thr-1', 'system/thread/interrupted', {});
   assert.equal(s.delivery('thr-1').paused, false);
@@ -2563,8 +2515,7 @@ test('senderless system admission replays an unannounced parent interruption', a
 });
 
 test('paused mixed system and user dispatch waits without consuming either queued input', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-one');
   const context = makeMessageDispatchHookContext({
     thread: s.threads.get('thr-1'),
@@ -2613,8 +2564,7 @@ test('paused mixed system and user dispatch waits without consuming either queue
 });
 
 test('coordinator progress stays unread without model wakes; result carries it once across reload', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-one');
   const status = JSON.parse(
     await s.call('thr-2', 'promptobus_send', { to: ['orchestrator'], type: 'status', body: 'Gate is running' }),
@@ -2667,8 +2617,7 @@ for (const type of ['task', 'question', 'answer', 'review', 'artifact']) {
 }
 
 test('coordinator progress never resets the pending result activation budget', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-one');
   await s.call('thr-2', 'promptobus_send', { to: ['orchestrator'], type: 'result', body: 'Done' });
   await s.reconcile();
@@ -2681,8 +2630,7 @@ test('coordinator progress never resets the pending result activation budget', a
 });
 
 test('a stopped coordinator retains progress and result without reactivation across reload', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-one');
   assert.equal((await s.control('stop', 'orchestrator')).exitCode, 0);
   await s.call('thr-2', 'promptobus_send', { to: ['orchestrator'], type: 'status', body: 'Progress' });
@@ -2695,8 +2643,7 @@ test('a stopped coordinator retains progress and result without reactivation acr
 });
 
 test('wake hints and duplicate BB announcements do not ACK or repeat canonical consumption across reload', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-one');
   const sent = JSON.parse(
     await s.call('thr-1', 'promptobus_send', { to: ['worker-one'], type: 'status', body: 'Unread work hint' }),
@@ -3047,8 +2994,7 @@ for (const scenario of ['alone', 'mixed', 'new mail'])
   });
 
 test('active obligation-only turns defer continuations until an idle boundary', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-one');
   const thread = s.threads.get('thr-2');
   thread.status = thread.runtime.displayStatus = 'active';
@@ -3106,8 +3052,7 @@ for (const unavailable of [
 }
 
 test('active unread mail preserves foreign queued input and refuses an active resume', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-one');
   const thread = s.threads.get('thr-2');
   thread.status = thread.runtime.displayStatus = 'active';
@@ -3164,8 +3109,7 @@ for (const ambiguous of [false, true])
   });
 
 test('pending interaction defers wake, a denied interaction pauses it, and replay remains idempotent', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-one');
   s.interactions.set('thr-2', [{ id: 'approval' }]);
   await s.call('thr-1', 'promptobus_send', { to: ['worker-one'], type: 'status', body: 'Wait for interaction' });
@@ -3403,8 +3347,7 @@ test('initial SDK send with no plugin attribution is refused when Stop finishes 
 });
 
 test('active interruption after a full history page pauses delivery without replaying or reviving it', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-one');
   for (let i = 0; i < 200; i++) s.append('thr-2', 'turn/completed', { status: 'completed' });
   s.append('thr-2', 'system/thread/interrupted', {});
@@ -3544,8 +3487,7 @@ test('an ambiguous unobserved send is replayed before bounded retry, and unread 
 });
 
 test('ACK without canonical result gets two turn-boundary continuations, then requires explicit operator recovery', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-one');
   await s.call('thr-1', 'promptobus_send', { to: ['worker-one'], type: 'task', body: 'Canonical result obligation' });
   await s.reconcile();
@@ -3610,8 +3552,7 @@ test('lost spawn response retains launch intent and exposes candidates without a
 });
 
 test('recovery distinguishes canonical mailbox ACK from an outstanding task result across reload', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-one');
   const sent = JSON.parse(
     await s.call('thr-1', 'promptobus_send', { to: ['worker-one'], type: 'task', body: 'Produce the assigned result' }),
@@ -3634,8 +3575,7 @@ test('recovery distinguishes canonical mailbox ACK from an outstanding task resu
 });
 
 test('delivery cursor and pause survive reload independently of a stale lifecycle binding save', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   const store = bindingStore(s.host.bb);
   const stale = store.thread('thr-1');
   store.updateDelivery('thr-1', (state) => {
@@ -3788,8 +3728,7 @@ for (const provider of ['acp-cursor', 'acp-opencode'])
   }
 
 test('Cursor approver retains provider and authenticated current predecessors across tools and recovery', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('alpha', 'worker', ['--provider', 'acp-opencode']);
   await s.add('beta', 'reviewer');
   const extra = ['--provider', 'acp-cursor', '--reasoning-level', 'high', '--worker', 'alpha', '--reviewer', 'beta'];
@@ -3829,8 +3768,7 @@ test('Cursor approver retains provider and authenticated current predecessors ac
 });
 
 test('approver requires current worker and isolated reviewer results for the same subject before launch and tools', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('alpha');
   await s.add('beta', 'reviewer');
   const extra = ['--worker', 'alpha', '--reviewer', 'beta'];
@@ -3876,14 +3814,30 @@ test('approver requires current worker and isolated reviewer results for the sam
   await assert.rejects(s.call(thread, 'promptobus_task'), /requires a type=result/);
 });
 
-test('approver refuses a reviewer on another BB subject and an assignment that supersedes an old result', async (t) => {
-  const s = await stand(t);
-  await s.create();
+async function reviewedTask(t) {
+  const s = await createdTask(t);
   await s.add('alpha');
   await s.add('beta', 'reviewer');
   const engine = openEngine({ root: s.root, policy: () => ({ allow: true }) });
   for (const from of ['alpha', 'beta'])
     await engine.send(s.task, { from, to: ['orchestrator'], type: 'result', body: 'Recorded result.' });
+  return { s, engine };
+}
+
+async function assertBlockedHistory(s, box) {
+  renameSync(box, box + '.saved');
+  writeFileSync(box, 'not a directory');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const refused = await s.add('acceptor', 'approver', ['--worker', 'alpha', '--reviewer', 'beta']);
+    assert.equal(refused.exitCode, 1);
+    assert.match(refused.stderr, /requires a type=result/);
+    assert.equal(s.threads.size, 3);
+    assert.equal(bindingStore(s.host.bb).participant(s.task, 'acceptor'), undefined);
+  }
+}
+
+test('approver refuses a reviewer on another BB subject and an assignment that supersedes an old result', async (t) => {
+  const { s, engine } = await reviewedTask(t);
   const reviewer = engine.readTask(s.task).participants.find((p) => p.id === 'beta');
   engine.patchParticipant(s.task, 'beta', {
     metadata: { ...reviewer.metadata, bb: { ...reviewer.metadata.bb, environmentPath: s.root + '/other' } },
@@ -3912,13 +3866,7 @@ test('approver refuses a reviewer on another BB subject and an assignment that s
 test('damaged unread assignments refuse approver admission repeatedly without moving their refs', async (t) => {
   for (const mode of [null, 'peek', 'read']) {
     for (const content of ['{', JSON.stringify({ type: 'task' })]) {
-      const s = await stand(t);
-      await s.create();
-      await s.add('alpha');
-      await s.add('beta', 'reviewer');
-      const engine = openEngine({ root: s.root, policy: () => ({ allow: true }) });
-      for (const from of ['alpha', 'beta'])
-        await engine.send(s.task, { from, to: ['orchestrator'], type: 'result', body: 'Recorded result.' });
+      const { s, engine } = await reviewedTask(t);
       const sent = await engine.send(s.task, {
         from: 'orchestrator',
         to: ['beta'],
@@ -3941,49 +3889,21 @@ test('damaged unread assignments refuse approver admission repeatedly without mo
 });
 
 test('canonical outstanding assignment refuses admission despite an unlistable unread directory without reserving an approver', async (t) => {
-  const s = await stand(t);
-  await s.create();
-  await s.add('alpha');
-  await s.add('beta', 'reviewer');
-  const engine = openEngine({ root: s.root, policy: () => ({ allow: true }) });
-  for (const from of ['alpha', 'beta'])
-    await engine.send(s.task, { from, to: ['orchestrator'], type: 'result', body: 'Recorded result.' });
+  const { s, engine } = await reviewedTask(t);
   await engine.send(s.task, { from: 'orchestrator', to: ['beta'], type: 'task', body: 'New assignment.' });
   const box = engine.inboxPath(s.task, 'beta');
-  renameSync(box, box + '.saved');
-  writeFileSync(box, 'not a directory');
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const refused = await s.add('acceptor', 'approver', ['--worker', 'alpha', '--reviewer', 'beta']);
-    assert.equal(refused.exitCode, 1);
-    assert.match(refused.stderr, /requires a type=result/);
-    assert.equal(s.threads.size, 3);
-    assert.equal(bindingStore(s.host.bb).participant(s.task, 'acceptor'), undefined);
-  }
+  await assertBlockedHistory(s, box);
 });
 
 test('canonical outstanding assignment survives unlistable read history at root and participant directories', async (t) => {
   for (const participant of [null, 'beta']) {
-    const s = await stand(t);
-    await s.create();
-    await s.add('alpha');
-    await s.add('beta', 'reviewer');
-    const engine = openEngine({ root: s.root, policy: () => ({ allow: true }) });
-    for (const from of ['alpha', 'beta'])
-      await engine.send(s.task, { from, to: ['orchestrator'], type: 'result', body: 'Recorded result.' });
+    const { s, engine } = await reviewedTask(t);
     await engine.send(s.task, { from: 'orchestrator', to: ['beta'], type: 'task', body: 'New assignment.' });
     engine.read(s.task, 'beta');
     const box = participant
       ? engine.historyPath(s.task, participant)
       : path.dirname(engine.historyPath(s.task, 'beta'));
-    renameSync(box, box + '.saved');
-    writeFileSync(box, 'not a directory');
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const refused = await s.add('acceptor', 'approver', ['--worker', 'alpha', '--reviewer', 'beta']);
-      assert.equal(refused.exitCode, 1);
-      assert.match(refused.stderr, /requires a type=result/);
-      assert.equal(s.threads.size, 3);
-      assert.equal(bindingStore(s.host.bb).participant(s.task, 'acceptor'), undefined);
-    }
+    await assertBlockedHistory(s, box);
   }
 });
 
@@ -4098,8 +4018,7 @@ for (const role of ['reporter', 'teamlead'])
   });
 
 test('canonical participant edits and closed tasks are refused; reporter cannot send', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('reporter-one', 'reporter');
   await assert.rejects(
     s.call('thr-2', 'promptobus_send', { to: ['orchestrator'], type: 'status', body: 'forbidden' }),
@@ -4336,8 +4255,7 @@ test('role tool selection uses stored bindings and refuses changed environment, 
 });
 
 test('terminal grant checkpoint fences late answers but permits continuation before release', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-one');
   const worker = bindingStore(s.host.bb).thread('thr-2'),
     token = worker.launchContext.grant.token;
@@ -4474,8 +4392,7 @@ test('constrained reviewer delivers a long lossless report through bounded statu
 });
 
 test('owner replay admits a maximum escaped Unicode part but reads zero payload bytes above the file limit', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('reviewer-one', 'reviewer');
   const token = bindingStore(s.host.bb).thread('thr-2').launchContext.grant.token;
   const body = `Review ${token} part 1/1\n🧪界"\\\n`.padEnd(2400, '\u0001');
@@ -4541,8 +4458,7 @@ test('unrelated dispatches proceed while metadata cannot release a pending plugi
 });
 
 test('BB owns new worktree selection; preparation has no bus rights and actual assignment follows Stop and canonical binding', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   const added = await s.add('worker-new', 'worker', ['--new-environment', '--base-branch', 'main']);
   assert.equal(added.exitCode, 0, JSON.stringify(added));
   assert.deepEqual(s.events, ['provision', 'stop', 'clear-context', 'assignment']);
@@ -4678,8 +4594,7 @@ test('existing environment id retains immediate assignment without path bootstra
 });
 
 test('existing path rejects incompatible modes and relative paths before spawn', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   for (const extra of [
     ['--environment', 'env'],
     ['--environment', ''],
@@ -4892,8 +4807,7 @@ test('existing path preserves ambiguous spawn, missing path and preparation time
 });
 
 test('archive preserves unaccepted patch in stable canon before BB archive and never accepts the task', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-new', 'worker', ['--new-environment', '--base-branch', 'main']);
   s.events.length = 0;
   const archive = await s.control('archive', 'worker-new');
@@ -4913,8 +4827,7 @@ test('archive preserves unaccepted patch in stable canon before BB archive and n
 });
 
 test('unconfirmed Stop, truncated patch and unpreserved lifecycle children block archive across reload', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-one');
   assert.equal((await s.control('archive', 'orchestrator')).exitCode, 1);
   assert.equal(s.events.includes('archive'), false);
@@ -4934,8 +4847,7 @@ test('unconfirmed Stop, truncated patch and unpreserved lifecycle children block
 });
 
 test('untracked binary marker and a foreign SDK lifecycle child are retained', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-one');
   s.patches = [{ path: 'result.txt', patch: 'Binary files /dev/null and b/result.txt differ\n', truncated: false }];
   assert.equal((await s.control('archive', 'worker-one')).exitCode, 1);
@@ -4951,8 +4863,7 @@ test('untracked binary marker and a foreign SDK lifecycle child are retained', a
 });
 
 test('common merge base or a recorded base ahead of HEAD blocks preservation and archive', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-one');
   s.baseRef = 'c'.repeat(40);
   assert.match((await s.control('archive', 'worker-one')).stderr, /diverged from the recorded base/);
@@ -5224,8 +5135,7 @@ test('stalled host validation shares the dispatch abort budget and rechecks afte
 });
 
 test('a previously replayed wake request ID remains owned when its ordinary SDK rejection arrives after resume', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-one');
   await s.call('thr-1', 'promptobus_send', { to: ['worker-one'], type: 'status', body: 'Late ordinary SDK rejection' });
   await s.reconcile();
@@ -5255,8 +5165,7 @@ test('a previously replayed wake request ID remains owned when its ordinary SDK 
 });
 
 test('copied and quoted user wake text dispatches as user input without becoming a retired request', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-one');
   await s.call('thr-1', 'promptobus_send', { to: ['worker-one'], type: 'status', body: 'User owns copies' });
   await s.reconcile();
@@ -5386,8 +5295,7 @@ test('Stop before requested replay still correlates generated payload after reti
 });
 
 test('a user copy of the current pending text cannot replace generated request identity', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-one');
   await s.call('thr-1', 'promptobus_send', { to: ['worker-one'], type: 'status', body: 'Current wake copy' });
   await s.reconcile();
@@ -5486,8 +5394,7 @@ for (const currentFirst of [true, false])
   });
 
 test('unattributed generated wakes are fenced while paused and preserve explicit foreign and user copies', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-one');
   await s.call('thr-1', 'promptobus_send', { to: ['worker-one'], type: 'status', body: 'SDK origin is absent' });
   await s.reconcile();
@@ -5534,8 +5441,7 @@ for (const role of ['worker', 'reviewer'])
   });
 
 test('SDK display override: related pair survives shared worker/reviewer environment and independent identities', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   const result = await s.add('alpha', 'worker', [
     '--new-environment',
     '--base-branch',
@@ -5558,8 +5464,7 @@ test('SDK display override: related pair survives shared worker/reviewer environ
 });
 
 test('SDK display ownership: only a newly owned unnamed environment receives a default name', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   const added = await s.add('alpha', 'worker', ['--new-environment', '--base-branch', 'main']);
   assert.equal(added.exitCode, 0, added.stderr);
   assert.equal(s.workerEnvironment.name, `${s.task} · ${path.basename(s.root)}`);
@@ -5806,8 +5711,7 @@ test('SDK display metadata failure: unconfirmed thread title fails before partic
 });
 
 test('SDK display ownership: newly registered unmanaged path is named only with its actual launch instance', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   s.workerEnvironment.managed = false;
   const result = await s.add('alpha', 'worker', ['--environment-path', s.workerEnvironment.path]);
   assert.equal(result.exitCode, 0, result.stderr);
@@ -5817,8 +5721,7 @@ test('SDK display ownership: newly registered unmanaged path is named only with 
 });
 
 test('SDK display legacy binding: absent optional metadata uses canonical task and participant fallback', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   const store = bindingStore(s.host.bb);
   const owner = store.task(s.task);
   delete owner.display;
@@ -5996,8 +5899,7 @@ for (const boundary of ['clearContext', 'evidence'])
   });
 
 test('review boundary: selected reviewer snapshot must match the declared evidence source before spawn', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   const launch = launchFixture(s.task, 'wrong-snapshot', 'reviewer', s.root);
   launch.review = {
     producer: 'orchestrator',
@@ -6023,8 +5925,7 @@ test('review boundary: selected reviewer snapshot must match the declared eviden
 });
 
 test('review boundary: a worker relay cannot authorize a Root-labelled external producer', async (t) => {
-  const s = await stand(t);
-  await s.create();
+  const s = await createdTask(t);
   await s.add('worker-relay');
   const launch = launchFixture(s.task, 'unapproved-root', 'reviewer', s.root);
   launch.review = {
@@ -6332,12 +6233,7 @@ for (const condition of ['STOP', 'ended'])
     writeFileSync(file, 'bounded source');
     await s.call('thr-2', 'pb_review_read_file', { path: file });
     assert.equal(reads, 1);
-    await s.publish(
-      null,
-      condition === 'STOP'
-        ? { STOP: true }
-        : { grants: { orchestrator: bindingStore(s.host.bb).task(s.task).launchContext.grant } },
-    );
+    await revokeLaunch(s, condition);
     await assert.rejects(s.call('thr-2', 'promptobus_task'), /STOP|grant-mismatch/);
     await assert.rejects(s.call('thr-2', 'pb_review_read_file', { path: file }), /STOP|grant-mismatch/);
     assert.equal(reads, 1, 'The admission refusal must precede the actual bounded filesystem handler');
@@ -6361,12 +6257,7 @@ for (const condition of ['STOP', 'ended'])
       input: { blocks: [{ type: 'text', text: s.initialArgs.prompt }], text: s.initialArgs.prompt },
     });
     assert.equal((await hook(context)).action, 'proceed');
-    await s.publish(
-      null,
-      condition === 'STOP'
-        ? { STOP: true }
-        : { grants: { orchestrator: bindingStore(s.host.bb).task(s.task).launchContext.grant } },
-    );
+    await revokeLaunch(s, condition);
     assert.notEqual((await hook(context)).action, 'proceed', 'Revoked file control must prevent the next model turn');
   });
 
@@ -6411,12 +6302,7 @@ for (const condition of ['STOP', 'ended'])
       });
     assert.equal((await hook(context(entry))).action, 'proceed');
     assert.equal((await hook(context({ ...entry, id: 'unrelated-copy' }))).action, 'proceed');
-    await s.publish(
-      null,
-      condition === 'STOP'
-        ? { STOP: true }
-        : { grants: { orchestrator: bindingStore(s.host.bb).task(s.task).launchContext.grant } },
-    );
+    await revokeLaunch(s, condition);
     assert.notEqual(
       (await hook(context(entry))).action,
       'proceed',
@@ -6468,12 +6354,7 @@ for (const condition of ['STOP', 'ended'])
         const binding = bindingStore(s.host.bb).thread('thr-2');
         assert.equal(binding.phaseAssignmentDelivery.state, 'sending');
         assert.equal(binding.phaseAssignmentDelivery.queuedId, null);
-        await s.publish(
-          null,
-          condition === 'STOP'
-            ? { STOP: true }
-            : { grants: { orchestrator: bindingStore(s.host.bb).task(s.task).launchContext.grant } },
-        );
+        await revokeLaunch(s, condition);
         const hook = s.host.harness.inspection.registrations.hooks['message.dispatch'];
         const result = await hook(
           makeMessageDispatchHookContext({

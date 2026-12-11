@@ -1,3 +1,7 @@
+import './home.mjs';
+import { observeStand } from './live-mechanism.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
 // The canonical live Codex scenario, driven whole on the stub `codex app-server`: a neutral caller
 // of the real script for its task identity and for an abort after the participant is up. Run: npm test
 import { spawn } from 'node:child_process';
@@ -5,7 +9,6 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, w
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { check } from './check.mjs';
 import { proveStandIsolation, STUB_BIN } from '../scripts/live-entry.mjs';
 import { makeSandbox } from './sandbox.mjs';
 import {
@@ -51,20 +54,7 @@ function start(args = [], env = {}) {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, ...env, [STUB_BIN]: binDir },
   });
-  const run = { child, out: '', exit: null };
-  child.stdout.on('data', (c) => {
-    run.out += c;
-  });
-  child.stderr.on('data', (c) => {
-    run.out += c;
-  });
-  run.done = new Promise((resolve) =>
-    child.on('close', (code, signal) => {
-      run.exit = { code, signal };
-      resolve(run.exit);
-    }),
-  );
-  return run;
+  return observeStand(child);
 }
 const line = (out, re) => re.exec(out)?.[1] ?? null;
 const passed = (out, name) => out.split('\n').some((l) => l.startsWith(`✔ ${name}`));
@@ -87,59 +77,44 @@ const tasksFromBus = () =>
 
 // --- a refused model: the binary catalog is asked before anything is raised ------------------------
 
-const refused = start(['--model', 'no-such-stand-model']);
-const refusedExit = await Promise.race([
-  refused.done,
-  new Promise((r) => {
-    setTimeout(() => r(null), 30000).unref();
-  }),
-]);
-check(
-  'preflight: a model the binary catalog does not know refuses the run before anything is raised',
-  refusedExit?.code === 1 &&
-    refused.out.includes('✖ live run not started:') &&
-    refused.out.includes('no-such-stand-model') &&
-    refused.out.includes('codex debug models'),
-  `${JSON.stringify(refusedExit)} · ${refused.out.slice(-500)}`,
-);
-check(
-  'preflight: the refusal raised no app-server and created no sandbox',
-  !/^▸ sandbox: /m.test(refused.out) && readdirSync(path.join(HARNESS, 'threads')).length === 0,
-  `sandbox line ${/^▸ sandbox: /m.test(refused.out)} · threads ${readdirSync(path.join(HARNESS, 'threads')).join(', ')}`,
-);
-if (!refusedExit) {
-  refused.child.kill('SIGTERM');
-  await refused.done;
-}
-
-const noCatalog = start(['--model', 'gpt-5.4-mini'], { [PROBE_VAR]: 'no-catalog' });
-const noCatalogExit = await Promise.race([
-  noCatalog.done,
-  new Promise((r) => {
-    setTimeout(() => r(null), 30000).unref();
-  }),
-]);
-check(
-  'preflight: a catalog that cannot be read refuses the run the same way',
-  noCatalogExit?.code === 1 &&
-    noCatalog.out.includes('✖ live run not started:') &&
-    noCatalog.out.includes('no model catalog'),
-  `${JSON.stringify(noCatalogExit)} · ${noCatalog.out.slice(-500)}`,
-);
-if (!noCatalogExit) {
-  noCatalog.child.kill('SIGTERM');
-  await noCatalog.done;
+for (const [name, model, env, expected] of [
+  [
+    'preflight: a model the binary catalog does not know refuses the run before anything is raised',
+    'no-such-stand-model',
+    {},
+    ['no-such-stand-model', 'codex debug models'],
+  ],
+  [
+    'preflight: a catalog that cannot be read refuses the run the same way',
+    'gpt-5.4-mini',
+    { [PROBE_VAR]: 'no-catalog' },
+    ['no model catalog'],
+  ],
+]) {
+  await test(name, async (t) => {
+    const run = start(['--model', model], env);
+    t.after(async () => {
+      if (!run.exit) run.child.kill('SIGTERM');
+      await run.done;
+    });
+    const exit = await run.wait(30000);
+    assert.equal(exit?.code, 1, run.out.slice(-500));
+    for (const fragment of ['✖ live run not started:', ...expected])
+      assert.ok(run.out.includes(fragment), run.out.slice(-500));
+    const isolation = env[PROBE_VAR]
+      ? 'preflight: an unreadable catalog raised no app-server and created no sandbox'
+      : 'preflight: the refusal raised no app-server and created no sandbox';
+    await t.test(isolation, () => {
+      assert.doesNotMatch(run.out, /^▸ sandbox: /m);
+      assert.deepEqual(readdirSync(path.join(HARNESS, 'threads')), []);
+    });
+  });
 }
 
 // --- a whole run: the id the script prints is the id its participant was handed -------------------
 
 const whole = start(['--model', 'gpt-5.4-mini']);
-await Promise.race([
-  whole.done,
-  new Promise((r) => {
-    setTimeout(r, 120000).unref();
-  }),
-]);
+await whole.wait(120000);
 if (!whole.exit) whole.child.kill('SIGKILL');
 const task = line(whole.out, /^▸ task: (\S+)$/m);
 const steps = [
@@ -149,29 +124,27 @@ const steps = [
   'step 3: stop kills the holder and drops the record',
   'personal ~/.codex/config.toml did not change over the run (sha)',
 ];
-check(
-  'stand: the live Codex scenario closes its loop on the stub — spawn, status, stop, personal config',
-  steps.every((name) => passed(whole.out, name)),
-  whole.out.slice(-1500),
-);
-check(
-  'stand: the whole run names the model it verified from the binary catalog',
-  /^▸ model: gpt-5\.4-mini ·/m.test(whole.out),
-  whole.out.slice(-500),
-);
-const buses = busOfThread();
-check(
-  'stand: the authenticated HTTP participant reads the same task id the run names',
-  /^livecodex-[a-f0-9]{8}-t\d{8}-\d{6}$/.test(task ?? '') &&
-    tasksFromBus().includes(task) &&
-    buses.length === 1 &&
-    buses.every(
-      (server) => /^http:\/\/127\.0\.0\.1:\d+\/mcp\/bus$/u.test(server.url) && !server.command && !server.env,
-    ),
-  `${task} · returned tasks ${JSON.stringify(tasksFromBus())} · servers ${JSON.stringify(buses)}`,
-);
+await test('stand: the live Codex scenario closes its loop on the stub — spawn, status, stop, personal config', () =>
+  assert.ok(
+    steps.every((name) => passed(whole.out, name)),
+    whole.out.slice(-1500),
+  ));
+await test('stand: the whole run names the model it verified from the binary catalog', () =>
+  assert.ok(/^▸ model: gpt-5\.4-mini ·/m.test(whole.out), whole.out.slice(-500)));
+await test('stand: the authenticated HTTP participant reads the same task id the run names', () => {
+  const buses = busOfThread();
+  assert.ok(
+    /^livecodex-[a-f0-9]{8}-t\d{8}-\d{6}$/.test(task ?? '') &&
+      tasksFromBus().includes(task) &&
+      buses.length === 1 &&
+      buses.every(
+        (server) => /^http:\/\/127\.0\.0\.1:\d+\/mcp\/bus$/u.test(server.url) && !server.command && !server.env,
+      ),
+    `${task} · returned tasks ${JSON.stringify(tasksFromBus())} · servers ${JSON.stringify(buses)}`,
+  );
+});
 const sandbox = line(whole.out, /^▸ sandbox: (\S+) ·/m);
-check('stand: the whole run leaves no sandbox', !!sandbox && !existsSync(sandbox), sandbox);
+await test('stand: the whole run leaves no sandbox', () => assert.ok(!!sandbox && !existsSync(sandbox), sandbox));
 
 // --- an abort after the participant is up, beside two foreign sandboxes ---------------------------
 
@@ -203,19 +176,19 @@ try {
   record = null;
 }
 const pids = [record?.holderPid, record?.appPid].filter(Number.isInteger);
-check(
-  'abort: before the signal the participant is up — its holder and app-server are alive',
-  !!up && pids.length === 2 && pids.every(pidAlive),
-  `${cut.out.slice(-800)} · record ${JSON.stringify(record)}`,
-);
-check(
-  "abort: the start sweep took the dead owner's sandbox and held the live owner's",
-  !existsSync(deadNeighbour) && existsSync(liveNeighbour) && /held, their owner is alive: .*live-/.test(cut.out),
-  cut.out
-    .split('\n')
-    .filter((l) => l.startsWith('▸'))
-    .join(' | '),
-);
+await test('abort: before the signal the participant is up — its holder and app-server are alive', () =>
+  assert.ok(
+    !!up && pids.length === 2 && pids.every(pidAlive),
+    `${cut.out.slice(-800)} · record ${JSON.stringify(record)}`,
+  ));
+await test("abort: the start sweep took the dead owner's sandbox and held the live owner's", () =>
+  assert.ok(
+    !existsSync(deadNeighbour) && existsSync(liveNeighbour) && /held, their owner is alive: .*live-/.test(cut.out),
+    cut.out
+      .split('\n')
+      .filter((l) => l.startsWith('▸'))
+      .join(' | '),
+  ));
 cut.child.kill('SIGTERM');
 const exit = await Promise.race([
   cut.done,
@@ -227,43 +200,45 @@ const exit = await Promise.race([
 const streamNote = (
   cut.out.split('\n').find((l) => l.startsWith(`  · stop returned for the stream ${cutRef}: `)) ?? ''
 ).slice(`  · stop returned for the stream ${cutRef}: `.length);
-check(
-  'abort: SIGTERM ends the run through its cleanup — exit 143 and the cut-off line',
-  exit?.code === 143 && /run cut off by SIGTERM/.test(cut.out),
-  `${JSON.stringify(exit)} · ${cut.out.slice(-600)}`,
-);
-check(
-  "abort: the stop note is the stream's own — its line carries its own success",
-  !!cutRef &&
-    /thread \S+ stopped, the record dropped|session \S+ closed — the holder was already gone, the record dropped/.test(
-      streamNote,
-    ),
-  `note «${streamNote}» · ref ${cutRef}`,
-);
-const preExit = JSON.parse(line(cut.out, /^ {2}· pre-exit: (.+)$/m) ?? 'null');
-check(
-  'abort: the child sampled its own stream before teardown — matching sandbox and PIDs already gone',
-  preExit?.sandbox === cutBox &&
-    preExit?.sandboxPresent === true &&
-    preExit.stream.ref === cutRef &&
-    pids.length === 2 &&
-    JSON.stringify(preExit.stream.pids) === JSON.stringify(pids) &&
-    preExit.stream.alive.every((alive) => alive === false) &&
-    preExit.stream.stop?.ok === true &&
-    preExit.stream.stop?.stopped === true,
-  JSON.stringify({ preExit, sandbox: cutBox, pids }),
-);
+await test('abort: SIGTERM ends the run through its cleanup — exit 143 and the cut-off line', () =>
+  assert.ok(
+    exit?.code === 143 && /run cut off by SIGTERM/.test(cut.out),
+    `${JSON.stringify(exit)} · ${cut.out.slice(-600)}`,
+  ));
+await test("abort: the stop note is the stream's own — its line carries its own success", () =>
+  assert.ok(
+    !!cutRef &&
+      /thread \S+ stopped, the record dropped|session \S+ closed — the holder was already gone, the record dropped/.test(
+        streamNote,
+      ),
+    `note «${streamNote}» · ref ${cutRef}`,
+  ));
+await test('abort: the child sampled its own stream before teardown — matching sandbox and PIDs already gone', () => {
+  const preExit = JSON.parse(line(cut.out, /^ {2}· pre-exit: (.+)$/m) ?? 'null');
+  assert.ok(
+    preExit?.sandbox === cutBox &&
+      preExit?.sandboxPresent === true &&
+      preExit.stream.ref === cutRef &&
+      pids.length === 2 &&
+      JSON.stringify(preExit.stream.pids) === JSON.stringify(pids) &&
+      preExit.stream.alive.every((alive) => alive === false) &&
+      preExit.stream.stop?.ok === true &&
+      preExit.stream.stop?.stopped === true,
+    JSON.stringify({ preExit, sandbox: cutBox, pids }),
+  );
+});
 // The parent view is insurance; only the child's pre-exit sample proves Stop.
 await waitFor(() => !!cutBox && !existsSync(cutBox) && pids.length === 2 && pids.every((p) => !pidAlive(p)), {
   timeoutMs: 6000,
 });
 const gone = pids.length === 2 && pids.every((p) => !pidAlive(p));
-check(
-  'abort: the parent observes the sandbox removed and both owned processes gone',
-  !!cutBox && !existsSync(cutBox) && gone,
-  `sandbox ${cutBox} · alive ${pids.filter(pidAlive).join(', ') || 'none'}`,
-);
-check("abort: the live owner's sandbox beside it is untouched", existsSync(liveNeighbour), liveNeighbour);
+await test('abort: the parent observes the sandbox removed and both owned processes gone', () =>
+  assert.ok(
+    !!cutBox && !existsSync(cutBox) && gone,
+    `sandbox ${cutBox} · alive ${pids.filter(pidAlive).join(', ') || 'none'}`,
+  ));
+await test("abort: the live owner's sandbox beside it is untouched", () =>
+  assert.ok(existsSync(liveNeighbour), liveNeighbour));
 if (!exit) cut.child.kill('SIGKILL');
 for (const pid of pids.filter(pidAlive)) {
   try {

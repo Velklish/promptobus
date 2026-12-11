@@ -1,3 +1,4 @@
+import type { TestContext } from 'node:test';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -5,8 +6,10 @@ import path from 'node:path';
 import { openEngine } from '../../../src/index.js';
 import { sessionFileName } from '../projection.js';
 
-export function fixture(taskId = 'portable-task-27', options: { launchBound?: boolean } = {}) {
+export function fixture(t: TestContext | null, taskId = 'portable-task-27', options: { launchBound?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'pb-native-panel-fixture-')));
+  const cleanup = () => rmSync(root, { recursive: true, force: true });
+  t?.after(cleanup);
   const selection = { storeRoot: path.join(root, 'bus'), nativeRoot: path.join(root, 'codex-state'), taskId };
   const engine = openEngine({ home: selection.storeRoot, recover: false, policy: () => ({ allow: true }) });
   const owner = {
@@ -68,7 +71,7 @@ export function fixture(taskId = 'portable-task-27', options: { launchBound?: bo
   engine.sendSync(taskId, { from: owner.id, to: ['actor-0'], type: 'task', body: 'SECRET-READ-BODY' });
   engine.read(taskId, 'actor-0');
   engine.sendSync(taskId, { from: owner.id, to: ['actor-0'], type: 'task', body: 'SECRET-UNREAD-BODY' });
-  return { root, selection, engine, records, cleanup: () => rmSync(root, { recursive: true, force: true }) };
+  return { root, selection, engine, records, cleanup };
 }
 export function treeDigest(root: string): string {
   const hash = createHash('sha256');
