@@ -52,6 +52,10 @@ both methods; other built-in drivers use the strict generic fallback.
 
 ### Managed HTTP and native admission
 
+On the first tool call, a pull driver can join the bus without `registerWake`.
+If the driver supplies the hook, the server calls it. Returning `false` leaves
+the join pending for the next call. A thrown error fails the current call.
+
 Drivers that connect over the shared managed HTTP MCP transport declare
 `capabilities.managedHttp = true` and `options.managedBindingMode` (`'api'` or
 `'hook'`). Related `DriverOptions` metadata declares `nativeBindingField`

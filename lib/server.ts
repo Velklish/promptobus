@@ -98,7 +98,10 @@ function joinBus({
     driver.bindHandshake?.(home, task, address, env, session, 'join') === 'refused'
   )
     return false;
-  const handed = driver.registerWake!(home, task, address, env, session, 'join');
+  const handed =
+    driver.capabilities.activation === 'pull' && driver.registerWake === undefined
+      ? null
+      : driver.registerWake!(home, task, address, env, session, 'join');
   if (handed !== false) void ensureWarden(home, task, { host, env });
   return handed;
 }
