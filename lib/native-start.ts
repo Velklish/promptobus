@@ -25,12 +25,12 @@ export async function authorizeManagedClaudeExecution(
   const context = readManagedServiceHookContext(host, file, { env, cwd });
   const verify = driverByHarness(context.harness).verifyManagedExecution;
   if (!verify) throw new Error('Claude execution requires its own startup verifier');
-  const transcript = await verify({ ...context, event, hookParent });
+  const { transcript, source } = await verify({ ...context, event, hookParent });
   const published = await authorizeManagedNativeStart(
     host,
     {
       hook_event_name: 'SessionStart',
-      source: 'startup',
+      source,
       session_id: event.session_id,
       transcript_path: transcript,
     },

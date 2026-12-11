@@ -121,36 +121,70 @@ export interface LibMcpServer {
 export interface LibMcpConfig {
   mcpServers: Record<string, LibMcpServer>;
 }
-export interface LibDriver extends Omit<
-  Driver,
-  | 'availability'
-  | 'prepare'
-  | 'spawn'
-  | 'checkWake'
-  | 'saidLiftoff'
-  | 'sessionEnv'
-  | 'stallRoute'
-  | 'registerWake'
-  | 'bindHandshake'
-  | 'optionRefusal'
-  | 'sweepParticipant'
-  | 'normalizeTool'
-  | 'managedRoot'
-  | 'resumeState'
-  | 'refuseForeignProjectLayer'
-  | 'shadowedUserServers'
-  | 'reviewMcpLaunchRefusal'
-  | 'reviewMcpReuseRefusal'
-  | 'finalizeTeamleadLaunch'
-  | 'stopOrphanedSession'
-  | 'stageManagedLaunchProvenance'
-  | 'verifyManagedAdmissionUnderLock'
-  | 'proveManagedHookStart'
-> {
+export interface LibDriverOperations {
   validateReporterModel?(model: unknown): void;
   validateReporterTool?(bin: string, env: NodeJS.ProcessEnv, cwd: string): void;
   reporterTool?(name: string): string;
   reporterQuestion?: import('./report-channel.js').ReporterQuestion;
+  checkoutAssignment?(
+    checkout: string,
+    files: LibLaunchPlan['files'],
+  ): {
+    path: string;
+    exclude: import('./git-exclude.js').GitExcludeRule;
+  } | null;
+  confirmsManagedResume?(
+    record: Record<string, unknown>,
+    owner: ParticipantV1,
+    input: import('./drivers.js').ManagedNativeStart,
+  ): boolean;
+  bindManagedStart?(
+    context: {
+      home: string;
+      task: string;
+      address: string;
+      ref: string;
+      file: string;
+      launchId: string;
+      nativeId: string;
+      idField: string;
+      deferTaskBinding: boolean;
+      published: boolean;
+      participant: ParticipantV1 | null;
+      version: { file: string; version: string };
+      record: Record<string, unknown>;
+    } & Pick<import('./drivers.js').ManagedNativeStart, 'transcript' | 'nativeProof' | 'nativeProcessEvidence'>,
+  ): { published: boolean };
+}
+export interface LibDriver
+  extends
+    LibDriverOperations,
+    Omit<
+      Driver,
+      | 'availability'
+      | 'prepare'
+      | 'spawn'
+      | 'checkWake'
+      | 'saidLiftoff'
+      | 'sessionEnv'
+      | 'stallRoute'
+      | 'registerWake'
+      | 'bindHandshake'
+      | 'optionRefusal'
+      | 'sweepParticipant'
+      | 'normalizeTool'
+      | 'managedRoot'
+      | 'resumeState'
+      | 'refuseForeignProjectLayer'
+      | 'shadowedUserServers'
+      | 'reviewMcpLaunchRefusal'
+      | 'reviewMcpReuseRefusal'
+      | 'finalizeTeamleadLaunch'
+      | 'stopOrphanedSession'
+      | 'stageManagedLaunchProvenance'
+      | 'verifyManagedAdmissionUnderLock'
+      | 'proveManagedHookStart'
+    > {
   readonly availability?: RoutingAdapter;
   readonly installHooks?: {
     rel: string;
@@ -161,13 +195,6 @@ export interface LibDriver extends Omit<
     validate?(hooks: Record<string, unknown[]>): string[];
     wrap(doc: Record<string, unknown>, hooks: Record<string, unknown[]>): Record<string, unknown>;
   };
-  checkoutAssignment?(
-    checkout: string,
-    files: LibLaunchPlan['files'],
-  ): {
-    path: string;
-    exclude: import('./git-exclude.js').GitExcludeRule;
-  } | null;
   readonly managedRoot?: import('./managed-root.js').ManagedRootOperations;
   inspectPreview?: Driver['inspect'];
   replaceMcpServers?(plan: LibLaunchPlan, servers: Record<string, LibMcpServer>): void;
@@ -245,30 +272,13 @@ export interface LibDriver extends Omit<
     stage: 'lock-acquired' | 'post-assert';
     fresh: boolean;
   }): Promise<void> | void;
-  bindManagedStart?(
-    context: {
-      home: string;
-      task: string;
-      address: string;
-      ref: string;
-      file: string;
-      launchId: string;
-      nativeId: string;
-      idField: string;
-      deferTaskBinding: boolean;
-      published: boolean;
-      participant: ParticipantV1 | null;
-      version: { file: string; version: string };
-      record: Record<string, unknown>;
-    } & Pick<import('./drivers.js').ManagedNativeStart, 'transcript' | 'nativeProof' | 'nativeProcessEvidence'>,
-  ): { published: boolean };
   verifyManagedExecution?(context: {
     record: string;
     launchId: string;
     ref: string;
     event: Readonly<Record<string, unknown>>;
     hookParent: () => Promise<{ pid: number; birth: string } | null>;
-  }): Promise<string>;
+  }): Promise<{ transcript: string; source: 'startup' | 'resume' }>;
   proveManagedHookStart?(context: {
     harness: string;
     home: string;

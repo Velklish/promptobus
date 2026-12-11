@@ -2,6 +2,16 @@ import { askClaudeReporter } from './report-transcript.js';
 import { isDeepStrictEqual } from 'node:util';
 import { shellQuote } from '../dist/fs/shell.js';
 import { replaceLaunchMcpConfig } from './driver-runtime.js';
+import {
+  claudeRootFile,
+  claudeRoot,
+  matchesClaudeResumeClaim,
+  restoreClaudeRoot,
+  matchesClaudeStart,
+  prepareClaudeRoot,
+  writeClaudeRoot,
+  type ClaudePlan,
+} from './managed-root-claude.js';
 import { randomUUID } from 'node:crypto';
 import {
   closeSync,
@@ -31,12 +41,19 @@ import {
   wakeAddressOf,
   taskExists,
   withTaskLock,
-  workersDir,
   writeJsonAtomic,
   writeWake,
 } from './store.js';
 import { run, wouldResolve } from './exec.js';
-import { contained, processState, readPrivate, recordOf, recordVersion, sameRecordVersion } from './service-state.js';
+import {
+  contained,
+  processRecord,
+  processState,
+  readPrivate,
+  recordOf,
+  recordVersion,
+  sameRecordVersion,
+} from './service-state.js';
 import { processExecutable } from './root-process.js';
 import { PARENT_SESSION_ENV } from './session-env.js';
 import {
@@ -240,6 +257,12 @@ export const PHRASES = {
   // Claude Code appends no rules of its own: its background-session habits are described by the
   // prompt itself and the workspace rules.
   promptRules: '',
+  rootPreamble: ({ task, root }) =>
+    `You are the Claude Code root orchestrator of task ${task} in ${root}. Read the workspace rules and coordinate participants within the assignment's approval boundaries.`,
+  promptRulesFor: (role) =>
+    role === 'orchestrator'
+      ? 'Verify your orchestrator mailbox and task before working. Read mail at each turn. Ask the owner only through an authorized contact. End the turn while waiting for mail.'
+      : '',
   teamleadUnboundNote: ' Stop the unbound Claude session by name before repeating the lift.',
   reporter: {
     answerChannel: 'in this window',
@@ -740,7 +763,7 @@ function sessionRecordFor(
   { home, task, address, servers }: Partial<LibPrepareContext['mcp']> = {},
 ) {
   if (role === 'teamlead' || !home || !task || !address || !servers?.[PROMPTOBUS_SERVER]) return null;
-  return participantSessionPath(home, task, address);
+  return role === 'orchestrator' ? claudeRootFile(home, task) : participantSessionPath(home, task, address);
 }
 
 // Pre-approve delivered servers: the reviewer is lifted without `--permission-mode` and would
@@ -1036,14 +1059,17 @@ async function spawn(
     requireLaunchMatch,
   }: LibSpawnContext,
 ) {
-  const pointer = plan.service
-    ? (plan.prelaunchBinding?.sessionRecord ?? path.join(workersDir(home, task), 'orchestrator.session.json'))
-    : null;
+  const pointer = plan.service ? (plan.prelaunchBinding?.sessionRecord ?? claudeRootFile(home, task)) : null;
+  const root = (plan as ClaudePlan).claudeRoot;
+  if (root && (!pointer || role !== 'orchestrator' || Boolean(root.resume) !== (plan.argv.at(-3) === '--resume')))
+    throw new GateError('Claude root requires its managed launch and exact reservation');
+  const deferred = role === 'teamlead' || Boolean(root);
   let launchTool = tool;
   let launchSource:
     | { executable: string; nativeStore: string; binary: ReturnType<typeof recordVersion>; dev: bigint; ino: bigint }
     | undefined;
   let actualId: string | null = null;
+  let dispatched = false;
   try {
     if (plan.service && (!parseVersion(tool.version) || versionLess(tool.version, '2.1.295'))) {
       throw new GateError(
@@ -1051,11 +1077,11 @@ async function spawn(
       );
     }
     const previousParticipant =
-      role === 'teamlead' && taskExists(home, task)
+      deferred && taskExists(home, task)
         ? withTaskLock(home, task, () => structuredClone(participantOf(readTask(home, task), address) ?? null))
         : undefined;
     if (pointer) {
-      const previous = readRecordAt<ClaudeBindingRecord>(pointer);
+      const previous = root ? null : readRecordAt<ClaudeBindingRecord>(pointer);
       if (previous) delete previous.expectedSessionId;
       if (previous) {
         for (const key of [
@@ -1083,27 +1109,32 @@ async function spawn(
         ino: directory.ino,
       };
       launchTool = { ...tool, bin: executable };
-      writeJsonAtomic(
-        pointer,
-        {
-          ...previous,
-          ref,
-          home,
-          task,
-          address,
-          launchId: plan.service!.launchId,
-          sessionId: null,
-          nativeCommand: {
-            executable: launchSource.binary,
-            argv: [...plan.argv],
-            nativeStore,
-            cwd: realpathSync(cwd),
-          },
+      const next = {
+        ...previous,
+        ref,
+        home,
+        task,
+        address,
+        launchId: plan.service!.launchId,
+        sessionId: null,
+        nativeCommand: {
+          executable: launchSource.binary,
+          argv: [...plan.argv],
+          nativeStore,
+          cwd: realpathSync(cwd),
         },
-        { mode: 0o600 },
-      );
+      };
+      if (root) writeClaudeRoot(pointer, root, next, { home, task, address, ref, cwd, env }, nativeStore);
+      else writeJsonAtomic(pointer, next, { mode: 0o600 });
       plan.sessionRecord = pointer;
     }
+    const rootSessions = () =>
+      readBgSessions({
+        fresh: true,
+        source: { executable: launchSource!.executable, nativeStore: launchSource!.nativeStore },
+        requireSessionIds: true,
+      }).list;
+    let registered: string | null = null;
     return await liftoffParticipant({
       tool: launchTool,
       argv: plan.argv,
@@ -1115,30 +1146,43 @@ async function spawn(
       launchFailNote,
       deadNote,
       unboundNote,
-      persist,
-      awaitOptions,
+      persist: root
+        ? (session) => {
+            registered = session;
+          }
+        : persist,
+      awaitOptions: root
+        ? {
+            ...awaitOptions,
+            sessions: rootSessions,
+          }
+        : awaitOptions,
       home,
       task,
       address,
       launch: plan,
-      preboundSessionId: role === 'teamlead' ? null : plan.prelaunchBinding?.sessionId,
-      preboundSessionRecord: role === 'teamlead' ? null : (plan.prelaunchBinding?.sessionRecord ?? null),
+      preboundSessionId: deferred ? null : plan.prelaunchBinding?.sessionId,
+      preboundSessionRecord: deferred ? null : (plan.prelaunchBinding?.sessionRecord ?? null),
       noun,
-      requireFullSession,
-      requireLaunchMatch,
+      requireFullSession: root ? true : requireFullSession,
+      requireLaunchMatch: root ? true : requireLaunchMatch,
       ...(plan.service
         ? {
             expectedBinding: {
               ref,
               record: pointer!,
               launchId: plan.service.launchId,
-              deferTaskBinding: role === 'teamlead',
+              deferTaskBinding: deferred,
               ...(previousParticipant !== undefined ? { previousParticipant } : {}),
             },
-            beforeStart: () => plan.service!.beforeStart(pointer!),
+            beforeStart: async () => {
+              await plan.service!.beforeStart(pointer!);
+              dispatched = true;
+            },
             afterBind: async (id: string) => {
-              actualId = id;
+              if (!root) actualId = id;
               if (
+                !root &&
                 bindHandshake(home, task, address, { ...env, [SESSION_RECORD_VAR]: pointer! }, id, {
                   ref,
                   launchId: plan.service!.launchId,
@@ -1153,7 +1197,7 @@ async function spawn(
                   !recordOf(record) ||
                   record.launchId !== plan.service!.launchId ||
                   record.ref !== ref ||
-                  record.sessionId !== id
+                  (record.sessionId !== id && !(root && record.sessionId === null))
                 ) {
                   throw new GateError('Claude launch changed before its verified native startup completed');
                 }
@@ -1161,9 +1205,27 @@ async function spawn(
                   recordOf(record.nativeAdmission) &&
                   record.nativeAdmission.nativeId === id &&
                   recordOf(record.nativeAdmissionEvidence) &&
-                  record.nativeAdmissionEvidence.source === 'startup'
-                )
+                  record.nativeAdmissionEvidence.source === (root?.resume ? 'resume' : 'startup')
+                ) {
+                  if (root) {
+                    const proc = processRecord(record.nativeAdmission.process);
+                    const matches = rootSessions()?.filter((row) => recordOf(row) && row.sessionId === id);
+                    const row = matches?.[0];
+                    if (
+                      !proc ||
+                      matches?.length !== 1 ||
+                      !recordOf(row) ||
+                      row.name !== ref ||
+                      row.cwd !== realpathSync(cwd) ||
+                      row.id !== registered ||
+                      row.pid !== proc.pid
+                    )
+                      throw new GateError('Claude root registry changed its native process');
+                    actualId = id;
+                    persist(registered, 'alive', id);
+                  }
                   break;
+                }
                 if (Date.now() >= deadline)
                   throw new GateError('Claude native startup admission did not complete before the launch deadline');
                 await new Promise((resolve) => setTimeout(resolve, 25));
@@ -1178,7 +1240,9 @@ async function spawn(
     });
   } catch (error) {
     return revokeFailedManagedLaunch(plan, error, async () => {
-      if (!actualId || !pointer) return;
+      if (!pointer) return;
+      if (root && !dispatched) return restoreClaudeRoot(root, pointer, plan.service!.launchId);
+      if (!actualId) return;
       const record = readPrivate(pointer);
       if (
         !recordOf(record) ||
@@ -1216,15 +1280,30 @@ async function spawn(
         listed.filter((row) => recordOf(row) && row.sessionId === actualId),
         ref,
       );
+      const proc = root && recordOf(record.nativeAdmission) && processRecord(record.nativeAdmission.process);
+      if (
+        root &&
+        (!proc ||
+          (owned &&
+            (owned.pid !== proc.pid ||
+              processState(proc) !== 'alive' ||
+              listed.filter((row) => recordOf(row) && row.sessionId === actualId).length !== 1)))
+      )
+        throw new GateError('Claude root no longer owns the registered process');
       if (!owned) {
         if (listed.some((row) => recordOf(row) && (row.sessionId === actualId || row.id === actualId))) {
           throw new GateError('Failed Claude launch changed ownership before native stop; retain it for inspection');
         }
+        if (root && proc && processState(proc) === 'dead') restoreClaudeRoot(root, pointer, plan.service!.launchId);
         return;
       }
       const stopped = sourceAvailable() ? runClaude(['stop', actualId], registrySource) : null;
       if (stopped?.r?.status !== 0 || (await awaitSessionGone(ref, { sessionId: actualId, sessions })) !== 'gone') {
         throw new GateError('Failed Claude native admission could not confirm its owned session stopped');
+      }
+      if (root) {
+        if (!proc || processState(proc) !== 'dead') throw new GateError('Claude root process exit is unconfirmed');
+        restoreClaudeRoot(root, pointer, plan.service!.launchId);
       }
       plan.liveSeat?.stopped();
     });
@@ -1397,6 +1476,8 @@ export const claudeDriver = {
   // Translating harness-neutral context into a lift plan has no capability of its own: without it
   // there is no `spawn`, and declaring it separately would declare half an operation.
   prepare,
+  managedRoot: claudeRoot(prepare, claudeHome, PERMISSION_MODES, DEFAULT_PERMISSION_MODE),
+  prepareRootLaunch: prepareClaudeRoot,
   replaceMcpServers,
   managedHttpServer: ({ url, tokenVariable, credentialFile, serviceHome, host }) => {
     if (credentialFile && serviceHome && host) {
@@ -1452,7 +1533,8 @@ export const claudeDriver = {
       provenance.nativeStore !== nativeStore ||
       !recordOf(evidence) ||
       evidence.kind !== 'native-session-start' ||
-      evidence.source !== 'startup' ||
+      !matchesClaudeStart(record, evidence.source, nativeId, evidence.transcript) ||
+      (record.claudeRoot === true && (evidence.launchId !== record.launchId || evidence.ref !== record.ref)) ||
       evidence.nativeStore !== nativeStore ||
       evidence.nativeId !== nativeId ||
       !isDeepStrictEqual(evidence.process, proc) ||
@@ -1465,12 +1547,6 @@ export const claudeDriver = {
       realpathSync(command.executable.file) !== command.executable.file ||
       !isDeepStrictEqual(evidence.executable, command.executable) ||
       !sameRecordVersion(command.executable as { file: string; version: string }) ||
-      !Array.isArray(command.argv) ||
-      !command.argv.every((value) => typeof value === 'string' && !value.includes('\0')) ||
-      command.argv[0] !== '--bg' ||
-      command.argv
-        .slice(0, -1)
-        .some((value) => /^--(?:resume|continue|fork-session|init-only|remote|attach)(?:=|$)/.test(value)) ||
       typeof evidence.transcript !== 'string' ||
       !path.isAbsolute(evidence.transcript) ||
       !contained(nativeStore, evidence.transcript) ||
@@ -1519,6 +1595,19 @@ export const claudeDriver = {
     ) {
       throw new GateError('Managed native proof changed its owned record, executable or process generation');
     }
+    if (
+      record.claudeRoot === true &&
+      record.nativeAdmissionTransition !== undefined &&
+      participant?.metadata.nativeLaunchId !== record.launchId &&
+      !matchesClaudeResumeClaim(record, participant, file, nativeId)
+    )
+      throw new GateError('Claude resume lost its previous owner or launcher claim');
+    if (
+      record.claudeRoot === true &&
+      (!nativeProof ||
+        (record.nativeAdmissionEvidence && !isDeepStrictEqual(record.nativeAdmissionEvidence, nativeProof.evidence)))
+    )
+      throw new GateError('Claude root requires its original SessionStart proof');
     if (record[idField] && record[idField] !== nativeId) {
       throw new GateError('Managed native start disagrees with the owned native identity');
     }
@@ -1562,10 +1651,20 @@ export const claudeDriver = {
       delete next.nativeStartupCandidate;
     }
     if (!isDeepStrictEqual(record, next)) writeJsonAtomic(file, next, { mode: 0o600 });
+    if (record.claudeRoot === true && participant?.metadata.nativeLaunchId !== record.launchId)
+      return { published: false };
     if (published && participant!.metadata.sessionId !== nativeId) {
       upsertParticipant(home, task, { ...participant!, metadata: { ...participant!.metadata, sessionId: nativeId } });
     }
     return { published };
+  },
+  confirmsManagedResume(record, owner, { nativeProof, record: file, nativeId }) {
+    return (
+      nativeProof?.evidence.source === 'resume' &&
+      nativeProof.binding.harness === CLAUDE &&
+      nativeProof.binding.nativeId === nativeId &&
+      matchesClaudeResumeClaim(record, owner, file, nativeId)
+    );
   },
   async verifyManagedExecution({ record: file, launchId, ref, event, hookParent }) {
     const version = recordVersion(file);
@@ -1579,7 +1678,7 @@ export const claudeDriver = {
       record.sessionId !== event.session_id ||
       !recordOf(evidence) ||
       evidence.kind !== 'native-session-start' ||
-      evidence.source !== 'startup' ||
+      (evidence.source !== 'startup' && !(record.claudeRoot === true && evidence.source === 'resume')) ||
       !command ||
       evidence.nativeStore !== command.nativeStore ||
       !isDeepStrictEqual(evidence.executable, command.executable) ||
@@ -1592,7 +1691,7 @@ export const claudeDriver = {
     ) {
       throw new Error('Claude execution requires the same verified fresh startup and native process');
     }
-    return evidence.transcript;
+    return { transcript: evidence.transcript, source: evidence.source };
   },
   proveManagedHookStart: async ({
     harness,
@@ -1617,19 +1716,43 @@ export const claudeDriver = {
     taskExists: hasTask,
     bind,
   }) => {
-    let { published } = bind({
-      harness,
-      home,
-      task,
-      address,
-      ref,
-      record: recordPath,
-      launchId,
-      nativeId,
-      deferTaskBinding,
-      transcript: event.transcript_path,
-    });
-    if (event.source !== 'startup') return { published, ready: published };
+    const initial = deferTaskBinding ? readPriv(recordPath) : null;
+    const root = recordOf(initial) && initial.claudeRoot === true;
+    if (root && verifyClaudeRegistry && initial.nativeAdmissionEvidence) {
+      const deadline = Date.now() + 10_000;
+      while (
+        !hasTask(home, task) ||
+        participantOf(readTask(home, task), address)?.metadata.nativeLaunchId !== launchId
+      ) {
+        const current = readPriv(recordPath);
+        if (!recordOf(current) || current.launchId !== launchId || Date.now() >= deadline)
+          throw new GateError('Claude root execution has no current owner');
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    }
+    if (
+      root &&
+      (initial.cwd !== realpathSync(cwd) ||
+        initial.launchId !== launchId ||
+        initial.ref !== ref ||
+        event.source !== (initial.nativeAdmissionTransition ? 'resume' : 'startup'))
+    )
+      throw new GateError('Claude root hook changed its launch or conversation');
+    let { published } = root
+      ? { published: false }
+      : bind({
+          harness,
+          home,
+          task,
+          address,
+          ref,
+          record: recordPath,
+          launchId,
+          nativeId,
+          deferTaskBinding,
+          transcript: event.transcript_path,
+        });
+    if (event.source !== 'startup' && !(root && event.source === 'resume')) return { published, ready: published };
     const version = versionOf(recordPath),
       record = readPriv(recordPath);
     const command = recordOf(record) && recordOf(record.nativeCommand) ? record.nativeCommand : null;
@@ -1646,12 +1769,8 @@ export const claudeDriver = {
       !path.isAbsolute(command.executable.file) ||
       realpathSync(command.executable.file) !== command.executable.file ||
       !sameVersion(command.executable as { file: string; version: string }) ||
-      !Array.isArray(command.argv) ||
-      !command.argv.every((value) => typeof value === 'string' && !value.includes('\0')) ||
-      command.argv[0] !== '--bg' ||
-      command.argv
-        .slice(0, -1)
-        .some((value) => /^--(?:resume|continue|fork-session|init-only|remote|attach)(?:=|$)/.test(value)) ||
+      !recordOf(record) ||
+      !matchesClaudeStart(record, event.source, nativeId, event.transcript_path) ||
       typeof command.nativeStore !== 'string' ||
       !path.isAbsolute(command.nativeStore) ||
       realpathSync(command.nativeStore) !== command.nativeStore ||
@@ -1669,7 +1788,8 @@ export const claudeDriver = {
     const executable = { file: command.executable.file, version: command.executable.version };
     const evidence = {
       kind: 'native-session-start' as const,
-      source: 'startup' as const,
+      source: event.source as 'startup' | 'resume',
+      ...(root ? { launchId, ref } : {}),
       nativeStore: command.nativeStore,
       nativeId,
       process: nativeProcess,
@@ -1705,7 +1825,8 @@ export const claudeDriver = {
       if (entry.isSymbolicLink() || (process.getuid && entry.uid !== process.getuid()) || (entry.mode & 0o022) !== 0)
         throw new Error('Claude native transcript path is not owned');
     }
-    if (missing && !verifyClaudeRegistry) {
+    if (missing && root && event.source === 'resume') throw new GateError('Claude resume lost its transcript');
+    if (missing && !root && !verifyClaudeRegistry) {
       const stage = () => {
         if (sameStagedCandidate()) return;
         if (!sameVersion(version)) throw new Error('Claude startup record changed before candidate publication');
@@ -1716,7 +1837,14 @@ export const claudeDriver = {
       return { published: false, ready: false };
     }
     let registry;
-    if (missing) {
+    if (
+      root &&
+      recordOf(record) &&
+      recordOf(record.nativeAdmissionEvidence) &&
+      record.nativeAdmissionEvidence.registry
+    ) {
+      registry = record.nativeAdmissionEvidence.registry as { sessionId: string; name: string; cwd: string };
+    } else if (missing) {
       const nativeCwd = realpathSync(cwd);
       registry = readClaudeStartupSession(
         { executable: command.executable.file, nativeStore: command.nativeStore },

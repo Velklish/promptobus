@@ -193,6 +193,8 @@ coverage/
 /lib/managed-root-codex.d.ts
 /lib/managed-root-opencode.js
 /lib/managed-root-opencode.d.ts
+/lib/managed-root-claude.js
+/lib/managed-root-claude.d.ts
 /lib/report-channel.js
 /lib/report-channel.d.ts
 /lib/approver.js

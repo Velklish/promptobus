@@ -3,7 +3,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import * as contract from './contract.js';
-import { CLAUDE } from './driver-claude.js';
+import { FALLBACK_HARNESS } from './store.js';
 import { libDriverFor } from './driver-runtime.js';
 import { REGISTRY } from './drivers.js';
 import {
@@ -153,7 +153,7 @@ function deepFreeze<T>(value: T): T {
 
 // Data only: a copy of each shipped driver's id, capabilities and options, never the driver itself.
 export const DRIVER_DECLARATIONS: DriverDeclarations = deepFreeze({
-  fallback: CLAUDE,
+  fallback: FALLBACK_HARNESS,
   drivers: Object.fromEntries(
     Object.entries(REGISTRY.drivers).map(([harness, driver]) => [
       harness,

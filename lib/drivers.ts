@@ -131,7 +131,7 @@ export interface ManagedNativeStart {
     binding: { harness: string; nativeStore: string; nativeId: string; process: ProcessIdentity };
     evidence: {
       kind: 'native-session-start';
-      source: 'startup';
+      source: 'startup' | 'resume';
       nativeStore: string;
       nativeId: string;
       process: ProcessIdentity;
@@ -168,7 +168,8 @@ export function bindManagedNativeStart(input: ManagedNativeStart): { published: 
     if (
       participant?.metadata.nativeLaunchId !== undefined &&
       participant.metadata.nativeLaunchId !== launchId &&
-      participant.metadata.sessionRecord === file
+      participant.metadata.sessionRecord === file &&
+      !(deferTaskBinding && driver.confirmsManagedResume?.(record, participant, input) === true)
     )
       throw new GateError('Managed native start belongs to a different participant generation');
     const published =
