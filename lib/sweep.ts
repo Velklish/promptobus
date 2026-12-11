@@ -54,6 +54,7 @@ import {
 } from '../dist/index.js';
 import { REGISTRY, participantsWithProvedHarness, provedRecordHarness, recordCoreRegistry } from './drivers.js';
 import { participantSession, sessionReportedDead, unknownWhy } from './status.js';
+import { sweepRecordedParticipant } from './driver-runtime.js';
 import { requireNativeIdle } from './native-lifecycle.js';
 
 import type { LibRegistry } from './driver-runtime.js';
@@ -332,8 +333,6 @@ function sweepTree(
 function driverAt(p: ParticipantV1, registry: LibRegistry) {
   const proved = provedRecordHarness(p, registry.drivers);
   if (proved && Object.hasOwn(registry.drivers, proved)) return registry.drivers[proved];
-  const declared = typeof p?.harness === 'string' && p.harness.trim() ? p.harness.trim() : null;
-  if (declared && Object.hasOwn(registry.drivers, declared)) return registry.drivers[declared];
   return null;
 }
 
@@ -364,6 +363,11 @@ function requireSweeper(host: PromptobusHost, home: string, meta: TaskV1, sessio
 // `spawn` replaces the record through that same lock, so a changed field is a new session.
 function liftMark(p: ParticipantV1 | null | undefined) {
   return JSON.stringify([
+    p?.harness ?? null,
+    p?.metadata.nativeLaunchId ?? null,
+    p?.metadata.reviewLaunchId ?? null,
+    p?.metadata.sessionId ?? null,
+    p?.metadata.sessionRecord ?? null,
     p?.sessionRef ?? null,
     p?.metadata?.worktree ?? null,
     p?.metadata?.repoAbs ?? null,
@@ -494,7 +498,14 @@ async function takePiece(
         `${host.busCommand(['stop', address!, `--task ${id}`])}`,
     };
   }
-  requireNativeIdle(home, meta, address, { taskLocked: true, sessionDead: sessionReportedDead });
+  const driver = driverAt(p, registry);
+  if (!driver) return { code: 1, refused: 'Participant origin changed before sweep' };
+  requireNativeIdle(
+    home,
+    { ...meta, participants: participantsWithProvedHarness(meta.participants, registry.drivers)! },
+    address,
+    { taskLocked: true, sessionDead: sessionReportedDead, registry },
+  );
   // Every path is resolved and proven BEFORE the first removal: a record the schema refuses,
   // or one that walked out of the task, must not be met after the tree is already gone.
   const plan = artifactPlan(home, id, addrDir(address));
@@ -517,12 +528,7 @@ async function takePiece(
   // Harness state can live OUTSIDE the worktree: a Codex reviewer has no worktree at all and
   // still has an isolated home holding a copy of the owner's credentials.
   try {
-    const driver = driverAt(p!, registry);
-    if (driver?.sweepParticipant === REGISTRY.drivers.opencode.sweepParticipant) {
-      await driver?.sweepParticipant?.(p, id, undefined, { home, task: id, taskLocked: true });
-    } else {
-      await driver?.sweepParticipant?.(p, id);
-    }
+    await sweepRecordedParticipant(driver, { ...p, harness: driver.id }, { home, task: id, taskLocked: true });
   } catch (e) {
     return {
       code: 1,

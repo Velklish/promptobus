@@ -75,13 +75,13 @@ import { PARENT_SESSION_ENV, WARDEN_ENV_VARS } from './session-env.js';
 import { launchProvenance, provenanceLine } from './provenance.js';
 import { orderBody as commonOrderBody } from './notification.js';
 import {
+  bindBeforeLaunch,
   readRecordAt,
   revokeFailedPointerLaunch,
   sayForeignWrite as commonSayForeignWrite,
   sessionEnvFor,
   versionLess,
 } from './driver-common.js';
-import { bindBeforeLaunch } from './liftoff.js';
 import { judgeHookRecords, TRUST_CONFIG, trustRule } from './project-hooks.js';
 import {
   processIdentity,

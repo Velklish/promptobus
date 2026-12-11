@@ -1,6 +1,6 @@
 import { askOpenCodeReporter } from './report-opencode.js';
-import { replaceLaunchMcpConfig } from './driver-runtime.js';
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { replaceLaunchMcpConfig, scopedSweeps } from './driver-runtime.js';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
@@ -1351,6 +1351,33 @@ export function prepareRefusedOpenCodeReviewRecoveryLocked(
     });
 }
 
+// The first teamlead stages a holder before publishing its child journal.
+function stageTeamleadDirectory(workers: string) {
+  function create(dir: string) {
+    if (mkdirSync(dir, { recursive: true }) !== dir) return;
+    const owned = lstatSync(dir, { bigint: true });
+    return () => {
+      const now = lstatSync(dir, { bigint: true, throwIfNoEntry: false });
+      return (
+        now?.isDirectory() && now.dev === owned.dev && now.ino === owned.ino && now.birthtimeNs === owned.birthtimeNs
+      );
+    };
+  }
+  const child = path.dirname(workers);
+  const ownChild = create(child);
+  const ownWorkers = create(workers);
+  if (!ownChild || !ownWorkers) return;
+  return () => {
+    try {
+      if (!ownChild() || !ownWorkers() || readdirSync(child).length !== 1) return;
+      rmdirSync(workers);
+      if (ownChild()) rmdirSync(child);
+    } catch (error) {
+      if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+    }
+  };
+}
+
 // Lift a worker session from its plan: holder up, session created, first turn sent. The record
 // binds holder port, password, holder pid and session id before the turn runs.
 async function spawn(
@@ -1383,7 +1410,7 @@ async function spawn(
   let published = false;
   if (root && !resume && (priorEntry || existsSync(file!))) throw new GateError('OpenCode root slot is occupied');
   const dir = file ? path.dirname(file) : null;
-  if (dir) mkdirSync(dir, { recursive: true });
+  if (dir && role !== 'teamlead') mkdirSync(dir, { recursive: true });
   const log = file ? `${file}.holder.log` : null;
   const reviewLaunchId =
     role === REVIEWER && home && task && address && taskExists(home, task)
@@ -1404,6 +1431,7 @@ async function spawn(
     launcherProcess: processIdentity(process.pid),
     ...(plan.modelSelection ? { modelSelection: plan.modelSelection } : {}),
   };
+  let discardEmptyChild: (() => void) | undefined;
   if (file)
     underRecordTask(record, () => {
       if (root) {
@@ -1432,7 +1460,13 @@ async function spawn(
           throw new GateError('OpenCode root launch lost its empty slot');
         record.rootPrompt = before?.rootPrompt ?? plan.prompt;
       }
-      writeJsonAtomic(file, record, { mode: 0o600 });
+      if (dir && role === 'teamlead') discardEmptyChild = stageTeamleadDirectory(dir);
+      try {
+        writeJsonAtomic(file, record, { mode: 0o600 });
+      } catch (error) {
+        discardEmptyChild?.();
+        throw error;
+      }
     });
   if (file) plan.liveSeat?.staged(file, record.launchId!);
   const ownsRecord = () =>
@@ -1799,6 +1833,7 @@ async function spawn(
           if (log) rmSync(log, { force: true });
           opencodeRegistry.dropSession(ref, env);
           if (file) rmSync(file, { force: true });
+          discardEmptyChild?.();
         });
         plan.liveSeat?.stopped();
       },
@@ -2446,6 +2481,14 @@ export const opencodeDriver: LibDriver = {
   spawn,
   saidLiftoff,
   inspect,
+  reservationRecordState: (record) => (!record ? 'dead' : record.refusedReviewLaunchId ? 'unknown' : undefined),
+  prepareReviewRecoveryLocked: prepareRefusedOpenCodeReviewRecoveryLocked,
+  reviewStop: (p) => p.metadata.openCodeReviewStop as import('../dist/index.js').ReviewStop | undefined,
+  stopBound(ref, selection) {
+    if (selection.inactive && !(selection.reviewLaunchId && selection.sessionId))
+      return { ok: true, stopped: false, note: 'no live session' };
+    return stopOpenCodeSession(ref, selection);
+  },
   stop: (ref) => stopOpenCodeSession(ref),
   sweepParticipant,
   activate,
@@ -2458,3 +2501,7 @@ export const opencodeDriver: LibDriver = {
   optionRefusal,
   shadowedUserServers,
 };
+
+scopedSweeps.set(opencodeDriver, (participant, context) =>
+  opencodeDriver.sweepParticipant?.(participant, context.task, undefined, context),
+);

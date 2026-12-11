@@ -1,6 +1,4 @@
-import { liveReservations, prepareRefusedOpenCodeSeatRetirement, recoverLiveSeat } from './live-reservation.js';
-import type { LiveSeat } from './live-reservation.js';
-import { opencodeDriver, prepareRefusedOpenCodeReviewRecoveryLocked, stopOpenCodeSession } from './driver-opencode.js';
+import { liveReservations, prepareRefusedSeatRetirement, recoverLiveSeat } from './live-reservation.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { LibRegistry } from './driver-runtime.js';
 // Stop ONE participant's session and leave the task open. Why a verb of its own rather
@@ -26,6 +24,41 @@ import {
 import { isManaged, snapshotSessions, stopParticipant } from '../dist/index.js';
 import { provedRecordHarness, recordCoreRegistry, REGISTRY } from './drivers.js';
 import { participantSession, unknownWhy } from './status.js';
+
+import type { ParticipantV1, StopSelection } from '../dist/index.js';
+
+export const stopGeneration = (actor: ParticipantV1 | null | undefined) =>
+  actor && [
+    actor.id,
+    actor.harness,
+    actor.metadata.childTask,
+    actor.mode,
+    actor.sessionRef,
+    actor.metadata.reviewLaunchId,
+    actor.metadata.revokedReviewLaunchId,
+    actor.metadata.nativeLaunchId,
+    actor.metadata.sessionId,
+    actor.metadata.sessionRecord,
+  ];
+
+export function stopSelection(
+  home: string,
+  id: string,
+  address: string,
+  p: ParticipantV1,
+  verify: () => void,
+): StopSelection {
+  const child = p.role === 'teamlead' && typeof p.metadata.childTask === 'string' ? p.metadata.childTask : null;
+  return {
+    home,
+    task: child ?? id,
+    address: child ? ORCHESTRATOR : address,
+    launchId: p.metadata.nativeLaunchId as string | undefined,
+    reviewLaunchId: p.metadata.reviewLaunchId,
+    sessionId: p.metadata.sessionId,
+    verify,
+  };
+}
 
 export async function stop(
   rootOrHost: unknown,
@@ -56,29 +89,25 @@ export async function stop(
   if (!address) fail(`name the participant address: ${route}`);
   const p = participantOf(meta, address!);
   const selectedSeat = liveReservations(home, id).find((seat) => seat.address === address);
-  const seatIdentity = (seat?: LiveSeat) => seat && [seat.token, seat.harness, seat.ref, seat.launchId, seat.nativeId];
   const verifyAuthority = () => {
     const current = readTask(home, id);
     if (!ownership(home, id, ORCHESTRATOR, session).allowed && !approverHere(current, session))
       throw new GateError('Stop authority changed; retry as the current task owner or approver');
     return participantOf(current, address!);
   };
-  const generation = (actor: typeof p) =>
-    actor && [
-      actor.harness,
-      actor.mode,
-      actor.sessionRef,
-      actor.metadata.reviewLaunchId,
-      actor.metadata.nativeLaunchId,
-      actor.metadata.sessionId,
-    ];
+  let selected = p;
   const verifySelection = () => {
     const current = verifyAuthority();
-    if (!isDeepStrictEqual(generation(current), generation(p)))
+    if (!isDeepStrictEqual(stopGeneration(current), stopGeneration(selected)))
       throw new GateError('Participant generation changed before Stop; repeat Stop to select it again');
+    if (provedRecordHarness(current, registry.drivers, selection) !== provedHarness)
+      throw new GateError('Participant origin changed before Stop');
     return current;
   };
-  let refusedReview = false;
+  const selection = p ? stopSelection(home, id, address!, p, verifySelection) : undefined;
+  const provedHarness = provedRecordHarness(p, registry.drivers, selection);
+  if (p && !provedHarness && selectedSeat) throw new GateError('Participant origin unproved before recovery');
+  let refusedReview: string | undefined;
   if (
     await recoverLiveSeat(
       host,
@@ -87,31 +116,47 @@ export async function stop(
       address!,
       process.env,
       (seat) => {
+        const observed = verifyAuthority();
+        const launch = p?.metadata.reviewLaunchId;
+        // A concurrent revocation clears the pointer. Only exact refused-review recovery can use that transition.
+        const revoked =
+          p &&
+          launch &&
+          typeof p.metadata.sessionRecord === 'string' &&
+          observed?.metadata.revokedReviewLaunchId === launch &&
+          !observed.metadata.sessionRecord;
+        if (revoked)
+          selected = {
+            ...p,
+            metadata: { ...p.metadata, revokedReviewLaunchId: launch, sessionRecord: observed.metadata.sessionRecord },
+          };
         const current = verifySelection();
-        if (!isDeepStrictEqual(seatIdentity(seat), seatIdentity(selectedSeat)))
+        if (!isDeepStrictEqual(seat, selectedSeat))
           throw new GateError('Reservation generation changed before Stop; repeat Stop to select it again');
-        const selectedReview = [p, current].some(
-          (actor) => actor?.harness === 'opencode' && actor.metadata.reviewLaunchId,
-        );
-        if (!selectedReview && seat?.harness !== 'opencode') return null;
-        const recover = prepareRefusedOpenCodeReviewRecoveryLocked(host, home, id, address!, verifySelection, (proof) =>
-          prepareRefusedOpenCodeSeatRetirement(home, id, address!, proof),
-        );
-        if (recover) refusedReview = true;
-        return recover;
+        const harness = current?.metadata.reviewLaunchId ? provedHarness : seat?.harness;
+        if (!harness || !Object.hasOwn(registry.drivers, harness)) return null;
+        const driver = registry.drivers[harness];
+        const recover = driver.prepareReviewRecoveryLocked?.(host, home, id, address!, verifySelection, (proof) => {
+          if (revoked && canonicalPath(proof.file) !== canonicalPath(p.metadata.sessionRecord as string))
+            throw new GateError('Review record changed before recovery');
+          return prepareRefusedSeatRetirement(home, id, address!, harness, proof);
+        });
+        if (revoked && !recover) throw new GateError('Revoked review recovery is unproved');
+        if (recover) refusedReview = harness;
+        return recover ?? null;
       },
       verifySelection,
+      registry,
     )
   ) {
     ok(
       refusedReview
-        ? `refused OpenCode review at ${address} recovered after confirmed holder exit; the task stays open`
+        ? `refused ${refusedReview} review at ${address} recovered after confirmed holder exit; the task stays open`
         : `reservation for ${address} recovered after verified launcher and session exit; the task stays open`,
     );
     return 0;
   }
   if (!p) fail(`task ${id} has no participant "${address}" — nobody to stop. ${route}`);
-  const provedHarness = provedRecordHarness(p, registry.drivers);
   if (!provedHarness || !Object.hasOwn(registry.drivers, provedHarness)) {
     const declared = typeof p.harness === 'string' && p.harness.trim() ? p.harness.trim() : null;
     fail(
@@ -141,8 +186,8 @@ export async function stop(
         `Nothing was stopped, and the session may still be running — check ${driver.phrases.sessions}`,
     );
   }
-  const boundOpenCodeReview = driver === opencodeDriver && p!.metadata.reviewLaunchId && p!.metadata.sessionId;
-  if (state !== 'alive' && address !== ORCHESTRATOR && driver.id !== 'codex' && !boundOpenCodeReview) {
+  const inactive = state !== 'alive' && address !== ORCHESTRATOR;
+  if (inactive && driver.stopBound === undefined) {
     ok(`participant ${address} has no live session — nothing to stop; the task stays open`);
     info(`the watch is a separate thing: ${host.busCommand(['dismiss', address!, `--task ${id}`])} stops the reports`);
     return 0;
@@ -153,21 +198,15 @@ export async function stop(
   const deferSelf =
     state === 'alive' &&
     address === ORCHESTRATOR &&
-    driver.id === 'codex' &&
+    driver.stopSelf !== undefined &&
     typeof session === 'string' &&
     session !== '' &&
     session === p!.metadata.sessionId;
   const r = await withTaskLock(home, id, () => {
-    verifySelection();
-    return driver === opencodeDriver && p!.sessionRef
-      ? stopOpenCodeSession(p!.sessionRef, {
-          home,
-          task: id,
-          address: address!,
-          sessionId: p!.metadata.sessionId,
-          verify: verifySelection,
-        })
-      : stopParticipant(recordParticipant, recordCoreRegistry(registry), deferSelf ? { deferSelf: true } : undefined);
+    return stopParticipant(recordParticipant, recordCoreRegistry(registry), {
+      deferSelf,
+      selection: { ...selection!, inactive },
+    });
   });
   if (r?.ok && r.deferred && !r.stopped) {
     info(

@@ -57,7 +57,9 @@ coverage/
 /lib/bb-reviewer.js
 /lib/bb-reviewer.d.ts
 /lib/codex-command-receipts.js
+/lib/codex-lifecycle.js
 /lib/codex-command-receipts.d.ts
+/lib/codex-lifecycle.d.ts
 /lib/handoff.js
 /lib/handoff.d.ts
 /lib/harness-registry.js

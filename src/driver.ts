@@ -1,6 +1,6 @@
 // The driver contract.
 // [reference/05-drivers.md#the-driver-contract](../docs/reference/05-drivers.md#the-driver-contract)
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { addressOf, GateError } from './protocol.js';
 import { APPROVER, REVIEWER, WORKER } from './registry.js';
@@ -549,6 +549,49 @@ export type Notification = {
   messages: NotificationMessage[];
 };
 
+export interface NativeRecord {
+  ref: string;
+  home?: string | null;
+  task?: string | null;
+  address?: string | null;
+  threadId?: string | null;
+  launchId?: string | null;
+  holderPid?: number | null;
+  appPid?: number | null;
+  rawToolReceipts?: boolean;
+  cwd?: string;
+  [key: string]: unknown;
+}
+export interface NativeStopProof extends NativeRecord {
+  receiptFile: string;
+  sha256: string;
+  alias?: { task: string; address: string | null };
+}
+export interface ReviewStop {
+  launchId?: unknown;
+  sessionId?: unknown;
+  refusedBeforeAdmission?: unknown;
+}
+export interface ReviewRecoveryProof {
+  file: string;
+  ref?: string;
+  launchId?: string;
+  sessionId: string | null;
+  launcherProcess?: { pid: number; birth: string } | null;
+}
+
+/** A task-selected Stop. Recheck ownership immediately before each native effect. */
+export interface StopSelection {
+  home: string;
+  task: string;
+  address: string;
+  launchId?: string | null;
+  sessionId?: unknown;
+  inactive?: boolean;
+  reviewLaunchId?: unknown;
+  verify(): void;
+}
+
 /** Stop outcome. Two flags, not one: `ok` says the operation did not refuse, `stopped` that a session
  * was actually stopped — nothing to stop is success. A deferred self-Stop is accepted but not confirmed. */
 export interface StopResult {
@@ -623,6 +666,24 @@ export interface Driver {
   /** What was said about the launch after success: unconfirmed check, unparsed id. */
   saidLiftoff?(result: unknown): void;
   inspect?(ref: string): SessionView | null;
+  nativeProof?: {
+    hasRecord(ref: string, env: NodeJS.ProcessEnv): boolean;
+    confirmed(proof: NativeStopProof, env: NodeJS.ProcessEnv): boolean;
+    withSessionLaunch<T>(ref: string, env: NodeJS.ProcessEnv, fn: () => T, options?: { waitMs?: number }): T;
+    sessionFile(ref: string, env: NodeJS.ProcessEnv): string;
+    records(): NativeRecord[];
+    deadHolderRecord(record: NativeRecord): boolean;
+  };
+  reservationSource?: 'session-list';
+  reservationRecordState?(record?: Record<string, unknown>): 'dead' | 'unknown' | undefined;
+  prepareReviewRecoveryLocked?(
+    host: PromptobusHost,
+    home: string,
+    task: string,
+    address: string,
+    verify: () => void,
+    prepare: (proof: ReviewRecoveryProof) => (() => void) | undefined,
+  ): (() => Promise<void>) | null;
   /** Side-effect-free fresh observation. Missing hooks use the strict generic fallback. */
   reservationState?(request: ReservationLookup): ReservationState;
   /** Retire only the current proven unstarted record; false or failure retains the reservation. */
@@ -695,8 +756,12 @@ export interface Driver {
   /** Stop the session. **It returns when the harness already has NO session**, or with an honest
    * `stopped: false` and a reason — cleanup follows the stop. The outcome may be a promise. */
   stop?(ref: string): StopResult | Promise<StopResult>;
+  /** Check selected ownership and recover outstanding effects even after an inactive observation. */
+  stopBound?(ref: string, selection: StopSelection): StopResult | Promise<StopResult>;
+  /** Read retained review evidence even when the session snapshot predates Stop. */
+  reviewStop?(participant: ParticipantV1): ReviewStop | undefined;
   /** Accept an owned self-Stop for later confirmation without waiting on its caller. */
-  stopSelf?(ref: string): StopResult | Promise<StopResult>;
+  stopSelf?(ref: string, selection?: StopSelection): StopResult | Promise<StopResult>;
   /** Availability adapter of this harness: what the ACCOUNT can do, asked before any session exists.
    * Its absence is a state, not an error — the registry answers `unknown` / `probe_failed`. */
   readonly availability?: AvailabilityAdapter;
@@ -766,39 +831,71 @@ export function createRegistry({
 export function provedSessionRecordHarness(
   participant: ParticipantV1 | null | undefined,
   drivers: Readonly<Record<string, unknown>>,
+  scope?: StopSelection | null,
 ): string | null {
-  const declared = typeof participant?.harness === 'string' ? participant.harness.trim() : '';
-  if (declared && declared !== 'unknown') return declared;
+  const forStop = scope !== undefined;
+  const name = typeof participant?.harness === 'string' ? participant.harness.trim() : '';
+  const declared = name && name !== 'unknown' ? name : null;
+  if (declared && !forStop) return declared;
   const file = participant?.metadata?.sessionRecord;
-  if (typeof file !== 'string' || !path.isAbsolute(file) || !existsSync(file)) return null;
-  let record: Record<string, unknown> | null = null;
+  if (!file) return declared;
+  if (typeof file !== 'string' || !path.isAbsolute(file)) return null;
+  let record: Record<string, unknown>;
   try {
-    const parsed = JSON.parse(readFileSync(file, 'utf8'));
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) record = parsed as Record<string, unknown>;
-  } catch {
-    return null;
+    record = JSON.parse(readFileSync(file, 'utf8'));
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? declared : null;
   }
-  if (!record) return null;
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return null;
   const ref = sessionRefOf(participant);
-  const addr = addressOf(participant);
-  const sid = typeof participant?.metadata?.sessionId === 'string' ? participant.metadata.sessionId : null;
-  if (typeof record.ref === 'string' && ref && record.ref !== ref) return null;
-  if (typeof record.address === 'string' && addr && record.address !== addr) return null;
-  const candidate = [
-    record.harness,
-    (record.nativeAdmission as Record<string, unknown> | undefined)?.harness,
-    (record.nativeStartEvidence as Record<string, unknown> | undefined)?.harness,
-  ].find((h): h is string => typeof h === 'string' && Object.hasOwn(drivers, h));
-  if (!candidate) return null;
-  const proofId =
-    (typeof record.sessionId === 'string' && record.sessionId) ||
-    (typeof record.threadId === 'string' && record.threadId) ||
-    (typeof (record.nativeAdmission as Record<string, unknown> | undefined)?.nativeId === 'string' &&
-      ((record.nativeAdmission as Record<string, unknown>).nativeId as string)) ||
-    (typeof (record.nativeStartEvidence as Record<string, unknown> | undefined)?.nativeId === 'string' &&
-      ((record.nativeStartEvidence as Record<string, unknown>).nativeId as string)) ||
-    null;
-  if (sid && proofId && proofId !== sid) return null;
+  const meta = participant!.metadata;
+  const addr = forStop && participant?.role === 'teamlead' && meta.childTask ? 'orchestrator' : addressOf(participant);
+  const evidence = [record.nativeAdmission, record.nativeStartEvidence, record.nativeAdmissionEvidence].filter(
+    (item): item is Record<string, unknown> => item != null,
+  );
+  if (evidence.some((item) => typeof item !== 'object' || Array.isArray(item))) return null;
+  const consistent = (values: unknown[]) => {
+    const present = values.filter((value) => value != null);
+    return present.every((value) => typeof value === 'string' && value.trim().length && value === present[0]);
+  };
+  const names = [declared, record.harness, ...evidence.map((item) => item.harness)];
+  const candidate = names.find((value) => value != null);
+  if (typeof candidate !== 'string' || !Object.hasOwn(drivers, candidate) || !consistent(names)) return null;
+  if (!consistent([ref, record.ref]) || !consistent([addr, record.address])) return null;
+  const ids = [record.sessionId, record.threadId, record.chatId, ...evidence.map((item) => item.nativeId)];
+  if (!consistent([meta.sessionId, scope?.sessionId, ...ids])) return null;
+  if (!consistent([meta.nativeLaunchId, scope?.launchId, record.launchId, ...evidence.map((item) => item.launchId)]))
+    return null;
+  if (
+    !consistent([
+      meta.reviewLaunchId,
+      scope?.reviewLaunchId,
+      record.reviewLaunchId,
+      record.refusedReviewLaunchId,
+      ...evidence.map((item) => item.reviewLaunchId),
+    ])
+  )
+    return null;
+  if (!declared && meta.nativeLaunchId && !record.launchId) return null;
+  if (!declared && forStop) {
+    // A direct Stop without a selection cannot verify its scope.
+    if (scope === null || !ref || record.ref !== ref || !addr || record.address !== addr) return null;
+    if (typeof record.task !== 'string' || !record.task.trim()) return null;
+    if (typeof record.home !== 'string' || !path.isAbsolute(record.home)) return null;
+    if (!meta.nativeLaunchId && !meta.sessionId) return null;
+    if (meta.sessionId && !ids.includes(meta.sessionId)) return null;
+  }
+  if (scope) {
+    if (scope.address !== addr || (record.task != null && record.task !== scope.task)) return null;
+    if (record.home != null) {
+      if (typeof record.home !== 'string' || !path.isAbsolute(record.home)) return null;
+      try {
+        if (realpathSync(record.home) !== realpathSync(scope.home)) return null;
+      } catch {
+        return null;
+      }
+    }
+  }
   return candidate;
 }
 
@@ -1045,9 +1142,11 @@ export function isManaged(participant: ParticipantV1 | null | undefined): boolea
 export async function stopParticipant(
   participant: ParticipantV1,
   registry: Registry,
-  options?: { deferSelf?: boolean },
+  options?: { deferSelf?: boolean; selection?: StopSelection },
 ): Promise<StopResult> {
-  const driver = driverFor(registry, harnessOf(participant, registry));
+  const origin = provedSessionRecordHarness(participant, registry.drivers, options?.selection ?? null);
+  const driver = driverFor(registry, origin);
+  if (origin !== driver.id) throw new GateError('Conflicting participant origin before Stop');
   requireCapability(driver, 'stop');
   const mode = modeOf(participant);
   if (mode !== 'managed') {
@@ -1060,11 +1159,15 @@ export async function stopParticipant(
         `driver «${driver.id}» did not launch this session and has no right to dispose of it`,
     );
   }
+  const ref = sessionRefOf(participant)!;
+  const selection = options?.selection;
+  selection?.verify();
   if (options?.deferSelf) {
     if (!driver.stopSelf) throw new GateError(`driver «${driver.id}» cannot defer a self-Stop`);
-    return driver.stopSelf(sessionRefOf(participant)!);
+    return selection ? driver.stopSelf(ref, selection) : driver.stopSelf(ref);
   }
-  return driver.stop!(sessionRefOf(participant)!);
+  if (selection && driver.stopBound !== undefined) return driver.stopBound(ref, selection);
+  return driver.stop!(ref);
 }
 
 /** Driver fields in the participant record: harness, mode and the capabilities snapshot. */

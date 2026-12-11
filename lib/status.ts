@@ -40,7 +40,7 @@ import {
 import { routingLine } from './models.js';
 import { historyCountWindow, tallies } from './model-routing/telemetry.js';
 import { branchLine, worktreeBranch } from './worktree.js';
-import { driverOrLift, liftDriver, provedRecordHarness, REGISTRY, snapshotOf, stallRouteOf } from './drivers.js';
+import { driverOf, provedRecordHarness, REGISTRY, snapshotOf, stallRouteOf } from './drivers.js';
 import { contextDeliveryStatus } from './native-participant-context.js';
 import { readRecordAt } from './driver-common.js';
 import { stallLine as lineOf, stallWord } from './stalls.js';
@@ -193,9 +193,9 @@ export const WARDEN_MARK = 'NO WARDEN';
 
 export function wardenLine(home: string, id: string, host: Pick<PromptobusHost, 'busCommand'> | null | undefined) {
   if (host == null) throw new Error('wardenLine: host is required');
-  let lifter = liftDriver();
+  let lifter: LibDriver | undefined;
   try {
-    lifter = driverOrLift(participantOf(readTask(home, id), ORCHESTRATOR));
+    lifter = driverOf(participantOf(readTask(home, id), ORCHESTRATOR));
   } catch {}
   const mark = liveWarden(home, id);
   const lift = host.busCommand(['warden', `--task ${id}`]);
@@ -213,7 +213,8 @@ export function wardenLine(home: string, id: string, host: Pick<PromptobusHost, 
     line:
       `warden: alive (pid ${mark.pid}${mark.cli ? `, CLI ${mark.cli}` : ''}, heartbeat ${mark.beat}, ` +
       // The driver names the version the channel was proven on: it knows this harness's numbers.
-      `period ${WARDEN_BEAT_SEC} s) · injection proven on ${lifter.id} ${lifter.options.provenVersion}`,
+      `period ${WARDEN_BEAT_SEC} s)` +
+      (lifter ? ` · injection proven on ${lifter.id} ${lifter.options.provenVersion}` : ''),
   };
 }
 

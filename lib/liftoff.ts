@@ -1,16 +1,16 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { GateError, liftWords, PromptobusError, SHIPPED_REGISTRY, WORKER } from '../dist/index.js';
 import { info, warn } from './util.js';
 import { run } from './exec.js';
 import { commonPollEnvironment, harnessBin } from './harness-home.js';
-import { participantOf, readTask, taskExists, withTaskLock } from './store.js';
-import { ownsLegacyLaunch, requireCurrentNativeLaunch } from './native-lifecycle.js';
+import { participantOf, readTask, sameStoreHome, taskExists, withTaskLock } from './store.js';
+import { requireCurrentNativeLaunch } from './native-lifecycle.js';
 import { bindBeforeLaunch, revokeFailedManagedLaunch } from './driver-common.js';
 
-import type { HostToolBin, RoleRegistry } from '../dist/index.js';
+import type { HostToolBin, NativeRecord, ParticipantV1, RoleRegistry } from '../dist/index.js';
 import type { LibLaunchPlan } from './driver-runtime.js';
-import type { LegacyLaunchBinding } from './native-lifecycle.js';
 
 export interface BgSession {
   id?: string;
@@ -63,10 +63,44 @@ interface LiftoffInput {
   requireFullSession?: boolean;
   requireLaunchMatch?: boolean;
   launch?: LibLaunchPlan;
-  expectedBinding?: LegacyLaunchBinding;
+  expectedBinding?: ClaudeLaunchBinding;
 }
 
-export { bindBeforeLaunch } from './driver-common.js';
+interface ClaudeLaunchBinding {
+  ref: string;
+  record: string;
+  launchId: string;
+  deferTaskBinding?: boolean;
+  previousParticipant?: ParticipantV1 | null;
+}
+
+export function ownsClaudeLaunch(home: string, task: string, address: string, expected: ClaudeLaunchBinding) {
+  const record = JSON.parse(readFileSync(expected.record, 'utf8')) as NativeRecord | null;
+  if (
+    !record ||
+    typeof record.home !== 'string' ||
+    !sameStoreHome(record.home, home) ||
+    record.task !== task ||
+    record.address !== address ||
+    record.ref !== expected.ref ||
+    record.launchId !== expected.launchId
+  )
+    return false;
+  if (!taskExists(home, task)) return expected.deferTaskBinding === true;
+  const meta = readTask(home, task),
+    participant = participantOf(meta, address);
+  if (expected.deferTaskBinding && Object.hasOwn(expected, 'previousParticipant')) {
+    return meta.status === 'active' && isDeepStrictEqual(participant, expected.previousParticipant);
+  }
+  return (
+    meta.status === 'active' &&
+    participant?.harness === 'claude' &&
+    participant.sessionRef === expected.ref &&
+    participant.metadata.sessionRecord === expected.record &&
+    !participant.metadata.nativeLaunchId &&
+    !participant.metadata.nativeStop
+  );
+}
 
 // Lift a bus participant and the registry of their sessions; both live here or spawn.js and
 // review.js would import each other. One lift per role — line-by-line copies had drifted.
@@ -116,7 +150,7 @@ export async function liftoffParticipant({
     }
     if (!taskExists(home, task)) return;
     return withTaskLock(home, task, () => {
-      if (ownsLegacyLaunch(home, task, address, expectedBinding)) undo();
+      if (ownsClaudeLaunch(home, task, address, expectedBinding)) undo();
     });
   };
   const refuse = (message: string): never => {
@@ -167,7 +201,7 @@ export async function liftoffParticipant({
     // A handshake binding stands; only the id the harness itself names can contradict it.
     let disagreement = null;
     const publish = () => {
-      if (expectedBinding && home && task && address && !ownsLegacyLaunch(home, task, address, expectedBinding)) {
+      if (expectedBinding && home && task && address && !ownsClaudeLaunch(home, task, address, expectedBinding)) {
         throw new GateError(
           `Claude launch ${name} changed its owned generation, ref or participant before native publication`,
         );

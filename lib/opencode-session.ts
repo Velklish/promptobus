@@ -182,13 +182,13 @@ export async function reapHolder(
   const edge = Date.now() + graceMs;
   signal('SIGTERM');
   const termEdge = edge - Math.min(stepMs, graceMs / 2);
-  while (state() === 'alive' && Date.now() < termEdge) {
+  while (state() !== 'dead' && Date.now() < termEdge) {
     await new Promise((r) => {
       setTimeout(r, Math.min(stepMs, Math.max(1, termEdge - Date.now())));
     });
   }
   if (state() !== 'dead') signal('SIGKILL');
-  while (state() === 'alive' && Date.now() < edge) {
+  while (state() !== 'dead' && Date.now() < edge) {
     await new Promise((r) => {
       setTimeout(r, Math.min(stepMs, Math.max(1, edge - Date.now())));
     });

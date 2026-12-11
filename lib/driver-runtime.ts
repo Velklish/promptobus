@@ -294,14 +294,34 @@ export interface LibDriver extends Omit<
     bind: typeof import('./drivers.js').bindManagedNativeStart;
   }): Promise<{ published: boolean; ready: boolean }>;
 }
+// A spread copy that replaces the public two-argument hook cannot inherit private lock authority.
+type SweepContext = { home: string; task: string; taskLocked?: true };
+export const scopedSweeps = new WeakMap<LibDriver, (participant: ParticipantV1, context: SweepContext) => unknown>();
+
+export function sweepRecordedParticipant(driver: LibDriver | null, participant: ParticipantV1, context: SweepContext) {
+  if (!driver) return;
+  const scoped = scopedSweeps.get(driver);
+  return scoped ? scoped(participant, context) : driver.sweepParticipant?.(participant, context.task);
+}
+
 export interface LibRegistry extends Omit<Registry, 'drivers'> {
   readonly drivers: Readonly<Record<string, LibDriver>>;
 }
 
-// Core invokes these four operations; its required data fields retain their public contracts.
+// Only the common operations cross into the core.
 export type CoreDriverPort = Pick<
   Driver,
-  'id' | 'capabilities' | 'options' | 'phrases' | 'inspect' | 'stop' | 'activate' | 'awaitsUser'
+  | 'id'
+  | 'capabilities'
+  | 'options'
+  | 'phrases'
+  | 'inspect'
+  | 'stop'
+  | 'stopBound'
+  | 'stopSelf'
+  | 'reviewStop'
+  | 'activate'
+  | 'awaitsUser'
 >;
 export interface CoreRegistryPort extends Omit<Registry, 'drivers'> {
   readonly drivers: Readonly<Record<string, CoreDriverPort>>;

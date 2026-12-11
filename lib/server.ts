@@ -22,8 +22,8 @@ import { addressList, admitsAddress, createMcpServer, registryOf } from '../dist
 import { buildDigest } from './digest.js';
 import { pipelineOf } from '../dist/pipeline.js';
 import { blockedParticipants, stallLine, stallTail, status } from './status.js';
-import { driverOrLift, forgetSessions } from './drivers.js';
-import { ensureWarden } from './warden.js';
+import { driverOf, forgetSessions } from './drivers.js';
+import { ensureWarden, handOverWake } from './warden.js';
 import { branchLine, worktreeBranch } from './worktree.js';
 import { PROMPTOBUS_SERVER, PROTOCOL_VERSIONS } from './contract.js';
 import { historyMessage } from './history.js';
@@ -90,7 +90,7 @@ function joinBus({
   if (!mayRegister || !session) return false;
   const participant = participantOf(readTask(home, task), address);
   if (!participant) return false;
-  const driver = driverOrLift(participant);
+  const driver = driverOf(participant);
   const identityVar = driver.options.identityVar;
   if (
     identityVar &&
@@ -98,10 +98,7 @@ function joinBus({
     driver.bindHandshake?.(home, task, address, env, session, 'join') === 'refused'
   )
     return false;
-  const handed =
-    driver.capabilities.activation === 'pull' && driver.registerWake === undefined
-      ? null
-      : driver.registerWake!(home, task, address, env, session, 'join');
+  const handed = handOverWake(driver, home, task, address, env, session, 'join');
   if (handed !== false) void ensureWarden(home, task, { host, env });
   return handed;
 }

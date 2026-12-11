@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { bindNativeRegistry, type NativeStopProof } from './native-lifecycle.js';
 import { createHash } from 'node:crypto';
 import {
   hasFeature,
@@ -42,6 +43,7 @@ import type {
   ParticipantV1,
   PromptobusHost,
   StalledParticipant,
+  StopSelection,
 } from '../dist/index.js';
 
 interface IdentityScope {
@@ -245,28 +247,32 @@ const previewRegistry = {
 export function provedRecordHarness(
   participant: ParticipantV1 | null | undefined,
   drivers: Readonly<Record<string, unknown>> = REGISTRY.drivers,
+  scope?: StopSelection,
 ): string | null {
-  const proved = provedSessionRecordHarness(participant, drivers);
+  const proved = provedSessionRecordHarness(participant, drivers, scope);
   if (proved) return proved;
-  const stop = participant?.metadata?.nativeStop as
-    | { alias?: unknown; ref?: unknown; threadId?: unknown; receiptFile?: unknown; sha256?: unknown }
-    | undefined;
+  const stop = participant?.metadata?.nativeStop as NativeStopProof | undefined;
+  const file = participant?.metadata.sessionRecord;
   if (
-    stop &&
-    !stop.alias &&
-    Object.hasOwn(drivers, CODEX) &&
-    typeof stop.receiptFile === 'string' &&
-    path.isAbsolute(stop.receiptFile) &&
-    existsSync(stop.receiptFile) &&
-    (!stop.ref || !sessionRefOf(participant) || stop.ref === sessionRefOf(participant)) &&
-    (!stop.threadId || !participant?.metadata?.sessionId || stop.threadId === participant.metadata.sessionId)
-  ) {
-    try {
-      const digest = createHash('sha256').update(readFileSync(stop.receiptFile)).digest('hex');
-      if (typeof stop.sha256 === 'string' && digest === stop.sha256) return CODEX;
-    } catch {
-      /* Ignore unreadable stop receipts when resolving historical provenance. */
-    }
+    !participant ||
+    !stop ||
+    stop.alias ||
+    (typeof file === 'string' && existsSync(file)) ||
+    !Object.hasOwn(drivers, CODEX) ||
+    stop.ref !== sessionRefOf(participant) ||
+    !stop.launchId ||
+    (participant.metadata.nativeLaunchId && stop.launchId !== participant.metadata.nativeLaunchId) ||
+    !stop.threadId ||
+    (participant.metadata.sessionId && stop.threadId !== participant.metadata.sessionId)
+  )
+    return null;
+  try {
+    const driver = drivers[CODEX] as LibDriver;
+    if (driver.id !== CODEX || !driver.nativeProof?.confirmed(stop, process.env)) return null;
+    const digest = createHash('sha256').update(readFileSync(stop.receiptFile)).digest('hex');
+    if (digest === stop.sha256) return CODEX;
+  } catch {
+    // Unreadable historical receipts give no driver authority.
   }
   return null;
 }
@@ -531,6 +537,7 @@ export function resolveSessionIdentity(env = process.env, scope: IdentityScope |
 
 // Bound at import: the core cannot import this file (the cycle is real), and whoever loads
 // the registry is exactly who can answer — 02-host.md § Session identity.
+bindNativeRegistry(REGISTRY);
 bindSessionIdentity(resolveSessionIdentity);
 
 export { CLAUDE_SKILLS_REL, CURSOR_SKILLS_REL, CODEX_SKILLS_REL };

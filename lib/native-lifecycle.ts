@@ -1,9 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstatSync, readFileSync, readdirSync } from 'node:fs';
-import path from 'node:path';
+import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
-import { readStopConfirmation } from './codex-command-receipts.js';
-import { codexStateHome, pidAlive, sessionFile, sessionKey, sessionsDir, withSessionLaunch } from './codex-session.js';
 import {
   addrDir,
   addressOf,
@@ -15,37 +12,29 @@ import {
   readTask,
   rootAddressOf,
   sameStoreHome,
-  taskExists,
   upsertParticipant,
   withTaskLock,
 } from './store.js';
 import { deliveredContextState, type Selection } from './native-participant-context.js';
 import { ownerOf, reservesLaunchId, sessionIdOf } from '../dist/index.js';
 
-import type { CapabilitiesSnapshot, ParticipantV1, TaskV1 } from '../dist/index.js';
+import type { CapabilitiesSnapshot, ParticipantV1, TaskV1, NativeRecord, NativeStopProof } from '../dist/index.js';
 import { libOpenParticipant } from './driver-runtime.js';
-import type { LibRegistry } from './driver-runtime.js';
+import type { LibDriver, LibRegistry } from './driver-runtime.js';
+
+let nativeRegistry: LibRegistry | undefined;
+const proofOwners = new Map<string, LibDriver>();
+export function bindNativeRegistry(registry: LibRegistry) {
+  if (nativeRegistry && registry !== nativeRegistry) throw new GateError('Native registry already bound');
+  if (nativeRegistry) return;
+  nativeRegistry = registry;
+  for (const [id, driver] of Object.entries(registry.drivers)) if (driver.nativeProof) proofOwners.set(id, driver);
+}
 
 type NativeLaunchView = Pick<ParticipantV1, 'harness' | 'sessionRef' | 'metadata'> & Partial<Pick<ParticipantV1, 'id'>>;
-interface NativeRecord {
-  ref: string;
-  home?: string | null;
-  task?: string | null;
-  address?: string | null;
-  threadId?: string | null;
-  launchId?: string | null;
-  holderPid?: number | null;
-  appPid?: number | null;
-  rawToolReceipts?: boolean;
-  cwd?: string;
-  [key: string]: unknown;
-}
-interface NativeStopProof extends NativeRecord {
-  receiptFile: string;
-  sha256: string;
-  alias?: { task: string; address: string | null };
-}
+export type { NativeRecord, NativeStopProof } from '../dist/index.js';
 interface NativeIdleOptions {
+  registry?: LibRegistry;
   taskLocked?: boolean;
   sessionDead?: ((participant: ParticipantV1) => boolean) | null;
 }
@@ -56,7 +45,7 @@ const native = <
 >(
   p: T | null | undefined,
 ): p is NonNullable<T> & { readonly [NATIVE_BRAND]: true } =>
-  p?.harness === 'codex' ||
+  (typeof p?.harness === 'string' && proofOwners.has(p.harness)) ||
   p?.capabilities?.launchReservation === true ||
   (typeof p?.metadata?.nativeLaunchId === 'string' && Boolean(p.metadata.nativeLaunchId));
 const refuse: (address: unknown) => never = (address) => {
@@ -69,46 +58,11 @@ const refuse: (address: unknown) => never = (address) => {
 };
 const hash = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
 const binding = (p: ParticipantV1 | null | undefined) => [
+  p?.harness,
   p?.sessionRef,
   p?.metadata?.nativeLaunchId,
   p?.metadata?.sessionId,
 ];
-
-export interface LegacyLaunchBinding {
-  ref: string;
-  record: string;
-  launchId: string;
-  deferTaskBinding?: boolean;
-  previousParticipant?: ParticipantV1 | null;
-}
-
-export function ownsLegacyLaunch(home: string, task: string, address: string, expected: LegacyLaunchBinding) {
-  const record = JSON.parse(readFileSync(expected.record, 'utf8')) as NativeRecord | null;
-  if (
-    !record ||
-    typeof record.home !== 'string' ||
-    !sameStoreHome(record.home, home) ||
-    record.task !== task ||
-    record.address !== address ||
-    record.ref !== expected.ref ||
-    record.launchId !== expected.launchId
-  )
-    return false;
-  if (!taskExists(home, task)) return expected.deferTaskBinding === true;
-  const meta = readTask(home, task),
-    participant = participantOf(meta, address);
-  if (expected.deferTaskBinding && Object.hasOwn(expected, 'previousParticipant')) {
-    return meta.status === 'active' && isDeepStrictEqual(participant, expected.previousParticipant);
-  }
-  return (
-    meta.status === 'active' &&
-    participant?.harness === 'claude' &&
-    participant.sessionRef === expected.ref &&
-    participant.metadata.sessionRecord === expected.record &&
-    !participant.metadata.nativeLaunchId &&
-    !participant.metadata.nativeStop
-  );
-}
 
 export function requireCurrentNativeLaunch(
   current: NativeLaunchView | null | undefined,
@@ -119,6 +73,7 @@ export function requireCurrentNativeLaunch(
   if (
     !native(current) ||
     !native(expected) ||
+    current.harness !== expected.harness ||
     current.sessionRef !== expected.sessionRef ||
     typeof expected.metadata?.nativeLaunchId !== 'string' ||
     !expected.metadata.nativeLaunchId ||
@@ -128,15 +83,13 @@ export function requireCurrentNativeLaunch(
   )
     refuse(current?.id ?? expected?.id);
 }
-function hasRecord(ref: string, env = process.env) {
-  try {
-    lstatSync(sessionFile(ref, env));
-    return true;
-  } catch (caught) {
-    const error = caught as NodeJS.ErrnoException;
-    if (error.code === 'ENOENT') return false;
-    throw error;
-  }
+function proofAdapter(p: ParticipantV1, registry = nativeRegistry) {
+  if (!registry || !Object.hasOwn(registry.drivers, p.harness)) refuse(p.id);
+  const driver = registry.drivers[p.harness];
+  if (driver.id !== p.harness) refuse(p.id);
+  const adapter = driver.nativeProof;
+  if (proofOwners.has(p.harness) && !adapter) refuse(p.id);
+  return adapter;
 }
 
 function terminalProof(
@@ -147,47 +100,30 @@ function terminalProof(
   proof: NativeStopProof | null | undefined,
   env: NodeJS.ProcessEnv,
   subject = participant.id,
+  adapter: LibDriver['nativeProof'],
 ) {
+  const { nativeLaunchId, nativePendingLaunchId, nativeUnlaunched, sessionId } = participant.metadata;
+  if (nativePendingLaunchId || typeof nativeLaunchId !== 'string' || !nativeLaunchId) refuse(subject);
   const ref = participant.sessionRef;
-  if (participant.metadata.nativePendingLaunchId) refuse(subject);
-  if (
-    typeof participant.metadata.nativeLaunchId === 'string' &&
-    participant.metadata.nativeLaunchId &&
-    participant.metadata.nativeUnlaunched === participant.metadata.nativeLaunchId
-  ) {
-    if (participant.harness === 'codex' && (!ref || hasRecord(ref, env))) refuse(subject);
+  if (nativeUnlaunched === nativeLaunchId) {
+    if (adapter && (!ref || adapter.hasRecord(ref, env))) refuse(subject);
     return;
   }
-  if (participant.harness !== 'codex') {
-    if (
-      proof &&
-      typeof participant.metadata.nativeLaunchId === 'string' &&
-      proof.launchId === participant.metadata.nativeLaunchId
-    )
-      return;
-    refuse(subject);
-  }
-  if (!ref || hasRecord(ref, env)) refuse(subject);
   if (
     !proof ||
+    !ref ||
+    proof.launchId !== nativeLaunchId ||
     proof.ref !== ref ||
     !sameStoreHome(proof.home, home) ||
     proof.task !== task ||
     proof.address !== address ||
-    proof.threadId !== participant.metadata.sessionId ||
-    proof.launchId !== participant.metadata.nativeLaunchId ||
-    typeof proof.launchId !== 'string' ||
-    !proof.launchId
+    proof.threadId !== sessionId
   )
     refuse(subject);
-  const expected = path.join(codexStateHome(env), 'receipts', sessionKey(ref), sessionKey(proof.launchId) + '.jsonl');
   try {
     if (
-      proof.receiptFile !== expected ||
-      hash(expected) !== proof.sha256 ||
-      !readStopConfirmation(expected, proof).ok ||
-      pidAlive(proof.holderPid) ||
-      pidAlive(proof.appPid)
+      (adapter && (adapter.hasRecord(ref, env) || adapter.confirmed(proof, env) !== true)) ||
+      hash(proof.receiptFile) !== proof.sha256
     )
       refuse(subject);
   } catch {
@@ -210,10 +146,10 @@ function linkedTeamlead(
     child.parent !== parent.id ||
     leads.length !== 1 ||
     !native(lead) ||
-    lead.harness !== 'codex' ||
+    !proofAdapter(lead) ||
     lead.mode !== 'managed' ||
     !native(owner) ||
-    owner.harness !== 'codex' ||
+    owner.harness !== lead.harness ||
     owner.mode !== 'attached' ||
     child.owner !== owner.id ||
     (owner.metadata.owner !== record.threadId && !(allowClosedClaim && child.status === 'done')) ||
@@ -233,10 +169,10 @@ function linkedTeamlead(
 export function withNativeStopLocks<T>(
   record: NativeRecord,
   fn: () => T,
-  { deadlineAt }: { deadlineAt?: number } = {},
+  { deadlineAt, adapter }: { deadlineAt?: number; adapter: NonNullable<LibDriver['nativeProof']> },
 ): T {
   const options = () => (deadlineAt === undefined ? {} : { waitMs: Math.max(0, deadlineAt - Date.now()) });
-  const session = () => withSessionLaunch(record.ref, process.env, fn, options());
+  const session = () => adapter.withSessionLaunch(record.ref, process.env, fn, options());
   if (!record.home || !record.task) return session();
   const parent = record.address === ORCHESTRATOR ? readTask(record.home!, record.task!).parent : undefined;
   const task = () =>
@@ -279,18 +215,21 @@ export function requireNativeTerminal(
     taskLocked = false,
     onVerified,
     lockWaitMs,
-  }: { taskLocked?: boolean; onVerified?: () => void; lockWaitMs?: number } = {},
+    registry,
+  }: { registry?: LibRegistry; taskLocked?: boolean; onVerified?: () => void; lockWaitMs?: number } = {},
 ) {
   const proof = participant.metadata.nativeStop as NativeStopProof | null | undefined;
   const subject =
     participant.role === 'teamlead'
       ? addressOf(participant) + ' (child task ' + participant.metadata.childTask + ')'
       : participant.id;
+  const adapter = proofAdapter(participant, registry);
   if (!proof?.alias) {
-    terminalProof(home, meta.id, addressOf(participant), participant, proof, env, subject);
+    terminalProof(home, meta.id, addressOf(participant), participant, proof, env, subject, adapter);
     return onVerified?.();
   }
   if (
+    !adapter ||
     participant.role !== 'teamlead' ||
     meta.parent !== undefined ||
     proof.alias.task !== meta.id ||
@@ -305,7 +244,7 @@ export function requireNativeTerminal(
       home!,
       proof.task!,
       () =>
-        withSessionLaunch(
+        adapter.withSessionLaunch(
           participant.sessionRef!,
           env,
           () => {
@@ -323,7 +262,7 @@ export function requireNativeTerminal(
               !isDeepStrictEqual(owner.metadata.nativeStop, original)
             )
               refuse(subject);
-            terminalProof(home, proof.task!, ORCHESTRATOR, current!, original, env, subject);
+            terminalProof(home, proof.task!, ORCHESTRATOR, current!, original, env, subject, adapter);
             onVerified?.();
           },
           { waitMs: lockWaitMs },
@@ -387,17 +326,19 @@ export function withVerifiedManagedNativeStop(
   env: NodeJS.ProcessEnv,
   onVerified: (participant: ParticipantV1) => boolean,
 ) {
-  const nativeRecord = canonicalPath(sessionFile(proof.ref, env));
   return withTaskLock(
     home,
     proof.task,
     () => {
       const task = readTask(home, proof.task),
         participant = participantOf(task, proof.address);
-      const terminal = participant?.metadata.nativeStop as NativeStopProof | null | undefined;
+      if (!participant) return false;
+      const adapter = proofAdapter(participant);
+      if (!adapter) return false;
+      const nativeRecord = canonicalPath(adapter.sessionFile(proof.ref, env));
+      const terminal = participant.metadata.nativeStop as NativeStopProof | null | undefined;
       if (
         task.status !== 'active' ||
-        participant?.harness !== 'codex' ||
         participant.sessionRef !== proof.ref ||
         participant.metadata.sessionRecord !== proof.record ||
         participant.metadata.nativeLaunchId !== proof.launchId ||
@@ -422,62 +363,59 @@ export function withVerifiedManagedNativeStop(
       const verify = () =>
         requireNativeTerminal(home, task, participant, env, { taskLocked: true, onVerified: verified, lockWaitMs: 0 });
       if (terminal.alias) verify();
-      else withSessionLaunch(proof.ref, env, verify, { waitMs: 0 });
+      else adapter.withSessionLaunch(proof.ref, env, verify, { waitMs: 0 });
       return retired;
     },
     { waitMs: 0 },
   );
 }
 
-function deadHolderRecord(record: NativeRecord | null | undefined) {
-  return !pidAlive(record?.holderPid) && !pidAlive(record?.appPid);
-}
-
 export function requireNativeIdle(
   home: string,
   meta: TaskV1,
   address: string | null = null,
-  { taskLocked = false, sessionDead = null }: NativeIdleOptions = {},
+  { taskLocked = false, sessionDead = null, registry = nativeRegistry }: NativeIdleOptions = {},
 ) {
   const dead = (participant: ParticipantV1) => typeof sessionDead === 'function' && sessionDead(participant) === true;
   for (const p of meta.participants) {
     if (address && addressOf(p) !== address) continue;
     if (!native(p)) continue;
+    const adapter = proofAdapter(p, registry);
     if (p.metadata.nativePendingLaunchId) refuse(p.id);
     if (abandonmentAllowsClose(p, dead(p))) continue;
     if (p.mode === 'managed') {
       if (!p.sessionRef) refuse(p.id);
-      if ((p.metadata.nativeStop as NativeStopProof | undefined)?.alias)
-        requireNativeTerminal(home, meta, p, process.env, { taskLocked });
-      else withSessionLaunch(p.sessionRef, process.env, () => requireNativeTerminal(home, meta, p));
-    } else if (p.sessionRef && hasRecord(p.sessionRef)) refuse(p.id);
+      const verify = () => requireNativeTerminal(home, meta, p, process.env, { taskLocked, registry });
+      if (!adapter || (p.metadata.nativeStop as NativeStopProof | undefined)?.alias) verify();
+      else adapter.withSessionLaunch(p.sessionRef, process.env, verify);
+    } else if (p.sessionRef && adapter?.hasRecord(p.sessionRef, process.env)) refuse(p.id);
   }
-  let names;
-  try {
-    names = readdirSync(sessionsDir());
-  } catch (caught) {
-    const error = caught as NodeJS.ErrnoException;
-    if (error.code === 'ENOENT') return;
-    throw error;
-  }
-  for (const name of names.filter((name) => name.endsWith('.json'))) {
-    let record: NativeRecord;
-    try {
-      record = JSON.parse(readFileSync(path.join(sessionsDir(), name), 'utf8'));
-    } catch {
-      throw new GateError('native registry is unreadable; task close cannot prove owned work idle');
-    }
-    if (
-      sameStoreHome(record.home, home) &&
-      record.task === meta.id &&
-      (!address || !record.address || record.address === address)
-    ) {
-      const covered =
-        typeof record.address === 'string' &&
-        meta.participants.some(
-          (p) => addressOf(p) === record.address && abandonmentAllowsClose(p, dead(p)) && deadHolderRecord(record),
-        );
-      if (!covered) refuse(record.address ?? record.ref);
+  if (!registry) refuse(meta.id);
+  // An inspection override cannot hide an owned record behind a legacy participant.
+  const owners = new Set([...proofOwners.values(), ...Object.values(registry.drivers)]);
+  for (const driver of owners) {
+    const adapter = driver.nativeProof;
+    if (!adapter) continue;
+    for (const record of adapter.records()) {
+      if (
+        sameStoreHome(record.home, home) &&
+        record.task === meta.id &&
+        (!address || !record.address || record.address === address)
+      ) {
+        const covered =
+          typeof record.address === 'string' &&
+          meta.participants.some(
+            (p) =>
+              p.harness === driver.id &&
+              p.sessionRef === record.ref &&
+              addressOf(p) === record.address &&
+              p.metadata.sessionId === record.threadId &&
+              (!record.launchId || p.metadata.nativeLaunchId === record.launchId) &&
+              abandonmentAllowsClose(p, dead(p)) &&
+              adapter.deadHolderRecord(record),
+          );
+        if (!covered) refuse(record.address ?? record.ref);
+      }
     }
   }
 }
@@ -553,7 +491,7 @@ export function reserveNativeParticipant(
       return libOpenParticipant(home, task, participant, registry, { assignment: true });
     }
     if (JSON.stringify(binding(current)) !== JSON.stringify(binding(expected))) refuse(participant.id);
-    if (native(current)) requireNativeTerminal(home, meta, current);
+    if (native(current)) requireNativeTerminal(home, meta, current, process.env, { registry });
     const launchId = reserves ? randomUUID() : null;
     const contextDelivery =
       launchId &&
@@ -588,6 +526,7 @@ export function persistNativeParticipant(
     if (
       meta.status !== 'active' ||
       !current ||
+      current.harness !== reserved.harness ||
       current.sessionRef !== reserved.sessionRef ||
       current.metadata.nativeLaunchId !== reserved.metadata.nativeLaunchId ||
       current.metadata.nativeStop ||
@@ -634,6 +573,7 @@ export function persistReviewerSession(
       current.metadata.reviewLaunchId !== reserved.metadata.reviewLaunchId ||
       current.metadata.revokedReviewLaunchId === reserved.metadata.reviewLaunchId ||
       current.harness !== reserved.harness ||
+      current.harness !== reserved.harness ||
       current.sessionRef !== reserved.sessionRef ||
       (sessionId && current.metadata.sessionId && current.metadata.sessionId !== sessionId) ||
       (dead && current.metadata.assignmentAfterId !== reserved.metadata.assignmentAfterId)
@@ -667,7 +607,7 @@ export function persistReviewerSession(
   });
 }
 
-export function releaseNativeReservation(home: string, task: string, reserved: ParticipantV1) {
+export function releaseNativeReservation(home: string, task: string, reserved: ParticipantV1, registry?: LibRegistry) {
   if (!native(reserved)) return;
   return withTaskLock(home, task, () => {
     const meta = readTask(home, task),
@@ -675,6 +615,7 @@ export function releaseNativeReservation(home: string, task: string, reserved: P
     if (
       meta.status !== 'active' ||
       !native(current) ||
+      current.harness !== reserved.harness ||
       current.sessionRef !== reserved.sessionRef ||
       current.metadata.nativeLaunchId !== reserved.metadata.nativeLaunchId ||
       current.metadata.sessionId !== reserved.metadata.sessionId ||
@@ -686,9 +627,10 @@ export function releaseNativeReservation(home: string, task: string, reserved: P
         ...current,
         metadata: { ...current.metadata, nativeUnlaunched: reserved.metadata.nativeLaunchId },
       });
-    if (current.harness !== 'codex') return markUnlaunched();
-    return withSessionLaunch(current.sessionRef!, process.env, () => {
-      if (hasRecord(current.sessionRef!)) return;
+    const adapter = proofAdapter(current, registry);
+    if (!adapter) return markUnlaunched();
+    return adapter.withSessionLaunch(current.sessionRef!, process.env, () => {
+      if (adapter.hasRecord(current.sessionRef!, process.env)) return;
       return markUnlaunched();
     });
   });
@@ -707,6 +649,7 @@ export function restoreReplacedParticipant(
     if (
       meta.status !== 'active' ||
       !current ||
+      current.harness !== reserved.harness ||
       current.harness !== reserved.harness ||
       current.sessionRef !== reserved.sessionRef ||
       current.metadata.nativeLaunchId !== reserved.metadata.nativeLaunchId ||

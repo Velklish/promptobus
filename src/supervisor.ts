@@ -235,7 +235,8 @@ export function liveParticipant(
   if (!view || view.state === 'unknown') return 'unknown';
   // The question is one: will we reach them. A record that outlived its process is unreachable
   // exactly like an absent one; `status` tells them apart, because a person needs the reason.
-  return view.state === 'alive' ? 'alive' : 'dead';
+  if (view.state === 'alive') return 'alive';
+  return ['gone', 'stale', 'dead'].includes(view.state) ? 'dead' : 'unknown';
 }
 
 /** Whether this is a stall for real: a SILENT end of turn, and `permission` has a check
@@ -572,29 +573,25 @@ function brokenPreview(note: BrokenNote, now: number): NotificationMessage {
   };
 }
 
-function stoppedRuntimeRecord(p: ParticipantV1 | null | undefined): boolean {
+function stoppedRuntimeRecord(p: ParticipantV1, review?: import('./driver.js').ReviewStop): boolean {
   const m = p?.metadata as Record<string, unknown> | undefined;
   if (!m) return false;
   if (typeof m.nativeLaunchId === 'string' && m.nativeUnlaunched === m.nativeLaunchId) return true;
+  if (
+    review &&
+    typeof m.reviewLaunchId === 'string' &&
+    review.launchId === m.reviewLaunchId &&
+    (review.refusedBeforeAdmission === true
+      ? m.revokedReviewLaunchId === m.reviewLaunchId && !m.sessionId && !m.sessionRecord
+      : typeof review.sessionId === 'string' && review.sessionId === m.sessionId)
+  )
+    return true;
   const stop = m.nativeStop as { alias?: unknown; launchId?: unknown; threadId?: unknown } | undefined;
   if (
     stop &&
     !stop.alias &&
-    (!m.nativeLaunchId || !stop.launchId || stop.launchId === m.nativeLaunchId) &&
-    (!m.sessionId || !stop.threadId || stop.threadId === m.sessionId)
-  ) {
-    return true;
-  }
-  const oc = m.openCodeReviewStop as
-    | { launchId?: unknown; sessionId?: unknown; refusedBeforeAdmission?: unknown }
-    | undefined;
-  if (
-    oc &&
-    typeof m.reviewLaunchId === 'string' &&
-    oc.launchId === m.reviewLaunchId &&
-    (oc.refusedBeforeAdmission === true
-      ? m.revokedReviewLaunchId === m.reviewLaunchId && !m.sessionId && !m.sessionRecord
-      : typeof oc.sessionId === 'string' && oc.sessionId === m.sessionId)
+    (!m.nativeLaunchId || stop.launchId === m.nativeLaunchId) &&
+    (!m.sessionId || stop.threadId === m.sessionId)
   ) {
     return true;
   }
@@ -766,9 +763,10 @@ export async function supervisorRound(
 
     // The driver is taken from the registry by harness, and one participant's failure may not take
     // the watch over the others: an unknown harness stays a line in the journal, and the round goes on.
-    let driver;
+    let driver, stopped;
     try {
       driver = driverFor(registry, harnessOf(p, registry));
+      stopped = stoppedRuntimeRecord(p, driver.reviewStop?.(p));
     } catch (e) {
       if (h.channel !== 'no-driver' || h.knockError !== (e as Error).message) {
         events.push(`nothing to wake with ${addr}: ${(e as Error).message}`);
@@ -803,13 +801,9 @@ export async function supervisorRound(
     const since = Date.parse((addr === ORCHESTRATOR ? h.actionableSince : h.since) ?? '');
     const waited = Number.isFinite(since) ? now - since : 0;
     // Do not fall back to generic idle checks when runtime liveness is stopped or unknown.
-    const hasManagedRuntime = Boolean(sessionRefOf(p)) || stoppedRuntimeRecord(p);
+    const hasManagedRuntime = Boolean(sessionRefOf(p)) || stopped;
     const runtimeState =
-      sessions !== undefined && hasManagedRuntime
-        ? stoppedRuntimeRecord(p)
-          ? 'dead'
-          : liveParticipant(p, sessions)
-        : null;
+      sessions !== undefined && hasManagedRuntime ? (stopped ? 'dead' : liveParticipant(p, sessions)) : null;
     // The bound session holds the turn until its own end-of-turn hook runs or resets are clear.
     const busy =
       stale &&

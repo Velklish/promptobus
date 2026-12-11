@@ -169,6 +169,13 @@ or `chatId` is null. The pointer must name a readable driver record for the same
 task and address; the recorded pointer stays alongside the harness id after lift. See
 [04-protocol § Addresses](04-protocol.md#addresses) and [ADR-019](../adr/adr-019-session-address-per-task-lands.md).
 
+When Stop infers a driver from a session record, the name alone grants no authority.
+The record must match the participant ref and address, the selected task and canonical
+home, and the recorded session or launch ID. If both IDs are known, both must match.
+Before a session ID exists, the participant and record must share a launch ID.
+The CLI checks this scope before recovery or inspection and again before Stop.
+A direct caller relying on this proof must supply a Stop selection.
+
 ## Approver: lift after a reviewer result
 
 The task orchestrator lifts `approver:<slug>` with `promptobus review <path> --task <id> --approver`
@@ -1944,6 +1951,8 @@ releasing its reservation, Stop verifies the reservation belongs to the retained
 it after the receipt. An unconfirmed exit, changed owner binding or foreign reservation is not a Stop.
 Ordinary task-scoped OpenCode Stop checks the selected launch and caller again inside the observation
 writer boundary and before each native delete or signal, including escalation after the grace wait.
+If the holder identity becomes unreadable after a signal, cleanup keeps checking for confirmed exit
+within the existing deadline. Escalation still requires a fresh match with the live holder.
 It does not wait on a busy task lock while holding the observation writer lock; retry Stop instead.
 Unstarted reservation retirement rechecks Stop authority inside the lock that permits deletion.
 OpenCode 2.0.20 is the historical baseline for launches without a variant.

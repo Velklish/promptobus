@@ -1684,7 +1684,7 @@ for (const [rel, file] of adapterFiles) {
     )
       continue;
     if (
-      rel === sourceRel('lib/native-lifecycle.js') &&
+      rel === sourceRel('lib/codex-lifecycle.js') &&
       statement ===
         "import { codexStateHome, pidAlive, sessionFile, sessionKey, sessionsDir, withSessionLaunch } from './codex-session.js'"
     )

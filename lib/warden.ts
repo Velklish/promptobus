@@ -32,7 +32,7 @@ import {
 } from '../dist/index.js';
 import { readWardenMark } from '../dist/sidecar.js';
 import {
-  driverOrLift,
+  driverOf,
   forgetSessions,
   knockRegistry,
   participantsWithProvedHarness,
@@ -42,8 +42,7 @@ import {
 } from './drivers.js';
 import { stallLine } from './status.js';
 
-import { coreRegistry } from './driver-runtime.js';
-import type { LibRegistry } from './driver-runtime.js';
+import type { LibDriver, LibRegistry } from './driver-runtime.js';
 import type { FSWatcher } from 'node:fs';
 import type { PromptobusHost, SessionSnapshot, StalledParticipant, WardenMark } from '../dist/index.js';
 
@@ -154,7 +153,7 @@ export async function reportStalls(
     mailboxes,
   });
   const reported = await reportResets(home, task, fresh, {
-    registry: coreRegistry(knockRegistry(knock)),
+    registry: recordCoreRegistry(knockRegistry(knock)),
     now,
     mailboxes,
   });
@@ -284,14 +283,24 @@ export function ensureWarden(
   }
 }
 
+export function handOverWake(driver: LibDriver, ...args: Parameters<NonNullable<LibDriver['registerWake']>>) {
+  if (driver.capabilities.activation === 'pull' && driver.registerWake === undefined) return null;
+  if (typeof driver.registerWake !== 'function') throw new Error(`driver ${driver.id} requires registerWake`);
+  return driver.registerWake(...args);
+}
+
 // This session's contact point to EVERY active task it owns as `orchestrator`: the socket follows
 // the session, not the binding — 03-cli § Guard and warden.
 export function handOverContactPoints(home: string, { env = process.env, session = sessionIdentity() } = {}) {
   const taken = [];
   try {
     for (const meta of orchestratedTasks(home, session)) {
-      const driver = driverOrLift(participantOf(readTask(home, meta.id), ORCHESTRATOR));
-      if (driver.registerWake!(home, meta.id, ORCHESTRATOR, env, session)) taken.push(meta.id);
+      try {
+        const driver = driverOf(participantOf(readTask(home, meta.id), ORCHESTRATOR));
+        if (handOverWake(driver, home, meta.id, ORCHESTRATOR, env, session)) taken.push(meta.id);
+      } catch {
+        // A broken contact must not suppress the other tasks.
+      }
     }
   } catch {
     // A safety net may not drop a command or a turn.
@@ -387,7 +396,7 @@ export async function runTaskWarden({
           // Stalls into the journal BEFORE the verdict: after it, the task's last stall
           // would not make the round on which `beatRound` decides to exit.
           const fresh = await stallRound(home, task, { sessions, mailboxes });
-          const reported = await reportResets(home, task, fresh, { registry: coreRegistry(registry), mailboxes });
+          const reported = await reportResets(home, task, fresh, { registry: recordCoreRegistry(registry), mailboxes });
           for (const line of [...(await host.formatStalls(task, fresh)), ...reported]) {
             logWarden(home, task, line);
           }

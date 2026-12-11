@@ -4,6 +4,8 @@ import path from 'node:path';
 import process from 'node:process';
 import { GateError, pidAlive } from '../dist/index.js';
 import { writeJsonAtomic } from '../dist/fs/atomic.js';
+import type { LibDriver } from './driver-runtime.js';
+import { recordOf } from './service-state.js';
 import { harnessStateHome } from './harness-home.js';
 import { provenanceFromRecord, provenanceLine } from './provenance.js';
 
@@ -128,7 +130,7 @@ export function createHarnessRegistry<T extends HarnessSessionRecord = HarnessSe
             (key) =>
               row[key] !== undefined && row[key] !== null && (!Number.isSafeInteger(row[key]) || Number(row[key]) <= 0),
           ) ||
-          ['codexHome', 'recordPath', 'threadId', 'sessionId', 'sessionName', 'state', 'launchId'].some(
+          ['codexHome', 'recordPath', 'threadId', 'chatId', 'sessionId', 'sessionName', 'state', 'launchId'].some(
             (key) => row[key] !== undefined && row[key] !== null && typeof row[key] !== 'string',
           )
         )
@@ -159,4 +161,59 @@ export function createHarnessRegistry<T extends HarnessSessionRecord = HarnessSe
     scanSessions,
     pidAlive,
   };
+}
+
+export function observeRegistryRef(
+  driver: LibDriver,
+  harness: string,
+  ref: string,
+  env: NodeJS.ProcessEnv,
+  primary: string | null,
+) {
+  let nativeId: string | null = null,
+    launchId: string | null = null,
+    settled = false;
+  const scan = createHarnessRegistry({ harness }).scanSessions(env);
+  if (!scan.complete) return { state: 'unknown', nativeId };
+  let record = scan.records.find((r) => r.ref === ref);
+  const pointer = primary ?? (typeof record?.recordPath === 'string' ? record.recordPath : null);
+  if (pointer) {
+    try {
+      const raw: unknown = JSON.parse(readFileSync(pointer, 'utf8'));
+      if (!recordOf(raw) || raw.ref !== ref) return { state: 'unknown', nativeId };
+      if (record?.launchId && record.launchId !== raw.launchId) return { state: 'unknown', nativeId };
+      record = raw as typeof record;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return { state: 'unknown', nativeId };
+    }
+  }
+  if (record) {
+    launchId = typeof record.launchId === 'string' ? record.launchId : null;
+    const ids = [record.threadId, record.chatId, record.sessionId];
+    for (const witness of [record.nativeAdmission, record.nativeStartEvidence, record.nativeAdmissionEvidence]) {
+      if (witness == null) continue;
+      if (!recordOf(witness) || (witness.launchId != null && witness.launchId !== launchId))
+        return { state: 'unknown', nativeId, launchId };
+      ids.push(witness.nativeId);
+    }
+    const id = ids.find((value) => value != null) ?? record.sessionName;
+    if ((id != null && typeof id !== 'string') || ids.some((value) => value != null && value !== id))
+      return { state: 'unknown', nativeId, launchId };
+    nativeId = typeof id === 'string' && id ? id : null;
+    if (driver.reservationRecordState?.(record) === 'unknown') return { state: 'unknown', nativeId, launchId };
+    for (const field of ['holderPid', 'appPid', 'panePid']) {
+      const pid = record[field];
+      if (pid !== undefined && pid !== null && (!Number.isSafeInteger(pid) || Number(pid) <= 0))
+        return { state: 'unknown', nativeId, launchId };
+      if (pidAlive(pid as number)) return { state: 'alive', nativeId, launchId };
+    }
+    if (record.nativeCreationPending) return { state: 'unknown', nativeId, launchId };
+    settled =
+      Number.isSafeInteger(record.holderPid) &&
+      Number(record.holderPid) > 0 &&
+      Number.isSafeInteger(record.appPid) &&
+      Number(record.appPid) > 0;
+  }
+
+  return { state: record ? undefined : driver.reservationRecordState?.(), nativeId, launchId, settled };
 }

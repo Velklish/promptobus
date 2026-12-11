@@ -1,4 +1,5 @@
 import './home.mjs';
+import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -97,29 +98,18 @@ if (!scheduled('paused-observer')) {
     );
   }
 } else {
-  {
-    writeMark('2026-10-27T12:00:00.000Z');
+  for (const phase of ['update', 'torn']) {
+    const torn = phase === 'torn';
+    const mark = torn ? '2026-10-27T12:00:02.000Z' : '2026-10-27T12:00:01.000Z';
+    writeMark(torn ? before : '2026-10-27T12:00:00.000Z');
+    if (torn) setTimeout(() => writeFileSync(file, '{'), 10);
     const started = Date.now();
-    setTimeout(() => writeMark('2026-10-27T12:00:01.000Z'), 80);
+    setTimeout(() => writeMark(mark), 80);
     const marked = await waitDelivered(home, task, address, 2_000);
-    await pauseObserver('update', marked, started, 1500);
+    await pauseObserver(phase, marked, started, 1500);
     check(
-      'a newer deliveredAt ends the wait before the timeout',
-      marked.ok === true && marked.deliveredAt === '2026-10-27T12:00:01.000Z' && Date.now() - started < 1_500,
-      JSON.stringify(marked),
-    );
-  }
-
-  {
-    writeMark(before);
-    setTimeout(() => writeFileSync(file, '{'), 10);
-    const started = Date.now();
-    setTimeout(() => writeMark('2026-10-27T12:00:02.000Z'), 80);
-    const marked = await waitDelivered(home, task, address, 2_000);
-    await pauseObserver('torn', marked, started, 1500);
-    check(
-      'a torn health file is retried until it parses and the mark is newer',
-      marked.ok === true && marked.deliveredAt === '2026-10-27T12:00:02.000Z' && Date.now() - started < 1_500,
+      `${phase}: a newer deliveredAt ends the wait before the timeout`,
+      marked.ok === true && marked.deliveredAt === mark && Date.now() - started < 1_500,
       JSON.stringify(marked),
     );
   }
@@ -165,7 +155,12 @@ const stall = { kind: 'unknown', reason: 'turn yielded' };
 for (const [i, holdRound] of [false, true].entries()) {
   const id = `barrier-t20261027-00000${i + 1}`;
   store.createTask(ownHome, { id, title: 'Delivery barrier' });
-  const participant = store.participantRecord(address, { harness: 'fake', sessionRef: 'fixture' });
+  const participant = store.participantRecord(address, {
+    harness: 'fake',
+    sessionRef: 'fixture',
+    reviewLaunchId: 'review',
+    sessionId: 'session',
+  });
   store.upsertParticipant(ownHome, id, participant);
   store.writeWake(ownHome, id, address, { socket: path.join(root, 'unused.sock') });
   const mail = store.sendMessage(ownHome, id, {
@@ -174,7 +169,17 @@ for (const [i, holdRound] of [false, true].entries()) {
     type: 'review',
     body: 'review note',
   });
-  const knock = await supervisorRound(ownHome, id, { registry });
+  const driver = registry.drivers.fake;
+  const sessions = { [address]: { state: 'alive' } };
+  driver.reviewStop = () => ({ launchId: 'review', sessionId: 'session' });
+  const held = await supervisorRound(ownHome, id, { registry, sessions });
+  assert.deepEqual(held.knocked, []);
+  assert.deepEqual(
+    store.peekInbox(ownHome, id, address).messages.map((m) => m.id),
+    [mail.message.id],
+  );
+  driver.reviewStop = () => ({ launchId: 'prior', sessionId: 'session' });
+  const knock = await supervisorRound(ownHome, id, { registry, sessions });
   const barrier = await deliveryBarrier(ownHome, id, address, 500);
   if (!barrier.ok) throw new Error(barrier.note);
   const taken = store.readInbox(ownHome, id, address).messages;
@@ -189,30 +194,23 @@ for (const [i, holdRound] of [false, true].entries()) {
   const sent = store.lastSentAt(ownHome, id, address);
   const since = lastActivation(ownHome, id, participant);
   const predicate = stallStands(ownHome, id, participant, stall);
-  const evidence = {
-    knocked: knock.knocked,
-    delivered: delivery.events,
-    mailbox: taken.map((m) => m.id),
-    deliveryAt: confirmed.deliveredAt,
-    sent,
-    since,
-    predicate,
-  };
-  console.log(`  ${holdRound ? 'reply-first control' : 'delivery-first control'}: ${JSON.stringify(evidence)}`);
-  check(
-    holdRound
-      ? 'reply-first control is a late delivery, not a second knock or a predicate defect'
-      : 'the barrier accepts the round persisted between mailbox take and entering the wait',
-    knock.knocked.includes(address) &&
-      taken.some((m) => m.id === mail.message.id) &&
-      delivery.events.some((e) => e.startsWith(`delivered ${address}:`)) &&
-      delivery.knocked.length === 0 &&
-      confirmed.ok &&
-      confirmed.deliveredAt === new Date(roundAt).toISOString() &&
-      since === roundAt &&
-      (holdRound ? legacy && sent < since && predicate : sent >= since && !predicate),
-    JSON.stringify(evidence),
+  const order = holdRound ? 'reply before delivery' : 'delivery before reply';
+  assert.deepEqual(knock.knocked, [address], order);
+  assert.deepEqual(
+    taken.map((m) => m.id),
+    [mail.message.id],
+    order,
   );
+  assert.ok(
+    delivery.events.some((e) => e.startsWith(`delivered ${address}:`)),
+    JSON.stringify(delivery.events),
+  );
+  assert.deepEqual(delivery.knocked, [], order);
+  assert.equal(confirmed.ok, true, confirmed.note);
+  assert.equal(confirmed.deliveredAt, new Date(roundAt).toISOString(), order);
+  assert.equal(since, roundAt, order);
+  assert.ok(holdRound ? legacy && sent < since : sent >= since, JSON.stringify({ order, sent, since }));
+  assert.equal(predicate, holdRound, order);
 }
 
 const here = path.dirname(fileURLToPath(import.meta.url));

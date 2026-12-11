@@ -60,6 +60,7 @@ import {
   writePrivate,
 } from './service-state.js';
 import type { RecordVersion } from './service-state.js';
+import { codexLifecycle } from './codex-lifecycle.js';
 import { requireNativeTerminal, retainNativeStop, withNativeStopLocks } from './native-lifecycle.js';
 import {
   PARTICIPANT_ARGV,
@@ -120,13 +121,13 @@ import { harnessStateHome } from './harness-home.js';
 import { PARENT_SESSION_ENV, WARDEN_ENV_VARS } from './session-env.js';
 import { orderBody as commonOrderBody } from './notification.js';
 import {
+  bindBeforeLaunch,
   joinWakeSession,
   readRecordAt,
   revokeFailedManagedLaunch,
   sayForeignWrite as commonSayForeignWrite,
   sessionEnvFor,
 } from './driver-common.js';
-import { bindBeforeLaunch } from './liftoff.js';
 import { participantAuthSnapshot } from './codex-participant-auth.js';
 import { judgeHookRecords, trustRule } from './project-hooks.js';
 import { codexPrompts } from './prompts/codex.js';
@@ -1054,7 +1055,9 @@ export function sweepParticipant(participant: CodexParticipant, taskId: string, 
   // Abandonment is not a Stop receipt, so it does not license deleting the private home.
   if (participant?.metadata?.abandoned) return false;
   const proofHome = participant?.metadata?.nativeStop?.home;
-  requireNativeTerminal(proofHome, { id: taskId }, participant, env);
+  requireNativeTerminal(proofHome, { id: taskId }, participant, env, {
+    registry: { drivers: { [CODEX]: codexDriver }, fallback: null },
+  });
   if (participant.metadata.nativeUnlaunched === participant.metadata.nativeLaunchId) return false;
   const address = participant?.metadata?.address ?? participant?.address ?? null;
   const ref = participant?.sessionRef ?? null;
@@ -2381,7 +2384,7 @@ export function retireConfirmedCodex(
       dropSession(ref);
       return true;
     },
-    { deadlineAt: deadline },
+    { deadlineAt: deadline, adapter: codexLifecycle },
   );
   if (!retired) throw new Error('launch ownership or finalization changed before record retirement');
   return receiptFile;
@@ -2389,7 +2392,12 @@ export function retireConfirmedCodex(
 
 /** Stop confirms terminal command accounting before retiring the matching launch.
  * Unresolved stops retain their record, participant home and selected lifecycle receipts. */
-async function stop(ref: string, { timeoutMs = STOP_TIMEOUT_MS, deferSelf = false } = {}) {
+async function stop(
+  ref: string,
+  { timeoutMs = STOP_TIMEOUT_MS, deferSelf = false } = {},
+  selection?: import('../dist/index.js').StopSelection,
+) {
+  selection?.verify();
   const record = readSession(ref);
   if (!record) {
     return {
@@ -2405,6 +2413,16 @@ async function stop(ref: string, { timeoutMs = STOP_TIMEOUT_MS, deferSelf = fals
     stopped: false,
     note: `thread ${id}: ${note}; record/home retained; command receipts ${record.commandReceiptFile ?? 'not established'}`,
   });
+  if (
+    selection &&
+    (record.ref !== ref ||
+      !sameStoreHome(record.home, selection.home) ||
+      record.task !== selection.task ||
+      record.address !== selection.address ||
+      (selection.launchId != null && record.launchId !== selection.launchId) ||
+      (selection.sessionId != null && record.threadId !== selection.sessionId))
+  )
+    return unresolved('Stop selected another launch');
   if (!Number.isFinite(timeoutMs) || timeoutMs < 0) return unresolved('invalid Stop timeout; no shutdown issued');
   const budgetMs = Math.min(STOP_TIMEOUT_MS, timeoutMs);
   const deadline = Date.now() + budgetMs;
@@ -2532,6 +2550,7 @@ export const codexDriver = {
     wrap: (doc, hooks) => ({ ...doc, hooks }),
   },
   reporterQuestion: askCodexReporter,
+  nativeProof: codexLifecycle,
   reservationState,
   retireUnstarted,
   id: CODEX,
@@ -2706,7 +2725,8 @@ export const codexDriver = {
     return record ? inspect(ref, record) : null;
   },
   stop,
-  stopSelf: (ref: string) => stop(ref, { deferSelf: true }),
+  stopBound: (ref, selection) => stop(ref, {}, selection),
+  stopSelf: (ref, selection) => stop(ref, { deferSelf: true }, selection),
   activate,
   renderNotification,
   stallRoute,

@@ -42,8 +42,8 @@ import {
 import { ANSWER_EXPECTED, answerOwedSince } from './answers.js';
 import { isGateRecordName, isHandoverRecordName } from './handoff.js';
 import { contactSocketPath, wardenDeadLine, wardenPriorExitLine } from './status.js';
-import { ensureWarden, handOverContactPoints } from './warden.js';
-import { driverOrLift } from './drivers.js';
+import { ensureWarden, handOverContactPoints, handOverWake } from './warden.js';
+import { driverOf } from './drivers.js';
 import { GUARD_START_EVENT } from '../dist/hooks.js';
 import { SHIPPED_REGISTRY } from '../dist/index.js';
 import { participantHealth } from '../dist/supervisor.js';
@@ -641,8 +641,7 @@ async function decide(
   if (meta.status !== 'active') return null;
   const addr = identity.role;
   // Both doors are operations of this record's DRIVER — the guard knows no harness name.
-  // The fallback matters: a refusal would go to the outer catch and look like a clean pass.
-  const driver = driverOrLift(participantOf(meta, addr));
+  const driver = driverOf(participantOf(meta, addr));
   // A foreign mailbox — nothing to guard: "fetch the mailbox" would be a lie. No-identity
   // proves nothing either way, so it takes the same route as a proved-foreign session.
   const own = ownershipAt(identity.home, task, addr, session);
@@ -663,7 +662,7 @@ async function decide(
 
   // The guard is the main warden reviver — it alone runs on every turn end. The session is
   // passed EXPLICITLY: without it the record lands with no owner stamp and is wiped each turn.
-  driver.registerWake!(identity.home, task, addr, env, session);
+  handOverWake(driver, identity.home, task, addr, env, session);
   // Every OTHER task this session owns gets the same socket: it has no binding of its own, and the
   // first bus call for it is what used to hand one over — which is exactly what never came.
   handOverContactPoints(identity.home, { env, session });
@@ -761,7 +760,8 @@ export async function guard(
           )
             throw new Error('Managed native participant changed before wake handoff');
           if (
-            driverOrLift(current).registerWake!(
+            handOverWake(
+              driverOf(current),
               context.home,
               context.task,
               context.address,

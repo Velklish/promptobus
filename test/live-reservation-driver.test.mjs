@@ -1,11 +1,12 @@
 import './home.mjs';
+import test, { before, afterEach } from 'node:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { check } from './check.mjs';
+import assert from 'node:assert/strict';
 import { createRegistry } from '../dist/driver.js';
 import { lockDir } from '../dist/v1/layout.js';
 import { createStandaloneHost } from '../dist/host-index.js';
@@ -21,11 +22,11 @@ import {
   recoverLiveSeat,
 } from '../lib/live-reservation.js';
 
-const root = fs.mkdtempSync(path.join(tmpdir(), 'promptobus-driver-reservation-'));
 const driver = REGISTRY.drivers.codex,
   registry = createHarnessRegistry({ harness: 'codex' });
-const deadOwner = JSON.parse(
-  spawnSync(
+let deadOwner;
+before(() => {
+  const child = spawnSync(
     process.execPath,
     [
       '--input-type=module',
@@ -33,12 +34,18 @@ const deadOwner = JSON.parse(
       `import {processIdentity} from ${JSON.stringify(new URL('../lib/service-state.js', import.meta.url).href)}; console.log(JSON.stringify(processIdentity(process.pid)))`,
     ],
     { encoding: 'utf8' },
-  ).stdout,
-);
-let serial = 0;
-function fixture() {
-  const dir = path.join(root, String(++serial));
-  fs.mkdirSync(dir);
+  );
+  assert.equal(child.status, 0, child.error?.message ?? child.stderr);
+  deadOwner = JSON.parse(child.stdout);
+  assert.ok(deadOwner?.birth, 'launcher process birth must be observed before exit');
+});
+afterEach(() => {
+  REGISTRY.drivers.codex = driver;
+});
+
+function fixture(t) {
+  const dir = fs.mkdtempSync(path.join(tmpdir(), 'promptobus-driver-reservation-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const host = createStandaloneHost({ cwd: dir }),
     home = host.promptobusHome(),
     task = 'synthetic-t20261110-000000';
@@ -75,15 +82,13 @@ function fixture() {
   const file = registry.sessionFile(request.ref, env);
   return { host, home, task, env, request, record, file };
 }
-async function recovery(f) {
-  try {
-    await recoverLiveSeat(f.host, f.home, f.task, f.request.address, f.env);
-    return '';
-  } catch (e) {
-    return e.message;
-  }
-}
-try {
+const recover = (f) => recoverLiveSeat(f.host, f.home, f.task, f.request.address, f.env);
+const seats = (f) => liveReservations(f.home, f.task);
+const bytes = (f) => fs.readFileSync(f.file, 'utf8');
+const throws = () => {
+  throw Error('synthetic hook failed');
+};
+test('reservation hooks remain optional in the public TypeScript contract', () => {
   const typed = spawnSync(
     process.execPath,
     [
@@ -102,42 +107,34 @@ try {
     ],
     { encoding: 'utf8', timeout: 30000 },
   );
-  check(
-    'public structural reservation types accept legacy drivers and reject private or incomplete requests',
-    typed.status === 0,
-    `${typed.stdout}${typed.stderr}`,
-  );
-  const legacy = {
-    ...driver,
-    reservationState: undefined,
-    retireUnstarted: undefined,
-    inspect: () => ({ state: 'unknown', busy: false, stall: null, id: null }),
-  };
-  delete legacy.reservationState;
-  delete legacy.retireUnstarted;
-  check(
-    'old custom driver without either reservation hook remains a valid registry member',
-    createRegistry({ drivers: { codex: legacy } }).drivers.codex === legacy,
-  );
+  assert.equal(typed.status, 0, typed.stdout + typed.stderr);
+});
+const legacyDriver = () => ({
+  id: 'codex',
+  capabilities: { inspect: true, stop: true },
+  inspect: () => ({ state: 'unknown' }),
+  stop: assert.fail,
+});
+test('legacy inspection retains incomplete proof and releases an exact unstarted launch', async (t) => {
+  const legacy = legacyDriver();
+  assert.equal(createRegistry({ drivers: { codex: legacy } }).drivers.codex, legacy);
   REGISTRY.drivers.codex = legacy;
-  const old = fixture();
-  check(
-    'old custom driver with unknown inspection retains its reserved seat',
-    observeLiveRef('codex', old.request.ref, old.env).state === 'unknown',
-  );
-  const oldBefore = fs.readFileSync(old.file, 'utf8');
+  const old = fixture(t);
+  assert.equal(observeLiveRef('codex', old.request.ref, old.env).state, 'unknown');
+  const oldBefore = bytes(old);
   registry.writeSession({ ...old.record, launcherProcess: null }, old.env);
-  check(
-    'old custom driver fallback retains an unstarted record without process-birth proof',
-    !!(await recovery(old)) && fs.existsSync(old.file) && liveReservations(old.home, old.task).length === 1,
-  );
+  await assert.rejects(recover(old), /unstarted reservation proof/);
+  assert.ok(fs.existsSync(old.file));
+  assert.equal(seats(old).length, 1);
   fs.writeFileSync(old.file, oldBefore);
-  REGISTRY.drivers.codex = { ...legacy, inspect: () => ({ state: 'gone', busy: false, stall: null, id: null }) };
-  check(
-    'old custom driver fallback retires only its verified unstarted generation',
-    (await recovery(old)) === '' && !fs.existsSync(old.file) && liveReservations(old.home, old.task).length === 0,
-  );
-  const handoff = fixture();
+  legacy.inspect = () => ({ state: 'gone' });
+  assert.equal(await recover(old), true);
+  assert.equal(fs.existsSync(old.file), false);
+  assert.deepEqual(seats(old), []);
+});
+test('ownership handoff under the retirement lock preserves the record and reservation', async (t) => {
+  REGISTRY.drivers.codex = legacyDriver();
+  const handoff = fixture(t);
   const beforeHandoff = fs.readFileSync(handoff.file, 'utf8');
   const seatBeforeHandoff = liveReservations(handoff.home, handoff.task);
   const verifyOwner = () => {
@@ -145,8 +142,7 @@ try {
       throw new store.GateError('fixture authority changed at unstarted retirement');
   };
   const mkdir = fs.mkdirSync;
-  let handedOver = false,
-    refusal;
+  let handedOver = false;
   try {
     fs.mkdirSync = (file, ...args) => {
       if (
@@ -160,162 +156,141 @@ try {
       return mkdir(file, ...args);
     };
     syncBuiltinESMExports();
-    await recoverLiveSeat(
-      handoff.host,
-      handoff.home,
-      handoff.task,
-      handoff.request.address,
-      handoff.env,
-      () => {
-        verifyOwner();
-        return null;
-      },
-      verifyOwner,
+    await assert.rejects(
+      recoverLiveSeat(
+        handoff.host,
+        handoff.home,
+        handoff.task,
+        handoff.request.address,
+        handoff.env,
+        () => {
+          verifyOwner();
+          return null;
+        },
+        verifyOwner,
+      ),
+      /authority changed/,
     );
-  } catch (error) {
-    refusal = error.message;
   } finally {
     fs.mkdirSync = mkdir;
     syncBuiltinESMExports();
   }
-  check(
-    'unstarted retirement rechecks Stop authority in the deletion lock after mailbox handoff',
-    handedOver &&
-      /authority changed/.test(refusal) &&
-      fs.existsSync(handoff.file) &&
-      fs.readFileSync(handoff.file, 'utf8') === beforeHandoff &&
-      JSON.stringify(liveReservations(handoff.home, handoff.task)) === JSON.stringify(seatBeforeHandoff),
-    JSON.stringify({ handedOver, refusal, recordRetained: fs.existsSync(handoff.file) }),
-  );
-  REGISTRY.drivers.codex = driver;
+  assert.ok(handedOver, 'fixture must hand off before deletion');
+  assert.equal(bytes(handoff), beforeHandoff);
+  assert.deepEqual(seats(handoff), seatBeforeHandoff);
+});
 
-  for (const [label, hook] of [
-    ['unknown', () => 'unknown'],
-    [
-      'throws',
-      () => {
-        throw new Error('synthetic observer');
-      },
-    ],
-    ['invalid result', () => 'gone'],
-    ['invalid method', false],
-  ]) {
-    const f = fixture();
+for (const [label, hook] of [
+  ['unknown', () => 'unknown'],
+  ['exception', throws],
+  ['invalid state', () => 'gone'],
+  ['non-callable', false],
+])
+  test(`uncertain observation prevents admission: ${label}`, (t) => {
+    const f = fixture(t);
     REGISTRY.drivers.codex = { ...driver, reservationState: hook };
-    check(
-      `reservation observer ${label} retains capacity`,
-      observeLiveRef('codex', f.request.ref, f.env).state === 'unknown' &&
-        (() => {
-          try {
-            reserveLiveSeat(f.host, f.home, f.task, f.request.address, 'codex', f.request.ref, f.env);
-            return false;
-          } catch {
-            return true;
-          }
-        })(),
+    assert.equal(observeLiveRef('codex', f.request.ref, f.env).state, 'unknown', String(hook));
+    assert.throws(
+      () => reserveLiveSeat(f.host, f.home, f.task, f.request.address, 'codex', f.request.ref, f.env),
+      /active or unresolved/,
     );
-  }
-  for (const [label, hook] of [
-    ['false', () => false],
-    [
-      'throws',
-      () => {
-        throw new Error('synthetic retire');
-      },
-    ],
-    ['invalid result', () => 'true'],
-    ['invalid method', false],
-  ]) {
-    const f = fixture();
-    let stopCalls = 0;
-    REGISTRY.drivers.codex = {
-      ...driver,
-      retireUnstarted: hook,
-      stop: () => {
-        stopCalls++;
-        return { ok: true, stopped: true };
-      },
+  });
+for (const [label, hook] of [
+  ['refused', () => false],
+  ['exception', throws],
+  ['string result', () => 'true'],
+  ['non-callable', false],
+])
+  test(`retirement without a positive result preserves the slot and skips Stop: ${label}`, async (t) => {
+    const f = fixture(t);
+    let calls = 0;
+    const stop = () => {
+      calls++;
     };
-    const before = fs.readFileSync(f.file, 'utf8');
-    check(
-      `unstarted retirement ${label} retains seat and record without Stop`,
-      !!(await recovery(f)) &&
-        fs.readFileSync(f.file, 'utf8') === before &&
-        liveReservations(f.home, f.task).length === 1 &&
-        stopCalls === 0,
-    );
+    REGISTRY.drivers.codex = { ...driver, retireUnstarted: hook, stop, stopBound: stop };
+    const before = bytes(f);
+    await assert.rejects(recover(f), /unstarted reservation proof/);
+    assert.equal(bytes(f), before, String(hook));
+    assert.equal(seats(f).length, 1);
+    assert.equal(calls, 0);
+  });
+const failures = {
+  before: 'replacement before Stop',
+  during: 'replacement during Stop',
+  unknown: 'unknown state',
+  deferred: 'deferred Stop',
+  conflict: 'conflicting native IDs',
+};
+for (const phase of ['launching', 'registered']) {
+  for (const [change, reason] of Object.entries(failures)) {
+    test(`${phase} retains reservation on ${reason}`, async (t) => {
+      const f = fixture(t);
+      const seat = { ...seats(f)[0], phase };
+      store.writeJsonAtomic(reservationFile(f.home, f.task), [seat]);
+      const replace = () => registry.writeSession({ ...f.record, launchId: 'replacement' }, f.env);
+      if (change === 'before') replace();
+      if (change === 'conflict')
+        registry.writeSession({ ...f.record, threadId: 'one', nativeAdmission: { nativeId: 'other' } }, f.env);
+      let calls = 0;
+      REGISTRY.drivers.codex = {
+        ...driver,
+        reservationState: () => (change === 'unknown' ? 'unknown' : calls ? 'dead' : 'alive'),
+        stopBound: () => {
+          calls++;
+          if (change === 'during') replace();
+          return { ok: true, stopped: change !== 'deferred', deferred: change === 'deferred' };
+        },
+      };
+      await assert.rejects(recover(f), /generation changed|live or unknown|Stop unconfirmed/);
+      assert.equal(calls, Number(change === 'during' || change === 'deferred'), phase + change);
+      assert.deepEqual(seats(f), [seat]);
+      assert.ok(fs.existsSync(f.file));
+    });
   }
-  REGISTRY.drivers.codex = driver;
-  for (const phase of ['launching', 'registered']) {
-    const f = fixture();
-    let stopCalls = 0;
-    store.writeJsonAtomic(
-      reservationFile(f.home, f.task),
-      liveReservations(f.home, f.task).map((s) => ({ ...s, phase })),
-    );
-    registry.writeSession({ ...f.record, launchId: 'replacement', holderPid: process.pid }, f.env);
-    REGISTRY.drivers.codex = {
-      ...driver,
-      stop: () => {
-        stopCalls++;
-        return { ok: true, stopped: true };
-      },
-    };
-    check(
-      `${phase} owner recovery never stops a replacement native generation`,
-      !!(await recovery(f)) &&
-        stopCalls === 0 &&
-        fs.existsSync(f.file) &&
-        liveReservations(f.home, f.task).length === 1,
-    );
-  }
-  REGISTRY.drivers.codex = driver;
-  for (const [label, patch] of [
-    ['home', { home: path.join(root, 'other') }],
-    ['task', { task: 'foreign-task' }],
-    ['address', { address: 'worker:other' }],
-    ['ref', { ref: 'other' }],
-    ['generation', { launchId: 'replacement' }],
-    ['birth', { owner: { ...deadOwner, birth: 'unknown-birth' } }],
-    ['live owner', { owner: { pid: process.pid, birth: deadOwner.birth } }],
-  ]) {
-    const f = fixture(),
+}
+for (const [label, patch] of [
+  ['home', { home: path.join(tmpdir(), 'other') }],
+  ['task', { task: 'foreign-task' }],
+  ['address', { address: 'worker:other' }],
+  ['ref', { ref: 'other' }],
+  ['generation', { launchId: 'replacement' }],
+  ['birth', { owner: { ...deadOwner, birth: 'unknown-birth' } }],
+  ['live owner', { owner: { pid: process.pid, birth: deadOwner.birth } }],
+])
+  test(`rejects a retirement request with mismatched ${label}`, (t) => {
+    const f = fixture(t),
       before = fs.readFileSync(f.file, 'utf8');
-    check(
-      `Codex retirement rejects mismatched ${label} proof`,
-      driver.retireUnstarted({ ...f.request, ...patch }) === false &&
-        fs.readFileSync(f.file, 'utf8') === before &&
-        liveReservations(f.home, f.task).length === 1,
-    );
-  }
-  for (const [label, patch] of [
-    ['native id', { threadId: 'native' }],
-    ['holder pid', { holderPid: process.pid }],
-    ['native creation', { nativeCreationPending: { endpoint: 'synthetic' } }],
-    ['missing birth', { launcherProcess: null }],
-  ]) {
-    const f = fixture();
+    assert.equal(driver.retireUnstarted({ ...f.request, ...patch }), false, label);
+    assert.equal(bytes(f), before, label);
+    assert.equal(seats(f).length, 1, label);
+  });
+for (const [label, patch] of [
+  ['native id', { threadId: 'native' }],
+  ['holder pid', { holderPid: process.pid }],
+  ['native creation', { nativeCreationPending: { endpoint: 'synthetic' } }],
+  ['missing birth', { launcherProcess: null }],
+])
+  test(`retains a started or unproved record with ${label}`, (t) => {
+    const f = fixture(t);
     registry.writeSession({ ...f.record, ...patch }, f.env);
     const before = fs.readFileSync(f.file, 'utf8');
-    check(
-      `Codex retirement retains current ${label} evidence`,
-      driver.retireUnstarted(f.request) === false && fs.readFileSync(f.file, 'utf8') === before,
-    );
-  }
-  for (const [label, content] of [
-    ['malformed', '{'],
-    ['live', JSON.stringify({ pid: process.pid })],
-    ['unknown pid', JSON.stringify({ pid: 'unknown' })],
-  ]) {
-    const f = fixture(),
+    assert.equal(driver.retireUnstarted(f.request), false, label);
+    assert.equal(bytes(f), before, label);
+  });
+for (const [label, content] of [
+  ['malformed', '{'],
+  ['live', JSON.stringify({ pid: process.pid })],
+  ['unknown pid', JSON.stringify({ pid: 'unknown' })],
+])
+  test(`retains the record on a holder lock that is ${label}`, (t) => {
+    const f = fixture(t),
       lock = path.join(registry.sessionsDir(f.env), sessionKey(f.request.ref) + '.lock');
     fs.writeFileSync(lock, content);
-    check(
-      `Codex ${label} holder lock prevents retirement`,
-      driver.retireUnstarted(f.request) === false && fs.existsSync(f.file),
-    );
-  }
-  const changed = fixture(),
+    assert.equal(driver.retireUnstarted(f.request), false, label);
+    assert.ok(fs.existsSync(f.file), label);
+  });
+test('retirement rechecks the record version before deletion', (t) => {
+  const changed = fixture(t),
     read = fs.readFileSync;
   let reads = 0;
   try {
@@ -325,16 +300,15 @@ try {
       return read(file, ...args);
     };
     syncBuiltinESMExports();
-    check(
-      'Codex retirement rechecks current truth after the captured registry observation',
-      driver.retireUnstarted(changed.request) === false &&
-        JSON.parse(read(changed.file, 'utf8')).launchId === 'replacement',
-    );
+    assert.equal(driver.retireUnstarted(changed.request), false);
+    assert.equal(JSON.parse(bytes(changed)).launchId, 'replacement');
   } finally {
     fs.readFileSync = read;
     syncBuiltinESMExports();
   }
-  const denied = fixture(),
+});
+test('EPERM keeps a possibly live holder and its capacity', (t) => {
+  const denied = fixture(t),
     kill = process.kill;
   registry.writeSession({ ...denied.record, holderPid: 2147483646 }, denied.env);
   try {
@@ -342,19 +316,14 @@ try {
       if (pid === 2147483646 && signal === 0) throw Object.assign(new Error('synthetic EPERM'), { code: 'EPERM' });
       return kill(pid, signal);
     };
-    check(
-      'EPERM native-process observation retains capacity and prevents retirement',
-      driver.reservationState(denied.request) === 'alive' && driver.retireUnstarted(denied.request) === false,
-    );
+    assert.equal(driver.reservationState(denied.request), 'alive', 'EPERM retains capacity');
+    assert.equal(driver.retireUnstarted(denied.request), false);
   } finally {
     process.kill = kill;
   }
-  const positive = fixture();
-  check(
-    'verified Codex unstarted retirement removes the exact current owned record',
-    driver.retireUnstarted(positive.request) === true && !fs.existsSync(positive.file),
-  );
-} finally {
-  REGISTRY.drivers.codex = driver;
-  fs.rmSync(root, { recursive: true, force: true });
-}
+});
+test('exact unstarted ownership allows retirement', (t) => {
+  const positive = fixture(t);
+  assert.equal(driver.retireUnstarted(positive.request), true);
+  assert.equal(fs.existsSync(positive.file), false);
+});

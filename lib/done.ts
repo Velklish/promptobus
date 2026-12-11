@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+import { stopGeneration, stopSelection } from './stop.js';
 import { existsSync, lstatSync, realpathSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { ok, info, warn, fail, shellQuote } from './util.js';
@@ -57,7 +59,6 @@ import { pipelineOf } from '../dist/pipeline.js';
 import {
   adapterOf,
   forgetSessions,
-  liftDriver,
   participantsWithProvedHarness,
   provedRecordHarness,
   recordCoreRegistry,
@@ -65,6 +66,7 @@ import {
   snapshotOf,
 } from './drivers.js';
 import { participantSession, sessionReportedDead, unknownWhy } from './status.js';
+import { sweepRecordedParticipant } from './driver-runtime.js';
 import { requireNativeIdle } from './native-lifecycle.js';
 import { requireNoLiveReservations } from './live-reservation.js';
 
@@ -147,7 +149,19 @@ export async function stopManaged(
       // would otherwise read a state that is not there yet. The walk stays sequential.
       const proved = provedRecordHarness(p, registry.drivers);
       const recordParticipant = proved && p.harness !== proved ? { ...p, harness: proved } : p;
-      const r = await stopParticipant(recordParticipant, recordCoreRegistry(registry));
+      const address = addressOf(p)!;
+      const selection = stopSelection(home, id, address, p, () => {
+        const current = participantOf(readTask(home, id), address);
+        if (
+          !proved ||
+          provedRecordHarness(current, registry.drivers, selection) !== proved ||
+          !isDeepStrictEqual(stopGeneration(p), stopGeneration(current))
+        )
+          throw new GateError('Participant changed before cleanup Stop');
+      });
+      const r = await withTaskLock(home, id, () =>
+        stopParticipant(recordParticipant, recordCoreRegistry(registry), { selection }),
+      );
       if (!r?.ok) {
         failed += 1;
         const closeHint = driverAt(p)
@@ -157,7 +171,7 @@ export async function stopManaged(
       } else if (r.stopped) {
         stopped += 1;
         ok(`session of participant ${addressOf(p)} closed: ${r.note}`);
-      } else if (r.attempted) {
+      } else if (r.attempted || r.deferred) {
         // The stop ran with nothing to confirm it. The walk will leave this worktree
         // behind, and a person must see that as a line rather than infer it from silence.
         unconfirmed += 1;
@@ -217,13 +231,15 @@ async function sweepWorktrees(home: string, snapshot: SnapshotReader, host: Prom
       // Optional, and absent on every driver that keeps nothing outside the worktree.
       const proved = provedRecordHarness(p, REGISTRY.drivers);
       const driver = proved && Object.hasOwn(REGISTRY.drivers, proved) ? REGISTRY.drivers[proved] : null;
+      if (!driver && (p.sessionRef || p.metadata.worktree)) {
+        info(`participant ${addressOf(p)}: participant harness is unknown — cleanup stays pending`);
+        pending.add(meta.id);
+        left += 1;
+        continue;
+      }
       if (state === 'dead') {
         try {
-          if (driver?.sweepParticipant === REGISTRY.drivers.opencode.sweepParticipant) {
-            await driver?.sweepParticipant?.(p, meta.id, undefined, { home, task: meta.id });
-          } else {
-            await driver?.sweepParticipant?.(p, meta.id);
-          }
+          await sweepRecordedParticipant(driver, p, { home, task: meta.id });
         } catch (e) {
           warn(
             `could not clear the harness state of participant ${addressOf(p)}: ${(e as Error).message}; task cleanup remains pending`,
@@ -232,7 +248,7 @@ async function sweepWorktrees(home: string, snapshot: SnapshotReader, host: Prom
           left += 1;
           continue;
         }
-      } else if (driver?.sweepParticipant) {
+      } else if (driver?.sweepParticipant || (state === 'unknown' && p.sessionRef)) {
         pending.add(meta.id);
         left += 1;
       }
@@ -281,9 +297,13 @@ async function sweepWorktrees(home: string, snapshot: SnapshotReader, host: Prom
       }
       const latestMeta = readTask(home, meta.id);
       const latestP = addr ? participantOf(latestMeta, addr) : null;
-      const recheck = latestP
-        ? verifyWorktreeContinuity(latestMeta, latestP, repoAbs as string, worktree as string)
-        : { ok: false as const, reason: 'participant disappeared from task journal — preserving tree and branch' };
+      const recheck =
+        latestP && isDeepStrictEqual(stopGeneration(p), stopGeneration(latestP))
+          ? verifyWorktreeContinuity(latestMeta, latestP, repoAbs as string, worktree as string)
+          : {
+              ok: false as const,
+              reason: 'participant changed or disappeared from task journal — preserving tree and branch',
+            };
       if (!recheck.ok) {
         info(`worktree ${worktree} left in place: ${recheck.reason}`);
         left += 1;
@@ -357,7 +377,8 @@ function sweepParticipantSecrets(
       const sessionRecord = participantSessionPath(home, meta.id, addr);
       const dirs = participantDirs(home, meta.id, addr);
       if (!existsSync(file) && !existsSync(settings) && !existsSync(sessionRecord) && !dirs.length) continue;
-      if (participantSession(p, sessions) !== 'dead') continue;
+      const harness = provedRecordHarness(p);
+      if (!harness || !Object.hasOwn(REGISTRY.drivers, harness) || participantSession(p, sessions) !== 'dead') continue;
       if (existsSync(file)) {
         rmSync(file, { force: true });
         info(`mcp-config ${addr} removed (${file}) — it holds substituted tokens, and the participant session is dead`);
@@ -488,12 +509,22 @@ export async function done(rootOrHost: unknown, opts: DoneOptions = {}) {
     if (!ownership(home, id, ORCHESTRATOR, sessionIdentity()).allowed) fail('task owner changed before close');
     if (meta.status === 'done') return false;
     requireNoLiveReservations(host, home, id);
-    requireNativeIdle(home, meta, null, { taskLocked: true, sessionDead: sessionReportedDead });
+    requireNativeIdle(home, { ...meta, participants: participantsWithProvedHarness(meta.participants)! }, null, {
+      taskLocked: true,
+      sessionDead: sessionReportedDead,
+      registry: REGISTRY,
+    });
     closeTask(home, id);
     return true;
   });
   ok(`task ${id} closed — mail stays in ${path.join(home, 'tasks', id)}`);
-  if (!firstClose && readTask(home, id).participants.some((p) => p.harness === 'codex')) {
+  if (
+    !firstClose &&
+    readTask(home, id).participants.some((p) => {
+      const harness = provedRecordHarness(p);
+      return !harness || !Object.hasOwn(REGISTRY.drivers, harness) || REGISTRY.drivers[harness].nativeProof;
+    })
+  ) {
     if (opts['older-than'] !== undefined) retainJournals(host, home, id, opts);
     return;
   }
@@ -504,8 +535,7 @@ export async function done(rootOrHost: unknown, opts: DoneOptions = {}) {
   // Sessions are stopped BEFORE the worktree walk, and `--keep-sessions` is the switch of
   // an irreversible action: [03-cli.md](../docs/reference/03-cli.md#status-done-sweep-dismiss-history).
   if (keepSessions) {
-    const lifter = liftDriver();
-    info('--keep-sessions: participant sessions left alive — close them yourself from ' + lifter.phrases.sessions);
+    info('--keep-sessions: participant sessions left alive — close them through their recorded harnesses');
   } else {
     const stop = await stopManaged(home, id, { snapshot });
     if (!stop.stopped && !stop.idle && !stop.failed && !stop.unconfirmed) {

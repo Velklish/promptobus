@@ -11,7 +11,7 @@ import { hostOf } from '../lib/host.js';
 import { done } from '../lib/done.js';
 import * as store from '../lib/store.js';
 import { openEngine, openParticipant } from '../dist/index.js';
-import { REGISTRY } from '../lib/drivers.js';
+import { REGISTRY, provedRecordHarness } from '../lib/drivers.js';
 import { codexDriver } from '../lib/driver-codex.js';
 import { commandReceipts, readStopConfirmation } from '../lib/codex-command-receipts.js';
 import { codexStateHome, sessionFile, sessionKey, writeSession } from '../lib/codex-session.js';
@@ -73,7 +73,18 @@ async function terminalFixture() {
     originalToolReceipt: 'not synthesized',
   });
   writeSession({ ...record, commandReceiptFile: receiptFile });
-  const stopped = await codexDriver.stop(record.ref);
+  const selected = {
+    home: f.home,
+    task: f.task,
+    address: record.address,
+    sessionId: record.threadId,
+    inactive: true,
+    verify() {},
+  };
+  const wrong = await codexDriver.stopBound(record.ref, { ...selected, launchId: 'stale' });
+  assert.equal(wrong.ok, false);
+  assert.equal(existsSync(sessionFile(record.ref)), true);
+  const stopped = await codexDriver.stopBound(record.ref, { ...selected, launchId: record.launchId });
   assert.equal(stopped.stopped, true, JSON.stringify(stopped));
   assert.equal(existsSync(sessionFile(record.ref)), false);
   const retained = store.participantOf(store.readTask(f.home, f.task), 'worker:one').metadata.nativeStop;
@@ -84,6 +95,17 @@ async function terminalFixture() {
 test('confirmed native Stop retains exact proof for idle done and unchanged repeat', async () => {
   const f = await terminalFixture();
   const { reserved, receiptFile } = f;
+  const legacy = { ...store.participantOf(store.readTask(f.home, f.task), 'worker:one'), harness: 'unknown' };
+  assert.equal(provedRecordHarness(legacy), 'codex');
+  assert.equal(provedRecordHarness({ ...legacy, metadata: { ...legacy.metadata, nativeLaunchId: 'later' } }), null);
+  const sessionRecord = path.join(f.root, 'conflict.json');
+  writeFileSync(sessionRecord, JSON.stringify({ harness: 'codex', threadId: 'foreign' }));
+  const conflict = { ...legacy, metadata: { ...legacy.metadata, sessionRecord } };
+  assert.equal(
+    provedRecordHarness(conflict),
+    null,
+    'valid retained receipt cannot replace conflicting session evidence',
+  );
   for (const field of ['task', 'address']) {
     assert.equal(
       readStopConfirmation(receiptFile, { ...f.record, [field]: 'foreign' }).ok,

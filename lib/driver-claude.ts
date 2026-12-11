@@ -1332,6 +1332,7 @@ export const claudeDriver = {
     },
   },
   reporterQuestion: askClaudeReporter((endpoint, body, dispatch) => knockSocket(endpoint, body, { dispatch })),
+  reservationSource: 'session-list',
   id: CLAUDE,
   capabilities: {
     spawn: true,
