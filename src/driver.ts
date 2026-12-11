@@ -653,6 +653,8 @@ export interface Driver {
     writtenDir: string,
     tool?: HostToolBin | null,
     guardCommand?: string | null,
+    projectGuardCommand?: string | null,
+    files?: readonly LaunchFile[],
   ): void;
   /** Names of delivered MCP servers shadowed by a person's PERSONAL records. Personal config is a
    * harness property; the output line about shadowing is one for all. */

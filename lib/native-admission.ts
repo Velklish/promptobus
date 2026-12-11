@@ -15,7 +15,7 @@ import { lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { managedHttpRefusal, openEngine, sessionIdOf, sessionRefOf } from '../dist/index.js';
 import type { PromptobusHost } from '../dist/index.js';
 import type { ServiceClientGrant } from './service.js';
-import { nativeBindingId } from './service-grant.js';
+import { boundNativeBinding, managedParticipant, nativeBindingId } from './service-grant.js';
 import { REGISTRY } from './drivers.js';
 import { readRootAdmissionState } from './root-admission.js';
 import { participantOf, readTask } from './store.js';
@@ -782,9 +782,6 @@ async function managedPublication(
   const proof = grant.lifetime,
     version = recordVersion(proof.record),
     record = readPrivate(proof.record);
-  const recordNativeId = recordOf(record)
-    ? (record[idField] ?? record.threadId ?? record.sessionId ?? record.chatId)
-    : undefined;
   if (
     !recordOf(record) ||
     record.launchId !== proof.launchId ||
@@ -793,7 +790,7 @@ async function managedPublication(
     record.address !== proof.address ||
     typeof record.home !== 'string' ||
     realpathSync(record.home) !== paths.home ||
-    recordNativeId !== nativeId
+    record[idField] !== nativeId
   ) {
     throw new Error('Managed native admission requires the exact current owned launch record');
   }
@@ -1111,6 +1108,8 @@ export async function reserveManagedNativeIdentity(
       !isDeepStrictEqual(ledgerOf(paths), ledger)
     )
       throw new Error('Managed native launch or admission registry changed during observation');
+    if (!managedParticipant(grant.lifetime, paths.home, boundNativeBinding(grant.nativeBinding.kind, nativeId)))
+      throw new Error('Managed participant changed before native admission');
     if (transition) {
       if (transition.index < 0) ledger.bindings.push(transition.binding);
       else ledger.bindings[transition.index] = transition.binding;

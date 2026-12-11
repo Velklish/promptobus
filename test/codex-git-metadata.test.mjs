@@ -151,3 +151,17 @@ test('public spawn rebuild passes validated custom owner execution kind', async 
     .map((dir) => realpathSync(dir));
   for (const dir of expected) assert(rebuilt.launch.settings.addDirs.includes(dir));
 });
+
+test('Codex only treats the main checkout hook file as owned when this launch replaces it', () => {
+  const hooks = path.join(repo, '.codex', 'hooks.json');
+  mkdirSync(path.dirname(hooks), { recursive: true });
+  writeFileSync(hooks, '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"foreign"}]}]}}');
+  const check = (files) => codexDriver.refuseForeignProjectLayer(worktree, repo, null, null, null, files);
+  const own = { path: hooks, text: '{}', secret: false };
+  assert.throws(() => check([]), /hooks\.json with hook trust bypassed.*foreign/);
+  assert.throws(
+    () => check([{ ...own, path: path.join(worktree, '.codex', 'hooks.json') }]),
+    /hooks\.json with hook trust bypassed.*foreign/,
+  );
+  assert.doesNotThrow(() => check([own]));
+});

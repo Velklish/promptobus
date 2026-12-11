@@ -21,8 +21,8 @@ import {
   revokeServiceClient,
 } from './service-client.js';
 import type { ServiceCallOptions } from './service-client.js';
-import type { ServiceClientInput, ServiceNativeBinding, ServiceNativeHarness } from './service.js';
-import { nativeBindingId } from './service-grant.js';
+import type { ServiceClientInput, ServiceNativeHarness } from './service.js';
+import { nativeBindingId, nativeBindingOf } from './service-grant.js';
 import {
   attachStrictLaunchToPlan,
   authorizeFinalStrictLaunch,
@@ -208,6 +208,22 @@ function managedCredential(host: PromptobusHost, file: string, options: ServiceC
   return { id, paths, value };
 }
 
+function requireLaunchRecord(
+  record: unknown,
+  expected: Pick<ManagedHookContext, 'home' | 'task' | 'address' | 'ref' | 'launchId'>,
+): asserts record is Record<string, unknown> {
+  if (
+    !recordOf(record) ||
+    typeof record.home !== 'string' ||
+    canonicalPath(record.home) !== expected.home ||
+    record.task !== expected.task ||
+    record.address !== expected.address ||
+    record.ref !== expected.ref ||
+    record.launchId !== expected.launchId
+  )
+    throw new Error('Managed launch record identity changed');
+}
+
 export function readManagedServiceHookContext(
   host: PromptobusHost,
   file: string,
@@ -248,17 +264,13 @@ export function readManagedServiceHookContext(
   ) {
     throw new Error('Managed launch lifetime does not match the staged record');
   }
-  const record = readPrivate(value.record);
-  if (
-    !recordOf(record) ||
-    typeof record.home !== 'string' ||
-    canonicalPath(record.home) !== paths.home ||
-    record.task !== value.task ||
-    record.address !== value.address ||
-    record.ref !== value.ref ||
-    record.launchId !== value.launchId
-  )
-    throw new Error('Managed launch record identity changed');
+  requireLaunchRecord(readPrivate(value.record), {
+    home: paths.home,
+    task: value.task,
+    address: value.address,
+    ref: value.ref,
+    launchId: value.launchId,
+  });
   return {
     harness: value.harness,
     home: paths.home,
@@ -357,23 +369,38 @@ export async function realizeManagedServiceClient(
     );
   }
   await realizeServiceClient(host, id, nativeId, options);
+  const { value: realized } = managedCredential(host, file, options);
+  const binding = nativeBindingOf(realized.nativeBinding);
+  if (
+    binding?.kind !== context.harness ||
+    nativeBindingId(binding) !== nativeId ||
+    !recordOf(realized.lifetime) ||
+    realized.lifetime.launchId !== context.launchId ||
+    realized.lifetime.record !== context.record
+  )
+    throw new Error('Managed native binding changed during realization');
 }
 
 export function requireManagedClaudeMcp(host: PromptobusHost, file: string, options: ServiceCallOptions = {}) {
-  const { id, paths, value } = managedCredential(host, file, options);
+  const { paths, value } = managedCredential(host, file, options);
   const context = readManagedServiceHookContext(host, file, options);
   if (context.harness !== 'claude' || !recordOf(value.nativeBinding) || value.nativeBinding.state !== 'bound') {
     throw new Error('Claude execution requires its admitted native MCP client');
   }
+  const missing = missingEndpoint(paths, value);
+  if (missing) throw new Error(`Claude native MCP setup has no initialized ${missing} connection for this launch`);
+}
+
+function missingEndpoint(paths: ReturnType<typeof servicePaths>, client: Record<string, unknown>) {
   const connections = readdirSync(paths.sessions)
-    .filter((name) => /^[a-f0-9-]{36}\.json$/.test(name))
-    .map((name) => readPrivate(path.join(paths.sessions, name)))
-    .filter((record) => recordOf(record) && record.client === id && record.initialized === true);
-  for (const endpoint of ['bus', ...(value.files ? ['reviewer_files'] : [])]) {
-    if (!connections.some((record) => recordOf(record) && record.endpoint === endpoint)) {
-      throw new Error(`Claude native MCP setup has no initialized ${endpoint} connection for this launch`);
-    }
-  }
+    .filter((name) => name.endsWith('.json'))
+    .map((name) => readMcpConnection(paths, name.slice(0, -5)));
+  return ['bus', ...(client.files ? ['reviewer_files'] : [])].find(
+    (endpoint) =>
+      !connections.some(
+        (connection) => connection?.initialized && connection.client === client.id && connection.endpoint === endpoint,
+      ),
+  );
 }
 
 export async function registerManagedServiceLaunch(host: PromptobusHost, input: ManagedServiceLaunchInput) {
@@ -394,6 +421,12 @@ async function setupManagedServiceLaunch(
   requireManagedHttp(driver);
   if (!Object.hasOwn(REGISTRY.drivers, driver.id))
     throw new Error(`Managed HTTP harness "${driver.id}" is not registered`);
+  if (driver.options.managedBindingMode === 'hook') {
+    if (!driver.options.managedStartHook) throw new Error('Managed hook start requires managedStartHook');
+    if (typeof driver.bindManagedStart !== 'function') throw new Error('Managed hook start requires bindManagedStart');
+    if (typeof driver.proveManagedHookStart !== 'function')
+      throw new Error('Managed hook start requires proveManagedHookStart');
+  }
   if (canonicalPath(home) !== canonicalPath(host.promptobusHome()))
     throw new Error('Managed HTTP launch belongs to another store');
   const owner = ownerEnvironment(host, env, commonEnv),
@@ -434,6 +467,8 @@ async function setupManagedServiceLaunch(
       for (const { credential } of registrations) {
         try {
           await revokeServiceClient(host, credential.clientId, options);
+          if (readPrivate(credential.credentialFile) !== null)
+            throw new Error('Managed grant revocation is unconfirmed');
           rmSync(stagedLaunchFile(paths.directory, credential.clientId), { force: true });
         } catch (error) {
           failures.push({ clientId: credential.clientId, credentialFile: credential.credentialFile, error });
@@ -490,16 +525,7 @@ async function setupManagedServiceLaunch(
           const stage = () => {
             const version = recordVersion(ownedFile),
               owned = readPrivate(ownedFile);
-            if (
-              !recordOf(owned) ||
-              typeof owned.home !== 'string' ||
-              canonicalPath(owned.home) !== paths.home ||
-              owned.task !== scope.task ||
-              owned.address !== scope.address ||
-              owned.ref !== ref ||
-              owned.launchId !== launchId
-            )
-              throw new Error('Managed launch record identity changed');
+            requireLaunchRecord(owned, { home: paths.home, task: scope.task, address: scope.address, ref, launchId });
             const provenance = driver.stageManagedLaunchProvenance?.({
               ownerEnv: owner.env,
               actorEnv,
@@ -552,25 +578,11 @@ async function setupManagedServiceLaunch(
           await realizeManagedServiceClient(host, credential.credentialFile, nativeId, options);
       },
       mcpReady(nativeId) {
-        const clients = registrations.map(
-          ({ credential }) => managedCredential(host, credential.credentialFile, options).value,
-        );
-        const connections = readdirSync(paths.sessions)
-          .filter((name) => name.endsWith('.json'))
-          .map((name) => readMcpConnection(paths, name.slice(0, -5)));
-        return clients.every(
-          (client) =>
-            recordOf(client.nativeBinding) &&
-            client.nativeBinding.state === 'bound' &&
-            client.nativeBinding.kind === driver.id &&
-            nativeBindingId(client.nativeBinding as unknown as ServiceNativeBinding) === nativeId &&
-            ['bus', ...(client.files ? ['reviewer_files'] : [])].every((endpoint) =>
-              connections.some(
-                (connection) =>
-                  connection?.initialized && connection.client === client.id && connection.endpoint === endpoint,
-              ),
-            ),
-        );
+        return registrations.every(({ credential }) => {
+          const { value } = managedCredential(host, credential.credentialFile, options);
+          const binding = nativeBindingOf(value.nativeBinding);
+          return binding?.kind === driver.id && nativeBindingId(binding) === nativeId && !missingEndpoint(paths, value);
+        });
       },
       revoke,
     };

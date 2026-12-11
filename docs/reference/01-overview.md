@@ -72,7 +72,7 @@ Layout of one task:
 ```
 
 - `.lock/` is created while a read-modify-write is in progress; delete it only after the writing process is gone, following the refusal's `ps` or manual-cleanup guidance.
-- `links/<child-task-id>.json` is a creation intent under a root task. It carries the child journal and its parent teamlead record until both journals are written. Recovery completes either missing half and removes the intent; keep an unfinished file for the next recovery pass.
+- `links/<child-task-id>.json` is a creation intent under a root task. It carries the child journal and its parent teamlead record until both journals are written. A child created with `NewTask.rootContact` includes that participant in the first journal. Creation and recovery require its role to be `root` and its `metadata.rootTask` to equal the parent ID. A top-level task cannot supply this contact. Recovery completes either missing half and removes the intent; keep an unfinished file for the next recovery pass.
 - `intents/<id>.owner` is written beside an open intent; remove it only with an intent that is no longer open, while recovery sweeps orphaned leases.
 - `broken/inbox/<participant-id>/` is written by mailbox readers when they isolate malformed refs; it is safe to delete after retaining its diagnostic and any record needed for repair.
 - `broken/artifacts/` is written by artifact readers when they isolate malformed metadata; it is safe to delete after retaining its diagnostic and any record needed for repair.

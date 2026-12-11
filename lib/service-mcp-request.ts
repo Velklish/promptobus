@@ -311,6 +311,12 @@ export function createMcpRequests(
     const clientEnv = clientEnvironment(grant);
     const clientHost = await createHost({ cwd: grant.cwd, env: clientEnv });
     await revalidate();
+    const context = { grant, env: clientEnv, host: clientHost };
+    validateHost(context);
+    if (grant.files) privateReadGrants(paths, grant.files);
+    return context;
+  };
+  function validateHost({ grant, env: clientEnv, host: clientHost }: ClientContext) {
     const clientPaths = servicePaths(clientHost, env);
     if (clientPaths.root !== paths.root || clientPaths.home !== paths.home)
       throw new Error('Client Host belongs to a different canonical workspace/store');
@@ -319,10 +325,7 @@ export function createMcpRequests(
     requireServiceHarnessContext(expectedHarness, clientHost, clientEnv, REGISTRY, grant.pollEnv);
     if (!admitsAddress(registryOf(clientHost), clientEnv.PROMPTOBUS_ROLE || 'orchestrator'))
       throw new Error('Unknown client bus address');
-    if (grant.files) privateReadGrants(paths, grant.files);
-    const context = { grant, env: clientEnv, host: clientHost };
-    return context;
-  };
+  }
   class ClientBindingChanged extends HttpFailure {
     constructor() {
       super(401, 'Client binding is absent or expired');
@@ -350,7 +353,7 @@ export function createMcpRequests(
       requireLifetime(current, paths.home, unavailableObservations, 401);
       return;
     }
-    const participant = managedParticipant(current.lifetime, paths.home);
+    const participant = managedParticipant(current.lifetime, paths.home, current.nativeBinding);
     if (
       !proof ||
       !participant ||
@@ -402,7 +405,7 @@ export function createMcpRequests(
       let revision: RecordVersion, participant: ParticipantV1 | null;
       try {
         revision = recordVersion(current.lifetime.record);
-        participant = managedParticipant(current.lifetime, paths.home);
+        participant = managedParticipant(current.lifetime, paths.home, current.nativeBinding);
       } catch {
         throw new HttpFailure(401, 'Managed lifetime has no matching task, participant and launch record');
       }
@@ -588,6 +591,7 @@ export function createMcpRequests(
         else {
           const context = await contextFor(grant, () => authorizeGrant(grant, 'factory'));
           const authorizeDispatch = await authorizeGrant(grant, 'dispatch');
+          if (grant.lifetime.kind === 'managed') validateHost(context);
           authorizeDispatch();
           if (isClosing()) throw new HttpFailure(503, 'Shared service is stopping');
           contexts.set(grant.id, context);

@@ -95,10 +95,13 @@ function drivers({ ids, reserve, omit, activation = 'pull', wake, managedHttp = 
             serviceFiles: role === 'reviewer' ? { roots: [cwd] } : undefined,
             argv: [],
             settings: {},
-            files: [],
+            files: role === 'worker' ? [{ path: path.join(cwd, id + '.ini'), text: id, secret: false }] : [],
             denyTools,
             prelaunchBinding: { sessionRecord: record(ref) },
           };
+        },
+        refuseForeignProjectLayer(_lookup, written, tool, _guard, _projectGuard, files) {
+          trace({ event: 'layer', lift: !!tool, paths: files?.map?.((file) => path.relative(written, file.path)) });
         },
         replaceMcpServers(launch, servers) {
           launch.servers = servers;

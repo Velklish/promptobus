@@ -1,6 +1,6 @@
 # Drivers
 
-`SpawnContext.skillsRoot` selects the native skills layout independently of `root`, which still identifies the bus workspace. Omit it to keep the workspace layout; pass `null` to deliver no layout. Cursor, Codex and OpenCode use this selection for skill files. Claude receives the selected plugin directory. Worker, reviewer and approver assembly passes the target repository to the Host content callbacks. Root roles retain workspace defaults.
+`SpawnContext.skillsRoot` selects the native skills layout independently of `root`, which still identifies the bus workspace. Omit it to keep the workspace layout; pass `null` to deliver no layout. Cursor, Codex and OpenCode use this selection for skill files. Claude receives the selected plugin directory. Only its adapter reads `.claude/settings.json` from the selected layout and copies only `skillOverrides`. An explicit context selection disables this read. Worker, reviewer and approver assembly passes the target repository to the Host content callbacks. Root roles retain workspace defaults.
 
 One page per harness contract. A driver owns the vocabulary of its binary — options, command
 words, how a lift plan becomes a launch — and nothing above it: which servers a participant
@@ -678,9 +678,11 @@ pin a mutable updater path and probe the version of that same concrete binary. I
 the host's `HostToolBin` passes through unchanged. It is not a capability and is not required
 of drivers whose binaries do not need this normalization.
 
-`refuseForeignProjectLayer?(lookupDir, writtenDir, tool?, guardCommand?, projectGuardCommand?)` is optional. Spawn
+`refuseForeignProjectLayer?(lookupDir, writtenDir, tool?, guardCommand?, projectGuardCommand?, files?)` is optional. Spawn
 calls it at plan time without a binary and again with the selected binary before the first
-write of the lift. Each call passes the managed launch guard and persisted project guard
+write of the lift. Spawn and approver pass the driver its planned launch files. Only the driver
+decides which project files it will replace. Without a matching write, Codex checks the existing
+hooks even when the lookup and destination directories coincide. Each call passes the managed launch guard and persisted project guard
 commands, so a project record carrying either command is never trusted. It throws GateError naming the file, and returns nothing when there is nothing
 to refuse. A string return is not a refusal: spawn does not read one. The Codex driver
 throws when Codex would run a clone-root hook record its repository's `promptobus.json`
@@ -1018,6 +1020,11 @@ is used to hide that ordering. Unknown creation/admission retains the primary
 record, pane and workspace until scoped lifecycle reconciliation. These native
 producer and first-tool/order guarantees still require ordinary installed-profile
 verification; private packet fixtures do not establish them.
+
+Codex, Cursor and Claude Code share `bindBeforeLaunch` in `lib/driver-common.ts`.
+Only Claude Code loads `lib/liftoff.ts`. Before publication or rollback of a managed
+launch, `ownsClaudeLaunch` checks the record and launch ID. If binding is deferred
+on an existing task, the captured participant must still match on the active task.
 
 Codex and OpenCode retain their native API barriers.
 A future lead or teamlead keeps a reservation until its actual id creates the
@@ -1913,6 +1920,12 @@ model and variant. The driver applies and reads back the selection before publis
 re-review or sending the first prompt. A refusal or a different selection sends no turn. Wakes check the
 same selection again. Other effort values refuse. Without `--effort` a fresh lift uses the holder
 default, except for a [replacement that keeps its recorded selection](03-cli.md#review).
+A new OpenCode teamlead stages its holder under the future child task. If the
+launch fails, cleanup removes the empty `workers` and child directories only
+when the launch created both and their filesystem identities still match.
+This lets the first parent message establish its ordering boundary. A retained
+task directory without a journal still blocks reconstruction.
+
 A managed reviewer records its selection attempt before sending it to the holder. A failed or
 interrupted attempt retains the exact launch and pending grant until the task journal records the
 Stop receipt. If a journal write fails, repair it and retry `stop <reviewer-address> --task <task>`

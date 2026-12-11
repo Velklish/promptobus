@@ -113,7 +113,7 @@ import {
   WORKER,
   WRITES_MAIN_TREE,
 } from '../dist/index.js';
-import { GUARD_HOOK_EVENT, GUARD_START_EVENT } from '../dist/hooks.js';
+import { BUS_HOOK_EVENT, GUARD_HOOK_EVENT, GUARD_START_EVENT } from '../dist/hooks.js';
 import { harnessStateHome } from './harness-home.js';
 import { PARENT_SESSION_ENV, WARDEN_ENV_VARS } from './session-env.js';
 import { orderBody as commonOrderBody } from './notification.js';
@@ -533,9 +533,11 @@ export function refuseForeignProjectLayer(
   tool: LibToolBin | null = null,
   guardCommand: string | null = null,
   projectGuardCommand: string | null = null,
-  options?: { writesProjectHooks?: boolean },
+  files: readonly LaunchFile[] = [],
 ) {
-  const hooksWrittenDir = options?.writesProjectHooks === false ? null : writtenDir || null;
+  const hooksWrittenDir = files.some((file) => file.path === path.join(writtenDir, CODEX_HOOKS_REL))
+    ? writtenDir
+    : null;
   const hooks = foreignProjectFile(lookupDir, hooksWrittenDir, 'hooks.json');
   const judged: { refused: string[]; broken?: string | null } = hooks
     ? judgedProjectHooks(hooks, guardCommand, projectGuardCommand)
@@ -1360,18 +1362,15 @@ function prepare({
   // A linked worktree's own hooks file is not read by Codex, and a tracked one must stay clean.
   const homeHooks =
     guardCommand && !privateHome && (sharedCheckout || linkedWorktree(fileRoot)) ? hooksDocument(guardCommand) : null;
-  const writesProjectHooks = Boolean(guardCommand && !privateProjectLayer && !homeHooks);
-  if (!privateHome) {
-    refuseForeignProjectLayer(sessionDir, fileRoot, null, guardCommand, projectGuardCommand, { writesProjectHooks });
-  }
-  if (writesProjectHooks)
+  if (guardCommand && !privateProjectLayer && !homeHooks)
     files.push({
       path: path.join(fileRoot, CODEX_HOOKS_REL),
-      text: hooksDocument(guardCommand!),
+      text: hooksDocument(guardCommand),
       secret: false,
     });
   if (src && !privateProjectLayer) files.push({ path: dest, copyFrom: src, text: '', secret: false });
   if (!privateProjectLayer) files.push(...selectedFiles);
+  if (!privateHome) refuseForeignProjectLayer(sessionDir, fileRoot, null, guardCommand, projectGuardCommand, files);
   return {
     prelaunchBinding: ref && !privateHome ? { sessionRecord: sessionFile(ref, env) } : {},
     sessionRecord: ref ? sessionFile(ref, env) : null,
@@ -2522,6 +2521,14 @@ async function stop(ref: string, { timeoutMs = STOP_TIMEOUT_MS, deferSelf = fals
 }
 
 export const codexDriver = {
+  installHooks: {
+    rel: CODEX_HOOKS_REL,
+    skillsRel: CODEX_SKILLS_REL,
+    style: 'nested',
+    busEvent: BUS_HOOK_EVENT,
+    guardEvents: [GUARD_HOOK_EVENT, GUARD_START_EVENT],
+    wrap: (doc, hooks) => ({ ...doc, hooks }),
+  },
   reservationState,
   retireUnstarted,
   id: CODEX,

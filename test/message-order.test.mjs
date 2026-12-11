@@ -158,6 +158,26 @@ test('reconstruction includes open intents and refuses unknown or malformed reta
   assert.deepEqual(fs.readFileSync(messageOrderFile(f.engine.home)), before);
 });
 
+test('a lost journal with retained messages blocks first allocation and reconstruction', (t) => {
+  const f = fixture(t);
+  const other = newTaskIdentity('other').id;
+  f.engine.createTask({ id: other, title: 'Other journal', owner: f.participant('orchestrator') });
+  const retained = f.engine.sendSync(other, {
+    from: 'orchestrator',
+    to: ['orchestrator'],
+    type: 'question',
+    body: 'retained',
+  });
+  const file = f.engine.taskFile(other);
+  const head = messageOrderFile(f.engine.home);
+  fs.unlinkSync(head);
+  fs.unlinkSync(file);
+  assert.throws(() => f.send('must refuse'), { code: 'ENOENT', path: file });
+  assert.throws(() => f.engine.rebuildMessageOrder(), { code: 'ENOENT', path: file });
+  assert.equal(fs.existsSync(head), false);
+  assert.ok(fs.existsSync(path.join(path.dirname(file), 'messages', `${retained.message.id}.json`)));
+});
+
 test('normal short-lived engine allocation rereads bounded head without scanning retained canonical history', (t) => {
   const f = fixture(t);
   f.send('initialize');

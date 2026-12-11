@@ -16,7 +16,7 @@ import { codexDriver } from '../lib/driver-codex.js';
 import { commandReceipts, readStopConfirmation } from '../lib/codex-command-receipts.js';
 import { codexStateHome, sessionFile, sessionKey, writeSession } from '../lib/codex-session.js';
 import { persistNativeParticipant, reserveNativeParticipant, retainNativeStop } from '../lib/native-lifecycle.js';
-import { bindBeforeLaunch } from '../lib/liftoff.js';
+import { bindBeforeLaunch } from '../lib/driver-common.js';
 
 process.env.CLAUDE_CODE_SESSION_ID = 'lifecycle-owner';
 process.env.PROMPTOBUS_WARDEN = 'off';

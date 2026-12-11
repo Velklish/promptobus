@@ -1,6 +1,7 @@
+import assert from 'node:assert/strict';
 import { check, skip } from './check.mjs';
 import { makeServiceTestDirectory } from './service-test-directory.mjs';
-import { request } from 'node:http';
+import { managedRpc } from './fixtures/managed-rpc.mjs';
 import { Readable } from 'node:stream';
 import {
   chmodSync,
@@ -118,37 +119,6 @@ if (!['darwin', 'linux'].includes(process.platform)) {
     }
     return { output, error };
   };
-  const rpc = (credential, connection, method, params = {}, id = 1) =>
-    new Promise((resolve, reject) => {
-      const body = JSON.stringify({ jsonrpc: '2.0', ...(id === null ? {} : { id }), method, params });
-      const call = request(
-        credential.busUrl,
-        {
-          method: 'POST',
-          headers: {
-            authorization: `Bearer ${credential.token}`,
-            accept: 'application/json, text/event-stream',
-            'content-type': 'application/json',
-            'content-length': Buffer.byteLength(body),
-            ...(connection ? { 'mcp-session-id': connection, 'mcp-protocol-version': '2025-06-18' } : {}),
-          },
-        },
-        (response) => {
-          let text = '';
-          response.setEncoding('utf8');
-          response.on('data', (chunk) => {
-            text += chunk;
-          });
-          response.on('end', () =>
-            resolve({ status: response.statusCode, session: response.headers['mcp-session-id'], text }),
-          );
-          response.on('error', reject);
-        },
-      );
-      call.setTimeout(10000, () => call.destroy(new Error('Fixture HTTP request timed out')));
-      call.on('error', reject);
-      call.end(body);
-    });
   const publishUnitNative = (file, nativeId) => {
     const current = readPrivate(file),
       executable = recordVersion(realpathSync(process.execPath));
@@ -222,25 +192,22 @@ if (!['darwin', 'linux'].includes(process.platform)) {
       { env: { BAD: 1 } },
     ]) {
       writePrivate(snapshotFile, { ...saved, ...changed });
-      let refused = false;
-      try {
-        readOwnerEnvironment(host, snapshotFile, options);
-      } catch {
-        refused = true;
-      }
-      check('owner environment refuses a changed workspace, store, runtime or value type', refused);
+      assert.throws(
+        () => readOwnerEnvironment(host, snapshotFile, options),
+        changed.env ? /string values/ : /identity does not match/,
+      );
     }
     writePrivate(snapshotFile, saved);
     chmodSync(snapshotFile, 0o644);
-    let publicSnapshotRefused = false;
-    try {
-      readOwnerEnvironment(host, snapshotFile, options);
-    } catch {
-      publicSnapshotRefused = true;
-    }
-    check('owner environment refuses a readable-by-others snapshot', publicSnapshotRefused);
+    assert.throws(() => readOwnerEnvironment(host, snapshotFile, options), /owned private regular file/);
     chmodSync(snapshotFile, 0o600);
-    for (const harness of ['claude', 'cursor', 'codex', 'opencode']) {
+    const identities = {
+      claude: 'CLAUDE_CODE_SESSION_ID',
+      cursor: 'CURSOR_CONVERSATION_ID',
+      codex: 'CODEX_THREAD_ID',
+      opencode: null,
+    };
+    for (const [harness, expectedVariable] of Object.entries(identities)) {
       const nativeId = `native-${harness}`,
         task = `launch-${harness}-t20261030-000000`;
       createTask(home, { id: task, title: 'managed native fixture', owner: nativeId });
@@ -264,46 +231,37 @@ if (!['darwin', 'linux'].includes(process.platform)) {
         options,
       );
       clients.push(credential);
-      const before = factories.length,
-        initialized = await rpc(credential, null, 'initialize', {
-          protocolVersion: '2025-06-18',
+      const before = factories.length;
+      const connection = { url: credential.busUrl, protocol: '2025-06-18' };
+      const rpc = (method, params, id) => managedRpc(credential, connection, method, params, id);
+      const initialized = await rpc(
+        'initialize',
+        {
+          protocolVersion: connection.protocol,
           capabilities: {},
           clientInfo: { name: 'managed-launch-fixture', version: '1' },
-        });
-      await rpc(credential, initialized.session, 'notifications/initialized', {}, null);
-      const discovered = await rpc(credential, initialized.session, 'tools/list', {}, 2);
-      const denied = await rpc(
-        credential,
-        initialized.session,
-        'tools/call',
-        { name: 'promptobus_task', arguments: {} },
-        3,
+        },
+        1,
       );
+      connection.session = initialized.headers['mcp-session-id'];
+      await rpc('notifications/initialized', {}, null);
+      const discovered = await rpc('tools/list', {}, 2);
+      const taskCall = { name: 'promptobus_task', arguments: {} };
+      const denied = await rpc('tools/call', taskCall, 3);
       check(
         `${harness} pending discovery stays pure and tools refuse before owner realization`,
         initialized.status === 200 && discovered.status === 200 && denied.status === 403 && factories.length === before,
-        JSON.stringify({ initialized, discovered, denied }),
+        JSON.stringify([initialized.status, discovered.status, denied.status]),
       );
       await owner({ operation: 'realize', clientId: credential.clientId, threadId: nativeId });
-      const called = await rpc(
-        credential,
-        initialized.session,
-        'tools/call',
-        { name: 'promptobus_task', arguments: {}, ...(harness === 'codex' ? { _meta: { threadId: nativeId } } : {}) },
-        4,
-      );
-      const actor = factories.at(-1),
-        expectedVariable =
-          harness === 'claude'
-            ? 'CLAUDE_CODE_SESSION_ID'
-            : harness === 'cursor'
-              ? 'CURSOR_CONVERSATION_ID'
-              : harness === 'codex'
-                ? 'CODEX_THREAD_ID'
-                : null;
+      if (harness === 'codex') taskCall._meta = { threadId: nativeId };
+      const called = await rpc('tools/call', taskCall, 4);
+      const actor = factories.at(-1);
       check(
         `${harness} realization keeps the MCP session and constructs only its own native actor`,
         called.status === 200 &&
+          !called.json.result?.isError &&
+          called.text.includes(task) &&
           factories.length === before + 1 &&
           Object.isFrozen(actor.env) &&
           (expectedVariable
@@ -357,39 +315,36 @@ if (!['darwin', 'linux'].includes(process.platform)) {
       env: { ...env, PROMPTOBUS_ROLE: address },
       commonEnv: env,
     };
-    let missingSnapshotRefused = false;
-    try {
-      const unexpected = await finalizeManagedServiceLaunch(host, {
-        ...base,
-        launch: { ...plan, mcpConfig: { mcpServers: {} }, files: [] },
-      });
-      launches.push(unexpected.service);
-    } catch (error) {
-      missingSnapshotRefused = /private root owner environment/.test(error.message);
-    }
-    check('a managed caller cannot rename its captured environment as a root snapshot', missingSnapshotRefused);
-    const privateEntries = readdirSync(paths.directory).length;
-    let strippedManagedRefused = false;
-    try {
-      const unexpected = await finalizeManagedServiceLaunch(host, {
-        ...base,
-        launch: { ...plan, mcpConfig: { mcpServers: {} }, files: [] },
-        env: { ...env, PROMPTOBUS_ROLE: 'orchestrator' },
-        commonEnv: {
-          ...env,
-          PROMPTOBUS_ROLE: 'orchestrator',
-          PROMPTOBUS_CODEX_SESSION: '/owned/managed-session',
-          CODEX_HOME: '/private/managed-account',
+    for (const [label, overrides] of [
+      ['a managed caller cannot rename its captured environment as a root snapshot', {}],
+      [
+        'stripped child env cannot hide managed markers in the raw common snapshot',
+        {
+          env: { ...env, PROMPTOBUS_ROLE: 'orchestrator' },
+          commonEnv: {
+            ...env,
+            PROMPTOBUS_ROLE: 'orchestrator',
+            PROMPTOBUS_CODEX_SESSION: '/owned/managed-session',
+            CODEX_HOME: '/private/managed-account',
+          },
         },
-      });
-      launches.push(unexpected.service);
-    } catch (error) {
-      strippedManagedRefused = /private root owner environment/.test(error.message);
+      ],
+    ]) {
+      const before = readdirSync(paths.directory);
+      await assert.rejects(
+        async () => {
+          const unexpected = await finalizeManagedServiceLaunch(host, {
+            ...base,
+            ...overrides,
+            launch: { ...plan, mcpConfig: { mcpServers: {} }, files: [] },
+          });
+          launches.push(unexpected.service);
+        },
+        /private root owner environment/,
+        label,
+      );
+      assert.deepEqual(readdirSync(paths.directory), before, label);
     }
-    check(
-      'stripped child env cannot hide managed markers in the raw common snapshot',
-      strippedManagedRefused && readdirSync(paths.directory).length === privateEntries,
-    );
     const finalized = await finalizeManagedServiceLaunch(host, {
       ...base,
       env: {
@@ -500,32 +455,17 @@ if (!['darwin', 'linux'].includes(process.platform)) {
       path.join(paths.clients, 'invalid.json'),
       path.join(root, path.basename(finalized.service.credentialFile)),
     ]) {
-      let refused = false;
-      try {
-        managedServiceHeaders(host, file, options);
-      } catch {
-        refused = true;
-      }
-      check('managed headers refuse invalid or foreign credential references', refused);
+      assert.throws(() => managedServiceHeaders(host, file, options), /another service/);
     }
-    for (const changed of [
-      { runtime: 'foreign-runtime' },
-      { env: { ...credential.env, PROMPTOBUS_TASK: 'another-task' } },
+    const clientFile = finalized.service.credentialFile;
+    const staged = readPrivate(clientFile);
+    for (const [change, reason] of [
+      [{ runtime: 'foreign-runtime' }, /no native launch binding/],
+      [{ env: { ...credential.env, PROMPTOBUS_TASK: 'another-task' } }, /task and address/],
     ]) {
-      writePrivate(finalized.service.credentialFile, { ...readPrivate(finalized.service.credentialFile), ...changed });
-      let refused = false;
-      try {
-        managedServiceHeaders(host, finalized.service.credentialFile, options);
-      } catch {
-        refused = true;
-      }
-      check('managed headers refuse a mismatched runtime or staged actor', refused);
-      // beforeStart has changed the lifetime from the original reservation.
-      writePrivate(finalized.service.credentialFile, {
-        ...readPrivate(finalized.service.credentialFile),
-        runtime: credential.runtime,
-        env: credential.env,
-      });
+      writePrivate(clientFile, { ...staged, ...change });
+      assert.throws(() => managedServiceHeaders(host, clientFile, options), reason);
+      writePrivate(clientFile, staged);
     }
     for (const changed of [
       { task: 'another-task' },
@@ -558,27 +498,11 @@ if (!['darwin', 'linux'].includes(process.platform)) {
         refused.error,
       );
     }
-    let wrongIdRefused = false;
-    try {
-      await finalized.service.realize('unproven-native');
-    } catch (error) {
-      wrongIdRefused = /owned launch record/.test(error.message);
-    }
-    check(
-      'owner realization cannot invent a native ID absent from the owned record',
-      wrongIdRefused && readPrivate(finalized.service.credentialFile).nativeBinding.state === 'pending',
-    );
+    await assert.rejects(finalized.service.realize('unproven-native'), /owned launch record/);
+    assert.equal(readPrivate(clientFile).nativeBinding.state, 'pending');
     writePrivate(record, { ...readPrivate(record), sessionId: nativeId });
-    let unprovedRefused = false;
-    try {
-      await finalized.service.realize(nativeId);
-    } catch (error) {
-      unprovedRefused = /verified fresh creation/.test(error.message);
-    }
-    check(
-      'an owned ID without a producer packet remains pending',
-      unprovedRefused && readPrivate(finalized.service.credentialFile).nativeBinding.state === 'pending',
-    );
+    await assert.rejects(finalized.service.realize(nativeId), /verified fresh creation/);
+    assert.equal(readPrivate(clientFile).nativeBinding.state, 'pending');
     publishUnitNative(record, nativeId);
     const publishedVersion = recordVersion(record),
       publishedEvidence = readPrivate(record).nativeStartEvidence;
@@ -598,38 +522,13 @@ if (!['darwin', 'linux'].includes(process.platform)) {
       sameRecordVersion(publishedVersion) &&
         JSON.stringify(readPrivate(record).nativeStartEvidence) === JSON.stringify(publishedEvidence),
     );
-    let foreignStartRefused = false;
-    try {
-      bindManagedNativeStart({ ...repeated, nativeId: 'foreign-native-id' });
-    } catch {
-      foreignStartRefused = true;
-    }
-    check(
-      'a foreign Claude hook refuses without rewriting the published native record',
-      foreignStartRefused && sameRecordVersion(publishedVersion),
-    );
-    let realized = true,
-      realizationError;
-    try {
-      await finalized.service.realize(nativeId);
-    } catch (error) {
-      realized = false;
-      realizationError = error;
-    }
-    check(
-      'the actual owned native ID realizes the managed grant',
-      realized && readPrivate(finalized.service.credentialFile).nativeBinding.sessionId === nativeId,
-      realizationError?.stack,
-    );
+    assert.throws(() => bindManagedNativeStart({ ...repeated, nativeId: 'foreign-native-id' }), /disagrees/);
+    assert.ok(sameRecordVersion(publishedVersion), 'foreign hook must preserve the published record');
+    await finalized.service.realize(nativeId);
+    assert.equal(readPrivate(clientFile).nativeBinding.sessionId, nativeId);
     const verified = readPrivate(record);
     writePrivate(record, { ...verified, launchId: 'replacement-launch' });
-    let replacedRefused = false;
-    try {
-      readManagedServiceHookContext(host, finalized.service.credentialFile, options);
-    } catch {
-      replacedRefused = true;
-    }
-    check('hook lookup refuses a replaced launch generation before any handshake', replacedRefused);
+    assert.throws(() => readManagedServiceHookContext(host, clientFile, options), /record identity changed/);
     writePrivate(record, verified);
     const lateTask = 'late-owner-t20261030-000000',
       lateRef = 'late-owner-ref',
@@ -708,30 +607,23 @@ if (!['darwin', 'linux'].includes(process.platform)) {
       'an unpublished deferred SessionStart cannot publish a native contact point',
       readWake(home, lateTask, 'orchestrator') === null && !existsSync(path.join(home, 'tasks', lateTask)),
     );
-    createTask(home, { id: lateTask, title: 'published owner', owner: 'late-native' });
-    upsertParticipant(
-      home,
-      lateTask,
-      participantRecord('orchestrator', {
-        harness: 'claude',
-        sessionRef: lateRef,
-        sessionId: 'late-native',
-        sessionRecord: lateRecord,
-      }),
-    );
-    createTask(home, { id: aliasTask, title: 'published alias owner', owner: 'late-native' });
-    upsertParticipant(
-      home,
-      aliasTask,
-      participantRecord('orchestrator', {
-        harness: 'claude',
-        sessionRef: lateRef,
-        sessionId: 'late-native',
-        sessionRecord: aliasRecord,
-      }),
-    );
-    publishUnitNative(lateRecord, 'late-native');
-    publishUnitNative(aliasRecord, 'late-native');
+    for (const [id, sessionRecord] of [
+      [lateTask, lateRecord],
+      [aliasTask, aliasRecord],
+    ]) {
+      createTask(home, { id, title: 'published owner', owner: 'late-native' });
+      upsertParticipant(
+        home,
+        id,
+        participantRecord('orchestrator', {
+          harness: 'claude',
+          sessionRef: lateRef,
+          sessionId: 'late-native',
+          sessionRecord,
+        }),
+      );
+    }
+    for (const file of [lateRecord, aliasRecord]) publishUnitNative(file, 'late-native');
     await late.service.realize('late-native');
     check(
       'actual owner publication upgrades the staged reservation before realization',

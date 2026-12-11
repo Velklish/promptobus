@@ -1,8 +1,7 @@
-import { isDeepStrictEqual } from 'node:util';
 import type { PromptobusHost } from '../dist/index.js';
 import { isSupportedPosixShell, observeRootProcess, processExecutable, processParent } from './root-process.js';
-import { readPrivate, recordOf, recordVersion, sameRecordVersion } from './service-state.js';
-import { bindManagedNativeStart, driverByHarness, readClaudeStartupSession, REGISTRY } from './drivers.js';
+import { readPrivate, recordVersion, sameRecordVersion } from './service-state.js';
+import { bindManagedNativeStart, driverByHarness, REGISTRY } from './drivers.js';
 import { CLIENT_FILE, readManagedServiceHookContext, realizeManagedServiceClient } from './service-launch.js';
 import { logWarden, taskExists, withTaskLock, writeJsonAtomic } from './store.js';
 
@@ -24,34 +23,16 @@ export async function authorizeManagedClaudeExecution(
   const file = env[CLIENT_FILE];
   if (!file) throw new Error('Claude execution requires its owned staged client');
   const context = readManagedServiceHookContext(host, file, { env, cwd });
-  const record = readPrivate(context.record);
-  const evidence = recordOf(record) ? (record.nativeAdmissionEvidence ?? record.nativeStartupCandidate) : null;
-  const command = recordOf(record) && recordOf(record.nativeCommand) ? record.nativeCommand : null;
-  if (
-    context.harness !== 'claude' ||
-    !recordOf(record) ||
-    record.sessionId !== event.session_id ||
-    !recordOf(evidence) ||
-    evidence.kind !== 'native-session-start' ||
-    evidence.source !== 'startup' ||
-    !command ||
-    evidence.nativeStore !== command.nativeStore ||
-    !isDeepStrictEqual(evidence.executable, command.executable) ||
-    (!record.nativeAdmissionEvidence && (evidence.launchId !== context.launchId || evidence.ref !== context.ref)) ||
-    evidence.nativeId !== event.session_id ||
-    typeof evidence.transcript !== 'string' ||
-    (event.transcript_path !== undefined && event.transcript_path !== evidence.transcript) ||
-    !isDeepStrictEqual(evidence.process, await hookParent())
-  ) {
-    throw new Error('Claude execution requires the same verified fresh startup and native process');
-  }
+  const verify = driverByHarness(context.harness).verifyManagedExecution;
+  if (!verify) throw new Error('Claude execution requires its own startup verifier');
+  const transcript = await verify({ ...context, event, hookParent });
   const published = await authorizeManagedNativeStart(
     host,
     {
       hook_event_name: 'SessionStart',
       source: 'startup',
       session_id: event.session_id,
-      transcript_path: evidence.transcript,
+      transcript_path: transcript,
     },
     env,
     cwd,
@@ -68,43 +49,39 @@ export async function authorizeManagedNativeStart(
   { verifyClaudeRegistry = false } = {},
 ): Promise<boolean> {
   const file = env[CLIENT_FILE];
-  const startEvents = new Set(
-    Object.values(REGISTRY.drivers).map((driver) => driver.options.managedStartHook?.event ?? 'SessionStart'),
-  );
-  if (!file || typeof event.hook_event_name !== 'string' || !startEvents.has(event.hook_event_name)) return false;
+  if (
+    !file ||
+    typeof event.hook_event_name !== 'string' ||
+    !Object.values(REGISTRY.drivers).some((driver) => driver.options.managedStartHook?.event === event.hook_event_name)
+  )
+    return false;
   const context = readManagedServiceHookContext(host, file, { env, cwd });
   const driver = driverByHarness(context.harness);
-  const startHook = driver.options.managedStartHook ?? { event: 'SessionStart', idField: 'session_id' };
-  if (event.hook_event_name !== startHook.event) return false;
+  const { managedBindingMode, managedStartHook: startHook } = driver.options;
+  if (managedBindingMode !== 'hook' || !startHook || event.hook_event_name !== startHook.event) return false;
+  if (!driver.proveManagedHookStart || !driver.bindManagedStart)
+    throw new Error('Managed hook start requires native evidence and binding operations');
   const nativeId = event[startHook.idField];
   if (typeof nativeId !== 'string' || !/^\S+$/u.test(nativeId))
     throw new Error('Native start requires the actual hook session identity');
-  let published: boolean;
-  if (driver.proveManagedHookStart) {
-    const result = await driver.proveManagedHookStart({
-      ...context,
-      nativeId,
-      event,
-      cwd,
-      verifyClaudeRegistry,
-      hookParent,
-      processExecutable,
-      readClaudeStartupSession,
-      recordVersion,
-      sameRecordVersion,
-      readPrivate,
-      logWarden,
-      withTaskLock,
-      writeJsonAtomic,
-      taskExists,
-      bind: bindManagedNativeStart,
-    });
-    if (!result.ready) return false;
-    published = result.published;
-  } else {
-    ({ published } = bindManagedNativeStart({ ...context, nativeId, transcript: event.transcript_path }));
-  }
-  if (!published) return false;
+  const result = await driver.proveManagedHookStart({
+    ...context,
+    nativeId,
+    event,
+    cwd,
+    verifyClaudeRegistry,
+    hookParent,
+    processExecutable,
+    recordVersion,
+    sameRecordVersion,
+    readPrivate,
+    logWarden,
+    withTaskLock,
+    writeJsonAtomic,
+    taskExists,
+    bind: bindManagedNativeStart,
+  });
+  if (!result.ready || !result.published) return false;
   await realizeManagedServiceClient(host, file, nativeId, { env, cwd });
   return true;
 }

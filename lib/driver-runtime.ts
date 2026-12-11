@@ -147,6 +147,22 @@ export interface LibDriver extends Omit<
   | 'proveManagedHookStart'
 > {
   readonly availability?: RoutingAdapter;
+  readonly installHooks?: {
+    rel: string;
+    skillsRel: string;
+    style: 'flat' | 'nested';
+    busEvent: string;
+    guardEvents: import('./install.js').HookIntent['event'][];
+    validate?(hooks: Record<string, unknown[]>): string[];
+    wrap(doc: Record<string, unknown>, hooks: Record<string, unknown[]>): Record<string, unknown>;
+  };
+  checkoutAssignment?(
+    checkout: string,
+    files: LibLaunchPlan['files'],
+  ): {
+    path: string;
+    exclude: import('./git-exclude.js').GitExcludeRule;
+  } | null;
   inspectPreview?: Driver['inspect'];
   replaceMcpServers?(plan: LibLaunchPlan, servers: Record<string, LibMcpServer>): void;
   resumeState?(
@@ -160,7 +176,7 @@ export interface LibDriver extends Omit<
     tool?: LibToolBin | null,
     guardCommand?: string | null,
     projectGuardCommand?: string | null,
-    options?: { writesProjectHooks?: boolean },
+    files?: Readonly<LaunchPlan['files']>,
   ): void;
   prepare?: (context: LibPrepareContext) => LibLaunchPlan;
   spawn?: (plan: LibLaunchPlan, runtime: LibSpawnContext) => Promise<LibSpawnResult>;
@@ -223,41 +239,30 @@ export interface LibDriver extends Omit<
     stage: 'lock-acquired' | 'post-assert';
     fresh: boolean;
   }): Promise<void> | void;
-  bindManagedStart?(context: {
-    home: string;
-    task: string;
-    address: string;
-    ref: string;
-    file: string;
+  bindManagedStart?(
+    context: {
+      home: string;
+      task: string;
+      address: string;
+      ref: string;
+      file: string;
+      launchId: string;
+      nativeId: string;
+      idField: string;
+      deferTaskBinding: boolean;
+      published: boolean;
+      participant: ParticipantV1 | null;
+      version: { file: string; version: string };
+      record: Record<string, unknown>;
+    } & Pick<import('./drivers.js').ManagedNativeStart, 'transcript' | 'nativeProof' | 'nativeProcessEvidence'>,
+  ): { published: boolean };
+  verifyManagedExecution?(context: {
+    record: string;
     launchId: string;
-    nativeId: string;
-    idField: string;
-    deferTaskBinding: boolean;
-    published: boolean;
-    participant: ParticipantV1 | null;
-    version: { file: string; version: string };
-    record: Record<string, unknown>;
-    transcript?: unknown;
-    nativeProcessEvidence?: {
-      version: { file: string; version: string };
-      process: { pid: number; birth: string };
-      executable: { file: string; version: string };
-    };
-    nativeProof?: {
-      version: { file: string; version: string };
-      binding: { harness: string; nativeStore: string; nativeId: string; process: { pid: number; birth: string } };
-      evidence: {
-        kind: string;
-        source: string;
-        nativeStore: string;
-        nativeId: string;
-        process: { pid: number; birth: string };
-        transcript: string;
-        executable: { file: string; version: string };
-        registry?: { sessionId: string; name: string; cwd: string };
-      };
-    };
-  }): { published: boolean };
+    ref: string;
+    event: Readonly<Record<string, unknown>>;
+    hookParent: () => Promise<{ pid: number; birth: string } | null>;
+  }): Promise<string>;
   proveManagedHookStart?(context: {
     harness: string;
     home: string;
@@ -273,12 +278,6 @@ export interface LibDriver extends Omit<
     verifyClaudeRegistry?: boolean;
     hookParent: (purpose?: 'cursor-hook') => Promise<{ pid: number; birth: string } | null>;
     processExecutable: (identity: { pid: number; birth: string }) => Promise<string | null>;
-    readClaudeStartupSession: (
-      source: { executable: string; nativeStore: string },
-      sessionId: string,
-      name: string,
-      cwd: string,
-    ) => { sessionId: string; name: string; cwd: string } | null;
     recordVersion: (file: string) => { file: string; version: string };
     sameRecordVersion: (expected: { file: string; version: string }) => boolean;
     readPrivate: (file: string) => unknown;
@@ -286,37 +285,7 @@ export interface LibDriver extends Omit<
     withTaskLock: <T>(home: string, task: string, fn: () => T) => T;
     writeJsonAtomic: (file: string, data: unknown, options?: { mode?: number }) => void;
     taskExists: (home: string, task: string) => boolean;
-    bind: (input: {
-      harness: string;
-      home: string;
-      task: string;
-      address: string;
-      ref: string;
-      record: string;
-      launchId: string;
-      nativeId: string;
-      deferTaskBinding: boolean;
-      transcript?: unknown;
-      nativeProcessEvidence?: {
-        version: { file: string; version: string };
-        process: { pid: number; birth: string };
-        executable: { file: string; version: string };
-      };
-      nativeProof?: {
-        version: { file: string; version: string };
-        binding: { harness: string; nativeStore: string; nativeId: string; process: { pid: number; birth: string } };
-        evidence: {
-          kind: 'native-session-start';
-          source: 'startup';
-          nativeStore: string;
-          nativeId: string;
-          process: { pid: number; birth: string };
-          transcript: string;
-          executable: { file: string; version: string };
-          registry?: { sessionId: string; name: string; cwd: string };
-        };
-      };
-    }) => { published: boolean };
+    bind: typeof import('./drivers.js').bindManagedNativeStart;
   }): Promise<{ published: boolean; ready: boolean }>;
 }
 export interface LibRegistry extends Omit<Registry, 'drivers'> {

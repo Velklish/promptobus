@@ -1765,9 +1765,44 @@ async function stop(ref: string, waitOptions: Parameters<typeof stopSession>[1] 
   };
 }
 
+export function cursorUnprovenHookEvents(hooks: unknown) {
+  return Object.keys(hooks ?? {}).filter(
+    (event) => KNOWN_HOOK_EVENTS.includes(event) && !PROVEN_HOOK_EVENTS.includes(event),
+  );
+}
+
+export function assertCursorHookEvents(hooks: unknown) {
+  const unknown = Object.keys(hooks ?? {}).filter((event) => !KNOWN_HOOK_EVENTS.includes(event));
+  if (unknown.length) {
+    throw new GateError(
+      `install: unknown Cursor hook event ${unknown.map((event) => `"${event}"`).join(', ')} — known: ${KNOWN_HOOK_EVENTS.join(', ')}`,
+    );
+  }
+}
+
 /** Cursor driver. `attach: false` — no user attach to a foreign session; not to be confused with a
  * PERSON entering. `activation: 'push'` — text is injected into the live session, queueing if busy. */
 export const cursorDriver = {
+  installHooks: {
+    rel: path.join(CURSOR_DIR, 'hooks.json'),
+    skillsRel: CURSOR_SKILLS_REL,
+    style: 'flat',
+    busEvent: 'postToolUse',
+    guardEvents: [GUARD_HOOK_EVENT],
+    validate(hooks) {
+      assertCursorHookEvents(hooks);
+      return cursorUnprovenHookEvents(hooks);
+    },
+    wrap: (doc, hooks) => ({ ...doc, version: doc.version === undefined ? HOOKS_VERSION : doc.version, hooks }),
+  },
+  checkoutAssignment(checkout, files) {
+    const directory = path.join(checkout, CURSOR_DIR);
+    if (!files.some((file) => path.resolve(file.path).startsWith(directory + path.sep))) return null;
+    return {
+      path: path.join(directory, 'promptobus-assignment.md'),
+      exclude: { owner: 'promptobus', key: 'pb-cursor-assignment', pattern: '/.cursor/promptobus-*.md' },
+    };
+  },
   id: CURSOR,
   capabilities: {
     spawn: true,

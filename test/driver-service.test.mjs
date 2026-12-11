@@ -200,6 +200,16 @@ for (const options of [
     assert.equal(client.id, id);
     assert.equal(client.sessionId, participant(s).metadata.sessionId);
     assert.equal(participant(s).harness, id);
+    assert.deepEqual(
+      s
+        .trace()
+        .filter((x) => x.event === 'layer')
+        .map(({ lift, paths }) => ({ lift, paths })),
+      [
+        { lift: false, paths: [id + '.ini'] },
+        { lift: true, paths: [id + '.ini'] },
+      ],
+    );
     assert.equal(!!participant(s).metadata.nativeLaunchId, reserve);
     checkTask(await call(client), 'Pilot worker');
     s.cli(['service', 'stop'], /still has live clients/);

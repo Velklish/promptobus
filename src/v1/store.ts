@@ -27,6 +27,7 @@ export interface NewTask {
   adapter?: Record<string, unknown>;
   parent?: string;
   teamlead?: ParticipantV1;
+  rootContact?: ParticipantV1;
 }
 
 interface TaskLinkIntent {
@@ -79,11 +80,14 @@ function validTaskLink(value: unknown, parent: string): asserts value is TaskLin
   requireValid('participant', intent.teamlead, { task: parent, participant: intent.teamlead?.id });
   const owner = intent.child.participants.find((p) => p.id === intent.child.owner);
   const session = owner && ownerSession(owner);
+  const contact = intent.child.participants.find((p) => p.id !== intent.child.owner);
   if (
     intent.parent !== parent ||
     intent.child.parent !== parent ||
     !owner ||
     owner.role !== 'orchestrator' ||
+    intent.child.participants.length !== (contact ? 2 : 1) ||
+    (contact && (contact.role !== 'root' || contact.metadata.rootTask !== parent)) ||
     intent.teamlead.role !== 'teamlead' ||
     !session ||
     sessionIdOf(intent.teamlead) !== session ||
@@ -321,7 +325,7 @@ function writeNewTask(home: string, meta: TaskV1, fault: FaultHook = NO_FAULT): 
 
 export function createTask(
   home: string,
-  { id, title, owner, adapter = {}, parent, teamlead }: NewTask,
+  { id, title, owner, adapter = {}, parent, teamlead, rootContact }: NewTask,
   now: Clock,
   fault: FaultHook = NO_FAULT,
   cli: ReaderVersion = null,
@@ -337,11 +341,13 @@ export function createTask(
     owner: owner.id,
     created: at,
     updated: at,
-    participants: [owner],
+    participants: rootContact === undefined ? [owner] : [owner, rootContact],
     adapter,
   };
   requireValid('task', meta, { task: id });
   if (parent === undefined) {
+    if (rootContact !== undefined)
+      fail('schema-invalid', `task ${id} has a root contact without a parent`, { task: id });
     if (teamlead !== undefined) fail('schema-invalid', `task ${id} has a teamlead without a parent`, { task: id });
     return writeNewTask(home, meta);
   }

@@ -1314,6 +1314,11 @@ try {
         });
         const pb203CurBrief = path.join(pb203CurWs, 'pb203-cur-brief.md');
         writeFileSync(pb203CurBrief, '# PB203 cursor brief\n');
+        const closeCursor = async ({ name, launch }) => {
+          await cursorDriver.stop(name);
+          const service = launch?.service;
+          if (service?.credentialFile && existsSync(service.credentialFile)) await service.revoke();
+        };
         const stopCursorService = async () => {
           await abortTaskWarden(pb203CurBase, pb203CurTask, pb203CurOptions);
           for (let attempt = 0; attempt < 20; attempt += 1) {
@@ -1401,26 +1406,26 @@ try {
             harness: 'cursor',
             ...pb203Sel,
           });
-          const wtCursorStatus = spawnSync(
-            'git',
-            ['-C', liveCursorWorker.worktreePath, 'status', '--porcelain', '--untracked-files=all'],
-            { encoding: 'utf8' },
-          );
-          const wtExcludeCheck = spawnSync(
-            'git',
-            ['-C', liveCursorWorker.worktreePath, 'check-ignore', '-v', '--', '.cursor/hooks.json'],
-            { encoding: 'utf8' },
-          );
-          const wtNeighborCheck = spawnSync(
-            'git',
-            ['-C', liveCursorWorker.worktreePath, 'check-ignore', '-v', '--', '.cursor/rules/user.mdc'],
-            { encoding: 'utf8' },
+          const gitIn = (worktree, ...args) => spawnSync('git', ['-C', worktree, ...args], { encoding: 'utf8' });
+          const ignored = (worktree, file) => gitIn(worktree, 'check-ignore', '-v', '--', file);
+          const wt = liveCursorWorker.worktreePath;
+          const wtCursorStatus = gitIn(wt, 'status', '--porcelain', '--untracked-files=all');
+          const index = gitIn(wt, 'ls-files', '--stage', '--', '.cursor');
+          const assignment = ignored(wt, '.cursor/promptobus-assignment.md');
+          check(
+            'Cursor assignment is excluded by the owned rule and no Cursor file is staged',
+            index.status === 0 &&
+              !index.stdout &&
+              assignment.status === 0 &&
+              assignment.stdout.includes('/.cursor/promptobus-*.md'),
+            JSON.stringify({ index: index.stdout, assignment: assignment.stdout }),
           );
           check(
             'PB-203 live Cursor worker omits .cursor/.gitignore and leaves neighbor visible via point-wise info/exclude',
             !existsSync(path.join(liveCursorWorker.worktreePath, '.cursor', '.gitignore')) &&
-              wtExcludeCheck.status === 0 &&
-              wtNeighborCheck.status === 1 &&
+              wtCursorStatus.status === 0 &&
+              ignored(wt, '.cursor/hooks.json').status === 0 &&
+              ignored(wt, '.cursor/rules/user.mdc').status === 1 &&
               wtCursorStatus.stdout.includes('?? .cursor/rules/user.mdc') &&
               readFileSync(path.join(liveCursorWorker.worktreePath, '.cursor', 'rules', 'user.mdc'), 'utf8') ===
                 'user cursor keep\n' &&
@@ -1428,13 +1433,7 @@ try {
                 0o640,
             wtCursorStatus.stdout,
           );
-          await cursorDriver.stop(liveCursorWorker.name);
-          if (
-            liveCursorWorker.launch?.service?.credentialFile &&
-            existsSync(liveCursorWorker.launch.service.credentialFile)
-          ) {
-            await liveCursorWorker.launch.service.revoke();
-          }
+          await closeCursor(liveCursorWorker);
 
           pb203OnPrepare = null;
           planCursorParticipant(cursorHarness.home, 'reviewer:pb203-cur-live', {
@@ -1451,13 +1450,7 @@ try {
             readFileSync(userCurClone, 'utf8') === 'user cursor keep\n' &&
               !existsSync(path.join(pb203CurRepo, '.cursor', 'hooks.json')),
           );
-          await cursorDriver.stop(liveCursorReviewer.name);
-          if (
-            liveCursorReviewer.launch?.service?.credentialFile &&
-            existsSync(liveCursorReviewer.launch.service.credentialFile)
-          ) {
-            await liveCursorReviewer.launch.service.revoke();
-          }
+          await closeCursor(liveCursorReviewer);
 
           bus(pb203CurHome, { cli: pb203CurBase.version }).assignParticipant(
             pb203CurTask,
@@ -1489,23 +1482,13 @@ try {
             harness: 'cursor',
             ...pb203Sel,
           });
-          const appExclude = spawnSync(
-            'git',
-            ['-C', liveCursorApprover.worktreePath, 'check-ignore', '-v', '--', '.cursor/hooks.json'],
-            { encoding: 'utf8' },
-          );
+          const appExclude = ignored(liveCursorApprover.worktreePath, '.cursor/hooks.json');
           check(
             'PB-203 live Cursor approver isolates with point-wise info/exclude and no .cursor/.gitignore',
             !existsSync(path.join(liveCursorApprover.worktreePath, '.cursor', '.gitignore')) && appExclude.status === 0,
             appExclude.stderr,
           );
-          await cursorDriver.stop(liveCursorApprover.name);
-          if (
-            liveCursorApprover.launch?.service?.credentialFile &&
-            existsSync(liveCursorApprover.launch.service.credentialFile)
-          ) {
-            await liveCursorApprover.launch.service.revoke();
-          }
+          await closeCursor(liveCursorApprover);
         } finally {
           cursorDriver.spawn = originalCursorSpawn;
           await stopCursorService();

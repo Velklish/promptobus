@@ -17,14 +17,12 @@ import {
   participantOf,
   readTask,
   taskExists,
-  upsertParticipant,
   withTaskLock,
-  writeJsonAtomic,
 } from './store.js';
 import { readRecordAt } from './driver-common.js';
-import { readPrivate, recordOf, recordVersion, sameRecordVersion } from './service-state.js';
+import { readPrivate, recordOf, recordVersion } from './service-state.js';
 import type { ProcessIdentity, RecordVersion } from './service-state.js';
-import { realpathSync, existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { CLAUDE, CLAUDE_SKILLS_REL, claudeDriver, readClaudeStartupSession } from './driver-claude.js';
 import { CURSOR, CURSOR_SKILLS_REL, cursorDriver } from './driver-cursor.js';
 import { CODEX, CODEX_SKILLS_REL, codexDriver } from './driver-codex.js';
@@ -80,6 +78,13 @@ export const REGISTRY = createRegistry({
   fallback: CLAUDE,
 });
 export { readClaudeStartupSession };
+export {
+  HOOK_EVENTS_SOURCE_VERSION as CURSOR_HOOK_EVENTS_SOURCE_VERSION,
+  KNOWN_HOOK_EVENTS as CURSOR_HOOK_EVENTS,
+  PROVEN_HOOK_EVENTS as CURSOR_PROVEN_HOOK_EVENTS,
+  assertCursorHookEvents,
+  cursorUnprovenHookEvents,
+} from './driver-cursor.js';
 
 export function reviewMcpLaunchRefusal(
   driver: LibDriver,
@@ -137,6 +142,7 @@ export interface ManagedNativeStart {
 
 export function bindManagedNativeStart(input: ManagedNativeStart): { published: boolean } {
   const { harness, home, task, address, ref, record: file, launchId, nativeId, deferTaskBinding = false } = input;
+  if (!Object.hasOwn(REGISTRY.drivers, harness)) throw new GateError('Unknown managed native harness');
   if (!/^\S+$/u.test(nativeId) || !path.isAbsolute(file))
     throw new GateError('Managed native start has no owned native identity');
   const driver = driverByHarness(harness);
@@ -157,6 +163,12 @@ export function bindManagedNativeStart(input: ManagedNativeStart): { published: 
     const meta = taskExists(home, task) ? readTask(home, task) : null;
     if (meta && meta.status !== 'active') throw new GateError('Managed native start task is not active');
     const participant = meta ? participantOf(meta, address) : null;
+    if (
+      participant?.metadata.nativeLaunchId !== undefined &&
+      participant.metadata.nativeLaunchId !== launchId &&
+      participant.metadata.sessionRecord === file
+    )
+      throw new GateError('Managed native start belongs to a different participant generation');
     const published =
       participant?.harness === harness &&
       sessionRefOf(participant) === ref &&
@@ -199,38 +211,7 @@ export function bindManagedNativeStart(input: ManagedNativeStart): { published: 
         throw new GateError('Managed native start precedes the owned native API binding');
       return { published };
     }
-    let transcript: string | null = null;
-    if (typeof input.transcript === 'string' && path.isAbsolute(input.transcript)) {
-      try {
-        transcript = realpathSync(input.transcript);
-      } catch {
-        /* A missing transcript is not native-store proof. */
-      }
-    }
-    if (!sameRecordVersion(version)) throw new GateError('Managed native start record changed before publication');
-    writeJsonAtomic(
-      file,
-      {
-        ...record,
-        [idField]: nativeId,
-        boundAt: record.boundAt ?? new Date().toISOString(),
-        nativeStartEvidence: { kind: 'native-hook', harness, nativeId, transcript },
-        ...(!record.nativeAdmission
-          ? {
-              nativeAdmissionUnknown: {
-                harness,
-                nativeId,
-                reason: 'actual native store and process birth require owned launch readback',
-              },
-            }
-          : {}),
-      },
-      { mode: 0o600 },
-    );
-    if (published && participant!.metadata.sessionId !== nativeId) {
-      upsertParticipant(home, task, { ...participant!, metadata: { ...participant!.metadata, sessionId: nativeId } });
-    }
-    return { published };
+    throw new GateError(`Managed hook driver "${harness}" requires bindManagedStart`);
   };
   return taskExists(home, task) ? withTaskLock(home, task, bind) : bind();
 }

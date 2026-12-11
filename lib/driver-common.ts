@@ -203,7 +203,7 @@ export function bindBeforeLaunch(
   if (!record) fail(`participant ${address} of task ${task} disappeared before its session launch`);
   const pointerReviewer =
     !!record.metadata.reviewLaunchId &&
-    (record.harness === 'cursor' || record.harness === 'opencode') &&
+    !expected?.metadata?.nativeLaunchId &&
     typeof binding.sessionRecord === 'string' &&
     !binding.sessionId;
   let revokedHere = false;

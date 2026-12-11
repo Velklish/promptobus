@@ -80,8 +80,6 @@ const {
   sayRepoSkills,
   sayWorktreeDeps,
   writeSecret,
-  SKILL_KEYS,
-  skillSettings,
 } = await import(spawnUrl);
 const serviceFixture = ownedServiceFixture();
 const NATIVE_SESSIONS = path.join(SB, 'native-sessions.json');
@@ -159,12 +157,6 @@ const { GUARD_HOOK_EVENT, managedGuardHookCommand, guardHookSettings } = await i
 );
 const { shellQuote } = await import(path.join(here, '..', 'lib', 'util.js'));
 
-check(
-  `: participant keys — skillOverrides, and spawn reads them from workspace settings`,
-  SKILL_KEYS.length > 0 && SKILL_KEYS.includes('skillOverrides'),
-  SKILL_KEYS.join(', '),
-);
-
 const g = (cwd, ...args) => {
   const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
@@ -183,13 +175,6 @@ writeFileSync(
     skillOverrides: { 'unneeded-skill': 'off' },
   }),
 );
-const settingsSample = skillSettings(WS);
-check(
-  ': spawn reads skillOverrides from workspace settings',
-  settingsSample.skillOverrides?.['unneeded-skill'] === 'off',
-  JSON.stringify(settingsSample),
-);
-
 const standaloneHost = hostOf(WS);
 let standalonePluginDir;
 const standalonePluginOutput = capture(() => {
@@ -374,7 +359,12 @@ check(
 );
 
 const opts = { repo: 'orders-api', brief: BRIEF, task: TASK, effort: 'high' };
-const plan = await planSpawn(WS, opts);
+const plan = await planSpawn(WS, { ...opts, harness: 'claude' });
+check(
+  ': spawn reads skillOverrides from workspace settings',
+  plan.settings.skillOverrides?.['unneeded-skill'] === 'off',
+  JSON.stringify(plan.settings),
+);
 const splitRuntimeHost = hostOf(WS);
 splitRuntimeHost.guardArgv = (args) => ['/installed/layout-entry.mjs', 'bus', ...args];
 const splitRuntimePlan = await planSpawn(splitRuntimeHost, { ...opts, worker: 'current-runtime' });

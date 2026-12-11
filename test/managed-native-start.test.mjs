@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { check } from './check.mjs';
 import { makeSandbox, stubCommand } from './sandbox.mjs';
 const runtime = process.argv[2] ? pathToFileURL(`${path.resolve(process.argv[2])}/`) : new URL('../', import.meta.url);
-const { bindManagedNativeStart } = await import(new URL('lib/drivers.js', runtime));
+const { bindManagedNativeStart, REGISTRY } = await import(new URL('lib/drivers.js', runtime));
 import {
   closeTask,
   createTask,
@@ -82,23 +82,22 @@ for (const harness of ['claude', 'cursor', 'codex', 'opencode']) {
   upsertParticipant(home, task, participantRecord(address, { harness, sessionRef: ref, sessionRecord: file }));
   const input = { harness, home, task, address, ref, record: file, launchId: record.launchId, nativeId };
   const before = readFileSync(file, 'utf8');
-  const foreignGeneration = refuses(
-    () => bindManagedNativeStart({ ...input, launchId: 'foreign-generation' }),
-    /owned launch record/,
-  );
-  check(
-    `${harness} refuses a changed generation before native publication`,
-    foreignGeneration &&
-      readFileSync(file, 'utf8') === before &&
-      !participantOf(readTask(home, task), address).metadata.sessionId,
-  );
-  const foreignRef = refuses(() => bindManagedNativeStart({ ...input, ref: `${ref}-foreign` }), /owned launch record/);
-  check(
-    `${harness} refuses a changed launch ref before native publication`,
-    foreignRef &&
-      readFileSync(file, 'utf8') === before &&
-      !participantOf(readTask(home, task), address).metadata.sessionId,
-  );
+  const owner = participantOf(readTask(home, task), address);
+  for (const [label, change, reason] of [
+    ['generation', { launchId: 'foreign-generation' }, /owned launch record/],
+    ['launch ref', { ref: `${ref}-foreign` }, /owned launch record/],
+    ['participant generation', {}, /participant generation/],
+  ]) {
+    if (label === 'participant generation')
+      upsertParticipant(home, task, { ...owner, metadata: { ...owner.metadata, nativeLaunchId: 'newer' } });
+    check(
+      `${harness} refuses a changed ${label} before native publication`,
+      refuses(() => bindManagedNativeStart({ ...input, ...change }), reason) &&
+        readFileSync(file, 'utf8') === before &&
+        !participantOf(readTask(home, task), address).metadata.sessionId,
+    );
+  }
+  upsertParticipant(home, task, owner);
   if (harness === 'cursor') {
     const pending = {
       ...record,
@@ -169,58 +168,19 @@ upsertParticipant(
   hintedTask,
   participantRecord(hintedAddress, { harness: 'claude', sessionRef: hintedRef, sessionRecord: hintedFile }),
 );
-writePrivate(hintedFile, {
-  home,
-  task: hintedTask,
-  address: hintedAddress,
-  ref: hintedRef,
-  launchId: 'hinted-launch',
-  sessionId: null,
-  expectedSessionId: 'requested-uuid-hint',
-});
-let hintedFailure;
-try {
-  bindManagedNativeStart({
-    harness: 'claude',
-    home,
-    task: hintedTask,
-    address: hintedAddress,
-    ref: hintedRef,
-    launchId: 'hinted-launch',
-    record: hintedFile,
-    nativeId: 'actual-owned-native',
-  });
-} catch (error) {
-  hintedFailure = error;
-}
+const hint = { home, task: hintedTask, address: hintedAddress, ref: hintedRef, launchId: 'hinted-launch' };
+writePrivate(hintedFile, { ...hint, sessionId: null, expectedSessionId: 'requested-uuid-hint' });
+bindManagedNativeStart({ ...hint, harness: 'claude', record: hintedFile, nativeId: 'actual-owned-native' });
 check(
   'Claude binds the actual owned hook identity when the requested UUID hint differs',
-  !hintedFailure &&
-    readPrivate(hintedFile).sessionId === 'actual-owned-native' &&
+  readPrivate(hintedFile).sessionId === 'actual-owned-native' &&
     participantOf(readTask(home, hintedTask), hintedAddress).metadata.sessionId === 'actual-owned-native',
-  hintedFailure?.message,
 );
 const future = 'future-t20261101-000001',
   file = path.join(scratch, 'future.json');
-writePrivate(file, {
-  home,
-  task: future,
-  address: 'orchestrator',
-  ref: 'future-owner',
-  launchId: 'future-generation',
-  sessionId: null,
-  expectedSessionId: 'future-native',
-});
-const deferred = {
-  harness: 'claude',
-  home,
-  task: future,
-  address: 'orchestrator',
-  ref: 'future-owner',
-  record: file,
-  launchId: 'future-generation',
-  nativeId: 'future-native',
-};
+const scope = { home, task: future, address: 'orchestrator', ref: 'future-owner', launchId: 'future-generation' };
+writePrivate(file, { ...scope, sessionId: null, expectedSessionId: 'future-native' });
+const deferred = { ...scope, harness: 'claude', record: file, nativeId: 'future-native' };
 const missingOwner = refuses(() => bindManagedNativeStart(deferred), /published participant/);
 const bound = bindManagedNativeStart({ ...deferred, deferTaskBinding: true });
 check(
@@ -270,6 +230,17 @@ const authorization = path.join(scratch, 'native-start-authorization.mjs');
 writeFileSync(authorization, source);
 const { fixture } = await import(observationUrl);
 const { authorizeManagedNativeStart } = await import(pathToFileURL(authorization).href);
+for (const harness of ['codex', 'opencode']) {
+  fixture.context = { harness };
+  fixture.bindings = [];
+  const result = await authorizeManagedNativeStart(
+    {},
+    { hook_event_name: 'SessionStart', session_id: 'invented' },
+    { PROMPTOBUS_CLIENT_FILE: 'fixture' },
+    scratch,
+  );
+  check(`${harness} API driver ignores hook identity`, !result && !fixture.bindings.length);
+}
 const registryFile = path.join(scratch, 'registry.json');
 const otherStore = path.join(scratch, 'other-store');
 mkdirSync(otherStore, { mode: 0o700 });
@@ -321,6 +292,23 @@ for (const harness of ['claude', 'cursor']) {
   const authorize = () => authorizeManagedNativeStart({}, event, { PROMPTOBUS_CLIENT_FILE: record }, scratch);
   const proof = () => fixture.bindings.find((input) => input.nativeProof || input.nativeProcessEvidence);
   reset();
+  const driver = REGISTRY.drivers[harness];
+  for (const missing of ['bindManagedStart', 'proveManagedHookStart']) {
+    REGISTRY.drivers[harness] = { ...driver, [missing]: undefined };
+    try {
+      const error = await authorize().then(
+        () => null,
+        (reason) => reason.message,
+      );
+      check(
+        `${harness} refuses a start without ${missing} before binding`,
+        /requires native evidence and binding operations/.test(error) && !fixture.bindings.length,
+        error,
+      );
+    } finally {
+      REGISTRY.drivers[harness] = driver;
+    }
+  }
   let positiveError;
   try {
     await authorize();

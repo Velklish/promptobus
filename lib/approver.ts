@@ -721,10 +721,7 @@ function planApproverImpl(
   const commonEnv = { ...process.env, ...host.extraEnv() };
   const liftEnv = driver.sessionEnv(commonEnv);
   const { prompt, launch } = buildLaunch();
-  const writesProjectHooks = launch.files.some((file) => file.path === path.join(worktreePath, '.codex', 'hooks.json'));
-  driver.refuseForeignProjectLayer?.(cloneRoot, worktreePath, null, guardCommand, projectGuardCommand, {
-    writesProjectHooks,
-  });
+  driver.refuseForeignProjectLayer?.(cloneRoot, worktreePath, null, guardCommand, projectGuardCommand, launch.files);
   return {
     home,
     taskId: task!,
@@ -1042,16 +1039,13 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
   if (refusal) fail(refusal);
   const hostMcp = reviewMcpLaunchRefusal(plan.driver, tool, plan.launch, plan.env);
   if (hostMcp) fail(hostMcp);
-  const writesProjectHooks = plan.launch.files.some(
-    (file) => file.path === path.join(plan.worktreePath, '.codex', 'hooks.json'),
-  );
   plan.driver.refuseForeignProjectLayer?.(
     plan.cloneRoot,
     plan.worktreePath,
     tool,
     plan.guardCommand,
     plan.projectGuardCommand,
-    { writesProjectHooks },
+    plan.launch.files,
   );
   if (liftProvenance === null) {
     const t = harnessTool();
@@ -1216,16 +1210,13 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
     plan.settings = rebuilt.launch.settings;
     plan.repoSkills = repoSkills;
     plan.worktreeDeps = worktreeDeps;
-    const writesProjectHooks = plan.launch.files.some(
-      (file) => file.path === path.join(plan.worktreePath, '.codex', 'hooks.json'),
-    );
     plan.driver.refuseForeignProjectLayer?.(
       plan.worktreePath,
       plan.worktreePath,
       null,
       plan.guardCommand,
       plan.projectGuardCommand,
-      { writesProjectHooks },
+      plan.launch.files,
     );
     approverLayer(plan.launch, plan.worktreePath, priorLayer);
     const strictWrite = await prepareStrictCheckoutWrite(plan.strictLaunch, plan.launch, { priorLayer });

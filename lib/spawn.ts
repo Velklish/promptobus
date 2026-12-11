@@ -53,7 +53,6 @@ import {
   contactText,
   createTask,
   dropStaleWake,
-  ensureRootRecord,
   filesDir,
   inboxDir,
   foreignTaskLine,
@@ -71,6 +70,7 @@ import {
   recordWorktreeGeneration,
   retitleTask,
   rootAddressOf,
+  rootRecordOf,
   taskFile,
   sessionIdentity,
   SLUG_MAX,
@@ -1287,16 +1287,29 @@ export function recoverTeamleadRebind(
       } else if ([lead, owner].some((p) => harnessReservesLaunch(p.harness))) {
         throw new GateError('native teamlead rebind needs its reserved launch identity');
       }
+      const contact = rootRecordOf(child);
+      if (contact ? contact.metadata.rootTask !== rootTask : participantOf(child, rootAddressOf(root)))
+        throw new GateError(`child task ${child.id} has a conflicting root contact`);
       dropStaleWake(home, intent.childTask, ORCHESTRATOR, intent.sessionId);
       dropStaleWake(home, rootTask, address, intent.sessionId);
-      if (owner.metadata.owner !== intent.sessionId || owner.metadata.sessionId !== intent.sessionId) {
-        upsertParticipant(home, intent.childTask, {
+      const replacing = owner.metadata.owner !== intent.sessionId || owner.metadata.sessionId !== intent.sessionId;
+      if (replacing || !contact) {
+        const nextOwner = {
           ...intent.childParticipant,
           metadata: {
             ...intent.childParticipant.metadata,
             healthGeneration: intent.native?.launchId ?? intent.sessionId,
           },
-        });
+        };
+        const participants = child.participants.map((p) => (p === owner && replacing ? nextOwner : p));
+        if (!contact)
+          participants.push(
+            participantRecord(rootAddressOf(root), {
+              rootTask,
+              mechanismVersion: intent.childParticipant.metadata.mechanismVersion,
+            }),
+          );
+        writeTaskJournal(home, { ...child, participants }, () => new Date());
         fault?.('teamlead-rebind-after-child');
       }
       if (lead.metadata.sessionId !== intent.sessionId) {
@@ -1316,7 +1329,7 @@ export function recoverTeamleadRebind(
       unlinkSync(file);
       return true;
     };
-    return intent.native ? withTaskLock(home, intent.childTask, publish) : publish();
+    return withTaskLock(home, intent.childTask, publish);
   });
 }
 
@@ -2274,19 +2287,14 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
   const { prompt, launch } = buildLaunch(plannedSkills, plannedWorktreeDeps);
   // A missing worktree is read as the main checkout. The refusal stands here,
   // before the first write of this lift, and `--dry-run` takes the same plan.
-  if (typeof driver.refuseForeignProjectLayer === 'function') {
-    const writesProjectHooks = launch.files.some(
-      (file) => file.path === path.join(worktreePath, '.codex', 'hooks.json'),
-    );
-    driver.refuseForeignProjectLayer(
-      existsSync(worktreePath) ? worktreePath : repoAbs,
-      worktreePath,
-      null,
-      guardCommand,
-      projectGuardCommand,
-      { writesProjectHooks },
-    );
-  }
+  driver.refuseForeignProjectLayer?.(
+    existsSync(worktreePath) ? worktreePath : repoAbs,
+    worktreePath,
+    null,
+    guardCommand,
+    projectGuardCommand,
+    launch.files,
+  );
 
   return {
     home,
@@ -2971,6 +2979,14 @@ async function spawnTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Prom
             owner: firstOwner,
             parent: plan.rootTask,
             teamlead: nextLead,
+            rootContact: participantRecord(
+              rootAddressOf(plan.rootMeta),
+              {
+                rootTask: plan.rootTask,
+                mechanismVersion: plan.host.version,
+              },
+              registryOf(plan.host),
+            ),
           });
           opts.fault?.('teamlead-first-after-link');
           mkdirSync(inboxDir(plan.home, plan.childTask, ORCHESTRATOR), { recursive: true });
@@ -3070,7 +3086,6 @@ async function spawnTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Prom
     env: plan.env,
     session,
   });
-  ensureRootRecord(plan.home, plan.childTask);
   bindIfOwner(plan.home, plan.rootTask);
   handOverContactPoints(plan.home, { env: process.env });
   await ensureWarden(plan.home, plan.rootTask, { host: plan.host });
@@ -3175,16 +3190,13 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
   if (!tool.ok) fail(tool.reason);
   const ultra = optionRefusal(plan.driver, plan.effort, tool, plan.host);
   if (ultra) fail(ultra);
-  const writesProjectHooks = plan.launch.files.some(
-    (file) => file.path === path.join(plan.worktreePath, '.codex', 'hooks.json'),
-  );
   plan.driver.refuseForeignProjectLayer?.(
     plan.repoAbs,
     plan.worktreePath,
     tool,
     plan.guardCommand,
     plan.projectGuardCommand,
-    { writesProjectHooks },
+    plan.launch.files,
   );
   const provenance = launchProvenance(plan.host, tool);
   info(provenanceLine(provenance));

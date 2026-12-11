@@ -1,3 +1,4 @@
+import { managedRpc } from './fixtures/managed-rpc.mjs';
 import { check, skip } from './check.mjs';
 import { makeServiceTestDirectory } from './service-test-directory.mjs';
 import { createHash } from 'node:crypto';
@@ -22,7 +23,16 @@ import {
   servicePaths,
   writePrivate,
 } from '../lib/service-state.js';
-import { bus, createTask, participantRecord, readWake, strictTaskFacts, upsertParticipant } from '../lib/store.js';
+import {
+  bus,
+  createTask,
+  participantOf,
+  participantRecord,
+  readTask,
+  readWake,
+  strictTaskFacts,
+  upsertParticipant,
+} from '../lib/store.js';
 import { resolveSessionIdentity } from '../lib/drivers.js';
 import {
   publishCodexNativeAdmission,
@@ -110,6 +120,7 @@ if (!['darwin', 'linux'].includes(process.platform)) {
   const host = createStandaloneHost({ cwd: root, binPath, version });
   const paths = servicePaths(host, env),
     runtime = runtimeIdentity(host);
+  let movedActor = false;
   const makeHost = async (context) => {
     factories.push({ ...context, frozen: Object.isFrozen(context.env) });
     if (context.env.FACTORY_GATE && context.env.CODEX_THREAD_ID !== 'ancestor-codex')
@@ -118,6 +129,7 @@ if (!['darwin', 'linux'].includes(process.platform)) {
       resolve = actor.resolveToolBin;
     actor.resolveToolBin = (tool) => {
       validations.push(context.env.FACTORY_GATE);
+      if (movedActor) return { ok: true, bin: path.join(root, 'moved-tool') };
       return resolve(tool);
     };
     return actor;
@@ -189,48 +201,9 @@ if (!['darwin', 'linux'].includes(process.platform)) {
     clients.push(credential);
     return credential;
   };
-  const http = (credential, connection, message, headers = {}) =>
-    new Promise((resolve, reject) => {
-      const body = JSON.stringify(message);
-      const call = request(
-        connection.url,
-        {
-          method: 'POST',
-          headers: {
-            authorization: `Bearer ${credential.token}`,
-            accept: 'application/json, text/event-stream',
-            'content-type': 'application/json',
-            'content-length': Buffer.byteLength(body),
-            ...(connection.session
-              ? { 'mcp-session-id': connection.session, 'mcp-protocol-version': connection.protocol }
-              : {}),
-            ...headers,
-          },
-        },
-        (response) => {
-          let text = '';
-          response.setEncoding('utf8');
-          response.on('data', (chunk) => {
-            text += chunk;
-          });
-          response.on('error', reject);
-          response.on('end', () =>
-            resolve({
-              status: response.statusCode,
-              headers: response.headers,
-              text,
-              json: text ? JSON.parse(text) : null,
-            }),
-          );
-        },
-      );
-      call.setTimeout(10000, () => call.destroy(new Error('Fixture HTTP request timed out')));
-      call.on('error', reject);
-      call.end(body);
-    });
   let sequence = 0;
   const rpc = (credential, connection, method, params = {}, id = ++sequence, headers) =>
-    http(credential, connection, { jsonrpc: '2.0', ...(id === null ? {} : { id }), method, params }, headers);
+    managedRpc(credential, connection, method, params, id, headers);
   const initialize = async (credential, endpoint = 'bus', asked = '2025-06-18') => {
     const url = endpoint === 'bus' ? credential.busUrl : credential.filesUrl;
     const initialized = await rpc(credential, { url }, 'initialize', {
@@ -282,35 +255,26 @@ if (!['darwin', 'linux'].includes(process.platform)) {
     createTask(home, { id: task, title: 'native binding fixture', owner: nativeId });
     upsertParticipant(home, task, participantRecord('user'));
     const clientsBefore = snapshot(paths.clients);
-    let refusedPollContext = '';
-    try {
-      await register({ LANG: `${env.LANG ?? ''}-incompatible` });
-    } catch (error) {
-      refusedPollContext = error.message;
-    }
-    check(
-      'pending native registration refuses a different poll environment before writing a grant',
-      /different harness state homes, binaries or common poll environment/.test(refusedPollContext) &&
-        JSON.stringify(snapshot(paths.clients)) === JSON.stringify(clientsBefore),
-      refusedPollContext,
-    );
     const otherLauncher = {
       ...host,
       resolveToolBin: (tool) =>
         tool === 'codex' ? { ok: true, bin: path.join(root, 'other-codex') } : host.resolveToolBin(tool),
     };
-    let refusedLauncher = '';
-    try {
-      await register({}, undefined, undefined, otherLauncher);
-    } catch (error) {
-      refusedLauncher = error.message;
+    for (const [label, attempt] of [
+      ['poll environment', () => register({ LANG: `${env.LANG ?? ''}-incompatible` })],
+      ['launcher binary', () => register({}, undefined, undefined, otherLauncher)],
+    ]) {
+      const error = await attempt().then(
+        () => null,
+        (reason) => reason.message,
+      );
+      check(
+        `pending native registration refuses a different ${label} before writing a grant`,
+        /different harness state homes, binaries or common poll environment/.test(error) &&
+          JSON.stringify(snapshot(paths.clients)) === JSON.stringify(clientsBefore),
+        error,
+      );
     }
-    check(
-      'pending native registration refuses another launcher binary with the same poll environment',
-      /different harness state homes, binaries or common poll environment/.test(refusedLauncher) &&
-        JSON.stringify(snapshot(paths.clients)) === JSON.stringify(clientsBefore),
-      refusedLauncher,
-    );
     const pending = await register();
     const before = state();
     check('pending registration creates no actor Host', factories.length === 0, JSON.stringify(factories));
@@ -684,6 +648,16 @@ if (!['darwin', 'linux'].includes(process.platform)) {
         state() === managedBefore &&
         readWake(home, task, managedAddress) === null,
     );
+    const originalBin = host.resolveToolBin;
+    host.resolveToolBin = () => ({ ok: true, bin: path.join(root, 'moved-tool') });
+    const moved = await realize(managed, nativeId);
+    host.resolveToolBin = originalBin;
+    check(
+      'changed owner Host refuses activation and keeps the grant pending',
+      /different harness state homes/.test(moved.error ?? '') &&
+        readPrivate(managed.credentialFile).nativeBinding.state === 'pending',
+      moved.error,
+    );
     const managedRealized = await realize(managed, nativeId);
     if (managedRealized.error) throw new Error(`Owned managed realization refused: ${managedRealized.error}`);
     const managedPage = await tool(managed, managedRoute, 'promptobus_task');
@@ -703,6 +677,38 @@ if (!['darwin', 'linux'].includes(process.platform)) {
         wake?.session === nativeId &&
         wake.socket === `${launch.rpcSocket}#3`,
       JSON.stringify(wake),
+    );
+    const ownerAtCall = participantOf(readTask(home, task), managedAddress);
+    for (const [label, change] of [
+      ['driver', { harness: 'cursor' }],
+      ['native identity', { metadata: { ...ownerAtCall.metadata, sessionId: 'other' } }],
+    ]) {
+      upsertParticipant(home, task, { ...ownerAtCall, ...change });
+      const before = state();
+      const refused = await tool(managed, managedRoute, 'promptobus_send', {
+        to: 'orchestrator',
+        type: 'status',
+        body: 'stale binding must not dispatch',
+      });
+      check(
+        `cached connection refuses a changed ${label} before dispatch`,
+        refused.status === 401 && state() === before,
+        refused.text,
+      );
+      upsertParticipant(home, task, ownerAtCall);
+    }
+    const beforeMove = state();
+    movedActor = true;
+    const rejected = await tool(managed, managedRoute, 'promptobus_send', {
+      to: 'orchestrator',
+      type: 'status',
+      body: 'changed Host must not dispatch',
+    });
+    movedActor = false;
+    check(
+      'cached actor Host drift refuses dispatch without writing to the task',
+      rejected.status !== 200 && /different harness state homes/.test(rejected.text) && state() === beforeMove,
+      rejected.text,
     );
     const publishedLaunch = readSession(managedRef, codexEnv);
     for (const name of ['promptobus_task', 'promptobus_send']) {

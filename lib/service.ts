@@ -407,8 +407,10 @@ export async function runWorkspaceService({ host, createHost, env = process.env 
       const boundId = nativeBindingId(binding);
       if (boundId && boundId !== nativeId)
         throw new HttpFailure(409, 'Client is already bound to another native thread id');
-      if (current.lifetime.kind === 'managed')
+      if (current.lifetime.kind === 'managed') {
+        requireServiceHarnessContext(expectedHarness, host, env, REGISTRY, current.pollEnv);
         await reserveManagedNativeIdentity(paths, current, nativeId, { host, env: current.pollEnv });
+      }
       if (current.rootLaunch) {
         const launch = readStandaloneLaunch(paths, current.runtime, current.rootLaunch);
         const nativeStore = readStandaloneProfile(paths, current.runtime, launch.profile).nativeStore;
@@ -438,11 +440,13 @@ export async function runWorkspaceService({ host, createHost, env = process.env 
         );
         binding = current.nativeBinding;
       }
-      if (binding?.state === 'pending')
-        writePrivate(clientFile(paths, id), {
-          ...current,
-          nativeBinding: boundNativeBinding(binding.kind, nativeId),
-        });
+      if (binding?.kind !== grant.nativeBinding.kind) throw new HttpFailure(409, 'Native binding harness changed');
+      const realized = boundNativeBinding(binding.kind, nativeId);
+      if (current.lifetime.kind === 'managed') {
+        requireServiceHarnessContext(expectedHarness, host, env, REGISTRY, current.pollEnv);
+        requireLifetime(current, paths.home, managedState, 401, realized);
+      }
+      if (binding.state === 'pending') writePrivate(clientFile(paths, id), { ...current, nativeBinding: realized });
     };
     const finalizeStandaloneStartup = async (grant: ServiceClientGrant) => {
       const reference = grant.rootLaunch;

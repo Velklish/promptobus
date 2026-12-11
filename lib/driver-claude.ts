@@ -49,7 +49,7 @@ import {
 } from './liftoff.js';
 import { claudeAvailability } from './model-routing/adapter-claude.js';
 import { markExhausted } from './model-routing/cache.js';
-import { GUARD_HOOK_EVENT } from '../dist/hooks.js';
+import { BUS_HOOK_EVENT, GUARD_HOOK_EVENT, GUARD_START_EVENT } from '../dist/hooks.js';
 import { APPROVER, GateError, KNOCK_RETRY_SEC, namedReset, registryOf, resetAhead, REVIEWER } from '../dist/index.js';
 import { orderBody as commonOrderBody } from './notification.js';
 import {
@@ -1304,6 +1304,19 @@ async function stop(ref: string, waitOptions: { timeoutMs?: number; stepMs?: num
 
 /** Claude Code driver — capabilities including role lifts and tool/MCP denies. */
 export const claudeDriver = {
+  installHooks: {
+    rel: path.join('.claude', 'settings.json'),
+    skillsRel: CLAUDE_SKILLS_REL,
+    style: 'nested',
+    busEvent: BUS_HOOK_EVENT,
+    guardEvents: [GUARD_HOOK_EVENT, GUARD_START_EVENT],
+    wrap(doc, hooks) {
+      const next = { ...doc };
+      if (Object.keys(hooks).length) next.hooks = hooks;
+      else delete next.hooks;
+      return next;
+    },
+  },
   id: CLAUDE,
   capabilities: {
     spawn: true,
@@ -1538,6 +1551,33 @@ export const claudeDriver = {
     }
     return { published };
   },
+  async verifyManagedExecution({ record: file, launchId, ref, event, hookParent }) {
+    const version = recordVersion(file);
+    const record = readPrivate(file);
+    const evidence = recordOf(record) ? (record.nativeAdmissionEvidence ?? record.nativeStartupCandidate) : null;
+    const command = recordOf(record) && recordOf(record.nativeCommand) ? record.nativeCommand : null;
+    if (
+      !recordOf(record) ||
+      record.launchId !== launchId ||
+      record.ref !== ref ||
+      record.sessionId !== event.session_id ||
+      !recordOf(evidence) ||
+      evidence.kind !== 'native-session-start' ||
+      evidence.source !== 'startup' ||
+      !command ||
+      evidence.nativeStore !== command.nativeStore ||
+      !isDeepStrictEqual(evidence.executable, command.executable) ||
+      (!record.nativeAdmissionEvidence && (evidence.launchId !== launchId || evidence.ref !== ref)) ||
+      evidence.nativeId !== event.session_id ||
+      typeof evidence.transcript !== 'string' ||
+      (event.transcript_path !== undefined && event.transcript_path !== evidence.transcript) ||
+      !isDeepStrictEqual(evidence.process, await hookParent()) ||
+      !sameRecordVersion(version)
+    ) {
+      throw new Error('Claude execution requires the same verified fresh startup and native process');
+    }
+    return evidence.transcript;
+  },
   proveManagedHookStart: async ({
     harness,
     home,
@@ -1553,7 +1593,6 @@ export const claudeDriver = {
     verifyClaudeRegistry,
     hookParent,
     processExecutable: inspectExecutable,
-    readClaudeStartupSession: readStartupSession,
     recordVersion: versionOf,
     sameRecordVersion: sameVersion,
     readPrivate: readPriv,
@@ -1663,7 +1702,7 @@ export const claudeDriver = {
     let registry;
     if (missing) {
       const nativeCwd = realpathSync(cwd);
-      registry = readStartupSession(
+      registry = readClaudeStartupSession(
         { executable: command.executable.file, nativeStore: command.nativeStore },
         nativeId,
         ref,

@@ -75,13 +75,15 @@ export function nativeBindingField(driver: Pick<LibDriver, 'options'> | undefine
 
 export function nativeBindingId(binding: ServiceNativeBinding | undefined): string | null {
   if (!binding || binding.state !== 'bound') return null;
+  if (!Object.hasOwn(REGISTRY.drivers, binding.kind)) return null;
   const driver = REGISTRY.drivers[binding.kind];
   const field = nativeBindingField(driver);
-  const id = binding[field] ?? binding.threadId ?? binding.sessionId;
-  return typeof id === 'string' && id ? id : null;
+  const id = binding[field];
+  return nativeThreadId(id) && binding[field === 'threadId' ? 'sessionId' : 'threadId'] === undefined ? id : null;
 }
 
 export function boundNativeBinding(kind: string, nativeId: string): ServiceNativeBinding {
+  if (!Object.hasOwn(REGISTRY.drivers, kind)) throw new HttpFailure(400, 'Unknown managed native harness');
   const field = nativeBindingField(REGISTRY.drivers[kind]);
   return field === 'threadId'
     ? { kind, state: 'bound', threadId: nativeId }
@@ -153,10 +155,22 @@ export function grantOf(value: unknown): ServiceClientGrant {
   };
 }
 
-export function managedParticipant(proof: Extract<ServiceClientLifetime, { kind: 'managed' }>, home: string) {
+export function managedParticipant(
+  proof: Extract<ServiceClientLifetime, { kind: 'managed' }>,
+  home: string,
+  binding?: ServiceNativeBinding,
+) {
   const task = readTask(home, proof.task),
     participant = participantOf(task, proof.address);
   if (task.status !== 'active' || !participant || sessionRefOf(participant) !== proof.ref) return null;
+  if (
+    binding &&
+    (participant.harness !== binding.kind ||
+      (binding.state === 'bound' &&
+        participant.metadata.sessionId != null &&
+        participant.metadata.sessionId !== nativeBindingId(binding)))
+  )
+    return null;
   if (
     typeof participant.metadata?.sessionRecord !== 'string' ||
     canonicalPath(participant.metadata.sessionRecord) !== canonicalPath(proof.record)
@@ -181,6 +195,8 @@ export function managedParticipant(proof: Extract<ServiceClientLifetime, { kind:
     canonicalPath(recordHome) !== home ||
     recordTask !== proof.task ||
     recordAddress !== proof.address ||
+    (record.ref !== undefined && record.ref !== proof.ref) ||
+    (participant.metadata.nativeLaunchId !== undefined && participant.metadata.nativeLaunchId !== proof.launchId) ||
     launchId !== proof.launchId
   )
     return null;
@@ -219,14 +235,20 @@ export function requireManagedNativeIdentity(grant: ServiceClientGrant, nativeId
     throw new HttpFailure(status, 'Native identity does not match the owned launch record');
 }
 
-export function requireLifetime(grant: ServiceClientGrant, home: string, observe: LifetimeObservations, status = 409) {
+export function requireLifetime(
+  grant: ServiceClientGrant,
+  home: string,
+  observe: LifetimeObservations,
+  status = 409,
+  binding = grant.nativeBinding,
+) {
   if (grant.lifetime.kind === 'managed') {
     try {
-      if (!managedParticipant(grant.lifetime, home)) throw new Error('mismatched participant');
+      if (!managedParticipant(grant.lifetime, home, binding)) throw new Error('mismatched participant');
     } catch {
       throw new HttpFailure(status, 'Managed lifetime has no matching task, participant and launch record');
     }
-    const boundId = nativeBindingId(grant.nativeBinding);
+    const boundId = nativeBindingId(binding);
     if (boundId) requireManagedNativeIdentity(grant, boundId, status);
   }
   if (lifetimeState(grant, home, observe) === 'dead')

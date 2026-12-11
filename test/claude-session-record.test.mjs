@@ -12,7 +12,8 @@ import { hostOf } from '../lib/host.js';
 import { status } from '../lib/status.js';
 import { writeLaunchFiles } from '../lib/spawn.js';
 import { serve } from '../lib/server.js';
-import { bindBeforeLaunch, liftoffParticipant } from '../lib/liftoff.js';
+import { bindBeforeLaunch } from '../lib/driver-common.js';
+import { liftoffParticipant } from '../lib/liftoff.js';
 import { bindHandshake, claudeDriver, registerWake, SESSION_RECORD_VAR } from '../lib/driver-claude.js';
 
 const SB = makeSandbox('promptobus-test-session-record-');

@@ -1,6 +1,7 @@
 import './home.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { makeSandbox } from './sandbox.mjs';
 import { codexMcpName, codexMcpServers } from '../lib/codex-session.js';
@@ -8,8 +9,9 @@ import { codexDriver, codexHomeConfig } from '../lib/driver-codex.js';
 import { claudeDriver } from '../lib/driver-claude.js';
 import { cursorDriver } from '../lib/driver-cursor.js';
 import { prepare as prepareOpenCode } from '../lib/driver-opencode.js';
-import { REGISTRY } from '../lib/drivers.js';
-import { managedServiceServers } from '../lib/service-launch.js';
+import { readPrivate, writePrivate } from '../lib/service-state.js';
+import { bindManagedNativeStart, REGISTRY } from '../lib/drivers.js';
+import { managedServiceServers, registerManagedServiceLaunch } from '../lib/service-launch.js';
 import { nativeBindingField, nativeBindingId, nativeBindingOf } from '../lib/service-grant.js';
 import { parseHomeToml } from './harness-codex.mjs';
 
@@ -210,4 +212,57 @@ test('Cursor prepare retains HTTP Authorization references in its written config
   assert.equal(written.mcpServers.promptobus.url, remote.url);
   assert.notStrictEqual(plan.mcpConfig.mcpServers, input);
   assert.equal(input.promptobus, remote);
+});
+
+for (const [kind, field, recordField] of [
+  ['claude', 'sessionId', 'sessionId'],
+  ['cursor', 'sessionId', 'chatId'],
+  ['codex', 'threadId', 'threadId'],
+  ['opencode', 'sessionId', 'sessionId'],
+]) {
+  test(`${kind} binds ${recordField} only through grant.${field}`, () => {
+    const driver = REGISTRY.drivers[kind];
+    assert.equal(driver.options.mcpIdentity?.idField ?? 'sessionId', recordField);
+    const wrong = field === 'threadId' ? 'sessionId' : 'threadId';
+    const bound = { kind, state: 'bound', [field]: 'owned' };
+    assert.equal(nativeBindingId(nativeBindingOf(bound)), 'owned');
+    const mismatched = { kind, state: 'bound', [wrong]: 'other' };
+    assert.throws(() => nativeBindingOf(mismatched), /Invalid native binding/);
+    assert.equal(nativeBindingId(mismatched), null);
+    assert.equal(nativeBindingId({ ...bound, [wrong]: 'other' }), null);
+    assert.equal(nativeBindingId({ ...bound, kind: 'missing' }), null);
+  });
+}
+
+test('external hook driver without bindManagedStart cannot upgrade a legacy transcript into a binding', async (t) => {
+  const harness = 'external-hook';
+  REGISTRY.drivers[harness] = { ...claudeDriver, id: harness, bindManagedStart: undefined };
+  t.after(() => delete REGISTRY.drivers[harness]);
+  await assert.rejects(
+    registerManagedServiceLaunch({}, { driver: REGISTRY.drivers[harness], launch: {} }),
+    /requires bindManagedStart/,
+  );
+  const record = path.join(realpathSync(root), 'legacy.json');
+  const owned = {
+    home: root,
+    task: 'legacy-t20261101-000000',
+    address: 'worker:legacy',
+    ref: 'legacy',
+    launchId: 'old',
+  };
+  const legacy = { ...owned, sessionId: 'owned', nativeStartEvidence: { transcript: record } };
+  writePrivate(record, legacy);
+  assert.throws(
+    () =>
+      bindManagedNativeStart({
+        ...owned,
+        record,
+        harness,
+        nativeId: 'owned',
+        deferTaskBinding: true,
+        transcript: record,
+      }),
+    /requires bindManagedStart/,
+  );
+  assert.deepEqual(readPrivate(record), legacy);
 });
