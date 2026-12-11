@@ -1,4 +1,8 @@
 // Mixed live script on isolated stubs: catalog refusal, awaited abort and a slow stop.
+import './home.mjs';
+import assert from 'node:assert/strict';
+import { test, after } from 'node:test';
+import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import {
   appendFileSync,
@@ -13,7 +17,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { check } from './check.mjs';
+
 import { proveStandIsolation, STUB_BIN } from '../scripts/live-entry.mjs';
 import { makeSandbox, stubCommand } from './sandbox.mjs';
 import * as cursorStub from './harness-cursor.mjs';
@@ -22,7 +26,7 @@ import { store } from './scenario.mjs';
 import { readCompleteJson, waitFor } from './harness.mjs';
 import * as cursorSession from '../lib/cursor-persist.js';
 import * as codexSession from '../lib/codex-session.js';
-import { processState } from '../lib/service-state.js';
+import { processState, requireProcess } from '../lib/service-state.js';
 import { wardenMarkFile } from '../dist/sidecar.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -38,7 +42,13 @@ mkdirSync(temp);
 const cursorHarness = await cursorStub.installHarness({ binDir, bundledRuntime: true });
 const codexHarness = await codexStub.installHarness({ binDir, scopePgrep: true });
 
-function start(args = [], env = {}) {
+after(() => {
+  codexHarness.restore();
+  cursorHarness.restore();
+});
+
+// Each child also runs guardStubLaunch. Reprove the parent's layout on fixture changes.
+function proveLayout() {
   const proved = proveStandIsolation({
     binDir,
     names: ['agent', 'cursor', 'cursor-agent', { name: 'tmux', probe: ['-V'] }, 'codex'],
@@ -52,23 +62,23 @@ function start(args = [], env = {}) {
     env: process.env,
   });
   if (!proved.ok) throw new Error(`stub isolation refused: ${proved.reason}`);
+  return { ...process.env, TMPDIR: temp, [STUB_BIN]: binDir };
+}
+
+function start(args = [], env = {}) {
   const child = spawn(process.execPath, [SCRIPT, ...args], {
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, ...env, TMPDIR: temp, [STUB_BIN]: binDir },
+    env: { ...layout, ...env },
   });
   const run = { child, out: '', exit: null };
-  child.stdout.on('data', (c) => {
-    run.out += c;
+  for (const stream of [child.stdout, child.stderr])
+    stream.on('data', (chunk) => {
+      run.out += chunk;
+    });
+  run.done = once(child, 'close').then(([code, signal]) => {
+    run.exit = { code, signal };
+    return run.exit;
   });
-  child.stderr.on('data', (c) => {
-    run.out += c;
-  });
-  run.done = new Promise((resolve) =>
-    child.on('close', (code, signal) => {
-      run.exit = { code, signal };
-      resolve(run.exit);
-    }),
-  );
   return run;
 }
 
@@ -78,55 +88,13 @@ const expiry = (ms) =>
     setTimeout(() => resolve(null), ms).unref();
   });
 const pidAlive = codexStub.pidAlive;
-// A listing that cannot be read is empty: the stand creates its sessions directory only with
-// the first session, and an unborn one is exactly the "raised nothing" this file checks.
-const listing = (dir) => {
+function listing(dir) {
   try {
     return readdirSync(dir);
-  } catch {
-    return [];
+  } catch (error) {
+    if (error.code === 'ENOENT') return [];
+    throw error;
   }
-};
-
-// The worker plays its hello turn and nothing else: the run needs its result and the reviewer.
-// Two identical turns — each raised session consumes one, and a run may raise more.
-const HELLO_TURN = {
-  do: [
-    {
-      tool: 'promptobus_send',
-      args: { to: 'orchestrator', type: 'result', body: 'LIVE-MIXED-HELLO\nstand worker first turn' },
-    },
-  ],
-};
-cursorStub.planParticipant(cursorHarness.home, WORKER, { turns: [HELLO_TURN, HELLO_TURN] });
-codexStub.planParticipant(codexHarness.home, REVIEWER, {
-  turns: [{ do: [{ tool: 'promptobus_mailbox' }] }],
-});
-
-// --- a reviewer model the catalog does not know: refused before the worker is raised ----------
-
-const refused = start(['--codex-model', 'no-such-stand-model']);
-const refusedExit = await Promise.race([refused.done, expiry(30000)]);
-check(
-  'preflight: an unknown --codex-model refuses the run before the worker is raised',
-  refusedExit?.code === 1 &&
-    refused.out.includes('✖ live run not started:') &&
-    refused.out.includes('no-such-stand-model') &&
-    refused.out.includes('codex debug models'),
-  `${JSON.stringify(refusedExit)} · ${refused.out.slice(-600)}`,
-);
-check(
-  'preflight: the refusal raised no worker, no reviewer and no sandbox',
-  !/^▸ sandbox: /m.test(refused.out) &&
-    listing(cursorSession.sessionsDir()).length === 0 &&
-    listing(path.join(codexHarness.home, 'threads')).length === 0,
-  `sandbox line ${/^▸ sandbox: /m.test(refused.out)}` +
-    ` · cursor ${listing(cursorSession.sessionsDir()).join(', ')}` +
-    ` · threads ${listing(path.join(codexHarness.home, 'threads')).join(', ')}`,
-);
-if (!refusedExit) {
-  refused.child.kill('SIGTERM');
-  await refused.done;
 }
 
 const externalMechanism = path.join(SB, 'mechanism');
@@ -181,114 +149,20 @@ writeFileSync(
   ),
 );
 
-async function coldAbort(name) {
-  const barrier = path.join(SB, name);
-  const run = start([], { PROMPTOBUS_E2E_ROOT: externalMechanism, PROMPTOBUS_TEST_MIXED_COLD_START: barrier });
-  const owner = await waitFor(() => readCompleteJson(barrier), { timeoutMs: 60000 });
-  const task = owner ? store.readTask(owner.home, owner.task) : null;
-  const pending =
-    owner?.cli &&
-    owner?.owner &&
-    owner.parent === run.child.pid &&
-    owner.seat?.pid === owner.owner.pid &&
-    processState(owner.cli) === 'alive' &&
-    processState(owner.owner) === 'alive' &&
-    !store.participantOf(task, WORKER) &&
-    !store.participantOf(task, REVIEWER);
-  run.child.kill('SIGTERM');
-  writeFileSync(barrier + '.release', 'release');
-  const exit = await Promise.race([run.done, expiry(30000)]);
-  const preExit = JSON.parse(line(run.out, /^ {2}· pre-exit: (.+)$/m) ?? 'null');
-  const ownerExited = !!owner?.owner && processState(owner.owner) === 'dead';
-  const sandboxRetained = !!owner?.cwd && existsSync(path.dirname(owner.cwd));
-  const seatFile = owner ? wardenMarkFile(owner.home, owner.task) : null;
-  const physicalSeat = seatFile && existsSync(seatFile) ? realpathSync(seatFile) : null;
-  const seatContents = physicalSeat ? readFileSync(physicalSeat, 'utf8') : null;
-  if (!exit) {
-    run.child.kill('SIGKILL');
-    await run.done;
-  }
-  for (const owned of [owner?.cli, owner?.owner]) {
-    if (owned && processState(owned) === 'alive') {
-      try {
-        process.kill(owned.pid, 'SIGTERM');
-      } catch {
-        /* already gone */
-      }
-      await waitFor(() => processState(owned) === 'dead', { timeoutMs: 10000 });
-    }
-  }
-  if (owner?.cwd) rmSync(path.dirname(owner.cwd), { recursive: true, force: true });
-  return {
-    pending,
-    owner,
-    preExit,
-    exit,
-    ownerExited,
-    sandboxRetained,
-    seatFile,
-    physicalSeat,
-    seatContents,
-    out: run.out,
-  };
-}
-
-const cold = await coldAbort('cold-start.json');
-const { owner: coldOwner, preExit: coldPreExit, exit: coldExit } = cold;
-check(
-  'cold start: the owned service is live while its warden CLI and parent are still pending before native lifts',
-  cold.pending,
-  JSON.stringify({ coldOwner, out: cold.out }),
-);
-check(
-  'cold abort: the queued signal reaches awaited cleanup before either native participant is raised',
-  coldExit?.code === 143 &&
-    /run cut off by SIGTERM/.test(cold.out) &&
-    coldPreExit?.sandboxPresent === true &&
-    coldPreExit.worker.ref === '' &&
-    coldPreExit.reviewer.ref === '',
-  JSON.stringify({ coldExit, coldPreExit, out: cold.out }),
-);
-check(
-  'cold abort: the same owned physical service exits and its task seat is gone before parent exit',
-  coldPreExit?.warden?.stopped === true &&
-    coldPreExit.warden.seat?.state === 'absent' &&
-    coldPreExit.warden.seat.file === cold.seatFile &&
-    !cold.sandboxRetained &&
-    coldPreExit.warden.process?.pid === coldOwner?.owner?.pid &&
-    coldPreExit.warden.process?.birth === coldOwner?.owner?.birth &&
-    cold.ownerExited,
-  JSON.stringify(cold),
-);
-writeFileSync(retainSeatFlag, 'retain malformed task warden seat in the owned fixture');
-const retained = await coldAbort('cold-retained-seat.json');
-rmSync(retainSeatFlag);
-const writtenSeat = existsSync(retainedSeatProof) ? readFileSync(retainedSeatProof, 'utf8') : null;
-const retainedWarden = retained.preExit?.warden;
-check(
-  'cold abort: a malformed retained seat keeps the sandbox after the owned service exits',
-  retained.pending &&
-    retained.exit?.code === 143 &&
-    retained.ownerExited &&
-    retainedWarden?.stopped === true &&
-    retained.preExit.sandboxPresent === true &&
-    retained.preExit.worker.ref === '' &&
-    retained.preExit.reviewer.ref === '' &&
-    retainedWarden.process?.pid === retained.owner.owner.pid &&
-    retainedWarden.process?.birth === retained.owner.owner.birth &&
-    retainedWarden.seat?.state === 'present' &&
-    retainedWarden.seat.file === retained.seatFile &&
-    writtenSeat === retained.physicalSeat &&
-    retained.sandboxRetained &&
-    retained.seatContents === retainedSeat &&
-    retained.out.includes('owned service physically stopped. Task seat cleanup unconfirmed') &&
-    retained.out.includes('cleanup unconfirmed; sandbox retained'),
-  JSON.stringify({ writtenSeat, ...retained }),
-);
+// The worker plays its hello turn and nothing else: the run needs its result and the reviewer.
+// Two identical turns — each raised session consumes one, and a run may raise more.
+const HELLO_TURN = {
+  do: [
+    {
+      tool: 'promptobus_send',
+      args: { to: 'orchestrator', type: 'result', body: 'LIVE-MIXED-HELLO\nstand worker first turn' },
+    },
+  ],
+};
 cursorStub.planParticipant(cursorHarness.home, WORKER, { turns: [HELLO_TURN, HELLO_TURN] });
-codexStub.planParticipant(codexHarness.home, REVIEWER, { turns: [{ do: [{ tool: 'promptobus_mailbox' }] }] });
-
-// --- a cut-off run after both participants are up ----------------------------------------------
+codexStub.planParticipant(codexHarness.home, REVIEWER, {
+  turns: [{ do: [{ tool: 'promptobus_mailbox' }] }],
+});
 
 const stopBarrier = path.join(SB, 'stop-preflight');
 appendFileSync(
@@ -329,298 +203,271 @@ if (process.argv.includes('list-sessions') && existsSync(barrier + '.armed') && 
 await tmuxMain(process.argv.slice(2), { ...process.env, ${cursorStub.CURSOR_HOME_VAR}: ${JSON.stringify(cursorHarness.home)} });
 `,
 );
-const cutTraceStart = cursorStub.readTrace(cursorHarness.home, WORKER).length;
-const cut = start([], { PROMPTOBUS_E2E_ROOT: externalMechanism });
-const cutFailures = () =>
-  cursorStub
-    .readTrace(cursorHarness.home, WORKER)
-    .slice(cutTraceStart)
-    .filter((row) => ['action-failed', 'turn-failed'].includes(row.kind));
-const bothUp =
-  (await waitFor(
-    () =>
-      /✔ step 4: the reviewer thread landed in the Codex registry/.test(cut.out)
-        ? 'ready'
-        : cut.exit || cutFailures().length
-          ? 'failed'
-          : null,
-    { timeoutMs: 180000 },
-  )) === 'ready';
-const sandbox = line(cut.out, /^▸ sandbox: (\S+) ·/m);
-const storeHome = line(cut.out, /^▸ sandbox: \S+ · store: (\S+)$/m);
-const task = line(cut.out, /^▸ task: (\S+)$/m);
-const taskView = storeHome && task && store.taskExists(storeHome, task) ? store.readTask(storeHome, task) : null;
-const workerRef = taskView ? (store.participantOf(taskView, WORKER)?.sessionRef ?? '') : '';
-const reviewerRef = taskView ? (store.participantOf(taskView, REVIEWER)?.sessionRef ?? '') : '';
-const workerRecord = workerRef ? cursorSession.readSession(workerRef) : null;
-const workerPid = workerRecord?.sessionName
-  ? (cursorSession.findSession(workerRecord.sessionName, {
-      server: workerRecord.tmuxServer || cursorSession.CURSOR_TMUX_SERVER,
-    })?.panePid ?? null)
-  : null;
-const reviewerRecord =
-  reviewerRef && sandbox
-    ? codexSession.readSession(reviewerRef, { PROMPTOBUS_CODEX_HOME: path.join(sandbox, 'codex-state') })
-    : null;
-const reviewerPids = [reviewerRecord?.holderPid, reviewerRecord?.appPid].filter(Number.isInteger);
-check(
-  'cut: before the signal both participants are up — the worker pane and the reviewer holder are alive',
-  !!bothUp &&
-    !!sandbox &&
-    !!storeHome &&
-    !!task &&
-    !!workerRef &&
-    !!reviewerRef &&
-    Number.isInteger(workerPid) &&
-    pidAlive(workerPid) &&
-    reviewerPids.length === 2 &&
-    reviewerPids.every(pidAlive),
-  `${cut.out.slice(-800)} · workerRef ${workerRef} pane ${workerPid}` +
-    ` · reviewerRef ${reviewerRef} ${JSON.stringify(reviewerPids)} · scenario errors ${JSON.stringify(cutFailures())}`,
+const hungStop = path.join(SB, 'hung-stop');
+appendFileSync(
+  path.join(binDir, 'index.js'),
+  `
+if (process.argv[2] === 'persist' && process.argv[3] === 'stop' &&
+    process.env.${cursorStub.STOP_HANG_VAR} === '60000' && process.getActiveResourcesInfo().includes('Timeout')) {
+  const { writeFileSync } = await import('node:fs');
+  writeFileSync(${JSON.stringify(hungStop)}, process.argv[4]);
+}
+`,
 );
+const layout = proveLayout();
 
-writeFileSync(
-  stopBarrier + '.enabled',
-  JSON.stringify({ receipt: reviewerRecord?.commandReceiptFile, launchId: reviewerRecord?.launchId }),
-);
-cut.child.kill('SIGTERM');
-const exit = await Promise.race([cut.done, expiry(30000)]);
-rmSync(stopBarrier + '.enabled', { force: true });
-const barrierResult = existsSync(stopBarrier + '.released')
-  ? JSON.parse(readFileSync(stopBarrier + '.released', 'utf8'))
-  : null;
-const keptLogs = line(cut.out, /^ {2}· turn logs: (.+)$/m);
-const receiptFile = keptLogs ? path.join(keptLogs, `${cursorStub.addrKey(REVIEWER)}.commands.jsonl`) : null;
-const receiptText = receiptFile && existsSync(receiptFile) ? readFileSync(receiptFile, 'utf8') : '';
-const receipts = receiptText
-  .trim()
-  .split('\n')
-  .filter(Boolean)
-  .map((row) => JSON.parse(row));
-check(
-  'abort: native shutdown is requested while the Cursor tmux preflight is still held',
-  barrierResult?.requested?.kind === 'stop/requested' && barrierResult.requested.deadlineAt > barrierResult.releasedAt,
-  JSON.stringify({ barrierResult, receiptText }),
-);
-check(
-  'abort: durable selected receipts bind native request, app exit and Stop confirmation to the original reviewer launch',
-  receipts[0]?.launchId === reviewerRecord?.launchId &&
-    receipts.some((row) => row.kind === 'stop/requested') &&
-    receipts.some((row) => row.kind === 'app-server/close' && row.code === 0) &&
-    receipts.some((row) => row.kind === 'stop/confirmed' && row.launchId === reviewerRecord?.launchId),
-  receiptText,
-);
-// Stop results and liveness come from the child before teardown; parent PID reads are delayed.
-const stopNoteOf = (out, who, ref) =>
-  (out.split('\n').find((l) => l.startsWith(`  · stop returned for the ${who} ${ref}: `)) ?? '').slice(
-    `  · stop returned for the ${who} ${ref}: `.length,
+async function waitForLineup(run, offset) {
+  const failures = () =>
+    cursorStub
+      .readTrace(cursorHarness.home, WORKER)
+      .slice(offset)
+      .filter((row) => ['action-failed', 'turn-failed'].includes(row.kind));
+  const ready = await waitFor(
+    () => {
+      if (run.exit || failures().length) return 'failed';
+      return run.out.includes('✔ step 4: the reviewer thread landed in the Codex registry') && 'ready';
+    },
+    { timeoutMs: 180000 },
   );
-const workerNote = stopNoteOf(cut.out, 'Cursor worker', workerRef);
-const reviewerNote = stopNoteOf(cut.out, 'Codex reviewer', reviewerRef);
-check(
-  'abort: SIGTERM ends the run through its cleanup — exit 143 and the cut-off line',
-  exit?.code === 143 && /run cut off by SIGTERM/.test(cut.out),
-  `${JSON.stringify(exit)} · ${cut.out.slice(-600)}`,
-);
-check(
-  "abort: each stop note is its own participant's — the worker's line and the reviewer's line each carry their own success",
-  /persist session \S+ stopped, record dropped|session \S+ closed — the persist session was already gone, record dropped/.test(
-    workerNote,
-  ) &&
-    /thread \S+ stopped, the record dropped|session \S+ closed — the holder was already gone, the record dropped/.test(
-      reviewerNote,
-    ),
-  `worker «${workerNote}» · reviewer «${reviewerNote}»`,
-);
-const preExit = JSON.parse(line(cut.out, /^ {2}· pre-exit: (.+)$/m) ?? 'null');
-check(
-  'abort: the child sampled its own participants before teardown — matching sandbox, PIDs and successful stops',
-  preExit?.sandbox === sandbox &&
-    preExit?.sandboxPresent === true &&
-    preExit.worker.ref === workerRef &&
-    preExit.reviewer.ref === reviewerRef &&
-    JSON.stringify(preExit.worker.pids) === JSON.stringify([workerPid]) &&
-    JSON.stringify(preExit.reviewer.pids) === JSON.stringify(reviewerPids) &&
-    reviewerPids.length === 2 &&
-    preExit.worker.alive.every((alive) => alive === false) &&
-    preExit.reviewer.alive.every((alive) => alive === false) &&
-    preExit.worker.stop?.ok === true &&
-    preExit.worker.stop?.stopped === true &&
-    preExit.reviewer.stop?.ok === true &&
-    preExit.reviewer.stop?.stopped === true &&
-    preExit.warden?.stopped === true &&
-    preExit.warden.seat?.state === 'absent' &&
-    preExit.warden.process &&
-    processState(preExit.warden.process) === 'dead',
-  JSON.stringify({ preExit, sandbox, workerPid, reviewerPids, receiptText }),
-);
-// The parent waits for its own view, bounded past the record watch; only the child's sample proves stop.
-const goneLate = () =>
-  Number.isInteger(workerPid) &&
-  !pidAlive(workerPid) &&
-  reviewerPids.length === 2 &&
-  reviewerPids.every((p) => !pidAlive(p)) &&
-  !existsSync(sandbox);
-await waitFor(goneLate, { timeoutMs: 6000 });
-const workerGoneLate = Number.isInteger(workerPid) && !pidAlive(workerPid);
-const reviewerGoneLate = reviewerPids.length === 2 && reviewerPids.every((p) => !pidAlive(p));
-check(
-  "abort: after the holder's record watch the parent sees the same — insurance, the verdict was the child's pre-exit sample",
-  workerGoneLate && reviewerGoneLate && !existsSync(sandbox),
-  `worker ${workerGoneLate} · reviewer ${reviewerGoneLate}` +
-    ` · sandbox ${sandbox ? (existsSync(sandbox) ? 'still there' : 'swept') : '(not parsed)'}`,
-);
+  assert.equal(ready, 'ready', JSON.stringify({ exit: run.exit, errors: failures(), tail: run.out.slice(-800) }));
+  const sandbox = line(run.out, /^▸ sandbox: (\S+) ·/m);
+  const home = line(run.out, /^▸ sandbox: \S+ · store: (\S+)$/m);
+  const task = line(run.out, /^▸ task: (\S+)$/m);
+  assert.ok(home && task && sandbox && store.taskExists(home, task), run.out.slice(0, 1500));
+  const view = store.readTask(home, task);
+  const worker = store.participantOf(view, WORKER)?.sessionRef;
+  const reviewer = store.participantOf(view, REVIEWER)?.sessionRef;
+  assert.ok(worker && reviewer, JSON.stringify({ worker, reviewer }));
+  const pane = cursorSession.readSession(worker);
+  const server = pane.tmuxServer || cursorSession.CURSOR_TMUX_SERVER;
+  const pid = cursorSession.findSession(pane.sessionName, { server })?.panePid;
+  const record = codexSession.readSession(reviewer, { PROMPTOBUS_CODEX_HOME: path.join(sandbox, 'codex-state') });
+  const pids = [pid, record?.holderPid, record?.appPid];
+  assert.ok(
+    pids.every((p) => Number.isInteger(p) && pidAlive(p)),
+    JSON.stringify({ worker, reviewer, pids }),
+  );
+  assert.ok(record.launchId && record.threadId);
+  return { sandbox, worker, reviewer, record, pane, pids, owned: pids.map((p) => requireProcess(p)) };
+}
 
-// Insurance, not a verdict: a fallen run leaves neither processes nor directories behind.
-const warden = preExit?.warden?.process;
-if (warden && processState(warden) !== 'dead') {
-  try {
-    process.kill(warden.pid, 'SIGTERM');
-  } catch {
-    /* already gone */
+function verifyReceipts(out, record) {
+  const barrier = readCompleteJson(stopBarrier + '.released');
+  assert.equal(barrier?.requested?.kind, 'stop/requested', JSON.stringify(barrier));
+  assert.ok(barrier.requested.deadlineAt > barrier.releasedAt, JSON.stringify(barrier));
+  const logs = line(out, /^ {2}· turn logs: (.+)$/m);
+  const file = path.join(logs, `${cursorStub.addrKey(REVIEWER)}.commands.jsonl`);
+  const rows = readFileSync(file, 'utf8')
+    .trim()
+    .split('\n')
+    .map((row) => JSON.parse(row));
+  assert.equal(rows[0].kind, 'launch');
+  assert.equal(rows[0].launchId, record.launchId);
+  const request = rows.findIndex((row) => row.kind === 'stop/requested');
+  assert.ok(request > 0);
+  assert.deepEqual(rows[request], barrier.requested);
+  assert.equal(rows[request].threadId, record.threadId);
+  const closed = rows.slice(request + 1).filter((row) => row.kind === 'app-server/close');
+  assert.equal(closed.length, 1);
+  assert.equal(closed[0].code, 0);
+  assert.equal(closed[0].signal, null);
+  assert.equal(rows.at(-1).kind, 'stop/confirmed');
+  assert.equal(rows.at(-1).launchId, record.launchId);
+  assert.equal(rows.at(-1).threadId, record.threadId);
+}
+
+async function verifyCleanStop(run, lineup, sample) {
+  const { sandbox, worker, reviewer, record, pids } = lineup;
+  verifyReceipts(run.out, record);
+  const note = (role, ref) => {
+    const prefix = `  · stop returned for the ${role} ${ref}: `;
+    return run.out
+      .split('\n')
+      .find((row) => row.startsWith(prefix))
+      ?.slice(prefix.length);
+  };
+  assert.match(
+    note('Cursor worker', worker),
+    /persist session \S+ stopped, record dropped|session \S+ closed — the persist session was already gone, record dropped/,
+  );
+  assert.match(
+    note('Codex reviewer', reviewer),
+    /thread \S+ stopped, the record dropped|session \S+ closed — the holder was already gone, the record dropped/,
+  );
+  for (const [result, expected] of [
+    [sample.worker, pids.slice(0, 1)],
+    [sample.reviewer, pids.slice(1)],
+  ]) {
+    assert.deepEqual(result.pids, expected);
+    assert.deepEqual(
+      result.alive,
+      expected.map(() => false),
+    );
+    assert.equal(result.stop.ok, true);
+    assert.equal(result.stop.stopped, true);
+  }
+  const gone = () => pids.every((pid) => !pidAlive(pid)) && !existsSync(sandbox);
+  assert.ok(await waitFor(gone, { timeoutMs: 6000 }), JSON.stringify({ pids, alive: pids.filter(pidAlive), sandbox }));
+}
+
+function verifyHungStop(run, lineup, sample, elapsed) {
+  const { worker, reviewer, pane } = lineup;
+  assert.equal(readFileSync(hungStop, 'utf8'), pane.sessionName);
+  assert.ok(elapsed < 10000 && sample.elapsedMs < 10000, JSON.stringify({ elapsed, sample }));
+  assert.ok(run.out.includes(`  · stop returned for the Cursor worker ${worker}: `));
+  assert.ok(run.out.includes(`  · stop returned for the Codex reviewer ${reviewer}: `));
+  assert.ok(run.out.includes('  · task warden and owned service physically stopped'));
+  assert.ok(run.out.includes(`▸ mechanism: ${externalMechanism}\n`));
+  assert.ok(run.out.includes('✔ step 1: the task warden is up as a real process'));
+  const ready = cursorStub.readTrace(cursorHarness.home, WORKER).filter((row) => row.kind === 'native-ready');
+  assert.deepEqual(
+    ready.map((row) => row.turn),
+    [0, 1],
+  );
+  for (const key of ['chatId', 'clientId']) {
+    assert.ok(
+      ready.every((row) => row[key]),
+      JSON.stringify(ready),
+    );
+    assert.notEqual(ready[0][key], ready[1][key]);
   }
 }
-for (const pid of [workerPid, ...reviewerPids]) {
-  if (pidAlive(pid)) {
-    try {
-      process.kill(pid, 'SIGKILL');
-    } catch {
-      /* already gone */
-    }
+
+test('unknown reviewer model refuses the run before either lift or sandbox creation', async () => {
+  const run = start(['--codex-model', 'no-such-stand-model']);
+  const exit = await Promise.race([run.done, expiry(30000)]);
+  if (!exit) {
+    run.child.kill('SIGTERM');
+    await run.done;
   }
+  assert.deepEqual(exit, { code: 1, signal: null }, run.out.slice(-600));
+  assert.match(run.out, /✖ live run not started:/);
+  assert.match(run.out, /no-such-stand-model/);
+  assert.match(run.out, /codex debug models/);
+  assert.doesNotMatch(run.out, /^▸ sandbox: /m);
+  assert.deepEqual(listing(cursorSession.sessionsDir()), []);
+  assert.deepEqual(listing(path.join(codexHarness.home, 'threads')), []);
+});
+
+for (const malformed of [false, true]) {
+  test(
+    'SIGTERM during warden startup ' + (malformed ? 'retains a malformed seat' : 'removes the task seat'),
+    async () => {
+      if (malformed) writeFileSync(retainSeatFlag, 'retain malformed task warden seat');
+      const barrier = path.join(SB, malformed ? 'cold-retained-seat.json' : 'cold-start.json');
+      const run = start([], { PROMPTOBUS_E2E_ROOT: externalMechanism, PROMPTOBUS_TEST_MIXED_COLD_START: barrier });
+      const owner = await waitFor(() => readCompleteJson(barrier), { timeoutMs: 60000 });
+      const task = owner ? store.readTask(owner.home, owner.task) : null;
+      const pending =
+        owner?.cli &&
+        owner?.owner &&
+        owner.parent === run.child.pid &&
+        owner.seat?.pid === owner.owner.pid &&
+        processState(owner.cli) === 'alive' &&
+        processState(owner.owner) === 'alive' &&
+        !store.participantOf(task, WORKER) &&
+        !store.participantOf(task, REVIEWER);
+      run.child.kill('SIGTERM');
+      writeFileSync(barrier + '.release', 'release');
+      const exit = await Promise.race([run.done, expiry(30000)]);
+      const { out } = run;
+      const preExit = JSON.parse(line(run.out, /^ {2}· pre-exit: (.+)$/m) ?? 'null');
+      const ownerExited = !!owner?.owner && processState(owner.owner) === 'dead';
+      const sandboxRetained = !!owner?.cwd && existsSync(path.dirname(owner.cwd));
+      const seatFile = owner ? wardenMarkFile(owner.home, owner.task) : null;
+      const physicalSeat = seatFile && existsSync(seatFile) ? realpathSync(seatFile) : null;
+      const seatContents = physicalSeat ? readFileSync(physicalSeat, 'utf8') : null;
+      try {
+        assert.ok(pending, JSON.stringify({ owner, out }));
+        assert.equal(exit?.code, 143, out);
+        assert.match(out, /run cut off by SIGTERM/);
+        assert.equal(preExit.sandboxPresent, true);
+        assert.equal(preExit.worker.ref, '');
+        assert.equal(preExit.reviewer.ref, '');
+        const { warden } = preExit;
+        assert.equal(warden.stopped, true);
+        assert.equal(warden.process.pid, owner.owner.pid);
+        assert.equal(warden.process.birth, owner.owner.birth);
+        assert.ok(ownerExited);
+        assert.equal(warden.seat.file, seatFile);
+        assert.equal(warden.seat.state, malformed ? 'present' : 'absent');
+        assert.equal(sandboxRetained, malformed);
+        if (malformed) {
+          assert.equal(readFileSync(retainedSeatProof, 'utf8'), physicalSeat);
+          assert.equal(seatContents, retainedSeat);
+          assert.match(out, /owned service physically stopped. Task seat cleanup unconfirmed/);
+          assert.match(out, /cleanup unconfirmed; sandbox retained/);
+        }
+      } finally {
+        if (malformed) rmSync(retainSeatFlag);
+        if (!exit) {
+          run.child.kill('SIGKILL');
+          await run.done;
+        }
+        for (const owned of [owner?.cli, owner?.owner]) {
+          if (owned && processState(owned) === 'alive') {
+            try {
+              process.kill(owned.pid, 'SIGTERM');
+            } catch {
+              /* already gone */
+            }
+            await waitFor(() => processState(owned) === 'dead', { timeoutMs: 10000 });
+          }
+        }
+        if (owner?.cwd) rmSync(path.dirname(owner.cwd), { recursive: true, force: true });
+      }
+    },
+  );
 }
-if (sandbox && existsSync(sandbox)) rmSync(sandbox, { recursive: true, force: true });
-if (!exit) cut.child.kill('SIGKILL');
 
-// --- a cut-off run whose worker's `persist stop` outlasts every budget -----------------------------
-// The stub stop outlasts the budget; reviewer and warden must still receive cleanup.
-
-const hangTraceStart = cursorStub.readTrace(cursorHarness.home, WORKER).length;
-const hang = start([], { [cursorStub.STOP_HANG_VAR]: '60000', PROMPTOBUS_E2E_ROOT: externalMechanism });
-const hangFailures = () =>
-  cursorStub
-    .readTrace(cursorHarness.home, WORKER)
-    .slice(hangTraceStart)
-    .filter((row) => ['action-failed', 'turn-failed'].includes(row.kind));
-const hangBothUp =
-  (await waitFor(
-    () =>
-      /✔ step 4: the reviewer thread landed in the Codex registry/.test(hang.out)
-        ? 'ready'
-        : hang.exit || hangFailures().length
-          ? 'failed'
-          : null,
-    { timeoutMs: 180000 },
-  )) === 'ready';
-const hangSandbox = line(hang.out, /^▸ sandbox: (\S+) ·/m);
-const hangStoreHome = line(hang.out, /^▸ sandbox: \S+ · store: (\S+)$/m);
-const hangTask = line(hang.out, /^▸ task: (\S+)$/m);
-const hangView =
-  hangStoreHome && hangTask && store.taskExists(hangStoreHome, hangTask)
-    ? store.readTask(hangStoreHome, hangTask)
-    : null;
-const hangWorkerRef = hangView ? (store.participantOf(hangView, WORKER)?.sessionRef ?? '') : '';
-const hangReviewerRef = hangView ? (store.participantOf(hangView, REVIEWER)?.sessionRef ?? '') : '';
-const hangWorkerRecord = hangWorkerRef ? cursorSession.readSession(hangWorkerRef) : null;
-const hangWorkerPid = hangWorkerRecord?.sessionName
-  ? (cursorSession.findSession(hangWorkerRecord.sessionName, {
-      server: hangWorkerRecord.tmuxServer || cursorSession.CURSOR_TMUX_SERVER,
-    })?.panePid ?? null)
-  : null;
-const hangReviewerRecord =
-  hangReviewerRef && hangSandbox
-    ? codexSession.readSession(hangReviewerRef, { PROMPTOBUS_CODEX_HOME: path.join(hangSandbox, 'codex-state') })
-    : null;
-const hangReviewerPids = [hangReviewerRecord?.holderPid, hangReviewerRecord?.appPid].filter(Number.isInteger);
-check(
-  "hang: before the signal both participants are up — the worker's stop command is set to outlast the budget",
-  !!hangBothUp &&
-    !!hangWorkerRef &&
-    !!hangReviewerRef &&
-    Number.isInteger(hangWorkerPid) &&
-    pidAlive(hangWorkerPid) &&
-    hangReviewerPids.length === 2 &&
-    hangReviewerPids.every(pidAlive),
-  `${hang.out.slice(-500)} · worker ${hangWorkerRef} pane ${hangWorkerPid} · reviewer ${hangReviewerRef} ${JSON.stringify(hangReviewerPids)} · scenario errors ${JSON.stringify(hangFailures())}`,
-);
-const nativeReady = cursorStub.readTrace(cursorHarness.home, WORKER).filter((row) => row.kind === 'native-ready');
-check(
-  'hang: each new Cursor pane acknowledges its actual native binding despite the continued script turn index',
-  nativeReady.length === 2 &&
-    nativeReady.every((row, turn) => row.turn === turn && row.chatId && row.clientId) &&
-    new Set(nativeReady.map((row) => row.chatId)).size === 2 &&
-    new Set(nativeReady.map((row) => row.clientId)).size === 2,
-  JSON.stringify(nativeReady),
-);
-check(
-  'hang: the declared external mechanism starts the task warden before either participant',
-  hang.out.includes(`▸ mechanism: ${externalMechanism}\n`) &&
-    hang.out.includes('✔ step 1: the task warden is up as a real process'),
-  hang.out.slice(0, 1500),
-);
-
-const hangKilledAt = Date.now();
-hang.child.kill('SIGTERM');
-const hangExit = await Promise.race([
-  hang.done,
-  new Promise((resolve) => {
-    setTimeout(() => resolve(null), 120000).unref();
-  }),
-]);
-const hangElapsed = Date.now() - hangKilledAt;
-const hangPreExit = JSON.parse(line(hang.out, /^ {2}· pre-exit: (.+)$/m) ?? 'null');
-const hangStops = hang.out
-  .split('\n')
-  .filter((l) => l.includes('stop returned') || l.includes('task warden') || l.startsWith('▸ run cut off'))
-  .join(' | ');
-check(
-  'hang: SIGTERM ends the hung-stop run through its cleanup — exit 143 and the cut-off line',
-  hangExit?.code === 143 && /run cut off by SIGTERM/.test(hang.out),
-  `${JSON.stringify(hangExit)} · ${hang.out.slice(-500)}`,
-);
-check(
-  "hang: a persist stop that outlasts the budget is cut off at it — the run ends inside the awaited-cleanup bound, not at the command's minute",
-  !!hangExit && hangElapsed < 10_000,
-  `elapsed ${hangElapsed} ms — the shared stop budget is 5 s with a 5 s test allowance, the harness command sleeps 60 s · ${hangStops}`,
-);
-check(
-  "hang: both participants' stops and the warden's were still attempted inside that budget",
-  hang.out.includes(`  · stop returned for the Cursor worker ${hangWorkerRef}: `) &&
-    hang.out.includes(`  · stop returned for the Codex reviewer ${hangReviewerRef}: `) &&
-    hang.out.includes('  · task warden and owned service physically stopped') &&
-    hangPreExit?.warden?.stopped === true &&
-    hangPreExit.warden.seat?.state === 'absent' &&
-    hangPreExit.warden.process &&
-    processState(hangPreExit.warden.process) === 'dead' &&
-    hangPreExit?.sandboxPresent === true &&
-    hangPreExit.elapsedMs < 10_000 &&
-    hangPreExit.worker.ref === hangWorkerRef &&
-    hangPreExit.reviewer.ref === hangReviewerRef,
-  hangStops || hang.out.slice(-500),
-);
-
-if (!hangExit) hang.child.kill('SIGKILL');
-const hangWarden = hangPreExit?.warden?.process;
-if (hangWarden && processState(hangWarden) !== 'dead') {
-  try {
-    process.kill(hangWarden.pid, 'SIGTERM');
-  } catch {
-    /* already gone */
-  }
+for (const hang of [false, true]) {
+  test(
+    hang
+      ? 'SIGTERM bounds a hung Cursor stop while stopping Codex and warden'
+      : 'SIGTERM requests Codex shutdown during Cursor preflight and confirms both stops before exit',
+    async (t) => {
+      const offset = cursorStub.readTrace(cursorHarness.home, WORKER).length;
+      const run = start([], {
+        PROMPTOBUS_E2E_ROOT: externalMechanism,
+        ...(hang ? { [cursorStub.STOP_HANG_VAR]: '60000' } : {}),
+      });
+      let lineup, sample;
+      t.after(async () => {
+        if (!run.exit) {
+          run.child.kill('SIGTERM');
+          if (!(await Promise.race([run.done, expiry(30000)]))) run.child.kill('SIGKILL');
+          await run.done;
+        }
+        rmSync(stopBarrier + '.enabled', { force: true });
+        const warden = sample?.warden?.process;
+        if (warden && processState(warden) === 'alive') process.kill(warden.pid, 'SIGTERM');
+        for (const identity of lineup?.owned ?? [])
+          if (processState(identity) === 'alive') process.kill(identity.pid, 'SIGKILL');
+        if (lineup) rmSync(lineup.sandbox, { recursive: true, force: true });
+      });
+      lineup = await waitForLineup(run, offset);
+      const { record, worker, reviewer, sandbox } = lineup;
+      if (!hang)
+        writeFileSync(
+          stopBarrier + '.enabled',
+          JSON.stringify({ receipt: record.commandReceiptFile, launchId: record.launchId }),
+        );
+      const startTime = Date.now();
+      run.child.kill('SIGTERM');
+      const exit = await Promise.race([run.done, expiry(hang ? 120000 : 30000)]);
+      const elapsed = Date.now() - startTime;
+      assert.deepEqual(exit, { code: 143, signal: null }, run.out.slice(-800));
+      assert.match(run.out, /run cut off by SIGTERM/);
+      sample = JSON.parse(line(run.out, /^ {2}· pre-exit: (.+)$/m));
+      assert.equal(sample.sandbox, sandbox);
+      assert.equal(sample.sandboxPresent, true);
+      assert.equal(sample.worker.ref, worker);
+      assert.equal(sample.reviewer.ref, reviewer);
+      assert.equal(sample.warden.stopped, true);
+      assert.equal(sample.warden.seat.state, 'absent');
+      assert.equal(processState(sample.warden.process), 'dead');
+      if (hang) verifyHungStop(run, lineup, sample, elapsed);
+      else await verifyCleanStop(run, lineup, sample);
+    },
+  );
 }
-for (const pid of [hangWorkerPid, ...hangReviewerPids]) {
-  if (pidAlive(pid)) {
-    try {
-      process.kill(pid, 'SIGKILL');
-    } catch {
-      /* already gone */
-    }
-  }
-}
-if (hangSandbox && existsSync(hangSandbox)) rmSync(hangSandbox, { recursive: true, force: true });
-
-// Teardown order is the reverse of install: the restored PATH of the first stand would take
-// the second stand's directory with it (the mixed suite file says why).
-codexHarness.restore();
-cursorHarness.restore();
-rmSync(SB, { recursive: true, force: true });

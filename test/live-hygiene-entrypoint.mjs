@@ -1,3 +1,4 @@
+import { test } from 'node:test';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -6,13 +7,14 @@ import { makeSandbox, stubCommand } from './sandbox.mjs';
 import * as cursorStub from './harness-cursor.mjs';
 import * as codexStub from './harness-codex.mjs';
 import { STUB_BIN } from '../scripts/live-entry.mjs';
-import { check } from './check.mjs';
+import assert from 'node:assert/strict';
 
-const root = makeSandbox('promptobus-promptobus-live-mixed-stand-');
-const fault = path.join(root, 'inject.mjs');
-writeFileSync(
-  fault,
-  `
+function prepareInjection() {
+  const root = makeSandbox('promptobus-promptobus-live-mixed-stand-');
+  const fault = path.join(root, 'inject.mjs');
+  writeFileSync(
+    fault,
+    `
 import fs from 'node:fs';
 import path from 'node:path';
 import cp from 'node:child_process';
@@ -88,10 +90,22 @@ if (['stop-refused', 'registry-left'].includes(fault)) {
 }
 syncBuiltinESMExports();
 `,
-);
+  );
+  return { root, fault };
+}
 const send = (type, body) => ({ tool: 'promptobus_send', args: { to: 'orchestrator', type, body } });
 const mailbox = { tool: 'promptobus_mailbox' };
 export async function entrypoint(kind, stage, registry = false, cleanup = '', registryChange = '') {
+  const run = () => observe(kind, stage, registry, cleanup, registryChange);
+  if (kind === 'mixed') return run();
+  return test(
+    `live-${kind}: ${cleanup || (registry ? 'registry' : 'config')} ${['clean', 'baseline unavailable', 'final unavailable', 'changed'][stage]}`,
+    run,
+  );
+}
+
+async function observe(kind, stage, registry, cleanup, registryChange) {
+  const { root, fault } = prepareInjection();
   const dir = path.join(root, `${kind}-${stage}-${registry}-${cleanup}-${registryChange}`),
     bin = path.join(dir, 'bin');
   const temp = path.join(dir, 'tmp');
@@ -118,8 +132,11 @@ export async function entrypoint(kind, stage, registry = false, cleanup = '', re
   const observed = registry
     ? path.join(realpathSync(registry === 'personal-codex' ? codex.stateHome : cursor.stateHome), 'sessions')
     : path.join(dir, '.codex', 'config.toml');
+  // The full runs prove deletion and retention after both native stops. Faults still
+  // cross the real script's finally block, with a separate verdict for the failing path.
   const earlyClose =
-    kind === 'cursor' || (kind === 'mixed' && cleanup) || ['added', 'replaced'].includes(registryChange);
+    kind === 'cursor' ||
+    (kind === 'mixed' && (cleanup || stage === 2 || (registryChange && registryChange !== 'unchanged')));
   try {
     const child = spawn(process.execPath, ['--import', fault, script], {
       env: {
@@ -144,6 +161,20 @@ export async function entrypoint(kind, stage, registry = false, cleanup = '', re
     const [code, signal] = await new Promise((resolve) => child.once('close', (...args) => resolve(args)));
     clearTimeout(timeout);
     const sandbox = /^▸ sandbox: (.+?) ·/m.exec(out)?.[1];
+    const clean = stage === 0 && !cleanup && (!registryChange || registryChange === 'unchanged');
+    const diagnostic = `live-${kind} stage=${stage} registry=${registry} ${cleanup || registryChange} code=${code} signal=${signal}\n${out.slice(-3000)}`;
+    assert.equal(signal, null, diagnostic);
+    assert.equal(code, clean ? 0 : 1, diagnostic);
+    if (stage === 1) {
+      assert.ok(!sandbox && out.includes('EACCES') && out.includes(observed), diagnostic);
+      return;
+    }
+    assert.ok(sandbox, diagnostic);
+    assert.equal(existsSync(sandbox), !clean, diagnostic);
+    if (earlyClose && kind === 'mixed') {
+      assert.match(out, /fixture ends the scenario before the worker is raised/, diagnostic);
+      assert.match(out, /✔ step 1: the task warden is up/, diagnostic);
+    }
     if (cleanup) {
       const detail = {
         'stop-refused': 'fixture Stop refused',
@@ -154,25 +185,24 @@ export async function entrypoint(kind, stage, registry = false, cleanup = '', re
         'tmux-unread': 'fixture tmux unavailable',
         'tmux-owned': 'added: fixture-pane',
       }[cleanup];
-      const owner =
-        sandbox && existsSync(sandbox) && JSON.parse(readFileSync(path.join(sandbox, '.promptobus-run-owner.json')));
-      check(
-        `live-${kind}: ${cleanup} keeps the owned stand at the terminal cleanup verdict`,
-        code === 1 &&
-          !signal &&
-          out.includes(detail) &&
-          owner?.cleanup?.state === 'unresolved' &&
-          (kind !== 'codex' || out.includes('✔ no new app-server --stdio processes')),
-        out,
-      );
+      const owner = JSON.parse(readFileSync(path.join(sandbox, '.promptobus-run-owner.json')));
+      assert.equal(owner.cleanup?.state, 'unresolved', diagnostic);
+      assert.ok(detail && out.includes(detail), diagnostic);
+      if (kind === 'codex') assert.match(out, /✔ no new app-server --stdio processes/, diagnostic);
       return;
     }
-    if (stage === 3) {
-      check(
-        `live-${kind}: a changed personal config fails final hygiene and retains the stand`,
-        !signal && code === 1 && out.includes('✖ personal ~/.codex/config.toml') && sandbox && existsSync(sandbox),
-        out,
-      );
+    if (kind === 'mixed' && registry)
+      assert.ok(out.includes("✔ after the stop the run's own Codex registry was empty"), diagnostic);
+    if (stage === 2) {
+      assert.ok(out.includes('EACCES') && out.includes(observed), diagnostic);
+      if (kind === 'mixed' && registry) {
+        const name =
+          registry === 'personal-codex'
+            ? 'personal Codex registry names are unchanged'
+            : 'no new Cursor registry entries after the loop';
+        assert.ok(out.includes(`✖ ${name} — final observation unavailable for ${observed}: EACCES`), diagnostic);
+      }
+      if (kind === 'mixed' && !registry) assert.match(out, /✖ Codex hygiene observed after cleanup/, diagnostic);
       return;
     }
     if (registryChange) {
@@ -183,46 +213,16 @@ export async function entrypoint(kind, stage, registry = false, cleanup = '', re
         replaced: ' — added: after.json · removed: before.json',
       }[registryChange];
       const verdict = `${detail ? '✖' : '✔'} personal Codex registry names are unchanged${detail}`;
-      check(
-        `live-mixed: personal Codex registry names ${registryChange} have the expected verdict`,
-        !signal &&
-          code === (detail ? 1 : 0) &&
-          sandbox &&
-          existsSync(sandbox) === Boolean(detail) &&
-          out.split('\n').includes(verdict) &&
-          out.includes('✔ no new Cursor registry entries after the loop') &&
-          out.includes("✔ after the stop the run's own Codex registry was empty"),
-        out,
-      );
-      return;
+      assert.ok(out.split('\n').includes(verdict), diagnostic);
+      assert.match(out, /✔ no new Cursor registry entries after the loop/, diagnostic);
+      if (detail) return;
     }
-    if (kind === 'mixed' && stage === 0) {
-      check(
-        'live-mixed: a process that exits between listings is confirmed absent before deletion',
-        code === 0 && sandbox && !existsSync(sandbox) && out.includes('✔ no Cursor processes of the run'),
-        out,
-      );
+    assert.ok(out.includes(`${clean ? '✔' : '✖'} personal ~/.codex/config.toml`), diagnostic);
+    if (kind === 'mixed') {
+      assert.match(out, /✔ step 7: the native reviewer Stop is confirmed/, diagnostic);
+      assert.match(out, /✔ step 7: done closed the task and stopped the Cursor worker/, diagnostic);
+      if (clean) assert.match(out, /✔ no Cursor processes of the run/, diagnostic);
     }
-    const registryName = registry === 'personal-codex' ? 'personal Codex registry' : 'Cursor registry';
-    const expected =
-      stage === 0
-        ? code === 0 && out.includes('✔ personal ~/.codex/config.toml') && sandbox && !existsSync(sandbox)
-        : code === 1 && out.includes('EACCES') && out.includes(observed) && Boolean(sandbox) === (stage === 2);
-    const mixedRegistryFinal = kind === 'mixed' && registry && stage === 2;
-    const registryVerdict =
-      registry === 'personal-codex'
-        ? 'personal Codex registry names are unchanged'
-        : 'no new Cursor registry entries after the loop';
-    check(
-      `live-${kind}: ${registry ? registryName : 'Codex home'} ${['clean pair', 'unavailable baseline', 'unavailable final observation'][stage]} reaches the exit verdict`,
-      !signal &&
-        expected &&
-        (stage !== 2 || existsSync(sandbox)) &&
-        (!mixedRegistryFinal ||
-          (out.includes(`✖ ${registryVerdict} — final observation unavailable for ${observed}: EACCES`) &&
-            out.includes("✔ after the stop the run's own Codex registry was empty"))),
-      out,
-    );
   } finally {
     cursor?.restore?.();
     codex?.restore?.();
