@@ -830,6 +830,7 @@ export function liftHarness(
   }
   const id = harness ?? tools[0]!;
   if (!id || id.trim() !== id) throw new GateError('--harness requires a non-empty harness id');
+  // [liftDriver](drivers.js) checks the registry. The workspace must also declare the selected harness.
   const lifter = liftDriver(id);
   if (!tools.includes(lifter.id)) {
     throw new GateError(

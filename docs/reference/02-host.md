@@ -8,7 +8,7 @@ The bus does not search for a workspace. The caller passes `PromptobusHost` (`sr
 
 ## What the host must answer
 
-The table below is pinned to the current `PromptobusHost` declaration in `src/host.ts`: six readonly fields (five identity fields and optional `strictLaunchPolicy`) and 50 methods. The last column records the meaning of a nullable or absent result; an empty array, empty string, `false`, or an object with optional fields absent has the ordinary meaning stated there.
+The table below is pinned to the current `PromptobusHost` declaration in `src/host.ts`: seven fields (five identity fields and optional `strictLaunchPolicy` and `toolsDeclarationMissing`) and 50 methods. The last column records the meaning of a nullable or absent result; an empty array, empty string, `false`, or an object with optional fields absent has the ordinary meaning stated there.
 
 | Member | Signature | Meaning of `null` or an absent answer |
 |---|---|---|
@@ -17,7 +17,7 @@ The table below is pinned to the current `PromptobusHost` declaration in `src/ho
 | `commandName` | `readonly commandName: string` | Never absent; it is the command word used in diagnostics and consumer tool names. |
 | `version` | `readonly version: string` | Never absent; it is the reader version selected for this host's store. |
 | `locale` | `readonly locale: string` | Never absent; it selects the host's presentation locale. |
-| `strictLaunchPolicy` | `readonly strictLaunchPolicy?: StrictLaunchPolicy` | Optional strict launch-admission policy (`version: STRICT_LAUNCH_POLICY_VERSION`). Absent preserves standalone host harness selection and fallback. |
+| `strictLaunchPolicy` | `readonly strictLaunchPolicy?: StrictLaunchPolicy` | Optional strict launch-admission policy (`version: STRICT_LAUNCH_POLICY_VERSION`). Without this policy, launches use `declaredTools()`. |
 | `workspaceRoot` | `workspaceRoot(): string` | Never absent; it is the workspace root. |
 | `promptobusHome` | `promptobusHome(): string` | Never absent; it is the authoritative task-store home. |
 | `findRoot` | `findRoot(cwd: string): string \| null` | `null` means no host root was found for the path; standalone falls back to the resolved `cwd`. |
@@ -34,6 +34,7 @@ The table below is pinned to the current `PromptobusHost` declaration in `src/ho
 | `busHookRel` | `busHookRel(): string` | Never absent. Nothing is written there any more; it is the path by which `install` recognises and removes a feed hook an earlier version left. |
 | `installManifestRel` | `installManifestRel(): string` | Never absent; it is the workspace-relative install manifest path. |
 | `pluginSkillsRel` | `pluginSkillsRel(): string` | Never absent; it is the workspace-relative plugin-skills path. |
+| `toolsDeclarationMissing` | `toolsDeclarationMissing?: boolean` | Standalone sets this when the configuration omits `tools`. An explicit empty list disables launches. |
 | `declaredTools` | `declaredTools(): string[]` | Never `null`; an empty array means the workspace declares no harnesses. |
 | `collectRules` | `collectRules(repoDir: string): string[]` | Never `null`; an empty array means no rule files were found for the repository. |
 | `planParticipantContext` | `planParticipantContext?(input: HostParticipantContextRequest): HostParticipantContextPlan` | Optional read-only launch preview for context that may require preparation. |
@@ -183,6 +184,8 @@ the mechanism marker makes the diagnosis `schema-version-unsupported`: start a n
 session rather than repairing a valid journal.
 
 ## The pipeline declaration
+
+[Registry tests](../../test/registry.test.mjs) exercise two driver orders without a built-in fallback. A reviewer candidate with an MCP denial flag but no denial method stays ineligible even when it is the only declared candidate. [Host tests](../../test/promptobus-host.test.mjs) separately exercise empty, ambiguous and explicit selections under strict launch policy.
 
 `pipeline` in the installation's `promptobus.json` declares its steps ([ADR-020](../adr/adr-020-role-registry-and-declared-pipeline.md)): `owner`, the one step of kind `edits-tree`, as `{ name, kind }`, and `gates`, the steps after it in the order a piece passes them, each `{ name, kind, instructions?, qualityFloor? }` of kind `reads-diff` or `writes-main-tree`. `instructions` names a file inside the install root, the directory that holds `promptobus.json`, relative to that root. The host carries its absolute path to the selected gate lift.
 
@@ -1263,7 +1266,7 @@ historical call overlap.
 
 ## Strict launch policy
 
-`promptobus/host` exports `STRICT_LAUNCH_POLICY_VERSION = 1` and the `StrictLaunchPolicy` contract (`HostHarnessSelection`, `HostLaunchTarget`, `HostLaunchDecision`, `HostLaunchAttempt`, `HostLaunchPreparation`). A Host opts in by setting `strictLaunchPolicy: { version: STRICT_LAUNCH_POLICY_VERSION, resolveHarnesses, authorizeLaunch, prepareLaunch }`. Hosts without `strictLaunchPolicy` preserve the standalone selection and fallback rules.
+`promptobus/host` exports `STRICT_LAUNCH_POLICY_VERSION = 1` and the `StrictLaunchPolicy` contract (`HostHarnessSelection`, `HostLaunchTarget`, `HostLaunchDecision`, `HostLaunchAttempt`, `HostLaunchPreparation`). A Host opts in by setting `strictLaunchPolicy: { version: STRICT_LAUNCH_POLICY_VERSION, resolveHarnesses, authorizeLaunch, prepareLaunch }`. Hosts without `strictLaunchPolicy` provide the allowed set through `declaredTools()`. Both paths filter by role before routing. Without a routing decision or an explicit choice, a new launch requires exactly one eligible harness.
 
 When `strictLaunchPolicy` is active for a new or replaced launch (`lead`, `spawn`, `teamlead`, `reviewer`, `approver`, `report`):
 

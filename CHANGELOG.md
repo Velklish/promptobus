@@ -7,8 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Start a managed root with OpenCode or Claude Code and resume its retained native conversation after interruption. Claude Code has fixture coverage only.
+- Ask a running reporter with `report --task <root> --question <text>`. The terminal prints the matching completed reply. OpenCode reporter checks used version 2.3.2 with a local HTTP provider.
+- Read driver metadata without a launch default through `DRIVER_DECLARATIONS_V2` from `promptobus/integration`.
+
+### Changed
+
+- New launches require an explicit choice, a routing decision or one eligible harness. Add `--harness claude` to scripts that relied on Claude Code and include `claude` in `tools`. Missing or empty `tools` disables new standalone launches.
+
 ### Fixed
 
+- Restore contact handover to tasks created before their attached owner could identify its driver. Ambiguous or mismatched sessions cannot supply a missing driver.
+- Only Claude Code reads workspace `.claude/settings.json` for participant skill overrides. Other drivers no longer warn about malformed Claude settings.
+- Reject managed tool calls after a change of launch identity or Host environment. Keep unresolved reservations until recovery can verify the selected session.
+- Check managed root Stop receipts against the stopped generation before closing the task.
 - Allow pull drivers without `registerWake` to join the bus. Their first MCP tool call previously failed with a missing-method error.
 
 ## [0.39.0] — 2026-12-07

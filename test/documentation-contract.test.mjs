@@ -124,11 +124,17 @@ for (const [role, file, planner, oldCitation] of [
   ['teamlead', 'spawn', 'planTeamlead', 'lib/spawn.js:726'],
   ['reporter', 'report', 'planReport', 'lib/report.js:180'],
 ]) {
-  const body = read(`lib/${file}.ts`).split(`export async function ${planner}(`)[1]?.split('\nexport ', 1)[0] ?? '';
+  const source = read(`lib/${file}.ts`);
+  const entry = source.split(`export async function ${planner}(`)[1]?.split('\n}', 1)[0] ?? '';
+  const body = source.split(`async function ${planner}Impl(`)[1]?.split('\n}', 1)[0] ?? '';
+  const launch = body.split('driver.prepare!({')[1]?.split('\n  });', 1)[0] ?? '';
   check(
     `docs: ${role} install-root citation identifies the planner that supplies launch cwd`,
-    /const root = canonicalPath\(host\.workspaceRoot\(\)\)/.test(body) &&
-      /driver\.prepare!\(\{[\s\S]*?cwd: root,\s*root,/.test(body) &&
+    entry.includes(`${planner}Impl(host,`) &&
+      source.includes(`withPlanningStore(host, () => ${planner}Impl(host, opts))`) &&
+      /const root = canonicalPath\(host\.workspaceRoot\(\)\)/.test(body) &&
+      /^    cwd: root,$/m.test(launch) &&
+      /^    root,$/m.test(launch) &&
       launchDocs.every(
         (doc) =>
           has(read(doc), `[\`${planner}\`](../../lib/${file}.ts)`) &&
@@ -712,15 +718,15 @@ check(
     teamleadConfig['features.hooks'] === false &&
     has(
       holder,
-      '`ThreadStartParams.config` always carries `bypass_hook_trust = true`, the hook-trust override for app-server threads. It adds `model_reasoning_effort` when the lift names an effort; the first `turn/start` also carries that effort. A Codex install-root role (teamlead, reporter or orchestrator) also carries `features.hooks = false`, which disables project hook discovery even if project config enables it; admission itself comes from `TEAMLEAD_HARNESSES`, not from this branch ([Spawn](#spawn)).',
+      '`ThreadStartParams.config` always carries `bypass_hook_trust = true`, the hook-trust override for app-server threads. It adds `model_reasoning_effort` when the lift names an effort; the first `turn/start` also carries that effort. A Codex install-root role (teamlead, reporter or orchestrator) also carries `features.hooks = false`, which disables project hook discovery even if project config enables it; admission itself depends on the registered driver’s role and managed HTTP operations independently of this branch ([Spawn](#spawn)).',
     ) &&
     has(
       transports,
-      '`ThreadStartParams.config` is built by `threadStartConfig`: it always sets `bypass_hook_trust = true` for app-server hook trust, adds `model_reasoning_effort` when the lift names an effort, and sets `features.hooks = false` on Codex install-root roles (teamlead, reporter and orchestrator). Admission itself comes from `TEAMLEAD_HARNESSES`, not from that branch ([03-cli § Spawn](03-cli.md#spawn)). The MCP set remains in the home, not in this request.',
+      '`ThreadStartParams.config` is built by `threadStartConfig`: it always sets `bypass_hook_trust = true` for app-server hook trust, adds `model_reasoning_effort` when the lift names an effort, and sets `features.hooks = false` on Codex install-root roles (teamlead, reporter and orchestrator). Admission itself depends on the registered driver’s role and managed HTTP operations independently of that branch ([03-cli § Spawn](03-cli.md#spawn)). The MCP set remains in the home, not in this request.',
     ) &&
     has(
       decision(adr008, '2B', '3C'),
-      '`ThreadStartParams.config` always carries `bypass_hook_trust`, optionally carries `model_reasoning_effort`, and a Codex install-root role (teamlead, reporter or orchestrator) adds `features.hooks = false`. Admission itself comes from `TEAMLEAD_HARNESSES`, not from that branch; the current overrides are listed in [the Codex holder](../reference/03-cli.md#the-codex-holder).',
+      '`ThreadStartParams.config` always carries `bypass_hook_trust`, optionally carries `model_reasoning_effort`, and a Codex install-root role (teamlead, reporter or orchestrator) adds `features.hooks = false`. Admission itself depends on the registered driver’s role and managed HTTP operations independently of that branch; the current overrides are listed in [the Codex holder](../reference/03-cli.md#the-codex-holder).',
     ),
   JSON.stringify({ workerConfig, teamleadConfig }),
 );
@@ -1125,11 +1131,28 @@ check(
   '03-cli or 05-drivers ties managed-root resume to a confirmed Stop, which retires the record resume needs, or keeps the old SIGKILL stop',
 );
 const readme = read('README.md');
+const leadDocs = section(cli, '## Lead');
+check(
+  'docs: managed resume keeps the owner and requires retained OpenCode and Claude Code history',
+  has(
+    readme,
+    'Resume an active retained managed root with its original native history; live or closed owners refuse',
+  ) &&
+    has(leadDocs, 'Resume uses the recorded driver and refuses a different one.') &&
+    has(readme, 'Resume needs the original session and database.') &&
+    has(leadDocs, 'The previous launcher and server must have exited. A missing session refuses recovery.') &&
+    has(readme, 'Resume checks the retained conversation. This path has fixture coverage only.') &&
+    has(
+      leadDocs,
+      'after the launcher and native process have exited. A missing transcript or a different account store blocks the launch.',
+    ),
+);
+
 check(
   'docs: the README resumes a managed root after its processes exit and names the native observer package',
   has(
     readme,
-    'A retained managed root whose holder and app-server have both exited uses `lead --resume` to start a new app-server only when its current-version native binding and captured process births are retained.',
+    'A retained managed Codex root whose holder and app-server have both exited uses `lead --resume` to start a new app-server only when its current-version native binding and captured process births are retained.',
   ) &&
     has(readme, 'Legacy birthless records refuse without migration or state deletion.') &&
     !has(readme, 'uses `lead --resume` after confirmed Stop') &&
@@ -1499,10 +1522,17 @@ check(
 );
 
 const changelogText = read('CHANGELOG.md');
-const releaseEntry =
-  section(changelogText, '## [Unreleased]').trim() || section(changelogText, '## [0.39.0] — 2026-12-07');
 check(
-  'docs: Unreleased changelog records declared strict-Host selection and ambient git/resume fixes',
+  'docs: Unreleased records first MCP calls for pull drivers without registerWake',
+  has(
+    section(changelogText, '## [Unreleased]'),
+    'Allow pull drivers without `registerWake` to join the bus. Their first MCP tool call previously failed with a missing-method error.',
+  ),
+);
+
+const releaseEntry = section(changelogText, '## [0.39.0] — 2026-12-07');
+check(
+  'docs: 0.39.0 changelog records declared strict-Host selection and ambient git/resume fixes',
   has(
     releaseEntry,
     'require an explicit `declared` harness selection (refusing non-declared selections with `policy-conflict`)',

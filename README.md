@@ -21,15 +21,16 @@ The bus does not know your workspace. Every call receives a host that answers fo
 - **Codex Stop accounting.** Stop requires terminal turn/command evidence and app-server output closure within one deadline. A matched `declined` command with no process, exit or output can prove a non-start outcome; its null exit stays null. Unresolved stops retain their record and private home; selected lifecycle receipts remain outside it. Experimental direct-tool capture also requires original responses bound to their call IDs and accepted execution context. Native recovery, close and cleanup validate the retained launch proof, including a teamlead's verified parent/child alias. A same-slug relift retains prior proof until the actual new launch binds both seats; unresolved dispatch blocks close and another relift. See [Codex holder shutdown](https://github.com/Velklish/promptobus/blob/v0.39.0/docs/reference/05-drivers.md#codex-holder-shutdown) for the capture profile and live limitations. A managed Codex orchestrator can request its own Stop and receives a pending result; confirmation follows actual command completion and app-server closure. The shared service retires a stopped managed Codex client only after matching its retained receipt and confirming its owned processes are gone.
 
 - **Codex teamlead recovery.** After a stopped Codex teamlead's child mailbox is claimed and its task closed, root `done` accepts the matching retained Stop proof. Claiming a live mailbox does not prove Stop. See [the child recovery path](https://github.com/Velklish/promptobus/blob/v0.39.0/docs/reference/03-cli.md#spawn).
-- **Managed Codex root owner.** `promptobus lead --brief ./task.md --permission-mode full-access` creates a new root task and binds its native thread before the first turn.
+- **Managed Codex root owner.** `promptobus lead --brief ./task.md --harness codex --permission-mode full-access` creates a new root task and binds its native thread before the first turn.
   Actionable mail wakes the owner; readable progress-only `status` does not start a turn.
   The owner coordinates workers and reviews through the same journal; existing tasks retain their owner.
-- **Teamleads for child tasks.** `promptobus spawn --teamlead --brief ./group.md --task <root>` lifts a Claude Code, Codex or OpenCode orchestrator at the install root. It owns one child task, reports to the root as `teamlead:<slug>`, reads root mail in its child task's mailbox, and repairs an interrupted lift on retry. A relift updates both addresses to the new session; a dry-run leaves a pending repair untouched. A Codex teamlead completed worker lifts on all three harnesses and real Claude Code, Cursor and Codex reviews with `full-access`; their `workspace-write` lifts refused. Cursor teamleads remain refused.
-- **Reporter for the person.** `promptobus report --task <root>` lifts one read-only reporter session at the install root. It answers from the tree digest and journals, or asks the root orchestrator as `user` through its restricted MCP tool. Ask an existing Codex reporter with `report --task <root> --question <text>`; its completed reply prints in the terminal.
+- **Teamleads for child tasks.** `promptobus spawn --teamlead --brief ./group.md --task <root>` lifts a Claude Code, Codex or OpenCode orchestrator at the install root. It owns one child task, reports to the root as `teamlead:<slug>`, reads root mail in its child task's mailbox, and repairs an interrupted lift on retry. Its first tool call can already send to `root:<root slug>`. A relift updates both addresses to the new session; a dry-run leaves a pending repair untouched. A Codex teamlead completed worker lifts on all three harnesses and real Claude Code, Cursor and Codex reviews with `full-access`; their `workspace-write` lifts refused. Cursor cannot isolate project permissions and assignment files at the shared install root. It refuses teamlead, reporter and managed root launches.
+- **Reporter for the person.** `promptobus report --task <root>` lifts one read-only reporter session at the install root. It answers from the tree digest and journals, or asks the root orchestrator as `user` through its restricted MCP tool. Ask an existing reporter with `report --task <root> --question <text>`; its completed reply prints in the terminal.
 - **Declared gate lifts.** `promptobus step <name> <path> --task <id>` lifts a named gate of the declared pipeline. The first gate has no predecessor precondition; every later gate needs a result from the preceding gate's participant for the same subject, committed after its current causal assignment boundary. A `writes-main-tree` gate also needs the owner's result, under the same subject and currency condition, whether or not it is the first gate. `review` selects the first read-only gate; a repeat sends its participant a fresh snapshot.
 - **Addressed acceptance.** `review <path> --task <id> --approver` lifts the first `writes-main-tree` gate once the owner, and the preceding gate's participant when the pipeline declares one, have each committed a result for the same subject after their current causal assignment boundary. It accepts the piece in its own worktree and advances the clone root only with a fast-forward. Its registered address can talk directly to the owner step in that task while the calling session holds it through a session id or validated record pointer, and the canonical exchange stays in the task journal.
 - **Durable message order.** Store-local logical IDs order new commits through clock rollback and restart while timestamps remain wall-clock measurements. Initial prompts have causal assignment boundaries without synthetic messages. Strict committed facts refuse incomplete assignment evidence; wake hints track current unread identities, including delayed refs with older IDs.
 - **Four harnesses, one contract.** Drivers for Claude Code, Cursor, Codex and OpenCode; `promptobus.json` lists which of them a workspace may spawn. Supported roles and measured live coverage differ by harness; see the driver contracts. Managed HTTP admission requires actual owned native creation and storage/process proof: Claude startup, Cursor fresh persist receipt/pane/SQLite, or OpenCode createSession/database/serve. A requested ID, endpoint or path alone cannot authorize tools; installed native workflows remain separate verification.
+  Managed HTTP clients can discover tools while waiting for native admission. Tool calls require a binding to the same launch and a matching Host environment, even on a reused connection.
   Managed OpenCode lifts set a late config layer and confirm the launch-owned connections before prompting the participant, even when project configuration names the same servers.
 - **Codex telemetry during HTTP dispatch.** Once a stable full proof succeeds, synchronous fences tolerate changes limited to holder event timestamps, event names and rate limits. Identity, launch, Stop, process, permission and unknown record changes remain refusals; tool effects are not retried.
 - **Reviewer replacement.** A live observation takes precedence over a retained Stop receipt. If a reviewer session is dead, `review` preserves its last terminal result beside the new diff. The replacement's initial prompt points to the complete result for closure checks. It also restores every verified preterminal finding checkpoint in full, even if the reviewer never sent a result. A failed Cursor or OpenCode launch loses its journal sender identity even if admission remains unconfirmed; its checkpoints remain readable and the native record is kept for inspection.
@@ -38,7 +39,7 @@ The bus does not know your workspace. Every call receives a host that answers fo
 - **Model routing.** Name a strategy instead of a model and the resolver picks harness, model and effort from a rated catalog, intersected with what your accounts can run right now. Five strategies, overlay files for local overrides, and a calibration command that proposes overlay lines from your own telemetry.
 - **Optional BB source plugin.** Authenticated tools, a constrained reviewer, BB-owned environments, durable automatic wake pause and preserved artifacts. The historical six-role workflow used BB 0.45.0, SDK 0.6.15 and Codex CLI 0.162.0-alpha.2 with `gpt-6.1-sol` / `low`. An isolated native permission proof measured Codex CLI 0.162.0-alpha.17.2 with `gpt-6.1-sol` / `high`; that measurement does not establish `xhigh`, a full six-role workflow on this build or live sidebar rendering. Existing-path registration and display names have SDK fixture coverage. The native patch denial has exact exec-source and isolated-child router attribution, without a separately observed nested target event. Setup and limits live in `integrations/bb/README.md`; build this source checkout with its matching packed library.
 - **Compact BB review evidence.** The immutable generation captures the checked launcher's terminal outcome and assembles current evidence from finalized originals and actual upload IDs. An optional history index keeps required earlier findings and failures explicit without counting them as current gates. Give participants the source checkout's BB evidence recipe before their first check; formatting repair runs no unchanged suite.
-- **Library exports.** Engine, host contract, driver contract, hook planner and portable role instruction renderers are exported with TypeScript types; the bundled runtime also reuses the package's canonical atomic, quoting and process helpers through built implementation modules, and the package has no runtime dependencies. Import role renderers from `promptobus/instructions`; native and BB source mapping is in `lib/prompts/README.md`.
+- **Library exports.** Import `DRIVER_DECLARATIONS_V2` from `promptobus/integration` for driver metadata without a default. Call `driverFor(DRIVER_DECLARATIONS_V2, selectedId)` from `promptobus/driver`. Engine, host contract, driver contract, hook planner and portable role instruction renderers are exported with TypeScript types; the bundled runtime also reuses the package's canonical atomic, quoting and process helpers through built implementation modules, and the package has no runtime dependencies. Import role renderers from `promptobus/instructions`; native and BB source mapping is in `lib/prompts/README.md`.
 - **Process skills included.** `promptobus install` lays out `skills/orchestrate` and `skills/solo-review` into the project skill location of each selected harness and owns them. The orchestration skill gives the measured thresholds for a flat task or a two-level tree, teamlead escalation rules, one wording rule for a message to the person, and the reporter's journal-answering contract. Evidence of a check is the command, its exit code and the gate count in the participant report and in `result.md`; a bespoke verification harness is not evidence. The review skill tells an agent how to ask for a review.
 - **Root thread lifetime.** At the agreed batch boundary or context threshold, save a [root handoff](skills/orchestrate/SKILL.md#root-thread-handoff) and agree who will own the original run before exiting. An ordinary root can pass to an approved fresh conversation. Managed Codex resume keeps the same thread and history; a fresh managed thread needs its own task.
 - **Planned pauses.** The [orchestrate skill](skills/orchestrate/SKILL.md#planned-whole-run-pause) explains how to checkpoint a whole run before a harness limit reset, continue live sessions and relift a verified dead teamlead with a continuation brief. The owner sets the threshold; the bus does not pause the run or schedule its restart.
@@ -135,7 +136,9 @@ Create `promptobus.json` at the workspace root. The standalone host walks up fro
 }
 ```
 
-`tools` is the spawn allow-list: `--harness` must name one of them. On a new `spawn` or `review` lift without that flag, an explicit or recorded strategy can select a harness when routing applies; without a strategy, the new lift uses the `claude` fallback. A repeat `spawn` reuses its participant's recorded harness. A repeat `review` reuses the reviewer's recorded harness unless an allowed explicit harness rebind takes effect. Optional keys the host reads: `commandName`, `locale`, `version`, `rules` (extra rule files for participants), `mcp` (servers copied to a participant), `skills` (a directory of process skills), `pipeline` (the owner step and the gates a piece passes after it — [install § 2](https://github.com/Velklish/promptobus/blob/v0.39.0/docs/guides/install.md#the-pipeline)). A repository that generates its own process skills declares the command in its own `promptobus.json` under `generate`, as an argv array.
+`tools` is the spawn allow-list: `--harness` must name one of them. An explicit or recorded strategy can select an eligible harness for a new `spawn` or `review`. Without a routing decision or an explicit choice, a new launch requires exactly one eligible harness. For scripts that relied on Claude Code, add `--harness claude` and include `claude` in `tools`. A repeat `spawn` reuses its participant's recorded harness. A repeat `review` reuses the reviewer's recorded harness unless an allowed explicit harness rebind takes effect. Omitting `tools` or setting `tools: []` disables new standalone launches.
+
+Optional keys the host reads: `commandName`, `locale`, `version`, `rules` (extra rule files for participants), `mcp` (servers copied to a participant), `skills` (a directory of process skills), `pipeline` (the owner step and the gates a piece passes after it — [install § 2](https://github.com/Velklish/promptobus/blob/v0.39.0/docs/guides/install.md#the-pipeline)). A repository that generates its own process skills declares the command in its own `promptobus.json` under `generate`, as an argv array.
 
 `spawn --repo` and `review` take a Git repository inside this root. The path is canonicalized first. If it is then outside the root, the command refuses that location. A directory whose name starts with `..` stays inside. A symlink spelling of this root is the same root. Spawn and review then use the canonical path of the clone you named ([02-host § Standalone host](https://github.com/Velklish/promptobus/blob/v0.39.0/docs/reference/02-host.md#standalone-host)).
 
@@ -167,7 +170,7 @@ Spawn tolerates participant records with missing or null addresses while preserv
 For a managed Codex root, start coordination from the brief:
 
 ```bash
-promptobus lead --brief ./task.md --model gpt-6-astra --permission-mode full-access
+promptobus lead --brief ./task.md --harness codex --model gpt-6-astra --permission-mode full-access
 promptobus status --task <id>
 ```
 
@@ -178,7 +181,7 @@ project layer. Selected skills support an aliased system temporary directory whi
 preserving the participant's home identity and refusing links inside its private container.
 Before model input, the holder refuses changed owner access and requires a fresh lift.
 If owner access expires, renew the normal owner login and perform a fresh lift.
-A retained managed root whose holder and app-server have both exited uses `lead --resume`
+A retained managed Codex root whose holder and app-server have both exited uses `lead --resume`
 to start a new app-server only when its current-version native binding and captured
 process births are retained. Legacy birthless records refuse without migration or
 state deletion. Participants never receive the owner's refresh token. See [Lead](https://github.com/Velklish/promptobus/blob/v0.39.0/docs/reference/03-cli.md).
@@ -190,16 +193,20 @@ directory; if a directory you own has mode `0755`, change it to `0700` before re
 The driver preserves existing permissions and records. An earlier unresolved native
 launch still requires its own Stop proof.
 
-The managed root requires explicit `full-access`: `workspace-write` participant lifts are
+The managed Codex root requires explicit `full-access`: `workspace-write` participant lifts are
 unsupported and refuse before launch. Each participant keeps its own permission profile.
 The Desktop chat supplies the brief and reads results; the managed owner holds the mailbox
 and receives delivery. Use `lead --resume --task <id>` for its retained owner; a new lead
 does not take over an existing Desktop mailbox.
 
+For OpenCode, add `opencode` to `tools` and run `promptobus lead --harness opencode --model provider/model --brief ./task.md` with a configured provider and model. The server must confirm the selection. Resume needs the original session and database.
+
+For Claude Code, `promptobus lead --harness claude --brief ./task.md` requires a matching background registration and SessionStart. Resume checks the retained conversation. This path has fixture coverage only.
+
 From an existing orchestrator session, lift a worker:
 
 ```bash
-promptobus spawn --repo ./my-repo --brief ./brief.md --task-title "Rename the billing module"
+promptobus spawn --repo ./my-repo --brief ./brief.md --task-title "Rename the billing module" --harness claude
 promptobus status
 ```
 
@@ -208,13 +215,13 @@ promptobus status
 Ask for an independent reading of the diff:
 
 ```bash
-promptobus review ./my-repo --title "Review the rename"
+promptobus review ./my-repo --title "Review the rename" --harness claude
 ```
 
 The path is required, `--title` opens a new review task, and `--task <id>` sends a new snapshot to a reviewer that is already up. On a declared pipeline, lift a gate by name after its predecessor reports:
 
 ```bash
-promptobus step security ./my-repo --task <id>
+promptobus step security ./my-repo --task <id> --harness claude
 ```
 
 A Cursor reviewer mechanically denies file and shell writes. On `cursor-agent` 2026.11.05-86047df and `cursor-agent` 2026.11.22-e9042b2 a host-classified external MCP write is denied as `Mcp(server:tool)`. A full Promptobus round-trip is not established by that fixture: it measured tool denial. The [recorded managed Cursor run](https://github.com/Velklish/promptobus/commit/048443066baf4824a4112189bc8dcb090fc2daf0) confirmed the round trip on one build, not ordinary installed-profile qualification. A Codex reviewer disables shell execution tools and reads files through bounded MCP reads in its read-only sandbox, including `read_files` for independent file ranges. An opencode reviewer denies file and shell writes through the holder permission map. See [03-cli § Review](https://github.com/Velklish/promptobus/blob/v0.39.0/docs/reference/03-cli.md#review).
@@ -238,6 +245,8 @@ For process accounting, count the shared listener and its warden Worker as one O
 
 On macOS, the warden waits one second between inbox polling rounds. Aborting an idle task wakes its loop immediately.
 
+If the recorded driver or session cannot be identified, check `status` and restore the original binding before retrying cleanup. Stop and sweep cannot infer a session’s driver from the current launch settings.
+
 For native Codex participants, call `stop <address>` before `done`: active or unresolved native work refuses close before journal or cleanup changes, even with `--keep-sessions`. When that participant's harness already reports the session dead and there is no Stop receipt, the mailbox owner calls `abandon [<address>]` first, from whichever harness names this session. The journal records the missing receipt and does not invent a Stop receipt; a live session is refused. A repeated native close preserves the first stamps and does not repeat cleanup. Other harnesses retain stop-on-close behavior. A caught preparation failure before driver invocation releases only its exact never-invoked native reservation, retaining the worktree and mail for retry. Native reporter recovery and piece sweep require the same terminal proof as the worker and reviewer. After that check, `done` removes a mechanism-created worktree and its branch once the work is proven merged, and appends local telemetry records at close. It removes contact points for closed tasks and the files of dead, slugged participants; a failed or unresolved cleanup hook leaves that task closed with cleanup pending, preserves its files and worktree, and excludes its journal from retention deletion in that pass. A sessionless `user` keeps its journal and mail without needing participant files.
 
 At the core message boundary, closing refuses sends whose intent has not committed
@@ -258,14 +267,14 @@ replacement.
 
 | Command | What it does |
 |---|---|
-| `promptobus lead --resume --task <id>` | Resume an active retained managed Codex root; its native thread, owner and journal stay the same; live or closed owners refuse |
-| `promptobus lead --brief <file> --permission-mode full-access` | Start a managed Codex root orchestrator. `--task`, `--title`, routing flags, `--dry-run`; unsupported permissions and existing tasks are refused |
+| `promptobus lead --resume --task <id>` | Resume an active retained managed root with its original native history; live or closed owners refuse |
+| `promptobus lead --brief <file> --harness codex --permission-mode full-access` | Start a managed Codex root orchestrator. `--task`, `--title`, routing flags, `--dry-run`; unsupported permissions and existing tasks are refused |
 | `promptobus spawn --repo <path> --brief <file>` | Start a worker in an isolated git worktree of a repository inside the install root. A path outside that root is refused with its location. A worker name that shares files with an existing task participant is refused. `--new-task` or `--task <id>`, `--title`, `--task-title`, `--harness`, `--model`, `--effort`, `--strategy`, `--dry-run` |
 | `promptobus spawn --teamlead --brief <file> --task <root>` | Start a child-task orchestrator at the install root on Claude Code, Codex or OpenCode. `--slug`, `--harness`, `--strategy`, `--model`, `--effort`, `--permission-mode`, `--allow-payg`, `--refresh`, `--dry-run` |
 | `promptobus step <name> <path> --task <id>` | Lift the named declared gate: the first gate has no predecessor precondition; a later gate needs the preceding gate's result for the same subject after its causal assignment boundary; a `writes-main-tree` gate also needs the owner's result under the same condition, whether or not it is the first gate. `--base <ref>`, `--brief <file>` for a writer, routing flags, `--dry-run` |
 | `promptobus review <path>` | Lift the first `reads-diff` gate on a snapshot of the diff; `--approver` selects the first `writes-main-tree` gate. A repository outside the install root is refused. `--title` or `--task <id>`, `--base <ref>`, `--strategy`, `--dry-run` |
-| `promptobus report --task <root> --question <text>` | Ask the existing Codex reporter and print its completed reply |
-| `promptobus report --task <root>` | Lift one read-only reporter at the install root. Routing flags and `--dry-run` are supported; a child task or second live reporter is refused |
+| `promptobus report --task <root> --question <text>` | Ask the existing reporter and print its completed reply |
+| `promptobus report --task <root>` | Lift one read-only reporter at the install root. With the shipped catalog, use `--harness opencode --model provider/model` on OpenCode 2.3.2 and omit the strategy. Routing flags and `--dry-run` are supported; a child task or second live reporter is refused |
 | `promptobus models` | What the resolver would pick now and what each account has left. Subcommands `validate`, `strategy [--set <s> \| --clear]`, `calibrate [--write]`; `--clear-exhausted <harness>` |
 | `promptobus status` | The machine lease, then active roots with their child tasks: participants by piece and declared step order, unread mail, session state, missing-session diagnostics, routing and review-round counts |
 | `promptobus stats [--task <id>]` | Read persisted participant generations, including teamleads and the root: wall time, uncached input, cache-read, cache-write, output, bus counts and reasons for missing measurements. No harness calls; opaque participant keys remain after journal pruning |
@@ -410,7 +419,7 @@ git clone https://github.com/Velklish/promptobus.git
 cd promptobus
 npm ci               # builds core and runtime through prepare
 npm run build        # builds dist/ and adjacent lib/ runtime outputs
-npm test             # test/run.mjs runs every test/*.test.mjs
+npm test             # test/run.mjs runs flat and nested *.test.mjs files outside fixtures
 npm run test:one -- <file.test.mjs>  # rebuild both projects and run one isolated file
 npm run test:local -- --base <commit>  # local iteration from an explicit Git base
 npm run audit        # publicity audit over tracked files and the packed tarball
@@ -420,6 +429,7 @@ npm run schema-skew  # record schemas against the installed package; not a proje
 
 Maintained runtime and CLI source is TypeScript: `src/` compiles to `dist/`, while `.ts`, `.mts` and `.cts` under `lib/` and `bin/` compile beside their source, even when no other module imports them. A fresh build restores executable permission on the standalone CLI. The tarball contains runtime JavaScript and declarations without authored TypeScript. `skills/`, `schemas/` and `models/` ship in the tarball.
 
+Use a unique basename or a path relative to `test/` with `test:one` and `npm test -- --files`.
 The local command reports selected and omitted groups and test files, builds the core and runtime,
 then uses the same isolated runner and propagates its exit code. Add `--list` to
 inspect the selection without building or running. Unknown or shared inputs require

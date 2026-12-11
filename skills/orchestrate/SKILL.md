@@ -121,9 +121,12 @@ A participant's prompt spells the bus tools per harness: `promptobus_send` on Cl
 ## CLI
 
 ```bash
-promptobus lead --brief <file> --permission-mode full-access [--task <new-id>] [--title <name>] [--model <m>] [--effort <e>] [--strategy <s>] [--dry-run]
+promptobus lead --brief <file> --harness codex --permission-mode full-access [--task <new-id>] [--title <name>] [--model <m>] [--effort <e>] [--strategy <s>] [--dry-run]
 promptobus lead --resume --task <active-id> [--brief <continuation>] [--dry-run]
-promptobus report --task <root> [--harness claude|codex] [--model <m>] [--effort <e>] [--strategy <s>] [--dry-run]
+promptobus lead --harness claude --brief <file>
+promptobus lead --harness opencode --model <provider>/<model> --brief <file>
+promptobus report --task <root> --question <text>
+promptobus report --task <root> [--harness claude|codex|opencode] [--model <m>] [--effort <e>] [--strategy <s>] [--dry-run]
 promptobus ask --task <root> "<question>"
 promptobus ask --answers --task <root>
 promptobus spawn --repo <path> --brief <file> [--task <id> | --new-task] [--title <slice>] [--task-title <task>] [--slug <s>] [--worker <name>] [--model <m>] [--effort <e>] [--permission-mode <p>] [--harness <h>] [--strategy <s>] [--allow-payg] [--refresh] [--dry-run]
@@ -142,7 +145,7 @@ promptobus lease [--as <address>] [--task <id>] [--wait <seconds>] -- <commandâ€
 
 `abandon` is how the mailbox owner retires a participant whose harness reports the session dead and who has no Stop receipt. The owner's harness is whichever named this session, and the participant may be on any harness. The journal names the missing receipt and does not gain a Stop receipt. A live session is refused. `done` then closes the task.
 
-`--harness` must be listed in `promptobus.json` `tools`. For a new ordinary `spawn` or `review` without the flag, an explicit or recorded strategy can select a harness from that list. With no strategy, the new unrouted lift falls back to `claude`. A repeat `spawn` uses its participant's recorded harness; a repeat `review` uses the reviewer's recorded harness unless an allowed explicit harness rebind takes effect. A teamlead lifts on Claude Code, Codex or opencode; Cursor is refused. With no `--harness`, no Codex-only `--model` and no strategy, a new teamlead lifts on Claude Code; a relift keeps its harness. A reporter lifts on Claude Code or Codex; name `--harness codex` for a Codex-only workspace. Its Codex private home disables project hooks and bus send, without writing the shared root. Ask that existing reporter with `promptobus report --task <root> --question <text>`; the command prints its completed reply. Launch options cannot accompany a question.
+`--harness` must be listed in `promptobus.json` `tools`. For a new ordinary `spawn` or `review` without the flag, an explicit or recorded strategy can select a harness from that list. Without a routing decision or an explicit choice, a new launch requires exactly one eligible harness. A repeat `spawn` uses its participant's recorded harness; a repeat `review` uses the reviewer's recorded harness unless an allowed explicit harness rebind takes effect. A teamlead lifts on Claude Code, Codex or opencode; Cursor is refused. A teamlead model can narrow the eligible set to one driver. A relift keeps its harness. A reporter lifts on Claude Code, Codex or OpenCode. With the shipped catalog, select OpenCode 2.3.2 with an explicit provider/model and no strategy. For Codex, name `--harness codex` for a Codex-only workspace. Its Codex private home disables project hooks and bus send, without writing the shared root. Ask that existing reporter with `promptobus report --task <root> --question <text>`; the command prints its completed reply. Launch options cannot accompany a question.
 
 For a tree, the root orchestrator lifts a teamlead with `spawn --teamlead`. Its child task is the default in the lifted session's MCP entry; the teamlead reports upward by naming the root task explicitly. The teamlead runs at the install root on Claude Code, Codex or opencode. Give a Codex teamlead `--permission-mode full-access`: it is the narrowest profile under which its own workers and reviewers lifted in the measured proof. `--dry-run` shows the child task and session plan before starting it.
 
@@ -194,7 +197,9 @@ Every native lift filters its parent's session environment, including
 gets its own contact record, holder password and config paths from the launch plan.
 Explicit child values merge after the filter; do not pass parent values as child overrides.
 
-Lead a new Codex root with `promptobus lead --brief <file> --permission-mode full-access`. The managed root requires this explicit profile because orchestration launches workers and reviewers; other profiles refuse before launch. Participants retain their own permissions. The managed holder binds the complete native thread as the root owner before its first model turn, then receives warden postcards. Worker, reviewer, teamlead and approver commands use that root task id. The Desktop chat supplies the brief and reads results; do not replace native mailbox delivery with a shell MCP identity shim. The person can inspect `status` and ask through `ask`; `done` refuses while the managed root or another native Codex participant lacks confirmed Stop. `lead` refuses an existing task rather than taking over its mailbox.
+Use `lead --resume --task <id>` only after the previous processes exit. OpenCode needs its original session database. Claude Code needs the same account store and transcript and has fixture coverage only. If proof is missing, preserve the records for inspection. Stop needs a receipt for the exact launch. Confirm mailbox ownership separately before `done`.
+
+Lead a new Codex root with `promptobus lead --brief <file> --harness codex --permission-mode full-access`. The managed root requires this explicit profile because orchestration launches workers and reviewers; other profiles refuse before launch. Participants retain their own permissions. The managed holder binds the complete native thread as the root owner before its first model turn, then receives warden postcards. Worker, reviewer, teamlead and approver commands use that root task id. The Desktop chat supplies the brief and reads results; do not replace native mailbox delivery with a shell MCP identity shim. The person can inspect `status` and ask through `ask`; `done` refuses while the managed root or another native Codex participant lacks confirmed Stop. `lead` refuses an existing task rather than taking over its mailbox.
 
 The Codex holder logs requested and effective model, effort, sandbox and network access before its first turn. A mismatch refuses the launch. Restricted network can surface as a DNS error: do not repeat fetch or dependency installation in the same denied sandbox or change machine DNS. Use an already authorized supported preparation route, or report the blocked participant operation. An unrestricted profile does not prove remote connectivity.
 
@@ -206,7 +211,7 @@ To Stop a finite managed Codex tree, the root first stops each owned child with 
 
 ### Observe from Codex Desktop
 
-The human's Desktop chat is not the managed orchestrator. Use the existing `promptobus digest --task <root>` projection for a progress snapshot. A Codex reporter question starts a separate turn on the reporter's thread and prints its answer; it is not automatic delivery. The person can relay a decision to the existing root owner with `promptobus ask "<text>" --task <root>` from a plain terminal.
+The human's Desktop chat is not the managed orchestrator. Use the existing `promptobus digest --task <root>` projection for a progress snapshot. A terminal reporter question prints the completed answer from the bound session. The person can relay a decision to the existing root owner with `promptobus ask "<text>" --task <root>` from a plain terminal.
 
 `promptobus observe --task <id> --wait 20` is for the selected task's already bound orchestrator only. It does not take mail, and it does not read through to child or sibling tasks. Use `nextCursor` as `--after <cursor>` after processing the page. Drain `more: true` pages and stop on closure or an idle deadline rather than starting new model turns just to poll. On failure keep the previous cursor. Stall marks are persisted observations, and worker results and review passes are not acceptance.
 

@@ -39,6 +39,11 @@ A failed final registry verdict leaves the stand available for inspection.
 An unavailable final read reports the path and error while the other registry
 checks still run. Normal cleanup still attempts to close the owned service.
 
+The [registry tests](../../test/live-mixed-registry-hygiene.test.mjs) compare
+personal Codex names after reordering, addition, removal and replacement.
+The [machine checks](../../test/live-mixed-hygiene.test.mjs) cover an
+unreadable process list, a surviving owned process and a remaining pane.
+
 Mixed runs may share a `TMPDIR`. Final cleanup removes only the current run's
 stand after confirming its own cleanup; an unconfirmed result retains it.
 A neighboring directory's prefix and creation time do not establish whether
@@ -105,15 +110,38 @@ Preview reads of committed facts accept the same journal volumes as ordinary rea
 
 ## Lead
 
-`promptobus lead --brief <file> --permission-mode full-access [--task <new-id>] [--title <text>] [routing flags] [--dry-run]`
+Choose a driver with managed root operations. When several qualify, pass `--harness` or
+use a routing strategy. A new launch does not imply support for resuming a retained owner.
+Resume uses the recorded driver and refuses a different one. Preview defers process checks.
+
+For Claude Code, run `promptobus lead --harness claude --brief ./task.md`. The default permission mode is `auto`. Use `promptobus lead --resume --task <id>` after the launcher and native process have exited. A missing transcript or a different account store blocks the launch. The [Claude Code root contract](05-drivers.md#managed-claude-code-root) has fixture coverage only.
+
+`promptobus lead --harness opencode --model provider/model --brief <file>` uses
+`--permission-mode auto`. The server must report the selected provider, model and variant
+before the first turn. Each task has a private database. After interruption,
+`lead --resume --task <id> [--brief <continuation>]` requires the original database,
+session id, creation time, workspace and previous launch proof. The previous launcher
+and server must have exited. A missing session refuses recovery. Only a session recorded before submission can replay an empty history.
+Empty history after dispatch or uncertain delivery refuses recovery. Stop targets that session and
+retains a running server when it cannot prove the session list is empty.
+An unbound attempt with retained files requires inspection before retrying the same task.
+Cursor remains unavailable because project MCP servers can enter the shared checkout launch.
+
+For a managed root, run `promptobus stop orchestrator --task <id>` from an authorized session.
+Before `done`, Promptobus checks the [Stop receipt](04-protocol.md#managed-root-stop-receipts)
+and the caller’s authority separately. A terminal with only a task ID cannot claim the mailbox.
+
+### Codex root
+
+`promptobus lead --harness codex --brief <file> --permission-mode full-access [--task <new-id>] [--title <text>] [routing flags] [--dry-run]`
 starts a managed Codex root orchestrator at the install root. It creates a new root task,
-not a child, and accepts only Codex. An invalid task id or an existing task refuses before
+not a child. An invalid task id or an existing task refuses before
 session preparation; the existing owner and journal remain unchanged. The first brief
 heading supplies the title when `--title` is absent. Without `--task`, the command generates
 an id. The unrouted Codex default is `gpt-6-astra`; `--model` or routing can select another
 model exposed by the account.
 
-The root owner receives canonical skills and the mechanism MCP set in a private home,
+The Codex root owner receives canonical skills and the mechanism MCP set in a private home,
 without writing a project layer at the shared root. It requires explicit
 `--permission-mode full-access`, selecting `danger-full-access`; other profiles refuse
 before routing, reading the brief or creating a task. Participant lifts under a workspace-write
@@ -206,7 +234,7 @@ A message to the person — your question, your status report, or the reporter's
 
 A teamlead's group runs in its child task. The TGM holds contracts between groups and receives changes of logic, changes of requirements and questions the brief and rules do not answer. An optional reporter lifted on the root by `promptobus report --task <root>` reads the whole tree's journals, `promptobus_digest` and `promptobus_status` for the person; it names the message behind an answer and does not call a result accepted. When those records cannot answer, its reporter-only MCP `promptobus_ask` asks the root orchestrator as `user` and reads the later answer. The terminal `promptobus ask` refuses a reporter session. See [Report](#report) and [ADR-022](../adr/adr-022-user-addressee-and-orchestrator-debt.md).
 
-Claude Code, Codex and opencode lift teamleads at the shared install root. That list is `TEAMLEAD_HARNESSES` in `lib/contract.js`: `planTeamlead` admits from it, and the `spawn --teamlead` help and its refusal of another harness name it. An explicit `--harness cursor` or a Cursor-only catalog model is refused before any session starts with the ADR-024 project-layer reason: Cursor reads its project layer from the selected working directory, and a teamlead seated at the install root would mutate the shared tree (`lib/spawn.js`, `planTeamlead`). The refusal stands until that layer can be seated without writing the shared install root. An opencode teamlead carries its config by environment (`OPENCODE_CONFIG`), so the project layer never lands in the shared tree. An explicit `--harness codex` or a Codex-only catalog model selects the Codex driver. With `--strategy` and no harness flag, the resolver considers Claude Code and Codex tuples; Cursor cannot be selected. A relift keeps its original harness. `--dry-run` prints the root, child, address, cwd, MCP entries, command and prompt without creating either a task or a session. For Codex it also names the teamlead-only `features.hooks=false` thread override and sandbox choice. `--permission-mode full-access` is available to a Codex teamlead and requests `danger-full-access`; the 2026-09-27 lift proof did not retain the applied sandbox, while a later direct teamlead thread returned `dangerFullAccess` from `thread/start` ([05-drivers](05-drivers.md#codex--codex-harness-driver--the-third-production-bus-driver)). A pending relift intent remains untouched during planning, dry-run and unsupported-harness refusals; replay happens only on execution. A live teamlead address refuses a second lift; after its session dies the same address relifts into the same child task and rebinds both records. Its session name includes the full root task id and slug even when another brief has the same heading. For Claude Code, the short id printed by `claude --bg` must match the live `claude agents --json` row used for the full owner id; an unidentifiable launch is refused. Claude Code takes the MCP config, settings and plugin directory per session; Codex keeps its MCP entries and copied skills in an isolated `CODEX_HOME`. An opencode lift carries its MCP set, model default and permission map in `OPENCODE_CONFIG` and its skills in `OPENCODE_CONFIG_DIR`, with one `serve` holder per participant. Neither launch writes project files at the install root.
+Claude Code, Codex and opencode lift teamleads at the shared install root. Help lists registered drivers with the required operations. The planner also checks the Host’s selection. An explicit `--harness cursor` or a Cursor-only catalog model is refused before any session starts with the ADR-024 project-layer reason: Cursor reads its project layer from the selected working directory, and a teamlead seated at the install root would mutate the shared tree (`lib/spawn.js`, `planTeamlead`). The refusal stands until that layer can be seated without writing the shared install root. An opencode teamlead carries its config by environment (`OPENCODE_CONFIG`), so the project layer never lands in the shared tree. An explicit `--harness codex` or a Codex-only catalog model selects the Codex driver. A strategy considers eligible tuples for the role. Cursor cannot be selected. A relift keeps its original harness. `--dry-run` prints the root, child, address, cwd, MCP entries, command and prompt without creating either a task or a session. For Codex it also names the install-root `features.hooks=false` thread override and sandbox choice. `--permission-mode full-access` is available to a Codex teamlead and requests `danger-full-access`; the 2026-09-27 lift proof did not retain the applied sandbox, while a later direct teamlead thread returned `dangerFullAccess` from `thread/start` ([05-drivers](05-drivers.md#codex--codex-harness-driver--the-third-production-bus-driver)). A pending relift intent remains untouched during planning, dry-run and unsupported-harness refusals; replay happens only on execution. A live teamlead address refuses a second lift; after its session dies the same address relifts into the same child task and rebinds both records. Its session name includes the full root task id and slug even when another brief has the same heading. For Claude Code, the short id printed by `claude --bg` must match the live `claude agents --json` row used for the full owner id; an unidentifiable launch is refused. Claude Code takes the MCP config, settings and plugin directory per session; Codex keeps its MCP entries and copied skills in an isolated `CODEX_HOME`. An opencode lift carries its MCP set, model default and permission map in `OPENCODE_CONFIG` and its skills in `OPENCODE_CONFIG_DIR`, with one `serve` holder per participant. Neither launch writes project files at the install root.
 
 The Codex teamlead's `full-access` profile completed real Claude Code, Cursor and Codex worker lifts and real reviews on all three harnesses on 2026-09-27. All three participant lifts refused under `workspace-write`: Claude Code could not create its job directory, Cursor could not write its session file, and Codex could not listen on its session socket. Reviews were not attempted in that profile. A later Codex reviewer, lifted by the Codex teamlead after its prompt named read-only shell access, returned a result. The install-root snapshot and git status stayed unchanged and no foreign hook marker appeared. These runs establish `full-access` as the narrowest completing profile measured. The 2026-09-27 lifts did not capture the applied teamlead sandbox; later direct teamlead threads returned `dangerFullAccess` from `thread/start`.
 
@@ -222,7 +250,11 @@ For a [planned whole-run pause](../../skills/orchestrate/SKILL.md#planned-whole-
 
 An unreadable Claude registry is not evidence that the predecessor is dead. Public relift under that condition and real Claude reconnect are unverified; the [synthetic reconnect checks](02-host.md#session-identity) do not establish either. [Generation health](#status-done-sweep-dismiss-history) describes the accepted generation, not native Stop proof.
 
-`--harness` must be in `host.declaredTools()` when present. Without the flag the registry fallback is `claude` (`lib/drivers.ts`). Unknown harness names fail before any disk write.
+New launches use the tools enabled by the Host that support the role. `--harness` restricts the choice to one of them. A strategy must respect this restriction.
+
+Without a routing decision or an explicit choice, a new launch requires exactly one eligible harness.
+
+With several candidates the CLI can prompt on a terminal. Noninteractive calls and `--dry-run` list the candidates and refuse before journal recovery. A refused choice or route never triggers another selection. A recorded session retains its own harness. A new launch at that address checks admission again.
 
 The worker preamble receives the actual absolute worktree path through `host.workerPreamble`, and the package lists the session's allowed roots: the worktree cwd first, then the added rule directories. This reaches workers on every harness, including a host whose own preamble omits the path. The list describes the session roots; repository edits belong in the worktree. The same path is used for the launch cwd and the participant record, so a worker need not rebuild it from the repository name or branch.
 
@@ -277,7 +309,7 @@ So the participant settings file the Claude driver writes carries `"crossSession
 
 **A Codex participant lifts in a `CODEX_HOME` of its own** ([ADR-008](../adr/adr-008-codex-reviewer-working-directory.md)). The driver builds one directory per participant under `$TMPDIR/promptobus-codex-homes` at mode 0700, named by task and address plus `_` and the sha1 of the resolved `harnessStateHome('codex', env)` (`PROMPTOBUS_CODEX_HOME`, or the bound host), deterministic so `--dry-run` prints the path a real lift will use. A sweep removes only names that carry the suffix of the registry it is reading; a home of another registry, and a home an older version left with no suffix, stay where they are ([05-drivers](05-drivers.md#sweepparticipanthomes--remove-every-home-of-this-registry-that-no-session-record-names)).
 
-At lift, `config.toml` at mode 0600 contains the mechanism's `[mcp_servers]` entries, `[features] apps = false` and, for worker, reviewer and approver, the trusted realpath of their own working directory. The lift writes an `auth.json` snapshot at mode 0600 when present, with the subscription refresh token removed; a missing copy is reported and an environment API key can still authenticate. A linked worktree with a planned guard hook also receives `hooks.json` in this home, while an ordinary working directory keeps the hook in its own `.codex/`. A Codex teamlead's lift instead copies `skills/` into the home and disables hooks there; admission itself comes from `TEAMLEAD_HARNESSES`, not from this layout ([Spawn](#spawn)). App-server may later write its session rollout here. The conditional hook copy and role boundaries are in [05-drivers](05-drivers.md#codex-the-phrases-a-participant-is-addressed-by).
+At lift, `config.toml` at mode 0600 contains the mechanism's `[mcp_servers]` entries, `[features] apps = false` and, for worker, reviewer and approver, the trusted realpath of their own working directory. The lift writes an `auth.json` snapshot at mode 0600 when present, with the subscription refresh token removed; a missing copy is reported and an environment API key can still authenticate. A linked worktree with a planned guard hook also receives `hooks.json` in this home, while an ordinary working directory keeps the hook in its own `.codex/`. A Codex teamlead's lift instead copies `skills/` into the home and disables hooks there; admission itself depends on the registered driver’s role and managed HTTP operations independently of this layout ([Spawn](#spawn)). App-server may later write its session rollout here. The conditional hook copy and role boundaries are in [05-drivers](05-drivers.md#codex-the-phrases-a-participant-is-addressed-by).
 
 The owner's Codex home is read for its latest access snapshot before model turns, and the PARTICIPANT path never writes to it: no `[projects]` record and no session rollout land there. One part of the mechanism does still start `codex app-server --stdio` in the owner's home — the availability probe, before any participant exists, to read the account's limit — and `initialize` loads that home's configuration, so the marketplace snapshot refresh is NOT something the isolation stops. That is why the integrity check below is per section and not a file hash. `stop` removes the home with the session record, a failed lift removes it too, and the removal only ever touches a direct child of the homes root, so a record naming the owner's home cannot take it with it. A home with no `auth.json` to copy is not a refusal — an account driven by an API key in the environment lifts without one — but the lift says so.
 
@@ -415,7 +447,7 @@ The review verdict is a result from the reviewer participant, not any result alr
 
 The approver session cwd is a new worktree based on local main; the clone root and the worker tree are attached through `addDirs` for publication and reading the piece. The record keeps `reviewSubject` for relift and `repoAbs` for cleanup after a worker tree is swept. A fresh worktree runs its declared generator and dependency install before launch files. `--brief <file>` is optional and only legal with `--approver`: the text is the assignment in the lift prompt, so it is present on the first turn, and after a lift that started the bus keeps a copy in the task files as `brief-approver-<slug>.md`, the same occupancy `spawn` uses for `brief-<slug>.md`, taking the next number on a repeat. The stem is its own, so the copy is not the worker's `brief-<slug>.md`. An empty name is refused the same way `spawn` refuses it. A dry-run, a reuse of an approver already on the bus, and a refused lift leave no new copy; a reuse says the running approver does not receive the file. Without `--approver` the flag is refused, because a reviewer's subject is the diff. A later message to the approver stays legal and is not how the first assignment is delivered. The approver preamble quotes `ATTACHMENT_CONTRACT`. Direct worker↔approver mail is open once the approver is registered. Acceptance publishes with `promptobus lease --key <clone> -- git -C <clone> merge --ff-only <approver branch>`; a refusal after main moves requires a new squash and gate run in the approver worktree ([ADR-024](../adr/adr-024-approver-acceptance-in-own-worktree.md)).
 
-**Claude Code, Cursor and Codex lift approvers.** Each seats the session in its own worktree. Codex's linked-worktree hook discovery redirects to the clone checkout, so the driver copies its own hooks document into the isolated participant home. A live Codex lift recorded SessionStart from that document and left the clone root byte-identical. A clone-root `.codex/hooks.json` holding a record its repository's `promptobus.json` does not trust, or a malformed `.codex/config.toml`, refuses a Codex lift before the worktree is created; a malformed config at that path can stop the session before its isolated home takes effect. A live Cursor lift loaded its worktree `.cursor/` MCP entry, permission configuration and Stop hook; a proof-only `Write(**)` rule denied a file write while the bus answered, and the clone root stayed byte-identical. An existing launch file or skills directory that the bus did not write is refused rather than overwritten; Cursor's hooks file is merged over an unedited tracked `.cursor/hooks.json` instead ([hooks and trust](../guides/hooks-and-trust.md#a-projects-own-hook-records)). [05-drivers § Approver worktree](05-drivers.md#approver-worktree-project-layer-and-publication) records the proof journal.
+**Claude Code, Cursor, Codex and OpenCode declare approver lift.** Each seats the session in its own worktree. Codex's linked-worktree hook discovery redirects to the clone checkout, so the driver copies its own hooks document into the isolated participant home. A live Codex lift recorded SessionStart from that document and left the clone root byte-identical. A clone-root `.codex/hooks.json` holding a record its repository's `promptobus.json` does not trust, or a malformed `.codex/config.toml`, refuses a Codex lift before the worktree is created; a malformed config at that path can stop the session before its isolated home takes effect. A live Cursor lift loaded its worktree `.cursor/` MCP entry, permission configuration and Stop hook; a proof-only `Write(**)` rule denied a file write while the bus answered, and the clone root stayed byte-identical. An existing launch file or skills directory that the bus did not write is refused rather than overwritten; Cursor's hooks file is merged over an unedited tracked `.cursor/hooks.json` instead ([hooks and trust](../guides/hooks-and-trust.md#a-projects-own-hook-records)). [05-drivers § Approver worktree](05-drivers.md#approver-worktree-project-layer-and-publication) records the proof journal.
 
 For a Codex approver, the first lift reserves `nativeLaunchId` before creating or
 preparing its worktree. The driver binds the actual thread and session-record
@@ -459,9 +491,9 @@ promptobus spawn  … [--strategy <quality|balanced|speed|economy|balance>] [--a
 promptobus review … [--approver] [--strategy <quality|balanced|speed|economy|balance>] [--allow-payg] [--refresh]
 ```
 
-`models` prints what the resolver would pick right now: the chosen tuple, every candidate it considered with its score components, the models the account exposes that the catalog does not rate, and the warnings. Without `--strategy` it takes the recorded default and falls back to `balanced` where none is set — the same precedence a lift uses, so `models` and the next `spawn` cannot disagree about what is in force. `--role` accepts the shipped `worker`, `reviewer` and `approver` names and any declared step name, and defaults to `worker`. A step uses its kind's catalog role (`edits-tree` → `worker`, `reads-diff` → `reviewer`, `writes-main-tree` → `approver`) and its declared `qualityFloor` when present; otherwise the merged catalog-role floor applies. The decision names `step`, `role` and the effective `qualityFloor`; the text header shows the floor for a declared step. The text form prints at most eight unrated rows per harness and counts the rest (`… and N more`); `--json` carries every row, so the two outputs cannot drift.
+`models` prints what the resolver would pick right now: the chosen tuple, every candidate it considered with its score components, the models the account exposes that the catalog does not rate, and the warnings. Without `--strategy` it takes the recorded default and falls back to `balanced` where none is set. A launch without either strategy uses [unrouted selection](#spawn). `--role` accepts the shipped `worker`, `reviewer` and `approver` names and any declared step name, and defaults to `worker`. A step uses its kind's catalog role (`edits-tree` → `worker`, `reads-diff` → `reviewer`, `writes-main-tree` → `approver`) and its declared `qualityFloor` when present; otherwise the merged catalog-role floor applies. The decision names `step`, `role` and the effective `qualityFloor`; the text header shows the floor for a declared step. The text form prints at most eight unrated rows per harness and counts the rest (`… and N more`); `--json` carries every row, so the two outputs cannot drift.
 
-If an overlay needed to read that default is malformed or unsupported, `spawn` and `review` do not silently treat it as absent: they warn with the layer and path, name `promptobus models validate`, and then take the legacy path. `models` emits the same diagnostic before its normal refusal, while `models validate` continues to refuse the same stack, so a recorded default is never silently dropped.
+If an overlay needed to read that default is malformed or unsupported, `spawn` and `review` refuse the launch with the layer, path and `promptobus models validate` command. `models` emits the same diagnostic before its normal refusal, while `models validate` continues to refuse the same stack, so a recorded default is never silently dropped.
 
 **`models` probes by default.** It asks every declared harness except one held by a reset-less exhaustion, and writes the answers to the availability cache. Use `--no-probe` to read cached facts without asking the harnesses or writing the cache. `--refresh` remains an explicit spelling of the default probe; it cannot be combined with `--no-probe`. The command has no `--dry-run`; that flag belongs to `spawn` and `review`.
 
@@ -493,7 +525,7 @@ The subcommand owns its flags: `--set` and `--clear` are accepted only by `model
 
 `models --clear-exhausted <harness>` drops an exhaustion the cache is holding with no known reset. Nothing else clears one: an exhaustion with a reset expires by itself.
 
-`--strategy` on `spawn` and `review` hands the resolver an intent. `auto` is not a value here — the orchestrating agent turns a task into one concrete strategy before the call. Without `--strategy` the command takes the recorded default if one is set, and otherwise today's path exactly, with today's defaults.
+`--strategy` on `spawn` and `review` hands the resolver an intent. `auto` is not a value here — the orchestrating agent turns a task into one concrete strategy before the call. Without `--strategy` the command takes the recorded default if one is set, and otherwise applies [unrouted selection](#spawn).
 
 **Precedence: flag → overlay default → none.** `--strategy` on the command line always wins, which is the rule [ADR-005](../adr/adr-005-ten-point-scale-absolute-bands-calibrate.md) fixed for `--harness`, `--model` and `--effort` — a named value is never replaced. Below it, `defaults.strategy` from the merged overlays: a scalar, so the highest layer that names one wins. Below that, nothing — and nothing is the legacy path, so ADR-005's "a call with no `--strategy` routes nothing" still holds word for word where no layer sets one. A lift routed by the default records `strategySource: "overlay:<layer>"` on its decision and in `metadata.routing`, so a run made under a switch a person agreed to is auditable as one; a lift routed by a flag records no source, because there is nowhere else the value could have come from.
 
@@ -1123,10 +1155,10 @@ and penalty.
 
 ### An explicit model the catalog does not rate
 
-A vendor releases models faster than this package ships catalog rows, so a lift does not refuse a model it has no rating for. When a strategy is in force — `--strategy` or `defaults.strategy` — and the `--model` of a `spawn`, `spawn --teamlead`, `review`, `review --approver`, `step` or `report` names no tuple of the merged catalog, the lift is not routed. With `--harness`, the test is narrower: no tuple on that harness names the model, so `--harness cursor --model gpt-6-sol` is unrated even though Codex rows rate that id. Two lifts refuse before that test, with or without a strategy: `spawn --teamlead` refuses a `--model` whose tuples are all on another harness than `--harness`, and `report` refuses a `--model` rated only outside Claude Code and Codex. A driver alias such as `--model opus` is never a tuple model, so it is unrated too: it lifts unrouted even when the id behind it is rated. So is a model rated on another harness than the named one, which means a mismatch such as `--harness claude --model gpt-6-sol` is refused by the harness binary after the task and worktree are written, as it is with no strategy. `routingContext` in `lib/models.js` then returns no context, and the command runs the path it takes with no strategy at all:
+A vendor releases models faster than this package ships catalog rows, so a lift does not refuse a model it has no rating for. When a strategy is in force — `--strategy` or `defaults.strategy` — and the `--model` of a `spawn`, `spawn --teamlead`, `review`, `review --approver`, `step` or `report` names no tuple of the merged catalog, the lift is not routed. With `--harness`, the test is narrower: no tuple on that harness names the model, so `--harness cursor --model gpt-6-sol` is unrated even though Codex rows rate that id. Two lifts refuse before that test, with or without a strategy: `spawn --teamlead` refuses a `--model` whose tuples are all on another harness than `--harness`, and `report` refuses a `--model` rated only outside the selected harness. A driver alias such as `--model opus` is never a tuple model, so it is unrated too: it lifts unrouted even when the id behind it is rated. So is a model rated on another harness than the named one, which means a mismatch such as `--harness claude --model gpt-6-sol` is refused by the harness binary after the task and worktree are written, as it is with no strategy. `routingContext` in `lib/models.js` then returns no context, and the command runs the path it takes with no strategy at all:
 
 - the model is the id as typed, and the harness binary is what accepts or refuses it. Claude Code 2.1.263 answered an id its build did not carry with a 400 naming the version it needed ([Claude Code: what its adapter asks](#claude-code-what-its-adapter-asks));
-- the harness is `--harness`, or the default harness when none is named — Claude Code; nothing infers a harness from an unrated id. A named harness that cannot lift the role is `harness-refused`, as on the routed path;
+- an unrated id does not identify a harness. Pick an eligible harness or enable only one. A named harness that cannot lift the role is `harness-refused`, as on the routed path;
 - the effort is `--effort`, or none: the binary's own default, which this package does not know;
 - no decision is printed or kept, and the participant carries no `metadata.routing`; its telemetry record has `strategy: null`, like any lift without a routing decision;
 - one warning says the strategy routed nothing, which harness the lift runs on, and that `--harness` names another.
@@ -1485,13 +1517,14 @@ read. These are process-crash semantics, not fsync or power-loss guarantees. See
 ## Report
 
 `promptobus report --task <root> [routing flags] [--dry-run]` lifts one `reporter`
-at the install root. Explicit `--harness` accepts `claude` or `codex`. It refuses a child task, a closed task,
+at the install root. Explicit `--harness` accepts `claude`, `codex` or `opencode`. It refuses a child task, a closed task,
 or a second live reporter. Cursor is refused because its project layer would
 mutate the install root. Codex uses a private home, a read-only sandbox,
 and a thread override disabling project hooks; no project file is written. `--dry-run` prints
 the session, MCP, deny list and prompt plan without writing a participant
-or starting a harness. When `--model` has entries in the merged catalog, at least one must be on
-Claude or Codex. An unrated model does not trigger that check. Automatic routing
+or starting a harness. When `--model` has entries in the merged catalog, at least one must match the selected harness. An unrated model does not trigger that check.
+OpenCode requires 2.3.2 and a provider/model. Its private configuration denies tools by default.
+Without a strategy, name the harness if more than one can start the role. Automatic routing
 starts with the host's declared harnesses except Cursor, then filters for the reviewer
 role. The shipped catalog admits Claude and Codex reporters. Its OpenCode tuple
 is worker-only. An overlay can adjust ratings and priority but cannot add a role.
@@ -1510,7 +1543,7 @@ warns that an orphaned session may remain; it stops no session by name. If
 the pending reservation changes during launch, cleanup stops only that
 launch's matched id.
 
-The reporter's settings deny the reviewer's Edit, Write, NotebookEdit, Bash,
+The Claude Code reporter's settings deny the reviewer's Edit, Write, NotebookEdit, Bash,
 WebFetch and WebSearch tools, plus `mcp__promptobus__promptobus_send` and
 host-classified external MCP writes. Its MCP entry names the root task. For Codex, the read-only sandbox and server `disabled_tools` replace Claude-specific tool denials. File mutation approval requests are denied too. A 0.158.0 live reporter completed digest, status and task reads, listed five bus tools with send absent, and left the install-root snapshot unchanged. [Live evidence](../../test/fixtures/codex-app-server/0.158.0/Reporter-0.158.0-2026-10-01.json).
 The reporter reads `promptobus_digest` for the same JSON page as
@@ -1523,8 +1556,8 @@ If the journal does not answer, `promptobus_ask` sends a question as
 answers without taking them from the user mailbox. It never forwards or
 filters worker status for the orchestrator.
 
-For a Codex reporter, `report --task <root> --question <text>` sends a human follow-up to
-the existing restricted thread and prints that exact completed turn. It refuses launch flags
+`report --task <root> --question <text>` sends a human follow-up to
+the bound reporter and prints only the matching completed reply. It refuses launch flags
 and never starts another reporter. It is an on-demand answer, not delivery into the human's
 Desktop conversation. [Observe](#observe) reads activity only for the already bound mailbox owner.
 See [Reporter question channel](reporter-channel.md).
@@ -1947,7 +1980,7 @@ Launch planning, including `--dry-run`, checks an existing registry `sessions` d
 
 `thread/start` carries no `config.mcp_servers` override. It did until the isolated home, to namespace the mechanism's entries away from the owner's personal set, which app-server merged into every thread by field — one name with two transports killed the whole config load. With no personal set in the home there is nothing to merge with, so the entries have one source. The override key prefix stays: the tool name the model sees is derived from the config key, and moving the key would rename every bus tool a participant was told about.
 
-`ThreadStartParams.config` always carries `bypass_hook_trust = true`, the hook-trust override for app-server threads. It adds `model_reasoning_effort` when the lift names an effort; the first `turn/start` also carries that effort. A Codex install-root role (teamlead, reporter or orchestrator) also carries `features.hooks = false`, which disables project hook discovery even if project config enables it; admission itself comes from `TEAMLEAD_HARNESSES`, not from this branch ([Spawn](#spawn)). The values come from `threadStartConfig` in `lib/codex-session.ts`.
+`ThreadStartParams.config` always carries `bypass_hook_trust = true`, the hook-trust override for app-server threads. It adds `model_reasoning_effort` when the lift names an effort; the first `turn/start` also carries that effort. A Codex install-root role (teamlead, reporter or orchestrator) also carries `features.hooks = false`, which disables project hook discovery even if project config enables it; admission itself depends on the registered driver’s role and managed HTTP operations independently of this branch ([Spawn](#spawn)). The values come from `threadStartConfig` in `lib/codex-session.ts`.
 
 The operator-facing Codex `participant threads` phrase resolves this same `sessions` directory from the host-selected home; if neither the environment nor the host names a home, it names that source rather than printing a guessed default.
 

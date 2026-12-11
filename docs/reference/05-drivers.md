@@ -16,15 +16,39 @@ documentation for what the mechanism uses, that is said rather than implied.
 
 ## Driver lookup
 
+The offline matrix in `test/model-routing-catalog.test.mjs` fixes a model ID and
+effort for each driver independently of registry order. It checks account keys,
+missing binaries and hidden inventory entries. A named model may earn a
+`role-not-rated-named` warning when automatic selection would refuse that role.
+An exhausted account still blocks the request.
+
 `driverFor(registry, harness)` from `promptobus/driver` reads `registry.drivers`
 and preserves that map's element type. A full driver registry returns `Driver`,
-including its phrases and operations. Looking up `DRIVER_DECLARATIONS` from
+including its phrases and operations. Looking up `DRIVER_DECLARATIONS_V2` from
 `promptobus/integration` returns only `id`, `capabilities` and `options`; it does
 not promise phrases or operations. Missing and unknown harness names still refuse.
 
+### Native launch requirements
+
+| Requested role | Required operations in addition to launch | Bundled drivers that declare the role |
+| --- | --- | --- |
+| Worker | Worker lift | Claude Code, Codex, Cursor, OpenCode |
+| Reviewer | Read-only restrictions and MCP tool denial | Claude Code, Codex, Cursor, OpenCode |
+| Approver | MCP tool denial and a separate worktree | Claude Code, Codex, Cursor, OpenCode |
+| Teamlead | Child task at the shared install root | Claude Code, Codex, OpenCode |
+| Reporter | Read-only restrictions and MCP tool denial at the install root | Claude Code, Codex, OpenCode |
+| Managed root | [Root operations](#managed-root-operations) with push activation | Claude Code, Codex, OpenCode |
+
+These are native driver declarations. The [BB provider matrix](#bb-provider-selection)
+is separate. The Host, model and account can narrow the choices. A declaration
+does not establish live coverage. The planner checks `prepare` and `spawn` for
+participant roles. Where MCP denial is required, the driver must supply both
+the flag and the `mcpDenyTools` method. A missing method excludes that candidate
+even when the Host enables only one harness.
+
 ### Reservation observation and retirement
 
-`Driver` has two optional methods. Existing drivers can omit both. Their absence
+The following reservation methods are optional. Existing drivers can omit both. Their absence
 uses the generic registry and session inspection path, which retains capacity
 when a record, process or registry cannot be read completely.
 
@@ -48,13 +72,24 @@ retains a changed native generation before attempting Stop.
 
 These structural types are exported by `promptobus/driver` and `promptobus`.
 They carry no provider environment or private session record. Codex implements
-both methods; other built-in drivers use the strict generic fallback.
+both methods. Claude sets `reservationSource` to `session-list` so inspection
+reads a fresh list. OpenCode uses `reservationRecordState` to report an absent
+record as dead and a refused review as unresolved. Only the matching driver
+can prepare that review's recovery under the task lock.
+
+Recovery verifies the launcher and reservation before Stop and checks the
+reservation and observed generation again before releasing capacity. A
+deferred or unconfirmed attempt, a changed identity or an unreadable observation
+leaves the reservation in place.
 
 ### Managed HTTP and native admission
 
 On the first tool call, a pull driver can join the bus without `registerWake`.
 If the driver supplies the hook, the server calls it. Returning `false` leaves
 the join pending for the next call. A thrown error fails the current call.
+The guard and warden apply the same rule to wake registration. Push drivers
+must provide the hook. A failed handoff for one task leaves the others eligible.
+Managed admission still checks the participant binding before handoff.
 
 Drivers that connect over the shared managed HTTP MCP transport declare
 `capabilities.managedHttp = true` and `options.managedBindingMode` (`'api'` or
@@ -78,6 +113,47 @@ Optional `Driver` hooks customize transport, locking, and additional call checks
   `verifyManagedAdmissionUnderLock(context)` and `proveManagedHookStart(context)`
   provide driver-specific lock verification and hook-start proof.
 
+### Preparing and activating a managed client
+
+The bundled drivers describe project hook paths, guard events, validation and
+serialization in `installHooks`. The installer retains ownership checks and the
+write plan. Cursor also supplies the assignment path and Git exclude rule through
+`checkoutAssignment`. OpenCode has no project hook installation target.
+
+Registration issues a pending grant. Discovery works, but `tools/call` returns
+HTTP 403 until the owner realizes the native identity. The strict Host makes
+its final decision on the prepared checkout. A refusal revokes this attempt's
+grants. A cleanup error identifies the unresolved clients.
+
+| Driver | Proof source | Launch record | Bound grant |
+| --- | --- | --- | --- |
+| Claude Code | `SessionStart` | `sessionId` | `sessionId` |
+| Cursor | `sessionStart` | `chatId` | `sessionId` |
+| Codex | Native API | `threadId` | `threadId` |
+| OpenCode | Native API | `sessionId` | `sessionId` |
+
+For a hook-based launch, declare `managedStartHook` and implement both
+`proveManagedHookStart` and `bindManagedStart` in the runtime driver.
+A transcript alone cannot publish an identity. A driver missing the binding
+operation must implement it before starting a new hook session. Existing
+records keep their format. A participant without `nativeLaunchId` still
+needs the matching task, address, session reference, record and launch proof.
+A conflicting generation or an ID in another driver's field fails admission.
+
+The service checks the owner's harness environment before activation and
+rechecks the actor Host before dispatch, including on cached connections.
+After a refusal, restore the matching environment or launch a new participant.
+
+### Native reporter selection
+
+For a native reporter, explicit `--harness` accepts `claude`, `codex` or `opencode`.
+Cursor cannot isolate the install-root project layer. A rated `--model` needs
+a catalog entry on the selected harness. OpenCode reporter isolation was verified on
+2.3.2 with a local HTTP provider. See [Questions to a reporter](reporter-channel.md). Automatic selection uses reviewer routing
+over declared harnesses except Cursor. The shipped catalog admits Claude and Codex
+reporters. An OpenCode tuple rated only for workers stays ineligible at any reviewer
+floor, even when an overlay raises its quality.
+
 ## BB provider selection
 
 The optional BB facade selects an explicit SDK provider and model. It records
@@ -96,12 +172,7 @@ It does not introduce a native `bb` harness or share a quota bucket across provi
 In stock BB, reporter status is the bound task’s recorded status, not live session state.
 Questions are answered in the BB conversation using task, mailbox and artifact reads.
 Teamleads have a single task and no child orchestrator identity. Teamleads and approvers
-route participant messages through that task’s orchestrator. For a native reporter, explicit `--harness` accepts `claude` or `codex`;
-the install-root project-layer refusal is specific to Cursor. A rated `--model` needs
-at least one catalog entry on either harness. Automatic selection uses reviewer routing
-over declared harnesses except Cursor. The shipped catalog admits Claude and Codex
-reporters. An OpenCode tuple rated only for workers stays ineligible at any reviewer
-floor, even when an overlay raises its quality.
+route participant messages through that task’s orchestrator.
 
 Ordinary roles default to Codex. Workers can explicitly select Cursor or OpenCode;
 approvers can explicitly select Cursor. Every selected provider must support
@@ -160,6 +231,16 @@ participant launch supplies its own identity to the guard.
 
 ## Participant binding before launch
 
+### Managed Claude Code root
+
+The driver passes `--strict-mcp-config` and creates a private directory for each attempt under the task’s workers directory. It leaves project and user settings in place. The managed hook floor is Claude Code 2.1.295. The root needs a full session ID and a matching registration from `claude agents --json`. The hook must independently identify the live process, executable, account store, launch and transcript. A requested `--session-id` alone proves nothing.
+
+For `lead --resume`, the retained owner must still claim the same session and store. The previous native process must be dead. The driver requires a message in that conversation and hashes the retained JSONL bytes before launch. It passes `--resume <id>` and requires a resume event with the same transcript prefix. A new startup, unrelated launcher or stale hook cannot replace the owner. Records without launch evidence need inspection. An unbound attempt blocks a fresh launch for that task.
+
+The Claude Code process fixture exercises the driver with a stand-in executable and simulated hook ancestry. A live run must still verify background resume, delivery and recall of a message absent from the resume prompt.
+
+### Participant sessions
+
 Every lift writes a participant binding before starting the harness. Claude Code 2.1.280
 advertises `--session-id <uuid>` in `claude --help` as “Use a specific session ID for the
 conversation”; the driver generates that UUID, records it, and passes it with `--bg`.
@@ -192,9 +273,9 @@ gates, squash and archive, so its package deny list is empty. A host may add its
 the harness that can lift an approver. The bus is never denied. That classification is
 independent of the reviewer, whose deny lists and read-only sandbox remain unchanged.
 Cursor writes an explicit `.cursor/cli.json` even when the approver's package deny list is
-empty, so it does not inherit permission rules from a parent directory. Cursor has no
-mechanical deny for individual MCP tools; the classified external writes are stated in
-the approver prompt, and an incomplete classification still refuses the lift.
+empty, so it does not inherit permission rules from a parent directory. Cursor encodes each classified external write
+as `Mcp(server:tool)`. An unrepresentable name or an incomplete classification
+refuses the lift.
 [ADR-024](../adr/adr-024-approver-acceptance-in-own-worktree.md) records the floor of 7,
 the worker↔approver routing exception, the `--approver` flag and the reviewer-result
 precondition, and the worktree and publication rule. A repeat lift reuses an
@@ -303,6 +384,24 @@ the worktree is created. A dry-run plans files without launching the binary, so 
 foreign hooks but does not parse the clone-root config.
 
 ## A stop returns after the record is gone, not after the command returns
+
+For an existing session, use its recorded driver or its verified historical
+binding. A missing driver or unknown observation cannot authorize cleanup.
+The optional `stopBound(ref, selection)` receives the selected home, task,
+address, launch and session identifiers and a callback to recheck authority.
+It also handles outstanding work after an inactive observation. Drivers
+without that operation keep `stop(ref)`. A deferred `stopSelf` leaves
+confirmation pending.
+
+The recorded driver reads a review Stop receipt through `reviewStop`. Review
+planning and the supervisor both prefer a live observation. Otherwise the
+receipt needs nonblank launch and session IDs matching the recorded reviewer.
+For a refusal before admission, the launch must be revoked and the participant
+must have no remaining session binding. A confirmed Stop suppresses delivery
+and leaves mail unread. Native close checks the participant
+binding and receipt digest, while the registered driver checks its own
+registry, receipt format and holder processes. Abandonment requires a fresh
+dead observation and cannot supply a missing receipt.
 
 Both session drivers wait past their own stop command, and the numbers behind that come
 from a live run rather than from caution. Measured 2026-09-03 on `claude` 2.1.251, three
@@ -580,6 +679,25 @@ one level appears on a single family. Asking it costs almost nothing and refusin
 would cost a lift — a bad id comes back in about two seconds with empty stdout and a list of
 the ids that do exist, without opening a chat. So `optionRefusal` checks `tmux`, and leaves the model-and-level pair to the binary.
 Old, new and unparseable Cursor labels do not refuse; the tmux minimum remains 3.0.
+
+### Cursor in a shared install root
+
+Cursor refuses a teamlead, reporter or managed root orchestrator in both `prepare` and
+`spawn`. An earlier plan cannot grant a new role. Workers and approvers retain their
+worktrees. The reviewer sandbox changes the working directory, so it cannot host a
+role that needs the install root.
+
+On Cursor Agent `2026.12.10-878bda3`, two concurrent `agent --workspace <root> mcp list`
+processes with separate homes and config directories each saw their own server and
+the project server. The latter needed approval. Discovery alone does not establish
+access. Both processes rejected a malformed shared `.cursor/cli.json`, including
+with separate `--plugin-dir` paths. Even an approved project layer leaves a write:
+managed `persist` creates `.cursor/promptobus-<nonce>.md` in its actual workspace.
+The fresh launch check binds that assignment to the attempt. Cleanup after startup
+would still expose it in the shared directory.
+
+Reconsider these roles only after the [shared-root checks](../guides/cursor-shared-root.md)
+prove private delivery, the same working directory and role-specific authority.
 
 ### Cursor: project skills location
 
@@ -972,6 +1090,23 @@ client binding, replacing inherited harness identity variables. Claude's bearer
 header contains no native session-ID hint. A requested launch UUID cannot replace
 the actual bound ID; the existing grant realization publishes that actual ID
 before tool dispatch.
+
+### Managed root operations
+
+A managed root driver supplies permission checks, preparation and publication verification.
+Admission checks push activation, launch, inspection and Stop capabilities and
+their implementations, including `prepareRootLaunch` and the root prompt builders.
+A driver without a history reader can start a new root only. The reader binds a retained
+record version and launch id to the native session and store before reserving a successor.
+
+OpenCode roots keep a separate database under `opencode-roots/<task>/history.db`.
+On resume, the new server must hold that file, return the original session via
+`session/get` and confirm its workspace and creation time. The owner record marks a
+submission before sending the prompt. After an interrupted response the native user turn
+allows continuation. An empty history allows replay only before that submission mark.
+A missing or ambiguous response does not authorize creation of a replacement session.
+
+### OpenCode admission
 
 OpenCode first admission uses its actual owned `serve --port 0 --hostname
 127.0.0.1` child, captured executable/birth, authenticated endpoint and successful
@@ -1377,7 +1512,7 @@ harness in [02-host](02-host.md)).
 `bypass_hook_trust = true` for app-server hook trust, adds
 `model_reasoning_effort` when the lift names an effort, and sets
 `features.hooks = false` on Codex install-root roles (teamlead, reporter and orchestrator). Admission itself
-comes from `TEAMLEAD_HARNESSES`, not from that branch
+depends on the registered driver’s role and managed HTTP operations independently of that branch
 ([03-cli § Spawn](03-cli.md#spawn)). The MCP set remains in the home, not in
 this request. Measured on codex-cli 0.146.0
 without a paid turn, the thread echoed the asked effort as
@@ -1496,6 +1631,12 @@ branches remain explicit checks. Fault-injection branches retain their separate 
 This is mock schema validation, not a native model-turn measurement.
 
 ### Codex holder shutdown
+
+The [mixed shutdown test](../../test/live-mixed-stand.test.mjs) checks the
+reviewer's launch and thread IDs in the saved receipts. It holds Cursor
+preflight until Codex requests shutdown. A separate run hangs the Cursor
+stop command for 60 seconds and checks the existing ten-second test bound,
+including the time to stop the owned service.
 
 Stop closes admission to new model turns and approvals, settles in-flight turn requests,
 and waits for already-observed active commands to complete naturally before interrupting
@@ -2154,8 +2295,7 @@ the participant home at lift. Codex otherwise resolves the project's hooks
 file in the main checkout, which the lift does not trust. A directory that
 is not a linked worktree keeps its planned hook file in its own `.codex/`.
 A Codex teamlead's lift instead copies `skills/` into the home and sets
-`[features] hooks = false`. Admission itself comes from `TEAMLEAD_HARNESSES`,
-not from this home layout ([03-cli § Spawn](03-cli.md#spawn)). App-server
+`[features] hooks = false`. Admission itself depends on the registered driver’s role and managed HTTP operations independently of this home layout ([03-cli § Spawn](03-cli.md#spawn)). App-server
 may subsequently write its session rollout into the home.
 
 Personal `~/.agents/skills` follows `HOME`, not `CODEX_HOME`. The holder reads `skills/list` before `thread/start` and suppresses only user-scoped copies whose names collide with a skill loaded from its canonical directory, using exact-path `skills.config` session overrides. The private canonical copy is retained even when it has user scope. Unrelated personal skills remain visible, and no personal file or global config is changed. On codex-cli 0.158.0 both worker and read-only reviewer turns used canonical content; their rollouts carried zero colliding personal descriptors and retained the unrelated personal descriptor. [Live evidence](../../test/fixtures/codex-app-server/0.158.0/CanonicalSkills-0.158.0-2026-10-01.json).

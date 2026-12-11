@@ -11,7 +11,7 @@ of the log. Never run this against a personal profile.
 1. Place an inert server named `project` in the fixture's `.cursor/mcp.json` and
    different inert servers in A and B under `~/.cursor/mcp.json`. Use a command
    that exits immediately. Add distinct rule and skill markers, empty hooks and
-   valid `cli.json` files with explicit permission lists.
+   a valid project `.cursor/cli.json` with explicit permission lists.
 2. Run `agent --workspace "$root" mcp list` concurrently from that root with
    separate `HOME`, `CURSOR_CONFIG_DIR`, `XDG_CONFIG_HOME` and file credential
    stores. Repeat with a private `--plugin-dir`. Check names separately from

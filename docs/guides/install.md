@@ -43,7 +43,23 @@ Create `promptobus.json` at the workspace root:
 }
 ```
 
-`tools` is the spawn allow-list. `--harness` checks this list (`lib/spawn.js`). The standalone host walks up from the current directory to find the file, passing over a repository's own `promptobus.json` that holds only `generate`, `trustedHooks` or both ([02-host § Standalone host](../reference/02-host.md#standalone-host)). The store is `.promptobus/` beside it.
+`tools` is the spawn allow-list. Omit it or set `tools: []` to disable new launches. Without a routing decision or an explicit choice, a new launch requires exactly one eligible harness. `--harness` checks this list (`lib/spawn.js`). The standalone host walks up from the current directory to find the file, passing over a repository's own `promptobus.json` that holds only `generate`, `trustedHooks` or both ([02-host § Standalone host](../reference/02-host.md#standalone-host)). The store is `.promptobus/` beside it.
+
+**Migrating scripts.** Keep the existing allow-list and add the intended harness
+to each unattended launch. For example, if the script relied on Claude Code,
+check that `tools` contains `claude`, then preview its commands from the workspace.
+
+```bash
+promptobus spawn --repo ./my-repo --brief ./brief.md --new-task --harness claude --dry-run
+promptobus review ./my-repo --title "Review the rename" --harness claude --dry-run
+```
+
+Check the proposed role, model, permissions and working directory before removing
+`--dry-run`. To let routing choose, inspect `promptobus models strategy` and use
+`--strategy balanced` in place of the harness flag. With both flags the harness
+constrains routing. A refusal does not authorize trying another driver.
+Preserve existing participant records. A relaunch checks admission again, and
+`lead --resume` needs the [original native history](../reference/03-cli.md#lead).
 
 Adding a harness to that list is a hand edit of this file. There is no `tools` subcommand, and an undeclared `--harness` is refused with the file and the field named. Run `promptobus install` after the edit.
 
@@ -56,7 +72,7 @@ Adding a harness to that list is a hand edit of this file. There is no `tools` s
 | `tools` | you, by hand | this workspace may spawn or review with these harnesses |
 | `harnesses` | `promptobus install` | hooks were last written for these harnesses |
 
-So `promptobus install --harnesses codex` succeeds and leaves `tools` untouched, and the very next `promptobus review … --harness codex` refuses with `declared: none` until you add `"codex"` to `tools` yourself. `install` says so when it finishes, and the refusal says it again. They stay two fields on purpose: writing a hook file into a project must not by itself grant that project permission to spawn participants.
+So `promptobus install --harnesses codex` succeeds and leaves `tools` untouched, and the very next `promptobus review … --harness codex` refuses until you add `"codex"` to `tools` yourself. `install` says so when it finishes, and the refusal says it again. They stay two fields on purpose: writing a hook file into a project must not by itself grant that project permission to spawn participants.
 
 ### The pipeline
 

@@ -4,7 +4,7 @@ Use Node.js 26 or newer. Run `node --version` before dependency installation, co
 
 This repository is run entirely through [backslop](https://github.com/Velklish/backslop). There is no issue tracker beside it. Install dependencies with `npm ci`, then run the project copy with `npx --no-install backslop`. The GitHub tag is pinned in `package.json` under `devDependencies.backslop`, and `package-lock.json` records the resolved commit. The `cli` field in `backslop.json` names the local invocation.
 
-The backslop skills and rules for Claude Code, Cursor and Codex (`.claude/skills/backslop-*`, `.cursor/rules/backslop-*`, `.agents/skills/backslop-*`) are generated and ignored, so a fresh clone or worktree has none of them. The versioned `CLAUDE.md` imports `@AGENTS.md` before these generated skills exist. Restore them with `npm ci` and then `npx --no-install backslop init`: `init` keeps `tools` and `hooks` from `backslop.json`. It also refreshes the tracked `AGENTS.md` backslop block and the hook records in `.claude/settings.json`, and leaves both unchanged only while the installed backslop is the pin in `package.json` and `backslop.json` that wrote the committed block — measured at v0.20.0. At another pin it rewrites them ([measured size of that rewrite](#init-rewrite-at-another-pin)). A worker or approver worktree that Promptobus creates needs no manual step, because this checkout's `promptobus.json` declares the same command in `generate` and the lift runs it after `npm ci` ([03-cli § Spawn](../reference/03-cli.md#spawn)).
+The backslop skills and rules for Claude Code, Cursor and Codex (`.claude/skills/backslop-*`, `.cursor/rules/backslop-*`, `.agents/skills/backslop-*`) are generated and ignored, so a fresh clone or worktree has none of them. The versioned `CLAUDE.md` imports `@AGENTS.md` before these generated skills exist. Restore them with `npm ci` and then `npx --no-install backslop init`: `init` keeps `tools` and `hooks` from `backslop.json`. Git ignores the root `.claude/` directory, so each checkout gets its Claude Code hooks in `.claude/settings.json` from `init`. The `AGENTS.md` backslop block stays in Git. Use the pinned version to avoid [rewriting that block](#init-rewrite-at-another-pin). A worker or approver worktree that Promptobus creates needs no manual step, because this checkout's `promptobus.json` declares the same command in `generate` and the lift runs it after `npm ci` ([03-cli § Spawn](../reference/03-cli.md#spawn)).
 
 That automatic setup installs the root package and generates the adapters. Before running the source quality gate or the BB integration suites, install both integrations from the worktree root after the root build:
 
@@ -51,6 +51,8 @@ The previous GitHub-form setup had the same blind spot across files. Since v0.8.
 The probe saves and restores the original bytes. Regex replacement decodes the input as UTF-8 and refuses invalid UTF-8. Use `--stdin-patch` for a byte-preserving patch.
 
 **`npm run probe` keeps four outcomes apart, and three of them are ones a person cannot be trusted to notice by hand.** Red with the mutation and green without it is the only pass. A mutation that changed nothing is a refusal — the probe proved nothing, and that is not green. A check that stays GREEN with the mutation in place is reported as not seeing the file, which is the shape this repository kept finding by eye. A dirty tree is refused before anything is touched, and what is dirty is named. When the mutated run is red but no line of its output names a failing check, the tool warns before the verdict: no failing check was named, and a run that stops before the suite — a build step, a module that fails to load — reads as red. A mutated run that was cut off before its verdicts is refused with exit 2 and is not counted as the red: one killed by a signal, one that exits above 128 — how a shell reports a signal, and how this suite's files and runner exit on one — and one whose output carries, at the start of a line, the suite's abort line (`✖ abort: process exited …`) or the runner's line for a file it took down by a signal or at its timeout or could not start. An indented or mid-line copy is a quote — a report that prints another probe's output — and does not count. Such a run stopped; it did not redden a verdict. The restore uses a byte snapshot taken before the mutation, not Git, and puts back every byte of the file. `--mutate` decodes the file as UTF-8 to apply its regexp, and a decode replaces invalid bytes, so a file that is not valid UTF-8 is refused before anything is written; `--stdin-patch` goes through `git apply` and probes it. The wrapper attempts restoration in a `finally`, including after a refusal or a failed spawn with the mutation in place. A SIGINT or SIGTERM sent to the probe while the mutation is in place is held, not obeyed — dying there would skip the `finally` — and the run is then refused as cut off once the file is back; the run uses an asynchronous spawn, so the probe records the signal while the child is running and waits for it to end before restoring the file. A terminal's Ctrl-C reaches the run as well. The snapshot holds the content of one file, so `--stdin-patch` asks git how it would apply the patch — `git apply --check --numstat --summary` — and refuses it before applying unless all it does is change the content of the probed file: a patch that touches another file, or deletes, creates, renames, copies or changes the mode of any file, the probed one included, leaves a change the restore cannot undo. Reading only the `---` and `+++` lines misses most of these: a delete names the probed file beside `/dev/null`, a pure rename or copy has neither line, and a mode change sits on headers of its own. `--run` is why it is not a test-only tool: the loss that forced the script into existence happened while probing a GATE, where a refusal inside a test-shaped probe would never have been called. `--run` is shell text, the command a person writes; without it the probed file runs as `node <file>` with its name passed as an argument, never through a shell, where a `$(…)` or a backtick in a file name would run. And `--mutate` takes a JavaScript regexp rather than a `sed` expression, applied in node — `sed -i` differs between BSD and GNU and the suite's own PATH has no `sed` at all, so the first version died `spawnSync sed ENOENT` on three of four cases the moment a check ran it. The separator is arbitrary (`s|…|…|`). A replacement containing the `\n` escape is refused by name and the message names `--stdin-patch`, because `String.replace` writes that escape as a backslash and an `n`, while a replacement that already holds a real newline passes; `$&`, `$1`, `` $` `` and `$'` are warned about and not refused — a person may mean them. The regexp error names only the pattern half, never the separator: `s/x(/a/b/` parses the pattern as `x(/a` and the error blames `( ) | { }`.
+
+Use `node scripts/integration-preflight.mjs -- env PROMPTOBUS_TEST_POOL=1 npm test -- --files standalone-owner-recovery.test.mjs` to exercise a synthetic native process against real service restarts. Each named phase checks process identity, a new capability, successful status and refusal of the previous capability. The separate [installed consumer](../../test/role-instructions-package.test.mjs) exercises the tarball. The four [public declaration consumers](../../test/public-declarations.test.mjs) compile as independent modules in one strict TypeScript project.
 
 Tests of instruction wording establish text contracts. Runtime claims require the production validator, engine or launcher; a second state machine in a test cannot establish them. Before removing a verdict, identify its surviving guarantee and use a semantic mutation to check the replacement. The package suite owns the token-aware source import scan and its trap fixtures. It builds its fresh source copy before reading inventory and installing from the same tarball; the separate typed role-instruction consumer keeps its own installation.
 
@@ -192,7 +194,37 @@ For a parenthetical break, use a spaced em dash. Preserve existing em dashes; do
 
 A release follows [releasing](releasing.md).
 
+## Journal and delivery checks
+
+Run `npm test -- --files message-order.test.mjs message-order-rollback.test.mjs native-message-order.test.mjs pieces.test.mjs`
+for committed order and assignment boundaries. A result at the boundary
+does not satisfy the assignment. A missing or malformed boundary cannot
+be replaced by a timestamp.
+
+Run `npm test -- --files v1-engine.test.mjs v1-races.test.mjs races.test.mjs`
+for recovery and contention. Keep the two process suites when changing
+publication or locking. The engine's injected failures cannot prove that
+two writers actually contend.
+
 ## Local test groups
+
+Put a new test in `test/<layer>/<domain>/<name>.test.mjs`. Choose a unique basename.
+Import `../../home.mjs` before any local modules, then use `node:test` and
+`node:assert/strict`. When migrating a legacy file, remove its entry from
+`test/legacy-imports.txt`. Remove the list, scanner and legacy bridge with the last
+consumer. A rename also requires checking the group assignments
+in `test/groups.mjs` and the serial list in `test/run.mjs`.
+
+Both `npm test -- --files` and `test:one` accept a unique basename or a path
+relative to `test/`. For example, `unit/store/key.test.mjs` and `key.test.mjs`
+select the same file. Selecting it twice fails. Discovery excludes fixtures,
+dependencies and symlink targets. Timing records use the full relative path.
+
+The dispatcher requires completed checks. A premature exit or a file without
+verdicts fails even if the child returns zero. A fully skipped file records
+`skip` in the ledger. A run with only skips reports `notRun` and exits with
+code 1. Selected runs record `partial: true`, including local runs that select
+all groups. The default suite records `partial: false`.
 
 Run one file with `npm run test:one -- <file.test.mjs>`. This builds both
 TypeScript projects, then starts that file with the test home and environment
@@ -228,7 +260,7 @@ The mapping in [test/groups.mjs](../../test/groups.mjs) is deliberately small:
 | `store` | `store.test.mjs`, `v1-engine.test.mjs`, `v1-validate.test.mjs` |
 | `reviewer-files` | `reviewer-files.test.mjs`, `reviewer-files-race.test.mjs` |
 | `lifecycle` | Stop and retirement, lead lifecycle, adapter boundary, scenario and documentation contract files listed in `test/groups.mjs` |
-| `integration` | Every other `test/*.test.mjs`, including CLI and source/documentation checks |
+| `integration` | Every other discovered test, including CLI and source/documentation checks |
 
 A changed test selects its whole group; an integration test also selects lifecycle.
 `lib/stop.ts`, `lib/codex-retire.ts` and `lib/lead.ts` (and their emitted JavaScript)
@@ -244,6 +276,9 @@ CLI entry points and fixture helpers import these transitively,
 so selecting only the nearest unit test would omit consumers. The isolated store
 and reviewer-file tests do not load those modules. This is an explicit conservative
 map, not an automatically inferred dependency graph.
+
+A change to `test/codex-stop-receipt.mjs` selects both `integration` and `lifecycle` to cover `native-lifecycle-closure`, `native-teamlead-stop` and `shared-service-stop-retirement`.
+The six `LIFECYCLE_CONSUMERS` also run with `lifecycle` because they call `lead`, `planLead` or `stop` directly. Editing one of these files still selects its whole `integration` group.
 
 Every other path requires the full suite: unmapped production, shared protocol or
 transport, fixtures, test helpers, runner or selection map, scripts, configuration,
@@ -276,6 +311,10 @@ creates attached owners before supplying the session contact. It checks both
 tasks of that session and verifies that a different owner's task stays unchanged.
 
 ## Suite isolation
+
+Installation and hook tests give each project a separate home. Before starting Git, the installation and worktree fixtures clear inherited repository, worktree, index and object directory overrides. The installation test stages a real commit and compares the index bytes before and after installation.
+
+For worktree tests, copy only a pristine standalone repository. Ask Git to register each linked checkout in its own repository. A copied linked checkout can point at the previous repository's administrative directory. Keep both writers in separate processes for the shared exclude lock test. Check the winning patterns with Git as well as the bytes and permissions of the exclude file.
 
 The keyed-publication fixture uses a local repository and fake publishers. Its publisher result file is a fixture artifact. The test drains the lease CLI's stderr and checks its exit outcome, publisher entry and exit stamps, and result-file presence before parsing the file. A zero-wait refusal and a missing executable exercise separate pre-entry failures without waiting for a file. These controls do not identify the cause of the historical missing result.
 
@@ -324,6 +363,21 @@ The pipeline fixture sets `PROMPTOBUS_WARDEN=off` in its explicit MCP environmen
 The BB owner, Codex mock and native-store fixtures wait for discovery, a reply or a hook receipt. These deadlines bound fixture orchestration, not product latency. The native-store fixture keeps its distinct seed-lock budget; a missing receipt still fails the test.
 
 The shared warden observation fixture replaces the record atomically, as the runtime does. It keeps a link to the original inode to prove that the restored record has identical bytes but a different revision, even if both writes share one filesystem timestamp.
+
+The Claude loop selects Claude for both roles. The mixed loop selects a Cursor
+worker and a Codex reviewer. Both use the same named assertions in
+[`scenario.mjs`](../../test/scenario.mjs). The live canary receives those
+results through its existing report callback. The first knock can wait for
+the warden heartbeat that refreshes the session snapshot. Step timings are
+measurements and do not change the deadlines.
+
+The mixed hygiene suite runs two full exchanges with isolated stub clients.
+One verifies deletion after both stops with a reordered personal registry
+and a process that exited between observations. The other changes the
+personal config and verifies retention. Unreadable baselines fail before
+sandbox creation. Other final observation faults interrupt the script at
+worker spawn after warden startup. Each case requires the specific failure
+and retention in addition to the nonzero exit.
 
 The E2E scenario waits for persisted notification health within its existing
 step deadline. A socket postcard receipt can precede the end of the warden
@@ -440,7 +494,7 @@ The suite runs on a machine that is not its own: a person's binaries and session
 
 **Every sandbox and socket prefix is on the sweep list.** A run that is cut off — Ctrl-C, a file taken down at the file timeout, a crash — never reaches its own cleanup, and the leftovers are removed by the sweep at the start of the next run ([test/tmpdir-sweep.mjs](../../test/tmpdir-sweep.mjs)). Suite sandboxes use the hand-built `SUITE_PREFIXES` list in `$TMPDIR`; a two-way sentinel in `tmpdir-sweep.test.mjs` greps `test/` for every `makeSandbox('…')` and every `mkdtemp` of a temp directory, requires every literal to be covered, and rejects every list entry that covers no literal. The grep takes both spellings of the directory — `os.tmpdir()` and an imported `tmpdir()`, `path.join` and a bare `join` — because while it demanded the qualified one, a file that imported `tmpdir` was invisible to it and its prefix leaked past the sweep with the check green. The same walk also refuses a `mkdtemp` whose first argument is a BARE prefix, by name and file: that is not a temp path at all — Node resolves it against `process.cwd()`, so the directory is made in the checked-out tree, and a bus participant, whose shell cannot write its own worktree, gets `EPERM` and no verdicts from that file. A literal beginning with `/` is an absolute path and passes. The check exists because the fixtures of `tmpdir-sweep.test.mjs` itself did this while the file asserted the opposite of production code four lines above; being absent today is not being impossible. **That sentinel is built in three parts on purpose, and each part is a place it went blind.** The pattern is lifted out of the walk into a named constant, because the walk's own floor comes from the two neighbouring greps: a drift in this one alone would leave the verdict green having examined nothing. The rule that decides a literal IS a defect is lifted out beside it for the same reason — left inline in the loop, no sample can arrive at it, and inverting the predicate emptied the list with the check still green (measured on the shape before that change). And the samples that exercise both are assembled from fragments rather than written out, because this file is itself inside the walk and a sample written whole would be caught by the very sentinel it exists to prove — the technique [scripts/audit-public.mjs](../../scripts/audit-public.mjs) uses on itself. Its verdict carries no floor of its own by design: zero calls examined is the lawful answer today, and the floor is the sample check. The runner sweeps directories matching `SOCK_PREFIXES` under the harness temporary directory and `/tmp` after the same one-hour cutoff. It writes an owner marker with the run pid as a second line of defence, then probes each aged socket; a live listener or any unknown probe result holds the directory instead of deleting it. Adding a sandbox or socket with a new prefix means adding the prefix; the sentinels say so on the next run.
 
-**Every suite file diverts home at module load.** The runner gives each file of a run its own home, so a run started with `npm test` never touches the operator's. A file run BY HAND has no runner, and that is the case the diversion is for: it applies the shared hygiene list — home, the warden switch, the closed list of inherited names, the `PATH` seal — from [test/home.mjs](../../test/home.mjs), and every `test/*.test.mjs` imports it before any module that is not a Node built-in, because one that resolved a home path at load would see the real one. The same boundary removes all four known harness identities before a fixture installs the one it is testing; otherwise a suite run from a participant of another harness presents two identities and turns a foreign-session check into an owner action. A built-in captures nothing, so `node:fs` above the line is not the hazard. The verdict helper [test/check.mjs](../../test/check.mjs) imports it first in turn, so a file that names the helper is covered and needs nothing else. `home.mjs` borrows nothing itself — the sandbox is written out in it rather than taken from `sandbox.mjs`, which statically imports three package modules — and the sentinel checks that too. The apply used to live in the helper, which meant it reached only the files that wanted a verdict printer: the 22 written against `node:test` had nothing, and the two of them that actually wrote under home carried a copy of the diversion each. A sentinel in `tmpdir-sweep.test.mjs` reads the directory and refuses a suite file that imports neither, and checks that the helper really does import the apply point — otherwise "naming the helper is enough" would be a claim rather than a fact.
+**Every suite file diverts home at module load.** The runner gives each file of a run its own home, so a run started with `npm test` never touches the operator's. A file run BY HAND has no runner, and that is the case the diversion is for: it applies the shared hygiene list — home, the warden switch, the closed list of inherited names, the `PATH` seal — from [test/home.mjs](../../test/home.mjs), and every suite file imports it before any module that is not a Node built-in, because one that resolved a home path at load would see the real one. The same boundary removes all four known harness identities before a fixture installs the one it is testing; otherwise a suite run from a participant of another harness presents two identities and turns a foreign-session check into an owner action. A built-in captures nothing, so `node:fs` above the line is not the hazard. The verdict helper [test/check.mjs](../../test/check.mjs) imports it first in turn, so a file that names the helper is covered and needs nothing else. `home.mjs` borrows nothing itself — the sandbox is written out in it rather than taken from `sandbox.mjs`, which statically imports three package modules — and the sentinel checks that too. The apply used to live in the helper, which meant it reached only the files that wanted a verdict printer: the 22 written against `node:test` had nothing, and the two of them that actually wrote under home carried a copy of the diversion each. A sentinel in `tmpdir-sweep.test.mjs` reads the directory and refuses a suite file that imports neither, and checks that the helper really does import the apply point — otherwise "naming the helper is enough" would be a claim rather than a fact.
 
 **A machine-wide read is scoped by something the run owns.** A second `npm test` on the same machine is the normal state — a worker run by tracks starts one per worktree — and per-file sandboxes do not separate two runs in the process table, on a tmux server, or in `/tmp`. Every such read must be qualified by a path, a pid or a mark that belongs to this run alone; a program name is not one. The register of the reads the suite makes today, and what each is scoped by, is in the header of [test/run.mjs](../../test/run.mjs), beside the serial group.
 
@@ -507,6 +561,11 @@ The earlier request record alone does not establish that the holder has replied.
 See [the Codex holder](../reference/03-cli.md#the-codex-holder).
 
 ## What the stands prove, and what they cannot
+
+The routing adapter tests use local protocol fixtures. Static Claude and Cursor
+answers use executable shell fixtures on POSIX. The deadline and pipe tests
+exercise child processes. The routing matrix checks eligibility without starting
+a participant. A passing fixture cannot certify a model's quality for a role.
 
 **A live measurement without its executing copy recorded is not attributable.** The lift line
 and holder journal header record the resolved CLI entry path, the executing Promptobus package

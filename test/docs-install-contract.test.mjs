@@ -366,7 +366,7 @@ check(
   cliWakeRecipe.includes('The measured orchestrator side used `promptobus mcp` driven over stdio') &&
     cliWakeRecipe.includes('`promptobus send` is also a CLI command (`lib/cli.js`)') &&
     englishWorkspace.includes(
-      'On a new `spawn` or `review` lift without that flag, an explicit or recorded strategy can select a harness when routing applies; without a strategy, the new lift uses the `claude` fallback.',
+      'An explicit or recorded strategy can select an eligible harness for a new `spawn` or `review`. Without a routing decision or an explicit choice, a new launch requires exactly one eligible harness.',
     ) &&
     englishWorkspace.includes(
       "A repeat `spawn` reuses its participant's recorded harness. A repeat `review` reuses the reviewer's recorded harness unless an allowed explicit harness rebind takes effect.",
@@ -374,7 +374,9 @@ check(
     orchestrateHarness.includes(
       'For a new ordinary `spawn` or `review` without the flag, an explicit or recorded strategy can select a harness from that list.',
     ) &&
-    orchestrateHarness.includes('With no strategy, the new unrouted lift falls back to `claude`.') &&
+    orchestrateHarness.includes(
+      'Without a routing decision or an explicit choice, a new launch requires exactly one eligible harness.',
+    ) &&
     orchestrateHarness.includes(
       "A repeat `spawn` uses its participant's recorded harness; a repeat `review` uses the reviewer's recorded harness unless an allowed explicit harness rebind takes effect.",
     ) &&
@@ -389,12 +391,12 @@ check(
       'Commands that call `resolveTaskId` try an explicit task, then the session binding, then the sole active task',
     ) &&
     overviewEntry.includes(
-      'Without `--harness`, a new routed lift takes the selected harness, and a new lift with no strategy reaches the Claude Code fallback',
+      'Without a routing decision or an explicit choice, a new launch requires exactly one eligible harness',
     ) &&
     overviewEntry.includes(
       "A repeat `spawn` uses its participant's recorded driver; a repeat `review` uses its reviewer's recorded driver unless an allowed explicit rebind takes effect",
     ),
-  'Send, harness fallback and task selection must retain their actual conditions',
+  'Send, harness selection and task selection must retain their actual conditions',
 );
 
 const host = read('docs/reference/02-host.md');

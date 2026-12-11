@@ -9,7 +9,7 @@ How promptobus works today — from the code, not intention. Intent and rational
 | [03-cli.md](03-cli.md) | Commands, harness flags, shared HTTP service, warden and guard |
 | [04-protocol.md](04-protocol.md) | Addresses, message types, engine, artifacts, when a new record field can be sent, and what `send` refuses in a handover record, including a performed probe with no `coverage` |
 | [05-drivers.md](05-drivers.md) | Harness driver contracts, pinned Codex executable and private-home system-skill ownership, and what was measured on each binary |
-| [reporter-channel.md](reporter-channel.md) | Human questions to the retained read-only Codex reporter |
+| [reporter-channel.md](reporter-channel.md) | Human questions to a bound read-only reporter |
 
 The [shared MCP request matrix](../evidence/shared-mcp-request.md) maps the bus and reviewer-file session responses, proof checkpoints and receipt lifetimes to their witnesses.
 
@@ -31,6 +31,8 @@ worker observation and confirmed service exit; see
 [suite isolation](../guides/contributing.md#suite-isolation).
 The same section describes the keyed-publication diagnostics and the history and reviewer stdio portability checks.
 
+The [installation tests](../../test/install.test.mjs) check that installation preserves the Git index. The [worktree tests](../../test/promptobus-worktree.test.mjs) exercise both `done` and `sweep` against current and legacy registrations. A matching path and branch alone cannot prove that a recreated checkout belongs to the task.
+
 <!-- quote:03-cli.md -->
 Pending lifetime observations remain active work after client revocation.
 The owner refuses shutdown until those observations settle.
@@ -45,7 +47,9 @@ The path mapping and fallback rules are in
 [Local test groups](../guides/contributing.md#local-test-groups).
 
 `npm run test:one -- <file.test.mjs>` builds both TypeScript projects and
-runs only the named test with the isolated test home. It refuses orphaned
+runs only the named test with the isolated test home. Both this command
+and `npm test -- --files` accept a unique basename or a path relative to `test/`.
+The ledger uses the relative path, so moving a file starts a new timing history. It refuses orphaned
 JavaScript and declarations for TypeScript, ESM and CommonJS sources. The
 runtime project includes all three source families under `lib/` and `bin/`,
 including unreferenced modules. See

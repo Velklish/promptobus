@@ -13,7 +13,7 @@ The reviewer is a separate background session. Your context does not flow into i
 promptobus review <path-to-clone-or-worktree> --title "<whose work, what changed>" --strategy quality
 ```
 
-For a Codex-only workspace, add `--harness codex` to that command. An unrouted review with neither a strategy nor a harness defaults to Claude Code; do not rely on that fallback when Claude Code is unavailable. Keep a model or effort explicitly named by the person as a constraint.
+For a Codex-only workspace, add `--harness codex` to that command. Without a routing decision or an explicit choice, a new launch requires exactly one eligible harness. Keep a model or effort explicitly named by the person as a constraint.
 
 The Codex reviewer uses a private review directory, a read-only filesystem sandbox, and disabled shell execution tools. Read the snapshot and working copy with reviewer_files read_file, read_files, list_files and search_text MCP tools, bounded to the reviewed tree, canonical rule/skill directories and task artifacts. Batch independent file ranges with read_files. Write approvals and classified external MCP writes are denied. Builds, tests and analyzers remain forbidden. Claude Code denies Bash as a tool.
 

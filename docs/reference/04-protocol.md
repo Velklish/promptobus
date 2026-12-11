@@ -292,6 +292,14 @@ creation intent for `recover()`.
 
 `EngineOptions.faults` accepts the test-only `FaultHook`; production does not supply it. Fan-out hooks run after durable `validate`, `blob`, `artifact`, `intent`, `canonical`, `ref` and `close` steps. The `read` hook marks the completed mailbox read. Read hooks run immediately before their named filesystem operation: `task-read`, `artifact-read`, `intent-read`, `inbox-read` (with `mode: "read"` for consuming reads, `mode: "peek"` for a foreign session's copy `mode: "glance"` for warden glances and `mode: "inspect"` for validated non-consuming inspection) and `history-ref` — `artifact-read` fires before both the metadata read and the blob read of an artifact, and its `file` context says which; `intent-materialize` runs after intent validation and immediately before recovery materializes the message. The `mkdir` hook runs immediately before the directory create inside a fan-out link, for the canonical message and for each recipient reference; `target` is that directory and `to` is the link, and a throw there is classified as the directory refusal. A hook throw models a crash or filesystem refusal at that boundary so the suite can prove recovery without changing production behaviour. The warden's `supervisorRound` supplies its own `faults` option for the glance because `engine.glance` does not pass the engine hook. The artifact seam covers the direct reads only. The bulk listing — every caller of the exported `listArtifacts` — takes no fault hook.
 
+[Engine tests](../../test/v1-engine.test.mjs) distinguish a missing child
+journal from a published child whose parent still lacks the teamlead link.
+They also retry the one message left unread after an inbox read or history
+rename fails. [Writer races](../../test/v1-races.test.mjs) exercise real
+process death and competing recovery. Each child reports readiness before
+the parent releases the writers. The tests check exit codes before counting
+messages and delivery events.
+
 ## Engine
 
 `openEngine({ root, policy })` or `openEngine({ home, policy })`. Exactly one of `root` / `home`. `policy` is required at open: a callback `{ allow: true } | { deny: true, reason }` per sender/recipient pair. Before opening or reading journals, `openEngine` runs `inspectStoreMigrationState(home)` and refuses unfinished conversion markers with `schema-invalid` (including symlinked parents, aliased homes and dangling marker symlinks). Callers that need to inspect migration markers without opening a journal call `inspectStoreMigrationState(home)` directly from `promptobus` or `promptobus/integration`.
@@ -450,6 +458,24 @@ The orchestrator mailbox is owned by the session that opened the task. Another s
 `promptobus_mailbox` with `claim: true` rebinds a task's orchestrator mailbox to the calling session. The tool requires the orchestrator address, a session identity and a recorded owner; `claimOwnership` in `lib/store.js` then replaces that owner under the task lock. It does not check whether the previous owner is live. The caller must establish that the previous session has ended before takeover; this is a precondition on the caller, not an enforced liveness gate. No live-owner displacement was measured for this documentation clarification.
 
 When the caller holds a peer mailbox, `promptobus_mailbox {claim: true, task: <root id>}` can select the named root's orchestrator mailbox. The server must explicitly declare `orchestrator`; the default role does not qualify. The registered peer's full session ID must match the caller exactly. Ordinary reads and claims without an explicit root ID still select the held peer. The takeover precondition still applies. A successful claim reads root unread mail into history, binds the active task and performs the normal join. On the next call without a task argument, a declared task still takes precedence over that binding. The claim neither grants nor proves Stop.
+
+### Managed root Stop receipts
+
+For a managed OpenCode root, a registered peer cannot close the root by registration alone. After Stop,
+confirm that the original session has ended. From the identified peer with
+the explicit orchestrator role, call `promptobus_mailbox {claim: true, task: <root id>}`
+before running `promptobus done --task <root id>` under that same identity. The retained `sessionId` and `nativeStop` still identify the stopped
+launch. A plain terminal cannot substitute a task ID for the caller’s session.
+
+For OpenCode, the driver checks the deletion response (HTTP 204), the empty
+session list, the dead holder and the retained database identity. The deletion
+evidence must match the task, address, launch and native session. Both live
+records must be gone. A successful deletion alone cannot authorize close.
+
+For Claude Code, Stop matches the live registration and process before stopping
+the exact session. Close checks the receipt against the launch, process and
+retained transcript and confirms that the process and registration are gone.
+This path has fixture coverage only.
 
 ### Messages: names, order and what a read marks
 
@@ -804,10 +830,10 @@ and the list of tools to deny moved to the driver ([driver-claude.ts](../../lib/
 that is ONE harness's dictionary, and the second driver has its own — a shared home
 would mean the bus knows Claude Code values by heart. Contract citations in the docs
 still stand on them: `lint` takes the value from the new home, and the
-`<!-- contract:… -->` keys did not change. Two harness-shaped values do live here:
-`TEAMLEAD_HARNESSES`, the harnesses a teamlead lifts on, and `harnessName`, the display
-name of each harness id. They describe the bus's own admission rather than one driver's
-dictionary, and the command help reads them before any driver is loaded.
+`<!-- contract:… -->` keys did not change. The contract supplies `harnessName` for display.
+CLI help calls `launchHarnesses` separately for lead, reporter and teamlead.
+Each list reflects the registered drivers’ role and managed HTTP operations.
+The Host can narrow that set at launch.
 
 Its one dependency is the compiled, dependency-free contract source — the same
 lib→dist boundary used by the host adapters. Command help reads this module before
