@@ -15,13 +15,13 @@ import {
 } from './native-participant-context.js';
 import {
   authorizeStrictPreflight,
-  chooseStrictHarness,
+  chooseLaunchHarness,
   prepareStrictCheckoutWrite,
   prepareStrictLaunch,
   resolveStrictContextTask,
-  resolveStrictHarnesses,
+  resolveLaunchHarnesses,
   strictRoutingHost,
-  validateStrictExplicitHarness,
+  validateLaunchHarness,
 } from './strict-launch.js';
 import type { StrictLaunchAdmission } from './strict-launch.js';
 import { randomUUID } from 'node:crypto';
@@ -32,17 +32,7 @@ import {
   reserveNativeParticipant,
   restoreReplacedParticipant,
 } from './native-lifecycle.js';
-import {
-  driverByHarness,
-  driverOf,
-  driverReservesLaunchId,
-  eligibleHarnessesForRole,
-  forgetSessions,
-  harnessesForRole,
-  REGISTRY,
-  roleHarnessRefusal,
-  snapshotOf,
-} from './drivers.js';
+import { driverOf, driverReservesLaunchId, forgetSessions, REGISTRY, snapshotOf } from './drivers.js';
 import { hostOf } from './host.js';
 import { info, ok, fail, shellQuote, warn } from './util.js';
 import {
@@ -55,6 +45,7 @@ import {
   pidAlive,
   readTask,
   upsertParticipant,
+  withPlanningStore,
   withTaskLock,
 } from './store.js';
 import {
@@ -65,6 +56,7 @@ import {
   mcpNote,
   mcpServerLines,
   normalizeLaunchTool,
+  openLaunchStore,
   optionRefusal,
   participantMcp,
   participantPluginDir,
@@ -154,7 +146,8 @@ function requireFreeReporter(former: ParticipantV1 | null, sessions: SessionSnap
 }
 
 function reporterPrompt(plan: ReporterPromptPlan) {
-  const bus = (name: string) => toolName(plan.driver, PROMPTOBUS_SERVER, name, plan.host);
+  const bus = (name: string) =>
+    plan.driver.reporterTool?.(name) ?? toolName(plan.driver, PROMPTOBUS_SERVER, name, plan.host);
   return renderReporterInstructions({
     task: plan.task,
     root: plan.root,
@@ -191,154 +184,90 @@ async function planReportImpl(host: PromptobusHost, opts: ReportOptions): Promis
   if (meta.parent) throw new GateError(`report needs a root task; ${task} is a child of ${meta.parent}`);
   if (meta.status !== 'active') throw new GateError(`task ${task} is closed — there is nobody for the reporter to ask`);
   const root = canonicalPath(host.workspaceRoot());
-  const strictResolved = await resolveStrictHarnesses(host, {
+  const resolved = await resolveLaunchHarnesses(host, {
     cwd: root,
     role: REPORTER,
     catalogRole: REPORTER,
   });
-  const reporterHarnesses = strictResolved ? strictResolved.eligible : harnessesForRole(REPORTER);
-  const defaultReporter = reporterHarnesses.includes(REGISTRY.fallback ?? '')
-    ? REGISTRY.fallback!
-    : (reporterHarnesses[0] ?? REGISTRY.fallback);
-  if (opts.harness) {
-    if (strictResolved) {
-      validateStrictExplicitHarness(strictResolved, opts.harness, { role: REPORTER, catalogRole: REPORTER });
-    } else {
-      const refusal = Object.hasOwn(REGISTRY.drivers, opts.harness)
-        ? roleHarnessRefusal(driverByHarness(opts.harness), REPORTER)
-        : `Explicit --harness choices: ${reporterHarnesses.join(', ')}.`;
-      if (refusal) throw new GateError(`--harness ${opts.harness}: ${refusal}`);
-    }
-  }
-  let modelHarness = null;
-  if (opts.model) {
-    const matches = (loadCatalog({ host }).tuples ?? []).filter((tuple) => tuple.model === opts.model);
-    const eligibleMatches = matches.filter((tuple) => reporterHarnesses.includes(tuple.harness));
-    if (matches.length && !eligibleMatches.length) {
-      const harnesses = [...new Set(matches.map((tuple) => tuple.harness))];
-      const customRefusal =
-        harnesses.length === 1 && Object.hasOwn(REGISTRY.drivers, harnesses[0])
-          ? driverByHarness(harnesses[0]).roleRefusal?.(REPORTER)
-          : null;
-      const reason =
-        customRefusal ??
-        `An explicitly requested rated reporter model needs a catalog entry for ${reporterHarnesses.join(' or ')}.`;
-      throw new GateError(`--model ${opts.model} resolves only to ${harnesses.join(', ')}. ${reason}`);
-    }
-    const matchedHarnesses = [...new Set(eligibleMatches.map((tuple) => tuple.harness))];
-    if (strictResolved) {
-      if (matchedHarnesses.length === 1) modelHarness = matchedHarnesses[0]!;
-    } else if (eligibleMatches.length && !eligibleMatches.some((tuple) => tuple.harness === defaultReporter)) {
-      modelHarness = eligibleMatches[0].harness;
-    }
-  }
   const former = participantOf(meta, REPORTER);
-  const requestedHarness = opts.harness ?? modelHarness ?? former?.harness ?? null;
-  if (former && requestedHarness && former.harness !== requestedHarness) {
+  const formerDriver = former ? driverOf(former) : null;
+  const requestedHarness = opts.harness ?? formerDriver?.id ?? null;
+  if (formerDriver && requestedHarness !== formerDriver.id)
     throw new GateError(
-      `reporter was lifted by harness ${former.harness}; a relift cannot change its harness to ${requestedHarness}`,
+      `reporter was lifted by harness ${formerDriver.id}; a relift cannot change its harness to ${requestedHarness}`,
     );
-  }
+  const { eligible, strict: strictResolved } = resolved;
+  if (requestedHarness !== null)
+    validateLaunchHarness(resolved, requestedHarness, { role: REPORTER, catalogRole: REPORTER });
+  if (!eligible.length) await chooseLaunchHarness(resolved, { role: REPORTER });
   if (former && !opts.dryRun && opts.sessions === undefined) forgetSessions();
   const sessions = former ? (opts.sessions === undefined ? snapshotOf([former], opts.dryRun) : opts.sessions) : null;
-  if (former) {
-    requireFreeReporter(former, sessions, strictResolved ? driverOf(former) : liftHarness(host, former.harness), task);
+  if (formerDriver) requireFreeReporter(former, sessions, formerDriver, task);
+  let unratedPicked: string | null = null;
+  const routed = former
+    ? null
+    : await routeLift(strictRoutingHost(host, eligible), {
+        role: REVIEWER,
+        strategy: opts.strategy,
+        harness: requestedHarness,
+        model: opts.model,
+        effort: opts.effort,
+        allowPayg: opts.allowPayg,
+        refresh: opts.refresh,
+        dryRun: opts.dryRun,
+        taskMeta: meta,
+        address: REPORTER,
+        adapterFor: opts.adapterFor,
+        chooseHarness: opts.chooseHarness,
+        onUnratedHarness: (picked) => {
+          unratedPicked = picked;
+        },
+      });
+  const choice = {
+    role: REPORTER,
+    explicitHarness: unratedPicked ?? requestedHarness,
+    routedHarness: routed?.harness ?? null,
+    chooseHarness: opts.chooseHarness,
+    dryRun: opts.dryRun,
+  };
+  const chosenHarness = await chooseLaunchHarness(resolved, choice);
+  const driver = formerDriver ?? liftHarness(host, chosenHarness, resolved.harnesses);
+  requireManagedHttp(driver);
+  if (opts.model || routed) {
+    const matches = loadCatalog({ host }).tuples.filter((tuple) => tuple.model === (opts.model ?? routed?.model));
+    if (
+      routed &&
+      !matches.some(
+        (tuple) => tuple.id === routed.metadata.tupleId && Array.isArray(tuple.roles) && tuple.roles.includes(REVIEWER),
+      )
+    )
+      throw new GateError('reporter strategy requires a reviewer-rated tuple');
+    if (matches.length && !matches.some((tuple) => tuple.harness === driver.id))
+      throw new GateError(`--model ${opts.model} is not rated for ${driver.id}`);
   }
-  let selectedContext: ReturnType<typeof prepareNativeContext>;
-  let routed: Awaited<ReturnType<typeof routeLift>>;
-  let driver: LibDriver;
-  let strictLaunch: StrictLaunchAdmission | null = null;
-  if (strictResolved) {
-    if (!former && !requestedHarness && !strictResolved.eligible.length) {
-      await chooseStrictHarness(strictResolved, { role: REPORTER });
-    }
-    let unratedPicked: string | null = null;
-    const routingHost = strictRoutingHost(host, strictResolved.eligible);
-    routed = former
-      ? null
-      : await routeLift(routingHost, {
-          role: REVIEWER,
-          strategy: opts.strategy,
-          harness: requestedHarness,
-          model: opts.model,
-          effort: opts.effort,
-          allowPayg: opts.allowPayg,
-          refresh: opts.refresh,
-          dryRun: opts.dryRun,
-          taskMeta: meta,
-          address: REPORTER,
-          adapterFor: opts.adapterFor,
-          chooseHarness: opts.chooseHarness,
-          onUnratedHarness: (picked) => {
-            unratedPicked = picked;
-          },
-        });
-    const chosenHarness = former
-      ? former.harness
-      : await chooseStrictHarness(strictResolved, {
-          role: REPORTER,
-          explicitHarness: unratedPicked ?? requestedHarness,
-          routedHarness: routed?.harness ?? null,
-          chooseHarness: opts.chooseHarness,
-          dryRun: opts.dryRun,
-        });
-    driver = former ? driverOf(former) : liftHarness(host, chosenHarness, strictResolved.harnesses);
-    const roleRefusal = roleHarnessRefusal(driver, REPORTER);
-    if (roleRefusal) throw new GateError(roleRefusal);
-    requireManagedHttp(driver);
-    const taskObj = resolveStrictContextTask(host, { taskId: task, options: opts, participant: former });
-    strictLaunch = await authorizeStrictPreflight(strictResolved, {
-      cwd: root,
-      driver,
-      role: REPORTER,
-      catalogRole: REPORTER,
-      task: taskObj,
-      mode: !former ? 'new' : opts.replaceContext ? 'replace' : 'resume',
-      participant: former ? REPORTER : undefined,
-    });
-    selectedContext = prepareNativeContext(host, {
-      root,
-      role: REPORTER,
-      taskId: task,
-      options: opts,
-      participant: former,
-    });
-    assertNativeContextDriver(selectedContext, driver);
-  } else {
-    const routingHost: PromptobusHost = Object.create(host);
-    selectedContext = prepareNativeContext(host, {
-      root,
-      role: REPORTER,
-      taskId: task,
-      options: opts,
-      participant: former,
-    });
-    if (requestedHarness) assertNativeContextDriver(selectedContext, liftHarness(host, requestedHarness));
-    routingHost.declaredTools = () => eligibleHarnessesForRole(host, REPORTER);
-    routed = former
-      ? null
-      : await routeLift(routingHost, {
-          role: REVIEWER,
-          strategy: opts.strategy,
-          harness: requestedHarness,
-          model: opts.model,
-          effort: opts.effort,
-          allowPayg: opts.allowPayg,
-          refresh: opts.refresh,
-          dryRun: opts.dryRun,
-          taskMeta: meta,
-          address: REPORTER,
-          adapterFor: opts.adapterFor,
-        });
-    driver = liftHarness(host, routed?.harness ?? requestedHarness ?? defaultReporter);
-    const roleRefusal = roleHarnessRefusal(driver, REPORTER);
-    if (roleRefusal) throw new GateError(roleRefusal);
-    requireManagedHttp(driver);
-    assertNativeContextDriver(selectedContext, driver);
-  }
+  driver.validateReporterModel?.(opts.model ?? former?.metadata.model ?? routed?.model);
+  const strictLaunch = strictResolved
+    ? await authorizeStrictPreflight(strictResolved, {
+        cwd: root,
+        driver,
+        role: REPORTER,
+        catalogRole: REPORTER,
+        task: resolveStrictContextTask(host, { taskId: task, options: opts, participant: former }),
+        mode: !former ? 'new' : opts.replaceContext ? 'replace' : 'resume',
+        participant: former ? REPORTER : undefined,
+      })
+    : null;
+  const selectedContext = prepareNativeContext(host, {
+    root,
+    role: REPORTER,
+    taskId: task,
+    options: opts,
+    participant: former,
+  });
+  assertNativeContextDriver(selectedContext, driver);
   const model = (opts.model ?? former?.metadata?.model ?? routed?.model ?? driver.options.defaultModel) as string;
   const effort = resolveEffort(
-    (opts.effort ?? former?.metadata?.effort ?? routed?.effort) as string | null | undefined,
+    (opts.effort ?? former?.metadata?.effort ?? routed?.effort ?? undefined) as string | null | undefined,
     driver,
   );
   const permissionMode = resolvePermissionMode(
@@ -421,6 +350,7 @@ async function planReportImpl(host: PromptobusHost, opts: ReportOptions): Promis
     readFiles: selectedContext ? [...rules, ...selectedContext.resources.map((resource) => resource.path)] : undefined,
     readSkillDirs: selectedContext ? selectedContext.skills.map((skill) => skill.root) : undefined,
     cwd: root,
+    home,
     root,
     task,
     address: REPORTER,
@@ -440,7 +370,7 @@ export async function report(
 }
 
 async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<ReportPlan> {
-  const plan = await planReportImpl(host, opts);
+  const plan = await withPlanningStore(host, () => planReportImpl(host, opts));
   if (plan.routingSkipped) warn(plan.routingSkipped);
   if (plan.routing) info(routingLine(plan.routing));
   if (opts.dryRun) {
@@ -461,7 +391,7 @@ async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<Re
     info(dryRunToolNote(plan.driver));
     info('command:');
     console.log(
-      `  cd ${shellQuote(plan.root)} && ${plan.launch.dryRunCommand ?? `claude ${plan.launch.argv.slice(0, -1).map(shellQuote).join(' ')} <prompt>`}`,
+      `  cd ${shellQuote(plan.root)} && ${plan.launch.dryRunCommand ?? `${plan.driver.options.tool} ${plan.launch.argv.slice(0, -1).map(shellQuote).join(' ')} <prompt>`}`,
     );
     info('prompt:');
     console.log(plan.prompt);
@@ -474,6 +404,8 @@ async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<Re
   if (!tool.ok) fail(tool.reason);
   const refused = optionRefusal(plan.driver, plan.effort, tool, plan.host);
   if (refused) fail(refused);
+  plan.driver.validateReporterTool?.(tool.bin!, plan.launch.env ?? plan.env, plan.root);
+  openLaunchStore(host, { home: plan.home, taskId: plan.task, address: REPORTER, participant: plan.former });
   const provenance = launchProvenance(plan.host, tool);
   info(provenanceLine(provenance));
   sayMcp(plan);
@@ -620,6 +552,7 @@ async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<Re
               ...record,
               metadata: {
                 ...metadata,
+                reporterLaunchId: plan.launch.launchId,
                 session: id ?? null,
                 ...(full ? { sessionId: full } : {}),
                 ...(current.metadata?.sessionRecord ? { sessionRecord: current.metadata.sessionRecord } : {}),
@@ -649,7 +582,7 @@ async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<Re
   await ensureWarden(plan.home, plan.task, { host: plan.host });
   ok(`reporter lifted for root task ${plan.task}${session ? ` (session ${session})` : ''}`);
   plan.driver.saidLiftoff!({ name: plan.name, seen, session, output });
-  if (plan.driver.phrases.reporter?.askHint)
+  if (plan.driver.reporterQuestion)
     info(
       `Ask this reporter: ${plan.host.busCommand(['report', '--task', plan.task, '--question', shellQuote('What changed?')])}`,
     );

@@ -1,94 +1,91 @@
-interface ReporterRpcResult {
-  turn?: { id?: unknown };
-  thread?: {
-    turns?: {
-      id?: unknown;
-      status?: unknown;
-      items?: { type?: string; text?: unknown }[];
-      error?: { message?: unknown };
-    }[];
-  };
-}
-import { GateError } from '../dist/index.js';
+import { isDeepStrictEqual } from 'node:util';
+import { GateError, type ParticipantV1 } from '../dist/index.js';
+import { driverOf, roleHarnessRefusal } from './drivers.js';
 import { hostOf } from './host.js';
 import { humanTerminalIdentity } from './send.js';
-import { canonicalPath, participantOf, readTask, sameStoreHome } from './store.js';
-import { holderAlive, holderAsk, readSession } from './codex-session.js';
+import { canonicalPath, participantOf, readTask, withPlanningStore, withTaskLock } from './store.js';
 
-const WAIT_MS = 180_000;
+export type ReporterQuestion = (request: {
+  home: string;
+  task: string;
+  participant: ParticipantV1;
+  nativeId: string;
+  ref: string;
+  question: string;
+  deadline: number;
+  dispatch: (send: () => void) => void;
+}) => Promise<{ nativeId: string; turnId: string; text: string; verify: () => void }>;
+
+function currentReporter(home: string, task: string) {
+  const meta = readTask(home, task);
+  if (meta.parent) throw new GateError('report --question needs a root task');
+  if (meta.status !== 'active') throw new GateError(`task ${task} is closed`);
+  const p = participantOf(meta, 'reporter');
+  if (
+    !p ||
+    p.role !== 'reporter' ||
+    p.mode !== 'managed' ||
+    p.metadata.pending ||
+    p.metadata.nativeStop ||
+    p.metadata.nativeUnlaunched ||
+    (p.metadata.address && p.metadata.address !== 'reporter') ||
+    (p.metadata.harness && p.metadata.harness !== driverOf(p).id) ||
+    (p.metadata.sessionRef && p.metadata.sessionRef !== p.sessionRef)
+  )
+    throw new GateError('report --question needs a bound managed reporter');
+  return p;
+}
 
 export async function reportQuestion(
   rootOrHost: unknown,
   opts: { question?: unknown; task?: string; [key: string]: unknown } = {},
   context: Parameters<typeof humanTerminalIdentity>[2] = {},
 ) {
-  if (typeof opts.question !== 'string' || !opts.question.trim())
-    throw new GateError('report --question needs non-empty text');
-  if (
-    Object.entries(opts).some(([key, value]) => !['task', 'question'].includes(key) && value != null && value !== false)
-  ) {
+  const { task, question } = opts;
+  if (typeof question !== 'string' || !question.trim()) throw new GateError('report --question needs non-empty text');
+  if (Object.keys(opts).some((key) => !['task', 'question'].includes(key)))
     throw new GateError('report --question cannot combine with reporter launch flags');
-  }
+  if (!task) throw new GateError('report --question needs --task <root>');
   const host = hostOf(rootOrHost);
-  if (!opts.task) throw new GateError('report --question needs --task <root>');
-  humanTerminalIdentity(host, opts.task, context, 'report --question');
   const home = canonicalPath(host.promptobusHome());
-  const meta = readTask(home, opts.task);
-  if (meta.parent) throw new GateError('report --question needs a root task');
-  if (meta.status !== 'active') throw new GateError(`task ${opts.task} is closed`);
-  const participant = participantOf(meta, 'reporter');
-  if (participant?.harness !== 'codex')
-    throw new GateError('report --question needs an existing Codex reporter; lift it first with report --task');
-  const ref = participant.metadata?.sessionRef;
-  const record = ref ? readSession(ref as string) : null;
-  if (
-    !record ||
-    record.role !== 'reporter' ||
-    record.address !== 'reporter' ||
-    !sameStoreHome(record.home, home) ||
-    record.task !== opts.task ||
-    record.threadId !== (participant.metadata.sessionId ?? participant.metadata.session) ||
-    record.state !== 'alive' ||
-    !holderAlive(ref as string)
-  ) {
-    throw new GateError('the reporter session is stale or belongs to another task; lift this task reporter again');
-  }
-  const deadline = Date.now() + WAIT_MS;
-  const rpc = (method: string, params: Record<string, unknown>) => {
-    const timeoutMs = Math.max(1, Math.min(60_000, deadline - Date.now()));
-    return holderAsk<ReporterRpcResult>(
-      ref as string,
-      'rpc',
-      { method, params, timeoutMs },
-      undefined,
-      timeoutMs + 1_000,
-    );
-  };
-  const started = await rpc('turn/start', {
-    threadId: record.threadId,
-    input: [{ type: 'text', text: opts.question }],
+  return withPlanningStore(host, async () => {
+    humanTerminalIdentity(host, task, context, 'report --question');
+    const participant = currentReporter(home, task);
+    const ref = participant.sessionRef;
+    const nativeId = participant.metadata.sessionId ?? participant.metadata.session;
+    const driver = driverOf(participant);
+    if (!ref || typeof nativeId !== 'string' || !nativeId.trim() || !driver.reporterQuestion)
+      throw new GateError('missing reporter session or question channel');
+    const refusal = roleHarnessRefusal(driver, 'reporter');
+    if (refusal) throw new GateError(refusal);
+    const deadline = Date.now() + 180_000;
+    const guarded = (action: () => void) =>
+      withTaskLock(home, task, () => {
+        if (Date.now() >= deadline) throw new GateError('reporter question timed out');
+        if (!isDeepStrictEqual(currentReporter(home, task), participant))
+          throw new GateError('reporter binding changed during question');
+        action();
+      });
+    let sent = false;
+    const answer = await driver.reporterQuestion({
+      home,
+      task,
+      participant: participant.harness === driver.id ? participant : { ...participant, harness: driver.id },
+      nativeId,
+      ref,
+      question,
+      deadline,
+      dispatch(send) {
+        if (sent) throw new GateError('reporter question already sent');
+        guarded(() => {
+          sent = true;
+          send();
+        });
+      },
+    });
+    guarded(answer.verify);
+    if (!sent || answer.nativeId !== nativeId || !answer.turnId?.trim() || !answer.text?.trim())
+      throw new GateError('reporter returned no matching answer');
+    return { threadId: nativeId, turnId: answer.turnId, text: answer.text };
   });
-  const turnId = started.turn?.id;
-  if (!turnId) throw new GateError('the reporter did not return a question turn id');
-  while (Date.now() < deadline) {
-    const reply = await rpc('thread/read', { threadId: record.threadId, includeTurns: true });
-    const turn = reply.thread?.turns?.find((entry) => entry.id === turnId);
-    if (turn?.status === 'completed') {
-      const text = (turn.items ?? [])
-        .filter((item) => item.type === 'agentMessage')
-        .map((item) => item.text)
-        .filter(Boolean)
-        .join('\n');
-      if (!text) throw new GateError(`reporter turn ${turnId} completed without an answer`);
-      console.log(text);
-      return { threadId: record.threadId, turnId, text };
-    }
-    if (['failed', 'interrupted'].includes(turn?.status as string)) {
-      throw new GateError(`reporter turn ${turnId} ${turn!.status}: ${turn!.error?.message ?? 'no answer'}`);
-    }
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-  throw new GateError(
-    `reporter question turn ${turnId} did not finish within ${WAIT_MS} ms; it remains on thread ${record.threadId}`,
-  );
 }

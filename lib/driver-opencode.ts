@@ -1,3 +1,4 @@
+import { askOpenCodeReporter } from './report-opencode.js';
 import { replaceLaunchMcpConfig } from './driver-runtime.js';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -791,7 +792,7 @@ export async function settlePermissionAsks({
 /** Lift plan from harness-neutral context. Writes nothing and starts nothing. */
 export function prepare({
   ref,
-  role: _role = null,
+  role = null,
   mcp,
   prompt,
   model,
@@ -815,21 +816,35 @@ export function prepare({
   cwd?: string | null;
 }): OpenCodePlan {
   let modelSelection: OpenCodeModelSelection | undefined;
-  if (effort != null) {
-    if (!EFFORT_LEVELS.includes(effort)) throw new GateError(`--effort ${effort}: OpenCode supports only xhigh`);
+  if (effort != null || role === 'reporter') {
+    if (effort != null && !EFFORT_LEVELS.includes(effort))
+      throw new GateError(`--effort ${effort}: OpenCode supports only xhigh`);
     const parts = model?.match(/^([^\s/#]+)\/([^\s#]+)$/u);
     if (!parts) throw new GateError(`--effort ${effort}: OpenCode needs a provider/model without a variant suffix`);
-    modelSelection = { providerID: parts[1]!, id: parts[2]!, variant: effort };
+    modelSelection = { providerID: parts[1]!, id: parts[2]!, ...(effort != null ? { variant: effort } : {}) };
   }
   const configDir = path.dirname(mcpConfigPath!);
-  const holderDir = path.join(configDir, '.opencode');
+  const holderDir = path.join(configDir, role === 'reporter' ? '.opencode-reporter' : '.opencode');
   const skillsSrc = selectedContext ? null : workspaceSkillsDir(skillsRoot);
   const skillsDest = path.join(holderDir, 'skills');
   const password = holderPassword();
   const pointer =
-    _role === 'orchestrator' && home && task ? rootFile(home, task) : safeRecordPath(home, task, address, ref);
+    role === 'orchestrator' && home && task ? rootFile(home, task) : safeRecordPath(home, task, address, ref);
   const roots = declaredRoots(cwd, addDirs);
-  const permission = permissionGrant(denyTools, roots);
+  const reporter = role === 'reporter';
+  const permission = reporter
+    ? {
+        '*': 'deny',
+        read: 'allow',
+        glob: 'allow',
+        grep: 'allow',
+        promptobus_promptobus_digest: 'allow',
+        promptobus_promptobus_status: 'allow',
+        promptobus_promptobus_ask: 'allow',
+        promptobus_promptobus_task: 'allow',
+        ...permissionGrant(denyTools, roots),
+      }
+    : permissionGrant(denyTools, roots);
   const cfg = {
     $schema: 'https://opencode.ai/config.json',
     model: model ?? DEFAULT_MODEL,
@@ -838,6 +853,7 @@ export function prepare({
   };
   return {
     argv: ['serve', '--port', '0', '--hostname', '127.0.0.1'],
+    ...(reporter ? { dryRunCommand: 'opencode serve --port 0 --hostname 127.0.0.1' } : {}),
     prompt,
     cwd: cwd!,
     roots,
@@ -847,7 +863,16 @@ export function prepare({
       ...env,
       OPENCODE_CONFIG: mcpConfigPath,
       OPENCODE_CONFIG_DIR: holderDir,
-      ...(mcp.isolateProject ? { OPENCODE_CONFIG_PROJECT_DISABLE: '1', OPENCODE_DISABLE_PROJECT_CONFIG: '1' } : {}),
+      ...(reporter
+        ? {
+            XDG_CONFIG_HOME: path.join(holderDir, 'config'),
+            OPENCODE_PERMISSION: undefined,
+            OPENCODE_CONFIG_CONTENT: undefined,
+          }
+        : {}),
+      ...(mcp.isolateProject || reporter
+        ? { OPENCODE_CONFIG_PROJECT_DISABLE: '1', OPENCODE_DISABLE_PROJECT_CONFIG: '1' }
+        : {}),
       OPENCODE_SERVER_PASSWORD: password,
       ...(pointer ? { [SESSION_RECORD_VAR]: pointer } : {}),
     },
@@ -1348,7 +1373,8 @@ async function spawn(
   const runEnv = { ...(plan.env ?? env ?? {}) };
   const launchCwd = plan.cwd ?? cwd ?? process.cwd();
   const executable = openCodeLaunchExecutable(bin, runEnv, launchCwd);
-  diagnoseSelectedOpenCode(executable, plan.mcpConfig, runEnv, launchCwd);
+  if (role === 'reporter') opencodeDriver.validateReporterTool!(bin, runEnv, launchCwd);
+  else diagnoseSelectedOpenCode(executable, plan.mcpConfig, runEnv, launchCwd);
   const root = role === 'orchestrator' && !!plan.service;
   const file = root ? rootFile(home, task) : recordPath(home, task, address, ref);
   const resume = plan.rootResume;
@@ -2281,6 +2307,18 @@ function stallRoute({ kind }: Pick<LibStall, 'kind'>) {
 
 /** OpenCode driver — worker, reviewer and approver lifts through a per-participant holder. */
 export const opencodeDriver: LibDriver = {
+  reporterQuestion: askOpenCodeReporter,
+  reporterTool: (name) => 'promptobus_' + name,
+  validateReporterModel(model) {
+    if (typeof model !== 'string' || !/^[^\s/#]+\/[^\s#]+$/u.test(model))
+      throw new GateError('OpenCode reporter requires --model provider/model or a reviewer-rated routing decision');
+  },
+  validateReporterTool(bin, env, cwd) {
+    const executable = openCodeLaunchExecutable(bin, env, cwd);
+    const version = executable && run(executable, ['--version'], { env, cwd, encoding: 'utf8', timeout: 2000 });
+    if (!version || version.status !== 0 || openCodeVersionLabel(String(version.stdout)) !== '2.3.2')
+      throw new GateError('OpenCode reporter isolation requires version 2.3.2');
+  },
   id: OPENCODE,
   managedRoot: openCodeRoot(prepare),
   prepareRootLaunch: prepareOpenCodeRoot,
@@ -2298,7 +2336,7 @@ export const opencodeDriver: LibDriver = {
     workerLift: true,
     reviewerLift: true,
     teamleadLift: true,
-    reporterLift: false,
+    reporterLift: true,
     approverLift: true,
     launchReservation: false,
     managedHttp: true,

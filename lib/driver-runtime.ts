@@ -147,6 +147,10 @@ export interface LibDriver extends Omit<
   | 'verifyManagedAdmissionUnderLock'
   | 'proveManagedHookStart'
 > {
+  validateReporterModel?(model: unknown): void;
+  validateReporterTool?(bin: string, env: NodeJS.ProcessEnv, cwd: string): void;
+  reporterTool?(name: string): string;
+  reporterQuestion?: import('./report-channel.js').ReporterQuestion;
   readonly availability?: RoutingAdapter;
   readonly installHooks?: {
     rel: string;

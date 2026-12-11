@@ -1,31 +1,49 @@
-# Questions to a Codex reporter
+# Questions to a reporter
 
-After `promptobus report --task <root> --harness codex`, the printed question
-command reaches the existing reporter:
+From a human terminal, run `promptobus report --task <root> --question "What changed?"`.
+The task must be active and have a running managed reporter. A question cannot
+include launch flags. It never starts or resumes a participant. The [CLI](03-cli.md)
+prints the completed answer once on its selected output. The library function
+`reportQuestion` silently returns `{ threadId, turnId, text }`. Here `threadId`
+identifies the native session and `turnId` identifies this exchange.
 
-```sh
-promptobus report --task <root> --question 'What changed, and which message records it?'
-```
+Before dispatch and before returning, Promptobus locks the task and checks the
+reporter binding again. The driver also checks its native transport and owner.
+A stopped or replaced generation, ambiguous reply, failed turn or empty answer
+fails the command. The deadline is 180 seconds. A timeout does not cancel a
+native turn. Promptobus never resends the question automatically.
 
-This starts one user turn on the reporter's existing native thread and waits up
-to three minutes for that turn's answer. It prints the answer in the terminal.
-It neither lifts another reporter nor resumes the thread in a different Codex
-home. If the reporter is already working, the native app-server queues the new
-input. Launch flags cannot be combined with `--question`. Run it from a plain
-terminal: a participant bus address, inherited harness identity or resolved
-MCP session record is refused before the holder receives the question.
+- Codex uses the bound holder socket, checks each RPC id and reads the completed
+  turn by id on the same thread. Older records need matching task, address,
+  thread, socket and live holder. A native admission record also needs the
+  original launch, holder and app processes and read-only sandbox.
+- Claude sends a unique question marker through the session wake socket. The
+  transcript must contain that query and a chain of parent ids leading to an
+  assistant `end_turn` in the same session. This path has fixture coverage only.
+- OpenCode checks the model and idle state on the bound local holder, then
+  matches the acknowledged user message id, session and text to a successful
+  turn in its history. A busy session refuses the question.
+- Cursor refuses the role before launch or injection. A private profile alone
+  cannot establish isolation from install-root project permissions and MCP.
 
-The reporter reads the root-tree digest and names its source message ids. When
-the records cannot answer, it uses `promptobus_ask` to ask the root orchestrator
-as `user`. If the answer is still pending, ask the same reporter to check it
-again with another `--question`; it reads later answers with `answers: true`
-and the recorded question id, without consuming the user's mailbox.
+The terminal rejects inherited participant and MCP identities. The reporter
+keeps its existing sandbox and MCP restrictions. Ask it to cite the source
+message ids from the tree digest. For missing information it can use
+`promptobus_ask` as `user`. If the reply is pending, ask the reporter to check
+the recorded id with `answers: true` in a later question. This leaves the
+user's mailbox intact.
 
-Question mode preserves the reporter's private home, read-only sandbox, disabled
-project hooks, canonical skills and classified external MCP write filters.
-`promptobus_send` remains disabled and the bus also refuses reporter sends.
-The channel only accepts a live Codex reporter bound to this active root task;
-it refuses a missing, closed or mismatched session. Claude reporters keep their
-existing interactive window.
+## Starting an OpenCode reporter
 
-See [Report](03-cli.md#report) for launch and bus permissions.
+Use `promptobus report --task <root> --harness opencode --model <provider>/<model>`.
+The verified client is 2.3.2. The holder must offer and confirm the selected
+model and variant. An explicit model outside a strategy needs no reviewer
+rating. Strategies use reviewer ratings. The shipped worker-only OpenCode
+tuple cannot win that selection. An unrated explicit override carries no score.
+
+The reporter uses private configuration with project configuration disabled.
+Its deny-by-default permissions allow local reads, search, task information,
+status, digest and asking the root orchestrator as the user. It cannot run
+commands, edit files, send ordinary participant messages or write through
+external MCP. Verification used a local HTTP provider with scripted responses.
+It does not establish account access, billing or model quality.

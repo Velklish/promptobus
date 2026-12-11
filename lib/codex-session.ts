@@ -666,7 +666,7 @@ export function dropHolderLock(ref: string, env = process.env) {
 
 // --- holder client -------------------------------------------------------------
 
-function sendHolder(sock: string, obj: unknown, timeoutMs = 30_000) {
+export function sendHolder(sock: string, obj: unknown, timeoutMs = 30_000, dispatch = (send: () => void) => send()) {
   return new Promise<HolderEnvelope>((resolve, reject) => {
     const client = net.connect(sock);
     let buf = '';
@@ -693,7 +693,13 @@ function sendHolder(sock: string, obj: unknown, timeoutMs = 30_000) {
       client.end();
     });
     client.on('connect', () => {
-      client.write(`${JSON.stringify(obj)}\n`);
+      try {
+        dispatch(() => client.write(`${JSON.stringify(obj)}\n`));
+      } catch (error) {
+        clearTimeout(timer);
+        client.destroy();
+        reject(error);
+      }
     });
   });
 }
@@ -2195,6 +2201,11 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
       };
     }
     if (req.op === 'rpc') {
+      if (
+        req.launchId !== undefined &&
+        (!ownsLaunch() || record.launchId !== req.launchId || stopping || req.params?.threadId !== state.threadId)
+      )
+        throw new Error('Codex holder generation changed before RPC');
       if (closingApp) throw new Error('Codex app-server is closing');
       if (!['turn/start', 'turn/steer', 'review/start'].includes(req.method))
         receipts.context('invalidated', { launchId: record.launchId, threadId: state.threadId });

@@ -263,3 +263,11 @@ coverage/
 /lib/strict-launch.d.ts
 /lib/checkout-write-plan.js
 /lib/checkout-write-plan.d.ts
+/lib/report-native.js
+/lib/report-native.d.ts
+/lib/report-codex.js
+/lib/report-codex.d.ts
+/lib/report-opencode.js
+/lib/report-opencode.d.ts
+/lib/report-transcript.js
+/lib/report-transcript.d.ts

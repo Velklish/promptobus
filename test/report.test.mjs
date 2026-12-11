@@ -50,9 +50,9 @@ store.createTask(HOME, {
   teamlead: 'teamlead:one',
 });
 
-const refusal = async (opts) => {
+const refusal = async (opts, source = host) => {
   try {
-    await planReport(host, opts);
+    await planReport(source, opts);
     return { threw: false, msg: '' };
   } catch (error) {
     return { threw: true, msg: error.message };
@@ -64,7 +64,8 @@ check(
   child.threw && /needs a root task/.test(child.msg) && !store.participantOf(store.readTask(HOME, CHILD), 'reporter'),
   child.msg,
 );
-for (const harness of ['cursor']) {
+{
+  const harness = 'cursor';
   const refused = await refusal({ task: TASK, harness, dryRun: true });
   check(
     `report refuses ${harness} with the install-root project-layer reason`,
@@ -73,16 +74,14 @@ for (const harness of ['cursor']) {
   );
 }
 for (const [opts, reason] of [
-  [{ harness: 'opencode' }, /--harness opencode: Explicit --harness choices: claude, codex/],
-  [
-    { model: 'opencode-go/minimax-m3' },
-    /resolves only to opencode\. An explicitly requested rated reporter model needs a catalog entry for claude or codex/,
-  ],
+  [{ harness: 'opencode' }, /not declared/],
+  [{ model: 'opencode-go/minimax-m3' }, /Multiple harnesses/],
+  [{ harness: 'claude', model: 'opencode-go/minimax-m3' }, /not rated/],
 ]) {
-  const refused = await refusal({ task: TASK, ...opts, dryRun: true });
+  const refused = await refusal({ task: TASK, ...opts });
   check(
-    `report explains the explicit request ${JSON.stringify(opts)} without the Cursor explanation`,
-    refused.threw && reason.test(refused.msg) && !/Cursor|project layer/.test(refused.msg),
+    `report rejects ${JSON.stringify(opts)} without fallback`,
+    refused.threw && reason.test(refused.msg),
     refused.msg,
   );
 }
@@ -104,7 +103,7 @@ check(
   /File writes, builds and tests are forbidden/.test(codexPlan.prompt) &&
     /Read journal files with read-only shell commands/.test(codexPlan.prompt),
 );
-const planned = await planReport(host, { task: TASK, dryRun: true });
+const planned = await planReport(host, { task: TASK, harness: 'claude', dryRun: true });
 const splitRuntimeHost = Object.create(host);
 splitRuntimeHost.guardArgv = (args) => ['/installed/layout-entry.mjs', 'bus', ...args];
 const splitRuntimePlan = await planReport(splitRuntimeHost, { task: TASK, harness: 'claude', dryRun: true });
@@ -124,7 +123,13 @@ check(
 );
 let unratedReport = null;
 const unratedReportSaid = await capture(async () => {
-  unratedReport = await planReport(host, { task: TASK, dryRun: true, strategy: 'balanced', model: 'claude-next-9' });
+  unratedReport = await planReport(host, {
+    task: TASK,
+    harness: 'claude',
+    dryRun: true,
+    strategy: 'balanced',
+    model: 'claude-next-9',
+  });
 });
 check(
   'a routed reporter with an unrated --model lifts that id without a decision',
@@ -166,7 +171,7 @@ check(
   ),
   planned.prompt,
 );
-const dry = await capture(() => report(host, { task: TASK, dryRun: true }));
+const dry = await capture(() => report(host, { task: TASK, harness: 'claude', dryRun: true }));
 check(
   'report --dry-run prints the plan and writes neither record nor launch files',
   /dry-run: nothing written to disk, reporter not started/.test(dry) &&
@@ -174,7 +179,7 @@ check(
     !planned.launch.files.some((file) => existsSync(file.path)),
   dry.slice(-400),
 );
-const cliDry = spawnSync(process.execPath, [BIN, 'report', '--task', TASK, '--dry-run'], {
+const cliDry = spawnSync(process.execPath, [BIN, 'report', '--task', TASK, '--harness', 'claude', '--dry-run'], {
   cwd: ROOT,
   env,
   encoding: 'utf8',
@@ -448,25 +453,32 @@ process.exit(2);
 `,
 );
 const oldPath = process.env.PATH;
-const oldWarden = process.env.PROMPTOBUS_WARDEN;
-process.env.PATH = `${stubBin}${path.delimiter}${oldPath}`;
-process.env.PROMPTOBUS_WARDEN = 'off';
-let liftError = '';
-try {
-  await capture(() =>
-    report(hostOf(LIFT_ROOT), {
-      task: LIFT_TASK,
-      tool: { ok: true, bin: path.join(stubBin, 'claude'), version: '2.1.295' },
-    }),
-  );
-} catch (error) {
-  liftError = error.stack ?? error.message;
-} finally {
-  process.env.PATH = oldPath;
-  if (oldWarden === undefined) delete process.env.PROMPTOBUS_WARDEN;
-  else process.env.PROMPTOBUS_WARDEN = oldWarden;
+const launchTool = { ok: true, bin: path.join(stubBin, 'claude'), version: '2.1.295' };
+const launch = (task, options = {}) => report(hostOf(LIFT_ROOT), { task, tool: launchTool, ...options });
+const recorded = (task) => store.participantOf(store.readTask(LIFT_HOME, task), 'reporter');
+const stoppedIdsForLaunch = () => (existsSync(stubStops) ? readFileSync(stubStops, 'utf8').trim().split('\n') : []);
+async function withStub(work) {
+  const warden = process.env.PROMPTOBUS_WARDEN;
+  process.env.PATH = `${stubBin}${path.delimiter}${oldPath}`;
+  process.env.PROMPTOBUS_WARDEN = 'off';
+  try {
+    await capture(work);
+  } finally {
+    process.env.PATH = oldPath;
+    if (warden === undefined) delete process.env.PROMPTOBUS_WARDEN;
+    else process.env.PROMPTOBUS_WARDEN = warden;
+  }
 }
-const lifted = store.participantOf(store.readTask(LIFT_HOME, LIFT_TASK), 'reporter');
+async function launchError(task, options) {
+  try {
+    await withStub(() => launch(task, options));
+    return '';
+  } catch (error) {
+    return error.stack ?? error.message;
+  }
+}
+const liftError = await launchError(LIFT_TASK);
+const lifted = recorded(LIFT_TASK);
 check(
   'real report path records the reporter before launching its managed session',
   !liftError &&
@@ -476,25 +488,15 @@ check(
   liftError || JSON.stringify(lifted?.metadata),
 );
 
-const launchTool = { ok: true, bin: path.join(stubBin, 'claude'), version: '2.1.295' };
 const RACE_TASK = 'report-race-t20260927-000000';
 store.createTask(LIFT_HOME, { id: RACE_TASK, title: 'report race', owner: 'owner-session' });
-process.env.PATH = `${stubBin}${path.delimiter}${oldPath}`;
-process.env.PROMPTOBUS_WARDEN = 'off';
 let raceResults;
-try {
-  await capture(async () => {
-    raceResults = await Promise.allSettled([
-      report(hostOf(LIFT_ROOT), { task: RACE_TASK, tool: launchTool, permissionMode: 'bypassPermissions' }),
-      report(hostOf(LIFT_ROOT), { task: RACE_TASK, tool: launchTool, permissionMode: 'manual' }),
-    ]);
-  });
-} finally {
-  process.env.PATH = oldPath;
-  if (oldWarden === undefined) delete process.env.PROMPTOBUS_WARDEN;
-  else process.env.PROMPTOBUS_WARDEN = oldWarden;
-}
-const raceRecord = store.participantOf(store.readTask(LIFT_HOME, RACE_TASK), 'reporter');
+await withStub(async () => {
+  raceResults = await Promise.allSettled(
+    ['bypassPermissions', 'manual'].map((permissionMode) => launch(RACE_TASK, { permissionMode })),
+  );
+});
+const raceRecord = recorded(RACE_TASK);
 const raceSettings = JSON.parse(readFileSync(store.participantSettingsPath(LIFT_HOME, RACE_TASK, 'reporter'), 'utf8'));
 const raceWinner = raceResults.findIndex((result) => result.status === 'fulfilled');
 const raceLaunches = readFileSync(stubLaunches, 'utf8')
@@ -519,59 +521,33 @@ check(
   }),
 );
 
-const PENDING_TASK = 'report-pending-t20260927-000000';
-store.createTask(LIFT_HOME, { id: PENDING_TASK, title: 'report pending', owner: 'owner-session' });
-store.upsertParticipant(
-  LIFT_HOME,
-  PENDING_TASK,
-  store.participantRecord('reporter', {
-    harness: 'claude',
-    mode: 'managed',
-    name: 'Reporter: pending',
-    sessionRef: 'Reporter: pending',
-    pending: true,
-    launchPid: process.pid,
-  }),
-);
-let pendingRefusal;
-try {
-  await planReport(hostOf(LIFT_ROOT), { task: PENDING_TASK });
-} catch (error) {
-  pendingRefusal = { threw: true, msg: error.message };
+function pendingTask(name, launchPid) {
+  const task = `report-${name}-t20260927-000000`;
+  store.createTask(LIFT_HOME, { id: task, title: 'report ' + name, owner: 'owner-session' });
+  const sessionRef = 'Reporter: ' + name;
+  store.upsertParticipant(
+    LIFT_HOME,
+    task,
+    store.participantRecord('reporter', {
+      harness: 'claude',
+      mode: 'managed',
+      name: sessionRef,
+      sessionRef,
+      pending: true,
+      launchPid,
+    }),
+  );
+  return task;
 }
+const pendingRefusal = await refusal({ task: pendingTask('pending', process.pid) }, hostOf(LIFT_ROOT));
 check(
   'a pending reporter with a live launcher refuses a second launch',
   pendingRefusal.threw && /already in progress/.test(pendingRefusal.msg),
   pendingRefusal.msg,
 );
-
-const ABANDON_TASK = 'report-abandoned-t20260927-000000';
-store.createTask(LIFT_HOME, { id: ABANDON_TASK, title: 'report abandoned', owner: 'owner-session' });
-store.upsertParticipant(
-  LIFT_HOME,
-  ABANDON_TASK,
-  store.participantRecord('reporter', {
-    harness: 'claude',
-    mode: 'managed',
-    name: 'Reporter: abandoned',
-    sessionRef: 'Reporter: abandoned',
-    pending: true,
-    launchPid: Number.MAX_SAFE_INTEGER,
-  }),
-);
-process.env.PATH = `${stubBin}${path.delimiter}${oldPath}`;
-process.env.PROMPTOBUS_WARDEN = 'off';
-let abandonError = '';
-try {
-  await capture(() => report(hostOf(LIFT_ROOT), { task: ABANDON_TASK, tool: launchTool }));
-} catch (error) {
-  abandonError = error.message;
-} finally {
-  process.env.PATH = oldPath;
-  if (oldWarden === undefined) delete process.env.PROMPTOBUS_WARDEN;
-  else process.env.PROMPTOBUS_WARDEN = oldWarden;
-}
-const repaired = store.participantOf(store.readTask(LIFT_HOME, ABANDON_TASK), 'reporter');
+const ABANDON_TASK = pendingTask('abandoned', Number.MAX_SAFE_INTEGER);
+const abandonError = await launchError(ABANDON_TASK);
+const repaired = recorded(ABANDON_TASK);
 check(
   'an abandoned pending reporter with a dead launcher can be relifted',
   !abandonError &&
@@ -584,46 +560,31 @@ check(
 const LOST_TASK = 'report-lost-t20260927-000000';
 const OTHER_SESSION = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 store.createTask(LIFT_HOME, { id: LOST_TASK, title: 'report lost', owner: 'owner-session' });
-process.env.PATH = `${stubBin}${path.delimiter}${oldPath}`;
-process.env.PROMPTOBUS_WARDEN = 'off';
-let lostError = '';
-const stopsBeforeLost = existsSync(stubStops) ? readFileSync(stubStops, 'utf8').trim().split('\n').length : 0;
-try {
-  await capture(() =>
-    report(hostOf(LIFT_ROOT), {
-      task: LOST_TASK,
-      tool: launchTool,
-      awaitOptions: {
-        sessions: () => {
-          const current = store.participantOf(store.readTask(LIFT_HOME, LOST_TASK), 'reporter');
-          store.upsertParticipant(LIFT_HOME, LOST_TASK, {
-            ...current,
-            metadata: {
-              ...current.metadata,
-              launchToken: 'other-launch',
-              session: 'beefcafe',
-              sessionId: OTHER_SESSION,
-              pending: false,
-            },
-          });
-          const state = JSON.parse(readFileSync(stubState, 'utf8'));
-          return [
-            { id: 'beefcafe', sessionId: OTHER_SESSION, name: state.name, pid: 4243 },
-            { id: 'deadbeef', sessionId: state.sessionId, name: state.name, pid: 4242 },
-          ];
+const stopsBeforeLost = stoppedIdsForLaunch().length;
+const lostError = await launchError(LOST_TASK, {
+  awaitOptions: {
+    sessions: () => {
+      const current = recorded(LOST_TASK);
+      store.upsertParticipant(LIFT_HOME, LOST_TASK, {
+        ...current,
+        metadata: {
+          ...current.metadata,
+          launchToken: 'other-launch',
+          session: 'beefcafe',
+          sessionId: OTHER_SESSION,
+          pending: false,
         },
-      },
-    }),
-  );
-} catch (error) {
-  lostError = error.message;
-} finally {
-  process.env.PATH = oldPath;
-  if (oldWarden === undefined) delete process.env.PROMPTOBUS_WARDEN;
-  else process.env.PROMPTOBUS_WARDEN = oldWarden;
-}
-const lostRecord = store.participantOf(store.readTask(LIFT_HOME, LOST_TASK), 'reporter');
-const stoppedIds = existsSync(stubStops) ? readFileSync(stubStops, 'utf8').trim().split('\n') : [];
+      });
+      const state = JSON.parse(readFileSync(stubState, 'utf8'));
+      return [
+        { id: 'beefcafe', sessionId: OTHER_SESSION, name: state.name, pid: 4243 },
+        { id: 'deadbeef', sessionId: state.sessionId, name: state.name, pid: 4242 },
+      ];
+    },
+  },
+});
+const lostRecord = recorded(LOST_TASK);
+const stoppedIds = stoppedIdsForLaunch();
 check(
   'a lost reservation stops only the launch id when another live reporter is listed first',
   /reservation.*changed/.test(lostError) &&
@@ -640,7 +601,7 @@ const unknownRun = spawnSync(process.execPath, [BIN, 'report', '--task', UNKNOWN
   encoding: 'utf8',
 });
 const unknownIdError = unknownRun.stderr + unknownRun.stdout;
-const stopsAfterUnknown = existsSync(stubStops) ? readFileSync(stubStops, 'utf8').trim().split('\n') : [];
+const stopsAfterUnknown = stoppedIdsForLaunch();
 check(
   'a launch without a reported id stops nothing and reports the orphan',
   unknownRun.status !== 0 &&

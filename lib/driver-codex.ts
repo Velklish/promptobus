@@ -1,4 +1,5 @@
 import { codexRoot } from './managed-root-codex.js';
+import { askCodexReporter } from './report-codex.js';
 import { isDeepStrictEqual } from 'node:util';
 import { replaceLaunchMcpConfig } from './driver-runtime.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -2530,6 +2531,7 @@ export const codexDriver = {
     guardEvents: [GUARD_HOOK_EVENT, GUARD_START_EVENT],
     wrap: (doc, hooks) => ({ ...doc, hooks }),
   },
+  reporterQuestion: askCodexReporter,
   reservationState,
   retireUnstarted,
   id: CODEX,

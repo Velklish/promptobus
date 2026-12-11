@@ -28,7 +28,7 @@ interface HolderMessage {
 export interface OpenCodeModelSelection {
   providerID: string;
   id: string;
-  variant: string;
+  variant?: string;
 }
 
 // Per-participant `opencode serve` holder: raw HTTP with basic auth (05-drivers).
@@ -67,6 +67,7 @@ async function call(
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const res = await fetch(`${url}${path}`, {
+      redirect: 'manual',
       method,
       headers: {
         Authorization: authHeader(password),
@@ -222,7 +223,8 @@ export async function holderOffersModelVariant(url: string, password: string, ex
       (model) =>
         model?.providerID === expected.providerID &&
         model.id === expected.id &&
-        (expected.variant === 'default' ||
+        (expected.variant === undefined ||
+          expected.variant === 'default' ||
           (Array.isArray(model.variants) &&
             model.variants.some((variant: { id?: unknown } | null) => variant?.id === expected.variant))),
     )
@@ -245,7 +247,7 @@ export async function sessionHasModel(
     session?.id === sessionId &&
     session.model?.providerID === expected.providerID &&
     session.model.id === expected.id &&
-    session.model.variant === expected.variant
+    session.model.variant === (expected.variant ?? 'default')
   );
 }
 

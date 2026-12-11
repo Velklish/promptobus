@@ -736,7 +736,7 @@ export async function liftSession({
 export async function injectText(
   record: CursorRecord,
   text: string,
-  { env = process.env, pauseMs = ENTER_PAUSE_MS } = {},
+  { env = process.env, pauseMs = ENTER_PAUSE_MS, dispatch = (send: () => void) => send(), beforeEnter = () => {} } = {},
 ) {
   const name = record?.sessionName;
   const server = record?.tmuxServer || CURSOR_TMUX_SERVER;
@@ -762,7 +762,10 @@ export async function injectText(
     }
     // `-p` — bracketed paste (one message), `-d` — the buffer is dropped at once: the buffer name is
     // one per session, and leftovers would ride with the next paste.
-    const pasted = tmux(['paste-buffer', '-p', '-d', '-b', bufName, '-t', name], { server, env });
+    let pasted!: ReturnType<typeof tmux>;
+    dispatch(() => {
+      pasted = tmux(['paste-buffer', '-p', '-d', '-b', bufName, '-t', name], { server, env });
+    });
     if (pasted.error || pasted.status !== 0) {
       return {
         ok: false,
@@ -772,6 +775,7 @@ export async function injectText(
     // Pause before Enter — the step without which Enter is lost. Mutation-probe target: drop it and
     // the stand glues two messages into one, as the live run glued them.
     await settle(pauseMs);
+    beforeEnter();
     const sent = tmux(['send-keys', '-t', name, 'Enter'], { server, env });
     if (sent.error || sent.status !== 0) {
       return {

@@ -1,3 +1,4 @@
+import { askCursorReporter } from './report-transcript.js';
 import { checkPreviewGit, previewGitArgs, previewGitEnv } from '../dist/git-preview.js';
 import { replaceLaunchMcpConfig } from './driver-runtime.js';
 import {
@@ -1803,6 +1804,7 @@ export const cursorDriver = {
       exclude: { owner: 'promptobus', key: 'pb-cursor-assignment', pattern: '/.cursor/promptobus-*.md' },
     };
   },
+  reporterQuestion: askCursorReporter,
   id: CURSOR,
   capabilities: {
     spawn: true,

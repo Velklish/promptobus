@@ -154,11 +154,11 @@ Participant launch options: --context-purpose technical|user-facing|author-voice
                               lifts a child-task orchestrator at the install root on
                               ${TEAMLEAD_HARNESSES.map(harnessName).join(' or ')}; Cursor is refused before start.
                               A Codex teamlead also takes --permission-mode full-access
-  ${cmd} report --task <root> [--strategy <s>] [--harness claude|codex] [--model <m>] [--effort <e>]
+  ${cmd} report --task <root> [--strategy <s>] [--harness claude|codex|opencode] [--model <m>] [--effort <e>]
             [--permission-mode <p>] [--allow-payg] [--refresh] [--dry-run]
                               lift one read-only reporter for the root task;
   ${cmd} report --task <root> --question <text>
-                              ask the existing Codex reporter and print its reply;
+                              ask the existing reporter and print its reply;
                               it answers from the digest and journals, asking the root
                               orchestrator as user when those records do not answer
   ${cmd} models [--strategy <s>] [--role <${routedCatalogRoles(registryOf(host as PromptobusHost)).join('|')}|step-name>] [--refresh | --no-probe] [--json]
@@ -855,10 +855,10 @@ export async function runPromptobus(
             throw new GateError(
               `report --question cannot use launch options: ${incompatible.map((key) => `--${key}`).join(', ')}`,
             );
-          bus(host.promptobusHome(), { cli: host.version });
-          await (
+          const answer = await (
             await import('./report.js')
           ).reportQuestion(host, { task: values.task, question: values.question }, { cwd, env });
+          writeLine(output, answer.text);
           return 0;
         }
         await (

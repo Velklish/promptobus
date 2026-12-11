@@ -1,3 +1,4 @@
+import { askClaudeReporter } from './report-transcript.js';
 import { isDeepStrictEqual } from 'node:util';
 import { shellQuote } from '../dist/fs/shell.js';
 import { replaceLaunchMcpConfig } from './driver-runtime.js';
@@ -526,7 +527,12 @@ export function renderNotification(n: Notification) {
 
 // Knock on the participant's messaging socket: one connection, two lines of line-delimited JSON.
 // The auth line is always sent — macOS does not check it, and code without it is not portable.
-function dial(socketPath: string, lines: string[], timeoutMs: number): Promise<ActivateResult> {
+function dial(
+  socketPath: string,
+  lines: string[],
+  timeoutMs: number,
+  dispatch = (send: () => void) => send(),
+): Promise<ActivateResult> {
   return new Promise<ActivateResult>((resolve) => {
     let done = false;
     const finish = (r: ActivateResult) => {
@@ -553,10 +559,17 @@ function dial(socketPath: string, lines: string[], timeoutMs: number): Promise<A
     sock.on('connect', () => {
       // `end` only HALF-closes: the listener holds it for its own thirty seconds and the injection
       // protocol has no reply, hence `destroy` at once.
-      sock.end(`${lines.join('\n')}\n`, () => {
-        finish({ ok: true });
+      try {
+        dispatch(() =>
+          sock.end(`${lines.join('\n')}\n`, () => {
+            finish({ ok: true });
+            sock.destroy();
+          }),
+        );
+      } catch (error) {
         sock.destroy();
-      });
+        finish({ ok: false, error: (error as Error).message });
+      }
     });
   });
 }
@@ -568,7 +581,7 @@ function authLine(token: unknown) {
 export function knockSocket(
   endpoint: ActivationTarget['endpoint'],
   body: string,
-  { timeoutMs = KNOCK_TIMEOUT_MS } = {},
+  { timeoutMs = KNOCK_TIMEOUT_MS, dispatch = (send: () => void) => send() } = {},
 ) {
   return dial(
     endpoint!.socket!,
@@ -584,6 +597,7 @@ export function knockSocket(
       }),
     ],
     timeoutMs,
+    dispatch,
   );
 }
 
@@ -1317,6 +1331,7 @@ export const claudeDriver = {
       return next;
     },
   },
+  reporterQuestion: askClaudeReporter((endpoint, body, dispatch) => knockSocket(endpoint, body, { dispatch })),
   id: CLAUDE,
   capabilities: {
     spawn: true,
