@@ -1,7 +1,9 @@
+import './home.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { check } from './check.mjs';
 import { makeSandbox, stubCommand } from './sandbox.mjs';
 const runtime = process.argv[2] ? pathToFileURL(`${path.resolve(process.argv[2])}/`) : new URL('../', import.meta.url);
 const { bindManagedNativeStart, REGISTRY } = await import(new URL('lib/drivers.js', runtime));
@@ -20,173 +22,166 @@ import { readPrivate, recordVersion, writePrivate } from '../lib/service-state.j
 
 const scratch = realpathSync(makeSandbox('promptobus-managed-native-'));
 const home = path.join(scratch, '.promptobus');
-const refuses = (call, pattern) => {
-  try {
-    call();
-    return false;
-  } catch (error) {
-    return pattern.test(error.message);
-  }
-};
+
 const { cursorAssignment, freshPersistCommand, persistStartedName } = await import(
   new URL('lib/cursor-persist.js', runtime)
 );
 const nonce = '11111111-1111-4111-8111-111111111111';
-const options = ['persist', '--workspace', scratch, '--trust', '--force', '--model', 'fixture'];
-const fixed = `Read the complete task instructions in .cursor/promptobus-${nonce}.md before doing any work.`;
-check(
-  'fresh Cursor argv accepts only the generation-specific assignment instruction',
-  cursorAssignment?.(nonce)?.argument === fixed &&
-    freshPersistCommand([...options, '--', fixed], scratch, nonce) &&
-    !['resume', '--continue', '--approve-mcps', fixed + ' --resume'].some((text) =>
-      freshPersistCommand([...options, '--', text], scratch, nonce),
-    ),
-);
-const receipt = path.join(scratch, 'primary.stderr'),
-  fd = openSync(receipt, 'wx+');
-const started = (name) =>
-  `Started persistent session ${name}. Use /detach to leave it running; reconnect with agent persist list.\n`;
-try {
-  writeFileSync(receipt, 'diagnostic\n' + started('cursor-owned').trimEnd());
-  check('a partial start receipt does not select a pane', persistStartedName?.(fd) === null);
-  writeFileSync(receipt, 'diagnostic\n' + started('cursor-owned'));
-  check('a complete primary receipt survives leading diagnostics', persistStartedName?.(fd) === 'cursor-owned');
-  writeFileSync(receipt, started('cursor-owned') + started('cursor-other'));
-  check(
-    'conflicting primary start receipts cannot select a pane',
-    refuses(() => persistStartedName(fd), /conflicting start receipts/),
-  );
-} finally {
-  closeSync(fd);
-}
+await test(`Cursor persist accepts only its generation-specific instruction`, async () => {
+  const options = ['persist', '--workspace', scratch, '--trust', '--force', '--model', 'fixture'];
+  const fixed = `Read the complete task instructions in .cursor/promptobus-${nonce}.md before doing any work.`;
+  assert.equal(cursorAssignment(nonce).argument, fixed);
+  assert.ok(freshPersistCommand([...options, '--', fixed], scratch, nonce));
+  for (const text of ['resume', '--continue', '--approve-mcps', fixed + ' --resume'])
+    assert.ok(!freshPersistCommand([...options, '--', text], scratch, nonce), text);
+});
+await test(`Cursor requires a complete unambiguous primary start receipt`, async () => {
+  const receipt = path.join(scratch, 'primary.stderr'),
+    fd = openSync(receipt, 'wx+');
+  const started = (name) =>
+    `Started persistent session ${name}. Use /detach to leave it running; reconnect with agent persist list.\n`;
+  try {
+    writeFileSync(receipt, 'diagnostic\n' + started('cursor-owned').trimEnd());
+    assert.equal(persistStartedName(fd), null);
+    writeFileSync(receipt, 'diagnostic\n' + started('cursor-owned'));
+    assert.equal(persistStartedName(fd), 'cursor-owned');
+    writeFileSync(receipt, started('cursor-owned') + started('cursor-other'));
+    assert.throws(() => persistStartedName(fd), /conflicting start receipts/);
+  } finally {
+    closeSync(fd);
+  }
+});
 
 for (const harness of ['claude', 'cursor', 'codex', 'opencode']) {
-  const task = `${harness}-t20261101-000001`,
-    address = 'worker:own',
-    ref = `own-${harness}`;
-  const file = path.join(scratch, `${harness}.json`),
-    idField = harness === 'cursor' ? 'chatId' : harness === 'codex' ? 'threadId' : 'sessionId';
-  const nativeId = `actual-${harness}`;
-  const record = {
-    ref,
-    home,
-    task,
-    address,
-    launchId: 'owned-generation',
-    turns: 7,
-    [idField]: ['codex', 'opencode'].includes(harness) ? nativeId : null,
-    ...(harness === 'claude' ? { expectedSessionId: nativeId } : {}),
-  };
-  writePrivate(file, record);
-  createTask(home, { id: task, title: 'owned native start' });
-  upsertParticipant(home, task, participantRecord(address, { harness, sessionRef: ref, sessionRecord: file }));
-  const input = { harness, home, task, address, ref, record: file, launchId: record.launchId, nativeId };
-  const before = readFileSync(file, 'utf8');
-  const owner = participantOf(readTask(home, task), address);
-  for (const [label, change, reason] of [
-    ['generation', { launchId: 'foreign-generation' }, /owned launch record/],
-    ['launch ref', { ref: `${ref}-foreign` }, /owned launch record/],
-    ['participant generation', {}, /participant generation/],
-  ]) {
-    if (label === 'participant generation')
-      upsertParticipant(home, task, { ...owner, metadata: { ...owner.metadata, nativeLaunchId: 'newer' } });
-    check(
-      `${harness} refuses a changed ${label} before native publication`,
-      refuses(() => bindManagedNativeStart({ ...input, ...change }), reason) &&
-        readFileSync(file, 'utf8') === before &&
-        !participantOf(readTask(home, task), address).metadata.sessionId,
-    );
-  }
-  upsertParticipant(home, task, owner);
-  if (harness === 'cursor') {
-    const pending = {
-      ...record,
-      nativePersistNonce: ref,
-      nativeCreationPending: { command: 'persist', launchId: record.launchId, nonce: ref },
+  await test(`${harness} binds only a current open participant and retains evidence after refusal`, async () => {
+    const task = `${harness}-t20261101-000001`,
+      address = 'worker:own',
+      ref = `own-${harness}`;
+    const file = path.join(scratch, `${harness}.json`),
+      idField = harness === 'cursor' ? 'chatId' : harness === 'codex' ? 'threadId' : 'sessionId';
+    const nativeId = `actual-${harness}`;
+    const record = {
+      ref,
+      home,
+      task,
+      address,
+      launchId: 'owned-generation',
+      turns: 7,
+      [idField]: ['codex', 'opencode'].includes(harness) ? nativeId : null,
+      ...(harness === 'claude' ? { expectedSessionId: nativeId } : {}),
     };
-    writePrivate(file, pending);
-    const staged = readFileSync(file, 'utf8');
-    const early = bindManagedNativeStart(input);
-    check(
-      'fresh Cursor hook alone cannot publish the sender or change the pending primary record',
-      !early.published &&
-        readFileSync(file, 'utf8') === staged &&
-        !participantOf(readTask(home, task), address).metadata.sessionId,
-    );
     writePrivate(file, record);
-  }
-  const transcript = path.join(scratch, `${nativeId}.jsonl`);
-  writeFileSync(transcript, `${JSON.stringify({ sessionId: nativeId })}\n`);
-  const started = bindManagedNativeStart({ ...input, transcript }),
-    own = readPrivate(file);
-  check(
-    `${harness} binds only the owned native id without a turn-end wake`,
-    started.published &&
-      own[idField] === nativeId &&
-      own.turns === 7 &&
-      !readWake(home, task, address) &&
-      (['codex', 'opencode'].includes(harness) ||
-        participantOf(readTask(home, task), address).metadata.sessionId === nativeId),
-  );
-  if (['claude', 'cursor'].includes(harness))
-    check(
-      `${harness} records actual hook transcript evidence without inventing native store or process birth`,
-      own.nativeStartEvidence.nativeId === nativeId &&
-        own.nativeStartEvidence.transcript === realpathSync(transcript) &&
-        own.nativeAdmission === undefined &&
-        own.nativeAdmissionUnknown.nativeId === nativeId,
+    createTask(home, { id: task, title: 'owned native start' });
+    upsertParticipant(home, task, participantRecord(address, { harness, sessionRef: ref, sessionRecord: file }));
+    const input = { harness, home, task, address, ref, record: file, launchId: record.launchId, nativeId };
+    const before = readFileSync(file, 'utf8');
+    const owner = participantOf(readTask(home, task), address);
+    for (const [label, change, reason] of [
+      ['generation', { launchId: 'foreign-generation' }, /owned launch record/],
+      ['launch ref', { ref: `${ref}-foreign` }, /owned launch record/],
+      ['participant generation', {}, /participant generation/],
+    ]) {
+      if (label === 'participant generation')
+        upsertParticipant(home, task, { ...owner, metadata: { ...owner.metadata, nativeLaunchId: 'newer' } });
+      assert.throws(() => bindManagedNativeStart({ ...input, ...change }), reason, label);
+      assert.equal(readFileSync(file, 'utf8'), before, label);
+      assert.ok(!participantOf(readTask(home, task), address).metadata.sessionId, label);
+    }
+    upsertParticipant(home, task, owner);
+    if (harness === 'cursor') {
+      const pending = {
+        ...record,
+        nativePersistNonce: ref,
+        nativeCreationPending: { command: 'persist', launchId: record.launchId, nonce: ref },
+      };
+      writePrivate(file, pending);
+      const staged = readFileSync(file, 'utf8');
+      const early = bindManagedNativeStart(input);
+      assert.ok(
+        !early.published &&
+          readFileSync(file, 'utf8') === staged &&
+          !participantOf(readTask(home, task), address).metadata.sessionId,
+        'fresh Cursor hook alone cannot publish the sender or change the pending primary record',
+      );
+      writePrivate(file, record);
+    }
+    const transcript = path.join(scratch, `${nativeId}.jsonl`);
+    writeFileSync(transcript, `${JSON.stringify({ sessionId: nativeId })}\n`);
+    const started = bindManagedNativeStart({ ...input, transcript }),
+      own = readPrivate(file);
+    assert.ok(
+      started.published &&
+        own[idField] === nativeId &&
+        own.turns === 7 &&
+        !readWake(home, task, address) &&
+        (['codex', 'opencode'].includes(harness) ||
+          participantOf(readTask(home, task), address).metadata.sessionId === nativeId),
+      `${harness} binds only the owned native id without a turn-end wake`,
     );
-  const bound = readFileSync(file, 'utf8');
-  const replacement = refuses(() => bindManagedNativeStart({ ...input, nativeId: 'replacement-id' }), /disagrees/);
-  check(`${harness} refuses a different id after binding`, replacement && readFileSync(file, 'utf8') === bound);
-  const participant = participantOf(readTask(home, task), address);
-  upsertParticipant(home, task, {
-    ...participant,
-    metadata: { ...participant.metadata, sessionRecord: `${file}-foreign` },
+    if (['claude', 'cursor'].includes(harness))
+      assert.ok(
+        own.nativeStartEvidence.nativeId === nativeId &&
+          own.nativeStartEvidence.transcript === realpathSync(transcript) &&
+          own.nativeAdmission === undefined &&
+          own.nativeAdmissionUnknown.nativeId === nativeId,
+        `${harness} records actual hook transcript evidence without inventing native store or process birth`,
+      );
+    const bound = readFileSync(file, 'utf8');
+    const refuseBound = (change, reason) => {
+      assert.throws(() => bindManagedNativeStart({ ...input, ...change }), reason);
+      assert.equal(readFileSync(file, 'utf8'), bound);
+    };
+    refuseBound({ nativeId: 'replacement-id' }, /disagrees/);
+
+    const participant = participantOf(readTask(home, task), address);
+    upsertParticipant(home, task, {
+      ...participant,
+      metadata: { ...participant.metadata, sessionRecord: `${file}-foreign` },
+    });
+    refuseBound({}, /published participant/);
+
+    upsertParticipant(home, task, participant);
+    closeTask(home, task);
+    const done = readFileSync(taskFile(home, task), 'utf8');
+    refuseBound({}, /not active/);
+    refuseBound({ deferTaskBinding: true }, /not active/);
+    assert.equal(readFileSync(taskFile(home, task), 'utf8'), done);
   });
-  const replaced = refuses(() => bindManagedNativeStart(input), /published participant/);
-  check(`${harness} cannot reuse a replaced participant pointer`, replaced && readFileSync(file, 'utf8') === bound);
-  upsertParticipant(home, task, participant);
-  closeTask(home, task);
-  const done = readFileSync(taskFile(home, task), 'utf8');
-  const closed =
-    refuses(() => bindManagedNativeStart(input), /not active/) &&
-    refuses(() => bindManagedNativeStart({ ...input, deferTaskBinding: true }), /not active/);
-  check(
-    `${harness} refuses a closed task before native or journal writes`,
-    closed && readFileSync(file, 'utf8') === bound && readFileSync(taskFile(home, task), 'utf8') === done,
-  );
 }
 
 const hintedTask = 'hinted-claude-t20261101-000001',
   hintedAddress = 'worker:hinted',
   hintedRef = 'hinted-claude';
-const hintedFile = path.join(scratch, 'hinted-claude.json');
-createTask(home, { id: hintedTask, title: 'actual native identity exceeds argv hint' });
-upsertParticipant(
-  home,
-  hintedTask,
-  participantRecord(hintedAddress, { harness: 'claude', sessionRef: hintedRef, sessionRecord: hintedFile }),
-);
-const hint = { home, task: hintedTask, address: hintedAddress, ref: hintedRef, launchId: 'hinted-launch' };
-writePrivate(hintedFile, { ...hint, sessionId: null, expectedSessionId: 'requested-uuid-hint' });
-bindManagedNativeStart({ ...hint, harness: 'claude', record: hintedFile, nativeId: 'actual-owned-native' });
-check(
-  'Claude binds the actual owned hook identity when the requested UUID hint differs',
-  readPrivate(hintedFile).sessionId === 'actual-owned-native' &&
-    participantOf(readTask(home, hintedTask), hintedAddress).metadata.sessionId === 'actual-owned-native',
-);
-const future = 'future-t20261101-000001',
-  file = path.join(scratch, 'future.json');
-const scope = { home, task: future, address: 'orchestrator', ref: 'future-owner', launchId: 'future-generation' };
-writePrivate(file, { ...scope, sessionId: null, expectedSessionId: 'future-native' });
-const deferred = { ...scope, harness: 'claude', record: file, nativeId: 'future-native' };
-const missingOwner = refuses(() => bindManagedNativeStart(deferred), /published participant/);
-const bound = bindManagedNativeStart({ ...deferred, deferTaskBinding: true });
-check(
-  'deferred native publication creates no fabricated owner or task',
-  missingOwner && !bound.published && !taskExists(home, future) && readPrivate(file).sessionId === 'future-native',
-);
+await test(`Claude publishes actual identity over a requested hint`, async () => {
+  const hintedFile = path.join(scratch, 'hinted-claude.json');
+  createTask(home, { id: hintedTask, title: 'actual native identity exceeds argv hint' });
+  upsertParticipant(
+    home,
+    hintedTask,
+    participantRecord(hintedAddress, { harness: 'claude', sessionRef: hintedRef, sessionRecord: hintedFile }),
+  );
+  const hint = { home, task: hintedTask, address: hintedAddress, ref: hintedRef, launchId: 'hinted-launch' };
+  writePrivate(hintedFile, { ...hint, sessionId: null, expectedSessionId: 'requested-uuid-hint' });
+  bindManagedNativeStart({ ...hint, harness: 'claude', record: hintedFile, nativeId: 'actual-owned-native' });
+  assert.ok(
+    readPrivate(hintedFile).sessionId === 'actual-owned-native' &&
+      participantOf(readTask(home, hintedTask), hintedAddress).metadata.sessionId === 'actual-owned-native',
+    'Claude binds the actual owned hook identity when the requested UUID hint differs',
+  );
+});
+await test(`Deferred native publication never fabricates a task`, async () => {
+  const future = 'future-t20261101-000001',
+    file = path.join(scratch, 'future.json');
+  const scope = { home, task: future, address: 'orchestrator', ref: 'future-owner', launchId: 'future-generation' };
+  writePrivate(file, { ...scope, sessionId: null, expectedSessionId: 'future-native' });
+  const deferred = { ...scope, harness: 'claude', record: file, nativeId: 'future-native' };
+  assert.throws(() => bindManagedNativeStart(deferred), /published participant/);
+  const bound = bindManagedNativeStart({ ...deferred, deferTaskBinding: true });
+  assert.ok(
+    !bound.published && !taskExists(home, future) && readPrivate(file).sessionId === 'future-native',
+    'deferred native publication creates no fabricated owner or task',
+  );
+});
 
 // Simulated process observations exercise both native-start callers; no native process is launched.
 const observations = path.join(scratch, 'native-start-observations.mjs');
@@ -231,15 +226,17 @@ writeFileSync(authorization, source);
 const { fixture } = await import(observationUrl);
 const { authorizeManagedNativeStart } = await import(pathToFileURL(authorization).href);
 for (const harness of ['codex', 'opencode']) {
-  fixture.context = { harness };
-  fixture.bindings = [];
-  const result = await authorizeManagedNativeStart(
-    {},
-    { hook_event_name: 'SessionStart', session_id: 'invented' },
-    { PROMPTOBUS_CLIENT_FILE: 'fixture' },
-    scratch,
-  );
-  check(`${harness} API driver ignores hook identity`, !result && !fixture.bindings.length);
+  await test(`${harness} API identity ignores hook input`, async () => {
+    fixture.context = { harness };
+    fixture.bindings = [];
+    const result = await authorizeManagedNativeStart(
+      {},
+      { hook_event_name: 'SessionStart', session_id: 'invented' },
+      { PROMPTOBUS_CLIENT_FILE: 'fixture' },
+      scratch,
+    );
+    assert.ok(!result && !fixture.bindings.length, `${harness} API driver ignores hook identity`);
+  });
 }
 const registryFile = path.join(scratch, 'registry.json');
 const otherStore = path.join(scratch, 'other-store');
@@ -292,261 +289,166 @@ for (const harness of ['claude', 'cursor']) {
   const authorize = () => authorizeManagedNativeStart({}, event, { PROMPTOBUS_CLIENT_FILE: record }, scratch);
   const proof = () => fixture.bindings.find((input) => input.nativeProof || input.nativeProcessEvidence);
   reset();
-  const driver = REGISTRY.drivers[harness];
-  for (const missing of ['bindManagedStart', 'proveManagedHookStart']) {
-    REGISTRY.drivers[harness] = { ...driver, [missing]: undefined };
-    try {
-      const error = await authorize().then(
-        () => null,
-        (reason) => reason.message,
-      );
-      check(
-        `${harness} refuses a start without ${missing} before binding`,
-        /requires native evidence and binding operations/.test(error) && !fixture.bindings.length,
-        error,
-      );
-    } finally {
-      REGISTRY.drivers[harness] = driver;
-    }
-  }
-  let positiveError;
-  try {
-    await authorize();
-  } catch (error) {
-    positiveError = error;
-  }
-  check(
-    `${harness} native start uses the shared protected-shell decision before exact native image proof`,
-    !positiveError &&
-      (harness === 'claude' ? proof()?.nativeProof.binding.process : proof()?.nativeProcessEvidence.process) ===
-        fixture.native,
-    positiveError?.message,
-  );
-  for (const [name, change] of [
-    [
-      'unapproved or unknown shell',
-      () => {
-        fixture.shellAllowed = false;
-      },
-    ],
-    [
-      'different direct parent',
-      () => {
-        fixture.parent += 1;
-      },
-    ],
-    [
-      'different native image',
-      () => {
-        fixture.nativeImage = '/actor/native';
-      },
-    ],
-    [
-      'changed record generation',
-      () => {
-        fixture.onExecutable = () => writePrivate(record, { replaced: true });
-      },
-    ],
-  ]) {
-    reset();
-    change();
-    let error;
-    try {
-      await authorize();
-    } catch (caught) {
-      error = caught;
-    }
-    check(
-      `${harness} native start retains exact ancestry, image and generation refusal: ${name}`,
-      Boolean(error) && !proof(),
-      error?.message,
-    );
-  }
-  reset();
-  Object.assign(fixture, { shellAllowed: false, cursorZsh: true });
-  let zshFailure;
-  try {
-    await authorize();
-  } catch (error) {
-    zshFailure = error;
-  }
-  check(
-    `${harness} applies its own native hook shell policy for Darwin zsh`,
-    harness === 'cursor' ? !zshFailure && !!proof() : !!zshFailure && !proof(),
-  );
-  if (harness === 'cursor') {
-    reset();
-    writePrivate(record, { nativeCommand, nativePersistNonce: nonce, turns: 0 });
-    const lockedReads = [],
-      wake = () => writePrivate(record, { ...readPrivate(record), turns: 1, last: { session: event.conversation_id } });
-    fixture.afterVersion = (file) => {
-      if (file !== record) return;
-      const locked = existsSync(path.join(home, 'tasks', hintedTask, '.lock'));
-      lockedReads.push(locked);
-      if (lockedReads.length === 1) {
-        if (locked)
-          fixture.onExecutable = () => {
-            fixture.onExecutable = null;
-            wake();
-          };
-        else wake();
+  await test(`${harness} requires both driver operations, protected ancestry and an unchanged image and generation`, async () => {
+    const driver = REGISTRY.drivers[harness];
+    for (const missing of ['bindManagedStart', 'proveManagedHookStart']) {
+      REGISTRY.drivers[harness] = { ...driver, [missing]: undefined };
+      try {
+        await assert.rejects(authorize, /requires native evidence and binding operations/, missing);
+        assert.equal(fixture.bindings.length, 0);
+      } finally {
+        REGISTRY.drivers[harness] = driver;
       }
-    };
-    let tornError;
-    try {
-      await authorize();
-    } catch (error) {
-      tornError = error;
     }
-    check(
-      'Cursor hook snapshots both initial and retry revisions with their record under the wake lock',
-      !tornError && !!proof() && JSON.stringify(lockedReads) === '[true,true]',
-      tornError?.message,
+    await authorize();
+    assert.equal(
+      harness === 'claude' ? proof()?.nativeProof.binding.process : proof()?.nativeProcessEvidence.process,
+      fixture.native,
     );
-    for (const change of ['wake', 'foreign wake', 'generation', 'same bytes', 'second wake']) {
+
+    for (const [name, patch] of [
+      ['unapproved or unknown shell', { shellAllowed: false }],
+      ['different direct parent', { parent: fixture.parent + 1 }],
+      ['different native image', { nativeImage: '/actor/native' }],
+      ['changed record generation', { onExecutable: () => writePrivate(record, { replaced: true }) }],
+    ]) {
+      reset();
+      Object.assign(fixture, patch);
+      await assert.rejects(authorize, undefined, name);
+      assert.ok(!proof(), name);
+    }
+    reset();
+    Object.assign(fixture, { shellAllowed: false, cursorZsh: true });
+    if (harness === 'cursor') {
+      await authorize();
+      assert.ok(proof());
+    } else {
+      await assert.rejects(authorize);
+      assert.ok(!proof());
+    }
+  });
+  if (harness === 'cursor') {
+    await test(`Cursor retries only a single matching wake under lock`, async () => {
       reset();
       writePrivate(record, { nativeCommand, nativePersistNonce: nonce, turns: 0 });
-      let observations = 0;
-      fixture.onExecutable = () => {
-        observations += 1;
-        if (observations > 1 && change !== 'second wake') return;
-        const before = readPrivate(record);
-        writePrivate(
-          record,
-          change === 'same bytes'
-            ? before
-            : {
-                ...before,
-                turns: observations,
-                last: { session: change === 'foreign wake' ? 'another-native' : event.conversation_id },
-                ...(change === 'generation' ? { nativePersistNonce: 'replacement' } : {}),
-              },
-        );
+      const lockedReads = [],
+        wake = () =>
+          writePrivate(record, { ...readPrivate(record), turns: 1, last: { session: event.conversation_id } });
+      fixture.afterVersion = (file) => {
+        if (file !== record) return;
+        const locked = existsSync(path.join(home, 'tasks', hintedTask, '.lock'));
+        lockedReads.push(locked);
+        if (lockedReads.length === 1) {
+          if (locked)
+            fixture.onExecutable = () => {
+              fixture.onExecutable = null;
+              wake();
+            };
+          else wake();
+        }
       };
-      let failure;
-      try {
-        await authorize();
-      } catch (error) {
-        failure = error;
+      await authorize();
+      assert.ok(proof());
+      assert.deepEqual(lockedReads, [true, true], 'Initial and retry snapshots must both hold the wake lock');
+      for (const change of ['wake', 'foreign wake', 'generation', 'same bytes', 'second wake']) {
+        reset();
+        writePrivate(record, { nativeCommand, nativePersistNonce: nonce, turns: 0 });
+        let observations = 0;
+        fixture.onExecutable = () => {
+          observations += 1;
+          if (observations > 1 && change !== 'second wake') return;
+          const before = readPrivate(record);
+          writePrivate(
+            record,
+            change === 'same bytes'
+              ? before
+              : {
+                  ...before,
+                  turns: observations,
+                  last: { session: change === 'foreign wake' ? 'another-native' : event.conversation_id },
+                  ...(change === 'generation' ? { nativePersistNonce: 'replacement' } : {}),
+                },
+          );
+        };
+        if (change === 'wake') {
+          await authorize();
+          assert.equal(observations, 2);
+          assert.equal(proof()?.nativeProcessEvidence.version.version, recordVersion(record).version);
+        } else {
+          await assert.rejects(authorize, undefined, change);
+          assert.ok(!proof(), change);
+        }
       }
-      check(
-        `Cursor hook physical observation across an early Stop: ${change}`,
-        change === 'wake'
-          ? !failure &&
-              observations === 2 &&
-              proof()?.nativeProcessEvidence.version.version === recordVersion(record).version
-          : !!failure && !proof(),
-        failure?.message,
-      );
-    }
+    });
   }
   if (harness === 'claude') {
-    reset();
     const missingTranscript = path.join(scratch, 'delayed', `${event.session_id}.jsonl`);
-    const current = readPrivate(record);
-    Object.assign(fixture.context, {
+    const staged = {
       home: scratch,
       task: 'future-native-t20261117-000000',
       ref: 'owned-launch',
       launchId: 'same-launch',
-    });
-    const candidate = {
-      kind: 'native-session-start',
-      source: 'startup',
-      nativeStore: scratch,
-      nativeId: event.session_id,
-      process: fixture.native,
-      transcript: missingTranscript,
-      executable,
-      ref: 'owned-launch',
-      launchId: 'same-launch',
     };
-    fixture.onExecutable = () => writePrivate(record, { ...current, nativeStartupCandidate: candidate });
-    let duplicate, error;
-    try {
-      duplicate = await authorizeManagedNativeStart(
+    const checkStartup = (verifyClaudeRegistry) =>
+      authorizeManagedNativeStart(
         {},
         { ...event, transcript_path: missingTranscript },
         { PROMPTOBUS_CLIENT_FILE: record },
         scratch,
+        { verifyClaudeRegistry },
       );
-    } catch (caught) {
-      error = caught;
-    }
-    check(
-      'a concurrent Claude startup with the exact already staged candidate defers admission',
-      !error &&
-        duplicate === false &&
-        !proof() &&
-        readPrivate(record).nativeStartupCandidate.launchId === candidate.launchId,
-      error?.message,
-    );
-    const row = { sessionId: event.session_id, name: candidate.ref, cwd: scratch, state: 'working' };
+    const prepareStartup = () => {
+      reset();
+      Object.assign(fixture.context, staged);
+    };
+    await test('Claude defers a concurrent startup for the same staged candidate', async () => {
+      prepareStartup();
+      const current = readPrivate(record);
+      const candidate = {
+        kind: 'native-session-start',
+        source: 'startup',
+        nativeStore: scratch,
+        nativeId: event.session_id,
+        process: fixture.native,
+        transcript: missingTranscript,
+        executable,
+        ref: 'owned-launch',
+        launchId: 'same-launch',
+      };
+      fixture.onExecutable = () => writePrivate(record, { ...current, nativeStartupCandidate: candidate });
+      assert.equal(await checkStartup(false), false);
+      assert.ok(!proof());
+      assert.equal(readPrivate(record).nativeStartupCandidate.launchId, candidate.launchId);
+    });
+    const row = { sessionId: event.session_id, name: staged.ref, cwd: scratch, state: 'working' };
     for (const [name, sessions, accepted] of [
       ['exact owned session', [row], true],
       ['wrong name', [{ ...row, name: 'another launch' }], false],
       ['wrong full ID', [{ ...row, sessionId: 'another-session' }], false],
       ['wrong working directory', [{ ...row, cwd: path.dirname(scratch) }], false],
       ['duplicate rows', [row, row], false],
+      ['matching row in another store', [], false],
     ]) {
-      reset();
-      Object.assign(fixture.context, {
-        home: scratch,
-        task: 'future-native-t20261117-000000',
-        ref: candidate.ref,
-        launchId: candidate.launchId,
+      await test(`Claude pre-transcript registry: ${name}`, async (t) => {
+        prepareStartup();
+        writeFileSync(registryFile, JSON.stringify(sessions));
+        if (!sessions.length) {
+          writeFileSync(path.join(otherStore, 'registry.json'), JSON.stringify([row]));
+          const previous = process.env.CLAUDE_CONFIG_DIR;
+          t.after(() => {
+            if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+            else process.env.CLAUDE_CONFIG_DIR = previous;
+          });
+          process.env.CLAUDE_CONFIG_DIR = otherStore;
+        }
+        if (accepted) {
+          await checkStartup(true);
+          assert.equal(proof()?.nativeProof.evidence.registry?.sessionId, event.session_id);
+        } else {
+          await assert.rejects(() => checkStartup(true), /native registry/);
+          assert.ok(!proof());
+        }
       });
-      writeFileSync(registryFile, JSON.stringify(sessions));
-      let refusal;
-      try {
-        await authorizeManagedNativeStart(
-          {},
-          { ...event, transcript_path: missingTranscript },
-          { PROMPTOBUS_CLIENT_FILE: record },
-          scratch,
-          { verifyClaudeRegistry: true },
-        );
-      } catch (caught) {
-        refusal = caught;
-      }
-      check(
-        `Claude before the transcript recognizes only the exact native registry row: ${name}`,
-        accepted
-          ? !refusal && proof()?.nativeProof.evidence.registry?.sessionId === event.session_id
-          : /native registry/.test(refusal?.message ?? '') && !proof(),
-        refusal?.message,
-      );
     }
-    reset();
-    Object.assign(fixture.context, {
-      home: scratch,
-      task: 'future-native-t20261117-000000',
-      ref: candidate.ref,
-      launchId: candidate.launchId,
-    });
-    writeFileSync(registryFile, '[]');
-    writeFileSync(path.join(otherStore, 'registry.json'), JSON.stringify([row]));
-    const previousStore = process.env.CLAUDE_CONFIG_DIR;
-    process.env.CLAUDE_CONFIG_DIR = otherStore;
-    let refusal;
-    try {
-      await authorizeManagedNativeStart(
-        {},
-        { ...event, transcript_path: missingTranscript },
-        { PROMPTOBUS_CLIENT_FILE: record },
-        scratch,
-        { verifyClaudeRegistry: true },
-      );
-    } catch (caught) {
-      refusal = caught;
-    } finally {
-      if (previousStore === undefined) delete process.env.CLAUDE_CONFIG_DIR;
-      else process.env.CLAUDE_CONFIG_DIR = previousStore;
-    }
-    check(
-      'Claude before the transcript refuses an exact row that exists only in another store',
-      /native registry/.test(refusal?.message ?? '') && !proof(),
-      refusal?.message,
-    );
   }
 }

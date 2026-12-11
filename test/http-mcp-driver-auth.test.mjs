@@ -1,6 +1,7 @@
 import './home.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+
 import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import { makeSandbox } from './sandbox.mjs';
@@ -48,17 +49,19 @@ const context = {
   },
 };
 
+const expectedCatalog = {
+  url: auth.url,
+  http_headers: auth.headers,
+  bearer_token_env_var: 'PROMPTOBUS_CLIENT_TOKEN',
+  env_http_headers: { 'X-Client': 'PROMPTOBUS_CLIENT_ID' },
+  disabled_tools: ['write_entry'],
+};
 test('Codex preserves literal HTTP auth references, headers, namespaces and denied tools', () => {
   const before = JSON.stringify(servers);
   const converted = codexMcpServers(servers, prefix);
   const entry = converted.servers[codexMcpName('catalog', prefix)];
-  assert.deepEqual(entry, {
-    url: auth.url,
-    http_headers: auth.headers,
-    bearer_token_env_var: 'PROMPTOBUS_CLIENT_TOKEN',
-    env_http_headers: { 'X-Client': 'PROMPTOBUS_CLIENT_ID' },
-    disabled_tools: ['write_entry'],
-  });
+  assert.deepEqual(entry, expectedCatalog);
+
   assert.notStrictEqual(converted.servers, servers);
   assert.notStrictEqual(entry.http_headers, auth.headers);
   assert.notStrictEqual(entry.env_http_headers, auth.env_http_headers);
@@ -87,13 +90,8 @@ test('Codex prepare feeds authenticated HTTP entries into private-home TOML', ()
   const converted = codexMcpServers(plan.mcpConfig.mcpServers, prefix);
   const text = codexHomeConfig({ servers: converted.servers });
   const tables = parseHomeToml(text).mcp_servers;
-  assert.deepEqual(tables[codexMcpName('catalog', prefix)], {
-    url: auth.url,
-    http_headers: auth.headers,
-    bearer_token_env_var: 'PROMPTOBUS_CLIENT_TOKEN',
-    env_http_headers: { 'X-Client': 'PROMPTOBUS_CLIENT_ID' },
-    disabled_tools: ['write_entry'],
-  });
+  assert.deepEqual(tables[codexMcpName('catalog', prefix)], expectedCatalog);
+
   assert.deepEqual(tables[codexMcpName('promptobus', prefix)], plan.mcpConfig.mcpServers.promptobus);
   assert.equal(JSON.stringify(servers), before);
 });
@@ -123,21 +121,37 @@ test('OpenCode prepare writes oauth:false and literal HTTP headers without chang
   assert.equal(JSON.stringify(input), before);
 });
 
-test('Claude prepare retains HTTP headersHelper and headers in its written config', () => {
-  const remote = Object.freeze({
-    type: 'http',
-    url: auth.url,
-    headersHelper: '/owned/get-headers',
-    headers: Object.freeze({ 'X-Client': '${PROMPTOBUS_CLIENT_ID}' }),
+for (const [driver, permissionMode, remote] of [
+  [
+    claudeDriver,
+    'auto',
+    {
+      type: 'http',
+      url: auth.url,
+      headersHelper: '/owned/get-headers',
+      headers: { 'X-Client': '${PROMPTOBUS_CLIENT_ID}' },
+    },
+  ],
+  [cursorDriver, 'force', { url: auth.url, headers: { Authorization: 'Bearer ${env:PROMPTOBUS_CLIENT_TOKEN}' } }],
+]) {
+  test(`${driver.id} writes literal HTTP authentication without mutating its input`, () => {
+    Object.freeze(remote.headers);
+    const input = Object.freeze({ promptobus: Object.freeze(remote) });
+    const plan = driver.prepare({
+      ...context,
+      ...(driver === claudeDriver ? { model: 'opus' } : {}),
+      permissionMode,
+      mcp: { servers: input },
+    });
+    const configPath = driver === claudeDriver ? context.mcpConfigPath : path.join(root, '.cursor', 'mcp.json');
+    const written = JSON.parse(plan.files.find((file) => file.path === configPath).text).mcpServers.promptobus;
+    assert.deepEqual(written.headers, remote.headers);
+    if (driver === claudeDriver) assert.equal(written.headersHelper, remote.headersHelper);
+    else assert.equal(written.url, remote.url);
+    assert.notStrictEqual(plan.mcpConfig.mcpServers, input);
+    assert.equal(input.promptobus, remote);
   });
-  const input = Object.freeze({ promptobus: remote });
-  const plan = claudeDriver.prepare({ ...context, model: 'opus', permissionMode: 'auto', mcp: { servers: input } });
-  const written = JSON.parse(plan.files.find((file) => file.path === context.mcpConfigPath).text);
-  assert.equal(written.mcpServers.promptobus.headersHelper, remote.headersHelper);
-  assert.deepEqual(written.mcpServers.promptobus.headers, remote.headers);
-  assert.notStrictEqual(plan.mcpConfig.mcpServers, input);
-  assert.equal(input.promptobus, remote);
-});
+}
 
 test('managedServiceServers and nativeBinding contract support registered drivers with threadId or sessionId', () => {
   const credential = {
@@ -160,16 +174,16 @@ test('managedServiceServers and nativeBinding contract support registered driver
   REGISTRY.drivers['fake-auth'] = customDriver;
   try {
     const customServers = managedServiceServers('fake-auth', credential, 'CUSTOM_TOKEN');
-    assert.deepEqual(customServers.promptobus, {
-      type: 'http',
-      url: credential.busUrl,
-      headers: { 'X-Custom-Auth': 'Bearer ${CUSTOM_TOKEN}' },
-    });
-    assert.deepEqual(customServers.reviewer_files, {
-      type: 'http',
-      url: credential.filesUrl,
-      headers: { 'X-Custom-Auth': 'Bearer ${CUSTOM_TOKEN}' },
-    });
+    for (const [name, url] of [
+      ['promptobus', credential.busUrl],
+      ['reviewer_files', credential.filesUrl],
+    ]) {
+      assert.deepEqual(customServers[name], {
+        type: 'http',
+        url,
+        headers: { 'X-Custom-Auth': 'Bearer ${CUSTOM_TOKEN}' },
+      });
+    }
     assert.equal(nativeBindingField(customDriver), 'threadId');
     const bound = nativeBindingOf({ kind: 'fake-auth', state: 'bound', threadId: 'fake-thr-1' });
     assert.equal(nativeBindingId(bound), 'fake-thr-1');
@@ -200,20 +214,6 @@ test('managedServiceServers and nativeBinding contract support registered driver
   }
 });
 
-test('Cursor prepare retains HTTP Authorization references in its written config', () => {
-  const remote = Object.freeze({
-    url: auth.url,
-    headers: Object.freeze({ Authorization: 'Bearer ${env:PROMPTOBUS_CLIENT_TOKEN}' }),
-  });
-  const input = Object.freeze({ promptobus: remote });
-  const plan = cursorDriver.prepare({ ...context, permissionMode: 'force', mcp: { servers: input } });
-  const written = JSON.parse(plan.files.find((file) => file.path === path.join(root, '.cursor', 'mcp.json')).text);
-  assert.deepEqual(written.mcpServers.promptobus.headers, remote.headers);
-  assert.equal(written.mcpServers.promptobus.url, remote.url);
-  assert.notStrictEqual(plan.mcpConfig.mcpServers, input);
-  assert.equal(input.promptobus, remote);
-});
-
 for (const [kind, field, recordField] of [
   ['claude', 'sessionId', 'sessionId'],
   ['cursor', 'sessionId', 'chatId'],
@@ -229,7 +229,14 @@ for (const [kind, field, recordField] of [
     const mismatched = { kind, state: 'bound', [wrong]: 'other' };
     assert.throws(() => nativeBindingOf(mismatched), /Invalid native binding/);
     assert.equal(nativeBindingId(mismatched), null);
-    assert.equal(nativeBindingId({ ...bound, [wrong]: 'other' }), null);
+    for (const invalid of [
+      { ...bound, [wrong]: 'other' },
+      { ...bound, state: 'pending' },
+      { ...bound, [field]: [bound[field]] },
+    ]) {
+      assert.throws(() => nativeBindingOf(invalid), /Invalid native binding/);
+      assert.equal(nativeBindingId(invalid), null);
+    }
     assert.equal(nativeBindingId({ ...bound, kind: 'missing' }), null);
   });
 }

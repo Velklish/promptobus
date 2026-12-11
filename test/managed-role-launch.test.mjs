@@ -1,4 +1,6 @@
-import { check } from './check.mjs';
+import './home.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import {
   chmodSync,
   existsSync,
@@ -23,9 +25,17 @@ import { lead } from '../lib/lead.js';
 import { review } from '../lib/review.js';
 import { report } from '../lib/report.js';
 import { spawn } from '../lib/spawn.js';
-import { bus, participantOf, participantRecord, readTask, sendMessage, writeJsonAtomic } from '../lib/store.js';
+import {
+  bus,
+  glanceInbox,
+  participantOf,
+  participantRecord,
+  readTask,
+  sendMessage,
+  writeJsonAtomic,
+} from '../lib/store.js';
 import { readPrivate, servicePaths } from '../lib/service-state.js';
-import { registerServiceClient } from '../lib/service-client.js';
+import { registerServiceClient, revokeServiceClient } from '../lib/service-client.js';
 import { abortTaskWarden, stopWorkspaceService, workspaceServiceStatus } from '../lib/service-client.js';
 import { installHarness, planParticipant, readTrace } from './harness-codex.mjs';
 import { installHarness as installCursorHarness, planParticipant as planCursorParticipant } from './harness-cursor.mjs';
@@ -88,158 +98,175 @@ codexDriver.spawn = async (launch, runtime) => {
   launch.service.beforeStart = async (file) => {
     const record = readPrivate(file),
       participant = participantOf(readTask(home, runtime.task), runtime.address);
-    check(
-      `${observedRole} publishes its exact pending native record and generation before strict service bind`,
+    assert.ok(
       record.threadId === null &&
         record.launchId === launch.service.launchId &&
         record.ref === runtime.ref &&
         participant?.metadata.sessionRecord === file &&
         participant.metadata.nativeLaunchId === record.launchId &&
         !participant.metadata.sessionId,
-      JSON.stringify({
-        ref: record.ref,
-        launchId: record.launchId,
-        threadId: record.threadId,
-        record: file,
-        publishedRecord: participant?.metadata.sessionRecord,
-        publishedGeneration: participant?.metadata.nativeLaunchId,
-      }),
+      `${observedRole} publishes its exact pending native record and generation before strict service bind` +
+        ': ' +
+        JSON.stringify({
+          ref: record.ref,
+          launchId: record.launchId,
+          threadId: record.threadId,
+          record: file,
+          publishedRecord: participant?.metadata.sessionRecord,
+          publishedGeneration: participant?.metadata.nativeLaunchId,
+        }),
     );
     return beforeStart(file);
   };
   if (observedRole === 'reviewer') {
     const canonical = launch.serviceFiles.canonicalFiles;
-    check(
-      'cold Codex review materializes future copied roots and canonical files before provider start',
+    assert.ok(
       launch.serviceFiles.roots.every((file) => existsSync(file)) &&
         canonical.every((file) => realpathSync(file) === file) &&
         canonical.some(
           (file) =>
             file.endsWith(path.join('selected-procedure', 'SKILL.md')) && readFileSync(file, 'utf8') === skillText,
         ),
+      'cold Codex review materializes future copied roots and canonical files before provider start',
     );
-    check(
-      'the same final Codex review plan carries owned HTTP descriptors before provider start',
+    assert.ok(
       typeof launch.mcpConfig.mcpServers.promptobus.url === 'string' &&
         typeof launch.mcpConfig.mcpServers.reviewer_files.url === 'string' &&
         launch.mcpConfig.mcpServers.promptobus.command === undefined,
+      'the same final Codex review plan carries owned HTTP descriptors before provider start',
     );
   }
   return originalSpawn(launch, runtime);
 };
 
-async function readGrantedFile(plan, nativeId, copied) {
-  const server = plan.launch.mcpConfig.mcpServers.reviewer_files;
-  const token = plan.env[server.bearer_token_env_var];
-  let session = null,
+async function withMcpSession(url, token, name, exercise) {
+  const protocolVersion = '2025-06-18';
+  let session,
     sequence = 0;
-  const rpc = async (method, params, notification = false) => {
-    const response = await fetch(server.url, {
+  const headers = { authorization: `Bearer ${token}` };
+  const rpc = async (method, params, notify = false) => {
+    const response = await fetch(url, {
       method: 'POST',
       signal: AbortSignal.timeout(5000),
-      headers: {
-        authorization: `Bearer ${token}`,
-        accept: 'application/json, text/event-stream',
-        'content-type': 'application/json',
-        ...(session ? { 'mcp-session-id': session, 'mcp-protocol-version': '2025-06-18' } : {}),
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        ...(notification ? {} : { id: ++sequence }),
-        method,
-        params: method === 'tools/call' ? { ...params, _meta: { threadId: nativeId } } : params,
-      }),
+      headers: { ...headers, accept: 'application/json, text/event-stream', 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', ...(notify ? {} : { id: ++sequence }), method, params }),
     });
     session = response.headers.get('mcp-session-id') ?? session;
-    return { status: response.status, body: response.status === 202 ? null : await response.json() };
+    if (session) Object.assign(headers, { 'mcp-session-id': session, 'mcp-protocol-version': protocolVersion });
+    return { status: response.status, text: await response.text() };
   };
   try {
-    const initialized = await rpc('initialize', {
-      protocolVersion: '2025-06-18',
-      capabilities: {},
-      clientInfo: { name: 'managed-role-fixture', version: '1' },
-    });
-    await rpc('notifications/initialized', {}, true);
-    const allowed = await rpc('tools/call', { name: 'read_file', arguments: { path: copied } });
-    check(
-      'the actual Codex reviewer reads its materialized canonical skill through owned HTTP files',
-      initialized.status === 200 &&
-        allowed.status === 200 &&
-        !allowed.body?.result?.isError &&
-        JSON.stringify(allowed.body).includes('MANAGED_REVIEW_SKILL'),
-      JSON.stringify(allowed),
-    );
-    const denied = await rpc('tools/call', { name: 'read_file', arguments: { path: outside } });
-    check(
-      'the same realized reviewer grant still refuses a path outside its exact roots',
-      denied.status === 200 && denied.body?.result?.isError === true && JSON.stringify(denied.body).includes('outside'),
-      JSON.stringify(denied),
-    );
+    const init = await rpc('initialize', { protocolVersion, capabilities: {}, clientInfo: { name, version: '1' } });
+    assert.equal(init.status, 200, init.text);
+    assert.ok(session, 'MCP initialization did not issue a session');
+    const notification = await rpc('notifications/initialized', {}, true);
+    assert.equal(notification.status, 202, notification.text);
+    return await exercise((params) => rpc('tools/call', params));
   } finally {
     if (session) {
-      const response = await fetch(server.url, {
-        method: 'DELETE',
-        signal: AbortSignal.timeout(5000),
-        headers: {
-          authorization: `Bearer ${token}`,
-          'mcp-session-id': session,
-          'mcp-protocol-version': '2025-06-18',
-        },
-      });
-      if (!response.ok && response.status !== 404 && response.status !== 401) {
-        // oxlint-disable-next-line no-unsafe-finally -- The fixture must refuse an unverified session close.
-        throw new Error(`Fixture files MCP close: ${response.status}`);
-      }
+      const close = await fetch(url, { method: 'DELETE', signal: AbortSignal.timeout(5000), headers });
+      assert.ok(close.ok || [401, 404].includes(close.status), `MCP close: ${close.status}`);
     }
   }
 }
+async function readGrantedFile(plan, nativeId, copied) {
+  const server = plan.launch.mcpConfig.mcpServers.reviewer_files;
+  return withMcpSession(server.url, plan.env[server.bearer_token_env_var], 'managed-role-fixture', async (call) => {
+    for (const [file, expected, denied] of [
+      [copied, /MANAGED_REVIEW_SKILL/, false],
+      [outside, /outside/, true],
+    ]) {
+      const { status, text } = await call({
+        name: 'read_file',
+        arguments: { path: file },
+        _meta: { threadId: nativeId },
+      });
+      assert.equal(status, 200, text);
+      const body = JSON.parse(text);
+      if (denied) assert.equal(body.result?.isError, true, text);
+      else assert.ok(!body.result?.isError, text);
+      assert.match(JSON.stringify(body), expected);
+    }
+  });
+}
 
+function taskTurn(task) {
+  return { turns: [{ do: [{ tool: 'promptobus_task', args: { task } }] }] };
+}
+async function assertCompleted(plan, task, address = plan.address) {
+  const native = await waitFor(
+    () => {
+      const session = readSession(plan.name, plan.env);
+      return session?.turns >= 1 && session.busy === false ? session : null;
+    },
+    { timeoutMs: 15000 },
+  );
+  const { metadata } = participantOf(readTask(home, task), address);
+  assert.equal(native?.lastTurn?.status, 'completed', address);
+  assert.equal(metadata.sessionId, native.threadId, address);
+  assert.equal(typeof metadata.nativeLaunchId, 'string', address);
+  return native;
+}
+function commitFixture(repo, message) {
+  for (const args of [
+    ['add', 'src.txt', 'AGENTS.md'],
+    ['commit', '-m', message],
+  ]) {
+    const result = spawnSync('git', ['-C', repo, '-c', 'user.name=test', '-c', 'user.email=test@test', ...args], {
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+  }
+}
+function selectContext(workspace, repo, skill) {
+  return ({ task }) => ({
+    rules: [
+      { path: path.join(workspace, 'AGENTS.md'), reason: 'Workspace rule' },
+      { path: path.join(repo, 'AGENTS.md'), reason: 'Repository rule' },
+    ],
+    skills: (task.context?.skills ?? []).map((entry) => ({ ...entry, root: skill })),
+    resources: [],
+  });
+}
+async function retireCodex(...runs) {
+  for (const live of runs) {
+    if (!live) continue;
+    if (readSession(live.name, live.env)) await codexDriver.stop(live.name);
+    if (live.launch?.service?.credentialFile && existsSync(live.launch.service.credentialFile))
+      await live.launch.service.revoke();
+  }
+}
 try {
   for (const role of ['reviewer', 'reporter']) {
-    observedRole = role;
-    const task = `${role}-cold-t20261101-000001`,
-      address = role === 'reviewer' ? 'reviewer:role-review' : 'reporter';
-    bus(home, { cli: host.version }).createTask({
-      id: task,
-      title: `cold managed ${role}`,
-      owner: participantRecord('orchestrator', { owner: 'fixture-root-owner' }),
-    });
-    planParticipant(harness.home, address, { turns: [{ do: [{ tool: 'promptobus_task', args: { task } }] }] });
-    try {
-      let plan, failure;
+    await test(`Cold Codex ${role} publishes one native generation before HTTP access and retires its owner`, async () => {
+      observedRole = role;
+      const task = `${role}-cold-t20261101-000001`,
+        address = role === 'reviewer' ? 'reviewer:role-review' : 'reporter';
+      bus(home, { cli: host.version }).createTask({
+        id: task,
+        title: `cold managed ${role}`,
+        owner: participantRecord('orchestrator', { owner: 'fixture-root-owner' }),
+      });
+      planParticipant(harness.home, address, taskTurn(task));
       try {
-        plan =
+        const plan =
           role === 'reviewer'
             ? await review(selectedHost, { target: repoAbs, task, harness: 'codex', ...selected })
             : await report(host, { task, harness: 'codex' });
-      } catch (error) {
-        failure = error;
-      }
-      check(`cold managed Codex ${role} launches through the public caller`, !!plan && !failure, failure?.stack);
-      if (plan) {
-        const native = await waitFor(
-          () => {
-            const record = readSession(plan.name, plan.env);
-            return record?.turns >= 1 && record.busy === false ? record : null;
-          },
-          { timeoutMs: 15000 },
-        );
+        const native = await assertCompleted(plan, task, address);
         const participant = participantOf(readTask(home, task), address),
           grant = readPrivate(plan.launch.service.credentialFile);
-        check(
-          `${role} keeps the actual native thread, record pointer and reserved generation in one owned launch`,
-          native?.lastTurn?.status === 'completed' &&
-            participant.metadata.sessionId === native.threadId &&
-            participant.metadata.sessionRecord === plan.launch.sessionRecord &&
+        assert.ok(
+          participant.metadata.sessionRecord === plan.launch.sessionRecord &&
             participant.metadata.nativeLaunchId === native.launchId &&
             native.launchId === plan.launch.service.launchId &&
             grant.nativeBinding.kind === 'codex' &&
             grant.nativeBinding.threadId === native.threadId &&
             grant.lifetime.kind === 'managed' &&
             grant.lifetime.record === plan.launch.sessionRecord,
+          `${role} keeps the actual native thread, record pointer and reserved generation in one owned launch`,
         );
-        check(
-          `${role} publishes actual owned API provenance without waiting for a first-turn rollout`,
+        assert.ok(
           native.nativeAdmission?.harness === 'codex' &&
             native.nativeAdmission.nativeId === native.threadId &&
             native.nativeAdmission.nativeStore === realpathSync(native.codexHome) &&
@@ -248,55 +275,54 @@ try {
             native.nativeAdmissionEvidence?.kind === 'codex-thread-api' &&
             native.nativeAdmissionEvidence.method === 'thread/start' &&
             native.nativeAdmission.nativeStore !== native.authOwnerHome,
+          `${role} publishes actual owned API provenance without waiting for a first-turn rollout`,
         );
         const trace = readTrace(harness.home, address);
-        check(
-          `${role} first task read crosses real HTTP with its actual native authority`,
+        assert.ok(
           trace.some(
             (entry) =>
               entry.kind === 'tool' && entry.tool === 'promptobus_task' && !entry.isError && entry.text.includes(task),
           ),
-          JSON.stringify(trace.filter((entry) => ['tool', 'action-failed'].includes(entry.kind))),
+          `${role} first task read crosses real HTTP with its actual native authority` +
+            ': ' +
+            JSON.stringify(trace.filter((entry) => ['tool', 'action-failed'].includes(entry.kind))),
         );
-        check(
-          `${role} provider home receives the refreshed final HTTP config without bearer bytes`,
-          native?.codexHome &&
-            readFileSync(path.join(native.codexHome, 'config.toml'), 'utf8').includes(
-              plan.launch.mcpConfig.mcpServers.promptobus.url,
-            ) &&
-            !readFileSync(path.join(native.codexHome, 'config.toml'), 'utf8').includes(
-              plan.env.PROMPTOBUS_CLIENT_TOKEN,
-            ),
-        );
-        if (role === 'reviewer' && native)
+        const config = readFileSync(path.join(native.codexHome, 'config.toml'), 'utf8');
+        assert.ok(config.includes(plan.launch.mcpConfig.mcpServers.promptobus.url), 'missing managed URL');
+        assert.ok(!config.includes(plan.env.PROMPTOBUS_CLIENT_TOKEN), 'provider config contains bearer bytes');
+        if (role === 'reviewer')
           await readGrantedFile(
             plan,
             native.threadId,
             path.join(native.cwd, '.codex', 'skills', 'selected-procedure', 'SKILL.md'),
           );
-      }
-    } finally {
-      for (const { launch, runtime } of launches.splice(0)) {
-        if (readSession(runtime.ref, runtime.env)) {
-          const stopped = await codexDriver.stop(runtime.ref);
-          check(
-            `${role} fixture confirms native cleanup before retiring its owned service`,
-            stopped.ok === true,
-            stopped.note,
-          );
+      } finally {
+        for (const { launch, runtime } of launches.splice(0)) {
+          if (readSession(runtime.ref, runtime.env)) {
+            const stopped = await codexDriver.stop(runtime.ref);
+            assert.equal(
+              stopped.ok,
+              true,
+              `${role} fixture confirms native cleanup before retiring its owned service` + ': ' + stopped.note,
+            );
+          }
+          if (existsSync(launch.service.credentialFile)) await launch.service.revoke();
         }
-        if (existsSync(launch.service.credentialFile)) await launch.service.revoke();
+        await abortTaskWarden(host, task, options);
+        const status = await workspaceServiceStatus(host, options);
+        if (status.running) {
+          const stopped = await stopWorkspaceService(host, options);
+          assert.equal(stopped.stopped, true, `${role} fixture confirms physical exit of its own HTTP owner`);
+        }
       }
-      await abortTaskWarden(host, task, options);
-      const status = await workspaceServiceStatus(host, options);
-      if (status.running) {
-        const stopped = await stopWorkspaceService(host, options);
-        check(`${role} fixture confirms physical exit of its own HTTP owner`, stopped.stopped === true);
-      }
-    }
+    });
   }
 
-  codexDriver.spawn = originalSpawn;
+  let codexSpawns = 0;
+  codexDriver.spawn = (...args) => {
+    codexSpawns++;
+    return originalSpawn(...args);
+  };
   const { repoAbs: roleRepoAbs } = buildWorkspace(path.join(scratch, 'extra'), {
     repo: 'extra-role-repo',
     root: ws,
@@ -306,7 +332,7 @@ try {
   writeFileSync(roleBrief, '# Role lift brief\nVerify standard role launch.\n');
 
   const fakeCounts = { prepare: 0, spawn: 0 };
-  const fakeLaunches = [];
+
   const fakeDriver = {
     id: 'fake-role',
     capabilities: {
@@ -361,9 +387,9 @@ try {
       fakeCounts.prepare += 1;
       return { argv: ['--fake'], mcpConfig: { mcpServers: {} }, settings: {}, files: [] };
     },
-    spawn: async (launch, runtime) => {
+    spawn: async (_launch, runtime) => {
       fakeCounts.spawn += 1;
-      fakeLaunches.push({ launch, runtime });
+
       runtime.persist('fake-sess', 'alive', 'fake-sess-full');
       return { output: 'ok', session: 'fake-sess', seen: {} };
     },
@@ -382,17 +408,19 @@ try {
       ['approver', 'approverLift'],
       ['reporter', 'reporterLift'],
     ]) {
-      fakeDriver.capabilities[flag] = true;
-      check(
-        `eligibleHarnessesForRole includes fake-role when ${flag} is enabled`,
-        eligibleHarnessesForRole(capHost, role).includes('fake-role'),
-      );
-      fakeDriver.capabilities[flag] = false;
-      check(
-        `eligibleHarnessesForRole excludes fake-role when ${flag} is disabled`,
-        !eligibleHarnessesForRole(capHost, role).includes('fake-role'),
-      );
-      fakeDriver.capabilities[flag] = true;
+      await test(`Eligibility for ${role} follows its ${flag} capability`, async () => {
+        fakeDriver.capabilities[flag] = true;
+        assert.ok(
+          eligibleHarnessesForRole(capHost, role).includes('fake-role'),
+          `eligibleHarnessesForRole includes fake-role when ${flag} is enabled`,
+        );
+        fakeDriver.capabilities[flag] = false;
+        assert.ok(
+          !eligibleHarnessesForRole(capHost, role).includes('fake-role'),
+          `eligibleHarnessesForRole excludes fake-role when ${flag} is disabled`,
+        );
+        fakeDriver.capabilities[flag] = true;
+      });
     }
 
     const fakeHost = Object.create(host);
@@ -427,161 +455,37 @@ try {
       body: 'Done: reviewed\nGate: not run\nOpen: none\nDecide: approve',
     });
 
-    const expectRefusedNoSideEffects = async (label, fn) => {
-      const beforeTasks = readdirSync(path.join(home, 'tasks')).sort();
-      const beforeRefused = readFileSync(path.join(home, 'tasks', refusedTask, 'task.json'), 'utf8');
-      const beforeReview = readFileSync(path.join(home, 'tasks', reviewTask, 'task.json'), 'utf8');
-      const beforePrepare = fakeCounts.prepare;
-      const beforeSpawn = fakeCounts.spawn;
-      let err = null;
-      try {
-        await fn();
-      } catch (e) {
-        err = e;
-      }
-      check(
-        label,
-        err !== null &&
-          fakeCounts.prepare === beforePrepare &&
-          fakeCounts.spawn === beforeSpawn &&
-          JSON.stringify(readdirSync(path.join(home, 'tasks')).sort()) === JSON.stringify(beforeTasks) &&
-          readFileSync(path.join(home, 'tasks', refusedTask, 'task.json'), 'utf8') === beforeRefused &&
-          readFileSync(path.join(home, 'tasks', reviewTask, 'task.json'), 'utf8') === beforeReview,
-        err?.message ?? 'expected refusal',
-      );
+    const snapshot = () => ({
+      counts: { ...fakeCounts },
+      tasks: readdirSync(path.join(home, 'tasks')).sort(),
+      journals: [refusedTask, reviewTask].map((id) => readFileSync(path.join(home, 'tasks', id, 'task.json'), 'utf8')),
+    });
+    const common = { task: refusedTask, harness: 'fake-role', tool: fakeTool };
+    const calls = {
+      worker: () => spawn(fakeHost, { ...common, repo: 'extra-role-repo', brief: roleBrief }),
+      teamlead: () => spawn(fakeHost, { ...common, teamlead: true, brief: roleBrief, slug: 'fake-tl' }),
+      reviewer: () => review(fakeHost, { ...common, target: fakeReviewRepo }),
+      approver: () => approverLift(fakeHost, { ...common, target: fakeReviewRepo, task: reviewTask }),
+      reporter: () => report(fakeHost, common),
     };
-
-    for (const [label, toggle, runCall] of [
-      [
-        'worker refuses with 0 writes/spawns when workerLift is false',
-        () => (fakeDriver.capabilities.workerLift = false),
-        () =>
-          spawn(fakeHost, {
-            repo: 'extra-role-repo',
-            brief: roleBrief,
-            task: refusedTask,
-            harness: 'fake-role',
-            tool: fakeTool,
-          }),
-      ],
-      [
-        'teamlead refuses with 0 writes/spawns when teamleadLift is false',
-        () => (fakeDriver.capabilities.teamleadLift = false),
-        () =>
-          spawn(fakeHost, {
-            teamlead: true,
-            task: refusedTask,
-            brief: roleBrief,
-            slug: 'fake-tl',
-            harness: 'fake-role',
-            tool: fakeTool,
-          }),
-      ],
-      [
-        'reviewer refuses with 0 writes/spawns when reviewerLift is false',
-        () => (fakeDriver.capabilities.reviewerLift = false),
-        () => review(fakeHost, { target: fakeReviewRepo, task: refusedTask, harness: 'fake-role', tool: fakeTool }),
-      ],
-      [
-        'approver refuses with 0 writes/spawns when approverLift is false',
-        () => (fakeDriver.capabilities.approverLift = false),
-        () =>
-          approverLift(fakeHost, {
-            target: fakeReviewRepo,
-            task: reviewTask,
-            harness: 'fake-role',
-            tool: fakeTool,
-          }),
-      ],
-      [
-        'reporter refuses with 0 writes/spawns when reporterLift is false',
-        () => (fakeDriver.capabilities.reporterLift = false),
-        () => report(fakeHost, { task: refusedTask, harness: 'fake-role', tool: fakeTool }),
-      ],
-      [
-        'reviewer refuses with 0 writes/spawns when denyTools (read-only) is false',
-        () => (fakeDriver.capabilities.denyTools = false),
-        () => review(fakeHost, { target: fakeReviewRepo, task: refusedTask, harness: 'fake-role', tool: fakeTool }),
-      ],
-      [
-        'reporter refuses with 0 writes/spawns when denyTools (read-only) is false',
-        () => (fakeDriver.capabilities.denyTools = false),
-        () => report(fakeHost, { task: refusedTask, harness: 'fake-role', tool: fakeTool }),
-      ],
-      [
-        'reviewer refuses with 0 writes/spawns when mcpDenyTools is false',
-        () => (fakeDriver.capabilities.mcpDenyTools = false),
-        () => review(fakeHost, { target: fakeReviewRepo, task: refusedTask, harness: 'fake-role', tool: fakeTool }),
-      ],
-      [
-        'reporter refuses with 0 writes/spawns when mcpDenyTools is false',
-        () => (fakeDriver.capabilities.mcpDenyTools = false),
-        () => report(fakeHost, { task: refusedTask, harness: 'fake-role', tool: fakeTool }),
-      ],
-      [
-        'approver refuses with 0 writes/spawns when mcpDenyTools is false',
-        () => (fakeDriver.capabilities.mcpDenyTools = false),
-        () =>
-          approverLift(fakeHost, {
-            target: fakeReviewRepo,
-            task: reviewTask,
-            harness: 'fake-role',
-            tool: fakeTool,
-          }),
-      ],
-      [
-        'worker refuses with 0 writes/spawns when managedHttp is false',
-        () => (fakeDriver.capabilities.managedHttp = false),
-        () =>
-          spawn(fakeHost, {
-            repo: 'extra-role-repo',
-            brief: roleBrief,
-            task: refusedTask,
-            harness: 'fake-role',
-            tool: fakeTool,
-          }),
-      ],
-      [
-        'teamlead refuses with 0 writes/spawns when managedHttp is false',
-        () => (fakeDriver.capabilities.managedHttp = false),
-        () =>
-          spawn(fakeHost, {
-            teamlead: true,
-            task: refusedTask,
-            brief: roleBrief,
-            slug: 'fake-tl',
-            harness: 'fake-role',
-            tool: fakeTool,
-          }),
-      ],
-      [
-        'reviewer refuses with 0 writes/spawns when managedHttp is false',
-        () => (fakeDriver.capabilities.managedHttp = false),
-        () => review(fakeHost, { target: fakeReviewRepo, task: refusedTask, harness: 'fake-role', tool: fakeTool }),
-      ],
-      [
-        'approver refuses with 0 writes/spawns when managedHttp is false',
-        () => (fakeDriver.capabilities.managedHttp = false),
-        () =>
-          approverLift(fakeHost, {
-            target: fakeReviewRepo,
-            task: reviewTask,
-            harness: 'fake-role',
-            tool: fakeTool,
-          }),
-      ],
-      [
-        'reporter refuses with 0 writes/spawns when managedHttp is false',
-        () => (fakeDriver.capabilities.managedHttp = false),
-        () => report(fakeHost, { task: refusedTask, harness: 'fake-role', tool: fakeTool }),
-      ],
-    ]) {
-      const saved = { ...fakeDriver.capabilities };
-      try {
-        toggle();
-        await expectRefusedNoSideEffects(label, runCall);
-      } finally {
-        Object.assign(fakeDriver.capabilities, saved);
+    for (const [role, capabilities] of Object.entries({
+      worker: ['workerLift', 'managedHttp'],
+      teamlead: ['teamleadLift', 'managedHttp'],
+      reviewer: ['reviewerLift', 'denyTools', 'mcpDenyTools', 'managedHttp'],
+      approver: ['approverLift', 'mcpDenyTools', 'managedHttp'],
+      reporter: ['reporterLift', 'denyTools', 'mcpDenyTools', 'managedHttp'],
+    })) {
+      for (const flag of capabilities) {
+        await test(`${role} without ${flag} refuses before prepare, spawn or journal writes`, async (t) => {
+          const saved = fakeDriver.capabilities[flag];
+          t.after(() => {
+            fakeDriver.capabilities[flag] = saved;
+          });
+          fakeDriver.capabilities[flag] = false;
+          const before = snapshot();
+          await assert.rejects(async () => calls[role]());
+          assert.deepEqual(snapshot(), before);
+        });
       }
     }
 
@@ -592,66 +496,38 @@ try {
         reserveCalls.push(role);
         return reserve && (role === 'worker' || role === 'reviewer');
       };
-      const wTask = `fake-w-${reserve ? 'res' : 'no'}-t20261101-000003`;
-      bus(home, { cli: host.version }).createTask({
-        id: wTask,
-        title: `fake worker reserve=${reserve}`,
-        owner: participantRecord('orchestrator', { owner: 'fixture-root-owner' }),
-      });
-      let wErr = null;
-      try {
-        await spawn(fakeHost, {
-          repo: 'extra-role-repo',
-          worker: `w-${reserve ? 'res' : 'no'}`,
-          brief: roleBrief,
-          task: wTask,
-          harness: 'fake-role',
-          tool: fakeTool,
+      const suffix = reserve ? 'res' : 'no';
+      for (const [role, task, address, launch] of [
+        [
+          'worker',
+          `fake-w-${suffix}-t20261101-000003`,
+          `worker:w-${suffix}`,
+          (task) =>
+            spawn(fakeHost, { ...common, task, repo: 'extra-role-repo', worker: `w-${suffix}`, brief: roleBrief }),
+        ],
+        [
+          'reviewer',
+          `fake-r-${suffix}-t20261101-000004`,
+          'reviewer:extra-role-repo',
+          (task) => review(fakeHost, { ...common, task, target: fakeReviewRepo }),
+        ],
+      ]) {
+        await test(`${role} marks only a reserved generation unlaunched (reservesLaunchId=${reserve})`, async () => {
+          reserveCalls.length = 0;
+          bus(home, { cli: host.version }).createTask({
+            id: task,
+            title: `fake ${role} reserve=${reserve}`,
+            owner: participantRecord('orchestrator', { owner: 'fixture-root-owner' }),
+          });
+          await assert.rejects(() => launch(task), { message: 'Invalid native binding' });
+          assert.ok(reserveCalls.includes(role));
+          const metadata = participantOf(readTask(home, task), address)?.metadata;
+          if (reserve) {
+            assert.equal(typeof metadata?.nativeLaunchId, 'string');
+            assert.equal(metadata.nativeUnlaunched, metadata.nativeLaunchId);
+          } else assert.equal(metadata?.nativeLaunchId, undefined);
         });
-      } catch (e) {
-        wErr = e;
       }
-      const wPart = participantOf(readTask(home, wTask), `worker:w-${reserve ? 'res' : 'no'}`);
-      check(
-        `spawn respects fake-role reservesLaunchId=${reserve}`,
-        wErr?.message === 'Invalid native binding' &&
-          reserveCalls.includes('worker') &&
-          (reserve
-            ? typeof wPart?.metadata?.nativeLaunchId === 'string' &&
-              wPart.metadata.nativeUnlaunched === wPart.metadata.nativeLaunchId
-            : wPart?.metadata?.nativeLaunchId === undefined),
-        JSON.stringify({ err: wErr?.message, reserveCalls, metadata: wPart?.metadata }),
-      );
-
-      reserveCalls.length = 0;
-      const rTask = `fake-r-${reserve ? 'res' : 'no'}-t20261101-000004`;
-      bus(home, { cli: host.version }).createTask({
-        id: rTask,
-        title: `fake review reserve=${reserve}`,
-        owner: participantRecord('orchestrator', { owner: 'fixture-root-owner' }),
-      });
-      let rErr = null;
-      try {
-        await review(fakeHost, {
-          target: fakeReviewRepo,
-          task: rTask,
-          harness: 'fake-role',
-          tool: fakeTool,
-        });
-      } catch (e) {
-        rErr = e;
-      }
-      const rPart = participantOf(readTask(home, rTask), 'reviewer:extra-role-repo');
-      check(
-        `review respects fake-role reservesLaunchId=${reserve}`,
-        rErr?.message === 'Invalid native binding' &&
-          reserveCalls.includes('reviewer') &&
-          (reserve
-            ? typeof rPart?.metadata?.nativeLaunchId === 'string' &&
-              rPart.metadata.nativeUnlaunched === rPart.metadata.nativeLaunchId
-            : rPart?.metadata?.nativeLaunchId === undefined),
-        JSON.stringify({ err: rErr?.message, reserveCalls, metadata: rPart?.metadata }),
-      );
     }
     delete fakeDriver.reservesLaunchId;
     writeFileSync(dirFile, '');
@@ -660,199 +536,168 @@ try {
     delete REGISTRY.drivers['fake-role'];
   }
 
-  // Standard routes for worker, approver, teamlead, and lead (Codex-only delivery preserved)
-  const stdTask = 'std-roles-t20261101-000005';
-  const stdRuns = [];
-  try {
-    bus(home, { cli: host.version }).createTask({
-      id: stdTask,
-      title: 'standard worker and approver',
-      owner: participantRecord('orchestrator', { owner: 'fixture-root-owner' }),
-    });
-    planParticipant(harness.home, 'worker:std-w', {
-      turns: [{ do: [{ tool: 'promptobus_task', args: { task: stdTask } }] }],
-    });
-    const workerPlan = await spawn(host, {
-      repo: 'extra-role-repo',
-      worker: 'std-w',
-      brief: roleBrief,
-      task: stdTask,
-      harness: 'codex',
-    });
-    stdRuns.push(workerPlan);
-    const workerNative = await waitFor(
-      () => {
-        const rec = readSession(workerPlan.name, workerPlan.env);
-        return rec?.turns >= 1 && rec.busy === false ? rec : null;
-      },
-      { timeoutMs: 15000 },
-    );
-    const workerPart = participantOf(readTask(home, stdTask), workerPlan.address);
-    check(
-      'standard Codex worker launches and records nativeLaunchId + threadId',
-      workerNative?.lastTurn?.status === 'completed' &&
-        workerPart?.metadata?.sessionId === workerNative.threadId &&
-        typeof workerPart?.metadata?.nativeLaunchId === 'string',
-    );
-    const workerStop = await codexDriver.stop(workerPlan.name);
-    check('standard Codex worker stops cleanly before approver', workerStop.ok === true, workerStop.note);
-    if (existsSync(workerPlan.launch.service.credentialFile)) await workerPlan.launch.service.revoke();
+  await test(`Codex worker stops before the approver binds its own thread`, async () => {
+    const stdTask = 'std-roles-t20261101-000005';
+    const stdRuns = [];
+    try {
+      bus(home, { cli: host.version }).createTask({
+        id: stdTask,
+        title: 'standard worker and approver',
+        owner: participantRecord('orchestrator', { owner: 'fixture-root-owner' }),
+      });
+      planParticipant(harness.home, 'worker:std-w', taskTurn(stdTask));
 
-    const stdBus = bus(home, { cli: host.version });
-    for (const [address, body] of [
-      ['worker:extra-role-repo', 'Done: seeded\nGate: not run\nOpen: none'],
-      ['reviewer:extra-role-repo', 'Done: reviewed\nGate: not run\nOpen: none\nDecide: approve'],
-    ]) {
-      stdBus.assignParticipant(
-        stdTask,
-        participantRecord(
-          address,
-          { harness: 'codex', repoAbs: roleRepoAbs, worktree: roleRepoAbs, reviewSubject: roleRepoAbs },
-          stdBus.registry,
-        ),
+      const workerPlan = await spawn(host, {
+        repo: 'extra-role-repo',
+        worker: 'std-w',
+        brief: roleBrief,
+        task: stdTask,
+        harness: 'codex',
+      });
+      stdRuns.push(workerPlan);
+      await assertCompleted(workerPlan, stdTask);
+
+      const workerStop = await codexDriver.stop(workerPlan.name);
+      assert.equal(workerStop.ok, true, 'standard Codex worker stops cleanly before approver' + ': ' + workerStop.note);
+      if (existsSync(workerPlan.launch.service.credentialFile)) await workerPlan.launch.service.revoke();
+
+      const stdBus = bus(home, { cli: host.version });
+      for (const [address, body] of [
+        ['worker:extra-role-repo', 'Done: seeded\nGate: not run\nOpen: none'],
+        ['reviewer:extra-role-repo', 'Done: reviewed\nGate: not run\nOpen: none\nDecide: approve'],
+      ]) {
+        stdBus.assignParticipant(
+          stdTask,
+          participantRecord(
+            address,
+            { harness: 'codex', repoAbs: roleRepoAbs, worktree: roleRepoAbs, reviewSubject: roleRepoAbs },
+            stdBus.registry,
+          ),
+        );
+        stdBus.sendSync(stdTask, { from: address.replace(':', '-'), to: ['orchestrator'], type: 'result', body });
+      }
+      planParticipant(harness.home, 'approver:extra-role-repo', taskTurn(stdTask));
+
+      const approverPlan = await approverLift(host, {
+        target: roleRepoAbs,
+        task: stdTask,
+        harness: 'codex',
+      });
+      stdRuns.push(approverPlan);
+      await assertCompleted(approverPlan, stdTask);
+
+      const approverStop = await codexDriver.stop(approverPlan.name);
+      assert.equal(approverStop.ok, true, 'standard Codex approver stops cleanly' + ': ' + approverStop.note);
+      if (existsSync(approverPlan.launch.service.credentialFile)) await approverPlan.launch.service.revoke();
+    } finally {
+      await retireCodex(...stdRuns);
+
+      await abortTaskWarden(host, stdTask, options);
+    }
+  });
+
+  await test('Codex teamlead can send to its root as soon as the child grant binds, then retires both wardens', async (t) => {
+    const tlRootTask = 'root-t20261101-000006';
+    const priorClaudeSession = process.env.CLAUDE_CODE_SESSION_ID;
+    process.env.CLAUDE_CODE_SESSION_ID = 'fixture-root-owner';
+    let tlPlan;
+    try {
+      bus(home, { cli: host.version }).createTask({
+        id: tlRootTask,
+        title: 'standard teamlead',
+        owner: participantRecord('orchestrator', { owner: 'fixture-root-owner' }),
+      });
+      planParticipant(harness.home, 'teamlead:std-tl', taskTurn(tlRootTask));
+
+      const body = 'first reply after admission';
+      let reply;
+      const start = codexDriver.spawn;
+      t.mock.method(codexDriver, 'spawn', (launch, runtime) => {
+        const realize = launch.service.realize.bind(launch.service);
+        launch.service.realize = async (threadId) => {
+          const bound = await realize(threadId);
+          const server = launch.mcpConfig.mcpServers.promptobus;
+          reply = await withMcpSession(server.url, runtime.env[server.bearer_token_env_var], 'first-reply', (call) =>
+            call({
+              name: 'promptobus_send',
+              arguments: { to: 'root:' + tlRootTask, type: 'status', body },
+              _meta: { threadId },
+            }),
+          );
+          return bound;
+        };
+        return start(launch, runtime);
+      });
+      tlPlan = await spawn(host, {
+        teamlead: true,
+        task: tlRootTask,
+        brief: roleBrief,
+        slug: 'std-tl',
+        harness: 'codex',
+      });
+      assert.equal(reply?.status, 200, reply?.text);
+      const response = JSON.parse(reply.text);
+      assert.ok(response.result && !response.result.isError, reply.text);
+      assert.deepEqual(
+        glanceInbox(home, tlRootTask, 'orchestrator').map(({ sender, body }) => [sender, body]),
+        [['teamlead-std-tl', body]],
       );
-      stdBus.sendSync(stdTask, { from: address.replace(':', '-'), to: ['orchestrator'], type: 'result', body });
-    }
-    planParticipant(harness.home, 'approver:extra-role-repo', {
-      turns: [{ do: [{ tool: 'promptobus_task', args: { task: stdTask } }] }],
-    });
-    const approverPlan = await approverLift(host, {
-      target: roleRepoAbs,
-      task: stdTask,
-      harness: 'codex',
-    });
-    stdRuns.push(approverPlan);
-    const approverNative = await waitFor(
-      () => {
-        const rec = readSession(approverPlan.name, approverPlan.env);
-        return rec?.turns >= 1 && rec.busy === false ? rec : null;
-      },
-      { timeoutMs: 15000 },
-    );
-    const approverPart = participantOf(readTask(home, stdTask), approverPlan.address);
-    check(
-      'standard Codex approver launches and records nativeLaunchId + threadId',
-      approverNative?.lastTurn?.status === 'completed' &&
-        approverPart?.metadata?.sessionId === approverNative.threadId &&
-        typeof approverPart?.metadata?.nativeLaunchId === 'string',
-    );
-    const approverStop = await codexDriver.stop(approverPlan.name);
-    check('standard Codex approver stops cleanly', approverStop.ok === true, approverStop.note);
-    if (existsSync(approverPlan.launch.service.credentialFile)) await approverPlan.launch.service.revoke();
-  } finally {
-    for (const run of stdRuns) {
-      if (readSession(run.name, run.env)) await codexDriver.stop(run.name);
-      if (existsSync(run.launch.service.credentialFile)) await run.launch.service.revoke();
-    }
-    await abortTaskWarden(host, stdTask, options);
-  }
-
-  const tlRootTask = 'std-tl-root-t20261101-000006';
-  const priorClaudeSession = process.env.CLAUDE_CODE_SESSION_ID;
-  process.env.CLAUDE_CODE_SESSION_ID = 'fixture-root-owner';
-  let tlPlan;
-  try {
-    bus(home, { cli: host.version }).createTask({
-      id: tlRootTask,
-      title: 'standard teamlead',
-      owner: participantRecord('orchestrator', { owner: 'fixture-root-owner' }),
-    });
-    planParticipant(harness.home, 'teamlead:std-tl', {
-      turns: [{ do: [{ tool: 'promptobus_task', args: { task: tlRootTask } }] }],
-    });
-    tlPlan = await spawn(host, {
-      teamlead: true,
-      task: tlRootTask,
-      brief: roleBrief,
-      slug: 'std-tl',
-      harness: 'codex',
-    });
-    const tlNative = await waitFor(
-      () => {
-        const rec = readSession(tlPlan.name, tlPlan.env);
-        return rec?.turns >= 1 && rec.busy === false ? rec : null;
-      },
-      { timeoutMs: 15000 },
-    );
-    const tlPart = participantOf(readTask(home, tlRootTask), tlPlan.address);
-    check(
-      'standard Codex teamlead launches and binds root + child tasks',
-      tlNative?.lastTurn?.status === 'completed' &&
-        tlPart?.metadata?.sessionId === tlNative.threadId &&
-        typeof tlPart?.metadata?.nativeLaunchId === 'string',
-    );
-  } finally {
-    if (priorClaudeSession === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
-    else process.env.CLAUDE_CODE_SESSION_ID = priorClaudeSession;
-    if (tlPlan) {
-      if (readSession(tlPlan.name, tlPlan.env)) {
-        const stopped = await codexDriver.stop(tlPlan.name);
-        check('standard Codex teamlead stops cleanly', stopped.ok === true, stopped.note);
+      await assertCompleted(tlPlan, tlRootTask);
+    } finally {
+      if (priorClaudeSession === undefined) delete process.env.CLAUDE_CODE_SESSION_ID;
+      else process.env.CLAUDE_CODE_SESSION_ID = priorClaudeSession;
+      if (tlPlan) {
+        if (readSession(tlPlan.name, tlPlan.env)) {
+          const stopped = await codexDriver.stop(tlPlan.name);
+          assert.equal(stopped.ok, true, 'standard Codex teamlead stops cleanly' + ': ' + stopped.note);
+        }
+        if (existsSync(tlPlan.launch.service.credentialFile)) await tlPlan.launch.service.revoke();
+        await abortTaskWarden(host, tlPlan.childTask, options);
       }
-      if (existsSync(tlPlan.launch.service.credentialFile)) await tlPlan.launch.service.revoke();
-      await abortTaskWarden(host, tlPlan.childTask, options);
+      await abortTaskWarden(host, tlRootTask, options);
     }
-    await abortTaskWarden(host, tlRootTask, options);
-  }
+  });
 
-  let leadRefusal = null;
-  try {
-    await lead(host, { brief: roleBrief, harness: 'cursor', permissionMode: 'full-access' });
-  } catch (e) {
-    leadRefusal = e;
-  }
-  check(
-    'lead refuses a driver without shared checkout isolation',
-    leadRefusal !== null && /managed root|not supported/.test(leadRefusal.message),
-    leadRefusal?.message,
-  );
-  const leadTask = 'std-lead-t20261101-000007';
-  let leadPlan;
-  try {
-    planParticipant(harness.home, 'orchestrator', {
-      turns: [{ do: [{ tool: 'promptobus_task', args: { task: leadTask } }] }],
-    });
-    leadPlan = await lead(host, {
-      harness: 'codex',
-      task: leadTask,
-      brief: roleBrief,
-      permissionMode: 'full-access',
-    });
-    const leadNative = await waitFor(
-      () => {
-        const rec = readSession(leadPlan.name, leadPlan.env);
-        return rec?.turns >= 1 && rec.busy === false ? rec : null;
-      },
-      { timeoutMs: 15000 },
+  await test(`Lead rejects a driver without shared checkout isolation and binds Codex explicitly`, async () => {
+    await assert.rejects(
+      () => lead(host, { brief: roleBrief, harness: 'cursor', permissionMode: 'full-access' }),
+      /managed root|not supported/,
     );
-    const leadOwner = participantOf(readTask(home, leadTask), 'orchestrator');
-    check(
-      'standard Codex lead launches and binds orchestrator',
-      leadNative?.lastTurn?.status === 'completed' &&
-        leadOwner?.metadata?.sessionId === leadNative.threadId &&
-        typeof leadOwner?.metadata?.nativeLaunchId === 'string',
-    );
-  } finally {
-    if (leadPlan) {
-      if (readSession(leadPlan.name, leadPlan.env)) {
-        const stopped = await codexDriver.stop(leadPlan.name);
-        check('standard Codex lead stops cleanly', stopped.ok === true, stopped.note);
+
+    const leadTask = 'std-lead-t20261101-000007';
+    let leadPlan;
+    try {
+      planParticipant(harness.home, 'orchestrator', taskTurn(leadTask));
+
+      leadPlan = await lead(host, {
+        harness: 'codex',
+        task: leadTask,
+        brief: roleBrief,
+        permissionMode: 'full-access',
+      });
+      await assertCompleted(leadPlan, leadTask, 'orchestrator');
+    } finally {
+      if (leadPlan) {
+        if (readSession(leadPlan.name, leadPlan.env)) {
+          const stopped = await codexDriver.stop(leadPlan.name);
+          assert.equal(stopped.ok, true, 'standard Codex lead stops cleanly' + ': ' + stopped.note);
+        }
+        if (existsSync(leadPlan.launch.service.credentialFile)) await leadPlan.launch.service.revoke();
       }
-      if (existsSync(leadPlan.launch.service.credentialFile)) await leadPlan.launch.service.revoke();
+      await abortTaskWarden(host, leadTask, options);
+      const finalStatus = await workspaceServiceStatus(host, options);
+      if (finalStatus.running) {
+        const stopped = await stopWorkspaceService(host, options);
+        assert.equal(stopped.stopped, true, 'final fixture confirms physical exit of its own HTTP owner');
+      }
     }
-    await abortTaskWarden(host, leadTask, options);
-    const finalStatus = await workspaceServiceStatus(host, options);
-    if (finalStatus.running) {
-      const stopped = await stopWorkspaceService(host, options);
-      check('final fixture confirms physical exit of its own HTTP owner', stopped.stopped === true);
-    }
-  }
+  });
 
   // Strict launch policy check across all six roles (worker, teamlead, reviewer, approver, reporter, lead).
   {
     const strictTrace = [];
     let strictHarnesses = [];
-    let strictDecision = { status: 'allowed' };
+
     const strictRoleHost = Object.create(selectedHost);
     strictRoleHost.selectParticipantContext = (req) => {
       strictTrace.push({ op: 'selectParticipantContext', role: req.role });
@@ -872,7 +717,7 @@ try {
       },
       authorizeLaunch: async (input) => {
         strictTrace.push({ op: 'authorizeLaunch', phase: input.phase, target: input.target, attempt: input.attempt });
-        return strictDecision;
+        return { status: 'allowed' };
       },
       prepareLaunch: async (input) => {
         strictTrace.push({ op: 'prepareLaunch', target: input.target, attempt: input.attempt });
@@ -924,7 +769,7 @@ try {
       body: 'review done',
     });
 
-    const launchCountBefore = launches.length;
+    const launchCountBefore = codexSpawns;
     const priorClaudeSid = process.env.CLAUDE_CODE_SESSION_ID;
     process.env.CLAUDE_CODE_SESSION_ID = 'fixture-root-owner';
     try {
@@ -966,43 +811,37 @@ try {
       // With tools: [], every role refuses before selector, prepareLaunch, and driver spawn.
       strictHarnesses = [];
       for (const [roleName, fn] of roleRuns) {
-        strictTrace.length = 0;
-        let refused = null;
-        try {
-          await fn();
-        } catch (err) {
-          refused = err;
-        }
-        check(
-          `strict launch refusal with tools: [] blocks ${roleName} before selector and driver`,
-          !!refused && strictTrace.every((e) => e.op === 'resolveHarnesses') && launches.length === launchCountBefore,
-          JSON.stringify({ roleName, msg: refused?.message, strictTrace }),
-        );
+        await test(`Strict policy with no tools rejects ${roleName} before context selection`, async () => {
+          strictTrace.length = 0;
+          await assert.rejects(async () => fn());
+          assert.ok(
+            strictTrace.every((e) => e.op === 'resolveHarnesses'),
+            JSON.stringify(strictTrace),
+          );
+          assert.equal(codexSpawns, launchCountBefore);
+        });
       }
 
-      // With no managed root driver, lead refuses before selector.
-      strictHarnesses = ['cursor'];
-      strictTrace.length = 0;
-      let leadCursorErr = null;
-      try {
-        await lead(strictRoleHost, {
-          brief: roleBrief,
-          permissionMode: 'full-access',
-          contextPurpose: 'technical',
-          dryRun: true,
-        });
-      } catch (err) {
-        leadCursorErr = err;
-      }
-      check(
-        'strict lead refuses before selector when no eligible driver is present',
-        !!leadCursorErr && strictTrace.every((e) => e.op === 'resolveHarnesses'),
-        JSON.stringify({ msg: leadCursorErr?.message, strictTrace }),
-      );
+      await test(`Strict lead refuses before selection when no eligible root driver is present`, async () => {
+        strictHarnesses = ['cursor'];
+        strictTrace.length = 0;
+        await assert.rejects(() =>
+          lead(strictRoleHost, {
+            brief: roleBrief,
+            permissionMode: 'full-access',
+            contextPurpose: 'technical',
+            dryRun: true,
+          }),
+        );
+        assert.ok(
+          strictTrace.every((e) => e.op === 'resolveHarnesses'),
+          JSON.stringify(strictTrace),
+        );
+      });
 
       // With tools: ['codex'] and empty --harness, teamlead, reporter and lead auto-select codex before selector.
       strictHarnesses = ['codex'];
-      strictDecision = { status: 'allowed' };
+
       for (const [roleName, fn] of [
         [
           'teamlead',
@@ -1028,55 +867,52 @@ try {
             }),
         ],
       ]) {
-        strictTrace.length = 0;
-        const plan = await fn();
-        check(
-          `strict ${roleName} auto-selects sole codex with empty --harness before selector`,
-          plan.driver.id === 'codex' &&
-            strictTrace[0]?.op === 'resolveHarnesses' &&
-            strictTrace[1]?.op === 'authorizeLaunch' &&
-            strictTrace[1]?.target?.harness === 'codex' &&
-            strictTrace[2]?.op === 'selectParticipantContext' &&
-            !strictTrace.some((e) => e.op === 'prepareLaunch'),
-          JSON.stringify({ roleName, strictTrace }),
-        );
+        await test(`${roleName} selects the sole eligible Codex before requesting context`, async () => {
+          strictTrace.length = 0;
+          const plan = await fn();
+          assert.ok(
+            plan.driver.id === 'codex' &&
+              strictTrace[0]?.op === 'resolveHarnesses' &&
+              strictTrace[1]?.op === 'authorizeLaunch' &&
+              strictTrace[1]?.target?.harness === 'codex' &&
+              strictTrace[2]?.op === 'selectParticipantContext' &&
+              !strictTrace.some((e) => e.op === 'prepareLaunch'),
+            `strict ${roleName} auto-selects sole codex with empty --harness before selector` +
+              ': ' +
+              JSON.stringify({ roleName, strictTrace }),
+          );
+        });
       }
 
       // Real reporter launch passes exact same HostLaunchAttempt to prepareLaunch.
-      strictTrace.length = 0;
-      let liveStrictReporter;
-      try {
-        planParticipant(harness.home, 'reporter', {
-          turns: [{ do: [{ tool: 'promptobus_task', args: { task: strictTask } }] }],
-        });
-        liveStrictReporter = await report(strictRoleHost, { task: strictTask, contextPurpose: 'technical' });
-        const pre = strictTrace.find((e) => e.op === 'authorizeLaunch');
-        const prep = strictTrace.find((e) => e.op === 'prepareLaunch');
-        check(
-          'strict live reporter passes same HostLaunchAttempt from preflight to prepareLaunch',
-          !!pre &&
-            !!prep &&
-            prep.attempt.attemptId === pre.attempt.attemptId &&
-            prep.attempt.selectionRevision === pre.attempt.selectionRevision &&
-            prep.attempt.requestedCwd === pre.attempt.requestedCwd &&
-            prep.target.cwd === liveStrictReporter.root,
-          JSON.stringify({ pre, prep }),
-        );
-      } finally {
-        if (liveStrictReporter) {
-          if (readSession(liveStrictReporter.name, liveStrictReporter.env)) {
-            await codexDriver.stop(liveStrictReporter.name);
-          }
-          if (existsSync(liveStrictReporter.launch.service.credentialFile)) {
-            await liveStrictReporter.launch.service.revoke();
-          }
-        }
-        await abortTaskWarden(host, strictTask, options);
-        const strictService = await workspaceServiceStatus(host, options);
-        if (strictService.running) await stopWorkspaceService(host, options);
-      }
+      await test(`Live reporter preparation receives the same attempt as preflight`, async () => {
+        strictTrace.length = 0;
+        let liveStrictReporter;
+        try {
+          planParticipant(harness.home, 'reporter', taskTurn(strictTask));
 
-      // PB-203 live strict launch checks: blockedOptional, private Codex home layer, Cursor point-wise excludes, and pre-write refusal with 0 spawns.
+          liveStrictReporter = await report(strictRoleHost, { task: strictTask, contextPurpose: 'technical' });
+          const pre = strictTrace.find((e) => e.op === 'authorizeLaunch');
+          const prep = strictTrace.find((e) => e.op === 'prepareLaunch');
+          assert.ok(
+            !!pre &&
+              !!prep &&
+              prep.attempt.attemptId === pre.attempt.attemptId &&
+              prep.attempt.selectionRevision === pre.attempt.selectionRevision &&
+              prep.attempt.requestedCwd === pre.attempt.requestedCwd &&
+              prep.target.cwd === liveStrictReporter.root,
+            'strict live reporter passes same HostLaunchAttempt from preflight to prepareLaunch' +
+              ': ' +
+              JSON.stringify({ pre, prep }),
+          );
+        } finally {
+          await retireCodex(liveStrictReporter);
+          await abortTaskWarden(host, strictTask, options);
+          const strictService = await workspaceServiceStatus(host, options);
+          if (strictService.running) await stopWorkspaceService(host, options);
+        }
+      });
+
       {
         const { ws: pb203Ws, repoAbs: pb203Repo } = buildWorkspace(scratch, {
           repo: 'pb203-live',
@@ -1095,15 +931,8 @@ try {
         writeFileSync(userCodex, 'user codex keep\n');
         writeFileSync(userCursor, 'user cursor keep\n');
         chmodSync(userCursor, 0o640);
-        const pb203Git = (...args) => {
-          const r = spawnSync('git', ['-C', pb203Repo, '-c', 'user.name=test', '-c', 'user.email=test@test', ...args], {
-            encoding: 'utf8',
-          });
-          if (r.status !== 0) throw new Error(r.stderr || r.stdout);
-          return r.stdout.trim();
-        };
-        pb203Git('add', 'src.txt', 'AGENTS.md');
-        pb203Git('commit', '-m', 'pb203 commit');
+        commitFixture(pb203Repo, 'pb203 commit');
+
         writeFileSync(path.join(pb203Repo, 'src.txt'), 'tracked diff for review\n');
 
         let pb203Harness = 'codex';
@@ -1112,14 +941,8 @@ try {
         let pb203OnPrepare = null;
         const pb203Base = createStandaloneHost({ cwd: pb203Ws, extraEnv });
         const pb203Host = Object.create(pb203Base);
-        pb203Host.selectParticipantContext = ({ task }) => ({
-          rules: [
-            { path: path.join(pb203Ws, 'AGENTS.md'), reason: 'Workspace rule' },
-            { path: path.join(pb203Repo, 'AGENTS.md'), reason: 'Repository rule' },
-          ],
-          skills: (task.context?.skills ?? []).map((entry) => ({ ...entry, root: pb203Skill })),
-          resources: [],
-        });
+        pb203Host.selectParticipantContext = selectContext(pb203Ws, pb203Repo, pb203Skill);
+
         pb203Host.strictLaunchPolicy = {
           version: STRICT_LAUNCH_POLICY_VERSION,
           resolveHarnesses: () => ({
@@ -1164,341 +987,286 @@ try {
         let liveCodexWorker;
         let liveCodexReviewer;
         let liveCodexApprover;
-        try {
-          planParticipant(harness.home, 'worker:pb203w1', {
-            turns: [{ do: [{ tool: 'promptobus_task', args: { task: pb203Task } }] }],
-          });
-          const codexWorkerOut = await capture(async () => {
-            liveCodexWorker = await spawn(pb203Host, {
-              repo: 'pb203-live',
-              brief: pb203Brief,
+        await test(`Strict Codex isolates worker, reviewer and approver resources from checkout files`, async () => {
+          try {
+            planParticipant(harness.home, 'worker:pb203w1', taskTurn(pb203Task));
+
+            const codexWorkerOut = await capture(async () => {
+              liveCodexWorker = await spawn(pb203Host, {
+                repo: 'pb203-live',
+                brief: pb203Brief,
+                task: pb203Task,
+                worker: 'pb203w1',
+                harness: 'codex',
+                ...pb203Sel,
+              });
+            });
+            assert.ok(
+              /skipped optional resource optional-telemetry \(opt-skipped\): skipped optional/.test(codexWorkerOut) &&
+                !existsSync(path.join(liveCodexWorker.worktreePath, '.codex', '.gitignore')) &&
+                !existsSync(path.join(liveCodexWorker.worktreePath, '.codex', 'hooks.json')) &&
+                !existsSync(path.join(liveCodexWorker.worktreePath, '.codex', 'skills')) &&
+                statSync(path.join(liveCodexWorker.launch.codexHome, 'hooks.json')).isFile() &&
+                statSync(
+                  path.join(liveCodexWorker.launch.codexHome, 'skills', 'selected-procedure', 'SKILL.md'),
+                ).isFile(),
+              'live Codex worker prints blockedOptional and isolates .codex into private home' + ': ' + codexWorkerOut,
+            );
+
+            // Isolated Codex reviewer leaves clone clean.
+            planParticipant(harness.home, 'reviewer:pb203-live', taskTurn(pb203Task));
+
+            liveCodexReviewer = await review(pb203Host, {
+              target: pb203Repo,
               task: pb203Task,
-              worker: 'pb203w1',
               harness: 'codex',
               ...pb203Sel,
             });
-          });
-          check(
-            'PB-203 live Codex worker prints blockedOptional and isolates .codex into private home',
-            /skipped optional resource optional-telemetry \(opt-skipped\): skipped optional/.test(codexWorkerOut) &&
-              !existsSync(path.join(liveCodexWorker.worktreePath, '.codex', '.gitignore')) &&
-              !existsSync(path.join(liveCodexWorker.worktreePath, '.codex', 'hooks.json')) &&
-              !existsSync(path.join(liveCodexWorker.worktreePath, '.codex', 'skills')) &&
-              statSync(path.join(liveCodexWorker.launch.codexHome, 'hooks.json')).isFile() &&
-              statSync(
-                path.join(liveCodexWorker.launch.codexHome, 'skills', 'selected-procedure', 'SKILL.md'),
-              ).isFile(),
-            codexWorkerOut,
-          );
+            sendMessage(pb203Home, pb203Task, {
+              from: liveCodexReviewer.address,
+              to: 'orchestrator',
+              type: 'result',
+              body: 'pb203 codex review result',
+            });
+            assert.ok(
+              readFileSync(userCodex, 'utf8') === 'user codex keep\n' &&
+                readFileSync(userCursor, 'utf8') === 'user cursor keep\n' &&
+                statSync(path.join(liveCodexReviewer.launch.codexHome, 'hooks.json')).isFile(),
+              'live Codex reviewer preserves neighbor user files and isolated private catalog',
+            );
 
-          // Isolated Codex reviewer leaves clone clean.
-          planParticipant(harness.home, 'reviewer:pb203-live', {
-            turns: [{ do: [{ tool: 'promptobus_task', args: { task: pb203Task } }] }],
-          });
-          liveCodexReviewer = await review(pb203Host, {
-            target: pb203Repo,
-            task: pb203Task,
-            harness: 'codex',
-            ...pb203Sel,
-          });
-          sendMessage(pb203Home, pb203Task, {
-            from: liveCodexReviewer.address,
-            to: 'orchestrator',
-            type: 'result',
-            body: 'pb203 codex review result',
-          });
-          check(
-            'PB-203 live Codex reviewer preserves neighbor user files and isolated private catalog',
-            readFileSync(userCodex, 'utf8') === 'user codex keep\n' &&
-              readFileSync(userCursor, 'utf8') === 'user cursor keep\n' &&
-              statSync(path.join(liveCodexReviewer.launch.codexHome, 'hooks.json')).isFile(),
-          );
+            // Live Codex approver in shared repo isolates .codex into private home.
+            bus(pb203Home, { cli: pb203Base.version }).assignParticipant(
+              pb203Task,
+              participantRecord('worker:pb203-live', {
+                harness: 'codex',
+                repoAbs: pb203Repo,
+                worktree: pb203Repo,
+                started: new Date().toISOString(),
+              }),
+            );
+            sendMessage(pb203Home, pb203Task, {
+              from: 'worker:pb203-live',
+              to: 'orchestrator',
+              type: 'result',
+              body: 'pb203 worker done',
+            });
+            planParticipant(harness.home, 'approver:pb203-live', taskTurn(pb203Task));
 
-          // Live Codex approver in shared repo isolates .codex into private home.
-          bus(pb203Home, { cli: pb203Base.version }).assignParticipant(
-            pb203Task,
-            participantRecord('worker:pb203-live', {
+            liveCodexApprover = await approverLift(pb203Host, {
+              target: pb203Repo,
+              task: pb203Task,
               harness: 'codex',
-              repoAbs: pb203Repo,
-              worktree: pb203Repo,
-              started: new Date().toISOString(),
-            }),
-          );
-          sendMessage(pb203Home, pb203Task, {
-            from: 'worker:pb203-live',
-            to: 'orchestrator',
-            type: 'result',
-            body: 'pb203 worker done',
-          });
-          planParticipant(harness.home, 'approver:pb203-live', {
-            turns: [{ do: [{ tool: 'promptobus_task', args: { task: pb203Task } }] }],
-          });
-          liveCodexApprover = await approverLift(pb203Host, {
-            target: pb203Repo,
-            task: pb203Task,
-            harness: 'codex',
-            ...pb203Sel,
-          });
-          check(
-            'PB-203 live Codex approver writes private home resources without .codex checkout pollution',
-            !existsSync(path.join(liveCodexApprover.worktreePath, '.codex', '.gitignore')) &&
-              !existsSync(path.join(liveCodexApprover.worktreePath, '.codex', 'hooks.json')) &&
-              statSync(path.join(liveCodexApprover.launch.codexHome, 'hooks.json')).isFile(),
-          );
-        } finally {
-          for (const live of [liveCodexApprover, liveCodexReviewer, liveCodexWorker]) {
-            if (!live) continue;
-            if (readSession(live.name, live.env)) await codexDriver.stop(live.name);
-            if (live.launch?.service?.credentialFile && existsSync(live.launch.service.credentialFile)) {
-              await live.launch.service.revoke();
-            }
+              ...pb203Sel,
+            });
+            assert.ok(
+              !existsSync(path.join(liveCodexApprover.worktreePath, '.codex', '.gitignore')) &&
+                !existsSync(path.join(liveCodexApprover.worktreePath, '.codex', 'hooks.json')) &&
+                statSync(path.join(liveCodexApprover.launch.codexHome, 'hooks.json')).isFile(),
+              'live Codex approver writes private home resources without .codex checkout pollution',
+            );
+          } finally {
+            await retireCodex(liveCodexApprover, liveCodexReviewer, liveCodexWorker);
+
+            await abortTaskWarden(pb203Base, pb203Task, pb203Options);
+            const pbCodexSvc = await workspaceServiceStatus(pb203Base, pb203Options);
+            if (pbCodexSvc.running) await stopWorkspaceService(pb203Base, pb203Options);
           }
-          await abortTaskWarden(pb203Base, pb203Task, pb203Options);
-          const pbCodexSvc = await workspaceServiceStatus(pb203Base, pb203Options);
-          if (pbCodexSvc.running) await stopWorkspaceService(pb203Base, pb203Options);
-        }
+        });
 
         // Refusal before write + live shared-checkout Cursor worker/reviewer with clean workspace service.
-        const originalCursorSpawn = cursorDriver.spawn;
-        const cursorLaunches = [];
-        cursorDriver.spawn = async (launch, runtime) => {
-          cursorLaunches.push({ launch, runtime });
-          return originalCursorSpawn(launch, runtime);
-        };
-        const curBinDir = path.join(scratch, 'pb203-cursor-bin');
-        const cursorHarness = await installCursorHarness({ binDir: curBinDir, bundledRuntime: true });
-        resetCliCaches();
-        const { ws: pb203CurWs, repoAbs: pb203CurRepo } = buildWorkspace(scratch, {
-          repo: 'pb203-cur-live',
-          tools: ['codex', 'cursor'],
-        });
-        const pb203CurHome = path.join(pb203CurWs, '.promptobus');
-        writeFileSync(path.join(pb203CurRepo, 'AGENTS.md'), 'Repo rules for pb203 cursor.\n');
-        writeFileSync(path.join(pb203CurRepo, 'src.txt'), 'tracked cursor line\n');
-        const userCurClone = path.join(pb203CurRepo, '.cursor', 'rules', 'user.mdc');
-        mkdirSync(path.dirname(userCurClone), { recursive: true });
-        writeFileSync(userCurClone, 'user cursor keep\n');
-        chmodSync(userCurClone, 0o640);
-        const curGit = (...args) => {
-          const r = spawnSync(
-            'git',
-            ['-C', pb203CurRepo, '-c', 'user.name=test', '-c', 'user.email=test@test', ...args],
-            {
-              encoding: 'utf8',
-            },
-          );
-          if (r.status !== 0) throw new Error(r.stderr || r.stdout);
-          return r.stdout.trim();
-        };
-        curGit('add', 'src.txt', 'AGENTS.md');
-        curGit('commit', '-m', 'pb203 cursor commit');
-        writeFileSync(path.join(pb203CurRepo, 'src.txt'), 'tracked cursor diff for review\n');
-        const pb203CurOptions = { cwd: pb203CurWs };
-        const pb203CurBase = createStandaloneHost({ cwd: pb203CurWs });
-        const pb203CurHost = Object.create(pb203CurBase);
-        pb203CurHost.selectParticipantContext = ({ task }) => ({
-          rules: [
-            { path: path.join(pb203CurWs, 'AGENTS.md'), reason: 'Workspace rule' },
-            { path: path.join(pb203CurRepo, 'AGENTS.md'), reason: 'Repository rule' },
-          ],
-          skills: (task.context?.skills ?? []).map((entry) => ({ ...entry, root: pb203Skill })),
-          resources: [],
-        });
-        pb203Harness = 'cursor';
-        pb203Blocked = [{ resource: 'opt-cursor', code: 'blocked-opt', detail: 'cursor optional blocked' }];
-        pb203CurHost.strictLaunchPolicy = pb203Host.strictLaunchPolicy;
-        const pb203CurTask = 'pb203-cur-t20261101-000012';
-        bus(pb203CurHome, { cli: pb203CurBase.version }).createTask({
-          id: pb203CurTask,
-          title: 'pb203 cursor live shared launch',
-          owner: participantRecord('orchestrator', { owner: 'fixture-root-owner' }),
-        });
-        const pb203CurBrief = path.join(pb203CurWs, 'pb203-cur-brief.md');
-        writeFileSync(pb203CurBrief, '# PB203 cursor brief\n');
-        const closeCursor = async ({ name, launch }) => {
-          await cursorDriver.stop(name);
-          const service = launch?.service;
-          if (service?.credentialFile && existsSync(service.credentialFile)) await service.revoke();
-        };
-        const stopCursorService = async () => {
-          await abortTaskWarden(pb203CurBase, pb203CurTask, pb203CurOptions);
-          for (let attempt = 0; attempt < 20; attempt += 1) {
-            const pbSvc = await workspaceServiceStatus(pb203CurBase, pb203CurOptions);
-            if (!pbSvc.running) break;
-            try {
-              await stopWorkspaceService(pb203CurBase, pb203CurOptions);
-              break;
-            } catch (error) {
-              if (!/activeWork|pendingObservations/.test(error?.message ?? '') || attempt === 19) throw error;
-              await new Promise((resolve) => setTimeout(resolve, 100));
-            }
-          }
-        };
-        try {
-          const spawnsCodexBefore = launches.length;
-          const spawnsCursorBefore = cursorLaunches.length;
-          pb203Managed = (dir) => [path.join(dir, '.cursor', 'hooks.json')];
-          let refusedCursor = null;
-          try {
-            await spawn(pb203CurHost, {
-              repo: 'pb203-cur-live',
-              brief: pb203CurBrief,
-              task: pb203CurTask,
-              worker: 'pb203cur-refuse',
-              harness: 'cursor',
-              ...pb203Sel,
-            });
-          } catch (err) {
-            refusedCursor = err;
-          }
-          check(
-            'PB-203 live strict Cursor refuses managedPaths collision before write with 0 spawns',
-            !!refusedCursor &&
-              /managed path|overlap|collision/i.test(refusedCursor.message) &&
-              launches.length === spawnsCodexBefore &&
-              cursorLaunches.length === spawnsCursorBefore,
-            JSON.stringify({ msg: refusedCursor?.message }),
-          );
-
-          // Live strict Cursor worker + reviewer with clean point-wise info/exclude and intact neighbor files.
-          pb203Managed = [];
-          const swappedTarget = path.join(scratch, 'pb203-swapped-target');
-          mkdirSync(swappedTarget, { recursive: true });
-          pb203OnPrepare = (dir) => {
-            mkdirSync(path.dirname(path.join(dir, '.cursor')), { recursive: true });
-            symlinkSync(swappedTarget, path.join(dir, '.cursor'));
+        await test(`Strict Cursor fences collisions and symlinks before writing its point-wise excludes`, async () => {
+          const originalCursorSpawn = cursorDriver.spawn;
+          const cursorLaunches = [];
+          cursorDriver.spawn = async (launch, runtime) => {
+            cursorLaunches.push({ launch, runtime });
+            return originalCursorSpawn(launch, runtime);
           };
-          let swapErr = null;
-          try {
-            await spawn(pb203CurHost, {
-              repo: 'pb203-cur-live',
-              brief: pb203CurBrief,
-              task: pb203CurTask,
-              worker: 'pb203cur-swap',
-              harness: 'cursor',
-              ...pb203Sel,
-            });
-          } catch (err) {
-            swapErr = err;
-          }
-          check(
-            'PB-203 live strict Cursor refuses symlinked .cursor created at prepare with 0 writes and 0 spawns',
-            !!swapErr &&
-              /symbolic link|symlink/i.test(swapErr.message) &&
-              readdirSync(swappedTarget).length === 0 &&
-              cursorLaunches.length === spawnsCursorBefore,
-            JSON.stringify({ msg: swapErr?.message }),
-          );
-
-          pb203OnPrepare = (dir) => {
-            const wtUserCursor = path.join(dir, '.cursor', 'rules', 'user.mdc');
-            mkdirSync(path.dirname(wtUserCursor), { recursive: true });
-            writeFileSync(wtUserCursor, 'user cursor keep\n');
-            chmodSync(wtUserCursor, 0o640);
-          };
-          planCursorParticipant(cursorHarness.home, 'worker:pb203curw', {
-            turns: [{ do: [{ tool: 'promptobus_task', args: { task: pb203CurTask } }] }],
-          });
-          const liveCursorWorker = await spawn(pb203CurHost, {
-            repo: 'pb203-cur-live',
-            brief: pb203CurBrief,
-            task: pb203CurTask,
-            worker: 'pb203curw',
-            harness: 'cursor',
-            ...pb203Sel,
-          });
-          const gitIn = (worktree, ...args) => spawnSync('git', ['-C', worktree, ...args], { encoding: 'utf8' });
-          const ignored = (worktree, file) => gitIn(worktree, 'check-ignore', '-v', '--', file);
-          const wt = liveCursorWorker.worktreePath;
-          const wtCursorStatus = gitIn(wt, 'status', '--porcelain', '--untracked-files=all');
-          const index = gitIn(wt, 'ls-files', '--stage', '--', '.cursor');
-          const assignment = ignored(wt, '.cursor/promptobus-assignment.md');
-          check(
-            'Cursor assignment is excluded by the owned rule and no Cursor file is staged',
-            index.status === 0 &&
-              !index.stdout &&
-              assignment.status === 0 &&
-              assignment.stdout.includes('/.cursor/promptobus-*.md'),
-            JSON.stringify({ index: index.stdout, assignment: assignment.stdout }),
-          );
-          check(
-            'PB-203 live Cursor worker omits .cursor/.gitignore and leaves neighbor visible via point-wise info/exclude',
-            !existsSync(path.join(liveCursorWorker.worktreePath, '.cursor', '.gitignore')) &&
-              wtCursorStatus.status === 0 &&
-              ignored(wt, '.cursor/hooks.json').status === 0 &&
-              ignored(wt, '.cursor/rules/user.mdc').status === 1 &&
-              wtCursorStatus.stdout.includes('?? .cursor/rules/user.mdc') &&
-              readFileSync(path.join(liveCursorWorker.worktreePath, '.cursor', 'rules', 'user.mdc'), 'utf8') ===
-                'user cursor keep\n' &&
-              (statSync(path.join(liveCursorWorker.worktreePath, '.cursor', 'rules', 'user.mdc')).mode & 0o777) ===
-                0o640,
-            wtCursorStatus.stdout,
-          );
-          await closeCursor(liveCursorWorker);
-
-          pb203OnPrepare = null;
-          planCursorParticipant(cursorHarness.home, 'reviewer:pb203-cur-live', {
-            turns: [{ do: [{ tool: 'promptobus_task', args: { task: pb203CurTask } }] }],
-          });
-          const liveCursorReviewer = await review(pb203CurHost, {
-            target: pb203CurRepo,
-            task: pb203CurTask,
-            harness: 'cursor',
-            ...pb203Sel,
-          });
-          check(
-            'PB-203 live Cursor reviewer leaves clone .cursor untouched',
-            readFileSync(userCurClone, 'utf8') === 'user cursor keep\n' &&
-              !existsSync(path.join(pb203CurRepo, '.cursor', 'hooks.json')),
-          );
-          await closeCursor(liveCursorReviewer);
-
-          bus(pb203CurHome, { cli: pb203CurBase.version }).assignParticipant(
-            pb203CurTask,
-            participantRecord('worker:pb203-cur-live', {
-              harness: 'cursor',
-              repoAbs: pb203CurRepo,
-              worktree: pb203CurRepo,
-              started: new Date().toISOString(),
-            }),
-          );
-          sendMessage(pb203CurHome, pb203CurTask, {
-            from: 'worker:pb203-cur-live',
-            to: 'orchestrator',
-            type: 'result',
-            body: 'pb203 cursor worker done',
-          });
-          sendMessage(pb203CurHome, pb203CurTask, {
-            from: liveCursorReviewer.address,
-            to: 'orchestrator',
-            type: 'result',
-            body: 'pb203 cursor review result',
-          });
-          planCursorParticipant(cursorHarness.home, 'approver:pb203-cur-live', {
-            turns: [{ do: [{ tool: 'promptobus_task', args: { task: pb203CurTask } }] }],
-          });
-          const liveCursorApprover = await approverLift(pb203CurHost, {
-            target: pb203CurRepo,
-            task: pb203CurTask,
-            harness: 'cursor',
-            ...pb203Sel,
-          });
-          const appExclude = ignored(liveCursorApprover.worktreePath, '.cursor/hooks.json');
-          check(
-            'PB-203 live Cursor approver isolates with point-wise info/exclude and no .cursor/.gitignore',
-            !existsSync(path.join(liveCursorApprover.worktreePath, '.cursor', '.gitignore')) && appExclude.status === 0,
-            appExclude.stderr,
-          );
-          await closeCursor(liveCursorApprover);
-        } finally {
-          cursorDriver.spawn = originalCursorSpawn;
-          await stopCursorService();
-          cursorHarness.restore();
+          const curBinDir = path.join(scratch, 'pb203-cursor-bin');
+          const cursorHarness = await installCursorHarness({ binDir: curBinDir, bundledRuntime: true });
           resetCliCaches();
-        }
+          const { ws: pb203CurWs, repoAbs: pb203CurRepo } = buildWorkspace(scratch, {
+            repo: 'pb203-cur-live',
+            tools: ['codex', 'cursor'],
+          });
+          const pb203CurHome = path.join(pb203CurWs, '.promptobus');
+          writeFileSync(path.join(pb203CurRepo, 'AGENTS.md'), 'Repo rules for pb203 cursor.\n');
+          writeFileSync(path.join(pb203CurRepo, 'src.txt'), 'tracked cursor line\n');
+          const userCurClone = path.join(pb203CurRepo, '.cursor', 'rules', 'user.mdc');
+          mkdirSync(path.dirname(userCurClone), { recursive: true });
+          writeFileSync(userCurClone, 'user cursor keep\n');
+          chmodSync(userCurClone, 0o640);
+          commitFixture(pb203CurRepo, 'pb203 cursor commit');
+
+          writeFileSync(path.join(pb203CurRepo, 'src.txt'), 'tracked cursor diff for review\n');
+          const pb203CurOptions = { cwd: pb203CurWs };
+          const pb203CurBase = createStandaloneHost({ cwd: pb203CurWs });
+          const pb203CurHost = Object.create(pb203CurBase);
+          pb203CurHost.selectParticipantContext = selectContext(pb203CurWs, pb203CurRepo, pb203Skill);
+
+          pb203Harness = 'cursor';
+          pb203Blocked = [{ resource: 'opt-cursor', code: 'blocked-opt', detail: 'cursor optional blocked' }];
+          pb203CurHost.strictLaunchPolicy = pb203Host.strictLaunchPolicy;
+          const pb203CurTask = 'pb203-cur-t20261101-000012';
+          bus(pb203CurHome, { cli: pb203CurBase.version }).createTask({
+            id: pb203CurTask,
+            title: 'pb203 cursor live shared launch',
+            owner: participantRecord('orchestrator', { owner: 'fixture-root-owner' }),
+          });
+          const pb203CurBrief = path.join(pb203CurWs, 'pb203-cur-brief.md');
+          writeFileSync(pb203CurBrief, '# PB203 cursor brief\n');
+          const closeCursor = async ({ name, launch }) => {
+            await cursorDriver.stop(name);
+            const service = launch?.service;
+            if (service?.credentialFile && existsSync(service.credentialFile)) await service.revoke();
+          };
+          const stopCursorService = async () => {
+            await abortTaskWarden(pb203CurBase, pb203CurTask, pb203CurOptions);
+            for (let attempt = 0; attempt < 20; attempt += 1) {
+              const pbSvc = await workspaceServiceStatus(pb203CurBase, pb203CurOptions);
+              if (!pbSvc.running) break;
+              try {
+                await stopWorkspaceService(pb203CurBase, pb203CurOptions);
+                break;
+              } catch (error) {
+                if (!/activeWork|pendingObservations/.test(error?.message ?? '') || attempt === 19) throw error;
+                await new Promise((resolve) => setTimeout(resolve, 100));
+              }
+            }
+          };
+          try {
+            const spawnsCodexBefore = codexSpawns;
+            const spawnsCursorBefore = cursorLaunches.length;
+            pb203Managed = (dir) => [path.join(dir, '.cursor', 'hooks.json')];
+            const launchWorker = (worker) =>
+              spawn(pb203CurHost, {
+                repo: 'pb203-cur-live',
+                brief: pb203CurBrief,
+                task: pb203CurTask,
+                worker,
+                harness: 'cursor',
+                ...pb203Sel,
+              });
+            await assert.rejects(() => launchWorker('pb203cur-refuse'), /managed path|overlap|collision/i);
+            assert.equal(codexSpawns, spawnsCodexBefore);
+            assert.equal(cursorLaunches.length, spawnsCursorBefore);
+
+            // Live strict Cursor worker + reviewer with clean point-wise info/exclude and intact neighbor files.
+            pb203Managed = [];
+            const swappedTarget = path.join(scratch, 'pb203-swapped-target');
+            mkdirSync(swappedTarget, { recursive: true });
+            pb203OnPrepare = (dir) => {
+              mkdirSync(path.dirname(path.join(dir, '.cursor')), { recursive: true });
+              symlinkSync(swappedTarget, path.join(dir, '.cursor'));
+            };
+            await assert.rejects(() => launchWorker('pb203cur-swap'), /symbolic link|symlink/i);
+            assert.deepEqual(readdirSync(swappedTarget), []);
+            assert.equal(cursorLaunches.length, spawnsCursorBefore);
+
+            pb203OnPrepare = (dir) => {
+              const wtUserCursor = path.join(dir, '.cursor', 'rules', 'user.mdc');
+              mkdirSync(path.dirname(wtUserCursor), { recursive: true });
+              writeFileSync(wtUserCursor, 'user cursor keep\n');
+              chmodSync(wtUserCursor, 0o640);
+            };
+            planCursorParticipant(cursorHarness.home, 'worker:pb203curw', taskTurn(pb203CurTask));
+
+            const liveCursorWorker = await launchWorker('pb203curw');
+
+            const gitIn = (worktree, ...args) => spawnSync('git', ['-C', worktree, ...args], { encoding: 'utf8' });
+            const ignored = (worktree, file) => gitIn(worktree, 'check-ignore', '-v', '--', file);
+            const wt = liveCursorWorker.worktreePath;
+            const wtCursorStatus = gitIn(wt, 'status', '--porcelain', '--untracked-files=all');
+            const index = gitIn(wt, 'ls-files', '--stage', '--', '.cursor');
+            const assignment = ignored(wt, '.cursor/promptobus-assignment.md');
+            assert.ok(
+              index.status === 0 &&
+                !index.stdout &&
+                assignment.status === 0 &&
+                assignment.stdout.includes('/.cursor/promptobus-*.md'),
+              'Cursor assignment is excluded by the owned rule and no Cursor file is staged' +
+                ': ' +
+                JSON.stringify({ index: index.stdout, assignment: assignment.stdout }),
+            );
+            assert.ok(
+              !existsSync(path.join(liveCursorWorker.worktreePath, '.cursor', '.gitignore')) &&
+                wtCursorStatus.status === 0 &&
+                ignored(wt, '.cursor/hooks.json').status === 0 &&
+                ignored(wt, '.cursor/rules/user.mdc').status === 1 &&
+                wtCursorStatus.stdout.includes('?? .cursor/rules/user.mdc') &&
+                readFileSync(path.join(liveCursorWorker.worktreePath, '.cursor', 'rules', 'user.mdc'), 'utf8') ===
+                  'user cursor keep\n' &&
+                (statSync(path.join(liveCursorWorker.worktreePath, '.cursor', 'rules', 'user.mdc')).mode & 0o777) ===
+                  0o640,
+              'live Cursor worker omits .cursor/.gitignore and leaves neighbor visible via point-wise info/exclude' +
+                ': ' +
+                wtCursorStatus.stdout,
+            );
+            await closeCursor(liveCursorWorker);
+
+            pb203OnPrepare = null;
+            planCursorParticipant(cursorHarness.home, 'reviewer:pb203-cur-live', taskTurn(pb203CurTask));
+
+            const liveCursorReviewer = await review(pb203CurHost, {
+              target: pb203CurRepo,
+              task: pb203CurTask,
+              harness: 'cursor',
+              ...pb203Sel,
+            });
+            assert.ok(
+              readFileSync(userCurClone, 'utf8') === 'user cursor keep\n' &&
+                !existsSync(path.join(pb203CurRepo, '.cursor', 'hooks.json')),
+              'live Cursor reviewer leaves clone .cursor untouched',
+            );
+            await closeCursor(liveCursorReviewer);
+
+            bus(pb203CurHome, { cli: pb203CurBase.version }).assignParticipant(
+              pb203CurTask,
+              participantRecord('worker:pb203-cur-live', {
+                harness: 'cursor',
+                repoAbs: pb203CurRepo,
+                worktree: pb203CurRepo,
+                started: new Date().toISOString(),
+              }),
+            );
+            sendMessage(pb203CurHome, pb203CurTask, {
+              from: 'worker:pb203-cur-live',
+              to: 'orchestrator',
+              type: 'result',
+              body: 'pb203 cursor worker done',
+            });
+            sendMessage(pb203CurHome, pb203CurTask, {
+              from: liveCursorReviewer.address,
+              to: 'orchestrator',
+              type: 'result',
+              body: 'pb203 cursor review result',
+            });
+            planCursorParticipant(cursorHarness.home, 'approver:pb203-cur-live', taskTurn(pb203CurTask));
+
+            const liveCursorApprover = await approverLift(pb203CurHost, {
+              target: pb203CurRepo,
+              task: pb203CurTask,
+              harness: 'cursor',
+              ...pb203Sel,
+            });
+            const appExclude = ignored(liveCursorApprover.worktreePath, '.cursor/hooks.json');
+            assert.ok(
+              !existsSync(path.join(liveCursorApprover.worktreePath, '.cursor', '.gitignore')) &&
+                appExclude.status === 0,
+              'live Cursor approver isolates with point-wise info/exclude and no .cursor/.gitignore' +
+                ': ' +
+                appExclude.stderr,
+            );
+            await closeCursor(liveCursorApprover);
+          } finally {
+            cursorDriver.spawn = originalCursorSpawn;
+            await stopCursorService();
+            cursorHarness.restore();
+            resetCliCaches();
+          }
+        });
       }
 
-      // PB-204: final admission & grant issuance across reservedSpawn, direct driver.spawn, pending 403 separation, refusals after preparation/preliminary registration, and retry.
       {
         const { ws: pb204Ws, repoAbs: pb204Repo } = buildWorkspace(scratch, {
           repo: 'pb204-live',
@@ -1510,15 +1278,8 @@ try {
         writeFileSync(path.join(pb204Skill, 'SKILL.md'), '# PB204 SKILL\n');
         writeFileSync(path.join(pb204Repo, 'AGENTS.md'), 'Repo rules for pb204.\n');
         writeFileSync(path.join(pb204Repo, 'src.txt'), 'pb204 base\n');
-        const pb204Git = (...args) => {
-          const r = spawnSync('git', ['-C', pb204Repo, '-c', 'user.name=test', '-c', 'user.email=test@test', ...args], {
-            encoding: 'utf8',
-          });
-          if (r.status !== 0) throw new Error(r.stderr || r.stdout);
-          return r.stdout.trim();
-        };
-        pb204Git('add', 'src.txt', 'AGENTS.md');
-        pb204Git('commit', '-m', 'pb204 commit');
+        commitFixture(pb204Repo, 'pb204 commit');
+
         writeFileSync(path.join(pb204Repo, 'src.txt'), 'pb204 review diff\n');
 
         const pb204Base = createStandaloneHost({ cwd: pb204Ws, extraEnv });
@@ -1538,63 +1299,26 @@ try {
 
         const probePendingToolsCall = async () => {
           const files = readClientFiles();
-          if (files.length === 0) return { error: 'no client credential found' };
-          const grant = readPrivate(path.join(pb204Paths.clients, files.at(-1)));
+          assert.equal(files.length, 1, 'expected exactly one pending credential');
+          const grant = readPrivate(path.join(pb204Paths.clients, files[0]));
+          assert.equal(grant.id + '.json', files[0]);
           const discovery = readPrivate(pb204Paths.discovery);
           const url = `${discovery.url}mcp/bus`;
-          const callMcp = async (method, params, sessionHeader = null, id = 1) => {
-            const res = await fetch(url, {
-              method: 'POST',
-              signal: AbortSignal.timeout(5000),
-              headers: {
-                authorization: `Bearer ${grant.token}`,
-                accept: 'application/json, text/event-stream',
-                'content-type': 'application/json',
-                ...(sessionHeader ? { 'mcp-session-id': sessionHeader, 'mcp-protocol-version': '2025-06-18' } : {}),
-              },
-              body: JSON.stringify({ jsonrpc: '2.0', ...(id === null ? {} : { id }), method, params }),
-            });
-            return {
-              status: res.status,
-              session: res.headers.get('mcp-session-id'),
-              text: await res.text(),
-            };
-          };
-          const init = await callMcp('initialize', {
-            protocolVersion: '2025-06-18',
-            capabilities: {},
-            clientInfo: { name: 'pb204-pending-probe', version: '1' },
-          });
-          await callMcp('notifications/initialized', {}, init.session, null);
-          const denied = await callMcp('tools/call', { name: 'promptobus_task', arguments: {} }, init.session, 2);
-          if (init.session) {
-            await fetch(url, {
-              method: 'DELETE',
-              signal: AbortSignal.timeout(5000),
-              headers: {
-                authorization: `Bearer ${grant.token}`,
-                'mcp-session-id': init.session,
-                'mcp-protocol-version': '2025-06-18',
-              },
-            });
-          }
+          const denied = await withMcpSession(url, grant.token, 'pending-probe', (call) =>
+            call({ name: 'promptobus_task', arguments: {} }),
+          );
           return {
             status: denied.status,
             text: denied.text,
+            clientId: grant.id,
             bindingState: grant.nativeBinding?.state,
             lifetimeKind: grant.lifetime?.kind,
           };
         };
 
         const pb204Host = Object.create(pb204Base);
-        pb204Host.selectParticipantContext = ({ task }) => ({
-          rules: [
-            { path: path.join(pb204Ws, 'AGENTS.md'), reason: 'Workspace rule' },
-            { path: path.join(pb204Repo, 'AGENTS.md'), reason: 'Repository rule' },
-          ],
-          skills: (task.context?.skills ?? []).map((entry) => ({ ...entry, root: pb204Skill })),
-          resources: [],
-        });
+        pb204Host.selectParticipantContext = selectContext(pb204Ws, pb204Repo, pb204Skill);
+
         pb204Host.strictLaunchPolicy = {
           version: STRICT_LAUNCH_POLICY_VERSION,
           resolveHarnesses: async (input) => {
@@ -1649,7 +1373,16 @@ try {
           contextDeclaration: { skills: [{ name: 'selected-procedure', reason: 'PB204 test' }], resources: [] },
         };
 
-        let pb204Worker, pb204Approver, pb204Lead;
+        let pb204Lead;
+        const activeRuns = new Set();
+        function stopAfterTest(t, run) {
+          activeRuns.add(run);
+          t.after(async () => {
+            await codexDriver.stop(run.name);
+            await run.launch.service.revoke();
+            activeRuns.delete(run);
+          });
+        }
         let pb204Spawns = 0;
         const pb204OrigSpawn = codexDriver.spawn;
         codexDriver.spawn = async (...args) => {
@@ -1658,163 +1391,152 @@ try {
         };
         try {
           // 1. Happy path with Codex enabled: worker (reservedSpawn) verifies pending 403 before grant completion, one final authorizeLaunch, one spawn, and realized grant.
-          pb204Trace.length = 0;
-          pb204PendingCheckNeeded = true;
-          pb204PendingProbe = null;
-          const spawnsBeforeOk = pb204Spawns;
-          planParticipant(harness.home, 'worker:pb204-ok', {
-            turns: [{ do: [{ tool: 'promptobus_task', args: { task: pb204Task } }] }],
-          });
-          pb204Worker = await spawn(pb204Host, {
-            repo: 'pb204-live',
-            brief: pb204Brief,
-            task: pb204Task,
-            worker: 'pb204-ok',
-            harness: 'codex',
-            ...pb204Sel,
-          });
-          const preAuth = pb204Trace.find((e) => e.op === 'authorizeLaunch' && e.input.phase === 'preflight');
-          const prepCall = pb204Trace.find((e) => e.op === 'prepareLaunch');
-          const finalCalls = pb204Trace.filter((e) => e.op === 'authorizeLaunch' && e.input.phase === 'final');
-          const finalGrant = readPrivate(pb204Worker.launch.service.credentialFile);
-          check(
-            'PB-204 enabled Codex worker calls authorizeLaunch(final) once after pending 403 and completes one spawn',
-            pb204PendingProbe?.status === 403 &&
-              pb204PendingProbe.bindingState === 'pending' &&
-              pb204PendingProbe.lifetimeKind === 'reservation' &&
-              finalCalls.length === 1 &&
-              finalCalls[0].input.attempt.attemptId === preAuth.input.attempt.attemptId &&
-              finalCalls[0].input.attempt.selectionRevision === preAuth.input.attempt.selectionRevision &&
-              finalCalls[0].input.target.cwd === prepCall.target.cwd &&
-              finalCalls[0].input.preparation.receiptId === 'pb204-rcpt-1' &&
-              pb204Spawns === spawnsBeforeOk + 1 &&
-              finalGrant?.nativeBinding?.state === 'bound' &&
-              finalGrant?.lifetime?.kind === 'managed',
-            JSON.stringify({ pb204PendingProbe, finalCalls, pb204Spawns, spawnsBeforeOk, finalGrant }),
-          );
+          await test(`Reserved worker crosses pending denial and one final authorization before binding`, async (t) => {
+            pb204Trace.length = 0;
+            pb204PendingCheckNeeded = true;
+            pb204PendingProbe = null;
+            const spawnsBeforeOk = pb204Spawns;
+            planParticipant(harness.home, 'worker:pb204-ok', taskTurn(pb204Task));
 
-          // Stop worker before reviewer/approver checks and test pending managed 403 on live service.
-          await codexDriver.stop(pb204Worker.name);
-          await pb204Worker.launch.service.revoke();
-          pb204Worker = null;
-
-          // Pending managed grant (post-bindServiceClient, pre-realize) also returns 403 for tools/call.
-          const pendingManagedTask = 'pb204-pending-managed-t20261101-000022';
-          bus(pb204Home, { cli: pb204Base.version }).createTask({
-            id: pendingManagedTask,
-            title: 'pb204 pending managed 403',
-            owner: participantRecord('orchestrator', { owner: 'fixture-root-owner' }),
-          });
-          const pendingRecord = path.join(pb204Ws, 'pending-managed-record.json');
-          writeJsonAtomic(
-            pendingRecord,
-            {
-              home: pb204Home,
-              task: pendingManagedTask,
-              address: 'worker:pending-managed',
-              ref: 'pending-managed-ref',
-              launchId: 'pending-managed-launch',
-            },
-            { mode: 0o600 },
-          );
-          bus(pb204Home, { cli: pb204Base.version }).assignParticipant(
-            pendingManagedTask,
-            participantRecord('worker:pending-managed', {
+            const pb204Worker = await spawn(pb204Host, {
+              repo: 'pb204-live',
+              brief: pb204Brief,
+              task: pb204Task,
+              worker: 'pb204-ok',
               harness: 'codex',
-              mode: 'managed',
-              sessionRef: 'pending-managed-ref',
-              sessionRecord: pendingRecord,
-              nativeLaunchId: 'pending-managed-launch',
-            }),
-          );
-          const pendingManagedCred = await registerServiceClient(
-            pb204Host,
-            {
-              cwd: pb204Ws,
-              env: {
-                ...pb204Options.env,
-                PROMPTOBUS_HOME: pb204Home,
-                PROMPTOBUS_TASK: pendingManagedTask,
-                PROMPTOBUS_ROLE: 'worker:pending-managed',
+              ...pb204Sel,
+            });
+            stopAfterTest(t, pb204Worker);
+            const preAuth = pb204Trace.find((e) => e.op === 'authorizeLaunch' && e.input.phase === 'preflight');
+            const prepCall = pb204Trace.find((e) => e.op === 'prepareLaunch');
+            const finalCalls = pb204Trace.filter((e) => e.op === 'authorizeLaunch' && e.input.phase === 'final');
+            const finalGrant = readPrivate(pb204Worker.launch.service.credentialFile);
+            assert.ok(
+              pb204PendingProbe?.status === 403 &&
+                pb204PendingProbe.clientId === pb204Worker.launch.service.clientId &&
+                pb204PendingProbe.bindingState === 'pending' &&
+                pb204PendingProbe.lifetimeKind === 'reservation' &&
+                finalCalls.length === 1 &&
+                finalCalls[0].input.attempt.attemptId === preAuth.input.attempt.attemptId &&
+                finalCalls[0].input.attempt.selectionRevision === preAuth.input.attempt.selectionRevision &&
+                finalCalls[0].input.target.cwd === prepCall.target.cwd &&
+                finalCalls[0].input.preparation.receiptId === 'pb204-rcpt-1' &&
+                pb204Spawns === spawnsBeforeOk + 1 &&
+                finalGrant?.nativeBinding?.state === 'bound' &&
+                finalGrant?.lifetime?.kind === 'managed',
+              'enabled Codex worker calls authorizeLaunch(final) once after pending 403 and completes one spawn' +
+                ': ' +
+                JSON.stringify({
+                  pb204PendingProbe,
+                  phases: finalCalls.map((call) => call.input.phase),
+                  pb204Spawns,
+                  spawnsBeforeOk,
+                  state: finalGrant?.nativeBinding?.state,
+                }),
+            );
+          });
+          await test(`A registered managed lifetime is still denied until native realization`, async () => {
+            const task = 'pb204-pending-managed-t20261101-000022',
+              address = 'worker:pending-managed',
+              ref = 'pending-managed-ref',
+              launchId = 'pending-managed-launch';
+            const record = path.join(pb204Ws, 'pending-managed-record.json');
+            const journal = bus(pb204Home, { cli: pb204Base.version });
+            journal.createTask({
+              id: task,
+              title: 'pending managed 403',
+              owner: participantRecord('orchestrator', { owner: 'fixture-root-owner' }),
+            });
+            writeJsonAtomic(record, { home: pb204Home, task, address, ref, launchId }, { mode: 0o600 });
+            journal.assignParticipant(
+              task,
+              participantRecord(address, {
+                harness: 'codex',
+                mode: 'managed',
+                sessionRef: ref,
+                sessionRecord: record,
+                nativeLaunchId: launchId,
+              }),
+            );
+            const credential = await registerServiceClient(
+              pb204Host,
+              {
+                cwd: pb204Ws,
+                env: {
+                  ...pb204Options.env,
+                  PROMPTOBUS_HOME: pb204Home,
+                  PROMPTOBUS_TASK: task,
+                  PROMPTOBUS_ROLE: address,
+                },
+                pollEnv: pb204Options.env,
+                nativeBinding: { kind: 'codex', state: 'pending' },
+                lifetime: { kind: 'managed', task, address, ref, launchId, record },
               },
-              pollEnv: pb204Options.env,
-              nativeBinding: { kind: 'codex', state: 'pending' },
-              lifetime: {
-                kind: 'managed',
-                task: pendingManagedTask,
-                address: 'worker:pending-managed',
-                ref: 'pending-managed-ref',
-                launchId: 'pending-managed-launch',
-                record: pendingRecord,
-              },
-            },
-            pb204Options,
-          );
-          const managedPendingProbe = await probePendingToolsCall();
-          check(
-            'PB-204 pending managed grant returns 403 for tools/call before native session realization',
-            managedPendingProbe.status === 403 &&
-              managedPendingProbe.bindingState === 'pending' &&
-              managedPendingProbe.lifetimeKind === 'managed',
-            JSON.stringify(managedPendingProbe),
-          );
-          await (
-            await import('../lib/service-client.js')
-          ).revokeServiceClient(pb204Host, pendingManagedCred.clientId, pb204Options);
-
-          // Direct driver.spawn happy path: approver + lead.
-          bus(pb204Home, { cli: pb204Base.version }).assignParticipant(
-            pb204Task,
-            participantRecord('worker:pb204-live', {
-              harness: 'codex',
-              repoAbs: pb204Repo,
-              worktree: pb204Repo,
-              started: new Date().toISOString(),
-            }),
-          );
-          sendMessage(pb204Home, pb204Task, {
-            from: 'worker:pb204-live',
-            to: 'orchestrator',
-            type: 'result',
-            body: 'seed worker done',
-          });
-          bus(pb204Home, { cli: pb204Base.version }).assignParticipant(
-            pb204Task,
-            participantRecord('reviewer:pb204-live', {
-              harness: 'codex',
-              repoAbs: pb204Repo,
-              reviewAssignedAt: new Date().toISOString(),
-            }),
-          );
-          sendMessage(pb204Home, pb204Task, {
-            from: 'reviewer:pb204-live',
-            to: 'orchestrator',
-            type: 'result',
-            body: 'seed review done',
+              pb204Options,
+            );
+            try {
+              const probe = await probePendingToolsCall();
+              assert.equal(probe.clientId, credential.clientId);
+              assert.equal(probe.status, 403);
+              assert.equal(probe.bindingState, 'pending');
+              assert.equal(probe.lifetimeKind, 'managed');
+            } finally {
+              await revokeServiceClient(pb204Host, credential.clientId, pb204Options);
+            }
           });
 
-          pb204Trace.length = 0;
-          const spawnsBeforeApprover = pb204Spawns;
-          planParticipant(harness.home, 'approver:pb204-live', {
-            turns: [{ do: [{ tool: 'promptobus_task', args: { task: pb204Task } }] }],
+          await test(`Direct approver rechecks its exact checkout at final admission`, async (t) => {
+            // Direct driver.spawn happy path: approver + lead.
+            bus(pb204Home, { cli: pb204Base.version }).assignParticipant(
+              pb204Task,
+              participantRecord('worker:pb204-live', {
+                harness: 'codex',
+                repoAbs: pb204Repo,
+                worktree: pb204Repo,
+                started: new Date().toISOString(),
+              }),
+            );
+            sendMessage(pb204Home, pb204Task, {
+              from: 'worker:pb204-live',
+              to: 'orchestrator',
+              type: 'result',
+              body: 'seed worker done',
+            });
+            bus(pb204Home, { cli: pb204Base.version }).assignParticipant(
+              pb204Task,
+              participantRecord('reviewer:pb204-live', {
+                harness: 'codex',
+                repoAbs: pb204Repo,
+                reviewAssignedAt: new Date().toISOString(),
+              }),
+            );
+            sendMessage(pb204Home, pb204Task, {
+              from: 'reviewer:pb204-live',
+              to: 'orchestrator',
+              type: 'result',
+              body: 'seed review done',
+            });
+
+            pb204Trace.length = 0;
+            const spawnsBeforeApprover = pb204Spawns;
+            planParticipant(harness.home, 'approver:pb204-live', taskTurn(pb204Task));
+
+            const pb204Approver = await approverLift(pb204Host, {
+              target: pb204Repo,
+              task: pb204Task,
+              harness: 'codex',
+              ...pb204Sel,
+            });
+            stopAfterTest(t, pb204Approver);
+            const appFinal = pb204Trace.filter((e) => e.op === 'authorizeLaunch' && e.input.phase === 'final');
+            assert.ok(
+              appFinal.length === 1 &&
+                appFinal[0].input.target.role === 'approver' &&
+                appFinal[0].input.target.cwd === pb204Approver.worktreePath &&
+                pb204Spawns === spawnsBeforeApprover + 1,
+              'direct driver.spawn approver passes final admission once and starts once',
+            );
           });
-          pb204Approver = await approverLift(pb204Host, {
-            target: pb204Repo,
-            task: pb204Task,
-            harness: 'codex',
-            ...pb204Sel,
-          });
-          const appFinal = pb204Trace.filter((e) => e.op === 'authorizeLaunch' && e.input.phase === 'final');
-          check(
-            'PB-204 direct driver.spawn approver passes final admission once and starts once',
-            appFinal.length === 1 &&
-              appFinal[0].input.target.role === 'approver' &&
-              appFinal[0].input.target.cwd === pb204Approver.worktreePath &&
-              pb204Spawns === spawnsBeforeApprover + 1,
-          );
-          await codexDriver.stop(pb204Approver.name);
-          await pb204Approver.launch.service.revoke();
-          pb204Approver = null;
 
           // 2. Disable Codex AFTER preparation across all 6 role entry points -> 0 spawns, 0 grants.
           pb204OnPrepare = () => {
@@ -1865,118 +1587,95 @@ try {
             ],
           ];
           for (const [roleName, runRole] of afterPrepCases) {
-            pb204Harnesses = ['codex'];
-            pb204FinalMode = 'allow';
-            pb204Trace.length = 0;
-            let refusedErr = null;
-            try {
-              await runRole();
-            } catch (error) {
-              refusedErr = error;
-            }
-            check(
-              `PB-204 ${roleName} disabling Codex after prepareLaunch refuses with 0 spawns and 0 grants`,
-              !!refusedErr &&
-                /harness-disabled/.test(refusedErr.message) &&
-                pb204Trace.some((e) => e.op === 'authorizeLaunch' && e.input.phase === 'final') &&
-                pb204Spawns === spawnsBeforeAfterPrep &&
-                readClientFiles().length === 0,
-              JSON.stringify({ roleName, err: refusedErr?.message, clients: readClientFiles() }),
-            );
+            await test(`Disabling Codex after prepare blocks ${roleName} with zero spawns and grants`, async () => {
+              pb204Harnesses = ['codex'];
+              pb204FinalMode = 'allow';
+              pb204Trace.length = 0;
+              await assert.rejects(runRole, /harness-disabled/);
+              assert.ok(pb204Trace.some((e) => e.op === 'authorizeLaunch' && e.input.phase === 'final'));
+              assert.equal(pb204Spawns, spawnsBeforeAfterPrep);
+              assert.deepEqual(readClientFiles(), []);
+            });
           }
 
           // 3. Disable Codex AFTER preliminary registration (replaceMcpServers) -> pending 403 observed, 0 spawns, 0 grants, retry succeeds.
-          pb204OnPrepare = null;
-          pb204Harnesses = ['codex'];
-          pb204FinalMode = 'allow';
-          const origReplaceMcp = codexDriver.replaceMcpServers;
-          let prelimProbe = null;
-          codexDriver.replaceMcpServers = (...args) => {
-            origReplaceMcp(...args);
-            pb204FinalMode = 'refuse';
-            pb204Harnesses = [];
-            pb204PendingCheckNeeded = true;
-          };
-          let prelimErr = null;
-          try {
-            await spawn(pb204Host, {
-              repo: 'pb204-live',
-              brief: pb204Brief,
-              task: pb204Task,
-              worker: 'pb204-after-prelim',
-              ...pb204Sel,
-            });
-          } catch (error) {
-            prelimErr = error;
-          } finally {
-            codexDriver.replaceMcpServers = origReplaceMcp;
-            prelimProbe = pb204PendingProbe;
-          }
-          const refusedWorkerRec = participantOf(readTask(pb204Home, pb204Task), 'worker:pb204-after-prelim');
-          check(
-            'PB-204 disabling Codex after preliminary registration observes pending 403, revokes grant, marks unlaunched, and spawns 0',
-            !!prelimErr &&
-              /harness-disabled/.test(prelimErr.message) &&
-              prelimProbe?.status === 403 &&
-              prelimProbe.bindingState === 'pending' &&
-              pb204Spawns === spawnsBeforeAfterPrep &&
-              readClientFiles().length === 0 &&
-              !refusedWorkerRec?.metadata?.sessionId &&
-              refusedWorkerRec?.metadata?.nativeUnlaunched === refusedWorkerRec?.metadata?.nativeLaunchId,
-            JSON.stringify({ err: prelimErr?.message, prelimProbe, refusedWorkerRec }),
-          );
+          await test(`Revocation after preliminary registration fences the worker and allows one retry`, async (t) => {
+            pb204OnPrepare = null;
+            pb204Harnesses = ['codex'];
+            pb204FinalMode = 'allow';
+            const origReplaceMcp = codexDriver.replaceMcpServers;
+            pb204PendingProbe = null;
+            codexDriver.replaceMcpServers = (...args) => {
+              origReplaceMcp(...args);
+              pb204FinalMode = 'refuse';
+              pb204Harnesses = [];
+              pb204PendingCheckNeeded = true;
+            };
+            const launchRetry = () =>
+              spawn(pb204Host, {
+                repo: 'pb204-live',
+                brief: pb204Brief,
+                task: pb204Task,
+                worker: 'pb204-after-prelim',
+                ...pb204Sel,
+              });
+            try {
+              await assert.rejects(launchRetry, /harness-disabled/);
+            } finally {
+              codexDriver.replaceMcpServers = origReplaceMcp;
+            }
+            const prelimProbe = pb204PendingProbe;
+            const refusedWorkerRec = participantOf(readTask(pb204Home, pb204Task), 'worker:pb204-after-prelim');
+            assert.equal(prelimProbe?.status, 403);
+            assert.equal(prelimProbe.bindingState, 'pending');
+            assert.equal(prelimProbe.lifetimeKind, 'reservation');
+            assert.equal(pb204Spawns, spawnsBeforeAfterPrep);
+            assert.deepEqual(readClientFiles(), []);
+            const refused = refusedWorkerRec.metadata;
+            assert.ok(!refused.sessionId);
+            assert.equal(typeof refused.nativeLaunchId, 'string');
+            assert.equal(refused.nativeUnlaunched, refused.nativeLaunchId);
 
-          // Retry same worker operation after re-enabling Codex -> one grant, one spawn.
-          pb204Harnesses = ['codex'];
-          pb204FinalMode = 'allow';
-          planParticipant(harness.home, 'worker:pb204-after-prelim', {
-            turns: [{ do: [{ tool: 'promptobus_task', args: { task: pb204Task } }] }],
+            // Retry same worker operation after re-enabling Codex -> one grant, one spawn.
+            pb204Harnesses = ['codex'];
+            pb204FinalMode = 'allow';
+            planParticipant(harness.home, 'worker:pb204-after-prelim', taskTurn(pb204Task));
+
+            const pb204Worker = await launchRetry();
+            stopAfterTest(t, pb204Worker);
+            assert.ok(
+              pb204Spawns === spawnsBeforeAfterPrep + 1 &&
+                readClientFiles().length === 1 &&
+                readPrivate(pb204Worker.launch.service.credentialFile)?.nativeBinding?.state === 'bound',
+              'retrying previously refused worker after re-enabling Codex yields 1 spawn and 1 bound grant',
+            );
           });
-          pb204Worker = await spawn(pb204Host, {
-            repo: 'pb204-live',
-            brief: pb204Brief,
-            task: pb204Task,
-            worker: 'pb204-after-prelim',
-            ...pb204Sel,
-          });
-          check(
-            'PB-204 retrying previously refused worker after re-enabling Codex yields 1 spawn and 1 bound grant',
-            pb204Spawns === spawnsBeforeAfterPrep + 1 &&
-              readClientFiles().length === 1 &&
-              readPrivate(pb204Worker.launch.service.credentialFile)?.nativeBinding?.state === 'bound',
-          );
-          await codexDriver.stop(pb204Worker.name);
-          await pb204Worker.launch.service.revoke();
-          pb204Worker = null;
 
           // Also verify lead happy path (deferTaskBinding + direct driver.spawn).
-          pb204Trace.length = 0;
-          const spawnsBeforeLead = pb204Spawns;
-          planParticipant(harness.home, 'orchestrator', {
-            turns: [{ do: [{ tool: 'promptobus_task', args: { task: 'pb204-lead' } }] }],
+          await test(`Direct lead authorizes once and binds its deferred grant`, async (t) => {
+            pb204Trace.length = 0;
+            const spawnsBeforeLead = pb204Spawns;
+            planParticipant(harness.home, 'orchestrator', taskTurn('pb204-lead'));
+
+            pb204Lead = await lead(pb204Host, {
+              brief: pb204Brief,
+              permissionMode: 'full-access',
+              ...pb204Sel,
+            });
+            stopAfterTest(t, pb204Lead);
+            const leadFinal = pb204Trace.filter((e) => e.op === 'authorizeLaunch' && e.input.phase === 'final');
+            assert.ok(
+              leadFinal.length === 1 &&
+                leadFinal[0].input.target.role === 'orchestrator' &&
+                pb204Spawns === spawnsBeforeLead + 1 &&
+                readPrivate(pb204Lead.launch.service.credentialFile)?.nativeBinding?.state === 'bound',
+              'direct driver.spawn lead passes final admission once and binds its grant',
+            );
           });
-          pb204Lead = await lead(pb204Host, {
-            brief: pb204Brief,
-            permissionMode: 'full-access',
-            ...pb204Sel,
-          });
-          const leadFinal = pb204Trace.filter((e) => e.op === 'authorizeLaunch' && e.input.phase === 'final');
-          check(
-            'PB-204 direct driver.spawn lead passes final admission once and binds its grant',
-            leadFinal.length === 1 &&
-              leadFinal[0].input.target.role === 'orchestrator' &&
-              pb204Spawns === spawnsBeforeLead + 1 &&
-              readPrivate(pb204Lead.launch.service.credentialFile)?.nativeBinding?.state === 'bound',
-          );
         } finally {
           codexDriver.spawn = pb204OrigSpawn;
-          for (const live of [pb204Worker, pb204Approver, pb204Lead]) {
-            if (!live) continue;
-            if (readSession(live.name, live.env)) await codexDriver.stop(live.name);
-            if (live.launch?.service?.credentialFile && existsSync(live.launch.service.credentialFile)) {
-              await live.launch.service.revoke();
-            }
-          }
+          await retireCodex(...activeRuns);
+
           await abortTaskWarden(pb204Base, pb204Task, pb204Options);
           if (pb204Lead?.task) await abortTaskWarden(pb204Base, pb204Lead.task, pb204Options);
           const pb204Svc = await workspaceServiceStatus(pb204Base, pb204Options);

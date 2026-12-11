@@ -1,4 +1,6 @@
-import { check } from './check.mjs';
+import './home.mjs';
+import assert from 'node:assert/strict';
+import test, { after, beforeEach, describe } from 'node:test';
 import { makeServiceTestDirectory } from './service-test-directory.mjs';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, realpathSync, rmSync } from 'node:fs';
@@ -53,14 +55,7 @@ const binding = {
   profile: 'ordinary',
   phase: 'bound',
 };
-const refused = async (action) => {
-  try {
-    await action();
-    return false;
-  } catch {
-    return true;
-  }
-};
+
 const transaction = async (action) => {
   const release = await acquireServiceLock(path.join(paths.directory, 'root-admission.lock'));
   if (!release) throw new Error('Fixture native owner lock is occupied');
@@ -70,260 +65,234 @@ const transaction = async (action) => {
     release();
   }
 };
-try {
-  await transaction(async () => {
-    await recordNativeBinding(paths, binding, context);
-    await recordNativeBinding(paths, structuredClone(binding), context);
-  });
-  check('exact repeated native binding is durable and idempotent', readPrivate(ledger).bindings.length === 1);
-  const retainedLedger = readPrivate(ledger),
-    sourceFile = path.join(paths.directory, `standalone-launch-${binding.nonce}.json`);
-  const profileFile = path.join(paths.directory, 'root-profile-ordinary.json');
-  const profile = {
-    mode: 'standalone',
-    root: paths.root,
-    home: paths.home,
-    harness: binding.harness,
-    nativeStore: root,
-  };
-  writePrivate(sourceFile, {
-    ...binding,
-    root: paths.root,
-    home: paths.home,
-    nativeId: binding.nativeId,
-    resumeNativeId: null,
-  });
-  for (const harness of [['claude'], { value: 'claude' }, null]) {
-    writePrivate(profileFile, { ...profile, harness });
-    const bytes = readFileSync(profileFile, 'utf8');
-    check(
-      'a nonprimitive retained native-profile harness cannot be treated as a foreign harness',
-      (await refused(() => assertNativeBinding(paths, binding, context))) &&
-        readFileSync(profileFile, 'utf8') === bytes,
-    );
-  }
-  writePrivate(profileFile, profile);
-  rmSync(sourceFile);
-  const competitor = { ...binding, ownerKey: randomUUID(), nonce: randomUUID() };
-  for (const field of ['harness', 'source'])
-    for (const value of [[binding[field]], { value: binding[field] }, null]) {
-      writePrivate(ledger, { ...retainedLedger, bindings: [{ ...binding, [field]: value }] });
-      const bytes = readFileSync(ledger, 'utf8');
-      check(
-        `retired source: corrupt ledger ${field} cannot admit a competing same-store same-ID generation`,
-        (await refused(() => transaction(() => recordNativeBinding(paths, competitor, context)))) &&
-          readFileSync(ledger, 'utf8') === bytes,
+describe('Native admission ledger', () => {
+  beforeEach(freshLedgerFixture);
+  after(() => rmSync(base, { recursive: true, force: true }));
+  test(`Retired launch preserves the exact ledger owner across malformed profiles, sources and competitors`, async () => {
+    await transaction(async () => {
+      await recordNativeBinding(paths, binding, context);
+      await recordNativeBinding(paths, structuredClone(binding), context);
+    });
+    assert.equal(readPrivate(ledger).bindings.length, 1);
+    const retainedLedger = readPrivate(ledger),
+      sourceFile = path.join(paths.directory, `standalone-launch-${binding.nonce}.json`);
+    const profileFile = path.join(paths.directory, 'root-profile-ordinary.json');
+    const profile = {
+      mode: 'standalone',
+      root: paths.root,
+      home: paths.home,
+      harness: binding.harness,
+      nativeStore: root,
+    };
+    writePrivate(sourceFile, {
+      ...binding,
+      root: paths.root,
+      home: paths.home,
+      nativeId: binding.nativeId,
+      resumeNativeId: null,
+    });
+    for (const harness of [['claude'], { value: 'claude' }, null]) {
+      writePrivate(profileFile, { ...profile, harness });
+      const bytes = readFileSync(profileFile, 'utf8');
+      await assert.rejects(() => assertNativeBinding(paths, binding, context));
+      assert.equal(readFileSync(profileFile, 'utf8'), bytes, JSON.stringify(harness));
+    }
+    writePrivate(profileFile, profile);
+    rmSync(sourceFile);
+    const competitor = { ...binding, ownerKey: randomUUID(), nonce: randomUUID() };
+    for (const field of ['harness', 'source'])
+      for (const value of [[binding[field]], { value: binding[field] }, null]) {
+        writePrivate(ledger, { ...retainedLedger, bindings: [{ ...binding, [field]: value }] });
+        const bytes = readFileSync(ledger, 'utf8');
+        await assert.rejects(transaction(() => recordNativeBinding(paths, competitor, context)));
+        assert.equal(readFileSync(ledger, 'utf8'), bytes, field);
+      }
+    writePrivate(ledger, retainedLedger);
+    rmSync(profileFile);
+    for (const source of ['bb', 'managed']) {
+      await assert.rejects(
+        () =>
+          assertNativeBinding(paths, { ...binding, source, ownerKey: 'other-generation', nonce: 'different' }, context),
+        undefined,
+        source,
       );
     }
-  writePrivate(ledger, retainedLedger);
-  rmSync(profileFile);
-  for (const source of ['bb', 'managed']) {
-    check(
-      `standalone then ${source} cannot replace the same actual tuple`,
-      await refused(() =>
-        assertNativeBinding(paths, { ...binding, source, ownerKey: 'other-generation', nonce: 'different' }, context),
-      ),
+  });
+  test(`Only the original managed publisher can refine unknown provenance`, async () => {
+    const unknown = {
+      ...binding,
+      source: 'managed',
+      nativeStore: null,
+      process: null,
+      ownerKey: 'owned-launch',
+      nonce: 'owned-launch',
+      profile: undefined,
+      phase: undefined,
+    };
+    await transaction(() => recordNativeBinding(paths, unknown, context));
+    await assert.rejects(() => assertNativeBinding(paths, binding, context));
+    await assertNativeBinding(paths, { ...binding, nativeId: 'unrelated-native' }, context);
+
+    await transaction(() =>
+      recordNativeBinding(paths, { ...unknown, nativeStore: root, process: binding.process }, context),
     );
-  }
-  freshLedgerFixture();
-  const unknown = {
-    ...binding,
-    source: 'managed',
-    nativeStore: null,
-    process: null,
-    ownerKey: 'owned-launch',
-    nonce: 'owned-launch',
-    profile: undefined,
-    phase: undefined,
-  };
-  await transaction(() => recordNativeBinding(paths, unknown, context));
-  check(
-    'managed unknown provenance then standalone refuses the potentially matching identity',
-    await refused(() => assertNativeBinding(paths, binding, context)),
-  );
-  check(
-    'unknown managed provenance does not block an unrelated actual ID',
-    !(await refused(() => assertNativeBinding(paths, { ...binding, nativeId: 'unrelated-native' }, context))),
-  );
-  await transaction(() =>
-    recordNativeBinding(paths, { ...unknown, nativeStore: root, process: binding.process }, context),
-  );
-  check(
-    'the same managed publisher generation can refine only its own unknown provenance',
-    readPrivate(ledger).bindings[0].nativeStore === root,
-  );
-  check(
-    'another publisher cannot refine an unresolved managed generation',
-    await refused(() =>
+    assert.equal(readPrivate(ledger).bindings[0].nativeStore, root);
+    await assert.rejects(() =>
       assertNativeBinding(
         paths,
         { ...unknown, ownerKey: 'foreign-launch', nativeStore: root, process: binding.process },
         context,
       ),
-    ),
-  );
-  freshLedgerFixture();
-  await transaction(() => recordNativeBinding(paths, { ...binding, source: 'bb', ownerKey: 'thr_exact' }, context));
-  check(
-    'BB then standalone refuses the same actual tuple',
-    await refused(() => assertNativeBinding(paths, binding, context)),
-  );
-  writePrivate(ledger, { schemaVersion: 2, root: paths.root, home: paths.home, bindings: 'corrupt' });
-  check(
-    'a corrupt available registry is not treated as empty',
-    await refused(() => assertNativeBinding(paths, binding, context)),
-  );
-  freshLedgerFixture();
-  const registry = path.join(base, 'legacy-harness');
-  privateDirectory(registry);
-  privateDirectory(path.join(registry, 'sessions'));
-  const previous = host.harnessStateHome;
-  host.harnessStateHome = () => registry;
-  writePrivate(path.join(registry, 'sessions', 'legacy.json'), {
-    home: paths.home,
-    sessionId: binding.nativeId,
-    launchId: 'legacy-launch',
+    );
   });
-  check(
-    'matching accessible legacy identity is excluded before the new ledger exists',
-    await refused(() => assertNativeBinding(paths, binding, context)),
-  );
-  check(
-    'legacy identity inspection keeps unrelated identities available',
-    !(await refused(() => assertNativeBinding(paths, { ...binding, nativeId: 'unrelated-native' }, context))),
-  );
-  host.harnessStateHome = previous;
+  test(`BB ownership and corrupt registries both block standalone reuse`, async () => {
+    await transaction(() => recordNativeBinding(paths, { ...binding, source: 'bb', ownerKey: 'thr_exact' }, context));
+    await assert.rejects(() => assertNativeBinding(paths, binding, context));
+
+    writePrivate(ledger, { schemaVersion: 2, root: paths.root, home: paths.home, bindings: 'corrupt' });
+    await assert.rejects(() => assertNativeBinding(paths, binding, context));
+  });
+  test(`Legacy sessions exclude matching identities before the first ledger write`, async () => {
+    const registry = path.join(base, 'legacy-harness');
+    privateDirectory(registry);
+    privateDirectory(path.join(registry, 'sessions'));
+    const previous = host.harnessStateHome;
+    host.harnessStateHome = () => registry;
+    writePrivate(path.join(registry, 'sessions', 'legacy.json'), {
+      home: paths.home,
+      sessionId: binding.nativeId,
+      launchId: 'legacy-launch',
+    });
+    try {
+      await assert.rejects(() => assertNativeBinding(paths, binding, context));
+      await assertNativeBinding(paths, { ...binding, nativeId: 'unrelated-native' }, context);
+    } finally {
+      host.harnessStateHome = previous;
+    }
+  });
 
   // Registered fake driver admission through contract without closed-list harness IDs.
-  freshLedgerFixture();
-  const fakeTask = 'fake-admit-t20261105-000001';
-  const fakeAddress = 'worker:fake-admit';
-  const fakeRef = 'Fake Admit';
-  const fakeNativeId = 'fake-native-admit-1';
-  const fakeLaunchId = randomUUID();
-  const fakeRecord = path.join(paths.directory, 'fake-admit-record.json');
-  const fakeStore = path.join(base, 'fake-native-store');
-  privateDirectory(fakeStore);
-  const proc = requireProcess();
-  let verifyCalls = 0;
-  let freshCalls = 0;
-  const fakeDriver = {
-    ...claudeDriver,
-    id: 'fake-admit',
-    capabilities: { ...claudeDriver.capabilities, managedHttp: true },
-    options: {
-      ...claudeDriver.options,
-      mcpIdentity: { recordVar: 'PROMPTOBUS_FAKE_ADMIT_SESSION', idField: 'sessionId' },
-      nativeBindingField: 'sessionId',
-    },
-    replaceMcpServers: () => {},
-    verifyManagedNativeAdmission: ({ record, nativeId, nativeStore, process: observedProc }) => {
-      verifyCalls += 1;
-      if (
-        record.nativeAdmissionEvidence?.kind !== 'fake-admit-api' ||
-        nativeId !== fakeNativeId ||
-        nativeStore !== fakeStore ||
-        JSON.stringify(observedProc) !== JSON.stringify(proc)
-      ) {
-        throw new Error('Fake admission verifier rejected unproved record');
-      }
-    },
-    isFreshManagedNativeAdmission: ({ record, nativeStore, process: observedProc }) => {
-      freshCalls += 1;
-      return nativeStore !== null && observedProc !== null && record.nativeAdmissionEvidence?.method === 'create';
-    },
-  };
-  REGISTRY.drivers['fake-admit'] = fakeDriver;
-  try {
-    createTask(paths.home, { id: fakeTask, title: 'fake admission' });
-    const owner = participantRecord(fakeAddress, {
-      harness: 'fake-admit',
-      mode: 'managed',
-      sessionRef: fakeRef,
-      sessionId: fakeNativeId,
-      sessionRecord: fakeRecord,
-    });
-    upsertParticipant(paths.home, fakeTask, owner);
-    const fakeGrant = {
-      runtime: runtimeIdentity(host),
-      lifetime: {
-        kind: 'managed',
+  test(`Registered driver verifies freshness, field and participant generation under lock before publication`, async () => {
+    const fakeTask = 'fake-admit-t20261105-000001';
+    const fakeAddress = 'worker:fake-admit';
+    const fakeRef = 'Fake Admit';
+    const fakeNativeId = 'fake-native-admit-1';
+    const fakeLaunchId = randomUUID();
+    const fakeRecord = path.join(paths.directory, 'fake-admit-record.json');
+    const fakeStore = path.join(base, 'fake-native-store');
+    privateDirectory(fakeStore);
+    const proc = requireProcess();
+    let verifyCalls = 0;
+    let freshCalls = 0;
+    const fakeDriver = {
+      ...claudeDriver,
+      id: 'fake-admit',
+      capabilities: { ...claudeDriver.capabilities, managedHttp: true },
+      options: {
+        ...claudeDriver.options,
+        mcpIdentity: { recordVar: 'PROMPTOBUS_FAKE_ADMIT_SESSION', idField: 'sessionId' },
+        nativeBindingField: 'sessionId',
+      },
+      replaceMcpServers: () => {},
+      verifyManagedNativeAdmission: ({ record, nativeId, nativeStore, process: observedProc }) => {
+        verifyCalls += 1;
+        if (
+          record.nativeAdmissionEvidence?.kind !== 'fake-admit-api' ||
+          nativeId !== fakeNativeId ||
+          nativeStore !== fakeStore ||
+          JSON.stringify(observedProc) !== JSON.stringify(proc)
+        ) {
+          throw new Error('Fake admission verifier rejected unproved record');
+        }
+      },
+      isFreshManagedNativeAdmission: ({ record, nativeStore, process: observedProc }) => {
+        freshCalls += 1;
+        return nativeStore !== null && observedProc !== null && record.nativeAdmissionEvidence?.method === 'create';
+      },
+    };
+    REGISTRY.drivers['fake-admit'] = fakeDriver;
+    try {
+      createTask(paths.home, { id: fakeTask, title: 'fake admission' });
+      const owner = participantRecord(fakeAddress, {
+        harness: 'fake-admit',
+        mode: 'managed',
+        sessionRef: fakeRef,
+        sessionId: fakeNativeId,
+        sessionRecord: fakeRecord,
+      });
+      upsertParticipant(paths.home, fakeTask, owner);
+      const fakeGrant = {
+        runtime: runtimeIdentity(host),
+        lifetime: {
+          kind: 'managed',
+          task: fakeTask,
+          address: fakeAddress,
+          ref: fakeRef,
+          launchId: fakeLaunchId,
+          record: fakeRecord,
+        },
+        nativeBinding: { kind: 'fake-admit', state: 'pending' },
+      };
+      const publication = {
+        home: paths.home,
         task: fakeTask,
         address: fakeAddress,
         ref: fakeRef,
         launchId: fakeLaunchId,
-        record: fakeRecord,
-      },
-      nativeBinding: { kind: 'fake-admit', state: 'pending' },
-    };
-    const publication = {
-      home: paths.home,
-      task: fakeTask,
-      address: fakeAddress,
-      ref: fakeRef,
-      launchId: fakeLaunchId,
-      sessionId: fakeNativeId,
-      nativeAdmission: { harness: 'fake-admit', nativeStore: fakeStore, nativeId: fakeNativeId, process: proc },
-      nativeAdmissionEvidence: { kind: 'fake-admit-api', method: 'create' },
-    };
-    const reserve = () => reserveManagedNativeIdentity(paths, fakeGrant, fakeNativeId, context);
-    writePrivate(fakeRecord, { ...publication, nativeAdmissionEvidence: { kind: 'fake-admit-api', method: 'resume' } });
-    check(
-      'fake driver refuses first native admission when isFreshManagedNativeAdmission returns false',
-      (await refused(reserve)) && verifyCalls === 1 && freshCalls === 1 && readPrivate(ledger) === null,
-    );
-    writePrivate(fakeRecord, { ...publication, sessionId: undefined, threadId: fakeNativeId });
-    const wrongField = await reserve().catch((error) => error.message);
-    check(
-      'a second identity field cannot replace the registered record field',
-      /exact current owned launch record/.test(wrongField) && verifyCalls === 1 && readPrivate(ledger) === null,
-      wrongField,
-    );
-    writePrivate(fakeRecord, publication);
-    const stages = [];
-    fakeDriver.verifyManagedAdmissionUnderLock = ({ stage }) => {
-      stages.push(stage);
-      if (stage === 'post-assert')
-        upsertParticipant(paths.home, fakeTask, {
-          ...owner,
-          metadata: { ...owner.metadata, nativeLaunchId: 'other-generation' },
-        });
-    };
-    const stale = await reserve().catch((error) => error.message);
-    check(
-      'participant replacement during locked verification leaves no admission',
-      stages.join() === 'lock-acquired,post-assert' &&
-        /participant changed/.test(stale) &&
-        readPrivate(ledger) === null,
-      JSON.stringify({ stages, stale }),
-    );
-    delete fakeDriver.verifyManagedAdmissionUnderLock;
-    upsertParticipant(paths.home, fakeTask, owner);
-    await reserve();
-    const savedBindings = readPrivate(ledger)?.bindings ?? [];
-    check(
-      'fake driver admits fresh managed native identity into ledger via contract',
-      savedBindings.length === 1 &&
-        savedBindings[0].harness === 'fake-admit' &&
-        savedBindings[0].nativeId === fakeNativeId &&
-        savedBindings[0].nativeStore === fakeStore,
-    );
-    const beforeRead = verifyCalls;
-    await requireManagedNativeBinding(
-      paths,
-      { ...fakeGrant, nativeBinding: { kind: 'fake-admit', state: 'bound', sessionId: fakeNativeId } },
-      context,
-    );
-    check('requireManagedNativeBinding re-verifies bound fake driver through contract', verifyCalls > beforeRead);
-    fakeDriver.capabilities.managedHttp = false;
-    check(
-      'disabling managedHttp refuses reserveManagedNativeIdentity before lock or ledger write',
-      await refused(reserve),
-    );
-    fakeDriver.capabilities.managedHttp = true;
-  } finally {
-    delete REGISTRY.drivers['fake-admit'];
-  }
-} finally {
-  rmSync(base, { recursive: true, force: true });
-}
+        sessionId: fakeNativeId,
+        nativeAdmission: { harness: 'fake-admit', nativeStore: fakeStore, nativeId: fakeNativeId, process: proc },
+        nativeAdmissionEvidence: { kind: 'fake-admit-api', method: 'create' },
+      };
+      const reserve = () => reserveManagedNativeIdentity(paths, fakeGrant, fakeNativeId, context);
+      writePrivate(fakeRecord, {
+        ...publication,
+        nativeAdmissionEvidence: { kind: 'fake-admit-api', method: 'resume' },
+      });
+      await assert.rejects(reserve);
+      assert.deepEqual([verifyCalls, freshCalls], [1, 1]);
+      assert.equal(readPrivate(ledger), null);
+      writePrivate(fakeRecord, { ...publication, sessionId: undefined, threadId: fakeNativeId });
+      await assert.rejects(reserve, /exact current owned launch record/);
+      assert.equal(verifyCalls, 1);
+      assert.equal(readPrivate(ledger), null);
+
+      writePrivate(fakeRecord, publication);
+      const stages = [];
+      fakeDriver.verifyManagedAdmissionUnderLock = ({ stage }) => {
+        stages.push(stage);
+        if (stage === 'post-assert')
+          upsertParticipant(paths.home, fakeTask, {
+            ...owner,
+            metadata: { ...owner.metadata, nativeLaunchId: 'other-generation' },
+          });
+      };
+      await assert.rejects(reserve, /participant changed/);
+      assert.deepEqual(stages, ['lock-acquired', 'post-assert']);
+      assert.equal(readPrivate(ledger), null);
+
+      delete fakeDriver.verifyManagedAdmissionUnderLock;
+      upsertParticipant(paths.home, fakeTask, owner);
+      await reserve();
+      const savedBindings = readPrivate(ledger)?.bindings ?? [];
+      assert.ok(
+        savedBindings.length === 1 &&
+          savedBindings[0].harness === 'fake-admit' &&
+          savedBindings[0].nativeId === fakeNativeId &&
+          savedBindings[0].nativeStore === fakeStore,
+        'fake driver admits fresh managed native identity into ledger via contract',
+      );
+      const beforeRead = verifyCalls;
+      await requireManagedNativeBinding(
+        paths,
+        { ...fakeGrant, nativeBinding: { kind: 'fake-admit', state: 'bound', sessionId: fakeNativeId } },
+        context,
+      );
+      assert.ok(verifyCalls > beforeRead, 'requireManagedNativeBinding re-verifies bound fake driver through contract');
+      fakeDriver.capabilities.managedHttp = false;
+      await assert.rejects(reserve);
+      assert.deepEqual(readPrivate(ledger).bindings, savedBindings);
+    } finally {
+      delete REGISTRY.drivers['fake-admit'];
+    }
+  });
+});

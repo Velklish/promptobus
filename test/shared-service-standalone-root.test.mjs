@@ -1,4 +1,6 @@
-import { check } from './check.mjs';
+import './home.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import { makeServiceTestDirectory } from './service-test-directory.mjs';
 import { randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
@@ -24,9 +26,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const selectedRuntime = process.argv[2]
   ? pathToFileURL(path.resolve(process.argv[2]) + '/')
   : new URL('../', import.meta.url);
-const { createStandaloneHost, STRICT_LAUNCH_POLICY_VERSION } = await import(
-  new URL('dist/host-index.js', selectedRuntime)
-);
+const { createStandaloneHost } = await import(new URL('dist/host-index.js', selectedRuntime));
 const { approveStandaloneRootProfile, authorizeStandaloneRootStart, standaloneRootExecPlan } = await import(
   new URL('lib/standalone-root.js', selectedRuntime)
 );
@@ -78,9 +78,9 @@ const actualId = randomUUID(),
   unknownId = randomUUID(),
   unknownNative = path.join(root, 'unknown-native.mjs');
 const children = new Set();
-const startFixture = (file, args, extra = {}, input) => {
+const startFixture = (file, args, extra = {}, input, cwd = root) => {
   const child = spawn(file, args, {
-    cwd: root,
+    cwd,
     env: { ...env, ...extra },
     stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
   });
@@ -103,14 +103,21 @@ const startFixture = (file, args, extra = {}, input) => {
   return { child, closed };
 };
 const run = (...args) => startFixture(...args).closed;
-const refused = async (action) => {
-  try {
-    await action();
-    return false;
-  } catch {
-    return true;
-  }
+const parseFixture = (file, shell = false) => {
+  const result = spawnSync(shell ? '/bin/sh' : process.execPath, [shell ? '-n' : '--check', file], {
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, `${path.basename(file)}: ${result.stderr}`);
 };
+
+const busRpc = `let session,sequence=0;
+async function rpc(method,params={},notification=false){
+ const response=await fetch(discovery.url+'mcp/bus',{method:'POST',headers:{authorization:'Bearer '+grant.token,
+ accept:'application/json, text/event-stream','content-type':'application/json',...(session?{'mcp-session-id':session,'mcp-protocol-version':'2025-06-18'}:{})},
+ body:JSON.stringify({jsonrpc:'2.0',...(notification?{}:{id:++sequence}),method,params})});
+ return {status:response.status,session:response.headers.get('mcp-session-id'),body:await response.text()};
+}`;
+
 let ownerError;
 const factories = [];
 const running = runWorkspaceService({
@@ -135,160 +142,151 @@ try {
   if (!readDiscovery(paths)) throw new Error('Owned standalone fixture service did not start');
   const input = { id: 'ordinary', harness: 'claude', nativeStore, executable: nativeExecutable };
   for (const mode of [0o720, 0o702]) {
-    chmodSync(nativeExecutable, mode);
-    check(
-      `standalone approval refuses an owned executable with mode ${mode.toString(8)}`,
-      await refused(() => approveStandaloneRootProfile(host, { ...input, id: 'writable-' + mode.toString(8) }, env)),
-    );
+    await test(`Executable mode ${mode.toString(8)} is unsafe even for the owner`, async () => {
+      chmodSync(nativeExecutable, mode);
+      await assert.rejects(() =>
+        approveStandaloneRootProfile(host, { ...input, id: 'writable-' + mode.toString(8) }, env),
+      );
+    });
   }
   chmodSync(nativeExecutable, 0o700);
   const descriptor = await approveStandaloneRootProfile(host, input, env);
-  const ownerHome = path.join(root, 'claude-owner-home'),
-    actorHome = path.join(root, 'claude-actor-home');
-  const defaultStore = path.join(ownerHome, '.claude'),
-    customStore = path.join(root, 'claude-custom-store');
-  const actorStore = path.join(actorHome, 'foreign-config');
-  for (const directory of [defaultStore, customStore, actorStore]) mkdirSync(directory, { recursive: true });
-  const ownerDefault = { ...env, HOME: ownerHome };
-  delete ownerDefault.CLAUDE_CONFIG_DIR;
-  const selectorNative = path.join(root, 'selector-native.mjs');
-  writeFileSync(
-    selectorNative,
-    `import {readFileSync} from 'node:fs';
+  await test(`Approved default and explicit Claude accounts override actor selectors`, async () => {
+    const ownerHome = path.join(root, 'claude-owner-home'),
+      actorHome = path.join(root, 'claude-actor-home');
+    const defaultStore = path.join(ownerHome, '.claude'),
+      customStore = path.join(root, 'claude-custom-store');
+    const actorStore = path.join(actorHome, 'foreign-config');
+    for (const directory of [defaultStore, customStore, actorStore]) mkdirSync(directory, { recursive: true });
+    const ownerDefault = { ...env, HOME: ownerHome };
+    delete ownerDefault.CLAUDE_CONFIG_DIR;
+    const selectorNative = path.join(root, 'selector-native.mjs');
+    writeFileSync(
+      selectorNative,
+      `import {readFileSync} from 'node:fs';
 const launch=JSON.parse(readFileSync(process.env.PROMPTOBUS_ROOT_LAUNCH_FILE,'utf8'));
 process.stdout.write(JSON.stringify({home:process.env.HOME,selector:process.env.CLAUDE_CONFIG_DIR??null,
  selectorPresent:Object.hasOwn(process.env,'CLAUDE_CONFIG_DIR'),pid:process.pid,launcherPid:launch.process.pid,
  profile:launch.profile,nativeId:launch.nativeId,phase:launch.phase}));
 `,
-  );
-  for (const account of [
-    { id: 'claude-default', nativeStore: defaultStore, owner: ownerDefault, defaultRoute: true },
-    {
-      id: 'claude-explicit-default',
-      nativeStore: defaultStore,
-      owner: { ...ownerDefault, CLAUDE_CONFIG_DIR: defaultStore },
-      defaultRoute: false,
-    },
-    { id: 'claude-custom', nativeStore: customStore, owner: ownerDefault, defaultRoute: false },
-  ]) {
-    await approveStandaloneRootProfile(
-      host,
-      { ...input, id: account.id, nativeStore: account.nativeStore },
-      account.owner,
     );
-    const profileFile = path.join(paths.directory, 'root-profile-' + account.id + '.json');
-    const profileBytes = readFileSync(profileFile),
-      profile = JSON.parse(profileBytes);
-    const snapshotBytes = readFileSync(profile.ownerEnvironment);
-    const executed = await run(
-      '/bin/sh',
-      [wrapper, '--profile', account.id, '--service-home', base, '--', nativeExecutable, selectorNative],
-      { HOME: actorHome, CLAUDE_CONFIG_DIR: actorStore },
-    );
-    let selected = null;
-    try {
-      selected = JSON.parse(executed.out);
-    } catch {}
-    check(
-      `Claude ${account.id} exec plan preserves the approved owner account selector against actor overrides`,
-      executed.code === 0 &&
-        selected?.pid === executed.pid &&
-        selected.launcherPid === executed.pid &&
-        selected.profile === account.id &&
-        selected.nativeId === null &&
-        selected.phase === 'pending' &&
-        (account.defaultRoute
-          ? selected.home === ownerHome && !selected.selectorPresent && selected.selector === null
-          : selected.home === actorHome &&
-            selected.selectorPresent &&
-            selected.selector === realpathSync(account.nativeStore)) &&
-        readFileSync(profileFile).equals(profileBytes) &&
-        readFileSync(profile.ownerEnvironment).equals(snapshotBytes) &&
-        readPrivate(path.join(paths.directory, 'native-admission.json')).bindings.length === 0 &&
-        factories.length === 0,
-      JSON.stringify({ selected, error: executed.err }),
-    );
-  }
+    for (const account of [
+      { id: 'claude-default', nativeStore: defaultStore, owner: ownerDefault, defaultRoute: true },
+      {
+        id: 'claude-explicit-default',
+        nativeStore: defaultStore,
+        owner: { ...ownerDefault, CLAUDE_CONFIG_DIR: defaultStore },
+        defaultRoute: false,
+      },
+      { id: 'claude-custom', nativeStore: customStore, owner: ownerDefault, defaultRoute: false },
+    ]) {
+      await approveStandaloneRootProfile(
+        host,
+        { ...input, id: account.id, nativeStore: account.nativeStore },
+        account.owner,
+      );
+      const profileFile = path.join(paths.directory, 'root-profile-' + account.id + '.json');
+      const profileBytes = readFileSync(profileFile),
+        profile = JSON.parse(profileBytes);
+      const snapshotBytes = readFileSync(profile.ownerEnvironment);
+      const executed = await run(
+        '/bin/sh',
+        [wrapper, '--profile', account.id, '--service-home', base, '--', nativeExecutable, selectorNative],
+        { HOME: actorHome, CLAUDE_CONFIG_DIR: actorStore },
+      );
+      let selected = null;
+      try {
+        selected = JSON.parse(executed.out);
+      } catch {}
+      assert.ok(
+        executed.code === 0 &&
+          selected?.pid === executed.pid &&
+          selected.launcherPid === executed.pid &&
+          selected.profile === account.id &&
+          selected.nativeId === null &&
+          selected.phase === 'pending' &&
+          (account.defaultRoute
+            ? selected.home === ownerHome && !selected.selectorPresent && selected.selector === null
+            : selected.home === actorHome &&
+              selected.selectorPresent &&
+              selected.selector === realpathSync(account.nativeStore)) &&
+          readFileSync(profileFile).equals(profileBytes) &&
+          readFileSync(profile.ownerEnvironment).equals(snapshotBytes) &&
+          readPrivate(path.join(paths.directory, 'native-admission.json')).bindings.length === 0 &&
+          factories.length === 0,
+        `Claude ${account.id} exec plan preserves the approved owner account selector against actor overrides` +
+          ': ' +
+          JSON.stringify({ selected, error: executed.err }),
+      );
+    }
+  });
 
   const outsideLaunch = path.join(root, 'outside-launch.json');
-  writeFileSync(outsideLaunch, 'owned fixture target', { mode: 0o600 });
-  const outsideBytes = readFileSync(outsideLaunch);
-  check(
-    'standalone hook refuses an out-of-scope reference before creating a lock',
-    (await refused(() =>
-      authorizeStandaloneRootStart(
-        host,
-        input.id,
-        { hook_event_name: 'SessionStart', session_id: actualId },
-        { ...env, PROMPTOBUS_ROOT_LAUNCH_FILE: outsideLaunch },
-      ),
-    )) &&
-      !existsSync(outsideLaunch + '.lock') &&
-      readFileSync(outsideLaunch).equals(outsideBytes),
-  );
-  const linkedLaunch = path.join(paths.directory, 'standalone-launch-' + randomUUID() + '.json');
-  symlinkSync(outsideLaunch, linkedLaunch);
-  check(
-    'standalone hook refuses a launch leaf symlink before creating a lock',
-    (await refused(() =>
-      authorizeStandaloneRootStart(
-        host,
-        input.id,
-        { hook_event_name: 'SessionStart', session_id: actualId },
-        { ...env, PROMPTOBUS_ROOT_LAUNCH_FILE: linkedLaunch },
-      ),
-    )) &&
-      !existsSync(linkedLaunch + '.lock') &&
-      readFileSync(outsideLaunch).equals(outsideBytes),
-  );
-  rmSync(linkedLaunch);
-  check(
-    'standalone approval returns the harness native helper and ordered hook without credentials',
-    descriptor.mode === 'standalone' &&
-      descriptor.server.type === 'http' &&
-      descriptor.server.headersHelper.includes('--standalone') &&
-      descriptor.startHook.command.includes('--standalone-profile') &&
-      !JSON.stringify(descriptor).includes('Bearer'),
-  );
-  const plan = planHookInstall(host, root, ['claude'], { rootProfile: descriptor });
-  const hooks = JSON.parse(plan.writes.find((write) => write.rel === path.join('.claude', 'settings.json')).text).hooks;
-  check(
-    'standalone Claude uses exactly one ordered admission/start guard and keeps ordinary Stop',
-    hooks.SessionStart.length === 1 &&
-      hooks.SessionStart[0].hooks[0].command === descriptor.startHook.command &&
-      !hooks.Stop[0].hooks[0].command.includes('--standalone-profile'),
-  );
-  check(
-    'unsupported script chains refuse approval without an inferred native profile',
-    await refused(() => approveStandaloneRootProfile(host, { ...input, id: 'cursor', harness: 'cursor' }, env)),
-  );
-  check(
-    'a profile cannot switch its approved native store',
-    await refused(() => approveStandaloneRootProfile(host, { ...input, nativeStore: root }, env)),
-  );
-  const before = readdirSync(paths.directory, { recursive: true }).sort();
-  const preview = await standaloneRootExecPlan(
-    host,
-    input.id,
-    { file: nativeExecutable, args: [native] },
-    { env, dryRun: true },
-  );
-  check(
-    'standalone dry-run does not reserve a generation or write an exec plan',
-    preview.nativeAuthorization === 'notRun' &&
-      JSON.stringify(before) === JSON.stringify(readdirSync(paths.directory, { recursive: true }).sort()),
-  );
-  check(
-    'a non-parent shell cannot register another process as its launcher',
-    await refused(() =>
+  await test(`Escaped references and symlink leaves fail before creating a hook lock`, async () => {
+    writeFileSync(outsideLaunch, 'owned fixture target', { mode: 0o600 });
+    const outsideBytes = readFileSync(outsideLaunch);
+    const linkedLaunch = path.join(paths.directory, 'standalone-launch-' + randomUUID() + '.json');
+    symlinkSync(outsideLaunch, linkedLaunch);
+    try {
+      for (const file of [outsideLaunch, linkedLaunch]) {
+        await assert.rejects(() =>
+          authorizeStandaloneRootStart(
+            host,
+            input.id,
+            { hook_event_name: 'SessionStart', session_id: actualId },
+            { ...env, PROMPTOBUS_ROOT_LAUNCH_FILE: file },
+          ),
+        );
+        assert.ok(!existsSync(file + '.lock'), file);
+        assert.deepEqual(readFileSync(outsideLaunch), outsideBytes);
+      }
+    } finally {
+      rmSync(linkedLaunch);
+    }
+  });
+  await test(`Approved profile fixes hook order and store without reserving on preview or unrelated launcher`, async () => {
+    assert.ok(
+      descriptor.mode === 'standalone' &&
+        descriptor.server.type === 'http' &&
+        descriptor.server.headersHelper.includes('--standalone') &&
+        descriptor.startHook.command.includes('--standalone-profile') &&
+        !JSON.stringify(descriptor).includes('Bearer'),
+      'standalone approval returns the harness native helper and ordered hook without credentials',
+    );
+    const plan = planHookInstall(host, root, ['claude'], { rootProfile: descriptor });
+    const hooks = JSON.parse(
+      plan.writes.find((write) => write.rel === path.join('.claude', 'settings.json')).text,
+    ).hooks;
+    assert.ok(
+      hooks.SessionStart.length === 1 &&
+        hooks.SessionStart[0].hooks[0].command === descriptor.startHook.command &&
+        !hooks.Stop[0].hooks[0].command.includes('--standalone-profile'),
+      'standalone Claude uses exactly one ordered admission/start guard and keeps ordinary Stop',
+    );
+    await assert.rejects(() => approveStandaloneRootProfile(host, { ...input, id: 'cursor', harness: 'cursor' }, env));
+    await assert.rejects(() => approveStandaloneRootProfile(host, { ...input, nativeStore: root }, env));
+
+    const before = readdirSync(paths.directory, { recursive: true }).sort();
+    const preview = await standaloneRootExecPlan(
+      host,
+      input.id,
+      { file: nativeExecutable, args: [native] },
+      { env, dryRun: true },
+    );
+    assert.ok(
+      preview.nativeAuthorization === 'notRun' &&
+        JSON.stringify(before) === JSON.stringify(readdirSync(paths.directory, { recursive: true }).sort()),
+      'standalone dry-run does not reserve a generation or write an exec plan',
+    );
+    await assert.rejects(() =>
       standaloneRootExecPlan(
         host,
         input.id,
         { file: nativeExecutable, args: [native] },
         { env, launcherPid: process.pid },
       ),
-    ),
-  );
+    );
+  });
   // Inject only the helper's parsed input; a malformed live grant file would also exercise the owner's independent sweep.
   writeFileSync(
     headerProbe,
@@ -397,6 +395,8 @@ import {serviceControl} from ${JSON.stringify(fileURLToPath(new URL('lib/service
 import {readPrivate,writePrivate} from ${JSON.stringify(fileURLToPath(new URL('lib/service-state.js', selectedRuntime)))};
 const [output,bin,profile,actualId,...literal]=process.argv.slice(2);
 const missingContention=literal[0]==='--missing-contention';
+const conflicting=literal[0]==='--conflict';
+const inspectHeaders=!conflicting&&!missingContention;
 const launch=JSON.parse(readFileSync(process.env.PROMPTOBUS_ROOT_LAUNCH_FILE));
 const directory=process.env.PROMPTOBUS_ROOT_LAUNCH_FILE.replace(/[^/]+$/,'');
 const headerEnv=Object.fromEntries(['HOME','LOGNAME','PATH','SHELL','USER','__CF_USER_TEXT_ENCODING','LANG','LC_ALL','TERM','TMPDIR','TZ']
@@ -405,6 +405,7 @@ const preHeaderLaunch=readFileSync(process.env.PROMPTOBUS_ROOT_LAUNCH_FILE,'utf8
 const preHeaderCredential=readFileSync(directory+'clients/'+launch.clientId+'.json','utf8');
 const preHeaderLedger=readFileSync(directory+'native-admission.json','utf8');
 const headerCommand=${JSON.stringify(descriptor.server.headersHelper)};
+let headerStarts=0;
 const cleanHeaders=(extra={},route='default')=>new Promise(resolve=>{
  const helperArgs=[bin,'service','headers','--standalone','--profile',profile,'--service-home',process.env.PROMPTOBUS_SERVICE_HOME];
  const retainedShell=headerCommand+'; header_status=$?; exit "$header_status"';
@@ -412,6 +413,7 @@ const cleanHeaders=(extra={},route='default')=>new Promise(resolve=>{
  const foreignCode='import {spawn} from "node:child_process";const p=spawn("/bin/sh",["-c",'+JSON.stringify(headerCommand)+'],{stdio:"inherit"});p.once("close",code=>{process.exitCode=code??1});';
  const file=route==='direct'?${JSON.stringify(process.execPath)}:route==='foreign-parent'?process.execPath:'/bin/sh';
  const args=route==='direct'?helperArgs:route==='foreign-parent'?['--input-type=module','-e',foreignCode]:['-c',route==='shell'?retainedShell:route==='nested-shell'?nested:headerCommand];
+ headerStarts++;
  const child=spawn(file,args,{env:{...headerEnv,...extra},stdio:['ignore','pipe','pipe']});
  let out='',error='';child.stdout.on('data',bytes=>{out+=bytes});child.stderr.on('data',bytes=>{error+=bytes});
  child.once('close',code=>{let matches=false;try{matches=JSON.parse(out).Authorization==='Bearer '+JSON.parse(preHeaderCredential).token;}catch{}
@@ -419,9 +421,9 @@ const cleanHeaders=(extra={},route='default')=>new Promise(resolve=>{
  retained:readFileSync(process.env.PROMPTOBUS_ROOT_LAUNCH_FILE,'utf8')===preHeaderLaunch&&readFileSync(directory+'clients/'+launch.clientId+'.json','utf8')===preHeaderCredential
  &&readFileSync(directory+'native-admission.json','utf8')===preHeaderLedger});});
 });
-const sanitizedHeaders=await cleanHeaders();
+const sanitizedHeaders=inspectHeaders?await cleanHeaders():null;
 const headerControls=[];
-if(literal.length&&!missingContention){
+if(inspectHeaders){
  for(const route of ['direct','shell','nested-shell','foreign-parent'])headerControls.push({name:route,...await cleanHeaders({},route)});
  for(const [name,reference] of [['explicit-empty',''],['explicit-missing',directory+'standalone-launch-'+randomUUID()+'.json'],['explicit-foreign','/outside/standalone-launch-'+randomUUID()+'.json']])
   headerControls.push({name,...await cleanHeaders({PROMPTOBUS_ROOT_LAUNCH_FILE:reference})});
@@ -451,25 +453,21 @@ let grant=JSON.parse(readFileSync(directory+'clients/'+launch.clientId+'.json'))
 const oldGrant=grant;
 const discovery=JSON.parse(readFileSync(directory+'service.json'));
 const paths=${JSON.stringify(paths)};
-let sequence=0,session;
-async function rpc(method,params={},notification=false){
- const response=await fetch(discovery.url+'mcp/bus',{method:'POST',headers:{authorization:'Bearer '+grant.token,
- accept:'application/json, text/event-stream','content-type':'application/json',...(session?{'mcp-session-id':session,'mcp-protocol-version':'2025-06-18'}:{})},
- body:JSON.stringify({jsonrpc:'2.0',...(notification?{}:{id:++sequence}),method,params})});
- const body=await response.text();return {status:response.status,session:response.headers.get('mcp-session-id'),body};
-}
+${busRpc}
+
 const initialized=await rpc('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'owned-synthetic',version:'1'}});
 session=initialized.session;
 await rpc('notifications/initialized',{},true);
 const before=await rpc('tools/call',{name:'promptobus_status',arguments:{}});
 const headers=(state)=>new Promise(resolve=>{
+ headerStarts++;
  const child=spawn(${JSON.stringify(process.execPath)},[...(state===undefined?[]:['--import',${JSON.stringify(headerProbe)}]),bin,'service','headers','--standalone','--profile',profile,'--service-home',process.env.PROMPTOBUS_SERVICE_HOME],
  {env:{...process.env,...(state===undefined?{}:{PB_HEADER_STATE:JSON.stringify(state),PB_HEADER_CLIENT:grant.id})},stdio:['ignore','ignore','pipe']});
  let error='';child.stderr.on('data',bytes=>{error+=bytes});child.once('close',code=>resolve({code,error}));
 });
-const pendingHeaders=await headers(),credential=directory+'clients/'+grant.id+'.json',originalCredential=readFileSync(credential,'utf8');
+const pendingHeaders=inspectHeaders?await headers():null,credential=directory+'clients/'+grant.id+'.json',originalCredential=readFileSync(credential,'utf8');
 const corruptHeaders=[];
-for(const state of [['pending'],['bound'],{value:'pending'},null]){
+if(inspectHeaders)for(const state of [['pending'],['bound'],{value:'pending'},null]){
  corruptHeaders.push({...await headers(state),retained:readFileSync(credential,'utf8')===originalCredential});
 }
 const hook=(role)=>{
@@ -477,7 +475,7 @@ const hook=(role)=>{
  let error='';child.stderr.on('data',bytes=>{error+=bytes});
  child.once('error',cause=>{error+=cause.message;});child.stdin.once('error',cause=>{error+=cause.message;});
  const closed=new Promise(resolve=>child.once('close',(code,signal)=>resolve({code,signal,error})));
- child.stdin.end(JSON.stringify({hook_event_name:'SessionStart',session_id:actualId,cwd:process.cwd()}));
+ child.stdin.end(JSON.stringify({hook_event_name:'SessionStart',session_id:conflicting&&role==='fast'?'different-'+actualId:actualId,cwd:process.cwd()}));
  return {child,closed};
 };
 const deadline=performance.now()+15000;
@@ -493,9 +491,12 @@ let fastHook;
 race.observed=await waitForFile(observedFile,slowHook);
 if(!race.observed)race.failure='first hook did not report native observation';
 else{
- const observedAt=performance.now();
- await delay(1250);
- race.secondDelayMs=performance.now()-observedAt;
+ // Only the idempotent retry exercises the old one-second lock window.
+ if(!missingContention&&!conflicting){
+  const observedAt=performance.now();
+  await delay(1250);
+  race.secondDelayMs=performance.now()-observedAt;
+ }
  fastHook=hook(missingContention?'unobserved':'fast');
  race.released=await waitForFile(releasedFile,fastHook,slowHook);
  if(race.released?.kind!=='lock-contention'||race.released.ownerPid!==race.observed.hookPid)
@@ -507,9 +508,15 @@ if(race.failure){
 }
 const hooks=await Promise.all(hookChildren.map(entry=>entry.closed));
 if(race.failure){
- writeFileSync(output,JSON.stringify({hooks,race,clientId:launch.clientId}));
+ writeFileSync(output,JSON.stringify({hooks,race,headerStarts,clientId:launch.clientId}));
  process.exit(1);
 }
+if(conflicting){
+ const retained=readPrivate(process.env.PROMPTOBUS_ROOT_LAUNCH_FILE);
+ const denied=await rpc('tools/call',{name:'promptobus_status',arguments:{}});
+ const sweep=process.env.PROMPTOBUS_ROOT_LAUNCH_FILE+'.sweep';
+ writeFileSync(output,JSON.stringify({hooks,race,headerStarts,clientId:retained.clientId,oldTokenStatus:denied.status,nativeId:retained.nativeId,revoked:retained.revoked,identityInvalid:retained.identityInvalid,sweep:existsSync(sweep)?JSON.parse(readFileSync(sweep)):null}));
+}else{
 const cliPreflight=()=>new Promise(resolve=>{
  const child=spawn(${JSON.stringify(process.execPath)},[bin,'service','preflight','--standalone','--profile',profile,'--native-id',actualId,'--service-home',process.env.PROMPTOBUS_SERVICE_HOME],{stdio:['ignore','pipe','pipe']});
  let out='',error='';child.stdout.on('data',bytes=>{out+=bytes});child.stderr.on('data',bytes=>{error+=bytes});
@@ -534,12 +541,13 @@ const receiptDir=directory+'requests/root-'+launch.nonce+'/'+session;mkdirSync(r
 writeFileSync(receiptDir+'/'+'a'.repeat(64)+'.json',JSON.stringify({digest:'uncertain-owned-test',state:'started',readOnly:false}),{mode:0o600});
 await serviceControl(paths,{operation:'revoke',runtime:launch.runtime,clientId:newId});
 const uncertain=await cliPreflight();
-const result={pid:process.pid,cwd:process.cwd(),literal,before:before.status,after:after.status,hooks,race,sanitizedHeaders,headerControls,pendingHeaders,corruptHeaders,
+const result={pid:process.pid,cwd:process.cwd(),literal,before:before.status,after:after.status,hooks,race,headerStarts,sanitizedHeaders,headerControls,pendingHeaders,corruptHeaders,
  inFlight,oldDenied:oldDenied.status,recovery,newIdChanged:newId!==oldGrant.id,recoveredTool:recoveredTool.status,uncertain,
  receiptRetained:existsSync(receiptDir+'/'+'a'.repeat(64)+'.json'),
  inherited:process.env.CLAUDE_CODE_SESSION_ID??null,clientToken:process.env.PROMPTOBUS_CLIENT_TOKEN??null,
  plans:readdirSync(directory).filter(name=>/^exec-.*\\.sh$/.test(name)).length};
 writeFileSync(output,JSON.stringify(result));
+}
 `,
   );
   writeFileSync(
@@ -573,25 +581,17 @@ result=$?
 exit "$result"
 `,
   );
-  for (const file of [headerProbe, headerSecurityProbe, hookProbe, native, unknownNative, lookup]) {
-    check(
-      'every generated native/helper JavaScript variant parses before use',
-      spawnSync(process.execPath, ['--check', file]).status === 0,
-      file,
-    );
-  }
-  check(
-    'generated premature-hook shell variant parses before use',
-    spawnSync('/bin/sh', ['-n', premature]).status === 0,
-  );
-  const observerInput = spawnSync(
-    process.execPath,
-    [
-      '--import',
-      headerSecurityProbe,
-      '--input-type=module',
-      '-e',
-      `
+  await test(`Generated helpers parse and the proc fault targets only the exact parent`, async () => {
+    for (const file of [headerProbe, headerSecurityProbe, hookProbe, native, unknownNative, lookup]) parseFixture(file);
+    parseFixture(premature, true);
+    const observerInput = spawnSync(
+      process.execPath,
+      [
+        '--import',
+        headerSecurityProbe,
+        '--input-type=module',
+        '-e',
+        `
 import {readFile} from 'node:fs/promises';
 let exact=false,neighbor=false;
 try{await readFile('/proc/'+process.ppid+'/stat');}catch(error){exact=error.code==='EACCES';}
@@ -599,56 +599,40 @@ try{await readFile('/proc/'+process.ppid+'/stat-not-target');}catch(error){neigh
 const owned=await readFile(${JSON.stringify(outsideLaunch)},'utf8')==='owned fixture target';
 process.stdout.write(JSON.stringify({exact,neighbor,owned}));
 `,
-    ],
-    { env: { ...env, PB_HEADER_CASE: 'unknown-process' }, encoding: 'utf8' },
-  );
-  check(
-    'unknown-process fixture faults only the exact parent proc stat through the real async read binding',
-    observerInput.status === 0 && observerInput.stdout === JSON.stringify({ exact: true, neighbor: true, owned: true }),
-    observerInput.stderr || observerInput.stdout,
-  );
-
-  const beforeExec = await run('/bin/sh', [premature], {
-    PB_NODE: process.execPath,
-    PB_NATIVE_NODE: nativeExecutable,
-    PB_BIN: bin,
-    PB_BASE: base,
-    PB_NATIVE: native,
-    PB_LOOKUP: lookup,
-    PB_DIRECTORY: paths.directory,
+      ],
+      { env: { ...env, PB_HEADER_CASE: 'unknown-process' }, encoding: 'utf8' },
+    );
+    assert.ok(
+      observerInput.status === 0 &&
+        observerInput.stdout === JSON.stringify({ exact: true, neighbor: true, owned: true }),
+      'unknown-process fixture faults only the exact parent proc stat through the real async read binding' +
+        ': ' +
+        (observerInput.stderr || observerInput.stdout),
+    );
   });
-  check(
-    'a hook from the registered shell before native exec cannot realize or create an actor',
-    beforeExec.code !== 0 &&
-      factories.length === 0 &&
-      readPrivate(path.join(paths.directory, 'native-admission.json')).bindings.length === 0 &&
-      readdirSync(paths.directory)
-        .filter((name) => /^standalone-launch-.*\.json$/.test(name))
-        .every((name) => readPrivate(path.join(paths.directory, name)).nativeId === null),
-    beforeExec.err,
-  );
-  const unknownNativeResult = await run('/bin/sh', [
-    wrapper,
-    '--profile',
-    input.id,
-    '--service-home',
-    base,
-    '--',
-    nativeExecutable,
-    unknownNative,
-  ]);
-  check(
-    'an actual new-process hook identity alone cannot create the first native binding',
-    unknownNativeResult.code !== 0 &&
-      /creation proof is unavailable/.test(unknownNativeResult.err) &&
-      factories.length === 0 &&
-      readPrivate(path.join(paths.directory, 'native-admission.json')).bindings.length === 0,
-    unknownNativeResult.err,
-  );
-  // The remaining HTTP/recovery cases seed a known binding, not a fresh-native proof.
-  const executed = await run(
-    '/bin/sh',
-    [
+
+  await test(`Shell before native exec cannot create authority`, async () => {
+    const beforeExec = await run('/bin/sh', [premature], {
+      PB_NODE: process.execPath,
+      PB_NATIVE_NODE: nativeExecutable,
+      PB_BIN: bin,
+      PB_BASE: base,
+      PB_NATIVE: native,
+      PB_LOOKUP: lookup,
+      PB_DIRECTORY: paths.directory,
+    });
+    assert.ok(
+      beforeExec.code !== 0 &&
+        factories.length === 0 &&
+        readPrivate(path.join(paths.directory, 'native-admission.json')).bindings.length === 0 &&
+        readdirSync(paths.directory)
+          .filter((name) => /^standalone-launch-.*\.json$/.test(name))
+          .every((name) => readPrivate(path.join(paths.directory, name)).nativeId === null),
+      'a hook from the registered shell before native exec cannot realize or create an actor' + ': ' + beforeExec.err,
+    );
+  });
+  await test(`A new process alone cannot establish native creation`, async () => {
+    const unknownNativeResult = await run('/bin/sh', [
       wrapper,
       '--profile',
       input.id,
@@ -656,234 +640,235 @@ process.stdout.write(JSON.stringify({exact,neighbor,owned}));
       base,
       '--',
       nativeExecutable,
-      native,
-      output,
-      bin,
-      input.id,
-      actualId,
-      'literal $(touch NEVER)',
-      '',
-    ],
-    {
+      unknownNative,
+    ]);
+    assert.ok(
+      unknownNativeResult.code !== 0 &&
+        /creation proof is unavailable/.test(unknownNativeResult.err) &&
+        factories.length === 0 &&
+        readPrivate(path.join(paths.directory, 'native-admission.json')).bindings.length === 0,
+      'an actual new-process hook identity alone cannot create the first native binding' +
+        ': ' +
+        unknownNativeResult.err,
+    );
+  });
+  // The remaining HTTP/recovery cases seed a known binding, not a fresh-native proof.
+  const runHooks = (file, id, literal = [], extra = {}) =>
+    run(
+      '/bin/sh',
+      [
+        wrapper,
+        '--profile',
+        input.id,
+        '--service-home',
+        base,
+        '--',
+        nativeExecutable,
+        native,
+        file,
+        bin,
+        input.id,
+        id,
+        ...literal,
+      ],
+      extra,
+    );
+  let result;
+  await test('Known handoff preserves launcher PID and literal argv while dropping hints and secrets', async (t) => {
+    const executed = await runHooks(output, actualId, ['literal $(touch NEVER)', ''], {
       CLAUDE_CODE_SESSION_ID: 'inherited-hint',
       PROMPTOBUS_CLIENT_TOKEN: 'inherited-token',
-    },
-  );
-  check(
-    'fixture-seeded known native handoff exits through the launcher',
-    executed.code === 0 && existsSync(output),
-    executed.err,
-  );
-  const result = existsSync(output) ? JSON.parse(readFileSync(output)) : {};
-  check(
-    'actual exec retains PID cwd literal argv and removes private plan before native code',
-    result.pid === executed.pid &&
-      result.cwd === root &&
-      JSON.stringify(result.literal) === JSON.stringify(['literal $(touch NEVER)', '']) &&
-      result.plans === 0 &&
-      !existsSync(path.join(root, 'NEVER')),
-  );
-  check(
-    'inherited native hints and client bearer are stripped from the new native process',
-    result.inherited === null && result.clientToken === null,
-  );
-  check(
-    'sanitized MCP headers resolve only the already owned pending native launch without creating identity',
-    result.sanitizedHeaders?.code === 0 &&
-      result.sanitizedHeaders.matches &&
-      result.sanitizedHeaders.referenceAbsent &&
-      result.sanitizedHeaders.codexHomeAbsent &&
-      result.sanitizedHeaders.retained,
-    JSON.stringify(result.sanitizedHeaders),
-  );
-  const headerRefusals = {
-    'nested-shell': /native command ancestry changed/,
-    'foreign-parent': /exactly one current owned native launch/,
-    'explicit-empty': /requires its owned launcher reference/,
-    'explicit-missing': /ENOENT: no such file or directory, stat .*standalone-launch-/,
-    'explicit-foreign': /launch reference escaped its owner scope/,
-    missing: /exactly one current owned native launch/,
-    revoked: /admission expired or was revoked/,
-    expired: /admission expired or was revoked/,
-    'foreign-runtime': /launch generation is missing or changed/,
-    'foreign-profile': /exactly one current owned native launch/,
-    'foreign-cwd': /credential does not match its owned native generation/,
-    'unknown-birth': /exactly one current owned native launch/,
-    'unknown-process': /native parent identity is unavailable/,
-    'changed-credential': /owned generation changed during observation/,
-    'multiple-current': /exactly one current owned native launch/,
-  };
-  for (const control of result.headerControls ?? []) {
-    const positive = ['direct', 'shell'].includes(control.name),
-      changed = control.name === 'changed-credential';
-    check(
-      `sanitized headers ${control.name}: exact native ancestry and generation remain required`,
-      (positive
-        ? control.code === 0 && control.matches
-        : control.code !== 0 && !control.matches && headerRefusals[control.name]?.test(control.error)) &&
-        (changed ? control.actualRevisionChanged && control.restored : control.retained),
-      JSON.stringify(control),
+    });
+
+    result = existsSync(output) ? JSON.parse(readFileSync(output)) : {};
+    assert.equal(executed.code, 0, executed.err);
+    assert.ok(existsSync(output), executed.err);
+    t.diagnostic(`Header helper launches: ${result.headerStarts}`);
+    assert.equal(result.pid, executed.pid);
+    assert.equal(result.cwd, root);
+    assert.deepEqual(result.literal, ['literal $(touch NEVER)', '']);
+    assert.equal(result.plans, 0);
+    assert.ok(!existsSync(path.join(root, 'NEVER')));
+    assert.equal(result.inherited, null);
+    assert.ok(result.clientToken === null, 'inherited bearer');
+  });
+  await test(`Headers require current generation, primitive pending state and exact ancestry`, async () => {
+    assert.ok(
+      result.sanitizedHeaders?.code === 0 &&
+        result.sanitizedHeaders.matches &&
+        result.sanitizedHeaders.referenceAbsent &&
+        result.sanitizedHeaders.codexHomeAbsent &&
+        result.sanitizedHeaders.retained,
+      'sanitized MCP headers resolve only the already owned pending native launch without creating identity' +
+        ': ' +
+        JSON.stringify(result.sanitizedHeaders),
     );
-  }
-  check(
-    'native headers accept primitive pending state but refuse nonprimitive credential states without rewriting them',
-    result.pendingHeaders?.code === 0 &&
-      result.corruptHeaders?.length === 4 &&
-      result.corruptHeaders.every(
-        (receipt) => receipt.code !== 0 && receipt.retained && /absent or revoked/.test(receipt.error),
-      ),
-    JSON.stringify(result.corruptHeaders),
-  );
-  check(
-    'concurrent hooks cross an actual native-image observation before starting the delayed contender',
-    result.race?.observed?.nativePid === result.pid &&
-      result.race.observed.image === realpathSync(nativeExecutable) &&
-      result.race.failure === null &&
-      result.race.secondDelayMs > 1000,
-    JSON.stringify(result.race),
-  );
-  check(
-    'same-generation native observation starts only after its existing hook lock is held',
-    result.race?.released?.kind === 'lock-contention' &&
-      result.race.released.ownerPid === result.race.observed?.hookPid,
-    JSON.stringify(result.race),
-  );
-  check(
-    'known binding stays pending before its hook and exact concurrent hooks bind idempotently',
-    result.before === 403 &&
-      result.hooks?.length === 2 &&
-      result.hooks.every((hook) => hook.code === 0) &&
-      result.after === 200,
-    JSON.stringify({ hooks: result.hooks, race: result.race }),
-  );
-  check(
-    'capability recovery refuses while an old-token mutation is in flight',
-    result.inFlight?.code !== 0 && /in flight/.test(result.inFlight?.error ?? ''),
-    result.inFlight?.error,
-  );
-  check(
-    'explicit concurrent owner preflight restores one capability on the same native process',
-    result.oldDenied === 401 &&
-      result.recovery?.every((receipt) => receipt.code === 0) &&
-      result.newIdChanged &&
-      result.recoveredTool === 200,
-    JSON.stringify(result.recovery),
-  );
-  check(
-    'an unknown mutation survives session removal and blocks new capability recovery',
-    result.uncertain?.code !== 0 && /uncertain/.test(result.uncertain?.error ?? '') && result.receiptRetained,
-    result.uncertain?.error,
-  );
-  check(
-    'actor factories receive only the actual hook ID after realization and recovery',
-    factories.length === 2 && factories.every((context) => context.env.CLAUDE_CODE_SESSION_ID === actualId),
-  );
-  const conflictingNative = path.join(root, 'conflicting-native.mjs'),
-    conflictOutput = path.join(root, 'conflict.json'),
-    conflictId = randomUUID();
-  let conflictScript = readFileSync(native, 'utf8').split('const cliPreflight=')[0];
-  conflictScript = conflictScript.replace(
-    'session_id:actualId',
-    "session_id:role==='fast'?'different-'+actualId:actualId",
-  );
-  writeFileSync(
-    conflictingNative,
-    conflictScript +
-      `const retained=readPrivate(process.env.PROMPTOBUS_ROOT_LAUNCH_FILE);
-const denied=await rpc('tools/call',{name:'promptobus_status',arguments:{}});
-writeFileSync(output,JSON.stringify({hooks,race,clientId:retained.clientId,oldTokenStatus:denied.status,nativeId:retained.nativeId,revoked:retained.revoked,identityInvalid:retained.identityInvalid,sweep:existsSync(process.env.PROMPTOBUS_ROOT_LAUNCH_FILE+'.sweep')?JSON.parse(readFileSync(process.env.PROMPTOBUS_ROOT_LAUNCH_FILE+'.sweep')):null}));
-`,
-  );
-  const conflictRun = await run('/bin/sh', [
-    wrapper,
-    '--profile',
-    input.id,
-    '--service-home',
-    base,
-    '--',
-    nativeExecutable,
-    conflictingNative,
-    conflictOutput,
-    bin,
-    input.id,
-    conflictId,
-  ]);
-  const conflict = existsSync(conflictOutput) ? JSON.parse(readFileSync(conflictOutput)) : null;
-  check(
-    'a concurrent different native hook identity refuses and revokes without replacing the first binding',
-    conflictRun.code === 0 &&
-      conflict?.hooks[0].code === 0 &&
-      conflict.hooks[1].code !== 0 &&
-      /cannot change its bound/.test(conflict.hooks[1].error) &&
-      conflict.nativeId === conflictId &&
-      conflict.revoked === true &&
-      conflict.identityInvalid === true &&
-      factories.length === 2 &&
-      conflict.sweep?.statusExit === 0 &&
-      conflict.sweep.credentialAbsent &&
-      conflict.sweep.revocationMarker &&
-      conflict.oldTokenStatus === 401,
-    JSON.stringify({ conflict, error: conflictRun.err }),
-  );
-  const repeatedRevoke = await serviceControl(paths, {
-    operation: 'revoke',
-    runtime,
-    clientId: conflict.clientId,
-  }).catch((error) => ({ error: error.message }));
-  check(
-    'an owner revoke of the exact already removed client returns the usual acknowledgement',
-    repeatedRevoke.clientId === conflict.clientId && repeatedRevoke.operation === 'revoke',
-  );
-  const missingOutput = path.join(root, 'missing-contention.json');
-  const missingRun = await run('/bin/sh', [
-    wrapper,
-    '--profile',
-    input.id,
-    '--service-home',
-    base,
-    '--',
-    nativeExecutable,
-    native,
-    missingOutput,
-    bin,
-    input.id,
-    randomUUID(),
-    '--missing-contention',
-  ]);
-  const missing = existsSync(missingOutput) ? JSON.parse(readFileSync(missingOutput)) : null;
-  check(
-    'missing contention fails within the fixture deadline and both hook children exit',
-    missingRun.code === 1 &&
-      missing?.race.observed?.nativePid === missingRun.pid &&
-      missing.race.released === null &&
-      missing.race.failure === 'second hook did not report contention with the original holder' &&
-      missing.hooks.length === 2 &&
-      missing.hooks[0].signal === 'SIGKILL' &&
-      missing.hooks[1].code !== 0,
-    JSON.stringify({ missing, error: missingRun.err }),
-  );
-  const deniedControl = async (input) => {
-    try {
-      await serviceControl(paths, input);
-      return null;
-    } catch (error) {
-      return error.message;
+    const headerRefusals = {
+      'nested-shell': /native command ancestry changed/,
+      'foreign-parent': /exactly one current owned native launch/,
+      'explicit-empty': /requires its owned launcher reference/,
+      'explicit-missing': /ENOENT: no such file or directory, stat .*standalone-launch-/,
+      'explicit-foreign': /launch reference escaped its owner scope/,
+      missing: /exactly one current owned native launch/,
+      revoked: /admission expired or was revoked/,
+      expired: /admission expired or was revoked/,
+      'foreign-runtime': /launch generation is missing or changed/,
+      'foreign-profile': /exactly one current owned native launch/,
+      'foreign-cwd': /credential does not match its owned native generation/,
+      'unknown-birth': /exactly one current owned native launch/,
+      'unknown-process': /native parent identity is unavailable/,
+      'changed-credential': /owned generation changed during observation/,
+      'multiple-current': /exactly one current owned native launch/,
+    };
+    assert.deepEqual(
+      result.headerControls.map((control) => control.name).sort(),
+      ['direct', 'shell', ...Object.keys(headerRefusals)].sort(),
+    );
+    for (const control of result.headerControls ?? []) {
+      const positive = ['direct', 'shell'].includes(control.name),
+        changed = control.name === 'changed-credential';
+      assert.ok(
+        (positive
+          ? control.code === 0 && control.matches
+          : control.code !== 0 && !control.matches && headerRefusals[control.name]?.test(control.error)) &&
+          (changed ? control.actualRevisionChanged && control.restored : control.retained),
+        `sanitized headers ${control.name}: exact native ancestry and generation remain required` +
+          ': ' +
+          JSON.stringify(control),
+      );
     }
-  };
-  check(
-    'missing clients still refuse bind and realize instead of creating authority',
-    (
-      await Promise.all(
-        ['bind', 'realize'].map((operation) => deniedControl({ operation, runtime, clientId: conflict.clientId })),
-      )
-    ).every((message) => message === 'Client binding not found'),
-  );
-  check(
-    'idempotent missing-client revoke still requires current runtime and exact client ID',
-    (await deniedControl({ operation: 'revoke', runtime: runtime + '-foreign', clientId: conflict.clientId })) ===
-      'Owner request belongs to a different shared service runtime' &&
-      (await deniedControl({ operation: 'revoke', runtime, clientId: '../foreign' })) === 'Invalid client id',
-  );
+    assert.ok(
+      result.pendingHeaders?.code === 0 &&
+        result.corruptHeaders?.length === 4 &&
+        result.corruptHeaders.every(
+          (receipt) => receipt.code !== 0 && receipt.retained && /absent or revoked/.test(receipt.error),
+        ),
+      'native headers accept primitive pending state but refuse nonprimitive credential states without rewriting them' +
+        ': ' +
+        JSON.stringify(result.corruptHeaders),
+    );
+  });
+  await test(`Contending hooks wait for native observation and bind the same generation idempotently`, async () => {
+    assert.ok(
+      result.race?.observed?.nativePid === result.pid &&
+        result.race.observed.image === realpathSync(nativeExecutable) &&
+        result.race.failure === null &&
+        result.race.secondDelayMs > 1000,
+      'concurrent hooks cross an actual native-image observation before starting the delayed contender' +
+        ': ' +
+        JSON.stringify(result.race),
+    );
+    assert.ok(
+      result.race?.released?.kind === 'lock-contention' &&
+        result.race.released.ownerPid === result.race.observed?.hookPid,
+      'same-generation native observation starts only after its existing hook lock is held' +
+        ': ' +
+        JSON.stringify(result.race),
+    );
+    assert.ok(
+      result.before === 403 &&
+        result.hooks?.length === 2 &&
+        result.hooks.every((hook) => hook.code === 0) &&
+        result.after === 200,
+      'known binding stays pending before its hook and exact concurrent hooks bind idempotently' +
+        ': ' +
+        JSON.stringify({ hooks: result.hooks, race: result.race }),
+    );
+  });
+  await test(`Recovery fences pending mutations, concurrent preflight and uncertain receipts`, async () => {
+    assert.ok(
+      result.inFlight?.code !== 0 && /in flight/.test(result.inFlight?.error ?? ''),
+      'capability recovery refuses while an old-token mutation is in flight' + ': ' + result.inFlight?.error,
+    );
+    assert.ok(
+      result.oldDenied === 401 &&
+        result.recovery?.every((receipt) => receipt.code === 0) &&
+        result.newIdChanged &&
+        result.recoveredTool === 200,
+      'explicit concurrent owner preflight restores one capability on the same native process' +
+        ': ' +
+        JSON.stringify(result.recovery),
+    );
+    assert.ok(
+      result.uncertain?.code !== 0 && /uncertain/.test(result.uncertain?.error ?? '') && result.receiptRetained,
+      'an unknown mutation survives session removal and blocks new capability recovery' +
+        ': ' +
+        result.uncertain?.error,
+    );
+    assert.ok(
+      factories.length === 2 && factories.every((context) => context.env.CLAUDE_CODE_SESSION_ID === actualId),
+      'actor factories receive only the actual hook ID after realization and recovery',
+    );
+  });
+  await test(`Conflicting identities revoke the exact grant and never recreate missing clients`, async () => {
+    const conflictOutput = path.join(root, 'conflict.json'),
+      conflictId = randomUUID();
+    const conflictRun = await runHooks(conflictOutput, conflictId, ['--conflict']);
+
+    const conflict = existsSync(conflictOutput) ? JSON.parse(readFileSync(conflictOutput)) : null;
+    assert.equal(conflict?.headerStarts, 0, conflictRun.err);
+    assert.ok(
+      conflictRun.code === 0 &&
+        conflict?.race.observed.nativePid === conflictRun.pid &&
+        conflict.race.released.ownerPid === conflict.race.observed.hookPid &&
+        conflict.hooks[0].code === 0 &&
+        conflict.hooks[1].code !== 0 &&
+        /cannot change its bound/.test(conflict.hooks[1].error) &&
+        conflict.nativeId === conflictId &&
+        conflict.revoked === true &&
+        conflict.identityInvalid === true &&
+        factories.length === 2 &&
+        conflict.sweep?.statusExit === 0 &&
+        conflict.sweep.credentialAbsent &&
+        conflict.sweep.revocationMarker &&
+        conflict.oldTokenStatus === 401,
+      'a concurrent different native hook identity refuses and revokes without replacing the first binding' +
+        ': ' +
+        JSON.stringify({ conflict, error: conflictRun.err }),
+    );
+    const repeatedRevoke = await serviceControl(paths, {
+      operation: 'revoke',
+      runtime,
+      clientId: conflict.clientId,
+    }).catch((error) => ({ error: error.message }));
+    assert.ok(
+      repeatedRevoke.clientId === conflict.clientId && repeatedRevoke.operation === 'revoke',
+      'an owner revoke of the exact already removed client returns the usual acknowledgement',
+    );
+
+    for (const operation of ['bind', 'realize'])
+      await assert.rejects(serviceControl(paths, { operation, runtime, clientId: conflict.clientId }), {
+        message: 'Client binding not found',
+      });
+    await assert.rejects(
+      serviceControl(paths, { operation: 'revoke', runtime: runtime + '-foreign', clientId: conflict.clientId }),
+      { message: 'Owner request belongs to a different shared service runtime' },
+    );
+    await assert.rejects(serviceControl(paths, { operation: 'revoke', runtime, clientId: '../foreign' }), {
+      message: 'Invalid client id',
+    });
+  });
+  await test(`A missing contender times out and both owned hooks exit`, async () => {
+    const missingOutput = path.join(root, 'missing-contention.json');
+    const missingRun = await runHooks(missingOutput, randomUUID(), ['--missing-contention']);
+
+    const missing = existsSync(missingOutput) ? JSON.parse(readFileSync(missingOutput)) : null;
+    assert.equal(missing?.headerStarts, 0, missingRun.err);
+    assert.ok(
+      missingRun.code === 1 &&
+        missing?.race.observed?.nativePid === missingRun.pid &&
+        missing.race.released === null &&
+        missing.race.failure === 'second hook did not report contention with the original holder' &&
+        missing.hooks.length === 2 &&
+        missing.hooks[0].signal === 'SIGKILL' &&
+        missing.hooks[1].code !== 0 &&
+        /Standalone native generation is already being realized/.test(missing.hooks[1].error),
+      'missing contention fails within the fixture deadline and both hook children exit' +
+        ': ' +
+        JSON.stringify({ missing, error: missingRun.err }),
+    );
+  });
+
   // Six cases can spend at most half of the 240 s file watchdog waiting for setup.
   const deferredSetupMs = 20_000;
   const deferredFinishMs = 12_000;
@@ -934,13 +919,8 @@ const hook=await new Promise(resolve=>{
  let error='';child.stderr.on('data',bytes=>{error+=bytes});child.once('close',code=>resolve({code,error}));
  child.stdin.end(JSON.stringify({hook_event_name:'SessionStart',source:'startup',session_id:nativeId,transcript_path:transcript,cwd:process.cwd()}));
 });
-let session,sequence=0;
-async function rpc(method,params={},notification=false){
- const response=await fetch(discovery.url+'mcp/bus',{method:'POST',headers:{authorization:'Bearer '+grant.token,
- accept:'application/json, text/event-stream','content-type':'application/json',...(session?{'mcp-session-id':session,'mcp-protocol-version':'2025-06-18'}:{})},
- body:JSON.stringify({jsonrpc:'2.0',...(notification?{}:{id:++sequence}),method,params})});
- return {status:response.status,session:response.headers.get('mcp-session-id'),body:await response.text()};
-}
+${busRpc}
+
 const ledger=()=>JSON.parse(readFileSync(directory+'native-admission.json')).bindings;
 const binding=()=>existsSync(directory+'clients/'+launch.clientId+'.json')?JSON.parse(readFileSync(directory+'clients/'+launch.clientId+'.json')).nativeBinding:null;
 const result={hook,pid:process.pid,launcherPid:launch.process.pid,args:launch.nativeCommand.args,launchFile,
@@ -1116,25 +1096,7 @@ publish(output,result);
         await new Promise((resolve) => setTimeout(resolve, 5));
     }
     const guardEof = readReceipt(deferredOutput + '.guard-eof');
-    const evidence = JSON.stringify({
-      before,
-      held,
-      setupFailure,
-      released,
-      transcriptPublished,
-      result,
-      exit,
-      early,
-      guardReady,
-      guardEof,
-      finishFailure,
-      acknowledged,
-    });
-    if (setupFailure && !['missing-ready', 'malformed-ready', 'bad-revisions', 'early-close'].includes(mode))
-      check(`deferred startup (${mode}): ${setupFailure}`, false, evidence);
-    if (finishFailure && mode !== 'stalled-after-release')
-      check(`deferred startup (${mode}): ${finishFailure}`, false, evidence);
-    return {
+    const observation = {
       deferredId,
       deferredFactories,
       deferredLedger,
@@ -1151,147 +1113,146 @@ publish(output,result);
       guardEof,
       finishFailure,
       acknowledged,
-      evidence,
     };
+    const evidence = JSON.stringify(observation);
+    if (setupFailure && !['missing-ready', 'malformed-ready', 'bad-revisions', 'early-close'].includes(mode))
+      assert.fail(`deferred startup (${mode}): ${setupFailure} ${evidence}`);
+    if (finishFailure && mode !== 'stalled-after-release')
+      assert.fail(`deferred startup (${mode}): ${finishFailure} ${evidence}`);
+    return { ...observation, evidence };
   };
-  const missingReady = await deferredStart('missing-ready');
-  check(
-    'missing deferred ready refuses release and reaps the owned launcher without publishing',
-    missingReady.held?.pending.startupCandidate?.sessionId === missingReady.deferredId &&
-      missingReady.held?.pid === missingReady.exit.pid &&
-      missingReady.setupFailure === 'owned pending startup did not publish its ready receipt before release' &&
-      missingReady.exit.signal === 'SIGKILL' &&
-      missingReady.result === null &&
-      !missingReady.released &&
-      !missingReady.transcriptPublished &&
-      factories.length === missingReady.deferredFactories,
-    missingReady.evidence,
-  );
-  const invalidSetupDeadline = performance.now() + deferredSetupMs;
+
+  let invalidSetupDeadline;
   for (const [mode, reason] of [
+    ['missing-ready', missingReadyReason],
     ['malformed-ready', /^invalid deferred ready JSON:/],
     ['bad-revisions', /^invalid deferred ready receipt:.*revision array/],
   ]) {
-    const invalid = await deferredStart(mode, invalidSetupDeadline);
-    check(
-      `${mode}: invalid deferred ready refuses release and does not publish`,
-      reason.test(invalid.setupFailure ?? '') &&
-        invalid.exit.signal === 'SIGKILL' &&
-        invalid.result === null &&
-        !invalid.released &&
-        !invalid.transcriptPublished &&
-        factories.length === invalid.deferredFactories,
-      invalid.evidence,
-    );
+    await test(`Deferred ${mode} reaps its own launcher without release or publication`, async () => {
+      const invalid = await deferredStart(mode, invalidSetupDeadline);
+      if (mode === 'missing-ready') {
+        assert.equal(invalid.held?.pending.startupCandidate?.sessionId, invalid.deferredId, invalid.evidence);
+        assert.equal(invalid.held?.pid, invalid.exit.pid, invalid.evidence);
+        assert.equal(invalid.setupFailure, reason, invalid.evidence);
+      } else assert.match(invalid.setupFailure ?? '', reason, invalid.evidence);
+      assert.equal(invalid.exit.signal, 'SIGKILL', invalid.evidence);
+      assert.equal(invalid.result, null, invalid.evidence);
+      assert.ok(!invalid.released && !invalid.transcriptPublished, invalid.evidence);
+      assert.equal(factories.length, invalid.deferredFactories, invalid.evidence);
+    });
+    invalidSetupDeadline ??= performance.now() + deferredSetupMs;
   }
-  const earlyClose = await deferredStart('early-close', invalidSetupDeadline);
-  check(
-    'early deferred launcher close still stops its exact remaining owned guard',
-    earlyClose.exit.code === 0 &&
-      earlyClose.early?.launcherPid === earlyClose.exit.pid &&
-      isDeepStrictEqual(earlyClose.guardReady, earlyClose.early) &&
-      earlyClose.setupFailure === missingReadyReason &&
-      isDeepStrictEqual(earlyClose.guardEof, earlyClose.early) &&
-      !earlyClose.released &&
-      !earlyClose.transcriptPublished,
-    earlyClose.evidence,
-  );
-  const stalled = await deferredStart('stalled-after-release', undefined, 125);
-  check(
-    'deferred launcher that stalls after acknowledging release is stopped within the fixture deadline',
-    stalled.acknowledged?.pid === stalled.exit?.pid &&
-      stalled.finishFailure === 'owned deferred launcher did not close after release' &&
-      stalled.exit?.signal === 'SIGKILL' &&
-      stalled.released &&
-      !stalled.transcriptPublished &&
-      stalled.result === null,
-    stalled.evidence,
-  );
-  const positive = await deferredStart('positive');
-  check(
-    'actual fresh Claude startup before transcript publication stays pending without actor or native admission',
-    positive.before?.hook.code === 0 &&
-      positive.before.absent &&
-      positive.before.pid === positive.before.launcherPid &&
-      positive.before.args.length === 0 &&
-      positive.before.initialize === 200 &&
-      positive.before.list === 200 &&
-      positive.before.before.status === 403 &&
-      positive.before.pending.phase === 'pending' &&
-      !positive.before.pending.nativeStart &&
-      positive.before.pending.nativeId === null &&
-      positive.candidate?.sessionId === positive.deferredId &&
-      positive.candidate.capturedAt < positive.before.launch.expiresAt &&
-      positive.before.binding.state === 'pending' &&
-      positive.before.ledger === positive.deferredLedger,
-    positive.evidence,
-  );
-  check(
-    'captured startup outlives its preflight deadline only as discovery until the owned transcript exists',
-    positive.result?.expiredList === 200 &&
-      positive.result.expiredBefore.status === 403 &&
-      /pending owner realization/.test(positive.result.expiredBefore.body),
-    positive.evidence,
-  );
-  check(
-    'first authenticated read after owned transcript publication realizes only the captured current startup',
-    positive.exit.code === 0 &&
-      positive.result?.after?.status === 200 &&
-      positive.result.final.phase === 'bound' &&
-      positive.result.final.nativeId === positive.deferredId &&
-      positive.result.finalBinding.sessionId === positive.deferredId &&
-      positive.result.final.nativeStart?.source === 'startup' &&
-      positive.result.finalLedger.length === positive.deferredLedger + 1 &&
-      positive.result.finalLedger.some(
-        (binding) => binding.nativeId === positive.deferredId && binding.nonce === positive.result.final.nonce,
-      ) &&
-      factories.length === positive.deferredFactories + 1,
-    positive.evidence,
-  );
-  const forged = await deferredStart('forged');
-  check(
-    'a candidate not captured inside its preflight deadline neither keeps discovery nor realizes a published transcript',
-    forged.before?.hook.code === 0 &&
-      forged.result?.expiredList === 401 &&
-      forged.result.expiredBefore.status === 401 &&
-      forged.result.after.status === 401 &&
-      forged.result.final.phase === 'pending' &&
-      forged.result.final.nativeId === null &&
-      forged.result.finalLedger.length === forged.deferredLedger &&
-      factories.length === forged.deferredFactories,
-    forged.evidence,
-  );
-  for (const mode of ['owner-drift', 'profile-drift']) {
-    const drift = await deferredStart(mode);
-    check(
-      `${mode}: a captured startup refuses discovery and realization after its fenced owner revision changes`,
-      drift.before?.hook.code === 0 &&
-        drift.candidate?.revisions.length === 2 &&
-        drift.result?.expiredList === 401 &&
-        drift.result.expiredBefore.status === 401 &&
-        /changed after startup capture/.test(drift.result.expiredBefore.body) &&
-        drift.result.after.status === 401 &&
-        drift.result.final.phase === 'pending' &&
-        drift.result.final.nativeId === null &&
-        !drift.result.final.revoked &&
-        drift.result.final.startupCandidate?.sessionId === drift.deferredId &&
-        drift.result.finalLedger.length === drift.deferredLedger &&
-        factories.length === drift.deferredFactories,
-      drift.evidence,
+
+  await test(`Early launcher close reaps the original guard by EOF`, async () => {
+    const earlyClose = await deferredStart('early-close', invalidSetupDeadline);
+    assert.ok(
+      earlyClose.exit.code === 0 &&
+        earlyClose.early?.launcherPid === earlyClose.exit.pid &&
+        isDeepStrictEqual(earlyClose.guardReady, earlyClose.early) &&
+        earlyClose.setupFailure === missingReadyReason &&
+        isDeepStrictEqual(earlyClose.guardEof, earlyClose.early) &&
+        !earlyClose.released &&
+        !earlyClose.transcriptPublished,
+      'early deferred launcher close still stops its exact remaining owned guard' + ': ' + earlyClose.evidence,
     );
+  });
+  await test(`Acknowledged release still enforces the finish deadline`, async () => {
+    const stalled = await deferredStart('stalled-after-release', undefined, 125);
+    assert.ok(
+      stalled.acknowledged?.pid === stalled.exit?.pid &&
+        stalled.finishFailure === 'owned deferred launcher did not close after release' &&
+        stalled.exit?.signal === 'SIGKILL' &&
+        stalled.released &&
+        !stalled.transcriptPublished &&
+        stalled.result === null,
+      'deferred launcher that stalls after acknowledging release is stopped within the fixture deadline' +
+        ': ' +
+        stalled.evidence,
+    );
+  });
+  await test(`Captured Claude startup discovers until its transcript authorizes the first read`, async () => {
+    const positive = await deferredStart('positive');
+    assert.ok(
+      positive.before?.hook.code === 0 &&
+        positive.before.absent &&
+        positive.before.pid === positive.before.launcherPid &&
+        positive.before.args.length === 0 &&
+        positive.before.initialize === 200 &&
+        positive.before.list === 200 &&
+        positive.before.before.status === 403 &&
+        positive.before.pending.phase === 'pending' &&
+        !positive.before.pending.nativeStart &&
+        positive.before.pending.nativeId === null &&
+        positive.candidate?.sessionId === positive.deferredId &&
+        positive.candidate.capturedAt < positive.before.launch.expiresAt &&
+        positive.before.binding.state === 'pending' &&
+        positive.before.ledger === positive.deferredLedger,
+      'actual fresh Claude startup before transcript publication stays pending without actor or native admission' +
+        ': ' +
+        positive.evidence,
+    );
+    assert.ok(
+      positive.result?.expiredList === 200 &&
+        positive.result.expiredBefore.status === 403 &&
+        /pending owner realization/.test(positive.result.expiredBefore.body),
+      'captured startup outlives its preflight deadline only as discovery until the owned transcript exists' +
+        ': ' +
+        positive.evidence,
+    );
+    assert.ok(
+      positive.exit.code === 0 &&
+        positive.result?.after?.status === 200 &&
+        positive.result.final.phase === 'bound' &&
+        positive.result.final.nativeId === positive.deferredId &&
+        positive.result.finalBinding.sessionId === positive.deferredId &&
+        positive.result.final.nativeStart?.source === 'startup' &&
+        positive.result.finalLedger.length === positive.deferredLedger + 1 &&
+        positive.result.finalLedger.some(
+          (binding) => binding.nativeId === positive.deferredId && binding.nonce === positive.result.final.nonce,
+        ) &&
+        factories.length === positive.deferredFactories + 1,
+      'first authenticated read after owned transcript publication realizes only the captured current startup' +
+        ': ' +
+        positive.evidence,
+    );
+  });
+  for (const mode of ['forged', 'owner-drift', 'profile-drift']) {
+    await test(`Deferred ${mode} cannot discover or realize a published transcript`, async () => {
+      const { before, result, candidate, deferredId, deferredLedger, deferredFactories, evidence, exit } =
+        await deferredStart(mode);
+      assert.equal(exit.code, 0, evidence);
+      assert.equal(before?.hook.code, 0, evidence);
+      assert.deepEqual(
+        [result.expiredList, result.expiredBefore.status, result.after.status],
+        [401, 401, 401],
+        evidence,
+      );
+      assert.equal(result.final.phase, 'pending');
+      assert.equal(result.final.nativeId, null);
+      assert.equal(result.finalLedger.length, deferredLedger);
+      assert.equal(factories.length, deferredFactories);
+      if (mode !== 'forged') {
+        assert.equal(candidate.revisions.length, 2);
+        assert.match(result.expiredBefore.body, /changed after startup capture/);
+        assert.ok(!result.final.revoked);
+        assert.equal(result.final.startupCandidate?.sessionId, deferredId);
+      }
+    });
   }
-  const symlinked = await deferredStart('symlink');
-  check(
-    'a symlinked future transcript component is refused at startup instead of waiting',
-    symlinked.exit.code === 0 &&
-      symlinked.result?.hook.code !== 0 &&
-      !symlinked.candidate &&
-      /not owned native state/.test(symlinked.result.hook.error) &&
-      readPrivate(symlinked.result.launchFile).revoked === true &&
-      !readPrivate(symlinked.result.launchFile).startupCandidate &&
-      factories.length === symlinked.deferredFactories,
-    symlinked.evidence,
-  );
+
+  await test(`Symlinked future transcript is revoked before waiting`, async () => {
+    const symlinked = await deferredStart('symlink');
+    assert.ok(
+      symlinked.exit.code === 0 &&
+        symlinked.result?.hook.code !== 0 &&
+        !symlinked.candidate &&
+        /not owned native state/.test(symlinked.result.hook.error) &&
+        readPrivate(symlinked.result.launchFile).revoked === true &&
+        !readPrivate(symlinked.result.launchFile).startupCandidate &&
+        factories.length === symlinked.deferredFactories,
+      'a symlinked future transcript component is refused at startup instead of waiting' + ': ' + symlinked.evidence,
+    );
+  });
   await approveStandaloneRootProfile(
     host,
     { id: 'codex-exec', harness: 'codex', nativeStore, executable: nativeExecutable },
@@ -1318,12 +1279,8 @@ const result={hook,pid:process.pid,launcherPid:launch.process.pid,args:launch.na
  launch:JSON.parse(readFileSync(launchFile)),ledger:JSON.parse(readFileSync(directory+'native-admission.json')).bindings};
 if(hook.code===0){
  const grant=JSON.parse(readFileSync(directory+'clients/'+launch.clientId+'.json')),discovery=JSON.parse(readFileSync(directory+'service.json'));
- let session,sequence=0;
- const rpc=async(method,params={},notification=false)=>{
- const response=await fetch(discovery.url+'mcp/bus',{method:'POST',headers:{authorization:'Bearer '+grant.token,
- accept:'application/json, text/event-stream','content-type':'application/json',...(session?{'mcp-session-id':session,'mcp-protocol-version':'2025-06-18'}:{})},
- body:JSON.stringify({jsonrpc:'2.0',...(notification?{}:{id:++sequence}),method,params})});
- return {status:response.status,session:response.headers.get('mcp-session-id'),body:await response.text()};};
+${busRpc}
+
  const initialized=await rpc('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'codex-exec-fixture',version:'1'}});
  session=initialized.session;await rpc('notifications/initialized',{},true);
  result.tool=await rpc('tools/call',{name:'promptobus_status',arguments:{},_meta:{threadId:nativeId}});
@@ -1345,268 +1302,274 @@ writeFileSync(${JSON.stringify(execOutput)},JSON.stringify(result));
     const result = existsSync(execOutput) ? JSON.parse(readFileSync(execOutput)) : null;
     return { nativeId, count, actorCount, exit, result, evidence: JSON.stringify({ result, error: exit.err }) };
   };
-  const freshExec = await execRoot('exec');
-  check(
-    'actual standalone Codex exec argv admits its first exec SessionMeta without a seeded binding',
-    freshExec.exit.code === 0 &&
-      freshExec.result?.hook.code === 0 &&
-      freshExec.result.pid === freshExec.result.launcherPid &&
-      JSON.stringify(freshExec.result.args) === JSON.stringify(['exec', '--', 'owned frozen fixture read']) &&
-      freshExec.result.launch.phase === 'bound' &&
-      freshExec.result.launch.nativeStart.source === 'exec' &&
-      freshExec.result.binding.threadId === freshExec.nativeId &&
-      freshExec.result.tool.status === 200 &&
-      freshExec.result.ledger.length === freshExec.count + 1 &&
-      factories.length === freshExec.actorCount + 1,
-    freshExec.evidence,
-  );
-  for (const source of ['cli', 'vscode', 'unknown']) {
-    const denied = await execRoot(source);
-    check(
-      `new exec argv refuses mismatched native source ${source} without creating an actor or binding`,
-      denied.exit.code === 0 &&
-        denied.result?.hook.code !== 0 &&
-        denied.result.launch.phase === 'pending' &&
-        denied.result.launch.revoked &&
-        denied.result.ledger.length === denied.count &&
-        factories.length === denied.actorCount,
-      denied.evidence,
-    );
+  function assertFreshExec({ exit, result, nativeId, count, actorCount, evidence }, args) {
+    assert.equal(exit.code, 0, evidence);
+    assert.equal(result?.hook.code, 0, evidence);
+    assert.equal(result.pid, exit.pid);
+    assert.equal(result.launcherPid, exit.pid);
+    assert.deepEqual(result.args, args);
+    assert.equal(result.launch.phase, 'bound');
+    assert.equal(result.launch.nativeStart.source, 'exec');
+    assert.equal(result.binding.threadId, nativeId);
+    assert.equal(result.tool.status, 200);
+    assert.equal(result.ledger.length, count + 1);
+    assert.equal(factories.length, actorCount + 1);
   }
-  const knownExec = await execRoot('exec', freshExec.nativeId, true);
-  check(
-    'known current-version exec-origin identity resumes through its explicit owned reservation',
-    knownExec.exit.code === 0 &&
-      knownExec.result?.hook.code === 0 &&
-      knownExec.result.launch.resumeNativeId === freshExec.nativeId &&
-      knownExec.result.launch.nativeStart.source === 'exec' &&
-      knownExec.result.tool.status === 200 &&
-      knownExec.result.ledger.length === knownExec.count &&
-      knownExec.result.ledger.some(
-        (binding) =>
-          binding.nativeId === freshExec.nativeId &&
-          binding.previousNonce === freshExec.result.launch.nonce &&
-          binding.nonce === knownExec.result.launch.nonce,
-      ),
-    knownExec.evidence,
-  );
-  const unknownExec = await execRoot('exec', randomUUID(), true);
-  check(
-    'an unknown exec-origin native ID refuses explicit resume before the native child starts',
-    unknownExec.exit.code !== 0 &&
-      unknownExec.result === null &&
-      /known current-version native binding/.test(unknownExec.exit.err) &&
-      readPrivate(path.join(paths.directory, 'native-admission.json')).bindings.length === unknownExec.count &&
-      factories.length === unknownExec.actorCount,
-    unknownExec.evidence,
-  );
-  const controls = [
-    'exec',
-    '--strict-config',
-    '--ignore-user-config',
-    '--dangerously-bypass-hook-trust',
-    '--skip-git-repo-check',
-    '--sandbox',
-    'read-only',
-    '--json',
-    '--model',
-    'fixture-model',
-    '-c',
-    'model_reasoning_effort="xhigh"',
-    '-c',
-    `projects={${JSON.stringify(realpathSync(root))}={trust_level="trusted"}}`,
-    '-c',
-    `hooks.state={${JSON.stringify(`${nativeStore}/hooks.json:stop:0:0`)}={enabled=false}}`,
-    '-c',
-    'mcp_servers.promptobus.tools={promptobus_status={approval_mode="approve"}}',
-    '-c',
-    'mcp_servers.promptobus.enabled_tools=["promptobus_status"]',
-    'owned frozen fixture read',
-  ];
-  const controlled = await execRoot('exec', randomUUID(), false, controls);
-  check(
-    'approved exec controls admit their first exec SessionMeta as NEW and the exposed tool call succeeds',
-    controlled.exit.code === 0 &&
-      controlled.result?.hook.code === 0 &&
-      JSON.stringify(controlled.result.args) === JSON.stringify(controls) &&
-      controlled.result.launch.phase === 'bound' &&
-      controlled.result.launch.nativeStart.source === 'exec' &&
-      controlled.result.binding.threadId === controlled.nativeId &&
-      controlled.result.tool.status === 200 &&
-      controlled.result.ledger.length === controlled.count + 1 &&
-      factories.length === controlled.actorCount + 1,
-    controlled.evidence,
-  );
-  const unsupported = await execRoot('exec', randomUUID(), false, ['exec', '--ephemeral', 'owned frozen fixture read']);
-  check(
-    'an unsupported NEW exec argv refuses in preflight before the native child starts or a grant appears',
-    unsupported.exit.code !== 0 &&
-      unsupported.result === null &&
-      /not a supported NEW form or resume selection/.test(unsupported.exit.err) &&
-      readPrivate(path.join(paths.directory, 'native-admission.json')).bindings.length === unsupported.count &&
-      factories.length === unsupported.actorCount,
-    unsupported.evidence,
-  );
-  const unsupportedPreview = await standaloneRootExecPlan(
-    host,
-    'codex-exec',
-    { file: nativeExecutable, args: ['exec', '--ephemeral', 'owned frozen fixture read'] },
-    { env, dryRun: true, cwd: root },
-  ).then(
-    () => null,
-    (error) => error,
-  );
-  check(
-    'the same unsupported exec argv also refuses in a dry run',
-    /not a supported NEW form or resume selection/.test(String(unsupportedPreview?.message)),
-    String(unsupportedPreview?.message),
-  );
+  let freshExec;
+  await test('Codex exec admits fresh SessionMeta without seeding', async () => {
+    freshExec = await execRoot('exec');
+    assertFreshExec(freshExec, ['exec', '--', 'owned frozen fixture read']);
+  });
 
-  const malformedRoot = path.join(root, 'malformed-owner');
-  mkdirSync(malformedRoot);
-  writeHostConfig(malformedRoot, { tools: [] });
-  const malformedBase = makeServiceTestDirectory('pb-root-');
-  const malformedEnv = {
-    ...env,
-    HOME: malformedRoot,
-    USERPROFILE: malformedRoot,
-    PROMPTOBUS_HOME: path.join(malformedRoot, '.promptobus'),
-    PROMPTOBUS_SERVICE_HOME: malformedBase,
-  };
-  const malformedHost = createStandaloneHost({ cwd: malformedRoot, binPath: bin, version });
-  const malformedPaths = servicePaths(malformedHost, malformedEnv),
-    malformedRuntime = runtimeIdentity(malformedHost);
-  let malformedSpawnError,
-    malformedExit,
-    malformedTerminal = false,
-    malformedError = '';
-  const malformedProcess = spawn(process.execPath, [bin, 'service', 'run'], {
-    cwd: malformedRoot,
-    env: malformedEnv,
-    stdio: ['ignore', 'ignore', 'pipe'],
-  });
-  children.add(malformedProcess);
-  malformedProcess.stderr.on('data', (bytes) => {
-    malformedError += bytes;
-  });
-  malformedProcess.once('error', (error) => {
-    malformedSpawnError = error;
-  });
-  const malformedRunning = new Promise((resolve) =>
-    malformedProcess.once('close', (code, signal) => {
-      malformedTerminal = true;
-      malformedExit = { code, signal };
-      children.delete(malformedProcess);
-      resolve(malformedExit);
-    }),
-  );
-  const healthyOwner = { paths, runtime },
-    malformedOwner = { paths: malformedPaths, runtime: malformedRuntime };
-  const corruptOwner = malformedOwner;
-  const corruptId = randomUUID(),
-    corruptFile = path.join(corruptOwner.paths.clients, corruptId + '.json');
-  try {
-    const readyEdge = Date.now() + 5000;
-    while (
-      readDiscovery(malformedPaths)?.process.pid !== malformedProcess.pid &&
-      !malformedTerminal &&
-      !malformedSpawnError &&
-      Date.now() < readyEdge
-    )
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    if (malformedSpawnError) throw malformedSpawnError;
-    const malformedIdentity = readDiscovery(malformedPaths)?.process;
-    if (malformedIdentity?.pid !== malformedProcess.pid)
-      throw new Error(`Owned malformed fixture service did not start: ${malformedError}`);
-    const healthyBefore = await serviceControl(healthyOwner.paths, {
-      operation: 'status',
-      runtime: healthyOwner.runtime,
+  for (const source of ['cli', 'vscode', 'unknown']) {
+    await test(`Exec source ${source} cannot create an actor or a binding`, async () => {
+      const denied = await execRoot(source);
+      assert.ok(
+        denied.exit.code === 0 &&
+          denied.result?.hook.code !== 0 &&
+          denied.result.launch.phase === 'pending' &&
+          denied.result.launch.revoked &&
+          denied.result.ledger.length === denied.count &&
+          factories.length === denied.actorCount,
+        `new exec argv refuses mismatched native source ${source} without creating an actor or binding` +
+          ': ' +
+          denied.evidence,
+      );
     });
-    const malformedDenial = async () => {
-      try {
-        await serviceControl(corruptOwner.paths, {
-          operation: 'revoke',
-          runtime: corruptOwner.runtime,
-          clientId: corruptId,
-        });
-        return null;
-      } catch (error) {
-        return error.message;
-      }
+  }
+  await test(`Explicit resume consumes the exact predecessor nonce`, async () => {
+    const knownExec = await execRoot('exec', freshExec.nativeId, true);
+    assert.ok(
+      knownExec.exit.code === 0 &&
+        knownExec.result?.hook.code === 0 &&
+        knownExec.result.launch.resumeNativeId === freshExec.nativeId &&
+        knownExec.result.launch.nativeStart.source === 'exec' &&
+        knownExec.result.tool.status === 200 &&
+        knownExec.result.ledger.length === knownExec.count &&
+        knownExec.result.ledger.some(
+          (binding) =>
+            binding.nativeId === freshExec.nativeId &&
+            binding.previousNonce === freshExec.result.launch.nonce &&
+            binding.nonce === knownExec.result.launch.nonce,
+        ),
+      'known current-version exec-origin identity resumes through its explicit owned reservation' +
+        ': ' +
+        knownExec.evidence,
+    );
+  });
+  await test(`An unknown exec identity is rejected before child startup`, async () => {
+    const unknownExec = await execRoot('exec', randomUUID(), true);
+    assert.ok(
+      unknownExec.exit.code !== 0 &&
+        unknownExec.result === null &&
+        /known current-version native binding/.test(unknownExec.exit.err) &&
+        readPrivate(path.join(paths.directory, 'native-admission.json')).bindings.length === unknownExec.count &&
+        factories.length === unknownExec.actorCount,
+      'an unknown exec-origin native ID refuses explicit resume before the native child starts' +
+        ': ' +
+        unknownExec.evidence,
+    );
+  });
+  await test(`Approved exec controls retain argv and authorize the exposed tool`, async () => {
+    const controls = [
+      'exec',
+      '--strict-config',
+      '--ignore-user-config',
+      '--dangerously-bypass-hook-trust',
+      '--skip-git-repo-check',
+      '--sandbox',
+      'read-only',
+      '--json',
+      '--model',
+      'fixture-model',
+      '-c',
+      'model_reasoning_effort="xhigh"',
+      '-c',
+      `projects={${JSON.stringify(realpathSync(root))}={trust_level="trusted"}}`,
+      '-c',
+      `hooks.state={${JSON.stringify(`${nativeStore}/hooks.json:stop:0:0`)}={enabled=false}}`,
+      '-c',
+      'mcp_servers.promptobus.tools={promptobus_status={approval_mode="approve"}}',
+      '-c',
+      'mcp_servers.promptobus.enabled_tools=["promptobus_status"]',
+      'owned frozen fixture read',
+    ];
+    assertFreshExec(await execRoot('exec', randomUUID(), false, controls), controls);
+  });
+  await test(`Unsupported exec argv fails before both dry run and live launch`, async () => {
+    const unsupported = await execRoot('exec', randomUUID(), false, [
+      'exec',
+      '--ephemeral',
+      'owned frozen fixture read',
+    ]);
+    assert.ok(
+      unsupported.exit.code !== 0 &&
+        unsupported.result === null &&
+        /not a supported NEW form or resume selection/.test(unsupported.exit.err) &&
+        readPrivate(path.join(paths.directory, 'native-admission.json')).bindings.length === unsupported.count &&
+        factories.length === unsupported.actorCount,
+      'an unsupported NEW exec argv refuses in preflight before the native child starts or a grant appears' +
+        ': ' +
+        unsupported.evidence,
+    );
+    await assert.rejects(
+      () =>
+        standaloneRootExecPlan(
+          host,
+          'codex-exec',
+          { file: nativeExecutable, args: ['exec', '--ephemeral', 'owned frozen fixture read'] },
+          { env, dryRun: true, cwd: root },
+        ),
+      /not a supported NEW form or resume selection/,
+    );
+  });
+
+  await test(`Malformed credentials terminate only the isolated corrupt owner with code one`, async () => {
+    const malformedRoot = path.join(root, 'malformed-owner');
+    mkdirSync(malformedRoot);
+    writeHostConfig(malformedRoot, { tools: [] });
+    const malformedBase = makeServiceTestDirectory('pb-root-');
+    const malformedEnv = {
+      ...env,
+      HOME: malformedRoot,
+      USERPROFILE: malformedRoot,
+      PROMPTOBUS_HOME: path.join(malformedRoot, '.promptobus'),
+      PROMPTOBUS_SERVICE_HOME: malformedBase,
     };
-    const missingTarget = path.join(malformedRoot, 'absent-credential-target.json');
+    const malformedHost = createStandaloneHost({ cwd: malformedRoot, binPath: bin, version });
+    const malformedPaths = servicePaths(malformedHost, malformedEnv),
+      malformedRuntime = runtimeIdentity(malformedHost);
+    let malformedSpawnError,
+      malformedExit,
+      malformedTerminal = false,
+      malformedError = '';
+    const malformedProcess = spawn(process.execPath, [bin, 'service', 'run'], {
+      cwd: malformedRoot,
+      env: malformedEnv,
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    children.add(malformedProcess);
+    malformedProcess.stderr.on('data', (bytes) => {
+      malformedError += bytes;
+    });
+    malformedProcess.once('error', (error) => {
+      malformedSpawnError = error;
+    });
+    const malformedRunning = new Promise((resolve) =>
+      malformedProcess.once('close', (code, signal) => {
+        malformedTerminal = true;
+        malformedExit = { code, signal };
+        children.delete(malformedProcess);
+        resolve(malformedExit);
+      }),
+    );
+    const healthyOwner = { paths, runtime },
+      malformedOwner = { paths: malformedPaths, runtime: malformedRuntime };
+    const corruptOwner = malformedOwner;
+    const corruptId = randomUUID(),
+      corruptFile = path.join(corruptOwner.paths.clients, corruptId + '.json');
     try {
-      symlinkSync(missingTarget, corruptFile);
-      const denial = await malformedDenial();
-      check(
-        'owner revoke refuses a dangling credential symlink without following or removing it',
-        typeof denial === 'string' &&
-          lstatSync(corruptFile).isSymbolicLink() &&
-          readlinkSync(corruptFile) === missingTarget &&
-          !existsSync(missingTarget),
-        denial,
-      );
-    } finally {
-      unlinkSync(corruptFile);
-    }
-    try {
-      writeFileSync(corruptFile, 'null', { mode: 0o600 });
-      const denial = await malformedDenial();
-      check(
-        'owner revoke refuses and retains an existing private JSON null credential',
-        denial === 'Client binding not found' &&
-          readFileSync(corruptFile, 'utf8') === 'null' &&
-          (lstatSync(corruptFile).mode & 0o777) === 0o600,
-        denial,
-      );
-      const terminalEdge = Date.now() + 1500;
-      while (!malformedTerminal && Date.now() < terminalEdge) await new Promise((resolve) => setTimeout(resolve, 5));
-      const healthyAfter = await serviceControl(healthyOwner.paths, {
+      const readyEdge = Date.now() + 5000;
+      while (
+        readDiscovery(malformedPaths)?.process.pid !== malformedProcess.pid &&
+        !malformedTerminal &&
+        !malformedSpawnError &&
+        Date.now() < readyEdge
+      )
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      if (malformedSpawnError) throw malformedSpawnError;
+      const malformedIdentity = readDiscovery(malformedPaths)?.process;
+      if (malformedIdentity?.pid !== malformedProcess.pid)
+        throw new Error(`Owned malformed fixture service did not start: ${malformedError}`);
+      const healthyBefore = await serviceControl(healthyOwner.paths, {
         operation: 'status',
         runtime: healthyOwner.runtime,
-      }).catch((error) => ({ error: error.message }));
-      const healthyAlive =
-        !ownerError &&
-        healthyAfter.url === healthyBefore.url &&
-        healthyAfter.process?.pid === healthyBefore.process.pid &&
-        healthyAfter.process?.birth === healthyBefore.process.birth;
-      const receipt = {
-        isolatedHomes: malformedPaths.home !== paths.home,
-        isolatedServices: malformedPaths.directory !== paths.directory,
-        malformedTerminal,
-        malformedExit,
-        malformedFailClosed: malformedError.includes('Invalid shared service client grant'),
-        malformedProcessDead: processState(malformedIdentity) === 'dead',
-        malformedSocketAbsent: !existsSync(malformedPaths.controlSocket),
-        healthyAlive,
-        healthyError: ownerError?.message ?? null,
+      });
+      const malformedDenial = async () => {
+        try {
+          await serviceControl(corruptOwner.paths, {
+            operation: 'revoke',
+            runtime: corruptOwner.runtime,
+            clientId: corruptId,
+          });
+          return null;
+        } catch (error) {
+          return error.message;
+        }
       };
-      writeSync(1, '  · malformed-owner-receipt: ' + JSON.stringify(receipt) + '\n');
-      check(
-        'malformed owner fails closed while the separate healthy admission owner survives the same stimulus',
-        receipt.isolatedHomes &&
-          receipt.isolatedServices &&
-          receipt.malformedTerminal &&
-          receipt.malformedExit?.code === 1 &&
-          receipt.malformedExit.signal === null &&
-          receipt.malformedFailClosed &&
-          receipt.malformedProcessDead &&
-          receipt.malformedSocketAbsent &&
-          receipt.healthyAlive,
-        JSON.stringify(receipt),
-      );
+      const missingTarget = path.join(malformedRoot, 'absent-credential-target.json');
+      try {
+        symlinkSync(missingTarget, corruptFile);
+        const denial = await malformedDenial();
+        assert.ok(
+          typeof denial === 'string' &&
+            lstatSync(corruptFile).isSymbolicLink() &&
+            readlinkSync(corruptFile) === missingTarget &&
+            !existsSync(missingTarget),
+          'owner revoke refuses a dangling credential symlink without following or removing it' + ': ' + denial,
+        );
+      } finally {
+        unlinkSync(corruptFile);
+      }
+      try {
+        writeFileSync(corruptFile, 'null', { mode: 0o600 });
+        const denial = await malformedDenial();
+        assert.ok(
+          denial === 'Client binding not found' &&
+            readFileSync(corruptFile, 'utf8') === 'null' &&
+            (lstatSync(corruptFile).mode & 0o777) === 0o600,
+          'owner revoke refuses and retains an existing private JSON null credential' + ': ' + denial,
+        );
+        const terminalEdge = Date.now() + 1500;
+        while (!malformedTerminal && Date.now() < terminalEdge) await new Promise((resolve) => setTimeout(resolve, 5));
+        const healthyAfter = await serviceControl(healthyOwner.paths, {
+          operation: 'status',
+          runtime: healthyOwner.runtime,
+        }).catch((error) => ({ error: error.message }));
+        const healthyAlive =
+          !ownerError &&
+          healthyAfter.url === healthyBefore.url &&
+          healthyAfter.process?.pid === healthyBefore.process.pid &&
+          healthyAfter.process?.birth === healthyBefore.process.birth;
+        const receipt = {
+          isolatedHomes: malformedPaths.home !== paths.home,
+          isolatedServices: malformedPaths.directory !== paths.directory,
+          malformedTerminal,
+          malformedExit,
+          malformedFailClosed: malformedError.includes('Invalid shared service client grant'),
+          malformedProcessDead: processState(malformedIdentity) === 'dead',
+          malformedSocketAbsent: !existsSync(malformedPaths.controlSocket),
+          healthyAlive,
+          healthyError: ownerError?.message ?? null,
+        };
+        writeSync(1, '  · malformed-owner-receipt: ' + JSON.stringify(receipt) + '\n');
+        assert.ok(
+          receipt.isolatedHomes &&
+            receipt.isolatedServices &&
+            receipt.malformedTerminal &&
+            receipt.malformedExit?.code === 1 &&
+            receipt.malformedExit.signal === null &&
+            receipt.malformedFailClosed &&
+            receipt.malformedProcessDead &&
+            receipt.malformedSocketAbsent &&
+            receipt.healthyAlive,
+          'malformed owner fails closed while the separate healthy admission owner survives the same stimulus' +
+            ': ' +
+            JSON.stringify(receipt),
+        );
+      } finally {
+        unlinkSync(corruptFile);
+      }
     } finally {
-      unlinkSync(corruptFile);
+      if (!malformedTerminal) {
+        if (readDiscovery(malformedPaths)?.process.pid === malformedProcess.pid)
+          await serviceControl(malformedPaths, { operation: 'stop', runtime: malformedRuntime });
+        else malformedProcess.kill('SIGTERM');
+      }
+      await malformedRunning;
+      rmSync(malformedBase, { recursive: true, force: true });
     }
-  } finally {
-    if (!malformedTerminal) {
-      if (readDiscovery(malformedPaths)?.process.pid === malformedProcess.pid)
-        await serviceControl(malformedPaths, { operation: 'stop', runtime: malformedRuntime });
-      else malformedProcess.kill('SIGTERM');
-    }
-    await malformedRunning;
-    rmSync(malformedBase, { recursive: true, force: true });
-  }
+  });
 } finally {
   await Promise.all(
     [...children].map(
@@ -1627,9 +1590,11 @@ writeFileSync(${JSON.stringify(execOutput)},JSON.stringify(result));
   await running;
   rmSync(base, { recursive: true, force: true });
 }
-check('healthy admission owner completes without a service failure', !ownerError, ownerError?.message);
+await test(`Healthy admission owner stops without service failure`, async () => {
+  assert.ok(!ownerError, 'healthy admission owner completes without a service failure' + ': ' + ownerError?.message);
+});
 
-{
+strictOwner: {
   const strictWs = realpathSync(makeSandbox('promptobus-standalone-root-'));
   const strictProject = path.join(strictWs, 'repos', 'group', 'app');
   const strictOutside = realpathSync(makeSandbox('promptobus-standalone-root-'));
@@ -1653,7 +1618,7 @@ check('healthy admission owner completes without a service failure', !ownerError
   };
   const writePolicyState = (state) => writeFileSync(policyStateFile, JSON.stringify(state));
   writePolicyState({ harnesses: ['codex'], decision: { status: 'allowed' }, selectionRefused: null });
-  const appendTrace = (entry) => writeFileSync(traceFile, JSON.stringify(entry) + '\n', { flag: 'a' });
+
   const readTrace = () =>
     existsSync(traceFile)
       ? readFileSync(traceFile, 'utf8')
@@ -1662,47 +1627,7 @@ check('healthy admission owner completes without a service failure', !ownerError
           .filter(Boolean)
           .map((line) => JSON.parse(line))
       : [];
-  const createStrictHost = (hostBin = strictCliFile, hostHome) => {
-    const baseHost = createStandaloneHost({
-      cwd: strictWs,
-      ...(hostHome ? { home: hostHome } : {}),
-      binPath: hostBin,
-      version,
-    });
-    return {
-      ...baseHost,
-      findRoot: (candidate) => {
-        const resolved = realpathSync(candidate);
-        const rel = path.relative(strictWs, resolved);
-        return rel === '' || (!rel.startsWith('..' + path.sep) && rel !== '..' && !path.isAbsolute(rel))
-          ? strictWs
-          : null;
-      },
-      strictLaunchPolicy: {
-        version: STRICT_LAUNCH_POLICY_VERSION,
-        resolveHarnesses: async (req) => {
-          appendTrace({ op: 'resolveHarnesses', ...req });
-          const state = JSON.parse(readFileSync(policyStateFile, 'utf8'));
-          if (state.selectionRefused) return state.selectionRefused;
-          return {
-            status: 'ready',
-            harnesses: state.harnesses,
-            source: 'declared',
-            sourcePath: path.join(strictWs, 'modules.lock'),
-            revision: 'rev-strict-owner-1',
-          };
-        },
-        authorizeLaunch: async (req) => {
-          appendTrace({ op: 'authorizeLaunch', ...req });
-          const state = JSON.parse(readFileSync(policyStateFile, 'utf8'));
-          return state.decision;
-        },
-        prepareLaunch: async () => {
-          throw new Error('prepareLaunch must not run for owner exec-plan');
-        },
-      },
-    };
-  };
+
   writeFileSync(
     strictCliFile,
     `import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
@@ -1714,9 +1639,9 @@ const policyStateFile = ${JSON.stringify(policyStateFile)};
 const traceFile = ${JSON.stringify(traceFile)};
 const strictCliFile = ${JSON.stringify(strictCliFile)};
 const version = ${JSON.stringify(version)};
-const makeHost = () => {
+export const makeHost = () => {
   const baseHost = createStandaloneHost({ cwd: strictWs, binPath: strictCliFile, version });
-  const mode = process.env.PB_STRICT_HOST_MODE || 'normal';
+  const mode = process.argv[1]===strictCliFile ? process.env.PB_STRICT_HOST_MODE : 'normal';
   const strictLaunchPolicy =
     mode === 'bad-v2'
       ? { version: 2 }
@@ -1749,9 +1674,11 @@ const makeHost = () => {
     strictLaunchPolicy,
   };
 };
+if(process.argv[1]===strictCliFile){
 const host = makeHost();
 const code = await runPromptobus(process.argv.slice(2), { host, cwd: process.cwd(), env: process.env, createHost: () => makeHost() });
 if (typeof code === 'number' && code !== 0) process.exitCode = code;
+}
 `,
   );
   writeFileSync(
@@ -1806,20 +1733,8 @@ const traceAfterCallbacks = existsSync(${JSON.stringify(traceFile)}) ? readFileS
 const dryWhileDisabled = await runCli(['service', 'exec-plan', '--profile', 'strict-codex', '--service-home', process.env.PROMPTOBUS_SERVICE_HOME, '--dry-run', '--', ${JSON.stringify(nativeExecutable)}, 'exec', '--', 'blocked while disabled']);
 const grant = JSON.parse(readFileSync(directory + 'clients/' + launch.clientId + '.json', 'utf8'));
 const discovery = JSON.parse(readFileSync(directory + 'service.json', 'utf8'));
-let session, seq = 0;
-const rpc = async (method, params = {}, notification = false) => {
-  const response = await fetch(discovery.url + 'mcp/bus', {
-    method: 'POST',
-    headers: {
-      authorization: 'Bearer ' + grant.token,
-      accept: 'application/json, text/event-stream',
-      'content-type': 'application/json',
-      ...(session ? { 'mcp-session-id': session, 'mcp-protocol-version': '2025-06-18' } : {}),
-    },
-    body: JSON.stringify({ jsonrpc: '2.0', ...(notification ? {} : { id: ++seq }), method, params }),
-  });
-  return { status: response.status, session: response.headers.get('mcp-session-id'), body: await response.text() };
-};
+${busRpc}
+
 const initialized = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'strict-owner', version: '1' } });
 session = initialized.session;
 await rpc('notifications/initialized', {}, true);
@@ -1843,39 +1758,44 @@ writeFileSync(${JSON.stringify(strictNativeOut)}, JSON.stringify({
 })().catch((error) => { process.stderr.write(error.stack); process.exitCode = 1; });
 `,
   );
-  for (const file of [strictCliFile, strictExecEntry]) {
-    check(
-      'strict owner fixture script parses before use',
-      spawnSync(process.execPath, ['--check', file]).status === 0,
-      file,
-    );
-  }
-  check(
-    'strict owner wrapper shell syntax parses before use',
-    spawnSync('/bin/sh', ['-n', strictWrapper]).status === 0,
-  );
-
-  const strictHost = createStrictHost();
+  await test('Strict launcher and native entry parse before use', () => {
+    parseFixture(strictCliFile);
+    parseFixture(strictExecEntry);
+    parseFixture(strictWrapper, true);
+  });
+  const { makeHost } = await import(pathToFileURL(strictCliFile));
+  const strictHost = makeHost();
   const strictPaths = servicePaths(strictHost, strictEnv);
   const strictRuntime = runtimeIdentity(strictHost);
   const strictCommand = { file: nativeExecutable, args: ['exec', '--', 'owned strict exec'] };
-  const runStrictCli = (args, { hostMode = 'normal', cwdDir = strictWs, envObj = strictEnv } = {}) =>
-    new Promise((resolve) => {
-      const child = spawn(process.execPath, [strictCliFile, ...args], {
-        cwd: cwdDir,
-        env: { ...envObj, PB_STRICT_HOST_MODE: hostMode },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      let stdout = '',
-        stderr = '';
-      child.stdout.on('data', (bytes) => {
-        stdout += bytes;
-      });
-      child.stderr.on('data', (bytes) => {
-        stderr += bytes;
-      });
-      child.once('close', (code) => resolve({ code, stdout, stderr }));
-    });
+  const dryPlan = (prompt, { hostMode = 'normal', cwd = strictWs, env = strictEnv } = {}) =>
+    run(
+      process.execPath,
+      [
+        strictCliFile,
+        'service',
+        'exec-plan',
+        '--profile',
+        'strict-codex',
+        '--dry-run',
+        '--',
+        nativeExecutable,
+        'exec',
+        '--',
+        prompt,
+      ],
+      { ...env, PB_STRICT_HOST_MODE: hostMode },
+      undefined,
+      cwd,
+    );
+  const launchStrict = (prompt) =>
+    run(
+      '/bin/sh',
+      [strictWrapper, 'strict-codex', nativeExecutable, 'exec', '--', prompt],
+      { ...strictEnv, PB_NODE: process.execPath, PB_CLI: strictCliFile, PB_BASE: strictBase },
+      undefined,
+      strictWs,
+    );
 
   try {
     await approveStandaloneRootProfile(
@@ -1883,10 +1803,14 @@ writeFileSync(${JSON.stringify(strictNativeOut)}, JSON.stringify({
       { id: 'strict-codex', harness: 'codex', nativeStore: strictStore, executable: nativeExecutable },
       strictEnv,
     );
-    const stoppedInitial = await stopWorkspaceService(strictHost, { env: strictEnv });
-    const retainedStrictDiscovery = readFileSync(strictPaths.discovery, 'utf8');
+    let retainedStrictDiscovery;
+    await test('Strict owner stops the initial service before cold refusal checks', async () => {
+      const initial = await stopWorkspaceService(strictHost, { env: strictEnv });
+      assert.equal(initial.stopped, true);
+      retainedStrictDiscovery = readFileSync(strictPaths.discovery, 'utf8');
+    });
+    if (retainedStrictDiscovery === undefined) break strictOwner;
     const strictStopped = () => readFileSync(strictPaths.discovery, 'utf8') === retainedStrictDiscovery;
-    check('strict owner fixture stops initial service before cold refusal checks', stoppedInitial.stopped === true);
 
     // Seed a dead launch record so refusals prove cleanup/revocation do not run before admission.
     const deadNonce = randomUUID();
@@ -1910,148 +1834,89 @@ writeFileSync(${JSON.stringify(strictNativeOut)}, JSON.stringify({
     });
     const deadLaunchBytes = readFileSync(deadLaunchFile, 'utf8');
 
-    // Invalid strictLaunchPolicy version refuses before service, cleanup, or writes.
+    function assertCold() {
+      assert.ok(strictStopped(), 'service discovery changed');
+      assert.deepEqual(readdirSync(strictPaths.clients), []);
+      assert.ok(readFileSync(deadLaunchFile, 'utf8') === deadLaunchBytes, 'dead launch was rewritten');
+      assert.ok(!existsSync(strictRunCountFile), 'unexpected native execution');
+      assert.deepEqual(
+        readdirSync(strictPaths.directory).filter((name) => /^exec-.*\.sh$/.test(name)),
+        [],
+      );
+    }
     for (const hostMode of ['bad-v2', 'bad-empty', 'bad-null']) {
-      const res = await runStrictCli(
-        ['service', 'exec-plan', '--profile', 'strict-codex', '--dry-run', '--', nativeExecutable, 'exec', '--', 'bad'],
-        { hostMode },
-      );
-      check(
-        `strict exec-plan refuses unsupported strictLaunchPolicy (${hostMode}) before service or writes`,
-        res.code !== 0 &&
-          /Unsupported strictLaunchPolicy version/.test(res.stderr) &&
-          strictStopped() &&
-          readdirSync(strictPaths.clients).length === 0 &&
-          readFileSync(deadLaunchFile, 'utf8') === deadLaunchBytes,
-        res.stderr,
-      );
+      await test(`Invalid strict policy ${hostMode} refuses before writes`, async () => {
+        const res = await dryPlan('bad', { hostMode });
+        assert.notEqual(res.code, 0);
+        assert.match(res.err, /Unsupported strictLaunchPolicy version/);
+        assertCold();
+      });
     }
-
-    // Mismatched cwd (outside workspace, escaping symlink, nested/foreign root) refuses before policy calls or service.
-    for (const badCwd of [strictOutside, strictLink]) {
-      writeFileSync(traceFile, '');
-      const res = await runStrictCli(
-        [
-          'service',
-          'exec-plan',
-          '--profile',
-          'strict-codex',
-          '--dry-run',
-          '--',
-          nativeExecutable,
-          'exec',
-          '--',
-          'outside',
-        ],
-        { cwdDir: badCwd },
-      );
-      check(
-        `strict exec-plan refuses cwd outside workspace (${path.basename(badCwd)}) before policy or service`,
-        res.code !== 0 &&
-          /checkout-mismatch/.test(res.stderr) &&
-          readTrace().length === 0 &&
-          strictStopped() &&
-          readdirSync(strictPaths.clients).length === 0,
-        res.stderr,
-      );
+    for (const [label, options] of [
+      ['outside', { cwd: strictOutside }],
+      ['escaping symlink', { cwd: strictLink }],
+      ['no root', { hostMode: 'null-root' }],
+    ]) {
+      await test(`Strict owner rejects ${label} before policy lookup`, async () => {
+        writeFileSync(traceFile, '');
+        const res = await dryPlan(label, options);
+        assert.notEqual(res.code, 0);
+        assert.match(res.err, /checkout-mismatch/);
+        assert.deepEqual(readTrace(), []);
+        assertCold();
+      });
     }
-    {
-      writeFileSync(traceFile, '');
-      const res = await runStrictCli(
-        [
-          'service',
-          'exec-plan',
-          '--profile',
-          'strict-codex',
-          '--dry-run',
-          '--',
-          nativeExecutable,
-          'exec',
-          '--',
-          'no-root',
-        ],
-        { hostMode: 'null-root' },
-      );
-      check(
-        'strict exec-plan refuses when findRoot does not match owner root',
-        res.code !== 0 && /checkout-mismatch/.test(res.stderr) && readTrace().length === 0 && strictStopped(),
-        res.stderr,
-      );
-    }
-
-    // PROMPTOBUS_HOME does not disable strict policy or switch standalone route.
-    writePolicyState({ harnesses: [], decision: { status: 'allowed' }, selectionRefused: null });
-    const envHomeOverride = { ...strictEnv, PROMPTOBUS_HOME: path.join(strictOutside, '.promptobus') };
-    const homeBypassAttempt = await runStrictCli(
-      [
-        'service',
-        'exec-plan',
-        '--profile',
-        'strict-codex',
-        '--dry-run',
-        '--',
-        nativeExecutable,
-        'exec',
-        '--',
-        'bypass',
-      ],
-      { envObj: envHomeOverride },
-    );
-    check(
-      'PROMPTOBUS_HOME override does not bypass strict owner launch admission',
-      homeBypassAttempt.code !== 0 && /harness-disabled/.test(homeBypassAttempt.stderr) && strictStopped(),
-      homeBypassAttempt.stderr,
-    );
+    await test('PROMPTOBUS_HOME cannot switch strict owner policy off', async () => {
+      writePolicyState({ harnesses: [], decision: { status: 'allowed' }, selectionRefused: null });
+      const res = await dryPlan('bypass', {
+        env: { ...strictEnv, PROMPTOBUS_HOME: path.join(strictOutside, '.promptobus') },
+      });
+      assert.notEqual(res.code, 0);
+      assert.match(res.err, /harness-disabled/);
+      assertCold();
+    });
 
     // Control: standalone host without strictLaunchPolicy still runs even with workspace tools: [].
-    const plainHost = createStandaloneHost({ cwd: strictWs, binPath: strictCliFile, version });
-    const plainPreview = await standaloneRootExecPlan(plainHost, 'strict-codex', strictCommand, {
-      env: strictEnv,
-      dryRun: true,
-      cwd: strictWs,
+    await test(`Plain standalone dry run ignores workspace tool selection`, async () => {
+      const plainHost = createStandaloneHost({ cwd: strictWs, binPath: strictCliFile, version });
+      const plainPreview = await standaloneRootExecPlan(plainHost, 'strict-codex', strictCommand, {
+        env: strictEnv,
+        dryRun: true,
+        cwd: strictWs,
+      });
+      assert.ok(
+        plainPreview.mode === 'standalone' && plainPreview.nativeAuthorization === 'notRun',
+        'standalone host without strictLaunchPolicy preserves existing dry-run behavior',
+      );
     });
-    check(
-      'standalone host without strictLaunchPolicy preserves existing dry-run behavior',
-      plainPreview.mode === 'standalone' && plainPreview.nativeAuthorization === 'notRun',
-    );
 
     // Nested project inside workspace passes strict owner dry-run with physical project cwd.
-    writePolicyState({ harnesses: ['codex'], decision: { status: 'allowed' }, selectionRefused: null });
-    writeFileSync(traceFile, '');
-    const nestedDry = await runStrictCli(
-      [
-        'service',
-        'exec-plan',
-        '--profile',
-        'strict-codex',
-        '--dry-run',
-        '--',
-        nativeExecutable,
-        'exec',
-        '--',
-        'nested',
-      ],
-      { cwdDir: strictProject },
-    );
-    const nestedTrace = readTrace();
-    check(
-      'strict owner dry-run inside workspace project passes physical cwd without starting service',
-      nestedDry.code === 0 &&
-        JSON.parse(nestedDry.stdout).nativeAuthorization === 'notRun' &&
-        nestedTrace.length === 2 &&
-        nestedTrace[0].op === 'resolveHarnesses' &&
-        nestedTrace[0].kind === 'owner' &&
-        nestedTrace[0].cwd === strictProject &&
-        nestedTrace[1].op === 'authorizeLaunch' &&
-        nestedTrace[1].phase === 'final' &&
-        nestedTrace[1].target.kind === 'owner' &&
-        nestedTrace[1].target.cwd === strictProject &&
-        nestedTrace[1].target.harness === 'codex' &&
-        nestedTrace[1].target.profileId === 'strict-codex' &&
-        strictStopped() &&
-        readdirSync(strictPaths.clients).length === 0,
-      JSON.stringify({ nestedDry, nestedTrace }),
-    );
+    await test(`Nested dry run passes physical project cwd to strict owner authorization`, async () => {
+      writePolicyState({ harnesses: ['codex'], decision: { status: 'allowed' }, selectionRefused: null });
+      writeFileSync(traceFile, '');
+      const nestedDry = await dryPlan('nested', { cwd: strictProject });
+
+      const nestedTrace = readTrace();
+      assert.ok(
+        nestedDry.code === 0 &&
+          JSON.parse(nestedDry.out).nativeAuthorization === 'notRun' &&
+          nestedTrace.length === 2 &&
+          nestedTrace[0].op === 'resolveHarnesses' &&
+          nestedTrace[0].kind === 'owner' &&
+          nestedTrace[0].cwd === strictProject &&
+          nestedTrace[1].op === 'authorizeLaunch' &&
+          nestedTrace[1].phase === 'final' &&
+          nestedTrace[1].target.kind === 'owner' &&
+          nestedTrace[1].target.cwd === strictProject &&
+          nestedTrace[1].target.harness === 'codex' &&
+          nestedTrace[1].target.profileId === 'strict-codex' &&
+          strictStopped() &&
+          readdirSync(strictPaths.clients).length === 0,
+        'strict owner dry-run inside workspace project passes physical cwd without starting service' +
+          ': ' +
+          JSON.stringify({ nestedDry, nestedTrace }),
+      );
+    });
 
     // Refusals after profile approval (disabled harness, switched harness, selection-refused, authorizeLaunch refused) block before service, cleanup, grants, and exec.
     const refusalCases = [
@@ -2085,123 +1950,71 @@ writeFileSync(${JSON.stringify(strictNativeOut)}, JSON.stringify({
       },
     ];
     for (const c of refusalCases) {
-      writePolicyState(c.state);
-      writeFileSync(traceFile, '');
-      const dry = await runStrictCli([
-        'service',
-        'exec-plan',
-        '--profile',
-        'strict-codex',
-        '--dry-run',
-        '--',
-        nativeExecutable,
-        'exec',
-        '--',
-        'denied',
-      ]);
-      const spawned = await new Promise((resolve) => {
-        const child = spawn('/bin/sh', [strictWrapper, 'strict-codex', nativeExecutable, 'exec', '--', 'denied'], {
-          cwd: strictWs,
-          env: { ...strictEnv, PB_NODE: process.execPath, PB_CLI: strictCliFile, PB_BASE: strictBase },
-          stdio: ['ignore', 'pipe', 'pipe'],
-        });
-        let err = '';
-        child.stderr.on('data', (bytes) => {
-          err += bytes;
-        });
-        child.once('close', (code) => resolve({ code, err }));
+      await test(`Strict owner denies ${c.label} on preview and exec before side effects`, async () => {
+        writePolicyState(c.state);
+        writeFileSync(traceFile, '');
+        for (const runPlan of [dryPlan, launchStrict]) {
+          const result = await runPlan('denied');
+          assert.notEqual(result.code, 0);
+          assert.match(result.err, c.pattern);
+          assertCold();
+        }
       });
-      check(
-        `strict owner ${c.label}: refuses before service start, dead-launch cleanup, grant, and exec`,
-        dry.code !== 0 &&
-          c.pattern.test(dry.stderr) &&
-          spawned.code !== 0 &&
-          c.pattern.test(spawned.err) &&
-          strictStopped() &&
-          readdirSync(strictPaths.clients).length === 0 &&
-          readFileSync(deadLaunchFile, 'utf8') === deadLaunchBytes &&
-          !existsSync(strictRunCountFile) &&
-          readdirSync(strictPaths.directory).filter((name) => /^exec-.*\.sh$/.test(name)).length === 0,
-        JSON.stringify({ label: c.label, dry: dry.stderr, spawned }),
-      );
     }
 
     // Allowed strict owner launch executes exact command once, keeps headers/SessionStart working after harness is disabled mid-session.
-    writePolicyState({ harnesses: ['codex'], decision: { status: 'allowed' }, selectionRefused: null });
-    writeFileSync(traceFile, '');
-    const strictLive = await new Promise((resolve) => {
-      const child = spawn(
-        '/bin/sh',
-        [strictWrapper, 'strict-codex', nativeExecutable, 'exec', '--', 'owned strict exec'],
-        {
-          cwd: strictWs,
-          env: { ...strictEnv, PB_NODE: process.execPath, PB_CLI: strictCliFile, PB_BASE: strictBase },
-          stdio: ['ignore', 'pipe', 'pipe'],
-        },
+    await test(`Strict owner executes once with launcher PID and keeps the bound grant after policy change`, async () => {
+      writePolicyState({ harnesses: ['codex'], decision: { status: 'allowed' }, selectionRefused: null });
+      writeFileSync(traceFile, '');
+      const strictLive = await launchStrict('owned strict exec');
+
+      const liveReceipt = existsSync(strictNativeOut) ? JSON.parse(readFileSync(strictNativeOut, 'utf8')) : null;
+      const liveTrace = readTrace();
+      assert.ok(
+        strictLive.code === 0 &&
+          liveReceipt?.pid === strictLive.pid &&
+          liveReceipt?.launcherPid === strictLive.pid &&
+          Number(readFileSync(strictRunCountFile, 'utf8')) === 1 &&
+          JSON.stringify(liveReceipt?.argv) === JSON.stringify(['exec', '--', 'owned strict exec']) &&
+          JSON.stringify(liveReceipt?.promptArg) === JSON.stringify(['--', 'owned strict exec']) &&
+          liveTrace[0]?.op === 'resolveHarnesses' &&
+          liveTrace[0]?.cwd === strictWs &&
+          liveTrace[1]?.op === 'authorizeLaunch' &&
+          liveTrace[1]?.phase === 'final' &&
+          liveTrace[1]?.target?.profileId === 'strict-codex',
+        'strict owner launch executes exact approved command once and retains launcher PID' +
+          ': ' +
+          JSON.stringify({ strictLive, liveReceipt, liveTrace }),
       );
-      let out = '',
-        err = '';
-      child.stdout.on('data', (bytes) => {
-        out += bytes;
-      });
-      child.stderr.on('data', (bytes) => {
-        err += bytes;
-      });
-      child.once('close', (code) => resolve({ code, out, err, pid: child.pid }));
+      assert.ok(
+        liveReceipt?.pendingHeaders === 0 &&
+          liveReceipt?.headersWhileDisabled === 0 &&
+          liveReceipt?.startHook === 0 &&
+          liveReceipt?.headersAfterBind === 0 &&
+          liveReceipt?.callbacksUsedStrictPolicy === false &&
+          liveReceipt?.toolStatus === 200 &&
+          liveReceipt?.finalLaunch?.phase === 'bound' &&
+          liveReceipt?.finalLaunch?.nativeId === strictNativeId &&
+          liveReceipt?.dryWhileDisabledCode !== 0 &&
+          /harness-disabled/.test(liveReceipt?.dryWhileDisabledErr ?? ''),
+        'already-launched strict owner keeps headers, SessionStart, and bound MCP tools even after harness is disabled' +
+          ': ' +
+          JSON.stringify(liveReceipt),
+      );
     });
-    const liveReceipt = existsSync(strictNativeOut) ? JSON.parse(readFileSync(strictNativeOut, 'utf8')) : null;
-    const liveTrace = readTrace();
-    check(
-      'strict owner launch executes exact approved command once and retains launcher PID',
-      strictLive.code === 0 &&
-        liveReceipt?.pid === strictLive.pid &&
-        liveReceipt?.launcherPid === strictLive.pid &&
-        Number(readFileSync(strictRunCountFile, 'utf8')) === 1 &&
-        JSON.stringify(liveReceipt?.argv) === JSON.stringify(['exec', '--', 'owned strict exec']) &&
-        JSON.stringify(liveReceipt?.promptArg) === JSON.stringify(['--', 'owned strict exec']) &&
-        liveTrace[0]?.op === 'resolveHarnesses' &&
-        liveTrace[0]?.cwd === strictWs &&
-        liveTrace[1]?.op === 'authorizeLaunch' &&
-        liveTrace[1]?.phase === 'final' &&
-        liveTrace[1]?.target?.profileId === 'strict-codex',
-      JSON.stringify({ strictLive, liveReceipt, liveTrace }),
-    );
-    check(
-      'already-launched strict owner keeps headers, SessionStart, and bound MCP tools even after harness is disabled',
-      liveReceipt?.pendingHeaders === 0 &&
-        liveReceipt?.headersWhileDisabled === 0 &&
-        liveReceipt?.startHook === 0 &&
-        liveReceipt?.headersAfterBind === 0 &&
-        liveReceipt?.callbacksUsedStrictPolicy === false &&
-        liveReceipt?.toolStatus === 200 &&
-        liveReceipt?.finalLaunch?.phase === 'bound' &&
-        liveReceipt?.finalLaunch?.nativeId === strictNativeId &&
-        liveReceipt?.dryWhileDisabledCode !== 0 &&
-        /harness-disabled/.test(liveReceipt?.dryWhileDisabledErr ?? ''),
-      JSON.stringify(liveReceipt),
-    );
 
     // Tampered executable refuses before service or exec even with policy allowed.
-    writePolicyState({ harnesses: ['codex'], decision: { status: 'allowed' }, selectionRefused: null });
-    chmodSync(nativeExecutable, 0o755);
-    const tamperedExec = await runStrictCli([
-      'service',
-      'exec-plan',
-      '--profile',
-      'strict-codex',
-      '--dry-run',
-      '--',
-      nativeExecutable,
-      'exec',
-      '--',
-      'tampered',
-    ]);
-    chmodSync(nativeExecutable, 0o700);
-    check(
-      'strict owner refuses changed native executable before service or exec',
-      tamperedExec.code !== 0 && /executable changed/.test(tamperedExec.stderr),
-      tamperedExec.stderr,
-    );
+    await test(`An allowed policy cannot authorize a changed executable`, async () => {
+      writePolicyState({ harnesses: ['codex'], decision: { status: 'allowed' }, selectionRefused: null });
+      chmodSync(nativeExecutable, 0o755);
+      const tamperedExec = await dryPlan('tampered');
+
+      chmodSync(nativeExecutable, 0o700);
+      assert.ok(
+        tamperedExec.code !== 0 && /executable changed/.test(tamperedExec.err),
+        'strict owner refuses changed native executable before service or exec' + ': ' + tamperedExec.err,
+      );
+    });
   } finally {
     chmodSync(nativeExecutable, 0o700);
     for (const name of existsSync(strictPaths.clients) ? readdirSync(strictPaths.clients) : []) {
@@ -2214,14 +2027,12 @@ writeFileSync(${JSON.stringify(strictNativeOut)}, JSON.stringify({
       }
     }
     try {
-      const owner = readDiscovery(strictPaths)?.process;
-      await stopWorkspaceService(strictHost, { env: strictEnv });
-      const state = owner ? processState(owner) : 'missing discovery';
-      check(
-        'strict fixture confirms the original service owner exited',
-        state === 'dead',
-        JSON.stringify({ owner, state }),
-      );
+      await test('Strict owner shutdown confirms the original service process exited', async () => {
+        const owner = readDiscovery(strictPaths)?.process;
+        await stopWorkspaceService(strictHost, { env: strictEnv });
+        const state = owner ? processState(owner) : 'missing discovery';
+        assert.equal(state, 'dead', JSON.stringify({ owner, state }));
+      });
     } finally {
       rmSync(strictBase, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
       rmSync(strictWs, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
