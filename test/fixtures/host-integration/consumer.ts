@@ -2,6 +2,7 @@
 import {
   BRANCH_CHANGED_MARK,
   DRIVER_DECLARATIONS,
+  DRIVER_DECLARATIONS_V2,
   INSTALL_TARGETS,
   KNOCK_TEXT_MAX,
   MAILBOX_UNREAD_MARK,
@@ -37,12 +38,14 @@ import type {
   StoreMigrationReason,
   StoreMigrationState,
 } from 'promptobus/integration';
+import { driverFor } from 'promptobus/driver';
 import { createStandaloneHost } from 'promptobus/host';
 import { createBbManagedAdmission } from 'promptobus/bb-host';
 
 const declaredExports: typeof import('promptobus/integration') = {
   BRANCH_CHANGED_MARK,
   DRIVER_DECLARATIONS,
+  DRIVER_DECLARATIONS_V2,
   INSTALL_TARGETS,
   KNOCK_TEXT_MAX,
   MAILBOX_UNREAD_MARK,
@@ -79,6 +82,11 @@ const printed: string[] = [
 ];
 const limits: number[] = [PRUNE_DEFAULT_DAYS, KNOCK_TEXT_MAX];
 const fallback: string = DRIVER_DECLARATIONS.fallback;
+const declaration = driverFor(DRIVER_DECLARATIONS_V2, 'codex');
+// @ts-expect-error New consumers must supply a harness.
+DRIVER_DECLARATIONS_V2.fallback;
+// @ts-expect-error Declarations cannot launch a session.
+declaration.spawn;
 const effort: readonly string[] = DRIVER_DECLARATIONS.drivers[fallback]?.options.effortLevels ?? [];
 const denies: boolean | undefined = DRIVER_DECLARATIONS.drivers[fallback]?.capabilities.denyTools;
 const targets: string[] = [INSTALL_TARGETS.claude.skillsRel, INSTALL_TARGETS.cursor.hooksRel];

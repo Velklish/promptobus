@@ -3,7 +3,9 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import * as contract from './contract.js';
-import { REGISTRY, liftDriver } from './drivers.js';
+import { CLAUDE } from './driver-claude.js';
+import { libDriverFor } from './driver-runtime.js';
+import { REGISTRY } from './drivers.js';
 import {
   INSTALL_TARGETS,
   SKILL_OWNERSHIP_MARKER,
@@ -59,9 +61,11 @@ export interface DriverDeclaration {
   readonly capabilities: Readonly<DriverCapabilities>;
   readonly options: Readonly<DriverOptions>;
 }
-export interface DriverDeclarations {
-  readonly fallback: string;
+export interface DriverDeclarationsV2 {
   readonly drivers: Readonly<Record<string, DriverDeclaration>>;
+}
+export interface DriverDeclarations extends DriverDeclarationsV2 {
+  readonly fallback: string;
 }
 export interface RoutingLayer {
   id: string;
@@ -149,7 +153,7 @@ function deepFreeze<T>(value: T): T {
 
 // Data only: a copy of each shipped driver's id, capabilities and options, never the driver itself.
 export const DRIVER_DECLARATIONS: DriverDeclarations = deepFreeze({
-  fallback: REGISTRY.fallback!,
+  fallback: CLAUDE,
   drivers: Object.fromEntries(
     Object.entries(REGISTRY.drivers).map(([harness, driver]) => [
       harness,
@@ -158,8 +162,12 @@ export const DRIVER_DECLARATIONS: DriverDeclarations = deepFreeze({
   ),
 });
 
+export const DRIVER_DECLARATIONS_V2: DriverDeclarationsV2 = Object.freeze({
+  drivers: Object.freeze(Object.setPrototypeOf({ ...DRIVER_DECLARATIONS.drivers }, null)),
+});
+
 export async function checkWake(harness: string | null = null, env = process.env) {
-  const driver = liftDriver(harness);
+  const driver = libDriverFor(REGISTRY, harness?.trim() || DRIVER_DECLARATIONS.fallback);
   if (typeof driver.checkWake !== 'function') {
     return { harness: driver.id, endpoint: null, ok: false, error: 'no wake channel declared' };
   }

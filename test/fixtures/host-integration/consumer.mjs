@@ -99,6 +99,8 @@ await verdict('host integration: BUS_SERVER from promptobus/hooks names the bus 
 await verdict('host integration: DRIVER_DECLARATIONS is a frozen data copy of the shipped drivers', () =>
   all(
     same(integration.DRIVER_DECLARATIONS, expected.drivers),
+    same(integration.DRIVER_DECLARATIONS_V2, { drivers: expected.drivers.drivers }),
+    deepFrozen(integration.DRIVER_DECLARATIONS_V2, 'DRIVER_DECLARATIONS_V2'),
     deepFrozen(integration.DRIVER_DECLARATIONS, 'DRIVER_DECLARATIONS'),
   ),
 );
