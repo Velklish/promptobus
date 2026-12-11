@@ -69,7 +69,7 @@ import {
   writeSession,
 } from './cursor-persist.js';
 import { cursorAvailability } from './model-routing/adapter-cursor.js';
-import { APPROVER, GateError, liftWords, registryOf, REVIEWER, WORKER } from '../dist/index.js';
+import { APPROVER, GateError, liftWords, ORCHESTRATOR, registryOf, REVIEWER, WORKER } from '../dist/index.js';
 import { PARENT_SESSION_ENV, WARDEN_ENV_VARS } from './session-env.js';
 import { launchProvenance, provenanceLine } from './provenance.js';
 import { orderBody as commonOrderBody } from './notification.js';
@@ -455,6 +455,24 @@ function spawnArgv({
   ];
 }
 
+function roleRefusal(role: string): string | null {
+  if (role !== 'teamlead' && role !== 'reporter' && role !== ORCHESTRATOR) return null;
+  const reason = `A Cursor ${role} at the install root is refused: ADR-024 found that Cursor reads `;
+  if (role === 'reporter') {
+    return reason + 'the project layer from the selected cwd, where placing it would mutate the shared tree.';
+  }
+  return (
+    reason +
+    'its project layer from the selected cwd, where placing it would mutate the shared tree. The refusal stands until that ' +
+    'project layer can be seated without writing the shared install root.'
+  );
+}
+
+function requireLaunchRole(role: string) {
+  const refusal = roleRefusal(role);
+  if (refusal) throw new GateError(refusal);
+}
+
 /** Lift plan from harness-neutral context; writes and launches nothing. `--plugin-dir` is not in
  * argv — Cursor has its own plugin format, and the skills canon travels as `.cursor/skills` files. */
 function prepare({
@@ -477,6 +495,7 @@ function prepare({
   env = process.env,
   sharedCheckout = false,
 }: Omit<CursorPrepareContext, 'ref'> & { ref?: string | null }): LibLaunchPlan {
+  requireLaunchRole(role);
   const readOnly = role === REVIEWER || (role !== APPROVER && !!denyTools?.length);
   const isolated = readOnly;
   const configDir = isolated ? reviewSandbox(settingsPath) : cwd;
@@ -899,6 +918,7 @@ async function spawn(
     awaitOptions,
   }: LibSpawnContext,
 ): Promise<LibSpawnResult<Awaited<ReturnType<typeof liftSession>>>> {
+  requireLaunchRole(role);
   const registry = registryOf(host);
   const who = (liftWords(registry, role) ?? liftWords(registry, WORKER))!.acc;
   const bin = tool.bin;
@@ -1801,23 +1821,7 @@ export const cursorDriver = {
   // Availability of the ACCOUNT, asked before any session exists — a different question with a
   // different lifetime, so it lives in its own module. The tool name is handed to it, not repeated.
   availability: cursorAvailability(CURSOR_TOOL),
-  roleRefusal: (role: string) => {
-    if (role === 'reporter') {
-      return (
-        'A Cursor reporter at the install root is refused: ' +
-        'ADR-024 found that Cursor reads the project layer from the selected cwd, ' +
-        'where placing it would mutate the shared tree.'
-      );
-    }
-    if (role === 'teamlead') {
-      return (
-        'A Cursor teamlead at the install root is refused: ADR-024 found that Cursor reads its project layer ' +
-        'from the selected cwd, where placing it would mutate the shared tree. The refusal stands until that ' +
-        'project layer can be seated without writing the shared install root.'
-      );
-    }
-    return null;
-  },
+  roleRefusal,
   reviewMcpLaunchRefusal: (tool: LibToolBin, plan: LibLaunchPlan | undefined, env: NodeJS.ProcessEnv) =>
     cursorHostMcpLiftRefusal(tool, plan?.mcpConfig, plan?.settings, env),
   reviewMcpReuseRefusal: (plan: LibLaunchPlan) => {

@@ -49,10 +49,11 @@ store.bus(home, { cli: host.version });
 const task = 'root-t20260927-010000';
 store.createTask(home, { id: task, title: 'Root', owner: 'root-session' });
 const opts = { task, brief, slug: 'group-one' };
-const planned = await planTeamlead(host, opts);
+const claudeOpts = { ...opts, harness: 'claude' };
+const planned = await planTeamlead(host, claudeOpts);
 const splitRuntimeHost = Object.create(host);
 splitRuntimeHost.guardArgv = (args) => ['/installed/layout-entry.mjs', 'bus', ...args];
-const splitRuntimePlan = await planTeamlead(splitRuntimeHost, opts);
+const splitRuntimePlan = await planTeamlead(splitRuntimeHost, claudeOpts);
 check(
   'teamlead owned hooks use busArgv when the project guard has a distinct installed entry',
   splitRuntimePlan.launch.settings.hooks.Stop[0].hooks[0].command.includes(`"${host.busArgv([])[0]}"`) &&
@@ -66,7 +67,7 @@ check(
     !claudeStartCommand.includes('--role teamlead:group-one'),
   claudeStartCommand,
 );
-const dry = await captureSplit(() => spawnTeamlead(host, { ...opts, dryRun: true }));
+const dry = await captureSplit(() => spawnTeamlead(host, { ...claudeOpts, dryRun: true }));
 const dryChild = dry.out.match(/child task: ([a-z0-9-]+)/)?.[1];
 check(
   'teamlead dry-run names the child, root, address and install cwd without starting',
@@ -114,18 +115,17 @@ check(
     planned.launch.mcpConfig.mcpServers.promptobus.env.PROMPTOBUS_ROLE === 'orchestrator',
   JSON.stringify(planned.launch.mcpConfig.mcpServers.promptobus.env),
 );
-let modelRefusal = '';
-try {
-  await planTeamlead(host, { ...opts, model: 'grok-4.7-medium' });
-} catch (error) {
-  modelRefusal = error.message;
-}
+const cursorModel = { model: 'grok-4.7-medium' };
+const cursorRefusal = /ADR-024.*without writing the shared install root/;
+const refusalOf = (choice) =>
+  planTeamlead(host, { ...opts, ...choice }).then(
+    () => '',
+    (error) => error.message,
+  );
+const modelRefusal = await refusalOf(cursorModel);
 check(
   'teamlead refuses a Cursor-only model before start',
-  modelRefusal.includes('ADR-024') &&
-    modelRefusal.includes('without writing the shared install root') &&
-    !/PB-\d/.test(modelRefusal) &&
-    !existsSync(marker),
+  cursorRefusal.test(modelRefusal) && !/PB-\d/.test(modelRefusal) && !existsSync(marker),
   modelRefusal,
 );
 const codexModelPlan = await planTeamlead(host, { ...opts, model: 'gpt-5.6-sol' });
@@ -181,7 +181,7 @@ check(
 
 const unratedTeamlead = await captureSplit(() =>
   planTeamlead(host, {
-    ...opts,
+    ...claudeOpts,
     strategy: 'quality',
     model: 'claude-next-9',
     dryRun: true,
@@ -229,12 +229,7 @@ check(
   JSON.stringify({ admitted, refusals }),
 );
 
-let otherRefusal = '';
-try {
-  await planTeamlead(host, { ...opts, harness: 'other' });
-} catch (error) {
-  otherRefusal = error.message;
-}
+const otherRefusal = await refusalOf({ harness: 'other' });
 check(
   'a harness outside the list is refused with the list named',
   otherRefusal.endsWith(`supported only on ${TEAMLEAD_HARNESSES.map(harnessName).join(' and ')}`),
@@ -251,27 +246,26 @@ check(
   JSON.stringify(opencodeLead.launch.env[SESSION_RECORD_VAR]),
 );
 
-for (const harness of ['cursor']) {
-  const ran = spawnSync(
-    process.execPath,
-    [cli, 'spawn', '--teamlead', '--task', task, '--brief', brief, '--slug', 'group-one', '--harness', harness],
-    {
-      cwd: root,
-      encoding: 'utf8',
-      env: process.env,
-    },
-  );
-  check(
-    `teamlead --harness ${harness} exits non-zero before start with its return condition`,
-    ran.status !== 0 &&
-      ran.stderr.includes('ADR-024') &&
-      ran.stderr.includes('without writing the shared install root') &&
-      !/PB-\d/.test(ran.stderr) &&
-      !existsSync(marker) &&
-      !store.taskExists(home, planned.childTask),
-    ran.stderr,
-  );
-}
+const parentBefore = readFileSync(store.taskFile(home, task));
+const refused = spawnSync(
+  process.execPath,
+  [cli, 'spawn', '--teamlead', '--task', task, '--brief', brief, '--slug', opts.slug, '--harness', 'cursor'],
+  { cwd: root, encoding: 'utf8' },
+);
+check(
+  'teamlead --harness cursor exits non-zero before start with its return condition',
+  refused.status > 0 &&
+    cursorRefusal.test(refused.stderr) &&
+    !/PB-\d/.test(refused.stderr) &&
+    !existsSync(marker) &&
+    !store.taskExists(home, planned.childTask),
+  `exit ${refused.status}, signal ${refused.signal}: ${refused.error ?? refused.stderr}`,
+);
+check(
+  'Cursor refusal leaves the parent journal unchanged',
+  parentBefore.equals(readFileSync(store.taskFile(home, task))),
+);
+check('Cursor refusal creates no shared .cursor directory', !existsSync(path.join(root, '.cursor')));
 
 const installStub = (sessions, launchId = sessions.at(-1)?.id) =>
   stubCommand(
@@ -295,7 +289,7 @@ const sid1 = '11111111-1111-1111-1111-111111111111';
 const sid2 = '22222222-2222-2222-2222-222222222222';
 const tool = () => ({ ok: true, bin: path.join(bin, 'claude'), version: '2.1.295' });
 installStub([{ id: 'aabbccdd', sessionId: sid1, name: planned.name, state: 'working', pid: 4242 }]);
-const launched = await quiet(() => spawnTeamlead(host, { ...opts, tool: tool() }));
+const launched = await quiet(() => spawnTeamlead(host, { ...claudeOpts, tool: tool() }));
 const child = store.readTask(home, launched.childTask);
 const rootTask = store.readTask(home, task);
 const lead = store.participantOf(rootTask, 'teamlead:group-one');
@@ -312,12 +306,7 @@ check(
     lead.metadata.childTask === child.id,
   JSON.stringify({ child: child.id, lead: lead.metadata }),
 );
-let liveRefusal = '';
-try {
-  await planTeamlead(host, opts);
-} catch (error) {
-  liveRefusal = error.message;
-}
+const liveRefusal = await refusalOf({});
 check(
   'a live teamlead address refuses a second lift',
   liveRefusal.includes('already running') && liveRefusal.includes('teamlead:group-one'),
@@ -356,7 +345,7 @@ check(
 
 const siblingBrief = path.join(scratch, 'sibling.md');
 writeFileSync(siblingBrief, '# Group One\n');
-const siblingOpts = { task, brief: siblingBrief, slug: 'group-two' };
+const siblingOpts = { harness: 'claude', task, brief: siblingBrief, slug: 'group-two' };
 const sibling = await planTeamlead(host, siblingOpts);
 check(
   'equal teamlead headings still produce distinct session names',
@@ -655,36 +644,23 @@ check(
     store.participantOf(store.readTask(home, task), 'teamlead:group-one').metadata.sessionId === sid3,
   faultMessage,
 );
-const pendingSnapshot = [store.taskFile(home, task), store.taskFile(home, child.id), intentFile].map((file) =>
-  readFileSync(file, 'utf8'),
-);
+const readPending = () =>
+  [store.taskFile(home, task), store.taskFile(home, child.id), intentFile].map((file) => readFileSync(file, 'utf8'));
+const pendingSnapshot = readPending();
 const pendingLaunches = readFileSync(marker, 'utf8').length;
 const pendingDry = await captureSplit(() => spawnTeamlead(host, { ...opts, sessions: [], dryRun: true }));
-const pendingRefusals = [];
-for (const harness of ['cursor', 'codex']) {
-  try {
-    await planTeamlead(host, { ...opts, harness });
-  } catch (error) {
-    pendingRefusals.push(error.message);
-  }
-}
-try {
-  await planTeamlead(host, { ...opts, model: 'grok-4.7-medium' });
-} catch (error) {
-  pendingRefusals.push(error.message);
-}
+const pendingCursor = await refusalOf({ harness: 'cursor' });
+const pendingCodex = await refusalOf({ harness: 'codex' });
+const pendingModel = await refusalOf(cursorModel);
 check(
   'pending rebind dry-run and unsupported choices leave journals and intent untouched',
   pendingDry.out.includes('dry-run: nothing written') &&
-    pendingRefusals.length === 3 &&
-    pendingRefusals[0].includes('ADR-024') &&
-    pendingRefusals[1].includes('relift cannot change its harness') &&
-    pendingRefusals[2].includes('ADR-024') &&
-    [store.taskFile(home, task), store.taskFile(home, child.id), intentFile].every(
-      (file, index) => readFileSync(file, 'utf8') === pendingSnapshot[index],
-    ) &&
+    pendingCursor.includes('ADR-024') &&
+    pendingCodex.includes('relift cannot change its harness') &&
+    pendingModel.includes('ADR-024') &&
+    readPending().every((text, i) => text === pendingSnapshot[i]) &&
     readFileSync(marker, 'utf8').length === pendingLaunches,
-  JSON.stringify({ pendingRefusals, pendingDry: pendingDry.out.slice(-180) }),
+  JSON.stringify({ pendingCursor, pendingCodex, pendingModel, dry: pendingDry.out.slice(-180) }),
 );
 const launchesBeforeRetry = readFileSync(marker, 'utf8').length;
 const retry = spawnSync(
@@ -782,7 +758,7 @@ check(
 
 const freshBrief = path.join(scratch, 'fresh.md');
 writeFileSync(freshBrief, '# Group Three\n');
-const freshOpts = { task, brief: freshBrief, slug: 'group-three' };
+const freshOpts = { harness: 'claude', task, brief: freshBrief, slug: 'group-three' };
 const freshPlan = await planTeamlead(host, freshOpts);
 const sid7 = '77777777-7777-7777-7777-777777777777';
 installStub([{ id: 'eeffaabb', sessionId: sid7, name: freshPlan.name, state: 'working', pid: 4247 }]);
