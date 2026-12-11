@@ -135,6 +135,7 @@ export interface LibDriver extends Omit<
   | 'optionRefusal'
   | 'sweepParticipant'
   | 'normalizeTool'
+  | 'managedRoot'
   | 'resumeState'
   | 'refuseForeignProjectLayer'
   | 'shadowedUserServers'
@@ -163,6 +164,7 @@ export interface LibDriver extends Omit<
     path: string;
     exclude: import('./git-exclude.js').GitExcludeRule;
   } | null;
+  readonly managedRoot?: import('./managed-root.js').ManagedRootOperations;
   inspectPreview?: Driver['inspect'];
   replaceMcpServers?(plan: LibLaunchPlan, servers: Record<string, LibMcpServer>): void;
   resumeState?(

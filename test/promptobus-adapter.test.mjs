@@ -1642,6 +1642,7 @@ const DRIVER_OWN = new Set(
     'lib/driver-cursor.js',
     'lib/cursor-persist.js',
     'lib/driver-codex.js',
+    'lib/managed-root-codex.js',
     'lib/codex-rpc.js',
     'lib/codex-session.js',
     'lib/codex-hold.js',
@@ -1658,7 +1659,7 @@ const DRIVER_OWN = new Set(
 // driver's own dictionary reaches it as an argument, and nothing else in the
 // mechanism has business calling a harness probe directly.
 const DRIVER_PRIVATE =
-  /(?:^|\/)(driver-claude|adapter-claude|liftoff|driver-cursor|cursor-persist|driver-codex|codex-rpc|codex-session|codex-hold|codex-retire|adapter-codex)\.js$/;
+  /(?:^|\/)(driver-claude|adapter-claude|liftoff|driver-cursor|cursor-persist|driver-codex|managed-root-codex|codex-rpc|codex-session|codex-hold|codex-retire|adapter-codex)\.js$/;
 
 // A module specifier in a static import, a re-export, and a dynamic `import(...)`. Prose is
 // not affected by this: `from` or `import` must stand right before the quote.
@@ -1686,12 +1687,6 @@ for (const [rel, file] of adapterFiles) {
       rel === sourceRel('lib/native-lifecycle.js') &&
       statement ===
         "import { codexStateHome, pidAlive, sessionFile, sessionKey, sessionsDir, withSessionLaunch } from './codex-session.js'"
-    )
-      continue;
-    // Private owner resume and installed owner hook status retain their existing native seams.
-    if (
-      rel === sourceRel('lib/lead.js') &&
-      statement === "import { managedCodexResumeDeath, readSession } from './codex-session.js'"
     )
       continue;
     if (

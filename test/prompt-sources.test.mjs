@@ -10,7 +10,7 @@ const baseline = JSON.parse(
 );
 const actual = await capturePrompts();
 for (const harness of ['claude', 'cursor', 'opencode']) {
-  for (const role of ['worker', 'reviewer', 'orchestratorRefusal']) {
+  for (const role of ['worker', 'reviewer', harness === 'opencode' ? 'orchestrator' : 'orchestratorRefusal']) {
     test(`${harness} ${role} preserves the captured native instructions`, () => {
       assert.equal(actual[harness][role], baseline[harness][role]);
     });

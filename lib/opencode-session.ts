@@ -222,8 +222,9 @@ export async function holderOffersModelVariant(url: string, password: string, ex
       (model) =>
         model?.providerID === expected.providerID &&
         model.id === expected.id &&
-        Array.isArray(model.variants) &&
-        model.variants.some((variant: { id?: unknown } | null) => variant?.id === expected.variant),
+        (expected.variant === 'default' ||
+          (Array.isArray(model.variants) &&
+            model.variants.some((variant: { id?: unknown } | null) => variant?.id === expected.variant))),
     )
   );
 }
@@ -383,3 +384,8 @@ export function holderRequestSync(
     return null;
   }
 }
+
+export const readSessionDetails = (url: string, password: string, id: string) =>
+  call(url, password, 'GET', `/api/session/${encodeURIComponent(id)}`);
+
+export const listHolderSessions = (url: string, password: string) => call(url, password, 'GET', '/api/session');

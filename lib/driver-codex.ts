@@ -1,3 +1,4 @@
+import { codexRoot } from './managed-root-codex.js';
 import { isDeepStrictEqual } from 'node:util';
 import { replaceLaunchMcpConfig } from './driver-runtime.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -2669,6 +2670,7 @@ export const codexDriver = {
     record.nativeAdmissionEvidence.kind === 'codex-thread-api' &&
     record.nativeAdmissionEvidence.method === 'thread/start',
   resumeState,
+  managedRoot: codexRoot(prepare, (ref, context): CodexSessionRecord => codexDriver.resumeState(ref, context)),
   prepareRootLaunch: ({ home, task, env }: Parameters<NonNullable<LibDriver['prepareRootLaunch']>>[0]) => {
     const retained = registrySessions(env).filter(
       (record) => sameStoreHome(record.home, home) && record.task === task && record.address === 'orchestrator',

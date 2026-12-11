@@ -54,11 +54,12 @@ export async function capturePrompts() {
     const worker = await planSpawn(host, { repo: 'sample', brief, task, worker: 'source', harness, dryRun: true });
     const reviewer = planReview(host, { target: repo, task, title: 'Prompt source fixture', harness, dryRun: true });
     prompts[harness] = { worker: normalize(worker.prompt), reviewer: normalize(reviewer.prompt) };
-    if (harness === 'codex') {
+    if (harness === 'codex' || harness === 'opencode') {
       const lead = await planLead(host, {
         brief,
+        harness,
         task: 'prompt-owner-t20261008-000002',
-        permissionMode: 'full-access',
+        permissionMode: harness === 'codex' ? 'full-access' : 'auto',
         dryRun: true,
       });
       prompts[harness].orchestrator = normalize(lead.prompt);

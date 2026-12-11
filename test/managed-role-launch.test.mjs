@@ -797,13 +797,13 @@ try {
 
   let leadRefusal = null;
   try {
-    await lead(host, { brief: roleBrief, harness: 'claude', permissionMode: 'full-access' });
+    await lead(host, { brief: roleBrief, harness: 'cursor', permissionMode: 'full-access' });
   } catch (e) {
     leadRefusal = e;
   }
   check(
-    'lead preserves current Codex-only delivery restriction',
-    leadRefusal !== null && /supports only Codex/.test(leadRefusal.message),
+    'lead refuses a driver without shared checkout isolation',
+    leadRefusal !== null && /managed root|not supported/.test(leadRefusal.message),
     leadRefusal?.message,
   );
   const leadTask = 'std-lead-t20261101-000007';
@@ -813,6 +813,7 @@ try {
       turns: [{ do: [{ tool: 'promptobus_task', args: { task: leadTask } }] }],
     });
     leadPlan = await lead(host, {
+      harness: 'codex',
       task: leadTask,
       brief: roleBrief,
       permissionMode: 'full-access',
@@ -979,10 +980,10 @@ try {
         );
       }
 
-      // With tools: ['claude'], lead refuses before selector (Codex-only restriction).
-      strictHarnesses = ['claude'];
+      // With no managed root driver, lead refuses before selector.
+      strictHarnesses = ['cursor'];
       strictTrace.length = 0;
-      let leadClaudeErr = null;
+      let leadCursorErr = null;
       try {
         await lead(strictRoleHost, {
           brief: roleBrief,
@@ -991,12 +992,12 @@ try {
           dryRun: true,
         });
       } catch (err) {
-        leadClaudeErr = err;
+        leadCursorErr = err;
       }
       check(
-        'strict lead refuses before selector when codex is absent from resolveHarnesses',
-        !!leadClaudeErr && strictTrace.every((e) => e.op === 'resolveHarnesses'),
-        JSON.stringify({ msg: leadClaudeErr?.message, strictTrace }),
+        'strict lead refuses before selector when no eligible driver is present',
+        !!leadCursorErr && strictTrace.every((e) => e.op === 'resolveHarnesses'),
+        JSON.stringify({ msg: leadCursorErr?.message, strictTrace }),
       );
 
       // With tools: ['codex'] and empty --harness, teamlead, reporter and lead auto-select codex before selector.

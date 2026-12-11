@@ -569,8 +569,41 @@ export interface ActivateResult {
   error?: string | null;
 }
 
+export interface RootScope {
+  home: string;
+  cwd: string;
+  task: string;
+  address: string;
+  ref: string;
+  env: Record<string, string | undefined>;
+}
+
+export interface RootHistory {
+  version: { file: string; version: string };
+  nativeId: string;
+  nativeStore: string;
+  launchId: string;
+  permissionMode?: string;
+  reserve(launch: LaunchPlan): void;
+}
+
+export interface ManagedRootOperations {
+  permission(mode?: string | null): string;
+  prepare(context: SpawnContext & { model: string }, history?: RootHistory): LaunchPlan;
+  resumeState?(scope: RootScope & { nativeId: string; launcherPid?: number; deferProcessCheck: boolean }): RootHistory;
+  verifyPublication(
+    scope: RootScope & {
+      version: { file: string; version: string };
+      nativeId: string;
+      launchId: string;
+      history?: RootHistory;
+    },
+  ): void;
+}
+
 /** Harness driver. The operations declared in capabilities are the ones implemented. */
 export interface Driver {
+  readonly managedRoot?: ManagedRootOperations;
   readonly id: string;
   readonly capabilities: DriverCapabilities;
   /** Harness vocabulary. Required, not "if present": the CLI takes values from it at module top

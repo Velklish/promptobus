@@ -37,7 +37,16 @@ import {
   recordVersion,
   sameRecordVersion,
 } from './service-state.js';
-import { processExecutable } from './root-process.js';
+import {
+  type RootDelivery,
+  openCodeRoot,
+  rootFile,
+  prepareOpenCodeRoot,
+  confirmRootSession,
+  databaseIdentity,
+  rootServerEmpty,
+} from './managed-root-opencode.js';
+import { processHasOpenFile, processExecutable } from './root-process.js';
 import type { ProcessIdentity, RecordVersion } from './service-state.js';
 import { foreignSession, wakeAddressOf, writeWake } from './store.js';
 import {
@@ -62,6 +71,7 @@ import {
   pidAlive,
   portOfLog,
   readMessages,
+  readSessionDetails,
   reapHolder,
   replyPermission,
   selectSessionModel,
@@ -101,6 +111,11 @@ type OpenCodeLaunchResult = LibSpawnResult<{
   ghost: null;
 }>;
 interface OpenCodeRecord {
+  rootDatabase?: string;
+  rootCreated?: number;
+  rootPrompt?: string;
+  rootDelivery?: RootDelivery;
+  nativeAdmissionTransition?: OpenCodePlan['rootResume'];
   url: string | null;
   password: string | null;
   sessionId: string | null;
@@ -118,7 +133,7 @@ interface OpenCodeRecord {
   nativeAdmission?: { harness: 'opencode'; nativeStore: string; nativeId: string; process: ProcessIdentity };
   nativeAdmissionEvidence?: {
     kind: 'opencode-session-api';
-    method: 'session/create';
+    method: 'session/create' | 'session/get';
     nativeStore: string;
     nativeId: string;
     process: ProcessIdentity;
@@ -148,6 +163,7 @@ interface OpenCodeEntry extends HarnessSessionRecord {
   launchId?: string;
 }
 interface OpenCodePlan extends LibLaunchPlan {
+  rootResume?: { previousLaunchId: string; previousRecord: { version: string; nativeId: string; nativeStore: string } };
   prompt?: string;
   env?: NodeJS.ProcessEnv;
   roots?: string[];
@@ -530,6 +546,9 @@ export const PHRASES = {
     gate: 'not run, because a reviewer runs nothing',
   },
   promptRules: '',
+  rootPreamble: ({ task, root }: { task: string; root: string }) =>
+    `You are the OpenCode root orchestrator for task ${task} in ${root}.`,
+  promptRulesFor: () => '',
   teamleadUnboundNote: ' Stop the unbound opencode session before repeating the lift.',
 };
 
@@ -807,7 +826,8 @@ export function prepare({
   const skillsSrc = selectedContext ? null : workspaceSkillsDir(skillsRoot);
   const skillsDest = path.join(holderDir, 'skills');
   const password = holderPassword();
-  const pointer = safeRecordPath(home, task, address, ref);
+  const pointer =
+    _role === 'orchestrator' && home && task ? rootFile(home, task) : safeRecordPath(home, task, address, ref);
   const roots = declaredRoots(cwd, addDirs);
   const permission = permissionGrant(denyTools, roots);
   const cfg = {
@@ -1066,6 +1086,7 @@ function captureRetirement(
         current.address !== record.address ||
         (entry &&
           (entry.recordPath !== file || entry.launchId !== record.launchId || entry.sessionId !== record.sessionId)) ||
+        (record.rootDatabase && !failedLaunch && participant[3] !== record.launchId) ||
         (participant[0] !== undefined &&
           (participant[0] !== OPENCODE ||
             participant[1] !== ref ||
@@ -1328,7 +1349,13 @@ async function spawn(
   const launchCwd = plan.cwd ?? cwd ?? process.cwd();
   const executable = openCodeLaunchExecutable(bin, runEnv, launchCwd);
   diagnoseSelectedOpenCode(executable, plan.mcpConfig, runEnv, launchCwd);
-  const file = recordPath(home, task, address, ref);
+  const root = role === 'orchestrator' && !!plan.service;
+  const file = root ? rootFile(home, task) : recordPath(home, task, address, ref);
+  const resume = plan.rootResume;
+  const before = resume && file ? readRecordAt<OpenCodeRecord>(file) : null;
+  const priorEntry = root ? opencodeRegistry.readSession(ref, env) : null;
+  let published = false;
+  if (root && !resume && (priorEntry || existsSync(file!))) throw new GateError('OpenCode root slot is occupied');
   const dir = file ? path.dirname(file) : null;
   if (dir) mkdirSync(dir, { recursive: true });
   const log = file ? `${file}.holder.log` : null;
@@ -1351,7 +1378,36 @@ async function spawn(
     launcherProcess: processIdentity(process.pid),
     ...(plan.modelSelection ? { modelSelection: plan.modelSelection } : {}),
   };
-  if (file) underRecordTask(record, () => writeJsonAtomic(file, record, { mode: 0o600 }));
+  if (file)
+    underRecordTask(record, () => {
+      if (root) {
+        if (resume) {
+          const owner = participantOf(readTask(home, task), address);
+          if (
+            !before ||
+            !priorEntry ||
+            priorEntry.recordPath !== file ||
+            priorEntry.launchId !== resume.previousLaunchId ||
+            priorEntry.sessionId !== resume.previousRecord.nativeId ||
+            before.launchId !== resume.previousLaunchId ||
+            !sameRecordVersion({ file, version: resume.previousRecord.version }) ||
+            !before.holderProcess ||
+            processState(before.holderProcess) !== 'dead' ||
+            runEnv.OPENCODE_DB !== resume.previousRecord.nativeStore ||
+            databaseIdentity(runEnv.OPENCODE_DB) !== before.rootDatabase ||
+            owner?.metadata.launcherPid !== process.pid ||
+            owner.metadata.nativeLaunchId !== before.launchId ||
+            owner.metadata.sessionRecord !== file ||
+            owner.metadata.sessionId !== before.sessionId
+          )
+            throw new GateError('OpenCode previous root changed before resume');
+          record.nativeAdmissionTransition = resume;
+        } else if (taskExists(home, task) || existsSync(file) || existsSync(runEnv.OPENCODE_DB!))
+          throw new GateError('OpenCode root launch lost its empty slot');
+        record.rootPrompt = before?.rootPrompt ?? plan.prompt;
+      }
+      writeJsonAtomic(file, record, { mode: 0o600 });
+    });
   if (file) plan.liveSeat?.staged(file, record.launchId!);
   const ownsRecord = () =>
     !file ||
@@ -1374,7 +1430,7 @@ async function spawn(
   const initialVersion = file ? recordVersion(file) : null;
   if (plan.service) plan.sessionRecord = file;
   const undo =
-    plan.service && file && role !== 'teamlead'
+    plan.service && file && role !== 'teamlead' && !root
       ? bindBeforeLaunch(home ? canonicalPath(home) : home, task, address, { sessionRecord: file })
       : () => {};
   let child: ReturnType<typeof startHolder> | null = null;
@@ -1461,16 +1517,39 @@ async function spawn(
       publishRecord(endpointVersion);
     }
     const creationVersion = plan.service && file ? recordVersion(file) : null;
-    const created = await createSession(url, password, plan.holder?.title ?? ref);
+    const created = resume
+      ? await readSessionDetails(url, password, resume.previousRecord.nativeId)
+      : await createSession(url, password, plan.holder?.title ?? ref);
     const sessionId = (created?.data as { data?: { id?: string } } | null)?.data?.id ?? null;
     if (created?.status !== 200 || typeof sessionId !== 'string' || !/^\S+$/u.test(sessionId))
-      fail(`session create answered ${created?.status ?? 'nothing'} without its actual native ID`);
+      fail(
+        `session ${resume ? 'get' : 'create'} answered ${created?.status ?? 'nothing'} without its actual native ID`,
+      );
     if (
       !ownsRecord() ||
       (creationVersion && !sameRecordVersion(creationVersion)) ||
       (record.holderProcess && processState(record.holderProcess) !== 'alive')
     )
       fail('the owned session creation record or process changed before publication');
+    if (root) {
+      if (
+        !sessionId ||
+        !/^ses_[A-Za-z0-9_-]+$/.test(sessionId) ||
+        (resume && sessionId !== resume.previousRecord.nativeId)
+      )
+        fail('OpenCode did not return the requested session');
+      const confirmed = await confirmRootSession(url, password, sessionId!, launchCwd, before);
+      record.rootCreated = confirmed.created;
+      record.rootDatabase = databaseIdentity(runEnv.OPENCODE_DB!);
+      if (
+        !record.holderProcess ||
+        !(await processHasOpenFile(record.holderProcess, runEnv.OPENCODE_DB!)) ||
+        (before && record.rootDatabase !== before.rootDatabase)
+      )
+        fail('OpenCode server changed the root database');
+      record.rootDelivery = confirmed.empty ? 'unsubmitted' : 'accepted';
+      if (resume && confirmed.empty) plan.prompt = record.rootPrompt + '\n\nRecovery continuation\n' + plan.prompt;
+    }
     const roots = declaredRoots(plan.cwd ?? cwd, [...(plan.roots ?? []), ...(plan.addDirs ?? [])]);
     record.sessionId = sessionId;
     record.roots = roots;
@@ -1506,7 +1585,7 @@ async function spawn(
       record.nativeAdmission = { harness: 'opencode', nativeStore, nativeId: sessionId, process };
       record.nativeAdmissionEvidence = {
         kind: 'opencode-session-api',
-        method: 'session/create',
+        method: resume ? 'session/get' : 'session/create',
         nativeStore,
         nativeId: sessionId,
         process,
@@ -1541,13 +1620,19 @@ async function spawn(
       if (!refusedReview) selectionBeforeAdmission = false;
     }
     if (plan.service) {
-      underRecordTask(record, () =>
+      underRecordTask(record, () => {
+        if (
+          root &&
+          (!persist || !ownsRecord() || !isDeepStrictEqual(priorEntry, opencodeRegistry.readSession(ref, env)))
+        )
+          fail('OpenCode root changed registry owner before publication');
         opencodeRegistry.writeSession(
           { ref, recordPath: file, sessionId, home, task, address, launchId: record.launchId },
           env,
-        ),
-      );
+        );
+      });
       persist?.(sessionId, 'alive', sessionId);
+      published = root;
       await plan.service.realize(sessionId);
       const client = readPrivate(plan.service.credentialFile);
       admitted =
@@ -1567,9 +1652,34 @@ async function spawn(
       delete record.nativeMcpPending;
       publishRecord();
     }
+    if (root) {
+      if (!record.modelSelection || !(await sessionHasModel(url, password, sessionId, record.modelSelection)))
+        fail('OpenCode root model changed before prompt');
+      underRecordTask(record, () => {
+        const owner = participantOf(readTask(home, task), address);
+        if (
+          !ownsRecord() ||
+          !owner ||
+          owner.metadata.nativeLaunchId !== record.launchId ||
+          owner.metadata.sessionId !== sessionId ||
+          owner.metadata.sessionRecord !== file ||
+          !record.holderProcess ||
+          processState(record.holderProcess) !== 'alive'
+        )
+          fail('OpenCode root changed before prompt');
+      });
+    }
     if (file) startOpenCodeObservation(file, record);
+    if (root) {
+      record.rootDelivery = 'sending';
+      publishRecord();
+    }
     const sent = await sendPrompt(url, password, sessionId, plan.prompt!);
     if (sent?.status !== 200) fail(`the first turn answered ${sent?.status ?? 'nothing'}`);
+    if (root) {
+      record.rootDelivery = 'accepted';
+      publishRecord();
+    }
     try {
       await settlePermissionAsks({
         url,
@@ -1606,6 +1716,34 @@ async function spawn(
       owned,
       undo,
       async () => {
+        if (root) {
+          if (!file || !ownsRecord()) throw new GateError('OpenCode root generation changed during rollback');
+          const version = recordVersion(file);
+          if (child?.pid)
+            await reapHolder(child.pid, {
+              identity: record.holderProcess,
+              perform: (action) => {
+                if (!sameRecordVersion(version) || !ownsRecord())
+                  throw new GateError('OpenCode root changed before retirement');
+                return action();
+              },
+            });
+          if (!published && before && priorEntry)
+            underRecordTask(record, () => {
+              const owner = participantOf(readTask(home, task), address);
+              const current = opencodeRegistry.readSession(ref, env);
+              if (
+                !sameRecordVersion(version) ||
+                owner?.metadata.launcherPid !== process.pid ||
+                owner.metadata.nativeLaunchId !== before.launchId ||
+                (current?.launchId !== record.launchId && !isDeepStrictEqual(current, priorEntry))
+              )
+                throw new GateError('OpenCode root changed during rollback; retained');
+              writeJsonAtomic(file, before, { mode: 0o600 });
+              opencodeRegistry.writeSession(priorEntry, env);
+            });
+          return;
+        }
         if (
           record.nativeCreationPending ||
           (plan.service && record.sessionId && !admitted && !selectionBeforeAdmission)
@@ -1803,6 +1941,56 @@ function saidLiftoff({ output, session }: Pick<LibSpawnResult, 'output' | 'sessi
   if (session) info(`opencode session ${session} on its holder — watch it with the record beside the task`);
 }
 
+async function stopOwnedServer(
+  record: OpenCodeRecord,
+  file: string,
+  retire: ReturnType<typeof captureRetirement>,
+  selected = false,
+) {
+  const managedRoot = record.home && record.task && file === rootFile(record.home, record.task);
+  const perform: HolderActionFence | undefined =
+    selected || managedRoot ? (action) => retire(action, false)! : undefined;
+  if (record.rootDatabase && !managedRoot) throw new GateError('OpenCode root changed its primary record path');
+  const active = managedRoot && record.holderProcess && processState(record.holderProcess);
+  if (
+    managedRoot &&
+    (!record.rootDatabase ||
+      !record.url ||
+      !record.sessionId ||
+      !record.password ||
+      !record.nativeAdmission ||
+      record.nativeAdmission.nativeStore !== path.join(path.dirname(file), 'history.db') ||
+      !isDeepStrictEqual(record.nativeAdmission.process, record.holderProcess) ||
+      record.nativeAdmission.nativeId !== record.sessionId ||
+      record.nativeAdmissionEvidence?.endpoint !== record.url ||
+      !/^http:\/\/127\.0\.0\.1:\d+$/.test(record.url) ||
+      record.rootDatabase !== databaseIdentity(record.nativeAdmission.nativeStore) ||
+      (active === 'alive' && !(await processHasOpenFile(record.holderProcess!, record.nativeAdmission.nativeStore))))
+  )
+    throw new GateError('OpenCode root server or history changed before Stop');
+  if (managedRoot && active !== 'alive' && active !== 'dead')
+    throw new GateError('OpenCode root server identity is unknown');
+  if (record.url && record.sessionId && (!managedRoot || active === 'alive')) {
+    if (selected) retire();
+    await finishOpenCodeObservation(record, perform);
+    const remove = () => deleteSession(record.url!, record.password!, record.sessionId!);
+    const deletion = perform ? perform(remove) : remove();
+    try {
+      const result = await deletion;
+      if (
+        managedRoot &&
+        (![204, 404].includes(result.status) || !(await rootServerEmpty(record.url, record.password!)))
+      )
+        throw new GateError('OpenCode root server is not confirmed empty; retained for neighbouring sessions');
+    } catch (error) {
+      if (managedRoot) throw error;
+      /* holder already gone; the reap below is the cleanup */
+    }
+  }
+  if (selected) retire();
+  await reapHolder(record.holderPid!, { identity: record.holderProcess, perform });
+}
+
 // Stop a session, ref-only. Idempotent: no entry is an outcome with its own words. The session
 // is deleted first — the holder is its server, and after the reap no delete would reach it.
 export async function stopOpenCodeSession(
@@ -1848,20 +2036,7 @@ export async function stopOpenCodeSession(
     return { ok: true, stopped: false, note: `no opencode session record for «${ref}»` };
   }
   const retire = captureRetirement(ref, entry!.recordPath!, record, process.env, undefined, false, selected?.verify);
-  const perform: HolderActionFence | undefined = selected ? (action) => retire(action, false)! : undefined;
-  if (record.url && record.sessionId) {
-    if (selected) retire();
-    await finishOpenCodeObservation(record, perform);
-    const remove = () => deleteSession(record.url!, record.password!, record.sessionId!);
-    const deletion = perform ? perform(remove) : remove();
-    try {
-      await deletion;
-    } catch {
-      /* holder already gone; the reap below is the cleanup */
-    }
-  }
-  if (selected) retire();
-  await reapHolder(record.holderPid!, { identity: record.holderProcess, perform });
+  await stopOwnedServer(record, entry!.recordPath!, retire, Boolean(selected));
   retire(() => {
     if (record.home && record.task && record.address && record.sessionId && taskExists(record.home, record.task)) {
       const task = readTask(record.home, record.task);
@@ -1968,15 +2143,7 @@ export async function sweepParticipant(
       );
     }
     const retire = captureRetirement(r.ref, r.recordPath, record, env, taskLocked);
-    if (record.url && record.sessionId) {
-      await finishOpenCodeObservation(record);
-      try {
-        await deleteSession(record.url, record.password!, record.sessionId);
-      } catch {
-        /* The captured holder still requires confirmed reap. */
-      }
-    }
-    await reapHolder(record.holderPid!, { identity: record.holderProcess });
+    await stopOwnedServer(record, r.recordPath, retire);
     retire(() => {
       if (r.recordPath) rmSync(`${r.recordPath}.holder.log`, { force: true });
       opencodeRegistry.dropSession(r.ref, env);
@@ -2115,6 +2282,8 @@ function stallRoute({ kind }: Pick<LibStall, 'kind'>) {
 /** OpenCode driver — worker, reviewer and approver lifts through a per-participant holder. */
 export const opencodeDriver: LibDriver = {
   id: OPENCODE,
+  managedRoot: openCodeRoot(prepare),
+  prepareRootLaunch: prepareOpenCodeRoot,
   capabilities: {
     spawn: true,
     attach: false,
@@ -2193,7 +2362,12 @@ export const opencodeDriver: LibDriver = {
       typeof record.url !== 'string' ||
       !recordOf(evidence) ||
       evidence.kind !== 'opencode-session-api' ||
-      evidence.method !== 'session/create' ||
+      evidence.method !== (record.nativeAdmissionTransition ? 'session/get' : 'session/create') ||
+      (record.nativeAdmissionTransition !== undefined &&
+        (!recordOf(record.nativeAdmissionTransition) ||
+          record.nativeAdmissionTransition.kind !== 'managed-root-resume' ||
+          record.address !== 'orchestrator' ||
+          record.rootDatabase !== databaseIdentity(nativeStore))) ||
       evidence.nativeStore !== nativeStore ||
       evidence.nativeId !== nativeId ||
       !isDeepStrictEqual(evidence.process, proc) ||

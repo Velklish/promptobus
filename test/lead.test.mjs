@@ -107,16 +107,8 @@ check(
     !taskExists(host.promptobusHome(), opts.task) &&
     !existsSync(plan.launch.codexHome),
 );
-let refused = '';
-try {
-  await planLead(host, { ...opts, harness: 'claude' });
-} catch (error) {
-  refused = error.message;
-}
-check(
-  'managed root lead refuses unsupported harnesses before creating a task',
-  /only Codex/.test(refused) && !taskExists(host.promptobusHome(), opts.task),
-);
+await assert.rejects(planLead(host, { ...opts, harness: 'cursor' }), /managed root|not supported/);
+assert.equal(taskExists(host.promptobusHome(), opts.task), false);
 
 let invalid = '';
 try {
@@ -427,7 +419,7 @@ check(
   previewProcesses.length === 0 &&
     !previewFailure &&
     previewWithDeferredCheck?.resume?.processCheck === 'deferred' &&
-    previewCli?.includes('will verify that the previous launcher, holder and app-server have stopped') &&
+    previewCli?.includes('will verify that the previous launcher and native processes have stopped') &&
     planningTreeHash(root) === previewBefore,
   JSON.stringify({ previewProcesses, previewFailure, processCheck: previewWithDeferredCheck?.resume?.processCheck }),
 );
@@ -505,54 +497,37 @@ for (const pending of [true, false]) {
   }
 }
 writeSession(retained);
-const resumeRefusal = async (runtime = false) => {
-  try {
-    if (runtime) await lead(host, { ...resumeOpts, dryRun: false });
-    else await planLead(host, resumeOpts);
-    return '';
-  } catch (error) {
-    return error.message;
-  }
-};
+const preview = () => planLead(host, resumeOpts);
+const runResume = () => lead(host, { ...resumeOpts, dryRun: false });
+await assert.rejects(planLead(host, { ...resumeOpts, harness: 'claude' }), /cannot switch harness/);
 writeSession({ ...retained, holderPid: process.pid, holderProcess: requireProcess() });
-check(
-  'runtime resume refuses an active holder instead of starting another owner',
-  /Managed Codex resume has incomplete or live native process proof/.test(await resumeRefusal(true)),
-);
+await assert.rejects(runResume, /Managed Codex resume has incomplete or live native process proof/);
 writeSession({ ...retained, threadId: 'another-thread' });
-check(
-  'resume refuses a thread that does not match the task owner',
-  /no matching.*managed Codex root owner/.test(await resumeRefusal()),
-);
-writeSession(retained);
+await assert.rejects(preview, /no matching.*managed Codex root owner/);
 const engine = bus(host.promptobusHome(), { cli: host.version });
 const originalOwner = engine.readTask(opts.task).participants[0];
+function replaceOwner(fields, metadata = {}) {
+  upsertParticipant(host.promptobusHome(), opts.task, {
+    ...originalOwner,
+    ...fields,
+    metadata: { ...originalOwner.metadata, ...metadata },
+  });
+}
 writeSession({ ...retained, threadId: null });
-upsertParticipant(host.promptobusHome(), opts.task, {
-  ...originalOwner,
-  metadata: { ...originalOwner.metadata, owner: null },
-});
-check(
-  'resume refuses an ownerless managed record instead of opening a fresh thread',
-  /no matching.*managed Codex root owner/.test(await resumeRefusal()),
-);
+replaceOwner({}, { owner: null });
+await assert.rejects(preview, /no matching/);
 writeSession(retained);
-upsertParticipant(host.promptobusHome(), opts.task, { ...originalOwner, mode: 'attached' });
-check('resume refuses an attached Desktop owner', /no matching/.test(await resumeRefusal()));
-upsertParticipant(host.promptobusHome(), opts.task, {
-  ...originalOwner,
-  metadata: {
-    ...originalOwner.metadata,
-    launcherPid: process.pid,
-  },
-});
-check(
-  'runtime resume refuses a concurrent launcher while the holder is not ready',
-  /live Codex launcher/.test(await resumeRefusal(true)),
-);
-upsertParticipant(host.promptobusHome(), opts.task, originalOwner);
+replaceOwner({ mode: 'attached' });
+await assert.rejects(preview, /no matching/);
+replaceOwner({}, { launcherPid: process.pid });
+await assert.rejects(runResume, /live Codex launcher/);
+replaceOwner({}, { nativeLaunchId: 'another-generation' });
+await assert.rejects(preview, /current owner pointer/);
+replaceOwner({ harness: 'unregistered' });
+await assert.rejects(preview, /no matching/);
+replaceOwner({});
 engine.closeTask(opts.task);
-check('resume refuses a closed task rather than reopen its journal', /no matching/.test(await resumeRefusal()));
+await assert.rejects(preview, /no matching/);
 dropSession(retained.ref);
 
 const reviewer = codexDriver.prepare({

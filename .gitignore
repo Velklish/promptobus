@@ -185,6 +185,12 @@ coverage/
 /lib/launch-preview.d.ts
 /lib/lead.js
 /lib/lead.d.ts
+/lib/managed-root.js
+/lib/managed-root.d.ts
+/lib/managed-root-codex.js
+/lib/managed-root-codex.d.ts
+/lib/managed-root-opencode.js
+/lib/managed-root-opencode.d.ts
 /lib/report-channel.js
 /lib/report-channel.d.ts
 /lib/approver.js
