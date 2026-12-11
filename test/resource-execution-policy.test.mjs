@@ -32,14 +32,15 @@ test('native execution policy limits exclusive leases to declared conflicts and 
   assert.match(native, /Do not nest one leased command inside another/);
 });
 
+function roleTexts(role) {
+  const url = new URL(`../integrations/bb/skills/${BB_ROLE_SKILLS[role]}/SKILL.md`, import.meta.url);
+  return [renderBbInstructionSkill(role), readFileSync(url, 'utf8')];
+}
+
 for (const role of ['worker', 'approver', 'orchestrator']) {
-  const rendered = renderBbInstructionSkill(role);
-  const shipped = readFileSync(
-    new URL(`../integrations/bb/skills/${BB_ROLE_SKILLS[role]}/SKILL.md`, import.meta.url),
-    'utf8',
-  );
+  const texts = roleTexts(role);
   test(`BB ${role}: independent checks use owned resources and the actual concurrency policy`, () => {
-    for (const body of [rendered, shipped]) {
+    for (const body of texts) {
       assert.match(
         body,
         /source reads, setup, builds, no-model checks, focused tests, full suites and gates may run concurrently/i,
@@ -57,7 +58,7 @@ for (const role of ['worker', 'approver', 'orchestrator']) {
     }
   });
   test(`BB ${role}: permission waits free generic compute while writers retain named resources until terminal receipts`, () => {
-    for (const body of [rendered, shipped]) {
+    for (const body of texts) {
       assert.match(body, /Permission waiting consumes no generic compute capacity/);
       assert.match(
         body,
@@ -67,16 +68,9 @@ for (const role of ['worker', 'approver', 'orchestrator']) {
       assert.match(body, /Administrative parking, control revocation or an ended grant alone does not drain a writer/);
     }
   });
-}
-
-for (const role of ['worker', 'approver']) {
+  if (role === 'orchestrator') continue;
   test(`BB ${role}: owned command phases use the checked launcher and refuse a missing immutable grant`, () => {
-    const rendered = renderBbInstructionSkill(role);
-    const shipped = readFileSync(
-      new URL(`../integrations/bb/skills/${BB_ROLE_SKILLS[role]}/SKILL.md`, import.meta.url),
-      'utf8',
-    );
-    for (const body of [rendered, shipped]) {
+    for (const body of texts) {
       assert.match(body, /For each owned build, test or mutating command phase, use the checked launcher/);
       assert.ok(
         body.includes(
@@ -97,12 +91,7 @@ for (const role of ['worker', 'approver']) {
 }
 
 test('BB reviewer keeps bounded reads without the executable command launcher', () => {
-  const rendered = renderBbInstructionSkill('reviewer');
-  const shipped = readFileSync(
-    new URL(`../integrations/bb/skills/${BB_ROLE_SKILLS.reviewer}/SKILL.md`, import.meta.url),
-    'utf8',
-  );
-  for (const body of [rendered, shipped]) {
+  for (const body of roleTexts('reviewer')) {
     assert.match(body, /Shell execution and edits are forbidden/);
     assert.doesNotMatch(body, /command-runner\.js|--admission/);
   }

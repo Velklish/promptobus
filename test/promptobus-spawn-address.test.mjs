@@ -1,4 +1,6 @@
-import { check } from './check.mjs';
+import './home.mjs';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import { refuseParticipantPrefix } from '../lib/spawn.js';
 import { reviewerFor } from '../lib/review.js';
 import { GateError, participantRecord } from '../lib/store.js';
@@ -10,57 +12,38 @@ const unaddressed = (address) => {
   return record;
 };
 
+const scan = (registry, ...records) =>
+  refuseParticipantPrefix('reviewer-orders-api', 'Choose another worker.', registry, [unaddressed(null), ...records]);
+
 for (const address of [null, undefined, '', 42]) {
-  let slug;
-  let failure;
-  try {
-    slug = refuseParticipantPrefix('orders-api', 'Choose another worker.', SHIPPED_REGISTRY, [unaddressed(address)]);
-  } catch (error) {
-    failure = error;
-  }
-  check(
-    `spawn: prefix scan skips an address read as null (${String(address)})`,
-    slug === 'orders-api' && !failure,
-    failure?.stack ?? String(slug),
+  test(`spawn ignores invalid participant address ${JSON.stringify(address)}`, () => {
+    assert.equal(
+      refuseParticipantPrefix('orders-api', 'Choose another worker.', SHIPPED_REGISTRY, [unaddressed(address)]),
+      'orders-api',
+    );
+  });
+}
+
+test('invalid address cannot hide a retired reviewer sidecar', () => {
+  const retired = { ...SHIPPED_REGISTRY, activeSteps: ['worker'] };
+  assert.throws(
+    () => scan(retired, participantRecord('reviewer:orders-api')),
+    (e) => e instanceof GateError && /existing participant reviewer:orders-api/.test(e.message),
   );
-}
+});
 
-const retiredReviewer = { ...SHIPPED_REGISTRY, activeSteps: ['worker'] };
-let collision;
-try {
-  refuseParticipantPrefix('reviewer-orders-api', 'Choose another worker.', retiredReviewer, [
-    unaddressed(null),
-    participantRecord('reviewer:orders-api'),
-  ]);
-} catch (error) {
-  collision = error;
-}
-check(
-  'spawn: an unaddressed record does not hide a later sidecar collision',
-  collision instanceof GateError && /existing participant reviewer:orders-api/.test(collision.message),
-  collision?.stack ?? 'no refusal',
-);
+test('invalid address cannot release the reviewer prefix', () => {
+  assert.throws(
+    () => scan(SHIPPED_REGISTRY),
+    (e) => e instanceof GateError && /prefix is taken by the reviewer/.test(e.message),
+  );
+});
 
-let reserved;
-try {
-  refuseParticipantPrefix('reviewer-orders-api', 'Choose another worker.', SHIPPED_REGISTRY, [unaddressed(null)]);
-} catch (error) {
-  reserved = error;
-}
-check(
-  'spawn: an unaddressed record preserves the declared reviewer prefix refusal',
-  reserved instanceof GateError && /prefix is taken by the reviewer/.test(reserved.message),
-  reserved?.stack ?? 'no refusal',
-);
-
-const review = reviewerFor(
-  { name: 'worker', kind: 'edits-tree' },
-  { participants: [unaddressed(null)] },
-  process.cwd(),
-  { abs: process.cwd() },
-);
-check(
-  'review: an unaddressed unrelated record does not own the subject',
-  review.owner === null && review.address.startsWith('reviewer:'),
-  JSON.stringify(review),
-);
+test('unaddressed participant does not own the review subject', () => {
+  const cwd = process.cwd();
+  const review = reviewerFor({ name: 'worker', kind: 'edits-tree' }, { participants: [unaddressed(null)] }, cwd, {
+    abs: cwd,
+  });
+  assert.equal(review.owner, null);
+  assert.match(review.address, /^reviewer:/);
+});

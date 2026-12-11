@@ -1,4 +1,6 @@
-import { check } from './check.mjs';
+import './home.mjs';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import { codexStandaloneNewExec } from '../lib/standalone-root-state.js';
 
 const cwd = '/private/tmp/owned-fixture',
@@ -7,6 +9,10 @@ const prompt = 'Call exactly one mcp__promptobus__promptobus_status tool, with e
 const hooks =
   `hooks.state={"${store}/hooks.json:post_tool_use:0:0"={enabled=false},"${store}/hooks.json:stop:0:0"={enabled=false},` +
   '"warp@codex-warp:hooks/hooks.json:session_start:0:0"={enabled=false}}';
+const trusted = `projects={"${cwd}"={trust_level="trusted"}}`;
+const approval = 'mcp_servers.promptobus.tools={promptobus_status={approval_mode="approve"}}';
+const exposure = 'mcp_servers.promptobus.enabled_tools=["promptobus_status"]';
+const effort = 'model_reasoning_effort="xhigh"';
 const controls = [
   '--strict-config',
   '--ignore-user-config',
@@ -18,32 +24,27 @@ const controls = [
   '--model',
   'gpt-6.1-sol',
   '-c',
-  'model_reasoning_effort="xhigh"',
+  effort,
   '-c',
-  `projects={"${cwd}"={trust_level="trusted"}}`,
+  trusted,
   '-c',
   hooks,
   '-c',
-  'mcp_servers.promptobus.tools={promptobus_status={approval_mode="approve"}}',
+  approval,
   '-c',
-  'mcp_servers.promptobus.enabled_tools=["promptobus_status"]',
+  exposure,
 ];
 const approved = ['exec', ...controls, prompt];
 
-check(
-  'the approved 21-argument control invocation is a Codex NEW exec',
-  approved.length === 21 && codexStandaloneNewExec(approved, cwd),
-);
-check(
-  'the same controls with an explicit prompt separator are NEW',
-  codexStandaloneNewExec(['exec', ...controls, '--', prompt], cwd),
-);
-check('the bare exec -- prompt form stays NEW', codexStandaloneNewExec(['exec', '--', prompt], cwd));
-for (const name of ['resume', 'help', 'Resume']) {
-  check(
-    `a prompt ${name} after the separator is a prompt, not a subcommand`,
-    codexStandaloneNewExec(['exec', '--', name], cwd),
-  );
+test('Codex NEW exec admits the approved control invocation', () => {
+  assert.equal(approved.length, 21);
+  assert.equal(codexStandaloneNewExec(approved, cwd), true);
+  assert.equal(codexStandaloneNewExec(['exec', ...controls, '--', prompt], cwd), true);
+});
+for (const text of [prompt, 'resume', 'help', 'Resume']) {
+  test(`Codex exec treats ${text} after -- as prompt text`, () => {
+    assert.equal(codexStandaloneNewExec(['exec', '--', text], cwd), true);
+  });
 }
 
 const replace = (from, to) => approved.map((arg) => (arg === from ? to : arg));
@@ -78,20 +79,14 @@ const refused = {
     prompt,
   ],
   'unknown config key': ['exec', '-c', 'model="o3"', prompt],
-  'unknown effort': replace('model_reasoning_effort="xhigh"', 'model_reasoning_effort="custom"'),
-  'unquoted effort': replace('model_reasoning_effort="xhigh"', 'model_reasoning_effort=xhigh'),
-  'trusted project other than cwd': replace(
-    `projects={"${cwd}"={trust_level="trusted"}}`,
-    'projects={"/"={trust_level="trusted"}}',
-  ),
+  'unknown effort': replace(effort, 'model_reasoning_effort="custom"'),
+  'unquoted effort': replace(effort, 'model_reasoning_effort=xhigh'),
+  'trusted project other than cwd': replace(trusted, 'projects={"/"={trust_level="trusted"}}'),
   'two trusted projects': replace(
-    `projects={"${cwd}"={trust_level="trusted"}}`,
+    trusted,
     `projects={"${cwd}"={trust_level="trusted"},"/tmp"={trust_level="trusted"}}`,
   ),
-  'project with other trust fields': replace(
-    `projects={"${cwd}"={trust_level="trusted"}}`,
-    `projects={"${cwd}"={trust_level="untrusted"}}`,
-  ),
+  'project with other trust fields': replace(trusted, `projects={"${cwd}"={trust_level="untrusted"}}`),
   'hook enabled through state': replace(hooks, hooks.replace('stop:0:0"={enabled=false}', 'stop:0:0"={enabled=true}')),
   'hook state with trust hash': replace(
     hooks,
@@ -100,44 +95,37 @@ const refused = {
   'duplicated hook state key': replace(hooks, hooks.replace('stop:0:0', 'post_tool_use:0:0')),
   'hook state key with escape': replace(hooks, hooks.replace('stop:0:0', 'stop\\":0:0')),
   'approval outside exposed tools': replace(
-    'mcp_servers.promptobus.tools={promptobus_status={approval_mode="approve"}}',
+    approval,
     'mcp_servers.promptobus.tools={promptobus_send={approval_mode="approve"}}',
   ),
   'approval without exposure list': without(18, 19),
-  'other approval mode': replace(
-    'mcp_servers.promptobus.tools={promptobus_status={approval_mode="approve"}}',
-    'mcp_servers.promptobus.tools={promptobus_status={approval_mode="auto"}}',
-  ),
-  'foreign server tool exposure': replace(
-    'mcp_servers.promptobus.enabled_tools=["promptobus_status"]',
-    'mcp_servers.promptobus.enabled_tools=["shell"]',
-  ),
+  'other approval mode': replace(approval, 'mcp_servers.promptobus.tools={promptobus_status={approval_mode="auto"}}'),
+  'foreign server tool exposure': replace(exposure, 'mcp_servers.promptobus.enabled_tools=["shell"]'),
   'duplicated exposed tool': replace(
-    'mcp_servers.promptobus.enabled_tools=["promptobus_status"]',
+    exposure,
     'mcp_servers.promptobus.enabled_tools=["promptobus_status","promptobus_status"]',
   ),
   'joined model value': ['exec', '--model=x', prompt],
   'joined boolean value': ['exec', '--json=true', prompt],
-  'long config alias': ['exec', '--config', 'model_reasoning_effort="xhigh"', prompt],
+  'long config alias': ['exec', '--config', effort, prompt],
   'short model alias': ['exec', '-m', 'x', prompt],
   'sandbox without value': ['exec', prompt, '--sandbox'],
   'model without value': ['exec', prompt, '--model'],
   'duplicated sandbox': ['exec', '--sandbox', 'read-only', '--sandbox', 'read-only', prompt],
-  'uppercase exposed tool': replace(
-    'mcp_servers.promptobus.enabled_tools=["promptobus_status"]',
-    'mcp_servers.promptobus.enabled_tools=["promptobus_Status"]',
-  ),
-  'newline in config value': replace('model_reasoning_effort="xhigh"', 'model_reasoning_effort="xhigh"\n'),
-  'whitespace around config key': replace('model_reasoning_effort="xhigh"', ' model_reasoning_effort="xhigh"'),
-  'whitespace around config value': replace('model_reasoning_effort="xhigh"', 'model_reasoning_effort= "xhigh"'),
+  'uppercase exposed tool': replace(exposure, 'mcp_servers.promptobus.enabled_tools=["promptobus_Status"]'),
+  'newline in config value': replace(effort, 'model_reasoning_effort="xhigh"\n'),
+  'whitespace around config key': replace(effort, ' model_reasoning_effort="xhigh"'),
+  'whitespace around config value': replace(effort, 'model_reasoning_effort= "xhigh"'),
   'empty hook state table': replace(hooks, 'hooks.state={}'),
   'empty hook state key': replace(hooks, 'hooks.state={""={enabled=false}}'),
   'flags after the separator': ['exec', '--', '--json', prompt],
   'other server tool policy': replace(
-    'mcp_servers.promptobus.tools={promptobus_status={approval_mode="approve"}}',
+    approval,
     'mcp_servers.other.tools={promptobus_status={approval_mode="approve"}}',
   ),
 };
 for (const [name, args] of Object.entries(refused)) {
-  check(`Codex NEW exec refuses ${name}`, !codexStandaloneNewExec(args, cwd), JSON.stringify(args));
+  test(`Codex NEW exec refuses ${name}`, () => {
+    assert.equal(codexStandaloneNewExec(args, cwd), false, JSON.stringify(args));
+  });
 }

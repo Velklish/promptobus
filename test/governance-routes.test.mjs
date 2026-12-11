@@ -59,34 +59,29 @@ test('orchestrator and ordinary participants retain all seven vertical routes', 
   }
 });
 
-test('siblings of one root exchange four types; task, result and review use the root orchestrator', () => {
+function checkHorizontalRoute(from, to, why) {
   for (const type of ['question', 'answer', 'status', 'artifact']) {
-    assert.equal(send('teamlead:alpha', 'teamlead:beta', type).message.type, type);
+    assert.equal(send(from, to, type).message.type, type, `${from} → ${to}`);
   }
-  for (const type of ['task', 'result', 'review']) {
-    denied('teamlead:alpha', 'teamlead:beta', type, /root orchestrator of task root-a/);
-  }
-  assert.equal(
+  for (const type of ['task', 'result', 'review']) denied(from, to, type, why);
+}
+
+function checkSender(from, to, session) {
+  const question = (caller) =>
     store.sendMessage(home, rootA.id, {
-      from: 'teamlead:alpha',
-      to: 'teamlead:beta',
+      from,
+      to,
       type: 'question',
-      body: 'sibling question',
-      session: 'lead-a',
-    }).message.type,
-    'question',
-  );
-  assert.throws(
-    () =>
-      store.sendMessage(home, rootA.id, {
-        from: 'teamlead:alpha',
-        to: 'teamlead:beta',
-        type: 'question',
-        body: 'borrowed',
-        session: 'stranger',
-      }),
-    /cannot borrow an address/,
-  );
+      body: 'question',
+      session: caller,
+    });
+  assert.equal(question(session).message.type, 'question');
+  assert.throws(() => question('stranger'), /cannot borrow an address/);
+}
+
+test('sibling teamleads can exchange information but cannot assign work or borrow identities', () => {
+  checkHorizontalRoute('teamlead:alpha', 'teamlead:beta', /root orchestrator of task root-a/);
+  checkSender('teamlead:alpha', 'teamlead:beta', 'lead-a');
 });
 
 test('a teamlead bound to a child of another root cannot use the sibling route', () => {
@@ -119,35 +114,9 @@ test('a reciprocal peer link admits four types in both directions and never assi
       sessionId: 'owner-a',
     }),
   );
-  for (const type of ['question', 'answer', 'status', 'artifact']) {
-    assert.equal(send('orchestrator', 'peer:root-b', type).message.type, type);
-    assert.equal(send('peer:root-b', 'orchestrator', type).message.type, type);
-  }
-  for (const type of ['task', 'result', 'review']) {
-    denied('orchestrator', 'peer:root-b', type, /root orchestrator/);
-    denied('peer:root-b', 'orchestrator', type, /root orchestrator/);
-  }
-  assert.equal(
-    store.sendMessage(home, rootA.id, {
-      from: 'peer:root-b',
-      to: 'orchestrator',
-      type: 'question',
-      body: 'peer question',
-      session: 'owner-b',
-    }).message.type,
-    'question',
-  );
-  assert.throws(
-    () =>
-      store.sendMessage(home, rootA.id, {
-        from: 'peer:root-b',
-        to: 'orchestrator',
-        type: 'question',
-        body: 'borrowed',
-        session: 'stranger',
-      }),
-    /cannot borrow an address/,
-  );
+  checkHorizontalRoute('orchestrator', 'peer:root-b', /root orchestrator/);
+  checkHorizontalRoute('peer:root-b', 'orchestrator', /root orchestrator/);
+  checkSender('peer:root-b', 'orchestrator', 'owner-b');
 });
 
 test('user asks the orchestrator by question and receives answer or status only', () => {

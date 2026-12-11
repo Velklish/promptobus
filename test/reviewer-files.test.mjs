@@ -49,17 +49,20 @@ test('batch reads preserve single-file line metadata across independent ranges',
     requests.map((args) => read('read_file', args)),
   );
 });
-test('batch reads enforce exact grants, symlink and binary restrictions', () => {
-  for (const target of [
-    path.join(repo, 'outside.txt'),
-    path.join(outside, 'private.txt'),
-    path.join(repo, 'binary.dat'),
-  ]) {
-    assert.throws(
-      () => read('read_files', { files: [{ path: source }, { path: target }] }),
-      /outside the declared review roots|Binary files/,
-    );
-  }
+const outsideRoots = /outside the declared review roots/;
+for (const [label, target, reason] of [
+  ['escaping symlink', path.join(repo, 'outside.txt'), outsideRoots],
+  ['sibling', path.join(outside, 'private.txt'), outsideRoots],
+  ['traversal', [repo, '..', 'repo-sibling', 'private.txt'].join(path.sep), outsideRoots],
+  ['binary', path.join(repo, 'binary.dat'), /Binary files/],
+]) {
+  test(`single and batch reads reject ${label}`, () => {
+    assert.throws(() => read('read_file', { path: target }), reason);
+    assert.throws(() => read('read_files', { files: [{ path: source }, { path: target }] }), reason);
+  });
+}
+
+test('batch reads enforce exact grants and allow internal symlinks', () => {
   const bounded = reviewerFiles([source]);
   assert.throws(
     () => bounded('read_files', { files: [{ path: path.join(repo, 'README.md') }] }),
@@ -129,18 +132,8 @@ test('lists and searches source entry points in bin directories', () => {
     [entry],
   );
 });
-test('refuses path traversal, similarly prefixed siblings and escaping symlinks', () => {
-  for (const target of [
-    path.join(repo, '..', 'repo-sibling', 'private.txt'),
-    path.join(outside, 'private.txt'),
-    path.join(repo, 'outside.txt'),
-  ]) {
-    assert.throws(() => read('read_file', { path: target }), /outside the declared review roots/);
-  }
-  assert.throws(
-    () => read('list_files', { path: path.join(repo, 'outside-dir') }),
-    /outside the declared review roots/,
-  );
+test('listing refuses an escaping directory link', () => {
+  assert.throws(() => read('list_files', { path: path.join(repo, 'outside-dir') }), outsideRoots);
 });
 test('allows a symlink whose resolved text file remains in a declared root', () => {
   assert.equal(read('read_file', { path: path.join(repo, 'inside.cs') }).path, source);
@@ -172,8 +165,7 @@ test('an exact external rule file grant does not authorize its parent or sibling
     /outside the declared review roots/,
   );
 });
-test('binary reads and invalid bounds are reported as errors', () => {
-  assert.throws(() => read('read_file', { path: path.join(repo, 'binary.dat') }), /Binary files/);
+test('invalid bounds are reported as errors', () => {
   assert.throws(() => read('read_file', { path: source, start_line: 0 }), /start_line/);
   assert.throws(() => read('read_file', { path: source, line_count: 2001 }), /line_count/);
   assert.throws(() => read('search_text', { path: repo, query: '' }), /non-empty literal/);

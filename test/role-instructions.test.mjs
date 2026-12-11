@@ -5,10 +5,22 @@ import test from 'node:test';
 import { captureRolePrompts } from './role-prompts.mjs';
 import { schemaErrors } from '../lib/schema.js';
 
+const { BB_ROLE_SKILLS, renderBbInstructionSkill, createBbInstructionDelivery } =
+  await import('promptobus/instructions');
+const shippedSkill = (role) =>
+  readFileSync(new URL(`../integrations/bb/skills/${BB_ROLE_SKILLS[role]}/SKILL.md`, import.meta.url), 'utf8');
+
 const baseline = JSON.parse(
   readFileSync(new URL('./fixtures/participant-prompts/roles.json', import.meta.url), 'utf8'),
 );
 const actual = await captureRolePrompts();
+test('native snapshots cover exactly the observed harness and role pairs', () => {
+  const keys = (prompts) =>
+    Object.entries(prompts)
+      .flatMap(([id, roles]) => Object.keys(roles).map((role) => `${id}:${role}`))
+      .sort();
+  assert.deepEqual(keys(actual), keys(baseline));
+});
 for (const [harness, roles] of Object.entries(baseline)) {
   for (const [role, prompt] of Object.entries(roles)) {
     test(`${harness} ${role} matches the complete native instruction snapshot`, () => {
@@ -32,8 +44,7 @@ test('the public entry exports six portable role renderers', async () => {
     assert.equal(typeof instructions[`render${role}Instructions`], 'function');
   }
 });
-test('worker milestone status and native/BB references retain the progress delivery contract', async () => {
-  const { renderBbInstructionSkill } = await import('promptobus/instructions');
+test('worker milestone status and native/BB references retain the progress delivery contract', () => {
   const body = renderBbInstructionSkill('worker');
   assert.match(body, /Send milestone status/);
   assert.match(body, /blocker needing a decision is a question/);
@@ -51,12 +62,11 @@ test('worker milestone status and native/BB references retain the progress deliv
   assert.match(read('docs/reference/02-host.md'), /does not produce a BB bus wake/);
   assert.match(read('integrations/bb/README.md'), /without its own bus wake/);
 });
-test('BB skills retain the shared role protocol outside the dynamic instruction limit', async () => {
-  const { BB_ROLE_SKILLS, renderBbInstructionSkill } = await import('promptobus/instructions');
-  for (const [role, name] of Object.entries(BB_ROLE_SKILLS)) {
+test('BB skills retain the shared role protocol outside the dynamic instruction limit', () => {
+  for (const role of Object.keys(BB_ROLE_SKILLS)) {
     const body = renderBbInstructionSkill(role);
-    const skill = readFileSync(new URL(`../integrations/bb/skills/${name}/SKILL.md`, import.meta.url), 'utf8');
-    assert.ok(skill.endsWith(body.trimEnd() + '\n'));
+    const skill = shippedSkill(role);
+    assert.ok(skill.endsWith(body.trimEnd() + '\n'), role);
     assert.match(body, /not a participant binding or permission grant/);
     assert.doesNotMatch(
       body,
@@ -77,7 +87,6 @@ test('BB skills retain the shared role protocol outside the dynamic instruction 
   assert.ok(renderBbInstructionSkill('reviewer').length > 4096);
 });
 test('BB runtime context keeps exact task, tools, snapshot and long assignment without changing native prompts', async () => {
-  const { createBbInstructionDelivery } = await import('promptobus/instructions');
   const context = {
     taskId: 'bb-task',
     address: 'worker:bb',
@@ -100,8 +109,7 @@ test('BB runtime context keeps exact task, tools, snapshot and long assignment w
   assert.notEqual(changed.initialPrompt, delivery.initialPrompt);
   assert.deepEqual(await captureRolePrompts(), actual);
 });
-test('BB role skills describe only the bound task and its permitted routes', async () => {
-  const { renderBbInstructionSkill } = await import('promptobus/instructions');
+test('BB role skills describe only the bound task and its permitted routes', () => {
   const reporter = renderBbInstructionSkill('reporter');
   assert.match(reporter, /answer the question, say what is missing and ask the person here/);
   assert.doesNotMatch(reporter, /promptobus_(digest|ask|send|status)/);
@@ -111,8 +119,7 @@ test('BB role skills describe only the bound task and its permitted routes', asy
     /Route all messages, including questions for the worker, through the task orchestrator/,
   );
 });
-test('unknown and inherited object names are refused as instruction roles', async () => {
-  const { createBbInstructionDelivery, renderBbInstructionSkill } = await import('promptobus/instructions');
+test('unknown and inherited object names are refused as instruction roles', () => {
   for (const role of ['unknown', 'toString', '__proto__']) {
     assert.throws(() => renderBbInstructionSkill(role), /Unknown instruction role/);
     assert.throws(() => createBbInstructionDelivery(role, {}), /Unknown instruction role/);
@@ -120,9 +127,7 @@ test('unknown and inherited object names are refused as instruction roles', asyn
 });
 
 for (const role of ['worker', 'reviewer', 'approver']) {
-  test(`BB ${role}: w-pb3502 uses truthful UTF-8 opaque evidence, not native schema validation`, async () => {
-    const { BB_ROLE_SKILLS, renderBbInstructionSkill, createBbInstructionDelivery } =
-      await import('promptobus/instructions');
+  test(`BB ${role}: w-pb3502 uses truthful UTF-8 opaque evidence, not native schema validation`, () => {
     const context = {
       taskId: 'bb-evidence',
       address: 'w-pb3502',
@@ -135,10 +140,7 @@ for (const role of ['worker', 'reviewer', 'approver']) {
     assert.deepEqual(JSON.parse(delivery.initialPrompt.split('\n\n')[1]), context);
     assert.deepEqual(delivery.configuration.skills, [BB_ROLE_SKILLS[role]]);
     const rendered = renderBbInstructionSkill(role);
-    const skill = readFileSync(
-      new URL(`../integrations/bb/skills/${BB_ROLE_SKILLS[role]}/SKILL.md`, import.meta.url),
-      'utf8',
-    );
+    const skill = shippedSkill(role);
     assert.match(rendered, /UTF-8 opaque|opaque UTF-8/, role);
     assert.match(rendered, /authenticated[^.\n]*participant id/i, role);
     assert.match(rendered, /not schema validation/i, role);
@@ -160,7 +162,6 @@ for (const role of ['worker', 'reviewer', 'approver']) {
       /bus checks (?:the record|the SHAPE)[^.\n]*schema|record is checked against its schema/i,
       role,
     );
-    assert.ok(skill.endsWith(rendered.trimEnd() + '\n'));
     if (role === 'worker') {
       assert.match(rendered, /"artifact":\{"filename":"gates.txt","content":/);
       const protocol = readFileSync(new URL('../docs/reference/04-protocol.md', import.meta.url), 'utf8');
@@ -201,13 +202,8 @@ test('native evidence schemas: colon addresses remain valid; w-pb3502 is not a n
 });
 
 for (const role of ['orchestrator', 'approver', 'worker']) {
-  test(`BB ${role}: the initial evidence recipe captures finalization and separates current proof from history`, async () => {
-    const { BB_ROLE_SKILLS, renderBbInstructionSkill } = await import('promptobus/instructions');
+  test(`BB ${role}: the initial evidence recipe captures finalization and separates current proof from history`, () => {
     const rendered = renderBbInstructionSkill(role);
-    const shipped = readFileSync(
-      new URL(`../integrations/bb/skills/${BB_ROLE_SKILLS[role]}/SKILL.md`, import.meta.url),
-      'utf8',
-    );
     assert.match(rendered, /before the first relevant mechanical check/);
     assert.match(rendered, /commands\/record-command\.js/);
     assert.match(rendered, /commands\/command-runner\.js/);
@@ -217,15 +213,10 @@ for (const role of ['orchestrator', 'approver', 'worker']) {
     assert.match(rendered, /required prior findings and failures/);
     assert.match(rendered, /zero current gates/);
     assert.match(rendered, /unchanged suite/);
-    assert.ok(shipped.endsWith(rendered.trimEnd() + '\n'));
   });
-  test(`BB ${role}: complete command grants and terminal release belong to the rendered and shipped contract`, async () => {
-    const { BB_ROLE_SKILLS, renderBbInstructionSkill } = await import('promptobus/instructions');
+  test(`BB ${role}: complete command grants and terminal release belong to the rendered and shipped contract`, () => {
     const rendered = renderBbInstructionSkill(role);
-    const shipped = readFileSync(
-      new URL(`../integrations/bb/skills/${BB_ROLE_SKILLS[role]}/SKILL.md`, import.meta.url),
-      'utf8',
-    );
+    const shipped = shippedSkill(role);
     assert.match(
       rendered,
       /same canonical task[^.]*authenticated actor[^.]*immutable authorization token[^.]*exact command scope[^.]*all required preconditions[^.]*owner confirmation/i,
@@ -249,83 +240,44 @@ for (const role of ['orchestrator', 'approver', 'worker']) {
       `${role}: whole shipped skill must not add a separate confirmation barrier`,
     );
     if (role === 'orchestrator') {
-      assert.match(
-        rendered,
-        /Persist[^.]*authenticated actor[^.]*immutable authorization token[^.]*exact command scope[^.]*all preconditions[^.]*before[^.]*task create[^.]*participant dispatch/i,
-        `${role}: prebound text contract persists the complete grant before reservation or dispatch`,
-      );
-      assert.match(
-        rendered,
-        /Acknowledgement or verified task-owned Stop alone does not retire a grant/i,
-        `${role}: neither acknowledgement nor Stop substitutes for retirement`,
-      );
-      assert.match(
-        rendered,
-        /all-calls release identifies actor, token and completed scope and confirms pending and running calls are zero/i,
-        `${role}: exactRelease text contract requires exact identity, scope and drained calls`,
-      );
-      assert.match(
-        rendered,
-        /Validate it against current control\. Before reallocating the actor slot, confirm retirement of the exact grant by revision-checked publication/i,
-        `${role}: validate release against current control and retire by revision before reallocation`,
-      );
-      assert.match(
-        rendered,
-        /Sent Hold[^.]*sent or queued are not acknowledgments[^.]*read or applied/i,
-        `${role}: retain text contract distinguishes delivery from acknowledgment`,
-      );
-      assert.match(
-        rendered,
-        /official task-owned participant stop\/pause route[^.]*verify fresh actual status, paused delivery and zero pending\/running calls before reassigning/i,
-        `${role}: stop text contract requires a fresh official Stop verification`,
-      );
-      assert.match(
-        rendered,
-        /Preserve worktrees, raw receipts and unrelated participants/i,
-        `${role}: stop text contract preserves owned evidence and unrelated work`,
-      );
-      assert.match(
-        rendered,
-        /changed precondition during a running batch takes effect only after acknowledged application/i,
-        `${role}: update text contract waits for acknowledged precondition application`,
-      );
+      const requirements = {
+        'prebound text contract persists the complete grant before reservation or dispatch':
+          /Persist[^.]*authenticated actor[^.]*immutable authorization token[^.]*exact command scope[^.]*all preconditions[^.]*before[^.]*task create[^.]*participant dispatch/i,
+        'neither acknowledgement nor Stop substitutes for retirement':
+          /Acknowledgement or verified task-owned Stop alone does not retire a grant/i,
+        'exactRelease text contract requires exact identity, scope and drained calls':
+          /all-calls release identifies actor, token and completed scope and confirms pending and running calls are zero/i,
+        'validate release against current control and retire by revision before reallocation':
+          /Validate it against current control\. Before reallocating the actor slot, confirm retirement of the exact grant by revision-checked publication/i,
+        'retain text contract distinguishes delivery from acknowledgment':
+          /Sent Hold[^.]*sent or queued are not acknowledgments[^.]*read or applied/i,
+        'stop text contract requires a fresh official Stop verification':
+          /official task-owned participant stop\/pause route[^.]*verify fresh actual status, paused delivery and zero pending\/running calls before reassigning/i,
+        'stop text contract preserves owned evidence and unrelated work':
+          /Preserve worktrees, raw receipts and unrelated participants/i,
+        'update text contract waits for acknowledged precondition application':
+          /changed precondition during a running batch takes effect only after acknowledged application/i,
+      };
+      for (const [reason, pattern] of Object.entries(requirements))
+        assert.match(rendered, pattern, `${role}: ${reason}`);
     } else {
-      assert.match(
-        rendered,
-        /Immediately before every mechanical call[^.]*current control and STOP[^.]*authenticated actor and authorization token[^.]*current granted scope/i,
-        `${role}: guard text contract checks current control, STOP, actor, token and scope before every call`,
-      );
-      assert.match(
-        rendered,
-        /earlier Proceed[^.]*insufficient when current ownership has changed/i,
-        `${role}: guard text contract rejects stale Proceed`,
-      );
-      assert.match(
-        rendered,
-        /Refuse a call outside that exact scope or under STOP, an ended grant or mismatched ownership/i,
-        `${role}: guard text contract refuses invalid current authority`,
-      );
-      assert.match(
-        rendered,
-        /fresh normal-account routing before each substantial suite invocation/i,
-        `${role}: routing text contract requires a fresh receipt for each suite`,
-      );
-      assert.match(
-        rendered,
-        /Cached quota is not a fresh routing receipt/i,
-        `${role}: routing text contract excludes cached quota`,
-      );
-      assert.match(
-        rendered,
-        /Follow the initial grant's preconditions until a changed precondition has acknowledged application/i,
-        `${role}: update text contract keeps initial guards until acknowledgment`,
-      );
-      assert.match(
-        rendered,
-        /later message cannot retroactively change a running call's guard/i,
-        `${role}: update text contract does not change a running call retroactively`,
-      );
+      const requirements = {
+        'guard text contract checks current control, STOP, actor, token and scope before every call':
+          /Immediately before every mechanical call[^.]*current control and STOP[^.]*authenticated actor and authorization token[^.]*current granted scope/i,
+        'guard text contract rejects stale Proceed':
+          /earlier Proceed[^.]*insufficient when current ownership has changed/i,
+        'guard text contract refuses invalid current authority':
+          /Refuse a call outside that exact scope or under STOP, an ended grant or mismatched ownership/i,
+        'routing text contract requires a fresh receipt for each suite':
+          /fresh normal-account routing before each substantial suite invocation/i,
+        'routing text contract excludes cached quota': /Cached quota is not a fresh routing receipt/i,
+        'update text contract keeps initial guards until acknowledgment':
+          /Follow the initial grant's preconditions until a changed precondition has acknowledged application/i,
+        'update text contract does not change a running call retroactively':
+          /later message cannot retroactively change a running call's guard/i,
+      };
+      for (const [reason, pattern] of Object.entries(requirements))
+        assert.match(rendered, pattern, `${role}: ${reason}`);
     }
-    assert.ok(shipped.endsWith(rendered.trimEnd() + '\n'));
   });
 }

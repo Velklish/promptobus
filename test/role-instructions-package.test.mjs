@@ -56,6 +56,26 @@ run(
   consumer,
 );
 
+const installed = JSON.parse(
+  run(
+    'node',
+    [
+      '--input-type=module',
+      '-e',
+      `
+  import { BB_ROLE_SKILLS, renderBbInstructionSkill, createBbInstructionDelivery } from 'promptobus/instructions';
+  const skills = Object.keys(BB_ROLE_SKILLS);
+  const bodies = Object.fromEntries(skills.map(role => [role, renderBbInstructionSkill(role)]));
+  const context = {taskId:'bb-evidence', address:'w-pb3502', environmentId:'env_evidence', workspace:'/owned',
+    assignment:'Truthful evidence.', tools:{promptobus_send:'authenticated_send'}};
+  const deliveries = Object.fromEntries(['worker','reviewer','approver'].map(role => [role, createBbInstructionDelivery(role, context)]));
+  console.log(JSON.stringify({ skills, bodies, deliveries }));
+`,
+    ],
+    consumer,
+  ),
+);
+
 test('packing role instructions preserves original runtime bytes and timestamps', () => {
   const changed = [...new Set([...beforePack.keys(), ...afterPack.keys()])].filter((file) => {
     const before = beforePack.get(file);
@@ -90,18 +110,8 @@ test('packed instruction entry and its typed dependencies survive a clean instal
   ]) {
     assert.ok(files.has(file), `not packed: ${file}`);
   }
-  const output = run(
-    'node',
-    [
-      '--input-type=module',
-      '-e',
-      'import * as i from "promptobus/instructions"; console.log(JSON.stringify({skills:Object.keys(i.BB_ROLE_SKILLS),worker:i.renderBbInstructionSkill("worker").length,reviewer:i.renderBbInstructionSkill("reviewer").length}));',
-    ],
-    consumer,
-  );
-  const actual = JSON.parse(output);
-  assert.equal(actual.skills.length, 6);
-  assert.ok(actual.worker > 4096 && actual.reviewer > 4096);
+  assert.equal(installed.skills.length, 6);
+  for (const role of ['worker', 'reviewer']) assert.ok(installed.bodies[role].length > 4096, role);
   const readme = readFileSync(path.join(consumer, 'node_modules/promptobus/lib/prompts/README.md'), 'utf8');
   for (const match of readme.matchAll(/\]\(([^)]+)\)/g)) {
     const target = match[1].split('#')[0];
@@ -151,13 +161,9 @@ createBbInstructionDelivery('worker', {taskId:'task', address:'worker:check', en
 });
 
 test('packed BB evidence instructions: independent w-pb3502 identity survives without native schema promises', () => {
-  const source = `import { renderBbInstructionSkill, createBbInstructionDelivery } from 'promptobus/instructions';
-const roles = ['worker', 'reviewer', 'approver'];
-const context = {taskId:'bb-evidence', address:'w-pb3502', environmentId:'env_evidence', workspace:'/owned', assignment:'Truthful evidence.', tools:{promptobus_send:'authenticated_send'}};
-console.log(JSON.stringify(roles.map(role => ({role, body:renderBbInstructionSkill(role), delivery:createBbInstructionDelivery(role, context)}))));`;
-  const output = JSON.parse(run('node', ['--input-type=module', '-e', source], consumer));
-  assert.equal(output.length, 3);
-  for (const { role, body, delivery } of output) {
+  for (const role of ['worker', 'reviewer', 'approver']) {
+    const body = installed.bodies[role];
+    const delivery = installed.deliveries[role];
     assert.equal(JSON.parse(delivery.initialPrompt.split('\n\n')[1]).address, 'w-pb3502');
     assert.match(body, /UTF-8 opaque|opaque UTF-8/, role);
     assert.match(body, /authenticated[^.\n]*participant id/i, role);
@@ -179,11 +185,8 @@ console.log(JSON.stringify(roles.map(role => ({role, body:renderBbInstructionSki
 });
 
 test('packed BB command-grant contract survives installation without a separate confirmation barrier', () => {
-  const source = `import { renderBbInstructionSkill } from 'promptobus/instructions';
-console.log(JSON.stringify(['orchestrator','approver','worker'].map(role => ({role,body:renderBbInstructionSkill(role)}))));`;
-  const output = JSON.parse(run('node', ['--input-type=module', '-e', source], consumer));
-  assert.equal(output.length, 3);
-  for (const { role, body } of output) {
+  for (const role of ['orchestrator', 'approver', 'worker']) {
+    const body = installed.bodies[role];
     assert.match(body, /same canonical task[^.]*owner confirmation|owner confirmation[^.]*same canonical task/i, role);
     assert.match(body, /released[^.]*terminal|terminal[^.]*release/i, role);
     assert.match(body, /(?:confirmation|resume)[^.]*must not revive/i, role);

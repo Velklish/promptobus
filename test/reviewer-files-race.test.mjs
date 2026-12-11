@@ -9,8 +9,9 @@ import { Worker } from 'node:worker_threads';
 import { reviewerFiles } from '../lib/reviewer-files.js';
 
 for (const tool of ['read_file', 'read_files', 'search_text']) {
-  test(`${tool} cannot read outside bytes after a concurrent symlink replacement`, async () => {
+  test(`${tool} cannot read outside bytes after a concurrent symlink replacement`, async (t) => {
     const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'review-file-swap-')));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
     const repo = path.join(directory, 'repo');
     fs.mkdirSync(repo);
     const file = path.join(repo, 'source.txt');
@@ -63,15 +64,9 @@ for (const tool of ['read_file', 'read_files', 'search_text']) {
       if (result) {
         const lines =
           tool === 'read_files' ? result.files[0].lines : tool === 'read_file' ? result.lines : result.matches;
-        assert.equal(
-          lines.some((line) => line.text.includes('OUTSIDE_ROOT')),
-          false,
-          `${tool} returned outside-root bytes after a concurrent source-to-symlink replacement`,
-        );
-        assert.equal(
-          lines.some((line) => line.text === 'INSIDE_ONLY'),
-          true,
-        );
+        const text = lines.map((line) => line.text);
+        assert.ok(text.includes('INSIDE_ONLY'), tool);
+        for (const value of text) assert.doesNotMatch(value, /OUTSIDE_ROOT/, tool);
       } else {
         assert.match(refusal?.message ?? '', /outside the declared review roots|File changed|ELOOP/);
       }
@@ -79,7 +74,6 @@ for (const tool of ['read_file', 'read_files', 'search_text']) {
       fs.readFileSync = original;
       syncBuiltinESMExports();
       await worker.terminate();
-      fs.rmSync(directory, { recursive: true, force: true });
     }
     assert.equal(workerError, undefined);
   });

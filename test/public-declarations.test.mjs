@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
-function compileConsumer(t, source) {
+test('strict consumers compile against the public package declarations', (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'promptobus-test-declarations-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const pkg = path.join(dir, 'node_modules', 'promptobus');
@@ -21,7 +21,7 @@ function compileConsumer(t, source) {
     filter: (file) => !file.endsWith('.ts') || file.endsWith('.d.ts'),
   });
   symlinkSync(path.join(ROOT, 'node_modules', '@types'), path.join(dir, 'node_modules', '@types'), 'junction');
-  writeFileSync(path.join(dir, 'consumer.mts'), `${source}\n`);
+  for (const [name, source] of Object.entries(consumers)) writeFileSync(path.join(dir, name), source);
   writeFileSync(
     path.join(dir, 'tsconfig.json'),
     JSON.stringify({
@@ -33,7 +33,7 @@ function compileConsumer(t, source) {
         noEmit: true,
         types: ['node'],
       },
-      files: ['consumer.mts'],
+      files: Object.keys(consumers),
     }),
   );
   const compiled = spawnSync(
@@ -42,12 +42,10 @@ function compileConsumer(t, source) {
     { encoding: 'utf8' },
   );
   assert.equal(compiled.status, 0, `public declaration consumer compile failed:\n${compiled.stdout}${compiled.stderr}`);
-}
+});
 
-test('public driverFor preserves declarations options and full driver operations', (t) => {
-  compileConsumer(
-    t,
-    `
+const consumers = {
+  'driver.mts': `
 import { driverFor } from 'promptobus/driver';
 import type { Driver, DriverOptions, Registry, SpawnContext, LaunchPlan } from 'promptobus/driver';
 import { DRIVER_DECLARATIONS } from 'promptobus/integration';
@@ -71,13 +69,7 @@ driver.inspect?.('session');
 driver.stop?.('session');
 void options;
 `,
-  );
-});
-
-test('public HostToolBin accepts unread null, raw string and omitted versions', (t) => {
-  compileConsumer(
-    t,
-    `
+  'tool-version.mts': `
 import type { HostToolBin } from 'promptobus/host';
 
 const unread: HostToolBin = { ok: true, bin: 'harness', version: null };
@@ -90,13 +82,7 @@ const numeric: HostToolBin = { ok: true, version: 123 };
 const boolean: HostToolBin = { ok: true, version: false };
 void [read, omitted, version, numeric, boolean];
 `,
-  );
-});
-
-test('public host contract exports STRICT_LAUNCH_POLICY_VERSION and strict policy types', (t) => {
-  compileConsumer(
-    t,
-    `
+  'strict-policy.mts': `
 import { STRICT_LAUNCH_POLICY_VERSION } from 'promptobus/host';
 import type {
   HostHarnessSelection,
@@ -161,13 +147,7 @@ declare const host: PromptobusHost;
 const optionalPolicy: StrictLaunchPolicy | undefined = host.strictLaunchPolicy;
 void [policyVersion, emptySelection, refusedSelection, target, attempt, policy, optionalPolicy];
 `,
-  );
-});
-
-test('public entries export inspectStoreMigrationState and its types', (t) => {
-  compileConsumer(
-    t,
-    `
+  'migration.mts': `
 import { inspectStoreMigrationState } from 'promptobus';
 import type { StoreMigrationReason, StoreMigrationState } from 'promptobus';
 import { inspectStoreMigrationState as inspectIntegration } from 'promptobus/integration';
@@ -187,5 +167,4 @@ const sameMarker: string | null =
   integrationState.status === 'unfinished-migration' ? integrationState.marker : null;
 void [coreReason, integrationReason, sameHome, sameMarker];
 `,
-  );
-});
+};

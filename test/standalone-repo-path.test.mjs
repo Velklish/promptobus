@@ -1,15 +1,16 @@
+import './home.mjs';
 // Out-of-root and in-root repository paths on the standalone host.
 // An outside clone shares the in-root clone's basename, so a resolver that
 // keeps only that name would lift the inside repository.
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import os from 'node:os';
 import path from 'node:path';
-import { check } from './check.mjs';
-import { expectThrow } from './console.mjs';
-import { writeHostConfig } from './sandbox.mjs';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
 
-const SB = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'promptobus-repo-path-')));
+import { makeSandbox, writeHostConfig } from './sandbox.mjs';
+
+const SB = realpathSync(makeSandbox('promptobus-repo-path-'));
 const WS = path.join(SB, 'ws');
 const INSIDE = path.join(WS, 'orders-api');
 const OUTSIDE = path.join(SB, 'orders-api');
@@ -42,164 +43,78 @@ const root = realpathSync(host.workspaceRoot());
 const insideAbs = realpathSync(INSIDE);
 const outsideAbs = realpathSync(OUTSIDE);
 
-async function rejection(fn) {
-  try {
-    await fn();
-    return { threw: false, msg: '' };
-  } catch (e) {
-    return { threw: true, msg: e.message };
-  }
-}
-
-const outsideSpawn = await rejection(() =>
-  planSpawn(WS, {
-    repo: outsideAbs,
-    brief: BRIEF,
-    title: 'outside',
-  }),
-);
-check(
-  'out-of-root clone: spawn refuses the resolved location',
-  outsideSpawn.threw &&
-    outsideSpawn.msg.includes(outsideAbs) &&
-    outsideSpawn.msg.includes(root) &&
-    !/not cloned/.test(outsideSpawn.msg),
-  outsideSpawn.msg,
-);
-
-const insideByName = await planSpawn(WS, { repo: 'orders-api', brief: BRIEF, title: 'inside name' });
-const insideByPath = await planSpawn(WS, { repo: insideAbs, brief: BRIEF, title: 'inside path' });
-check(
-  'in-root clone: spawn resolves the named clone',
-  insideByName.nsPath === 'orders-api' &&
-    insideByName.repoAbs === insideAbs &&
-    insideByPath.nsPath === 'orders-api' &&
-    insideByPath.repoAbs === insideAbs &&
-    insideByName.via === 'path on disk' &&
-    insideByPath.via === 'path on disk',
-  `${insideByName.nsPath} ${insideByName.repoAbs} · ${insideByPath.nsPath} ${insideByPath.repoAbs}`,
-);
-
-const outsideReview = expectThrow(() => planReview(WS, { target: outsideAbs, title: 'outside' }));
-check(
-  'out-of-root clone: review refuses outside the workspace',
-  outsideReview.threw &&
-    outsideReview.msg.includes(outsideAbs) &&
-    /outside the workspace/.test(outsideReview.msg) &&
-    !/not cloned/.test(outsideReview.msg),
-  outsideReview.msg,
-);
-
-const insideReview = planReview(WS, { target: insideAbs, title: 'inside' });
-check(
-  'in-root clone: review layout names that clone',
-  insideReview.nsPath === 'orders-api' && insideReview.repoDir === insideAbs,
-  `${insideReview.nsPath} · ${insideReview.repoDir}`,
-);
-
 const VIA = path.join(SB, 'via-link');
 symlinkSync(WS, VIA, process.platform === 'win32' ? 'junction' : 'dir');
-const spelled = path.join(VIA, 'orders-api');
-const spelledRel = path.relative(root, spelled);
-async function planOr(opts) {
-  try {
-    return await planSpawn(WS, opts);
-  } catch (e) {
-    return { error: e.message };
-  }
-}
-const viaPlan = await planOr({ repo: spelled, brief: BRIEF, title: 'spelled' });
-check(
-  'in-root clone: spawn accepts a non-canonical spelling',
-  spelled !== insideAbs &&
-    (spelledRel === '..' || spelledRel.startsWith(`..${path.sep}`) || path.isAbsolute(spelledRel)) &&
-    !viaPlan.error &&
-    viaPlan.nsPath === 'orders-api' &&
-    realpathSync(viaPlan.repoAbs) === insideAbs,
-  viaPlan.error ?? `${spelledRel} · ${viaPlan.nsPath} ${viaPlan.repoAbs}`,
-);
-
 const DOT = path.join(WS, '..orders-api');
 cloneAt(DOT);
-const dotRel = path.relative(root, DOT);
-const dotPlan = await planOr({ repo: DOT, brief: BRIEF, title: 'dot name' });
-const dotInside = dotRel.startsWith('..') && dotRel !== '..' && !dotRel.startsWith(`..${path.sep}`);
-check(
-  'in-root clone: spawn accepts a directory name that starts with ..',
-  dotInside &&
-    !dotPlan.error &&
-    dotPlan.nsPath === '..orders-api' &&
-    realpathSync(dotPlan.repoAbs) === realpathSync(DOT),
-  dotPlan.error ?? `${dotRel} · ${dotPlan.nsPath} ${dotPlan.repoAbs}`,
-);
+const spawn = (cwd, repo) => planSpawn(cwd, { repo, brief: BRIEF, title: 'spawn', harness: 'claude' });
+const review = (cwd, target) => planReview(cwd, { target, title: 'review', harness: 'claude' });
 
-let dotReview;
-try {
-  dotReview = planReview(WS, { target: DOT, title: 'dot name' });
-} catch (e) {
-  dotReview = { error: e.message };
+test('same basename outside workspace cannot redirect spawn or review', async () => {
+  const outside = (e) => {
+    assert.ok(e.message.includes(outsideAbs), e.message);
+    assert.doesNotMatch(e.message, /not cloned/);
+    return true;
+  };
+  await assert.rejects(spawn(WS, outsideAbs), (e) => outside(e) && e.message.includes(root));
+  assert.throws(
+    () => review(WS, outsideAbs),
+    (e) => outside(e) && /outside the workspace/.test(e.message),
+  );
+});
+
+for (const [kind, repo] of [
+  ['name', 'orders-api'],
+  ['absolute path', insideAbs],
+]) {
+  test(`Claude spawn resolves the clone by ${kind} on disk`, async () => {
+    assert.partialDeepStrictEqual(await spawn(WS, repo), {
+      nsPath: 'orders-api',
+      repoAbs: insideAbs,
+      via: 'path on disk',
+    });
+  });
 }
-check(
-  'in-root clone: review names a directory that starts with ..',
-  dotInside && !dotReview.error && dotReview.nsPath === '..orders-api' && dotReview.repoDir === realpathSync(DOT),
-  dotReview.error ?? `${dotReview.nsPath} · ${dotReview.repoDir}`,
-);
 
-const viaHost = hostOf(VIA);
-const viaClone = viaHost.cloneOf(insideAbs);
-check(
-  'via-link install root: cloneOf returns the canonical clone',
-  path.resolve(VIA) !== root &&
-    viaHost.workspaceRoot() === root &&
-    viaClone &&
-    viaClone.abs === insideAbs &&
-    viaClone.nsPath === 'orders-api',
-  viaClone ? `${viaHost.workspaceRoot()} · ${viaClone.abs}` : 'no clone',
-);
+test('review names the in-root clone', () => {
+  assert.partialDeepStrictEqual(review(WS, insideAbs), { nsPath: 'orders-api', repoDir: insideAbs });
+});
 
-async function planAt(at, opts) {
-  try {
-    return await planSpawn(at, opts);
-  } catch (e) {
-    return { error: e.message };
-  }
-}
-const viaSpawn = await planAt(VIA, { repo: 'orders-api', brief: BRIEF, title: 'via root' });
-check(
-  'via-link install root: spawn resolves the clone under the canonical root',
-  !viaSpawn.error && viaSpawn.nsPath === 'orders-api' && viaSpawn.repoAbs === insideAbs,
-  viaSpawn.error ?? `${viaSpawn.nsPath} ${viaSpawn.repoAbs}`,
-);
+test('spawn canonicalizes a link outside the workspace before checking containment', async () => {
+  const spelled = path.join(VIA, 'orders-api');
+  const rel = path.relative(root, spelled);
+  assert.notEqual(spelled, insideAbs);
+  assert.ok(rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel), rel);
+  const plan = await spawn(WS, spelled);
+  assert.equal(plan.nsPath, 'orders-api');
+  assert.equal(realpathSync(plan.repoAbs), insideAbs);
+});
 
-let viaMain;
-try {
-  viaMain = planReview(VIA, { target: INSIDE, title: 'via main' });
-} catch (e) {
-  viaMain = { error: e.message };
-}
-check(
-  'via-link install root: review of the main checkout is not a worktree',
-  !viaMain.error &&
-    viaMain.repoDir === insideAbs &&
-    !/merge-base/.test(String(viaMain.baseLine)) &&
-    !(viaMain.warnings ?? []).some((line) => /HEAD of this branch matches/.test(line)),
-  viaMain.error ?? viaMain.baseLine,
-);
+test('two leading dots in a clone name do not traverse a parent', async () => {
+  assert.equal(path.relative(root, DOT), '..orders-api');
+  const plan = await spawn(WS, DOT);
+  assert.equal(plan.nsPath, '..orders-api');
+  assert.equal(realpathSync(plan.repoAbs), realpathSync(DOT));
+  assert.partialDeepStrictEqual(review(WS, DOT), { nsPath: '..orders-api', repoDir: realpathSync(DOT) });
+});
 
-const WT = path.join(INSIDE, 'worker-tree');
-g(INSIDE, 'worktree', 'add', '-b', 'worker', WT);
-let viaWork;
-try {
-  viaWork = planReview(VIA, { target: WT, title: 'via worktree' });
-} catch (e) {
-  viaWork = { error: e.message };
-}
-const wtAbs = realpathSync(WT);
-check(
-  'via-link install root: review of a worker worktree names that worktree',
-  !viaWork.error &&
-    viaWork.repoDir === wtAbs &&
-    viaWork.repoDir !== insideAbs &&
-    /merge-base/.test(String(viaWork.baseLine)),
-  viaWork.error ?? `${viaWork.repoDir} · ${viaWork.baseLine}`,
-);
+test('linked installation resolves the canonical clone for lookup and spawn', async () => {
+  const linked = hostOf(VIA);
+  assert.notEqual(path.resolve(VIA), root);
+  assert.equal(linked.workspaceRoot(), root);
+  assert.partialDeepStrictEqual(linked.cloneOf(insideAbs), { abs: insideAbs, nsPath: 'orders-api' });
+  assert.partialDeepStrictEqual(await spawn(VIA, 'orders-api'), { repoAbs: insideAbs, nsPath: 'orders-api' });
+});
+
+test('linked installation distinguishes main from a worker worktree', () => {
+  const main = review(VIA, INSIDE);
+  assert.equal(main.repoDir, insideAbs);
+  assert.doesNotMatch(String(main.baseLine), /merge-base/);
+  for (const warning of main.warnings ?? []) assert.doesNotMatch(warning, /HEAD of this branch matches/);
+  const wt = path.join(INSIDE, 'worker-tree');
+  g(INSIDE, 'worktree', 'add', '-b', 'worker', wt);
+  const worker = review(VIA, wt);
+  assert.equal(worker.repoDir, realpathSync(wt));
+  assert.notEqual(worker.repoDir, insideAbs);
+  assert.match(String(worker.baseLine), /merge-base/);
+});

@@ -9,7 +9,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { trackedCode } from './comment-scan.mjs';
 import { makeSandbox, writeHostConfig } from './sandbox.mjs';
-import { capture } from './console.mjs';
+import { capture, expectFail } from './console.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCHEMAS = path.join(ROOT, 'schemas');
@@ -50,6 +50,118 @@ const FOUR_STEPS = [
 ];
 const FOUR_HOST = { ...PLAIN, pipeline: () => FOUR_STEPS };
 const FOUR_REG = bus.registryOf(FOUR_HOST);
+
+for (const order of [
+  ['quartz', 'limited'],
+  ['limited', 'quartz'],
+]) {
+  test(`review admission respects explicit candidates and MCP enforcement with ${order.join(' then ')}`, () => {
+    const unexpected = () => assert.fail('selection must not launch');
+    const quartz = {
+      id: 'quartz',
+      capabilities: { spawn: true, reviewerLift: true, denyTools: true, mcpDenyTools: true },
+      prepare: unexpected,
+      spawn: unexpected,
+      mcpDenyTools: (tools) => tools,
+    };
+    const limited = { ...quartz, id: 'limited', mcpDenyTools: undefined };
+    const drivers = { quartz, limited };
+    const registry = bus.createRegistry({ drivers: Object.fromEntries(order.map((id) => [id, drivers[id]])) });
+    const eligible = (names) => bus.eligibleDriversForRole(registry, 'reviewer', names);
+    assert.deepEqual(eligible(), [quartz]);
+    assert.throws(() => bus.requireRoleCapabilities(limited, 'reviewer'), /cannot mechanically deny MCP writes/);
+    const host = { ...PLAIN, declaredTools: () => ['limited'] };
+    assert.deepEqual(eligible(host.declaredTools()), []);
+    assert.deepEqual(eligible([]), []);
+    assert.throws(() => eligible(['removed']), /removed.*unknown/);
+    assert.deepEqual(bus.eligibleDriversForRole(registry, 'worker'), []);
+    const legacy = store.participantRecord('reviewer:old', { sessionRef: 'old-session' });
+    delete legacy.harness;
+    assert.equal(bus.harnessOf(legacy, registry), null);
+    const seen = bus.snapshotSessions([legacy], registry)['reviewer:old'];
+    assert.equal(seen.state, 'unknown');
+    assert.match(seen.stall.reason, /harness is not named/);
+  });
+}
+
+test('stop requires matching reviewer identity, launch, task and home before inspection', async (t) => {
+  const root = path.join(SB, 'legacy-stop');
+  writeHostConfig(root, { tools: ['quartz'] });
+  const host = hostOf(root);
+  const home = host.promptobusHome();
+  const task = 'legacy-stop-t20260926-120000';
+  const address = 'reviewer:legacy';
+  const owner = 'owner-session';
+  store.createTask(home, { id: task, title: 'Legacy session', owner });
+  store.bindSessionIdentity(() => ({ id: owner }));
+  t.after(() => store.bindSessionIdentity(null));
+  const sessionRecord = path.join(root, 'session.json');
+  const proof = {
+    home,
+    task,
+    harness: 'quartz',
+    sessionId: 'native-2',
+    ref: 'review-ref',
+    address,
+    launchId: 'attempt-2',
+    reviewLaunchId: 'review-2',
+  };
+  const participant = store.participantRecord(address, {
+    harness: 'unknown',
+    mode: 'managed',
+    sessionRecord,
+    sessionRef: proof.ref,
+    sessionId: proof.sessionId,
+    nativeLaunchId: proof.launchId,
+    reviewLaunchId: proof.reviewLaunchId,
+  });
+  store.upsertParticipant(home, task, participant);
+  const calls = [];
+  const quartz = {
+    id: 'quartz',
+    capabilities: { inspect: true, stop: true },
+    inspect(ref) {
+      calls.push(['inspect', ref]);
+      return { state: 'alive', busy: false, id: proof.sessionId, stall: null };
+    },
+    stop(ref) {
+      calls.push(['stop', ref]);
+      return { ok: true, stopped: true, note: 'closed' };
+    },
+  };
+  const registry = bus.createRegistry({ drivers: { quartz }, fallback: 'quartz' });
+  const run = () => stop(host, { task, address }, { registry });
+  for (const mismatch of [
+    { task: 'other-t20260926-120000' },
+    { home: root },
+    { task: undefined },
+    { home: undefined },
+    { sessionId: 'native-1' },
+    { address: 'reviewer:other' },
+    { ref: 'other-ref' },
+    { launchId: 'attempt-1' },
+    { launchId: undefined },
+    { sessionId: undefined },
+    { ref: undefined },
+    { address: undefined },
+    { ref: undefined, address: undefined, sessionId: undefined, launchId: undefined },
+  ]) {
+    writeFileSync(sessionRecord, JSON.stringify({ ...proof, ...mismatch }));
+    const result = await expectFail(run);
+    const reason = Object.entries(mismatch)
+      .map(([field, value]) => `${field}=${value}`)
+      .join(', ');
+    assert.deepEqual(calls, [], reason);
+    assert.equal(result.failed, true, reason);
+    assert.match(result.out, /refusing to guess another harness driver/, reason);
+  }
+  writeFileSync(sessionRecord, JSON.stringify(proof));
+  assert.match(await capture(run), /session of participant reviewer:legacy closed/);
+  assert.deepEqual(calls, [
+    ['inspect', proof.ref],
+    ['stop', proof.ref],
+  ]);
+});
 
 test('the governance roles are the closed set the package fixes, and each has its address shape', () => {
   const governance = SHIPPED.entries.filter((e) => e.layer === 'governance');
@@ -165,7 +277,6 @@ test('the door refuses a name a declaration may not use, and never touches the r
   refused('reviewer', 'writes-main-tree');
   refused('reviewer-two', 'reads-diff');
   refused('peer-review', 'reads-diff');
-  refused('worker-foo', 'edits-tree');
   assert.throws(
     () => bus.withSteps(SHIPPED, [{ name: 'worker-foo', kind: 'edits-tree' }]),
     /worker-foo:x and worker:foo-x would share one participant id/,
@@ -279,10 +390,7 @@ test('every entry passes through the reserved worker names, the record write, th
   );
 });
 
-test('spawn refuses a departed step prefix while its participant still owns the file stem', async () => {
-  const root = path.join(SB, 'spawn-collision');
-  writeHostConfig(root);
-  const host = { ...hostOf(root), pipeline: () => FOUR_STEPS };
+function initRepo(root) {
   const repo = path.join(root, 'repo');
   mkdirSync(repo, { recursive: true });
   const git = (...args) =>
@@ -291,6 +399,14 @@ test('spawn refuses a departed step prefix while its participant still owns the 
   writeFileSync(path.join(repo, 'base.txt'), 'base');
   assert.equal(git('add', '.').status, 0);
   assert.equal(git('commit', '-qm', 'base').status, 0);
+  return { repo, git };
+}
+
+test('spawn refuses a departed step prefix while its participant still owns the file stem', async () => {
+  const root = path.join(SB, 'spawn-collision');
+  writeHostConfig(root);
+  const host = { ...hostOf(root), pipeline: () => FOUR_STEPS };
+  initRepo(root);
   const brief = path.join(root, 'brief.md');
   writeFileSync(brief, 'A new owner piece');
   const home = host.promptobusHome();
@@ -301,33 +417,21 @@ test('spawn refuses a departed step prefix while its participant still owns the 
     owner: null,
   });
   store.upsertParticipant(home, task.id, store.participantRecord('reviewer:x', {}, SHIPPED));
-  const launch = { brief, task: task.id, harness: 'claude' };
   const mcp = store.participantMcpPath(home, task.id, 'reviewer:x');
   const settings = store.participantSettingsPath(home, task.id, 'reviewer:x');
   mkdirSync(path.dirname(mcp), { recursive: true });
   writeFileSync(mcp, 'old reviewer config');
   writeFileSync(settings, 'old reviewer settings');
+  const request = { repo: 'repo', brief, task: task.id, harness: 'claude' };
+  const tool = { ok: false, reason: 'fixture tool must not run' };
   await assert.rejects(
-    () =>
-      spawn(host, {
-        repo: 'repo',
-        ...launch,
-        worker: 'reviewer-x',
-        tool: { ok: false, reason: 'fixture tool must not run' },
-      }),
+    () => spawn(host, { ...request, worker: 'reviewer-x', tool }),
     /owner step name "reviewer-x" shares workers\/reviewer-x\.mcp\.json with existing participant reviewer:x/,
   );
   assert.equal(readFileSync(mcp, 'utf8'), 'old reviewer config');
   assert.equal(readFileSync(settings, 'utf8'), 'old reviewer settings');
   assert.ok(!store.participantOf(store.readTask(home, task.id), 'worker:reviewer-x'));
-  const allowed = await capture(() =>
-    spawn(host, {
-      repo: 'repo',
-      ...launch,
-      worker: 'reviewer-y',
-      dryRun: true,
-    }),
-  );
+  const allowed = await capture(() => spawn(host, { ...request, worker: 'reviewer-y', dryRun: true }));
   assert.match(allowed, /worker address: worker:reviewer-y/);
 
   const secondRepo = path.join(root, 'reviewer');
@@ -335,12 +439,7 @@ test('spawn refuses a departed step prefix while its participant still owns the 
   store.upsertParticipant(home, task.id, store.participantRecord('worker:reviewer', { repo: 'other/repo' }, SHIPPED));
   store.upsertParticipant(home, task.id, store.participantRecord('reviewer:2', {}, SHIPPED));
   await assert.rejects(
-    () =>
-      spawn(host, {
-        repo: 'reviewer',
-        ...launch,
-        tool: { ok: false, reason: 'fixture tool must not run' },
-      }),
+    () => spawn(host, { ...request, repo: 'reviewer', tool }),
     /owner step name "reviewer-2" shares workers\/reviewer-2\.mcp\.json with existing participant reviewer:2/,
   );
 });
@@ -519,23 +618,26 @@ test('send checks both record by fields against the declared registry after gene
     ]),
   );
   const handover = (by) => ({ schemaVersion: 1, tree: sha, base: sha, at, by, checks });
-  const send = (name, document, registry = FOUR_REG) => {
-    const file = path.join(SB, 'records', name);
-    writeFileSync(file, JSON.stringify(document));
-    return store.sendMessage(
-      home,
-      task.id,
-      {
-        from: 'worker:x',
-        to: 'orchestrator',
-        type: 'artifact',
-        body: name,
-        artifactPath: file,
-        session: 'evidence-writer',
-      },
-      { status: 'status', registry },
-    );
-  };
+  const sender =
+    (id, from) =>
+    (name, document, registry = FOUR_REG) => {
+      const file = path.join(SB, 'records', name);
+      writeFileSync(file, JSON.stringify(document));
+      return store.sendMessage(
+        home,
+        id,
+        {
+          from,
+          to: 'orchestrator',
+          type: 'artifact',
+          body: name,
+          artifactPath: file,
+          session: 'evidence-writer',
+        },
+        { status: 'status', registry },
+      );
+    };
+  const send = sender(task.id, 'worker:x');
   assert.ok(send('gates-security.json', gate('security:x')).artifact);
   assert.ok(send('handover-security.json', handover('security:x')).artifact);
   assert.throws(
@@ -564,23 +666,7 @@ test('send checks both record by fields against the declared registry after gene
     builderTask.id,
     store.participantRecord('merge:x', { sessionId: 'evidence-writer' }, builderRegistry),
   );
-  const sendBuilder = (name, document, registry) => {
-    const file = path.join(SB, 'records', name);
-    writeFileSync(file, JSON.stringify(document));
-    return store.sendMessage(
-      home,
-      builderTask.id,
-      {
-        from: 'merge:x',
-        to: 'orchestrator',
-        type: 'artifact',
-        body: name,
-        artifactPath: file,
-        session: 'evidence-writer',
-      },
-      { status: 'status', registry },
-    );
-  };
+  const sendBuilder = sender(builderTask.id, 'merge:x');
   assert.ok(sendBuilder('gates-builder.json', gate('builder:x'), builderRegistry).artifact);
   assert.ok(sendBuilder('handover-builder.json', handover('builder:x'), builderRegistry).artifact);
   assert.throws(
@@ -594,41 +680,8 @@ test('send checks both record by fields against the declared registry after gene
 });
 
 test('dismiss, stop and sweep accept a declared gate and sweep keeps its owner tree', async () => {
-  const root = path.join(SB, 'cleanup');
-  writeHostConfig(root);
-  const host = { ...hostOf(root), pipeline: () => FOUR_STEPS };
-  const registry = bus.registryOf(host);
-  const home = host.promptobusHome();
-  store.bus(home, { cli: '0.5.1' });
-  const ownerSession = 'registry-owner-session';
-  const task = store.createTask(home, {
-    id: 'registry-cleanup-t20260926-120000',
-    title: 'declared gate cleanup',
-    owner: ownerSession,
-  });
-  const repo = path.join(root, 'repo');
-  mkdirSync(repo, { recursive: true });
-  const git = (...args) =>
-    spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: repo, encoding: 'utf8' });
-  assert.equal(git('init', '-q', '-b', 'main').status, 0);
-  writeFileSync(path.join(repo, 'base.txt'), 'base');
-  assert.equal(git('add', '.').status, 0);
-  assert.equal(git('commit', '-qm', 'base').status, 0);
-  const ownerTree = path.join(root, 'owner-tree');
-  const ownerBranch = 'worktree-promptobus-owner';
-  assert.equal(git('worktree', 'add', '-q', '-b', ownerBranch, ownerTree).status, 0);
-  store.upsertParticipant(
-    home,
-    task.id,
-    store.participantRecord(
-      'worker:x',
-      {
-        worktree: ownerTree,
-        repoAbs: repo,
-      },
-      registry,
-    ),
-  );
+  const fixture = gateSweepFixture('cleanup', 'worker');
+  const { home, host, task, registry, ownerSession, ownerTree, repo, git } = fixture;
   store.upsertParticipant(
     home,
     task.id,
@@ -723,11 +776,8 @@ test('dismiss, stop and sweep accept a declared gate and sweep keeps its owner t
   } finally {
     store.bindSessionIdentity(null);
   }
-  assert.ok(existsSync(path.join(ownerTree, 'base.txt')));
-  assert.equal(git('show-ref', '--verify', `refs/heads/${ownerBranch}`).status, 0);
-  assert.ok(!existsSync(mcp) && !existsSync(settings));
-  assert.ok(existsSync(path.join(store.artifactsDir(home, task.id), `${artifact.artifact.id}.json`)));
-  assert.ok(readdirSync(store.blobsDir(home, task.id)).filter((name) => !name.startsWith('.')).length > 0);
+  fixture.assertOwnerIntact();
+  fixture.filesGone({ artifact, mcp, settings });
 });
 
 function gateSweepFixture(label, ownerName) {
@@ -744,14 +794,7 @@ function gateSweepFixture(label, ownerName) {
     title: 'main-tree gate cleanup',
     owner: ownerSession,
   });
-  const repo = path.join(root, 'repo');
-  mkdirSync(repo, { recursive: true });
-  const git = (...args) =>
-    spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: repo, encoding: 'utf8' });
-  assert.equal(git('init', '-q', '-b', 'main').status, 0);
-  writeFileSync(path.join(repo, 'base.txt'), 'base');
-  assert.equal(git('add', '.').status, 0);
-  assert.equal(git('commit', '-qm', 'base').status, 0);
+  const { repo, git } = initRepo(root);
   const ownerTree = path.join(root, 'owner-tree');
   const ownerBranch = `worktree-promptobus-owner-${label}`;
   assert.equal(git('worktree', 'add', '-q', '-b', ownerBranch, ownerTree).status, 0);
@@ -830,7 +873,26 @@ function gateSweepFixture(label, ownerName) {
     assert.ok(existsSync(path.join(store.artifactsDir(home, task.id), `${artifact.artifact.id}.json`)));
     assert.ok(readdirSync(store.blobsDir(home, task.id)).filter((name) => !name.startsWith('.')).length > 0);
   };
-  return { root, repo, git, home, task, ownerTree, ownerBranch, ownerMcp, addGate, sweepGate, filesGone };
+  function assertOwnerIntact() {
+    assert.ok(existsSync(path.join(ownerTree, 'base.txt')));
+    assert.equal(git('show-ref', '--verify', `refs/heads/${ownerBranch}`).status, 0);
+    assert.equal(readFileSync(ownerMcp, 'utf8'), 'owner config');
+  }
+  return {
+    root,
+    repo,
+    git,
+    home,
+    task,
+    host,
+    registry,
+    ownerSession,
+    ownerTree,
+    addGate,
+    sweepGate,
+    filesGone,
+    assertOwnerIntact,
+  };
 }
 
 for (const ownerName of ['worker', 'builder']) {
@@ -846,9 +908,7 @@ for (const ownerName of ['worker', 'builder']) {
     const output = await fixture.sweepGate('merge:x');
     assert.match(output, /belongs to the owner step and stays in place/);
     assert.doesNotMatch(output, /artifacts of merge:x removed/);
-    assert.ok(existsSync(path.join(fixture.ownerTree, 'base.txt')));
-    assert.equal(fixture.git('show-ref', '--verify', `refs/heads/${fixture.ownerBranch}`).status, 0);
-    assert.equal(readFileSync(fixture.ownerMcp, 'utf8'), 'owner config');
+    fixture.assertOwnerIntact();
     fixture.filesGone(gate);
   });
 }
@@ -864,6 +924,6 @@ test('sweep of a main-tree gate removes its own separate accepted tree and branc
   assert.match(output, /worktree .* removed .*branch worktree-promptobus-gate-separate deleted/);
   assert.ok(!existsSync(gateTree));
   assert.notEqual(fixture.git('show-ref', '--verify', `refs/heads/${gateBranch}`).status, 0);
-  assert.ok(existsSync(fixture.ownerTree));
+  fixture.assertOwnerIntact();
   fixture.filesGone(gate);
 });

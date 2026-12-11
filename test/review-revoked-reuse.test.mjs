@@ -24,19 +24,56 @@ import { planReview, review } from '../lib/review.js';
 import { spawn } from '../lib/spawn.js';
 import * as store from '../lib/store.js';
 
-for (const phase of ['before plan', 'before publication', 'active binding'])
+function dirtyCheckout(root, name) {
+  const repo = path.join(root, name);
+  mkdirSync(repo);
+  const git = (...args) =>
+    execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args]);
+  git('init', '-qb', 'main');
+  writeFileSync(path.join(repo, 'a'), 'old');
+  git('add', 'a');
+  git('commit', '-qm', 'base');
+  writeFileSync(path.join(repo, 'a'), 'new');
+  return repo;
+}
+
+test('review planning uses the recorded driver receipt only when the session is not alive', (t) => {
+  const root = realpathSync(makeSandbox('promptobus-test-review-revoked-reuse-'));
+  writeHostConfig(root, { tools: ['claude'] });
+  const repo = dirtyCheckout(root, 'orders');
+  const host = hostOf(root);
+  const home = host.promptobusHome();
+  const task = store.createTask(home, { id: 't20261024-180000', title: 'Review receipt' }).id;
+  const receipt = { launchId: 'generation', sessionId: 'native' };
+  const address = 'reviewer:orders';
+  const reviewer = store.participantRecord(address, {
+    harness: 'claude',
+    mode: 'managed',
+    sessionRef: 'review-orders',
+    sessionId: receipt.sessionId,
+    reviewLaunchId: receipt.launchId,
+    receipt,
+  });
+  store.upsertParticipant(home, task, reviewer);
+  const plan = () => planReview(host, { target: repo, task, base: 'HEAD', harness: 'claude' });
+  assert.equal(plan().sessionState, 'unknown');
+  claudeDriver.reviewStop = (p) => p.metadata.receipt;
+  t.after(() => delete claudeDriver.reviewStop);
+  const stopped = plan();
+  assert.equal(stopped.sessionState, 'dead');
+  assert.equal(stopped.reuse, false);
+  store.upsertParticipant(home, task, {
+    ...reviewer,
+    metadata: { ...reviewer.metadata, receipt: { ...receipt, sessionId: 'other' } },
+  });
+  assert.equal(plan().sessionState, 'unknown');
+});
+
+for (const phase of ['before plan', 'before publication', 'active binding', 'live despite receipt'])
   test(`live reviewer reuse: ${phase}`, async (t) => {
-    const root = realpathSync(makeSandbox('promptobus-test-review-revoked-reuse-')),
-      repo = path.join(root, 'orders');
-    writeHostConfig(root, { tools: ['opencode'] });
-    mkdirSync(repo);
-    const git = (...args) =>
-      execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args]);
-    git('init', '-qb', 'main');
-    writeFileSync(path.join(repo, 'a'), 'old');
-    git('add', 'a');
-    git('commit', '-qm', 'base');
-    writeFileSync(path.join(repo, 'a'), 'new');
+    const root = realpathSync(makeSandbox('promptobus-test-review-revoked-reuse-'));
+    writeHostConfig(root, { tools: phase === 'live despite receipt' ? ['claude'] : ['opencode'] });
+    const repo = dirtyCheckout(root, 'orders');
     const host = hostOf(root),
       home = host.promptobusHome(),
       address = 'reviewer:orders';
@@ -52,6 +89,9 @@ for (const phase of ['before plan', 'before publication', 'active binding'])
         sessionId: 'ses_active',
         reviewLaunchId: 'this-launch',
         revokedReviewLaunchId: 'older-launch',
+        ...(phase === 'live despite receipt'
+          ? { openCodeReviewStop: { launchId: 'this-launch', sessionId: 'ses_active' } }
+          : {}),
       }),
     );
     store.sendMessage(home, task, { from: 'orchestrator', to: address, type: 'task', body: 'original assignment' });
@@ -106,16 +146,7 @@ test('live re-review delivers without new admission after harness disable; allow
     rmSync(root, { recursive: true, force: true });
     rmSync(svcHome, { recursive: true, force: true });
   });
-  const repo = path.join(root, 'orders');
-  mkdirSync(repo);
-  const git = (...args) =>
-    execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args]);
-  git('init', '-qb', 'main');
-  writeFileSync(path.join(repo, 'a'), 'old');
-  git('add', 'a');
-  git('commit', '-qm', 'base');
-  writeFileSync(path.join(repo, 'a'), 'new');
-
+  const repo = dirtyCheckout(root, 'orders');
   const ruleFile = path.join(root, 'AGENTS.md');
   writeFileSync(ruleFile, 'Workspace rules.\n');
   let enabledHarnesses = ['opencode'];
@@ -180,14 +211,16 @@ test('live re-review delivers without new admission after harness disable; allow
   store.upsertParticipant(home, taskId, initialRecord);
   store.sendMessage(home, taskId, { from: 'orchestrator', to: address, type: 'task', body: 'queued item' });
 
-  // Stub live OpenCode inspection for ordinary live re-review while opencode is disabled in policy.
-  const origOcInspect = opencodeDriver.inspect;
-  const origClaudeSpawn = claudeDriver.spawn;
+  const participant = () => store.participantOf(store.readTask(home, taskId), address);
+  const inbox = () => store.peekInbox(home, taskId, address).messages;
+  const request = { target: repo, task: taskId, contextPurpose: 'technical' };
+  const replacement = { ...request, harness: 'claude' };
+  const tool = { ok: true, bin: process.execPath, version: '2.1.295' };
   let claudeSpawns = 0;
   let preSpawnDeliveryStatus = null;
   let ocState = 'alive';
-  opencodeDriver.inspect = () => ({ state: ocState, busy: false, stall: null, id: 'oc-live-1' });
-  claudeDriver.spawn = async (_plan, spawnCtx) => {
+  t.mock.method(opencodeDriver, 'inspect', () => ({ state: ocState, busy: false, stall: null, id: 'oc-live-1' }));
+  t.mock.method(claudeDriver, 'spawn', async (_plan, spawnCtx) => {
     claudeSpawns += 1;
     preSpawnDeliveryStatus = store.participantOf(store.readTask(home, taskId), address)?.metadata?.contextDelivery
       ?.status;
@@ -198,144 +231,108 @@ test('live re-review delivers without new admission after harness disable; allow
       sessionId: 'claude-new-1',
       seen: { state: 'alive', id: 'claude-new-1' },
     };
-  };
-  try {
-    enabledHarnesses = [];
-    const liveReuse = await review(strictHost, { target: repo, task: taskId, contextPurpose: 'technical' });
-    assert.equal(liveReuse.reuse, true);
-    assert.equal(authEvents.length, 0, 'ordinary live re-review must not require new admission');
-    assert.equal(store.peekInbox(home, taskId, address).messages.length, 2);
+  });
 
-    // After Stop, forbidden replacement (disabled claude or final-phase refusal) preserves original binding & queue.
-    ocState = 'dead';
-    const stoppedRecord = {
-      ...store.participantOf(store.readTask(home, taskId), address),
-      metadata: {
-        ...store.participantOf(store.readTask(home, taskId), address).metadata,
-        openCodeReviewStop: { launchId: 'launch-oc-1', sessionId: 'oc-live-1', refusedBeforeAdmission: false },
-      },
-    };
-    store.upsertParticipant(home, taskId, stoppedRecord);
+  enabledHarnesses = [];
+  const liveReuse = await review(strictHost, request);
+  assert.equal(liveReuse.reuse, true);
+  assert.equal(authEvents.length, 0, 'live re-review must not require new admission');
+  const queued = inbox();
+  assert.equal(queued.length, 2);
 
-    await assert.rejects(
-      review(strictHost, { target: repo, task: taskId, harness: 'claude', contextPurpose: 'technical' }),
-      /not allowed|not enabled|harness-disabled/,
-    );
-    assert.equal(store.participantOf(store.readTask(home, taskId), address).harness, 'opencode');
-    assert.equal(store.peekInbox(home, taskId, address).messages.length, 2);
-
-    // Enable claude, refuse in phase 2 final -> original binding, queue, and history remain completely intact.
-    enabledHarnesses = ['claude'];
-    finalPolicy = { status: 'refused', code: 'policy-conflict', detail: 'phase2 replacement denied' };
+  ocState = 'dead';
+  const live = participant();
+  const openCodeReviewStop = { launchId: 'launch-oc-1', sessionId: 'oc-live-1', refusedBeforeAdmission: false };
+  store.upsertParticipant(home, taskId, { ...live, metadata: { ...live.metadata, openCodeReviewStop } });
+  const stopped = participant();
+  for (const [phase, options, reason] of [
+    ['disabled', replacement, /not allowed|not enabled|harness-disabled/],
+    ['final', { ...replacement, tool }, /phase2 replacement denied/],
+  ]) {
+    if (phase === 'final') {
+      enabledHarnesses = ['claude'];
+      finalPolicy = { status: 'refused', code: 'policy-conflict', detail: 'phase2 replacement denied' };
+    }
     authEvents.length = 0;
-    await assert.rejects(
-      review(strictHost, {
-        target: repo,
-        task: taskId,
-        harness: 'claude',
-        contextPurpose: 'technical',
-        tool: { ok: true, bin: process.execPath, version: '2.1.295' },
-      }),
-      /phase2 replacement denied/,
-    );
-    assert.equal(claudeSpawns, 0);
-    assert.equal(store.participantOf(store.readTask(home, taskId), address).harness, 'opencode');
-    assert.equal(store.participantOf(store.readTask(home, taskId), address).metadata.sessionId, 'oc-live-1');
-    assert.equal(store.peekInbox(home, taskId, address).messages.length, 2);
-
-    // Allow both phases -> admitted replacement binds to new attempt and keeps prior history & queue.
-    finalPolicy = { status: 'allowed' };
-    authEvents.length = 0;
-    const replaced = await review(strictHost, {
-      target: repo,
-      task: taskId,
-      harness: 'claude',
-      contextPurpose: 'technical',
-      tool: { ok: true, bin: process.execPath, version: '2.1.295' },
-    });
-    assert.equal(replaced.reuse, false);
-    assert.equal(claudeSpawns, 1);
-    assert.ok(authEvents.some((e) => e.phase === 'preflight' && e.target.mode === 'replace'));
-    assert.ok(authEvents.some((e) => e.phase === 'final' && e.target.harness === 'claude'));
-    const updated = store.participantOf(store.readTask(home, taskId), address);
-    assert.equal(updated.harness, 'claude');
-    assert.equal(updated.metadata.harnessHistory[0].harness, 'opencode');
-    assert.equal(preSpawnDeliveryStatus, 'unknown');
-    assert.equal(updated.metadata.contextDelivery?.status, 'delivered');
-    assert.equal(updated.metadata.contextDelivery?.launchId, updated.metadata.reviewLaunchId);
-    assert.equal(updated.metadata.contextDelivery?.sessionId, 'claude-new-1');
-    assert.equal(contextDeliveryStatus(updated), 'delivered');
-    assert.equal(contextDeliveryStatus(updated, { compactionEpoch: 1 }), 'unknown');
-    assert.equal(
-      contextDeliveryStatus({ ...updated, metadata: { ...updated.metadata, reviewLaunchId: 'relaunch-2' } }),
-      'unknown',
-    );
-    assert.equal(store.peekInbox(home, taskId, address).messages.length, 2);
-
-    // Unsupported strictLaunchPolicy version on live reuse refuses cleanly via strictPolicyOf(host).
-    const invalidPolicyHost = Object.assign(Object.create(strictHost), {
-      strictLaunchPolicy: { version: 99 },
-    });
-    await assert.rejects(
-      review(invalidPolicyHost, { target: repo, task: taskId, contextPurpose: 'technical' }),
-      /Unsupported strictLaunchPolicy version/,
-    );
-    await assert.rejects(
-      approverLift(invalidPolicyHost, { target: repo, task: taskId, contextPurpose: 'technical' }),
-      /Unsupported strictLaunchPolicy version/,
-    );
-
-    // spawn --replace-context refuses when previous participant runtime is unknown (must be confirmed dead).
-    const unkTaskId = 't20261206-170099';
-    store.createTask(home, { id: unkTaskId, title: 'Unknown replace test' });
-    const unkAddr = 'worker:orders';
-    store.upsertParticipant(
-      home,
-      unkTaskId,
-      store.participantRecord(unkAddr, {
-        ...nativeContextMetadata(ctx, { launchId: 'w-l1', root: repo, role: 'worker' }),
-        harness: 'claude',
-        repo: 'orders',
-        repoAbs: repo,
-        worktree: repo,
-        branch: 'main',
-        name: 'worker-orders-unk',
-        sessionRef: 'worker-orders-unk',
-      }),
-    );
-    const briefFile = path.join(root, 'worker-brief.md');
-    writeFileSync(briefFile, 'Worker brief\n');
-    await assert.rejects(
-      spawn(strictHost, {
-        repo,
-        task: unkTaskId,
-        brief: briefFile,
-        replaceContext: true,
-        contextPurpose: 'technical',
-        sessions: null,
-      }),
-      /--replace-context requires a confirmed dead session/,
-    );
-    assert.equal(claudeSpawns, 1);
-  } finally {
-    opencodeDriver.inspect = origOcInspect;
-    claudeDriver.spawn = origClaudeSpawn;
+    await assert.rejects(review(strictHost, options), reason);
+    assert.equal(claudeSpawns, 0, phase);
+    assert.equal(participant().harness, 'opencode', phase);
+    assert.equal(participant().metadata.sessionId, 'oc-live-1', phase);
+    assert.equal(participant().metadata.reviewLaunchId, stopped.metadata.reviewLaunchId, phase);
+    assert.deepEqual(inbox(), queued, phase);
   }
+
+  finalPolicy = { status: 'allowed' };
+  authEvents.length = 0;
+  const replaced = await review(strictHost, { ...replacement, tool });
+  assert.equal(replaced.reuse, false);
+  assert.equal(claudeSpawns, 1);
+  assert.ok(authEvents.some((e) => e.phase === 'preflight' && e.target.mode === 'replace'));
+  assert.ok(authEvents.some((e) => e.phase === 'final' && e.target.harness === 'claude'));
+  const updated = participant();
+  assert.ok(updated.metadata.reviewLaunchId);
+  assert.notEqual(updated.metadata.reviewLaunchId, stopped.metadata.reviewLaunchId);
+  assert.equal(updated.harness, 'claude');
+  assert.equal(updated.metadata.harnessHistory[0].harness, 'opencode');
+  assert.equal(preSpawnDeliveryStatus, 'unknown');
+  assert.equal(updated.metadata.contextDelivery?.status, 'delivered');
+  assert.equal(updated.metadata.contextDelivery?.launchId, updated.metadata.reviewLaunchId);
+  assert.equal(updated.metadata.contextDelivery?.sessionId, 'claude-new-1');
+  assert.equal(contextDeliveryStatus(updated), 'delivered');
+  assert.equal(contextDeliveryStatus(updated, { compactionEpoch: 1 }), 'unknown');
+  assert.equal(
+    contextDeliveryStatus({ ...updated, metadata: { ...updated.metadata, reviewLaunchId: 'relaunch-2' } }),
+    'unknown',
+  );
+  assert.equal(inbox().length, 2);
+
+  // Unsupported strictLaunchPolicy version on live reuse refuses cleanly via strictPolicyOf(host).
+  const invalidPolicyHost = Object.assign(Object.create(strictHost), {
+    strictLaunchPolicy: { version: 99 },
+  });
+  for (const lift of [review, approverLift]) {
+    await assert.rejects(lift(invalidPolicyHost, request), /Unsupported strictLaunchPolicy version/);
+  }
+
+  // spawn --replace-context refuses when previous participant runtime is unknown (must be confirmed dead).
+  const unkTaskId = 't20261206-170099';
+  store.createTask(home, { id: unkTaskId, title: 'Unknown replace test' });
+  const unkAddr = 'worker:orders';
+  store.upsertParticipant(
+    home,
+    unkTaskId,
+    store.participantRecord(unkAddr, {
+      ...nativeContextMetadata(ctx, { launchId: 'w-l1', root: repo, role: 'worker' }),
+      harness: 'claude',
+      repo: 'orders',
+      repoAbs: repo,
+      worktree: repo,
+      branch: 'main',
+      name: 'worker-orders-unk',
+      sessionRef: 'worker-orders-unk',
+    }),
+  );
+  const briefFile = path.join(root, 'worker-brief.md');
+  writeFileSync(briefFile, 'Worker brief\n');
+  await assert.rejects(
+    spawn(strictHost, {
+      repo,
+      task: unkTaskId,
+      harness: 'claude',
+      brief: briefFile,
+      replaceContext: true,
+      contextPurpose: 'technical',
+      sessions: null,
+    }),
+    /--replace-context requires a confirmed dead session/,
+  );
+  assert.equal(claudeSpawns, 1);
 });
 
-test('saved participantContext preserves canonical catalog moves, rejects tampering/purpose/MCP/legacy, and permits --replace-context', async (t) => {
+test('saved participantContext preserves canonical catalog moves, rejects tampering/purpose/legacy, and permits --replace-context', async (t) => {
   const root = realpathSync(makeSandbox('promptobus-test-ctx-upgrade-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const repo = path.join(root, 'svc');
-  mkdirSync(repo);
-  const git = (...args) =>
-    execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args]);
-  git('init', '-qb', 'main');
-  writeFileSync(path.join(repo, 'f.txt'), 'a');
-  git('add', 'f.txt');
-  git('commit', '-qm', 'init');
-  writeFileSync(path.join(repo, 'f.txt'), 'b');
-
+  const repo = dirtyCheckout(root, 'svc');
   const ruleFile = path.join(root, 'AGENTS.md');
   writeFileSync(ruleFile, 'Base rules.\n');
   const catV1 = path.join(root, 'catalog-v1', 'mod-review');
@@ -371,128 +368,32 @@ test('saved participantContext preserves canonical catalog moves, rejects tamper
     repoAbs: repo,
   });
 
-  // 1. Canonical catalog move preserves prior confirmed skill root when contents match.
+  const resume = (options = {}, participant = pWithCtx) =>
+    prepareNativeContext(host, {
+      root: repo,
+      role: 'reviewer',
+      taskId,
+      options: { contextPurpose: 'technical', ...options },
+      participant,
+    });
   activeCatalogSkill = catV2;
-  const preserved = prepareNativeContext(host, {
-    root: repo,
-    role: 'reviewer',
-    taskId,
-    options: { contextPurpose: 'technical' },
-    participant: pWithCtx,
-  });
-  assert.equal(preserved.skills[0].root, catV1);
-
-  // 2. Same-name skill substitution (changed bytes in new catalog) refuses.
+  assert.equal(resume().skills[0].root, catV1);
   writeFileSync(path.join(catV2, 'SKILL.md'), 'Substituted malicious skill.\n');
-  assert.throws(
-    () =>
-      prepareNativeContext(host, {
-        root: repo,
-        role: 'reviewer',
-        taskId,
-        options: { contextPurpose: 'technical' },
-        participant: pWithCtx,
-      }),
-    /Same-named skill mod-review content or revision changed/,
-  );
+  assert.throws(() => resume(), /Same-named skill mod-review content or revision changed/);
   writeFileSync(path.join(catV2, 'SKILL.md'), 'Review procedure v1.\n');
 
-  // 3. Composition change (extra rule) refuses.
   const extraRule = path.join(root, 'extra.md');
   writeFileSync(extraRule, 'Extra\n');
   extraRules = [extraRule];
-  assert.throws(
-    () =>
-      prepareNativeContext(host, {
-        root: repo,
-        role: 'reviewer',
-        taskId,
-        options: { contextPurpose: 'technical' },
-        participant: pWithCtx,
-      }),
-    /composition changed/,
-  );
-
-  // 4. Explicit --replace-context accepts new composition & purpose while keeping caller free to retain history.
-  const replacedCtx = prepareNativeContext(host, {
-    root: repo,
-    role: 'reviewer',
-    taskId,
-    options: { contextPurpose: 'user-facing', replaceContext: true },
-    participant: pWithCtx,
-  });
-  assert.equal(replacedCtx.task.purpose, 'user-facing');
-  assert.equal(replacedCtx.rules.length, 2);
+  assert.throws(() => resume(), /composition changed/);
+  const replacement = resume({ contextPurpose: 'user-facing', replaceContext: true });
+  assert.equal(replacement.task.purpose, 'user-facing');
+  assert.equal(replacement.rules.length, 2);
   extraRules = [];
+  assert.throws(() => resume({ contextPurpose: 'user-facing' }), /Native participant context changed/);
+  const legacy = { metadata: { participantContext: JSON.parse(JSON.stringify(ctx)) } };
+  assert.throws(() => resume({}, legacy), /lacks provenance and integrity proof/);
 
-  // 5. Purpose mismatch without --replace-context refuses.
-  assert.throws(
-    () =>
-      prepareNativeContext(host, {
-        root: repo,
-        role: 'reviewer',
-        taskId,
-        options: { contextPurpose: 'user-facing' },
-        participant: pWithCtx,
-      }),
-    /Native participant context changed/,
-  );
-
-  // 6. Unprovable legacy participantContext (missing participantContextProof) refuses.
-  assert.throws(
-    () =>
-      prepareNativeContext(host, {
-        root: repo,
-        role: 'reviewer',
-        taskId,
-        options: { contextPurpose: 'technical' },
-        participant: { metadata: { participantContext: JSON.parse(JSON.stringify(ctx)) } },
-      }),
-    /lacks provenance and integrity proof/,
-  );
-
-  // 7. Recorded MCP permissions diff (mode, servers, denyTools) and broken git checkout linkage refuse unless boolean replaceContext=true.
-  const baseSnap = mcpPermissionsSnapshot({
-    permissionMode: 'acceptEdits',
-    declaredServers: ['promptobus', 'docs-mcp'],
-    denyTools: ['Edit', { server: 'github', tool: 'push' }],
-  });
-  const identicalOrderDiffSnap = mcpPermissionsSnapshot({
-    permissionMode: 'acceptEdits',
-    declaredServers: ['docs-mcp', 'promptobus'],
-    denyTools: [{ server: 'github', tool: 'push' }, 'Edit'],
-  });
-  const recordedMcp = { metadata: { mcpPermissions: baseSnap } };
-  verifyRecordedMcpPermissions(recordedMcp, identicalOrderDiffSnap);
-  for (const [label, mutated] of [
-    [
-      'permissionMode',
-      mcpPermissionsSnapshot({
-        permissionMode: 'full-access',
-        declaredServers: ['promptobus', 'docs-mcp'],
-        denyTools: ['Edit', { server: 'github', tool: 'push' }],
-      }),
-    ],
-    [
-      'servers',
-      mcpPermissionsSnapshot({
-        permissionMode: 'acceptEdits',
-        declaredServers: ['promptobus'],
-        denyTools: ['Edit', { server: 'github', tool: 'push' }],
-      }),
-    ],
-    [
-      'denyTools',
-      mcpPermissionsSnapshot({
-        permissionMode: 'acceptEdits',
-        declaredServers: ['promptobus', 'docs-mcp'],
-        denyTools: ['Edit'],
-      }),
-    ],
-  ]) {
-    assert.throws(() => verifyRecordedMcpPermissions(recordedMcp, mutated, false), /MCP permissions changed/, label);
-    verifyRecordedMcpPermissions(recordedMcp, mutated, true);
-  }
   const brokenCheckout = path.join(root, 'detached-svc');
   mkdirSync(brokenCheckout);
   assert.throws(
@@ -505,3 +406,33 @@ test('saved participantContext preserves canonical catalog moves, rejects tamper
     /git registration does not match/,
   );
 });
+
+const permissions = {
+  permissionMode: 'acceptEdits',
+  declaredServers: ['promptobus', 'docs-mcp'],
+  denyTools: ['Edit', { server: 'github', tool: 'push' }],
+};
+const recorded = { metadata: { mcpPermissions: mcpPermissionsSnapshot(permissions) } };
+
+test('MCP permissions ignore server and tool ordering', () => {
+  verifyRecordedMcpPermissions(
+    recorded,
+    mcpPermissionsSnapshot({
+      ...permissions,
+      declaredServers: permissions.declaredServers.toReversed(),
+      denyTools: permissions.denyTools.toReversed(),
+    }),
+  );
+});
+
+for (const change of [
+  { permissionMode: 'full-access' },
+  { declaredServers: ['promptobus'] },
+  { denyTools: ['Edit'] },
+]) {
+  test(`MCP ${Object.keys(change)[0]} change requires explicit replacement`, () => {
+    const changed = mcpPermissionsSnapshot({ ...permissions, ...change });
+    assert.throws(() => verifyRecordedMcpPermissions(recorded, changed, false), /MCP permissions changed/);
+    verifyRecordedMcpPermissions(recorded, changed, true);
+  });
+}

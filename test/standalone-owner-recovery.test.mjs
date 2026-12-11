@@ -1,4 +1,6 @@
-import { check } from './check.mjs';
+import './home.mjs';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import { makeServiceTestDirectory } from './service-test-directory.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -93,25 +95,24 @@ const crashOwner = async () => {
   owner.kill('SIGKILL');
   await owner.closed;
 };
-const cli = (args) =>
-  new Promise((resolve) => {
-    const child = spawn(process.execPath, [bin, ...args], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
-    owned.add(child);
-    let out = '',
-      error = '';
-    child.stdout.on('data', (bytes) => {
-      out += bytes;
-    });
-    child.stderr.on('data', (bytes) => {
-      error += bytes;
-    });
-    child.closed = new Promise((done) =>
-      child.once('close', (code) => {
-        done();
-        resolve({ code, out, error });
-      }),
-    );
-  });
+async function preflight() {
+  const child = start(process.execPath, [
+    bin,
+    'service',
+    'preflight',
+    '--standalone',
+    '--profile',
+    'recovery',
+    '--native-id',
+    nativeId,
+    '--service-home',
+    base,
+  ]);
+  await child.closed;
+  assert.ifError(child.spawnError);
+  assert.equal(child.signalCode, null, child.failure);
+  return { code: child.exitCode, error: child.failure };
+}
 const control = (input) => serviceControl(paths, { runtime, ...input });
 const currentLaunch = () =>
   readdirSync(paths.directory)
@@ -174,14 +175,17 @@ const code=await new Promise(resolve=>hook.once('close',resolve));if(code!==0)pr
 writeFileSync(${JSON.stringify(ready)},'ready',{mode:0o600});setInterval(()=>{},1000);
 `,
 );
-for (const file of [entry, native]) {
-  check(
-    'generated recovery owner/native JavaScript parses before process start',
-    spawnSync(process.execPath, ['--check', file]).status === 0,
-    file,
-  );
-}
-try {
+test('standalone Claude recovery preserves the native process across owner crashes', async (t) => {
+  t.after(async () => {
+    rmSync(gate, { force: true });
+    for (const child of owned) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    await Promise.all([...owned].map((child) => child.closed));
+    rmSync(base, { recursive: true, force: true });
+  });
+  for (const file of [entry, native]) {
+    const result = spawnSync(process.execPath, ['--check', file], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+  }
   await startOwner();
   await approveStandaloneRootProfile(
     host,
@@ -204,96 +208,61 @@ try {
   const original = currentLaunch(),
     processIdentity = original.process;
   let grant = readPrivate(path.join(paths.clients, `${original.clientId}.json`));
-  check(
-    'fixture-seeded known binding and actual hook complete a small HTTP workflow',
-    (await tool(grant)).status === 200,
-  );
+  assert.equal((await tool(grant)).status, 200, 'initial hook binding');
   const oldOwner = owner.pid;
   await crashOwner();
   await startOwner();
-  check(
-    'same native PID and capability reconnect after an actual owner process restart',
-    owner.pid !== oldOwner &&
-      JSON.stringify(currentLaunch().process) === JSON.stringify(processIdentity) &&
-      (await tool(grant)).status === 200,
-  );
+  assert.notEqual(owner.pid, oldOwner);
+  assert.deepEqual(currentLaunch().process, processIdentity);
+  assert.equal((await tool(grant)).status, 200, 'original capability after restart');
+
   for (const phase of ['pending', 'revoked', 'bound', 'completed']) {
-    const oldGrant = grant;
-    await control({ operation: 'revoke', clientId: grant.id });
-    rmSync(entered, { force: true });
-    writeFileSync(gate, JSON.stringify({ phase }), { mode: 0o600 });
-    const interrupted = control({ operation: 'standalone-preflight', profile: 'recovery', nativeId }).then(
-      () => null,
-      (error) => error,
-    );
-    await until(`the ${phase} checkpoint`, () => existsSync(entered), owner);
-    await crashOwner();
-    await interrupted;
-    rmSync(gate);
-    await startOwner();
-    const completed = await cli([
-      'service',
-      'preflight',
-      '--standalone',
-      '--profile',
-      'recovery',
-      '--native-id',
-      nativeId,
-      '--service-home',
-      base,
-    ]);
-    grant = readPrivate(path.join(paths.clients, `${currentLaunch().clientId}.json`));
-    check(
-      `explicit recovery resumes durable state after owner crash at ${phase}`,
-      completed.code === 0 &&
-        grant.id !== oldGrant.id &&
-        JSON.stringify(currentLaunch().process) === JSON.stringify(processIdentity) &&
-        (await tool(grant)).status === 200,
-      completed.error,
-    );
-    check(
-      `old capability stays revoked after ${phase} recovery`,
-      (await rpc(oldGrant, null, 'initialize', {})).status === 401,
-    );
+    await t.test(`crash at ${phase} rotates the capability and rejects the previous grant`, async () => {
+      const oldGrant = grant;
+      await control({ operation: 'revoke', clientId: grant.id });
+      rmSync(entered, { force: true });
+      writeFileSync(gate, JSON.stringify({ phase }), { mode: 0o600 });
+      const interrupted = control({ operation: 'standalone-preflight', profile: 'recovery', nativeId }).then(
+        () => null,
+        (error) => error,
+      );
+      await until(`the ${phase} checkpoint`, () => existsSync(entered), owner);
+      await crashOwner();
+      await interrupted;
+      rmSync(gate);
+      await startOwner();
+      const completed = await preflight();
+      assert.equal(completed.code, 0, completed.error);
+      grant = readPrivate(path.join(paths.clients, `${currentLaunch().clientId}.json`));
+      assert.notEqual(grant.id, oldGrant.id);
+      assert.deepEqual(currentLaunch().process, processIdentity);
+      assert.equal((await tool(grant)).status, 200);
+      assert.equal((await rpc(oldGrant, null, 'initialize', {})).status, 401);
+    });
   }
-  const recoveryFile = path.join(paths.directory, `standalone-recovery-${original.nonce}.json`),
-    recovery = readPrivate(recoveryFile);
-  writePrivate(recoveryFile, null);
-  const corrupt = await cli([
-    'service',
-    'preflight',
-    '--standalone',
-    '--profile',
-    'recovery',
-    '--native-id',
-    nativeId,
-    '--service-home',
-    base,
-  ]);
-  check(
-    'literal null recovery checkpoint cannot be replaced as a fresh attempt',
-    corrupt.code !== 0 && readFileSync(recoveryFile, 'utf8').trim() === 'null' && currentLaunch().clientId === grant.id,
-    corrupt.error,
-  );
+
+  const recoveryFile = path.join(paths.directory, `standalone-recovery-${original.nonce}.json`);
+  const recovery = readPrivate(recoveryFile);
+  async function refuseUnchanged(file, record, expectedClient) {
+    writePrivate(file, record);
+    const bytes = readFileSync(file, 'utf8');
+    const clients = readdirSync(paths.clients).sort();
+    const result = await preflight();
+    assert.notEqual(result.code, 0, 'unexpected recovery');
+    assert.equal(currentLaunch().clientId, expectedClient);
+    assert.deepEqual(readdirSync(paths.clients).sort(), clients);
+    assert.ok(readFileSync(file, 'utf8') === bytes, 'checkpoint bytes changed');
+    return result.error;
+  }
+
+  await t.test('null checkpoint cannot start a fresh recovery', async () => {
+    await refuseUnchanged(recoveryFile, null, grant.id);
+    assert.equal(readFileSync(recoveryFile, 'utf8').trim(), 'null');
+  });
   for (const phase of [['pending'], ['completed'], { value: 'pending' }, null]) {
-    writePrivate(recoveryFile, { ...recovery, phase });
-    const bytes = readFileSync(recoveryFile, 'utf8');
-    const refused = await cli([
-      'service',
-      'preflight',
-      '--standalone',
-      '--profile',
-      'recovery',
-      '--native-id',
-      nativeId,
-      '--service-home',
-      base,
-    ]);
-    check(
-      'nonprimitive recovery phase cannot resume or replace a capability',
-      refused.code !== 0 && readFileSync(recoveryFile, 'utf8') === bytes && currentLaunch().clientId === grant.id,
-      refused.error,
-    );
+    await t.test(`invalid recovery phase ${JSON.stringify(phase)} preserves the grant`, async () => {
+      await refuseUnchanged(recoveryFile, { ...recovery, phase }, grant.id);
+    });
   }
   writePrivate(recoveryFile, recovery);
   const session = (await tool(grant)).session,
@@ -302,51 +271,17 @@ try {
   await control({ operation: 'revoke', clientId: grant.id });
   await crashOwner();
   await startOwner();
-  const uncertain = await cli([
-    'service',
-    'preflight',
-    '--standalone',
-    '--profile',
-    'recovery',
-    '--native-id',
-    nativeId,
-    '--service-home',
-    base,
-  ]);
-  check(
-    'owner restart and a new client cannot discard unknown mutation outcome',
-    uncertain.code !== 0 && /uncertain/.test(uncertain.error) && existsSync(receipt),
-    uncertain.error,
-  );
-  const retainedClient = currentLaunch().clientId,
-    retainedClients = readdirSync(paths.clients).sort();
+  const uncertain = await preflight();
+  assert.notEqual(uncertain.code, 0);
+  assert.match(uncertain.error, /uncertain/);
+  assert.ok(existsSync(receipt));
+  const retainedClient = currentLaunch().clientId;
+  const retainedClients = readdirSync(paths.clients).sort();
   for (const state of [['started'], ['completed'], { value: 'started' }, null]) {
-    writePrivate(receipt, { digest: 'owned-uncertain-fixture', state, readOnly: false });
-    const bytes = readFileSync(receipt, 'utf8');
-    const refused = await cli([
-      'service',
-      'preflight',
-      '--standalone',
-      '--profile',
-      'recovery',
-      '--native-id',
-      nativeId,
-      '--service-home',
-      base,
-    ]);
-    check(
-      'nonprimitive mutation receipt state cannot mint a recovery capability after owner restart',
-      refused.code !== 0 &&
-        /uncertain/.test(refused.error) &&
-        currentLaunch().clientId === retainedClient &&
-        JSON.stringify(readdirSync(paths.clients).sort()) === JSON.stringify(retainedClients) &&
-        readFileSync(receipt, 'utf8') === bytes,
-      refused.error,
-    );
+    await t.test(`uncertain receipt ${JSON.stringify(state)} cannot mint a grant`, async () => {
+      const record = { digest: 'owned-uncertain-fixture', state, readOnly: false };
+      assert.match(await refuseUnchanged(receipt, record, retainedClient), /uncertain/);
+      assert.deepEqual(readdirSync(paths.clients).sort(), retainedClients);
+    });
   }
-} finally {
-  rmSync(gate, { force: true });
-  for (const child of owned) if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-  await Promise.all([...owned].map((child) => child.closed));
-  rmSync(base, { recursive: true, force: true });
-}
+});

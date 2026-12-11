@@ -98,40 +98,22 @@ test('shared admission delivers the complete immutable task and metadata without
   }, TypeError);
 });
 
-test('declared skill/resource/rule closure refuses missing nodes with the exact parent and dependency', (t) => {
-  const s = fixture(t);
-  for (const [change, parent, dependency] of [
-    [
-      () => {
-        s.selection.resources = [];
-      },
-      'check',
-      s.resource,
-    ],
-    [
-      () => {
-        s.selection.rules = [];
-      },
-      s.resource,
-      s.rule,
-    ],
-    [
-      () => {
-        s.task.context.skills[0].requires = [{ kind: 'skill', name: 'missing' }];
-      },
-      'check',
-      'missing',
-    ],
-  ]) {
-    s.selection.resources = [{ path: s.resource, reason: 'Selected contract' }];
-    s.selection.rules = [{ path: s.rule, reason: 'Mandatory' }];
-    change();
+for (const missing of ['resources', 'rules', 'skill']) {
+  test(`missing ${missing} reports the exact parent and dependency`, (t) => {
+    const s = fixture(t);
+    if (missing === 'skill') s.task.context.skills[0].requires = [{ kind: 'skill', name: 'missing' }];
+    else s.selection[missing] = [];
+    const edge = {
+      resources: `check -> ${s.resource}`,
+      rules: `${s.resource} -> ${s.rule}`,
+      skill: 'check -> missing',
+    };
     assert.throws(
       () => selectParticipantContext(s.host, s.input),
-      (error) => error.message.includes(`${parent} -> ${dependency}`),
+      (error) => error.message.includes(edge[missing]),
     );
-  }
-});
+  });
+}
 
 test('required module review skills remain admitted with an explicitly empty extra skill set', (t) => {
   const s = fixture(t);

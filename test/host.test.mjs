@@ -23,14 +23,16 @@ import { sourceFile } from './source-files.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(here, '..');
 
-test('createStandaloneHost lifts two independent hosts in one process', async () => {
+function workspace(t, prefix) {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), prefix)));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test('createStandaloneHost lifts two independent hosts in one process', async (t) => {
   const { createStandaloneHost, isPromptobusHost, HOST_KIND } = await import('../dist/host-index.js');
-  const dirA = realpathSync(mkdtempSync(path.join(tmpdir(), 'promptobus-host-a-')));
-  const dirB = realpathSync(mkdtempSync(path.join(tmpdir(), 'promptobus-host-b-')));
-  process.on('exit', () => {
-    rmSync(dirA, { recursive: true, force: true });
-    rmSync(dirB, { recursive: true, force: true });
-  });
+  const dirA = workspace(t, 'promptobus-host-a-');
+  const dirB = workspace(t, 'promptobus-host-b-');
   const a = createStandaloneHost({ cwd: dirA, commandName: 'alpha', extraEnv: { MARK: 'a' } });
   const b = createStandaloneHost({ cwd: dirB, commandName: 'beta', extraEnv: { MARK: 'b' } });
   assert.equal(a.kind, HOST_KIND);
@@ -168,26 +170,11 @@ test('every HostToolBin field a driver or an adapter reads is declared', () => {
   );
 });
 
-test('routingPaths keeps the account files out of the per-workspace store', async () => {
-  // Two hosts, two workspace roots, one machine account. The cache and the
-  // `user` overlay must be the SAME file for both — that is what makes the
-  // preflight of the second checkout free — while the `workspace` overlay
-  // follows the root. A routing path that drifted into `promptobusHome()`
-  // would pass every other check in this file and only show up as three
-  // harnesses re-probed per clone.
-  //
-  // The workspace layer is the exception, and since ADR-005 it is a deliberate
-  // one: the tool WRITES that file, so it lives inside `promptobusHome()` rather
-  // than in the repository root, where a `.gitignore` is a contract with the
-  // repository and not with this package. It is also the one layer marked
-  // writable, and standalone marks no other.
+test('routingPaths keeps the account files out of the per-workspace store', async (t) => {
+  // Cache and user overlay follow the account. Only the workspace overlay is writable.
   const { createStandaloneHost } = await import('../dist/host-index.js');
-  const dirA = realpathSync(mkdtempSync(path.join(tmpdir(), 'promptobus-routing-a-')));
-  const dirB = realpathSync(mkdtempSync(path.join(tmpdir(), 'promptobus-routing-b-')));
-  process.on('exit', () => {
-    rmSync(dirA, { recursive: true, force: true });
-    rmSync(dirB, { recursive: true, force: true });
-  });
+  const dirA = workspace(t, 'promptobus-routing-a-');
+  const dirB = workspace(t, 'promptobus-routing-b-');
   const a = createStandaloneHost({ cwd: dirA, commandName: 'alpha' });
   const b = createStandaloneHost({ cwd: dirB, commandName: 'beta' });
   const pa = a.routingPaths();
@@ -231,48 +218,45 @@ test('entry point ./hooks returns a plan without a foreign workspace layout', as
   assert.equal(Object.hasOwn(planned.settings, BUS_HOOK_EVENT), false);
 });
 
-test('an explicit cwd reads promptobus.json; options.config overlays it', async () => {
-  const { createStandaloneHost } = await import('../dist/host-index.js');
-  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'promptobus-host-json-')));
-  process.on('exit', () => {
-    rmSync(dir, { recursive: true, force: true });
+for (const [tool, version] of [
+  ['alpha', '1.2.3'],
+  ['claude', '9.9.9'],
+]) {
+  test(`explicit cwd reads ${tool} config before applying overrides`, async (t) => {
+    const { createStandaloneHost } = await import('../dist/host-index.js');
+    const dir = workspace(t, 'promptobus-host-json-');
+    if (tool === 'claude') mkdirSync(path.join(dir, 'skills'));
+    writeFileSync(
+      path.join(dir, 'promptobus.json'),
+      `${JSON.stringify({
+        commandName: 'fromfile',
+        tools: [tool],
+        skills: 'skills',
+        locale: 'ru',
+        version,
+      })}\n`,
+    );
+    const host = createStandaloneHost({ cwd: dir });
+    assert.equal(host.commandName, 'fromfile');
+    assert.deepEqual(host.declaredTools(), [tool]);
+    assert.equal(host.skillsDir(), path.join(dir, 'skills'));
+    assert.equal(host.locale, 'ru');
+    assert.equal(host.version, version);
+    const over = createStandaloneHost({ cwd: dir, config: { commandName: 'over' } });
+    assert.equal(over.commandName, 'over');
+    assert.deepEqual(over.declaredTools(), [tool]);
+    const pinned = createStandaloneHost({ cwd: dir, config: { tools: ['beta'] } });
+    writeFileSync(path.join(dir, 'promptobus.json'), '{}');
+    assert.equal(host.toolsDeclarationMissing, true);
+    assert.deepEqual(host.declaredTools(), []);
+    assert.deepEqual(over.declaredTools(), [tool]);
+    assert.deepEqual(pinned.declaredTools(), ['beta']);
   });
-  writeFileSync(
-    path.join(dir, 'promptobus.json'),
-    `${JSON.stringify({
-      commandName: 'fromfile',
-      tools: ['alpha'],
-      skills: 'skills',
-      locale: 'ru',
-      version: '1.2.3',
-    })}\n`,
-  );
-  const host = createStandaloneHost({ cwd: dir });
-  assert.equal(host.commandName, 'fromfile');
-  assert.deepEqual(host.declaredTools(), ['alpha']);
-  assert.equal(host.skillsDir(), path.join(dir, 'skills'));
-  assert.equal(host.locale, 'ru');
-  assert.equal(host.version, '1.2.3');
-  const over = createStandaloneHost({ cwd: dir, config: { commandName: 'over' } });
-  assert.equal(over.commandName, 'over');
-  assert.deepEqual(over.declaredTools(), ['alpha']);
-});
+}
 
-// --- harness state homes: named, or refused ------------------------------------------
-//
-// The package used to fall back to `~/.promptobus/<harness>` when
-// `PROMPTOBUS_CURSOR_HOME` / `PROMPTOBUS_CODEX_HOME` were unset. A consumer that had
-// named its own variables instead therefore had the Cursor and Codex registries writing
-// into the operator's REAL home while `inspect` read the sandbox — two halves of one
-// test in different directories, with no error anywhere (PB-2). The fallback is gone;
-// the host answers, and a host that answers nothing gets a refusal by name.
-
-test('standalone answers harnessStateHome for every harness it is asked about', async () => {
+test('standalone answers harnessStateHome for every harness it is asked about', async (t) => {
   const { createStandaloneHost } = await import('../dist/host-index.js');
-  const dir = mkdtempSync(path.join(tmpdir(), 'promptobus-harness-home-'));
-  process.on('exit', () => {
-    rmSync(dir, { recursive: true, force: true });
-  });
+  const dir = workspace(t, 'promptobus-harness-home-');
   const host = createStandaloneHost({ cwd: dir });
   // The same path the package used to guess: a single-user checkout sets no variable
   // and notices no change. What moved is WHO says it.
@@ -326,7 +310,7 @@ test('the environment wins over the host, and a host that names none refuses by 
   }
 });
 
-test('registry reads distinguish an undeclared home from a named empty registry', async () => {
+test('registry reads distinguish an undeclared home from a named empty registry', async (t) => {
   const { GateError } = await import('../dist/index.js');
   const { bindHarnessHomes } = await import('../lib/harness-home.js');
   const { readSession: readCursorSession, sessionsDir: cursorSessionsDir } = await import('../lib/cursor-persist.js');
@@ -337,49 +321,40 @@ test('registry reads distinguish an undeclared home from a named empty registry'
   } = await import('../lib/codex-session.js');
   const { cursorDriver } = await import('../lib/driver-cursor.js');
   const { codexDriver } = await import('../lib/driver-codex.js');
-  const dir = mkdtempSync(path.join(tmpdir(), 'promptobus-host-empty-registries-'));
-  const cursorHome = process.env.PROMPTOBUS_CURSOR_HOME;
-  const codexHome = process.env.PROMPTOBUS_CODEX_HOME;
+  const dir = workspace(t, 'promptobus-host-empty-registries-');
+  const env = process.env;
+  t.after(() => {
+    process.env = env;
+    bindHarnessHomes(null);
+  });
+  process.env = { ...env };
+  delete process.env.PROMPTOBUS_CURSOR_HOME;
+  delete process.env.PROMPTOBUS_CODEX_HOME;
+  bindHarnessHomes(null);
   const refusal = (harness) => (e) => {
     assert.ok(e instanceof GateError);
     assert.match(e.message, new RegExp(`PROMPTOBUS_${harness.toUpperCase()}_HOME`));
     assert.match(e.message, new RegExp(`harnessStateHome\\('${harness}'\\)`));
     return true;
   };
-  try {
-    delete process.env.PROMPTOBUS_CURSOR_HOME;
-    delete process.env.PROMPTOBUS_CODEX_HOME;
-    bindHarnessHomes(null);
-
-    assert.throws(() => readCursorSession('x'), refusal('cursor'));
-    assert.throws(() => readCodexSession('x'), refusal('codex'));
-    assert.throws(() => listCodexSessions(), refusal('codex'));
-    assert.throws(() => cursorDriver.inspect('x'), refusal('cursor'));
-    assert.throws(() => codexDriver.inspect('x'), refusal('codex'));
-    await assert.rejects(cursorDriver.stop('x'), refusal('cursor'));
-    await assert.rejects(codexDriver.stop('x'), refusal('codex'));
-    await assert.rejects(cursorDriver.activate({ ref: 'x' }, {}), refusal('cursor'));
-    await assert.rejects(codexDriver.activate({ ref: 'x' }, {}), refusal('codex'));
-
-    process.env.PROMPTOBUS_CURSOR_HOME = path.join(dir, 'cursor');
-    process.env.PROMPTOBUS_CODEX_HOME = path.join(dir, 'codex');
-    mkdirSync(cursorSessionsDir(), { recursive: true });
-    mkdirSync(codexSessionsDir(), { recursive: true });
-
-    assert.equal(readCursorSession('x'), null);
-    assert.equal(readCodexSession('x'), null);
-    assert.deepEqual(listCodexSessions(), []);
-    assert.equal(cursorDriver.inspect('x').state, 'gone');
-    assert.match(cursorDriver.inspect('x').stall.reason, /no session record in the Cursor registry/);
-    assert.equal(codexDriver.inspect('x').state, 'gone');
-    assert.match(codexDriver.inspect('x').stall.reason, /no session record in the Codex registry/);
-  } finally {
-    if (cursorHome === undefined) delete process.env.PROMPTOBUS_CURSOR_HOME;
-    else process.env.PROMPTOBUS_CURSOR_HOME = cursorHome;
-    if (codexHome === undefined) delete process.env.PROMPTOBUS_CODEX_HOME;
-    else process.env.PROMPTOBUS_CODEX_HOME = codexHome;
-    bindHarnessHomes(null);
-    rmSync(dir, { recursive: true, force: true });
+  for (const [name, driver, readSession, sessionsDir] of [
+    ['Cursor', cursorDriver, readCursorSession, cursorSessionsDir],
+    ['Codex', codexDriver, readCodexSession, codexSessionsDir],
+  ]) {
+    const id = name.toLowerCase();
+    const missing = refusal(id);
+    assert.throws(() => readSession('x'), missing);
+    if (id === 'codex') assert.throws(() => listCodexSessions(), missing);
+    assert.throws(() => driver.inspect('x'), missing);
+    await assert.rejects(driver.stop('x'), missing);
+    await assert.rejects(driver.activate({ ref: 'x' }, {}), missing);
+    process.env[`PROMPTOBUS_${id.toUpperCase()}_HOME`] = path.join(dir, id);
+    mkdirSync(sessionsDir(), { recursive: true });
+    assert.equal(readSession('x'), null);
+    if (id === 'codex') assert.deepEqual(listCodexSessions(), []);
+    const seen = driver.inspect('x');
+    assert.equal(seen.state, 'gone');
+    assert.match(seen.stall.reason, new RegExp(`no session record in the ${name} registry`));
   }
 });
 
@@ -398,19 +373,21 @@ test('the built host declaration carries the writable layer flag a consumer comp
 
 const AUTH_OK = JSON.stringify({ loggedIn: true });
 
-test('standalone models --refresh keeps static Claude inventory across version telemetry', async () => {
+test('standalone models --refresh keeps static Claude inventory across version telemetry', async (t) => {
   const { createStandaloneHost } = await import('../dist/host-index.js');
   const { models } = await import('../lib/models.js');
   const { claudeAvailability } = await import('../lib/model-routing/adapter-claude.js');
   const { inventoryFor, MODEL_SCOPE_IDS, claudeDriver } = await import('../lib/driver-claude.js');
   const { stubCommand, writeHostConfig, withStubPath } = await import('./sandbox.mjs');
-  const adapterFor = () =>
-    claudeAvailability(inventoryFor, MODEL_SCOPE_IDS, {
+  const adapterFor = (harness) => {
+    assert.equal(harness, 'claude');
+    return claudeAvailability(inventoryFor, MODEL_SCOPE_IDS, {
       readCredential: async () => null,
       getJson: async () => {
         throw new Error('the suite does not call the usage endpoint');
       },
     });
+  };
 
   const ask = async (versionLine, { failVersion = false, empty = false, versionReadMs = 0 } = {}) => {
     const dir = mkdtempSync(path.join(tmpdir(), 'promptobus-host-ver-'));
@@ -445,20 +422,11 @@ process.exit(2);
       });
       assert.equal(host.resolveToolBin('claude').version, undefined);
       assert.equal(existsSync(log), false, 'resolveToolBin must not start claude');
+      const refresh = (write) => models(host, { refresh: true, json: true, adapterFor, output: { write } });
       const first = [];
-      await models(host, {
-        refresh: true,
-        json: true,
-        adapterFor,
-        output: { write: (chunk) => first.push(String(chunk)) },
-      });
+      await refresh((chunk) => first.push(String(chunk)));
       const decision = JSON.parse(first.join(''));
-      await models(host, {
-        refresh: true,
-        json: true,
-        adapterFor,
-        output: { write: () => {} },
-      });
+      await refresh(() => {});
       const opus = decision.candidates.filter((row) => row.model === 'claude-opus-5-5');
       const calls = readFileSync(log, 'utf8');
       const tool = host.resolveToolBin('claude');
@@ -476,55 +444,26 @@ process.exit(2);
     }
   };
 
-  const old = await ask('2.1.263 (Claude Code)');
-  assert.equal(old.version, '2.1.263 (Claude Code)');
-  assert.ok(old.opus.length > 0, 'the catalog has no claude-opus-5-5 rows');
-  assert.ok(
-    old.opus.every((row) => row.excluded?.code !== 'model-not-in-inventory'),
-    JSON.stringify(old.opus.map((row) => row.excluded)),
-  );
-  assert.equal(old.refusal, null);
-
-  const current = await ask('2.1.280 (Claude Code)');
-  assert.equal(current.version, '2.1.280 (Claude Code)');
-  assert.ok(current.opus.length > 0, 'the catalog has no claude-opus-5-5 rows');
-  assert.ok(
-    current.opus.every((row) => row.excluded?.code !== 'model-not-in-inventory'),
-    JSON.stringify(current.opus.map((row) => row.excluded)),
-  );
-  assert.ok(
-    current.opus.some((row) => row.score || row.chosen),
-    '2.1.280 kept no Opus 5.5 row in the ranking',
-  );
-
-  const below = await ask('2.1.100 (Claude Code)');
-  assert.equal(below.version, '2.1.100 (Claude Code)');
-  assert.equal(below.refusal, null);
-  assert.ok(below.opus.every((row) => row.excluded?.code !== 'model-not-in-inventory'));
-
-  const future = await ask('future Claude build');
-  assert.equal(future.version, 'future Claude build');
-  assert.ok(future.opus.every((row) => row.excluded?.code !== 'model-not-in-inventory'));
-  assert.equal(future.refusal, null);
-
-  const unread = await ask(null, { failVersion: true });
-  assert.equal(unread.version, undefined);
-  assert.ok(
-    unread.opus.every((row) => row.excluded?.code !== 'model-not-in-inventory'),
-    JSON.stringify(unread.opus.map((row) => row.excluded)),
-  );
-
-  const blank = await ask(null, { empty: true });
-  assert.equal(blank.version, undefined);
-  assert.ok(
-    blank.opus.every((row) => row.excluded?.code !== 'model-not-in-inventory'),
-    JSON.stringify(blank.opus.map((row) => row.excluded)),
-  );
-
-  const slow = await ask(null, { versionReadMs: 1500 });
-  assert.equal(slow.version, undefined);
-  assert.ok(
-    slow.opus.every((row) => row.excluded?.code !== 'model-not-in-inventory'),
-    JSON.stringify(slow.opus.map((row) => row.excluded)),
-  );
+  for (const [version, options] of [
+    ['2.1.263 (Claude Code)'],
+    ['2.1.280 (Claude Code)'],
+    ['2.1.100 (Claude Code)'],
+    ['future Claude build'],
+    [undefined, { failVersion: true }],
+    [undefined, { empty: true }],
+    [undefined, { versionReadMs: 1500 }],
+  ]) {
+    await t.test(version ?? JSON.stringify(options), async () => {
+      const result = await ask(version, options);
+      assert.equal(result.version, version);
+      assert.ok(result.opus.length > 0, 'the catalog has no claude-opus-5-5 rows');
+      for (const row of result.opus) assert.notEqual(row.excluded?.code, 'model-not-in-inventory');
+      if (version === '2.1.280 (Claude Code)') {
+        assert.ok(
+          result.opus.some((row) => row.score || row.chosen),
+          'no ranked Opus 5.5 row',
+        );
+      } else if (version) assert.equal(result.refusal, null);
+    });
+  }
 });
