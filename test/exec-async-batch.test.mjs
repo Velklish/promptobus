@@ -1,4 +1,6 @@
-import { check, skip } from './check.mjs';
+import './home.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 // Force Windows planning only; the spawn seam records attempts, never starts a binary.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -29,32 +31,29 @@ const env = { PATH: bin, PATHEXT: '.EXE;.CMD;.BAT' };
 for (const extension of ['cmd', 'bat']) {
   const before = exec.launches.length;
   const result = await exec.runAsync(path.join(bin, `agent.${extension}`), ['persist', 'stop', 'owned'], { env });
-  check(
-    `async batch: .${extension} refuses before the wrapper can start descendants`,
-    result.error?.code === 'ERR_ASYNC_BATCH' &&
-      result.pid === 0 &&
-      result.status === null &&
-      result.stdout === '' &&
-      exec.launches.length === before &&
-      result.error.message.includes('native binary (.exe)'),
-    JSON.stringify({ result, launches: exec.launches }),
-  );
+  await test(`async batch: .${extension} refuses before the wrapper can start descendants`, () =>
+    assert.ok(
+      result.error?.code === 'ERR_ASYNC_BATCH' &&
+        result.pid === 0 &&
+        result.status === null &&
+        result.stdout === '' &&
+        exec.launches.length === before &&
+        result.error.message.includes('native binary (.exe)'),
+      JSON.stringify({ result, launches: exec.launches }),
+    ));
   const syncPlan = exec.planRun(path.join(bin, `agent.${extension}`), ['persist', 'stop', 'owned'], {
     platform: 'win32',
     env,
   });
-  check(
-    `async batch: synchronous .${extension} planning retains its cmd.exe route`,
-    syncPlan.ok && syncPlan.verbatim && /cmd\.exe$/i.test(syncPlan.file),
-    JSON.stringify(syncPlan),
-  );
+  await test(`async batch: synchronous .${extension} planning retains its cmd.exe route`, () =>
+    assert.ok(syncPlan.ok && syncPlan.verbatim && /cmd\.exe$/i.test(syncPlan.file), JSON.stringify(syncPlan)));
 }
 const native = await exec.runAsync(path.join(bin, 'agent.exe'), [], { env });
-check(
-  'async batch: a native Windows executable still reaches the asynchronous spawn boundary',
-  native.error === null && native.status === 0 && exec.launches.at(-1)?.file === path.join(bin, 'agent.exe'),
-  JSON.stringify(native),
-);
+await test('async batch: a native Windows executable still reaches the asynchronous spawn boundary', () =>
+  assert.ok(
+    native.error === null && native.status === 0 && exec.launches.at(-1)?.file === path.join(bin, 'agent.exe'),
+    JSON.stringify(native),
+  ));
 
 // The production caller must keep its owned-session fallback when execution is refused.
 const cursorSource = readFileSync(new URL('../lib/cursor-persist.js', import.meta.url), 'utf8');
@@ -100,18 +99,18 @@ const stopped = await stopSession(
   { sessionName: 'owned', chatId: 'chat', cwd: SB },
   { bin: path.join(bin, 'agent.cmd'), env, timeoutMs: 100 },
 );
-check(
-  'async batch: persist stop preserves the refusal diagnostic and stops the owned pane through its fallback',
-  stopped.stopped === true &&
-    stopped.said?.includes('cancellable execution of a Windows command file is unsupported') &&
-    exec.launches.length === launchesBeforeStop &&
-    JSON.stringify(calls) ===
-      JSON.stringify([
-        ['tmux', ['kill-session', '-t', 'owned']],
-        ['kill kids', [124]],
-      ]),
-  JSON.stringify({ stopped, calls, launches: exec.launches }),
-);
+await test('async batch: persist stop preserves the refusal diagnostic and stops the owned pane through its fallback', () =>
+  assert.ok(
+    stopped.stopped === true &&
+      stopped.said?.includes('cancellable execution of a Windows command file is unsupported') &&
+      exec.launches.length === launchesBeforeStop &&
+      JSON.stringify(calls) ===
+        JSON.stringify([
+          ['tmux', ['kill-session', '-t', 'owned']],
+          ['kill kids', [124]],
+        ]),
+    JSON.stringify({ stopped, calls, launches: exec.launches }),
+  ));
 
 if (process.platform === 'win32') {
   const childFile = path.join(SB, 'descendant.cjs'),
@@ -125,11 +124,8 @@ if (process.platform === 'win32') {
   const realExec = await import('../lib/exec.js');
   const result = await realExec.runAsync(wrapper, [], { timeoutMs: 2000 });
   try {
-    check(
-      'async batch: a real Windows wrapper is refused before its Node descendant starts',
-      result.error?.code === 'ERR_ASYNC_BATCH' && !existsSync(pidFile),
-      JSON.stringify(result),
-    );
+    await test('async batch: a real Windows wrapper is refused before its Node descendant starts', () =>
+      assert.ok(result.error?.code === 'ERR_ASYNC_BATCH' && !existsSync(pidFile), JSON.stringify(result)));
   } finally {
     if (existsSync(pidFile)) {
       try {
@@ -140,18 +136,19 @@ if (process.platform === 'win32') {
     }
   }
 } else {
-  skip(
+  await test(
     'async batch: a real Windows wrapper is refused before its Node descendant starts',
-    'Windows runtime is unavailable on this platform; planning and caller checks run above',
+    { skip: 'Windows runtime is unavailable on this platform; planning and caller checks run above' },
+    () => {},
   );
 }
 
-check(
-  'async batch docs: refusal and unchanged synchronous execution are explicit',
-  readFileSync(new URL('../docs/reference/02-host.md', import.meta.url), 'utf8').includes(
-    '`runAsync` refuses Windows `.cmd` and `.bat` commands with `ERR_ASYNC_BATCH` before spawning a wrapper.',
-  ) &&
-    readFileSync(new URL('../README.md', import.meta.url), 'utf8').includes(
-      'Synchronous batch execution is unchanged.',
-    ),
-);
+await test('async batch docs: refusal and unchanged synchronous execution are explicit', () =>
+  assert.ok(
+    readFileSync(new URL('../docs/reference/02-host.md', import.meta.url), 'utf8').includes(
+      '`runAsync` refuses Windows `.cmd` and `.bat` commands with `ERR_ASYNC_BATCH` before spawning a wrapper.',
+    ) &&
+      readFileSync(new URL('../README.md', import.meta.url), 'utf8').includes(
+        'Synchronous batch execution is unchanged.',
+      ),
+  ));

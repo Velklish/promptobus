@@ -2,20 +2,25 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { check } from './check.mjs';
+import './home.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import { makeSandbox } from './sandbox.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const cwd = makeSandbox('promptobus-test-one-');
-const file = 'build-identity.test.mjs';
+const file = 'integration/runner/build-identity.test.mjs';
 const oldTime = new Date('2000-01-01T00:00:00Z');
 
-for (const dir of ['src', 'lib', 'bin', 'test', 'scripts']) mkdirSync(path.join(cwd, dir));
+for (const dir of ['src', 'lib', 'bin', 'test', 'test/integration', 'test/integration/runner', 'scripts'])
+  mkdirSync(path.join(cwd, dir));
 for (const name of [
   'package.json',
   'tsconfig.json',
   'tsconfig.runtime.json',
   'scripts/test-one.mjs',
+  'test/discovery.mjs',
+  'test/verdict.mjs',
   'test/home.mjs',
   'test/hygiene.mjs',
 ]) {
@@ -58,63 +63,56 @@ values(cli, 'cli-a');
 values('bin/promptobus-bb-root.ts', 'bb-a');
 put(
   `test/${file}`,
-  `import {version as core} from '../dist/core.js';
-import {version as runtime} from '../lib/runtime.js';
-import {version as cli} from '../bin/promptobus.js';
-console.log('loaded', core, runtime, cli);`,
+  `import {version as core} from '../../../dist/core.js';
+import {version as runtime} from '../../../lib/runtime.js';
+import {version as cli} from '../../../bin/promptobus.js';
+import test from 'node:test'; test('build identity', () => console.log('loaded', core, runtime, cli));`,
 );
 git('init', '-b', 'main');
 const a = saveSources('revision A');
 const initial = build();
-check('the fixture builds both source sets at revision A', initial.exit === 0, initial.out);
+await test('the fixture builds both source sets at revision A', () => assert.ok(initial.exit === 0, initial.out));
+
+await test('a successful build cannot certify a file without checks', () => {
+  put('test/empty.test.mjs', "console.log('compiled without checks');");
+  const empty = one('empty.test.mjs');
+  assert.equal(empty.exit, 1, empty.out);
+  assert.match(empty.out, /compiled without checks/);
+  assert.match(empty.out, /notRun: no completed checks/);
+});
 
 values(core, 'core-b');
 const staleCore = direct();
-check(
-  'raw Node uses the previous dist output with changed core source',
-  loaded(staleCore, ['core-a', 'runtime-a', 'cli-a']),
-  staleCore.out,
-);
-const freshCore = one(file);
-check(
-  'test:one rebuilds dist even when the changed source has an older mtime',
-  loaded(freshCore, ['core-b', 'runtime-a', 'cli-a']),
-  freshCore.out,
-);
+await test('raw Node uses the previous dist output with changed core source', () =>
+  assert.ok(loaded(staleCore, ['core-a', 'runtime-a', 'cli-a']), staleCore.out));
+const freshCore = one(path.basename(file));
+await test('test:one rebuilds dist even when the changed source has an older mtime', () =>
+  assert.ok(loaded(freshCore, ['core-b', 'runtime-a', 'cli-a']), freshCore.out));
 
 values(runtime, 'runtime-b');
 values(cli, 'cli-b');
 const b = saveSources('revision B');
 const savedCore = git('show', b + ':' + core);
-check(
-  'revision B records the edited core source before checkout',
-  savedCore === readFileSync(path.join(cwd, core), 'utf8').trimEnd(),
-  savedCore,
-);
+await test('revision B records the edited core source before checkout', () =>
+  assert.ok(savedCore === readFileSync(path.join(cwd, core), 'utf8').trimEnd(), savedCore));
 const staleRuntime = direct();
-check(
-  'raw Node uses the previous runtime and CLI outputs with changed runtime sources',
-  loaded(staleRuntime, ['core-b', 'runtime-a', 'cli-a']),
-  staleRuntime.out,
-);
+await test('raw Node uses the previous runtime and CLI outputs with changed runtime sources', () =>
+  assert.ok(loaded(staleRuntime, ['core-b', 'runtime-a', 'cli-a']), staleRuntime.out));
 const freshRuntime = one(file);
-check(
-  'test:one rebuilds adjacent lib and bin output too',
-  loaded(freshRuntime, ['core-b', 'runtime-b', 'cli-b']),
-  freshRuntime.out,
-);
+await test('test:one rebuilds adjacent lib and bin output too', () =>
+  assert.ok(loaded(freshRuntime, ['core-b', 'runtime-b', 'cli-b']), freshRuntime.out));
 
 git('checkout', '--detach', a);
 const staleBack = direct();
 const back = one(file);
-check(
-  'test:one rebuilds after checking out a former commit while the previous outputs survive',
-  a !== b &&
-    git('rev-parse', 'HEAD') === a &&
-    loaded(staleBack, ['core-b', 'runtime-b', 'cli-b']) &&
-    loaded(back, ['core-a', 'runtime-a', 'cli-a']),
-  `${staleBack.out}\n${back.out}`,
-);
+await test('test:one rebuilds after checking out a former commit while the previous outputs survive', () =>
+  assert.ok(
+    a !== b &&
+      git('rev-parse', 'HEAD') === a &&
+      loaded(staleBack, ['core-b', 'runtime-b', 'cli-b']) &&
+      loaded(back, ['core-a', 'runtime-a', 'cli-a']),
+    `${staleBack.out}\n${back.out}`,
+  ));
 const emitted = (r) => [r.exit, r.out.split('\n').find((line) => line.startsWith('loaded '))];
 console.log(
   `  build identity: ${JSON.stringify({
@@ -131,11 +129,13 @@ console.log(
 
 put(runtime, 'export const version: number = "type error";');
 const broken = one(file);
-check(
-  'a failed compiler refuses the test instead of using previous output',
-  broken.exit === 1 && broken.out.includes('Test not started: npm run build failed') && !broken.out.includes('loaded '),
-  broken.out,
-);
+await test('a failed compiler refuses the test instead of using previous output', () =>
+  assert.ok(
+    broken.exit === 1 &&
+      broken.out.includes('Test not started: npm run build failed') &&
+      !broken.out.includes('loaded '),
+    broken.out,
+  ));
 values(runtime, 'runtime-a');
 
 const removed = ['src', 'lib', 'bin'].flatMap((dir) => ['ts', 'mts', 'cts'].map((ext) => `${dir}/removed.${ext}`));
@@ -148,15 +148,15 @@ const orphanTest = 'orphan-output.test.mjs';
 const modules = ['dist', 'lib', 'bin'].flatMap((dir) => ['js', 'mjs', 'cjs'].map((ext) => `../${dir}/removed.${ext}`));
 put(
   `test/${orphanTest}`,
-  `console.log('orphan fixture started');
+  `import test from 'node:test'; console.log('orphan fixture started'); test('outputs', () => {});
 for (const file of ${JSON.stringify(modules)}) console.log(file, (await import(file)).default);`,
 );
 const added = one(orphanTest);
-check(
-  'both TypeScript projects emit all three module families while their sources exist',
-  added.exit === 0 && added.out.match(/stale ESM/g)?.length === 6 && added.out.match(/stale CJS/g)?.length === 3,
-  added.out,
-);
+await test('both TypeScript projects emit all three module families while their sources exist', () =>
+  assert.ok(
+    added.exit === 0 && added.out.match(/stale ESM/g)?.length === 6 && added.out.match(/stale CJS/g)?.length === 3,
+    added.out,
+  ));
 
 values(runtime, 'runtime-d');
 values(cli, 'cli-d');
@@ -172,18 +172,18 @@ const d = saveSources(
 const rawUnreferenced = run(process.execPath, `test/${orphanTest}`);
 const freshUnreferenced = one(orphanTest);
 const emittedLine = ([name, value]) => `../${name.replace(/\.([mc])ts$/, '.$1js')} ${value}`;
-check(
-  'test:one rebuilds unreferenced ESM and CommonJS in lib and bin before direct test imports',
-  c !== d &&
-    rawUnreferenced.exit === 0 &&
-    freshUnreferenced.exit === 0 &&
-    unreferenced.every(
-      ([name, value]) =>
-        rawUnreferenced.out.includes(emittedLine([name, name.endsWith('.cts') ? 'stale CJS' : 'stale ESM'])) &&
-        freshUnreferenced.out.includes(emittedLine([name, value])),
-    ),
-  `${rawUnreferenced.out}\n${freshUnreferenced.out}`,
-);
+await test('test:one rebuilds unreferenced ESM and CommonJS in lib and bin before direct test imports', () =>
+  assert.ok(
+    c !== d &&
+      rawUnreferenced.exit === 0 &&
+      freshUnreferenced.exit === 0 &&
+      unreferenced.every(
+        ([name, value]) =>
+          rawUnreferenced.out.includes(emittedLine([name, name.endsWith('.cts') ? 'stale CJS' : 'stale ESM'])) &&
+          freshUnreferenced.out.includes(emittedLine([name, value])),
+      ),
+    `${rawUnreferenced.out}\n${freshUnreferenced.out}`,
+  ));
 console.log(
   `  removed imports: ${JSON.stringify({
     from: c,
@@ -196,29 +196,35 @@ console.log(
 );
 
 git('checkout', '--detach', a);
+const outputs = ({ out }) =>
+  out
+    .split('\n')
+    .filter((line) => line.startsWith('../'))
+    .join('\n');
 const staleOrphans = run(process.execPath, `test/${orphanTest}`);
 const orphan = one(orphanTest);
 const expected = ['dist', 'lib', 'bin']
   .flatMap((dir) => ['js', 'mjs', 'cjs', 'd.ts', 'd.mts', 'd.cts'].map((ext) => `${dir}/removed.${ext}`))
   .sort();
-check(
-  'checkout removes the sources but raw Node still loads their actual previous-build output',
-  d !== a &&
-    git('rev-parse', 'HEAD') === a &&
-    removed.every((f) => !existsSync(path.join(cwd, f))) &&
-    expected.every((f) => existsSync(path.join(cwd, f))) &&
-    staleOrphans.exit === 0 &&
-    staleOrphans.out === freshUnreferenced.out.slice(freshUnreferenced.out.indexOf('orphan fixture started')),
-  staleOrphans.out,
-);
-check(
-  'test:one refuses all orphaned module and declaration families before starting the test',
-  orphan.exit === 1 &&
-    orphan.out.includes(`generated files without sources: ${expected.join(', ')}.`) &&
-    orphan.out.includes('npm run build') &&
-    !orphan.out.includes('orphan fixture started'),
-  orphan.out,
-);
+await test('checkout removes the sources but raw Node still loads their actual previous-build output', () =>
+  assert.ok(
+    d !== a &&
+      git('rev-parse', 'HEAD') === a &&
+      removed.every((f) => !existsSync(path.join(cwd, f))) &&
+      expected.every((f) => existsSync(path.join(cwd, f))) &&
+      staleOrphans.exit === 0 &&
+      outputs(staleOrphans).split('\n').length === 9 &&
+      outputs(staleOrphans) === outputs(freshUnreferenced),
+    staleOrphans.out,
+  ));
+await test('test:one refuses all orphaned module and declaration families before starting the test', () =>
+  assert.ok(
+    orphan.exit === 1 &&
+      orphan.out.includes(`generated files without sources: ${expected.join(', ')}.`) &&
+      orphan.out.includes('npm run build') &&
+      !orphan.out.includes('orphan fixture started'),
+    orphan.out,
+  ));
 console.log(
   `  checkout removal: ${JSON.stringify({
     from: d,
@@ -230,16 +236,13 @@ console.log(
 );
 
 const badName = one(`test/${file}`);
-check(
-  'test:one refuses a path instead of a basename before building',
-  badName.exit === 1 && badName.out.includes('usage:') && !badName.out.includes('tsc -p'),
-  badName.out,
-);
+await test('test:one refuses a redundant test/ prefix before building', () =>
+  assert.ok(badName.exit === 1 && badName.out.includes('usage:') && !badName.out.includes('tsc -p'), badName.out));
 
 const guide = fileURLToPath(new URL('../docs/guides/contributing.md', import.meta.url));
-check(
-  'the contributor guide names the build-first one-file command and the raw Node limitation',
-  /npm run test:one -- <file\.test\.mjs>[\s\S]+?Raw `node test\/<file>\.test\.mjs` does not prove build freshness/.test(
-    readFileSync(guide, 'utf8'),
-  ),
-);
+await test('the contributor guide names the build-first one-file command and the raw Node limitation', () =>
+  assert.ok(
+    /npm run test:one -- <file\.test\.mjs>[\s\S]+?Raw `node test\/<file>\.test\.mjs` does not prove build freshness/.test(
+      readFileSync(guide, 'utf8'),
+    ),
+  ));

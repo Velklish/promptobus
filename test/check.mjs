@@ -47,6 +47,7 @@ const results = [];
 let finished = false;
 let finishedAt = 0;
 process.on('beforeExit', () => {
+  process.emit('promptobus:checks', results);
   finished = true;
   finishedAt = Date.now();
 });
@@ -93,7 +94,7 @@ export function check(name, cond, detail = '') {
 }
 
 export function skip(name, reason) {
-  results.push({ name, outcome: 'skipped' });
+  results.push({ name, outcome: 'skipped', reason });
   lastVerdictAt = Date.now();
   out(`↷ SKIP ${name} — ${String(reason).replace(/\s+/g, ' ').trim() || 'no reason given'}`);
 }

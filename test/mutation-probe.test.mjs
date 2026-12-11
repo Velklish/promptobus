@@ -1,24 +1,6 @@
-// The mutation probe itself — the gate on the gate. Run: npm test
-//
-// Subject: `scripts/mutation-probe.mjs` and the four outcomes it must keep apart. Three of
-// them are the ones a person cannot be trusted to notice by hand:
-//
-//   red with the mutation, green without → the check sees its subject. The only pass.
-//   the mutation changed nothing         → the probe proved nothing and must say so, not pass.
-//   the check passed WITH the mutation   → the check does not see the file. This is the shape
-//                                          this repository kept finding by eye all through the
-//                                          2026-09-12 run, and the first one a machine catches.
-//   the tree is not clean                → refusal before mutation; a committed baseline is required.
-//
-// **The probe is run against a repository of its own**, built here with `git init`, and never
-// against this one: the script resolves its root as its own `..`, so a copy under `<tmp>/scripts`
-// makes `<tmp>` the root. That keeps the checks from depending on whether this tree happens to be
-// clean, and from mutating real files to find out.
-//
-// The restore this file pins is the subject of PB-95, not an implementation detail: the script
-// puts the file back from a snapshot taken BEFORE the mutation, never with git, because a git
-// restore is exactly what lost the work the script exists to protect.
-import { check } from './check.mjs';
+import './home.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import { privateRunnerCopySource } from './runner-copy.mjs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -133,20 +115,23 @@ const sweepCopy = sweepSrc
     "'./service-test-directory.mjs'",
     JSON.stringify(pathToFileURL(path.join(here, 'service-test-directory.mjs')).href),
   );
-check(
-  ': the planted runner has its file timeout cut and its sweep import pointed at the real module',
-  runCopy !== runSrc && sweepCopy !== sweepSrc && !sweepCopy.includes(RUNS_MOD),
-);
+await test('the planted runner has its file timeout cut and its sweep import pointed at the real module', () =>
+  assert.ok(runCopy !== runSrc && sweepCopy !== sweepSrc && !sweepCopy.includes(RUNS_MOD)));
 mkdirSync(RUNNER);
 writeFileSync(path.join(RUNNER, 'run.mjs'), runCopy);
-const SPAWN_FILE = 'spawn(process.execPath, [path.join(here, name)]';
-const unstartable = runCopy.replace(SPAWN_FILE, "spawn(path.join(here, 'no-such-node'), [path.join(here, name)]");
-check(': the unstartable runner copy has its file spawn pointed at a missing executable', unstartable !== runCopy);
+const SPAWN_FILE = 'spawn(process.execPath, testArgs(here, name, metadata)';
+const unstartable = runCopy.replace(
+  SPAWN_FILE,
+  "spawn(path.join(here, 'no-such-node'), testArgs(here, name, metadata)",
+);
+await test('the unstartable runner copy has its file spawn pointed at a missing executable', () =>
+  assert.ok(unstartable !== runCopy));
 writeFileSync(path.join(RUNNER, 'run-unstartable.mjs'), unstartable);
 writeFileSync(path.join(RUNNER, 'tmpdir-sweep.mjs'), sweepCopy);
 copyFileSync(path.join(here, 'hygiene.mjs'), path.join(RUNNER, 'hygiene.mjs'));
 copyFileSync(path.join(here, 'kernel-read-shapes.mjs'), path.join(RUNNER, 'kernel-read-shapes.mjs'));
-copyFileSync(path.join(here, 'ledger.mjs'), path.join(RUNNER, 'ledger.mjs'));
+for (const file of ['ledger.mjs', 'discovery.mjs', 'verdict.mjs'])
+  copyFileSync(path.join(here, file), path.join(RUNNER, file));
 writeFileSync(
   path.join(RUNNER, 'a-subject.test.mjs'),
   [
@@ -154,7 +139,7 @@ writeFileSync(
     "const text = readFileSync(new URL('../subject.txt', import.meta.url), 'utf8');",
     "if (text.includes('killed')) process.kill(process.pid, 'SIGKILL');",
     "else if (text.includes('hung')) setInterval(() => {}, 1000);",
-    "else console.log('✔ the subject is read');",
+    "else (await import('node:test')).test('the subject is read', () => {});",
   ].join('\n'),
 );
 // A red whose output quotes the cut-off lines as text — indented and mid-line, the way a report does.
@@ -227,76 +212,57 @@ const clean = () => {
 
 const beforeGood = readFileSync(SUBJECT);
 const good = probe('subject.txt', '--mutate', `s/${MARKER}/broken/`, ...RUN);
-check(
-  ': a check that sees its subject is red with the mutation and green without it',
-  good.code === 0 && /✔ probe: red with the mutation \(exit 1\), green without it/.test(good.out),
-  `exit ${good.code} · ${good.out}`,
-);
-check(
-  ': a red run that names a failing check does not warn that none was named',
-  !/no failing check was named/.test(good.out),
-  good.out,
-);
-check(
-  ": and the red run's own line is quoted, so the report says WHAT fired",
-  /✖ the marker is gone/.test(good.out),
-  good.out,
-);
-check(
-  ': the subject is put back — from the snapshot, which is the whole point of the script',
-  subject() === `${MARKER}\n`,
-  subject(),
-);
-check(
-  ': a successful probe restores the bytes of the UTF-8 text fixture and leaves a clean tree',
-  readFileSync(SUBJECT).equals(beforeGood) && status() === '',
-  status(),
-);
+await test('a check that sees its subject is red with the mutation and green without it', () =>
+  assert.ok(
+    good.code === 0 && /✔ probe: red with the mutation \(exit 1\), green without it/.test(good.out),
+    `exit ${good.code} · ${good.out}`,
+  ));
+await test('a red run that names a failing check does not warn that none was named', () =>
+  assert.ok(!/no failing check was named/.test(good.out), good.out));
+await test(": and the red run's own line is quoted, so the report says WHAT fired", () =>
+  assert.ok(/✖ the marker is gone/.test(good.out), good.out));
+await test('the subject is put back — from the snapshot, which is the whole point of the script', () =>
+  assert.ok(subject() === `${MARKER}\n`, subject()));
+await test('a successful probe restores the bytes of the UTF-8 text fixture and leaves a clean tree', () =>
+  assert.ok(readFileSync(SUBJECT).equals(beforeGood) && status() === '', status()));
 
 // --- the mutation that changed nothing ---------------------------------------
 
 const inert = probe('subject.txt', '--mutate', 's/no-such-text-anywhere/x/', ...RUN);
-check(
-  ': a mutation that changes nothing is a refusal, not a pass',
-  inert.code === 2 && /the mutation changed nothing/.test(inert.out),
-  `exit ${inert.code} · ${inert.out}`,
-);
-check(': and it leaves the subject alone', subject() === `${MARKER}\n`, subject());
+await test('a mutation that changes nothing is a refusal, not a pass', () =>
+  assert.ok(inert.code === 2 && /the mutation changed nothing/.test(inert.out), `exit ${inert.code} · ${inert.out}`));
+await test('and it leaves the subject alone', () => assert.ok(subject() === `${MARKER}\n`, subject()));
 
 // --- the check that does not see the file ------------------------------------
 
 const blind = probe('other.txt', '--mutate', 's/nothing/something/', ...RUN);
-check(
-  ': a check that stays green WITH the mutation in place is reported as not seeing the file',
-  blind.code === 1 && /passed WITH the mutation in place — it does not see other\.txt/.test(blind.out),
-  `exit ${blind.code} · ${blind.out}`,
-);
-check(
-  ': and that file is restored too — a failed probe still puts the tree back',
-  readFileSync(path.join(REPO, 'other.txt'), 'utf8') === 'nothing here is read by the check\n',
-);
+await test('a check that stays green WITH the mutation in place is reported as not seeing the file', () =>
+  assert.ok(
+    blind.code === 1 && /passed WITH the mutation in place — it does not see other\.txt/.test(blind.out),
+    `exit ${blind.code} · ${blind.out}`,
+  ));
+await test('and that file is restored too — a failed probe still puts the tree back', () =>
+  assert.ok(readFileSync(path.join(REPO, 'other.txt'), 'utf8') === 'nothing here is read by the check\n'));
 
 // --- the replacement half of --mutate ---------------------------------------
 
 const escaped = probe('subject.txt', '--mutate', `s/${MARKER}/bro\\nken/`, ...RUN);
-check(
-  ': a replacement containing the \\n escape is refused by name, and the message names --stdin-patch',
-  escaped.code === 2 && /the \\n escape/.test(escaped.out) && /--stdin-patch/.test(escaped.out),
-  `exit ${escaped.code} · ${escaped.out}`,
-);
-check(
-  ': the refusal leaves the subject untouched and runs no check',
-  subject() === `${MARKER}\n` && !/mutated →/.test(escaped.out),
-  escaped.out,
-);
+await test('a replacement containing the \\n escape is refused by name, and the message names --stdin-patch', () =>
+  assert.ok(
+    escaped.code === 2 && /the \\n escape/.test(escaped.out) && /--stdin-patch/.test(escaped.out),
+    `exit ${escaped.code} · ${escaped.out}`,
+  ));
+await test('the refusal leaves the subject untouched and runs no check', () =>
+  assert.ok(subject() === `${MARKER}\n` && !/mutated →/.test(escaped.out), escaped.out));
 
 const piped = probe('subject.txt', '--mutate', `s|${MARKER}|broken|`, ...RUN);
-check(
-  ': the separator is arbitrary — s|…|…| reddens the check the same way',
-  piped.code === 0 && /✔ probe: red with the mutation \(exit 1\), green without it/.test(piped.out),
-  `exit ${piped.code} · ${piped.out}`,
-);
-check(': and the subject is put back after a pipe-separated mutation', subject() === `${MARKER}\n`, subject());
+await test('the separator is arbitrary — s|…|…| reddens the check the same way', () =>
+  assert.ok(
+    piped.code === 0 && /✔ probe: red with the mutation \(exit 1\), green without it/.test(piped.out),
+    `exit ${piped.code} · ${piped.out}`,
+  ));
+await test('and the subject is put back after a pipe-separated mutation', () =>
+  assert.ok(subject() === `${MARKER}\n`, subject()));
 
 const realNl = probe(
   'subject.txt',
@@ -305,12 +271,13 @@ const realNl = probe(
   '--run',
   `${JSON.stringify(process.execPath)} lines.mjs`,
 );
-check(
-  ': a replacement that already holds a real newline is applied, and the line break is real',
-  realNl.code === 0 && /✖ a real newline landed/.test(realNl.out) && !/the \\n escape/.test(realNl.out),
-  `exit ${realNl.code} · ${realNl.out}`,
-);
-check(': the subject is put back after a real-newline mutation', subject() === `${MARKER}\n`, subject());
+await test('a replacement that already holds a real newline is applied, and the line break is real', () =>
+  assert.ok(
+    realNl.code === 0 && /✖ a real newline landed/.test(realNl.out) && !/the \\n escape/.test(realNl.out),
+    `exit ${realNl.code} · ${realNl.out}`,
+  ));
+await test('the subject is put back after a real-newline mutation', () =>
+  assert.ok(subject() === `${MARKER}\n`, subject()));
 
 // A whole-marker `$&` writes the marker back, so the pattern is a piece in the middle.
 const dollars = [
@@ -321,25 +288,27 @@ const dollars = [
 ];
 for (const [repl, label] of dollars) {
   const r = probe('subject.txt', '--mutate', `s/check-looks/${repl}/`, ...RUN);
-  check(
-    `: a replacement containing ${label} warns and the pass verdict stays`,
-    r.code === 0 &&
-      /String\.replace replacement/.test(r.out) &&
-      /✔ probe: red with the mutation \(exit 1\), green without it/.test(r.out),
-    `exit ${r.code} · ${r.out}`,
-  );
-  check(`: the subject is put back after a ${label} mutation`, subject() === `${MARKER}\n`, subject());
+  await test(`a replacement containing ${label} warns and the pass verdict stays`, () =>
+    assert.ok(
+      r.code === 0 &&
+        /String\.replace replacement/.test(r.out) &&
+        /✔ probe: red with the mutation \(exit 1\), green without it/.test(r.out),
+      `exit ${r.code} · ${r.out}`,
+    ));
+  await test(`the subject is put back after a ${label} mutation`, () =>
+    assert.ok(subject() === `${MARKER}\n`, subject()));
 }
 
 const literalDollar = probe('subject.txt', '--mutate', `s/${MARKER}/$$&/`, ...RUN);
-check(
-  ': $$& is a literal dollar, not a substitution, so it draws no warning',
-  literalDollar.code === 0 &&
-    !/--mutate: warning:/.test(literalDollar.out) &&
-    /✔ probe: red with the mutation \(exit 1\)/.test(literalDollar.out),
-  `exit ${literalDollar.code} · ${literalDollar.out}`,
-);
-check(': the subject is put back after a literal-dollar mutation', subject() === `${MARKER}\n`, subject());
+await test('$$& is a literal dollar, not a substitution, so it draws no warning', () =>
+  assert.ok(
+    literalDollar.code === 0 &&
+      !/--mutate: warning:/.test(literalDollar.out) &&
+      /✔ probe: red with the mutation \(exit 1\)/.test(literalDollar.out),
+    `exit ${literalDollar.code} · ${literalDollar.out}`,
+  ));
+await test('the subject is put back after a literal-dollar mutation', () =>
+  assert.ok(subject() === `${MARKER}\n`, subject()));
 
 // --- a red run that never named a check --------------------------------------
 
@@ -350,32 +319,30 @@ const quiet = probe(
   '--run',
   `${JSON.stringify(process.execPath)} quiet-fail.mjs`,
 );
-check(
-  ': a red run that names no failing check warns before the pass verdict',
-  quiet.code === 0 &&
-    /no failing check was named/.test(quiet.out) &&
-    /stops before the suite/.test(quiet.out) &&
-    /✔ probe: red with the mutation \(exit 1\), green without it/.test(quiet.out) &&
-    quiet.out.indexOf('no failing check was named') < quiet.out.indexOf('✔ probe: red with the mutation'),
-  `exit ${quiet.code} · ${quiet.out}`,
-);
-check(': the subject is put back after a run that named no check', subject() === `${MARKER}\n`, subject());
+await test('a red run that names no failing check warns before the pass verdict', () =>
+  assert.ok(
+    quiet.code === 0 &&
+      /no failing check was named/.test(quiet.out) &&
+      /stops before the suite/.test(quiet.out) &&
+      /✔ probe: red with the mutation \(exit 1\), green without it/.test(quiet.out) &&
+      quiet.out.indexOf('no failing check was named') < quiet.out.indexOf('✔ probe: red with the mutation'),
+    `exit ${quiet.code} · ${quiet.out}`,
+  ));
+await test('the subject is put back after a run that named no check', () =>
+  assert.ok(subject() === `${MARKER}\n`, subject()));
 
 // --- the default command runs the file, never its name as shell text ---------
 
 const shellName = probe(SHELL_NAME, '--mutate', "s/'green';/'red';/");
-check(
-  ": the default command runs a file whose name holds $(…), and reads that file's own verdicts",
-  shellName.code === 0 &&
-    /✖ the verdict turned/.test(shellName.out) &&
-    /✔ probe: red with the mutation \(exit 1\), green without it/.test(shellName.out),
-  `exit ${shellName.code} · ${shellName.out}`,
-);
-check(
-  ': and the $(…) in the name never ran — the file it would create is not there',
-  !existsSync(path.join(REPO, 'pwned')) && status() === '',
-  status(),
-);
+await test(": the default command runs a file whose name holds $(…), and reads that file's own verdicts", () =>
+  assert.ok(
+    shellName.code === 0 &&
+      /✖ the verdict turned/.test(shellName.out) &&
+      /✔ probe: red with the mutation \(exit 1\), green without it/.test(shellName.out),
+    `exit ${shellName.code} · ${shellName.out}`,
+  ));
+await test('and the $(…) in the name never ran — the file it would create is not there', () =>
+  assert.ok(!existsSync(path.join(REPO, 'pwned')) && status() === '', status()));
 clean();
 
 // --- a patch the restore cannot put back is refused before it is applied -----
@@ -391,12 +358,13 @@ const EDIT = [
 const patched = (...lines) => `${lines.join('\n')}\n`;
 
 const edit = fed(patched(...EDIT), 'subject.txt', '--stdin-patch', ...RUN);
-check(
-  ': a patch that only changes the content of the subject is applied and probed',
-  edit.code === 0 && /✔ probe: red with the mutation \(exit 1\), green without it/.test(edit.out),
-  `exit ${edit.code} · ${edit.out}`,
-);
-check(': and the subject is put back after it', subject() === `${MARKER}\n` && status() === '', status());
+await test('a patch that only changes the content of the subject is applied and probed', () =>
+  assert.ok(
+    edit.code === 0 && /✔ probe: red with the mutation \(exit 1\), green without it/.test(edit.out),
+    `exit ${edit.code} · ${edit.out}`,
+  ));
+await test('and the subject is put back after it', () =>
+  assert.ok(subject() === `${MARKER}\n` && status() === '', status()));
 clean();
 
 const escapes = [
@@ -473,19 +441,19 @@ const escapes = [
 ];
 for (const [what, named, lines] of escapes) {
   const r = fed(patched(...lines), 'subject.txt', '--stdin-patch', ...RUN);
-  check(
-    `: a patch that ${what} is refused before it is applied, and the refusal names what escapes`,
-    r.code === 2 &&
-      /may only change the content of subject\.txt/.test(r.out) &&
-      named.test(r.out) &&
-      !/mutated →/.test(r.out),
-    `exit ${r.code} · ${r.out}`,
-  );
-  check(
-    `: the tree is as committed after a patch that ${what}`,
-    status() === '' && subject() === `${MARKER}\n` && other() === 'nothing here is read by the check\n',
-    `${status()} · ${existsSync(SUBJECT) ? subject() : 'subject.txt is gone'} · ${other()}`,
-  );
+  await test(`a patch that ${what} is refused before it is applied, and the refusal names what escapes`, () =>
+    assert.ok(
+      r.code === 2 &&
+        /may only change the content of subject\.txt/.test(r.out) &&
+        named.test(r.out) &&
+        !/mutated →/.test(r.out),
+      `exit ${r.code} · ${r.out}`,
+    ));
+  await test(`the tree is as committed after a patch that ${what}`, () =>
+    assert.ok(
+      status() === '' && subject() === `${MARKER}\n` && other() === 'nothing here is read by the check\n',
+      `${status()} · ${existsSync(SUBJECT) ? subject() : 'subject.txt is gone'} · ${other()}`,
+    ));
   clean();
 }
 
@@ -493,19 +461,16 @@ for (const [what, named, lines] of escapes) {
 
 const RAW_RUN = runWith('raw-check.mjs');
 const rawMutate = probe('raw.txt', '--mutate', `s/${MARKER}/broken/`, ...RAW_RUN);
-check(
-  ': --mutate refuses a file that is not valid UTF-8 before writing it, and names --stdin-patch',
-  rawMutate.code === 2 &&
-    /is not valid UTF-8 — nothing was written/.test(rawMutate.out) &&
-    /--stdin-patch/.test(rawMutate.out) &&
-    !/mutated →/.test(rawMutate.out),
-  `exit ${rawMutate.code} · ${rawMutate.out}`,
-);
-check(
-  ': the refused file keeps its bytes and the tree stays clean',
-  readFileSync(RAW).equals(RAW_BYTES) && status() === '',
-  status(),
-);
+await test('--mutate refuses a file that is not valid UTF-8 before writing it, and names --stdin-patch', () =>
+  assert.ok(
+    rawMutate.code === 2 &&
+      /is not valid UTF-8 — nothing was written/.test(rawMutate.out) &&
+      /--stdin-patch/.test(rawMutate.out) &&
+      !/mutated →/.test(rawMutate.out),
+    `exit ${rawMutate.code} · ${rawMutate.out}`,
+  ));
+await test('the refused file keeps its bytes and the tree stays clean', () =>
+  assert.ok(readFileSync(RAW).equals(RAW_BYTES) && status() === '', status()));
 clean();
 
 const rawPatch = fed(
@@ -522,31 +487,25 @@ const rawPatch = fed(
   '--stdin-patch',
   ...RAW_RUN,
 );
-check(
-  ': --stdin-patch probes a file that is not valid UTF-8',
-  rawPatch.code === 0 && /✖ the raw marker is gone/.test(rawPatch.out),
-  `exit ${rawPatch.code} · ${rawPatch.out}`,
-);
-check(
-  ': and restores its original bytes exactly, the invalid sequence included',
-  readFileSync(RAW).equals(RAW_BYTES) && status() === '',
-  `${status()} · ${readFileSync(RAW).toString('hex')}`,
-);
+await test('--stdin-patch probes a file that is not valid UTF-8', () =>
+  assert.ok(
+    rawPatch.code === 0 && /✖ the raw marker is gone/.test(rawPatch.out),
+    `exit ${rawPatch.code} · ${rawPatch.out}`,
+  ));
+await test('and restores its original bytes exactly, the invalid sequence included', () =>
+  assert.ok(
+    readFileSync(RAW).equals(RAW_BYTES) && status() === '',
+    `${status()} · ${readFileSync(RAW).toString('hex')}`,
+  ));
 clean();
 
 // --- a failure with the mutation in place still restores the subject ---------
 
 const flood = probe('subject.txt', '--mutate', `s/${MARKER}/broken/`, ...runWith('flood.mjs'));
-check(
-  ': a run that fails to spawn with the mutation in place is refused, and the failure is named',
-  flood.code === 2 && /ENOBUFS/.test(flood.out),
-  `exit ${flood.code} · ${flood.out.slice(0, 2000)}`,
-);
-check(
-  ': and the subject is put back on the way out of that failure',
-  subject() === `${MARKER}\n` && status() === '',
-  `${status()} · ${subject()}`,
-);
+await test('a run that fails to spawn with the mutation in place is refused, and the failure is named', () =>
+  assert.ok(flood.code === 2 && /ENOBUFS/.test(flood.out), `exit ${flood.code} · ${flood.out.slice(0, 2000)}`));
+await test('and the subject is put back on the way out of that failure', () =>
+  assert.ok(subject() === `${MARKER}\n` && status() === '', `${status()} · ${subject()}`));
 clean();
 
 // --- a run cut off before its verdicts is not the red ------------------------
@@ -592,83 +551,77 @@ const cuts = [
 ];
 for (const [what, why, run] of cuts) {
   const r = run();
-  check(
-    `: a run ${what} is refused as cut off, not counted as the red`,
-    r.code === 2 && /the run with the mutation was cut off/.test(r.out) && why.test(r.out) && !/✔ probe/.test(r.out),
-    `exit ${r.code} · ${r.out}`,
-  );
-  check(
-    `: the tree is as committed after a run ${what}`,
-    status() === '' && subject() === `${MARKER}\n`,
-    `${status()} · ${subject()}`,
-  );
+  await test(`a run ${what} is refused as cut off, not counted as the red`, () =>
+    assert.ok(
+      r.code === 2 && /the run with the mutation was cut off/.test(r.out) && why.test(r.out) && !/✔ probe/.test(r.out),
+      `exit ${r.code} · ${r.out}`,
+    ));
+  await test(`the tree is as committed after a run ${what}`, () =>
+    assert.ok(status() === '' && subject() === `${MARKER}\n`, `${status()} · ${subject()}`));
   clean();
 }
 
 const quoted = probe(...BREAK, ...runWith('quotes.mjs'));
-check(
-  ': a red whose output only quotes the cut-off lines, indented or mid-line, is counted as the red',
-  quoted.code === 0 && /✔ probe: red with the mutation \(exit 1\), green without it/.test(quoted.out),
-  `exit ${quoted.code} · ${quoted.out}`,
-);
-check(
-  ': the subject is put back after a red that quotes the cut-off lines',
-  subject() === `${MARKER}\n` && status() === '',
-  `${status()} · ${subject()}`,
-);
+await test('a red whose output only quotes the cut-off lines, indented or mid-line, is counted as the red', () =>
+  assert.ok(
+    quoted.code === 0 && /✔ probe: red with the mutation \(exit 1\), green without it/.test(quoted.out),
+    `exit ${quoted.code} · ${quoted.out}`,
+  ));
+await test('the subject is put back after a red that quotes the cut-off lines', () =>
+  assert.ok(subject() === `${MARKER}\n` && status() === '', `${status()} · ${subject()}`));
 
 // An exit right after a write to a pipe can cut the last line, so the probe sets its exit code and returns.
-check(': the probe never calls process.exit', !/process\.exit\(/.test(readFileSync(SCRIPT, 'utf8')));
+await test('the probe never calls process.exit', () =>
+  assert.ok(!/process\.exit\(/.test(readFileSync(SCRIPT, 'utf8'))));
 
 // --- commit first ------------------------------------------------------------
 
 writeFileSync(path.join(REPO, 'uncommitted.txt'), 'an edit nobody committed\n');
 const dirty = probe('subject.txt', '--mutate', `s/${MARKER}/broken/`, ...RUN);
-check(
-  ': a dirty tree is refused before anything is touched, and what is dirty is named',
-  dirty.code === 2 && /the tree is not clean/.test(dirty.out) && /uncommitted\.txt/.test(dirty.out),
-  `exit ${dirty.code} · ${dirty.out}`,
-);
-check(
-  ': the dirty-tree message explains the clean committed baseline and snapshot restoration, not Git restoration',
-  /commit before probing to establish a clean baseline/.test(dirty.out) &&
-    /restoration uses the pre-mutation snapshot, not Git/i.test(dirty.out) &&
-    !/restore takes your edit/i.test(dirty.out),
-  dirty.out,
-);
-check(
-  ': the refusal ran no check at all — the subject was never mutated',
-  subject() === `${MARKER}\n` && !/mutated →/.test(dirty.out),
-  dirty.out,
-);
+await test('a dirty tree is refused before anything is touched, and what is dirty is named', () =>
+  assert.ok(
+    dirty.code === 2 && /the tree is not clean/.test(dirty.out) && /uncommitted\.txt/.test(dirty.out),
+    `exit ${dirty.code} · ${dirty.out}`,
+  ));
+await test('the dirty-tree message explains the clean committed baseline and snapshot restoration, not Git restoration', () =>
+  assert.ok(
+    /commit before probing to establish a clean baseline/.test(dirty.out) &&
+      /restoration uses the pre-mutation snapshot, not Git/i.test(dirty.out) &&
+      !/restore takes your edit/i.test(dirty.out),
+    dirty.out,
+  ));
+await test('the refusal ran no check at all — the subject was never mutated', () =>
+  assert.ok(subject() === `${MARKER}\n` && !/mutated →/.test(dirty.out), dirty.out));
 
 const protocol = readFileSync(path.join(here, '..', 'docs', 'reference', '04-protocol.md'), 'utf8');
 const exitContract =
   protocol.split('**The probe wrapper and the mutated command have separate exit codes.**')[1]?.split('\n**')[0] ?? '';
-check(
-  ': the protocol separates wrapper pass, failure and refusal from the mutated command exit',
-  /^- `0`: .*fails with the mutation and passes after restoration/m.test(exitContract) &&
-    /^- `1`: .*passes with the mutation or fails after restoration/m.test(exitContract) &&
-    /unhandled error in the wrapper itself also exits `1`.*I\/O error/.test(exitContract) &&
-    /^- `2`: .*tree is dirty.*mutated run is cut off/m.test(exitContract) &&
-    /`mutatedRunExit`, the exit code of the command run with the mutation in place, not the wrapper/.test(exitContract),
-  exitContract || 'The protocol has no separate wrapper exit-code contract.',
-);
-check(
-  ': the protocol restores exact bytes and refuses --mutate on a file that is not valid UTF-8',
-  /pre-mutation byte snapshot/.test(exitContract) &&
-    /every byte comes back exactly, invalid UTF-8 sequences included/.test(exitContract) &&
-    /`2`: .*`--mutate` names a file that is not valid UTF-8/.test(exitContract),
-  exitContract,
-);
+await test('the protocol separates wrapper pass, failure and refusal from the mutated command exit', () =>
+  assert.ok(
+    /^- `0`: .*fails with the mutation and passes after restoration/m.test(exitContract) &&
+      /^- `1`: .*passes with the mutation or fails after restoration/m.test(exitContract) &&
+      /unhandled error in the wrapper itself also exits `1`.*I\/O error/.test(exitContract) &&
+      /^- `2`: .*tree is dirty.*mutated run is cut off/m.test(exitContract) &&
+      /`mutatedRunExit`, the exit code of the command run with the mutation in place, not the wrapper/.test(
+        exitContract,
+      ),
+    exitContract || 'The protocol has no separate wrapper exit-code contract.',
+  ));
+await test('the protocol restores exact bytes and refuses --mutate on a file that is not valid UTF-8', () =>
+  assert.ok(
+    /pre-mutation byte snapshot/.test(exitContract) &&
+      /every byte comes back exactly, invalid UTF-8 sequences included/.test(exitContract) &&
+      /`2`: .*`--mutate` names a file that is not valid UTF-8/.test(exitContract),
+    exitContract,
+  ));
 
 const guide = readFileSync(path.join(here, '..', 'docs', 'guides', 'contributing.md'), 'utf8');
 const gateStep = guide.split('\n').find((line) => line.startsWith('4. **Gates on an unchanged tree.**')) ?? '';
-check(
-  ': the contributing gate step requires a clean committed baseline and explains byte snapshot restoration',
-  gateStep.includes('refuses a dirty tree so the probe has a clean, committed baseline') &&
-    gateStep.includes("snapshots the file's bytes") &&
-    guide.includes('a file that is not valid UTF-8 is refused before anything is written') &&
-    gateStep.includes('restores from the snapshot rather than Git'),
-  gateStep,
-);
+await test('the contributing gate step requires a clean committed baseline and explains byte snapshot restoration', () =>
+  assert.ok(
+    gateStep.includes('refuses a dirty tree so the probe has a clean, committed baseline') &&
+      gateStep.includes("snapshots the file's bytes") &&
+      guide.includes('a file that is not valid UTF-8 is refused before anything is written') &&
+      gateStep.includes('restores from the snapshot rather than Git'),
+    gateStep,
+  ));

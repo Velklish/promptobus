@@ -2,13 +2,15 @@ import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { closeSync, openSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { check } from './check.mjs';
+import './home.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import { copyNodeExecutable, makeSandbox, stubCommand } from './sandbox.mjs';
 
 // A running native image holds the executable inode deterministically on Linux.
 // A shell launcher holds it only during exec, so racing shell starts would not be a proof.
 if (process.platform === 'win32') {
-  console.log('POSIX launcher replacement is not exercised on Windows');
+  test('POSIX launcher replacement', { skip: 'POSIX only' }, () => {});
 } else {
   const root = makeSandbox('promptobus-stub-replacement-');
   const launcher = path.join(root, 'claude');
@@ -32,7 +34,8 @@ process.send({ kind: 'ready', pid: process.pid });
   const exited = once(child, 'exit');
   try {
     const [ready] = await once(child, 'message', { signal: AbortSignal.timeout(5000) });
-    check('replacement fixture executes its owned Node copy', ready.kind === 'ready' && ready.pid === child.pid);
+    await test('replacement fixture executes its owned Node copy', () =>
+      assert.ok(ready.kind === 'ready' && ready.pid === child.pid));
     if (process.platform === 'linux') {
       let refusal = null;
       try {
@@ -40,7 +43,8 @@ process.send({ kind: 'ready', pid: process.pid });
       } catch (error) {
         refusal = error.code;
       }
-      check('Linux refuses writing the retained executable inode with ETXTBSY', refusal === 'ETXTBSY', String(refusal));
+      await test('Linux refuses writing the retained executable inode with ETXTBSY', () =>
+        assert.ok(refusal === 'ETXTBSY', String(refusal)));
     }
 
     let publicationError = null;
@@ -53,30 +57,25 @@ process.send({ kind: 'ready', pid: process.pid });
     } catch (error) {
       publicationError = { code: error.code, message: error.message };
     }
-    check(
-      'stubCommand replaces an executing launcher without a write refusal',
-      publicationError === null,
-      JSON.stringify(publicationError),
-    );
+    await test('stubCommand replaces an executing launcher without a write refusal', () =>
+      assert.ok(publicationError === null, JSON.stringify(publicationError)));
     if (publicationError === null) {
       const replacement = statSync(launcher);
-      check(
-        'stubCommand publishes a different executable inode',
-        original.dev !== replacement.dev || original.ino !== replacement.ino,
-      );
-      check('replacement launcher retains executable mode', (replacement.mode & 0o777) === 0o755);
+      await test('stubCommand publishes a different executable inode', () =>
+        assert.ok(original.dev !== replacement.dev || original.ino !== replacement.ino));
+      await test('replacement launcher retains executable mode', () => assert.ok((replacement.mode & 0o777) === 0o755));
       const called = spawnSync(launcher, ['argument with spaces', '--fixture'], { encoding: 'utf8', timeout: 5000 });
-      check(
-        'replacement launcher executes the new body and preserves argv',
-        called.status === 0 &&
-          called.stdout === JSON.stringify({ answer: 'replacement', args: ['argument with spaces', '--fixture'] }),
-        JSON.stringify({
-          status: called.status,
-          stdout: called.stdout,
-          stderr: called.stderr,
-          error: called.error?.message,
-        }),
-      );
+      await test('replacement launcher executes the new body and preserves argv', () =>
+        assert.ok(
+          called.status === 0 &&
+            called.stdout === JSON.stringify({ answer: 'replacement', args: ['argument with spaces', '--fixture'] }),
+          JSON.stringify({
+            status: called.status,
+            stdout: called.stdout,
+            stderr: called.stderr,
+            error: called.error?.message,
+          }),
+        ));
     }
 
     let pong = null;
@@ -89,14 +88,13 @@ process.send({ kind: 'ready', pid: process.pid });
         /* A lost old image must be a named verdict, not an abort. */
       }
     }
-    check(
-      'the old executable child still responds after launcher replacement',
-      pong?.kind === 'pong' && pong.pid === child.pid,
-    );
+    await test('the old executable child still responds after launcher replacement', () =>
+      assert.ok(pong?.kind === 'pong' && pong.pid === child.pid));
   } finally {
     if (child.connected) child.send('release');
     const [code, signal] = await exited;
-    check('the exact owned child exits gracefully', code === 0 && signal === null, JSON.stringify({ code, signal }));
+    await test('the exact owned child exits gracefully', () =>
+      assert.ok(code === 0 && signal === null, JSON.stringify({ code, signal })));
     console.log(JSON.stringify({ ownedPid: child.pid, exitCode: code, signal }));
   }
 }

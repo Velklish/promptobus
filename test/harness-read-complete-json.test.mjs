@@ -1,7 +1,8 @@
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { check } from './check.mjs';
+import { testFiles } from './discovery.mjs';
 import { makeSandbox } from './sandbox.mjs';
 import { readCompleteJson, waitFor } from './harness.mjs';
 
@@ -46,7 +47,7 @@ check(
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const bare = [];
-for (const name of readdirSync(here).filter((n) => n.endsWith('.test.mjs'))) {
+for (const name of testFiles(here)) {
   readFileSync(path.join(here, name), 'utf8')
     .split('\n')
     .forEach((line, index) => {

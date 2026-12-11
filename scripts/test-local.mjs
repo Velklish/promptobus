@@ -1,4 +1,4 @@
-import { readdirSync } from 'node:fs';
+import { testFiles } from '../test/discovery.mjs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,7 +20,7 @@ try {
   )
     throw new Error(usage);
   const input = changedPaths(root, base);
-  const allFiles = readdirSync(path.join(root, 'test')).filter((name) => name.endsWith('.test.mjs'));
+  const allFiles = testFiles(path.join(root, 'test'));
   const plan = selectTests(input.paths, allFiles, args.includes('--lifecycle'));
   console.log(
     JSON.stringify(

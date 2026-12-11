@@ -1,8 +1,18 @@
 import { execFileSync } from 'node:child_process';
+import path from 'node:path';
+import { selectFiles } from './discovery.mjs';
 
 const STORE = ['store.test.mjs', 'v1-engine.test.mjs', 'v1-validate.test.mjs'];
 const REVIEWER_FILES = ['reviewer-files.test.mjs', 'reviewer-files-race.test.mjs'];
 const LIFECYCLE = [
+  'cursor-shared-root.test.mjs',
+  'driver-service.test.mjs',
+  'lead-contract.test.mjs',
+  'lifecycle-dispatch.test.mjs',
+  'managed-root-claude.test.mjs',
+  'native-role-matrix.test.mjs',
+  'opencode-root-stop.test.mjs',
+  'unrated-selection.test.mjs',
   'codex-declined-stop.test.mjs',
   'codex-self-stop-finalizer.test.mjs',
   'codex-stop-accounting.test.mjs',
@@ -32,8 +42,17 @@ const LIFECYCLE = [
   'shared-service-stop-retirement.test.mjs',
   'documentation-contract.test.mjs',
 ];
+const LIFECYCLE_CONSUMERS = [
+  'managed-launch-cleanup.test.mjs',
+  'managed-role-launch.test.mjs',
+  'native-participant-context.test.mjs',
+  'native-resume.test.mjs',
+  'registry.test.mjs',
+  'shared-warden-lifecycle.test.mjs',
+];
 const GROUPS = ['integration', 'lifecycle', 'model-routing', 'reviewer-files', 'store'];
 const PRODUCTION = {
+  'test/codex-stop-receipt.mjs': ['integration', 'lifecycle'],
   'lib/stop.ts': ['lifecycle'],
   'lib/stop.js': ['lifecycle'],
   'lib/codex-retire.ts': ['lifecycle'],
@@ -48,7 +67,8 @@ const PRODUCTION = {
   'lib/model-routing/render.ts': ['integration', 'model-routing'],
 };
 
-function groupOf(name) {
+function groupOf(file) {
+  const name = path.posix.basename(file);
   if (LIFECYCLE.includes(name)) return 'lifecycle';
   if (STORE.includes(name)) return 'store';
   if (REVIEWER_FILES.includes(name)) return 'reviewer-files';
@@ -63,7 +83,7 @@ export function selectTests(paths, allFiles, lifecycle = false) {
     if (Object.hasOwn(PRODUCTION, rel)) {
       PRODUCTION[rel].forEach((group) => selected.add(group));
       if (PRODUCTION[rel].includes('integration')) selected.add('lifecycle');
-    } else if (/^test\/[^/]+\.test\.mjs$/.test(rel) && allFiles.includes(rel.slice(5))) {
+    } else if (rel.startsWith('test/') && allFiles.includes(rel.slice(5))) {
       selected.add(groupOf(rel.slice(5)));
       if (groupOf(rel.slice(5)) === 'integration') selected.add('lifecycle');
     } else if ([...STORE, ...REVIEWER_FILES].some((name) => rel === `test/${name}`)) {
@@ -74,7 +94,13 @@ export function selectTests(paths, allFiles, lifecycle = false) {
   }
   const full = reasons.length > 0;
   const selectedGroups = full ? [...GROUPS] : GROUPS.filter((group) => selected.has(group));
-  const files = [...allFiles].sort().filter((name) => selectedGroups.includes(groupOf(name)));
+  const files = [...allFiles]
+    .sort()
+    .filter(
+      (name) =>
+        selectedGroups.includes(groupOf(name)) ||
+        (selected.has('lifecycle') && LIFECYCLE_CONSUMERS.includes(path.posix.basename(name))),
+    );
   return {
     full,
     reasons: lifecycle
@@ -84,7 +110,7 @@ export function selectTests(paths, allFiles, lifecycle = false) {
         : paths.map((rel) => `mapped input: ${rel}`),
     selectedGroups,
     omittedGroups: GROUPS.filter((group) => !selectedGroups.includes(group)),
-    files,
+    files: selectFiles(allFiles, files),
     omittedFiles: [...allFiles].sort().filter((name) => !files.includes(name)),
   };
 }

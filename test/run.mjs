@@ -47,7 +47,6 @@ import {
   mkdtempSync,
   openSync,
   readFileSync,
-  readdirSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -56,6 +55,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { testFiles, selectFiles, testArgs } from './discovery.mjs';
 import { applyHygiene } from './hygiene.mjs';
 import { recognizeKernelRead } from './kernel-read-shapes.mjs';
 import { appendLedger, dispatchOrder, fileMedians, ledgerPath, readLedger, slowFiles } from './ledger.mjs';
@@ -92,21 +92,16 @@ if (args[0] === '--contained-service') {
   if (job.error) console.error(`✖ contained service job could not start: ${job.error.message}`);
   process.exit(job.status ?? (job.signal ? 128 + (os.constants.signals[job.signal] ?? 0) : 1));
 }
-const allFiles = readdirSync(here)
-  .filter((n) => n.endsWith('.test.mjs'))
-  .sort();
-const requested = args.slice(1);
-if (
-  args.length &&
-  (args[0] !== '--files' ||
-    !requested.length ||
-    new Set(requested).size !== requested.length ||
-    requested.some((name) => !allFiles.includes(name)))
-) {
-  console.error('✖ invalid test file selection; use --files with distinct existing *.test.mjs basenames');
-  process.exit(1);
+const allFiles = testFiles(here);
+let files = allFiles;
+if (args.length) {
+  try {
+    files = selectFiles(allFiles, args[0] === '--files' ? args.slice(1) : []);
+  } catch (error) {
+    console.error(`✖ ${error.message}`);
+    process.exit(1);
+  }
 }
-const files = args.length ? requested.sort() : allFiles;
 const POOL_ENV = 'PROMPTOBUS_TEST_POOL';
 const poolRaw = process.env[POOL_ENV];
 if (poolRaw !== undefined && poolRaw !== '' && !/^[1-9]\d?$/.test(poolRaw)) {
@@ -502,16 +497,6 @@ const skipped = [];
 const fullySkipped = [];
 const idled = [];
 const timings = [];
-function skipLines(out) {
-  return out.split(/\r?\n/).filter((line) => line.startsWith('↷ SKIP '));
-}
-
-function verdictSummary(out) {
-  const matches = [...out.matchAll(/^(\d+)\/(\d+) passed(?:, (\d+) skipped)?$/gm)];
-  const last = matches.at(-1);
-  return last ? { passed: Number(last[1]), total: Number(last[2]), skipped: Number(last[3] ?? 0) } : null;
-}
-
 const FAILURE_TAIL_LINES = 20;
 
 function failureTail(out) {
@@ -530,9 +515,10 @@ function runFile(name) {
   return new Promise((resolve) => {
     const started = Date.now();
     const loadAtStart = loadLine();
-    const log = path.join(OUT_DIR, `${name}.log`);
+    const log = path.join(OUT_DIR, `${path.posix.basename(name)}.log`);
+    const metadata = log + '.json';
     const fd = openSync(log, 'w');
-    const child = spawn(process.execPath, [path.join(here, name)], {
+    const child = spawn(process.execPath, testArgs(here, name, metadata), {
       stdio: ['ignore', fd, fd],
       env: testEnv(RUN_TMP),
       // Own process group, so a take-down reaches the file's children too —
@@ -573,7 +559,13 @@ function runFile(name) {
       else if (error) why = `did not start: ${error.message}`;
       else if (signal) why = `signal ${signal}`;
       else if (status !== 0) why = `code ${status}`;
-      resolve({ name, ms: Date.now() - started, out, why, loadAtStart, loadAtEnd: loadLine() });
+      let verdict;
+      try {
+        verdict = JSON.parse(readFileSync(metadata, 'utf8'));
+      } catch {
+        why ??= 'notRun: missing verdict metadata';
+      }
+      resolve({ name, verdict, ms: Date.now() - started, out, why, loadAtStart, loadAtEnd: loadLine() });
     };
     child.on('error', (e) => {
       error = e;
@@ -586,24 +578,17 @@ function runFile(name) {
 // File output in one piece: title with duration, buffer, failure
 // diagnosis. File time is always printed — the run breakdown is built
 // from it, and the serial group is decided from it.
-function report({ name, ms, out, why, loadAtStart, loadAtEnd }) {
+function report({ name, verdict, ms, out, why, loadAtStart, loadAtEnd }) {
   timings.push({ name, ms, why });
   console.log(`\n▸ ${name} — ${(ms / 1000).toFixed(1)} s`);
   if (out) process.stdout.write(out.endsWith('\n') ? out : `${out}\n`);
-  const fileSkips = skipLines(out);
+  const fileSkips = (verdict?.skips ?? []).map(([title, reason]) =>
+    `↷ SKIP ${title} — ${reason || 'no reason given'}`.replace(/\s+/g, ' '),
+  );
   if (fileSkips.length) skipped.push({ name, lines: fileSkips });
   const idle = /^⏸ idle (\d+(?:\.\d+)?) s after the last verdict$/m.exec(out);
   if (idle) idled.push({ name, seconds: idle[1] });
-  const verdict = verdictSummary(out);
-  if (
-    !why &&
-    fileSkips.length &&
-    verdict?.passed === 0 &&
-    verdict.total === verdict.skipped &&
-    verdict.skipped === fileSkips.length
-  ) {
-    fullySkipped.push(name);
-  }
+  if (!why && !verdict.passed) fullySkipped.push(name);
   if (why) {
     console.error(`✖ ${name} — failed (${why})`);
     failed.push({ name, why, tail: failureTail(out), loadAtStart, loadAtEnd });
@@ -635,9 +620,9 @@ else {
     console.log(`▸ time ledger not read (${e.message}) — the pool takes files in name order`);
   }
 }
-const serial = files.filter((n) => SERIAL.includes(n));
+const serial = files.filter((n) => SERIAL.includes(path.posix.basename(n)));
 const pooled = dispatchOrder(
-  files.filter((n) => !SERIAL.includes(n)),
+  files.filter((n) => !SERIAL.includes(path.posix.basename(n))),
   medians,
 );
 console.log(
@@ -734,6 +719,8 @@ if (heldOver.length) {
 if (interrupted) {
   const on = interruptedOn.length ? `on ${interruptedOn.join(', ')}` : 'between files';
   console.error(`\n✖ run interrupted (${interrupted}) ${on}` + ' — remaining files were not started');
+  const pending = files.filter((name) => !timings.some((t) => t.name === name));
+  if (pending.length) console.error(`notRun: ${pending.join(', ')}`);
   process.exitCode = 130;
 } else {
   // Gate: a bus command must not start a process that outlives the
@@ -812,7 +799,7 @@ if (interrupted) {
     // file count below says so; an empty gate must not add a second diagnosis.
   }
 
-  const passed = files.length - failed.length;
+  const passed = files.length - failed.length - fullySkipped.length;
   const runMs = Date.now() - runStarted;
   const slow = slowFiles(
     timings.filter((t) => !t.why),
@@ -829,7 +816,7 @@ if (interrupted) {
           run,
           at,
           file: name,
-          outcome: why ? 'fail' : 'pass',
+          outcome: why ? 'fail' : fullySkipped.includes(name) ? 'skip' : 'pass',
           ms,
         })),
         {
@@ -839,6 +826,7 @@ if (interrupted) {
           ms: runMs,
           files: files.length,
           failed: failed.length,
+          skipped: fullySkipped.length,
           pool: POOL,
           partial: args.length > 0,
         },
@@ -915,7 +903,8 @@ if (interrupted) {
         ' and its contents are the REACHABLE_BINARIES list in hygiene.mjs',
     );
   }
-  if (failed.length || raised.length || escaped.length || heldOver.length) {
+  if (!passed && !failed.length) console.error('✖ notRun: all checks skipped');
+  if (!passed || failed.length || raised.length || escaped.length || heldOver.length) {
     process.exitCode = 1;
     if (fullySkipped.length) console.log(`\n↷ ${fullySkippedSummary}`);
   } else

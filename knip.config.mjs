@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { testFiles } from './test/discovery.mjs';
 import manifest from './package.json' with { type: 'json' };
 
 const publicEntries = Object.values(manifest.exports)
@@ -26,7 +27,8 @@ export default {
       entry: [
         ...publicEntries.filter((target) => !target.startsWith('./dist/')),
         'knip.config.mjs',
-        'test/*.test.mjs',
+        'test/verdict.mjs',
+        ...testFiles(import.meta.dirname + '/test').map((file) => 'test/' + file),
         'test/contained-service-child.mjs',
         'scripts/{live-canary,live-codex,live-cursor,live-e2e,live-mixed,integration-preflight,generate-codex-schema-contract}.mjs',
         'test/fixtures/bb-reviewer/app-server.mjs',

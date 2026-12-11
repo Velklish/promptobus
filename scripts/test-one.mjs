@@ -1,12 +1,11 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, globSync, statSync } from 'node:fs';
+import { existsSync, globSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { selectFiles, testArgs, testFiles } from '../test/discovery.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const [name, ...extra] = process.argv.slice(2);
-const files = globSync('test/*.test.mjs', { cwd: root });
-const file = name && path.join('test', name);
 const sourceExtensions = {
   '.js': '.ts',
   '.mjs': '.mts',
@@ -17,14 +16,13 @@ const sourceExtensions = {
 };
 
 function run() {
-  if (
-    !file ||
-    name !== path.basename(name) ||
-    extra.length ||
-    !files.includes(file) ||
-    !statSync(path.join(root, file)).isFile()
-  ) {
-    console.error('usage: npm run test:one -- <existing *.test.mjs basename>');
+  const dir = path.join(root, 'test');
+  let file;
+  try {
+    [file] = selectFiles(testFiles(dir), name && !extra.length ? [name] : []);
+  } catch (error) {
+    console.error(error.message);
+    console.error('usage: npm run test:one -- <existing *.test.mjs relative to test/>');
     return 1;
   }
 
@@ -54,7 +52,10 @@ function run() {
     return 1;
   }
 
-  const test = spawn(process.execPath, ['--import', './test/home.mjs', file], { cwd: root, stdio: 'inherit' });
+  const test = spawn(process.execPath, ['--import', './test/home.mjs', ...testArgs(dir, file)], {
+    cwd: root,
+    stdio: 'inherit',
+  });
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, () => test.kill(signal));
   test.on('error', (error) => console.error(error.message));
   test.on('close', (code, signal) => {
