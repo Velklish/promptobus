@@ -66,6 +66,13 @@ function fixture(t) {
   };
 }
 
+function reviewedTask(t) {
+  const f = fixture(t);
+  f.send('worker:sample');
+  f.send('reviewer:sample');
+  return f;
+}
+
 test('native gates and digest follow committed results through rollback and equal timestamps', (t) => {
   const f = fixture(t);
   f.send('worker:sample');
@@ -84,9 +91,7 @@ test('native gates and digest follow committed results through rollback and equa
 });
 
 test('native gates read the current participant boundary instead of a stale task snapshot', (t) => {
-  const f = fixture(t);
-  f.send('worker:sample');
-  f.send('reviewer:sample');
+  const f = reviewedTask(t);
   const stale = f.engine.readTask(f.task);
   f.at = '2026-10-19T12:00:00.000Z';
   f.engine.assignParticipant(f.task, f.participant('reviewer:sample'));
@@ -97,9 +102,7 @@ test('native gates read the current participant boundary instead of a stale task
 });
 
 test('the shared native gate joins synthetic BB subjects to canonical participants by id', (t) => {
-  const f = fixture(t);
-  f.send('worker:sample');
-  f.send('reviewer:sample');
+  const f = reviewedTask(t);
   const facts = f.engine.facts(f.task);
   const subjects = structuredClone(facts.task);
   for (const participant of facts.task.participants) delete participant.metadata.address;
@@ -125,9 +128,7 @@ test('the shared native gate joins synthetic BB subjects to canonical participan
 });
 
 test('null and retained legacy assignment boundaries fail closed without timestamp or telemetry fallback', (t) => {
-  const f = fixture(t);
-  f.send('worker:sample');
-  f.send('reviewer:sample');
+  const f = reviewedTask(t);
   store.stampReviewAssignment(f.home, f.task, 'reviewer:sample', null);
   f.send('reviewer:sample');
   assert.throws(() => f.gate(), /pending publication/);
@@ -166,9 +167,7 @@ test('a delayed re-review stamp cannot clear a newer pending assignment', (t) =>
 });
 
 test('an explicit canonical assignment supersedes a retained earlier participant boundary', (t) => {
-  const f = fixture(t);
-  f.send('worker:sample');
-  f.send('reviewer:sample');
+  const f = reviewedTask(t);
   const earlier = store.participantOf(f.engine.readTask(f.task), 'reviewer:sample');
   f.send(store.ORCHESTRATOR, 'task', 'newer assignment', 'reviewer:sample');
   f.engine.putParticipant(f.task, earlier);
@@ -177,9 +176,7 @@ test('an explicit canonical assignment supersedes a retained earlier participant
 
 for (const lease of [true, false]) {
   test(`native current-result queries refuse a newer assignment intent ${lease ? 'with a live lease' : 'before its lease exists'}`, (t) => {
-    const f = fixture(t);
-    f.send('worker:sample');
-    f.send('reviewer:sample');
+    const f = reviewedTask(t);
     const assignment = f.send(store.ORCHESTRATOR, 'task', 'new assignment', 'reviewer:sample');
     const canonical = path.join(store.messagesDir(f.home, f.task), `${assignment.id}.json`);
     const intentDir = path.join(store.taskDir(f.home, f.task), 'intents');
@@ -198,9 +195,7 @@ for (const lease of [true, false]) {
 }
 
 test('native current-result queries refuse broken canonical facts instead of skipping newer records', (t) => {
-  const f = fixture(t);
-  f.send('worker:sample');
-  f.send('reviewer:sample');
+  const f = reviewedTask(t);
   const newer = f.send(store.ORCHESTRATOR, 'task', 'new assignment', 'reviewer:sample');
   writeFileSync(path.join(store.messagesDir(f.home, f.task), `${newer.id}.json`), '{');
   assert.throws(() => f.gate());

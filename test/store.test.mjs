@@ -21,15 +21,13 @@
 // what it applies; the sentinel in tmpdir-sweep.test.mjs keeps the order.
 import './home.mjs';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { treeSnapshot } from './store-snapshot.mjs';
 import {
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
-  readlinkSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -87,49 +85,23 @@ function thrown(fn) {
 
 // --- bus dictionary: addresses and task identity ------------------------------
 
-test('address: orchestrator and all three participant roles are valid', () => {
-  assert.ok(
-    ['orchestrator', 'worker:orders-api', 'reviewer:orders-api', 'approver:orders-api'].every((address) =>
-      store.isAddress(address),
-    ),
-  );
-});
-
-test('address: a stranger is rejected', () => {
-  assert.ok(!store.isAddress('worker:') && !store.isAddress('boss') && !store.isAddress('worker:Bad Slug'));
-});
-
-test('address → directory: the colon does not go into the file name', () => {
-  assert.equal(store.addrDir('worker:orders-api'), 'worker-orders-api');
-  assert.equal(store.addrDir('orchestrator'), 'orchestrator');
-});
-
-// The role is counted ONCE, when the participant is written: store v1 holds it
-// as a field and does not derive it from the id.
-test('address → role: counted from the address and laid as a record field', () => {
-  assert.equal(store.roleOf('worker:orders-api'), 'worker');
-  assert.equal(store.roleOf('reviewer:orders-api'), 'reviewer');
-  assert.equal(store.roleOf('orchestrator'), 'orchestrator');
-  assert.equal(store.roleOf('approver:orders-api'), 'approver');
+for (const [address, role, stem] of [
+  ['orchestrator', 'orchestrator', null],
+  ['worker:orders-api', 'worker', 'orders-api'],
+  ['reviewer:orders-api', 'reviewer', 'reviewer-orders-api'],
+  ['approver:orders-api', 'approver', 'approver-orders-api'],
+]) {
+  test(`${address} maps to a role, mailbox and participant file`, () => {
+    assert.ok(store.isAddress(address));
+    assert.equal(store.roleOf(address), role);
+    assert.equal(store.addrDir(address), address.replace(':', '-'));
+    if (stem) assert.equal(store.participantFileStem(address), stem);
+    else assert.throws(() => store.participantFileStem(address), /orchestrator/);
+  });
+}
+test('address grammar rejects strangers and builds the approver address', () => {
+  for (const address of ['worker:', 'boss', 'worker:Bad Slug']) assert.ok(!store.isAddress(address), address);
   assert.equal(store.approverAddress('orders-api'), 'approver:orders-api');
-});
-
-// Participant file name in `workers/`: spawn lays files by it, and cleanup
-// sweeps them by it.
-test('address → participant file name: reviewer and approver differ from a worker', () => {
-  assert.equal(store.participantFileStem('worker:orders-api'), 'orders-api');
-  assert.equal(store.participantFileStem('reviewer:orders-api'), 'reviewer-orders-api');
-  assert.equal(store.participantFileStem('approver:orders-api'), 'approver-orders-api');
-});
-
-// An address with no slug yields no file name at all, and that used to be
-// silent: the glue returned `undefined`, and the config path was assembled
-// from it as `undefined.mcp.json` — a file nobody looked for and nobody
-// cleaned up. The refusal must name the address: the route here is
-// unreachable, and by the words "no slug" alone the caller cannot be found.
-test('address with no slug: the participant file name is not assembled, the refusal names the address', () => {
-  const stem = thrown(() => store.participantFileStem('orchestrator'));
-  assert.ok(stem.threw && /orchestrator/.test(stem.msg), `${stem.threw} · ${stem.msg}`);
 });
 
 // Task identity and the message id live in one journal. A message is stamped
@@ -271,7 +243,7 @@ test('task journal lock', async (t) => {
   // command"), and its class is shared with the rest of the dictionary: with a
   // stack it would be read as a CLI break.
   await t.test('a busy task journal is a refusal to a person, not a CLI break', () => {
-    assert.equal(thrown(() => takeLock()).name, 'GateError');
+    assert.equal(busy.name, 'GateError');
   });
 
   // The lock itself writes the holder, and that is a separate subject: the
@@ -534,22 +506,6 @@ test('linkBlob places the link and does not overwrite a taken name', () => {
   assert.ok(engine.linkBlob(task.id, placed, path.join(dir, 'contract-2.json')));
 });
 
-function digestTree(root) {
-  if (!existsSync(root)) return [];
-  const walk = (dir) =>
-    readdirSync(dir)
-      .sort()
-      .flatMap((name) => {
-        const entry = path.join(dir, name);
-        const rel = path.relative(root, entry);
-        const stat = lstatSync(entry);
-        if (stat.isSymbolicLink()) return [[rel, `symlink:${readlinkSync(entry)}`]];
-        if (stat.isDirectory()) return [[rel, 'dir'], ...walk(entry)];
-        return [[rel, createHash('sha256').update(readFileSync(entry)).digest('hex')]];
-      });
-  return walk(root);
-}
-
 test('store migration state inspection is exported consistently and never mutates disk', async (t) => {
   assert.equal(integration.inspectStoreMigrationState, store.inspectStoreMigrationState);
 
@@ -560,23 +516,23 @@ test('store migration state inspection is exported consistently and never mutate
     const cleanRoot = path.join(root, 'clean-ws');
     const cleanHome = path.join(cleanRoot, '.promptobus');
     mkdirSync(cleanRoot, { recursive: true });
-    const beforeMissing = digestTree(cleanRoot);
+    const beforeMissing = treeSnapshot(cleanRoot);
     assert.deepEqual(integration.inspectStoreMigrationState(cleanHome), {
       status: 'ok',
       home: path.resolve(cleanHome),
     });
-    assert.deepEqual(digestTree(cleanRoot), beforeMissing);
+    assert.deepEqual(treeSnapshot(cleanRoot), beforeMissing);
 
     mkdirSync(cleanHome, { recursive: true });
     writeFileSync(path.join(cleanHome, 'migrated.json'), '{"completed":true}\n');
     const alias = path.join(root, 'clean-alias');
     symlinkSync(cleanHome, alias, 'junction');
-    const beforePresent = digestTree(cleanRoot);
+    const beforePresent = treeSnapshot(cleanRoot);
     assert.deepEqual(store.inspectStoreMigrationState(alias), {
       status: 'ok',
       home: path.resolve(alias),
     });
-    assert.deepEqual(digestTree(cleanRoot), beforePresent);
+    assert.deepEqual(treeSnapshot(cleanRoot), beforePresent);
   });
 
   await t.test('all unfinished marker variants and aliases match openEngine refusals without writes', () => {
@@ -645,7 +601,7 @@ test('store migration state inspection is exported consistently and never mutate
       const dir = path.join(root, `case-${index}`);
       mkdirSync(dir, { recursive: true });
       const { home, reason, markerBase } = scenario.make(dir);
-      const before = digestTree(dir);
+      const before = treeSnapshot(dir);
       const state = integration.inspectStoreMigrationState(home);
       assert.equal(state.status, 'unfinished-migration', scenario.name);
       assert.equal(state.home, path.resolve(home), scenario.name);
@@ -656,7 +612,7 @@ test('store migration state inspection is exported consistently and never mutate
       assert.equal(failure.threw, true, scenario.name);
       assert.match(failure.msg, /unfinished store conversion/, scenario.name);
       assert.ok(failure.msg.includes(state.marker), `${scenario.name}: ${failure.msg}`);
-      assert.deepEqual(digestTree(dir), before, `${scenario.name}: disk state changed`);
+      assert.deepEqual(treeSnapshot(dir), before, `${scenario.name}: disk state changed`);
     });
   });
 });

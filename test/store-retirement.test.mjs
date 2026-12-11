@@ -1,9 +1,10 @@
 import './home.mjs';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { treeSnapshot as snapshot } from './store-snapshot.mjs';
 import * as api from '../dist/index.js';
 
 const SB = mkdtempSync(path.join(os.tmpdir(), 'promptobus-retirement-'));
@@ -32,17 +33,7 @@ const former = (status = 'done') => ({
   status,
   participants: [{ address: 'orchestrator', owner: 'old-session' }],
 });
-function snapshot(dir) {
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir, { withFileTypes: true })
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .flatMap((entry) => {
-      const file = path.join(dir, entry.name);
-      return entry.isDirectory()
-        ? [[file, 'directory'], ...snapshot(file)]
-        : [[file, readFileSync(file).toString('base64')]];
-    });
-}
+const spellings = (home) => [home, `${home}/`, `${home}/.`];
 
 test('retired API exports are absent from the current package', () => {
   for (const name of ['legacy', 'migrate', 'preflight', 'migrationNeeded', 'splitLegacyRel']) {
@@ -106,12 +97,12 @@ test('reserved conversion siblings refuse before an empty replacement appears', 
       const home = path.join(root, '.promptobus');
       mkdirSync(`${home}${suffix}`, { recursive: true });
       const before = snapshot(root);
-      for (const spelling of [home, `${home}/`, `${home}/.`]) {
+      for (const spelling of spellings(home)) {
         assert.throws(() => open(spelling), { code: 'schema-invalid' });
       }
       assert.equal(existsSync(home), false);
       assert.deepEqual(snapshot(root), before);
-      for (const spelling of [`${home}${suffix}`, `${home}${suffix}/`, `${home}${suffix}/.`]) {
+      for (const spelling of spellings(home + suffix)) {
         assert.throws(() => open(spelling), { code: 'schema-invalid' });
       }
     });
@@ -123,7 +114,7 @@ test('reserved conversion home names refuse even before those paths exist', asyn
     await t.test(name, () => {
       const root = sandbox();
       const home = path.join(root, name);
-      for (const spelling of [home, `${home}/`, `${home}/.`]) {
+      for (const spelling of spellings(home)) {
         assert.throws(
           () => {
             const engine = open(spelling, { recover: false });

@@ -1,5 +1,6 @@
 import './home.mjs';
 import assert from 'node:assert/strict';
+import { jsonFiles } from './terminal-files.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,26 +26,15 @@ function fixture(t, options = {}) {
   for (const id of ['worker', 'reviewer']) engine.assignParticipant(task, person(id));
   return { root, engine, task, directory: path.join(engine.home, 'tasks', task) };
 }
-const jsonNames = (directory) => {
-  try {
-    return fs
-      .readdirSync(directory)
-      .filter((name) => name.endsWith('.json'))
-      .sort();
-  } catch (error) {
-    if (error.code === 'ENOENT') return [];
-    throw error;
-  }
-};
 const assignments = (engine, task) =>
   engine.readTask(task).participants.map((p) => [p.id, p.metadata.assignmentAfterId]);
 function noMessage(engine, task) {
   const directory = path.join(engine.home, 'tasks', task);
-  assert.deepEqual(jsonNames(path.join(directory, 'intents')), []);
-  assert.deepEqual(jsonNames(path.join(directory, 'messages')), []);
+  assert.deepEqual(jsonFiles(path.join(directory, 'intents')), []);
+  assert.deepEqual(jsonFiles(path.join(directory, 'messages')), []);
   for (const participant of ['owner', 'worker', 'reviewer']) {
     assert.equal(engine.unread(task, participant), 0);
-    assert.deepEqual(jsonNames(engine.historyPath(task, participant)), []);
+    assert.deepEqual(jsonFiles(engine.historyPath(task, participant)), []);
   }
 }
 
@@ -166,7 +156,7 @@ for (const type of ['status', 'task', 'review', 'artifact'])
     assert.deepEqual(fs.readFileSync(path.join(engine.home, 'message-order.json')), head);
     assert.deepEqual(assignments(engine, f.task), before);
     assert.equal(engine.unread(f.task, 'worker'), 0);
-    assert.deepEqual(jsonNames(path.join(f.directory, 'intents')), []);
+    assert.deepEqual(jsonFiles(path.join(f.directory, 'intents')), []);
     assert.deepEqual(
       engine.facts(f.task).messages.map((m) => m.id),
       baseline ? [baseline.message.id] : [],

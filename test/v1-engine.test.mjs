@@ -9,19 +9,18 @@
 // resolved a home path at load would see the real one. [home.mjs](home.mjs) says
 // what it applies; the sentinel in tmpdir-sweep.test.mjs keeps the order.
 import './home.mjs';
+import { CAPS, person, allowAll, openIntents } from './journal-actors.mjs';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { treeSnapshot } from './store-snapshot.mjs';
 import { Readable } from 'node:stream';
 import { spawn, spawnSync } from 'node:child_process';
 import {
   existsSync,
   linkSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
-  readlinkSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -57,34 +56,12 @@ const SB = mkdtempSync(path.join(os.tmpdir(), 'promptobus-v1-'));
 process.on('exit', () => rmSync(SB, { recursive: true, force: true }));
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
-const CAPS = { spawn: true, attach: true, activation: 'push', inspect: true, stop: true };
-
-// The role is declared as a FIELD, not derived from the id: `w-api` is a
-// worker here only because that is what the record says. That is what v1
-// separates compared to the `worker:<slug>` address.
-const person = (id, role, extra = {}) => ({
-  id,
-  role,
-  harness: 'fake',
-  mode: 'managed',
-  sessionRef: `sess-${id}`,
-  capabilities: CAPS,
-  metadata: {},
-  ...extra,
-});
-
 // Stand-in policy: the sample "worker → worker is forbidden" policy lives at
 // the adapter; here it stands as a specimen — core does not know its own roles.
 const noWorkerToWorker = (sender, recipient) =>
   sender.role === 'worker' && recipient.role === 'worker'
     ? { deny: true, reason: 'workers must not write to each other' }
     : { allow: true };
-
-const allowAll = () => ({ allow: true });
-
-// Unclosed fan-outs of the task. Intent records are counted, not the
-// directory contents: next to each sits the owner lease `<id>.owner`.
-const openIntents = (dir) => readdirSync(dir).filter((n) => n.endsWith('.json'));
 
 let sandboxes = 0;
 function sandbox() {
@@ -312,30 +289,57 @@ test('a child has one root, one teamlead session, and blocks closing the root wh
   assert.equal(engine.closeTask(root).status, 'done');
 });
 
-test('recovery names and completes a child link interrupted between journal writes', () => {
+test('a root contact belongs only to a child of its named parent', () => {
+  const engine = open(sandbox(), { recover: false });
+  const root = 'route-root';
+  const owner = person('owner', 'orchestrator', { metadata: { owner: 'lead-session' } });
+  const teamlead = person('teamlead-api', 'teamlead', { metadata: { sessionId: 'lead-session' } });
+  const rootContact = person('root-api', 'root', { metadata: { rootTask: root } });
+  const create = (fields) => engine.createTask({ id: 'route-child', title: 'child', owner, rootContact, ...fields });
+  assert.equal(refusal(() => create({})).code, 'schema-invalid');
+  engine.createTask({ id: root, title: 'root', owner: person('owner', 'orchestrator') });
+  for (const contact of [
+    { ...rootContact, role: 'worker' },
+    { ...rootContact, metadata: { rootTask: 'other' } },
+  ]) {
+    assert.equal(refusal(() => create({ parent: root, teamlead, rootContact: contact })).code, 'schema-invalid');
+  }
+  assert.equal(existsSync(engine.taskFile('route-child')), false);
+  assert.equal(engine.readTask(root).participants.length, 1);
+});
+
+function interruptChildLink(slug, fault, message, child = `${slug}-child-t20260926-110001`) {
   const rootDir = sandbox();
-  const seed = open(rootDir, { recover: false });
-  const root = 'link-root-t20260926-110000';
-  const child = 'link-child-t20260926-110001';
-  seed.createTask({ id: root, title: 'root', owner: person('owner', 'orchestrator') });
+  const engine = open(rootDir, { recover: false });
+  const root = `${slug}-root-t20260926-110000`;
+  engine.createTask({ id: root, title: 'root', owner: person('owner', 'orchestrator') });
+  const owner = person('owner', 'orchestrator', { metadata: { owner: 'lead-session' } });
+  const teamlead = person(`teamlead-${slug}`, 'teamlead', { metadata: { sessionId: 'lead-session' } });
   const interrupted = open(rootDir, {
     recover: false,
-    faults: (step) => {
-      if (step === 'task-link') throw new Error('injected crash between journals');
+    faults(step) {
+      if (step === fault) throw new Error(message);
     },
   });
+  const rootContact = person('root-api', 'root', { metadata: { rootTask: root } });
   assert.throws(
-    () =>
-      interrupted.createTask({
-        id: child,
-        title: 'child',
-        parent: root,
-        owner: person('owner', 'orchestrator', { metadata: { owner: 'lead-session' } }),
-        teamlead: person('teamlead-link', 'teamlead', { metadata: { sessionId: 'lead-session' } }),
-      }),
-    /injected crash/,
+    () => interrupted.createTask({ id: child, title: 'child', parent: root, owner, teamlead, rootContact }),
+    {
+      message,
+    },
   );
+  return { rootDir, root, child, engine, owner, teamlead };
+}
+
+test('recovery names and completes a child link interrupted between journal writes', () => {
+  const {
+    rootDir,
+    root,
+    child,
+    engine: seed,
+  } = interruptChildLink('link', 'task-link', 'injected crash between journals');
   assert.equal(seed.readTask(child).parent, root);
+  assert.equal(seed.readTask(child).participants.find((p) => p.role === 'root')?.metadata.rootTask, root);
   assert.equal(seed.readTask(root).participants.length, 1);
   const healed = open(rootDir, { recover: false });
   const report = healed.recover();
@@ -346,53 +350,41 @@ test('recovery names and completes a child link interrupted between journal writ
 });
 
 test('recovery publishes a complete child journal after interruption before first publication', () => {
-  const rootDir = sandbox();
-  const seed = open(rootDir, { recover: false });
-  const root = 'publish-root-t20260926-110000';
-  const child = 'publish-child-t20260926-110001';
-  seed.createTask({ id: root, title: 'root', owner: person('owner', 'orchestrator') });
-  const interrupted = open(rootDir, {
-    recover: false,
-    faults: (step) => {
-      if (step === 'task-link-publish') throw new Error('interrupted before child publish');
-    },
-  });
-  assert.throws(
-    () =>
-      interrupted.createTask({
-        id: child,
-        title: 'child',
-        parent: root,
-        owner: person('owner', 'orchestrator', { metadata: { owner: 'lead-session' } }),
-        teamlead: person('teamlead-publish', 'teamlead', { metadata: { sessionId: 'lead-session' } }),
-      }),
-    /interrupted before child publish/,
-  );
+  const {
+    root,
+    child,
+    engine: seed,
+  } = interruptChildLink('publish', 'task-link-publish', 'interrupted before child publish');
   assert.equal(existsSync(seed.taskFile(child)), false);
   const report = seed.recover();
   assert.deepEqual(report.links, [{ parent: root, child, childCreated: true, teamleadRegistered: true }]);
   assert.equal(seed.readTask(child).parent, root);
+  assert.equal(seed.readTask(child).participants.find((p) => p.role === 'root')?.metadata.rootTask, root);
+});
+
+test('link recovery refuses a forged root contact before publishing either journal', () => {
+  const { engine, root, child } = interruptChildLink('forged', 'task-link-publish', 'before publish');
+  const file = path.join(engine.home, 'tasks', root, 'links', child + '.json');
+  const intent = JSON.parse(readFileSync(file, 'utf8'));
+  intent.child.participants.find((p) => p.role === 'root').metadata.rootTask = 'other';
+  writeFileSync(file, JSON.stringify(intent));
+  const result = engine.recover();
+  assert.equal(result.linkFailures.length, 1);
+  assert.match(result.linkFailures[0].note, /invalid parent link/);
+  assert.ok(existsSync(file));
+  assert.equal(existsSync(engine.taskFile(child)), false);
+  assert.equal(engine.readTask(root).participants.length, 1);
 });
 
 test('an unfinished child link reserves its teamlead address until recovery', () => {
-  const rootDir = sandbox();
-  const engine = open(rootDir, { recover: false });
-  const root = 'reserve-root-t20260926-110000';
-  const first = 'reserve-first-t20260926-110001';
+  const {
+    engine,
+    root,
+    child: first,
+    owner,
+    teamlead,
+  } = interruptChildLink('reserve', 'task-link', 'interrupted link', 'reserve-first-t20260926-110001');
   const second = 'reserve-second-t20260926-110002';
-  engine.createTask({ id: root, title: 'root', owner: person('owner', 'orchestrator') });
-  const owner = person('owner', 'orchestrator', { metadata: { owner: 'lead-session' } });
-  const teamlead = person('teamlead-reserve', 'teamlead', { metadata: { sessionId: 'lead-session' } });
-  const interrupted = open(rootDir, {
-    recover: false,
-    faults: (step) => {
-      if (step === 'task-link') throw new Error('interrupted link');
-    },
-  });
-  assert.throws(
-    () => interrupted.createTask({ id: first, title: 'first', parent: root, owner, teamlead }),
-    /interrupted link/,
-  );
   const denied = refusal(() => engine.createTask({ id: second, title: 'second', parent: root, owner, teamlead }));
   assert.equal(denied.code, 'task-active');
   assert.match(denied.message, new RegExp(first));
@@ -411,27 +403,11 @@ test('an unfinished child link reserves its teamlead address until recovery', ()
 });
 
 test('a malformed child-link envelope is isolated while a healthy link recovers', () => {
-  const rootDir = sandbox();
-  const engine = open(rootDir, { recover: false });
-  const root = 'broken-link-root-t20260926-110000';
-  const child = 'z-healthy-link-t20260926-110001';
-  engine.createTask({ id: root, title: 'root', owner: person('owner', 'orchestrator') });
-  const interrupted = open(rootDir, {
-    recover: false,
-    faults: (step) => {
-      if (step === 'task-link') throw new Error('interrupted link');
-    },
-  });
-  assert.throws(
-    () =>
-      interrupted.createTask({
-        id: child,
-        title: 'child',
-        parent: root,
-        owner: person('owner', 'orchestrator', { metadata: { owner: 'lead-session' } }),
-        teamlead: person('teamlead-healthy', 'teamlead', { metadata: { sessionId: 'lead-session' } }),
-      }),
-    /interrupted link/,
+  const { engine, root, child } = interruptChildLink(
+    'healthy',
+    'task-link',
+    'interrupted link',
+    'z-healthy-link-t20260926-110001',
   );
   writeFileSync(path.join(engine.home, 'tasks', root, 'links', 'a-null.json'), 'null\n');
   const report = engine.recover();
@@ -1456,17 +1432,21 @@ test('a recipient-directory mkdir refusal is classified and leaves the intent', 
     ['ENOENT', 'dir-occupied', 'remove or move it', 'aaaaa5'],
     ['ELOOP', 'dir-occupied', 'remove or move it', 'aaaaa6'],
   ];
-  for (const [errno, code, action, tail] of cases) {
-    await t.test(`mkdir ${errno} is ${code} and the intent stays`, () => {
+  cases.push(
+    ['ELOOP', 'dir-occupied', 'do not resend', 'aaaaa7', true],
+    ['ENOENT', 'dir-occupied', 'do not resend', 'aaaaa8', true],
+  );
+  for (const [errno, code, action, tail, canonical] of cases) {
+    await t.test(`mkdir ${errno} on ${canonical ? 'messages' : 'inbox'} is ${code} and the intent stays`, () => {
       const root = sandbox();
       const seed = open(root, { recover: false });
-      const id = taskWith(seed, `mkdir-${errno.toLowerCase()}-t20260925-160000`);
+      const id = taskWith(seed, `mkdir-${canonical ? 'canon-' : ''}${errno.toLowerCase()}-t20260925-160000`);
       const stuck = leaveIntent(seed, id, `20260902T120000000-0001-${tail}`, `mkdir ${errno}`);
-      const inbox = path.join(seed.home, 'tasks', id, 'inbox', 'w-api');
+      const target = path.join(seed.home, 'tasks', id, ...(canonical ? ['messages'] : ['inbox', 'w-api']));
       const healed = open(root, {
         recover: false,
         faults: (step, info) => {
-          if (step !== 'mkdir' || info.target !== inbox) return;
+          if (step !== 'mkdir' || info.target !== target) return;
           throw Object.assign(new Error(`${errno}: injected mkdir refusal`), { code: errno });
         },
       });
@@ -1478,8 +1458,12 @@ test('a recipient-directory mkdir refusal is classified and leaves the intent', 
         report.failed[0].note,
         new RegExp(`${errno}[\\s\\S]*${action.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
       );
-      assert.ok(report.failed[0].note.includes(inbox), report.failed[0].note);
+      assert.ok(report.failed[0].note.includes(target), report.failed[0].note);
       assert.match(report.failed[0].note, /do not resend/);
+      if (canonical && errno === 'ENOENT') {
+        assert.notEqual(report.failed[0].code, 'intent-lost');
+        assert.doesNotMatch(report.failed[0].note, /intent is gone/);
+      }
       if (code === 'dir-blocked') {
         assert.doesNotMatch(report.failed[0].note, /retry when/);
         assert.doesNotMatch(report.failed[0].note, /path is clear/);
@@ -1494,64 +1478,6 @@ test('a recipient-directory mkdir refusal is classified and leaves the intent', 
       assert.equal(clear.unread(id, 'w-api'), 1, `${errno}: the recipient did not receive the message`);
     });
   }
-
-  await t.test('mkdir ELOOP on the canonical directory is dir-occupied and the intent stays', () => {
-    const root = sandbox();
-    const seed = open(root, { recover: false });
-    const id = taskWith(seed, 'mkdir-canon-eloop-t20260925-160000');
-    const stuck = leaveIntent(seed, id, '20260902T120000000-0001-aaaaa7', 'mkdir canonical ELOOP');
-    const messages = path.join(seed.home, 'tasks', id, 'messages');
-    const healed = open(root, {
-      recover: false,
-      faults: (step, info) => {
-        if (step !== 'mkdir' || info.target !== messages) return;
-        throw Object.assign(new Error('ELOOP: injected mkdir refusal'), { code: 'ELOOP' });
-      },
-    });
-    const report = healed.recover(id);
-    assert.equal(report.repairs.length, 0, 'the refused fan-out was reported repaired');
-    assert.equal(report.failed.length, 1, 'the canonical ELOOP escaped or was dropped');
-    assert.equal(report.failed[0].code, 'dir-occupied');
-    assert.match(report.failed[0].note, /ELOOP[\s\S]*do not resend/);
-    assert.ok(report.failed[0].note.includes(messages), report.failed[0].note);
-    assert.ok(existsSync(stuck.file), 'the intent was dropped');
-    const clear = open(root, { recover: false });
-    const delivered = clear.recover(id);
-    assert.equal(delivered.repairs.length, 1, 'clearing the fault did not deliver');
-    assert.equal(delivered.failed.length, 0, 'the cleared path was still a refusal');
-    assert.ok(!existsSync(stuck.file), 'the intent stayed after the cause was gone');
-    assert.equal(clear.unread(id, 'w-api'), 1, 'the recipient did not receive the message');
-  });
-
-  await t.test('mkdir ENOENT on the canonical directory is dir-occupied and the intent stays', () => {
-    const root = sandbox();
-    const seed = open(root, { recover: false });
-    const id = taskWith(seed, 'mkdir-canon-enoent-t20260925-160000');
-    const stuck = leaveIntent(seed, id, '20260902T120000000-0001-aaaaa8', 'mkdir canonical ENOENT');
-    const messages = path.join(seed.home, 'tasks', id, 'messages');
-    const healed = open(root, {
-      recover: false,
-      faults: (step, info) => {
-        if (step !== 'mkdir' || info.target !== messages) return;
-        throw Object.assign(new Error('ENOENT: injected mkdir refusal'), { code: 'ENOENT' });
-      },
-    });
-    const report = healed.recover(id);
-    assert.equal(report.repairs.length, 0, 'the refused fan-out was reported repaired');
-    assert.equal(report.failed.length, 1, 'the canonical ENOENT escaped or was dropped');
-    assert.equal(report.failed[0].code, 'dir-occupied');
-    assert.notEqual(report.failed[0].code, 'intent-lost');
-    assert.match(report.failed[0].note, /ENOENT[\s\S]*do not resend/);
-    assert.doesNotMatch(report.failed[0].note, /intent is gone/);
-    assert.ok(report.failed[0].note.includes(messages), report.failed[0].note);
-    assert.ok(existsSync(stuck.file), 'the intent was dropped');
-    const clear = open(root, { recover: false });
-    const delivered = clear.recover(id);
-    assert.equal(delivered.repairs.length, 1, 'clearing the fault did not deliver');
-    assert.equal(delivered.failed.length, 0, 'the cleared path was still a refusal');
-    assert.ok(!existsSync(stuck.file), 'the intent stayed after the cause was gone');
-    assert.equal(clear.unread(id, 'w-api'), 1, 'the recipient did not receive the message');
-  });
 
   await t.test('a send surfaces dir-occupied with the errno and the path', async () => {
     const root = sandbox();
@@ -1658,81 +1584,50 @@ test('a link in inbox and a record in history read the same contents', async () 
   assert.equal(inHistory, canonical);
 });
 
-test('a transient inbox read refusal loses none of a three-message walk', async () => {
-  const root = sandbox();
-  let refusedName = null;
-  let refuseRead = true;
-  const engine = open(root, {
-    faults: (step, info) => {
-      if (step !== 'inbox-read' || info.name !== refusedName || !refuseRead) return;
-      throw Object.assign(new Error('EACCES: injected inbox read refusal'), { code: 'EACCES' });
-    },
+for (const [fault, operation] of [
+  ['inbox-read', 'inbox read'],
+  ['history-ref', 'history rename'],
+]) {
+  test(`a transient ${operation} refusal loses none of a three-message walk`, async () => {
+    const root = sandbox();
+    let refusedName = null;
+    let blocked = true;
+    const engine = open(root, {
+      faults: (step, info) => {
+        if (step !== fault || info.name !== refusedName || !blocked) return;
+        throw Object.assign(new Error(`EACCES: injected ${operation} refusal`), { code: 'EACCES' });
+      },
+    });
+    const id = taskWith(engine);
+    for (const body of ['one', 'two', 'three']) {
+      await engine.send(id, { from: 'owner', to: ['w-api'], type: 'status', body });
+    }
+    const box = path.join(engine.home, 'tasks', id, 'inbox', 'w-api');
+    refusedName = readdirSync(box).sort()[1];
+
+    const first = engine.read(id, 'w-api');
+    assert.deepEqual(
+      first.messages.map((m) => m.body),
+      ['one', 'three'],
+      'messages already moved to history were not returned from the partial walk',
+    );
+    assert.equal(first.broken.length, 1, 'the transient refusal was not reported');
+    assert.equal(first.broken[0].code, 'EACCES');
+    assert.equal(first.broken[0].attic, null, 'the unreadable ref was treated as corruption');
+    assert.ok(
+      !existsSync(path.join(engine.home, 'tasks', id, 'broken', 'inbox', 'w-api')),
+      'a transient read refusal created the corruption directory',
+    );
+
+    blocked = false;
+    const second = engine.read(id, 'w-api');
+    assert.deepEqual(
+      second.messages.map((m) => m.body),
+      ['two'],
+    );
+    assert.equal(engine.unread(id, 'w-api'), 0);
   });
-  const id = taskWith(engine);
-  for (const body of ['one', 'two', 'three']) {
-    await engine.send(id, { from: 'owner', to: ['w-api'], type: 'status', body });
-  }
-  const box = path.join(engine.home, 'tasks', id, 'inbox', 'w-api');
-  refusedName = readdirSync(box).sort()[1];
-
-  const first = engine.read(id, 'w-api');
-  assert.deepEqual(
-    first.messages.map((m) => m.body),
-    ['one', 'three'],
-    'messages already moved to history were not returned from the partial walk',
-  );
-  assert.equal(first.broken.length, 1, 'the transient refusal was not reported');
-  assert.equal(first.broken[0].code, 'EACCES');
-  assert.equal(first.broken[0].attic, null, 'the unreadable ref was treated as corruption');
-  assert.ok(
-    !existsSync(path.join(engine.home, 'tasks', id, 'broken', 'inbox', 'w-api')),
-    'a transient read refusal created the corruption directory',
-  );
-
-  refuseRead = false;
-  const second = engine.read(id, 'w-api');
-  assert.deepEqual(
-    second.messages.map((m) => m.body),
-    ['two'],
-  );
-  assert.equal(engine.unread(id, 'w-api'), 0);
-});
-
-test('a transient history rename refusal loses none of a three-message walk', async () => {
-  const root = sandbox();
-  let refusedName = null;
-  let refuseRename = true;
-  const engine = open(root, {
-    faults: (step, info) => {
-      if (step !== 'history-ref' || info.name !== refusedName || !refuseRename) return;
-      throw Object.assign(new Error('EACCES: injected history rename refusal'), { code: 'EACCES' });
-    },
-  });
-  const id = taskWith(engine);
-  for (const body of ['one', 'two', 'three']) {
-    await engine.send(id, { from: 'owner', to: ['w-api'], type: 'status', body });
-  }
-  const box = path.join(engine.home, 'tasks', id, 'inbox', 'w-api');
-  refusedName = readdirSync(box).sort()[1];
-
-  const first = engine.read(id, 'w-api');
-  assert.deepEqual(
-    first.messages.map((m) => m.body),
-    ['one', 'three'],
-    'messages already moved to history were not returned from the partial walk',
-  );
-  assert.equal(first.broken.length, 1, 'the transient refusal was not reported');
-  assert.equal(first.broken[0].code, 'EACCES');
-  assert.equal(first.broken[0].attic, null, 'the unmovable ref was treated as corruption');
-
-  refuseRename = false;
-  const second = engine.read(id, 'w-api');
-  assert.deepEqual(
-    second.messages.map((m) => m.body),
-    ['two'],
-  );
-  assert.equal(engine.unread(id, 'w-api'), 0);
-});
+}
 
 test('a broken message in the mailbox leaves for broken, and the rest arrive', async () => {
   const engine = open(sandbox());
@@ -2461,22 +2356,6 @@ test('the journal is not written over itself — the new file stands through ren
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).title, 'renamed');
 });
 
-function treeSnapshot(dir) {
-  if (!existsSync(dir)) return [];
-  const walk = (current) =>
-    readdirSync(current)
-      .sort()
-      .flatMap((name) => {
-        const entryPath = path.join(current, name);
-        const rel = path.relative(dir, entryPath);
-        const stat = lstatSync(entryPath);
-        if (stat.isSymbolicLink()) return [[rel, `symlink:${readlinkSync(entryPath)}`]];
-        if (stat.isDirectory()) return [[rel, 'dir'], ...walk(entryPath)];
-        return [[rel, createHash('sha256').update(readFileSync(entryPath)).digest('hex')]];
-      });
-  return walk(dir);
-}
-
 test('inspectStoreMigrationState and openEngine share one read-only marker contract', async (t) => {
   await t.test('ordinary, empty, non-existent and completed-migration homes return ok without creating files', () => {
     const root = sandbox();
@@ -2507,71 +2386,26 @@ test('inspectStoreMigrationState and openEngine share one read-only marker contr
   await t.test(
     'refuses .promptobus.migrating, .promptobus.migrating.lock, and migrating.json identically to openEngine',
     () => {
-      const cases = [
-        {
-          label: 'sibling .promptobus.migrating directory',
-          setup: (root) => {
-            const marker = path.join(root, '.promptobus.migrating');
-            mkdirSync(marker, { recursive: true });
-            writeFileSync(path.join(marker, 'sentinel'), 'preserve\n');
-            return { home: path.join(root, '.promptobus'), marker, reason: 'migrating-dir' };
-          },
-        },
-        {
-          label: 'sibling .promptobus.migrating.lock file',
-          setup: (root) => {
-            const marker = path.join(root, '.promptobus.migrating.lock');
-            writeFileSync(marker, 'lock\n');
-            return { home: path.join(root, '.promptobus'), marker, reason: 'migrating-lock' };
-          },
-        },
-        {
-          label: 'migrating.json inside store home',
-          setup: (root) => {
-            const home = path.join(root, '.promptobus');
-            const marker = path.join(home, 'migrating.json');
-            mkdirSync(home, { recursive: true });
-            writeFileSync(marker, '{unfinished');
-            return { home, marker, reason: 'migrating-marker' };
-          },
-        },
-        {
-          label: 'reserved missing .promptobus.migrating home',
-          setup: (root) => {
-            const home = path.join(root, '.promptobus.migrating');
-            return { home, marker: home, reason: 'migrating-dir' };
-          },
-        },
-        {
-          label: 'reserved missing .promptobus.migrating.lock home',
-          setup: (root) => {
-            const home = path.join(root, '.promptobus.migrating.lock');
-            return { home, marker: home, reason: 'migrating-lock' };
-          },
-        },
-        {
-          label: 'dangling symlink named .promptobus.migrating',
-          setup: (root) => {
-            const marker = path.join(root, '.promptobus.migrating');
-            symlinkSync(path.join(root, 'does-not-exist'), marker);
-            return { home: path.join(root, '.promptobus'), marker, reason: 'migrating-dir' };
-          },
-        },
-        {
-          label: 'dangling symlink named migrating.json',
-          setup: (root) => {
-            const home = path.join(root, 'custom');
-            const marker = path.join(home, 'migrating.json');
-            mkdirSync(home, { recursive: true });
-            symlinkSync(path.join(root, 'does-not-exist'), marker);
-            return { home, marker, reason: 'migrating-marker' };
-          },
-        },
-      ];
-
-      for (const item of cases) {
+      for (const [label, markerName, reason, kind] of [
+        ['sibling directory', '.promptobus.migrating', 'migrating-dir', 'dir'],
+        ['sibling lock', '.promptobus.migrating.lock', 'migrating-lock', 'file'],
+        ['internal marker', '.promptobus/migrating.json', 'migrating-marker', 'file'],
+        ['reserved directory', '.promptobus.migrating', 'migrating-dir', 'missing'],
+        ['reserved lock', '.promptobus.migrating.lock', 'migrating-lock', 'missing'],
+        ['dangling sibling', '.promptobus.migrating', 'migrating-dir', 'link'],
+        ['dangling marker', 'custom/migrating.json', 'migrating-marker', 'link'],
+      ]) {
         const root = sandbox();
-        const { home, marker, reason } = item.setup(root);
+        const marker = path.join(root, markerName);
+        const home =
+          kind === 'missing' ? marker : path.join(root, markerName.startsWith('custom/') ? 'custom' : '.promptobus');
+        mkdirSync(path.dirname(marker), { recursive: true });
+        if (kind === 'dir') {
+          mkdirSync(marker);
+          writeFileSync(path.join(marker, 'sentinel'), 'preserve\n');
+        }
+        if (kind === 'file') writeFileSync(marker, reason === 'migrating-lock' ? 'lock\n' : '{unfinished');
+        if (kind === 'link') symlinkSync(path.join(root, 'does-not-exist'), marker);
         const before = treeSnapshot(root);
         let faultCalls = 0;
         const state = inspectStoreMigrationState(home);
@@ -2583,7 +2417,7 @@ test('inspectStoreMigrationState and openEngine share one read-only marker contr
             marker: path.resolve(marker),
             reason,
           },
-          item.label,
+          label,
         );
         const err = refusal(() =>
           openEngine({
@@ -2594,10 +2428,10 @@ test('inspectStoreMigrationState and openEngine share one read-only marker contr
             },
           }),
         );
-        assert.equal(err.code, 'schema-invalid', item.label);
-        assert.equal(err.context.file, state.marker, item.label);
-        assert.equal(faultCalls, 0, `${item.label}: openEngine must refuse before recovery`);
-        assert.deepEqual(treeSnapshot(root), before, `${item.label}: directory contents and hashes must not change`);
+        assert.equal(err.code, 'schema-invalid', label);
+        assert.equal(err.context.file, state.marker, label);
+        assert.equal(faultCalls, 0, `${label}: openEngine must refuse before recovery`);
+        assert.deepEqual(treeSnapshot(root), before, `${label}: directory contents and file bytes must not change`);
       }
     },
   );

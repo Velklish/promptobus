@@ -1,17 +1,5 @@
-// Multi-process contention of protocol v1: send, read, and recovery by real
-// processes, and a real process death mid-fan-out.
-//
-// Real ones, not promises in one process: the subject of the check is the
-// atomic file-system primitives (`wx` on the intent, `link` on the links,
-// `rename` on a read), and inside one process they never meet themselves.
-// The legacy store suite is built the same way
-// ([races.test.mjs](races.test.mjs)), and the barrier here is the same:
-// without it the children line up by start time, and the window that is
-// being fixed never arrives at all.
-// Home diversion before any import that is not a Node built-in: a module that
-// resolved a home path at load would see the real one. [home.mjs](home.mjs) says
-// what it applies; the sentinel in tmpdir-sweep.test.mjs keeps the order.
 import './home.mjs';
+import { person, allowAll, openIntents } from './journal-actors.mjs';
 import assert from 'node:assert/strict';
 import {
   chmodSync,
@@ -26,7 +14,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { child as runChild, racers as runRace, exitedZero } from './journal-race.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -46,22 +34,6 @@ const SB = mkdtempSync(path.join(os.tmpdir(), 'promptobus-v1-races-'));
 process.on('exit', () => rmSync(SB, { recursive: true, force: true }));
 
 const J = JSON.stringify;
-const CAPS = { spawn: true, attach: true, activation: 'push', inspect: true, stop: true };
-const person = (id, role) => ({
-  id,
-  role,
-  harness: 'fake',
-  mode: 'managed',
-  sessionRef: `sess-${id}`,
-  capabilities: CAPS,
-  metadata: {},
-});
-const allowAll = () => ({ allow: true });
-
-// Unclosed fan-outs of the task. Intent records are counted, not the
-// directory contents: next to each sits the owner lease `<id>.owner`.
-const openIntents = (dir) => readdirSync(dir).filter((n) => n.endsWith('.json'));
-
 let sandboxes = 0;
 function sandbox() {
   sandboxes += 1;
@@ -80,116 +52,11 @@ function taskWith(engine, id) {
   return id;
 }
 
-// Child report "reached the barrier". The first line of its stdout is not
-// returned into the checks.
-const READY = '__ready__';
-
-// A child process with code on stdin: exit code, stdout, and stderr in one
-// resolve. `open` inside is assembled by the same line as here: the engine
-// at the child is real, and it needs a routing-policy rule too.
-//
-// The return code is taken from EVERY child, not only where it is asked:
-// the body of a fallen child prints nothing, and its silence is
-// indistinguishable from a lost message — a count check named the
-// consequence as the cause. Resolve on `close`, not on `exit`: `exit`
-// arrives before the pipes are read through, and the stderr tail would
-// leave with the diagnosis.
-//
-// `ready` is the barrier hook: called exactly once, with the child stdin
-// on the ready report, or with `null` if the child died without reporting.
-// The second is required: a fallen child would otherwise lock the barrier
-// forever.
-function child(body, { ready = null } = {}) {
-  const code =
-    `const m = await import(${J(DIST)});\n` +
-    'const open = (root, extra = {}) => m.openEngine({ root, policy: () => ({ allow: true }), ...extra });\n' +
-    body;
-  return new Promise((resolve) => {
-    const ch = spawn(process.execPath, ['--input-type=module', '-e', code], {
-      stdio: [ready ? 'pipe' : 'ignore', 'pipe', 'pipe'],
-    });
-    let out = '';
-    let err = '';
-    let pending = ready;
-    const arrive = (stdin) => {
-      if (!pending) return;
-      const hook = pending;
-      pending = null;
-      hook(stdin);
-    };
-    ch.stdout.on('data', (d) => {
-      out += d;
-      if (out.startsWith(`${READY}\n`)) arrive(ch.stdin);
-    });
-    ch.stderr.on('data', (d) => {
-      err += d;
-    });
-    ch.on('close', (c) => {
-      arrive(null);
-      resolve({ code: c, out: (ready ? out.slice(out.indexOf('\n') + 1) : out).trim(), err: err.trim() });
-    });
-  });
-}
-
-// All children exited zero — checked BEFORE any count of messages, links,
-// and intents. The detail names the fallen one and carries its stderr: the
-// diagnosis sits there, not in the undercount number.
-function exitedZero(kids, who = (i) => `#${i}`) {
-  const dead = kids.map((k, i) => ({ ...k, who: who(i) })).filter((k) => k.code !== 0);
-  assert.equal(
-    dead.length,
-    0,
-    dead.map((k) => `child ${k.who} exited with code ${k.code}: ${k.err || 'stderr empty'}`).join('\n'),
-  );
-}
-
-// Barrier: children report ready and sleep on a stdin read, and the parent
-// releases everyone at once when all have gathered.
-//
-// By readiness, not by a shared time mark. A mark gave a head start for
-// node launch and the `dist` import, and was calibrated for a quiet
-// machine: under load (load average 40) some children entered the barrier
-// already AFTER the mark, and the race degenerated into an almost
-// sequential start. Waiting on stdin is a block, not a spin: the former
-// `while (Date.now() < at) {}` burned each child's CPU until the mark.
-// Taking stdin off the read after the release is required: left in the
-// stream, it would hold the child event loop alive after the race too.
-function racers(n, body) {
-  const doors = [];
-  let seen = 0;
-  let gathered = null;
-  const all = new Promise((r) => {
-    gathered = r;
-  });
-  const arrive = (stdin) => {
-    if (stdin) {
-      // The error listener — at once when the door is laid, not at
-      // release: a child that reported ready and died at once would leave
-      // a pipe without a listener, and EPIPE would bring the suite down.
-      stdin.on('error', () => {});
-      doors.push(stdin);
-    }
-    seen += 1;
-    if (seen === n) gathered();
-  };
-  const kids = Array.from({ length: n }, (_, i) =>
-    child(
-      `const i = ${i};\nconsole.log(${J(READY)});\n` +
-        "await new Promise((r) => process.stdin.once('data', r));\nprocess.stdin.pause();\n" +
-        body,
-      { ready: arrive },
-    ),
-  );
-  return all.then(() => {
-    // A child could die between the report and the release: EPIPE here is
-    // not a stand refusal, and the error listener on the door has stood
-    // since it was laid.
-    for (const door of doors) door.end('go\n');
-    return Promise.all(kids);
-  });
-}
-
-// ── Concurrent send ─────────────────────────────────────────────────────────────
+const prelude =
+  `const m = await import(${J(DIST)});\n` +
+  'const open = (root, extra = {}) => m.openEngine({ root, policy: () => ({ allow: true }), ...extra });\n';
+const child = (body) => runChild(prelude + body);
+const racers = (n, body) => runRace(n, prelude, body);
 
 test('two processes send into one mailbox — nothing is lost and sender order is intact', async (t) => {
   const root = sandbox();
@@ -490,6 +357,20 @@ test('an intent lost before materialize is permanent, not a retryable link refus
   );
 });
 
+async function recoveryCommands(root, id) {
+  const commands = [
+    [
+      'status',
+      `const { status } = await import(${J(STATUS)});\nstatus(${J(root)}, { task: ${J(id)}, sessions: {} });\n`,
+    ],
+    ['history', `const { history } = await import(${J(HISTORY)});\nhistory(${J(root)}, { task: ${J(id)} });\n`],
+    ['prune', `const { prune } = await import(${J(PRUNE)});\nprune(${J(root)}, { olderThan: 0 });\n`],
+  ];
+  const runs = await Promise.all(commands.map(([, body]) => child(body)));
+  exitedZero(runs, (i) => commands[i][0]);
+  return { commands, runs };
+}
+
 test('the FS refused a hard link — a typed code, not a half-written record', async (t) => {
   // The FS requirement is inherited whole: hard links inside one volume.
   // Their absence is a lawful environment condition, and it must be
@@ -584,16 +465,7 @@ test('the FS refused a hard link — a typed code, not a half-written record', a
       path.join(intents, `${message}.owner`),
       `${JSON.stringify({ pid: 2_147_483_647, host: os.hostname() })}\n`,
     );
-    const commands = [
-      [
-        'status',
-        `const { status } = await import(${J(STATUS)});\nstatus(${J(root)}, { task: ${J(id)}, sessions: {} });\n`,
-      ],
-      ['history', `const { history } = await import(${J(HISTORY)});\nhistory(${J(root)}, { task: ${J(id)} });\n`],
-      ['prune', `const { prune } = await import(${J(PRUNE)});\nprune(${J(root)}, { olderThan: 0 });\n`],
-    ];
-    const runs = await Promise.all(commands.map(([, body]) => child(body)));
-    exitedZero(runs, (i) => commands[i][0]);
+    const { commands, runs } = await recoveryCommands(root, id);
     const warning = `bus recovery: task ${id}, message ${message} remains unfinished (link-refused)`;
     for (const [i, run] of runs.entries()) {
       assert.ok(run.err.includes(warning), `${commands[i][0]} stderr: ${run.err || 'empty'}`);
@@ -661,16 +533,7 @@ test('the FS refused a recipient inbox mkdir — recovery keeps the intent open'
     assert.ok(report.failed[0].note.endsWith(path.join('inbox', 'w-api')), report.failed[0].note);
     assert.deepEqual(openIntents(intents), [intentName], 'the refused fan-out intent was not retained');
 
-    const commands = [
-      [
-        'status',
-        `const { status } = await import(${J(STATUS)});\nstatus(${J(root)}, { task: ${J(id)}, sessions: {} });\n`,
-      ],
-      ['history', `const { history } = await import(${J(HISTORY)});\nhistory(${J(root)}, { task: ${J(id)} });\n`],
-      ['prune', `const { prune } = await import(${J(PRUNE)});\nprune(${J(root)}, { olderThan: 0 });\n`],
-    ];
-    const runs = await Promise.all(commands.map(([, body]) => child(body)));
-    exitedZero(runs, (i) => commands[i][0]);
+    await recoveryCommands(root, id);
   } finally {
     if (existsSync(inbox)) chmodSync(inbox, 0o700);
   }
@@ -737,16 +600,7 @@ test('a stray file at a recipient path does not take status, history, or prune d
         path.join(intents, `${message}.owner`),
         `${JSON.stringify({ pid: 2_147_483_647, host: os.hostname() })}\n`,
       );
-      const commands = [
-        [
-          'status',
-          `const { status } = await import(${J(STATUS)});\nstatus(${J(root)}, { task: ${J(id)}, sessions: {} });\n`,
-        ],
-        ['history', `const { history } = await import(${J(HISTORY)});\nhistory(${J(root)}, { task: ${J(id)} });\n`],
-        ['prune', `const { prune } = await import(${J(PRUNE)});\nprune(${J(root)}, { olderThan: 0 });\n`],
-      ];
-      const runs = await Promise.all(commands.map(([, body]) => child(body)));
-      exitedZero(runs, (i) => `${name} ${commands[i][0]}`);
+      const { commands, runs } = await recoveryCommands(root, id);
       const warning = `remains unfinished (dir-occupied)`;
       for (const [i, run] of runs.entries()) {
         assert.ok(run.err.includes(warning), `${commands[i][0]} stderr: ${run.err || 'empty'}`);
@@ -767,41 +621,44 @@ test('a stray file at a recipient path does not take status, history, or prune d
   }
 });
 
-test('a symlink loop at the canonical messages directory does not take status, history, or prune down', async () => {
+async function unreachableCanon(errno, target, body) {
   const root = sandbox();
   const engine = open(root);
-  const id = taskWith(engine, 'mkdir-canon-eloop-t20260925-160000');
-  engine.rebuildMessageOrder();
+  const id = taskWith(engine, `mkdir-canon-${errno.toLowerCase()}-t20260925-160000`);
+  if (errno === 'ELOOP') engine.rebuildMessageOrder();
   const stray = path.join(engine.home, 'tasks', id, 'messages');
-  symlinkSync('messages', stray);
+  symlinkSync(target, stray);
   let refused = null;
   try {
-    await engine.send(id, { from: 'owner', to: ['w-api'], type: 'task', body: 'canonical loop' });
+    await engine.send(id, { from: 'owner', to: ['w-api'], type: 'task', body: body });
   } catch (e) {
     refused = e;
   }
   assert.equal(refused?.code, 'dir-occupied', String(refused));
-  assert.equal(refused.context.errno, 'ELOOP');
+  assert.equal(refused.context.errno, errno);
   assert.equal(refused.context.target, stray);
   assert.match(refused.message, /do not resend/);
+  assert.doesNotMatch(refused.message, /intent is gone/);
   const intents = path.join(engine.home, 'tasks', id, 'intents');
   const [intentName] = openIntents(intents);
   assert.ok(intentName, 'the refused fan-out left no intent');
   const message = intentName.slice(0, -'.json'.length);
+  const intent = path.join(intents, intentName);
+  assert.ok(existsSync(intent), 'the intent file was removed while the symlink was still there');
   writeFileSync(
     path.join(intents, `${message}.owner`),
     `${JSON.stringify({ pid: 2_147_483_647, host: os.hostname() })}\n`,
   );
-  const commands = [
-    [
-      'status',
-      `const { status } = await import(${J(STATUS)});\nstatus(${J(root)}, { task: ${J(id)}, sessions: {} });\n`,
-    ],
-    ['history', `const { history } = await import(${J(HISTORY)});\nhistory(${J(root)}, { task: ${J(id)} });\n`],
-    ['prune', `const { prune } = await import(${J(PRUNE)});\nprune(${J(root)}, { olderThan: 0 });\n`],
-  ];
-  const runs = await Promise.all(commands.map(([, body]) => child(body)));
-  exitedZero(runs, (i) => commands[i][0]);
+  return { root, engine, id, stray, intents, intentName, message, intent };
+}
+
+test('a symlink loop at the canonical messages directory does not take status, history, or prune down', async () => {
+  const { root, engine, id, stray, intents, intentName, message } = await unreachableCanon(
+    'ELOOP',
+    'messages',
+    'canonical loop',
+  );
+  const { commands, runs } = await recoveryCommands(root, id);
   for (const [i, run] of runs.entries()) {
     assert.ok(run.err.includes('remains unfinished (dir-occupied)'), `${commands[i][0]} stderr: ${run.err || 'empty'}`);
     assert.ok(run.err.includes(stray), `${commands[i][0]} did not name the loop: ${run.err}`);
@@ -818,31 +675,10 @@ test('a symlink loop at the canonical messages directory does not take status, h
 });
 
 test('a dangling symlink at the canonical messages directory is retried, not reported lost', async () => {
-  const root = sandbox();
-  const engine = open(root);
-  const id = taskWith(engine, 'mkdir-canon-enoent-t20260925-160000');
-  const stray = path.join(engine.home, 'tasks', id, 'messages');
-  symlinkSync('missing', stray);
-  let refused = null;
-  try {
-    await engine.send(id, { from: 'owner', to: ['w-api'], type: 'task', body: 'canonical dangling' });
-  } catch (e) {
-    refused = e;
-  }
-  assert.equal(refused?.code, 'dir-occupied', String(refused));
-  assert.equal(refused.context.errno, 'ENOENT');
-  assert.equal(refused.context.target, stray);
-  assert.match(refused.message, /do not resend/);
-  assert.doesNotMatch(refused.message, /intent is gone/);
-  const intents = path.join(engine.home, 'tasks', id, 'intents');
-  const [intentName] = openIntents(intents);
-  assert.ok(intentName, 'the refused fan-out left no intent');
-  const message = intentName.slice(0, -'.json'.length);
-  const intent = path.join(intents, intentName);
-  assert.ok(existsSync(intent), 'the intent file was removed while the symlink was still there');
-  writeFileSync(
-    path.join(intents, `${message}.owner`),
-    `${JSON.stringify({ pid: 2_147_483_647, host: os.hostname() })}\n`,
+  const { root, engine, id, stray, intents, intentName, message, intent } = await unreachableCanon(
+    'ENOENT',
+    'missing',
+    'canonical dangling',
   );
   const held = open(root, { recover: false }).recover(id);
   assert.equal(held.repairs.length, 0, 'recovery delivered through the dangling symlink');
@@ -850,16 +686,7 @@ test('a dangling symlink at the canonical messages directory is retried, not rep
   assert.equal(held.failed[0].code, 'dir-occupied');
   assert.notEqual(held.failed[0].code, 'intent-lost');
   assert.ok(existsSync(intent), 'recovery removed the intent it could not deliver');
-  const commands = [
-    [
-      'status',
-      `const { status } = await import(${J(STATUS)});\nstatus(${J(root)}, { task: ${J(id)}, sessions: {} });\n`,
-    ],
-    ['history', `const { history } = await import(${J(HISTORY)});\nhistory(${J(root)}, { task: ${J(id)} });\n`],
-    ['prune', `const { prune } = await import(${J(PRUNE)});\nprune(${J(root)}, { olderThan: 0 });\n`],
-  ];
-  const runs = await Promise.all(commands.map(([, body]) => child(body)));
-  exitedZero(runs, (i) => commands[i][0]);
+  const { commands, runs } = await recoveryCommands(root, id);
   for (const [i, run] of runs.entries()) {
     assert.ok(run.err.includes('remains unfinished (dir-occupied)'), `${commands[i][0]} stderr: ${run.err || 'empty'}`);
     assert.ok(!run.err.includes('will not be retried'), `${commands[i][0]} reported a live intent as lost: ${run.err}`);

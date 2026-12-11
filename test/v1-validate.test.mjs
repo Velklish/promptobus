@@ -101,34 +101,24 @@ test('the optional MCP denial capability is valid at the participant id bound an
   assert.equal(reference.participant(badManagedHttp), false);
 });
 
-test('parity: valid fixtures are accepted by both validators', () => {
-  for (const model of MODELS) {
-    const set = fixtures('valid', model);
-    assert.ok(set.length, `model ${model} has no valid fixture`);
-    for (const { name, value } of set) {
-      const mine = validate(model, value);
-      const theirs = reference[model](value);
-      assert.equal(mine.ok, true, `${model}/${name}: own validator rejected — ${mine.code} ${mine.at} ${mine.note}`);
-      assert.equal(theirs, true, `${model}/${name}: ajv rejected — ${ajv.errorsText(reference[model].errors)}`);
-    }
+for (const model of MODELS) {
+  for (const [verdict, expected] of [
+    ['valid', true],
+    ['invalid', false],
+  ]) {
+    test(`${model}: both readers classify ${verdict} fixtures`, () => {
+      const set = fixtures(verdict, model);
+      assert.ok(set.length, `model ${model} has no ${verdict} fixture`);
+      for (const { name, value } of set) {
+        const mine = validate(model, value);
+        const theirs = reference[model](value);
+        assert.equal(mine.ok, expected, `${model}/${name}: own validator — ${mine.code} ${mine.at} ${mine.note}`);
+        assert.equal(theirs, expected, `${model}/${name}: ajv — ${ajv.errorsText(reference[model].errors)}`);
+        if (!expected) assert.ok(ERROR_CODES.includes(mine.code), `${model}/${name}: unknown code ${mine.code}`);
+      }
+    });
   }
-});
-
-test('parity: invalid fixtures are rejected by both validators', () => {
-  for (const model of MODELS) {
-    const set = fixtures('invalid', model);
-    assert.ok(set.length, `model ${model} has no invalid fixture`);
-    for (const { name, value } of set) {
-      const mine = validate(model, value);
-      const theirs = reference[model](value);
-      assert.equal(mine.ok, false, `${model}/${name}: own validator let it through`);
-      assert.equal(theirs, false, `${model}/${name}: ajv let it through`);
-      // The refusal must carry a code: the human text is the adapter's business,
-      // and the consumer must parse the refusal by the code.
-      assert.ok(ERROR_CODES.includes(mine.code), `${model}/${name}: code «${mine.code}» is not in the list`);
-    }
-  }
-});
+}
 
 test('a self-parent is the documented runtime-only task validation rule', () => {
   const child = JSON.parse(readFileSync(path.join(FIXTURES, 'valid', 'task', 'child-with-parent.json'), 'utf8'));

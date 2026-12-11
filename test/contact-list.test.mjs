@@ -132,25 +132,9 @@ function send(task, from, to, type) {
       modifiedTracked: [],
     });
     const { assignmentAfterId } = store.participantOf(store.readTask(home, task), from).metadata;
-    return store.sendMessage(
-      home,
-      task,
-      {
-        ...message,
-        artifact: { content: body, subject: { ...snapshot, assignmentAfterId } },
-      },
-      HINTS,
-    );
-  }
-  return store.sendMessage(
-    home,
-    task,
-    {
-      ...message,
-      ...(type === 'artifact' ? { artifactPath } : {}),
-    },
-    HINTS,
-  );
+    message.artifact = { content: body, subject: { ...snapshot, assignmentAfterId } };
+  } else if (type === 'artifact') message.artifactPath = artifactPath;
+  return store.sendMessage(home, task, message, HINTS);
 }
 
 for (const task of [ROOT, CHILD]) {

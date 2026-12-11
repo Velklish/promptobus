@@ -20,6 +20,8 @@ const specs = [
   { harness: 'codex', file: '.codex/hooks.json', event: 'PostToolUse', stop: 'Stop', nested: true },
 ];
 
+const foreignRoot = path.join(sandbox, 'foreign');
+mkdirSync(foreignRoot);
 for (const spec of specs) {
   for (const action of ['install', 'uninstall', 'drop']) {
     test(`${spec.harness}: ${action} removes only the legacy runner through a root alias`, async () => {
@@ -32,8 +34,6 @@ for (const spec of specs) {
         nodePath: action === 'uninstall' ? path.basename(nodeAlias) : process.execPath,
       });
       const runner = path.join(alias, host.busHookRel());
-      const foreignRoot = path.join(sandbox, 'foreign');
-      mkdirSync(foreignRoot, { recursive: true });
       const command = `"${process.execPath}" "${runner}"`;
       const group = (value) =>
         spec.nested ? { matcher, hooks: [{ type: 'command', command: value }] } : { command: value, matcher };

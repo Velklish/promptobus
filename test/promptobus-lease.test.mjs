@@ -1,3 +1,4 @@
+import './home.mjs';
 // `promptobus lease -- <command…>` on real processes: two measuring runs never overlap, and a holder
 // killed with SIGKILL does not keep a waiter out. Run: npm test
 import {
@@ -16,7 +17,8 @@ import { once } from 'node:events';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { check } from './check.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import { makeSandbox } from './sandbox.mjs';
 
 const SB = makeSandbox('promptobus-lease-');
@@ -122,7 +124,7 @@ process.on('exit', () => {
   for (const f of orphans) reap(f);
 });
 
-{
+test('PID publication rejects incomplete and invalid records', async (t) => {
   const file = path.join(SB, 'pid-publication.pid');
   const producer = spawn(
     process.execPath,
@@ -148,32 +150,37 @@ process.on('exit', () => {
     { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] },
   );
   const exited = once(producer, 'exit');
+  t.after(async () => {
+    if (producer.exitCode === null && producer.signalCode === null) producer.kill('SIGKILL');
+    await exited;
+  });
   const [opened] = await once(producer, 'message');
-  check(
-    'PID readiness waits while an owned producer has opened an empty file',
+  assert.ok(
     opened === 'opened' && !pidPublished(file) && readPid(file).raw === '',
-    JSON.stringify(readPid(file)),
+    'PID readiness waits while an owned producer has opened an empty file' + ' — ' + JSON.stringify(readPid(file)),
   );
   const partial = once(producer, 'message');
   producer.send('partial');
   const [part] = await partial;
-  check(
-    'PID readiness refuses partial positive digits without the publication newline',
+  assert.ok(
     part === 'partial' && !pidPublished(file) && Number(readPid(file).raw) > 0,
-    JSON.stringify(readPid(file)),
+    'PID readiness refuses partial positive digits without the publication newline' +
+      ' — ' +
+      JSON.stringify(readPid(file)),
   );
   const completed = once(producer, 'message');
   producer.send('complete');
   const [complete] = await completed;
   const [code] = await exited;
-  check(
-    'PID readiness accepts the complete newline-terminated producer PID',
+  assert.ok(
     complete === 'complete' && code === 0 && pidPublished(file) && readPid(file).pid === producer.pid,
-    JSON.stringify({ code, expected: producer.pid, ...readPid(file) }),
+    'PID readiness accepts the complete newline-terminated producer PID' +
+      ' — ' +
+      JSON.stringify({ code, expected: producer.pid, ...readPid(file) }),
   );
-}
+});
 
-{
+test('cleanup targets only positive published PIDs', () => {
   const file = path.join(SB, 'pid-cleanup.pid');
   const invalid = [
     '',
@@ -197,48 +204,56 @@ process.on('exit', () => {
     writeFileSync(file, raw);
     reap(file, kill);
   }
-  check(
-    'PID cleanup skips missing, incomplete and invalid records without signalling',
-    calls.length === 0,
-    JSON.stringify({ invalid, calls }),
+  assert.equal(
+    calls.length,
+    0,
+    'PID cleanup skips missing, incomplete and invalid records without signalling' +
+      ' — ' +
+      JSON.stringify({ invalid, calls }),
   );
   writeFileSync(file, '123\n');
   reap(file, kill);
-  check(
-    'PID cleanup signals only a complete positive safe PID',
-    JSON.stringify(calls) === JSON.stringify([[123, 'SIGKILL']]),
+  assert.equal(
     JSON.stringify(calls),
+    JSON.stringify([[123, 'SIGKILL']]),
+    'PID cleanup signals only a complete positive safe PID' + ' — ' + JSON.stringify(calls),
   );
-}
+});
 
-// Two participants of one task, both measuring, started in the same tick.
-{
-  const a = run(['--as', 'worker:a', '--task', 'lease-t1', '--wait', '30', '--', ...measure('a')]);
-  const b = run(['--as', 'worker:b', '--task', 'lease-t1', '--wait', '30', '--', ...measure('b')]);
-  const [ra, rb] = await Promise.all([a.done, b.done]);
+function measuredSpans(prefix = '') {
   const spans = {};
   for (const line of readFileSync(STAMPS, 'utf8').trim().split('\n')) {
     const [what, who, at] = line.split(' ');
-    (spans[who] ??= {})[what] = Number(at);
+    if (who.startsWith(prefix)) (spans[who] ??= { who })[what] = Number(at);
   }
-  const [first, second] = Object.values(spans).sort((x, y) => x.enter - y.enter);
-  check(
-    'two measuring runs of one task under the lease do not overlap: the second enters after the first exits',
+  return Object.values(spans).sort((a, b) => a.enter - b.enter);
+}
+
+// Two participants of one task, both measuring, started in the same tick.
+test('machine lease serializes commands and reports waits', async () => {
+  const a = run(['--as', 'worker:a', '--task', 'lease-t1', '--wait', '30', '--', ...measure('a')]);
+  const b = run(['--as', 'worker:b', '--task', 'lease-t1', '--wait', '30', '--', ...measure('b')]);
+  const [ra, rb] = await Promise.all([a.done, b.done]);
+  const [first, second] = measuredSpans();
+  assert.ok(
     ra.code === 0 && rb.code === 0 && first && second && second.enter >= first.exit,
-    JSON.stringify({ spans, codes: [ra.code, rb.code], stderr: [ra.err, rb.err] }),
+    'two measuring runs of one task under the lease do not overlap: the second enters after the first exits' +
+      ' — ' +
+      JSON.stringify({ spans: [first, second], codes: [ra.code, rb.code], stderr: [ra.err, rb.err] }),
   );
   const waited = [ra, rb].find((r) => r.err.includes('waiting'));
-  check(
-    'the one that waited printed who held the machine: address, task, command and since when',
+  assert.ok(
     /machine lease is held by worker:[ab] \(task lease-t1\) · node -e .* · since \d{4}-\d\d-\d\dT.* · pid \d+ — waiting, up to 30 s/.test(
       waited?.err ?? '',
     ),
-    JSON.stringify([ra.err, rb.err]),
+    'the one that waited printed who held the machine: address, task, command and since when' +
+      ' — ' +
+      JSON.stringify([ra.err, rb.err]),
   );
-}
+});
 
 // Two approval branches start from one main tip. Only one publisher may touch its index at a time.
-{
+test('keyed publications serialize fast-forwards and preserve refusal evidence', async () => {
   const repo = path.join(SB, 'publication');
   mkdirSync(repo);
   const git = (...args) =>
@@ -327,20 +342,19 @@ process.on('exit', () => {
       env: { LC_ALL: 'C' },
     });
   const a = publishUnderLease('a', repo, 30, publisher('a', release));
-  let b;
+  let b, ra, rb;
   try {
     await until(() => existsSync(stamps) || a.child.exitCode !== null || a.child.signalCode !== null);
     const alias = path.join(SB, 'publication-alias');
     symlinkSync(repo, alias);
     const timedOut = evidence('timeout', await publishUnderLease('timeout', alias, 0, publisher('timeout')).done);
-    check(
-      'a keyed lease wait refusal leaves no publisher entry, exit or result',
+    assert.ok(
       neverEntered(timedOut) &&
         timedOut.cli.code === 1 &&
         /clone publication lease is held by approver:a .* — waited .* the bound; your command was not run/.test(
           timedOut.cli.err,
         ),
-      JSON.stringify(timedOut),
+      'a keyed lease wait refusal leaves no publisher entry, exit or result' + ' — ' + JSON.stringify(timedOut),
     );
     b = publishUnderLease('b', alias, 30, publisher('b'));
     await Promise.race([b.saw, b.done]);
@@ -354,81 +368,62 @@ process.on('exit', () => {
     ]).done;
     const aHolding = (seen) => seen.length === 1 && seen[0].name === 'a' && seen[0].event === 'enter';
     const duringOther = events();
-    check(
-      'a different clone key can publish while the first publisher is held',
+    assert.ok(
       other.code === 0 && existsSync(otherMarker) && aHolding(duringOther),
-      JSON.stringify({ other, events: duringOther }),
+      'a different clone key can publish while the first publisher is held' +
+        ' — ' +
+        JSON.stringify({ other, events: duringOther }),
     );
     const machineA = run(['--as', 'worker:machine-a', '--wait', '10', '--', ...measure('within-a')]);
     const machineB = run(['--as', 'worker:machine-b', '--wait', '10', '--', ...measure('within-b')]);
     const machineResults = await Promise.all([machineA.done, machineB.done]);
-    const machineSpans = {};
-    for (const line of readFileSync(STAMPS, 'utf8').trim().split('\n')) {
-      const [what, who, at] = line.split(' ');
-      if (who.startsWith('within-')) (machineSpans[who] ??= {})[what] = Number(at);
-    }
-    const [machineFirst, machineSecond] = Object.values(machineSpans).sort((x, y) => x.enter - y.enter);
+    const machineSpans = measuredSpans('within-');
+    const [machineFirst, machineSecond] = machineSpans;
     const duringMachine = events();
-    check(
-      'machine holders still exclude each other while a keyed publisher holds the clone',
+    assert.ok(
       machineResults.every((r) => r.code === 0) &&
         machineSecond?.enter >= machineFirst?.exit &&
         aHolding(duringMachine),
-      JSON.stringify({ machineResults, machineSpans, events: duringMachine }),
+      'machine holders still exclude each other while a keyed publisher holds the clone' +
+        ' — ' +
+        JSON.stringify({ machineResults, machineSpans, events: duringMachine }),
     );
   } finally {
     writeFileSync(release, 'go');
+    [ra, rb] = await Promise.all([a.done, b?.done]);
   }
-  const [ra, rb] = await Promise.all([a.done, b.done]);
   const finished = events();
   const first = evidence('a', ra, finished);
   const second = evidence('b', rb, finished);
-  const published = resultReady(first, 0);
-  const refused = resultReady(second, 128);
-  check(
-    'successful fast-forward has a result and enter/exit stamps at CLI completion',
-    published,
-    JSON.stringify(first),
-  );
-  check('refused fast-forward has a result and enter/exit stamps at CLI completion', refused, JSON.stringify(second));
+  assert.ok(resultReady(first, 0), JSON.stringify(first));
+  assert.ok(resultReady(second, 128), JSON.stringify(second));
   const aExit = first.events.find((event) => event.event === 'exit')?.at;
   const bEnter = second.events.find((event) => event.event === 'enter')?.at;
-  check(
-    'two publishers keyed by the canonical clone root, including a symlink alias, do not overlap',
+  assert.ok(
     bEnter >= aExit && rb.err.includes('clone publication lease is held by approver:a'),
-    JSON.stringify({ a: first, b: second }),
+    'two publishers keyed by the canonical clone root, including a symlink alias, do not overlap' +
+      ' — ' +
+      JSON.stringify({ a: first, b: second }),
   );
-  if (published) {
-    const merged = JSON.parse(readFileSync(first.file, 'utf8'));
-    check(
-      'the successful publisher moves the clone HEAD to its approval branch',
-      merged.code === 0 &&
-        merged.before.head !== merged.after.head &&
-        merged.after.head === mustGit('rev-parse', 'accept-a'),
-      JSON.stringify({ ...first, result: merged }),
-    );
-  }
-  if (refused) {
-    const merged = JSON.parse(readFileSync(second.file, 'utf8'));
-    check(
-      'a refused fast-forward under the clone lease leaves the clone index, tree and untracked bytes unchanged',
-      merged.code === rb.code &&
-        /not possible to fast-forward/i.test(merged.stderr) &&
-        JSON.stringify(merged.before) === JSON.stringify(merged.after) &&
-        merged.before.head === mustGit('rev-parse', 'accept-a') &&
-        merged.before.status === '?? owner-untracked.txt\n',
-      JSON.stringify({ ...second, result: merged }),
-    );
-  }
+  const accepted = JSON.parse(readFileSync(first.file, 'utf8'));
+  const rejected = JSON.parse(readFileSync(second.file, 'utf8'));
+  const target = mustGit('rev-parse', 'accept-a');
+  assert.equal(accepted.code, 0);
+  assert.notEqual(accepted.before.head, accepted.after.head);
+  assert.equal(accepted.after.head, target);
+  assert.equal(rejected.code, rb.code);
+  assert.match(rejected.stderr, /not possible to fast-forward/i);
+  assert.equal(JSON.stringify(rejected.before), JSON.stringify(rejected.after));
+  assert.equal(rejected.before.head, target);
+  assert.equal(rejected.before.status, '?? owner-untracked.txt\n');
   const missingCommand = path.join(SB, 'publisher-executable-does-not-exist');
   const failedLaunch = evidence('launch', await publishUnderLease('launch', repo, 0, [missingCommand]).done);
-  check(
-    'a keyed child launch failure leaves no publisher entry, exit or result',
+  assert.ok(
     neverEntered(failedLaunch) &&
       [126, 127].includes(failedLaunch.cli.code) &&
       failedLaunch.cli.err.includes(missingCommand) &&
       /not found|no such file/i.test(failedLaunch.cli.err),
-    JSON.stringify(failedLaunch),
+    'a keyed child launch failure leaves no publisher entry, exit or result' + ' — ' + JSON.stringify(failedLaunch),
   );
   const missingMarker = path.join(SB, 'missing-key-command.ran');
   const missing = await run([
@@ -439,15 +434,14 @@ process.on('exit', () => {
     '-e',
     `require('fs').writeFileSync(${JSON.stringify(missingMarker)}, '1')`,
   ]).done;
-  check(
-    'a missing clone key refuses before running the publication command',
+  assert.ok(
     missing.code === 1 && missing.err.includes('--key') && !existsSync(missingMarker),
-    JSON.stringify(missing),
+    'a missing clone key refuses before running the publication command' + ' — ' + JSON.stringify(missing),
   );
-}
+});
 
 // A dead wrapper cannot free a clone lock while its exec'd publication command survives.
-{
+test('keyed holder lasts until its child exits', async () => {
   const repo = path.join(SB, 'surviving-publication');
   mkdirSync(repo);
   const pidFile = path.join(SB, 'surviving-publisher.pid');
@@ -480,25 +474,29 @@ process.on('exit', () => {
     '-e',
     `require('fs').writeFileSync(${JSON.stringify(ran)}, '1')`,
   ]);
-  await until(() => waiter.err().includes('waiting') || existsSync(ran), 5000);
-  check(
-    'a keyed lease stays held by the surviving child after its wrapper is killed',
-    held?.alive && held.childPid === commandPid && waiter.err().includes('waiting') && !existsSync(ran),
-    JSON.stringify({ held, commandPid, rawPidBytes, wait: waiter.err(), ran: existsSync(ran) }),
-  );
-  writeFileSync(release, 'go');
-  const next = await waiter.done;
-  check(
-    'the next keyed publisher runs after the surviving child exits',
+  let next;
+  try {
+    await until(() => waiter.err().includes('waiting') || existsSync(ran), 5000);
+    assert.ok(held?.alive, JSON.stringify(held));
+    assert.equal(held.childPid, commandPid, rawPidBytes);
+    assert.match(waiter.err(), /waiting/);
+    assert.equal(existsSync(ran), false);
+  } finally {
+    writeFileSync(release, 'go');
+    next = await waiter.done;
+  }
+  assert.ok(
     next.code === 0 &&
       existsSync(ran) &&
       /^clone publication lease: free/.test(lease.leaseLines(ROOT, Date.now(), repo)[0]),
-    JSON.stringify({ next, lines: lease.leaseLines(ROOT, Date.now(), repo) }),
+    'the next keyed publisher runs after the surviving child exits' +
+      ' — ' +
+      JSON.stringify({ next, lines: lease.leaseLines(ROOT, Date.now(), repo) }),
   );
-}
+});
 
 // If the wrapper died before its child registered, automatic recovery has no safe proof.
-{
+test('a dead wrapper without a known child requires explicit recovery', async () => {
   const repo = path.join(SB, 'ambiguous-publication');
   mkdirSync(repo);
   const scope = createHash('sha256').update(realpathSync(repo)).digest('hex');
@@ -521,19 +519,20 @@ process.on('exit', () => {
     '-e',
     `require('fs').writeFileSync(${JSON.stringify(ran)}, '1')`,
   ]).done;
-  check(
-    'a dead wrapper without a known child pid requires explicit recovery and runs no publisher',
+  assert.ok(
     result.code === 1 &&
       result.err.includes(lock) &&
       result.err.includes('verify the publisher and child are dead') &&
       !existsSync(ran) &&
       existsSync(lock),
-    JSON.stringify(result),
+    'a dead wrapper without a known child pid requires explicit recovery and runs no publisher' +
+      ' — ' +
+      JSON.stringify(result),
   );
-}
+});
 
 // A holder killed mid-measurement: the waiter proceeds by liveness, well inside its bound.
-{
+test('status tracks the holder and recovery after SIGKILL', async () => {
   const pidFile = path.join(SB, 'killed-child.pid');
   orphans.push(pidFile);
   const holder = run(['--as', 'worker:dies', '--task', 'lease-t1', '--wait', '30', '--', ...sitter(pidFile)]);
@@ -556,31 +555,30 @@ process.on('exit', () => {
   );
   await waiter.saw;
   const seen = lease.leaseLines(ROOT);
-  check(
-    'status names the holder and the waiter while one waits on the other',
+  holder.child.kill('SIGKILL');
+  const r = await waiter.done;
+  await holder.done;
+  reap(pidFile);
+  assert.ok(
     /^machine lease: held by worker:dies \(task lease-t1\) · node -e .* · pid \d+$/.test(seen[0]) &&
       seen.length === 2 &&
       /^machine lease: waiting — worker:next \(task lease-t1\) · node -e /.test(seen[1]),
-    JSON.stringify(seen),
+    'status names the holder and the waiter while one waits on the other' + ' — ' + JSON.stringify(seen),
   );
-  holder.child.kill('SIGKILL');
-  const r = await waiter.done;
-  check(
-    'a holder killed with SIGKILL does not block the waiter: it runs its command, far inside its 30 s bound',
+  assert.ok(
     r.code === 0 && existsSync(ran) && r.ms < 20_000,
-    JSON.stringify({ code: r.code, ms: r.ms, err: r.err }),
+    'a holder killed with SIGKILL does not block the waiter: it runs its command, far inside its 30 s bound' +
+      ' — ' +
+      JSON.stringify({ code: r.code, ms: r.ms, err: r.err }),
   );
-  await holder.done;
-  reap(pidFile);
-  check(
-    'after both, the machine reads free and no waiter is left listed',
+  assert.ok(
     /^machine lease: free/.test(lease.leaseLines(ROOT).join('\n')) && lease.leaseLines(ROOT).length === 1,
-    JSON.stringify(lease.leaseLines(ROOT)),
+    'after both, the machine reads free and no waiter is left listed' + ' — ' + JSON.stringify(lease.leaseLines(ROOT)),
   );
-}
+});
 
 // The bound: a live holder that outlasts it is named in the refusal, and nothing is run.
-{
+test('timeout and signal preserve holder and child exit semantics', async () => {
   const pidFile = path.join(SB, 'bound-child.pid');
   orphans.push(pidFile);
   const holder = run(['--as', 'worker:long', '--task', 'lease-t2', '--wait', '30', '--', ...sitter(pidFile)]);
@@ -596,38 +594,38 @@ process.on('exit', () => {
     '-e',
     `require('fs').writeFileSync(${JSON.stringify(ran)},'1')`,
   ]).done;
-  check(
-    "past the bound the waiter fails with the holder's line and does not run its command",
+  const ranBeforeRelease = existsSync(ran);
+  holder.child.kill('SIGTERM');
+  const h = await holder.done;
+  assert.ok(
     r.code === 1 &&
-      !existsSync(ran) &&
+      !ranBeforeRelease &&
       /machine lease is held by worker:long \(task lease-t2\) · .* — waited \d+ s, the bound; your command was not run/.test(
         r.err,
       ),
-    JSON.stringify(r),
+    "past the bound the waiter fails with the holder's line and does not run its command" + ' — ' + JSON.stringify(r),
   );
-  holder.child.kill('SIGTERM');
-  const h = await holder.done;
-  check(
-    "a signal to the holder reaches its command, the wrapper exits with that command's code, and the lease is free",
+  assert.ok(
     h.code === 143 && /^machine lease: free/.test(lease.leaseLines(ROOT)[0]),
-    JSON.stringify({ h, lines: lease.leaseLines(ROOT) }),
+    "a signal to the holder reaches its command, the wrapper exits with that command's code, and the lease is free" +
+      ' — ' +
+      JSON.stringify({ h, lines: lease.leaseLines(ROOT) }),
   );
-}
+});
 
 // Exit code of the command, and a refusal with nothing to run.
-{
+test('command exit code and missing command refusal', async () => {
   const r = await run(['--wait', '30', '--', 'node', '-e', 'process.exit(7)']).done;
-  check("the wrapper exits with the command's own code", r.code === 7, JSON.stringify(r));
+  assert.equal(r.code, 7, "the wrapper exits with the command's own code" + ' — ' + JSON.stringify(r));
   const none = await run(['--as', 'worker:x']).done;
-  check(
-    'no command is a refusal that shows the form',
+  assert.ok(
     none.code === 1 && none.err.includes('lease: no command to run'),
-    JSON.stringify(none),
+    'no command is a refusal that shows the form' + ' — ' + JSON.stringify(none),
   );
-}
+});
 
 // A waiter that meets a holder between its `mkdir` and its record names it once the record lands.
-{
+test('waiter identifies a holder that publishes its record late', async () => {
   const root = path.join(SB, 'early');
   const pidFile = path.join(SB, 'early-holder.pid');
   orphans.push(pidFile);
@@ -670,17 +668,18 @@ process.on('exit', () => {
   rmSync(lock, { recursive: true, force: true });
   const code = await done;
   reap(pidFile);
-  check(
-    'a holder caught before its record is written is named by the wait line once the record lands, not as a nameless caller',
+  assert.ok(
     code === 0 &&
       /^machine lease is held by worker:late \(task lease-t4\) · npm test · /.test(err) &&
       !err.includes('named no address'),
-    JSON.stringify({ code, err }),
+    'a holder caught before its record is written is named by the wait line once the record lands, not as a nameless caller' +
+      ' — ' +
+      JSON.stringify({ code, err }),
   );
-}
+});
 
 // A lock left by a dead process reads as such in `status` until the next taker drops it.
-{
+test('status distinguishes a dead PID from a held lease', () => {
   const root = path.join(SB, 'dead');
   mkdirSync(path.join(root, 'machine.lock'), { recursive: true });
   writeFileSync(
@@ -692,62 +691,64 @@ process.on('exit', () => {
     `${JSON.stringify({ address: 'worker:gone', task: 'lease-t3', command: 'npm test' })}\n`,
   );
   const lines = lease.leaseLines(root);
-  check(
-    'status says a lock of a dead pid was left, names it, and does not call it held',
+  assert.ok(
     /^machine lease: left by a dead process — worker:gone \(task lease-t3\) · npm test · since 2026-09-25T10:00:00.000Z/.test(
       lines[0],
     ),
-    JSON.stringify(lines),
+    'status says a lock of a dead pid was left, names it, and does not call it held' + ' — ' + JSON.stringify(lines),
   );
-}
+});
 
 // A lease directory this user does not own is refused before anything is created in it.
 if (process.getuid?.() !== 0 && process.platform !== 'win32') {
-  const marker = path.join(SB, 'foreign.ran');
-  const foreign = await run(
-    [
-      '--as',
-      'worker:x',
-      '--wait',
-      '5',
-      '--',
-      'node',
-      '-e',
-      `require('fs').writeFileSync(${JSON.stringify(marker)},'1')`,
-    ],
-    { env: { [lease.LEASE_DIR_VAR]: '/' } },
-  ).done;
-  check(
-    'a lease directory owned by another user is refused: nothing runs and nothing is created in it',
-    foreign.code === 1 &&
-      !existsSync(marker) &&
-      /lease directory \/ belongs to uid 0, not to this user .* your command was not run/.test(foreign.err) &&
-      !existsSync('/machine.lock') &&
-      !existsSync('/waiters'),
-    JSON.stringify(foreign),
-  );
-  const target = path.join(SB, 'link-target');
-  mkdirSync(target);
-  const link = path.join(SB, 'link');
-  symlinkSync(target, link);
-  const linked = await run(['--wait', '5', '--', 'node', '-e', 'process.exit(0)'], {
-    env: { [lease.LEASE_DIR_VAR]: link },
-  }).done;
-  check(
-    'a lease directory that is a symbolic link is refused, and nothing is created behind it',
-    linked.code === 1 && linked.err.includes('is a symbolic link') && readdirSync(target).length === 0,
-    JSON.stringify(linked),
-  );
+  test('foreign and symlink lease roots are refused before command execution', async () => {
+    const marker = path.join(SB, 'foreign.ran');
+    const foreign = await run(
+      [
+        '--as',
+        'worker:x',
+        '--wait',
+        '5',
+        '--',
+        'node',
+        '-e',
+        `require('fs').writeFileSync(${JSON.stringify(marker)},'1')`,
+      ],
+      { env: { [lease.LEASE_DIR_VAR]: '/' } },
+    ).done;
+    assert.ok(
+      foreign.code === 1 &&
+        !existsSync(marker) &&
+        /lease directory \/ belongs to uid 0, not to this user .* your command was not run/.test(foreign.err) &&
+        !existsSync('/machine.lock') &&
+        !existsSync('/waiters'),
+      'a lease directory owned by another user is refused: nothing runs and nothing is created in it' +
+        ' — ' +
+        JSON.stringify(foreign),
+    );
+    const target = path.join(SB, 'link-target');
+    mkdirSync(target);
+    const link = path.join(SB, 'link');
+    symlinkSync(target, link);
+    const linked = await run(['--wait', '5', '--', 'node', '-e', 'process.exit(0)'], {
+      env: { [lease.LEASE_DIR_VAR]: link },
+    }).done;
+    assert.ok(
+      linked.code === 1 && linked.err.includes('is a symbolic link') && readdirSync(target).length === 0,
+      'a lease directory that is a symbolic link is refused, and nothing is created behind it' +
+        ' — ' +
+        JSON.stringify(linked),
+    );
+  });
 }
 
 // The default place is outside every store home and one per user of the machine.
-{
+test('default lease root is per user', () => {
   const env = { ...process.env };
   delete env[lease.LEASE_DIR_VAR];
   const root = lease.leaseRoot(env);
-  check(
-    'without the override the lease lives in one machine-wide place per user, not in a store home',
+  assert.ok(
     process.platform === 'win32' ? root.endsWith('promptobus-lease') : root === `/tmp/promptobus-${process.getuid()}`,
-    root,
+    'without the override the lease lives in one machine-wide place per user, not in a store home' + ' — ' + root,
   );
-}
+});

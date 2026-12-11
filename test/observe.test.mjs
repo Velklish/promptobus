@@ -407,15 +407,20 @@ test('bounded waiting returns a new message or explicitly times out idle', async
   assert.equal(empty.nextCursor, arrived.nextCursor);
 });
 
-test('incomplete selected mail fails without recovery, unrelated intents do not block, and retry keeps order', async () => {
+async function ownerContinuation() {
   const { cwd, home, host, send } = fixture();
   const first = await observe(host, { task: root }, ownerEnv);
+  const command = () => cli(cwd, ['--task', root, '--after', first.nextCursor], ownerEnv);
+  return { cwd, home, host, send, first, command };
+}
+
+test('incomplete selected mail fails without recovery, unrelated intents do not block, and retry keeps order', async () => {
+  const { home, host, send, first, command } = await ownerContinuation();
   const draft = (task) => newMessage(task, store.addrDir(b), ['orchestrator'], 'status', 'draft', null, new Date(at));
   const unrelated = commitIntent(home, other, draft(other), new Date(at));
   const unselected = commitIntent(home, child, draft(child), new Date(at));
   const early = commitIntent(home, root, draft(root), new Date(at));
   const late = await send(root, a, 'status', 'later commit');
-  const command = () => cli(cwd, ['--task', root, '--after', first.nextCursor], ownerEnv);
   const refused = command();
   assert.equal(refused.status, 1);
   assert.equal(refused.stdout, '');
@@ -439,11 +444,9 @@ test('incomplete selected mail fails without recovery, unrelated intents do not 
 });
 
 test('out-of-store files, non-regular entries and oversize records fail without a partial page or cursor', async () => {
-  const { cwd, home, host, send } = fixture();
-  const first = await observe(host, { task: root }, ownerEnv);
+  const { cwd, home, send, command } = await ownerContinuation();
   const id = await send(root, a, 'status', 'Not returned on any read refusal');
   writeStalls(home, root, { [a]: { reason: 'holder stalled', at } });
-  const command = () => cli(cwd, ['--task', root, '--after', first.nextCursor], ownerEnv);
   const assertUnavailable = () => {
     const refused = command();
     assert.equal(refused.status, 1);

@@ -64,6 +64,21 @@ function cli(session, ...args) {
   return { code: ran.status, out: `${ran.stdout}${ran.stderr}` };
 }
 
+function sendFromRoot(recipient, type, body) {
+  const sent = cli('root-session', 'send', recipient, '--task', ROOT, '--type', type, '--body', body);
+  assert.equal(sent.code, 0, sent.out);
+  return sent;
+}
+
+function sendFromSibling(type, body) {
+  store.sendMessage(
+    home,
+    ROOT,
+    { from: 'teamlead:group-two', to: 'teamlead:group-one', type, body, session: 'second-lead' },
+    { status: 'promptobus status' },
+  );
+}
+
 function toolsAs(env, ...calls) {
   const ran = spawnSync(process.execPath, [BIN, 'mcp'], {
     cwd: stand,
@@ -147,18 +162,7 @@ test('a root teamlead record is an address alias of its child orchestrator, and 
 });
 
 test("a root send to teamlead:<slug> lands in the root slot and counts once in the teamlead's mailbox", () => {
-  const sent = cli(
-    'root-session',
-    'send',
-    'teamlead:group-one',
-    '--task',
-    ROOT,
-    '--type',
-    'question',
-    '--body',
-    'root asks the lead',
-  );
-  assert.equal(sent.code, 0, sent.out);
+  const sent = sendFromRoot('teamlead:group-one', 'question', 'root asks the lead');
   assert.match(sent.out, new RegExp(`sent question → teamlead:group-one · from orchestrator · task ${ROOT}`), sent.out);
   assert.deepEqual(unread(), { root: 1, child: 0 });
   assert.equal(store.countMailbox(home, CHILD, 'orchestrator'), 1);
@@ -186,18 +190,7 @@ test('mail already read draws no knock, past the re-knock threshold too', async 
 });
 
 test('a second message draws exactly one more knock', async () => {
-  const sent = cli(
-    'root-session',
-    'send',
-    'teamlead:group-one',
-    '--task',
-    ROOT,
-    '--type',
-    'answer',
-    '--body',
-    'root answer',
-  );
-  assert.equal(sent.code, 0, sent.out);
+  sendFromRoot('teamlead:group-one', 'answer', 'root answer');
   clock += 1000;
   assert.deepEqual(await knocks(CHILD, clock), [{ address: 'orchestrator', unread: '1' }]);
   assert.deepEqual(await knocks(ROOT, clock), []);
@@ -207,18 +200,7 @@ test('a second message draws exactly one more knock', async () => {
 
 test('sibling traffic between teamleads stays in the root task', () => {
   const before = unread();
-  store.sendMessage(
-    home,
-    ROOT,
-    {
-      from: 'teamlead:group-two',
-      to: 'teamlead:group-one',
-      type: 'status',
-      body: 'sibling note',
-      session: 'second-lead',
-    },
-    { status: 'promptobus status' },
-  );
+  sendFromSibling('status', 'sibling note');
   assert.deepEqual(unread(), { root: before.root + 1, child: before.child });
 });
 
@@ -236,18 +218,7 @@ test("sibling mail is read and marked by the receiving teamlead's mailbox, and n
 });
 
 test("root mail keeps its sender, the root task's orchestrator, named with its task in the teamlead's mailbox header", () => {
-  const sent = cli(
-    'root-session',
-    'send',
-    'teamlead:group-one',
-    '--task',
-    ROOT,
-    '--type',
-    'task',
-    '--body',
-    'root assigns',
-  );
-  assert.equal(sent.code, 0, sent.out);
+  sendFromRoot('teamlead:group-one', 'task', 'root assigns');
   const landed = store.taskMessageHeaders(home, ROOT).findLast((m) => m.type === 'task');
   assert.equal(landed.sender, 'orchestrator');
   assert.deepEqual(landed.recipients, ['teamlead-group-one']);
@@ -323,18 +294,7 @@ test('mail an earlier version left at the root slot is read in place with siblin
       },
     }),
   ].map((sent) => sent.message.id);
-  store.sendMessage(
-    home,
-    ROOT,
-    {
-      from: 'teamlead:group-two',
-      to: 'teamlead:group-one',
-      type: 'status',
-      body: 'sibling beside legacy mail',
-      session: 'second-lead',
-    },
-    { status: 'promptobus status' },
-  );
+  sendFromSibling('status', 'sibling beside legacy mail');
   const childBefore = store.taskMessageHeaders(home, CHILD).length;
   assert.equal(store.countInbox(home, ROOT, 'teamlead:group-one'), 3);
   const [mailbox] = teamleadTools(['promptobus_mailbox', {}]);
@@ -461,18 +421,7 @@ test('root mail an earlier version wrote into the child is read in place, and th
 
 test("status and task show the teamlead's address alias line and count its mail at the primary address", () => {
   teamleadTools(['promptobus_mailbox', {}]);
-  store.sendMessage(
-    home,
-    ROOT,
-    {
-      from: 'teamlead:group-two',
-      to: 'teamlead:group-one',
-      type: 'question',
-      body: 'counted where?',
-      session: 'second-lead',
-    },
-    { status: 'promptobus status' },
-  );
+  sendFromSibling('question', 'counted where?');
   const shown = cli('root-session', 'status', '--task', ROOT);
   assert.match(shown.out, new RegExp(`teamlead:group-one · child task ${CHILD}`), shown.out);
   assert.match(
@@ -735,18 +684,7 @@ test('a send to root:<slug> is refused while the root record and the child owner
 
 test('mail to the teamlead of a closed child stays in the root task', () => {
   store.closeTask(home, SIBLING);
-  const sent = cli(
-    'root-session',
-    'send',
-    'teamlead:group-two',
-    '--task',
-    ROOT,
-    '--type',
-    'status',
-    '--body',
-    'after close',
-  );
-  assert.equal(sent.code, 0, sent.out);
+  sendFromRoot('teamlead:group-two', 'status', 'after close');
   assert.equal(store.countInbox(home, ROOT, 'teamlead:group-two'), 1);
 });
 

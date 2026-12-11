@@ -1,5 +1,6 @@
 import './home.mjs';
 import assert from 'node:assert/strict';
+import { jsonFiles } from './terminal-files.mjs';
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
@@ -21,14 +22,6 @@ const person = (id, role = 'worker') => ({
   capabilities: null,
   metadata: {},
 });
-const jsonFiles = (directory) =>
-  fs.existsSync(directory)
-    ? fs
-        .readdirSync(directory)
-        .filter((name) => name.endsWith('.json'))
-        .sort()
-    : [];
-
 function fixture(t) {
   const root = makeSandbox('promptobus-v1-');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

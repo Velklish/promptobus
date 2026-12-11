@@ -936,21 +936,26 @@ test('filter-free review preview reads a SHA-256 linked worktree and split index
   assert.equal(planningTreeHash(root), before);
 });
 
+function partialClone(t) {
+  const { root, repo: source, home } = launchPreviewFixture(t);
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'pipe', encoding: 'utf8' }).trim();
+  git(source, 'config', 'uploadpack.allowFilter', 'true');
+  const base = git(source, 'rev-parse', 'HEAD');
+  const blob = git(source, 'rev-parse', 'HEAD:fixture.txt');
+  git(source, 'add', 'fixture.txt');
+  git(source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'edited');
+  const checkout = path.join(root, 'partial');
+  git(root, 'clone', '--no-checkout', '--filter=blob:none', pathToFileURL(source).href, checkout);
+  git(checkout, 'checkout', '-q', 'HEAD');
+  assert.ok(git(checkout, 'rev-list', '--objects', '--missing=print', 'HEAD').split('\n').includes(`?${blob}`));
+  return { root, source, home, checkout, base, blob };
+}
+
 test(
   'partial clone preview refuses Git without the no-lazy-fetch option before an object read',
   { skip: process.platform === 'win32' },
   async (t) => {
-    const { root, repo: source, home } = launchPreviewFixture(t);
-    const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'pipe', encoding: 'utf8' }).trim();
-    git(source, 'config', 'uploadpack.allowFilter', 'true');
-    const base = git(source, 'rev-parse', 'HEAD');
-    const blob = git(source, 'rev-parse', 'HEAD:fixture.txt');
-    git(source, 'add', 'fixture.txt');
-    git(source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'edited');
-    const checkout = path.join(root, 'partial');
-    git(root, 'clone', '--no-checkout', '--filter=blob:none', pathToFileURL(source).href, checkout);
-    git(checkout, 'checkout', '-q', 'HEAD');
-    assert.match(git(checkout, 'rev-list', '--objects', '--missing=print', 'HEAD'), new RegExp(`\\?${blob}`));
+    const { root, source, home, checkout, base } = partialClone(t);
     const bin = path.join(root, 'old-git');
     const commands = path.join(root, 'git-commands.jsonl');
     const gitPath = process.env.PATH.split(path.delimiter)
@@ -1017,17 +1022,7 @@ test(
 
 for (const entry of ['CLI', 'library']) {
   test(`${entry} review preview identifies a missing blob without contacting the promisor`, async (t) => {
-    const { root, repo: source, home } = launchPreviewFixture(t);
-    const git = (cwd, ...args) => execFileSync('git', args, { cwd, stdio: 'pipe', encoding: 'utf8' }).trim();
-    git(source, 'config', 'uploadpack.allowFilter', 'true');
-    const base = git(source, 'rev-parse', 'HEAD');
-    const blob = git(source, 'rev-parse', 'HEAD:fixture.txt');
-    git(source, 'add', 'fixture.txt');
-    git(source, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-m', 'edited');
-    const checkout = path.join(root, 'partial');
-    git(root, 'clone', '--no-checkout', '--filter=blob:none', pathToFileURL(source).href, checkout);
-    git(checkout, 'checkout', '-q', 'HEAD');
-    assert.ok(git(checkout, 'rev-list', '--objects', '--missing=print', 'HEAD').split('\n').includes(`?${blob}`));
+    const { root, source, home, checkout, base, blob } = partialClone(t);
     const trace = path.join(root, 'git-preview.trace');
     const previousTrace = process.env.GIT_TRACE;
     process.env.GIT_TRACE = trace;

@@ -1,19 +1,9 @@
-// Regression on the journal of read mail — `promptobus promptobus history`.
-// Run: npm test
-//
-// The subject is three properties the prose promises and that you cannot check by eye:
-// history returns entries from OLDEST to newest, the default limit counts entries (not
-// messages), and reading history marks NOTHING as read. The last one costs more than the
-// others: history and mailbox live in the same store, and a command that accidentally
-// fetched would silently eat unread mail of a live participant.
-//
-// The participant filter is checked as a pair "empty and not empty": an address with
-// unread mail has an empty history, one that fetched does not. One half of that pair
-// would stay green on a broken filter.
+import './home.mjs';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { check } from './check.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import { makeSandbox, writeHostConfig } from './sandbox.mjs';
 import { capture, expectFail } from './console.mjs';
 
@@ -43,12 +33,16 @@ function isFirstHistoryLine(line) {
 }
 
 for (const year of [2026, 2027]) {
-  const line = `  ${year}-03-01T12:34:56.789Z${firstLineFields}`;
-  check(`history line accepts a valid ${year} recording time`, isFirstHistoryLine(line), line);
+  test(`history line accepts a valid ${year} recording time`, () => {
+    const line = `  ${year}-03-01T12:34:56.789Z${firstLineFields}`;
+    assert.ok(isFirstHistoryLine(line), line);
+  });
 }
 for (const date of ['2026-not-a-date', '2026-02-30T12:34:56.789Z']) {
-  const line = `  ${date}${firstLineFields}`;
-  check(`history line rejects malformed recording time ${date}`, !isFirstHistoryLine(line), line);
+  test(`history line rejects malformed recording time ${date}`, () => {
+    const line = `  ${date}${firstLineFields}`;
+    assert.ok(!isFirstHistoryLine(line), line);
+  });
 }
 for (const [field, wrong] of [
   [TASK, SECOND],
@@ -57,8 +51,10 @@ for (const [field, wrong] of [
   ['orchestrator', REVIEWER],
   ['took the assignment', ''],
 ]) {
-  const line = `  2026-03-01T12:34:56.789Z${firstLineFields.replace(field, wrong)}`;
-  check(`history line rejects a wrong or missing ${field} field`, !isFirstHistoryLine(line), line);
+  test(`history line rejects a wrong or missing ${field} field`, () => {
+    const line = `  2026-03-01T12:34:56.789Z${firstLineFields.replace(field, wrong)}`;
+    assert.ok(!isFirstHistoryLine(line), line);
+  });
 }
 
 store.createTask(HOME, { id: TASK, title: 'correspondence journal', owner: 'sess-orch' });
@@ -99,107 +95,74 @@ store.sendMessage(HOME, SECOND, {
 store.readInbox(HOME, TASK, 'orchestrator');
 store.readInbox(HOME, SECOND, 'orchestrator');
 
-const unreadBefore = store.countInbox(HOME, TASK, WORKER);
-check(
-  'stand: the worker has unread mail — something to measure mailbox inviolability by',
-  unreadBefore === 1,
-  String(unreadBefore),
-);
+test('history renders read messages in order without consuming unread mail', () => {
+  const unreadBefore = store.countInbox(HOME, TASK, WORKER);
+  assert.equal(unreadBefore, 1);
+  const all = capture(() => history(ROOT, {}));
+  const lines = all.split('\n').filter((l) => l.includes(' · '));
+  assert.equal(lines.length, 5, all);
+  assert.match(lines[0], /STEP-ONE/);
+  assert.match(lines[4], /NEIGHBOUR/);
+  assert.ok(isFirstHistoryLine(lines[0]), lines[0]);
+  assert.doesNotMatch(all, /second paragraph/);
+  assert.match(lines[4], / · artifact diff-obzora\.patch/);
+  const artId = store.history(HOME, { task: SECOND }).entries[0].message.artifact;
+  assert.equal(typeof artId, 'string');
+  assert.ok(artId.length > 0 && !lines[4].includes(artId), `${artId} · ${lines[4]}`);
+  assert.equal(store.countInbox(HOME, TASK, WORKER), unreadBefore);
+  assert.equal(store.countInbox(HOME, TASK, 'orchestrator'), 0);
+});
 
-const all = capture(() => history(ROOT, {}));
-const lines = all.split('\n').filter((l) => l.includes(' · '));
-check('default: all read entries of both tasks are returned', lines.length === 5, `${lines.length}: ${all}`);
-check('order: from oldest entries to newest', lines[0]?.includes('STEP-ONE') && lines[4]?.includes('NEIGHBOUR'), all);
-check(
-  'the line names time, task, type, and both sides as bus addresses',
-  isFirstHistoryLine(lines[0]),
-  lines[0] ?? all,
-);
-check(
-  'body is compressed to the first paragraph — the second does not go into the line',
-  !all.includes('second paragraph'),
-  lines[0],
-);
-const withArt = lines[4];
-check(
-  'the artifact is named by file name, not by the metadata-record id',
-  / · artifact diff-obzora\.patch/.test(withArt),
-  withArt,
-);
-// Reverse half: the id did not land in the line at all. Without it the check above
-// would stay green on a line that prints the raw field next to the name.
-const artId = store.history(HOME, { task: SECOND }).entries[0].message.artifact;
-check(
-  'the metadata-record id does not go into the line — a person sees one name, not two',
-  typeof artId === 'string' && artId.length > 0 && withArt && !withArt.includes(artId),
-  `${artId} · ${withArt}`,
-);
+test('task and participant constrain history', () => {
+  const one = capture(() => history(ROOT, { task: TASK }));
+  assert.match(one, /REVIEW-NOTE/);
+  assert.doesNotMatch(one, /NEIGHBOUR/);
+  const boxed = capture(() => history(ROOT, { task: TASK, participant: 'orchestrator' }));
+  assert.equal(boxed.split('\n').filter((l) => l.includes(' · ')).length, 4, boxed);
+  assert.match(
+    capture(() => history(ROOT, { task: TASK, participant: WORKER })),
+    /history is empty/,
+  );
+});
 
-// Fetching history does not touch the mailbox: the worker's unread is still there, the
-// orchestrator's is still empty. The check sits RIGHT after the first call — before
-// filters: if the command broke the mailbox, every check below would measure an already
-// spoiled stand.
-check(
-  "history marks nothing as read — the worker's unread is still there",
-  store.countInbox(HOME, TASK, WORKER) === unreadBefore && store.countInbox(HOME, TASK, 'orchestrator') === 0,
-  `${store.countInbox(HOME, TASK, WORKER)} / ${store.countInbox(HOME, TASK, 'orchestrator')}`,
-);
+test('limit returns the newest entries and indicates truncation', () => {
+  const limited = capture(() => history(ROOT, { limit: '2' }));
+  const tail = limited.split('\n').filter((l) => l.includes(' · '));
+  assert.equal(tail.length, 2, limited);
+  assert.match(tail[1], /NEIGHBOUR/);
+  assert.match(limited, /older ones exist/);
+  assert.doesNotMatch(
+    capture(() => history(ROOT, { all: true })),
+    /older ones exist/,
+  );
+});
 
-const one = capture(() => history(ROOT, { task: TASK }));
-check(
-  '--task: the neighboring task does not enter the output',
-  one.includes('REVIEW-NOTE') && !one.includes('NEIGHBOUR'),
-  one,
-);
+test('all and limit conflict', () => {
+  const both = expectFail(() => history(ROOT, { all: true, limit: '3' }));
+  assert.ok(
+    both.failed && /--all and --limit together are not accepted/.test(both.out),
+    '--all and --limit together — a refusal, not a silent pick of one of the two' + ' — ' + both.out,
+  );
+});
 
-const boxed = capture(() => history(ROOT, { task: TASK, participant: 'orchestrator' }));
-check(
-  '--participant: the address is accepted as a bus address, not as a mailbox directory name',
-  boxed.split('\n').filter((l) => l.includes(' · ')).length === 4,
-  boxed,
-);
-const empty = capture(() => history(ROOT, { task: TASK, participant: WORKER }));
-check(
-  '--participant: an address that did not fetch the mailbox has empty history — the filter works both ways',
-  empty.includes('history is empty'),
-  empty,
-);
-
-const limited = capture(() => history(ROOT, { limit: '2' }));
-const tail = limited.split('\n').filter((l) => l.includes(' · '));
-check(
-  '--limit: the tail is returned — last entries, not first',
-  tail.length === 2 && tail[1].includes('NEIGHBOUR'),
-  limited,
-);
-check('--limit: truncated output says older ones exist', /older ones exist/.test(limited), limited);
-check(
-  '--all: full output does not talk about older ones',
-  !/older ones exist/.test(capture(() => history(ROOT, { all: true }))),
-  'all',
-);
-
-// --- refusals ------------------------------------------------------------------
-
-const both = expectFail(() => history(ROOT, { all: true, limit: '3' }));
-check(
-  '--all and --limit together — a refusal, not a silent pick of one of the two',
-  both.failed && /--all and --limit together are not accepted/.test(both.out),
-  both.out,
-);
 for (const bad of ['0', '-1', 'abc', '2.5']) {
-  const r = expectFail(() => history(ROOT, { limit: bad }));
-  check(`--limit "${bad}" — refusal with the value itself in the text`, r.failed && r.out.includes(`"${bad}"`), r.out);
+  test(`--limit "${bad}" — refusal with the value itself in the text`, () => {
+    const r = expectFail(() => history(ROOT, { limit: bad }));
+    assert.ok(r.failed && r.out.includes(`"${bad}"`), r.out);
+  });
 }
-const ghost = expectFail(() => history(ROOT, { task: 'net-takoy' }));
-check(
-  'unknown task — the refusal lists the known ones, rather than returning emptiness',
-  ghost.failed && /task "net-takoy" is not in the journal/.test(ghost.out) && ghost.out.includes(TASK),
-  ghost.out,
-);
-const badAddr = expectFail(() => history(ROOT, { participant: 'boss' }));
-check(
-  'invalid participant address — refusal by address grammar, not an empty page',
-  badAddr.failed && /worker:<slug>/.test(badAddr.out),
-  badAddr.out,
-);
+test('unknown task names known tasks', () => {
+  const ghost = expectFail(() => history(ROOT, { task: 'net-takoy' }));
+  assert.ok(
+    ghost.failed && /task "net-takoy" is not in the journal/.test(ghost.out) && ghost.out.includes(TASK),
+    'unknown task — the refusal lists the known ones, rather than returning emptiness' + ' — ' + ghost.out,
+  );
+});
+
+test('invalid participant reports the address grammar', () => {
+  const badAddr = expectFail(() => history(ROOT, { participant: 'boss' }));
+  assert.ok(
+    badAddr.failed && /worker:<slug>/.test(badAddr.out),
+    'invalid participant address — refusal by address grammar, not an empty page' + ' — ' + badAddr.out,
+  );
+});

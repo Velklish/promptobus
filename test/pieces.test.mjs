@@ -1,5 +1,7 @@
 // Piece placement, the one rule the digest and the BB native panel board both read.
-import { check } from './check.mjs';
+import './home.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 
 const { currentResult, piecesOf } = await import('../dist/index.js');
 
@@ -34,61 +36,43 @@ const journal = [
   message(3, 'reviewer-gamma', 'result'),
   message(4, 'approver-gamma', 'result'),
 ];
-const where = placed(people, journal);
-check('a piece without a worker result stays at the worker step', where.alpha === 'worker', JSON.stringify(where));
-check('a piece whose worker reported is held by its reviewer', where.beta === 'reviewer', JSON.stringify(where));
-check('a piece the approver accepted is done', where.gamma === null, JSON.stringify(where));
-check('a standalone review starts at the reviewer step', where.solo === 'reviewer', JSON.stringify(where));
-check(
-  'governance addresses are no pieces',
-  !('orchestrator' in where) && Object.keys(where).length === 4,
-  JSON.stringify(where),
-);
+test('pipeline order excludes governance, starts solo reviews and puts completed pieces last', () => {
+  const pieces = piecesOf(people, journal, STEPS);
+  assert.deepEqual(
+    pieces.map(({ slug, step }) => [slug, step]),
+    [
+      ['alpha', 'worker'],
+      ['beta', 'reviewer'],
+      ['solo', 'reviewer'],
+      ['gamma', null],
+    ],
+  );
+  assert.deepEqual(pieces.at(-1).participants, [
+    { step: 'worker', id: 'worker-gamma' },
+    { step: 'reviewer', id: 'reviewer-gamma' },
+    { step: 'approver', id: 'approver-gamma' },
+  ]);
+});
 
-const order = piecesOf(people, journal, STEPS).map((piece) => piece.slug);
-check(
-  'pieces sort by step with done last',
-  JSON.stringify(order) === JSON.stringify(['alpha', 'beta', 'solo', 'gamma']),
-  JSON.stringify(order),
-);
-const gamma = piecesOf(people, journal, STEPS).find((piece) => piece.slug === 'gamma');
-check(
-  'a piece names its participant per step in pipeline order',
-  JSON.stringify(gamma.participants) ===
-    JSON.stringify([
-      { step: 'worker', id: 'worker-gamma' },
-      { step: 'reviewer', id: 'reviewer-gamma' },
-      { step: 'approver', id: 'approver-gamma' },
-    ]),
-  JSON.stringify(gamma.participants),
-);
+test('a later assignment reopens the worker step', () => {
+  const reassigned = [...journal, message(5, 'orchestrator', 'task', ['worker-beta'])];
+  assert.equal(placed(people, reassigned).beta, 'worker');
+});
 
-const reassigned = [...journal, message(5, 'orchestrator', 'task', ['worker-beta'])];
-check(
-  'a new assignment after the result returns the piece to its step',
-  placed(people, reassigned).beta === 'worker',
-  JSON.stringify(placed(people, reassigned)),
-);
+test('only declared steps participate in placement', () => {
+  const declared = [participant('worker:delta'), participant('security:delta'), participant('approver:delta')];
+  const result = message(1, 'worker-delta', 'result');
+  assert.equal(placed(declared, [result], ['worker', 'security', 'approver']).delta, 'security');
+  assert.equal(placed([participant('security:only')], []).only, undefined);
+});
 
-const declared = [participant('worker:delta'), participant('security:delta'), participant('approver:delta')];
-const declaredJournal = [message(1, 'worker-delta', 'result')];
-check(
-  'a step the shipped pipeline does not know holds a piece when the steps name it',
-  placed(declared, declaredJournal, ['worker', 'security', 'approver']).delta === 'security',
-  JSON.stringify(placed(declared, declaredJournal, ['worker', 'security', 'approver'])),
-);
-check(
-  'an address whose prefix is not a given step is no piece',
-  placed([participant('security:only')], [], STEPS).only === undefined,
-);
-
-check(
-  'a participant without a valid boundary has no current result',
-  currentResult(participant('worker:x', null), [message(1, 'worker-x', 'result')]) === null &&
-    currentResult(participant('worker:x', 'bogus'), [message(1, 'worker-x', 'result')]) === null,
-);
-check(
-  'the current result is the newest one after the boundary',
-  currentResult(participant('worker:x'), [message(1, 'worker-x', 'result'), message(2, 'worker-x', 'result')])?.id ===
-    id(2),
-);
+const results = [message(1, 'worker-x', 'result'), message(2, 'worker-x', 'result')];
+for (const boundary of [null, 'bogus', id(2), id(3)]) {
+  test(`no current result for missing, invalid or superseding boundary ${boundary}`, () => {
+    assert.equal(currentResult(participant('worker:x', boundary), results), null);
+  });
+}
+test('only the newest result strictly after assignment counts', () => {
+  assert.equal(currentResult(participant('worker:x'), results)?.id, id(2));
+  assert.equal(currentResult(participant('worker:x', id(1)), results)?.id, id(2));
+});

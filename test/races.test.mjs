@@ -1,36 +1,3 @@
-// Multi-process contention where the engine does not cover it: participants
-// under the journal lock, uniqueness of record names on disk, artifact
-// metadata, and the warden place. With real processes, not promises in one:
-// the subject is the atomic filesystem primitives (`mkdir` of the lock, `wx`
-// of the journal, `link` of the record name), and inside one process they
-// never meet themselves.
-//
-// Moved with the code: the sections on two-process read-modify-write
-// and on atomicity ("the first one wins").
-// Run with the package's own command: `npm test`.
-//
-// **Three checks were removed and are not lost.** They ran the same contention
-// through the compatibility layer that [v1-races.test.mjs](v1-races.test.mjs)
-// checks directly on the engine, and after the layer was removed they would
-// have become verbatim copies: "two processes write concurrently into one
-// inbox" is covered there by "two processes send into one mailbox — nothing
-// is lost and the sender order is intact", "exactly one of eight creates a
-// task" — "eight processes create one task — success for exactly one", "two
-// readers of one mailbox" — "two readers of one mailbox — no refusal and no
-// duplicated message".
-//
-// **The multi-process race for an artifact NAME in the task files folder was
-// removed, and it has no replacement.** The name is taken by the hard link
-// itself: `linkSync` refuses `EEXIST` on a taken name, and the next one is
-// chosen in a loop at the mechanism door (`placeFile` in the consumer
-// adapter). The property is held by that FS refusal, not by a check before
-// the write, and it is covered sequentially — by the consumer adapter suite,
-// "artifact: a namesake does not overwrite the former — the link itself takes
-// the name". There is no multi-process stand at the door: it would have cost
-// its own harness for a branch where the FS itself is the arbiter.
-// Home diversion before any import that is not a Node built-in: a module that
-// resolved a home path at load would see the real one. [home.mjs](home.mjs) says
-// what it applies; the sentinel in tmpdir-sweep.test.mjs keeps the order.
 import './home.mjs';
 import assert from 'node:assert/strict';
 import {
@@ -44,6 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { spawn } from 'node:child_process';
+import { child as runChild, racers as runRace, exitedZero } from './journal-race.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -79,121 +47,9 @@ process.on('exit', () => rmSync(SB, { recursive: true, force: true }));
 
 const J = JSON.stringify;
 
-// Child report "reached the barrier". The first line of its stdout is not
-// returned into the checks.
-const READY = '__ready__';
-
-// A child process with code on the input: exit code, stdout, and stderr in
-// one resolve.
-//
-// The return code is taken from EVERY child, not only where it is asked. The
-// body of a fallen child prints nothing, and its silence is indistinguishable
-// from an overwritten record: a count check named the consequence as the
-// cause — "the message was overwritten" instead of "the process did not run".
-//
-// Resolve on `close`, not on `exit`: `exit` arrives before the pipes are
-// drained, and the stderr tail of a fallen child would leave with the
-// diagnosis it is read for.
-//
-// `ready` is the barrier hook: it is called exactly once, with the child
-// stdin on the readiness report, or with `null` if the child died without
-// reporting. The second is required: a fallen child would otherwise lock the
-// barrier forever, and the check needs its return code live.
-function child(body, { ready = null } = {}) {
-  const code = `const m = await import(${J(DIST)});\n${RECIPE}${body}`;
-  return new Promise((resolve) => {
-    const ch = spawn(process.execPath, ['--input-type=module', '-e', code], {
-      stdio: [ready ? 'pipe' : 'ignore', 'pipe', 'pipe'],
-    });
-    let out = '';
-    let err = '';
-    let pending = ready;
-    const arrive = (stdin) => {
-      if (!pending) return;
-      const hook = pending;
-      pending = null;
-      hook(stdin);
-    };
-    ch.stdout.on('data', (d) => {
-      out += d;
-      if (out.startsWith(`${READY}\n`)) arrive(ch.stdin);
-    });
-    ch.stderr.on('data', (d) => {
-      err += d;
-    });
-    ch.on('close', (c) => {
-      arrive(null);
-      resolve({ code: c, out: (ready ? out.slice(out.indexOf('\n') + 1) : out).trim(), err: err.trim() });
-    });
-  });
-}
-
-// Every child exited zero — checked BEFORE any count of messages and
-// artifacts. The detail names the fallen one and carries its stderr: the
-// diagnosis lives there, not in the number of missing items.
-function exitedZero(kids, who = (i) => `#${i}`) {
-  const dead = kids.map((k, i) => ({ ...k, who: who(i) })).filter((k) => k.code !== 0);
-  assert.equal(
-    dead.length,
-    0,
-    dead.map((k) => `child ${k.who} exited with code ${k.code}: ${k.err || 'stderr empty'}`).join('\n'),
-  );
-}
-
-// Barrier for races: children report readiness and sleep on a stdin read, and
-// the parent releases them all at once when everyone has gathered. Without
-// the barrier they queue by process-start time, and the window between the
-// check and the write — the one being fixed — never arrives at all.
-//
-// By readiness, not by a shared time mark. The mark gave a head start on
-// launching node and importing `dist`, and it was calibrated for a quiet
-// machine: under load (load average 41–43) half of the eight children entered
-// the barrier AFTER the mark, +27…−159 ms, and the race degenerated into an
-// almost sequential start. The report knows nothing of load: there are no
-// latecomers by construction, and a measurement of eight children over 5
-// rounds gave a barrier-exit spread of 0…3 ms against 7…28 ms for the mark on
-// the same machine.
-//
-// Waiting on stdin is a block, not a spin: it burns no CPU time at all.
-// Taking stdin off the read after the release is required: left in the
-// stream, it would keep the child event loop alive after the race body had
-// finished.
-function racers(n, body) {
-  const doors = [];
-  let seen = 0;
-  let gathered = null;
-  const all = new Promise((r) => {
-    gathered = r;
-  });
-  const arrive = (stdin) => {
-    if (stdin) {
-      // The error listener is attached as soon as the door is laid, not at
-      // release: a child that reported readiness and died at once would leave
-      // the pipe with no listener, and EPIPE would bring the suite down.
-      stdin.on('error', () => {});
-      doors.push(stdin);
-    }
-    seen += 1;
-    if (seen === n) gathered();
-  };
-  const kids = Array.from({ length: n }, (_, i) =>
-    child(
-      `const i = ${i};\nconsole.log(${J(READY)});\n` +
-        "await new Promise((r) => process.stdin.once('data', r));\nprocess.stdin.pause();\n" +
-        body,
-      { ready: arrive },
-    ),
-  );
-  return all.then(() => {
-    // A child could die between the report and the release: EPIPE here is not
-    // a stand refusal, and the error listener on the door stands from the
-    // moment it is laid.
-    for (const door of doors) door.end('go\n');
-    return Promise.all(kids);
-  });
-}
-
-// --- two-process read-modify-write ---------------------------------
+const prelude = `const m = await import(${J(DIST)});\n` + RECIPE;
+const child = (body) => runChild(prelude + body);
+const racers = (n, body) => runRace(n, prelude, body);
 
 test('two processes write participants — no record is lost', async () => {
   // Without the lock the second writer lays the list it read before the
