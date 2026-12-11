@@ -5,7 +5,8 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { makeSandbox, writeHostConfig } from './sandbox.mjs';
-import { capture } from './console.mjs';
+import { sink } from './routing-stubs.mjs';
+import { capture, quiet } from './console.mjs';
 import * as store from '../lib/store.js';
 import { hostOf } from '../lib/host.js';
 import { done } from '../lib/done.js';
@@ -305,21 +306,23 @@ test('a resumed Codex session includes usage before its last lift in the same ge
   assert.deepEqual(project(f)[0].tokens, tokens(90, 160, 0, 8));
 });
 
+async function cliText(f, args) {
+  const output = sink();
+  const quit = process.exit;
+  try {
+    process.exit = (code) => {
+      throw new Error('fixture CLI exit ' + code);
+    };
+    const code = await quiet(() => runPromptobus(args, { host: f.host, env: {}, output }));
+    assert.equal(code, 0);
+    return output.text;
+  } finally {
+    process.exit = quit;
+  }
+}
+
 test('telemetry reference and CLI help describe the recorded token report', async () => {
-  const f = fixture();
-  let text = '';
-  assert.equal(
-    await runPromptobus(['help'], {
-      host: f.host,
-      env: {},
-      output: {
-        write: (s) => {
-          text += s;
-        },
-      },
-    }),
-    0,
-  );
+  const text = await cliText(fixture(), ['help']);
   assert.match(text, /stats \[--task <id>\]/);
   const reference = readFileSync(new URL('../docs/reference/03-cli.md', import.meta.url), 'utf8');
   assert.match(reference, /`tokens`.*cacheRead.*cacheWrite/);
@@ -361,6 +364,22 @@ test('recorded transcript and registry ownership reject foreign session paths an
   }
 });
 
+function generations(f, harness, rows) {
+  const sessionId = 'fixture-' + harness;
+  const tokenLog = { sessionId, path: log(f, 'closed-' + harness, rows) };
+  participant(f, 'reviewer:api', harness, sessionId, rows, {
+    started: stamp(20),
+    harnessHistory: [{ harness, model: 'old-fixture-model', from: stamp(0), until: stamp(20), sessionId, tokenLog }],
+  });
+  const measured = project(f);
+  assert.deepEqual(
+    measured.map((r) => r.generation),
+    [0, 1],
+  );
+  assert.equal(measured[0].participant, measured[1].participant);
+  return measured;
+}
+
 test('Codex generations subtract the boundary baseline and ignore repeated cumulative totals', () => {
   const f = fixture();
   const rows = [
@@ -370,52 +389,20 @@ test('Codex generations subtract the boundary baseline and ignore repeated cumul
     cumulative(13, 250, 160, 0, 8),
     cumulative(22, 400, 260, 0, 12),
   ];
-  const file = log(f, 'closed-codex', rows);
-  participant(f, 'reviewer:api', 'codex', 'fixture-codex', rows, {
-    started: stamp(20),
-    harnessHistory: [
-      {
-        harness: 'codex',
-        model: 'old-fixture-model',
-        from: stamp(0),
-        until: stamp(20),
-        sessionId: 'fixture-codex',
-        tokenLog: { sessionId: 'fixture-codex', path: file },
-      },
-    ],
-  });
-  const measured = project(f);
+  const measured = generations(f, 'codex', rows);
   assert.deepEqual(
     measured.map((r) => r.tokens),
     [tokens(90, 160, 0, 8), tokens(50, 100, 0, 4)],
   );
-  assert.deepEqual(
-    measured.map((r) => r.generation),
-    [0, 1],
-  );
-  assert.equal(measured[0].participant, measured[1].participant);
 });
 
 test('Claude duplicate assistant messages cannot cross a generation boundary', () => {
   const f = fixture();
   const first = assistant('a', 2, usage(10, 100, 5, 3));
   const rows = [first, { ...first, timestamp: stamp(22) }, assistant('b', 24, usage(7, 30, 0, 2))];
-  const file = log(f, 'closed-claude', rows);
-  participant(f, 'reviewer:api', 'claude', 'fixture-claude', rows, {
-    started: stamp(20),
-    harnessHistory: [
-      {
-        harness: 'claude',
-        model: 'old-fixture-model',
-        from: stamp(0),
-        until: stamp(20),
-        sessionId: 'fixture-claude',
-        tokenLog: { sessionId: 'fixture-claude', path: file },
-      },
-    ],
-  });
+  const measured = generations(f, 'claude', rows);
   assert.deepEqual(
-    project(f).map((r) => r.tokens),
+    measured.map((r) => r.tokens),
     [tokens(10, 100, 5, 3), tokens(7, 30, 0, 2)],
   );
 });
@@ -496,31 +483,7 @@ test('stats --task reports each fixture generation and missing reasons, then sur
   telemetry.appendTelemetry(f.host, f.home, store.readTask(f.home, f.id));
   const other = { ...store.readTask(f.home, f.id), id: 'different-fixture-task' };
   telemetry.appendTelemetry(f.host, f.home, other);
-  let text = '';
-  const quit = process.exit;
-  let code;
-  try {
-    process.exit = (n) => {
-      throw new Error(`fixture CLI exit ${n}`);
-    };
-    await capture(async () => {
-      try {
-        code = await runPromptobus(['stats', '--task', f.id], {
-          host: f.host,
-          env: {},
-          output: {
-            write: (s) => {
-              text += s;
-            },
-          },
-        });
-      } catch {
-        code = 1;
-      }
-    });
-  } finally {
-    process.exit = quit;
-  }
+  const text = await cliText(f, ['stats', '--task', f.id]);
   assert.match(text, /worker:missing/);
   assert.match(text, /teamlead:fixture/);
   assert.match(text, /reviewer:fixture/);
@@ -530,7 +493,6 @@ test('stats --task reports each fixture generation and missing reasons, then sur
   assert.match(text, /wall.*messages.*reviews.*questions.*results/i);
   assert.equal(text.includes(telemetry.taskHash(other.id)), false);
   assert.equal(/savings|\$|cost percent/i.test(text), false);
-  assert.equal(code, 0);
   const lines = text
     .trimEnd()
     .split('\n')
@@ -545,18 +507,6 @@ test('stats --task reports each fixture generation and missing reasons, then sur
   assert.equal(telemetryStats(f.host, { task: f.id }).participants.length, 4);
   assert.equal(telemetryStats(f.host).participants.length, 8);
   rmSync(store.taskDir(f.home, f.id), { recursive: true });
-  text = '';
-  assert.equal(
-    await runPromptobus(['stats', '--task', f.id], {
-      host: f.host,
-      env: {},
-      output: {
-        write: (s) => {
-          text += s;
-        },
-      },
-    }),
-    0,
-  );
-  assert.equal(text.split('\n').filter((line) => line.includes('fixture-model')).length, 4);
+  const afterPrune = await cliText(f, ['stats', '--task', f.id]);
+  assert.equal(afterPrune.split('\n').filter((line) => line.includes('fixture-model')).length, 4);
 });

@@ -12,7 +12,7 @@ import { models, routeLift, routingLine } from '../lib/models.js';
 import { planSpawn } from '../lib/spawn.js';
 import { calibrate } from '../lib/model-routing/calibrate.js';
 import { telemetryRecords } from '../lib/model-routing/telemetry.js';
-import { adapterMap, answeringStub } from './routing-stubs.mjs';
+import { sink, adapterMap, answeringStub } from './routing-stubs.mjs';
 import { makeSandbox, writeHostConfig } from './sandbox.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -70,18 +70,8 @@ function workspace(floor) {
   return hostOf(dir);
 }
 
-function output() {
-  const chunks = [];
-  return {
-    write: (chunk) => chunks.push(chunk),
-    get text() {
-      return chunks.join('');
-    },
-  };
-}
-
 async function decision(host, role = 'security') {
-  const out = output();
+  const out = sink();
   await models(host, {
     role,
     strategy: 'economy',
@@ -119,7 +109,7 @@ test('models resolves the step through its kind and honors an explicit floor', a
     'quick',
     'a step without a declared floor still takes the merged catalog-role floor',
   );
-  const out = output();
+  const out = sink();
   await models(lowered, {
     role: 'security',
     strategy: 'economy',
@@ -132,16 +122,30 @@ test('models resolves the step through its kind and honors an explicit floor', a
   assert.match(out.text, /role: reviewer · step: security · quality floor: 7/);
 });
 
+function securityLift(host) {
+  return routeLift(host, { role: 'security', strategy: 'economy', refresh: true, adapterFor, catalogFile, now });
+}
+
+function securityTask(lift, key, id) {
+  return {
+    id,
+    participants: [
+      {
+        id: 'security-' + key,
+        role: 'security',
+        harness: 'claude',
+        mode: 'managed',
+        sessionRef: 'session-' + key,
+        capabilities: null,
+        metadata: { address: 'security:' + key, model: lift.model, started: timestamp, routing: lift.metadata },
+      },
+    ],
+  };
+}
+
 test('a routed lift carries step and catalog role into metadata and its status line', async () => {
   const host = workspace(7);
-  const lift = await routeLift(host, {
-    role: 'security',
-    strategy: 'economy',
-    refresh: true,
-    adapterFor,
-    catalogFile,
-    now,
-  });
+  const lift = await securityLift(host);
   assert.equal(lift.decision.step, 'security');
   assert.equal(lift.decision.role, 'reviewer');
   assert.equal(lift.metadata.step, 'security');
@@ -256,28 +260,8 @@ test('validation ignores an inherited constructor selector when constructor is a
 
 test('telemetry and calibration retain the step beside its catalog role', async () => {
   const host = workspace(7);
-  const lift = await routeLift(host, {
-    role: 'security',
-    strategy: 'economy',
-    refresh: true,
-    adapterFor,
-    catalogFile,
-    now,
-  });
-  const meta = {
-    id: 'security-t20260926-180000',
-    participants: [
-      {
-        id: 'security-x',
-        role: 'security',
-        harness: 'claude',
-        mode: 'managed',
-        sessionRef: 'session-x',
-        capabilities: null,
-        metadata: { address: 'security:x', model: lift.model, started: timestamp, routing: lift.metadata },
-      },
-    ],
-  };
+  const lift = await securityLift(host);
+  const meta = securityTask(lift, 'x', 'security-t20260926-180000');
   const rows = telemetryRecords(host, sandbox, meta, { at: now + 1000 });
   assert.equal(rows.length, 1);
   assert.equal(rows[0].step, 'security');
@@ -295,28 +279,8 @@ test('telemetry and calibration retain the step beside its catalog role', async 
 
 test('telemetry keeps the routed role after the step declaration changes kind', async () => {
   const oldHost = workspace(7);
-  const lift = await routeLift(oldHost, {
-    role: 'security',
-    strategy: 'economy',
-    refresh: true,
-    adapterFor,
-    catalogFile,
-    now,
-  });
-  const meta = {
-    id: 'security-role-change-t20260926-180000',
-    participants: [
-      {
-        id: 'security-change',
-        role: 'security',
-        harness: 'claude',
-        mode: 'managed',
-        sessionRef: 'session-change',
-        capabilities: null,
-        metadata: { address: 'security:change', model: lift.model, started: timestamp, routing: lift.metadata },
-      },
-    ],
-  };
+  const lift = await securityLift(oldHost);
+  const meta = securityTask(lift, 'change', 'security-role-change-t20260926-180000');
   writeHostConfig(oldHost.workspaceRoot(), {
     tools: ['claude'],
     pipeline: {

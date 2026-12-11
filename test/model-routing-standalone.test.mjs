@@ -14,9 +14,41 @@ import { readTelemetry, telemetryFileOf } from '../lib/model-routing/telemetry.j
 import { preflight } from '../lib/model-routing/preflight.js';
 import * as store from '../lib/store.js';
 import { liveRoutingEnv } from '../scripts/live-entry.mjs';
+import { answeringStub } from './routing-stubs.mjs';
 import { makeSandbox, writeHostConfig } from './sandbox.mjs';
 
 const bin = fileURLToPath(new URL('../bin/promptobus.js', import.meta.url));
+
+async function exhaustAtLift(host, workspace) {
+  await preflight({
+    host,
+    harnesses: ['claude'],
+    adapterFor: () =>
+      answeringStub({
+        state: 'available',
+        reason: null,
+        message: 'fixture',
+        source: 'probe',
+        checkedAt: new Date().toISOString(),
+        resetAt: null,
+      }),
+  });
+  assert.equal(readSnapshot(host).harnesses.claude.state, 'available');
+
+  await assert.rejects(
+    liftoffParticipant({
+      tool: { bin: 'node' },
+      argv: ['-e', 'console.error("You hit your fixture limit"); process.exit(7)'],
+      cwd: workspace,
+      env: process.env,
+      name: 'fixture',
+      role: 'worker',
+      sayLimit: (output) => markLimitAtStart(host, output),
+    }),
+    /exited with code 7.*now marked exhausted/,
+  );
+  assert.equal(readSnapshot(host).harnesses.claude.state, 'exhausted');
+}
 
 async function exercise(t, isolated) {
   const root = makeSandbox('promptobus-telemetry-');
@@ -59,36 +91,7 @@ async function exercise(t, isolated) {
   assert.equal(existsSync(userRouting), false);
   assert.equal(existsSync(routingStateDir), false);
   t.diagnostic(`before: neither ${userRouting} nor ${routingStateDir} exists`);
-  await preflight({
-    host,
-    harnesses: ['claude'],
-    adapterFor: () => ({
-      probe: () => ({
-        state: 'available',
-        reason: null,
-        message: 'fixture',
-        source: 'probe',
-        checkedAt: new Date().toISOString(),
-        resetAt: null,
-      }),
-    }),
-  });
-  assert.equal(readSnapshot(host).harnesses.claude.state, 'available');
-
-  await assert.rejects(
-    liftoffParticipant({
-      tool: { bin: 'node' },
-      argv: ['-e', 'console.error("You hit your fixture limit"); process.exit(7)'],
-      cwd: workspace,
-      env: process.env,
-      name: 'fixture',
-      role: 'worker',
-      sayLimit: (output) => markLimitAtStart(host, output),
-    }),
-    /exited with code 7.*now marked exhausted/,
-  );
-  assert.equal(readSnapshot(host).harnesses.claude.state, 'exhausted');
-
+  await exhaustAtLift(host, workspace);
   const id = 'routing-fixture';
   const owner = 'fixture-owner';
   store.createTask(home, { id, title: 'Fixture', owner });

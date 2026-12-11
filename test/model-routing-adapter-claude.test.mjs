@@ -1,24 +1,6 @@
-// Claude Code availability adapter: what it answers for each state of the
-// account, and what it refuses to say. Run: npm test
-//
-// Nothing here starts a real `claude`. The binary is a stub script the host is
-// told to resolve to ([sandbox.mjs](sandbox.mjs) `stubCommand`), which is what
-// lets the states a live account is never asked to be in — logged out, a build
-// with no `auth` subcommand, a probe that outlives its budget — be checked at all.
-// The suite's hygiene check watches the same rule from the other side.
-//
-// Three checks exist to be broken rather than to pass, and the mutation probes name
-// them: change `MODEL_ALIASES` in the driver and the inventory check reddens;
-// widen the argv the adapter sends and the "no bare word" check reddens, which is
-// the one that keeps a probe from starting a paid turn; and make the probe
-// synchronous again and the event-loop check reddens, which is the one that keeps
-// one adapter from eating the whole preflight budget on its own.
-// Home diversion before any import that is not a Node built-in: a module that
-// resolved a home path at load would see the real one. [home.mjs](home.mjs) says
-// what it applies; the sentinel in tmpdir-sweep.test.mjs keeps the order.
 import './home.mjs';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -68,7 +50,19 @@ const validSnapshot = ajv.compile(JSON.parse(readFileSync(SNAPSHOT_SCHEMA, 'utf8
 const FAKE_EMAIL = 'someone@example.invalid';
 const FAKE_ORG = 'promptobus-fake-org-4c1b7e';
 
-/** The auth answer in the shape the real binary prints, with the fields that must not travel. */
+const expectedInventory = [
+  'claude-fable-5-1',
+  'claude-fable-5',
+  'claude-opus-5-5',
+  'claude-opus-5',
+  'claude-sonnet-5',
+  'claude-haiku-4-5',
+  'fable',
+  'opus',
+  'sonnet',
+  'haiku',
+];
+
 const AUTH_JSON = (loggedIn) =>
   JSON.stringify({
     loggedIn,
@@ -80,24 +74,19 @@ const AUTH_JSON = (loggedIn) =>
     subscriptionType: 'max',
   });
 
-/**
- * A sandbox with a stub `claude` and a host that resolves to it.
- *
- * The host answers exactly what an adapter is allowed to ask — `resolveToolBin`
- * and `routingPaths` — and nothing else: a stand-in that answered more would hide
- * an adapter reaching for the store home. `version` rides on the tool answer the
- * way the workspace host really returns it, and the three drivers already read it
- * that way.
- */
-function sandbox(body, { version = '2.1.251', ok = true } = {}) {
+function sandbox(body, { version = '2.1.251', ok = true, shell = false } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'promptobus-adapter-claude-'));
   const argvFile = path.join(dir, 'argv.json');
-  stubCommand(
-    dir,
-    CLAUDE,
-    `import { writeFileSync } from 'node:fs';\n` +
-      `writeFileSync(${JSON.stringify(argvFile)}, JSON.stringify(process.argv.slice(2)));\n${body}`,
-  );
+  if (shell) {
+    writeFileSync(path.join(dir, CLAUDE), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  } else {
+    stubCommand(
+      dir,
+      CLAUDE,
+      `import { writeFileSync } from 'node:fs';\n` +
+        `writeFileSync(${JSON.stringify(argvFile)}, JSON.stringify(process.argv.slice(2)));\n${body}`,
+    );
+  }
   return {
     dir,
     argv: () => JSON.parse(readFileSync(argvFile, 'utf8')),
@@ -111,36 +100,7 @@ function sandbox(body, { version = '2.1.251', ok = true } = {}) {
   };
 }
 
-/**
- * A sandbox whose `claude` is a plain shell script rather than the usual node
- * stub. Exactly one check needs it, and it needs it because of how the stub is
- * launched: `stubCommand` writes `exec node …`, so the stub REPLACES the shell and
- * leaves no wrapper behind, which is the case that does NOT reproduce a grandchild
- * outliving the kill (measured: 308 ms either way). A script that forks and waits
- * does — the same shape the live probe hit. POSIX only, like every stub here.
- */
-function shellSandbox(body) {
-  const dir = mkdtempSync(path.join(tmpdir(), 'promptobus-adapter-claude-'));
-  const bin = path.join(dir, CLAUDE);
-  writeFileSync(bin, `#!/bin/sh\n${body}\n`);
-  chmodSync(bin, 0o755);
-  return {
-    host: {
-      resolveToolBin: () => ({ ok: true, bin, version: '2.1.251' }),
-      routingPaths: () => ({ cacheFile: path.join(dir, 'model-routing', 'cache.json'), overlays: [] }),
-    },
-  };
-}
-
-/**
- * The two calls that leave this process, as the suite answers them.
- *
- * **Nothing here may reach the real ones**, and the default is what enforces it:
- * a keychain that answers nothing and an endpoint that is never asked. A check
- * that wants the account half says so by handing in its own — so a check that
- * forgets to gets `quota_unknown` and an explanation, never a keychain dialog on
- * the machine running `npm test` and never a request to api.anthropic.com.
- */
+// Account tests still cross the auth subprocess boundary. No keychain or HTTP calls escape.
 const NO_ACCOUNT = {
   readCredential: async () => null,
   getJson: async () => {
@@ -148,23 +108,8 @@ const NO_ACCOUNT = {
   },
 };
 
-/**
- * The adapter under test, with the account half stubbed.
- *
- * It is built here rather than taken from `claudeDriver.availability` for one
- * reason: the driver wires the LIVE keychain read and the LIVE endpoint, and a
- * suite that ran those would ask the developer's own keychain for a token. The
- * driver's wiring is pinned separately, as source, by the check at the foot of
- * this file — the same way the lift hook's wiring is pinned.
- */
 const adapter = (deps = {}) => claudeAvailability(inventoryFor, MODEL_SCOPE_IDS, { ...NO_ACCOUNT, ...deps });
 
-/**
- * Call an adapter the way the preflight does: the binary is resolved ONCE, before
- * the probe, and travels in the request ([preflight.js](../lib/model-routing/preflight.js)).
- * A host with no `resolveToolBin` resolves to nothing, which is the `null` the
- * preflight hands over for a host that cannot answer.
- */
 const ask = (adapterObj, host, timeoutMs) =>
   adapterObj.probe({
     host,
@@ -172,6 +117,14 @@ const ask = (adapterObj, host, timeoutMs) =>
     timeoutMs,
     refresh: false,
   });
+// Account scenarios need the real auth subprocess but only a fixed response.
+function loggedIn(version) {
+  if (process.platform === 'win32') {
+    return sandbox(`process.stdout.write(${JSON.stringify(AUTH_JSON(true))});`, { version });
+  }
+  return sandbox(`printf '%s' '${AUTH_JSON(true).replaceAll("'", "'\\''")}'`, { version, shell: true });
+}
+
 const probe = (host, timeoutMs = 15_000, deps = {}) => ask(adapter(deps), host, timeoutMs);
 
 // --- the states --------------------------------------------------------------
@@ -189,10 +142,6 @@ test('no binary is unavailable / binary_missing, and nothing is claimed about th
 });
 
 test('a host that cannot resolve a binary gets a verdict, not a throw', async () => {
-  // The contract's own rule: an adapter answers, it never throws — a thrown error
-  // becomes probe_failed with its text discarded, and the message is the only
-  // diagnostic channel a person has. This is also the shape PB-14's registry check
-  // calls the three drivers with.
   const verdict = await probe(null, 1);
   assert.equal(verdict.state, 'unknown');
   assert.equal(verdict.reason, 'probe_failed');
@@ -252,17 +201,8 @@ test('a probe that outlives its budget is probe_timeout, and the budget is what 
 // --- what is asked, and what is answered -------------------------------------
 
 test('the deadline holds even when a grandchild keeps the output pipe open', async () => {
-  // `close` fires when the last stdio pipe closes, not when the child dies, so a
-  // process the harness left behind holding the inherited pipe would keep the
-  // probe pending long past the kill. Found live on 2026-09-05: a 300 ms deadline
-  // against a shell wrapper whose `sleep 5` held the pipe answered `probe_timeout`
-  // 5.2 s late — the right verdict, at the wrong time, which is the overshoot the
-  // deadline exists to prevent.
-  //
-  // Mutation probe: take the answer, the `destroy` and the `unref` out of the
-  // timeout handler so it waits for `close` again — this goes red on the wall
-  // clock (5.0 s measured) while the verdict itself stays correct.
-  const box = shellSandbox('sleep 5');
+  // A surviving descendant keeps stdout open after the direct child exits.
+  const box = sandbox('sleep 5', { shell: true });
   const started = Date.now();
   const verdict = await probe(box.host, 300);
   const took = Date.now() - started;
@@ -271,21 +211,7 @@ test('the deadline holds even when a grandchild keeps the output pipe open', asy
 });
 
 test('the probe does not block the event loop, so the preflight budget can still fire', async () => {
-  // The preflight holds ONE budget for every adapter, as a timer racing their
-  // promises. A `spawnSync` probe would block the loop for its whole run, that
-  // timer could not fire while this adapter worked, and each blocking adapter
-  // would get the full budget again after its neighbours — the run's ceiling
-  // would become their sum. So what is asserted is not the probe's own duration
-  // but that OTHER work still ran while it was in flight.
-  //
-  // Mutation probe: put `run()` from lib/exec.js back in place of the spawn and
-  // this goes red while every other check in the file stays green.
-  // Counted rather than timed (PB-15.7): the file runs in the pool, and a threshold
-  // in milliseconds would measure the machine's neighbours — measured red once at
-  // 760 ms under load with the adapter behaving. A blocked loop fires a 20 ms
-  // interval once, however long the block (node coalesces the missed periods into
-  // one callback); a probe that yields lets it tick on every turn. Five is a fifth
-  // of what an unloaded run counts here.
+  // Count interval ticks to distinguish a yielding probe from one blocking the deadline timer.
   const box = sandbox(
     `await new Promise((r) => setTimeout(r, 400));\n` + `process.stdout.write(${JSON.stringify(AUTH_JSON(true))});`,
   );
@@ -303,13 +229,7 @@ test('the probe does not block the event loop, so the preflight budget can still
 });
 
 test('the binary comes from the request: this adapter resolves none of its own', async () => {
-  // `resolveToolBin` is synchronous and a host is free to start a process inside
-  // it, so an adapter that called it would hold the event loop and stop the timer
-  // that bounds the whole preflight — no adapter can fix that from its own side.
-  // The preflight resolves once, before the race, and hands the answer over.
-  //
-  // Mutation probe: put `host.resolveToolBin(TOOL)` back at the top of `probe` and
-  // this reddens on the throw while every other check in the file stays green.
+  // Resolution is synchronous, so the adapter must use the preflight result.
   const box = sandbox(`process.stdout.write(${JSON.stringify(AUTH_JSON(true))});`);
   const resolved = box.host.resolveToolBin(CLAUDE);
   const hostile = {
@@ -346,42 +266,12 @@ test('the probe sends one declared subcommand and never a bare word', async () =
 });
 
 test('the inventory is the pinned ids and the alias set the binary publishes, plus the driver default', async () => {
-  // Every name is pinned LITERALLY, not computed from `MODEL_IDS` or
-  // `MODEL_ALIASES`: an expectation derived from the constant under test passes
-  // whatever that constant becomes, and the first mutation probe caught exactly
-  // that. The six ids are the full names the catalog rates — a catalog row and an
-  // inventory that disagreed would exclude every Claude tuple as
-  // `model-not-in-inventory` and blame the catalog for it (PB-13.1) — and the four
-  // aliases include what `claude --help` prints under `--model` on 2.1.263, measured
-  // 2026-09-06, plus the baked `haiku` alias proven by its one-turn liftoff
-  // (PB-34.1). So the ids, the alias set and the default model that feed the
-  // inventory are pinned through one check.
-  //
-  // `claude-fable-5` joined the ids in PB-29 and `claude-fable-5-1` in PB-34, both
-  // read offline out of the binary's own baked catalog rather than guessed. On
-  // 2.1.263 that table holds the two of them as separate first-party rows of
-  // `family:"fable"` and points the alias at the newer one
-  // (`fable:{default:"claude-fable-5-1",per_provider:{gateway:"claude-fable-5"}}`,
-  // `latest_per_family.fable:"claude-fable-5-1"`, `alias_migration` still `{}`), so
-  // the predecessor is a name the binary still takes. An id the catalog rates has
-  // to be in the inventory or every Fable row would be excluded as
-  // `model-not-in-inventory`.
+  // Keep expected IDs independent of the driver, including aliases and the default.
   const box = sandbox(`process.stdout.write(${JSON.stringify(AUTH_JSON(true))});`, { version: '2.1.280' });
   const verdict = await probe(box.host);
   assert.deepEqual(
     verdict.models.map((m) => m.model),
-    [
-      'claude-fable-5-1',
-      'claude-fable-5',
-      'claude-opus-5-5',
-      'claude-opus-5',
-      'claude-sonnet-5',
-      'claude-haiku-4-5',
-      'fable',
-      'opus',
-      'sonnet',
-      'haiku',
-    ],
+    expectedInventory,
   );
   // And the default is in there whatever the alias set says: it is the model every
   // spawn without a `--model` flag asks for.
@@ -435,18 +325,6 @@ test('the inventory the driver hands over is what the adapter reports, not a lis
 });
 
 test('the static Claude inventory is unchanged across old future and unreadable labels', async () => {
-  const expected = [
-    'claude-fable-5-1',
-    'claude-fable-5',
-    'claude-opus-5-5',
-    'claude-opus-5',
-    'claude-sonnet-5',
-    'claude-haiku-4-5',
-    'fable',
-    'opus',
-    'sonnet',
-    'haiku',
-  ];
   for (const version of [
     '2.1.263 (Claude Code)',
     '2.1.279',
@@ -457,7 +335,7 @@ test('the static Claude inventory is unchanged across old future and unreadable 
     const verdict = await probe(sandbox(`process.stdout.write(${JSON.stringify(AUTH_JSON(true))});`, { version }).host);
     assert.deepEqual(
       verdict.models.map((m) => m.model),
-      expected,
+      expectedInventory,
       version,
     );
   }
@@ -475,13 +353,6 @@ test('a host that hands over no version field at all keeps claude-opus-5-5 in th
 
 // --- the account: the tier, the windows, and what never travels ---------------
 
-/**
- * The measured shapes, redacted. Every one of them is a copy of what the spike of
- * 2026-09-06 saw on the owner's machine with the token, the account id and the
- * scoped model's id replaced by `<redacted>` — which is also what `npm run audit`
- * scans the tree for. The adapter reads the scope's DISPLAY name and never its
- * id, and the fixture's redacted id is what says so.
- */
 const FIXTURES = path.join(here, 'fixtures', 'model-routing');
 const fixture = (name) => JSON.parse(readFileSync(path.join(FIXTURES, name), 'utf8'));
 const USAGE = fixture('claude-usage.json');
@@ -556,12 +427,6 @@ test('the credential record is three fields, and the refresh token is not one of
 });
 
 test('a scope display name resolves to pinned ids, and an unknown one resolves to none', () => {
-  // ADR-005: the adapter holds the harness's model dictionary and resolves a
-  // display name into the ids the catalog rates; the resolver matches by exact id
-  // and infers no family, so what it is handed has to be ids.
-  // "Fable" is a FAMILY window and names both ids the binary serves under it: a
-  // tuple on the predecessor spends the same weekly window as one on the successor,
-  // and a table naming only the current alias target would leave it bound by none.
   assert.deepEqual(scopeModels('Fable', MODEL_SCOPE_IDS), ['claude-fable-5-1', 'claude-fable-5']);
   assert.deepEqual(scopeModels('opus', MODEL_SCOPE_IDS), ['claude-opus-5-5', 'claude-opus-5']);
   assert.deepEqual(scopeModels('Sonnet', MODEL_SCOPE_IDS), ['claude-sonnet-5']);
@@ -715,13 +580,7 @@ test('only an account-wide window spends the harness; a spent model scope does n
 });
 
 test('a spent row the harness marks inactive does not exhaust the account, and a locked one does', () => {
-  // This is the one place `is_active` is read. Everywhere else the flag adds
-  // nothing — every window is carried and the pace is per tuple — but here it is
-  // the difference between a limit that is being enforced and one that is not, and
-  // reading a spent inactive row as `exhausted` would take every Claude tuple out
-  // of routing on a limit nothing is applying.
-  //
-  // Mutation probe: drop the `is_active !== false` clause and this reddens.
+  // A scoped limit cannot exhaust unrelated models.
   const inactive = {
     limits: [
       { kind: 'weekly_all', percent: 100, is_active: false, resets_at: '2030-01-04T13:00:00+00:00', scope: null },
@@ -752,7 +611,7 @@ test('logged in with a readable record and a usage answer is available: auth, mo
   // said it too: `available` was a state this harness could not reach. ADR-005
   // supersedes the assumption under it, and the word keeps its meaning — auth,
   // model AND limit confirmed.
-  const box = sandbox(`process.stdout.write(${JSON.stringify(AUTH_JSON(true))});`);
+  const box = loggedIn();
   const wired = account({ replies: { [USAGE_URL]: ok(USAGE) } });
   const verdict = await probe(box.host, 15_000, wired.deps);
   assert.equal(verdict.state, 'available');
@@ -776,7 +635,7 @@ test('the token reaches one header and nothing else — not the verdict, not the
   // goes into an Authorization header and stops there. The written snapshot is
   // grepped, not just the message, because `message` is only the field a token
   // would arrive in most obviously.
-  const box = sandbox(`process.stdout.write(${JSON.stringify(AUTH_JSON(true))});`);
+  const box = loggedIn();
   const wired = account({ replies: { [USAGE_URL]: ok(USAGE) } });
   const verdict = await probe(box.host, 15_000, wired.deps);
   assert.equal(wired.asked[0].token, FAKE_TOKEN, 'the header did get the token');
@@ -808,7 +667,7 @@ test('a token past its expiry is quota_unknown with the tier still reported, and
   // Refreshing rotates the credentials Claude Code itself holds, so a preflight
   // that did it would sign a person out of the session they are working in. The
   // tier survives because it is known offline: an expired token does not unknow it.
-  const box = sandbox(`process.stdout.write(${JSON.stringify(AUTH_JSON(true))});`);
+  const box = loggedIn();
   const wired = account({
     credential: credentialText({ accessToken: FAKE_TOKEN, expiresAt: Date.now() - 1000 }),
     replies: { [USAGE_URL]: ok(USAGE) },
@@ -826,7 +685,7 @@ test('no credential record is quota_unknown, and nothing is claimed about the lo
   // The binary already answered the auth question. A keychain that refused, an
   // item that is not there and a file that is not there are one fact to the
   // caller — no token — and the diagnosis is about the limit.
-  const box = sandbox(`process.stdout.write(${JSON.stringify(AUTH_JSON(true))});`, { version: '2.1.280' });
+  const box = loggedIn('2.1.280');
   const verdict = await probe(box.host, 15_000, { readCredential: async () => null });
   assert.equal(verdict.state, 'unknown');
   assert.equal(verdict.reason, 'quota_unknown');
@@ -835,26 +694,12 @@ test('no credential record is quota_unknown, and nothing is claimed about the lo
   // The inventory is still reported: it is the driver's fact, not the account's.
   assert.deepEqual(
     verdict.models.map((m) => m.model),
-    [
-      'claude-fable-5-1',
-      'claude-fable-5',
-      'claude-opus-5-5',
-      'claude-opus-5',
-      'claude-sonnet-5',
-      'claude-haiku-4-5',
-      'fable',
-      'opus',
-      'sonnet',
-      'haiku',
-    ],
+    expectedInventory,
   );
 });
 
 test('a usage endpoint that refuses the token is not_authenticated, not a quota mystery', async () => {
-  // The binary says logged in and the endpoint refuses the credentials it holds.
-  // 401 and 403 are the two statuses that are a statement about the ACCOUNT rather
-  // than about the request, and they are the ones PB-26 names.
-  const box = sandbox(`process.stdout.write(${JSON.stringify(AUTH_JSON(true))});`);
+  const box = loggedIn();
   for (const status of [401, 403]) {
     const wired = account({ replies: { [USAGE_URL]: { status, doc: null } } });
     const verdict = await probe(box.host, 15_000, wired.deps);
@@ -868,7 +713,7 @@ test('a usage endpoint that answers something else keeps the harness unknown, ne
   // A 500 or a body that is not JSON says nothing about the account. Calling it
   // `not_authenticated` would take every Claude tuple out of routing on the
   // strength of a bad afternoon at the other end.
-  const box = sandbox(`process.stdout.write(${JSON.stringify(AUTH_JSON(true))});`);
+  const box = loggedIn();
   const wired = account({ replies: { [USAGE_URL]: { status: 500, doc: null } } });
   const verdict = await probe(box.host, 15_000, wired.deps);
   assert.equal(verdict.state, 'unknown');
@@ -880,7 +725,7 @@ test('a usage endpoint that does not answer in time is probe_timeout; one that c
   // Two different things to do about them, so two codes: the cache retries a
   // timeout in five minutes, and a machine with no route to the endpoint is not
   // the budget being short.
-  const box = sandbox(`process.stdout.write(${JSON.stringify(AUTH_JSON(true))});`);
+  const box = loggedIn();
   const slow = account({ replies: { [USAGE_URL]: { error: 'timeout' } } });
   assert.equal((await probe(box.host, 15_000, slow.deps)).reason, 'probe_timeout');
   const gone = account({ replies: { [USAGE_URL]: { error: 'network' } } });
@@ -888,7 +733,7 @@ test('a usage endpoint that does not answer in time is probe_timeout; one that c
 });
 
 test('an account-wide window at 100 % is exhausted, and it carries the reset it named', async () => {
-  const box = sandbox(`process.stdout.write(${JSON.stringify(AUTH_JSON(true))});`);
+  const box = loggedIn();
   // `is_active: true` beside the 100 %: the fixture's session row is the inactive
   // one, and an inactive spent row is deliberately not an exhaustion — the check
   // above this file's account section is the one that holds that apart.
@@ -913,7 +758,7 @@ test('the profile is asked for the tier only when the record names none, and the
   // ADR-005 closes `source` to four names, and which one it is says where the
   // value came from: `credentials` is the record read offline, `probe` is the
   // harness having been asked.
-  const box = sandbox(`process.stdout.write(${JSON.stringify(AUTH_JSON(true))});`);
+  const box = loggedIn();
   const wired = account({
     credential: credentialText({ accessToken: FAKE_TOKEN, rateLimitTier: undefined }),
     replies: { [USAGE_URL]: ok(USAGE), [PROFILE_URL]: ok(PROFILE) },
@@ -927,7 +772,7 @@ test('the profile is asked for the tier only when the record names none, and the
 });
 
 test('a profile that refuses costs the tier and nothing else', async () => {
-  const box = sandbox(`process.stdout.write(${JSON.stringify(AUTH_JSON(true))});`);
+  const box = loggedIn();
   const wired = account({
     credential: credentialText({ accessToken: FAKE_TOKEN, rateLimitTier: undefined }),
     replies: { [USAGE_URL]: ok(USAGE), [PROFILE_URL]: { status: 500, doc: null } },
@@ -939,20 +784,9 @@ test('a profile that refuses costs the tier and nothing else', async () => {
 });
 
 test("the scope table is the driver's, and every name in it is one the driver publishes", () => {
-  // The table used to be a copy inside the adapter, which is a copy of a
-  // dictionary that gets repinned: a scope resolving to a stale id binds no row
-  // and prints no complaint, so nothing would have gone red. It travels as an
-  // argument now, and this is the check that keeps the two halves in step.
-  //
-  // Mutation probe: add a key to `MODEL_SCOPE_IDS` that is not an alias, or point
-  // one at an id nobody publishes, and this reddens.
   for (const name of Object.keys(MODEL_SCOPE_IDS)) {
     assert.ok(MODEL_ALIASES.includes(name), `${name} is not one of MODEL_ALIASES`);
   }
-  // Every id the table names is one the driver publishes. `claude-fable-5` was an
-  // exception here while PB-29 was in flight — the check asserted that the
-  // exception was still needed, so the day the catalog landed the id the check
-  // reddened and the exception went (PB-26.2).
   for (const ids of Object.values(MODEL_SCOPE_IDS)) {
     for (const id of ids) {
       assert.ok(MODEL_IDS.includes(id), `${id} is not an id the driver publishes`);
@@ -966,7 +800,7 @@ test('a spent window the harness gave no reset for says so, and names the way ou
   // `locked_reason` row, which the endpoint may state with no `resets_at` at all.
   // A message promising "until it resets" would leave a person waiting for a
   // moment nobody named.
-  const box = sandbox(`process.stdout.write(${JSON.stringify(AUTH_JSON(true))});`);
+  const box = loggedIn();
   const locked = {
     limits: [{ kind: 'weekly_all', percent: 12, locked_reason: 'plan_paused', resets_at: null, scope: null }],
   };
@@ -1013,7 +847,7 @@ test('a record with no expiry is not an expired token', async () => {
     const record = credentialRecord(credentialText({ accessToken: FAKE_TOKEN, expiresAt }));
     assert.equal(record.expiresAt, null, String(expiresAt));
   }
-  const box = sandbox(`process.stdout.write(${JSON.stringify(AUTH_JSON(true))});`);
+  const box = loggedIn();
   const wired = account({
     credential: credentialText({ accessToken: FAKE_TOKEN, expiresAt: null }),
     replies: { [USAGE_URL]: ok(USAGE) },
@@ -1026,7 +860,7 @@ test('a usage answer with no row this adapter places is quota_unknown, with the 
   // The endpoint answered and named nothing placeable — a `limits[]` of kinds
   // nobody measured, or none at all. The limit is then as unknown as it was before
   // the call, and `available` would claim it was confirmed.
-  const box = sandbox(`process.stdout.write(${JSON.stringify(AUTH_JSON(true))});`);
+  const box = loggedIn();
   const wired = account({ replies: { [USAGE_URL]: ok({ limits: [{ kind: 'monthly_all', percent: 3 }] }) } });
   const verdict = await probe(box.host, 15_000, wired.deps);
   assert.equal(verdict.state, 'unknown');
@@ -1037,13 +871,7 @@ test('a usage answer with no row this adapter places is quota_unknown, with the 
 });
 
 test('a budget spent inside the account half asks no endpoint at all', async () => {
-  // A probe past its deadline holding a command is what the whole budget exists to
-  // prevent, and the account half checks the clock twice — before the credential
-  // read and again before the usage call. The second is the one a check can drive
-  // without racing the auth stub, and the two guards are the same line one step
-  // apart. The tier still travels: it came off the record, offline, before the
-  // clock ran out.
-  const box = sandbox(`process.stdout.write(${JSON.stringify(AUTH_JSON(true))});`);
+  const box = loggedIn();
   const wired = account({ replies: { [USAGE_URL]: ok(USAGE) } });
   const slow = {
     ...wired.deps,
@@ -1094,12 +922,6 @@ test('a limit refusal that names no reset is manual_exhaustion, and it is sticky
 });
 
 test('a limit refusal that says the limit resets is subscription_exhausted, still with no reset time', async () => {
-  // The reset phrase is checked independently of the limit-detection pattern:
-  // saying the limit RESETS makes the exhaustion the subscription's.
-  // `resetAt` stays null either way — the reset is named in a person's words and
-  // a person's timezone, and a timestamp parsed out of that would be invented, so
-  // both kinds wait for `--clear-exhausted` rather than lifting themselves at a
-  // made-up moment.
   const box = sandbox('');
   markLimitAtStart(box.host, 'Your limit resets at 3pm.');
   const entry = readSnapshot(box.host).harnesses[CLAUDE];
@@ -1170,17 +992,6 @@ test('the driver declares the adapter, and the registry door hands out that one'
 });
 
 test('a lift refused on a spent limit leaves as a typed limit-hit-at-start', async () => {
-  // The code was published in `ERROR_CODES` and in the reference and nothing raised
-  // it: the refusal ended through `fail()`, so a consumer had a vocabulary it could
-  // not branch on (PB-21.1). What the PERSON reads is unchanged — the CLI catch
-  // prints a `PromptobusError` as one line and exits 1, exactly as `fail` does — so
-  // this is the check that says the code is on it.
-  //
-  // Mutation probe: put `fail(said)` back on the limit branch and the whole FILE
-  // goes red (measured: `node --test` exits 1 with "test failed" and no summary) —
-  // `fail` is `process.exit(1)`, so the run dies inside this check instead of a
-  // refusal reaching it, which is the same reason the classification cannot live in
-  // a caller.
   const box = sandbox(
     'process.stderr.write("Claude usage limit reached — you\'ve hit your weekly limit.");\n' + 'process.exit(1);',
   );
@@ -1211,14 +1022,7 @@ test('a lift refused on a spent limit leaves as a typed limit-hit-at-start', asy
 });
 
 test('the lift passes the late-start hook down to the launcher and appends what it returns', () => {
-  // The hook has to be handed to `liftoffParticipant`, not called by a caller
-  // catching a refusal: `fail` ends the process, and past that line there is
-  // nobody left to classify anything.
-  //
-  // Counting the CALLS is not enough — a first version of this check did that and
-  // stayed green when the returned line was dropped from the refusal text. So both
-  // halves are counted: two branches take the line, and two branches append it,
-  // which is four mentions of the variable and no fewer.
+  // Check both refusal paths. A missing hook silently loses late exhaustion.
   const driver = readFileSync(sourceFile(path.join(here, '..', 'lib', 'driver-claude.js')), 'utf8');
   assert.match(driver, /sayLimit: \(output\) => markLimitAtStart\(host, output\)/);
   const liftoff = readFileSync(sourceFile(path.join(here, '..', 'lib', 'liftoff.js')), 'utf8');
@@ -1228,10 +1032,6 @@ test('the lift passes the late-start hook down to the launcher and appends what 
     2,
     'both branches put the returned line in their refusal',
   );
-  // And both leave with the code when there was something to mark: a published
-  // routing code nothing raises is a vocabulary a consumer cannot branch on
-  // (PB-21.1). The refusal a person reads is unchanged — the CLI catch prints a
-  // `PromptobusError` as one line and exits 1, exactly as `fail` does.
   assert.equal(
     (liftoff.match(/if \(limitNote\) throw new PromptobusError\('limit-hit-at-start', said\);/g) ?? []).length,
     2,

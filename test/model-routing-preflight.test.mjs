@@ -1,26 +1,3 @@
-// Availability preflight and cache: the adapter contract, the budget, the TTLs,
-// and the rules that keep the cache file honest. Run: npm test
-//
-// The neighbouring [model-routing.test.mjs](model-routing.test.mjs) pins the
-// CONTRACT — schemas, code lists, golden fixtures. This file is the first
-// BEHAVIOUR under it, and the two do not overlap: what is asserted here is what
-// running code does, and the shapes it produces are handed to the same schema the
-// contract file pins rather than to a second copy of it.
-//
-// Nothing here starts a harness binary. Every probe is a stand-in adapter
-// ([routing-stubs.mjs](routing-stubs.mjs)) — the states a preflight must handle
-// (never answers, limit spent, nobody logged in) are states no live account is
-// asked to be in for a test run.
-//
-// Two checks exist to be broken rather than to pass, and the mutation probes
-// (result.md) name them: raising `PREFLIGHT_BUDGET_MS` reddens the budget check,
-// dropping the `0600` reddens the permissions check, and making `dryRun` write
-// reddens the no-write checks. The leak check has a substitution probe of its own:
-// replace the closed-shape projection with a spread and the fake token appears on
-// disk.
-// Home diversion before any import that is not a Node built-in: a module that
-// resolved a home path at load would see the real one. [home.mjs](home.mjs) says
-// what it applies; the sentinel in tmpdir-sweep.test.mjs keeps the order.
 import './home.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -110,6 +87,10 @@ function seed(host, harnesses, at = Date.now()) {
   return readSnapshot(host);
 }
 
+function probeAdapters(host, adapters, options) {
+  return preflight({ host, harnesses: Object.keys(adapters), adapterFor: adapterMap(adapters), ...options });
+}
+
 const entry = (over = {}) => ({
   state: 'available',
   reason: null,
@@ -135,12 +116,6 @@ test('the adapter contract names the same states and reasons as the snapshot sch
 });
 
 test('a driver that declares no availability adapter answers unknown / probe_failed', async () => {
-  // The subject is the registry's stand-in, not the shipped drivers: those gain
-  // real adapters one by one (PB-15…PB-17), so the check pins the stand-in on a
-  // bare driver and, separately, that every shipped driver WITHOUT an adapter
-  // still gets it. It must be a state rather than a crash: the resolver
-  // penalises `unknown`, and a throwing registry would take every routed command
-  // with it.
   const request = { host: null, timeoutMs: 1, refresh: false };
   const bare = await standInAdapter({ id: 'stand-in' }).probe(request);
   assert.equal(bare.state, 'unknown');
@@ -167,16 +142,15 @@ test('a slow adapter does not hold the preflight: the run ends by the budget and
   const count = counter();
   const budgetMs = 200;
   const started = Date.now();
-  const snapshot = await preflight({
+  const snapshot = await probeAdapters(
     host,
-    harnesses: ['quick', 'slow', 'spent'],
-    adapterFor: adapterMap({
+    {
       quick: availableStub(count),
       slow: slowStub(count, { delayMs: 30_000 }),
       spent: exhaustedStub(count, { resetAt: isoStamp(Date.now() + 3_600_000) }),
-    }),
-    budgetMs,
-  });
+    },
+    { budgetMs },
+  );
   const elapsed = Date.now() - started;
 
   // Twenty-five-fold, the same margin this suite uses elsewhere for the same
@@ -194,29 +168,18 @@ test('a slow adapter does not hold the preflight: the run ends by the budget and
 });
 
 test('a probe in flight does not stop the budget timer beside it', async () => {
-  // The contract's rule, from the preflight's side: a probe must not block the
-  // event loop. What is asserted is not the probe's own duration but that OTHER
-  // work ran while it was in flight — a timer set for 20 ms fires long before a
-  // 400 ms probe answers. The shipped adapters are pinned against the same rule in
-  // their own files; this one pins the mechanism that would have to survive a third
-  // party's adapter.
-  // Counted rather than timed: the file runs in the pool, and a threshold in
-  // milliseconds would measure the machine's neighbours. A blocked loop fires a
-  // 20 ms interval once, however long the block — node coalesces the periods it
-  // missed into a single callback — while a run that yields lets it tick on every
-  // turn.
+  // Count timer ticks while a slow probe is in flight.
   const host = sandboxHost();
   const started = Date.now();
   let ticks = 0;
   const beat = setInterval(() => {
     ticks += 1;
   }, 20);
-  const snapshot = await preflight({
+  const snapshot = await probeAdapters(
     host,
-    harnesses: ['slowish'],
-    adapterFor: adapterMap({ slowish: toolStub('slowish-bin', { delayMs: 400 }) }),
-    budgetMs: 5_000,
-  });
+    { slowish: toolStub('slowish-bin', { delayMs: 400 }) },
+    { budgetMs: 5_000 },
+  );
   clearInterval(beat);
   const took = Date.now() - started;
   assert.equal(snapshot.harnesses.slowish.reason, 'quota_unknown');
@@ -225,14 +188,6 @@ test('a probe in flight does not stop the budget timer beside it', async () => {
 });
 
 test('a harness the registry cannot answer for is one probe_failed, and its neighbours are still probed', async () => {
-  // `adapterFor` is the caller's map, and the names reaching it come from
-  // `host.declaredTools()` — a workspace declaration nothing here validated. A name
-  // no driver answers for makes that call throw, and a map taken in one expression
-  // sends that throw out of the whole preflight: three harnesses lost to one bad
-  // line in a config file.
-  //
-  // Mutation probe: take the per-name `try` out of `adaptersOf` and this rejects
-  // instead of answering, carrying the healthy neighbour down with it.
   const host = sandboxHost();
   const count = counter();
   const good = adapterMap({ ok: availableStub(count) });
@@ -260,13 +215,7 @@ test('a harness the registry cannot answer for is one probe_failed, and its neig
 // --- the binaries, resolved before the race ----------------------------------
 
 test('each declared binary is resolved once, before the adapters, and handed to its probe', async () => {
-  // `resolveToolBin` is synchronous and a host may start a process inside it, so an
-  // adapter calling it would hold the event loop and stop the budget timer that
-  // bounds the run — no adapter can fix that from its own side (PB-16.2). The
-  // resolve therefore happens here, once per binary, before anything races.
-  //
-  // Mutation probe: take the resolve out of the preflight and hand the adapters the
-  // host instead — `calls` comes back empty and this reddens.
+  // Binary resolution is synchronous and must finish before the shared budget starts.
   const host = sandboxHost();
   const calls = [];
   const seen = [];
@@ -277,15 +226,14 @@ test('each declared binary is resolved once, before the adapters, and handed to 
       return { ok: true, bin: path.join(host.dir, name), version: '1.2.3' };
     },
   };
-  const snapshot = await preflight({
-    host: resolving,
-    harnesses: ['alpha', 'beta'],
-    adapterFor: adapterMap({
+  const snapshot = await probeAdapters(
+    resolving,
+    {
       alpha: toolStub('alpha-bin', { seen }),
       beta: toolStub('beta-bin', { seen }),
-    }),
-    budgetMs: 5_000,
-  });
+    },
+    { budgetMs: 5_000 },
+  );
   assert.deepEqual(calls, ['alpha-bin', 'beta-bin'], 'one resolve per declared binary, and no probe asked again');
   assert.deepEqual(
     seen.map((s) => s.toolBin?.bin),
@@ -296,12 +244,6 @@ test('each declared binary is resolved once, before the adapters, and handed to 
 });
 
 test('a binary two harnesses name is resolved once, not once per adapter', async () => {
-  // A host resolve can cost seconds — this package's own Cursor driver says its
-  // host asks `--version` with a 15 s ceiling — so the answer is memoised by tool
-  // name. Blocking the loop for a second is what that costs, and the check is that
-  // the run pays it once rather than once per adapter.
-  //
-  // Mutation probe: drop the `byTool` memo and this pays 1 s three times.
   const host = sandboxHost();
   const calls = [];
   const blocking = {
@@ -318,16 +260,15 @@ test('a binary two harnesses name is resolved once, not once per adapter', async
     },
   };
   const started = Date.now();
-  const snapshot = await preflight({
-    host: blocking,
-    harnesses: ['one', 'two', 'three'],
-    adapterFor: adapterMap({
+  const snapshot = await probeAdapters(
+    blocking,
+    {
       one: toolStub('shared-bin'),
       two: toolStub('shared-bin'),
       three: toolStub('shared-bin'),
-    }),
-    budgetMs: 10_000,
-  });
+    },
+    { budgetMs: 10_000 },
+  );
   const elapsed = Date.now() - started;
   assert.deepEqual(calls, ['shared-bin'], 'three adapters, one binary, one resolve');
   assert.ok(elapsed < 2_000, `three adapters paid the 1 s resolve ${elapsed} ms worth of times`);
@@ -337,18 +278,6 @@ test('a binary two harnesses name is resolved once, not once per adapter', async
 });
 
 test('a resolve that spends the budget stops the run, and the harness it never reached says so', async () => {
-  // The resolve is paid under the same deadline as the probes, because it is the
-  // half nothing else bounds. Three binaries at 400 ms of blocked loop each against
-  // a 500 ms budget: the first two are resolved — the second one overshoots, since
-  // nothing interrupts a synchronous call — and the third is never asked at all.
-  //
-  // It is reported rather than waited for, and it is reported as a resolve: an
-  // adapter that missed the budget is a slow harness, a resolve that missed it is a
-  // slow HOST, and the person would look in different places.
-  //
-  // Mutation probe: drop the deadline check from `resolveBins` and all three
-  // binaries are resolved — `calls` grows and the third harness answers a verdict
-  // instead of saying it was never asked.
   const host = sandboxHost();
   const calls = [];
   const blocking = {
@@ -363,16 +292,15 @@ test('a resolve that spends the budget stops the run, and the harness it never r
     },
   };
   const started = Date.now();
-  const snapshot = await preflight({
-    host: blocking,
-    harnesses: ['alpha', 'beta', 'gamma'],
-    adapterFor: adapterMap({
+  const snapshot = await probeAdapters(
+    blocking,
+    {
       alpha: toolStub('alpha-bin'),
       beta: toolStub('beta-bin'),
       gamma: toolStub('gamma-bin'),
-    }),
-    budgetMs: 500,
-  });
+    },
+    { budgetMs: 500 },
+  );
   const elapsed = Date.now() - started;
   assert.deepEqual(calls, ['alpha-bin', 'beta-bin'], 'the third binary was never resolved');
   assert.equal(snapshot.harnesses.gamma.state, 'unknown');
@@ -400,12 +328,7 @@ test('a host that throws while resolving is not a crash: the adapter is asked wi
       throw new Error('the host blew up');
     },
   };
-  const snapshot = await preflight({
-    host: throwing,
-    harnesses: ['alpha'],
-    adapterFor: adapterMap({ alpha: toolStub('alpha-bin', { seen }) }),
-    budgetMs: 5_000,
-  });
+  const snapshot = await probeAdapters(throwing, { alpha: toolStub('alpha-bin', { seen }) }, { budgetMs: 5_000 });
   assert.equal(seen.length, 1);
   assert.equal(seen[0].toolBin, null);
   assert.equal(snapshot.harnesses.alpha.reason, 'quota_unknown');
@@ -424,13 +347,11 @@ test('a host that already filled version is not asked to read it', async () => {
     },
   };
   const seen = [];
-  const snapshot = await preflight({
+  const snapshot = await probeAdapters(
     host,
-    harnesses: ['claude'],
-    adapterFor: adapterMap({ claude: { ...toolStub('claude', { seen }), readsVersion: true } }),
-    refresh: true,
-    budgetMs: 5_000,
-  });
+    { claude: { ...toolStub('claude', { seen }), readsVersion: true } },
+    { refresh: true, budgetMs: 5_000 },
+  );
   assert.equal(calls, 0);
   assert.equal(seen[0].toolBin.version, '2.1.280');
   assert.equal(snapshot.harnesses.claude.reason, 'quota_unknown');
@@ -447,13 +368,11 @@ test('a tool that does not declare a version read is not asked, and one that doe
     },
   };
   const cursorSeen = [];
-  await preflight({
-    host: cursorHost,
-    harnesses: ['cursor'],
-    adapterFor: adapterMap({ cursor: toolStub('cursor-agent', { seen: cursorSeen }) }),
-    refresh: true,
-    budgetMs: 5_000,
-  });
+  await probeAdapters(
+    cursorHost,
+    { cursor: toolStub('cursor-agent', { seen: cursorSeen }) },
+    { refresh: true, budgetMs: 5_000 },
+  );
   assert.equal(cursorCalls, 0);
   assert.equal(cursorSeen[0].toolBin.version, undefined);
 
@@ -467,29 +386,26 @@ test('a tool that does not declare a version read is not asked, and one that doe
     },
   };
   const claudeSeen = [];
-  await preflight({
-    host: claudeHost,
-    harnesses: ['claude'],
-    adapterFor: adapterMap({ claude: { ...toolStub('claude', { seen: claudeSeen }), readsVersion: true } }),
-    refresh: true,
-    budgetMs: 5_000,
-  });
+  await probeAdapters(
+    claudeHost,
+    { claude: { ...toolStub('claude', { seen: claudeSeen }), readsVersion: true } },
+    { refresh: true, budgetMs: 5_000 },
+  );
   assert.equal(claudeCalls, 1);
   assert.equal(claudeSeen[0].toolBin.version, '2.1.263 (Claude Code)');
 });
 
 test('an adapter that throws, and one that answers outside the contract, are both probe_failed', async () => {
   const host = sandboxHost();
-  const snapshot = await preflight({
+  const snapshot = await probeAdapters(
     host,
-    harnesses: ['broken', 'confused', 'locked'],
-    adapterFor: adapterMap({
+    {
       broken: throwingStub(),
       confused: { probe: () => ({ state: 'fine, thanks', message: 'nonsense' }) },
       locked: unauthenticatedStub(),
-    }),
-    budgetMs: 500,
-  });
+    },
+    { budgetMs: 500 },
+  );
   for (const harness of ['broken', 'confused']) {
     assert.equal(snapshot.harnesses[harness].state, 'unknown', harness);
     assert.equal(snapshot.harnesses[harness].reason, 'probe_failed', harness);
@@ -670,12 +586,6 @@ test('credits are carried as flags and a count, never as an amount', () => {
 });
 
 test('a cache of an older schemaVersion is discarded, and the diagnosis says so', async () => {
-  // ADR-005 decision D: discarded, never migrated. The shortest fact in this file
-  // lives sixty seconds and the longest an hour, so a reader for the old shape
-  // would buy one hour of not asking and be kept forever.
-  //
-  // Mutation probe: drop the version check in `readSnapshot` and the first
-  // assertion below goes green on a document this build cannot read.
   const host = sandboxHost();
   mkdirSync(path.dirname(host.cacheFile), { recursive: true });
   writeFileSync(
@@ -731,12 +641,7 @@ test('a stamp that cannot be read is expired, never fresh', () => {
 
 test('the cache is 0600, is written whole, and carries nothing the adapter attached beside the contract', async () => {
   const host = sandboxHost();
-  await preflight({
-    host,
-    harnesses: ['leaky', 'broken'],
-    adapterFor: adapterMap({ leaky: availableStub(), broken: throwingStub() }),
-    budgetMs: 500,
-  });
+  await probeAdapters(host, { leaky: availableStub(), broken: throwingStub() }, { budgetMs: 500 });
 
   // The literal, not the constant: comparing the file to `CACHE_MODE` would pass
   // for any value both moved to at once, which is exactly what a mutation probe
@@ -826,13 +731,6 @@ test('preflight warns once when invalid harness names are dropped from the cache
 // --- two commands writing at once --------------------------------------------
 
 test('a writer waits for a fresh lock and leaves it in place even when it writes without it', (t) => {
-  // The write is already a temp-file-plus-rename, so nobody ever reads half a
-  // document. What the rename cannot do is make the READ-merge-write one step: two
-  // commands probing at once both read the same document and the second rename
-  // wins, and the loser's entries are gone. The lock is what makes those three one
-  // step, and this is the check that the writer respects one it did not take.
-  //
-  // Mutation probe: take `withCacheLock` out of `writeEntries` and the wait is 0 ms.
   const host = sandboxHost();
   t.after(() => rmSync(host.dir, { recursive: true, force: true }));
   const lock = `${host.cacheFile}${LOCK_SUFFIX}`;
@@ -879,14 +777,7 @@ test('the concurrent writer collector includes stderr still unread at exit', asy
 });
 
 test('four preflights writing at once all land, each with its own harness', async (t) => {
-  // The failure this closes: `spawn` and `models --refresh` in another terminal
-  // both read the same document, both merge their own harness into it, and the
-  // second rename wins. One process cannot reproduce it — the race is between
-  // processes — so four are started and told to write at the same instant.
-  //
-  // Mutation probe: take `withCacheLock` out of `writeEntries` and at least one
-  // harness is missing from the file. That probe is a race and not a certainty,
-  // which is why four writers are used rather than two.
+  // Separate processes exercise the cache lock and the read-merge-write boundary.
   const host = sandboxHost();
   t.after(() => rmSync(host.dir, { recursive: true, force: true }));
   const script = path.join(host.dir, 'writer.mjs');
@@ -942,10 +833,6 @@ await preflight({ host, harnesses: [harness], adapterFor: () => ({ probe }), bud
   assert.equal(validates(stored), true);
   assert.equal(existsSync(`${host.cacheFile}${LOCK_SUFFIX}`), false, 'the last writer left its lock behind');
 
-  // The guarantee the product actually gives is conditional: no entry is lost WHILE every
-  // writer takes the lock, and a writer that waits past LOCK_WAIT_MS writes without it on
-  // purpose. Asserting the unconditional form made this file's verdict depend on the machine
-  // (PB-186), so the precondition is read off the run rather than assumed.
   if (!fellThrough.length) {
     assert.deepEqual(
       entries,
@@ -1043,12 +930,7 @@ test('a writer that cannot take the lock says so, and the loss stops being silen
   console.warn = (message) => warnings.push(String(message));
   const started = Date.now();
   try {
-    const snapshot = await preflight({
-      host,
-      harnesses: ['held'],
-      adapterFor: adapterMap({ held: availableStub() }),
-      budgetMs: 5000,
-    });
+    const snapshot = await probeAdapters(host, { held: availableStub() }, { budgetMs: 5000 });
     assert.equal(snapshot.harnesses.held.state, 'available', 'the probe still answered');
   } finally {
     console.warn = previousWarn;
@@ -1128,12 +1010,11 @@ test('a live entry is reused without a probe; an expired one is probed again', a
     cold: entry({ checkedAt: isoStamp(Date.now() - AUTH_TTL_MS - 1000) }),
   });
 
-  const snapshot = await preflight({
+  const snapshot = await probeAdapters(
     host,
-    harnesses: ['warm', 'cold'],
-    adapterFor: adapterMap({ warm: availableStub(count), cold: availableStub(count) }),
-    budgetMs: 500,
-  });
+    { warm: availableStub(count), cold: availableStub(count) },
+    { budgetMs: 500 },
+  );
   assert.equal(count.probes, 1, 'only the expired harness was asked');
   assert.equal(snapshot.harnesses.warm.source, 'cache');
   assert.equal(snapshot.harnesses.warm.message, 'from the cache');
@@ -1156,17 +1037,15 @@ test('--refresh probes past a live entry, and does not clear an exhaustion with 
     }),
   });
 
-  const snapshot = await preflight({
+  const snapshot = await probeAdapters(
     host,
-    harnesses: ['warm', 'sticky', 'resetting'],
-    adapterFor: adapterMap({
+    {
       warm: availableStub(count),
       sticky: availableStub(count),
       resetting: availableStub(count),
-    }),
-    refresh: true,
-    budgetMs: 500,
-  });
+    },
+    { refresh: true, budgetMs: 500 },
+  );
 
   assert.equal(snapshot.harnesses.warm.source, 'probe', 'a live entry gives way to --refresh');
   assert.equal(snapshot.harnesses.resetting.source, 'probe', 'so does an exhaustion that names its reset');
@@ -1198,12 +1077,7 @@ test('clearExhausted drops a reset-less exhaustion and nothing else, and the har
   assert.equal(readSnapshot(host).harnesses.sticky, undefined);
   assert.equal(readSnapshot(host).harnesses.resetting.state, 'exhausted', 'the neighbours are untouched');
 
-  const snapshot = await preflight({
-    host,
-    harnesses: ['sticky'],
-    adapterFor: adapterMap({ sticky: availableStub(count) }),
-    budgetMs: 500,
-  });
+  const snapshot = await probeAdapters(host, { sticky: availableStub(count) }, { budgetMs: 500 });
   assert.equal(count.probes, 1);
   assert.equal(snapshot.harnesses.sticky.state, 'available');
 });
@@ -1225,15 +1099,6 @@ test('a limit hit at start marks the harness exhausted: with a reset by evidence
   assert.equal(blind.reason, 'manual_exhaustion');
   assert.equal(blind.resetAt, null);
 
-  // The evidence a caller has and this helper cannot see: a harness that said the
-  // limit RESETS and named the time in a person's words ("resets at 3pm") is a
-  // subscription limit with a reset nothing may parse. Derivation alone reads
-  // `resetAt` and would call that a `manual_exhaustion`; the stated reason is what
-  // keeps the one caller with that evidence — the Claude driver's late-start mark —
-  // from opening a second door into the cache.
-  //
-  // Mutation probe: drop `reason` from `markExhausted` and this line goes red, and
-  // so does the driver's own `subscription_exhausted` check next door.
   const said = markExhausted(host, 'worded', { reason: 'subscription_exhausted' });
   assert.equal(said.reason, 'subscription_exhausted');
   assert.equal(said.resetAt, null, 'a reason states the evidence; it invents no reset');
@@ -1245,13 +1110,11 @@ test('a limit hit at start marks the harness exhausted: with a reset by evidence
   assert.equal(validates(readSnapshot(host)), true);
 
   // Both are held past a probe; only the reset-less one is held past --refresh.
-  const snapshot = await preflight({
+  const snapshot = await probeAdapters(
     host,
-    harnesses: ['metered', 'quiet'],
-    adapterFor: adapterMap({ metered: availableStub(count), quiet: availableStub(count) }),
-    refresh: true,
-    budgetMs: 500,
-  });
+    { metered: availableStub(count), quiet: availableStub(count) },
+    { refresh: true, budgetMs: 500 },
+  );
   assert.equal(snapshot.harnesses.quiet.state, 'exhausted');
   assert.equal(snapshot.harnesses.metered.state, 'available');
   assert.equal(count.probes, 1);
@@ -1267,13 +1130,11 @@ test('a dry run without --refresh asks nothing and reports stale_cache on a cold
   const count = counter();
   seed(host, { stale: entry({ checkedAt: isoStamp(Date.now() - AUTH_TTL_MS - 1000) }) });
 
-  const snapshot = await preflight({
+  const snapshot = await probeAdapters(
     host,
-    harnesses: ['stale', 'absent'],
-    adapterFor: adapterMap({ stale: availableStub(count), absent: availableStub(count) }),
-    dryRun: true,
-    budgetMs: 500,
-  });
+    { stale: availableStub(count), absent: availableStub(count) },
+    { dryRun: true, budgetMs: 500 },
+  );
 
   assert.equal(count.probes, 0, 'a dry run without --refresh starts nothing');
   for (const harness of ['stale', 'absent']) {
@@ -1291,87 +1152,45 @@ test('a dry run without --refresh asks nothing and reports stale_cache on a cold
   assert.equal(validates(snapshot), true);
 });
 
-test('an expired cache keeps each window and its age when the replacement probe fails', async () => {
-  const host = sandboxHost();
-  const old = isoStamp(Date.now() - 120_000);
-  seed(host, {
-    metered: entry({
-      checkedAt: old,
-      models: [{ model: 'stub-deep', rated: true }],
-      windows: [
-        {
-          id: 'session',
-          kind: 'session',
-          usedPercent: 37,
-          lengthSec: 18000,
-          resetAt: isoStamp(Date.now() + 60_000),
-          scope: null,
-        },
-      ],
-    }),
+for (const [kind, usedPercent, lengthSec, resetMs, held] of [
+  ['session', 37, 18000, 60000, false],
+  ['weekly', 60, 604800, 120000, true],
+]) {
+  test('failed ' + kind + ' recheck preserves cached reading and original age', async () => {
+    const host = sandboxHost();
+    const old = isoStamp(Date.now() - 120_000);
+    const window = { id: kind, kind, usedPercent, lengthSec, resetAt: isoStamp(Date.now() + resetMs), scope: null };
+    const inventory = held ? {} : { models: [{ model: 'stub-deep', rated: true }] };
+    seed(host, { metered: entry({ checkedAt: old, windows: [window], ...inventory }) });
+    if (held) markExhausted(host, 'metered', { resetAt: isoStamp(Date.now() + 60_000) });
+    const snapshot = await probeAdapters(
+      host,
+      { metered: throwingStub() },
+      { recheckTimedExhaustion: held, budgetMs: 500 },
+    );
+    const metered = snapshot.harnesses.metered;
+    assert.partialDeepStrictEqual(metered.windows[0], { ...window, checkedAt: old, source: 'cache' });
+    if (held) assert.equal(metered.state, 'exhausted');
+    else {
+      assert.equal(metered.reason, 'probe_failed');
+      assert.equal(metered.inventoryCheckedAt, old);
+      assert.equal(metered.inventorySource, 'cache');
+      assert.equal(readSnapshot(host).harnesses.metered.windows[0].checkedAt, old);
+    }
+    assert.equal(validates(snapshot), true);
   });
-  const snapshot = await preflight({
-    host,
-    harnesses: ['metered'],
-    adapterFor: adapterMap({ metered: throwingStub() }),
-    budgetMs: 500,
-  });
-  const metered = snapshot.harnesses.metered;
-  assert.equal(metered.reason, 'probe_failed');
-  assert.equal(metered.windows[0].usedPercent, 37);
-  assert.equal(metered.windows[0].checkedAt, old);
-  assert.equal(metered.windows[0].source, 'cache');
-  assert.equal(metered.inventoryCheckedAt, old);
-  assert.equal(metered.inventorySource, 'cache');
-  assert.equal(readSnapshot(host).harnesses.metered.windows[0].checkedAt, old);
-  assert.equal(validates(snapshot), true);
-});
-
-test('a failed recheck cannot clear held timed exhaustion or erase its windows', async () => {
-  const host = sandboxHost();
-  const old = isoStamp(Date.now() - 120_000);
-  seed(host, {
-    metered: entry({
-      checkedAt: old,
-      windows: [
-        {
-          id: 'weekly',
-          kind: 'weekly',
-          usedPercent: 60,
-          lengthSec: 604800,
-          resetAt: isoStamp(Date.now() + 120_000),
-          scope: null,
-        },
-      ],
-    }),
-  });
-  markExhausted(host, 'metered', { resetAt: isoStamp(Date.now() + 60_000) });
-  const snapshot = await preflight({
-    host,
-    harnesses: ['metered'],
-    recheckTimedExhaustion: true,
-    adapterFor: adapterMap({ metered: throwingStub() }),
-    budgetMs: 500,
-  });
-  assert.equal(snapshot.harnesses.metered.state, 'exhausted');
-  assert.equal(snapshot.harnesses.metered.windows[0].checkedAt, old);
-  assert.equal(snapshot.harnesses.metered.windows[0].source, 'cache');
-});
-
+}
 test('a routed dry run keeps live timed exhaustion without probing', async () => {
   const host = sandboxHost();
   const resetAt = isoStamp(Date.now() + 60_000);
   markExhausted(host, 'metered', { resetAt });
   const before = readFileSync(host.cacheFile, 'utf8');
   const count = counter();
-  const snapshot = await preflight({
+  const snapshot = await probeAdapters(
     host,
-    harnesses: ['metered'],
-    recheckTimedExhaustion: true,
-    dryRun: true,
-    adapterFor: adapterMap({ metered: availableStub(count) }),
-    budgetMs: 500,
-  });
+    { metered: availableStub(count) },
+    { recheckTimedExhaustion: true, dryRun: true, budgetMs: 500 },
+  );
   assert.equal(count.probes, 0);
   assert.equal(snapshot.harnesses.metered.state, 'exhausted');
   assert.equal(snapshot.harnesses.metered.resetAt, resetAt);
@@ -1411,12 +1230,7 @@ test('an unknown probe with a new window keeps that reading over the old cache',
     reason: 'quota_unknown',
     windows: [{ id: 'session', kind: 'session', usedPercent: 35, lengthSec: 18000, scope: null }],
   });
-  const snapshot = await preflight({
-    host,
-    harnesses: ['metered'],
-    adapterFor: adapterMap({ metered: answeringStub(fresh) }),
-    budgetMs: 500,
-  });
+  const snapshot = await probeAdapters(host, { metered: answeringStub(fresh) }, { budgetMs: 500 });
   assert.equal(snapshot.harnesses.metered.windows[0].usedPercent, 35);
   assert.equal(snapshot.harnesses.metered.windows[0].source, 'probe');
 });
@@ -1424,14 +1238,11 @@ test('an unknown probe with a new window keeps that reading over the old cache',
 test('a dry run writes nothing — in either mode', async () => {
   const cold = sandboxHost();
   const count = counter();
-  const snapshot = await preflight({
-    host: cold,
-    harnesses: ['a'],
-    adapterFor: adapterMap({ a: availableStub(count) }),
-    dryRun: true,
-    refresh: true,
-    budgetMs: 500,
-  });
+  const snapshot = await probeAdapters(
+    cold,
+    { a: availableStub(count) },
+    { dryRun: true, refresh: true, budgetMs: 500 },
+  );
   assert.equal(count.probes, 0, 'refresh does not probe during a dry run');
   assert.equal(snapshot.harnesses.a.reason, 'stale_cache');
   assert.equal(readSnapshot(cold), null, 'the cold cache stays absent');
@@ -1440,14 +1251,7 @@ test('a dry run writes nothing — in either mode', async () => {
   const warm = sandboxHost();
   seed(warm, { a: entry({ message: 'untouched' }) });
   const before = readFileSync(warm.cacheFile, 'utf8');
-  await preflight({
-    host: warm,
-    harnesses: ['a', 'b'],
-    adapterFor: adapterMap({ a: availableStub(), b: availableStub() }),
-    dryRun: true,
-    refresh: true,
-    budgetMs: 500,
-  });
+  await probeAdapters(warm, { a: availableStub(), b: availableStub() }, { dryRun: true, refresh: true, budgetMs: 500 });
   assert.equal(readFileSync(warm.cacheFile, 'utf8'), before, 'an existing cache is left byte for byte');
 
   markExhausted(warm, 'c', { dryRun: true });
@@ -1463,13 +1267,7 @@ test('one harness through every state: available, exhausted at start, cleared, a
   const count = counter();
   const states = [];
   const ask = async (stub, options = {}) => {
-    const snapshot = await preflight({
-      host,
-      harnesses: ['one'],
-      adapterFor: adapterMap({ one: stub }),
-      budgetMs: 500,
-      ...options,
-    });
+    const snapshot = await probeAdapters(host, { one: stub }, { budgetMs: 500, ...options });
     states.push([snapshot.harnesses.one.state, snapshot.harnesses.one.reason]);
     return snapshot;
   };
@@ -1500,12 +1298,7 @@ test('the cache lives where the host says and nowhere else', async () => {
   const host = sandboxHost();
   const elsewhere = path.join(host.dir, 'named', 'by', 'the', 'host.json');
   host.routingPaths = () => ({ cacheFile: elsewhere, overlays: [] });
-  await preflight({
-    host,
-    harnesses: ['a'],
-    adapterFor: adapterMap({ a: availableStub() }),
-    budgetMs: 500,
-  });
+  await probeAdapters(host, { a: availableStub() }, { budgetMs: 500 });
   assert.equal(validates(JSON.parse(readFileSync(elsewhere, 'utf8'))), true);
   assert.equal(statSync(elsewhere).mode & 0o777, 0o600);
 });
@@ -1522,12 +1315,7 @@ test('an unwritable cache warns and returns the probed snapshot', async () => {
   console.warn = (message) => warnings.push(String(message));
 
   try {
-    const snapshot = await preflight({
-      host,
-      harnesses: ['a'],
-      adapterFor: adapterMap({ a: availableStub() }),
-      budgetMs: 500,
-    });
+    const snapshot = await probeAdapters(host, { a: availableStub() }, { budgetMs: 500 });
     assert.equal(snapshot.harnesses.a.state, 'available');
     assert.equal(readSnapshot(host), null, 'a failed cache write does not leave a partial file');
     assert.equal(warnings.length, 1);

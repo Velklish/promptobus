@@ -1,34 +1,4 @@
-// The routing COMMANDS — `models`, and the `--strategy` gate on `spawn` and
-// `review`. Run: npm test
-//
-// The neighbouring [model-routing.test.mjs](model-routing.test.mjs) pins the
-// contract and reproduces the goldens end to end; this file is what the command
-// does around them, and the two do not overlap. What is asserted here is
-// behaviour with consequences: what is on disk after a refusal, what a dry run
-// leaves behind, what the participant record carries, and in which ORDER the
-// gates fire.
-//
-// Three properties are the subject, and each of them would be silent if it broke:
-//
-// 1. **A run with no candidate leaves the store exactly as it was.** ADR-005
-//    puts routing in the gate order `lib/spawn.js` already states — "two gates,
-//    both before any write to disk" — and the check is a byte comparison of the
-//    whole store directory before and after, not a spot check of one file: a
-//    write that moved to a neighbouring file would pass a spot check.
-// 2. **A dry run uses the cache.** An explicit refresh neither probes nor writes during a preview.
-// 3. **Constraints are validated before the resolver is asked.** `resolve`
-//    cannot tell "a harness this workspace never declared" from "nothing
-//    survived": both are `chosen: null`. The order is checked by the probe
-//    counter — the refusal has to arrive before the preflight, which is before
-//    the resolver.
-//
-// Nothing here starts a harness binary. `claude` is a stub script on PATH for
-// the lift (the same helper the spawn and review files use), and every
-// availability adapter is a stand-in ([routing-stubs.mjs](routing-stubs.mjs))
-// handed in through the seam the two commands declare for it.
-// Home diversion before any import that is not a Node built-in: a module that
-// resolved a home path at load would see the real one. [home.mjs](home.mjs) says
-// what it applies; the sentinel in tmpdir-sweep.test.mjs keeps the order.
+// Use a stub binary for lifts and injected availability adapters for routing.
 import './home.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -50,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import Ajv2020 from 'ajv/dist/2020.js';
 
 import { captureSplit, quiet } from './console.mjs';
-import { adapterMap, answeringStub, counter, throwingStub, unauthenticatedStub } from './routing-stubs.mjs';
+import { sink, adapterMap, answeringStub, counter, throwingStub, unauthenticatedStub } from './routing-stubs.mjs';
 import { ownedServiceFixture, stubCommand, writeHostConfig } from './sandbox.mjs';
 
 ownedServiceFixture();
@@ -133,17 +103,6 @@ const HOST = hostOf(WS);
 const HOME = store.promptobusHome(WS, HOST);
 const CACHE = HOST.routingPaths().cacheFile;
 
-/** A stream that keeps what a command wrote. */
-function sink() {
-  const chunks = [];
-  return {
-    write: (c) => chunks.push(c),
-    get text() {
-      return chunks.join('');
-    },
-  };
-}
-
 /** One availability entry, stamped now so the cache TTLs count it live. */
 const entry = (state, reason, extra = {}) => ({
   state,
@@ -178,15 +137,6 @@ const HEALTHY = () => ({
   codex: entry('unavailable', 'not_authenticated'),
 });
 
-/**
- * The adapters a probing run is answered by: `claude` logged in with the two
- * models the catalog rates for it, the other two logged out.
- *
- * The inventory matters and cannot be left to a generic stand-in: a tuple whose
- * model the account does not expose is excluded, so an adapter answering with
- * invented model names would make every catalog row fall to
- * `model-not-in-inventory` and turn every probing check into a no-candidate one.
- */
 const probeSet = (probes) =>
   adapterMap({
     claude: answeringStub(
@@ -236,13 +186,7 @@ function freshTask(id) {
   return id;
 }
 
-/**
- * A routed spawn call. The adapter seam is part of the DEFAULT, not something a
- * check remembers to add: a check that forgot it would reach the real Claude
- * adapter and stay green only while a seeded cache entry sits inside its sixty
- * seconds — green on the clock rather than on the code. A check that wants to
- * count probes passes its own counter, and `...extra` wins.
- */
+// Always inject the probe set. Otherwise an expired fixture can reach the live adapter.
 const routedOpts = (extra = {}) => ({
   repo: 'orders-api',
   brief: BRIEF,
@@ -298,32 +242,22 @@ test('--set keeps every other key of the file, and --clear takes only that one a
   // the tool owns. Everything they wrote has to survive both operations.
   // Version 2 because it carries a floor: ADR-005 refuses a v1 file holding any
   // value on the rating scale. `--set` must not touch that either.
-  writeOverlay(file, {
+  const original = {
     schemaVersion: 2,
     note: 'mine',
     deny: { tuples: ['cursor-composer-2.5'] },
     qualityFloor: { reviewer: 4 },
-  });
+  };
+  writeOverlay(file, original);
   try {
     await quiet(() => models(WS, { subcommand: 'strategy', set: 'economy' }));
-    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), {
-      schemaVersion: 2,
-      note: 'mine',
-      deny: { tuples: ['cursor-composer-2.5'] },
-      qualityFloor: { reviewer: 4 },
-      defaults: { strategy: 'economy' },
-    });
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { ...original, defaults: { strategy: 'economy' } });
 
     const cleared = await captureSplit(() => models(WS, { subcommand: 'strategy', clear: true }));
     assert.match(cleared.out, /strategy default cleared from overlay "workspace"/);
     assert.deepEqual(
       JSON.parse(readFileSync(file, 'utf8')),
-      {
-        schemaVersion: 2,
-        note: 'mine',
-        deny: { tuples: ['cursor-composer-2.5'] },
-        qualityFloor: { reviewer: 4 },
-      },
+      original,
       'an empty defaults block is removed rather than left as {}',
     );
   } finally {
@@ -530,9 +464,6 @@ test('a broken overlay refuses before launching even an explicitly named harness
 });
 
 test('a flag on the command line always wins over the default', async () => {
-  // ADR-005's precedence, and the rule ADR-005 fixed for --harness, --model and
-  // --effort: a named value is never replaced. This is the check the mutation
-  // probe of PB-32 breaks.
   dropOverlays();
   seedCache(HEALTHY());
   const task = freshTask('precedence-t20260905-090011');
@@ -1045,9 +976,7 @@ test('a strategy with no candidate refuses and leaves the store byte for byte as
   );
 });
 
-test('an explicit --harness whose account is spent is constraint-unavailable, not candidates-empty', async () => {
-  // The named combination is rated and its harness is down: an explicit value is
-  // never replaced by a neighbour, so the two refusals must not read the same.
+function seedSpentClaude() {
   seedCache({
     claude: entry('exhausted', 'manual_exhaustion'),
     cursor: entry('available', null, {
@@ -1055,10 +984,25 @@ test('an explicit --harness whose account is spent is constraint-unavailable, no
     }),
     codex: entry('unavailable', 'not_authenticated'),
   });
+}
+
+function spentRefusal(error) {
+  assert.equal(error.code, 'constraint-unavailable');
+  assert.match(error.message, /harness-exhausted/);
+  return true;
+}
+
+test('an explicit --harness whose account is spent is constraint-unavailable, not candidates-empty', async () => {
+  // The named combination is rated and its harness is down: an explicit value is
+  // never replaced by a neighbour, so the two refusals must not read the same.
+  seedSpentClaude();
   const before = treeOf(HOME);
   await assert.rejects(
     () => quiet(() => spawnRaw(WS, routedOpts({ newTask: true, worker: 'spent', harness: 'claude' }))),
-    (e) => e.code === 'constraint-unavailable' && /never replaced by a neighbour/.test(e.message),
+    (e) => {
+      assert.match(e.message, /never replaced by a neighbour/);
+      return spentRefusal(e);
+    },
   );
   assert.deepEqual(treeOf(HOME), before);
 });
@@ -1070,13 +1014,7 @@ test('a tuple another harness denied by overlay does not turn constraint-unavail
   // off the exclusion codes instead, and a tuple an overlay denied first — its
   // reason is `denied-by-policy`, never `constraint-mismatch` — joined the set
   // and broke the "every one of them is down" test.
-  seedCache({
-    claude: entry('exhausted', 'manual_exhaustion'),
-    cursor: entry('available', null, {
-      windows: [{ id: '5h', kind: 'session', usedPercent: 10, lengthSec: 18000, resetAt: null, scope: null }],
-    }),
-    codex: entry('unavailable', 'not_authenticated'),
-  });
+  seedSpentClaude();
   const overlay = path.join(HOST.promptobusHome(), 'model-routing.json');
   mkdirSync(path.dirname(overlay), { recursive: true });
   writeFileSync(
@@ -1086,7 +1024,7 @@ test('a tuple another harness denied by overlay does not turn constraint-unavail
   try {
     await assert.rejects(
       () => quiet(() => spawnRaw(WS, routedOpts({ newTask: true, worker: 'denied', harness: 'claude' }))),
-      (e) => e.code === 'constraint-unavailable',
+      spentRefusal,
     );
   } finally {
     rmSync(overlay, { force: true });
@@ -1176,12 +1114,6 @@ test('--refresh --dry-run uses only local routing data', async () => {
 // --- the snapshot the decision is aged from -----------------------------------
 
 test('a routed lift served entirely from the cache leaves the cache file byte for byte as it was', async () => {
-  // The preflight merges what it probed into the stored document and re-stamps
-  // it. Called with nothing probed it rewrote the same entries under a fresh
-  // stamp, and the next cache-only run then reported the age of THAT run instead
-  // of the age of the facts — the failure the whole ageing rule exists against.
-  // This is a real lift, not a dry run: `dryRun` already blocks every write, so
-  // a dry run cannot see this at all.
   seedCache(HEALTHY());
   const task = freshTask('nowrite-t20260905-090007');
   const before = readFileSync(CACHE, 'utf8');
@@ -1565,13 +1497,6 @@ test('a repeat spawn at a routed address does not re-route, and says why', async
 const HOURS = 3600_000;
 const CODEX_RESET = new Date(Date.now() + 4 * HOURS).toISOString();
 
-/**
- * The morning the owner measured: Codex's session window at `codexUsed` %,
- * Claude well inside its week, Cursor logged out. The models are the ones the
- * catalog rates for a reviewer on each harness, so the reviewer rows reach the
- * window step rather than falling at the inventory one. `codexResetAt: null`
- * leaves the session window with no reset stamp at all.
- */
 const nearlySpent = (
   codexUsed,
   {

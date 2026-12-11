@@ -1,35 +1,5 @@
-// `models calibrate` — reading the local telemetry back against the shipped
-// catalog. Run: npm test
-//
-// Two halves, and they are checked apart because they fail apart.
-//
-// **The pure half** ([calibrate.js](../lib/model-routing/calibrate.js)) is a
-// function of records and a catalog, so every property is asserted on the
-// fixture with no host, no disk and no clock: the grouping key, the alias
-// resolution, the threshold, the medians, and the arithmetic of a proposed band.
-// A fixture of 32 records ([fixtures/model-routing/telemetry.jsonl]
-// (fixtures/model-routing/telemetry.jsonl)) carries one case of each shape the
-// ADR names — an aliased key, a key below the threshold, a key nothing rates, a
-// dismissed run, runs with no usable window, and a run whose windows reset
-// mid-flight. The telemetry file of whoever runs the suite is deliberately never
-// read: a suite that read a person's own history would go red on the day they
-// close a task, and the file is theirs.
-//
-// **The command half** is the part with a consequence, and it is checked by what
-// is on disk afterwards. `--write` is the one exception ADR-005 makes to the
-// user layer being read-only for the tool, and the exception is only as narrow
-// as these checks keep it: nothing without an agreement, nothing but `ratings`,
-// and every other key of the person's file still there.
-//
-// Mutation probes for this file: lower `EVIDENCE_THRESHOLD` to 1 (the threshold
-// checks go red); make `moveFor` return 0 always (the band arithmetic goes red);
-// drop the `dismissedBeforeDone` half of `acceptedPiece` (the dismissed-run
-// median goes red); let `--write` skip the TTY refusal (the non-interactive
-// check goes red).
-// Home diversion before any import that is not a Node built-in: a module that
-// resolved a home path at load would see the real one. [home.mjs](home.mjs) says
-// what it applies; the sentinel in tmpdir-sweep.test.mjs keeps the order.
 import './home.mjs';
+import { sink } from './routing-stubs.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -68,14 +38,7 @@ const RECORDS = readFileSync(FIXTURE, 'utf8')
   .map((l) => JSON.parse(l));
 const TUPLES = JSON.parse(readFileSync(CATALOG_FILE, 'utf8')).tuples;
 
-// The Claude dictionary as the driver hands it over. It is written out, because
-// this file stands on the SHAPE of the argument and an expectation computed from
-// the thing under test passes whatever that thing becomes. But the literal is
-// pinned against the driver's real table below, and that pin is this file's
-// business after all: the parity was left to "the catalog suite" and no check
-// there covered `options.modelAliases`, so when the `fable` entry gained a second
-// id the fixture went on resolving an alias the driver had stopped resolving, and
-// nothing anywhere went red (PB-34).
+// Keep this independent fixture pinned to the driver. Ambiguous aliases stop matching the catalog.
 const ALIASES = {
   claude: {
     fable: ['claude-fable-5-1'],
@@ -89,25 +52,7 @@ const report = () => calibrate(RECORDS, { tuples: TUPLES, aliases: ALIASES });
 const keyOf = (r, harness, model, effort = null) =>
   r.keys.find((k) => k.harness === harness && k.model === model && k.effort === effort);
 
-/** A stream that keeps what a command wrote. */
-function sink() {
-  const chunks = [];
-  return {
-    write: (c) => chunks.push(c),
-    get text() {
-      return chunks.join('');
-    },
-  };
-}
-
 test('the fixture alias table is the one the driver actually hands over', () => {
-  // Mutation probe: put a second id behind `fable` in the driver's
-  // `MODEL_ALIAS_IDS` — as the scope table legitimately does — and this reddens.
-  // Without it the regression is silent twice over: `resolveModel` refuses an
-  // alias in front of two ids and returns the alias unresolved, so an aliased
-  // run is grouped under `fable`, matches no catalog row, and simply proposes
-  // nothing. A key that quietly stops being rated looks exactly like a key with
-  // too few runs.
   assert.deepEqual(claudeDriver.options.modelAliases, ALIASES.claude);
   // And an alias resolves to ONE id, which is the property `calibrate` needs and
   // the reason this table is not the availability adapter's scope table: a scope
@@ -255,43 +200,23 @@ test('a key window moves quotaCost independently of its missing throughput', () 
   assert.equal(sonnet.proposal.quotaCost.band, 4);
 });
 
+function rung(model, effort) {
+  return {
+    id: 'alpha-' + model + '-' + effort,
+    harness: 'alpha',
+    model,
+    effort,
+    ratings: { quality: 5, speed: 5, quotaCost: 5 },
+  };
+}
+
 test('speed pools throughput across a model ladder and proposes one band for both rungs', () => {
   const tuples = [
-    {
-      id: 'alpha-anchor-high',
-      harness: 'alpha',
-      model: 'anchor',
-      effort: 'high',
-      ratings: { quality: 5, speed: 5, quotaCost: 5 },
-    },
-    {
-      id: 'alpha-anchor-xhigh',
-      harness: 'alpha',
-      model: 'anchor',
-      effort: 'xhigh',
-      ratings: { quality: 5, speed: 5, quotaCost: 5 },
-    },
-    {
-      id: 'alpha-slower-high',
-      harness: 'alpha',
-      model: 'slower',
-      effort: 'high',
-      ratings: { quality: 5, speed: 5, quotaCost: 5 },
-    },
-    {
-      id: 'alpha-slower-xhigh',
-      harness: 'alpha',
-      model: 'slower',
-      effort: 'xhigh',
-      ratings: { quality: 5, speed: 5, quotaCost: 5 },
-    },
-    {
-      id: 'alpha-slower-max',
-      harness: 'alpha',
-      model: 'slower',
-      effort: 'max',
-      ratings: { quality: 5, speed: 5, quotaCost: 5 },
-    },
+    rung('anchor', 'high'),
+    rung('anchor', 'xhigh'),
+    rung('slower', 'high'),
+    rung('slower', 'xhigh'),
+    rung('slower', 'max'),
   ];
   const records = [];
   for (const model of ['anchor', 'slower']) {
@@ -332,22 +257,7 @@ test('speed pools throughput across a model ladder and proposes one band for bot
 });
 
 test('dismissed records still contribute usable throughput evidence', () => {
-  const tuples = [
-    {
-      id: 'alpha-anchor-high',
-      harness: 'alpha',
-      model: 'anchor',
-      effort: 'high',
-      ratings: { quality: 5, speed: 5, quotaCost: 5 },
-    },
-    {
-      id: 'alpha-slower-high',
-      harness: 'alpha',
-      model: 'slower',
-      effort: 'high',
-      ratings: { quality: 5, speed: 5, quotaCost: 5 },
-    },
-  ];
+  const tuples = [rung('anchor', 'high'), rung('slower', 'high')];
   const record = (model, dismissedBeforeDone = false) => ({
     harness: 'alpha',
     model,
@@ -371,22 +281,7 @@ test('dismissed records still contribute usable throughput evidence', () => {
 });
 
 test('duration is completion evidence only and never supplies a speed proposal', () => {
-  const tuples = [
-    {
-      id: 'alpha-anchor-high',
-      harness: 'alpha',
-      model: 'anchor',
-      effort: 'high',
-      ratings: { quality: 5, speed: 5, quotaCost: 5 },
-    },
-    {
-      id: 'alpha-slower-high',
-      harness: 'alpha',
-      model: 'slower',
-      effort: 'high',
-      ratings: { quality: 5, speed: 5, quotaCost: 5 },
-    },
-  ];
+  const tuples = [rung('anchor', 'high'), rung('slower', 'high')];
   const records = ['anchor', 'slower'].flatMap((model) =>
     Array.from({ length: 5 }, () => ({
       harness: 'alpha',
@@ -529,7 +424,7 @@ test('a median of zero is below the measurement resolution, and proposes nothing
 // --- the command ---------------------------------------------------------
 
 /** A workspace with the fixture as this host's telemetry file. */
-function workspace() {
+function workspace(t) {
   const sb = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'promptobus-routing-calibrate-')));
   const ws = path.join(sb, 'ws');
   mkdirSync(ws, { recursive: true });
@@ -545,610 +440,410 @@ function workspace() {
   const user = host.routingPaths().overlays.find((l) => l.id === 'user');
   mkdirSync(path.dirname(user.path), { recursive: true });
   rmSync(user.path, { force: true });
-  return {
-    sb,
-    host,
-    user,
-    drop: () => {
-      rmSync(user.path, { force: true });
-      rmSync(sb, { recursive: true, force: true });
-    },
-  };
+  t.after(() => {
+    rmSync(user.path, { force: true });
+    rmSync(sb, { recursive: true, force: true });
+  });
+  return { sb, host, user };
 }
 
 const never = () => {
   throw new Error('the command asked when it must not');
 };
 
-test('calibrate prints the proposal and writes nothing', async () => {
-  const w = workspace();
-  try {
-    const out = sink();
-    const code = await models(w.host, {
-      subcommand: 'calibrate',
-      output: out,
-      ask: never,
-      stdin: { isTTY: false },
-    });
-    assert.equal(code, 0);
-    assert.match(out.text, /claude-sonnet-xhigh/);
-    assert.match(out.text, /speed: no proposal — no throughput observation/);
-    assert.equal(existsSync(w.user.path), false);
-  } finally {
-    w.drop();
-  }
+function calibrateOffline(host, output, opts = {}) {
+  return models(host, { subcommand: 'calibrate', output, ask: never, stdin: { isTTY: false }, ...opts });
+}
+
+test('calibrate prints the proposal and writes nothing', async (t) => {
+  const w = workspace(t);
+  const out = sink();
+  const code = await calibrateOffline(w.host, out);
+  assert.equal(code, 0);
+  assert.match(out.text, /claude-sonnet-xhigh/);
+  assert.match(out.text, /speed: no proposal — no throughput observation/);
+  assert.equal(existsSync(w.user.path), false);
 });
 
-test('calibrate hint uses the consumer host bus command', async () => {
-  const w = workspace();
-  try {
-    const consumerHost = {
-      ...w.host,
-      formatNpx: (args) => ['npx', 'consumer', ...args].join(' '),
-      busCommand: (args) => ['consumer', 'promptobus', ...args].join(' '),
-    };
-    const out = sink();
-    const said = await captureSplit(() =>
-      models(consumerHost, {
-        subcommand: 'calibrate',
-        output: out,
-        ask: never,
-        stdin: { isTTY: false },
-      }),
-    );
-    const code = said.value;
-    assert.equal(code, 0);
-    const text = `${said.out}${out.text}`;
-    assert.match(text, /to apply these lines: consumer promptobus models calibrate --write/);
-    assert.doesNotMatch(text, /to apply these lines: npx consumer models calibrate/);
-  } finally {
-    w.drop();
-  }
+test('calibrate hint uses the consumer host bus command', async (t) => {
+  const w = workspace(t);
+  const consumerHost = {
+    ...w.host,
+    formatNpx: (args) => ['npx', 'consumer', ...args].join(' '),
+    busCommand: (args) => ['consumer', 'promptobus', ...args].join(' '),
+  };
+  const out = sink();
+  const said = await captureSplit(() => calibrateOffline(consumerHost, out));
+  const code = said.value;
+  assert.equal(code, 0);
+  const text = `${said.out}${out.text}`;
+  assert.match(text, /to apply these lines: consumer promptobus models calibrate --write/);
+  assert.doesNotMatch(text, /to apply these lines: npx consumer models calibrate/);
 });
 
-test('--json prints the report as one document', async () => {
-  const w = workspace();
-  try {
-    const out = sink();
-    await models(w.host, {
-      subcommand: 'calibrate',
-      json: true,
-      output: out,
-      ask: never,
-      stdin: { isTTY: false },
-    });
-    const doc = JSON.parse(out.text);
-    assert.equal(doc.threshold, EVIDENCE_THRESHOLD);
-    assert.equal(doc.records, RECORDS.length);
-    assert.equal(doc.keys.length, 6);
-    assert.deepEqual(doc.ratings, {
-      'claude-sonnet-xhigh': { quotaCost: 4 },
-    });
-    assert.equal(doc.file, telemetryFileOf(w.host));
-    assert.equal(existsSync(w.user.path), false);
-  } finally {
-    w.drop();
-  }
+test('--json prints the report as one document', async (t) => {
+  const w = workspace(t);
+  const out = sink();
+  await calibrateOffline(w.host, out, { json: true });
+  const doc = JSON.parse(out.text);
+  assert.equal(doc.threshold, EVIDENCE_THRESHOLD);
+  assert.equal(doc.records, RECORDS.length);
+  assert.equal(doc.keys.length, 6);
+  assert.deepEqual(doc.ratings, {
+    'claude-sonnet-xhigh': { quotaCost: 4 },
+  });
+  assert.equal(doc.file, telemetryFileOf(w.host));
+  assert.equal(existsSync(w.user.path), false);
 });
 
-test('--write without a terminal and without --yes refuses, and leaves no file', async () => {
-  const w = workspace();
-  try {
-    await assert.rejects(
-      models(w.host, {
-        subcommand: 'calibrate',
-        write: true,
-        output: sink(),
-        ask: never,
-        stdin: { isTTY: false },
-      }),
-      (e) => e instanceof GateError && /stdin is not a terminal/.test(e.message) && /--yes/.test(e.message),
-    );
-    assert.equal(existsSync(w.user.path), false);
-  } finally {
-    w.drop();
-  }
+test('--write without a terminal and without --yes refuses, and leaves no file', async (t) => {
+  const w = workspace(t);
+  await assert.rejects(
+    calibrateOffline(w.host, sink(), { write: true }),
+    (e) => e instanceof GateError && /stdin is not a terminal/.test(e.message) && /--yes/.test(e.message),
+  );
+  assert.equal(existsSync(w.user.path), false);
 });
 
-test('--write on a terminal asks, and a no writes nothing', async () => {
-  const w = workspace();
-  try {
-    let asked = null;
-    const events = [];
-    const collected = sink();
-    const out = {
-      write: (chunk) => {
-        events.push('output');
-        collected.write(chunk);
+test('--write on a terminal asks, and a no writes nothing', async (t) => {
+  const w = workspace(t);
+  let asked = null;
+  const events = [];
+  const collected = sink();
+  const out = {
+    write: (chunk) => {
+      events.push('output');
+      collected.write(chunk);
+    },
+    get text() {
+      return collected.text;
+    },
+  };
+  const code = await models(w.host, {
+    subcommand: 'calibrate',
+    write: true,
+    output: out,
+    stdin: { isTTY: true },
+    ask: (q) => {
+      events.push('ask');
+      asked = q;
+      return 'n';
+    },
+  });
+  assert.equal(code, 0);
+  assert.match(asked, /merge 1 rating override\(s\)/);
+  assert.match(asked, new RegExp(w.user.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  assert.ok(
+    events.indexOf('output') < events.indexOf('ask'),
+    `the proposal must be printed before confirmation: ${events.join(', ')}`,
+  );
+  assert.equal(existsSync(w.user.path), false);
+});
+
+test('--write on a terminal with a yes merges only ratings, and keeps every other key', async (t) => {
+  const w = workspace(t);
+  // The person's own file: a strategy default, a deny list, and a rating they
+  // set by hand on a tuple calibrate also proposes.
+  writeFileSync(
+    w.user.path,
+    `${JSON.stringify(
+      {
+        schemaVersion: 2,
+        note: 'the person wrote this',
+        defaults: { strategy: 'balance' },
+        deny: { models: ['gpt-5.4-mini'] },
+        ratings: {
+          // `quotaCost` is the field this fixture proposes, so the deliberate
+          // ADR-005 overwrite is covered directly rather than inferred from a
+          // neighbouring field.
+          'claude-sonnet-xhigh': { quality: 8, quotaCost: 9 },
+          'codex-sol-max': { speed: 4 },
+        },
       },
-      get text() {
-        return collected.text;
+      null,
+      2,
+    )}\n`,
+  );
+  const code = await models(w.host, {
+    subcommand: 'calibrate',
+    write: true,
+    output: sink(),
+    stdin: { isTTY: true },
+    ask: () => 'y',
+  });
+  assert.equal(code, 0);
+  const doc = JSON.parse(readFileSync(w.user.path, 'utf8'));
+  assert.equal(doc.note, 'the person wrote this');
+  assert.deepEqual(doc.defaults, { strategy: 'balance' });
+  assert.deepEqual(doc.deny, { models: ['gpt-5.4-mini'] });
+  assert.equal(doc.schemaVersion, 2);
+  // Per tuple AND per rating: the hand-set `quality` survives beside the
+  // calibrated quota cost, and a tuple calibrate did not propose is untouched.
+  assert.deepEqual(doc.ratings, {
+    'claude-sonnet-xhigh': { quality: 8, quotaCost: 4 },
+    'codex-sol-max': { speed: 4 },
+  });
+});
+
+test('--write refuses a present non-object user overlay without changing it', async (t) => {
+  const w = workspace(t);
+  const original = '[1,2,3]\n';
+  writeFileSync(w.user.path, original);
+  await assert.rejects(
+    calibrateOffline(w.host, sink(), { write: true, yes: true }),
+    (e) => e instanceof GateError && e.message.includes(w.user.path) && /array|plain object|non-object/.test(e.message),
+  );
+  assert.equal(
+    readFileSync(w.user.path, 'utf8'),
+    original,
+    "a refused write must leave the person's non-object overlay byte-for-byte intact",
+  );
+});
+
+test('--write names higher-layer rating shadows in text and JSON', async (t) => {
+  const w = workspace(t);
+  const higher = w.host.routingPaths().overlays.find((l) => l.id === 'workspace');
+  mkdirSync(path.dirname(higher.path), { recursive: true });
+  writeFileSync(
+    higher.path,
+    `${JSON.stringify(
+      {
+        schemaVersion: 2,
+        ratings: { 'claude-sonnet-xhigh': { speed: 9, quotaCost: 9 } },
       },
-    };
-    const code = await models(w.host, {
-      subcommand: 'calibrate',
-      write: true,
-      output: out,
-      stdin: { isTTY: true },
-      ask: (q) => {
-        events.push('ask');
-        asked = q;
-        return 'n';
+      null,
+      2,
+    )}\n`,
+  );
+
+  const textWarnings = [];
+  const previousWarn = console.warn;
+  console.warn = (...args) => textWarnings.push(args.join(' '));
+  try {
+    const out = sink();
+    const code = await calibrateOffline(w.host, out, { write: true, yes: true });
+    assert.equal(code, 0);
+    assert.equal(textWarnings.length, 1);
+    assert.match(textWarnings[0], /what was just written is shadowed/);
+    assert.match(textWarnings[0], /overlay "workspace"/);
+    assert.match(textWarnings[0], /claude-sonnet-xhigh.*quotaCost|quotaCost.*claude-sonnet-xhigh/);
+    assert.doesNotMatch(textWarnings[0], /speed/);
+    assert.match(out.text, /quotaCost: 2 → 4 \(catalog 2, overlay "workspace" 9\)/);
+  } finally {
+    console.warn = previousWarn;
+  }
+
+  const jsonWarnings = [];
+  const jsonPreviousWarn = console.warn;
+  console.warn = (...args) => jsonWarnings.push(args.join(' '));
+  try {
+    const out = sink();
+    const code = await calibrateOffline(w.host, out, { json: true, write: true, yes: true });
+    assert.equal(code, 0);
+    assert.deepEqual(JSON.parse(out.text).write.shadowedBy, [
+      {
+        layer: 'workspace',
+        tuple: 'claude-sonnet-xhigh',
+        ratings: ['quotaCost'],
       },
-    });
-    assert.equal(code, 0);
-    assert.match(asked, /merge 1 rating override\(s\)/);
-    assert.match(asked, new RegExp(w.user.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-    assert.ok(
-      events.indexOf('output') < events.indexOf('ask'),
-      `the proposal must be printed before confirmation: ${events.join(', ')}`,
-    );
-    assert.equal(existsSync(w.user.path), false);
+    ]);
+    assert.equal(jsonWarnings.length, 1);
   } finally {
-    w.drop();
+    console.warn = jsonPreviousWarn;
   }
 });
 
-test('--write on a terminal with a yes merges only ratings, and keeps every other key', async () => {
-  const w = workspace();
-  try {
-    // The person's own file: a strategy default, a deny list, and a rating they
-    // set by hand on a tuple calibrate also proposes.
-    writeFileSync(
-      w.user.path,
-      `${JSON.stringify(
-        {
-          schemaVersion: 2,
-          note: 'the person wrote this',
-          defaults: { strategy: 'balance' },
-          deny: { models: ['gpt-5.4-mini'] },
-          ratings: {
-            // `quotaCost` is the field this fixture proposes, so the deliberate
-            // ADR-005 overwrite is covered directly rather than inferred from a
-            // neighbouring field.
-            'claude-sonnet-xhigh': { quality: 8, quotaCost: 9 },
-            'codex-sol-max': { speed: 4 },
-          },
-        },
-        null,
-        2,
-      )}\n`,
-    );
-    const code = await models(w.host, {
-      subcommand: 'calibrate',
-      write: true,
-      output: sink(),
-      stdin: { isTTY: true },
-      ask: () => 'y',
-    });
-    assert.equal(code, 0);
-    const doc = JSON.parse(readFileSync(w.user.path, 'utf8'));
-    assert.equal(doc.note, 'the person wrote this');
-    assert.deepEqual(doc.defaults, { strategy: 'balance' });
-    assert.deepEqual(doc.deny, { models: ['gpt-5.4-mini'] });
-    assert.equal(doc.schemaVersion, 2);
-    // Per tuple AND per rating: the hand-set `quality` survives beside the
-    // calibrated quota cost, and a tuple calibrate did not propose is untouched.
-    assert.deepEqual(doc.ratings, {
-      'claude-sonnet-xhigh': { quality: 8, quotaCost: 4 },
-      'codex-sol-max': { speed: 4 },
-    });
-  } finally {
-    w.drop();
-  }
-});
-
-test('--write refuses a present non-object user overlay without changing it', async () => {
-  const w = workspace();
-  try {
-    const original = '[1,2,3]\n';
-    writeFileSync(w.user.path, original);
-    await assert.rejects(
-      models(w.host, {
-        subcommand: 'calibrate',
-        write: true,
-        yes: true,
-        output: sink(),
-        stdin: { isTTY: false },
-        ask: never,
-      }),
-      (e) =>
-        e instanceof GateError && e.message.includes(w.user.path) && /array|plain object|non-object/.test(e.message),
-    );
-    assert.equal(
-      readFileSync(w.user.path, 'utf8'),
-      original,
-      "a refused write must leave the person's non-object overlay byte-for-byte intact",
-    );
-  } finally {
-    w.drop();
-  }
-});
-
-test('--write names higher-layer rating shadows in text and JSON', async () => {
-  const w = workspace();
-  try {
-    const higher = w.host.routingPaths().overlays.find((l) => l.id === 'workspace');
-    mkdirSync(path.dirname(higher.path), { recursive: true });
-    writeFileSync(
-      higher.path,
-      `${JSON.stringify(
-        {
-          schemaVersion: 2,
-          ratings: { 'claude-sonnet-xhigh': { speed: 9, quotaCost: 9 } },
-        },
-        null,
-        2,
-      )}\n`,
-    );
-
-    const textWarnings = [];
-    const previousWarn = console.warn;
-    console.warn = (...args) => textWarnings.push(args.join(' '));
-    try {
-      const out = sink();
-      const code = await models(w.host, {
-        subcommand: 'calibrate',
-        write: true,
-        yes: true,
-        output: out,
-        stdin: { isTTY: false },
-        ask: never,
-      });
-      assert.equal(code, 0);
-      assert.equal(textWarnings.length, 1);
-      assert.match(textWarnings[0], /what was just written is shadowed/);
-      assert.match(textWarnings[0], /overlay "workspace"/);
-      assert.match(textWarnings[0], /claude-sonnet-xhigh.*quotaCost|quotaCost.*claude-sonnet-xhigh/);
-      assert.doesNotMatch(textWarnings[0], /speed/);
-      assert.match(out.text, /quotaCost: 2 → 4 \(catalog 2, overlay "workspace" 9\)/);
-    } finally {
-      console.warn = previousWarn;
-    }
-
-    const jsonWarnings = [];
-    const jsonPreviousWarn = console.warn;
-    console.warn = (...args) => jsonWarnings.push(args.join(' '));
-    try {
-      const out = sink();
-      const code = await models(w.host, {
-        subcommand: 'calibrate',
-        json: true,
-        write: true,
-        yes: true,
-        output: out,
-        stdin: { isTTY: false },
-        ask: never,
-      });
-      assert.equal(code, 0);
-      assert.deepEqual(JSON.parse(out.text).write.shadowedBy, [
-        {
-          layer: 'workspace',
-          tuple: 'claude-sonnet-xhigh',
-          ratings: ['quotaCost'],
-        },
-      ]);
-      assert.equal(jsonWarnings.length, 1);
-    } finally {
-      console.warn = jsonPreviousWarn;
-    }
-  } finally {
-    w.drop();
-  }
-});
-
-test('--write stays silent when higher layers name no proposed rating', async () => {
-  const w = workspace();
-  try {
-    const higher = w.host.routingPaths().overlays.find((l) => l.id === 'workspace');
-    mkdirSync(path.dirname(higher.path), { recursive: true });
-    writeFileSync(
-      higher.path,
-      `${JSON.stringify(
-        {
-          schemaVersion: 2,
-          ratings: { 'claude-sonnet-xhigh': { quality: 9 } },
-        },
-        null,
-        2,
-      )}\n`,
-    );
-    const warnings = [];
-    const previousWarn = console.warn;
-    console.warn = (...args) => warnings.push(args.join(' '));
-    try {
-      const out = sink();
-      const code = await models(w.host, {
-        subcommand: 'calibrate',
-        json: true,
-        write: true,
-        yes: true,
-        output: out,
-        stdin: { isTTY: false },
-        ask: never,
-      });
-      assert.equal(code, 0);
-      assert.deepEqual(JSON.parse(out.text).write.shadowedBy, []);
-    } finally {
-      console.warn = previousWarn;
-    }
-    assert.deepEqual(warnings, []);
-  } finally {
-    w.drop();
-  }
-});
-
-test('--yes writes with no terminal, and raises a version 1 overlay to 2 with the ratings', async () => {
-  const w = workspace();
-  try {
-    // A policy-only v1 overlay is lawful today (ADR-005). The moment it carries
-    // ratings it must be version 2, or the stack it belongs to stops loading.
-    writeFileSync(w.user.path, `${JSON.stringify({ schemaVersion: 1, defaults: { strategy: 'balance' } }, null, 2)}\n`);
-    const code = await models(w.host, {
-      subcommand: 'calibrate',
-      write: true,
-      yes: true,
-      output: sink(),
-      stdin: { isTTY: false },
-      ask: never,
-    });
-    assert.equal(code, 0);
-    const doc = JSON.parse(readFileSync(w.user.path, 'utf8'));
-    assert.equal(doc.schemaVersion, 2);
-    assert.deepEqual(doc.defaults, { strategy: 'balance' });
-    assert.deepEqual(doc.ratings, {
-      'claude-sonnet-xhigh': { quotaCost: 4 },
-    });
-  } finally {
-    w.drop();
-  }
-});
-
-test('--write with nothing to write creates no file and says so', async () => {
-  const w = workspace();
-  try {
-    // Two records only: nothing reaches the threshold, so nothing moves.
-    writeFileSync(
-      telemetryFileOf(w.host),
-      RECORDS.slice(0, 2)
-        .map((r) => JSON.stringify(r))
-        .join('\n'),
-    );
-    const code = await models(w.host, {
-      subcommand: 'calibrate',
-      write: true,
-      yes: true,
-      output: sink(),
-      stdin: { isTTY: false },
-      ask: never,
-    });
-    assert.equal(code, 0);
-    assert.equal(existsSync(w.user.path), false);
-  } finally {
-    w.drop();
-  }
-});
-
-test('--write without a terminal refuses even when nothing would move', async () => {
-  const w = workspace();
-  try {
-    // Two records only: nothing reaches the threshold, so nothing moves.
-    writeFileSync(
-      telemetryFileOf(w.host),
-      RECORDS.slice(0, 2)
-        .map((r) => JSON.stringify(r))
-        .join('\n'),
-    );
-    await assert.rejects(
-      models(w.host, {
-        subcommand: 'calibrate',
-        write: true,
-        output: sink(),
-        ask: never,
-        stdin: { isTTY: false },
-      }),
-      (e) => e instanceof GateError && /stdin is not a terminal/.test(e.message) && /--yes/.test(e.message),
-    );
-    assert.equal(existsSync(w.user.path), false);
-  } finally {
-    w.drop();
-  }
-});
-
-test('no telemetry file at all is a report, not a refusal', async () => {
-  const w = workspace();
-  try {
-    rmSync(telemetryFileOf(w.host));
-    const out = sink();
-    const code = await models(w.host, {
-      subcommand: 'calibrate',
-      output: out,
-      ask: never,
-      stdin: { isTTY: false },
-    });
-    assert.equal(code, 0);
-    assert.match(out.text, /0 record\(s\) over 0 key\(s\)/);
-  } finally {
-    w.drop();
-  }
-});
-
-test('a truncated last line is skipped and the rest of the history is still read', async () => {
-  const w = workspace();
-  try {
-    writeFileSync(telemetryFileOf(w.host), `${readFileSync(FIXTURE, 'utf8')}{"harness":"claude","mod`);
-    const out = sink();
-    await models(w.host, {
-      subcommand: 'calibrate',
-      json: true,
-      output: out,
-      ask: never,
-      stdin: { isTTY: false },
-    });
-    const doc = JSON.parse(out.text);
-    assert.equal(doc.skipped, 1);
-    assert.equal(doc.records, RECORDS.length);
-  } finally {
-    w.drop();
-  }
-});
-
-test('the COMMAND compares against the shipped catalog even when the user overlay already overrides', async () => {
-  // The pure half of this is pinned above; what this one holds is the wiring —
-  // `calibrateCommand` reads the shipped catalog and the merged stack
-  // separately and hands them over in that order. With no overlay on disk the
-  // two are the same document, so every other command test here would stay
-  // green if the merged stack were passed as the comparison base. This is the
-  // case where they differ.
-  const w = workspace();
-  try {
-    // Exactly what a first `--write` leaves behind.
-    writeFileSync(
-      w.user.path,
-      `${JSON.stringify(
-        {
-          schemaVersion: 2,
-          ratings: { 'claude-sonnet-xhigh': { quotaCost: 4 } },
-        },
-        null,
-        2,
-      )}\n`,
-    );
-    const out = sink();
-    await models(w.host, {
-      subcommand: 'calibrate',
-      json: true,
-      output: out,
-      ask: never,
-      stdin: { isTTY: false },
-    });
-    const doc = JSON.parse(out.text);
-    const key = doc.keys.find((k) => k.tuple === 'claude-sonnet-xhigh');
-
-    // The bands compared against are the shipped ones…
-    assert.deepEqual(key.catalog, { quality: 7, speed: 2, quotaCost: 2 });
-    // …the person's override is reported beside them, not instead of them…
-    assert.deepEqual(key.override, { quotaCost: 4 });
-    // …and the proposal is what the first run proposed, not a step past it.
-    assert.deepEqual(doc.ratings['claude-sonnet-xhigh'], { quotaCost: 4 });
-
-    // Applying it again is a no-op on the file rather than another step.
-    const before = readFileSync(w.user.path, 'utf8');
-    await models(w.host, {
-      subcommand: 'calibrate',
-      write: true,
-      yes: true,
-      output: sink(),
-      stdin: { isTTY: false },
-      ask: never,
-    });
-    assert.deepEqual(
-      JSON.parse(readFileSync(w.user.path, 'utf8')).ratings['claude-sonnet-xhigh'],
-      JSON.parse(before).ratings['claude-sonnet-xhigh'],
-      'a second --write on unchanged records must not move the rating again',
-    );
-  } finally {
-    w.drop();
-  }
-});
-
-test('--yes without --write refuses rather than being ignored', async () => {
-  const w = workspace();
-  try {
-    await assert.rejects(
-      models(w.host, { subcommand: 'calibrate', yes: true, output: sink(), ask: never, stdin: { isTTY: false } }),
-      (e) => e instanceof GateError && /there is no write to agree to/.test(e.message),
-    );
-    assert.equal(existsSync(w.user.path), false);
-  } finally {
-    w.drop();
-  }
-});
-
-test('--json puts exactly one document on stdout, write outcome included', async () => {
-  const w = workspace();
+test('--write stays silent when higher layers name no proposed rating', async (t) => {
+  const w = workspace(t);
+  const higher = w.host.routingPaths().overlays.find((l) => l.id === 'workspace');
+  mkdirSync(path.dirname(higher.path), { recursive: true });
+  writeFileSync(
+    higher.path,
+    `${JSON.stringify(
+      {
+        schemaVersion: 2,
+        ratings: { 'claude-sonnet-xhigh': { quality: 9 } },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  const warnings = [];
+  const previousWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.join(' '));
   try {
     const out = sink();
-    const code = await models(w.host, {
-      subcommand: 'calibrate',
-      json: true,
-      write: true,
-      yes: true,
-      output: out,
-      ask: never,
-      stdin: { isTTY: false },
-    });
+    const code = await calibrateOffline(w.host, out, { json: true, write: true, yes: true });
     assert.equal(code, 0);
-    // Parses whole: nothing was appended to it. `ok()` and `info()` write to the
-    // console rather than to this stream, so prose after the document would not
-    // show up here at all — what this pins is that the outcome IS in the
-    // document, which is the only way a machine reader can see it.
-    const doc = JSON.parse(out.text);
-    assert.deepEqual(doc.write, {
-      layer: 'user',
-      path: w.user.path,
-      tuples: 1,
-      applied: true,
-      shadowedBy: [],
-    });
-    assert.deepEqual(JSON.parse(readFileSync(w.user.path, 'utf8')).ratings, {
-      'claude-sonnet-xhigh': { quotaCost: 4 },
-    });
+    assert.deepEqual(JSON.parse(out.text).write.shadowedBy, []);
   } finally {
-    w.drop();
+    console.warn = previousWarn;
   }
+  assert.deepEqual(warnings, []);
 });
 
-test('a refused write prints nothing at all — the refusal comes before the document', async () => {
-  const w = workspace();
-  try {
-    const out = sink();
-    await assert.rejects(
-      models(w.host, {
-        subcommand: 'calibrate',
-        json: true,
-        write: true,
-        output: out,
-        ask: never,
-        stdin: { isTTY: false },
-      }),
-      (e) => e instanceof GateError && /stdin is not a terminal/.test(e.message),
-    );
-    assert.equal(out.text, '', 'a complete report on stdout beside a non-zero exit says two different things');
-    assert.equal(existsSync(w.user.path), false);
-  } finally {
-    w.drop();
-  }
+test('--yes writes with no terminal, and raises a version 1 overlay to 2 with the ratings', async (t) => {
+  const w = workspace(t);
+  // A policy-only v1 overlay is lawful today (ADR-005). The moment it carries
+  // ratings it must be version 2, or the stack it belongs to stops loading.
+  writeFileSync(w.user.path, `${JSON.stringify({ schemaVersion: 1, defaults: { strategy: 'balance' } }, null, 2)}\n`);
+  const code = await calibrateOffline(w.host, sink(), { write: true, yes: true });
+  assert.equal(code, 0);
+  const doc = JSON.parse(readFileSync(w.user.path, 'utf8'));
+  assert.equal(doc.schemaVersion, 2);
+  assert.deepEqual(doc.defaults, { strategy: 'balance' });
+  assert.deepEqual(doc.ratings, {
+    'claude-sonnet-xhigh': { quotaCost: 4 },
+  });
 });
 
-test('a declined write still prints the report, and the document says it was not applied', async () => {
-  const w = workspace();
-  try {
-    const out = sink();
-    const code = await models(w.host, {
-      subcommand: 'calibrate',
-      json: true,
-      write: true,
-      output: out,
-      stdin: { isTTY: true },
-      ask: () => 'n',
-    });
-    assert.equal(code, 0);
-    assert.equal(JSON.parse(out.text).write.applied, false);
-    assert.equal(existsSync(w.user.path), false);
-  } finally {
-    w.drop();
-  }
+test('--write with nothing to write creates no file and says so', async (t) => {
+  const w = workspace(t);
+  // Two records only: nothing reaches the threshold, so nothing moves.
+  writeFileSync(
+    telemetryFileOf(w.host),
+    RECORDS.slice(0, 2)
+      .map((r) => JSON.stringify(r))
+      .join('\n'),
+  );
+  const code = await calibrateOffline(w.host, sink(), { write: true, yes: true });
+  assert.equal(code, 0);
+  assert.equal(existsSync(w.user.path), false);
 });
 
-test('an unknown subcommand names all three', async () => {
-  const w = workspace();
-  try {
-    await assert.rejects(
-      models(w.host, { subcommand: 'calibrat', output: sink() }),
-      (e) => e instanceof GateError && /"validate", "strategy" and "calibrate"/.test(e.message),
-    );
-  } finally {
-    w.drop();
-  }
+test('--write without a terminal refuses even when nothing would move', async (t) => {
+  const w = workspace(t);
+  // Two records only: nothing reaches the threshold, so nothing moves.
+  writeFileSync(
+    telemetryFileOf(w.host),
+    RECORDS.slice(0, 2)
+      .map((r) => JSON.stringify(r))
+      .join('\n'),
+  );
+  await assert.rejects(
+    calibrateOffline(w.host, sink(), { write: true }),
+    (e) => e instanceof GateError && /stdin is not a terminal/.test(e.message) && /--yes/.test(e.message),
+  );
+  assert.equal(existsSync(w.user.path), false);
+});
+
+test('no telemetry file at all is a report, not a refusal', async (t) => {
+  const w = workspace(t);
+  rmSync(telemetryFileOf(w.host));
+  const out = sink();
+  const code = await calibrateOffline(w.host, out);
+  assert.equal(code, 0);
+  assert.match(out.text, /0 record\(s\) over 0 key\(s\)/);
+});
+
+test('a truncated last line is skipped and the rest of the history is still read', async (t) => {
+  const w = workspace(t);
+  writeFileSync(telemetryFileOf(w.host), `${readFileSync(FIXTURE, 'utf8')}{"harness":"claude","mod`);
+  const out = sink();
+  await calibrateOffline(w.host, out, { json: true });
+  const doc = JSON.parse(out.text);
+  assert.equal(doc.skipped, 1);
+  assert.equal(doc.records, RECORDS.length);
+});
+
+test('the COMMAND compares against the shipped catalog even when the user overlay already overrides', async (t) => {
+  const w = workspace(t);
+  // Exactly what a first `--write` leaves behind.
+  writeFileSync(
+    w.user.path,
+    `${JSON.stringify(
+      {
+        schemaVersion: 2,
+        ratings: { 'claude-sonnet-xhigh': { quotaCost: 4 } },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  const out = sink();
+  await calibrateOffline(w.host, out, { json: true });
+  const doc = JSON.parse(out.text);
+  const key = doc.keys.find((k) => k.tuple === 'claude-sonnet-xhigh');
+
+  // The bands compared against are the shipped ones…
+  assert.deepEqual(key.catalog, { quality: 7, speed: 2, quotaCost: 2 });
+  // …the person's override is reported beside them, not instead of them…
+  assert.deepEqual(key.override, { quotaCost: 4 });
+  // …and the proposal is what the first run proposed, not a step past it.
+  assert.deepEqual(doc.ratings['claude-sonnet-xhigh'], { quotaCost: 4 });
+
+  // Applying it again is a no-op on the file rather than another step.
+  const before = readFileSync(w.user.path, 'utf8');
+  await calibrateOffline(w.host, sink(), { write: true, yes: true });
+  assert.deepEqual(
+    JSON.parse(readFileSync(w.user.path, 'utf8')).ratings['claude-sonnet-xhigh'],
+    JSON.parse(before).ratings['claude-sonnet-xhigh'],
+    'a second --write on unchanged records must not move the rating again',
+  );
+});
+
+test('--yes without --write refuses rather than being ignored', async (t) => {
+  const w = workspace(t);
+  await assert.rejects(
+    calibrateOffline(w.host, sink(), { yes: true }),
+    (e) => e instanceof GateError && /there is no write to agree to/.test(e.message),
+  );
+  assert.equal(existsSync(w.user.path), false);
+});
+
+test('--json puts exactly one document on stdout, write outcome included', async (t) => {
+  const w = workspace(t);
+  const out = sink();
+  const code = await calibrateOffline(w.host, out, { json: true, write: true, yes: true });
+  assert.equal(code, 0);
+  // Parses whole: nothing was appended to it. `ok()` and `info()` write to the
+  // console rather than to this stream, so prose after the document would not
+  // show up here at all — what this pins is that the outcome IS in the
+  // document, which is the only way a machine reader can see it.
+  const doc = JSON.parse(out.text);
+  assert.deepEqual(doc.write, {
+    layer: 'user',
+    path: w.user.path,
+    tuples: 1,
+    applied: true,
+    shadowedBy: [],
+  });
+  assert.deepEqual(JSON.parse(readFileSync(w.user.path, 'utf8')).ratings, {
+    'claude-sonnet-xhigh': { quotaCost: 4 },
+  });
+});
+
+test('a refused write prints nothing at all — the refusal comes before the document', async (t) => {
+  const w = workspace(t);
+  const out = sink();
+  await assert.rejects(
+    calibrateOffline(w.host, out, { json: true, write: true }),
+    (e) => e instanceof GateError && /stdin is not a terminal/.test(e.message),
+  );
+  assert.equal(out.text, '', 'a complete report on stdout beside a non-zero exit says two different things');
+  assert.equal(existsSync(w.user.path), false);
+});
+
+test('a declined write still prints the report, and the document says it was not applied', async (t) => {
+  const w = workspace(t);
+  const out = sink();
+  const code = await models(w.host, {
+    subcommand: 'calibrate',
+    json: true,
+    write: true,
+    output: out,
+    stdin: { isTTY: true },
+    ask: () => 'n',
+  });
+  assert.equal(code, 0);
+  assert.equal(JSON.parse(out.text).write.applied, false);
+  assert.equal(existsSync(w.user.path), false);
+});
+
+test('an unknown subcommand names all three', async (t) => {
+  const w = workspace(t);
+  await assert.rejects(
+    models(w.host, { subcommand: 'calibrat', output: sink() }),
+    (e) => e instanceof GateError && /"validate", "strategy" and "calibrate"/.test(e.message),
+  );
 });

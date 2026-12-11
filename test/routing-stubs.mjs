@@ -169,3 +169,14 @@ export function adapterMap(stubs) {
     return stub;
   };
 }
+
+/** A stream that keeps what a command wrote. */
+export function sink() {
+  const chunks = [];
+  return {
+    write: (c) => chunks.push(c),
+    get text() {
+      return chunks.join('');
+    },
+  };
+}

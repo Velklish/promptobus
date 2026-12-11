@@ -1,38 +1,3 @@
-// Model routing contract: the schemas, the code lists, and the golden output —
-// all of it before the resolver exists. Run: npm test
-//
-// The subject is a CONTRACT, not behaviour: nine tasks (PB-13…PB-21) implement
-// against these files, and a shape decided wrong here is decided wrong nine
-// times. So the checks are of three kinds, and the kinds do not mix.
-//
-// 1. The shapes: every schema validates its own examples, the golden fixtures
-//    validate against their schemas, and the code lists in the schemas and in
-//    the reference are the SAME list read from two places. The last one is the
-//    "listed once" rule of the reference made mechanical — a code added to an
-//    enum and forgotten in the table (or the reverse) goes red here.
-// 2. Selection without routing keeps the chosen driver defaults.
-// 3. The command against the goldens. Until PB-21 these four were `node:test`
-//    `todo` entries — the runner reported them as todo and the file still
-//    exited 0 (see the runner header in run.mjs) — because there was no
-//    `models` command to run. PB-21 wired one, and they run for real: the
-//    decision and the text are reproduced end to end from the fixture catalog
-//    and the fixture cache, the reference error-code table is a subset of the
-//    published `ERROR_CODES`, and `--help` names what the CLI now answers.
-//    Behaviour UNDER the command — the gates, the metadata, the no-write
-//    promises — is [model-routing-command.test.mjs](model-routing-command.test.mjs);
-//    this file stays the contract.
-//
-// The golden pair is input-and-output: `catalog.json` and `snapshot.json` are
-// the pinned inputs, `decision.json` and `models.txt` the pinned outputs. A
-// golden output with no pinned input cannot be reproduced by the task that has
-// to make it green. Two fields cannot be compared raw — the overlay paths and
-// the clock-derived `ageSec` — so the fixtures carry placeholders and the
-// comparison normalises them; which run produces the files, and exactly what is
-// normalised, is [README.md](fixtures/model-routing/README.md) next to them.
-// Normalised, not excluded: an excluded field is an unpinned field.
-// Home diversion before any import that is not a Node built-in: a module that
-// resolved a home path at load would see the real one. [home.mjs](home.mjs) says
-// what it applies; the sentinel in tmpdir-sweep.test.mjs keeps the order.
 import './home.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -46,7 +11,7 @@ import { liftHarness, resolveEffort, resolvePermissionMode } from '../lib/spawn.
 import { resolveLaunchHarnesses, chooseLaunchHarness } from '../lib/strict-launch.js';
 import { models } from '../lib/models.js';
 import { createStandaloneHost } from '../dist/host-index.js';
-import { adapterMap, availableStub, counter } from './routing-stubs.mjs';
+import { sink, adapterMap, availableStub, counter } from './routing-stubs.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(here, '..');
@@ -300,9 +265,6 @@ test('the schema enums and the reference tables are the same lists', () => {
 // --- the golden decision says what the ADR says ------------------------------
 
 test('the golden decision is the ADR arithmetic, not a shape with numbers in it', () => {
-  // The golden exists to be reproduced by PB-18. A fixture whose components do
-  // not add up to its own base would be reproduced by nothing, and the task
-  // would "fix" the resolver until it matched a wrong number.
   const d = readJson(path.join(FIXTURES, 'decision.json'));
   assert.equal(d.strategy, 'balanced');
   assert.deepEqual(d.weights, { quality: 40, speed: 25, quotaCost: 20, remaining: 15 });
@@ -445,19 +407,6 @@ test('the sole declared driver supplies the unrouted defaults', () => {
 
 // --- the command: the goldens, reproduced end to end -------------------------
 
-/**
- * The workspace the golden run happens in: a real standalone host, the fixture
- * snapshot seeded as its availability cache, and two placeholder harnesses in
- * its declaration.
- *
- * A real host and not a stand-in, because the fixtures README says what this
- * check is for: the overlay paths in the decision are the REAL ones this run
- * has — `os.homedir()` and the workspace root — and the comparison substitutes
- * them. A stand-in answering invented paths would test the substitution and not
- * the host. The suite runner gives every file a home of its own inside the run
- * directory, so "the real home" here holds no person's overlay file and the
- * golden's "no overlay present at either layer" is true by construction.
- */
 function goldenBox() {
   const root = mkdtempSync(path.join(os.tmpdir(), 'promptobus-routing-'));
   writeFileSync(path.join(root, 'promptobus.json'), `${JSON.stringify({ tools: ['example', 'other'] }, null, 2)}\n`);
@@ -469,26 +418,8 @@ function goldenBox() {
 }
 
 /** A stream that keeps what the command wrote, so stdout can be compared byte for byte. */
-function sink() {
-  const chunks = [];
-  return {
-    write: (c) => chunks.push(c),
-    get text() {
-      return chunks.join('');
-    },
-  };
-}
 
-/**
- * The clock the fixtures README freezes — twelve seconds after the snapshot was
- * taken, which is where each cached reading's `ageSec: 12` comes from.
- *
- * `Date.now` is replaced rather than a `now` argument passed, because the age is
- * not the only thing the clock decides: the cache TTLs are read against it too,
- * and an entry carrying limit windows is live for sixty seconds. With the real
- * clock the fixture would be long expired and the run would resolve on
- * `stale_cache` — a different document, and not the one pinned here.
- */
+// Freeze Date.now as well as the resolver clock so the fixture survives the cache TTL.
 const FROZEN = Date.parse('2026-09-05T09:00:12.000Z');
 async function atFrozenClock(fn) {
   const real = Date.now;
@@ -511,15 +442,6 @@ function normalise(box, text) {
   return out;
 }
 
-/**
- * The golden run: `models --strategy balanced --role worker --no-probe`, against the fixture
- * catalog and the fixture cache, with a probe counter in place of every adapter.
- *
- * The counter is the point of the stand-ins here rather than their answers: this
- * command reads the cache and asks no harness anything, so the count must stay
- * at zero — and a suite that started three real binaries to reproduce a fixture
- * would be measuring the machine it runs on.
- */
 async function goldenRun({ json = false } = {}) {
   const box = goldenBox();
   const probes = counter();

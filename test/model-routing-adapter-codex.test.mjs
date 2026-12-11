@@ -1,34 +1,10 @@
-// Codex availability adapter — the account gate that runs before any session
-// exists. Run: npm test
-//
-// The subject is `lib/model-routing/adapter-codex.js`, reached the way the
-// preflight reaches it: `codexDriver.availability.probe`. Nothing here is a
-// stand-in adapter — the neighbouring
-// [model-routing-preflight.test.mjs](model-routing-preflight.test.mjs) owns those.
-// What IS substituted is the binary: `codex` on PATH is the stub app-server
-// ([harness-codex.mjs](harness-codex.mjs)), extended for this file with the
-// preamble shapes a probe meets — a binary that never answers, a limit read that
-// refuses the way an old binary refuses and the way a logged-out account refuses,
-// a hidden model, and the stderr line a healthy app-server writes anyway.
-//
-// The two facts this file exists to hold:
-//
-//   • **the probe never starts a thread.** Every check below runs against the same
-//     stub home, and the last one asserts its `threads/` directory is still empty.
-//     A probe that costs a thread costs a run, and the whole point of a preflight
-//     is that it does not;
-//   • **stderr is not a verdict.** The `base_instructions` cache ERROR is on for
-//     every case here, not only its own, so a reading of stderr would redden the
-//     file rather than one check in it.
-// Home diversion before any import that is not a Node built-in: a module that
-// resolved a home path at load would see the real one. [home.mjs](home.mjs) says
-// what it applies; the sentinel in tmpdir-sweep.test.mjs keeps the order.
+// Every stub response includes stderr noise. The harness must never acquire a thread.
 import './home.mjs';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
-import test from 'node:test';
+import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import Ajv2020 from 'ajv/dist/2020.js';
 
@@ -65,6 +41,7 @@ const ROOT = path.join(here, '..');
 const SB = makeSandbox('promptobus-adapter-codex-');
 const { home: HARNESS, restore } = await installHarness({ binDir: path.join(SB, 'bin') });
 
+after(restore);
 const ajv = new Ajv2020({ strict: false, allErrors: true });
 const validSnapshot = ajv.compile(
   JSON.parse(readFileSync(path.join(ROOT, 'schemas', 'model-routing', 'snapshot.schema.json'), 'utf8')),
@@ -74,14 +51,7 @@ const validates = (doc) => (validSnapshot(doc) ? true : ajv.errorsText(validSnap
 /** The one thing the adapter asks a host for. The version is read from the stub's own `--version`. */
 const host = { resolveToolBin: (name) => resolveToolBin(name) };
 
-/**
- * Run the probe with the stand in a named shape. The flags reach the app-server
- * child through the environment, which is how the driver hands its isolated
- * environment over — so this is also what proves the probe uses it.
- *
- * `stderr` is on everywhere: the noise a healthy app-server writes must not change
- * a single verdict below.
- */
+// Probe flags reach the app-server through the driver’s isolated environment.
 async function probe({ flags = '', limit = false, timeoutMs = 10_000, using = host } = {}) {
   process.env[PROBE_VAR] = ['stderr', ...(flags ? flags.split(',') : [])].join(',');
   if (limit) process.env[LIMIT_VAR] = '1';
@@ -194,14 +164,7 @@ test('a Codex window kind follows its duration even when the slot names disagree
 });
 
 test('a snapshot that names no window is the primary window, and it needs a length like any other', () => {
-  // `rateLimitReached` counts the snapshot itself among the windows it checks and
-  // `rateLimitNote` reads `snap.usedPercent` — the flat form has always been the
-  // primary window, so it is READ as one.
-  //
-  // What it is not given is a length it did not state. ADR-005 made `lengthSec`
-  // required, because without it there is no pace and the cache projection drops
-  // the window on the way to disk — invisibly. So a flat form that names a
-  // duration is a window, and one that does not is none.
+  // A flat notification is primary only when its duration is known.
   assert.deepEqual(rateLimitWindows({ usedPercent: 100, windowDurationMins: 300, resetsAt: '2099-01-01T00:00:00Z' }), [
     {
       id: 'primary',
@@ -281,12 +244,6 @@ test('a host that says ok about a binary that is not there answers, and does not
 });
 
 test('a binary the preflight could not resolve is answered with a verdict, not with a throw', async () => {
-  // The adapter no longer resolves anything itself: a synchronous `resolveToolBin`
-  // holds the event loop, so the preflight makes that call once, before the race,
-  // and a host with no method — or one whose call threw — arrives here as `null`.
-  // The contract's channel is still a verdict, and the text is the adapter's own:
-  // the host's would be the one thing a person wanted and the one thing that must
-  // not travel into the field that reaches disk.
   const verdict = await probe({
     using: {
       resolveToolBin: () => {
@@ -299,7 +256,7 @@ test('a binary the preflight could not resolve is answered with a verdict, not w
   assert.ok(!verdict.message.includes('blew up'), 'foreign text must not reach the message');
 });
 
-test('an authenticated account is available, with both windows and the model inventory', async () => {
+test('authenticated limits retain inventory, tier and reset credits without leaking stderr', async () => {
   const verdict = await probe();
   assert.equal(verdict.state, 'available');
   assert.equal(verdict.reason, null, verdict.message);
@@ -321,9 +278,13 @@ test('an authenticated account is available, with both windows and the model inv
     resetAt: '2100-01-02T00:00:00.000Z',
     scope: null,
   });
-  // The one field an `available` verdict may not carry: a reason on `available`
-  // is a contract breach, and the preflight turns it into `probe_failed`.
-  assert.equal(verdict.reason, null);
+  assert.deepEqual(verdict.tier, { name: 'plus', source: 'probe' });
+  assert.deepEqual(verdict.resetCredits, { available: STUB_RESET_CREDITS });
+  assert.match(verdict.message, new RegExp(`${STUB_RESET_CREDITS} reset credits available`));
+  assert.equal(verdict.spendControlReached, false);
+  assert.equal(/spend control/.test(verdict.message), false);
+  assert.ok(!verdict.message.includes('base_instructions'), 'harness output must not reach the message');
+  assert.ok(!verdict.message.includes('codex_models_manager'), 'harness output must not reach the message');
 });
 
 test('the probe initializes with the package version', async () => {
@@ -342,14 +303,7 @@ test('the probe initializes with the package version', async () => {
 });
 
 test('a model app-server hides is KEPT, with the mark on it', async () => {
-  // It used to be dropped, on the reasoning that app-server hides what it does not
-  // offer — which is true, and which the resolver now applies itself: its
-  // inventory is the rows without `hidden`, so a tuple naming one still comes out
-  // as `model-not-in-inventory`. What dropping it cost was the other half: an
-  // inventory that did not match what the harness lists, and a `models validate`
-  // that could only call a hidden row missing (ADR-005, PB-28).
-  //
-  // Mutation probe: put `.filter((m) => !m.hidden)` back and this reddens.
+  // Hidden models stay in the inventory so validation can distinguish hidden from absent.
   const verdict = await probe({ flags: 'hidden' });
   assert.equal(verdict.state, 'available');
   assert.deepEqual(names(verdict), ['gpt-5.6-sol', 'gpt-6-astra', 'gpt-5.4-mini', 'gpt-5.6-internal']);
@@ -366,23 +320,11 @@ test('a model app-server hides is KEPT, with the mark on it', async () => {
 // --- what the account says about itself beside its windows -------------------
 
 test('the plan comes off the limits answer, and account/read is not called for it', async () => {
-  // PB-28's text names `account/read` as the source. This file's own rule is that
-  // it must never be called — it answers the account e-mail — and the same
-  // `planType` is already inside the answer to `account/rateLimits/read`, which the
-  // probe makes anyway. So the tier is taken from the call already being made.
-  //
-  // `source` is `probe`, one of ADR-005's four, and not the name of a method:
-  // `account/read` is not a value the closed list has.
+  // Read the tier from limits. A separate account/read would expose the email.
   assert.deepEqual(accountTier({ planType: 'plus' }), { name: 'plus', source: 'probe' });
   assert.deepEqual(accountTier({ planType: '  pro  ' }), { name: 'pro', source: 'probe' });
   assert.equal(accountTier({}), null, 'a snapshot that names no plan reports no tier');
   assert.equal(accountTier(null), null);
-
-  const verdict = await probe();
-  assert.deepEqual(verdict.tier, { name: 'plus', source: 'probe' });
-  // And the stand would have said so: the two methods this file may not call are
-  // not in its dispatch at all, so a probe that reached for one fails loudly.
-  assert.equal(verdict.state, 'available', verdict.message);
 });
 
 test('credits are two booleans and the balance stops at the adapter', async () => {
@@ -422,22 +364,9 @@ test('the reset credits are counted from the payload, surfaced, and never spent'
   assert.equal(resetCreditCount({ rateLimitResetCredits: {} }), null);
   assert.equal(resetCreditCount({}), null);
   assert.equal(resetCreditCount({ rateLimitResetCredits: { availableCount: -1 } }), null);
-
-  const verdict = await probe();
-  assert.deepEqual(verdict.resetCredits, { available: STUB_RESET_CREDITS });
-  assert.match(verdict.message, new RegExp(`${STUB_RESET_CREDITS} reset credits available`));
-  // Nothing was spent to learn it: the probe's own rule is that it starts no
-  // thread, and the credit methods are not in its dispatch either.
-  assert.equal(verdict.state, 'available', verdict.message);
 });
 
 test('the spend control is named only when it is at its ceiling', async () => {
-  // "The spend control is not at its ceiling" is not news, and a message that says
-  // it every time buries the one run where it matters.
-  const quiet = await probe();
-  assert.equal(quiet.spendControlReached, false);
-  assert.equal(/spend control/.test(quiet.message), false);
-
   const capped = await probe({ flags: 'spend-control' });
   assert.equal(capped.spendControlReached, true);
   assert.match(capped.message, /spend control is at its ceiling/);
@@ -479,18 +408,6 @@ test('an account nobody is logged into is unavailable / not_authenticated', asyn
 });
 
 test('a binary without the limit read falls back to the notification, and that payload names no length', async () => {
-  // The path the brief for this task described, kept for the binary it still
-  // applies to. The notification carries the snapshot flat and with an ISO reset
-  // — and, in the shape this stand-in models, no `windowDurationMins`.
-  //
-  // Since ADR-005 that means NO WINDOW rather than a window without a length: a
-  // window with no length has no pace, and a length derived from the id would be
-  // a number app-server never stated. The verdict is otherwise untouched — the
-  // account is still known to be authenticated and still `available`. What it
-  // costs is named rather than hidden: with no window, `remaining` is unknown for
-  // this harness and the entry ages at the auth TTL rather than the window one.
-  // Whether a real notification carries the duration is a question for the
-  // adapters track (PB-24.1); if it does, reading it puts the window back.
   const verdict = await probe({ flags: 'unsupported' });
   assert.equal(verdict.state, 'available');
   assert.equal(verdict.reason, null, verdict.message);
@@ -498,12 +415,6 @@ test('a binary without the limit read falls back to the notification, and that p
 });
 
 test('a flat notification of a spent limit keeps its RESET, which is the half that decides stickiness', async () => {
-  // The fear this check was written for is unchanged and is still answered: an
-  // exhaustion with `resetAt: null` is the sticky kind, which only
-  // `--clear-exhausted` lifts, and reading a timed limit as one would be a
-  // regression. It is answered by `reachedResetAt(snap)`, which reads the
-  // snapshot and not the window list — so the reset survives even though the
-  // payload states no duration and therefore states no window (ADR-005).
   const verdict = await probe({ flags: 'unsupported,flat', limit: true });
   assert.equal(verdict.state, 'exhausted');
   assert.equal(verdict.reason, 'subscription_exhausted');
@@ -531,13 +442,6 @@ test('no limit source at all is unknown / quota_unknown, and the inventory still
 });
 
 test('an app-server that never answers ends on the budget as unknown / probe_timeout', async () => {
-  // The one wall-clock threshold in this file: a 400 ms budget against a
-  // 10 000 ms verdict, a twenty-five-fold margin. What it catches is a probe
-  // that spent its OWN ceiling instead of the preflight's budget —
-  // `INIT_TIMEOUT_MS`, 30 s, three times past the verdict — so load has to
-  // move the measurement by an order of magnitude before it touches either
-  // side. The register of who is outside the serial group and why
-  // ([run.mjs](run.mjs)) carries the same numbers.
   const started = Date.now();
   const verdict = await probe({ flags: 'hang', timeoutMs: 400 });
   const spent = Date.now() - started;
@@ -547,19 +451,7 @@ test('an app-server that never answers ends on the budget as unknown / probe_tim
 });
 
 test('the probe does not block the event loop, so the preflight budget can still fire', async () => {
-  // The contract says a probe must not hold the event loop, and the preflight holds
-  // ONE budget for every adapter as a timer racing their promises: an adapter that
-  // blocked would stop that timer while it worked, and the ceiling of the run would
-  // become the sum of the blocking adapters instead of one budget. What is asserted
-  // is not this probe's duration but that OTHER work ran while it was in flight.
-  //
-  // Mutation probe: make the app-server exchange synchronous and this goes red
-  // while every other check in the file stays green.
-  // Counted rather than timed: the file runs in the pool, and a threshold in
-  // milliseconds would measure the machine's neighbours. A blocked loop fires a
-  // 20 ms interval once, however long the block — node coalesces the periods it
-  // missed into a single callback — while a probe that yields lets it tick on every
-  // turn. Five is a fifth of what an unloaded run counts here.
+  // A blocked event loop coalesces missed interval ticks.
   const started = Date.now();
   let ticks = 0;
   const beat = setInterval(() => {
@@ -579,15 +471,6 @@ test('the deadline holds when a grandchild keeps the pipe open, and the pipes ar
 
 test('missing descendant pipe readiness fails Codex fixture setup', async (t) => {
   await assert.rejects(codexPipeFixture(t, false), /fixture setup: descendant pipe readiness missing after 200 ms/);
-});
-
-test('the stderr line a healthy app-server writes is never a verdict', async () => {
-  // Every check in this file runs with that line on. This one says so out loud:
-  // the same run, and the verdict is the authenticated one.
-  const verdict = await probe();
-  assert.equal(verdict.state, 'available');
-  assert.ok(!verdict.message.includes('base_instructions'), 'harness output must not reach the message');
-  assert.ok(!verdict.message.includes('codex_models_manager'), 'harness output must not reach the message');
 });
 
 // --- through the preflight, onto disk ---------------------------------------
@@ -627,30 +510,12 @@ test('the verdict passes the contract gate and validates as a snapshot entry', a
 test('not one of those probes started a thread', async () => {
   // The whole preflight is worth nothing if it costs what it is meant to avoid.
   // The stub writes a file per thread; after every check above there must be none.
-  let threads = [];
-  try {
-    threads = readdirSync(path.join(HARNESS, 'threads'));
-  } catch {
-    threads = [];
-  }
-  assert.deepEqual(threads, [], `the probe started ${threads.length} thread(s)`);
-  restore();
+  const dir = path.join(HARNESS, 'threads');
+  assert.deepEqual(existsSync(dir) ? readdirSync(dir) : [], []);
 });
 
 test('a Codex window survives the cache projection — kind, length and scope are stated, not guessed', () => {
-  // The regression this exists for is silent: `windowOf` requires `kind`,
-  // `lengthSec` and an explicit `scope` since ADR-005, and an adapter still
-  // emitting the old shape would have every window DROPPED on the way to disk.
-  // Nothing would go red — `remaining` would quietly become 50 for every
-  // candidate, each would take the −10 unknown penalty, and the entry would fall
-  // out of the 60 s window TTL into the 1 h auth one, so a spent Codex account
-  // would look fine for an hour.
-  //
-  // So the check is the ROUND TRIP, adapter into projection, and not the
-  // adapter's own output compared with a fixture that moves when the code does.
-  //
-  // Mutation probe: drop `kind` (or `scope`) from `rateLimitWindows` and the
-  // projected list below comes back empty.
+  // A malformed window disappears only after projection into the cache.
   const snap = rateLimitSnapshot({
     rateLimits: {
       primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: 1788668319 },

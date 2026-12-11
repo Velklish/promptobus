@@ -1,29 +1,10 @@
-// Cursor availability adapter: what it answers about the account, and what it
-// refuses to say. Run: npm test
-//
-// **No real `cursor-agent` is started here.** The subject is the parse and the
-// classification, and the states that matter — nobody logged in, a binary that
-// never answers, a listing that came back wrong — are states a live account is not
-// asked to be in for a test run. The substitution sits on the BINARY boundary
-// (`stubCommand`, the same seam the driver suite uses), not on the adapter: a
-// substituted adapter would stop checking the thing this file exists for.
-//
-// The stub prints what was measured on `cursor-agent` 2026.09.02-c22c1a3 on
-// 2026-09-05, ANSI colour included — `status` answers `✓ Logged in as <account>`
-// and `models` answers a header, `<id> - <Display Name>` rows and a trailing
-// `Tip:` line. `STUB_ACCOUNT` is the account address the real binary prints on
-// that line: it is handed over on purpose so that the checks can prove it reaches
-// neither the verdict nor the cache file.
-// Home diversion before any import that is not a Node built-in: a module that
-// resolved a home path at load would see the real one. [home.mjs](home.mjs) says
-// what it applies; the sentinel in tmpdir-sweep.test.mjs keeps the order.
 import './home.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import test, { afterEach } from 'node:test';
+import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { sourceFile } from './source-files.mjs';
 import Ajv2020 from 'ajv/dist/2020.js';
@@ -70,15 +51,7 @@ const STUB_ACCOUNT = 'probe-account@example.invalid';
 /** The version the host reports from its own resolve; the adapter must carry it, not re-ask. */
 const STUB_VERSION = '2026.09.02-c22c1a3';
 
-/**
- * The inventory the stub prints, as ONE list.
- *
- * It used to be five lines inside the stub body with the ids repeated in the
- * checks beside it, and two of the five had drifted — so the pool checks were
- * covering an inventory no stand-in ever printed. The stub interpolates this at
- * build time and `STUB_IDS` is read off the same array, so there is nothing left
- * to drift against.
- */
+// Keep the binary listing and dashboard pool inputs in sync. Assert the exact IDs separately.
 const STUB_MODELS = [
   ['auto', 'Auto (default)'],
   ['gpt-5.3-codex-low', 'Codex 5.3 Low'],
@@ -90,57 +63,64 @@ const STUB_MODELS = [
 /** The ids of that list, which is what the adapter reports and what the pool checks read. */
 const STUB_IDS = STUB_MODELS.map(([id]) => id);
 
-// The stub binary. One file, steered by `STUB_CURSOR_MODE`, because the modes
-// differ only in which of the two subcommands misbehaves.
-const STUB_BODY = `
-import process from 'node:process';
+const dim = (text) => `\u001b[2m${text}\u001b[22m`;
+const loggedIn = `\u001b[32m✓\u001b[39m Logged in as ${STUB_ACCOUNT}\n`;
+const listing = [
+  dim('Available models'),
+  '',
+  ...STUB_MODELS.map(([id, name]) => `\u001b[36m${id}\u001b[39m ${dim('- ' + name)}`),
+  '',
+  dim(
+    'Tip: use --model <id> (or /model <id> in interactive mode) to switch. Parameterized models ' +
+      "also accept quoted overrides, e.g. --model 'claude-opus-4-8[context=1m,effort=high,fast=false]'.",
+  ),
+  '',
+].join('\n');
 
-const args = process.argv.slice(2);
-const mode = process.env.STUB_CURSOR_MODE ?? 'ok';
-const account = process.env.STUB_CURSOR_ACCOUNT ?? '';
-const EVENT_LOOP_PROBE_DELAY_MS = 100;
-const answer = (fn) => mode === 'event-loop-probe' ? setTimeout(fn, EVENT_LOOP_PROBE_DELAY_MS) : fn();
-// Both subcommands colour their output even when stdout is not a terminal.
-const cyan = (s) => \`\\u001b[36m\${s}\\u001b[39m\`;
-const dim = (s) => \`\\u001b[2m\${s}\\u001b[22m\`;
-
-// Never answers. The adapter's own deadline is what ends this, and the check
-// around it is that a slow binary is a timeout and not an unavailable account.
-const hang = () => { setTimeout(() => {}, 60_000); };
-
-const loggedInLine = () => process.stdout.write(\`\\u001b[32m✓\\u001b[39m Logged in as \${account}\\n\`);
-
-if (args[0] === 'status') {
+// A static reply still crosses the executable boundary. Only timing cases need Node timers.
+function installCursor(dir, mode) {
+  if (mode === 'ok' && process.platform !== 'win32') {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      path.join(dir, CURSOR_TOOL),
+      `#!/bin/sh
+case "$1" in
+status) printf '%s' '${loggedIn}' ;;
+models) printf '%s' '${listing.replaceAll("'", "'\\''")}' ;;
+*) exit 2 ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+    return;
+  }
+  stubCommand(
+    dir,
+    CURSOR_TOOL,
+    `
+const mode = ${JSON.stringify(mode)};
+const command = process.argv[2];
+const hang = () => setTimeout(() => {}, 60_000);
+const write = text => process.stdout.write(text);
+const status = () => write(${JSON.stringify(loggedIn)});
+const models = () => write(${JSON.stringify(listing)});
+const answer = fn => mode === 'event-loop-probe' ? setTimeout(fn, 100) : fn();
+if (command === 'status') {
   if (mode === 'slow-status') hang();
-  // Answers a second late and leaves the rest of the budget to \`models\`, which
-  // then never answers: the two readings of \`timeoutMs\` end a whole second apart.
-  else if (mode === 'late-status') setTimeout(loggedInLine, 1500);
-  else if (mode === 'logged-out') process.stdout.write('Not logged in. Run cursor-agent login to sign in.\\n');
-  // Exit 1 on a line that says neither thing, and exit 1 on a line that plainly
-  // says the account is in: what the adapter must read, and what it must ignore.
-  else if (mode === 'status-garbled') { process.stdout.write('Something went sideways.\\n'); process.exitCode = 1; }
-  else if (mode === 'status-nonzero') { loggedInLine(); process.exitCode = 1; }
-  else answer(loggedInLine);
-} else if (args[0] === 'models') {
+  else if (mode === 'late-status') setTimeout(status, 1500);
+  else if (mode === 'logged-out') write('Not logged in. Run cursor-agent login to sign in.\\n');
+  else if (mode === 'status-garbled') { write('Something went sideways.\\n'); process.exitCode = 1; }
+  else if (mode === 'status-nonzero') { status(); process.exitCode = 1; }
+  else answer(status);
+} else if (command === 'models') {
   if (mode === 'slow-models' || mode === 'late-status') hang();
   else if (mode === 'models-refuse') process.exitCode = 1;
-  else if (mode === 'models-garbled') process.stdout.write(\`\${dim('Available models')}\\n\`);
-  else {
-    answer(() => process.stdout.write([
-      dim('Available models'),
-      '',
-      ...${JSON.stringify(STUB_MODELS)}.map(([id, name]) => \`\${cyan(id)} \${dim('- ' + name)}\`),
-      '',
-      dim("Tip: use --model <id> (or /model <id> in interactive mode) to switch. Parameterized models "
-        + "also accept quoted overrides, e.g. --model 'claude-opus-4-8[context=1m,effort=high,fast=false]'."),
-      '',
-    ].join('\\n')));
-  }
-} else {
-  process.exitCode = 2;
+  else if (mode === 'models-garbled') write(${JSON.stringify(dim('Available models') + '\n')});
+  else answer(models);
+} else process.exitCode = 2;
+`,
+  );
 }
-`;
-
 /**
  * A machine with a Cursor binary on it. The host answers exactly what the adapter
  * asks for — `resolveToolBin` and nothing else — so a module reaching for anything
@@ -150,12 +130,10 @@ function machine({ mode = 'ok', version = STUB_VERSION, bin = true, executable =
   const dir = mkdtempSync(path.join(tmpdir(), 'promptobus-adapter-cursor-'));
   const binDir = path.join(dir, 'bin');
   if (bin) {
-    stubCommand(binDir, CURSOR_TOOL, STUB_BODY);
+    installCursor(binDir, mode);
     // A file that is there and will not run. Not a missing binary and not a slow
     // one — the third way a launch fails, and the one with no reason code of its own.
     if (!executable) chmodSync(path.join(binDir, CURSOR_TOOL), 0o644);
-    process.env.STUB_CURSOR_MODE = mode;
-    process.env.STUB_CURSOR_ACCOUNT = STUB_ACCOUNT;
   }
   return {
     kind: 'promptobus-host',
@@ -179,12 +157,6 @@ function cursorPipeFixture(t, announce) {
   });
 }
 
-/** The stub is steered by the environment; every check sets it, and none may inherit a neighbour's. */
-afterEach(() => {
-  delete process.env.STUB_CURSOR_MODE;
-  delete process.env.STUB_CURSOR_ACCOUNT;
-});
-
 /**
  * Call the adapter the way the preflight does: the binary is resolved ONCE, before
  * the probe, and travels in the request ([preflight.js](../lib/model-routing/preflight.js)).
@@ -198,37 +170,10 @@ const NO_ACCOUNT = {
   },
 };
 
-/**
- * The adapter under test, with the account half stubbed.
- *
- * The binary substitution stays where it was — on the BINARY boundary, which is
- * what this file exists to check. What is handed in here is the OTHER half: the
- * keychain read and the dashboard POSTs, which have no binary to stub. The
- * default answers nothing and refuses to be called, so a check that forgets to
- * ask for the account half gets `quota_unknown` and an explanation, never a
- * keychain dialog on the machine running `npm test` and never a request to
- * api2.cursor.sh. The driver's live wiring is pinned separately, as source.
- */
+// Never read the real keychain or dashboard. Live wiring has a separate source check.
 const stubAdapter = (deps = {}) => cursorAvailability(CURSOR_TOOL, { ...NO_ACCOUNT, ...deps });
 
-/**
- * The budget of a check whose subject is NOT the deadline. A verdict check has to see
- * the verdict, and 10 s did not: under a loaded machine the probe answered past it and
- * `quota_unknown` came back `probe_timeout` — about the neighbours, not about the
- * account (PB-159.1). Measured on this tree, idle: one probe costs ~0.5 s, so 60 s is a
- * hundredfold margin, and a genuinely hung probe still reddens as `probe_timeout` well
- * inside the file watchdog (240 s, home.mjs) rather than taking the file down.
- *
- * Four checks measure the deadline itself and pass their own small budget — 200, 300, 700
- * and 2000 ms — so this number does not reach them. The 200 ms one asserts about the
- * CHILD's fate (did it keep running past the kill), not about verdict timing, so its own
- * margin question is answered by growth over a wait, not by outrunning the sleep.
- * One further check has a wall-clock
- * assertion and DOES take it: "the probe does not block the event loop" calls `ask` with no
- * budget, and its own assertions are a counted tick and a LOWER bound on the elapsed time.
- * Raising an upper bound cannot break either of those, which is why it is left on the
- * default rather than pinned to a number of its own.
- */
+// Deadline tests pass their own budgets. Verdict tests tolerate loaded hosts.
 const VERDICT_BUDGET_MS = 60_000;
 
 const ask = (host, timeoutMs = VERDICT_BUDGET_MS, deps = {}) => {
@@ -248,32 +193,16 @@ test('the Cursor driver declares the adapter, and the registry hands back that o
 
 // --- the inventory -----------------------------------------------------------
 
-test('a logged-in account whose limit could not be read is quota_unknown with its inventory', async () => {
-  // The binary half succeeded and the account half was not answered — here
-  // because no token could be read, which is the shape a refused keychain has.
-  // `available` would claim the limit was confirmed, and `quota_unknown` is the
-  // code written for auth-is-fine-limit-is-not. Since ADR-005 this is a BRANCH
-  // rather than the only outcome: the check below it is the one where the
-  // dashboard answered.
+test('unreadable quota keeps full model ids and marks only the NO ZDR row', async () => {
   const verdict = await ask(machine());
   assert.equal(verdict.state, 'unknown');
   assert.equal(verdict.reason, 'quota_unknown');
   assert.equal(verdict.source, 'probe');
   assert.equal(verdict.resetAt, null);
   assert.equal(verdict.version, STUB_VERSION);
-  // No windows at all, not an empty list: a limit that could not be read reports
-  // none, and an empty array would age the entry at the 60 s window TTL for a
-  // fact it never measured.
   assert.equal(verdict.windows, undefined);
   // `rated` belongs to the catalog, and an adapter does not know the catalog.
   for (const m of verdict.models) assert.equal('rated' in m, false, m.model);
-});
-
-test('the model id is taken whole, effort suffix included', async () => {
-  // In Cursor the effort level is a flat suffix of the id, not a flag. A stripped
-  // suffix would name a model the binary does not have, and the tuple would be
-  // excluded as `model-not-in-inventory` for a reason nobody could find.
-  const verdict = await ask(machine());
   assert.deepEqual(
     verdict.models.map((m) => m.model),
     [
@@ -284,12 +213,6 @@ test('the model id is taken whole, effort suffix included', async () => {
       'claude-fable-5-thinking-high',
     ],
   );
-});
-
-test('a NO ZDR mark travels as a flag on that row and on no other', async () => {
-  // The package judges nothing about it: a consumer that must not use such a
-  // model denies it in an overlay, and it can only do that if the mark arrived.
-  const verdict = await ask(machine());
   const flagged = verdict.models.filter((m) => m.flags?.includes('no-zdr'));
   assert.deepEqual(
     flagged.map((m) => m.model),
@@ -299,7 +222,6 @@ test('a NO ZDR mark travels as a flag on that row and on no other', async () => 
     if (m.model !== 'claude-fable-5-thinking-high') assert.equal(m.flags, undefined, m.model);
   }
 });
-
 test('the listing header and its trailing tip are not models', () => {
   // Both lines sit in every real listing, and neither is a model. A looser row
   // pattern — any line with two fields in it — reads the header as a model
@@ -371,25 +293,13 @@ test('a binary that is there and will not run is probe_failed, not a missing one
 });
 
 test('a binary that does not answer is probe_timeout, never unavailable', async () => {
-  // The rule this check exists for: slowness is not death. Calling a slow Cursor
-  // `unavailable` would drop every Cursor tuple out of the run on a machine where
-  // the account is perfectly fine — the same mistake the neighbouring finding
-  // PB-7 names about a live session.
   const verdict = await ask(machine({ mode: 'slow-status' }), 300);
   assert.equal(verdict.state, 'unknown');
   assert.equal(verdict.reason, 'probe_timeout');
 });
 
 test('the budget covers both calls, not each of them', async () => {
-  // `timeoutMs` is the WHOLE preflight budget: a `status` that answered does not
-  // hand `models` a fresh one. A per-call ceiling would let this adapter alone
-  // spend twice the budget the person was promised.
-  // `status` answers late but inside the budget, and `models` never answers, so
-  // the two readings of `timeoutMs` end far apart: sharing the budget, the run
-  // stops when the 2000 ms are gone; a budget per call gives `models` a fresh
-  // 2000 ms on top of the 1500 ms `status` already spent. The threshold sits
-  // between the two with about 750 ms either side, so what reddens it is the
-  // second budget and not a machine under a parallel suite.
+  // Status consumes most of the shared budget before the models call hangs.
   const host = machine({ mode: 'late-status' });
   const started = Date.now();
   const verdict = await ask(host, 2000);
@@ -399,20 +309,7 @@ test('the budget covers both calls, not each of them', async () => {
 });
 
 test('the probe does not block the event loop, so the preflight budget can still fire', async () => {
-  // The contract says a probe must not hold the event loop, and the preflight holds
-  // ONE budget for every adapter as a timer racing their promises: a `spawnSync`
-  // here would stop that timer while this adapter worked, and the ceiling of the run
-  // would become the sum of the blocking adapters instead of one budget. What is
-  // asserted is not this probe's duration but that OTHER work ran while it was in
-  // flight.
-  //
-  // Mutation probe: put `run()` from lib/exec.js back in place of `spawnAndCapture`'s
-  // spawn and this goes red while every other check in the file stays green.
-  // Counted rather than timed: the file runs in the pool, and a threshold in
-  // milliseconds would measure the machine's neighbours. A blocked loop fires a
-  // 20 ms interval once, however long the block — node coalesces the periods it
-  // missed into a single callback — while a probe that yields lets it tick on every
-  // turn. Five is a fifth of what an unloaded run counts here.
+  // A blocked event loop coalesces missed interval ticks.
   const host = machine({ mode: 'event-loop-probe' });
   const started = Date.now();
   let ticks = 0;
@@ -436,13 +333,7 @@ test('missing descendant pipe readiness fails Cursor fixture setup', async (t) =
 });
 
 test('a timed-out child is actually killed, not just outlived by the verdict', async () => {
-  // The verdict resolves from the SAME timer that fires `child.kill('SIGKILL')` in
-  // spawnAndCapture, so a probe_timeout answer proves nothing about whether the kill
-  // itself ran — done({timedOut:true, ...}) fires on the timer regardless. The stub
-  // appends to a marker file once a second, ten times: a killed child stops growing
-  // it at whatever point the kill landed; an unkilled one keeps growing it on a
-  // machine-independent cadence, so the check reads GROWTH after the deadline
-  // rather than a single write timed against the sleep — no fixed margin to outrun.
+  // The verdict alone cannot prove the child stopped writing.
   const dir = mkdtempSync(path.join(tmpdir(), 'promptobus-adapter-cursor-'));
   const marker = path.join(dir, 'survived');
   const bin = path.join(dir, CURSOR_TOOL);
@@ -471,14 +362,7 @@ test('a timed-out child is actually killed, not just outlived by the verdict', a
 });
 
 test('the binary comes from the request: this adapter resolves none of its own', async () => {
-  // A host may start a process inside `resolveToolBin` — this package's own Cursor
-  // driver says it does, with a 15 s ceiling — and the call is synchronous, so an
-  // adapter making it would hold the event loop and stop the timer that bounds the
-  // whole preflight. No adapter could fix that from its own side, so the preflight
-  // resolves every binary once, before the race, and hands the answer over.
-  //
-  // Mutation probe: put `host.resolveToolBin(tool)` back at the top of `probe` and
-  // this reddens on the throw while every other check in the file stays green.
+  // Synchronous resolution belongs outside the preflight timer.
   const host = machine();
   const resolved = host.resolveToolBin(CURSOR_TOOL);
   const hostile = {
@@ -526,12 +410,6 @@ test('the account the binary printed reaches neither the verdict nor the cache f
 });
 
 test('the verdict survives the preflight contract gate and reaches the snapshot intact', async () => {
-  // `verdictOf` replaces anything outside the closed lists with `probe_failed`
-  // and discards the rest, so a misspelt `quota-unknown` — the mistake PB-14 says
-  // an adapter author actually makes — would leave the person with a harness that
-  // says nothing at all. This is the check that reddens on that typo, and the
-  // snapshot it produces is handed to the schema the cache file promises to
-  // validate against.
   const host = machine();
   const snapshot = await preflight({ host, harnesses: [CURSOR], adapterFor: () => stubAdapter() });
   const entry = snapshot.harnesses[CURSOR];
@@ -550,17 +428,10 @@ test('the verdict survives the preflight contract gate and reaches the snapshot 
 
 // --- the account: the billing cycle, the two pools, the tier -----------------
 
-/**
- * The measured shapes, redacted. Copies of what the spike of 2026-09-06 saw, with
- * the account's address and its three ids replaced by `<redacted>` in the config
- * fixture — which is also what `npm run audit` scans the tree for. The adapter
- * reads ONE field out of that file and the redaction is what says so.
- */
 const FIXTURES = path.join(here, 'fixtures', 'model-routing');
 const fixture = (name) => JSON.parse(readFileSync(path.join(FIXTURES, name), 'utf8'));
 const PERIOD_USAGE = fixture('cursor-period-usage.json');
 const LIMIT_STATUS = fixture('cursor-usage-limit-status.json');
-/** The pair PB-38 measured: a bucket list that lags Cursor's billing, and the aggregation that states it. */
 const BUCKET_LAG = fixture('cursor-period-usage-bucket-lag.json');
 const AGGREGATED = fixture('cursor-aggregated-usage.json');
 const CLI_CONFIG = readFileSync(path.join(FIXTURES, 'cursor-cli-config.json'), 'utf8');
@@ -629,12 +500,6 @@ test('the auto pool names inventory ids, by exact name or by family prefix', () 
 });
 
 test('a family the bucket list omits joins the auto pool when the aggregation billed it there', () => {
-  // PB-38, measured on the owner's account 2026-09-06: one turn on
-  // `cursor-grok-4.6-medium` moved `autoPercentUsed` (86.1025 → 86.105) and left
-  // `apiPercentUsed` at 98.4, while `autoBucketModels` named `grok-4.5` and no
-  // `grok-4.6` before or after. The aggregation row for that turn carries
-  // `tier: 2`, which is the Auto bucket — so the pool is read from the row and the
-  // bucket list is no longer the only source.
   const billed = autoTierModels(AGGREGATED);
   assert.deepEqual([...billed].sort(), ['composer-2.5', 'cursor-grok-4.6-medium', 'cursor-grok-4.6-xhigh-fast']);
   // `tier: 1` is the api pool and stays out of it.
@@ -808,9 +673,6 @@ test('a logged-in account whose dashboard answers is available, with two pool wi
 });
 
 test('the snapshot paces a grok-4.6 tuple against the auto pool the aggregation named', async () => {
-  // The end of PB-38: the account's own payload, the bucket list lagging, and the
-  // verdict that reaches the cache. `monthly-auto` names the id, so the resolver
-  // binds that tuple to the pool at 86 % rather than to the api pool at 98 %.
   const host = machine();
   const wired = account({
     replies: { [USAGE_CALL]: ok(BUCKET_LAG), [EVENTS_CALL]: ok(AGGREGATED), [POLICY_CALL]: ok(LIMIT_STATUS) },
@@ -985,15 +847,6 @@ test('a changed Cursor auto list retains old windows without binding their old p
 });
 
 test('the aggregation call is optional: a refusal costs the second pool route and nothing else', async () => {
-  // It is asked for a REFINEMENT of the auto scope, and the bucket list is still an
-  // answer. A timeout, a refusal or an empty budget leaves the adapter doing what it
-  // did before PB-38 rather than losing a window.
-  //
-  // What this check does NOT see is the cost of a live timeout: the stub answers
-  // `{ error: 'timeout' }` at once, while a real hang is aborted only when the
-  // shared preflight budget runs out, and the policy call after it is then never
-  // made. That is a property of the budget rather than of this branch, and the
-  // adapter's own comment says so — a stub cannot hold a clock it does not own.
   for (const reply of [{ error: 'timeout' }, { status: 500, doc: null }, ok(null)]) {
     const wired = account({ replies: { [USAGE_CALL]: ok(PERIOD_USAGE), [EVENTS_CALL]: reply } });
     const verdict = await ask(machine(), VERDICT_BUDGET_MS, wired.deps);
@@ -1025,12 +878,6 @@ test('the token reaches one header and nothing else — not the verdict, not the
 });
 
 test('the refresh token is named in prose and never in code', () => {
-  // The safest way not to leak a secret is not to hold it. `cursor-refresh-token`
-  // sits in the same keychain under a neighbouring service name, and the check is
-  // on the SOURCE because there is no branch to exercise: no expression in this
-  // file names it. The comments are stripped first on purpose — the header says
-  // out loud that the refresh token is never asked for, and a check that forbade
-  // the words would forbid the documentation along with the call.
   const source = readFileSync(sourceFile(path.join(ROOT, 'lib', 'model-routing', 'adapter-cursor.js')), 'utf8');
   const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"\\])\/\/[^\n]*/g, '$1');
   assert.equal(code.includes('refresh-token'), false, 'the adapter names the refresh token in code');
@@ -1051,11 +898,6 @@ test('the Connect headers are the three the dashboard answers to', () => {
 });
 
 test('no token is quota_unknown, not a logged-out account', async () => {
-  // `status` has already answered the auth question and the binary just listed the
-  // inventory. Calling an unreadable keychain a logged-out account would take
-  // every Cursor tuple out of routing on a dialog somebody dismissed. PB-27's text
-  // says `not_authenticated` here; this follows ADR-005's reading of the word,
-  // and the reference says so.
   const verdict = await ask(machine(), VERDICT_BUDGET_MS, { readToken: async () => null });
   assert.equal(verdict.state, 'unknown');
   assert.equal(verdict.reason, 'quota_unknown');
@@ -1321,11 +1163,6 @@ test('the driver wires the live token read and the live dashboard call', () => {
 });
 
 test("runOut's stdout guard now lives in the shared spawnAndCapture, once, ahead of close (PB-81)", () => {
-  // PB-149 measured a live reproduction of the stream `'error'` event unforceable on this
-  // Node build, so that fix was pinned by a static check rather than a forced crash; this
-  // one does the same for the consolidation that followed it. `runOut` no longer spawns
-  // anything itself — it delegates to `spawnAndCapture`, so the guard is checked there,
-  // once, not per adapter.
   const shared = readFileSync(sourceFile(path.join(ROOT, 'lib', 'model-routing', 'adapter-common.js')), 'utf8');
   const dataAt = shared.indexOf("child.stdout.on('data'");
   const guardAt = shared.indexOf("child.stdout.on('error'");

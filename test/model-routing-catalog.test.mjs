@@ -1,24 +1,3 @@
-// The catalog, the overlay merge, and `validate` — PB-13. Run: npm test
-//
-// Three subjects, and they need different kinds of check:
-//
-// 1. **The shipped catalog is a document.** It validates against its own
-//    schema, every harness it names is one this CLI drives, every effort it
-//    names is in that driver's own dictionary, and the canonical-priority
-//    convention the guide documents actually holds in the file. A catalog that
-//    drifts from the drivers is unroutable, and nothing else would say so.
-// 2. **The merge is a pure function of the layer ORDER.** Each field is
-//    overridden by the layer above it, and swapping two layers changes the
-//    result — that second property is what the mutation probe on this file
-//    breaks.
-// 3. **`validate` refuses.** Production reads no JSON Schema (ajv is a
-//    devDependency), so the grammar in `lib/model-routing/validate.js` is
-//    hand-written from the same schemas. Two descriptions of one contract
-//    drift, so the parity check below runs both over one corpus of documents:
-//    edit one, edit the other.
-// Home diversion before any import that is not a Node built-in: a module that
-// resolved a home path at load would see the real one. [home.mjs](home.mjs) says
-// what it applies; the sentinel in tmpdir-sweep.test.mjs keeps the order.
 import './home.mjs';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -28,6 +7,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import Ajv2020 from 'ajv/dist/2020.js';
 
+import { REGISTRY, adapterOf } from '../lib/drivers.js';
 import { GateError } from '../dist/index.js';
 import * as cacheRouting from '../lib/model-routing/cache.js';
 import {
@@ -76,16 +56,6 @@ const ajvOverlay = ajv.getSchema('urn:promptobus:model-routing:overlay');
 
 const clone = (v) => JSON.parse(JSON.stringify(v));
 
-/**
- * Host stand-in: routing needs exactly one method of it, and naming paths is all
- * it does.
- *
- * The LAST layer is marked writable unless a caller marked one itself, because
- * that is what a lawful declaration looks like since ADR-005 — exactly one
- * writable layer whenever any is declared, and a host should mark the
- * highest-precedence one. A stand-in that declared none would make every test
- * here a test of the refusal.
- */
 function hostWith(overlays, cacheFile = '/nowhere/cache.json') {
   const marked = overlays.some((o) => o.writable === true)
     ? overlays
@@ -111,6 +81,9 @@ function routedHost(overlays) {
 const overlayLayer = (id, data) => ({ id, path: `/layers/${id}.json`, present: true, data });
 const absentLayer = (id) => ({ id, path: `/layers/${id}.json`, present: false, data: null });
 const canonicalLayer = (doc = CATALOG) => ({ id: 'catalog', path: CATALOG_FILE, present: true, data: doc });
+
+const validateOverlays = (overlays) => validateLayers({ canonical: canonicalLayer(), overlays });
+const mergeOverlays = (overlays) => mergeRouting({ canonical: CATALOG, overlays });
 
 // --- the shipped catalog is a document ---------------------------------------
 
@@ -206,16 +179,7 @@ test('Cursor tuples carry the level inside the model id and no separate effort',
 });
 
 test('every Cursor model id appears verbatim in the listing the binary printed', () => {
-  // Nothing validates a Cursor model id before liftoff: lib/driver-cursor.js
-  // records that a bad id is refused in about two seconds with empty stdout,
-  // without opening a chat. So a mistyped or re-pointed id is a routed spawn
-  // that fails silently and reads as a harness fault. This is where it goes
-  // red instead. The listing and how to recapture it are the README beside it.
-  //
-  // The id, not the display name: `claude-opus-5-thinking-high` is displayed as
-  // "Claude Opus 5 1M Thinking" with no level word, while `gpt-5.6-sol-high` is
-  // displayed as "GPT-5.6 Sol 1M High". A row copied from a display name would
-  // be wrong in the first case and right in the second.
+  // Levels can disappear from display names. Compare the raw CLI IDs.
   const ids = new Set(
     readFileSync(CURSOR_LISTING, 'utf8')
       .split('\n')
@@ -235,21 +199,7 @@ test('every Cursor model id appears verbatim in the listing the binary printed',
 });
 
 test('every Claude model id is one the driver reports, and no Claude row names an alias', () => {
-  // The Claude sibling of the Cursor check above, and it needs a different source
-  // because the harness has none: `claude` publishes no model listing at all — no
-  // `models` subcommand, no `--list-models` (measured 2026-09-05 on 2.1.251) — so
-  // what a row is checked against is the set the DRIVER accepts and reports as its
-  // inventory. That set is the one the adapter hands the preflight, so a row and an
-  // inventory that drifted apart would exclude every Claude tuple as
-  // `model-not-in-inventory` and send the person to the catalog for it.
-  //
-  // The second half is PB-13.1 itself. `claude --model` takes an alias ('fable',
-  // 'opus', 'sonnet') as readily as a full name, and a row keyed on one is a rating
-  // of whatever the vendor points that alias at today: when it moves, the row keeps
-  // its ratings, its `assessedAt` and its evidence and starts describing a model
-  // nobody assessed, with nothing going red — the staleness warning fires on the
-  // calendar, not on a re-point. This is where a row that goes back to an alias
-  // reddens instead.
+  // Claude has no list command. The driver reports a static inventory, including aliases.
   const accepted = new Set(MODEL_IDS);
   const claudeTuples = CATALOG.tuples.filter((t) => t.harness === 'claude');
   assert.ok(claudeTuples.length, 'no Claude tuple to check');
@@ -266,12 +216,6 @@ test('every Claude model id is one the driver reports, and no Claude row names a
 });
 
 test('every rating of every shipped row has a source, an interpolation, or a stated hypothesis', () => {
-  // PB-37 / ADR-005 § Absolute bands. The v1 catalog was
-  // rated from the models' own descriptions, and nothing could tell a number
-  // with a published figure behind it from a number somebody liked. This is what
-  // tells them apart, and it is checked per RATING rather than per row: one row
-  // can have a published list price behind `quotaCost` and nothing at all behind
-  // `speed`, and the honest catalog says which is which.
   const RATINGS = ['quality', 'speed', 'quotaCost'];
   for (const tuple of CATALOG.tuples) {
     assert.equal(
@@ -377,23 +321,6 @@ test('validate refuses an interpolated row whose base tuple is not in the catalo
 });
 
 test('an interpolated row is exactly what the ADR-005 arithmetic makes of its base row', () => {
-  // quality one band per step (signed), speed unchanged, quotaCost one band
-  // per step with the SAME sign, all clamped to 1…10. The owner cut the
-  // quotaCost step from two bands to one on 2026-09-06 (ADR-005 decision 3a):
-  // two bands preserved ADR-005's relative movement and drove long ladders into
-  // the clamp, where `claude-opus-medium` shared band 1 with `gpt-5.4-mini`. Written as arithmetic in
-  // the ADR precisely so that replacing it by
-  // measurement is one change; this is what stops a hand-edited rung drifting
-  // off the rule in the meantime.
-  //
-  // The step count is recovered from the LADDER rather than from the ratings,
-  // because the clamp erases it wherever a base row already sits at an end of
-  // the scale — and it is recovered from the ladder the FAMILY publishes, not
-  // from the driver's full `EFFORT_LEVELS`. Those differ where it matters:
-  // `kimi-k3` offers low, high and max with no medium, and Cursor's list has
-  // `extra-high` sitting between `high` and `xhigh`, so a driver-list distance
-  // would call `glm-5.2-high` → `-max` three steps where the person sees one.
-  // A step is a rung somebody can actually select.
   const byId = new Map(CATALOG.tuples.map((t) => [t.id, t]));
   const clamp = (n) => Math.max(1, Math.min(10, n));
 
@@ -488,19 +415,7 @@ test('validate refuses an interpolation chain, and a row with no evidence at all
 });
 
 test('reviewer requires both the rung and its assessed base row at the ADR-005 floor', () => {
-  // One-sided on purpose, and the asymmetry is the whole point. `roles` is a
-  // HARD filter in the resolver, while the quality floor is a CHOICE rule that
-  // an overlay can lower — so a biconditional here would quietly nail the two
-  // together: with `reviewer` on exactly the quality-5 rows, an overlay that
-  // sets `qualityFloor.reviewer` to 3 could never reach a single extra
-  // candidate, because none of them is offered for the role at all. The floor
-  // would be unlowerable in a file that says it is lowerable.
-  //
-  // So: nothing BELOW the floor may be offered — that keeps
-  // `reviewer-floor-not-met` reachable and stops the catalog handing the
-  // resolver a candidate the ADR forbids — and a row at or above it need not
-  // be, which is the room a later pass has to take a role off a row for a
-  // reason that is not its rating.
+  // Eligibility requires both the assessed base and the effective quality of this rung.
   for (const tuple of CATALOG.tuples) {
     if (tuple.roles.includes('reviewer')) {
       assert.ok(
@@ -552,16 +467,6 @@ test('the shipped catalog passes validate with no overlay present', () => {
 });
 
 test('a model the harness exposes but the catalog does not rate produces no tuple', () => {
-  // Measured 2026-09-06 (PB-29): `model/list` over `codex app-server` returns
-  // the five visible models AND two hidden ones, `gpt-reserve` and
-  // `codex-auto-review`, which ADR-005 keeps out of the catalog; `claude --help`
-  // publishes the aliases fable, opus and sonnet; Haiku is the baked alias proven
-  // in PB-34.1, and a row keyed on an alias is
-  // a rating of whatever the vendor points it at today. An absent row is an
-  // `unrated` runtime line (PB-14), never a tuple.
-  //
-  // gpt-5.5 left this list in PB-29: v1 could not rate it from a named source
-  // and now it has one, so it is a tuple. The aliases never will be.
   const models = new Set(CATALOG.tuples.map((t) => t.model));
   for (const unrated of ['fable', 'opus', 'sonnet', 'gpt-reserve', 'codex-auto-review']) {
     assert.equal(models.has(unrated), false, `${unrated} has no maintainer rating and must not appear as a tuple`);
@@ -624,14 +529,6 @@ test('every layer overrides the one below it, field by field', () => {
 });
 
 test('the layer order IS the precedence order — for the scalars it still governs', () => {
-  // This is the check the mutation probe breaks: swap the two layers in the
-  // call and the assertions below must go red. A merge that folded layers into
-  // a set rather than a sequence would pass everything above and fail here.
-  //
-  // ADR-005 narrowed what the order governs, and deliberately: a deny list no
-  // longer depends on it, because a ban written in any layer stands. What is
-  // still ordered is every SCALAR — the highest layer that states one wins —
-  // and that is the half this test now pins.
   const canonical = canonicalLayer();
   const low = overlayLayer('user', { schemaVersion: 2, reviewerQualityFloor: 2, deny: { harnesses: ['cursor'] } });
   const high = overlayLayer('workspace', { schemaVersion: 2, reviewerQualityFloor: 5, deny: { harnesses: ['codex'] } });
@@ -652,10 +549,6 @@ test('the layer order IS the precedence order — for the scalars it still gover
 // --- ADR-005: the merge is union, intersection and two selectors --------------
 
 test('two layers with different deny lists — BOTH bans hold', () => {
-  // The mutation probe of PB-31: make the merge replace again and this goes red.
-  // It is the whole of ADR-005 decision 5 in one assertion — the first consumer
-  // had to sit above a person's file and erase their `deny.tuples` to make its
-  // own policy stand, and under union it does not.
   const canonical = canonicalLayer();
   const person = overlayLayer('user', { schemaVersion: 1, deny: { tuples: ['claude-opus-5-high'] } });
   const policy = overlayLayer('workspace', { schemaVersion: 1, deny: { tuples: ['codex-sol-high'] } });
@@ -736,13 +629,10 @@ test('validate names each ADR-005 check by its rule, on a layer pair that fires 
   // Every one of the three has to be reachable and has to name the layer that
   // wrote each half — the whole reason they exist is that an unsatisfiable
   // policy would otherwise reach a person as an empty candidate list.
-  const empty = validateLayers({
-    canonical: canonicalLayer(),
-    overlays: [
-      overlayLayer('user', { schemaVersion: 1, allow: { harnesses: ['claude'] } }),
-      overlayLayer('workspace', { schemaVersion: 1, allow: { harnesses: ['codex'] } }),
-    ],
-  });
+  const empty = validateOverlays([
+    overlayLayer('user', { schemaVersion: 1, allow: { harnesses: ['claude'] } }),
+    overlayLayer('workspace', { schemaVersion: 1, allow: { harnesses: ['codex'] } }),
+  ]);
   const intersection = empty.errors.find((e) => e.rule === 'allow-intersection-empty');
   assert.ok(intersection, empty.errors.map((e) => `${e.rule}:${e.at}`).join(' | '));
   assert.equal(intersection.at, 'allow.harnesses', 'the path must be one a person can find in a file');
@@ -750,13 +640,10 @@ test('validate names each ADR-005 check by its rule, on a layer pair that fires 
   assert.match(intersection.message, /"user"/);
   assert.match(intersection.message, /"workspace"/);
 
-  const covered = validateLayers({
-    canonical: canonicalLayer(),
-    overlays: [
-      overlayLayer('user', { schemaVersion: 1, allow: { models: ['claude-opus-5'] } }),
-      overlayLayer('workspace', { schemaVersion: 1, deny: { models: ['claude-opus-5'] } }),
-    ],
-  });
+  const covered = validateOverlays([
+    overlayLayer('user', { schemaVersion: 1, allow: { models: ['claude-opus-5'] } }),
+    overlayLayer('workspace', { schemaVersion: 1, deny: { models: ['claude-opus-5'] } }),
+  ]);
   assert.ok(covered.errors.some((e) => e.rule === 'deny-covers-allow'));
   const shadow = covered.warnings.find((w) => w.code === 'allow-shadowed-by-deny');
   assert.ok(shadow);
@@ -768,16 +655,13 @@ test('a byRole rule does not make a finding name a path nobody wrote', () => {
   // the pairwise check runs once over the rules themselves. Without that split
   // an unscoped contradiction was reported twice, at `deny.byRole.<role>.<kind>`
   // — a path that is in no file.
-  const verdict = validateLayers({
-    canonical: canonicalLayer(),
-    overlays: [
-      overlayLayer('workspace', {
-        schemaVersion: 1,
-        allow: { harnesses: ['claude', 'codex'] },
-        deny: { harnesses: ['codex'], byRole: { reviewer: { harnesses: ['claude'] } } },
-      }),
-    ],
-  });
+  const verdict = validateOverlays([
+    overlayLayer('workspace', {
+      schemaVersion: 1,
+      allow: { harnesses: ['claude', 'codex'] },
+      deny: { harnesses: ['codex'], byRole: { reviewer: { harnesses: ['claude'] } } },
+    }),
+  ]);
   const found = verdict.errors.filter((e) => e.message.includes('both allowed and denied'));
   assert.equal(found.length, 1, found.map((e) => `${e.at}: ${e.message}`).join('\n'));
   assert.equal(
@@ -797,16 +681,13 @@ test('a byRole rule does not make a finding name a path nobody wrote', () => {
 });
 
 test('a rule scoped to one role does not contradict an allow scoped to the other', () => {
-  const verdict = validateLayers({
-    canonical: canonicalLayer(),
-    overlays: [
-      overlayLayer('workspace', {
-        schemaVersion: 1,
-        allow: { byRole: { worker: { harnesses: ['codex'] } } },
-        deny: { byRole: { reviewer: { harnesses: ['codex'] } } },
-      }),
-    ],
-  });
+  const verdict = validateOverlays([
+    overlayLayer('workspace', {
+      schemaVersion: 1,
+      allow: { byRole: { worker: { harnesses: ['codex'] } } },
+      deny: { byRole: { reviewer: { harnesses: ['codex'] } } },
+    }),
+  ]);
   assert.equal(
     verdict.errors.filter((e) => e.message.includes('both allowed and denied')).length,
     0,
@@ -833,7 +714,7 @@ test('validate refuses a flag, a role and a floor the vocabulary does not have',
     ['balance unknown key', { schemaVersion: 1, balance: { width: 5 } }, /unknown key/],
   ];
   for (const [name, doc, pattern] of cases) {
-    const verdict = validateLayers({ canonical: canonicalLayer(), overlays: [overlayLayer('user', doc)] });
+    const verdict = validateOverlays([overlayLayer('user', doc)]);
     assert.equal(verdict.ok, false, `${name}: validate accepted it`);
     assert.equal(verdict.errors[0].layer, 'user', name);
     assert.match(verdict.errors.map((e) => e.message).join(' | '), pattern, name);
@@ -855,15 +736,12 @@ test('a byRole block is checked against the catalog like an unscoped rule', () =
   // `referenceChecks` has to walk into the nested block: a tuple id nobody rates
   // is as wrong there as it is at the top level, and it was reachable only
   // through the flat selectors before ADR-005.
-  const verdict = validateLayers({
-    canonical: canonicalLayer(),
-    overlays: [
-      overlayLayer('workspace', {
-        schemaVersion: 1,
-        deny: { byRole: { reviewer: { tuples: ['no-such-tuple'], harnesses: ['aider'] } } },
-      }),
-    ],
-  });
+  const verdict = validateOverlays([
+    overlayLayer('workspace', {
+      schemaVersion: 1,
+      deny: { byRole: { reviewer: { tuples: ['no-such-tuple'], harnesses: ['aider'] } } },
+    }),
+  ]);
   assert.equal(verdict.ok, false);
   assert.deepEqual([...verdict.errors.map((e) => e.at)].sort(), [
     'deny.byRole.reviewer.harnesses',
@@ -872,37 +750,30 @@ test('a byRole block is checked against the catalog like an unscoped rule', () =
 });
 
 test('a layer that states both spellings of the reviewer floor is a warning, and the explicit key wins', () => {
-  const verdict = validateLayers({
-    canonical: canonicalLayer(),
-    overlays: [
-      overlayLayer('user', {
-        schemaVersion: 2,
-        reviewerQualityFloor: 2,
-        qualityFloor: { reviewer: 5 },
-      }),
-    ],
-  });
+  const verdict = validateOverlays([
+    overlayLayer('user', {
+      schemaVersion: 2,
+      reviewerQualityFloor: 2,
+      qualityFloor: { reviewer: 5 },
+    }),
+  ]);
   assert.equal(verdict.ok, true, 'lawful — the alias is still read, it just loses here');
   const warning = verdict.warnings.find((w) => w.code === 'quality-floor-alias');
   assert.ok(warning, verdict.warnings.map((w) => w.code).join(' | '));
   assert.equal(warning.layer, 'user');
 
-  const merged = mergeRouting({
-    canonical: CATALOG,
-    overlays: [overlayLayer('user', { schemaVersion: 2, reviewerQualityFloor: 2, qualityFloor: { reviewer: 5 } })],
-  });
+  const merged = mergeOverlays([
+    overlayLayer('user', { schemaVersion: 2, reviewerQualityFloor: 2, qualityFloor: { reviewer: 5 } }),
+  ]);
   assert.equal(merged.policy.qualityFloor.reviewer, 5);
   assert.deepEqual(merged.sources.floorAlias, ['user']);
 
   // Across layers there is nothing to warn about: a floor is a scalar and the
   // highest layer that states one wins, whichever spelling it used.
-  const across = mergeRouting({
-    canonical: CATALOG,
-    overlays: [
-      overlayLayer('user', { schemaVersion: 2, qualityFloor: { reviewer: 5 } }),
-      overlayLayer('workspace', { schemaVersion: 2, reviewerQualityFloor: 2 }),
-    ],
-  });
+  const across = mergeOverlays([
+    overlayLayer('user', { schemaVersion: 2, qualityFloor: { reviewer: 5 } }),
+    overlayLayer('workspace', { schemaVersion: 2, reviewerQualityFloor: 2 }),
+  ]);
   assert.equal(across.policy.qualityFloor.reviewer, 2);
   assert.deepEqual(across.sources.floorAlias, []);
 });
@@ -1024,7 +895,7 @@ test('a weight set is replaced whole, not field by field', () => {
     schemaVersion: 1,
     weights: { speed: { quality: 25, speed: 25, quotaCost: 25, remaining: 25 } },
   });
-  const merged = mergeRouting({ canonical: CATALOG, overlays: [overlay] });
+  const merged = mergeOverlays([overlay]);
   assert.deepEqual(merged.policy.weights.speed, { quality: 25, speed: 25, quotaCost: 25, remaining: 25 });
   assert.deepEqual(merged.policy.weights.economy, DEFAULT_POLICY.weights.economy);
 });
@@ -1033,24 +904,17 @@ test('unknown and deliberately unrouted roles have explicit outcomes', () => {
   assert.equal(catalogRouting.isRoutedRole('architect'), false);
   assert.throws(() => rulesForRole(DEFAULT_POLICY, 'orchestrator'), /unknown role "orchestrator"/);
   assert.throws(
-    () =>
-      mergeRouting({
-        canonical: CATALOG,
-        overlays: [overlayLayer('user', { schemaVersion: 2, qualityFloor: { architect: 3 } })],
-      }),
+    () => mergeOverlays([overlayLayer('user', { schemaVersion: 2, qualityFloor: { architect: 3 } })]),
     /unknown role "?architect"?/,
   );
   assert.throws(
     () =>
-      mergeRouting({
-        canonical: CATALOG,
-        overlays: [
-          overlayLayer('user', {
-            schemaVersion: 1,
-            deny: { byRole: { architect: { models: ['claude-opus-5'] } } },
-          }),
-        ],
-      }),
+      mergeOverlays([
+        overlayLayer('user', {
+          schemaVersion: 1,
+          deny: { byRole: { architect: { models: ['claude-opus-5'] } } },
+        }),
+      ]),
     /unknown role "?architect"?/,
   );
   assert.deepEqual(
@@ -1081,7 +945,7 @@ test('policy overlay blocks keep their prototype when an overlay names __proto__
     "payg": { "__proto__": { "totallyNewField": "x" } }
   }`),
   );
-  const merged = mergeRouting({ canonical: CATALOG, overlays: [overlay] });
+  const merged = mergeOverlays([overlay]);
 
   for (const name of ['weights', 'penalties', 'bonuses', 'qualityFloor', 'balance', 'nearLimit', 'payg']) {
     assert.equal(Object.getPrototypeOf(merged.policy[name]), Object.prototype, `${name} prototype moved`);
@@ -1090,7 +954,7 @@ test('policy overlay blocks keep their prototype when an overlay names __proto__
 });
 
 test('a missing overlay file is normal, not an error', () => {
-  const merged = mergeRouting({ canonical: CATALOG, overlays: [absentLayer('user'), absentLayer('workspace')] });
+  const merged = mergeOverlays([absentLayer('user'), absentLayer('workspace')]);
   assert.deepEqual(merged.policy, JSON.parse(JSON.stringify(DEFAULT_POLICY)));
   assert.deepEqual(merged.appliedOverlays, []);
   assert.equal(merged.tuples.length, CATALOG.tuples.length);
@@ -1144,13 +1008,6 @@ test('loadCatalog reads the host layers in the host order and reports which were
 });
 
 test('a v1 policy overlay still loads, while any v1 value on the rating scale gives the migration route', () => {
-  // The line between the two halves is what the whole migration rests on: a v1
-  // file whose meaning did not move keeps working, and a v1 file holding a
-  // value whose SCALE moved is refused, because the two are indistinguishable
-  // by inspection. `reviewerQualityFloor: 5` meant the top band of five under
-  // ADR-005 and reads as half way up ten under ADR-005 — read unchanged it
-  // would lower a person's reviewer floor from 9 to 5 without a word, which is
-  // the one direction a floor must never move by itself.
   const policyOnly = overlayLayer('user', {
     schemaVersion: 1,
     deny: { harnesses: ['cursor'] },
@@ -1159,10 +1016,10 @@ test('a v1 policy overlay still loads, while any v1 value on the rating scale gi
     account: { cursor: { plan: 'example-ultra' } },
     payg: { allow: true },
   });
-  const merged = mergeRouting({ canonical: CATALOG, overlays: [policyOnly] });
+  const merged = mergeOverlays([policyOnly]);
   assert.deepEqual(merged.policy.deny.harnesses, ['cursor']);
   assert.equal(merged.policy.defaults.strategy, 'balance');
-  assert.equal(validateLayers({ canonical: canonicalLayer(), overlays: [policyOnly] }).ok, true);
+  assert.equal(validateOverlays([policyOnly]).ok, true);
 
   for (const [what, block] of [
     ['ratings', { ratings: { 'codex-sol-high': { speed: 5 } } }],
@@ -1173,12 +1030,8 @@ test('a v1 policy overlay still loads, while any v1 value on the rating scale gi
   ]) {
     const scaled = overlayLayer('user', { schemaVersion: 1, ...block });
     const route = new RegExp(`rewrite .* on the 1–10 scale and set \`schemaVersion: 2\``);
-    assert.throws(
-      () => mergeRouting({ canonical: CATALOG, overlays: [scaled] }),
-      route,
-      `a v1 overlay carrying ${what} must be refused by the load`,
-    );
-    const verdict = validateLayers({ canonical: canonicalLayer(), overlays: [scaled] });
+    assert.throws(() => mergeOverlays([scaled]), route, `a v1 overlay carrying ${what} must be refused by the load`);
+    const verdict = validateOverlays([scaled]);
     assert.equal(verdict.ok, false, `a v1 overlay carrying ${what} must be refused by validate`);
     assert.match(verdict.errors[0].message, route);
     assert.equal(verdict.errors[0].at, 'schemaVersion');
@@ -1194,7 +1047,7 @@ test('a v1 policy overlay still loads, while any v1 value on the rating scale gi
   // The same values on version 2 are read, which is what makes the refusal a
   // migration rather than a removal.
   const rewritten = overlayLayer('user', { schemaVersion: 2, qualityFloor: { reviewer: 9 } });
-  assert.equal(mergeRouting({ canonical: CATALOG, overlays: [rewritten] }).policy.qualityFloor.reviewer, 9);
+  assert.equal(mergeOverlays([rewritten]).policy.qualityFloor.reviewer, 9);
 });
 
 test('validate refuses a catalog where interpolation conferred the reviewer role', () => {
@@ -1310,75 +1163,77 @@ test('indistinguishable ladder rungs remain and produce ladder-indistinguishable
 
 // --- validate ----------------------------------------------------------------
 
-test('validate refuses a catalog whose shape is wrong', () => {
-  const cases = [
-    [
-      'schemaVersion',
-      (c) => {
-        c.schemaVersion = 1;
-      },
-    ],
-    [
-      'updated',
-      (c) => {
-        c.updated = '2026-09-05';
-      },
-    ],
-    [
-      'unknown field',
-      (c) => {
-        c.notes = 'hello';
-      },
-    ],
-    [
-      'rating out of range',
-      (c) => {
-        c.tuples[0].ratings.quality = 11;
-      },
-    ],
-    [
-      'rating not an integer',
-      (c) => {
-        c.tuples[0].ratings.speed = 2.5;
-      },
-    ],
-    [
-      'role unknown',
-      (c) => {
-        c.tuples[0].roles = ['architect'];
-      },
-    ],
-    [
-      'billing unknown',
-      (c) => {
-        c.tuples[0].billing = 'invoice';
-      },
-    ],
-    [
-      'price negative',
-      (c) => {
-        c.tuples[0].prices.inputPerMTok = -1;
-      },
-    ],
-    [
-      'source empty',
-      (c) => {
-        c.tuples[0].source = '';
-      },
-    ],
-    [
-      'id grammar',
-      (c) => {
-        c.tuples[0].id = 'Not An Id';
-      },
-    ],
-  ];
-  for (const [name, mutate] of cases) {
-    const doc = clone(CATALOG);
-    mutate(doc);
+function catalogCases() {
+  const { ratings, prices } = CATALOG.tuples[0];
+  const source = {
+    rating: 'quality',
+    basis: 'b',
+    version: 'v',
+    agentHarness: 'h',
+    figure: 'f',
+    url: 'u',
+    date: '2026-09-06',
+  };
+  const citation = (fields) => ({ evidence: { text: 'x', sources: [{ ...source, ...fields }] } });
+  const cases = {
+    schemaVersion: { schemaVersion: 1 },
+    updated: { updated: '2026-09-05' },
+    'unknown field': { notes: 'hello' },
+    'empty tuples': { tuples: [] },
+  };
+  const changes = {
+    'rating out of range': { ratings: { ...ratings, quality: 11 } },
+    'fractional rating': { ratings: { ...ratings, speed: 2.5 } },
+    'role unknown': { roles: ['architect'] },
+    'empty roles': { roles: [] },
+    'billing unknown': { billing: 'invoice' },
+    'price negative': { prices: { ...prices, inputPerMTok: -1 } },
+    'missing output price': { prices: { ...prices, outputPerMTok: undefined } },
+    'source empty': { source: '' },
+    'id grammar': { id: 'Not An Id' },
+    'harness case': { harness: 'Claude' },
+    'empty effort': { effort: '' },
+    'unknown role rating': { roleRatings: { architect: { quality: 3 } } },
+    'empty role rating': { roleRatings: { reviewer: {} } },
+    'missing assessment': { assessedAt: undefined },
+    'empty evidence text': { evidence: { text: '' } },
+    'sources without text': { evidence: { sources: [] } },
+    'empty sources': { evidence: { text: 'x', sources: [] } },
+    'empty hypotheses': { evidence: { text: 'x', hypothesis: [] } },
+    'unknown hypothesis': { evidence: { text: 'x', hypothesis: ['latency'] } },
+    'duplicate hypothesis': { evidence: { text: 'x', hypothesis: ['speed', 'speed'] } },
+    'interpolation id': { evidence: { text: 'x', interpolatedFrom: 'Not An Id' } },
+    'unknown evidence key': { evidence: { text: 'x', somethingElse: 1 } },
+    'unknown source key': citation({ extra: true }),
+    'unknown source rating': citation({ rating: 'latency' }),
+    'empty source version': citation({ version: '' }),
+    'bad source date': citation({ date: '06-09-2026' }),
+    'promotion on quality': citation({ validUntil: '2026-09-06', listFigure: '$4.50', listBand: 2 }),
+    'missing promotion figures': citation({ rating: 'quotaCost', validUntil: '2026-09-06' }),
+    'missing source date': citation({ date: undefined }),
+  };
+  const [first, ...rest] = CATALOG.tuples;
+  for (const [name, change] of Object.entries(changes)) cases[name] = { tuples: [{ ...first, ...change }, ...rest] };
+  return cases;
+}
+
+for (const [name, patch] of Object.entries(catalogCases())) {
+  test('catalog rejects ' + name + ' through schema, grammar and layer validation', () => {
+    // The JSON round trip removes absent fields and isolates each mutation.
+    const doc = clone({ ...CATALOG, ...patch });
+    assert.equal(ajvCatalog(doc), false);
+    assert.ok(checkCatalogShape(doc).length);
     const verdict = validateLayers({ canonical: canonicalLayer(doc) });
-    assert.equal(verdict.ok, false, `${name}: validate accepted it`);
-    assert.equal(verdict.errors[0].code, 'catalog-invalid', name);
+    assert.equal(verdict.ok, false);
+    assert.equal(verdict.errors[0].code, 'catalog-invalid');
+  });
+}
+test('catalog grammar and schema accept both the shipped catalog and legacy string evidence', () => {
+  const legacy = clone(CATALOG);
+  legacy.tuples[0].evidence = 'a bare string is still the v1 shape';
+  for (const doc of [CATALOG, legacy]) {
+    assert.equal(ajvCatalog(doc), true, ajv.errorsText(ajvCatalog.errors));
+    assert.deepEqual(checkCatalogShape(doc), []);
   }
 });
 
@@ -1434,7 +1289,9 @@ test('validate refuses an overlay whose shape is wrong', () => {
     ['a fractional cap', { schemaVersion: 1, caps: { liveParticipants: { claude: 1.5 } } }],
   ];
   for (const [name, doc] of cases) {
-    const verdict = validateLayers({ canonical: canonicalLayer(), overlays: [overlayLayer('user', doc)] });
+    assert.equal(ajvOverlay(doc), false, name);
+    assert.ok(checkOverlayShape(doc).length, name);
+    const verdict = validateOverlays([overlayLayer('user', doc)]);
     assert.equal(verdict.ok, false, `${name}: validate accepted it`);
     assert.equal(verdict.errors[0].code, 'overlay-invalid', name);
     assert.equal(verdict.errors[0].layer, 'user', `${name}: the finding must name the layer`);
@@ -1451,22 +1308,19 @@ test('validate refuses an overlay that names something the catalog does not have
     ['allow.efforts', { schemaVersion: 1, allow: { efforts: ['deep-think'] } }],
   ];
   for (const [name, doc] of cases) {
-    const verdict = validateLayers({ canonical: canonicalLayer(), overlays: [overlayLayer('workspace', doc)] });
+    const verdict = validateOverlays([overlayLayer('workspace', doc)]);
     assert.equal(verdict.ok, false, `${name}: validate accepted it`);
     assert.equal(verdict.errors[0].code, 'overlay-invalid', name);
   }
 });
 
 test('validate refuses an account answer for an unknown harness', () => {
-  const verdict = validateLayers({
-    canonical: canonicalLayer(),
-    overlays: [
-      overlayLayer('user', {
-        schemaVersion: 1,
-        account: { aider: { plan: 'example-ultra' } },
-      }),
-    ],
-  });
+  const verdict = validateOverlays([
+    overlayLayer('user', {
+      schemaVersion: 1,
+      account: { aider: { plan: 'example-ultra' } },
+    }),
+  ]);
   assert.equal(verdict.ok, false);
   const finding = verdict.errors.find((e) => e.at === 'account.aider');
   assert.ok(finding, verdict.errors.map((e) => `${e.at}: ${e.message}`).join(' | '));
@@ -1479,15 +1333,12 @@ test('validate refuses a live-participant cap on an unknown harness', () => {
   // The same class as a misspelt `account` key, and an error for the same
   // reason: a ceiling on a name nothing drives bounds nothing, and the person
   // who wrote it believes their run is held to two participants when it is not.
-  const verdict = validateLayers({
-    canonical: canonicalLayer(),
-    overlays: [
-      overlayLayer('workspace', {
-        schemaVersion: 1,
-        caps: { liveParticipants: { aider: 2 } },
-      }),
-    ],
-  });
+  const verdict = validateOverlays([
+    overlayLayer('workspace', {
+      schemaVersion: 1,
+      caps: { liveParticipants: { aider: 2 } },
+    }),
+  ]);
   assert.equal(verdict.ok, false);
   const finding = verdict.errors.find((e) => e.at === 'caps.liveParticipants.aider');
   assert.ok(finding, verdict.errors.map((e) => `${e.at}: ${e.message}`).join(' | '));
@@ -1497,47 +1348,38 @@ test('validate refuses a live-participant cap on an unknown harness', () => {
 });
 
 test('a cap merges harness by harness, and the highest layer naming one wins for it alone', () => {
-  const merged = mergeRouting({
-    canonical: CATALOG,
-    overlays: [
-      overlayLayer('user', { schemaVersion: 1, caps: { liveParticipants: { codex: 2, cursor: 1 } } }),
-      overlayLayer('workspace', { schemaVersion: 1, caps: { liveParticipants: { codex: 4 } } }),
-    ],
-  });
+  const merged = mergeOverlays([
+    overlayLayer('user', { schemaVersion: 1, caps: { liveParticipants: { codex: 2, cursor: 1 } } }),
+    overlayLayer('workspace', { schemaVersion: 1, caps: { liveParticipants: { codex: 4 } } }),
+  ]);
   assert.deepEqual(merged.policy.caps.liveParticipants, { codex: 4, cursor: 1 });
 
   // No layer names one — the defaults, and an empty block is what "unbounded"
   // looks like in the merged policy.
-  const bare = mergeRouting({ canonical: CATALOG, overlays: [] });
+  const bare = mergeOverlays([]);
   assert.deepEqual(bare.policy.caps, { liveParticipants: {} });
 });
 
 test('validate refuses weights that do not sum to 100, and rules that both allow and deny a name', () => {
-  const weights = validateLayers({
-    canonical: canonicalLayer(),
-    overlays: [
-      overlayLayer('user', {
-        schemaVersion: 2,
-        weights: { economy: { quality: 20, speed: 10, quotaCost: 50, remaining: 15 } },
-      }),
-    ],
-  });
+  const weights = validateOverlays([
+    overlayLayer('user', {
+      schemaVersion: 2,
+      weights: { economy: { quality: 20, speed: 10, quotaCost: 50, remaining: 15 } },
+    }),
+  ]);
   assert.equal(weights.ok, false);
   assert.ok(
     weights.errors.some((e) => e.message.includes('sum to 95')),
     weights.errors.map((e) => e.message).join(' | '),
   );
 
-  const contradiction = validateLayers({
-    canonical: canonicalLayer(),
-    overlays: [
-      overlayLayer('user', {
-        schemaVersion: 1,
-        allow: { harnesses: ['codex', 'claude'] },
-        deny: { harnesses: ['codex'] },
-      }),
-    ],
-  });
+  const contradiction = validateOverlays([
+    overlayLayer('user', {
+      schemaVersion: 1,
+      allow: { harnesses: ['codex', 'claude'] },
+      deny: { harnesses: ['codex'] },
+    }),
+  ]);
   assert.equal(contradiction.ok, false);
   assert.ok(contradiction.errors.some((e) => e.message.includes('both allowed and denied')));
 
@@ -1545,13 +1387,10 @@ test('validate refuses weights that do not sum to 100, and rules that both allow
   // wins — so it becomes a warning that sends the person to the file which took
   // their allow list away, and the error beside it is the one that actually
   // stops routing: every name the merged allow list admits is denied.
-  const acrossLayers = validateLayers({
-    canonical: canonicalLayer(),
-    overlays: [
-      overlayLayer('user', { schemaVersion: 1, allow: { models: ['claude-opus-5'] } }),
-      overlayLayer('workspace', { schemaVersion: 1, deny: { models: ['claude-opus-5'] } }),
-    ],
-  });
+  const acrossLayers = validateOverlays([
+    overlayLayer('user', { schemaVersion: 1, allow: { models: ['claude-opus-5'] } }),
+    overlayLayer('workspace', { schemaVersion: 1, deny: { models: ['claude-opus-5'] } }),
+  ]);
   assert.equal(acrossLayers.ok, false);
   assert.ok(
     acrossLayers.warnings.some((w) => w.code === 'allow-shadowed-by-deny'),
@@ -1705,15 +1544,12 @@ test('a merged-catalog warning names the layer whose value raised it', () => {
 
   // The same code from a personal overlay that collapses a rung. The case the
   // consumer measured, and the one whose verdict flips with this field.
-  const rung = validateLayers({
-    canonical: canonicalLayer(),
-    overlays: [
-      overlayLayer('user', {
-        schemaVersion: 2,
-        ratings: { 'claude-fable-high': { quality: 10, speed: 2, quotaCost: 10 } },
-      }),
-    ],
-  });
+  const rung = validateOverlays([
+    overlayLayer('user', {
+      schemaVersion: 2,
+      ratings: { 'claude-fable-high': { quality: 10, speed: 2, quotaCost: 10 } },
+    }),
+  ]);
   const mine = rung.warnings.find(
     (w) => w.code === 'ladder-indistinguishable' && w.tupleIds.includes('claude-fable-high'),
   );
@@ -1722,10 +1558,9 @@ test('a merged-catalog warning names the layer whose value raised it', () => {
 
   // A duplicate the overlay made, against one the catalog carries: both codes
   // are attributable, and the two answers differ.
-  const collided = validateLayers({
-    canonical: canonicalLayer(),
-    overlays: [overlayLayer('user', { schemaVersion: 2, priority: { 'claude-fable-high': 100 } })],
-  });
+  const collided = validateOverlays([
+    overlayLayer('user', { schemaVersion: 2, priority: { 'claude-fable-high': 100 } }),
+  ]);
   const duplicate = collided.warnings.find((w) => w.code === 'priority-duplicate');
   assert.ok(duplicate, collided.warnings.map((w) => w.code).join(' | '));
   assert.equal(duplicate.layer, 'user');
@@ -1740,28 +1575,22 @@ test('a merged-catalog warning names the layer whose value raised it', () => {
 
   // `priority-not-canonical` is raised from the priorities and the quality
   // ratings together, so a layer that patched either of them is the answer.
-  const inverted = validateLayers({
-    canonical: canonicalLayer(),
-    overlays: [
-      overlayLayer('user', {
-        schemaVersion: 2,
-        priority: { 'claude-fable-51-xhigh': 175, 'claude-fable-high': 100 },
-      }),
-    ],
-  });
+  const inverted = validateOverlays([
+    overlayLayer('user', {
+      schemaVersion: 2,
+      priority: { 'claude-fable-51-xhigh': 175, 'claude-fable-high': 100 },
+    }),
+  ]);
   const canonicalWarning = inverted.warnings.find((w) => w.code === 'priority-not-canonical');
   assert.ok(canonicalWarning, inverted.warnings.map((w) => w.code).join(' | '));
   assert.equal(canonicalWarning.layer, 'user');
 
   // Layer order IS precedence order, and the field follows it: the higher layer
   // patched the value the lower one had already moved.
-  const stacked = validateLayers({
-    canonical: canonicalLayer(),
-    overlays: [
-      overlayLayer('user', { schemaVersion: 2, priority: { 'claude-fable-high': 105 } }),
-      overlayLayer('workspace', { schemaVersion: 2, priority: { 'claude-fable-high': 100 } }),
-    ],
-  });
+  const stacked = validateOverlays([
+    overlayLayer('user', { schemaVersion: 2, priority: { 'claude-fable-high': 105 } }),
+    overlayLayer('workspace', { schemaVersion: 2, priority: { 'claude-fable-high': 100 } }),
+  ]);
   assert.equal(stacked.warnings.find((w) => w.code === 'priority-duplicate').layer, 'workspace');
 });
 
@@ -1882,9 +1711,6 @@ test('an overlay that is present and unreadable stops the load — it does not b
 });
 
 test('every warning carries code and message, the two fields a decision may copy', () => {
-  // `warnings` in decision.schema.json is closed on `code` and `message`. A
-  // warning without both would need PB-18 to translate it, and a translation
-  // is where a code quietly becomes a different code.
   const doctored = clone(CATALOG);
   doctored.tuples[0].assessedAt = '2020-01-01T00:00:00.000Z';
   doctored.tuples[2].priority = doctored.tuples[1].priority;
@@ -1907,27 +1733,21 @@ test('a finding names the layer that wrote the key it is about', () => {
   // Without that the only honest answer would be the whole stack. Under ADR-005
   // a list has as many writers as there are layers that stated one, so the
   // record is a list of rules rather than one id per key.
-  const weights = validateLayers({
-    canonical: canonicalLayer(),
-    overlays: [
-      overlayLayer('user', { schemaVersion: 2, reviewerQualityFloor: 3 }),
-      overlayLayer('workspace', {
-        schemaVersion: 1,
-        weights: { economy: { quality: 20, speed: 10, quotaCost: 50, remaining: 15 } },
-      }),
-    ],
-  });
+  const weights = validateOverlays([
+    overlayLayer('user', { schemaVersion: 2, reviewerQualityFloor: 3 }),
+    overlayLayer('workspace', {
+      schemaVersion: 1,
+      weights: { economy: { quality: 20, speed: 10, quotaCost: 50, remaining: 15 } },
+    }),
+  ]);
   const weightError = weights.errors.find((e) => e.at === 'weights.economy');
   assert.ok(weightError, 'no weight-sum finding');
   assert.equal(weightError.layer, 'workspace', 'the finding must name the layer that wrote that set');
 
-  const contradiction = validateLayers({
-    canonical: canonicalLayer(),
-    overlays: [
-      overlayLayer('user', { schemaVersion: 1, allow: { models: ['claude-opus-5'] } }),
-      overlayLayer('workspace', { schemaVersion: 1, deny: { models: ['claude-opus-5'] } }),
-    ],
-  });
+  const contradiction = validateOverlays([
+    overlayLayer('user', { schemaVersion: 1, allow: { models: ['claude-opus-5'] } }),
+    overlayLayer('workspace', { schemaVersion: 1, deny: { models: ['claude-opus-5'] } }),
+  ]);
   const denyError = contradiction.errors.find((e) => e.at === 'deny.models');
   assert.ok(denyError, 'no contradiction finding');
   assert.equal(denyError.rule, 'deny-covers-allow');
@@ -1937,19 +1757,13 @@ test('a finding names the layer that wrote the key it is about', () => {
   // Nobody touched `quality`, so a finding about it would name the defaults, and
   // nobody wrote a rule at all — the rule list is where a deny finding reads its
   // layer from, and an empty one is how "the defaults" is said.
-  const untouched = mergeRouting({ canonical: CATALOG, overlays: [] });
+  const untouched = mergeOverlays([]);
   assert.equal(untouched.sources.weights.quality, DEFAULTS);
   assert.deepEqual(untouched.sources.rules, []);
   assert.equal(rulesLabel(rulesFor(untouched.sources, { rule: 'deny', kind: 'models' })), 'the defaults');
 });
 
 test('a tuple whose id is a prototype key is not patched by an overlay that never named it', () => {
-  // `ratings` and `priority` are plain objects keyed by a tuple id, and
-  // TUPLE_ID_RE admits `constructor` — it is lower-case, and the schema has no
-  // reason to forbid it. A bare `priority[tuple.id]` on such a tuple returns
-  // Object.prototype.constructor, which is not undefined, so the tuple's
-  // priority silently becomes a FUNCTION and the tie-break stops being a
-  // number. The overlay below names a different tuple entirely.
   const doctored = clone(CATALOG);
   doctored.tuples[0] = { ...doctored.tuples[0], id: 'constructor' };
   const merged = mergeRouting({
@@ -1976,189 +1790,7 @@ test('a tuple whose id is a prototype key is not patched by an overlay that neve
 
 // --- parity: the hand-written grammar and the schema are one grammar ----------
 
-test('the hand-written grammar agrees with the JSON Schema on the same documents', () => {
-  // Production has no ajv. The corpus below is deliberately the same set of
-  // mutations the refusal checks above use: what those prove is refused, this
-  // one proves is refused for the SAME reason the schema would refuse it.
-  const catalogDocs = [
-    CATALOG,
-    { ...clone(CATALOG), schemaVersion: 1 },
-    { ...clone(CATALOG), updated: '2026-09-05' },
-    { ...clone(CATALOG), notes: 'hello' },
-    { schemaVersion: 2, updated: CATALOG.updated, tuples: [] },
-  ];
-  for (const mutate of [
-    (c) => {
-      c.tuples[0].ratings.quality = 11;
-    },
-    (c) => {
-      c.tuples[0].ratings.speed = 2.5;
-    },
-    (c) => {
-      c.tuples[0].roles = ['architect'];
-    },
-    (c) => {
-      c.tuples[0].roles = [];
-    },
-    (c) => {
-      c.tuples[0].billing = 'invoice';
-    },
-    (c) => {
-      c.tuples[0].prices.inputPerMTok = -1;
-    },
-    (c) => {
-      delete c.tuples[0].prices.outputPerMTok;
-    },
-    (c) => {
-      c.tuples[0].source = '';
-    },
-    (c) => {
-      c.tuples[0].id = 'Not An Id';
-    },
-    (c) => {
-      c.tuples[0].harness = 'Claude';
-    },
-    (c) => {
-      c.tuples[0].effort = '';
-    },
-    (c) => {
-      c.tuples[0].roleRatings = { architect: { quality: 3 } };
-    },
-    (c) => {
-      c.tuples[0].roleRatings = { reviewer: {} };
-    },
-    (c) => {
-      delete c.tuples[0].assessedAt;
-    },
-    // PB-29: the object form of `evidence`. The string form stays lawful, and
-    // both descriptions of the object form have to refuse the same documents.
-    (c) => {
-      c.tuples[0].evidence = 'a bare string is still the v1 shape';
-    },
-    (c) => {
-      c.tuples[0].evidence = { text: '' };
-    },
-    (c) => {
-      c.tuples[0].evidence = { sources: [] };
-    },
-    (c) => {
-      c.tuples[0].evidence = { text: 'x', sources: [] };
-    },
-    (c) => {
-      c.tuples[0].evidence = { text: 'x', hypothesis: [] };
-    },
-    (c) => {
-      c.tuples[0].evidence = { text: 'x', hypothesis: ['latency'] };
-    },
-    (c) => {
-      c.tuples[0].evidence = { text: 'x', hypothesis: ['speed', 'speed'] };
-    },
-    (c) => {
-      c.tuples[0].evidence = { text: 'x', interpolatedFrom: 'Not An Id' };
-    },
-    (c) => {
-      c.tuples[0].evidence = { text: 'x', somethingElse: 1 };
-    },
-    (c) => {
-      c.tuples[0].evidence = {
-        text: 'x',
-        sources: [
-          {
-            rating: 'quality',
-            basis: 'b',
-            version: 'v',
-            agentHarness: 'h',
-            figure: 'f',
-            url: 'u',
-            date: '2026-09-06',
-            extra: true,
-          },
-        ],
-      };
-    },
-    (c) => {
-      c.tuples[0].evidence = {
-        text: 'x',
-        sources: [
-          { rating: 'latency', basis: 'b', version: 'v', agentHarness: 'h', figure: 'f', url: 'u', date: '2026-09-06' },
-        ],
-      };
-    },
-    (c) => {
-      c.tuples[0].evidence = {
-        text: 'x',
-        sources: [
-          { rating: 'quality', basis: 'b', version: '', agentHarness: 'h', figure: 'f', url: 'u', date: '2026-09-06' },
-        ],
-      };
-    },
-    (c) => {
-      c.tuples[0].evidence = {
-        text: 'x',
-        sources: [
-          { rating: 'quality', basis: 'b', version: 'v', agentHarness: 'h', figure: 'f', url: 'u', date: '06-09-2026' },
-        ],
-      };
-    },
-    (c) => {
-      c.tuples[0].evidence = {
-        text: 'x',
-        sources: [
-          {
-            rating: 'quality',
-            basis: 'b',
-            version: 'v',
-            agentHarness: 'h',
-            figure: 'f',
-            url: 'u',
-            date: '2026-09-06',
-            validUntil: '2026-09-06',
-            listFigure: '$4.50',
-            listBand: 2,
-          },
-        ],
-      };
-    },
-    (c) => {
-      c.tuples[0].evidence = {
-        text: 'x',
-        sources: [
-          {
-            rating: 'quotaCost',
-            basis: 'b',
-            version: 'v',
-            agentHarness: 'h',
-            figure: 'f',
-            url: 'u',
-            date: '2026-09-06',
-            validUntil: '2026-09-06',
-          },
-        ],
-      };
-    },
-    (c) => {
-      c.tuples[0].evidence = {
-        text: 'x',
-        sources: [{ rating: 'quality', basis: 'b', version: 'v', agentHarness: 'h', figure: 'f', url: 'u' }],
-      };
-    },
-  ]) {
-    const doc = clone(CATALOG);
-    mutate(doc);
-    catalogDocs.push(doc);
-  }
-
-  for (const [i, doc] of catalogDocs.entries()) {
-    const bySchema = ajvCatalog(doc) === true;
-    const byHand = checkCatalogShape(doc).length === 0;
-    assert.equal(
-      byHand,
-      bySchema,
-      `catalog document ${i}: schema says ${bySchema}, the hand-written grammar says ${byHand} ` +
-        `(${ajv.errorsText(ajvCatalog.errors)})`,
-    );
-  }
-
+test('overlay grammar agrees with the JSON Schema', () => {
   const overlayDocs = [
     { schemaVersion: 1 },
     { schemaVersion: 1, note: 'a person wrote this' },
@@ -2202,32 +1834,18 @@ test('the hand-written grammar agrees with the JSON Schema on the same documents
     { schemaVersion: 2, account: { codex: { capacity: { weekly: -1 } } } },
     { schemaVersion: 2, account: { codex: { capacity: { yearly: 2 } } } },
     { schemaVersion: 2, account: { codex: { capacity: {} } } },
-    // PB-162's ceiling belongs to the same corpus. Zero is LAWFUL — it is a
-    // person saying "never this harness" — and both shapes have to accept it,
-    // which a corpus of refusals alone would not prove.
     { schemaVersion: 1, caps: { liveParticipants: { codex: 2 } } },
     { schemaVersion: 1, caps: { liveParticipants: { codex: 0 } } },
     { schemaVersion: 1, caps: { liveParticipants: { codex: -1 } } },
     { schemaVersion: 1, caps: { liveParticipants: { codex: 1.5 } } },
     { schemaVersion: 1, caps: { liveParticipants: { 'Codex Plus': 2 } } },
-    { schemaVersion: 1, caps: { liveParticipants: {} } },
     { schemaVersion: 1, caps: { liveSessions: { codex: 2 } } },
     { schemaVersion: 1, payg: { allow: true } },
-    { schemaVersion: 3 },
-    { schemaVersion: 1, weight: {} },
-    { schemaVersion: 1, weights: { thorough: { quality: 25, speed: 25, quotaCost: 25, remaining: 25 } } },
-    { schemaVersion: 1, weights: { speed: { quality: 50, speed: 50 } } },
     { schemaVersion: 1, weights: { speed: { quality: 150, speed: 0, quotaCost: 0, remaining: 0 } } },
-    { schemaVersion: 2, reviewerQualityFloor: 11 },
     { schemaVersion: 2, reviewerQualityFloor: 2.5 },
-    { schemaVersion: 1, deny: {} },
-    { schemaVersion: 1, deny: { models: [] } },
     { schemaVersion: 1, deny: { models: ['claude-opus-5', 'claude-opus-5'] } },
-    { schemaVersion: 1, deny: { providers: ['x'] } },
-    { schemaVersion: 1, payg: { allow: 'yes' } },
     { schemaVersion: 1, payg: { enabled: true } },
     { schemaVersion: 2, ratings: {} },
-    { schemaVersion: 2, ratings: { 'codex-sol-high': {} } },
     { schemaVersion: 2, ratings: { 'Codex Sol': { quality: 6 } } },
     { schemaVersion: 1, priority: { 'codex-sol-high': -1 } },
     { schemaVersion: 1, penalties: { unknownAvailability: -1 } },
@@ -2257,7 +1875,7 @@ test('the documented example overlay is a document the mechanism accepts', () =>
   assert.ok(examples.length, 'the guide carries no overlay example');
   for (const doc of examples) {
     assert.equal(ajvOverlay(doc), true, ajv.errorsText(ajvOverlay.errors));
-    const verdict = validateLayers({ canonical: canonicalLayer(), overlays: [overlayLayer('workspace', doc)] });
+    const verdict = validateOverlays([overlayLayer('workspace', doc)]);
     assert.deepEqual(verdict.errors, [], 'the example overlay does not survive validate');
   }
 });
@@ -2272,11 +1890,8 @@ test('overlays cannot widen assessed roles through a roles field or rating patch
     const document = { schemaVersion: 2, ...fields };
     assert.equal(ajvOverlay(document), false);
     assert.ok(checkOverlayShape(document).length > 0);
-    assert.equal(
-      validateLayers({ canonical: canonicalLayer(), overlays: [overlayLayer('workspace', document)] }).ok,
-      false,
-    );
-    const merged = mergeRouting({ canonical: CATALOG, overlays: [overlayLayer('workspace', document)] });
+    assert.equal(validateOverlays([overlayLayer('workspace', document)]).ok, false);
+    const merged = mergeOverlays([overlayLayer('workspace', document)]);
     assert.deepEqual(merged.tuples.find((row) => row.id === tuple.id).roles, ['worker']);
   }
 });
@@ -2290,13 +1905,6 @@ test('the package ships the catalog', () => {
 // --- the writable layer -------------------------------------------------------
 
 test('exactly one routing layer is writable, and the refusal names the layers', () => {
-  // ADR-005 decision 6: the workspace overlay is state, so one layer — and only
-  // one — is the file the tool writes. The check is at the DECLARATION, not at
-  // the write: a person who learns their host names no writable layer from
-  // `models strategy --set` learns it after making the edit it refuses to keep.
-  //
-  // Mutation probe: drop the count check in `readLayers` and both refusals below
-  // stop being refusals.
   const box = mkdtempSync(path.join(tmpdir(), 'promptobus-routing-'));
   const layer = (id, writable) => ({ id, path: path.join(box, `${id}.json`), ...(writable ? { writable } : {}) });
 
@@ -2361,28 +1969,120 @@ test('`validate` reports a bad writable declaration as a finding, not as a throw
   );
 });
 
-test('a reporter cannot route to the worker-only OpenCode tuple through a ratings overlay', () => {
-  const id = 'opencode-minimax-m3';
-  const policy = mergeRouting({
-    canonical: CATALOG,
-    overlays: [
-      overlayLayer('workspace', {
-        schemaVersion: 2,
-        qualityFloor: { reviewer: 1 },
-        ratings: { [id]: { quality: 10 } },
-      }),
-    ],
+// Pin these independently of driver defaults and catalog order.
+const adapters = [
+  [
+    'claude',
+    'claude',
+    'claude-fable-51-high',
+    'claude-fable-5-1',
+    'high',
+    ['low', 'medium', 'high', 'xhigh', 'max', 'ultracode'],
+  ],
+  ['codex', 'codex', 'codex-sol-xhigh', 'gpt-5.6-sol', 'xhigh', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']],
+  [
+    'cursor',
+    'cursor-agent',
+    'cursor-gemini-38-high',
+    'gemini-3.8-flash-high',
+    null,
+    ['none', 'low', 'medium', 'high', 'extra-high', 'xhigh', 'max'],
+  ],
+  ['opencode', 'opencode', 'opencode-minimax-m3', 'opencode-go/minimax-m3', null, ['xhigh']],
+];
+
+for (const [harness, tool, id, model, effort, levels] of adapters) {
+  test(harness + ' reports a missing binary before accessing the account', async () => {
+    const adapter = adapterOf(harness);
+    assert.equal(adapter, REGISTRY.drivers[harness].availability);
+    assert.equal(adapter.tool, tool);
+    const verdict = await adapter.probe({
+      host: null,
+      toolBin: { ok: false, reason: 'fixture' },
+      timeoutMs: 1000,
+      refresh: false,
+    });
+    assert.equal(verdict.state, 'unavailable');
+    assert.equal(verdict.reason, 'binary_missing');
+    assert.equal(verdict.models, undefined);
+    assert.equal(verdict.windows, undefined);
   });
-  assert.equal(policy.tuples.find((tuple) => tuple.id === id).ratings.quality, 10);
-  assert.equal(policy.policy.qualityFloor.reviewer, 1);
+  test(harness + ' accepts only supported account keys and capacities', () => {
+    const issues = (account) => checkOverlayShape({ schemaVersion: 2, account: { [harness]: account } });
+    assert.deepEqual(issues({ plan: 'fixture', capacity: { session: 1, weekly: 3 } }), []);
+    for (const block of [
+      { plan: '' },
+      { capacity: { session: 0 } },
+      { capacity: { weekly: 1e9 + 1 } },
+      { capacity: { quarterly: 1 } },
+      { token: 'private' },
+    ]) {
+      assert.ok(issues(block).length, JSON.stringify(block));
+    }
+    for (const block of [{ allowance: { monthlyTokens: 1 } }, { denySuffixes: ['-preview'] }]) {
+      if (harness === 'opencode') assert.deepEqual(issues(block), []);
+      else
+        assert.match(
+          issues(block)
+            .map((item) => item.note)
+            .join(' '),
+          /only on opencode/,
+        );
+    }
+  });
+  test(harness + ' selects the exact model and effort or refuses without substitution', () => {
+    assert.deepEqual([...effortLevelsOf(harness)].sort(), [...levels].sort());
+    const constraints = { harness, model, effort };
+    const decide = (entry = {}, flags = constraints) =>
+      catalogDecision('worker', harness, { models: [{ model, rated: true }], ...entry }, flags);
+    assert.equal(decide().chosen.tupleId, id);
+    for (const [code, entry, flags] of [
+      ['constraint-mismatch', {}, { ...constraints, effort: 'impossible' }],
+      ['model-not-in-inventory', { models: [{ model, rated: true, hidden: true }] }],
+      ['harness-exhausted', { state: 'exhausted', reason: 'subscription_exhausted' }],
+      ['harness-unavailable', { state: 'unavailable', reason: 'not_authenticated' }],
+    ]) {
+      const decision = decide(entry, flags);
+      assert.equal(decision.candidates.find((c) => c.tupleId === id).excluded.code, code);
+      assert.equal(decision.chosen, null, code);
+    }
+  });
+}
+
+function catalogDecision(role, harness, entry, constraints, overlays = []) {
   const takenAt = '2026-11-20T00:00:00.000Z';
-  const opencode = cacheRouting.snapshotEntry({ state: 'available', checkedAt: takenAt, source: 'cache' });
-  const decision = resolverRouting.resolve({
-    policy,
-    role: 'reviewer',
+  const account = cacheRouting.snapshotEntry({ state: 'available', checkedAt: takenAt, source: 'cache', ...entry });
+  return resolverRouting.resolve({
+    policy: mergeOverlays(overlays),
+    role,
     strategy: 'quality',
-    snapshot: { schemaVersion: 2, takenAt, harnesses: { opencode } },
+    constraints,
+    snapshot: { schemaVersion: 2, takenAt, harnesses: { [harness]: account } },
     now: Date.parse(takenAt),
   });
-  assert.equal(decision.candidates.find((candidate) => candidate.tupleId === id).excluded.code, 'role-not-allowed');
-});
+}
+
+for (const role of ['reviewer', 'approver']) {
+  test('OpenCode: worker-only ratings cannot authorize automatic ' + role + ' selection', () => {
+    const id = 'opencode-minimax-m3';
+    const overlays = [
+      overlayLayer('workspace', { schemaVersion: 2, qualityFloor: { [role]: 1 }, ratings: { [id]: { quality: 10 } } }),
+    ];
+    const policy = mergeOverlays(overlays);
+    assert.equal(policy.tuples.find((t) => t.id === id).ratings.quality, 10);
+    assert.equal(policy.policy.qualityFloor[role], 1);
+    const harness = 'opencode';
+    for (const constraints of [{}, { harness }]) {
+      const decision = catalogDecision(role, harness, {}, constraints, overlays);
+      assert.equal(decision.candidates.find((c) => c.tupleId === id).excluded.code, 'role-not-allowed');
+      if (constraints.harness) assert.equal(decision.chosen, null);
+    }
+    const named = { harness, model: 'opencode-go/minimax-m3' };
+    const request = catalogDecision(role, harness, {}, named);
+    assert.equal(request.chosen.tupleId, id);
+    assert.ok(request.warnings.some((w) => w.code === 'role-not-rated-named'));
+    const spent = catalogDecision(role, harness, { state: 'exhausted', reason: 'subscription_exhausted' }, named);
+    assert.equal(spent.chosen, null);
+    assert.equal(spent.candidates.find((c) => c.tupleId === id).excluded.code, 'harness-exhausted');
+  });
+}

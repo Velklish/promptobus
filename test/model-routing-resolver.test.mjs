@@ -1,28 +1,3 @@
-// The resolver and the renderer — PB-18. Run: npm test
-//
-// Two subjects and one contract. `resolve` turns the merged catalog, the
-// availability snapshot and a strategy into a decision; `render` turns that
-// decision into the text the terminal shows. Both are pinned by the golden pair
-// in `fixtures/model-routing/`, and everything else here exists because a golden
-// on one snapshot cannot show a rule that the snapshot does not exercise.
-//
-// The checks are of four kinds:
-//
-// 1. **The goldens are reproduced.** `decision.json` from `catalog.json` plus
-//    `snapshot.json`, normalised exactly as the fixtures README says, and
-//    `models.txt` byte-for-byte from that decision.
-// 2. **Every rule of ADR-005 on its own inputs.** The nine filter steps, the four
-//    weighted components, the three adjustments, the reviewer rules and each of
-//    the four tie-break levels — the last three on synthetic catalogs, because a
-//    tie has to be built to be tested.
-// 3. **The numbers come from the policy, not from the file.** Each weight,
-//    penalty, bonus and the reviewer floor is moved by an overlay and the pick
-//    moves with it. A literal in the resolver goes red here.
-// 4. **Determinism.** The same inputs in another order give the same document,
-//    which is the property the whole tie-break exists for.
-// Home diversion before any import that is not a Node built-in: a module that
-// resolved a home path at load would see the real one. [home.mjs](home.mjs) says
-// what it applies; the sentinel in tmpdir-sweep.test.mjs keeps the order.
 import './home.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -173,16 +148,6 @@ test('equal weekly used percentages prefer the harness with four times the decla
 
 // --- the goldens --------------------------------------------------------------
 
-/**
- * The decision the golden files pin: what the resolver answers, plus the
- * availability block the COMMAND attaches (ADR-005).
- *
- * The resolver reads no disk and holds no snapshot beyond the one it was handed,
- * so the block is assembled a layer up — and it is assembled here by the same
- * exported function the command uses, not by a copy, because these two runs
- * reproduce one pair of files and a second description of the projection is
- * exactly how they would stop agreeing.
- */
 const golden = (over = {}) => ({
   ...decide({ snapshot: { ...SNAPSHOT, takenAt: new Date(NOW).toISOString() }, ...over }),
   harnesses: availabilityOf(fixture('snapshot.json'), policyOf()),
@@ -723,107 +688,42 @@ test('nothing reaching the floor is a warning and the best remaining one, not a 
   validDecision(decision, 'a decision carrying the reviewer floor fallback');
 });
 
-test('the worker has a floor too, and its own warning code', () => {
-  // ADR-005 gives the worker a floor of 5. Same shape as the reviewer's: a choice
-  // rule, and a soft fallback with a warning of its own.
-  const catalog = catalogOf([
-    {
-      id: 'alpha-cheap',
-      harness: 'alpha',
-      model: 'cheap',
-      ratings: { quality: 4, speed: 10, quotaCost: 1 },
-      priority: 10,
-    },
-    {
-      id: 'alpha-sound',
-      harness: 'alpha',
-      model: 'sound',
-      ratings: { quality: 5, speed: 3, quotaCost: 8 },
-      priority: 20,
-    },
-  ]);
-  const moved = decide({ catalog, snapshot: TIE_SNAPSHOT });
-  assert.equal(scoredIds(moved)[0], 'alpha-cheap', 'it is still the top scorer');
-  assert.equal(moved.chosen.tupleId, 'alpha-sound', 'the worker floor of 5 moved the pick');
-  assert.equal(byId(moved, 'alpha-cheap').excluded, null, 'a choice rule, not a filter');
-  assert.equal(
-    moved.warnings.some((w) => w.code === 'worker-floor-not-met'),
-    false,
-  );
-
-  const floorless = catalogOf([
-    {
-      id: 'alpha-cheap',
-      harness: 'alpha',
-      model: 'cheap',
-      ratings: { quality: 4, speed: 10, quotaCost: 1 },
-      priority: 10,
-    },
-    {
-      id: 'alpha-cheaper',
-      harness: 'alpha',
-      model: 'cheaper',
-      ratings: { quality: 1, speed: 3, quotaCost: 8 },
-      priority: 20,
-    },
-  ]);
-  const fallback = decide({ catalog: floorless, snapshot: TIE_SNAPSHOT });
-  assert.equal(fallback.chosen.tupleId, 'alpha-cheap');
-  const warning = fallback.warnings.find((w) => w.code === 'worker-floor-not-met');
-  assert.ok(warning, fallback.warnings.map((w) => w.code).join(' | '));
-  assert.match(warning.message, /quality floor of 5 of 10/);
-  validDecision(fallback, 'a decision carrying the worker floor fallback');
-});
-
-test('the approver uses the quality floor of 7 and its own fallback warning', () => {
-  const catalog = catalogOf([
-    {
-      id: 'alpha-fast',
-      harness: 'alpha',
-      model: 'fast',
-      ratings: { quality: 6, speed: 10, quotaCost: 1 },
-      priority: 10,
-    },
-    {
-      id: 'alpha-sound',
-      harness: 'alpha',
-      model: 'sound',
-      ratings: { quality: 7, speed: 3, quotaCost: 8 },
-      priority: 20,
-    },
-  ]);
-  const moved = decide({ role: 'approver', catalog, snapshot: TIE_SNAPSHOT });
-  assert.equal(scoredIds(moved)[0], 'alpha-fast');
-  assert.equal(moved.chosen.tupleId, 'alpha-sound');
-  assert.equal(byId(moved, 'alpha-fast').excluded, null);
-  assert.equal(
-    moved.warnings.some((warning) => warning.code === 'approver-floor-not-met'),
-    false,
-  );
-
-  const floorless = catalogOf([
-    {
-      id: 'alpha-fast',
-      harness: 'alpha',
-      model: 'fast',
-      ratings: { quality: 6, speed: 10, quotaCost: 1 },
-      priority: 10,
-    },
-    {
-      id: 'alpha-cheap',
-      harness: 'alpha',
-      model: 'cheap',
-      ratings: { quality: 1, speed: 3, quotaCost: 8 },
-      priority: 20,
-    },
-  ]);
-  const fallback = decide({ role: 'approver', catalog: floorless, snapshot: TIE_SNAPSHOT });
-  assert.equal(fallback.chosen.tupleId, 'alpha-fast');
-  const warning = fallback.warnings.find((entry) => entry.code === 'approver-floor-not-met');
-  assert.ok(warning, fallback.warnings.map((entry) => entry.code).join(' | '));
-  assert.match(warning.message, /quality floor of 7 of 10/);
-  validDecision(fallback, 'a decision carrying the approver floor fallback');
-});
+for (const [role, floor, fast, weak] of [
+  ['worker', 5, 'cheap', 'cheaper'],
+  ['approver', 7, 'fast', 'cheap'],
+]) {
+  test(role + ' floor moves the pick without filtering; fallback names the unmet floor', () => {
+    const top = 'alpha-' + fast;
+    const warningCode = role + '-floor-not-met';
+    function choose(model, quality) {
+      const catalog = catalogOf([
+        {
+          id: top,
+          harness: 'alpha',
+          model: fast,
+          ratings: { quality: floor - 1, speed: 10, quotaCost: 1 },
+          priority: 10,
+        },
+        { id: 'alpha-' + model, harness: 'alpha', model, ratings: { quality, speed: 3, quotaCost: 8 }, priority: 20 },
+      ]);
+      return decide({ role, catalog, snapshot: TIE_SNAPSHOT });
+    }
+    const moved = choose('sound', floor);
+    assert.equal(scoredIds(moved)[0], top);
+    assert.equal(moved.chosen.tupleId, 'alpha-sound');
+    assert.equal(byId(moved, top).excluded, null);
+    assert.equal(
+      moved.warnings.some((w) => w.code === warningCode),
+      false,
+    );
+    const fallback = choose(weak, 1);
+    assert.equal(fallback.chosen.tupleId, top);
+    const warning = fallback.warnings.find((w) => w.code === warningCode);
+    assert.ok(warning, fallback.warnings.map((w) => w.code).join(' | '));
+    assert.match(warning.message, new RegExp('quality floor of ' + floor + ' of 10'));
+    validDecision(fallback, role + ' fallback');
+  });
+}
 
 test('reviewerQualityFloor is still read, as an alias for qualityFloor.reviewer', () => {
   // An overlay written for v1 keeps its meaning (ADR-005).
@@ -1008,112 +908,43 @@ const TIE_SNAPSHOT = {
   },
 };
 
-test('tie-break 1: the higher effective score wins, adjustments included', () => {
-  // Same ratings on both harnesses: the only difference is the unknown penalty
-  // and the neutral remaining, and that is enough to order them.
-  const catalog = catalogOf([
-    {
-      id: 'beta-one',
-      harness: 'beta',
-      model: 'beta-one',
-      ratings: { quality: 3, speed: 3, quotaCost: 3 },
-      priority: 10,
-    },
-    {
-      id: 'alpha-one',
-      harness: 'alpha',
-      model: 'alpha-one',
-      ratings: { quality: 3, speed: 3, quotaCost: 3 },
-      priority: 20,
-    },
-  ]);
-  const decision = decide({ catalog, snapshot: TIE_SNAPSHOT });
-  assert.deepEqual(scoredIds(decision), ['alpha-one', 'beta-one']);
-  assert.equal(decision.chosen.tupleId, 'alpha-one');
-});
-
-test('tie-break 2: at an equal score, confirmed availability wins', () => {
-  // Built to tie exactly at 26.11: alpha keeps its full allowance, beta pays the
-  // unknown penalty and makes it up on speed and quotaCost.
-  const catalog = catalogOf([
-    {
-      id: 'beta-two',
-      harness: 'beta',
-      model: 'beta-two',
-      ratings: { quality: 1, speed: 3, quotaCost: 4 },
-      priority: 10,
-    },
-    {
-      id: 'alpha-two',
-      harness: 'alpha',
-      model: 'alpha-two',
-      ratings: { quality: 1, speed: 1, quotaCost: 5 },
-      priority: 20,
-    },
-  ]);
-  const decision = decide({
-    catalog,
-    snapshot: TIE_SNAPSHOT,
-    workspace: overlay({ penalties: { unknownAvailability: 0.28 } }),
+const equalRatings = { quality: 3, speed: 3, quotaCost: 3 };
+function contender(id, priority, { harness = 'alpha', model = id, ratings = equalRatings } = {}) {
+  return { id, harness, model, priority, ratings };
+}
+for (const [rule, left, right, winner] of [
+  ['adjustments', contender('beta-one', 10, { harness: 'beta' }), contender('alpha-one', 20), 'alpha-one'],
+  [
+    'confirmed availability',
+    contender('beta-two', 10, { harness: 'beta', ratings: { quality: 1, speed: 3, quotaCost: 4 } }),
+    contender('alpha-two', 20, { ratings: { quality: 1, speed: 1, quotaCost: 5 } }),
+    'alpha-two',
+  ],
+  ['canonical priority', contender('alpha-late', 90), contender('zeta-early', 10), 'zeta-early'],
+  [
+    'tuple id',
+    contender('alpha-second', 10, { model: 'm-two' }),
+    contender('alpha-first', 10, { model: 'm-one' }),
+    'alpha-first',
+  ],
+]) {
+  test('tie-break by ' + rule + ' is independent of input order', () => {
+    for (const pair of [
+      [left, right],
+      [right, left],
+    ]) {
+      const decision = decide({
+        catalog: catalogOf(pair),
+        snapshot: TIE_SNAPSHOT,
+        workspace: rule === 'confirmed availability' ? overlay({ penalties: { unknownAvailability: 0.28 } }) : null,
+      });
+      if (rule !== 'adjustments')
+        assert.equal(byId(decision, left.id).score.total, byId(decision, right.id).score.total);
+      assert.equal(decision.chosen.tupleId, winner);
+      assert.deepEqual(scoredIds(decision), [winner, left.id]);
+    }
   });
-  assert.equal(
-    byId(decision, 'alpha-two').score.total,
-    byId(decision, 'beta-two').score.total,
-    'the check is only meaningful while the two totals are equal',
-  );
-  // beta-two has the lower canonical priority and the earlier id, so it would win
-  // every later level. Confirmed availability is what puts alpha-two first.
-  assert.equal(decision.chosen.tupleId, 'alpha-two');
-});
-
-test('tie-break 3: at an equal score and state, the lower canonical priority wins', () => {
-  const catalog = catalogOf([
-    {
-      id: 'alpha-late',
-      harness: 'alpha',
-      model: 'alpha-late',
-      ratings: { quality: 3, speed: 3, quotaCost: 3 },
-      priority: 90,
-    },
-    {
-      id: 'zeta-early',
-      harness: 'alpha',
-      model: 'zeta-early',
-      ratings: { quality: 3, speed: 3, quotaCost: 3 },
-      priority: 10,
-    },
-  ]);
-  const decision = decide({ catalog, snapshot: TIE_SNAPSHOT });
-  // The id order would put alpha-late first; priority is read before the id.
-  assert.equal(decision.chosen.tupleId, 'zeta-early');
-  assert.deepEqual(scoredIds(decision), ['zeta-early', 'alpha-late']);
-});
-
-test('tie-break 4: the tuple id is the last word, so the pick is total', () => {
-  const catalog = catalogOf([
-    {
-      id: 'alpha-second',
-      harness: 'alpha',
-      model: 'm-two',
-      ratings: { quality: 3, speed: 3, quotaCost: 3 },
-      priority: 10,
-    },
-    {
-      id: 'alpha-first',
-      harness: 'alpha',
-      model: 'm-one',
-      ratings: { quality: 3, speed: 3, quotaCost: 3 },
-      priority: 10,
-    },
-  ]);
-  const decision = decide({ catalog, snapshot: TIE_SNAPSHOT });
-  assert.equal(decision.chosen.tupleId, 'alpha-first');
-  const reversed = decide({
-    catalog: { ...catalog, tuples: [...catalog.tuples].reverse() },
-    snapshot: TIE_SNAPSHOT,
-  });
-  assert.deepEqual(scoredIds(reversed), scoredIds(decision), 'a total tie-break cannot depend on input order');
-});
+}
 
 // --- allow and deny ---------------------------------------------------------------
 
@@ -1542,12 +1373,6 @@ const liveOn = (harness, model, n) => Array.from({ length: n }, () => ({ harness
 const capping = (caps) => overlay({ caps: { liveParticipants: caps } });
 
 test('the live-participant penalty alone does not reach the harness choice under balance', () => {
-  // The consumer's pinned verdict, and the reason PB-162 exists. Two workers are
-  // already on Codex and each costs it five points of score — and `balance`
-  // picks Codex for the third anyway, because the harness is chosen by
-  // `pace.effective` inside the band and the penalty only orders candidates
-  // inside a harness. Measured 2026-09-06: three workers in a row went to one
-  // Codex account and spent its five-hour window in forty minutes.
   const decision = paced({ strategy: 'balance', liveParticipants: liveOn('codex', 'codex-sol', 2) });
   assert.deepEqual(
     byId(decision, 'codex-sol').score.adjustments,
@@ -1638,19 +1463,7 @@ test('spawn and review name the cap, and only when it bounded the choice', () =>
 });
 
 test('the cap names the harness it HELD OUT, not the pick the comparison would have made', () => {
-  // The band is measured from the LEADER's number, so removing a capped
-  // representative lowers the leader and widens the tied set: a row that was
-  // outside the band before is pulled into it, and the pick moves to a harness
-  // no cap ever touched. Reading the name off that pick printed "claude is at
-  // its live-participant cap of null" on a run where codex was the capped one.
-  //
-  // The reproducer, on the balance fixture with Cursor's auto tuple rated up so
-  // it outscores Claude's: codex leads on pace at +12.61 and is capped; claude
-  // is at −0.30 and cursor-composer at −14.08. At a band of 20 the uncapped
-  // comparison ties {codex, claude} and the better-scoring claude-fable wins;
-  // with codex held out the leader drops to −0.30, cursor-composer comes inside
-  // the band, and its higher score takes the pick. The pick is right either way
-  // — only the line naming the cap was wrong.
+  // The comparator must stay transitive across candidates near the band boundary.
   const catalog = clone(BALANCE_CATALOG);
   catalog.tuples.find((tuple) => tuple.id === 'cursor-composer').ratings = {
     quality: 10,
@@ -1952,10 +1765,6 @@ test('an api pool deny holds out Cursor when no membership can be read', () => {
 });
 
 test('a lift records the applicable windows of the tuple it chose', () => {
-  // The starting value a later reader needs to say what this run SPENT: the
-  // delta of these windows between the lift and the finish (PB-36). The set is
-  // the resolver's own `applicableWindows`, so a run is measured against the
-  // windows its pick was scored on and not against a second reading of the word.
   const decision = paced({ strategy: 'balance' });
   const meta = routingMetadata(decision, BALANCE_SNAPSHOT);
   assert.equal(meta.tupleId, 'codex-sol');
@@ -2448,12 +2257,6 @@ test('the flag selector runs after the inventory step, so it never speaks for a 
 });
 
 test('silence is not absence: a flag deny excludes nothing on a harness that listed no models', () => {
-  // ADR-005 states the limit rather than implying it. A person who must never
-  // run outside zero-data-retention does not get that guarantee from a harness
-  // with no inventory, and the decision says so with a warning instead of
-  // appearing to.
-  // The golden snapshot marks one UNRATED row, so the mark is stripped first:
-  // the subject here is a rule whose flag nothing in the run carries.
   const snapshot = clone(SNAPSHOT);
   for (const model of snapshot.harnesses.example.models) delete model.flags;
   const decision = decide({ snapshot, workspace: overlay({ deny: { flags: ['no-zdr'] } }) });
@@ -2565,9 +2368,6 @@ test('an unknown strategy or role is refused before anything is scored', () => {
 });
 
 test('the text form caps the unrated rows per harness and counts the rest; the document keeps every row', () => {
-  // PB-20.1: an account that lists two hundred models the catalog does not rate
-  // would push the decision and the warnings to the two ends of a page. The cap
-  // is the text form's alone — `--json` is the contract and keeps every row.
   const many = Array.from({ length: RUNTIME_ROWS_PER_HARNESS + 4 }, (_, i) => `example / unrated-${i}`);
   const snapshot = structuredClone(SNAPSHOT);
   snapshot.harnesses.example.models = [
