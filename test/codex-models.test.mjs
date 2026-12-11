@@ -1,9 +1,10 @@
-// The catalog preflight and the paid lift must see ONE account: the catalog is read from
-// the owner home the driver authenticates from, not the ambient CODEX_HOME. Run: npm test
+import './home.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
-import { check } from './check.mjs';
+
 import { makeSandbox } from './sandbox.mjs';
 import { codexCatalogEntries, pickCodexModel } from '../scripts/codex-models.mjs';
 import { ownerCodexHome } from '../lib/driver-codex.js';
@@ -11,25 +12,15 @@ import { ownerCodexHome } from '../lib/driver-codex.js';
 const SB = makeSandbox('promptobus-promptobus-codex-models-');
 const owner = path.join(SB, 'owner-a');
 const ambient = path.join(SB, 'ambient-b');
-for (const home of [owner, ambient]) mkdirSync(home, { recursive: true });
-writeFileSync(
-  path.join(owner, 'models.json'),
-  `${JSON.stringify({
-    models: [
-      { slug: 'owner-only-model', visibility: 'list' },
-      { slug: 'shared-model', visibility: 'list' },
-    ],
-  })}\n`,
-);
-writeFileSync(
-  path.join(ambient, 'models.json'),
-  `${JSON.stringify({
-    models: [
-      { slug: 'ambient-only-model', visibility: 'list' },
-      { slug: 'shared-model', visibility: 'list' },
-    ],
-  })}\n`,
-);
+
+for (const [dir, slug] of [
+  [owner, 'owner-only-model'],
+  [ambient, 'ambient-only-model'],
+]) {
+  mkdirSync(dir);
+  const models = [slug, 'shared-model'].map((slug) => ({ slug, visibility: 'list' }));
+  writeFileSync(path.join(dir, 'models.json'), JSON.stringify({ models }));
+}
 const binDir = path.join(SB, 'bin');
 mkdirSync(binDir, { recursive: true });
 const bin = path.join(binDir, 'codex');
@@ -54,45 +45,35 @@ const envOf = (home, ownerHome) => {
   if (ownerHome) env.PROMPTOBUS_CODEX_OWNER_HOME = ownerHome;
   return env;
 };
-const slugsOf = (catalog) => catalog?.map((m) => m.slug).join(',') ?? '(null)';
 
-const envOwner = envOf(ambient, owner);
-const ownerCatalog = codexCatalogEntries(bin, { env: envOwner });
-check(
-  'models: the catalog is read from the owner home, not the ambient one',
-  slugsOf(ownerCatalog) === 'owner-only-model,shared-model',
-  slugsOf(ownerCatalog),
-);
-check(
-  'models: an ambient-only model is refused before anything is raised — the lift could not run it',
-  pickCodexModel(ownerCatalog, 'ambient-only-model', 'shared-model').reason?.includes('ambient-only-model') === true &&
-    /owner-only-model, shared-model/.test(
-      pickCodexModel(ownerCatalog, 'ambient-only-model', 'shared-model').reason ?? '',
-    ),
-  JSON.stringify(pickCodexModel(ownerCatalog, 'ambient-only-model', 'shared-model')),
-);
-check(
-  'models: a named owner-home model and a known default are both accepted',
-  pickCodexModel(ownerCatalog, 'owner-only-model', 'shared-model').model === 'owner-only-model' &&
-    pickCodexModel(ownerCatalog, null, 'shared-model').model === 'shared-model',
-  JSON.stringify([
-    pickCodexModel(ownerCatalog, 'owner-only-model', 'shared-model'),
-    pickCodexModel(ownerCatalog, null, 'shared-model'),
-  ]),
-);
-
-const envAmbient = envOf(ambient);
-const ambientCatalog = codexCatalogEntries(bin, { env: envAmbient });
-check(
-  'models: without the override the ambient CODEX_HOME is the owner home, and its catalog is asked',
-  ownerCodexHome(envAmbient) === ambient && slugsOf(ambientCatalog) === 'ambient-only-model,shared-model',
-  `${ownerCodexHome(envAmbient)} · ${slugsOf(ambientCatalog)}`,
-);
-
-const envUnreadable = envOf(path.join(SB, 'no-such-home'), path.join(SB, 'no-such-owner'));
-check(
-  'models: an owner home with no catalog refuses the raise rather than verify nothing',
-  codexCatalogEntries(bin, { env: envUnreadable }) === null &&
-    pickCodexModel(null, 'any-model', 'any-model').reason?.includes('no model catalog') === true,
-  JSON.stringify(pickCodexModel(null, 'any-model', 'any-model')),
-);
+test('catalog and lift use the same owner despite a different ambient account', () => {
+  const env = envOf(ambient, owner);
+  assert.equal(ownerCodexHome(env), owner);
+  const catalog = codexCatalogEntries(bin, { env });
+  assert.deepEqual(
+    catalog?.map((m) => m.slug),
+    ['owner-only-model', 'shared-model'],
+  );
+  const pick = (model) => pickCodexModel(catalog, model, 'shared-model');
+  const { reason } = pick('ambient-only-model');
+  assert.match(reason, /ambient-only-model/);
+  assert.match(reason, /owner-only-model, shared-model/);
+  assert.equal(pick('owner-only-model').model, 'owner-only-model');
+  assert.equal(pick(null).model, 'shared-model');
+});
+test('without an override the ambient account owns the catalog', () => {
+  const env = envOf(ambient);
+  assert.equal(ownerCodexHome(env), ambient);
+  assert.deepEqual(
+    codexCatalogEntries(bin, { env })?.map((m) => m.slug),
+    ['ambient-only-model', 'shared-model'],
+  );
+});
+test('a missing catalog refuses even a named default and cannot borrow ambient models', () => {
+  for (const home of [ambient, path.join(SB, 'no-such-home')]) {
+    const env = envOf(home, path.join(SB, 'no-such-owner'));
+    const catalog = codexCatalogEntries(bin, { env });
+    assert.equal(catalog, null);
+    assert.match(pickCodexModel(catalog, 'any-model', 'any-model').reason, /no model catalog/);
+  }
+});
