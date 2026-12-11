@@ -168,10 +168,12 @@ test('the registry is assembled only from drivers that meet the contract', () =>
 
 test('an unknown harness refuses and names the known ones', () => {
   const registry = bus.createRegistry({ drivers: { fake: fakeDriver('fake') } });
-  const r = thrown(() => bus.driverFor(registry, 'cursor'));
-  assert.equal(r.name, 'GateError');
-  assert.match(r.msg, /«cursor» is unknown/);
-  assert.match(r.msg, /known: fake/);
+  for (const id of ['cursor', 'constructor', 'toString', '__proto__']) {
+    assert.deepEqual(
+      thrown(() => bus.driverFor(registry, id)),
+      { threw: true, name: 'GateError', msg: `harness «${id}» is unknown — known: fake` },
+    );
+  }
 });
 
 test('a former-CLI record harness is taken from fallback, and a non-empty unknown one is not', () => {

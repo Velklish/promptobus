@@ -56,7 +56,7 @@ const g = (cwd, ...args) => {
 const WS = path.join(SB, 'ws');
 mkdirSync(WS, { recursive: true });
 writeFileSync(path.join(WS, 'AGENTS.md'), 'workspace\n');
-writeHostConfig(WS);
+writeHostConfig(WS, { tools: ['claude'] });
 
 // --- clone with no origin refs, both local branches on different commits ------------
 //

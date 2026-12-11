@@ -145,6 +145,7 @@ host.selectParticipantContext = ({ repoDir, role, task }) => {
   };
 };
 const options = { contextPurpose: 'technical', contextDeclaration: declaration };
+const claudePreview = { ...options, harness: 'claude', dryRun: true };
 const prepare = (extra = {}) =>
   prepareNativeContext(host, { root: repo, role: 'worker', taskId: 'native-t20261020-000001', options, ...extra });
 const selection = prepare();
@@ -749,6 +750,8 @@ test('native CLI propagates purpose and full declaration through the production 
     exit = await runPromptobus(
       [
         'spawn',
+        '--harness',
+        'claude',
         '--repo',
         repo,
         '--brief',
@@ -1021,16 +1024,11 @@ test('managed selected contexts canonicalize explicit external store and clone r
     assert.equal(existsSync(aliasedPlan.settingsPath), false);
     assert.equal(existsSync(aliasedPlan.worktreePath), false);
   }
-  const reviewer = planReview(aliasedHost, { target: repo, task: task.id, dryRun: true, ...options });
-  const reporter = await planReport(aliasedHost, { task: task.id, dryRun: true, ...options });
-  const teamlead = await planTeamlead(aliasedHost, {
-    task: task.id,
-    brief,
-    slug: 'trusted-child',
-    dryRun: true,
-    ...options,
-  });
+  const reviewer = planReview(aliasedHost, { ...claudePreview, target: repo, task: task.id });
+  const reporter = await planReport(aliasedHost, { ...claudePreview, task: task.id });
+  const teamlead = await planTeamlead(aliasedHost, { ...claudePreview, task: task.id, brief, slug: 'trusted-child' });
   const lead = await planLead(aliasedHost, {
+    harness: 'codex',
     brief,
     task: 'trusted-lead-t20261020-000001',
     permissionMode: 'full-access',
@@ -1055,14 +1053,7 @@ test('trusted store normalization keeps missing homes and descendants absent dur
   const home = path.join(storeBase, 'missing', 'store');
   const aliasedHost = Object.create(host);
   aliasedHost.promptobusHome = () => path.join(storeAlias, 'missing', 'store');
-  const plan = await planSpawn(aliasedHost, {
-    repo,
-    brief,
-    newTask: true,
-    worker: 'missing-store',
-    dryRun: true,
-    ...options,
-  });
+  const plan = await planSpawn(aliasedHost, { ...claudePreview, repo, brief, newTask: true, worker: 'missing-store' });
   assert.equal(plan.home, home);
   assert.equal(existsSync(path.dirname(home)), false);
   assert.equal(existsSync(plan.settingsPath), false);
@@ -1144,14 +1135,7 @@ test('a selected container that gains foreign content after trusted-root plannin
   symlinkSync(storeBase, storeAlias, 'dir');
   const scoped = Object.create(host);
   scoped.promptobusHome = () => path.join(storeAlias, 'store');
-  const plan = await planSpawn(scoped, {
-    repo,
-    brief,
-    newTask: true,
-    worker: 'late-context',
-    dryRun: true,
-    ...options,
-  });
+  const plan = await planSpawn(scoped, { ...claudePreview, repo, brief, newTask: true, worker: 'late-context' });
   const container = plan.launch.files.find((file) => file.clearDirectory).path;
   const foreign = put(path.join(container, 'foreign.txt'), 'Foreign content arrived after planning.\n');
   assert.throws(() => writeLaunchFiles(plan.launch.files), /pre-existing unowned/);
@@ -1167,14 +1151,7 @@ test('changing the trusted alias after planning cannot redirect provider or sele
   symlinkSync(storeBase, storeAlias, 'dir');
   const scoped = Object.create(host);
   scoped.promptobusHome = () => path.join(storeAlias, 'store');
-  const plan = await planSpawn(scoped, {
-    repo,
-    brief,
-    newTask: true,
-    worker: 'retained-context',
-    dryRun: true,
-    ...options,
-  });
+  const plan = await planSpawn(scoped, { ...claudePreview, repo, brief, newTask: true, worker: 'retained-context' });
   const foreign = path.join(sandbox, 'retained-foreign'),
     marker = put(path.join(foreign, 'marker.txt'), 'Foreign root stays untouched.\n');
   unlinkSync(storeAlias);
@@ -1672,11 +1649,11 @@ test('collisions, unsupported topology and escaping child symlinks refuse before
 });
 
 test('worker/reviewer/root plans pass real task identity and required review skill while excluding profile', async () => {
-  const worker = await planSpawn(host, { repo, brief, worker: 'selected', dryRun: true, ...options });
+  const worker = await planSpawn(host, { ...claudePreview, repo, brief, worker: 'selected' });
   assert.equal(worker.selectedContext.task.id, worker.taskId);
   assert.ok(worker.rules.includes(path.join(worker.worktreePath, 'AGENTS.md')));
   assert.equal(worker.prompt.includes(profile), false);
-  const reviewer = planReview(host, { target: repo, title: 'Selected review', dryRun: true, ...options });
+  const reviewer = planReview(host, { ...claudePreview, target: repo, title: 'Selected review' });
   assert.equal(reviewer.selectedContext.task.id, reviewer.taskId);
   assert.ok(reviewer.selectedContext.skills.some((skill) => skill.name === 'review'));
   assert.equal(reviewer.skill.shared, null);
@@ -1685,6 +1662,7 @@ test('worker/reviewer/root plans pass real task identity and required review ski
     false,
   );
   const lead = await planLead(host, {
+    harness: 'codex',
     brief,
     task: 'native-lead-t20261020-000001',
     permissionMode: 'full-access',
@@ -1695,9 +1673,9 @@ test('worker/reviewer/root plans pass real task identity and required review ski
   assert.equal(lead.launch.privateHomeSkills, null);
   const owner = createTask(host.promptobusHome(), { id: 'native-root-t20261020-000001', title: 'Native role context' });
   upsertParticipant(host.promptobusHome(), owner.id, participantRecord('orchestrator', { owner: sessionIdentity() }));
-  const reporter = await planReport(host, { task: owner.id, dryRun: true, ...options });
+  const reporter = await planReport(host, { ...claudePreview, task: owner.id });
   assert.equal(reporter.selectedContext.task.id, owner.id);
-  const teamlead = await planTeamlead(host, { task: owner.id, brief, slug: 'context-child', dryRun: true, ...options });
+  const teamlead = await planTeamlead(host, { ...claudePreview, task: owner.id, brief, slug: 'context-child' });
   assert.equal(teamlead.selectedContext.task.id, teamlead.childTask);
   assert.notEqual(teamlead.childTask, owner.id);
   assert.ok(calls.some((call) => call.task.id === teamlead.childTask));
@@ -1729,7 +1707,7 @@ test('worker/reviewer/root plans pass real task identity and required review ski
     type: 'result',
     body: 'Owner result',
   });
-  const approver = planApprover(approverHost, { target: repo, task: acceptance.id, dryRun: true, ...options });
+  const approver = planApprover(approverHost, { ...claudePreview, target: repo, task: acceptance.id });
   assert.equal(approver.selectedContext.task.id, acceptance.id);
   assert.equal(
     approver.selectedContext.skills.some((skill) => skill.name === 'review'),
@@ -1743,7 +1721,7 @@ test('live native re-review keeps declaration and refuses changed context before
     id: 'native-rereview-t20261020-000001',
     title: 'Same context review',
   });
-  const first = planReview(host, { target: repo, task: task.id, dryRun: true, ...options });
+  const first = planReview(host, { ...claudePreview, target: repo, task: task.id });
   upsertParticipant(
     host.promptobusHome(),
     task.id,

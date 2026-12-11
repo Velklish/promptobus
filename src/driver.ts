@@ -790,7 +790,7 @@ export function driverFor<D>(
         `known harnesses: ${known.join(', ') || 'none'}`,
     );
   }
-  const driver = registry.drivers[harness];
+  const driver = Object.hasOwn(registry.drivers, harness) ? registry.drivers[harness] : undefined;
   if (!driver) {
     throw new GateError(`harness «${harness}» is unknown — known: ${known.join(', ') || 'none'}`);
   }

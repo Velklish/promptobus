@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { requireManagedHttp, STRICT_LAUNCH_POLICY_VERSION } from '../dist/index.js';
+import { managedHttpRefusal, ORCHESTRATOR, requireManagedHttp, STRICT_LAUNCH_POLICY_VERSION } from '../dist/index.js';
 import { GateError } from '../dist/index.js';
 import type {
   HostHarnessSelection,
@@ -109,29 +109,58 @@ export async function resolveStrictSelection(
   return selection;
 }
 
+interface LaunchRole {
+  role: string;
+  catalogRole: string;
+  allowedHarnesses?: readonly string[];
+}
+
+interface LaunchHarnesses {
+  strict: StrictHarnessResolution | null;
+  harnesses: readonly string[];
+  eligible: readonly string[];
+  sourcePath: string;
+  missing?: boolean;
+}
+
+function candidates(ids: readonly string[], { catalogRole, allowedHarnesses }: LaunchRole) {
+  const harnesses = [...new Set(ids)];
+  const eligible = harnesses.filter((id) => {
+    if (!Object.hasOwn(REGISTRY.drivers, id) || (allowedHarnesses && !allowedHarnesses.includes(id))) return false;
+    const driver = driverByHarness(id);
+    if (managedHttpRefusal(driver)) return false;
+    return catalogRole === ORCHESTRATOR && allowedHarnesses ? true : roleHarnessRefusal(driver, catalogRole) === null;
+  });
+  return { harnesses, eligible };
+}
+
 export async function resolveStrictHarnesses(
   host: PromptobusHost,
-  {
-    cwd,
-    role,
-    catalogRole,
-    allowedHarnesses,
-  }: { cwd: string; role: string; catalogRole: string; allowedHarnesses?: readonly string[] },
+  input: LaunchRole & { cwd: string },
 ): Promise<StrictHarnessResolution | null> {
   const policy = strictPolicyOf(host);
   if (!policy) return null;
-  const selection = await resolveStrictSelection(policy, { kind: 'participant', cwd });
-  const harnesses = [...selection.harnesses];
-  const eligible = harnesses.filter((harness) => {
-    if (allowedHarnesses && !allowedHarnesses.includes(harness)) return false;
-    if (allowedHarnesses) return true;
-    return roleHarnessRefusal(driverByHarness(harness), catalogRole) === null;
-  });
-  if (!eligible.length && allowedHarnesses) {
-    // Keep role compatibility check explicit for custom-constrained roles such as lead.
-    void role;
-  }
-  return { policy, selection, harnesses, eligible };
+  const selection = await resolveStrictSelection(policy, { kind: 'participant', cwd: input.cwd });
+  return { policy, selection, ...candidates(selection.harnesses, input) };
+}
+
+function declaredHarnesses(host: PromptobusHost, input: LaunchRole): LaunchHarnesses {
+  return {
+    strict: null,
+    ...candidates(host.declaredTools(), input),
+    sourcePath: host.toolsManifestRel(),
+    missing: host.toolsDeclarationMissing,
+  };
+}
+
+export async function resolveLaunchHarnesses(
+  host: PromptobusHost,
+  input: LaunchRole & { cwd: string },
+): Promise<LaunchHarnesses> {
+  const strict = await resolveStrictHarnesses(host, input);
+  return strict
+    ? { strict, harnesses: strict.harnesses, eligible: strict.eligible, sourcePath: strict.selection.sourcePath }
+    : declaredHarnesses(host, input);
 }
 
 export async function authorizeStrictOwnerLaunch(
@@ -160,85 +189,106 @@ export async function authorizeStrictOwnerLaunch(
 }
 
 export function strictRoutingHost(host: PromptobusHost, harnesses: readonly string[]): PromptobusHost {
-  const proxy: PromptobusHost = Object.create(host);
-  proxy.declaredTools = () => [...harnesses];
-  return proxy;
+  return Object.create(host, { declaredTools: { value: () => [...harnesses] } });
 }
 
-export function validateStrictExplicitHarness(
-  resolved: StrictHarnessResolution,
-  explicitHarness: string,
-  { role, catalogRole, allowedHarnesses }: { role: string; catalogRole: string; allowedHarnesses?: readonly string[] },
-): void {
-  const driver = liftDriver(explicitHarness);
-  if (allowedHarnesses && !allowedHarnesses.includes(driver.id)) {
-    throw new GateError(`--harness ${driver.id}: not supported for ${role}`);
-  }
-  if (!resolved.harnesses.includes(driver.id)) {
+function noCandidates(resolved: LaunchHarnesses, role: string): never {
+  if (resolved.missing)
+    throw new GateError(`Cannot launch ${role}: add a "tools" array of enabled harnesses to ${resolved.sourcePath}`);
+  if (!resolved.harnesses.length)
     throw new GateError(
-      `--harness ${driver.id}: harness is not enabled in ${resolved.selection.sourcePath} ` +
-        `(${resolved.selection.source}: ${resolved.harnesses.join(', ') || 'none'})`,
+      `Cannot launch ${role}: no harnesses are enabled in ${resolved.sourcePath} (tools: []). Launch is disabled.`,
     );
-  }
-  if (!resolved.eligible.includes(driver.id)) {
-    const refusal = roleHarnessRefusal(driver, catalogRole);
-    throw new GateError(refusal ?? `--harness ${driver.id}: not eligible for ${role}`);
-  }
-}
-
-export async function chooseStrictHarness(
-  resolved: StrictHarnessResolution,
-  {
-    role,
-    explicitHarness,
-    routedHarness,
-    chooseHarness,
-    dryRun,
-  }: {
-    role: string;
-    explicitHarness?: string | null;
-    routedHarness?: string | null;
-    chooseHarness?: StrictHarnessChooser;
-    dryRun?: boolean;
-  },
-): Promise<string> {
-  if (routedHarness) {
-    if (!resolved.harnesses.includes(routedHarness) || !resolved.eligible.includes(routedHarness)) {
-      throw new GateError(
-        `Routing strategy selected "${routedHarness}", which is not eligible for ${role} (${resolved.eligible.join(', ') || 'none'})`,
-      );
-    }
-    if (explicitHarness && routedHarness !== explicitHarness) {
-      throw new GateError(
-        `Routing strategy selected "${routedHarness}", which conflicts with --harness ${explicitHarness}`,
-      );
-    }
-    return routedHarness;
-  }
-  if (explicitHarness) return explicitHarness;
-  if (resolved.eligible.length === 0) {
-    if (resolved.harnesses.length === 0) {
-      throw new GateError(
-        `Cannot launch ${role}: no harnesses are enabled in ${resolved.selection.sourcePath} ` +
-          `(${resolved.selection.source}, tools: [])`,
-      );
-    }
-    throw new GateError(
-      `Cannot launch ${role}: enabled harnesses (${resolved.harnesses.join(', ')}) do not support ${role}`,
-    );
-  }
-  if (resolved.eligible.length === 1) return resolved.eligible[0]!;
-  if (!dryRun && typeof chooseHarness === 'function') {
-    const picked = await chooseHarness(resolved.eligible, { role });
-    if (!picked || !resolved.eligible.includes(picked)) {
-      throw new GateError(`Harness selection required for ${role}: expected one of ${resolved.eligible.join(', ')}`);
-    }
-    return picked;
-  }
   throw new GateError(
-    `Multiple harnesses are eligible for ${role} (${resolved.eligible.join(', ')}); ` +
-      'pass --harness <id> or configure a routing --strategy',
+    `Cannot launch ${role}: enabled harnesses (${resolved.harnesses.join(', ')}) do not support ${role}`,
   );
+}
+
+export function validateLaunchHarness(
+  resolved: LaunchHarnesses,
+  explicitHarness: string,
+  { role, catalogRole, allowedHarnesses }: LaunchRole,
+) {
+  if (!explicitHarness || explicitHarness.trim() !== explicitHarness)
+    throw new GateError('--harness requires a non-empty harness id');
+  const driver = liftDriver(explicitHarness);
+  if (allowedHarnesses && !allowedHarnesses.includes(driver.id))
+    throw new GateError(`--harness ${driver.id}: not supported for ${role}`);
+  if (!resolved.strict && !resolved.harnesses.length) noCandidates(resolved, role);
+  if (!resolved.harnesses.includes(driver.id)) {
+    const reason = resolved.strict ? 'harness is not enabled' : 'tool is not declared';
+    throw new GateError(
+      `--harness ${driver.id}: ${reason} in ${resolved.sourcePath} (declared: ${resolved.harnesses.join(', ')}). Add "${driver.id}" to "tools" to enable it.`,
+    );
+  }
+  if (!resolved.eligible.includes(driver.id))
+    throw new GateError(
+      roleHarnessRefusal(driver, catalogRole) ??
+        managedHttpRefusal(driver) ??
+        `--harness ${driver.id}: not eligible for ${role}`,
+    );
+}
+
+interface Choice {
+  role: string;
+  explicitHarness?: string | null;
+  routedHarness?: string | null;
+  chooseHarness?: StrictHarnessChooser;
+  dryRun?: boolean;
+}
+
+function selection(resolved: LaunchHarnesses, { role, explicitHarness, routedHarness }: Choice): string | null {
+  if (routedHarness != null && !resolved.eligible.includes(routedHarness)) {
+    throw new GateError(
+      `Routing strategy selected "${routedHarness}", which is not eligible for ${role} (${resolved.eligible.join(', ') || 'none'})`,
+    );
+  }
+  if (explicitHarness != null && !resolved.eligible.includes(explicitHarness))
+    throw new GateError(`--harness ${explicitHarness}: not eligible for ${role}`);
+  if (explicitHarness != null && routedHarness != null && routedHarness !== explicitHarness) {
+    throw new GateError(
+      `Routing strategy selected "${routedHarness}", which conflicts with --harness ${explicitHarness}`,
+    );
+  }
+  if (!resolved.eligible.length) noCandidates(resolved, role);
+  return routedHarness ?? explicitHarness ?? (resolved.eligible.length === 1 ? resolved.eligible[0]! : null);
+}
+
+function ambiguous(role: string, choices: readonly string[]): never {
+  throw new GateError(
+    `Multiple harnesses are eligible for ${role} (${choices.join(', ')}); pass --harness <id> or configure a routing --strategy`,
+  );
+}
+
+export function previewHarness(
+  host: PromptobusHost,
+  role: string,
+  explicitHarness?: string | null,
+  routedHarness?: string | null,
+) {
+  const input = { role, catalogRole: role };
+  const resolved = declaredHarnesses(host, input);
+  if (explicitHarness != null) validateLaunchHarness(resolved, explicitHarness, input);
+  return selection(resolved, { role, explicitHarness, routedHarness }) ?? ambiguous(role, resolved.eligible);
+}
+
+export async function chooseLaunchHarness(resolved: LaunchHarnesses, options: Choice): Promise<string> {
+  const chosen = selection(resolved, options);
+  if (chosen) return chosen;
+  const { role, chooseHarness, dryRun } = options;
+  if (dryRun || !chooseHarness) ambiguous(role, resolved.eligible);
+  const picked = await chooseHarness([...resolved.eligible], { role });
+  if (!picked || !resolved.eligible.includes(picked))
+    throw new GateError(`Harness selection required for ${role}: expected one of ${resolved.eligible.join(', ')}`);
+  return picked;
+}
+
+export function validateStrictExplicitHarness(strict: StrictHarnessResolution, id: string, input: LaunchRole) {
+  validateLaunchHarness({ ...strict, strict, sourcePath: strict.selection.sourcePath }, id, input);
+}
+
+export function chooseStrictHarness(strict: StrictHarnessResolution, options: Choice) {
+  return chooseLaunchHarness({ ...strict, strict, sourcePath: strict.selection.sourcePath }, options);
 }
 
 export function resolveStrictContextTask(

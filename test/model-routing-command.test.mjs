@@ -469,7 +469,7 @@ test('`spawn --dry-run` with no --strategy takes the overlay default and records
   }
 });
 
-test('a broken overlay warns before an unrouted lift takes the legacy path', async () => {
+test('a broken overlay refuses before launching even an explicitly named harness', async () => {
   // Keep the recorded default in the user layer so the workspace layer can be
   // the broken one. Both failures used to return null with no diagnostic.
   const cases = [
@@ -490,22 +490,30 @@ test('a broken overlay warns before an unrouted lift takes the legacy path', asy
     mkdirSync(path.dirname(workspace), { recursive: true });
     writeFileSync(workspace, contents);
     try {
-      const said = await captureSplit(() =>
+      const { effectiveStrategy } = await import('../lib/models.js');
+      const diagnostic = await captureSplit(() => effectiveStrategy(HOST));
+      assert.equal(diagnostic.value, null);
+      assert.match(diagnostic.err, /reading the strategy default/);
+      assert.ok(diagnostic.err.includes(workspace));
+      await assert.rejects(
         spawnRaw(WS, {
           repo: 'orders-api',
           brief: BRIEF,
           task,
           worker: `broken-default-${index}`,
+          harness: 'claude',
           dryRun: true,
-          tool: { ok: true, bin: path.join(BIN, process.platform === 'win32' ? 'claude.cmd' : 'claude') },
           adapterFor: probeSet(counter()),
         }),
+        (e) => {
+          assert.equal(e.code, 'overlay-invalid', label);
+          assert.match(e.message, /routing layer "workspace"/);
+          assert.ok(e.message.includes(workspace));
+          assert.match(e.message, /promptobus models validate/);
+          assert.match(e.message, /reading the strategy default/);
+          return true;
+        },
       );
-      assert.match(said.err, /routing layer "workspace"/);
-      assert.ok(said.err.includes(workspace), `${label}: warning names the overlay path`);
-      assert.match(said.err, /promptobus models validate/);
-      assert.match(said.err, /reading the strategy default/);
-      assert.equal(/routing decision:/.test(said.out), false, `${label}: broken default is not treated as a route`);
       await assert.rejects(
         () => quiet(() => models(WS, {})),
         (e) => {
@@ -552,7 +560,7 @@ test('a flag on the command line always wins over the default', async () => {
   }
 });
 
-test('with no default anywhere, a spawn without --strategy takes the legacy path', async () => {
+test('with no default anywhere, an explicit spawn without --strategy skips routing', async () => {
   dropOverlays();
   seedCache(HEALTHY());
   const task = freshTask('legacy-t20260905-090012');
@@ -562,6 +570,7 @@ test('with no default anywhere, a spawn without --strategy takes the legacy path
       repo: 'orders-api',
       brief: BRIEF,
       task,
+      harness: 'claude',
       worker: 'legacy',
       dryRun: true,
       tool: { ok: true, bin: path.join(BIN, process.platform === 'win32' ? 'claude.cmd' : 'claude') },
@@ -761,6 +770,7 @@ test('a lift context for a --model no tuple names routes nothing, says so, and p
     routingContext(WS, {
       strategy: 'balanced',
       role: 'worker',
+      harness: 'claude',
       model: 'claude-next-9',
       refresh: true,
       adapterFor: probeSet(probes),
@@ -770,7 +780,7 @@ test('a lift context for a --model no tuple names routes nothing, says so, and p
   assert.equal(said.value, null, 'an unrated model leaves nothing for the resolver to choose from');
   assert.match(said.err, /--model claude-next-9: no tuple of the merged catalog rates it/);
   assert.match(said.err, /strategy "balanced" routes nothing/);
-  assert.match(said.err, /the lift runs on claude \(the default harness/);
+  assert.match(said.err, /the lift runs on claude with the id as typed/);
   assert.equal(probes.probes, 0, 'an unrouted lift pays no preflight');
 });
 
@@ -787,6 +797,7 @@ test('a routed spawn with an unrated --model lifts that id as typed, without a d
         task,
         worker: 'unrated',
         dryRun: true,
+        harness: 'claude',
         model: 'claude-next-9',
         refresh: true,
         adapterFor: probeSet(probes),
@@ -815,25 +826,24 @@ test('an unrated --model is still held to the allow and deny lists in force', as
       /rates it on codex, .*denied by deny\.byRole\.worker\.harnesses/,
     ],
   ];
+  const strict = Object.assign(Object.create(HOST), {
+    strictLaunchPolicy: {
+      version: 1,
+      resolveHarnesses: () => ({ status: 'ready', harnesses: ['claude', 'codex'], sourcePath: 'policy' }),
+      authorizeLaunch: () => assert.fail('denied model reached authorization'),
+    },
+  });
+  const base = { task, worker: 'unrated-denied', harness: 'claude', model: 'claude-next-9' };
   try {
     for (const [overlay, extra, pattern] of cases) {
       writeOverlay(USER_OVERLAY(), { schemaVersion: 2, ...overlay });
-      await assert.rejects(
-        () =>
-          quiet(() =>
-            spawnRaw(
-              WS,
-              routedOpts({
-                task,
-                worker: 'unrated-denied',
-                model: 'claude-next-9',
-                ...extra,
-              }),
-            ),
-          ),
-        (e) => e.code === 'candidates-empty' && pattern.test(e.message),
-        JSON.stringify(overlay),
-      );
+      for (const host of [HOST, strict]) {
+        await assert.rejects(
+          quiet(() => spawnRaw(host, routedOpts({ ...base, ...extra }))),
+          (e) => e.code === 'candidates-empty' && pattern.test(e.message),
+          JSON.stringify(overlay),
+        );
+      }
     }
   } finally {
     dropOverlays();
@@ -853,6 +863,7 @@ async function unratedContext(overlay, extra = {}, probes = counter()) {
         dryRun: true,
         adapterFor: probeSet(probes),
         liftUnrated: true,
+        harness: 'claude',
         ...extra,
       }),
     );
@@ -860,6 +871,27 @@ async function unratedContext(overlay, extra = {}, probes = counter()) {
     dropOverlays();
   }
 }
+
+test('unrated routing checks policy on the chosen harness and never substitutes another', async () => {
+  const options = { harness: undefined, model: 'next-9' };
+  await assert.rejects(unratedContext(null, options), /multiple harnesses are eligible/);
+  let prompts = 0;
+  await assert.rejects(
+    unratedContext(
+      { deny: { harnesses: ['codex'] } },
+      {
+        ...options,
+        dryRun: false,
+        chooseHarness: async () => {
+          prompts++;
+          return 'codex';
+        },
+      },
+    ),
+    /rates it on codex.*denied by deny.harnesses/,
+  );
+  assert.equal(prompts, 1);
+});
 
 test('an alias is held to the lists under the id it resolves to as well as its own spelling', async () => {
   seedCache(HEALTHY());
@@ -1241,7 +1273,7 @@ test('without --strategy the plan carries no decision and keeps the driver defau
   seedCache(HEALTHY());
   const task = freshTask('legacy-t20260905-090005');
 
-  const plan = await planSpawn(WS, { repo: 'orders-api', brief: BRIEF, task, worker: 'legacy' });
+  const plan = await planSpawn(WS, { repo: 'orders-api', brief: BRIEF, task, harness: 'claude', worker: 'legacy' });
   assert.equal(plan.routing, null);
   assert.equal(plan.decision, null);
   assert.equal(plan.routingSkipped, null);
@@ -1370,6 +1402,7 @@ test('a routed review with an unrated --model lifts that id without a decision',
       target: REPO,
       task: 'routed-t20260905-090006',
       strategy: 'balanced',
+      harness: 'claude',
       model: 'claude-next-9',
       dryRun: true,
       adapterFor: probeSet(counter()),
@@ -1479,7 +1512,8 @@ test('a routed review lift keeps its decision on the reviewer record', async () 
     adapterFor: probeSet(counter()),
     tool: { ok: true, bin: path.join(BIN, process.platform === 'win32' ? 'claude.cmd' : 'claude') },
   };
-  const plan = planReview(WS, opts);
+  assert.throws(() => planReview(WS, opts), /Routing requires async/);
+  const plan = planReview(WS, { target: REPO, task: opts.task, harness: 'claude' });
   claudeSays([{ id: 'sess-reviewer', name: plan.name, state: 'working', pid: 4343 }]);
   await captureSplit(() => review(WS, opts));
 

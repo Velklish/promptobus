@@ -204,7 +204,7 @@ async function unratedLift(
     if (refusal) throw new PromptobusError('harness-refused', refusal);
   }
   let lifted: string;
-  if (host.strictLaunchPolicy && !harness) {
+  if (harness == null) {
     if (!eligible.length) {
       throw new PromptobusError(
         'candidates-empty',
@@ -213,7 +213,7 @@ async function unratedLift(
     }
     if (eligible.length > 1) {
       if (!dryRun && typeof chooseHarness === 'function') {
-        const picked = await chooseHarness(eligible, { role: step });
+        const picked = await chooseHarness([...eligible], { role: step });
         if (!picked || !eligible.includes(picked)) {
           throw new GateError(`Harness selection required for ${step}: expected one of ${eligible.join(', ')}`);
         }
@@ -228,7 +228,8 @@ async function unratedLift(
       lifted = eligible[0]!;
     }
   } else {
-    lifted = harness ?? liftDriver().id;
+    if (!eligible.includes(harness)) throw new GateError(`--harness ${harness} is not eligible for ${step}`);
+    lifted = harness;
   }
   const aliased = liftDriver(lifted).options?.modelAliases?.[model];
   const models = [model, ...(Array.isArray(aliased) && aliased.length === 1 ? aliased : [])];
@@ -289,7 +290,7 @@ async function unratedLift(
   }
   warn(
     `--model ${model}: no tuple of the merged catalog rates it on ${lifted}, so strategy "${strategy}" routes nothing — ` +
-      `the lift runs on ${lifted}${harness ? '' : ' (the default harness; --harness names another)'} with the id as typed, ` +
+      `the lift runs on ${lifted} with the id as typed, ` +
       'and the harness binary accepts or refuses it',
   );
   return null;
@@ -607,7 +608,7 @@ export async function routeLift(
   const host = hostOf(rootOrHost);
   // The default is read BEFORE the legacy gate: a call with no `--strategy` and no default
   // anywhere still returns having asked the host nothing but its overlay paths.
-  const effective = effectiveStrategy(host, { strategy, catalogFile, now });
+  const effective = effectiveStrategy(host, { strategy, catalogFile, now, launch: true });
   if (!effective) return null;
   const ctx = await routingContext(host, {
     strategy: effective.strategy,
@@ -714,7 +715,8 @@ export function effectiveStrategy(
     strategy,
     catalogFile = CATALOG_FILE,
     now = Date.now(),
-  }: Pick<RoutingOptions, 'strategy' | 'catalogFile' | 'now'> = {},
+    launch = false,
+  }: Pick<RoutingOptions, 'strategy' | 'catalogFile' | 'now'> & { launch?: boolean } = {},
 ) {
   if (strategy !== undefined && strategy !== null) return { strategy, source: 'flag' };
   let merged;
@@ -724,10 +726,11 @@ export function effectiveStrategy(
     if (e instanceof GateError) {
       const layer = routingLayerOf(e, host, catalogFile);
       const validateCommand = typeof host.busCommand === 'function' ? host.busCommand(['models', 'validate']) : null;
-      warn(
+      const detail =
         `${layer.subject} could not be used while reading the strategy default: ${e.message}` +
-          (validateCommand ? `. Run \`${validateCommand}\` to inspect the routing stack` : ''),
-      );
+        (validateCommand ? `. Run \`${validateCommand}\` to inspect the routing stack` : '');
+      if (launch) throw new PromptobusError('overlay-invalid', detail);
+      warn(detail);
       return null;
     }
     throw e;

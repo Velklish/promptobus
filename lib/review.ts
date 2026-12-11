@@ -55,12 +55,15 @@ import {
   watchParticipant,
   withTaskLock,
   ORCHESTRATOR,
+  bus,
+  withPlanningStore,
 } from './store.js';
 import {
   contactsSection,
   dryRunToolNote,
   guardHookNote,
   liftHarness,
+  openLaunchStore,
   memoryRule,
   mcpNote,
   mcpServerLines,
@@ -113,7 +116,6 @@ import { EDITS_TREE, READS_DIFF, WRITES_MAIN_TREE } from '../dist/registry.js';
 import {
   driverOf,
   driverReservesLaunchId,
-  liftDriver,
   REGISTRY,
   reviewMcpLaunchRefusal,
   reviewMcpReuseRefusal,
@@ -134,14 +136,15 @@ import {
 } from './native-participant-context.js';
 import {
   authorizeStrictPreflight,
-  chooseStrictHarness,
+  chooseLaunchHarness,
+  previewHarness,
   prepareStrictCheckoutWrite,
   prepareStrictLaunch,
   resolveStrictContextTask,
-  resolveStrictHarnesses,
+  resolveLaunchHarnesses,
   strictPolicyOf,
   strictRoutingHost,
-  validateStrictExplicitHarness,
+  validateLaunchHarness,
 } from './strict-launch.js';
 import type { StrictHarnessChooser, StrictLaunchAdmission, StrictLaunchContext } from './strict-launch.js';
 
@@ -210,6 +213,7 @@ interface ReviewPlanningOptions extends ReviewOptions {
   instructionsReuse?: boolean;
   taskIdentity?: TaskIdentity | null;
   preparedContext?: NativeSelection;
+  directPreview?: boolean;
   strictAdmission?: StrictLaunchContext | null;
 }
 interface ReviewPreflight {
@@ -598,25 +602,50 @@ export function gateInstructionsSection(instructions: GateInstructions | null | 
   return instructions ? `## Gate instructions\n\n${instructions.text}\n\n` : '';
 }
 
-/** The subject's reviewer, if any, before the routing context. Read-only and silent. */
-function reviewerInJournal(
+export async function selectGateHarness(
   host: PromptobusHost,
-  { target, task, stepName = REVIEWER }: Pick<ReviewOptions, 'target' | 'task' | 'stepName'>,
-) {
-  try {
-    const ownerStep = pipelineOf(host)[0];
-    const resolved = resolveRepoDir(target!);
-    if (resolved.refusal) return false;
-    const clone = host.cloneOf(resolved.repoDir!);
-    if (!clone) return false;
-    const home = canonicalPath(host.promptobusHome());
-    const taskId = task ?? claimingTasks(ownerStep, home, resolved.repoDir!, stepName)[0]?.id ?? null;
-    if (!taskId || !taskExists(home, taskId)) return false;
-    const meta = readTask(home, taskId);
-    return participantOf(meta, reviewerFor(ownerStep, meta, resolved.repoDir!, clone, stepName).address);
-  } catch {
-    return false;
+  resolvedLaunch: Awaited<ReturnType<typeof resolveLaunchHarnesses>>,
+  role: string,
+  pre: NonNullable<Parameters<typeof decideLift>[1]>,
+  opts: ReviewOptions,
+): Promise<{ chosenDriver: LibDriver; routing: RoutingContext }> {
+  let routing: RoutingContext = null;
+  if (opts.harness != null) {
+    validateLaunchHarness(resolvedLaunch, opts.harness, { role, catalogRole: role });
   }
+  if (!resolvedLaunch.eligible.length) {
+    await chooseLaunchHarness(resolvedLaunch, { role });
+  }
+  let unratedPicked: string | null = null;
+  const wanted = effectiveStrategy(host, { strategy: opts.strategy, launch: true });
+  if (wanted) {
+    routing = await routingContext(strictRoutingHost(host, resolvedLaunch.eligible), {
+      role: opts.stepName ?? role,
+      strategy: wanted.strategy,
+      strategySource: wanted.source === 'flag' ? null : wanted.source,
+      harness: opts.harness,
+      model: opts.model,
+      effort: opts.effort,
+      allowPayg: opts.allowPayg,
+      refresh: opts.refresh,
+      dryRun: opts.dryRun,
+      adapterFor: opts.adapterFor,
+      liftUnrated: true,
+      chooseHarness: opts.chooseHarness,
+      onUnratedHarness: (picked) => {
+        unratedPicked = picked;
+      },
+    });
+  }
+  const routed = decideLift(routing, { taskMeta: pre.taskMeta, address: pre.address });
+  const chosenHarness = await chooseLaunchHarness(resolvedLaunch, {
+    role,
+    explicitHarness: unratedPicked ?? opts.harness,
+    routedHarness: routed?.harness ?? null,
+    chooseHarness: opts.chooseHarness,
+    dryRun: opts.dryRun,
+  });
+  return { chosenDriver: liftHarness(host, chosenHarness, resolvedLaunch.harnesses), routing };
 }
 
 function harnessHistoryOf(metadata: Record<string, unknown> | null | undefined) {
@@ -735,7 +764,9 @@ export function planReview(
 ): ReviewPlan | ReviewRefusal | LaunchPreparationRequired;
 export function planReview(rootOrHost: unknown, opts: ReviewPlanningOptions & { contextPreflightOnly?: boolean } = {}) {
   const host = hostOf(rootOrHost);
-  return previewLaunch(host, () => planReviewImpl(host, { ...opts, dryRun: true }));
+  return previewLaunch(host, () =>
+    planReviewImpl(host, { ...opts, strictAdmission: null, directPreview: true, dryRun: true }),
+  );
 }
 
 function prepareReviewTarget(
@@ -902,6 +933,7 @@ function planReviewImpl(
     taskIdentity,
     preparedContext,
     contextPreflightOnly = false,
+    directPreview = false,
     strictAdmission = null,
   }: ReviewPlanningOptions & { contextPreflightOnly?: boolean } = {},
 ): ReviewPlan | ReviewPreflight | ReviewRefusal {
@@ -909,13 +941,6 @@ function planReviewImpl(
     throw new GateError('Strict launch policy requires async review() or step()');
   }
   const strictActive = strictAdmission && !strictAdmission.reuseLive ? strictAdmission : null;
-  // LIFT driver — the one the person asks to start with. Its option dictionary is not asked yet: an
-  // opened reviewer has its own harness, and a foreign dictionary would let a stray value through.
-  const lifter = strictActive
-    ? strictActive.driver
-    : strictAdmission?.reuseLive
-      ? liftDriver(harness ?? null)
-      : liftHarness(host, harness);
   const pre = prepareReviewTarget(host, {
     target,
     task,
@@ -1062,6 +1087,23 @@ function planReviewImpl(
   if (replaceContext && reuse) {
     throw new GateError(`${address}: --replace-context requires stopping the live reviewer session first`);
   }
+  if (strictAdmission?.reuseLive && !reuse) throw new GateError('Session changed during launch planning, retry');
+  if (
+    !participant &&
+    !routing &&
+    !strictAdmission &&
+    directPreview &&
+    effectiveStrategy(host, { strategy, launch: true })
+  ) {
+    throw new GateError('Routing requires async review() or step()');
+  }
+  const routed = participant ? null : decideLift(routing, { taskMeta, address });
+  const lifter =
+    strictActive?.driver ??
+    (participant && (harness == null || harness === driverOf(participant).id)
+      ? driverOf(participant)
+      : liftHarness(host, previewHarness(host, REVIEWER, harness, routed?.harness)));
+  if (participant && !reuse && !strictActive && !strictAdmission) liftHarness(host, lifter.id);
   const selectedContext = prepareNativeContext(host, {
     root: repoDir,
     role: REVIEWER,
@@ -1159,7 +1201,7 @@ function planReviewImpl(
   const recordedDriver = participant ? driverOf(participant) : null;
   // Gone is the measured `dead` state. Unknown is the driver not answering, and it is not gone.
   const sessionGone = sessionState === 'dead';
-  const harnessChange = !!(participant && harness && recordedDriver && harness !== recordedDriver!.id);
+  const harnessChange = !!(participant && harness != null && recordedDriver && harness !== recordedDriver!.id);
   if (harnessChange && sessionState === 'alive') {
     throw new GateError(
       harnessChangeRefusal(host, {
@@ -1186,7 +1228,6 @@ function planReviewImpl(
     );
   }
   const rebind = harnessChange && sessionGone;
-  const routed = participant ? null : decideLift(routing, { taskMeta, address });
   // The line is owed to `--strategy`, not to a context: a skip that only spoke once the preflight
   // had been paid for would be silent exactly where it matters.
   const routingSkipped =
@@ -1198,17 +1239,7 @@ function planReviewImpl(
           '--strategy routes a lift, and this call sends a new diff to a reviewer whose harness is already ' +
           'fixed. The flag is ignored here.'
       : null;
-  const driver = (
-    strictActive
-      ? strictActive.driver
-      : rebind
-        ? lifter
-        : participant
-          ? recordedDriver
-          : routed
-            ? liftHarness(host, routed.harness)
-            : lifter
-  )!;
+  const driver = lifter;
   const roleRefusal = roleHarnessRefusal(driver, REVIEWER);
   if (roleRefusal) throw new GateError(roleRefusal);
   if (!reuse) requireManagedHttp(driver);
@@ -1505,129 +1536,74 @@ export async function step(
   return opts.dryRun ? previewLaunch(host, review, true) : review();
 }
 
-async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<ReviewPlan> {
+async function prepareReview(rootOrHost: unknown, opts: ReviewOptions): Promise<ReviewPlan> {
   const host = hostOf(rootOrHost);
-  const wanted = effectiveStrategy(host, { strategy: opts?.strategy });
-  if (!String(opts.target ?? '').trim()) {
+  let strictAdmission: StrictLaunchContext | null = null;
+  let routing: RoutingContext = null;
+  const pre = prepareReviewTarget(host, opts);
+  if ('refusal' in pre) fail(pre.refusal);
+  const preParticipant = participantOf(pre.taskMeta, pre.address);
+  const reuseState = reviewReuseState(preParticipant, opts.dryRun);
+  const reuse = reuseState.reuse;
+  const instructions = readGateInstructions(
+    host,
+    opts.stepName,
+    reuse ? preParticipant?.metadata?.gateInstructions : null,
+  );
+  const recordedDriver = preParticipant ? driverOf(preParticipant) : null;
+  const harnessChange = !!(
+    preParticipant &&
+    opts.harness != null &&
+    recordedDriver &&
+    opts.harness !== recordedDriver.id
+  );
+  if (harnessChange && reuseState.sessionState !== 'dead') {
     throw new GateError(
-      missingTarget(host, {
-        task: opts.task,
-        title: opts.title,
-        base: opts.base,
-        model: opts.model,
-        effort: opts.effort,
-        harness: opts.harness,
-        dryRun: opts.dryRun,
+      harnessChangeRefusal(host, {
+        address: pre.address,
+        taskId: pre.taskId,
+        from: recordedDriver!.id,
+        to: opts.harness!,
+        sessionState: reuseState.sessionState,
+        participant: preParticipant,
+        driver: recordedDriver!,
+        sessions: reuseState.sessions,
       }),
     );
   }
-  const participant = reviewerInJournal(host, {
-    target: opts.target,
-    task: opts.task,
-    stepName: opts.stepName,
-  });
-  const selectedMode =
-    typeof host.selectParticipantContext === 'function' ||
-    (opts.dryRun && typeof host.planParticipantContext === 'function') ||
-    opts.contextPurpose !== undefined ||
-    opts.contextDeclaration !== undefined ||
-    (participant as ParticipantV1 | null)?.metadata?.participantContext;
-  let strictAdmission: StrictLaunchContext | null = null;
-  let preTarget: Exclude<ReturnType<typeof prepareReviewTarget>, { refusal: string }> | null = null;
-  let routing: RoutingContext = null;
-  let reuse: boolean;
-  let instructions: GateInstructions | null;
-  if (strictPolicyOf(host)) {
-    const pre = prepareReviewTarget(host, opts);
-    if ('refusal' in pre) {
-      const outcome = planReviewImpl(host, { ...opts, strictAdmission: { reuseLive: true } });
-      if (outcome.refusal) fail(outcome.refusal);
-      return outcome as ReviewPlan;
+  const rebind = harnessChange && reuseState.sessionState === 'dead';
+  if (reuse) {
+    if (opts.replaceContext) {
+      throw new GateError(`${pre.address}: --replace-context requires stopping the live reviewer session first`);
     }
-    preTarget = pre;
-    const preParticipant = participantOf(pre.taskMeta, pre.address);
-    const reuseState = reviewReuseState(preParticipant, opts.dryRun);
-    reuse = reuseState.reuse;
-    instructions = readGateInstructions(host, opts.stepName, reuse ? preParticipant?.metadata?.gateInstructions : null);
-    const recordedDriver = preParticipant ? driverOf(preParticipant) : null;
-    const harnessChange = !!(preParticipant && opts.harness && recordedDriver && opts.harness !== recordedDriver.id);
-    if (harnessChange && reuseState.sessionState !== 'dead') {
-      throw new GateError(
-        harnessChangeRefusal(host, {
-          address: pre.address,
-          taskId: pre.taskId,
-          from: recordedDriver!.id,
-          to: opts.harness!,
-          sessionState: reuseState.sessionState,
-          participant: preParticipant,
-          driver: recordedDriver!,
-          sessions: reuseState.sessions,
-        }),
-      );
-    }
-    const rebind = harnessChange && reuseState.sessionState === 'dead';
-    if (reuse) {
-      if (opts.replaceContext) {
-        throw new GateError(`${pre.address}: --replace-context requires stopping the live reviewer session first`);
-      }
-      strictAdmission = { reuseLive: true };
+    if (strictPolicyOf(host)) strictAdmission = { reuseLive: true };
+  } else {
+    const resolvedLaunch = await resolveLaunchHarnesses(host, {
+      cwd: pre.repoDir,
+      role: REVIEWER,
+      catalogRole: REVIEWER,
+    });
+    let chosenDriver: LibDriver;
+    if (rebind) {
+      validateLaunchHarness(resolvedLaunch, opts.harness!, { role: REVIEWER, catalogRole: REVIEWER });
+      chosenDriver = liftHarness(host, opts.harness!, resolvedLaunch.harnesses);
+    } else if (preParticipant) {
+      chosenDriver = recordedDriver!;
+      const roleRefusal = roleHarnessRefusal(chosenDriver, REVIEWER);
+      if (roleRefusal) throw new GateError(roleRefusal);
     } else {
-      const strictResolved = (await resolveStrictHarnesses(host, {
-        cwd: pre.repoDir,
-        role: REVIEWER,
-        catalogRole: REVIEWER,
-      }))!;
-      let chosenDriver: LibDriver;
-      if (rebind) {
-        validateStrictExplicitHarness(strictResolved, opts.harness!, { role: REVIEWER, catalogRole: REVIEWER });
-        chosenDriver = liftHarness(host, opts.harness!, strictResolved.harnesses);
-      } else if (preParticipant) {
-        chosenDriver = recordedDriver!;
-        const roleRefusal = roleHarnessRefusal(chosenDriver, REVIEWER);
-        if (roleRefusal) throw new GateError(roleRefusal);
-      } else {
-        if (opts.harness) {
-          validateStrictExplicitHarness(strictResolved, opts.harness, { role: REVIEWER, catalogRole: REVIEWER });
-        }
-        if (!strictResolved.eligible.length) {
-          await chooseStrictHarness(strictResolved, { role: REVIEWER });
-        }
-        let unratedPicked: string | null = null;
-        if (wanted) {
-          routing = await routingContext(strictRoutingHost(host, strictResolved.harnesses), {
-            role: opts.stepName,
-            strategy: wanted.strategy,
-            strategySource: wanted.source === 'flag' ? null : wanted.source,
-            harness: opts.harness,
-            model: opts.model,
-            effort: opts.effort,
-            allowPayg: opts.allowPayg,
-            refresh: opts.refresh,
-            dryRun: opts.dryRun,
-            adapterFor: opts.adapterFor,
-            liftUnrated: true,
-            chooseHarness: opts.chooseHarness,
-            onUnratedHarness: (picked) => {
-              unratedPicked = picked;
-            },
-          });
-        }
-        const routed = decideLift(routing, { taskMeta: pre.taskMeta, address: pre.address });
-        const chosenHarness = await chooseStrictHarness(strictResolved, {
-          role: REVIEWER,
-          explicitHarness: unratedPicked ?? opts.harness,
-          routedHarness: routed?.harness ?? null,
-          chooseHarness: opts.chooseHarness,
-          dryRun: opts.dryRun,
-        });
-        chosenDriver = liftHarness(host, chosenHarness, strictResolved.harnesses);
-      }
+      ({ chosenDriver, routing } = await selectGateHarness(host, resolvedLaunch, REVIEWER, pre, opts));
+    }
+    if (!resolvedLaunch.strict) {
+      validateLaunchHarness(resolvedLaunch, chosenDriver.id, { role: REVIEWER, catalogRole: REVIEWER });
+      opts = { ...opts, harness: chosenDriver.id };
+    } else {
       const taskObj = resolveStrictContextTask(host, {
         taskId: pre.taskId,
         options: opts,
         participant: preParticipant,
       });
-      strictAdmission = await authorizeStrictPreflight(strictResolved, {
+      strictAdmission = await authorizeStrictPreflight(resolvedLaunch.strict, {
         cwd: pre.repoDir,
         driver: chosenDriver,
         role: REVIEWER,
@@ -1637,42 +1613,19 @@ async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<Rev
         participant: preParticipant ? pre.address : undefined,
       });
     }
-  } else {
-    const state = participant ? participantSession(participant, undefined, opts.dryRun) : null;
-    reuse = !!(participant && state !== 'dead' && !(participant.metadata?.pending && state !== 'alive'));
-    instructions = readGateInstructions(
-      host,
-      opts.stepName,
-      reuse && participant ? participant.metadata?.gateInstructions : null,
-    );
-    routing = !wanted
-      ? null
-      : await (async () => {
-          // A reviewer already in the journal fixes its own harness: nothing to route, nothing to pay a
-          // preflight for. The plan still says the flag was ignored — it reads `--strategy`, not the context.
-          if (participant) return null;
-          return routingContext(host, {
-            role: opts.stepName,
-            strategy: wanted.strategy,
-            strategySource: wanted.source === 'flag' ? null : wanted.source,
-            harness: opts.harness,
-            model: opts.model,
-            effort: opts.effort,
-            allowPayg: opts.allowPayg,
-            refresh: opts.refresh,
-            dryRun: opts.dryRun,
-            // Test seam, like `opts.tool`: the suite routes against stand-in adapters
-            // rather than starting a harness binary. The CLI never sets it.
-            adapterFor: opts.adapterFor,
-            liftUnrated: true,
-          });
-        })();
   }
+  const selectedMode =
+    typeof host.selectParticipantContext === 'function' ||
+    (opts.dryRun && typeof host.planParticipantContext === 'function') ||
+    opts.contextPurpose !== undefined ||
+    opts.contextDeclaration !== undefined ||
+    preParticipant?.metadata?.participantContext;
   const preliminary = selectedMode
     ? planReviewImpl(host, {
         ...opts,
         contextPreflightOnly: true,
-        taskIdentity: preTarget?.identity,
+        routing,
+        taskIdentity: pre.identity,
         strictAdmission,
       })
     : null;
@@ -1681,7 +1634,7 @@ async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<Rev
     routing,
     instructions,
     instructionsReuse: reuse,
-    taskIdentity: preTarget?.identity ?? preliminary?.taskIdentity,
+    taskIdentity: pre.identity,
     preparedContext: preliminary?.selectedContext,
     strictAdmission,
   });
@@ -1697,7 +1650,15 @@ async function reviewLift(rootOrHost: unknown, opts: ReviewOptions): Promise<Rev
   } else if (outcome.refusal)
     warn(`${outcome.refusal} The running reviewer keeps the deny list it was launched with; this re-review proceeds.`);
   // The refusal-only result cannot pass the fail branch above.
-  const plan = outcome as ReviewPlan;
+  return outcome as ReviewPlan;
+}
+async function reviewLift(host: PromptobusHost, opts: ReviewOptions): Promise<ReviewPlan> {
+  const plan = await withPlanningStore(host, () => prepareReview(host, opts));
+  if (!opts.dryRun) {
+    // Re-review verifies the current binding under the task lock before delivery.
+    if (plan.reuse) bus(plan.home, { cli: host.version });
+    else openLaunchStore(host, plan);
+  }
   // The binary is resolved lazily: the command has three early returns without
   // lift. `opts.tool` is a seam.
   let toolCache: ReturnType<typeof withToolVersion> | null = null;

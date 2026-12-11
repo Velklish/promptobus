@@ -281,6 +281,7 @@ export interface PromptobusHost {
   installManifestRel(): string;
   pluginSkillsRel(): string;
 
+  toolsDeclarationMissing?: boolean;
   declaredTools(): string[];
   collectRules(repoDir: string): string[];
   /** Inspect requirements locally for a launch preview while leaving snapshots unmaterialized. */

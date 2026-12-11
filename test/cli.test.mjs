@@ -31,6 +31,7 @@ import { createStandaloneHost } from '../dist/host-index.js';
 import { planningJournal, planningTreeHash } from './planning-journal.mjs';
 import { sourceFile, sourceFilesUnder } from './source-files.mjs';
 
+import { openLaunchStore } from '../lib/spawn.js';
 import { planReview } from '../lib/review.js';
 import { planApprover } from '../lib/approver.js';
 import { participantRecord } from '../lib/store.js';
@@ -175,6 +176,17 @@ test('CLI recognizes expected errors by class, not constructor name', async () =
 const planTask = 'planning-root-t20261001-000001';
 const newPlanTask = 'planning-lead-t20261001-000002';
 
+test('recovery cannot turn an admitted new launch into a relift', (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'promptobus-test-launch-link-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const home = path.join(root, '.promptobus');
+  const engine = planningJournal(home, planTask);
+  const host = createStandaloneHost({ cwd: root, home, version: '0.36.1' });
+  const plan = { home, taskId: planTask, address: 'teamlead:child', participant: null };
+  assert.throws(() => openLaunchStore(host, plan), /changed during launch planning/);
+  assert.equal(engine.readTask(planTask).participants.length, 2);
+});
+
 for (const pending of [true, false]) {
   for (const command of ['spawn', 'step', 'review', 'report', 'lead']) {
     test(`${command} CLI dry-run reads ${pending ? 'an interrupted' : 'a clean'} journal without recovery or writes`, async (t) => {
@@ -214,6 +226,7 @@ for (const pending of [true, false]) {
         report: ['report', '--task', planTask, '--harness', 'codex'],
         lead: ['lead', '--task', newPlanTask, '--brief', brief, '--permission-mode', 'full-access'],
       }[command];
+      writeHostConfig(root, { tools: ['codex', 'claude'] });
       const before = planningTreeHash(root);
       let exit;
       const out = await capture(async () => {
@@ -226,15 +239,29 @@ for (const pending of [true, false]) {
       assert.equal(engine.readTask(planTask).participants.length, 1);
 
       if (pending) {
-        if (command === 'spawn') {
-          const real = await expectFail(() => runPromptobus(['spawn'], { host, cwd: root, env: {} }));
-          assert.equal(real.failed, true);
-          assert.match(real.out, /bus recovery:[\s\S]*needed --brief/);
-        } else {
-          await capture(async () => {
-            assert.equal(await runPromptobus(['status', '--task', planTask], { host, cwd: root, env: {} }), 0);
+        const reject = (argv, reason) => {
+          const result = spawnSync(process.execPath, [path.join(here, '..', 'bin', 'promptobus.js'), ...argv], {
+            cwd: root,
+            env: { ...process.env, PROMPTOBUS_HOME: home },
+            encoding: 'utf8',
           });
+          assert.equal(result.status, 1, result.stderr);
+          assert.match(result.stderr, reason);
+          assert.equal(
+            planningTreeHash(root),
+            before,
+            'refusal changed the checkout or recovered the interrupted link',
+          );
+        };
+        if (['spawn', 'step', 'review'].includes(command)) {
+          reject(args.slice(0, -2), /Multiple harnesses are eligible.*codex, claude.*--harness/);
+          reject([...args.slice(0, -1), 'cursor'], /not declared/);
+          reject([...args.slice(0, -1), ''], /non-empty harness id/);
         }
+        if (command === 'report') reject([...args, '--question', 'test'], /cannot use launch options/);
+        await capture(async () => {
+          assert.equal(await runPromptobus(['status', '--task', planTask], { host, cwd: root, env: {} }), 0);
+        });
         assert.equal(engine.readTask(planTask).participants.length, 2, 'real store open still recovers');
         assert.notEqual(planningTreeHash(root), before);
       }

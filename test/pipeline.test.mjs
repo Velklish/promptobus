@@ -347,7 +347,7 @@ process.exit(0);`,
     );
 
     store.sendMessage(home, task, { from: 'security:app', to: 'orchestrator', type: 'result', body: 'done' });
-    const plainPrompt = planReview(host, { target: repo, task, stepName: 'plain', dryRun: true });
+    const plainPrompt = planReview(host, { harness: 'claude', target: repo, task, stepName: 'plain', dryRun: true });
     assert.doesNotMatch(plainPrompt.prompt, /## Gate instructions/);
     assert.doesNotMatch(plainPrompt.reReview, /## Gate instructions/);
     assert.match(plainPrompt.prompt, /## Review subject[\s\S]*\n\n## Isolation — hold it yourself/);

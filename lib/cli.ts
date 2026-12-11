@@ -130,7 +130,9 @@ Participant launch options: --context-purpose technical|user-facing|author-voice
                               start a worker — a session in a repository directory
                               connected to the Promptobus bus (run only with approval);
                               Codex worker permission modes: read-only, workspace-write;
-                              --harness must be declared in the workspace tool manifest;
+                              new launches require a declared --harness, a routing decision,
+                              or exactly one eligible harness. On a terminal you can choose
+                              between eligible harnesses. --dry-run never prompts;
                               --title is the title of this SLICE of work; --task-title is
                               the TASK title; without --task, spawn attaches the worker to
                               the single active task; --new-task opens a separate task;
@@ -322,6 +324,9 @@ function parse<const O extends ParseArgsOptionsConfig = {}>(
     .join(', ');
   try {
     const parsed = parseArgs({ args, options, allowPositionals: true });
+    const harness = 'harness' in parsed.values ? parsed.values.harness : undefined;
+    if (typeof harness === 'string' && (!harness || harness.trim() !== harness))
+      fail('--harness requires a non-empty harness id');
     if (parsed.positionals.length > positionals) {
       const limit =
         ['takes no arguments', 'takes at most one argument', 'takes at most two arguments'][positionals] ??
@@ -638,7 +643,6 @@ export async function runPromptobus(
           },
           positionals: 1,
         });
-        if (!values['dry-run']) bus(host.promptobusHome(), { cli: host.version });
         await (
           await import('./review.js')
         ).review(host, {
@@ -681,7 +685,6 @@ export async function runPromptobus(
           },
           positionals: 2,
         });
-        if (!values['dry-run']) bus(host.promptobusHome(), { cli: host.version });
         await (
           await import('./review.js')
         ).step(host, {
@@ -846,13 +849,13 @@ export async function runPromptobus(
             'dry-run': { type: 'boolean' },
           },
         });
-        if (!values['dry-run']) bus(host.promptobusHome(), { cli: host.version });
         if (values.question !== undefined) {
           const incompatible = Object.keys(values).filter((key) => !['task', 'question'].includes(key));
           if (incompatible.length)
             throw new GateError(
               `report --question cannot use launch options: ${incompatible.map((key) => `--${key}`).join(', ')}`,
             );
+          bus(host.promptobusHome(), { cli: host.version });
           await (
             await import('./report.js')
           ).reportQuestion(host, { task: values.task, question: values.question }, { cwd, env });
@@ -949,7 +952,6 @@ export async function runPromptobus(
             teamlead: { type: 'boolean' },
           },
         });
-        if (!values['dry-run']) bus(host.promptobusHome(), { cli: host.version });
         await (
           await import('./spawn.js')
         ).spawn(host, {

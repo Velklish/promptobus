@@ -10,9 +10,7 @@
 //    the reference are the SAME list read from two places. The last one is the
 //    "listed once" rule of the reference made mechanical — a code added to an
 //    enum and forgotten in the table (or the reverse) goes red here.
-// 2. What must stay green: argv with none of the new flags takes exactly
-//    today's path. That is the legacy check the plan asks for, and PB-21 is
-//    the task that had to not break it.
+// 2. Selection without routing keeps the chosen driver defaults.
 // 3. The command against the goldens. Until PB-21 these four were `node:test`
 //    `todo` entries — the runner reported them as todo and the file still
 //    exited 0 (see the runner header in run.mjs) — because there was no
@@ -45,7 +43,7 @@ import { fileURLToPath } from 'node:url';
 import Ajv2020 from 'ajv/dist/2020.js';
 
 import { liftHarness, resolveEffort, resolvePermissionMode } from '../lib/spawn.js';
-import { REGISTRY, liftDriver } from '../lib/drivers.js';
+import { resolveLaunchHarnesses, chooseLaunchHarness } from '../lib/strict-launch.js';
 import { models } from '../lib/models.js';
 import { createStandaloneHost } from '../dist/host-index.js';
 import { adapterMap, availableStub, counter } from './routing-stubs.mjs';
@@ -376,32 +374,56 @@ test('the golden text output renders the golden decision, same order and same nu
   }
 });
 
-// --- legacy behaviour: no new flags, today's path ----------------------------
+test('new launches require a valid decision and never retry with another driver', async () => {
+  const role = 'worker';
+  const resolve = (tools) =>
+    resolveLaunchHarnesses(createStandaloneHost({ cwd: here, config: { tools } }), {
+      role,
+      catalogRole: role,
+      cwd: here,
+    });
+  const pick = (resolved, options) => chooseLaunchHarness(resolved, { role, ...options });
+  await assert.rejects(pick(await resolve(undefined)), /add a "tools" array.*promptobus.json/);
+  await assert.rejects(pick(await resolve([])), /tools: \[\].*disabled/);
+  for (const tools of [
+    ['codex', 'claude'],
+    ['claude', 'codex'],
+  ]) {
+    const choices = await resolve(tools);
+    const chooseHarness = () => assert.fail('a second choice would bypass a refusal');
+    await assert.rejects(pick(choices, { dryRun: true, chooseHarness }), /Multiple harnesses.*--harness/);
+    await assert.rejects(
+      pick(choices, { explicitHarness: 'codex', routedHarness: 'claude', chooseHarness }),
+      /conflicts/,
+    );
+    for (const field of ['explicitHarness', 'routedHarness']) {
+      for (const id of ['', 'cursor', 'unknown'])
+        await assert.rejects(pick(choices, { [field]: id, chooseHarness }), /not eligible/);
+      assert.equal(await pick(choices, { [field]: 'codex', chooseHarness }), 'codex');
+    }
+    await assert.rejects(
+      pick(choices, {
+        chooseHarness: async (list) => {
+          list.push('cursor');
+          return 'cursor';
+        },
+      }),
+      /selection required/,
+    );
+    assert.equal(await pick(choices, { chooseHarness: async () => 'claude' }), 'claude');
+  }
+  assert.equal(await pick(await resolve(['codex', 'codex'])), 'codex');
+});
 
-test("argv with none of the routing flags takes exactly today's path", () => {
-  // `lib/spawn.js` states its gate order — "two gates, both before any write to
-  // disk" — and routing joins that order in PB-21. This check is what PB-21
-  // must not break: with no flag there is no gate at all, and the values are
-  // the driver's own.
-  //
-  // The host handed in throws from `declaredTools`. That is the point: without
-  // `--harness` the declaration is not consulted, and a routing preflight that
-  // started asking the host on every call would go red here rather than in a
-  // live run.
-  const poisoned = {
-    kind: 'promptobus-host',
-    commandName: 'poisoned',
-    declaredTools() {
-      throw new Error('declaredTools consulted without --harness');
-    },
-    toolsManifestRel() {
-      throw new Error('toolsManifestRel consulted without --harness');
-    },
-  };
-
-  const driver = liftHarness(poisoned);
-  assert.equal(driver.id, REGISTRY.fallback, 'no --harness must resolve to the registry fallback');
-  assert.equal(driver.id, liftDriver().id);
+test('the sole declared driver supplies the unrouted defaults', () => {
+  const host = createStandaloneHost({ cwd: here, config: { tools: ['codex'] } });
+  const driver = liftHarness(host);
+  assert.equal(driver.id, 'codex');
+  for (const id of ['constructor', '__proto__', 'toString']) assert.throws(() => liftHarness(host, id), /unknown/);
+  assert.throws(
+    () => liftHarness(createStandaloneHost({ cwd: here, config: { tools: ['codex', 'claude'] } })),
+    /explicit harness/,
+  );
 
   assert.equal(resolveEffort(undefined, driver), null, 'no --effort must stay null — the driver is not given one');
   assert.equal(

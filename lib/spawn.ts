@@ -47,6 +47,7 @@ import {
   bindIfOwner,
   boundTaskId,
   bus,
+  withPlanningStore,
   canonicalPath,
   claimRoute,
   contactsOf,
@@ -115,8 +116,6 @@ import {
   driverByHarness,
   driverOf,
   driverReservesLaunchId,
-  eligibleHarnessesForRole,
-  harnessesForRole,
   liftDriver,
   REGISTRY,
   roleHarnessRefusal,
@@ -147,14 +146,14 @@ import {
 } from './native-participant-context.js';
 import {
   authorizeStrictPreflight,
-  chooseStrictHarness,
+  chooseLaunchHarness,
   ensureStrictCursorAssignmentExclude,
   prepareStrictCheckoutWrite,
   prepareStrictLaunch,
   resolveStrictContextTask,
-  resolveStrictHarnesses,
+  resolveLaunchHarnesses,
   strictRoutingHost,
-  validateStrictExplicitHarness,
+  validateLaunchHarness,
 } from './strict-launch.js';
 import { collectCheckoutLaunchLayer, reconcileStrictWriteContext } from './checkout-write-plan.js';
 import type { StrictWriteContext } from './checkout-write-plan.js';
@@ -782,29 +781,18 @@ export function restampOutcome(current: unknown, wanted: unknown) {
       };
 }
 
-/**
- * Lift driver by the `--harness` flag. Two gates, both before any write to disk.
- *
- * First — registry: an unknown name refuses with the list of known ones, and
- * `liftDriver` ([drivers.js](drivers.js)) does that — the only door from the mechanism
- * to drivers.
- *
- * Second — workspace declaration: a harness that is not in the tools manifest got
- * neither adapters (`sync` did not lay them out) nor a line in `doctor`. Lifting a
- * participant with it would start a session of a tool this workspace does not work
- * with. Without the flag there is no gate at all: the previous lift harness is taken
- * from the map and the declaration is not asked — otherwise a workspace with only
- * `cursor` in the declaration would stop lifting the orchestration that already ran
- * on it.
- *
- * The remedy names a FILE and a FIELD, not a command. Declaring a harness is a hand
- * edit of the manifest; the package has no `tools` subcommand, and the refusal used to
- * print one inherited from the project this package was extracted from. That is the
- * expensive kind of wrong message: it arrives at the one moment an operator most needs
- * a true instruction, and it looks helpful and complete. The only command left
- * in it is `syncHint()` — the host's own, and one that exists. A consumer whose CLI
- * does have a declaration command says so through its own host.
- */
+export function openLaunchStore(
+  host: PromptobusHost,
+  plan: { home: string; taskId: string; address: string; participant: ParticipantV1 | null },
+) {
+  const { home, taskId, address, participant } = plan;
+  bus(home, { cli: host.version });
+  const task = taskExists(home, taskId) ? readTask(home, taskId) : null;
+  if (task?.status === 'done' || !isDeepStrictEqual(participantOf(task, address), participant)) {
+    throw new GateError(`${address} in task ${taskId} changed during launch planning; retry with the current journal`);
+  }
+}
+
 export function liftHarness(rootOrHost: unknown, harness: 'codex', resolvedHarnesses?: readonly string[]): CodexDriver;
 export function liftHarness(
   rootOrHost: unknown,
@@ -816,29 +804,21 @@ export function liftHarness(
   harness: string | null = null,
   resolvedHarnesses?: readonly string[],
 ): LibDriver {
-  const named = String(harness ?? '').trim();
-  const lifter = liftDriver(named || null);
-  const hasStrictHost =
-    rootOrHost != null &&
-    typeof rootOrHost === 'object' &&
-    (rootOrHost as { strictLaunchPolicy?: unknown }).strictLaunchPolicy !== undefined;
-  if (!named && resolvedHarnesses === undefined && !hasStrictHost) return lifter;
   const host = hostOf(rootOrHost);
   if (resolvedHarnesses === undefined && host.strictLaunchPolicy !== undefined) {
     throw new GateError('Strict launch policy requires resolveHarnesses() before liftHarness()');
   }
-  const tools = resolvedHarnesses ?? host.declaredTools();
-  if (!named) {
-    if (resolvedHarnesses !== undefined || host.strictLaunchPolicy !== undefined) {
-      if (tools.length === 1) return liftDriver(tools[0]!);
-      throw new GateError(
-        tools.length
-          ? `Strict launch requires an explicit harness (${tools.join(', ')})`
-          : `No harnesses are enabled in ${host.toolsManifestRel()}`,
-      );
-    }
-    return lifter;
+  const tools = [...new Set(resolvedHarnesses ?? host.declaredTools())];
+  if (harness == null && tools.length !== 1) {
+    throw new GateError(
+      tools.length
+        ? `Launch requires an explicit harness (${tools.join(', ')})`
+        : `No harnesses are enabled in ${host.toolsManifestRel()}`,
+    );
   }
+  const id = harness ?? tools[0]!;
+  if (!id || id.trim() !== id) throw new GateError('--harness requires a non-empty harness id');
+  const lifter = liftDriver(id);
   if (!tools.includes(lifter.id)) {
     throw new GateError(
       `--harness ${lifter.id}: tool is not declared in ${host.toolsManifestRel()} of the workspace ` +
@@ -1365,25 +1345,14 @@ async function planTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promi
   }
   const address = `teamlead:${slug}`;
   const root = canonicalPath(host.workspaceRoot());
-  const strictResolved = await resolveStrictHarnesses(host, {
+  const resolvedLaunch = await resolveLaunchHarnesses(host, {
     cwd: root,
     role: 'teamlead',
     catalogRole: 'teamlead',
   });
-  const teamleadHarnesses = strictResolved ? strictResolved.eligible : harnessesForRole('teamlead');
-  const defaultTeamlead = teamleadHarnesses.includes(REGISTRY.fallback ?? '')
-    ? REGISTRY.fallback!
-    : (teamleadHarnesses[0] ?? REGISTRY.fallback);
-  if (opts.harness) {
-    if (strictResolved) {
-      validateStrictExplicitHarness(strictResolved, opts.harness, { role: 'teamlead', catalogRole: 'teamlead' });
-    } else {
-      const refusal = Object.hasOwn(REGISTRY.drivers, opts.harness)
-        ? roleHarnessRefusal(driverByHarness(opts.harness), 'teamlead')
-        : `teamlead lift is supported only on ${teamleadHarnesses.map(harnessName).join(' and ')}`;
-      if (refusal) throw new GateError(`--harness ${opts.harness}: ${refusal}`);
-    }
-  }
+  const teamleadHarnesses = resolvedLaunch.eligible;
+  if (opts.harness != null)
+    validateLaunchHarness(resolvedLaunch, opts.harness, { role: 'teamlead', catalogRole: 'teamlead' });
   let modelHarness = null;
   let modelMatches: CatalogTuple[] = [];
   if (opts.model) {
@@ -1404,22 +1373,20 @@ async function planTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promi
       throw new GateError(`--model ${opts.model} has no tuple on --harness ${opts.harness}`);
     }
     const matchedHarnesses = [...new Set(eligibleMatches.map((tuple) => tuple.harness))];
-    if (strictResolved) {
-      if (matchedHarnesses.length === 1) modelHarness = matchedHarnesses[0]!;
-    } else if (eligibleMatches.length && !eligibleMatches.some((tuple) => tuple.harness === defaultTeamlead)) {
-      modelHarness = eligibleMatches[0].harness;
-    }
+    if (matchedHarnesses.length === 1) modelHarness = matchedHarnesses[0]!;
+    if (matchedHarnesses.length > 1) resolvedLaunch.eligible = matchedHarnesses;
   }
   const pendingRebind = existsSync(teamleadRebindFile(home, rootTask, address));
   const former = participantOf(rootMeta, address) as SpawnParticipant | null;
-  const requestedHarness = opts.harness ?? modelHarness ?? former?.harness ?? null;
-  if (former && requestedHarness && requestedHarness !== former.harness) {
+  const priorDriver = former ? driverOf(former) : null;
+  const requestedHarness = opts.harness ?? modelHarness ?? priorDriver?.id ?? null;
+  if (priorDriver && requestedHarness !== priorDriver.id) {
     throw new GateError(
-      `${address} was lifted by harness ${former.harness}; a relift cannot change its harness to ${requestedHarness}`,
+      `${address} was lifted by harness ${priorDriver.id}; a relift cannot change its harness to ${requestedHarness}`,
     );
   }
-  if (former && modelMatches.length && !modelMatches.some((tuple) => tuple.harness === former.harness)) {
-    throw new GateError(`--model ${opts.model} has no tuple on ${address}'s harness ${former.harness}`);
+  if (priorDriver && modelMatches.length && !modelMatches.some((tuple) => tuple.harness === priorDriver.id)) {
+    throw new GateError(`--model ${opts.model} has no tuple on ${address}'s harness ${priorDriver.id}`);
   }
   const childTask = former?.metadata?.childTask ?? newTaskIdentity(slug).id;
   if (former && !former.metadata?.childTask) {
@@ -1453,46 +1420,48 @@ async function planTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promi
   let routed: Awaited<ReturnType<typeof routeLift>>;
   let driver: LibDriver;
   let strictLaunch: StrictLaunchAdmission | null = null;
-  if (strictResolved) {
-    if (!former && !requestedHarness && !strictResolved.eligible.length) {
-      await chooseStrictHarness(strictResolved, { role: 'teamlead' });
-    }
-    let unratedPicked: string | null = null;
-    const routingHost = strictRoutingHost(host, strictResolved.eligible);
-    routed = former
-      ? null
-      : await routeLift(routingHost, {
-          role: WORKER,
-          strategy: opts.strategy,
-          harness: requestedHarness,
-          model: opts.model,
-          effort: opts.effort,
-          allowPayg: opts.allowPayg,
-          refresh: opts.refresh,
-          dryRun: opts.dryRun,
-          taskMeta: childMeta ?? rootMeta,
-          address,
-          adapterFor: opts.adapterFor,
-          chooseHarness: opts.chooseHarness,
-          onUnratedHarness: (picked) => {
-            unratedPicked = picked;
-          },
-        });
-    const chosenHarness = former
-      ? former.harness
-      : await chooseStrictHarness(strictResolved, {
-          role: 'teamlead',
-          explicitHarness: unratedPicked ?? requestedHarness,
-          routedHarness: routed?.harness ?? null,
-          chooseHarness: opts.chooseHarness,
-          dryRun: opts.dryRun,
-        });
-    driver = former ? driverOf(former) : liftHarness(host, chosenHarness, strictResolved.harnesses);
-    const roleRefusal = roleHarnessRefusal(driver, 'teamlead');
-    if (roleRefusal) throw new GateError(roleRefusal);
-    requireManagedHttp(driver);
+  if (!former && !requestedHarness && !resolvedLaunch.eligible.length) {
+    await chooseLaunchHarness(resolvedLaunch, { role: 'teamlead' });
+  }
+  let unratedPicked: string | null = null;
+  const routingHost = strictRoutingHost(host, resolvedLaunch.eligible);
+  routed = former
+    ? null
+    : await routeLift(routingHost, {
+        role: WORKER,
+        strategy: opts.strategy,
+        harness: requestedHarness,
+        model: opts.model,
+        effort: opts.effort,
+        allowPayg: opts.allowPayg,
+        refresh: opts.refresh,
+        dryRun: opts.dryRun,
+        taskMeta: childMeta ?? rootMeta,
+        address,
+        adapterFor: opts.adapterFor,
+        chooseHarness: opts.chooseHarness,
+        onUnratedHarness: (picked) => {
+          unratedPicked = picked;
+        },
+      });
+  const chosenHarness = priorDriver
+    ? priorDriver.id
+    : await chooseLaunchHarness(resolvedLaunch, {
+        role: 'teamlead',
+        explicitHarness: unratedPicked ?? requestedHarness,
+        routedHarness: routed?.harness ?? null,
+        chooseHarness: opts.chooseHarness,
+        dryRun: opts.dryRun,
+      });
+  driver = priorDriver ?? liftHarness(host, chosenHarness, resolvedLaunch.harnesses);
+  const roleRefusal = roleHarnessRefusal(driver, 'teamlead');
+  if (roleRefusal) throw new GateError(roleRefusal);
+  requireManagedHttp(driver);
+  if (former && !resolvedLaunch.strict)
+    validateLaunchHarness(resolvedLaunch, driver.id, { role: 'teamlead', catalogRole: 'teamlead' });
+  if (resolvedLaunch.strict) {
     const taskObj = resolveStrictContextTask(host, { taskId: childTask, options: opts, participant: former });
-    strictLaunch = await authorizeStrictPreflight(strictResolved, {
+    strictLaunch = await authorizeStrictPreflight(resolvedLaunch.strict, {
       cwd: root,
       driver,
       role: 'teamlead',
@@ -1501,46 +1470,15 @@ async function planTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promi
       mode: !former ? 'new' : opts.replaceContext ? 'replace' : 'resume',
       participant: former ? address : undefined,
     });
-    selectedContext = prepareNativeContext(host, {
-      root,
-      role: 'teamlead',
-      taskId: childTask,
-      options: opts,
-      participant: former,
-    });
-    assertNativeContextDriver(selectedContext, driver);
-  } else {
-    selectedContext = prepareNativeContext(host, {
-      root,
-      role: 'teamlead',
-      taskId: childTask,
-      options: opts,
-      participant: former,
-    });
-    if (requestedHarness) assertNativeContextDriver(selectedContext, liftHarness(host, requestedHarness));
-    const routingHost: PromptobusHost = Object.create(host);
-    routingHost.declaredTools = () => eligibleHarnessesForRole(host, 'teamlead');
-    routed = former
-      ? null
-      : await routeLift(routingHost, {
-          role: WORKER,
-          strategy: opts.strategy,
-          harness: requestedHarness,
-          model: opts.model,
-          effort: opts.effort,
-          allowPayg: opts.allowPayg,
-          refresh: opts.refresh,
-          dryRun: opts.dryRun,
-          taskMeta: childMeta ?? rootMeta,
-          address,
-          adapterFor: opts.adapterFor,
-        });
-    driver = liftHarness(host, routed?.harness ?? requestedHarness ?? defaultTeamlead);
-    const roleRefusal = roleHarnessRefusal(driver, 'teamlead');
-    if (roleRefusal) throw new GateError(roleRefusal);
-    requireManagedHttp(driver);
-    assertNativeContextDriver(selectedContext, driver);
   }
+  selectedContext = prepareNativeContext(host, {
+    root,
+    role: 'teamlead',
+    taskId: childTask,
+    options: opts,
+    participant: former,
+  });
+  assertNativeContextDriver(selectedContext, driver);
   const model = opts.model ?? former?.metadata?.model ?? routed?.model ?? driver.options.defaultModel;
   const effort = resolveEffort(opts.effort ?? former?.metadata?.effort ?? routed?.effort, driver);
   const extraTeamleadModes = driver.options.teamleadPermissionModes ?? [];
@@ -1846,7 +1784,7 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
   const cloneCheck = verifyWorktreeCloneRoot(host, repoAbs);
   if (!cloneCheck.ok) throw new GateError(cloneCheck.reason);
   const catalogRole = roleEntry(registryOf(host), ownerName)?.catalogRole ?? WORKER;
-  const strictResolved = await resolveStrictHarnesses(host, {
+  const resolvedLaunch = await resolveLaunchHarnesses(host, {
     cwd: repoAbs,
     role: ownerName,
     catalogRole,
@@ -1855,178 +1793,98 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
   let routed: Awaited<ReturnType<typeof routeLift>>;
   let driver: LibDriver;
   let strictLaunch: StrictLaunchAdmission | null = null;
-  if (strictResolved) {
-    if (participant) {
-      driver = driverOf(participant);
-      const roleRefusal = roleHarnessRefusal(driver, catalogRole);
-      if (roleRefusal) throw new GateError(roleRefusal);
-      requireManagedHttp(driver);
-      if (opts.harness && opts.harness !== driver.id) {
-        throw new GateError(
-          `${address} in task ${taskId} was lifted by harness ${driver.id}, and --harness asks for ` +
-            `${opts.harness}: a repeat spawn restarts an ALREADY STARTED participant, and there is no way to change ` +
-            `its tool mid-flight — its worktree and branch stayed with it. For a second tool pick another name: --worker <name>.`,
-        );
-      }
-      const strictSessionState = participantSession(participant, opts.sessions, opts.dryRun);
-      if (strictSessionState === 'alive') {
-        const restart = driver.capabilities.stop
-          ? host.busCommand(['stop', address, `--task ${taskId}`])
-          : driver.phrases.stop('<id>');
-        throw new Error(
-          `task ${taskId} already has ${address} running: session "${was.name}" is alive. ` +
-            `A repeat spawn at this address would restart it in the same worktree (${was.worktree}) ` +
-            'and the same branch. ' +
-            (opts.worker
-              ? 'Pick another --worker for the second slice of work.'
-              : 'A second slice of work in this same repository is lifted under its own name: --worker <name>.') +
-            ` If you need a restart — close the session first: ${restart}.`,
-        );
-      }
-      if (opts.replaceContext && strictSessionState !== 'dead') {
-        throw new GateError(
-          `${address} in task ${taskId}: --replace-context requires a confirmed dead session (current state: ${strictSessionState}); stop the session first`,
-        );
-      }
-      routed = null;
-      const taskObj = resolveStrictContextTask(host, { taskId, options: opts, participant });
-      strictLaunch = await authorizeStrictPreflight(strictResolved, {
-        cwd: repoAbs,
-        driver,
-        role: ownerName,
-        catalogRole,
-        task: taskObj,
-        mode: opts.replaceContext ? 'replace' : 'resume',
-        participant: address,
-      });
-    } else {
-      if (opts.harness) {
-        validateStrictExplicitHarness(strictResolved, opts.harness, { role: ownerName, catalogRole });
-      }
-      if (!strictResolved.eligible.length) {
-        await chooseStrictHarness(strictResolved, { role: ownerName });
-      }
-      let unratedPicked: string | null = null;
-      const routingHost = strictRoutingHost(host, strictResolved.harnesses);
-      routed = await routeLift(routingHost, {
-        role: ownerName,
-        strategy: opts.strategy,
-        harness: opts.harness,
-        model: opts.model,
-        effort: opts.effort,
-        allowPayg: opts.allowPayg,
-        refresh: opts.refresh,
-        dryRun: opts.dryRun,
-        taskMeta,
-        address,
-        adapterFor: opts.adapterFor,
-        chooseHarness: opts.chooseHarness,
-        onUnratedHarness: (picked) => {
-          unratedPicked = picked;
-        },
-      });
-      const chosenHarness = await chooseStrictHarness(strictResolved, {
-        role: ownerName,
-        explicitHarness: unratedPicked ?? opts.harness,
-        routedHarness: routed?.harness ?? null,
-        chooseHarness: opts.chooseHarness,
-        dryRun: opts.dryRun,
-      });
-      driver = liftHarness(host, chosenHarness, strictResolved.harnesses);
-      const roleRefusal = roleHarnessRefusal(driver, catalogRole);
-      if (roleRefusal) throw new GateError(roleRefusal);
-      requireManagedHttp(driver);
-      const taskObj = resolveStrictContextTask(host, { taskId, options: opts, participant: null });
-      strictLaunch = await authorizeStrictPreflight(strictResolved, {
-        cwd: repoAbs,
-        driver,
-        role: ownerName,
-        catalogRole,
-        task: taskObj,
-        mode: 'new',
-      });
-    }
-    selectedContext = prepareNativeContext(host, {
-      root: repoAbs,
-      role: ownerName,
-      taskId,
-      options: opts,
-      participant,
-    });
-    assertNativeContextDriver(selectedContext, driver);
-  } else {
-    selectedContext = prepareNativeContext(host, {
-      root: repoAbs,
-      role: ownerName,
-      taskId,
-      options: opts,
-      participant,
-    });
-    assertNativeContextDriver(selectedContext, participant ? driverOf(participant) : liftHarness(host, opts.harness));
-    // A fresh lift resolves the strategy flag or host overlay before writing any state. With neither source it stays unrouted.
-    // A relift keeps the harness and model recorded at first launch.
-    routed = participant
-      ? null
-      : await routeLift(host, {
-          role: ownerName,
-          strategy: opts.strategy,
-          harness: opts.harness,
-          model: opts.model,
-          effort: opts.effort,
-          allowPayg: opts.allowPayg,
-          refresh: opts.refresh,
-          dryRun: opts.dryRun,
-          taskMeta,
-          address,
-          // Test seam, like `opts.tool` and `opts.sessions` below: the suite routes
-          // against stand-in adapters, because no test run may start a harness binary
-          // to find out whether an account is logged in. The CLI never sets it.
-          adapterFor: opts.adapterFor,
-        });
-    driver = participant ? driverOf(participant) : liftHarness(host, routed?.harness ?? opts.harness);
+  if (participant) {
+    driver = driverOf(participant);
     const roleRefusal = roleHarnessRefusal(driver, catalogRole);
     if (roleRefusal) throw new GateError(roleRefusal);
     requireManagedHttp(driver);
-    assertNativeContextDriver(selectedContext, driver);
-    // Restart with a foreign harness is a refusal, not a silent swap: the participant
-    // session is already started in another tool, its worktree and branch stayed with it,
-    // and the task record would name one harness while the session was another's.
-    if (participant && opts.harness && opts.harness !== driver.id) {
+    if (opts.harness != null && opts.harness !== driver.id) {
       throw new GateError(
         `${address} in task ${taskId} was lifted by harness ${driver.id}, and --harness asks for ` +
           `${opts.harness}: a repeat spawn restarts an ALREADY STARTED participant, and there is no way to change ` +
           `its tool mid-flight — its worktree and branch stayed with it. For a second tool pick another name: --worker <name>.`,
       );
     }
-    // Spawn at a live participant's address is a refusal: a repeat spawn routinely
-    // restarts a DEAD one in its worktree and branch, and on a live one would send a
-    // second worker into foreign work. Only on `alive`: unknown is no reason to forbid.
-    if (participant) {
-      // Test seam: the `participantSession` default fires exactly on undefined, and
-      // `sessions: null` ("claude agents output was not parsed") arrives as-is.
-      const prevSessionState = participantSession(participant, opts.sessions, opts.dryRun);
-      if (prevSessionState === 'alive') {
-        // The bus stop takes this ONE participant through its driver; `done` would close the task.
-        const restart = driver.capabilities.stop
-          ? host.busCommand(['stop', address, `--task ${taskId}`])
-          : driver.phrases.stop('<id>');
-        throw new Error(
-          `task ${taskId} already has ${address} running: session "${was.name}" is alive. ` +
-            `A repeat spawn at this address would restart it in the same worktree (${was.worktree}) ` +
-            'and the same branch. ' +
-            (opts.worker
-              ? 'Pick another --worker for the second slice of work.'
-              : 'A second slice of work in this same repository is lifted under its own name: --worker <name>.') +
-            ` If you need a restart — close the session first: ${restart}.`,
-        );
-      }
-      if (opts.replaceContext && prevSessionState !== 'dead') {
-        throw new GateError(
-          `${address} in task ${taskId}: --replace-context requires a confirmed dead session (current state: ${prevSessionState}); stop the session first`,
-        );
-      }
+    const strictSessionState = participantSession(participant, opts.sessions, opts.dryRun);
+    if (strictSessionState === 'alive') {
+      const restart = driver.capabilities.stop
+        ? host.busCommand(['stop', address, `--task ${taskId}`])
+        : driver.phrases.stop('<id>');
+      throw new Error(
+        `task ${taskId} already has ${address} running: session "${was.name}" is alive. ` +
+          `A repeat spawn at this address would restart it in the same worktree (${was.worktree}) ` +
+          'and the same branch. ' +
+          (opts.worker
+            ? 'Pick another --worker for the second slice of work.'
+            : 'A second slice of work in this same repository is lifted under its own name: --worker <name>.') +
+          ` If you need a restart — close the session first: ${restart}.`,
+      );
     }
+    if (opts.replaceContext && strictSessionState !== 'dead') {
+      throw new GateError(
+        `${address} in task ${taskId}: --replace-context requires a confirmed dead session (current state: ${strictSessionState}); stop the session first`,
+      );
+    }
+    routed = null;
+    if (!resolvedLaunch.strict) validateLaunchHarness(resolvedLaunch, driver.id, { role: ownerName, catalogRole });
+  } else {
+    if (opts.harness != null) {
+      validateLaunchHarness(resolvedLaunch, opts.harness, { role: ownerName, catalogRole });
+    }
+    if (!resolvedLaunch.eligible.length) {
+      await chooseLaunchHarness(resolvedLaunch, { role: ownerName });
+    }
+    let unratedPicked: string | null = null;
+    const routingHost = strictRoutingHost(host, resolvedLaunch.eligible);
+    routed = await routeLift(routingHost, {
+      role: ownerName,
+      strategy: opts.strategy,
+      harness: opts.harness,
+      model: opts.model,
+      effort: opts.effort,
+      allowPayg: opts.allowPayg,
+      refresh: opts.refresh,
+      dryRun: opts.dryRun,
+      taskMeta,
+      address,
+      adapterFor: opts.adapterFor,
+      chooseHarness: opts.chooseHarness,
+      onUnratedHarness: (picked) => {
+        unratedPicked = picked;
+      },
+    });
+    const chosenHarness = await chooseLaunchHarness(resolvedLaunch, {
+      role: ownerName,
+      explicitHarness: unratedPicked ?? opts.harness,
+      routedHarness: routed?.harness ?? null,
+      chooseHarness: opts.chooseHarness,
+      dryRun: opts.dryRun,
+    });
+    driver = liftHarness(host, chosenHarness, resolvedLaunch.harnesses);
+    const roleRefusal = roleHarnessRefusal(driver, catalogRole);
+    if (roleRefusal) throw new GateError(roleRefusal);
+    requireManagedHttp(driver);
   }
+  if (resolvedLaunch.strict) {
+    const taskObj = resolveStrictContextTask(host, { taskId, options: opts, participant });
+    strictLaunch = await authorizeStrictPreflight(resolvedLaunch.strict, {
+      cwd: repoAbs,
+      driver,
+      role: ownerName,
+      catalogRole,
+      task: taskObj,
+      mode: !participant ? 'new' : opts.replaceContext ? 'replace' : 'resume',
+      participant: participant ? address : undefined,
+    });
+  }
+  selectedContext = prepareNativeContext(host, {
+    root: repoAbs,
+    role: ownerName,
+    taskId,
+    options: opts,
+    participant,
+  });
+  assertNativeContextDriver(selectedContext, driver);
   const contacts = contactsOf(home, taskId, address, {
     registry: registryOf(host),
     seats: [
@@ -2780,7 +2638,9 @@ export async function spawnTeamlead(
 }
 
 async function spawnTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promise<TeamleadPlan> {
-  let plan = await planTeamleadImpl(host, opts);
+  let plan = await withPlanningStore(host, () => planTeamleadImpl(host, opts));
+  if (!opts.dryRun)
+    openLaunchStore(host, { home: plan.home, taskId: plan.rootTask, address: plan.address, participant: plan.former });
   if (plan.routingSkipped) warn(plan.routingSkipped);
   if (plan.routing) info(routingLine(plan.routing));
   if (opts.dryRun) {
@@ -3109,7 +2969,8 @@ export async function spawn(
 
 async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<SpawnPlan | TeamleadPlan> {
   if (opts.teamlead) return spawnTeamleadImpl(host, opts);
-  const plan = await planSpawnImpl(host, opts);
+  const plan = await withPlanningStore(host, () => planSpawnImpl(host, opts));
+  if (!opts.dryRun) openLaunchStore(host, plan);
   // Before the `--dry-run` branch: an ignored --task-title is reported on a dry run too.
   if (plan.titleKept) warn(plan.titleKept);
   // Same rule for an ignored --strategy, and for the decision itself: a routed lift

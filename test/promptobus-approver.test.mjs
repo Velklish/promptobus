@@ -146,7 +146,8 @@ store.upsertParticipant(HOME, TASK, {
 });
 recordOwnerResult(HOME, TASK, REPO);
 
-const approval = () => thrown(() => planApprover(WS, { target: REPO, task: TASK, dryRun: true }));
+const claudePreview = { harness: 'claude', target: REPO, task: TASK, dryRun: true };
+const approval = () => thrown(() => planApprover(WS, claudePreview));
 const noResult = approval();
 check(
   ': planApprover refuses without a reviewer result',
@@ -360,7 +361,7 @@ check(
 
 const CLI = path.join(here, '..', 'bin', 'promptobus.js');
 
-const plan = planApprover(WS, { target: REPO, task: TASK, dryRun: true });
+const plan = planApprover(WS, claudePreview);
 check(
   ': the approver is told whom it may write — the orchestrator and the worker of its task, not the reviewer',
   plan.prompt.includes(
@@ -378,10 +379,10 @@ check(
   JSON.stringify({ address: plan.address, cloneRoot: plan.cloneRoot, worktree: plan.worktreePath }),
 );
 
-const claudePlan = planApprover(WS, { target: REPO, task: TASK, dryRun: true, harness: 'claude' });
+const claudePlan = plan;
 const splitRuntimeHost = hostOf(WS);
 splitRuntimeHost.guardArgv = (args) => ['/installed/layout-entry.mjs', 'bus', ...args];
-const splitRuntimePlan = planApprover(splitRuntimeHost, { target: REPO, task: TASK, dryRun: true, harness: 'claude' });
+const splitRuntimePlan = planApprover(splitRuntimeHost, claudePreview);
 check(
   'approver owned hooks use busArgv when the project guard has a distinct installed entry',
   splitRuntimePlan.launch.settings.hooks.Stop[0].hooks[0].command.includes(`"${splitRuntimeHost.busArgv([])[0]}"`) &&
@@ -433,7 +434,7 @@ check(
 
 const ASSIGN = path.join(SB, 'approver-assign.md');
 writeFileSync(ASSIGN, 'Accept the piece. Do not push.\n');
-const briefed = planApprover(WS, { target: REPO, task: TASK, dryRun: true, brief: ASSIGN });
+const briefed = planApprover(WS, { ...claudePreview, brief: ASSIGN });
 check(
   ': --brief is the approver assignment in the lift prompt',
   briefed.prompt.includes('## Assignment') && briefed.prompt.includes('Accept the piece. Do not push.'),
@@ -471,7 +472,7 @@ check(
     .split('\n')
     .find((line) => line.includes('--brief')) ?? '',
 );
-const emptyBrief = thrown(() => planApprover(WS, { target: REPO, task: TASK, dryRun: true, brief: '' }));
+const emptyBrief = thrown(() => planApprover(WS, { ...claudePreview, brief: '' }));
 check(
   ': an empty --brief is refused the way spawn refuses it',
   emptyBrief.threw && /needed --brief/.test(emptyBrief.msg),
@@ -493,7 +494,7 @@ const briefNames = (home, taskId) =>
   existsSync(store.filesDir(home, taskId))
     ? readdirSync(store.filesDir(home, taskId)).filter((name) => name.startsWith('brief-'))
     : [];
-await capture(() => approverLift(WS, { target: REPO, task: TASK, dryRun: true, brief: ASSIGN }));
+await capture(() => approverLift(WS, { ...claudePreview, brief: ASSIGN }));
 check(
   ': a dry-run approver lift keeps no brief',
   briefNames(HOME, TASK).length === 0,
@@ -503,9 +504,7 @@ let unratedApprover;
 try {
   unratedApprover = await capture(() =>
     approverLift(WS, {
-      target: REPO,
-      task: TASK,
-      dryRun: true,
+      ...claudePreview,
       strategy: 'balanced',
       model: 'claude-next-9',
     }),
@@ -993,7 +992,7 @@ const LIVE = path.join(SB, 'live');
 mkdirSync(LIVE, { recursive: true });
 const LIVE_WS = path.join(LIVE, 'ws');
 mkdirSync(LIVE_WS, { recursive: true });
-writeHostConfig(LIVE_WS, { tools: ['claude', 'cursor', 'codex'] });
+writeHostConfig(LIVE_WS, { tools: ['claude'] });
 writeFileSync(path.join(LIVE_WS, 'AGENTS.md'), 'workspace\n');
 g(LIVE_WS, 'init', '-b', 'main');
 const LIVE_REPO = path.join(LIVE_WS, 'repos', 'external', 'promptobus');
@@ -1504,6 +1503,7 @@ const ultraApprover = spawnSync(
       `await m.approverLift(${JSON.stringify(WS)}, ${JSON.stringify({
         target: REPO,
         task: ULTRA_TASK,
+        harness: 'claude',
         effort: 'ultracode',
       })});`,
   ],

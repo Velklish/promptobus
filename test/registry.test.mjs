@@ -301,6 +301,7 @@ test('spawn refuses a departed step prefix while its participant still owns the 
     owner: null,
   });
   store.upsertParticipant(home, task.id, store.participantRecord('reviewer:x', {}, SHIPPED));
+  const launch = { brief, task: task.id, harness: 'claude' };
   const mcp = store.participantMcpPath(home, task.id, 'reviewer:x');
   const settings = store.participantSettingsPath(home, task.id, 'reviewer:x');
   mkdirSync(path.dirname(mcp), { recursive: true });
@@ -310,8 +311,7 @@ test('spawn refuses a departed step prefix while its participant still owns the 
     () =>
       spawn(host, {
         repo: 'repo',
-        brief,
-        task: task.id,
+        ...launch,
         worker: 'reviewer-x',
         tool: { ok: false, reason: 'fixture tool must not run' },
       }),
@@ -323,8 +323,7 @@ test('spawn refuses a departed step prefix while its participant still owns the 
   const allowed = await capture(() =>
     spawn(host, {
       repo: 'repo',
-      brief,
-      task: task.id,
+      ...launch,
       worker: 'reviewer-y',
       dryRun: true,
     }),
@@ -339,8 +338,7 @@ test('spawn refuses a departed step prefix while its participant still owns the 
     () =>
       spawn(host, {
         repo: 'reviewer',
-        brief,
-        task: task.id,
+        ...launch,
         tool: { ok: false, reason: 'fixture tool must not run' },
       }),
     /owner step name "reviewer-2" shares workers\/reviewer-2\.mcp\.json with existing participant reviewer:2/,

@@ -47,6 +47,7 @@ const host = hostOf(ws);
 const cli = fileURLToPath(new URL('../bin/promptobus.js', import.meta.url));
 const home = host.promptobusHome();
 const task = 'step-t20260927-000000';
+const preview = { target: subject, task, dryRun: true, harness: 'claude' };
 store.createTask(home, { id: task, title: 'gate steps', status: 'active', participants: [] });
 const assignedAt = '2026-09-26T00:00:00.000Z';
 const registry = registryOf(host);
@@ -67,7 +68,7 @@ const result = (address) =>
 participant('worker:piece', { repoAbs: clone, worktree: subject, baseSha: base });
 
 test('the first gate lifts without a predecessor, and a later gate names the missing result', () => {
-  const first = planReview(host, { target: subject, task, stepName: 'reviewer', dryRun: true });
+  const first = planReview(host, { ...preview, stepName: 'reviewer' });
   assert.equal(first.address, 'reviewer:piece');
   assert.throws(
     () => planReview(host, { target: subject, task, stepName: 'security', dryRun: true }),
@@ -82,7 +83,7 @@ test('the first gate lifts without a predecessor, and a later gate names the mis
 test('a later gate requires the current result at the same subject', () => {
   participant('reviewer:piece', { repoAbs: subject, reviewAssignedAt: assignedAt });
   result('reviewer:piece');
-  const security = planReview(host, { target: subject, task, stepName: 'security', dryRun: true });
+  const security = planReview(host, { ...preview, stepName: 'security' });
   assert.equal(security.address, 'security:piece');
   assert.ok(security.diffPath.includes('security-piece.diff'));
   store.bus(home).assignParticipant(task, store.participantOf(store.readTask(home, task), 'reviewer:piece'));
@@ -107,7 +108,11 @@ test('a main-tree gate needs both predecessor and owner results', () => {
     /step approver requires a type=result message from worker:piece/,
   );
   result('worker:piece');
-  const planned = planApprover(host, { target: subject, task, stepName: 'approver', dryRun: true });
+  assert.throws(
+    () => planApprover(host, { ...preview, harness: undefined, stepName: 'approver' }),
+    /Multiple harnesses/,
+  );
+  const planned = planApprover(host, { ...preview, stepName: 'approver' });
   assert.equal(planned.address, 'approver:piece');
   assert.equal(planned.repoDir, subject);
   assert.ok(planned.worktreePath.startsWith(path.join(clone, '.promptobus-worktrees')));
@@ -240,18 +245,15 @@ test('a cleared predecessor assignment refuses the next gate until a new result'
   });
   store.stampReviewAssignment(home, task, 'security:piece', assignment.message.id, assignment.message.ts);
   result('security:piece');
-  assert.equal(
-    planApprover(host, { target: subject, task, stepName: 'approver', dryRun: true }).address,
-    'approver:piece',
-  );
+  assert.equal(planApprover(host, { ...preview, stepName: 'approver' }).address, 'approver:piece');
 });
 
 test('step and the review aliases print the selected declared step', async () => {
-  const selected = await capture(() => step(host, { stepName: 'security', target: subject, task, dryRun: true }));
+  const selected = await capture(() => step(host, { ...preview, stepName: 'security' }));
   assert.match(selected, /step security \(reads-diff\)/);
-  const reviewed = await capture(() => review(host, { target: subject, task, dryRun: true }));
+  const reviewed = await capture(() => review(host, preview));
   assert.match(reviewed, /step reviewer \(reads-diff\)/);
-  const accepted = await capture(() => review(host, { target: subject, task, approver: true, dryRun: true }));
+  const accepted = await capture(() => review(host, { ...preview, approver: true }));
   assert.match(accepted, /step approver \(writes-main-tree\)/);
   await assert.rejects(
     () => step(host, { stepName: 'worker', target: subject, task, dryRun: true }),
@@ -260,11 +262,15 @@ test('step and the review aliases print the selected declared step', async () =>
 });
 
 test('the checkout CLI accepts step and prints the selected step', () => {
-  const run = spawnSync(process.execPath, [cli, 'step', 'security', subject, '--task', task, '--dry-run'], {
-    cwd: ws,
-    encoding: 'utf8',
-    env: { ...process.env, PROMPTOBUS_HOME: home },
-  });
+  const run = spawnSync(
+    process.execPath,
+    [cli, 'step', 'security', subject, '--task', task, '--harness', 'claude', '--dry-run'],
+    {
+      cwd: ws,
+      encoding: 'utf8',
+      env: { ...process.env, PROMPTOBUS_HOME: home },
+    },
+  );
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /step security \(reads-diff\)/);
   assert.match(run.stdout, /security:piece/);
@@ -276,7 +282,7 @@ test('an approver-only declaration has no review alias and waits for the owner r
     () => review(onlyHost, { target: subject, task, dryRun: true }),
     /review has no reads-diff gate in the declared pipeline/,
   );
-  const out = await capture(() => review(onlyHost, { target: subject, task, approver: true, dryRun: true }));
+  const out = await capture(() => review(onlyHost, { ...preview, approver: true }));
   assert.match(out, /step approver \(writes-main-tree\)/);
   const noOwnerTask = 'step-no-owner-t20260927-000001';
   store.createTask(home, { id: noOwnerTask, title: 'missing owner result', status: 'active', participants: [] });
@@ -293,7 +299,7 @@ test('an approver-only declaration has no review alias and waits for the owner r
     ),
   );
   assert.throws(
-    () => planApprover(onlyHost, { target: subject, task: noOwnerTask, stepName: 'approver', dryRun: true }),
+    () => planApprover(onlyHost, { ...preview, task: noOwnerTask, stepName: 'approver' }),
     /type=result message from worker:piece/,
   );
 });
@@ -340,7 +346,7 @@ test('a renamed owner is the recorded worktree owner and its result opens the ma
     type: 'result',
     body: 'reported',
   });
-  const planned = planApprover(renamedHost, { target: subject, task: noOwnerTask, stepName: 'approver', dryRun: true });
+  const planned = planApprover(renamedHost, { ...preview, task: noOwnerTask, stepName: 'approver' });
   assert.equal(planned.address, 'approver:piece');
   assert.equal(planned.workerAddress, 'builder:piece');
 });
@@ -433,7 +439,7 @@ test('the one direct route joins the declared owner and writes-main-tree step on
       complete: true,
     }),
   };
-  const merge = planApprover(keyedHost, { target: subject, task: routedTask, stepName: 'merge', dryRun: true });
+  const merge = planApprover(keyedHost, { ...preview, task: routedTask, stepName: 'merge' });
   assert.ok(merge.worktreePath.startsWith(path.join(clone, '.promptobus-worktrees')));
   assert.ok(merge.prompt.includes(`session cwd is the approver worktree ${merge.worktreePath}`));
   assert.ok(merge.addDirs.includes(subject));
@@ -502,13 +508,14 @@ test('strict launch policy admits step/review/approver before selector and prese
 
   const events = [];
   let preflightMode = 'allow';
-  let resolvedSelection = {
+  const selection = (harnesses, revision) => ({
     status: 'ready',
-    harnesses: ['codex'],
+    harnesses,
     source: 'declared',
     sourcePath: path.join(ws, 'promptobus.json'),
-    revision: 'rev-step-1',
-  };
+    revision,
+  });
+  let resolvedSelection = selection(['codex'], 'rev-step-1');
   const strictHost = {
     ...host,
     strictLaunchPolicy: {
@@ -542,68 +549,29 @@ test('strict launch policy admits step/review/approver before selector and prese
     },
   };
 
-  // Direct synchronous calls refuse cleanly before touching selector on a strict host.
-  assert.throws(
-    () =>
-      planReview(strictHost, { target: subject, task: strictTask, stepName: 'reviewer', contextPurpose: 'technical' }),
-    /Strict launch policy requires async/,
-  );
-  assert.throws(
-    () =>
-      planApprover(strictHost, {
-        target: subject,
-        task: strictTask,
-        stepName: 'approver',
-        contextPurpose: 'technical',
-      }),
-    /Strict launch policy requires async/,
-  );
+  const strictPreview = { target: subject, task: strictTask, contextPurpose: 'technical', dryRun: true };
+  const reviewer = { ...strictPreview, stepName: 'reviewer' };
+  const approver = { ...strictPreview, stepName: 'approver' };
+  const asyncRequired = /Strict launch policy requires async/;
+  assert.throws(() => planReview(strictHost, reviewer), asyncRequired);
+  assert.throws(() => planApprover(strictHost, approver), asyncRequired);
   assert.equal(events.length, 0);
 
-  // Refusals from resolveHarnesses and authorizeLaunch stop before selector and writes.
-  resolvedSelection = {
-    status: 'ready',
-    harnesses: [],
-    source: 'declared',
-    sourcePath: path.join(ws, 'promptobus.json'),
-    revision: 'rev-empty',
-  };
-  await assert.rejects(
-    () =>
-      step(strictHost, {
-        stepName: 'reviewer',
-        target: subject,
-        task: strictTask,
-        contextPurpose: 'technical',
-        dryRun: true,
-      }),
-    /tools: \[\]/,
-  );
-  assert.deepEqual(
-    events.map((e) => e.op),
-    ['resolveHarnesses'],
-  );
-
-  events.length = 0;
-  resolvedSelection = {
-    status: 'ready',
-    harnesses: ['codex'],
-    source: 'declared',
-    sourcePath: path.join(ws, 'promptobus.json'),
-    revision: 'rev-step-1',
-  };
+  for (const [choices, reason] of [
+    [[], /tools: \[\]/],
+    [['claude', 'codex'], /Multiple harnesses/],
+  ]) {
+    resolvedSelection = selection(choices, 'rev-' + choices.length);
+    await assert.rejects(step(strictHost, reviewer), reason);
+    assert.deepEqual(
+      events.map((e) => e.op),
+      ['resolveHarnesses'],
+    );
+    events.length = 0;
+  }
+  resolvedSelection = selection(['codex'], 'rev-step-1');
   preflightMode = 'refuse';
-  await assert.rejects(
-    () =>
-      step(strictHost, {
-        stepName: 'reviewer',
-        target: subject,
-        task: strictTask,
-        contextPurpose: 'technical',
-        dryRun: true,
-      }),
-    /Launch refused \(trust-required\): trust missing for step/,
-  );
+  await assert.rejects(() => step(strictHost, reviewer), /Launch refused \(trust-required\): trust missing for step/);
   assert.deepEqual(
     events.map((e) => e.op),
     ['resolveHarnesses', 'authorizeLaunch'],
@@ -612,15 +580,7 @@ test('strict launch policy admits step/review/approver before selector and prese
   // Allowed path auto-selects sole codex before contextPreflightOnly selector and approverLift.
   events.length = 0;
   preflightMode = 'allow';
-  const revPlan = await captureSplit(() =>
-    step(strictHost, {
-      stepName: 'reviewer',
-      target: subject,
-      task: strictTask,
-      contextPurpose: 'technical',
-      dryRun: true,
-    }),
-  );
+  const revPlan = await captureSplit(() => step(strictHost, reviewer));
   assert.equal(revPlan.value.driver.id, 'codex');
   assert.equal(events[0].op, 'resolveHarnesses');
   assert.equal(events[1].op, 'authorizeLaunch');
@@ -653,23 +613,9 @@ test('strict launch policy admits step/review/approver before selector and prese
     body: 'reviewed',
   });
   // Dead security step unlocks approver while testing replace on dead reviewer.
-  resolvedSelection = {
-    status: 'ready',
-    harnesses: ['claude', 'codex'],
-    source: 'declared',
-    sourcePath: path.join(ws, 'promptobus.json'),
-    revision: 'rev-step-2',
-  };
+  resolvedSelection = selection(['claude', 'codex'], 'rev-step-2');
   events.length = 0;
-  const rebindPlan = await captureSplit(() =>
-    review(strictHost, {
-      target: subject,
-      task: strictTask,
-      harness: 'codex',
-      contextPurpose: 'technical',
-      dryRun: true,
-    }),
-  );
+  const rebindPlan = await captureSplit(() => review(strictHost, { ...strictPreview, harness: 'codex' }));
   assert.equal(rebindPlan.value.driver.id, 'codex');
   assert.equal(events[1].target.mode, 'replace');
   assert.equal(events[1].target.participant, 'reviewer:piece');
@@ -691,23 +637,9 @@ test('strict launch policy admits step/review/approver before selector and prese
     type: 'result',
     body: 'security ok',
   });
-  resolvedSelection = {
-    status: 'ready',
-    harnesses: ['codex'],
-    source: 'declared',
-    sourcePath: path.join(ws, 'promptobus.json'),
-    revision: 'rev-step-3',
-  };
+  resolvedSelection = selection(['codex'], 'rev-step-3');
   events.length = 0;
-  const appPlan = await captureSplit(() =>
-    step(strictHost, {
-      stepName: 'approver',
-      target: subject,
-      task: strictTask,
-      contextPurpose: 'technical',
-      dryRun: true,
-    }),
-  );
+  const appPlan = await captureSplit(() => step(strictHost, approver));
   assert.equal(appPlan.value.driver.id, 'codex');
   assert.equal(events[0].op, 'resolveHarnesses');
   assert.equal(events[0].target, undefined);
