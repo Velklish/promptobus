@@ -1,4 +1,6 @@
-import { check } from './check.mjs';
+import './home.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import path from 'node:path';
 import { makeSandbox } from './sandbox.mjs';
 import { commandReceipts, readStopConfirmation } from '../lib/codex-command-receipts.js';
@@ -202,47 +204,27 @@ function fixture(events, replay, turnThread = 'thread') {
   return readStopConfirmation(ledger.file, identity).ok;
 }
 for (const [name, mutate, expected = false] of cases) {
-  const events = structuredClone([start, end]);
-  mutate(events);
   for (const replay of [false, true])
-    check(
-      `declined accounting ${replay ? 'replay' : 'observer'}: ${name}`,
-      fixture(events, replay) === expected,
-      `expected terminal=${expected}`,
-    );
+    test(`declined ${replay ? 'replay' : 'observer'}: ${name}`, () => {
+      const events = structuredClone([start, end]);
+      mutate(events);
+      assert.equal(fixture(events, replay), expected);
+    });
 }
-for (const [name, mutate] of [
-  [
-    'completed row pretending to start',
-    (events) => {
-      events[0].receiptKind = 'item/completed';
-    },
-  ],
-  [
-    'started row pretending to complete',
-    (events) => {
-      events[1].receiptKind = 'item/started';
-    },
-  ],
-  [
-    'contradictory start flag',
-    (events) => {
-      events[0].receiptOverride = { completed: true };
-    },
-  ],
-  [
-    'truthy completion flag',
-    (events) => {
-      events[1].receiptOverride = { completed: 1 };
-    },
-  ],
+for (const [name, index, patch] of [
+  ['completed row pretending to start', 0, { receiptKind: 'item/completed' }],
+  ['started row pretending to complete', 1, { receiptKind: 'item/started' }],
+  ['contradictory start flag', 0, { receiptOverride: { completed: true } }],
+  ['truthy completion flag', 1, { receiptOverride: { completed: 1 } }],
 ]) {
-  const events = structuredClone([start, end]);
-  mutate(events);
-  check(`declined accounting replay: ${name}`, !fixture(events, true));
+  test(`Reject contradictory replay: ${name}`, () => {
+    const events = structuredClone([start, end]);
+    Object.assign(events[index], patch);
+    assert.equal(fixture(events, true), false);
+  });
 }
-for (const thread of ['foreign', null])
-  check(
-    `declined accounting replay: turn start thread ${thread}`,
-    !fixture(structuredClone([start, end]), true, thread),
-  );
+for (const thread of ['foreign', null]) {
+  test(`Reject turn start for thread ${thread}`, () => {
+    assert.equal(fixture(structuredClone([start, end]), true, thread), false);
+  });
+}

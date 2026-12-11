@@ -1,4 +1,5 @@
 import './home.mjs';
+import { writeStopReceipt } from './codex-stop-receipt.mjs';
 import { makeServiceTestDirectory } from './service-test-directory.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -7,8 +8,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStandaloneHost } from '../dist/host-index.js';
 import { createTask, participantOf, participantRecord, readTask, upsertParticipant } from '../lib/store.js';
-import { commandReceipts } from '../lib/codex-command-receipts.js';
-import { codexStateHome, sessionFile, sessionKey, writeSession } from '../lib/codex-session.js';
+import { sessionFile, writeSession } from '../lib/codex-session.js';
+import { readPrivate, writePrivate } from '../lib/service-state.js';
 import { retainNativeStop } from '../lib/native-lifecycle.js';
 import {
   ensureWorkspaceService,
@@ -19,7 +20,7 @@ import {
 } from '../lib/service-client.js';
 import { makeSandbox, writeHostConfig } from './sandbox.mjs';
 
-test('confirmed managed Stop retires only its own service client', async () => {
+test('confirmed managed Stop retires only its own service client', async (t) => {
   const root = realpathSync(makeSandbox('promptobus-service-operation-retirement-'));
   const privateHome = makeServiceTestDirectory('pb-retirement-');
   const home = path.join(root, '.promptobus'),
@@ -47,7 +48,7 @@ test('confirmed managed Stop retires only its own service client', async () => {
     await ensureWorkspaceService(host, options);
     const task = 'retirement-t20261110-000000';
     createTask(home, { id: task, title: 'retirement', owner: 'owner' });
-    const make = async (address, ref, mode = 'managed', nativeKind = 'codex') => {
+    const make = async (address, ref, mode = 'managed', nativeKind = 'codex', child) => {
       const record = {
         ref,
         home,
@@ -60,8 +61,11 @@ test('confirmed managed Stop retires only its own service client', async () => {
         state: 'dead',
         stopConfirmed: true,
       };
+      if (child) createTask(home, { id: child, parent: task, teamlead: address, owner: record.threadId });
       writeSession(record, env);
-      const recordPath = sessionFile(ref, env);
+      const nativeRecordPath = sessionFile(ref, env);
+      const recordPath = child ? path.join(root, `teamlead-root-${address.split(':')[1]}.json`) : nativeRecordPath;
+      if (child) writeFileSync(recordPath, JSON.stringify(record));
       upsertParticipant(
         home,
         task,
@@ -72,6 +76,7 @@ test('confirmed managed Stop retires only its own service client', async () => {
           sessionId: record.threadId,
           sessionRecord: recordPath,
           nativeLaunchId: record.launchId,
+          ...(child ? { childTask: child } : {}),
         }),
       );
       const client = await registerServiceClient(
@@ -85,7 +90,7 @@ test('confirmed managed Stop retires only its own service client', async () => {
         options,
       );
       clients.push(client);
-      return { record, recordPath, client };
+      return { record, recordPath, nativeRecordPath, client };
     };
     const stopped = await make('worker:stopped', 'stopped'),
       unknown = await make('worker:unknown', 'unknown');
@@ -94,23 +99,7 @@ test('confirmed managed Stop retires only its own service client', async () => {
       assert.equal(existsSync(actor.client.credentialFile), true, 'test must start with an issued credential');
       actor.record.holderPid = 2147483646;
       actor.record.appPid = 2147483645;
-      const file = path.join(
-        codexStateHome(env),
-        'receipts',
-        sessionKey(actor.record.ref),
-        sessionKey(actor.record.launchId) + '.jsonl',
-      );
-      const ledger = commandReceipts(file, { format: 1, ...actor.record }),
-        deadlineAt = Date.now() + 5000;
-      ledger.append('stop/requested', { threadId: actor.record.threadId, deadlineAt });
-      ledger.append('app-server/close', { code: 0, signal: null });
-      ledger.append('stop/confirmed', {
-        ...actor.record,
-        commands: [],
-        appClose: { code: 0, signal: null },
-        deadlineAt,
-        originalToolReceipt: 'not synthesized',
-      });
+      const file = writeStopReceipt(actor.record, env);
       retainNativeStop(actor.record, file);
       rmSync(actor.recordPath);
       return file;
@@ -119,10 +108,21 @@ test('confirmed managed Stop retires only its own service client', async () => {
     stoppedReceipt(stopped);
     stoppedReceipt(attached);
     rmSync(unknown.recordPath);
+    await t.test('Reject a Claude binding for a Codex participant at registration', async () => {
+      await assert.rejects(make('worker:binding', 'binding', 'managed', 'claude'), {
+        message: 'Managed lifetime has no matching task, participant and launch record',
+      });
+    });
     const negatives = [];
     for (const damage of ['receipt', 'thread', 'launch', 'live-holder', 'ref', 'unlaunched', 'binding']) {
-      const actor = await make(`worker:${damage}`, damage, 'managed', damage === 'binding' ? 'claude' : 'codex'),
-        file = stoppedReceipt(actor);
+      const actor = await make(`worker:${damage}`, damage);
+      if (damage === 'binding') {
+        const credential = actor.client.credentialFile;
+        const grant = readPrivate(credential);
+        assert.deepEqual(grant.nativeBinding, { kind: 'codex', state: 'pending' });
+        writePrivate(credential, { ...grant, nativeBinding: { kind: 'claude', state: 'pending' } });
+      }
+      const file = stoppedReceipt(actor);
       const p = participantOf(readTask(home, task), actor.record.address);
       if (damage === 'receipt' || damage === 'unlaunched') rmSync(file);
       if (damage === 'unlaunched') p.metadata.nativeUnlaunched = actor.record.launchId;
@@ -138,47 +138,7 @@ test('confirmed managed Stop retires only its own service client', async () => {
       const ref = `alias-${damage}`,
         address = `teamlead:${damage}`,
         child = `retirement-child-${damage}-t20261110-000000`;
-      const record = {
-        ref,
-        home,
-        task,
-        address,
-        launchId: `launch-${ref}`,
-        threadId: `thread-${ref}`,
-        holderPid: process.pid,
-        appPid: process.pid,
-        state: 'dead',
-        stopConfirmed: true,
-      };
-      createTask(home, { id: child, parent: task, teamlead: address, owner: record.threadId });
-      writeSession(record, env);
-      const nativeRecordPath = sessionFile(ref, env),
-        recordPath = path.join(root, `teamlead-root-${damage}.json`);
-      writeFileSync(recordPath, JSON.stringify(record));
-      upsertParticipant(
-        home,
-        task,
-        participantRecord(address, {
-          harness: 'codex',
-          mode: 'managed',
-          sessionRef: ref,
-          sessionId: record.threadId,
-          sessionRecord: recordPath,
-          nativeLaunchId: record.launchId,
-          childTask: child,
-        }),
-      );
-      const client = await registerServiceClient(
-        host,
-        {
-          cwd: root,
-          env: { ...env, PROMPTOBUS_TASK: task, PROMPTOBUS_ROLE: address },
-          nativeBinding: { kind: 'codex', state: 'pending' },
-          lifetime: { kind: 'managed', task, address, ref, record: recordPath, launchId: record.launchId },
-        },
-        options,
-      );
-      clients.push(client);
+      const { record, recordPath, nativeRecordPath, client } = await make(address, ref, 'managed', 'codex', child);
       assert.equal(existsSync(client.credentialFile), true);
       upsertParticipant(
         home,
@@ -224,9 +184,13 @@ test('confirmed managed Stop retires only its own service client', async () => {
       'missing launch record without Stop proof remains unknown',
     );
     for (const { damage, actor } of negatives)
-      assert.equal(existsSync(actor.client.credentialFile), true, `${damage} must retain its client`);
+      await t.test(`Retain client with damaged ${damage}`, () =>
+        assert.equal(existsSync(actor.client.credentialFile), true),
+      );
     for (const { damage, client } of aliases)
-      assert.equal(existsSync(client.credentialFile), damage !== 'valid', `alias ${damage} retirement`);
+      await t.test(`Alias retirement: ${damage}`, () =>
+        assert.equal(existsSync(client.credentialFile), damage !== 'valid'),
+      );
     assert.equal(status.unknownManaged, 10);
     assert.deepEqual(participantOf(readTask(home, task), 'worker:stopped'), before);
     for (const client of clients)

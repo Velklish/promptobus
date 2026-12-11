@@ -38,14 +38,21 @@ test('OpenCode dispatcher returns holder inspection instructions for an unknown 
   assert.doesNotMatch(route, /undefined|tmux|app-server|opencode --session/);
 });
 
+function assertGoneRoute(line) {
+  assert.match(line, /worker:audit GONE/);
+  assert.match(line, /--harness opencode/);
+}
+function goneSessions() {
+  return { [address]: viewOf({ sessionId: id }, []) };
+}
+
 test('OpenCode gone inspector view reaches the status stall line with relift instructions', () => {
-  const sessions = { [address]: viewOf({ sessionId: id }, []) };
+  const sessions = goneSessions();
   const blocked = blockedParticipants(home, task, participants, sessions);
   assert.equal(blocked.length, 1);
   assert.equal(blocked[0].kind, 'gone');
   const line = stallLine(blocked[0], task, host);
-  assert.match(line, /worker:audit GONE/);
-  assert.match(line, /--harness opencode/);
+  assertGoneRoute(line);
   assert.match(line, /Work delivered/);
 });
 
@@ -66,11 +73,10 @@ test('OpenCode status renders a stalled session and its recovery instructions', 
 });
 
 test('OpenCode warden reports a gone session once and completes the next reporting round', async () => {
-  const sessions = { [address]: viewOf({ sessionId: id }, []) };
+  const sessions = goneSessions();
   const first = await reportStalls(home, task, { sessions, host });
   assert.equal(first.length, 1);
-  assert.match(first[0], /worker:audit GONE/);
-  assert.match(first[0], /--harness opencode/);
+  assertGoneRoute(first[0]);
   assert.deepEqual(await reportStalls(home, task, { sessions, host }), []);
 });
 

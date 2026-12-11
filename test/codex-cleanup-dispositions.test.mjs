@@ -1,4 +1,6 @@
-import { check } from './check.mjs';
+import './home.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createStandaloneHost } from '../dist/host-index.js';
@@ -122,154 +124,156 @@ async function refusedInvoke(f, operation) {
 
 try {
   for (const operation of ['sweep', 'done']) {
-    const f = fixture();
-    mkdirSync(f.nativeHome, { recursive: true });
-    const privateFile = path.join(f.nativeHome, 'auth.json');
-    writeFileSync(privateFile, 'owned prelaunch home; no native issue', { mode: 0o600 });
-    releaseNativeReservation(home, f.task, f.reserved);
-    check(
-      `${operation} fixture uses the exact released generation rather than inferring never-invoked from record absence`,
-      current(f).metadata.nativeUnlaunched === f.reserved.metadata.nativeLaunchId && !existsSync(sessionFile(f.ref)),
-    );
-    const released = current(f);
-    store.upsertParticipant(home, f.task, {
-      ...released,
-      metadata: { ...released.metadata, nativeLaunchId: 'replacement-generation' },
+    await test(`${operation} requires the exact unlaunched generation`, async () => {
+      const f = fixture();
+      mkdirSync(f.nativeHome, { recursive: true });
+      const privateFile = path.join(f.nativeHome, 'auth.json');
+      writeFileSync(privateFile, 'owned prelaunch home; no native issue', { mode: 0o600 });
+      releaseNativeReservation(home, f.task, f.reserved);
+      assert.ok(
+        current(f).metadata.nativeUnlaunched === f.reserved.metadata.nativeLaunchId && !existsSync(sessionFile(f.ref)),
+        `${operation} fixture uses the exact released generation rather than inferring never-invoked from record absence`,
+      );
+      const released = current(f);
+      store.upsertParticipant(home, f.task, {
+        ...released,
+        metadata: { ...released.metadata, nativeLaunchId: 'replacement-generation' },
+      });
+      const beforeRefusal = snapshot(f);
+      const refused = await refusedInvoke(f, operation);
+      assert.ok(
+        refused.failed && /unresolved/.test(refused.error?.message ?? '') && same(beforeRefusal),
+        `${refused.error?.stack ?? ''}\n${refused.out}`,
+      );
+      store.upsertParticipant(home, f.task, released);
+      await capture(() => invoke(f, operation));
+      assert.ok(
+        localRemoved(f) &&
+          readFileSync(privateFile, 'utf8') === 'owned prelaunch home; no native issue' &&
+          !existsSync(sessionFile(f.ref)) &&
+          !current(f).metadata.nativeStop &&
+          closedAsExpected(f, operation),
+        `public ${operation} permits task-local cleanup for an exact never-invoked generation while retaining its private home`,
+      );
+      assert.ok(
+        current(f).metadata.nativeLaunchId === released.metadata.nativeLaunchId &&
+          current(f).metadata.nativeUnlaunched === released.metadata.nativeUnlaunched,
+        `public ${operation} does not rewrite the released generation or manufacture native Stop proof`,
+      );
     });
-    const beforeRefusal = snapshot(f);
-    const refused = await refusedInvoke(f, operation);
-    check(
-      `public ${operation} refuses a stale never-invoked marker before any destructive cleanup`,
-      refused.failed && /unresolved/.test(refused.error?.message ?? '') && same(beforeRefusal),
-      `${refused.error?.stack ?? ''}\n${refused.out}`,
-    );
-    store.upsertParticipant(home, f.task, released);
-    await capture(() => invoke(f, operation));
-    check(
-      `public ${operation} permits task-local cleanup for an exact never-invoked generation while retaining its private home`,
-      localRemoved(f) &&
-        readFileSync(privateFile, 'utf8') === 'owned prelaunch home; no native issue' &&
-        !existsSync(sessionFile(f.ref)) &&
-        !current(f).metadata.nativeStop &&
-        closedAsExpected(f, operation),
-    );
-    check(
-      `public ${operation} does not rewrite the released generation or manufacture native Stop proof`,
-      current(f).metadata.nativeLaunchId === released.metadata.nativeLaunchId &&
-        current(f).metadata.nativeUnlaunched === released.metadata.nativeUnlaunched,
-    );
   }
 
   for (const operation of ['sweep', 'done']) {
-    const f = fixture(),
-      gate = path.join(root, f.task + '.idle'),
-      env = { ...process.env, PROMPTOBUS_ROLE: address, PB_CLEANUP_IDLE_GATE: gate };
-    planParticipant(harness.home, address, { turns: [{ do: [] }] });
-    const launchId = f.reserved.metadata.nativeLaunchId;
-    const plan = {
-      argv: [],
-      files: [],
-      cwd: root,
-      prompt: 'Owned native cleanup fixture',
-      settings: {},
-      trustProject: false,
-      mcpConfig: { mcpServers: {} },
-      codexHome: f.nativeHome,
-      prelaunchBinding: {},
-      service: { launchId, beforeStart: async () => {}, realize: async () => {}, revoke: async () => {} },
-    };
-    launched.push({ ...f, env });
-    await codexDriver.spawn(plan, {
-      tool: { bin: path.join(root, 'bin', 'codex') },
-      host,
-      home,
-      task: f.task,
-      address,
-      ref: f.ref,
-      role: 'worker',
-      cwd: root,
-      env,
-      persist: (_id, state, full) =>
-        persistNativeParticipant(home, f.task, f.reserved, {
-          sessionId: full,
-          sessionRecord: sessionFile(f.ref),
-          sessionState: state,
-        }),
+    await test(`${operation} preserves abandoned native history`, async () => {
+      const f = fixture(),
+        gate = path.join(root, f.task + '.idle'),
+        env = { ...process.env, PROMPTOBUS_ROLE: address, PB_CLEANUP_IDLE_GATE: gate };
+      planParticipant(harness.home, address, { turns: [{ do: [] }] });
+      const launchId = f.reserved.metadata.nativeLaunchId;
+      const plan = {
+        argv: [],
+        files: [],
+        cwd: root,
+        prompt: 'Owned native cleanup fixture',
+        settings: {},
+        trustProject: false,
+        mcpConfig: { mcpServers: {} },
+        codexHome: f.nativeHome,
+        prelaunchBinding: {},
+        service: { launchId, beforeStart: async () => {}, realize: async () => {}, revoke: async () => {} },
+      };
+      launched.push({ ...f, env });
+      await codexDriver.spawn(plan, {
+        tool: { bin: path.join(root, 'bin', 'codex') },
+        host,
+        home,
+        task: f.task,
+        address,
+        ref: f.ref,
+        role: 'worker',
+        cwd: root,
+        env,
+        persist: (_id, state, full) =>
+          persistNativeParticipant(home, f.task, f.reserved, {
+            sessionId: full,
+            sessionRecord: sessionFile(f.ref),
+            sessionState: state,
+          }),
+      });
+      const readyDeadline = Date.now() + 15000;
+      const native = await waitFor(
+        () => {
+          const record = readSession(f.ref);
+          return record?.turns >= 1 && !record.busy && existsSync(gate + '.held') ? record : null;
+        },
+        { timeoutMs: 15000 },
+      );
+      if (!native?.nativeAdmission?.process || processState(native.nativeAdmission.process) !== 'alive') {
+        throw new Error('Cleanup policy fixture has no live API-correlated owned app-server');
+      }
+      writeFileSync(gate + '.release', 'release actual idle');
+      const completed = await waitFor(
+        () => {
+          const record = readSession(f.ref),
+            log = holderLogFile(f.ref);
+          return (
+            record?.turns >= 1 &&
+            !record.busy &&
+            record.lastEvent === 'thread/status/changed' &&
+            existsSync(log) &&
+            readFileSync(log, 'utf8')
+              .split('\n')
+              .some((line) => line.endsWith(' alive'))
+          );
+        },
+        { timeoutMs: Math.max(1, readyDeadline - Date.now()) },
+      );
+      if (!completed || existsSync(gate + '.timeout'))
+        throw new Error('Owned holder did not finish its actual idle publication');
+      const liveBefore = snapshot(f);
+      const liveRefusal = await refusedInvoke(f, operation);
+      assert.ok(
+        liveRefusal.failed &&
+          /unresolved|session is still alive/.test(`${liveRefusal.error?.message ?? ''}\n${liveRefusal.out}`) &&
+          same(liveBefore),
+        `${liveRefusal.error?.stack ?? ''}\n${liveRefusal.out}`,
+      );
+      // This is an owned fixture crash, never a native Stop claim. Only the exact captured
+      // app-server is signalled; its holder must independently observe closure and exit.
+      if (processState(native.nativeAdmission.process) !== 'alive')
+        throw new Error('Owned app-server changed before fixture crash');
+      process.kill(native.nativeAdmission.process.pid, 'SIGTERM');
+      const dead = await waitFor(() => !holderAlive(f.ref) && !pidAlive(readSession(f.ref)?.appPid), {
+        timeoutMs: 10000,
+      });
+      if (!dead) throw new Error('Owned cleanup fixture processes did not exit');
+      await capture(() => abandon(host, { task: f.task, address }));
+      const abandoned = current(f),
+        nativeFile = sessionFile(f.ref),
+        nativeBytes = readFileSync(nativeFile, 'utf8');
+      const auth = path.join(f.nativeHome, 'auth.json'),
+        authBytes = readFileSync(auth, 'utf8');
+      const history = path.join(harness.home, 'threads', `${native.threadId}.json`),
+        historyBytes = readFileSync(history, 'utf8');
+      assert.ok(
+        abandoned.metadata.abandoned.unknown.includes('stop-receipt') &&
+          !abandoned.metadata.nativeStop &&
+          readSession(f.ref).stopConfirmed !== true &&
+          processState(native.nativeAdmission.process) === 'dead',
+        `${operation} abandonment fixture records missing Stop after actual owned native exit`,
+      );
+      await capture(() => invoke(f, operation));
+      assert.ok(
+        localRemoved(f) &&
+          readFileSync(nativeFile, 'utf8') === nativeBytes &&
+          readFileSync(auth, 'utf8') === authBytes &&
+          readFileSync(history, 'utf8') === historyBytes &&
+          closedAsExpected(f, operation) &&
+          !current(f).metadata.nativeStop &&
+          current(f).metadata.nativeLaunchId === launchId,
+        `public ${operation} permits abandoned task-local cleanup while retaining exact native primary, private home and history`,
+      );
     });
-    const readyDeadline = Date.now() + 15000;
-    const native = await waitFor(
-      () => {
-        const record = readSession(f.ref);
-        return record?.turns >= 1 && !record.busy && existsSync(gate + '.held') ? record : null;
-      },
-      { timeoutMs: 15000 },
-    );
-    if (!native?.nativeAdmission?.process || processState(native.nativeAdmission.process) !== 'alive') {
-      throw new Error('Cleanup policy fixture has no live API-correlated owned app-server');
-    }
-    writeFileSync(gate + '.release', 'release actual idle');
-    const completed = await waitFor(
-      () => {
-        const record = readSession(f.ref),
-          log = holderLogFile(f.ref);
-        return (
-          record?.turns >= 1 &&
-          !record.busy &&
-          record.lastEvent === 'thread/status/changed' &&
-          existsSync(log) &&
-          readFileSync(log, 'utf8')
-            .split('\n')
-            .some((line) => line.endsWith(' alive'))
-        );
-      },
-      { timeoutMs: Math.max(1, readyDeadline - Date.now()) },
-    );
-    if (!completed || existsSync(gate + '.timeout'))
-      throw new Error('Owned holder did not finish its actual idle publication');
-    const liveBefore = snapshot(f);
-    const liveRefusal = await refusedInvoke(f, operation);
-    check(
-      `public ${operation} refuses the actual live native owner without terminal proof and preserves all resources`,
-      liveRefusal.failed &&
-        /unresolved|session is still alive/.test(`${liveRefusal.error?.message ?? ''}\n${liveRefusal.out}`) &&
-        same(liveBefore),
-      `${liveRefusal.error?.stack ?? ''}\n${liveRefusal.out}`,
-    );
-    // This is an owned fixture crash, never a native Stop claim. Only the exact captured
-    // app-server is signalled; its holder must independently observe closure and exit.
-    if (processState(native.nativeAdmission.process) !== 'alive')
-      throw new Error('Owned app-server changed before fixture crash');
-    process.kill(native.nativeAdmission.process.pid, 'SIGTERM');
-    const dead = await waitFor(() => !holderAlive(f.ref) && !pidAlive(readSession(f.ref)?.appPid), {
-      timeoutMs: 10000,
-    });
-    if (!dead) throw new Error('Owned cleanup fixture processes did not exit');
-    await capture(() => abandon(host, { task: f.task, address }));
-    const abandoned = current(f),
-      nativeFile = sessionFile(f.ref),
-      nativeBytes = readFileSync(nativeFile, 'utf8');
-    const auth = path.join(f.nativeHome, 'auth.json'),
-      authBytes = readFileSync(auth, 'utf8');
-    const history = path.join(harness.home, 'threads', `${native.threadId}.json`),
-      historyBytes = readFileSync(history, 'utf8');
-    check(
-      `${operation} abandonment fixture records missing Stop after actual owned native exit`,
-      abandoned.metadata.abandoned.unknown.includes('stop-receipt') &&
-        !abandoned.metadata.nativeStop &&
-        readSession(f.ref).stopConfirmed !== true &&
-        processState(native.nativeAdmission.process) === 'dead',
-    );
-    await capture(() => invoke(f, operation));
-    check(
-      `public ${operation} permits abandoned task-local cleanup while retaining exact native primary, private home and history`,
-      localRemoved(f) &&
-        readFileSync(nativeFile, 'utf8') === nativeBytes &&
-        readFileSync(auth, 'utf8') === authBytes &&
-        readFileSync(history, 'utf8') === historyBytes &&
-        closedAsExpected(f, operation) &&
-        !current(f).metadata.nativeStop &&
-        current(f).metadata.nativeLaunchId === launchId,
-    );
   }
 } finally {
   for (const f of launched) {

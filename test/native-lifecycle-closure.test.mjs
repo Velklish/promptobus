@@ -1,4 +1,5 @@
 import './home.mjs';
+import { writeStopReceipt } from './codex-stop-receipt.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import path from 'node:path';
@@ -12,9 +13,9 @@ import { REGISTRY } from '../lib/drivers.js';
 import { bindHandshake, claudeDriver, SESSION_RECORD_VAR } from '../lib/driver-claude.js';
 import { codexDriver } from '../lib/driver-codex.js';
 import { requireNativeIdle, requireNativeTerminal, reserveNativeParticipant } from '../lib/native-lifecycle.js';
-import { bindBeforeLaunch, liftoffParticipant } from '../lib/liftoff.js';
-import { findSessionByAddress, writeSession, sessionFile, sessionKey } from '../lib/codex-session.js';
-import { commandReceipts } from '../lib/codex-command-receipts.js';
+import { bindBeforeLaunch } from '../lib/driver-common.js';
+import { liftoffParticipant } from '../lib/liftoff.js';
+import { findSessionByAddress, writeSession, sessionFile } from '../lib/codex-session.js';
 import { retainNativeStop } from '../lib/native-lifecycle.js';
 import { done } from '../lib/done.js';
 import { spawn as spawnParticipant } from '../lib/spawn.js';
@@ -108,23 +109,7 @@ function confirmed(f, address, expected) {
     holderPid: 2147483646,
     appPid: 2147483645,
   };
-  const file = path.join(
-    process.env.PROMPTOBUS_CODEX_HOME,
-    'receipts',
-    sessionKey(stopped.ref),
-    sessionKey(stopped.launchId) + '.jsonl',
-  );
-  const receipt = commandReceipts(file, { format: 1, ...stopped });
-  const deadlineAt = Date.now() + 5000;
-  receipt.append('stop/requested', { threadId: stopped.threadId, deadlineAt });
-  receipt.append('app-server/close', { code: 0, signal: null });
-  receipt.append('stop/confirmed', {
-    ...stopped,
-    commands: [],
-    appClose: { code: 0, signal: null },
-    deadlineAt,
-    originalToolReceipt: 'not synthesized',
-  });
+  const file = writeStopReceipt(stopped, process.env);
   store.withTaskLock(f.home, f.task, () => retainNativeStop(stopped, file));
   return stopped;
 }

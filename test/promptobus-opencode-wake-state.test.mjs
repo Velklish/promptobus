@@ -1,4 +1,6 @@
-import { check } from './check.mjs';
+import './home.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { makeSandbox } from './sandbox.mjs';
@@ -11,7 +13,7 @@ writeFileSync(
   JSON.stringify({ holderPid: process.pid, url: 'http://127.0.0.1:12345', password: 'fixture', sessionId: 'fixture' }),
 );
 const notification = { task: 'wake-state-t20261013-140000', address: 'worker:fixture', unread: 1, messages: [] };
-const originalFetch = globalThis.fetch;
+
 const idle = [{ type: 'idle', outcome: 'succeeded' }];
 const busy = [{ type: 'assistant' }];
 const cases = [
@@ -30,31 +32,19 @@ const cases = [
   ['rejected state request', 200, { data: idle }, false],
   ['rejected follow-up status', 200, { data: idle }, false],
 ];
-try {
-  for (const [name, status, body, admitted] of cases) {
+for (const [name, status, body, admitted] of cases) {
+  test(`OpenCode wake ${name}: ${admitted ? 'deliver once' : 'refuse'}`, async (t) => {
     let posts = 0;
-    globalThis.fetch = async (_url, options) => {
+    t.mock.method(globalThis, 'fetch', async (_url, options) => {
       if (options.method === 'GET') {
         if (name === 'rejected state request') throw new Error('connection rejected');
         return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
       }
       posts += 1;
       return new Response('{}', { status: name === 'rejected follow-up status' ? 500 : 200 });
-    };
-    let outcome;
-    let thrown;
-    try {
-      outcome = await activate({ endpoint: { socket: file } }, notification);
-    } catch (error) {
-      thrown = error.message;
-    }
-    const expectedPosts = admitted || name === 'rejected follow-up status' ? 1 : 0;
-    check(
-      `: OpenCode wake ${name} ${admitted ? 'posts one proven-idle turn' : 'refuses without an extra turn'}`,
-      outcome?.ok === admitted && posts === expectedPosts && !thrown,
-      JSON.stringify({ outcome, posts, expectedPosts, thrown }),
-    );
-  }
-} finally {
-  globalThis.fetch = originalFetch;
+    });
+    const outcome = await activate({ endpoint: { socket: file } }, notification);
+    assert.equal(posts, admitted || name === 'rejected follow-up status' ? 1 : 0, 'follow-up requests');
+    assert.equal(outcome?.ok, admitted, JSON.stringify(outcome));
+  });
 }

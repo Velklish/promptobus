@@ -234,19 +234,26 @@ test('OpenCode retrieves pages back to the last saved message', async () => {
   );
 });
 
-test('OpenCode Stop waits for final history after interrupt while an earlier snapshot is delayed', async (t) => {
-  const root = makeSandbox('promptobus-observation-stop-');
-  const home = path.join(root, 'bus');
-  const storage = path.join(root, 'thr_parent');
+function observationTask(prefix, threadId, task) {
+  const root = makeSandbox(prefix);
+  const home = path.join(root, 'bus'),
+    storage = path.join(root, threadId);
   mkdirSync(storage);
-  const task = 'observation-stop-t20261201-000000';
   const engine = openEngine({ home, policy: () => ({ allowed: true }), recover: false });
   engine.createTask({
     id: task,
-    title: 'Stop fixture',
+    title: 'Observation fixture',
     owner: participantRecord('orchestrator'),
-    adapter: { bbObservation: { threadId: 'thr_parent', storage, protocol: 'native', nativeVersion: 2 } },
+    adapter: { bbObservation: { threadId, storage, protocol: 'native', nativeVersion: 2 } },
   });
+  return { root, home, task };
+}
+test('OpenCode Stop waits for final history after interrupt while an earlier snapshot is delayed', async (t) => {
+  const { root, home, task } = observationTask(
+    'promptobus-observation-stop-',
+    'thr_parent',
+    'observation-stop-t20261201-000000',
+  );
   let first = true;
   let interrupted = false;
   let eventRequests = 0;
@@ -345,18 +352,11 @@ test('OpenCode keeps the answer when the previous idle overlaps the active turn 
 });
 
 test('OpenCode finishes an active legacy journal through the Stop HTTP path before switching formats', async (t) => {
-  const root = makeSandbox('promptobus-observation-upgrade-');
-  const home = path.join(root, 'bus');
-  const storage = path.join(root, 'thr_upgrade');
-  mkdirSync(storage);
-  const task = 'observation-upgrade-t20261201-000000';
-  const engine = openEngine({ home, policy: () => ({ allowed: true }), recover: false });
-  engine.createTask({
-    id: task,
-    title: 'Upgrade fixture',
-    owner: participantRecord('orchestrator'),
-    adapter: { bbObservation: { threadId: 'thr_upgrade', storage, protocol: 'native', nativeVersion: 2 } },
-  });
+  const { home, task } = observationTask(
+    'promptobus-observation-upgrade-',
+    'thr_upgrade',
+    'observation-upgrade-t20261201-000000',
+  );
   const user = { type: 'user', id: 'opening', text: 'assignment' };
   const assistant = (text) => ({ type: 'assistant', id: 'reply', content: [{ type: 'text', id: 'part', text }] });
   const idle = { type: 'idle', id: 'idle', outcome: 'interrupted' };

@@ -1,42 +1,28 @@
-import { check } from './check.mjs';
+import './home.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import { standaloneResumeId } from '../lib/standalone-root.js';
 
 const id = 'c7f03247-bf56-4fb2-a8f3-020b3be77cde';
-for (const args of [
-  ['resume', id],
-  ['--no-daemon', 'resume', id],
-  ['exec', 'resume', id],
+for (const [driver, args, expected] of [
+  ['codex', ['resume', id], id],
+  ['codex', ['--no-daemon', 'resume', id], id],
+  ['codex', ['exec', 'resume', id], id],
+  ['claude', ['--resume', id], id],
+  ['claude', ['-r', id], id],
+  ['codex', ['resume'], null],
+  ['codex', ['resume', '--last'], null],
+  ['codex', ['resume', 'friendly-name'], null],
+  ['codex', ['exec', 'resume', '--last'], null],
+  ['codex', ['--', 'resume', id], null],
+  ['claude', ['--continue'], null],
+  ['claude', ['--resume'], null],
+  ['claude', ['--', '--resume', id], null],
+  ['claude', ['--append-system-prompt', '--resume', id], null],
+  ['claude', ['--resume', id, '--fork-session'], null],
+  ['claude', ['--model', 'sonnet', '--resume', id], null],
 ]) {
-  check('documented concrete Codex resume argv selects the exact ID', standaloneResumeId('codex', args) === id);
-}
-for (const args of [
-  ['--resume', id],
-  ['-r', id],
-]) {
-  check('documented concrete Claude resume argv selects the exact ID', standaloneResumeId('claude', args) === id);
-}
-for (const args of [
-  ['resume'],
-  ['resume', '--last'],
-  ['resume', 'friendly-name'],
-  ['exec', 'resume', '--last'],
-  ['--', 'resume', id],
-]) {
-  check(
-    'Codex picker latest name and literal prompt are not concrete owner intent',
-    standaloneResumeId('codex', args) === null,
-  );
-}
-for (const args of [
-  ['--continue'],
-  ['--resume'],
-  ['--', '--resume', id],
-  ['--append-system-prompt', '--resume', id],
-  ['--resume', id, '--fork-session'],
-  ['--model', 'sonnet', '--resume', id],
-]) {
-  check(
-    'Claude implicit selection option values fork and unclassified ordering cannot authorize reassignment',
-    standaloneResumeId('claude', args) === null,
-  );
+  test(`${driver} ${args.join(' ')} ${expected ? 'selects the exact ID' : 'cannot authorize reassignment'}`, () => {
+    assert.equal(standaloneResumeId(driver, args), expected);
+  });
 }

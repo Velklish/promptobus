@@ -1,4 +1,6 @@
-import { check } from './check.mjs';
+import './home.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import { scheduled, receipt, bounded } from './fixture-order.mjs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -68,75 +70,73 @@ const holder = held
   ? spawn(process.execPath, ['-e', 'process.stdin.resume()'], { stdio: ['pipe', 'ignore', 'ignore'] })
   : runChild(500);
 if (held) holder.done = new Promise((resolve) => holder.once('exit', resolve));
-const late = confirmed('late-confirmation', holder.pid);
-const socket = makeSockDir('pb-stop-recovery-').sock('holder');
-writeSession({ ...late, rpcSocket: socket });
-const connections = new Set();
-let ack;
-const server = net.createServer((conn) => {
-  connections.add(conn);
-  conn.once('close', () => connections.delete(conn));
-  conn.once('data', (data) => {
-    const request = JSON.parse(String(data));
-    conn.end(
-      JSON.stringify({
-        id: request.id,
-        result: { ok: true, stopped: true, launchId: late.launchId, receiptFile: late.commandReceiptFile },
-      }) + '\n',
-      () => {
-        ack = { id: request.id, op: request.op, launchId: request.launchId };
-      },
-    );
+
+await test(`Recover confirmed Stop with ${held ? 'live' : 'exited'} holder`, async () => {
+  const late = confirmed('late-confirmation', holder.pid);
+  const socket = makeSockDir('pb-stop-recovery-').sock('holder');
+  writeSession({ ...late, rpcSocket: socket });
+  const connections = new Set();
+  let ack;
+  const server = net.createServer((conn) => {
+    connections.add(conn);
+    conn.once('close', () => connections.delete(conn));
+    conn.once('data', (data) => {
+      const request = JSON.parse(String(data));
+      conn.end(
+        JSON.stringify({
+          id: request.id,
+          result: { ok: true, stopped: true, launchId: late.launchId, receiptFile: late.commandReceiptFile },
+        }) + '\n',
+        () => {
+          ack = { id: request.id, op: request.op, launchId: request.launchId };
+        },
+      );
+    });
   });
+  try {
+    await new Promise((resolve, reject) => server.once('error', reject).listen(socket, resolve));
+    if (exited) await bounded('pre-Stop exit', holder.done, 3000);
+    if (scheduled('held-holder')) await new Promise((resolve) => setTimeout(resolve, 510));
+    receipt('before first Stop', { holder: holder.pid, exit: holder.exitCode });
+    const first = await codexDriver.stop(late.ref, { timeoutMs: 60 });
+    if (held)
+      assert.ok(
+        holder.exitCode === null && holder.signalCode === null,
+        'original child is still alive at the first Stop verdict',
+      );
+    if (exited) assert.ok(first.ok && first.stopped && !readSession(late.ref) && !ack, JSON.stringify(first));
+    else
+      assert.ok(
+        ack?.op === 'shutdown' &&
+          ack.launchId === late.launchId &&
+          !first.ok &&
+          first.attempted &&
+          !first.stopped &&
+          first.note.includes('holder exit was not confirmed before the Stop deadline') &&
+          !!readSession(late.ref),
+        JSON.stringify({ ack, first }),
+      );
+    if (held) holder.stdin.end();
+    await bounded('holder exit', holder.done, 3000);
+    receipt('before recovery', { first, ack, exit: holder.exitCode });
+    await bounded('Stop listener close', new Promise((resolve) => server.close(resolve)), 2000);
+    const second = await codexDriver.stop(late.ref, { timeoutMs: 200 });
+    assert.ok(
+      second.ok && Boolean(second.stopped) === !exited && !readSession(late.ref),
+      exited
+        ? 'second Stop is already idempotent'
+        : 'Stop after holder exit retires without a socket' + ': ' + JSON.stringify(second),
+    );
+    const third = await codexDriver.stop(late.ref, { timeoutMs: 200 });
+    assert.ok(third.ok && !third.stopped, JSON.stringify(third));
+  } finally {
+    for (const conn of connections) conn.destroy();
+    if (holder.exitCode === null && holder.signalCode === null) holder.kill('SIGKILL');
+    await bounded('child teardown', holder.done, 2000);
+    if (server.listening) await bounded('Stop socket teardown', new Promise((resolve) => server.close(resolve)), 2000);
+    dropSession(late.ref);
+  }
 });
-try {
-  await new Promise((resolve, reject) => server.once('error', reject).listen(socket, resolve));
-  if (exited) await bounded('pre-Stop exit', holder.done, 3000);
-  if (scheduled('held-holder')) await new Promise((resolve) => setTimeout(resolve, 510));
-  receipt('before first Stop', { holder: holder.pid, exit: holder.exitCode });
-  const first = await codexDriver.stop(late.ref, { timeoutMs: 60 });
-  if (held)
-    check(
-      'original child is still alive at the first Stop verdict',
-      holder.exitCode === null && holder.signalCode === null,
-    );
-  if (exited)
-    check(
-      'first Stop after exit retires exactly once without a socket request',
-      first.ok && first.stopped && !readSession(late.ref) && !ack,
-      JSON.stringify(first),
-    );
-  else
-    check(
-      'Stop recovery: confirmed shutdown while holder is alive specifically refuses retirement',
-      ack?.op === 'shutdown' &&
-        ack.launchId === late.launchId &&
-        !first.ok &&
-        first.attempted &&
-        !first.stopped &&
-        first.note.includes('holder exit was not confirmed before the Stop deadline') &&
-        !!readSession(late.ref),
-      JSON.stringify({ ack, first }),
-    );
-  if (held) holder.stdin.end();
-  await bounded('holder exit', holder.done, 3000);
-  receipt('before recovery', { first, ack, exit: holder.exitCode });
-  await bounded('Stop listener close', new Promise((resolve) => server.close(resolve)), 2000);
-  const second = await codexDriver.stop(late.ref, { timeoutMs: 200 });
-  check(
-    exited ? 'second Stop is already idempotent' : 'Stop after holder exit retires without a socket',
-    second.ok && Boolean(second.stopped) === !exited && !readSession(late.ref),
-    JSON.stringify(second),
-  );
-  const third = await codexDriver.stop(late.ref, { timeoutMs: 200 });
-  check('Stop recovery: retirement is idempotent', third.ok && !third.stopped, JSON.stringify(third));
-} finally {
-  for (const conn of connections) conn.destroy();
-  if (holder.exitCode === null && holder.signalCode === null) holder.kill('SIGKILL');
-  await bounded('child teardown', holder.done, 2000);
-  if (server.listening) await bounded('Stop socket teardown', new Promise((resolve) => server.close(resolve)), 2000);
-  dropSession(late.ref);
-}
 
 for (const [name, change] of [
   ['missing-proof', (record) => rmSync(record.commandReceiptFile)],
@@ -165,141 +165,120 @@ for (const [name, change] of [
     },
   ],
 ]) {
-  const record = confirmed(name, holder.pid);
-  try {
-    change(record);
-    const result = await codexDriver.stop(record.ref, { timeoutMs: 100 });
-    check(
-      `Stop recovery: ${name} cannot authorize retirement`,
-      result.ok === false && result.attempted === true && !result.stopped && !!readSession(record.ref),
-      JSON.stringify(result),
-    );
-  } finally {
-    dropSession(record.ref);
-  }
-}
-
-const budgetRecord = confirmed('proof-read-crosses-budget', holder.pid);
-const originalRead = fs.readFileSync,
-  originalNow = Date.now;
-let clock = originalNow(),
-  proofRead = false;
-try {
-  Date.now = () => clock;
-  fs.readFileSync = function (file, ...args) {
-    const bytes = originalRead.call(this, file, ...args);
-    if (String(file) === budgetRecord.commandReceiptFile) {
-      proofRead = true;
-      clock += 200;
+  await test(`Retain ${name} until retirement is proven`, async () => {
+    const record = confirmed(name, holder.pid);
+    try {
+      change(record);
+      const result = await codexDriver.stop(record.ref, { timeoutMs: 100 });
+      assert.ok(
+        result.ok === false && result.attempted === true && !result.stopped && !!readSession(record.ref),
+        JSON.stringify(result),
+      );
+    } finally {
+      dropSession(record.ref);
     }
-    return bytes;
-  };
-  syncBuiltinESMExports();
-  const result = await codexDriver.stop(budgetRecord.ref, { timeoutMs: 80 });
-  check(
-    'Stop retirement: actual proof read crossing current budget retains the record',
-    proofRead && !result.ok && result.attempted && !result.stopped && !!readSession(budgetRecord.ref),
-    JSON.stringify(result),
-  );
-} finally {
-  fs.readFileSync = originalRead;
-  Date.now = originalNow;
-  syncBuiltinESMExports();
-  dropSession(budgetRecord.ref);
+  });
 }
 
-const proofHome = path.join(root, 'proof-store');
-bus(proofHome, { cli: '0.29.0' });
-createTask(proofHome, { id: 'proof-budget', owner: null });
-const retainedBudget = confirmed('retained-proof-crosses-budget', holder.pid, {
-  home: proofHome,
-  task: 'proof-budget',
-  address: 'worker:proof',
-});
-upsertParticipant(
-  proofHome,
-  'proof-budget',
-  participantRecord('worker:proof', {
-    harness: 'codex',
-    sessionRef: retainedBudget.ref,
-    sessionId: retainedBudget.threadId,
-    nativeLaunchId: retainedBudget.launchId,
-  }),
-);
-let receiptReads = 0;
-clock = originalNow();
-try {
-  Date.now = () => clock;
-  fs.readFileSync = function (file, ...args) {
-    const bytes = originalRead.call(this, file, ...args);
-    if (String(file) === retainedBudget.commandReceiptFile && ++receiptReads === 2) clock += 200;
-    return bytes;
-  };
-  syncBuiltinESMExports();
-  const result = await codexDriver.stop(retainedBudget.ref, { timeoutMs: 80 });
-  check(
-    'Stop retirement: actual task-bound proof retention crossing current budget retains the record',
-    receiptReads === 2 && !result.ok && result.attempted && !result.stopped && !!readSession(retainedBudget.ref),
-    JSON.stringify(result),
-  );
-} finally {
-  fs.readFileSync = originalRead;
-  Date.now = originalNow;
-  syncBuiltinESMExports();
-  dropSession(retainedBudget.ref);
+for (const [ref, crossing] of [
+  ['proof-read-crosses-budget', 1],
+  ['retained-proof-crosses-budget', 2],
+]) {
+  await test(`Retain Stop record when proof read ${crossing} crosses the budget`, async () => {
+    const home = path.join(root, 'proof-store'),
+      task = 'proof-budget',
+      address = 'worker:proof';
+    const bound = crossing === 2;
+    const record = confirmed(ref, holder.pid, bound ? { home, task, address } : {});
+    if (bound) {
+      bus(home, { cli: '0.29.0' });
+      createTask(home, { id: task, owner: null });
+      upsertParticipant(
+        home,
+        task,
+        participantRecord(address, {
+          harness: 'codex',
+          sessionRef: ref,
+          sessionId: record.threadId,
+          nativeLaunchId: record.launchId,
+        }),
+      );
+    }
+    const originalRead = fs.readFileSync,
+      originalNow = Date.now;
+    let clock = originalNow(),
+      reads = 0;
+    try {
+      Date.now = () => clock;
+      fs.readFileSync = function (file, ...args) {
+        const bytes = originalRead.call(this, file, ...args);
+        if (String(file) === record.commandReceiptFile && ++reads === crossing) clock += 200;
+        return bytes;
+      };
+      syncBuiltinESMExports();
+      const result = await codexDriver.stop(ref, { timeoutMs: 80 });
+      assert.equal(reads, crossing, 'receipt reads');
+      assert.ok(!result.ok && result.attempted && !result.stopped && readSession(ref), JSON.stringify(result));
+    } finally {
+      fs.readFileSync = originalRead;
+      Date.now = originalNow;
+      syncBuiltinESMExports();
+      dropSession(ref);
+    }
+  });
 }
-
-const lockRecord = confirmed('competing-lock', holder.pid);
-const lockSocket = makeSockDir('pb-stop-lock-').sock('holder');
-writeSession({ ...lockRecord, rpcSocket: lockSocket });
-const lockServer = net.createServer((conn) =>
-  conn.once('data', (data) => {
-    const request = JSON.parse(String(data));
-    conn.end(
-      JSON.stringify({ id: request.id, result: { ok: true, stopped: true, launchId: lockRecord.launchId } }) + '\n',
-    );
-  }),
-);
-await new Promise((resolve) => lockServer.listen(lockSocket, resolve));
-const lock = path.join(sessionsDir(), sessionKey(lockRecord.ref) + '.transition');
-const ready = path.join(root, 'lock-ready');
-const locker = spawn(
-  process.execPath,
-  [
-    '--input-type=module',
-    '-e',
-    `
+await test('A competing transition shares the Stop deadline', async () => {
+  const lockRecord = confirmed('competing-lock', holder.pid);
+  const lockSocket = makeSockDir('pb-stop-lock-').sock('holder');
+  writeSession({ ...lockRecord, rpcSocket: lockSocket });
+  const lockServer = net.createServer((conn) =>
+    conn.once('data', (data) => {
+      const request = JSON.parse(String(data));
+      conn.end(
+        JSON.stringify({ id: request.id, result: { ok: true, stopped: true, launchId: lockRecord.launchId } }) + '\n',
+      );
+    }),
+  );
+  await new Promise((resolve) => lockServer.listen(lockSocket, resolve));
+  const lock = path.join(sessionsDir(), sessionKey(lockRecord.ref) + '.transition');
+  const ready = path.join(root, 'lock-ready');
+  const locker = spawn(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `
   import { withDirLock } from ${JSON.stringify(pathToFileURL(path.join(repo, 'dist/fs/lock.js')).href)};
   import { writeFileSync } from 'node:fs';
   withDirLock(${JSON.stringify(lock)},()=>{writeFileSync(${JSON.stringify(ready)},'ready');Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,10000);},
     {onMissing:()=>new Error('missing'),onBusy:()=>new Error('busy')});`,
-  ],
-  { stdio: 'ignore' },
-);
-const lockerDone = new Promise((resolve) => locker.once('exit', resolve));
-try {
-  check(
-    'Stop retirement lock: actual competing process acquired the transition lock',
-    await waitFor(() => existsSync(ready), { timeoutMs: 2000 }),
+    ],
+    { stdio: 'ignore' },
   );
-  const started = Date.now();
-  let result;
+  const lockerDone = new Promise((resolve) => locker.once('exit', resolve));
   try {
-    result = await codexDriver.stop(lockRecord.ref, { timeoutMs: 80 });
-  } catch (error) {
-    result = { threw: error.message };
+    assert.ok(
+      await waitFor(() => existsSync(ready), { timeoutMs: 2000 }),
+      'Stop retirement lock: actual competing process acquired the transition lock',
+    );
+    const started = Date.now();
+    let result;
+    try {
+      result = await codexDriver.stop(lockRecord.ref, { timeoutMs: 80 });
+    } catch (error) {
+      result = { threw: error.message };
+    }
+    const elapsed = Date.now() - started;
+    assert.ok(
+      result.ok === false && result.attempted === true && result.stopped === false && !!readSession(lockRecord.ref),
+      JSON.stringify(result),
+    );
+    assert.ok(elapsed < 500, `${elapsed} ms`);
+  } finally {
+    if (locker.exitCode === null) locker.kill('SIGTERM');
+    await lockerDone;
+    await new Promise((resolve) => lockServer.close(resolve));
+    rmSync(lock, { recursive: true, force: true });
+    dropSession(lockRecord.ref);
   }
-  const elapsed = Date.now() - started;
-  check(
-    'Stop retirement lock: contention returns structured retained failure',
-    result.ok === false && result.attempted === true && result.stopped === false && !!readSession(lockRecord.ref),
-    JSON.stringify(result),
-  );
-  check('Stop retirement lock: contention shares the remaining deadline', elapsed < 500, `${elapsed} ms`);
-} finally {
-  if (locker.exitCode === null) locker.kill('SIGTERM');
-  await lockerDone;
-  await new Promise((resolve) => lockServer.close(resolve));
-  rmSync(lock, { recursive: true, force: true });
-  dropSession(lockRecord.ref);
-}
+});

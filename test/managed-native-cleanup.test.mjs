@@ -1,5 +1,6 @@
+import './home.mjs';
 import assert from 'node:assert/strict';
-import { check } from './check.mjs';
+import test from 'node:test';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -95,7 +96,8 @@ async function driverAndCaller(driver, plan, runtime) {
 }
 
 // Real shared liftoff undo reads the journal; a broken journal must not replace beforeStart's error.
-{
+
+await test('Claude undo preserves the original beforeStart failure', async () => {
   const ref = 'claude-undo',
     launchId = 'claude-undo-launch',
     runtime = reserve(claudeDriver, ref, launchId);
@@ -125,8 +127,7 @@ async function driverAndCaller(driver, plan, runtime) {
   };
   try {
     const { driverError, callerError } = await driverAndCaller(claudeDriver, plan, runtime);
-    check(
-      'actual Claude liftoff preserves beforeStart and real journal undo failures through its caller',
+    assert.ok(
       driverError instanceof AggregateError &&
         driverError.errors[0] === original &&
         driverError.cause === original &&
@@ -135,11 +136,13 @@ async function driverAndCaller(driver, plan, runtime) {
         revokes === 1 &&
         driverError.message.includes(original.message) &&
         driverError.message.includes(record),
-      driverError?.stack,
+      String(
+        driverError?.stack ??
+          'actual Claude liftoff preserves beforeStart and real journal undo failures through its caller',
+      ),
     );
     const retained = JSON.parse(readFileSync(record, 'utf8'));
-    check(
-      'failed shared Claude undo retains the exact native record and launch references',
+    assert.ok(
       retained.ref === ref &&
         retained.launchId === launchId &&
         retained.home === home &&
@@ -147,14 +150,16 @@ async function driverAndCaller(driver, plan, runtime) {
         retained.address === runtime.address &&
         retained.nativeCommand.nativeStore === nativeStore &&
         driverError.message.includes('state is unknown'),
+      'failed shared Claude undo retains the exact native record and launch references',
     );
   } finally {
     writeFileSync(journal, before);
   }
-}
+});
 
 // The real Codex driver reaches bind/realize, then a shutdown reply without holder exit is insufficient.
-{
+
+await test('Codex keeps the home until shutdown and holder exit agree', async () => {
   const harness = await installCodex({ binDir: bin });
   const owner = path.join(root, 'auth-owner');
   mkdirSync(owner);
@@ -207,8 +212,7 @@ async function driverAndCaller(driver, plan, runtime) {
   };
   try {
     const { driverError, callerError } = await driverAndCaller(codexDriver, plan, runtime);
-    check(
-      'actual Codex driver retains record and home when shutdown answered but waitStopped returned false',
+    assert.ok(
       driverError instanceof AggregateError &&
         driverError.errors[0] === original &&
         driverError.cause === original &&
@@ -218,11 +222,14 @@ async function driverAndCaller(driver, plan, runtime) {
         existsSync(file) &&
         existsSync(codexHome) &&
         readCodex(ref, runtime.env).threadId === nativeRecord.threadId,
-      driverError?.stack,
+      String(
+        driverError?.stack ??
+          'actual Codex driver retains record and home when shutdown answered but waitStopped returned false',
+      ),
     );
-    check(
-      'Codex cleanup asks the captured launch generation without inventing native Stop evidence',
+    assert.ok(
       shutdownRequest?.launchId === launchId && !readCodex(ref, runtime.env).stopConfirmed,
+      'Codex cleanup asks the captured launch generation without inventing native Stop evidence',
     );
     acceptShutdown = false;
     let declined;
@@ -231,11 +238,7 @@ async function driverAndCaller(driver, plan, runtime) {
     } catch (error) {
       declined = error;
     }
-    check(
-      'Codex reap rejects a resolved but declined native shutdown and retains the owned record',
-      declined?.message.includes('fixture native shutdown declined') && existsSync(file),
-      declined?.message,
-    );
+    assert.ok(declined?.message.includes('fixture native shutdown declined') && existsSync(file), declined?.message);
   } finally {
     if (nativeRecord) {
       writeCodex(nativeRecord, runtime.env);
@@ -245,10 +248,11 @@ async function driverAndCaller(driver, plan, runtime) {
     rmSync(socketHome, { recursive: true, force: true });
     harness.restore();
   }
-}
+});
 
 // Unknown native creation retains its owned process and records without native cleanup.
-{
+
+await test('OpenCode keeps unknown creation recoverable', async () => {
   const ref = 'opencode-unconfirmed-exit',
     launchId = 'opencode-unconfirmed-launch',
     runtime = reserve(opencodeDriver, ref, launchId);
@@ -298,8 +302,7 @@ console.log('server listening on http://127.0.0.1:32124');setInterval(()=>{},100
   };
   try {
     const { driverError, callerError } = await driverAndCaller(opencodeDriver, plan, runtime);
-    check(
-      'actual OpenCode driver preserves primary error and exact refs when native creation is unresolved',
+    assert.ok(
       driverError instanceof AggregateError &&
         driverError.errors[0] === original &&
         driverError.cause === original &&
@@ -309,24 +312,27 @@ console.log('server listening on http://127.0.0.1:32124');setInterval(()=>{},100
         existsSync(file) &&
         processState(owned.holderProcess) === 'alive' &&
         JSON.parse(readFileSync(file, 'utf8')).holderPid === owned.holderPid,
-      driverError?.stack,
+      String(
+        driverError?.stack ??
+          'actual OpenCode driver preserves primary error and exact refs when native creation is unresolved',
+      ),
     );
-    check(
-      'OpenCode unknown create retains its pending endpoint without API deletion or either owned signal stage',
+    assert.ok(
       !!owned.nativeCreationPending?.endpoint &&
         !owned.sessionId &&
         !!owned.holderProcess?.birth &&
         deletes === 0 &&
         signals.length === 0,
+      'OpenCode unknown create retains its pending endpoint without API deletion or either owned signal stage',
     );
   } finally {
     process.kill = kill0;
     globalThis.fetch = fetch0;
     if (owned) await reapOpenCode(owned.holderPid, { identity: owned.holderProcess });
   }
-}
+});
 
-{
+await test('OpenCode cannot reap a malformed identity', async () => {
   const kill0 = process.kill;
   let signals = 0;
   process.kill = (pid, signal) => {
@@ -347,9 +353,9 @@ console.log('server listening on http://127.0.0.1:32124');setInterval(()=>{},100
     } catch (error) {
       malformed = error;
     }
-    check(
-      'OpenCode cleanup refuses incomparable birth without signaling its live occupant',
+    assert.ok(
       malformed instanceof Error && signals === 0,
+      'OpenCode cleanup refuses incomparable birth without signaling its live occupant',
     );
     const occupant = requireProcess();
     let priorBirth;
@@ -362,17 +368,18 @@ console.log('server listening on http://127.0.0.1:32124');setInterval(()=>{},100
       priorBirth = `v2:darwin:utc-c:${weekday.slice(0, -1)} ${month} ${date.getUTCDate()} ${time} ${year}`;
     } else throw new Error('Owned cleanup fixture requires a comparable captured process birth');
     await reapOpenCode(process.pid, { identity: { ...occupant, birth: priorBirth }, graceMs: 1, stepMs: 1 });
-    check(
-      'OpenCode cleanup never signals a live PID reused by a different process generation',
+    assert.ok(
       signals === 0 && processState(occupant) === 'alive',
+      'OpenCode cleanup never signals a live PID reused by a different process generation',
     );
   } finally {
     process.kill = kill0;
   }
-}
+});
 
 // A real Cursor fixture creates the native session; failed marks and revoke retain its actual identity.
-{
+
+await test('Cursor preserves actual native identity after failed publication', async (t) => {
   const harness = await installCursor({ binDir: bin });
   const ref = 'cursor-mark-error',
     launchId = 'cursor-mark-launch',
@@ -439,21 +446,25 @@ else if(args.includes('set-option')&&args.includes('@promptobus_task')){console.
 else await tmuxMain(args,{...process.env,PROMPTOBUS_E2E_CURSOR:${JSON.stringify(harness.home)}});`,
   );
   planParticipant(harness.home, runtime.address, { turns: [{ hang: true }] });
-  const plan = cursorDriver.prepare({
-    ref,
-    role: 'worker',
-    model: cursorDriver.options.defaultModel,
-    root,
-    cwd: root,
-    home,
-    task,
-    address: runtime.address,
-    prompt: 'fixture',
-    env: process.env,
-    skillsRoot: null,
-    mcp: { servers: {}, home, task, address: runtime.address },
-    guardCommand: `${JSON.stringify(process.execPath)} ${JSON.stringify(hook)}`,
-  });
+  function prepare({ ref, role, address }, prompt, settings = {}) {
+    return cursorDriver.prepare({
+      ref,
+      role,
+      address,
+      prompt,
+      ...settings,
+      model: cursorDriver.options.defaultModel,
+      root,
+      cwd: root,
+      home,
+      task,
+      env: process.env,
+      skillsRoot: null,
+      mcp: { servers: {}, home, task, address },
+      guardCommand: `${JSON.stringify(process.execPath)} ${JSON.stringify(hook)}`,
+    });
+  }
+  const plan = prepare({ ref, role: 'worker', address: runtime.address }, 'fixture');
   let revokes = 0,
     liveAtRevoke = false;
   plan.service = {
@@ -476,8 +487,7 @@ else await tmuxMain(args,{...process.env,PROMPTOBUS_E2E_CURSOR:${JSON.stringify(
     const { driverError, callerError } = await driverAndCaller(cursorDriver, plan, runtime),
       saved = readCursor(ref);
     const actual = readTmuxSessions().sessions?.find((session) => session.name === saved?.sessionName);
-    check(
-      'actual Cursor mark refusal revokes before any native stop and retains discovered native references on revoke failure',
+    assert.ok(
       liveAtRevoke &&
         !!actual &&
         saved.chatId === actual.chatId &&
@@ -491,131 +501,119 @@ else await tmuxMain(args,{...process.env,PROMPTOBUS_E2E_CURSOR:${JSON.stringify(
         callerError === driverError &&
         driverError.errors[0].message.includes('fixture task mark refused') &&
         driverError.message.includes(file),
-      driverError?.stack,
+      String(
+        driverError?.stack ??
+          'actual Cursor mark refusal revokes before any native stop and retains discovered native references on revoke failure',
+      ),
     );
     for (const [index, control] of ['foreign start receipt', 'existing chat ID', 'baseline refusal'].entries()) {
-      const other = `cursor-admission-control-${index}`,
-        generation = `${other}-launch`;
-      const context = { ...runtime, ref: other, role: 'reviewer', address: `reviewer:${other}` };
-      upsertParticipant(
-        home,
-        task,
-        participantRecord(context.address, {
-          harness: 'cursor',
-          mode: 'managed',
-          sessionRef: other,
-          reviewLaunchId: generation,
-        }),
-      );
-      if (control === 'baseline refusal') context.env = { ...context.env, PB_FIXTURE_BASELINE_REFUSAL: '1' };
-      context.awaitOptions = { tries: 35, delayMs: 200 };
-      const probe = cursorDriver.prepare({
-        ref: other,
-        role: 'reviewer',
-        settingsPath: path.join(root, other + '.settings.json'),
-        model: cursorDriver.options.defaultModel,
-        root,
-        cwd: root,
-        home,
-        task,
-        address: context.address,
-        prompt: control,
-        env: process.env,
-        skillsRoot: null,
-        mcp: { servers: {}, home, task, address: context.address },
-        guardCommand: `${JSON.stringify(process.execPath)} ${JSON.stringify(hook)}`,
+      await t.test(`Cursor rejects ${control}`, async () => {
+        const other = `cursor-admission-control-${index}`,
+          generation = `${other}-launch`;
+        const context = { ...runtime, ref: other, role: 'reviewer', address: `reviewer:${other}` };
+        upsertParticipant(
+          home,
+          task,
+          participantRecord(context.address, {
+            harness: 'cursor',
+            mode: 'managed',
+            sessionRef: other,
+            reviewLaunchId: generation,
+          }),
+        );
+        if (control === 'baseline refusal') context.env = { ...context.env, PB_FIXTURE_BASELINE_REFUSAL: '1' };
+        context.awaitOptions = { tries: 35, delayMs: 200 };
+        const probe = prepare(context, control, { settingsPath: path.join(root, other + '.settings.json') });
+        probe.service = {
+          launchId: generation,
+          beforeStart: async () => {},
+          realize: async () => {
+            throw new Error('unexpected admission');
+          },
+          revoke: async () => {},
+        };
+        for (const entry of probe.files) {
+          mkdirSync(path.dirname(entry.path), { recursive: true });
+          writeFileSync(entry.path, entry.text);
+        }
+        if (control === 'existing chat ID')
+          mkdirSync(
+            path.join(
+              process.env.CURSOR_CONFIG_DIR,
+              'chats',
+              createHash('md5').update(realpathSync(probe.cwd)).digest('hex'),
+              existingId,
+            ),
+            { recursive: true },
+          );
+        const fixturePane = () => {
+          const start = readCursor(other)?.nativeStartEvidence;
+          return start?.process && processState(start.process) === 'alive'
+            ? readTmuxSessions().sessions?.find((s) => s.chatId === start.nativeId && s.panePid === start.process.pid)
+            : null;
+        };
+        try {
+          const { driverError: error } = await driverAndCaller(cursorDriver, probe, context);
+          const retained = readCursor(other),
+            created = fixturePane();
+          if (control === 'baseline refusal') {
+            assert.ok(
+              /fixture baseline refused/.test(error?.message ?? '') &&
+                !existsSync(baselineSpawns) &&
+                !retained &&
+                !created &&
+                !existsSync(cursorFile(other).replace(/\.json$/, '.launch.sh')) &&
+                !readdirSync(path.join(probe.cwd, '.cursor')).some((name) => /^promptobus-.*\.md$/.test(name)),
+              String(
+                error?.stack ??
+                  'baseline refusal clears the primary record, bootstrap and launcher before any native start',
+              ),
+            );
+            return;
+          }
+          assert.ok(created?.chatId, error?.stack);
+          for (const session of [created.chatId, cursorFile(other)])
+            assert.throws(
+              () => senderFor(home, task, { session, hint: context.address, declaredTask: task }),
+              /no session binding/,
+            );
+          assert.equal(participantOf(readTask(home, task), context.address)?.metadata.sessionRecord, undefined);
+          assert.ok(
+            /native launch state is unknown|conflicting start receipts/.test(error?.message ?? '') &&
+              created?.chatId &&
+              retained?.nativeStartEvidence?.nativeId === created.chatId &&
+              !retained.chatId &&
+              !participantOf(readTask(home, task), context.address)?.metadata.sessionId &&
+              retained.nativeStartEvidence?.process?.pid > 0 &&
+              retained.nativeCreationPending?.command === 'persist' &&
+              !retained.nativeAdmission &&
+              !retained.sessionName,
+            String(error?.stack ?? `${control} cannot admit or target a pane for Stop despite a matching native hook`),
+          );
+        } finally {
+          const created = fixturePane();
+          if (
+            created &&
+            readTmuxSessions().sessions?.some((s) => s.name === created.name && s.chatId === created.chatId)
+          ) {
+            const stop = spawnSync(runtime.tool.bin, ['persist', 'stop', created.name], {
+              env: { ...process.env, CURSOR_AGENT_TMUX_SERVER_NAME: 'cursor-agent' },
+            });
+            assert.ok(
+              stop.status === 0 && !readTmuxSessions().sessions.some((s) => s.name === created.name),
+              `fixture confirms its own pane is absent after ${control}`,
+            );
+          }
+        }
       });
-      probe.service = {
-        launchId: generation,
-        beforeStart: async () => {},
-        realize: async () => {
-          throw new Error('unexpected admission');
-        },
-        revoke: async () => {},
-      };
-      for (const entry of probe.files) {
-        mkdirSync(path.dirname(entry.path), { recursive: true });
-        writeFileSync(entry.path, entry.text);
-      }
-      if (control === 'existing chat ID')
-        mkdirSync(
-          path.join(
-            process.env.CURSOR_CONFIG_DIR,
-            'chats',
-            createHash('md5').update(realpathSync(probe.cwd)).digest('hex'),
-            existingId,
-          ),
-          { recursive: true },
-        );
-      const fixturePane = () => {
-        const start = readCursor(other)?.nativeStartEvidence;
-        return start?.process && processState(start.process) === 'alive'
-          ? readTmuxSessions().sessions?.find((s) => s.chatId === start.nativeId && s.panePid === start.process.pid)
-          : null;
-      };
-      try {
-        const { driverError: error } = await driverAndCaller(cursorDriver, probe, context);
-        const retained = readCursor(other),
-          created = fixturePane();
-        if (control === 'baseline refusal') {
-          check(
-            'baseline refusal clears the primary record, bootstrap and launcher before any native start',
-            /fixture baseline refused/.test(error?.message ?? '') &&
-              !existsSync(baselineSpawns) &&
-              !retained &&
-              !created &&
-              !existsSync(cursorFile(other).replace(/\.json$/, '.launch.sh')) &&
-              !readdirSync(path.join(probe.cwd, '.cursor')).some((name) => /^promptobus-.*\.md$/.test(name)),
-            error?.stack,
-          );
-          continue;
-        }
-        assert.ok(created?.chatId, error?.stack);
-        assert.throws(
-          () => senderFor(home, task, { session: created.chatId, hint: context.address, declaredTask: task }),
-          /no session binding/,
-        );
-        assert.throws(
-          () => senderFor(home, task, { session: cursorFile(other), hint: context.address, declaredTask: task }),
-          /no session binding/,
-        );
-        assert.equal(participantOf(readTask(home, task), context.address)?.metadata.sessionRecord, undefined);
-        check(
-          `${control} cannot admit or target a pane for Stop despite a matching native hook`,
-          /native launch state is unknown|conflicting start receipts/.test(error?.message ?? '') &&
-            created?.chatId &&
-            retained?.nativeStartEvidence?.nativeId === created.chatId &&
-            !retained.chatId &&
-            !participantOf(readTask(home, task), context.address)?.metadata.sessionId &&
-            retained.nativeStartEvidence?.process?.pid > 0 &&
-            retained.nativeCreationPending?.command === 'persist' &&
-            !retained.nativeAdmission &&
-            !retained.sessionName,
-          error?.stack,
-        );
-      } finally {
-        const created = fixturePane();
-        if (
-          created &&
-          readTmuxSessions().sessions?.some((s) => s.name === created.name && s.chatId === created.chatId)
-        ) {
-          const stop = spawnSync(runtime.tool.bin, ['persist', 'stop', created.name], {
-            env: { ...process.env, CURSOR_AGENT_TMUX_SERVER_NAME: 'cursor-agent' },
-          });
-          check(
-            `fixture confirms its own pane is absent after ${control}`,
-            stop.status === 0 && !readTmuxSessions().sessions.some((s) => s.name === created.name),
-          );
-        }
-      }
     }
   } finally {
     const stopped = await cursorDriver.stop(ref);
-    check('Cursor failure fixture confirms its own native session exit', stopped.ok && stopped.stopped, stopped.note);
+    assert.ok(stopped.ok && stopped.stopped, stopped.note);
     harness.restore();
     if (priorServer === undefined) delete process.env.CURSOR_AGENT_TMUX_SERVER_NAME;
     else process.env.CURSOR_AGENT_TMUX_SERVER_NAME = priorServer;
     if (priorConfig === undefined) delete process.env.CURSOR_CONFIG_DIR;
     else process.env.CURSOR_CONFIG_DIR = priorConfig;
   }
-}
+});

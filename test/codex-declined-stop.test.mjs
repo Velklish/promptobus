@@ -1,4 +1,6 @@
-import { check } from './check.mjs';
+import './home.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -85,83 +87,86 @@ writeSession(
 );
 mkdirSync(path.join(root, 'private-home'));
 writeFileSync(path.join(root, 'private-home', 'sentinel'), 'owned fixture');
-const holder = spawn(process.execPath, [path.resolve('lib/codex-hold.js'), sessionFile(ref, env)], {
-  env,
-  stdio: 'ignore',
-});
-const exited = new Promise((resolve) => holder.once('exit', resolve));
-let held;
-try {
-  const ready = await waitReady(ref, env, 5000);
-  check('declined public Stop: fixture holder starts without a model', ready.ok, JSON.stringify(ready));
-  if (ready.ok) {
-    held = readSession(ref, env);
-    store.upsertParticipant(home, task, {
-      ...participant,
-      metadata: { ...participant.metadata, sessionId: held.threadId },
-    });
-    await waitFor(
-      async () => {
-        const status = await holderAsk(ref, 'status', {}, env);
-        return status.busy === false && status.activeTurns.length === 0;
-      },
-      { timeoutMs: 3000 },
-    );
-    const before = readFileSync(held.commandReceiptFile, 'utf8').trim().split('\n').map(JSON.parse);
-    check(
-      'declined public Stop: actual declined event has no process or exit',
-      before.some(
-        (row) =>
-          row.kind === 'item/completed' && row.status === 'declined' && row.processId === null && row.exitCode === null,
-      ),
-      JSON.stringify(before),
-    );
-    const result = await expectFail(() => stop(host, { task, address }));
-    check(
-      'declined public Stop: idle actor retires with its explicit non-start outcome',
-      !result.failed && result.value === 0 && !readSession(ref, env),
-      result.out,
-    );
-    if (!result.failed && result.value === 0) {
-      await exited;
-      const rows = readFileSync(held.commandReceiptFile, 'utf8').trim().split('\n').map(JSON.parse);
-      const final = rows.at(-1),
-        item = final.commands?.[0];
-      check(
-        'declined public Stop: retained proof preserves declined null exit without execution',
-        final.kind === 'stop/confirmed' &&
-          item?.status === 'declined' &&
-          item.exitCode === null &&
-          item.processId === null &&
-          item.aggregatedOutput === null &&
-          !rows.some((row) => row.kind === 'item/commandExecution/outputDelta'),
-        JSON.stringify(final),
+
+await test('Public Stop retires a declined command only with durable terminal proof', async (t) => {
+  const holder = spawn(process.execPath, [path.resolve('lib/codex-hold.js'), sessionFile(ref, env)], {
+    env,
+    stdio: 'ignore',
+  });
+  const exited = new Promise((resolve) => holder.once('exit', resolve));
+  let held;
+  try {
+    const ready = await waitReady(ref, env, 5000);
+    assert.ok(ready.ok, JSON.stringify(ready));
+    if (ready.ok) {
+      held = readSession(ref, env);
+      store.upsertParticipant(home, task, {
+        ...participant,
+        metadata: { ...participant.metadata, sessionId: held.threadId },
+      });
+      await waitFor(
+        async () => {
+          const status = await holderAsk(ref, 'status', {}, env);
+          return status.busy === false && status.activeTurns.length === 0;
+        },
+        { timeoutMs: 3000 },
       );
-      const meta = store.readTask(home, task),
-        stopped = store.participantOf(meta, address);
-      let terminal = false;
-      try {
-        requireNativeTerminal(home, meta, stopped);
-        terminal = true;
-      } catch {
-        /* assertion below */
-      }
-      check(
-        'declined public Stop: retained identity and hash validate for native lifecycle',
-        terminal && readStopConfirmation(held.commandReceiptFile, stopped.metadata.nativeStop).ok,
+      const before = readFileSync(held.commandReceiptFile, 'utf8').trim().split('\n').map(JSON.parse);
+      assert.ok(
+        before.some(
+          (row) =>
+            row.kind === 'item/completed' &&
+            row.status === 'declined' &&
+            row.processId === null &&
+            row.exitCode === null,
+        ),
+        JSON.stringify(before),
       );
-      const requests = readFileSync(trace, 'utf8').trim().split('\n').map(JSON.parse);
-      check(
-        'declined public Stop: closes only fixture resources and leaves task active',
-        !pidAlive(held.holderPid) &&
-          !pidAlive(held.appPid) &&
-          !existsSync(held.rpcSocket) &&
-          meta.status === 'active' &&
-          !requests.some((msg) => msg.method === 'turn/interrupt'),
-      );
+      const result = await expectFail(() => stop(host, { task, address }));
+
+      await t.test('Stop records the declined outcome without inventing an exit', async () => {
+        assert.ok(!result.failed && result.value === 0 && !readSession(ref, env), result.out);
+        if (!result.failed && result.value === 0) {
+          await exited;
+          const rows = readFileSync(held.commandReceiptFile, 'utf8').trim().split('\n').map(JSON.parse);
+          const final = rows.at(-1),
+            item = final.commands?.[0];
+          assert.ok(
+            final.kind === 'stop/confirmed' &&
+              item?.status === 'declined' &&
+              item.exitCode === null &&
+              item.processId === null &&
+              item.aggregatedOutput === null &&
+              !rows.some((row) => row.kind === 'item/commandExecution/outputDelta'),
+            JSON.stringify(final),
+          );
+          const meta = store.readTask(home, task),
+            stopped = store.participantOf(meta, address);
+          let terminal = false;
+          try {
+            requireNativeTerminal(home, meta, stopped);
+            terminal = true;
+          } catch {
+            /* assertion below */
+          }
+          assert.ok(
+            terminal && readStopConfirmation(held.commandReceiptFile, stopped.metadata.nativeStop).ok,
+            'declined public Stop: retained identity and hash validate for native lifecycle',
+          );
+          const requests = readFileSync(trace, 'utf8').trim().split('\n').map(JSON.parse);
+          assert.ok(
+            !pidAlive(held.holderPid) &&
+              !pidAlive(held.appPid) &&
+              !existsSync(held.rpcSocket) &&
+              meta.status === 'active' &&
+              !requests.some((msg) => msg.method === 'turn/interrupt'),
+            'declined public Stop: closes only fixture resources and leaves task active',
+          );
+        }
+      });
     }
+  } finally {
+    if (pidAlive(holder.pid)) holder.kill('SIGKILL');
+    if (pidAlive(held?.appPid)) process.kill(held.appPid, 'SIGKILL');
   }
-} finally {
-  if (pidAlive(holder.pid)) holder.kill('SIGKILL');
-  if (pidAlive(held?.appPid)) process.kill(held.appPid, 'SIGKILL');
-}
+});

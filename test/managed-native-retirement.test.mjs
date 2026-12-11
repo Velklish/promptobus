@@ -1,6 +1,7 @@
-import { check } from './check.mjs';
-import { makeServiceTestDirectory } from './service-test-directory.mjs';
+import './home.mjs';
 import assert from 'node:assert/strict';
+import test from 'node:test';
+import { makeServiceTestDirectory } from './service-test-directory.mjs';
 import { persistReviewerSession } from '../lib/native-lifecycle.js';
 import cp from 'node:child_process';
 import fs from 'node:fs';
@@ -103,20 +104,35 @@ async function stopRetirementService({ timeoutMs = 5000 } = {}) {
     }
   }
 }
-let serviceError,
-  serviceStderr = '';
-let owner = cp.spawn(process.execPath, [serviceBin, 'service', 'run'], {
-  cwd: root,
-  env: serviceEnv,
-  stdio: ['ignore', 'ignore', 'pipe'],
-});
-owner.stderr.on('data', (bytes) => {
-  serviceStderr += bytes;
-});
-owner.once('error', (error) => {
-  serviceError = error;
-});
-let running = new Promise((resolve) => owner.once('close', resolve));
+function startService(env, preloads = []) {
+  const child = cp.spawn(process.execPath, [...preloads, serviceBin, 'service', 'run'], {
+    cwd: root,
+    env,
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.on('data', (bytes) => {
+    stderr += bytes;
+  });
+  const service = {
+    owner: child,
+    running: new Promise((resolve) => child.once('close', resolve)),
+    async ready() {
+      const deadline = Date.now() + 5000;
+      while (!readDiscovery(paths) && !service.error && child.exitCode === null && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      if (service.error) throw service.error;
+      assert.equal(readDiscovery(paths)?.process.pid, child.pid, stderr);
+      return createOwnerEnvironment(serviceHost, env);
+    },
+  };
+  child.once('error', (error) => {
+    service.error = error;
+  });
+  return service;
+}
+let service = startService(serviceEnv);
+let { owner, running } = service;
 let ownerEnvironment;
 const registry = createHarnessRegistry({ harness: 'opencode' });
 const body = `const{writeFileSync}=require('node:fs');writeFileSync(process.env.OPENCODE_DB,'SQLite format 3\\0',{mode:0o600});
@@ -363,8 +379,7 @@ async function openCode(ref, fail = null, beforeAdmission = false, fault = null)
     const launchNode = seal ? path.join(realpathSync(seal), 'node') : '';
     const trace = traceFile && existsSync(traceFile) ? readFileSync(traceFile, 'utf8') : '';
     const image = launchNode && existsSync(launchNode) ? realpathSync(launchNode) : '';
-    check(
-      'retirement fixture records --version through the sealed node symlink',
+    assert.ok(
       Boolean(seal) &&
         lstatSync(launchNode).isSymbolicLink() &&
         image === realpathSync(process.execPath) &&
@@ -387,318 +402,330 @@ async function openCode(ref, fail = null, beforeAdmission = false, fault = null)
   };
 }
 
-async function otherOpenCodeCases() {
-  mcpState = 'failed';
-  const promptsBefore = promptsSent;
-  try {
-    const refused = await openCode('opencode-managed-mcp-refused');
-    check(
-      ': managed MCP refusal prevents the first prompt and revokes the launch grant',
-      /managed MCP promptobus did not connect/.test(refused.error?.message) &&
-        promptsSent === promptsBefore &&
-        refused.revokes === 1 &&
-        !existsSync(refused.plan.service.credentialFile),
+async function otherOpenCodeCases(t) {
+  await t.test('MCP refusal revokes before prompting', async () => {
+    mcpState = 'failed';
+    const promptsBefore = promptsSent;
+    try {
+      const refused = await openCode('opencode-managed-mcp-refused');
+      assert.ok(
+        /managed MCP promptobus did not connect/.test(refused.error?.message) &&
+          promptsSent === promptsBefore &&
+          refused.revokes === 1 &&
+          !existsSync(refused.plan.service.credentialFile),
+        'managed MCP refusal prevents the first prompt and revokes the launch grant',
+      );
+    } finally {
+      mcpState = 'connected';
+    }
+  });
+  await t.test('Pre-admission failure retains the native holder and credentials', async () => {
+    const unknownError = new Error('owned OpenCode realization refused before admission');
+    let unknownRecord, unknownBytes, unknownRegistry, unknownParticipant;
+    deleted = [];
+    successorSignals = [];
+    const unknown = await openCode(
+      'opencode-before-admission',
+      async (record) => {
+        unknownRecord = record;
+        protectedProcess = record.holderProcess;
+        unknownBytes = readFileSync(participantSessionPath(home, task, record.address), 'utf8');
+        unknownRegistry = readFileSync(registry.sessionFile(record.ref), 'utf8');
+        unknownParticipant = JSON.stringify(participantOf(readTask(home, task), record.address));
+        throw unknownError;
+      },
+      true,
     );
-  } finally {
-    mcpState = 'connected';
-  }
-  const unknownError = new Error('owned OpenCode realization refused before admission');
-  let unknownRecord, unknownBytes, unknownRegistry, unknownParticipant;
-  deleted = [];
-  successorSignals = [];
-  const unknown = await openCode(
-    'opencode-before-admission',
-    async (record) => {
-      unknownRecord = record;
-      protectedProcess = record.holderProcess;
-      unknownBytes = readFileSync(participantSessionPath(home, task, record.address), 'utf8');
-      unknownRegistry = readFileSync(registry.sessionFile(record.ref), 'utf8');
-      unknownParticipant = JSON.stringify(participantOf(readTask(home, task), record.address));
-      throw unknownError;
-    },
-    true,
-  );
-  let callerError;
-  try {
-    await revokeFailedManagedLaunch(unknown.plan, unknown.error);
-  } catch (error) {
-    callerError = error;
-  }
-  check(
-    'OpenCode pre-admission realization failure retains exact owned native state without API cleanup or holder signals',
-    unknown.error instanceof AggregateError &&
-      unknown.error.errors[0] === unknownError &&
-      unknown.error.cause === unknownError &&
-      /native creation\/admission is unresolved/.test(unknown.error.errors[1]?.message) &&
-      callerError === unknown.error &&
-      unknown.revokes === 1 &&
-      readFileSync(unknown.file, 'utf8') === unknownBytes &&
-      readFileSync(registry.sessionFile(unknown.ref), 'utf8') === unknownRegistry &&
-      JSON.stringify(participantOf(readTask(home, task), unknown.address)) === unknownParticipant &&
-      processState(unknownRecord.holderProcess) === 'alive' &&
-      deleted.length === 0 &&
-      successorSignals.length === 0,
-    unknown.error?.stack,
-  );
-  protectedProcess = null;
+    let callerError;
+    try {
+      await revokeFailedManagedLaunch(unknown.plan, unknown.error);
+    } catch (error) {
+      callerError = error;
+    }
+    assert.ok(
+      unknown.error instanceof AggregateError &&
+        unknown.error.errors[0] === unknownError &&
+        unknown.error.cause === unknownError &&
+        /native creation\/admission is unresolved/.test(unknown.error.errors[1]?.message) &&
+        callerError === unknown.error &&
+        unknown.revokes === 1 &&
+        readFileSync(unknown.file, 'utf8') === unknownBytes &&
+        readFileSync(registry.sessionFile(unknown.ref), 'utf8') === unknownRegistry &&
+        JSON.stringify(participantOf(readTask(home, task), unknown.address)) === unknownParticipant &&
+        processState(unknownRecord.holderProcess) === 'alive' &&
+        deleted.length === 0 &&
+        successorSignals.length === 0,
+      String(
+        unknown.error?.stack ??
+          'OpenCode pre-admission realization failure retains exact owned native state without API cleanup or holder signals',
+      ),
+    );
+    protectedProcess = null;
+  });
   for (const operation of ['startup', 'stop', 'sweep'])
     for (const replacement of [false, true]) {
-      const name = `opencode-${operation}-${replacement ? 'replacement' : 'control'}`,
-        original = new Error(`${name} first prompt refused after native admission`);
-      const successor = replacement ? await openCode(`${name}-successor`) : null;
-      if (successor?.error) throw successor.error;
-      let snapshot, oldRecord;
-      const arm = (record) => {
-        oldRecord = record;
-        if (!replacement) return;
-        protectedProcess = successor.record.holderProcess;
-        successorSignals = [];
-        let published = false;
-        const publish = () => {
-          if (published) return;
-          published = true;
-          const next = {
-            ...successor.record,
-            ref: record.ref,
-            home,
-            task,
-            address: record.address,
-            launchId: `${name}-replacement-generation`,
-            log: record.log,
-          };
-          withTaskLock(home, task, () => {
-            writeJsonAtomic(participantSessionPath(home, task, record.address), next, { mode: 0o600 });
-            registry.writeSession({
+      await t.test(`${operation} with ${replacement ? 'successor' : 'unchanged owner'}`, async () => {
+        const name = `opencode-${operation}-${replacement ? 'replacement' : 'control'}`,
+          original = new Error(`${name} first prompt refused after native admission`);
+        const successor = replacement ? await openCode(`${name}-successor`) : null;
+        if (successor?.error) throw successor.error;
+        let snapshot, oldRecord;
+        const arm = (record) => {
+          oldRecord = record;
+          if (!replacement) return;
+          protectedProcess = successor.record.holderProcess;
+          successorSignals = [];
+          let published = false;
+          const publish = () => {
+            if (published) return;
+            published = true;
+            const next = {
+              ...successor.record,
               ref: record.ref,
-              recordPath: participantSessionPath(home, task, record.address),
-              sessionId: next.sessionId,
-              launchId: next.launchId,
               home,
               task,
               address: record.address,
-            });
-            upsertParticipant(
-              home,
-              task,
-              participantRecord(record.address, {
-                harness: 'opencode',
-                mode: 'managed',
-                sessionRef: record.ref,
-                sessionId: next.sessionId,
-                sessionRecord: participantSessionPath(home, task, record.address),
-                replacementMarker: name,
-              }),
-            );
-            snapshot = {
-              record: readFileSync(participantSessionPath(home, task, record.address), 'utf8'),
-              registry: readFileSync(registry.sessionFile(record.ref), 'utf8'),
-              participant: JSON.stringify(participantOf(readTask(home, task), record.address)),
+              launchId: `${name}-replacement-generation`,
+              log: record.log,
             };
+            withTaskLock(home, task, () => {
+              writeJsonAtomic(participantSessionPath(home, task, record.address), next, { mode: 0o600 });
+              registry.writeSession({
+                ref: record.ref,
+                recordPath: participantSessionPath(home, task, record.address),
+                sessionId: next.sessionId,
+                launchId: next.launchId,
+                home,
+                task,
+                address: record.address,
+              });
+              upsertParticipant(
+                home,
+                task,
+                participantRecord(record.address, {
+                  harness: 'opencode',
+                  mode: 'managed',
+                  sessionRef: record.ref,
+                  sessionId: next.sessionId,
+                  sessionRecord: participantSessionPath(home, task, record.address),
+                  replacementMarker: name,
+                }),
+              );
+              snapshot = {
+                record: readFileSync(participantSessionPath(home, task, record.address), 'utf8'),
+                registry: readFileSync(registry.sessionFile(record.ref), 'utf8'),
+                participant: JSON.stringify(participantOf(readTask(home, task), record.address)),
+              };
+            });
+          };
+          onExit.set(record.holderPid, publish);
+          atRetirement.set(participantSessionPath(home, task, record.address), {
+            process: record.holderProcess,
+            publish,
           });
         };
-        onExit.set(record.holderPid, publish);
-        atRetirement.set(participantSessionPath(home, task, record.address), {
-          process: record.holderProcess,
-          publish,
-        });
-      };
-      let current, failure, result, selected;
-      deleted = [];
-      if (operation === 'startup') {
-        current = await openCode(name, async (record) => {
-          arm(record);
-          throw original;
-        });
-        failure = current.error;
-      } else {
-        current = await openCode(name);
-        if (current.error) throw current.error;
-        arm(current.record);
-        selected = participantOf(readTask(home, task), current.address);
-        try {
-          result =
-            operation === 'stop'
-              ? await opencodeDriver.stop(name)
-              : await opencodeDriver.sweepParticipant(selected, task);
-        } catch (error) {
-          failure = error;
-        }
-      }
-      const operationDeletes = [...deleted];
-      if (replacement) {
-        check(
-          `${name}: actual old holder exit publishes the replacement before retirement, which retains exact primary/registry/pointer bytes`,
-          !!snapshot &&
-            existsSync(current.file) &&
-            existsSync(registry.sessionFile(name)) &&
-            readFileSync(current.file, 'utf8') === snapshot.record &&
-            readFileSync(registry.sessionFile(name), 'utf8') === snapshot.registry &&
-            JSON.stringify(participantOf(readTask(home, task), current.address)) === snapshot.participant &&
-            processState(oldRecord.holderProcess) === 'dead' &&
-            processState(successor.record.holderProcess) === 'alive' &&
-            successorSignals.length === 0 &&
-            !!failure,
-          failure?.stack,
-        );
+        let current, failure, result, selected;
+        deleted = [];
         if (operation === 'startup') {
-          let callerError;
+          current = await openCode(name, async (record) => {
+            arm(record);
+            throw original;
+          });
+          failure = current.error;
+        } else {
+          current = await openCode(name);
+          if (current.error) throw current.error;
+          arm(current.record);
+          selected = participantOf(readTask(home, task), current.address);
           try {
-            await revokeFailedManagedLaunch(current.plan, failure);
+            result =
+              operation === 'stop'
+                ? await opencodeDriver.stop(name)
+                : await opencodeDriver.sweepParticipant(selected, task);
           } catch (error) {
-            callerError = error;
+            failure = error;
           }
-          check(
-            `${name}: caller preserves the native failure plus replacement-retirement refusal without another cleanup`,
-            failure instanceof AggregateError &&
-              failure.errors[0] === original &&
-              failure.cause === original &&
-              /changed ownership during native cleanup/.test(failure.errors[1]?.message) &&
-              callerError === failure &&
-              current.revokes === 1,
-            failure?.stack,
-          );
         }
-        if (selected) {
-          const beforeDeletes = deleted.length;
-          let stale;
-          try {
-            await opencodeDriver.sweepParticipant(selected, task);
-          } catch (error) {
-            stale = error;
-          }
-          check(
-            `${name}: a stale selected participant cannot sweep the current replacement before snapshot capture`,
-            /changed its selected native identity/.test(stale?.message ?? '') &&
-              deleted.length === beforeDeletes &&
-              processState(successor.record.holderProcess) === 'alive' &&
+        const operationDeletes = [...deleted];
+        if (replacement) {
+          assert.ok(
+            !!snapshot &&
               existsSync(current.file) &&
-              readFileSync(current.file, 'utf8') === snapshot.record,
+              existsSync(registry.sessionFile(name)) &&
+              readFileSync(current.file, 'utf8') === snapshot.record &&
+              readFileSync(registry.sessionFile(name), 'utf8') === snapshot.registry &&
+              JSON.stringify(participantOf(readTask(home, task), current.address)) === snapshot.participant &&
+              processState(oldRecord.holderProcess) === 'dead' &&
+              processState(successor.record.holderProcess) === 'alive' &&
+              successorSignals.length === 0 &&
+              !!failure,
+            String(
+              failure?.stack ??
+                `${name}: actual old holder exit publishes the replacement before retirement, which retains exact primary/registry/pointer bytes`,
+            ),
+          );
+          if (operation === 'startup') {
+            let callerError;
+            try {
+              await revokeFailedManagedLaunch(current.plan, failure);
+            } catch (error) {
+              callerError = error;
+            }
+            assert.ok(
+              failure instanceof AggregateError &&
+                failure.errors[0] === original &&
+                failure.cause === original &&
+                /changed ownership during native cleanup/.test(failure.errors[1]?.message) &&
+                callerError === failure &&
+                current.revokes === 1,
+              String(
+                failure?.stack ??
+                  `${name}: caller preserves the native failure plus replacement-retirement refusal without another cleanup`,
+              ),
+            );
+          }
+          if (selected) {
+            const beforeDeletes = deleted.length;
+            let stale;
+            try {
+              await opencodeDriver.sweepParticipant(selected, task);
+            } catch (error) {
+              stale = error;
+            }
+            assert.ok(
+              /changed its selected native identity/.test(stale?.message ?? '') &&
+                deleted.length === beforeDeletes &&
+                processState(successor.record.holderProcess) === 'alive' &&
+                existsSync(current.file) &&
+                readFileSync(current.file, 'utf8') === snapshot.record,
+              `${name}: a stale selected participant cannot sweep the current replacement before snapshot capture`,
+            );
+          }
+          protectedProcess = null;
+          const stopped = await opencodeDriver.stop(successor.ref);
+          assert.ok(
+            stopped.ok && stopped.stopped,
+            `${name}: fixture separately cleans its actual successor through its original owned seat`,
+          );
+          registry.dropSession(name);
+          rmSync(current.file, { force: true });
+          rmSync(`${current.file}.holder.log`, { force: true });
+        } else {
+          assert.ok(
+            !existsSync(current.file) &&
+              !existsSync(registry.sessionFile(name)) &&
+              processState(oldRecord.holderProcess) === 'dead' &&
+              (operation === 'startup'
+                ? failure === original && current.revokes === 1
+                : operation === 'stop'
+                  ? result?.ok && result.stopped
+                  : result?.swept === 1),
+            String(
+              failure?.stack ??
+                `${name}: confirmed native cleanup retires unchanged owned records instead of refusing every cleanup`,
+            ),
           );
         }
-        protectedProcess = null;
-        const stopped = await opencodeDriver.stop(successor.ref);
-        check(
-          `${name}: fixture separately cleans its actual successor through its original owned seat`,
-          stopped.ok && stopped.stopped,
+        assert.ok(
+          operation === 'startup'
+            ? !operationDeletes.length
+            : operationDeletes.length === 1 && operationDeletes[0] === `/api/session/${oldRecord.sessionId}`,
+          JSON.stringify(operationDeletes),
         );
-        registry.dropSession(name);
-        rmSync(current.file, { force: true });
-        rmSync(`${current.file}.holder.log`, { force: true });
-      } else {
-        check(
-          `${name}: confirmed native cleanup retires unchanged owned records instead of refusing every cleanup`,
-          !existsSync(current.file) &&
-            !existsSync(registry.sessionFile(name)) &&
-            processState(oldRecord.holderProcess) === 'dead' &&
-            (operation === 'startup'
-              ? failure === original && current.revokes === 1
-              : operation === 'stop'
-                ? result?.ok && result.stopped
-                : result?.swept === 1),
-          failure?.stack,
-        );
+        onExit.delete(oldRecord.holderPid);
+        atRetirement.delete(current.file);
+      });
+    }
+  await t.test('Empty retirement rechecks the owner under lock', async () => {
+    const successor = await openCode('empty-stop-successor');
+    if (successor.error) throw successor.error;
+    const ref = 'empty-stop-old-entry',
+      missing = path.join(root, 'old-missing-record.json');
+    registry.writeSession({
+      ref,
+      home,
+      task,
+      address: 'worker:empty-old',
+      recordPath: missing,
+      sessionId: 'old-known-api-id',
+    });
+    const stat = fs.statSync;
+    let published = false,
+      expected,
+      failure;
+    fs.statSync = (file, ...args) => {
+      if (!published && file === registry.sessionFile(ref)) {
+        published = true;
+        registry.writeSession({ ...registry.readSession(successor.ref), ref });
+        expected = readFileSync(registry.sessionFile(ref), 'utf8');
       }
-      check(
-        `${name}: the awaited actual delete/reap path never deletes the successor native API session`,
-        operation === 'startup'
-          ? !operationDeletes.length
-          : operationDeletes.length === 1 && operationDeletes[0] === `/api/session/${oldRecord.sessionId}`,
-        JSON.stringify(operationDeletes),
-      );
-      onExit.delete(oldRecord.holderPid);
-      atRetirement.delete(current.file);
-    }
-  const successor = await openCode('empty-stop-successor');
-  if (successor.error) throw successor.error;
-  const ref = 'empty-stop-old-entry',
-    missing = path.join(root, 'old-missing-record.json');
-  registry.writeSession({
-    ref,
-    home,
-    task,
-    address: 'worker:empty-old',
-    recordPath: missing,
-    sessionId: 'old-known-api-id',
-  });
-  const stat = fs.statSync;
-  let published = false,
-    expected,
-    failure;
-  fs.statSync = (file, ...args) => {
-    if (!published && file === registry.sessionFile(ref)) {
-      published = true;
-      registry.writeSession({ ...registry.readSession(successor.ref), ref });
-      expected = readFileSync(registry.sessionFile(ref), 'utf8');
-    }
-    return stat(file, ...args);
-  };
-  syncBuiltinESMExports();
-  const beforeDeletes = deleted.length;
-  try {
-    await opencodeDriver.stop(ref);
-  } catch (error) {
-    failure = error;
-  } finally {
-    fs.statSync = stat;
+      return stat(file, ...args);
+    };
     syncBuiltinESMExports();
-  }
-  check(
-    'OpenCode empty-record Stop cannot drop an actual successor entry published between its initial read and lock snapshot',
-    published &&
-      /changed before empty retirement/.test(failure?.message ?? '') &&
-      existsSync(registry.sessionFile(ref)) &&
-      readFileSync(registry.sessionFile(ref), 'utf8') === expected &&
-      deleted.length === beforeDeletes &&
-      processState(successor.record.holderProcess) === 'alive',
-    failure?.stack,
-  );
-  registry.dropSession(ref);
-  const stopped = await opencodeDriver.stop(successor.ref);
-  check(
-    'empty-record replacement fixture separately cleans its original actual owned successor',
-    stopped.ok && stopped.stopped,
-  );
+    const beforeDeletes = deleted.length;
+    try {
+      await opencodeDriver.stop(ref);
+    } catch (error) {
+      failure = error;
+    } finally {
+      fs.statSync = stat;
+      syncBuiltinESMExports();
+    }
+    assert.ok(
+      published &&
+        /changed before empty retirement/.test(failure?.message ?? '') &&
+        existsSync(registry.sessionFile(ref)) &&
+        readFileSync(registry.sessionFile(ref), 'utf8') === expected &&
+        deleted.length === beforeDeletes &&
+        processState(successor.record.holderProcess) === 'alive',
+      String(
+        failure?.stack ??
+          'OpenCode empty-record Stop cannot drop an actual successor entry published between its initial read and lock snapshot',
+      ),
+    );
+    registry.dropSession(ref);
+    const stopped = await opencodeDriver.stop(successor.ref);
+    assert.ok(
+      stopped.ok && stopped.stopped,
+      'empty-record replacement fixture separately cleans its original actual owned successor',
+    );
+  });
 }
 
 try {
-  const deadline = Date.now() + 5000;
-  while (!readDiscovery(paths) && !serviceError && owner.exitCode === null && Date.now() < deadline)
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  if (serviceError) throw serviceError;
-  if (readDiscovery(paths)?.process.pid !== owner.pid)
-    throw new Error(`Owned retirement fixture service did not start: ${serviceStderr}`);
-  ownerEnvironment = createOwnerEnvironment(serviceHost, serviceEnv);
+  ownerEnvironment = await service.ready();
   for (const fault of ['realize', 'ack', 'reassigned']) {
-    const failed = await openCode(`oc-review-${fault}`, null, false, fault);
-    failed.injected.verify(failed.error);
-    check(
-      `OpenCode reviewer ${fault}: catch retains live holder independently of sender authority`,
-      failed.revokes === 1 && processState(failed.record.holderProcess) === 'alive',
-    );
-    if (fault === 'realize') {
-      const driver = JSON.stringify(new URL('../lib/driver-opencode.js', import.meta.url).href);
-      const stop = cp.spawnSync(
-        process.execPath,
-        [
-          '--input-type=module',
-          '-e',
-          `
+    await test(`OpenCode retains reviewer holder after ${fault}`, async () => {
+      const failed = await openCode(`oc-review-${fault}`, null, false, fault);
+      failed.injected.verify(failed.error);
+      assert.ok(
+        failed.revokes === 1 && processState(failed.record.holderProcess) === 'alive',
+        `OpenCode reviewer ${fault}: catch retains live holder independently of sender authority`,
+      );
+      if (fault === 'realize') {
+        const driver = JSON.stringify(new URL('../lib/driver-opencode.js', import.meta.url).href);
+        const stop = cp.spawnSync(
+          process.execPath,
+          [
+            '--input-type=module',
+            '-e',
+            `
         import { opencodeDriver } from ${driver};
         globalThis.fetch = async () => new Response(null, { status: 204 });
         process.exitCode = (await opencodeDriver.stop(process.argv[1])).stopped ? 0 : 1;
       `,
-          failed.ref,
-        ],
-        { cwd: root, encoding: 'utf8', timeout: 15_000 },
-      );
-      check(
-        'an independent Stop retires the holder after failed realization while the launcher is still alive',
-        stop.status === 0 && !existsSync(failed.file) && !existsSync(`${failed.file}.mcp-binding-released`),
-        stop.stderr,
-      );
-    } else await opencodeDriver.stop(failed.ref);
+            failed.ref,
+          ],
+          { cwd: root, encoding: 'utf8', timeout: 15_000 },
+        );
+        assert.ok(
+          stop.status === 0 && !existsSync(failed.file) && !existsSync(`${failed.file}.mcp-binding-released`),
+          stop.stderr,
+        );
+      } else await opencodeDriver.stop(failed.ref);
+    });
   }
-  if (!reviewersOnly) await otherOpenCodeCases();
+  if (!reviewersOnly) await test('OpenCode retirement validates ownership through replacement', otherOpenCodeCases);
 } finally {
   cp.spawn = spawn;
   globalThis.fetch = fetch;
@@ -711,7 +738,7 @@ try {
       await reapHolder(child.pid, { identity: child.ownedIdentity });
   for (const launch of launches) if (existsSync(launch.credentialFile)) await launch.revoke();
   if (owner.exitCode === null && owner.signalCode === null) {
-    if (!serviceError && readDiscovery(paths)?.process.pid === owner.pid) await stopRetirementService();
+    if (!service.error && readDiscovery(paths)?.process.pid === owner.pid) await stopRetirementService();
     else owner.kill('SIGTERM');
   }
   await running;
@@ -719,7 +746,7 @@ try {
   if (priorOpenCode === undefined) delete process.env.PROMPTOBUS_OPENCODE_HOME;
   else process.env.PROMPTOBUS_OPENCODE_HOME = priorOpenCode;
 }
-if (serviceError) throw serviceError;
+if (service.error) throw service.error;
 
 const bin = path.join(root, 'bin'),
   harness = await installHarness({ binDir: bin });
@@ -807,20 +834,8 @@ if(response.statusCode===409&&existsSync(files.releaseOnRefusal))writeFileSync(f
 return emitServer.call(this,event,...args);};}
 `,
 );
-owner = cp.spawn(process.execPath, ['--import', drainLoader, serviceBin, 'service', 'run'], {
-  cwd: root,
-  env: cursorServiceEnv,
-  stdio: ['ignore', 'ignore', 'pipe'],
-});
-serviceError = null;
-serviceStderr = '';
-owner.stderr.on('data', (bytes) => {
-  serviceStderr += bytes;
-});
-owner.once('error', (error) => {
-  serviceError = error;
-});
-running = new Promise((resolve) => owner.once('close', resolve));
+service = startService(cursorServiceEnv, ['--import', drainLoader]);
+({ owner, running } = service);
 async function tornCursor(ref, replace) {
   const files = Object.fromEntries(
     ['entered', 'release', 'finished'].map((name) => [name, path.join(root, `${ref}.${name}`)]),
@@ -988,242 +1003,228 @@ async function cursor(ref, fail = null, fault = null) {
     },
   };
 }
-async function otherCursorCases() {
-  const original = new Error('Cursor realize response failed after its owner commit');
-  const unknown = await cursor('cursor-uncertain-realize', async () => {
-    throw original;
+async function otherCursorCases(t) {
+  await t.test('Lost realization response retains native state', async () => {
+    const original = new Error('Cursor realize response failed after its owner commit');
+    const unknown = await cursor('cursor-uncertain-realize', async () => {
+      throw original;
+    });
+    let callerError;
+    try {
+      await revokeFailedManagedLaunch(unknown.plan, unknown.error);
+    } catch (error) {
+      callerError = error;
+    }
+    assert.ok(
+      unknown.error instanceof AggregateError &&
+        unknown.error.errors[0] === original &&
+        unknown.error.cause === original &&
+        /native creation\/admission is unresolved/.test(unknown.error.errors[1]?.message) &&
+        callerError === unknown.error &&
+        unknown.revokes === 1 &&
+        readFileSync(unknown.file, 'utf8') === unknown.bytesAtRealize &&
+        readTmuxSessions().sessions.some((session) => session.name === unknown.native.sessionName),
+      String(
+        unknown.error?.stack ??
+          'Cursor realize-response failure retains exact native state and never treats the committed callback as confirmed admission',
+      ),
+    );
+    const unknownStopped = await cursorDriver.stop(unknown.ref);
+    assert.ok(unknownStopped.ok && unknownStopped.stopped, unknownStopped.note);
   });
-  let callerError;
-  try {
-    await revokeFailedManagedLaunch(unknown.plan, unknown.error);
-  } catch (error) {
-    callerError = error;
-  }
-  check(
-    'Cursor realize-response failure retains exact native state and never treats the committed callback as confirmed admission',
-    unknown.error instanceof AggregateError &&
-      unknown.error.errors[0] === original &&
-      unknown.error.cause === original &&
-      /native creation\/admission is unresolved/.test(unknown.error.errors[1]?.message) &&
-      callerError === unknown.error &&
-      unknown.revokes === 1 &&
-      readFileSync(unknown.file, 'utf8') === unknown.bytesAtRealize &&
-      readTmuxSessions().sessions.some((session) => session.name === unknown.native.sessionName),
-    unknown.error?.stack,
-  );
-  const unknownStopped = await cursorDriver.stop(unknown.ref);
-  check(
-    'Cursor uncertain-realization fixture separately stops its unchanged actual native session',
-    unknownStopped.ok && unknownStopped.stopped,
-    unknownStopped.note,
-  );
-  const torn = await tornCursor('cursor-torn-snapshot', false);
-  const tornParticipant = participantOf(readTask(home, task), torn.address),
-    tornRecord = readCursor(torn.ref);
-  check(
-    'a pending Cursor hook and its participant are admitted only from one locked snapshot',
-    !torn.error &&
-      torn.entered &&
-      torn.finished &&
-      JSON.stringify(torn.stages) === '["contended task lock"]' &&
-      tornParticipant?.metadata.sessionId === tornRecord?.chatId &&
-      !!tornRecord?.nativeAdmission,
-    JSON.stringify({ stages: torn.stages, entered: torn.entered, finished: torn.finished, error: torn.error?.message }),
-  );
-  const tornStopped = await cursorDriver.stop(torn.ref);
-  check(
-    'the consistent-snapshot fixture separately stops its actual native session',
-    tornStopped.ok && tornStopped.stopped,
-    tornStopped.note,
-  );
-  const replacedTorn = await tornCursor('cursor-torn-replaced', true);
-  check(
-    'a real participant replacement after the consistent snapshot still refuses Cursor admission',
-    !!replacedTorn.replaced &&
-      /changed its exact owner generation/.test(replacedTorn.error?.message ?? '') &&
-      !readCursor(replacedTorn.ref)?.nativeAdmission &&
-      participantOf(readTask(home, task), replacedTorn.address)?.metadata.nativeLaunchId ===
-        `${replacedTorn.ref}-replacement`,
-    JSON.stringify({
-      stages: replacedTorn.stages,
-      replaced: !!replacedTorn.replaced,
-      error: replacedTorn.error?.message,
-    }),
-  );
-  if (replacedTorn.replaced) upsertParticipant(home, task, replacedTorn.replaced.original);
-  const replacedStopped = await cursorDriver.stop(replacedTorn.ref);
-  check(
-    'an unproved replacement cannot supply a Stop target',
-    !replacedStopped.ok && !readCursor(replacedTorn.ref).sessionName,
-    replacedStopped.note,
-  );
-  const start = readCursor(replacedTorn.ref).nativeStartEvidence;
-  const created = readTmuxSessions().sessions.find(
-    (s) => s.chatId === start.nativeId && s.panePid === start.process.pid,
-  );
-  assert.ok(created && processState(start.process) === 'alive');
-  const cleanup = cp.spawnSync(path.join(bin, 'cursor-agent'), ['persist', 'stop', created.name]);
-  check(
-    'the isolated harness stops the session recorded by its own creator',
-    cleanup.status === 0 && !readTmuxSessions().sessions.some((s) => s.name === created.name),
-  );
+  await t.test('Contended publication waits for the task lock', async () => {
+    const torn = await tornCursor('cursor-torn-snapshot', false);
+    const tornParticipant = participantOf(readTask(home, task), torn.address),
+      tornRecord = readCursor(torn.ref);
+    assert.ok(
+      !torn.error &&
+        torn.entered &&
+        torn.finished &&
+        JSON.stringify(torn.stages) === '["contended task lock"]' &&
+        tornParticipant?.metadata.sessionId === tornRecord?.chatId &&
+        !!tornRecord?.nativeAdmission,
+      JSON.stringify({
+        stages: torn.stages,
+        entered: torn.entered,
+        finished: torn.finished,
+        error: torn.error?.message,
+      }),
+    );
+    const tornStopped = await cursorDriver.stop(torn.ref);
+    assert.ok(tornStopped.ok && tornStopped.stopped, tornStopped.note);
+  });
+  await t.test('Contended publication rejects successor ownership', async () => {
+    const replacedTorn = await tornCursor('cursor-torn-replaced', true);
+    assert.ok(
+      !!replacedTorn.replaced &&
+        /changed its exact owner generation/.test(replacedTorn.error?.message ?? '') &&
+        !readCursor(replacedTorn.ref)?.nativeAdmission &&
+        participantOf(readTask(home, task), replacedTorn.address)?.metadata.nativeLaunchId ===
+          `${replacedTorn.ref}-replacement`,
+      JSON.stringify({
+        stages: replacedTorn.stages,
+        replaced: !!replacedTorn.replaced,
+        error: replacedTorn.error?.message,
+      }),
+    );
+    if (replacedTorn.replaced) upsertParticipant(home, task, replacedTorn.replaced.original);
+    const replacedStopped = await cursorDriver.stop(replacedTorn.ref);
+    assert.ok(!replacedStopped.ok && !readCursor(replacedTorn.ref).sessionName, replacedStopped.note);
+    const start = readCursor(replacedTorn.ref).nativeStartEvidence;
+    const created = readTmuxSessions().sessions.find(
+      (s) => s.chatId === start.nativeId && s.panePid === start.process.pid,
+    );
+    assert.ok(created && processState(start.process) === 'alive');
+    const cleanup = cp.spawnSync(path.join(bin, 'cursor-agent'), ['persist', 'stop', created.name]);
+    assert.ok(
+      cleanup.status === 0 && !readTmuxSessions().sessions.some((s) => s.name === created.name),
+      'the isolated harness stops the session recorded by its own creator',
+    );
+  });
   for (const replacement of [false, true]) {
-    const ref = `cursor-${replacement ? 'replacement' : 'control'}`;
-    const successor = replacement ? await cursor(`${ref}-successor`) : null;
-    if (successor?.error) throw successor.error;
-    const current = await cursor(ref);
-    if (current.error) throw current.error;
-    const snapshotFile = path.join(root, `${ref}.snapshot.json`);
-    if (replacement)
-      writeFileSync(
-        fault,
-        JSON.stringify({
-          oldName: current.native.sessionName,
-          home,
-          task,
-          address: current.address,
-          file: cursorFile(ref),
-          snapshot: snapshotFile,
-          record: {
-            ...successor.native,
-            ref,
+    await t.test(`Cursor Stop with ${replacement ? 'successor' : 'unchanged owner'}`, async () => {
+      const ref = `cursor-${replacement ? 'replacement' : 'control'}`;
+      const successor = replacement ? await cursor(`${ref}-successor`) : null;
+      if (successor?.error) throw successor.error;
+      const current = await cursor(ref);
+      if (current.error) throw current.error;
+      const snapshotFile = path.join(root, `${ref}.snapshot.json`);
+      if (replacement)
+        writeFileSync(
+          fault,
+          JSON.stringify({
+            oldName: current.native.sessionName,
             home,
             task,
             address: current.address,
-            launchId: `${ref}-replacement-generation`,
-          },
-          metadata: {
-            harness: 'cursor',
-            mode: 'managed',
-            sessionRef: ref,
-            sessionId: successor.native.chatId,
-            sessionRecord: cursorFile(ref),
-            replacementMarker: ref,
-          },
-        }),
-      );
-    const stopped = await cursorDriver.stop(ref);
-    if (replacement) {
-      const snapshot = JSON.parse(readFileSync(snapshotFile, 'utf8'));
-      check(
-        'Cursor actual public Stop completion cannot retire a newer record or overwrite its participant pointer',
-        !stopped.ok &&
-          !stopped.stopped &&
-          /registry revision changed during Stop/.test(stopped.note) &&
-          readFileSync(current.file, 'utf8') === snapshot.record &&
-          JSON.stringify(participantOf(readTask(home, task), current.address)) === snapshot.participant &&
-          !readTmuxSessions().sessions.some((session) => session.name === current.native.sessionName) &&
-          readTmuxSessions().sessions.some((session) => session.name === successor.native.sessionName),
-        stopped.note,
-      );
-      rmSync(fault, { force: true });
-      writeFileSync(drain.hold, 'hold the next actual observation before fixture shutdown');
-      const deadline = Date.now() + 5000;
-      let pendingStatus;
-      while (!existsSync(drain.entered) && Date.now() < deadline) {
+            file: cursorFile(ref),
+            snapshot: snapshotFile,
+            record: {
+              ...successor.native,
+              ref,
+              home,
+              task,
+              address: current.address,
+              launchId: `${ref}-replacement-generation`,
+            },
+            metadata: {
+              harness: 'cursor',
+              mode: 'managed',
+              sessionRef: ref,
+              sessionId: successor.native.chatId,
+              sessionRecord: cursorFile(ref),
+              replacementMarker: ref,
+            },
+          }),
+        );
+      const stopped = await cursorDriver.stop(ref);
+      if (replacement) {
+        const snapshot = JSON.parse(readFileSync(snapshotFile, 'utf8'));
+        assert.ok(
+          !stopped.ok &&
+            !stopped.stopped &&
+            /registry revision changed during Stop/.test(stopped.note) &&
+            readFileSync(current.file, 'utf8') === snapshot.record &&
+            JSON.stringify(participantOf(readTask(home, task), current.address)) === snapshot.participant &&
+            !readTmuxSessions().sessions.some((session) => session.name === current.native.sessionName) &&
+            readTmuxSessions().sessions.some((session) => session.name === successor.native.sessionName),
+          stopped.note,
+        );
+        rmSync(fault, { force: true });
+        writeFileSync(drain.hold, 'hold the next actual observation before fixture shutdown');
+        const deadline = Date.now() + 5000;
+        let pendingStatus;
+        while (!existsSync(drain.entered) && Date.now() < deadline) {
+          pendingStatus = await serviceControl(paths, { operation: 'status' });
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
         pendingStatus = await serviceControl(paths, { operation: 'status' });
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
-      pendingStatus = await serviceControl(paths, { operation: 'status' });
-      check(
-        'retirement teardown holds an actual owned observation before final native Stop',
-        existsSync(drain.entered) && pendingStatus.warden.observations === 1,
-        JSON.stringify(pendingStatus),
-      );
-      let liveRefusal;
-      try {
-        await stopRetirementService({ timeoutMs: 100 });
-      } catch (error) {
-        liveRefusal = error;
-      }
-      check(
-        'retirement fixture keeps live-client shutdown rejection intact',
-        /^Shared service still has live clients or active work \[clients: [1-9][0-9]*,/.test(
-          liveRefusal?.message ?? '',
-        ),
-        liveRefusal?.stack,
-      );
-      const successorStopped = await cursorDriver.stop(successor.ref);
-      check(
-        'Cursor replacement fixture separately confirms cleanup of the actual successor through its original seat',
-        successorStopped.ok && successorStopped.stopped,
-        successorStopped.note,
-      );
-      dropCursor(ref);
-    } else
-      check(
-        'Cursor confirmed public Stop of an unchanged bound session removes its record',
-        stopped.ok &&
-          stopped.stopped &&
-          !existsSync(current.file) &&
-          !readTmuxSessions().sessions.some((session) => session.name === current.native.sessionName),
-        stopped.note,
-      );
+        assert.ok(existsSync(drain.entered) && pendingStatus.warden.observations === 1, JSON.stringify(pendingStatus));
+        let liveRefusal;
+        try {
+          await stopRetirementService({ timeoutMs: 100 });
+        } catch (error) {
+          liveRefusal = error;
+        }
+        assert.ok(
+          /^Shared service still has live clients or active work \[clients: [1-9][0-9]*,/.test(
+            liveRefusal?.message ?? '',
+          ),
+          String(liveRefusal?.stack ?? 'retirement fixture keeps live-client shutdown rejection intact'),
+        );
+        const successorStopped = await cursorDriver.stop(successor.ref);
+        assert.ok(successorStopped.ok && successorStopped.stopped, successorStopped.note);
+        dropCursor(ref);
+      } else
+        assert.ok(
+          stopped.ok &&
+            stopped.stopped &&
+            !existsSync(current.file) &&
+            !readTmuxSessions().sessions.some((session) => session.name === current.native.sessionName),
+          stopped.note,
+        );
+    });
   }
 }
 
 try {
-  const edge = Date.now() + 5000;
-  while (!readDiscovery(paths) && !serviceError && owner.exitCode === null && Date.now() < edge)
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  if (serviceError) throw serviceError;
-  if (readDiscovery(paths)?.process.pid !== owner.pid)
-    throw new Error(`Owned Cursor fixture service did not start: ${serviceStderr}`);
-  ownerEnvironment = createOwnerEnvironment(serviceHost, cursorServiceEnv);
+  ownerEnvironment = await service.ready();
   for (const fault of ['realize', 'ack', 'reassigned']) {
-    const failed = await cursor(`cursor-review-${fault}`, null, fault);
-    try {
-      failed.injected.verify(failed.error);
-      check(
-        `Cursor reviewer ${fault}: catch retains live pane independently of sender authority`,
-        failed.revokes === 1 &&
-          readTmuxSessions().sessions.some((session) => session.name === readCursor(failed.ref).sessionName),
-      );
-    } finally {
-      await cursorDriver.stop(failed.ref);
-    }
+    await test(`Cursor retains reviewer pane after ${fault}`, async () => {
+      const failed = await cursor(`cursor-review-${fault}`, null, fault);
+      try {
+        failed.injected.verify(failed.error);
+        assert.ok(
+          failed.revokes === 1 &&
+            readTmuxSessions().sessions.some((session) => session.name === readCursor(failed.ref).sessionName),
+          `Cursor reviewer ${fault}: catch retains live pane independently of sender authority`,
+        );
+      } finally {
+        await cursorDriver.stop(failed.ref);
+      }
+    });
   }
-  if (!reviewersOnly) await otherCursorCases();
+  if (!reviewersOnly) await test('Cursor retirement refuses torn and replaced records', otherCursorCases);
 } finally {
   rmSync(fault, { force: true });
   for (const launch of launches) if (existsSync(launch.credentialFile)) await launch.revoke();
   if (owner.exitCode === null && owner.signalCode === null) {
-    if (reviewersOnly && !serviceError && readDiscovery(paths)?.process.pid === owner.pid)
+    if (reviewersOnly && !service.error && readDiscovery(paths)?.process.pid === owner.pid)
       await stopRetirementService();
-    else if (!serviceError && readDiscovery(paths)?.process.pid === owner.pid) {
-      const began = Date.now();
-      let undrained;
-      try {
-        await stopRetirementService({ timeoutMs: 100 });
-      } catch (error) {
-        undrained = error;
-      }
-      check(
-        'retirement fixture preserves a bounded refusal while its owned observation never drains',
-        /Owned retirement observations did not settle/.test(undrained?.message ?? '') &&
-          Date.now() - began >= 100 &&
-          undrained?.cause?.message.includes('pendingObservations: 1') &&
-          (await serviceControl(paths, { operation: 'status' })).warden.observations === 1,
-        undrained?.stack,
-      );
-      writeFileSync(drain.releaseOnRefusal, 'release only after the next actual refused Stop');
-      let failure;
-      try {
-        await stopRetirementService();
-      } catch (error) {
-        failure = error;
-      }
-      check('retirement fixture shutdown waits for its owned pending observation', !failure, failure?.stack);
-      if (failure) {
-        writeFileSync(drain.release, 'owned failure cleanup');
-        owner.kill('SIGTERM');
-      }
+    else if (!service.error && readDiscovery(paths)?.process.pid === owner.pid) {
+      await test('Owned observations must drain before service exit', async () => {
+        try {
+          const began = Date.now();
+          let undrained;
+          try {
+            await stopRetirementService({ timeoutMs: 100 });
+          } catch (error) {
+            undrained = error;
+          }
+          assert.ok(
+            /Owned retirement observations did not settle/.test(undrained?.message ?? '') &&
+              Date.now() - began >= 100 &&
+              undrained?.cause?.message.includes('pendingObservations: 1') &&
+              (await serviceControl(paths, { operation: 'status' })).warden.observations === 1,
+            String(
+              undrained?.stack ??
+                'retirement fixture preserves a bounded refusal while its owned observation never drains',
+            ),
+          );
+          writeFileSync(drain.releaseOnRefusal, 'release only after the next actual refused Stop');
+          await stopRetirementService();
+        } catch (error) {
+          writeFileSync(drain.release, 'owned failure cleanup');
+          owner.kill('SIGTERM');
+          throw error;
+        }
+      });
     } else owner.kill('SIGTERM');
   }
   await running;
-  check(
-    'retirement fixture confirms terminal service exit after releasing its owned observation',
+  assert.ok(
     owner.exitCode !== null || owner.signalCode !== null,
+    'retirement fixture confirms terminal service exit after releasing its owned observation',
   );
   console.log(
     '  retirement-drain-terminal: ' +
@@ -1242,4 +1243,4 @@ try {
   if (priorConfig === undefined) delete process.env.CURSOR_CONFIG_DIR;
   else process.env.CURSOR_CONFIG_DIR = priorConfig;
 }
-if (serviceError) throw serviceError;
+if (service.error) throw service.error;

@@ -1,4 +1,6 @@
-import { check } from './check.mjs';
+import './home.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import cp from 'node:child_process';
 import http from 'node:http';
 import { syncBuiltinESMExports } from 'node:module';
@@ -121,8 +123,7 @@ codexDriver.spawn = async (launch, runtime) => {
   launch.service.realize = async (nativeId) => {
     const native = readSession(runtime.ref, runtime.env),
       owner = participantOf(readTask(home, task), 'orchestrator');
-    check(
-      `${mode}: public lead publishes its actual current generation and record before real HTTP admission`,
+    assert.ok(
       native.threadId === nativeId &&
         native.launchId === launch.service.launchId &&
         owner.metadata.nativeLaunchId === native.launchId &&
@@ -132,13 +133,14 @@ codexDriver.spawn = async (launch, runtime) => {
         owner.metadata.sessionRecord === launch.sessionRecord &&
         native.nativeAdmission?.nativeId === nativeId &&
         processState(native.nativeAdmission.process) === 'alive',
+      `${mode}: public lead publishes its actual current generation and record before real HTTP admission`,
     );
     if (launch.managedResume)
-      check(
-        `${mode}: public resume retains the validated current launcher reservation through realization`,
+      assert.ok(
         owner.metadata.launcherPid === process.pid &&
           owner.metadata.launcherPid === launch.managedResume.launcherPid &&
           launch.managedResume.previousLaunchId !== native.launchId,
+        `${mode}: public resume retains the validated current launcher reservation through realization`,
       );
     await realize(nativeId);
     if (mode !== 'normal') {
@@ -195,138 +197,148 @@ function latePublication(ref, native, env, label) {
   } catch (error) {
     failure = error;
   }
-  check(
-    label,
+  assert.ok(
     /Codex native provenance/.test(failure?.message ?? '') &&
       readFileSync(file, 'utf8') === before &&
       JSON.stringify(participantOf(readTask(home, task), 'orchestrator')) === ownerBefore,
-    failure?.stack,
+    String(failure?.stack ?? label),
   );
 }
 
-let current;
-try {
-  const cold = await lead(host, { brief, task, permissionMode: 'full-access' });
-  const first = await retain(cold);
-  const resumed = await lead(host, { task, resume: true });
-  const previous = await retain(resumed),
-    previousOwner = participantOf(readTask(home, task), 'orchestrator');
-  check(
-    'successful cold and resumed public owners retain current generation and clear only the completed launcher reservation',
-    first.threadId === previous.threadId &&
-      first.codexHome === previous.codexHome &&
-      first.launchId !== previous.launchId &&
-      previousOwner.metadata.nativeLaunchId === previous.launchId &&
-      previousOwner.metadata.launcherPid === undefined,
-  );
-  const history = path.join(harness.home, 'threads', `${previous.threadId}.json`),
-    historyBefore = JSON.parse(readFileSync(history, 'utf8'));
-  mode = 'rollback';
-  let refused;
+await test('Public lead resume retains owned history across rollback', async (t) => {
+  let current;
   try {
-    await lead(host, { task, resume: true });
-  } catch (error) {
-    refused = error;
-  }
-  const restored = readSession(resumed.name, resumed.env),
-    owner = participantOf(readTask(home, task), 'orchestrator');
-  check(
-    'actual failed-next realization revokes once, confirms owned exit, restores exact previous record and owner generation, then clears its reservation',
-    refused === failureCause &&
-      isDeepStrictEqual(restored, previous) &&
-      owner.metadata.nativeLaunchId === previous.launchId &&
-      owner.metadata.launcherPid === undefined &&
-      processState(failureNative.nativeAdmission.process) === 'dead' &&
-      !existsSync(failureLaunch.launch.service.credentialFile) &&
-      revocations.filter((id) => id === failureLaunch.launch.service.clientId).length === 1,
-    refused?.stack,
-  );
-  const failedGeneration = failureNative;
-  latePublication(
-    resumed.name,
-    previous,
-    resumed.env,
-    'a late old API publisher with a fresh recordVersion cannot revive the confirmed-dead predecessor',
-  );
-  latePublication(
-    resumed.name,
-    failedGeneration,
-    resumed.env,
-    'a late failed-next API publisher with a fresh recordVersion cannot overwrite the restored predecessor',
-  );
-  const afterFailureHistory = JSON.parse(readFileSync(history, 'utf8'));
-  check(
-    'failed realization and rollback preserve the actual prior native history without another first turn',
-    isDeepStrictEqual(afterFailureHistory.injectedItems, historyBefore.injectedItems) &&
-      isDeepStrictEqual(afterFailureHistory.turns, historyBefore.turns),
-  );
-  mode = 'normal';
-  current = await lead(host, { task, resume: true });
-  const afterRollback = await retain(current);
-  check(
-    'a new explicit public resume after failed-next rollback admits the same native history on a new own child',
-    afterRollback.threadId === previous.threadId &&
-      afterRollback.codexHome === previous.codexHome &&
-      afterRollback.launchId !== previous.launchId &&
-      afterRollback.launchId !== failedGeneration.launchId &&
-      afterRollback.nativeAdmissionEvidence.method === 'thread/resume' &&
-      readTrace(harness.home, 'orchestrator').filter(
-        (entry) => entry.kind === 'tool' && !entry.isError && entry.text.includes(task),
-      ).length >= 3,
-  );
-  mode = 'replacement';
-  let replacementFailure;
-  try {
-    await lead(host, { task, resume: true });
-  } catch (error) {
-    replacementFailure = error;
-  }
-  check(
-    'a successor owner published at actual old holder exit survives rollback and launcher cleanup byte-for-byte',
-    replacementFailure instanceof AggregateError &&
-      replacementFailure.errors[0] === failureCause &&
-      /changed its root owner before rollback/.test(replacementFailure.errors[1]?.message) &&
-      !!replacement &&
-      readFileSync(replacement.file, 'utf8') === replacement.record &&
-      JSON.stringify(participantOf(readTask(home, task), 'orchestrator')) === replacement.participant &&
-      readSession(failureLaunch.runtime.ref, failureLaunch.runtime.env).launchId === failureNative.launchId &&
-      processState(failureNative.nativeAdmission.process) === 'dead' &&
-      !existsSync(failureLaunch.launch.service.credentialFile) &&
-      revocations.filter((id) => id === failureLaunch.launch.service.clientId).length === 1,
-    replacementFailure?.stack,
-  );
-  latePublication(
-    failureLaunch.runtime.ref,
-    failureNative,
-    failureLaunch.runtime.env,
-    'a late failed API publisher cannot modify the retained native record or newer reserved owner after native death',
-  );
-} finally {
-  swapLaunch = null;
-  codexDriver.spawn = originalSpawn;
-  cp.spawn = spawn;
-  http.request = request;
-  syncBuiltinESMExports();
-  if (replacement && failureOwner) {
-    withTaskLock(home, task, () => upsertParticipant(home, task, failureOwner));
-    dropSession(replacement.ref);
-  }
-  for (const { launch } of launches) if (existsSync(launch.service.credentialFile)) await launch.service.revoke();
-  const owned = failureLaunch ?? (current ? { runtime: { ref: current.name, env: current.env } } : null);
-  if (owned && readSession(owned.runtime.ref, owned.runtime.env)) {
-    const stopped = await codexDriver.stop(owned.runtime.ref);
-    check(
-      'public generation fixture separately confirms native cleanup of its retained exact owned seat',
-      stopped.ok && stopped.stopped,
-      stopped.note,
+    const cold = await lead(host, { brief, task, permissionMode: 'full-access' });
+    const first = await retain(cold);
+    const resumed = await lead(host, { task, resume: true });
+    const previous = await retain(resumed),
+      previousOwner = participantOf(readTask(home, task), 'orchestrator');
+
+    await t.test('Cold and resumed leads retain distinct grants', () => {
+      assert.ok(
+        first.threadId === previous.threadId &&
+          first.codexHome === previous.codexHome &&
+          first.launchId !== previous.launchId &&
+          previousOwner.metadata.nativeLaunchId === previous.launchId &&
+          previousOwner.metadata.launcherPid === undefined,
+        'successful cold and resumed public owners retain current generation and clear only the completed launcher reservation',
+      );
+    });
+    const history = path.join(harness.home, 'threads', `${previous.threadId}.json`),
+      historyBefore = JSON.parse(readFileSync(history, 'utf8'));
+    mode = 'rollback';
+    let refused;
+    try {
+      await lead(host, { task, resume: true });
+    } catch (error) {
+      refused = error;
+    }
+    const restored = readSession(resumed.name, resumed.env),
+      owner = participantOf(readTask(home, task), 'orchestrator');
+
+    await t.test('Failed realization revokes only the new grant', () => {
+      assert.ok(
+        refused === failureCause &&
+          isDeepStrictEqual(restored, previous) &&
+          owner.metadata.nativeLaunchId === previous.launchId &&
+          owner.metadata.launcherPid === undefined &&
+          processState(failureNative.nativeAdmission.process) === 'dead' &&
+          !existsSync(failureLaunch.launch.service.credentialFile) &&
+          revocations.filter((id) => id === failureLaunch.launch.service.clientId).length === 1,
+        String(
+          refused?.stack ??
+            'actual failed-next realization revokes once, confirms owned exit, restores exact previous record and owner generation, then clears its reservation',
+        ),
+      );
+    });
+    const failedGeneration = failureNative;
+    latePublication(
+      resumed.name,
+      previous,
+      resumed.env,
+      'a late old API publisher with a fresh recordVersion cannot revive the confirmed-dead predecessor',
     );
+    latePublication(
+      resumed.name,
+      failedGeneration,
+      resumed.env,
+      'a late failed-next API publisher with a fresh recordVersion cannot overwrite the restored predecessor',
+    );
+    const afterFailureHistory = JSON.parse(readFileSync(history, 'utf8'));
+    assert.ok(
+      isDeepStrictEqual(afterFailureHistory.injectedItems, historyBefore.injectedItems) &&
+        isDeepStrictEqual(afterFailureHistory.turns, historyBefore.turns),
+      'failed realization and rollback preserve the actual prior native history without another first turn',
+    );
+    mode = 'normal';
+    current = await lead(host, { task, resume: true });
+    const afterRollback = await retain(current);
+    assert.ok(
+      afterRollback.threadId === previous.threadId &&
+        afterRollback.codexHome === previous.codexHome &&
+        afterRollback.launchId !== previous.launchId &&
+        afterRollback.launchId !== failedGeneration.launchId &&
+        afterRollback.nativeAdmissionEvidence.method === 'thread/resume' &&
+        readTrace(harness.home, 'orchestrator').filter(
+          (entry) => entry.kind === 'tool' && !entry.isError && entry.text.includes(task),
+        ).length >= 3,
+      'a new explicit public resume after failed-next rollback admits the same native history on a new own child',
+    );
+    mode = 'replacement';
+    let replacementFailure;
+    try {
+      await lead(host, { task, resume: true });
+    } catch (error) {
+      replacementFailure = error;
+    }
+
+    await t.test('Concurrent successor survives old-generation rollback', () => {
+      assert.ok(
+        replacementFailure instanceof AggregateError &&
+          replacementFailure.errors[0] === failureCause &&
+          /changed its root owner before rollback/.test(replacementFailure.errors[1]?.message) &&
+          !!replacement &&
+          readFileSync(replacement.file, 'utf8') === replacement.record &&
+          JSON.stringify(participantOf(readTask(home, task), 'orchestrator')) === replacement.participant &&
+          readSession(failureLaunch.runtime.ref, failureLaunch.runtime.env).launchId === failureNative.launchId &&
+          processState(failureNative.nativeAdmission.process) === 'dead' &&
+          !existsSync(failureLaunch.launch.service.credentialFile) &&
+          revocations.filter((id) => id === failureLaunch.launch.service.clientId).length === 1,
+        String(
+          replacementFailure?.stack ??
+            'a successor owner published at actual old holder exit survives rollback and launcher cleanup byte-for-byte',
+        ),
+      );
+    });
+    latePublication(
+      failureLaunch.runtime.ref,
+      failureNative,
+      failureLaunch.runtime.env,
+      'a late failed API publisher cannot modify the retained native record or newer reserved owner after native death',
+    );
+  } finally {
+    swapLaunch = null;
+    codexDriver.spawn = originalSpawn;
+    cp.spawn = spawn;
+    http.request = request;
+    syncBuiltinESMExports();
+    if (replacement && failureOwner) {
+      withTaskLock(home, task, () => upsertParticipant(home, task, failureOwner));
+      dropSession(replacement.ref);
+    }
+    for (const { launch } of launches) if (existsSync(launch.service.credentialFile)) await launch.service.revoke();
+    const owned = failureLaunch ?? (current ? { runtime: { ref: current.name, env: current.env } } : null);
+    if (owned && readSession(owned.runtime.ref, owned.runtime.env)) {
+      const stopped = await codexDriver.stop(owned.runtime.ref);
+      assert.ok(stopped.ok && stopped.stopped, stopped.note);
+    }
+    await abortTaskWarden(host, task, options);
+    if ((await workspaceServiceStatus(host, options)).running) {
+      const stopped = await stopWorkspaceService(host, options);
+      assert.equal(stopped.stopped, true, 'public generation fixture confirms physical exit of its own HTTP owner');
+    }
+    if (priorOwner === undefined) delete process.env.PROMPTOBUS_CODEX_OWNER_HOME;
+    else process.env.PROMPTOBUS_CODEX_OWNER_HOME = priorOwner;
+    harness.restore();
   }
-  await abortTaskWarden(host, task, options);
-  if ((await workspaceServiceStatus(host, options)).running) {
-    const stopped = await stopWorkspaceService(host, options);
-    check('public generation fixture confirms physical exit of its own HTTP owner', stopped.stopped === true);
-  }
-  if (priorOwner === undefined) delete process.env.PROMPTOBUS_CODEX_OWNER_HOME;
-  else process.env.PROMPTOBUS_CODEX_OWNER_HOME = priorOwner;
-  harness.restore();
-}
+});

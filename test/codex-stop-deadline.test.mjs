@@ -1,4 +1,6 @@
-import { check } from './check.mjs';
+import './home.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import { commandReceipts, readStopConfirmation } from '../lib/codex-command-receipts.js';
 import { makeSandbox } from './sandbox.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -26,62 +28,28 @@ const proof = (rows) => {
   writeFileSync(file, rows.map(JSON.stringify).join('\n') + '\n');
   return readStopConfirmation(file, record);
 };
-check('Stop deadline: same-launch confirmation within its recorded allowance is valid', proof(original).ok);
-for (const [name, mutate] of [
-  [
-    'late appClose',
-    (rows) => {
-      rows[2].at = new Date(deadlineAt + 1).toISOString();
-    },
-  ],
-  [
-    'late confirmation',
-    (rows) => {
-      rows[3].at = new Date(deadlineAt + 1).toISOString();
-    },
-  ],
-  [
-    'missing request',
-    (rows) => {
-      rows[1].kind = 'unrelated';
-    },
-  ],
-  [
-    'changed deadline',
-    (rows) => {
-      rows[3].deadlineAt++;
-    },
-  ],
-  [
-    'foreign requested thread',
-    (rows) => {
-      rows[1].threadId = 'foreign';
-    },
-  ],
-  [
-    'non-finite deadline',
-    (rows) => {
-      rows[1].deadlineAt = null;
-    },
-  ],
-  [
-    'invalid request timestamp',
-    (rows) => {
-      rows[1].at = 'invalid';
-    },
-  ],
-  [
-    'earlier appClose reused by a new request',
-    (rows) => {
-      [rows[1], rows[2]] = [rows[2], rows[1]];
-      rows.forEach((row, i) => {
-        row.sequence = i + 1;
-      });
-    },
-  ],
+test('Same-launch confirmation within its allowance authorizes retirement', () => {
+  assert.equal(proof(original).ok, true);
+});
+const late = new Date(deadlineAt + 1).toISOString();
+for (const [name, index, patch] of [
+  ['late appClose', 2, { at: late }],
+  ['late confirmation', 3, { at: late }],
+  ['missing request', 1, { kind: 'unrelated' }],
+  ['changed deadline', 3, { deadlineAt: deadlineAt + 1 }],
+  ['foreign requested thread', 1, { threadId: 'foreign' }],
+  ['non-finite deadline', 1, { deadlineAt: null }],
+  ['invalid request timestamp', 1, { at: 'invalid' }],
 ]) {
-  const rows = structuredClone(original);
-  mutate(rows);
-  const result = proof(rows);
-  check(`Stop deadline: ${name} cannot authorize later retirement`, !result.ok, JSON.stringify(result));
+  test(`Stop rejects ${name}`, () => {
+    const rows = structuredClone(original);
+    Object.assign(rows[index], patch);
+    const result = proof(rows);
+    assert.equal(result.ok, false, JSON.stringify(result));
+  });
 }
+test('A later request cannot reuse an earlier appClose', () => {
+  const [header, request, close, confirmation] = original;
+  const result = proof([header, { ...close, sequence: 2 }, { ...request, sequence: 3 }, confirmation]);
+  assert.equal(result.ok, false, JSON.stringify(result));
+});

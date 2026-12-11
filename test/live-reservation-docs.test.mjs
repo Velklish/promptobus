@@ -1,29 +1,26 @@
 import './home.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { check } from './check.mjs';
-const read = (file) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
-const cli = read('docs/reference/03-cli.md');
-check(
-  'live-cap reference documents locked admission and verified owner recovery',
-  cli.includes('### Live-cap admission') &&
-    cli.includes('launcher PID and process birth') &&
-    cli.includes('Unknown process identity or incomplete') &&
-    cli.includes('promptobus stop ADDRESS --task TASK') &&
-    cli.includes('`models` and `--dry-run` reserve no seat'),
-);
-check(
-  'Codex home-sweep reference documents complete and incomplete registry observations',
-  read('docs/reference/05-drivers.md').includes('without a valid absolute participant home preserves every home'),
-);
-check(
-  'README and routing guide distinguish admission from resolver projection',
-  read('README.md').includes('including teamleads before child linking') &&
-    read('docs/guides/model-routing.md').includes('reserves a seat under the task lock for every strategy'),
-);
-check(
-  'public driver reference specifies optional structural hooks and strict retirement proof',
-  read('docs/reference/05-drivers.md').includes('Existing drivers can omit both') &&
-    read('docs/reference/05-drivers.md').includes('owner: { pid, birth }') &&
-    read('docs/reference/05-drivers.md').includes('Caller metadata alone is insufficient') &&
-    read('docs/reference/05-drivers.md').includes('invalid result or `false` retains the record and seat'),
-);
+
+for (const [file, clauses] of Object.entries({
+  'docs/reference/03-cli.md': [
+    '### Live-cap admission',
+    'launcher PID and process birth',
+    'Unknown process identity or incomplete',
+    'promptobus stop ADDRESS --task TASK',
+    '`models` and `--dry-run` reserve no seat',
+  ],
+  'docs/reference/05-drivers.md': [
+    'without a valid absolute participant home preserves every home',
+    'Existing drivers can omit both',
+    'owner: { pid, birth }',
+    'Caller metadata alone is insufficient',
+    'invalid result or `false` retains the record and seat',
+  ],
+  'README.md': ['including teamleads before child linking'],
+  'docs/guides/model-routing.md': ['reserves a seat under the task lock for every strategy'],
+})) {
+  const source = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+  for (const clause of clauses) test(`${file} documents ${clause}`, () => assert.ok(source.includes(clause)));
+}

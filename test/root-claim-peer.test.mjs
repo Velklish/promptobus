@@ -171,35 +171,21 @@ for (const declaredTask of [OWN, null]) {
   });
 }
 
-for (const role of [PEER, 'worker:report', 'teamlead:lead']) {
-  test(`claim declared as ${role} does not acquire root ownership`, (t) => {
-    const f = fixture(t);
-    const result = f.call(f.connect({ role }), { claim: true });
-    assert.match(f.text(result), /claim is for the orchestrator address/);
+for (const [name, options, connection, task] of [
+  ...[PEER, 'worker:report', 'teamlead:lead'].map((role) => [`declared as ${role}`, {}, { role }, {}]),
+  ['held by a non-peer', { held: 'approver:maintenance' }, {}, {}],
+  ['targeting a child task', {}, {}, { task: CHILD }],
+  ['resolved implicitly', {}, { declaredTask: ROOT }, { task: undefined }],
+]) {
+  test(`Refuse root claim ${name} without changing ownership`, (t) => {
+    const f = fixture(t, options);
+    assert.match(
+      f.text(f.call(f.connect(connection), { claim: true, ...task })),
+      /claim is for the orchestrator address/,
+    );
     f.unchanged();
   });
 }
-
-test('a non-peer held participant is not promoted by declaring an orchestrator claim', (t) => {
-  const f = fixture(t, { held: 'approver:maintenance' });
-  assert.match(f.text(f.call(f.connect(), { claim: true })), /claim is for the orchestrator address/);
-  f.unchanged();
-});
-
-test('a registered peer cannot use the root exception to claim a child task', (t) => {
-  const f = fixture(t);
-  assert.match(f.text(f.call(f.connect(), { claim: true, task: CHILD })), /claim is for the orchestrator address/);
-  f.unchanged();
-});
-
-test('an implicit root selected by the resolver does not promote its peer', (t) => {
-  const f = fixture(t);
-  assert.match(
-    f.text(f.call(f.connect({ declaredTask: ROOT }), { claim: true, task: undefined })),
-    /claim is for the orchestrator address/,
-  );
-  f.unchanged();
-});
 
 for (const [label, peerFields] of Object.entries({
   'legacy prefix': { session: NEXT.slice(0, 8), peerTask: OWN },

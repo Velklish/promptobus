@@ -1,4 +1,5 @@
 import './home.mjs';
+import { writeStopReceipt } from './codex-stop-receipt.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
@@ -11,8 +12,8 @@ import { hostOf } from '../lib/host.js';
 import * as store from '../lib/store.js';
 import { recoverTeamleadRebind, spawnTeamlead } from '../lib/spawn.js';
 import { codexDriver } from '../lib/driver-codex.js';
-import { commandReceipts, readStopConfirmation } from '../lib/codex-command-receipts.js';
-import { codexStateHome, sessionFile, sessionKey, writeSession } from '../lib/codex-session.js';
+import { readStopConfirmation } from '../lib/codex-command-receipts.js';
+import { sessionFile, sessionKey, writeSession } from '../lib/codex-session.js';
 import { done } from '../lib/done.js';
 import { sweep } from '../lib/sweep.js';
 import { requireNativeTerminal } from '../lib/native-lifecycle.js';
@@ -69,23 +70,7 @@ async function fixture() {
     state: 'dead',
     stopConfirmed: true,
   };
-  const file = path.join(
-    codexStateHome(process.env),
-    'receipts',
-    sessionKey(record.ref),
-    sessionKey(record.launchId) + '.jsonl',
-  );
-  const ledger = commandReceipts(file, { format: 1, ...record });
-  const deadlineAt = Date.now() + 5000;
-  ledger.append('stop/requested', { threadId: record.threadId, deadlineAt });
-  ledger.append('app-server/close', { code: 0, signal: null });
-  ledger.append('stop/confirmed', {
-    ...record,
-    commands: [],
-    appClose: { code: 0, signal: null },
-    deadlineAt,
-    originalToolReceipt: 'not synthesized',
-  });
+  const file = writeStopReceipt(record, process.env);
   writeSession({ ...record, commandReceiptFile: file });
   return { host, home, parent, slug, child: plan.childTask, address: plan.address, record, file, brief };
 }
@@ -241,23 +226,7 @@ async function relift(f, options = {}) {
 }
 function nextTerminal(f, actual) {
   const record = { ...f.record, ...actual, threadId: 'native-thread-2' };
-  const file = path.join(
-    codexStateHome(process.env),
-    'receipts',
-    sessionKey(record.ref),
-    sessionKey(record.launchId) + '.jsonl',
-  );
-  const ledger = commandReceipts(file, { format: 1, ...record }),
-    deadlineAt = Date.now() + 5000;
-  ledger.append('stop/requested', { threadId: record.threadId, deadlineAt });
-  ledger.append('app-server/close', { code: 0, signal: null });
-  ledger.append('stop/confirmed', {
-    ...record,
-    commands: [],
-    appClose: { code: 0, signal: null },
-    deadlineAt,
-    originalToolReceipt: 'not synthesized',
-  });
+  const file = writeStopReceipt(record, process.env);
   writeSession({ ...record, commandReceiptFile: file });
   return record;
 }

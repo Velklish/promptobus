@@ -1,10 +1,12 @@
+import './home.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 // Lone harness identity through status, the owner gate, and the mailbox.
 // Each child environment carries exactly one identity variable. Run: node test/promptobus-harness-identity.test.mjs
 import { spawn, spawnSync } from 'node:child_process';
 import { realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { check } from './check.mjs';
 import { makeSandbox, writeHostConfig } from './sandbox.mjs';
 import { REGISTRY } from '../lib/drivers.js';
 import { countInbox, readTask, sendMessage, taskOwner } from '../lib/store.js';
@@ -198,135 +200,121 @@ async function mailbox(env, task, args) {
 }
 
 {
-  const bare = nodeEval(isolated({ PB_TASK: 'none-t20260925-178900' }), CREATE);
-  const said = bare.status === 0 ? lastJson(bare.stdout) : null;
-  check(
-    ': a child whose environment names no harness records no owner',
-    said?.owner === null && said?.candidates?.length === 0,
-    combined(bare),
-  );
+  await test('Missing identity cannot authorize a child', () => {
+    const bare = nodeEval(isolated({ PB_TASK: 'none-t20260925-178900' }), CREATE);
+    const said = bare.status === 0 ? lastJson(bare.stdout) : null;
+    assert.ok(said?.owner === null && said?.candidates?.length === 0, combined(bare));
+  });
 }
 
 for (const harness of HARNESSES) {
-  const variable = REGISTRY.drivers[harness].options.identityVar;
-  const owner = `${harness}-owner-sid`;
-  const foreign = `${harness}-foreign-sid`;
-  const main = `${harness}-main-t20260925-178000`;
-  const claimId = `${harness}-claim-t20260925-178100`;
-  const ownerEnv = isolated({ [variable]: owner });
-  const foreignEnv = isolated({ [variable]: foreign });
+  await test(`${harness} identity gates CLI and MCP ownership`, async () => {
+    const variable = REGISTRY.drivers[harness].options.identityVar;
+    const owner = `${harness}-owner-sid`;
+    const foreign = `${harness}-foreign-sid`;
+    const main = `${harness}-main-t20260925-178000`;
+    const claimId = `${harness}-claim-t20260925-178100`;
+    const ownerEnv = isolated({ [variable]: owner });
+    const foreignEnv = isolated({ [variable]: foreign });
 
-  const made = nodeEval({ ...ownerEnv, PB_TASK: main }, CREATE);
-  const recorded = made.status === 0 ? lastJson(made.stdout) : null;
-  check(
-    `: lone ${harness} identity is the only candidate and the recorded owner`,
-    recorded?.owner === owner &&
-      recorded.candidates.length === 1 &&
-      recorded.candidates[0].harness === harness &&
-      recorded.candidates[0].variable === variable &&
-      recorded.candidates[0].id === owner,
-    combined(made),
-  );
-  nodeEval({ ...ownerEnv, PB_TASK: claimId }, CREATE);
+    const made = nodeEval({ ...ownerEnv, PB_TASK: main }, CREATE);
+    const recorded = made.status === 0 ? lastJson(made.stdout) : null;
+    assert.ok(
+      recorded?.owner === owner &&
+        recorded.candidates.length === 1 &&
+        recorded.candidates[0].harness === harness &&
+        recorded.candidates[0].variable === variable &&
+        recorded.candidates[0].id === owner,
+      combined(made),
+    );
+    nodeEval({ ...ownerEnv, PB_TASK: claimId }, CREATE);
 
-  const status = cliStatus(ownerEnv, main);
-  const statusText = combined(status);
-  check(
-    `: status under a lone ${harness} identity prints that owner`,
-    status.status === 0 && statusText.includes(`owner ${owner}`) && !/looking at a foreign run/.test(statusText),
-    statusText,
-  );
-  const foreignStatus = cliStatus(foreignEnv, main);
-  const foreignStatusText = combined(foreignStatus);
-  check(
-    `: status under a foreign ${harness} identity warns that this session is looking at a foreign run`,
-    foreignStatus.status === 0 && /looking at a foreign run/.test(foreignStatusText),
-    foreignStatusText,
-  );
+    const status = cliStatus(ownerEnv, main);
+    const statusText = combined(status);
+    assert.ok(
+      status.status === 0 && statusText.includes(`owner ${owner}`) && !/looking at a foreign run/.test(statusText),
+      statusText,
+    );
+    const foreignStatus = cliStatus(foreignEnv, main);
+    const foreignStatusText = combined(foreignStatus);
+    assert.ok(foreignStatus.status === 0 && /looking at a foreign run/.test(foreignStatusText), foreignStatusText);
 
-  for (const which of ['done', 'stop', 'dismiss']) {
-    const refused = runGate(foreignEnv, main, which);
-    const refusedText = combined(refused);
-    check(
-      `: ${which} from a foreign ${harness} session is refused by the owner gate`,
-      refused.status === 1 &&
-        refusedText.includes(owner) &&
-        refusedText.includes(foreign) &&
-        /is bound to session/.test(refusedText) &&
-        /mailbox \{claim: true\}/.test(refusedText) &&
-        readTask(HOME, main).status === 'active' &&
+    for (const which of ['done', 'stop', 'dismiss']) {
+      const refused = runGate(foreignEnv, main, which);
+      const refusedText = combined(refused);
+      assert.ok(
+        refused.status === 1 &&
+          refusedText.includes(owner) &&
+          refusedText.includes(foreign) &&
+          /is bound to session/.test(refusedText) &&
+          /mailbox \{claim: true\}/.test(refusedText) &&
+          readTask(HOME, main).status === 'active' &&
+          taskOwner(HOME, main) === owner,
+        refusedText,
+      );
+    }
+
+    sendMessage(HOME, main, {
+      from: 'orchestrator',
+      to: 'orchestrator',
+      type: 'status',
+      body: `original ${harness}`,
+    });
+    let copy = '';
+    let copyErr = '';
+    try {
+      copy = await mailbox(foreignEnv, main, {});
+    } catch (e) {
+      copyErr = e instanceof Error ? e.message : String(e);
+    }
+    assert.ok(
+      !copyErr &&
+        /FOREIGN MAILBOX/.test(copy) &&
+        copy.includes(owner) &&
+        copy.includes(foreign) &&
+        copy.includes(`original ${harness}`) &&
+        countInbox(HOME, main, 'orchestrator') === 1,
+      copyErr || copy,
+    );
+
+    for (const which of ['stop', 'dismiss']) {
+      const passed = runGate(ownerEnv, main, which);
+      const passedText = combined(passed);
+      assert.ok(
+        passed.status === 1 &&
+          /name the participant address/.test(passedText) &&
+          !/is bound to session/.test(passedText) &&
+          !/carries no session identity/.test(passedText),
+        passedText,
+      );
+    }
+
+    let claimed = '';
+    let claimErr = '';
+    try {
+      claimed = await mailbox(
+        {
+          ...foreignEnv,
+          PROMPTOBUS_ROLE: 'orchestrator',
+          PROMPTOBUS_TASK: claimId,
+        },
+        claimId,
+        { claim: true },
+      );
+    } catch (e) {
+      claimErr = e instanceof Error ? e.message : String(e);
+    }
+    assert.ok(
+      !claimErr &&
+        /MAILBOX CLAIMED/.test(claimed) &&
+        claimed.includes(foreign) &&
+        taskOwner(HOME, claimId) === foreign &&
         taskOwner(HOME, main) === owner,
-      refusedText,
+      claimErr || claimed,
     );
-  }
 
-  sendMessage(HOME, main, {
-    from: 'orchestrator',
-    to: 'orchestrator',
-    type: 'status',
-    body: `original ${harness}`,
+    const closed = runGate(ownerEnv, main, 'done');
+    const closedText = combined(closed);
+    assert.ok(closed.status === 0 && /closed/.test(closedText) && readTask(HOME, main).status === 'done', closedText);
   });
-  let copy = '';
-  let copyErr = '';
-  try {
-    copy = await mailbox(foreignEnv, main, {});
-  } catch (e) {
-    copyErr = e instanceof Error ? e.message : String(e);
-  }
-  check(
-    `: a foreign ${harness} mailbox is a copy and the originals stay`,
-    !copyErr &&
-      /FOREIGN MAILBOX/.test(copy) &&
-      copy.includes(owner) &&
-      copy.includes(foreign) &&
-      copy.includes(`original ${harness}`) &&
-      countInbox(HOME, main, 'orchestrator') === 1,
-    copyErr || copy,
-  );
-
-  for (const which of ['stop', 'dismiss']) {
-    const passed = runGate(ownerEnv, main, which);
-    const passedText = combined(passed);
-    check(
-      `: the ${harness} owner passes the ${which} gate and is stopped only by the missing address`,
-      passed.status === 1 &&
-        /name the participant address/.test(passedText) &&
-        !/is bound to session/.test(passedText) &&
-        !/carries no session identity/.test(passedText),
-      passedText,
-    );
-  }
-
-  let claimed = '';
-  let claimErr = '';
-  try {
-    claimed = await mailbox(
-      {
-        ...foreignEnv,
-        PROMPTOBUS_ROLE: 'orchestrator',
-        PROMPTOBUS_TASK: claimId,
-      },
-      claimId,
-      { claim: true },
-    );
-  } catch (e) {
-    claimErr = e instanceof Error ? e.message : String(e);
-  }
-  check(
-    `: claim from a foreign ${harness} session rebinds the mailbox`,
-    !claimErr &&
-      /MAILBOX CLAIMED/.test(claimed) &&
-      claimed.includes(foreign) &&
-      taskOwner(HOME, claimId) === foreign &&
-      taskOwner(HOME, main) === owner,
-    claimErr || claimed,
-  );
-
-  const closed = runGate(ownerEnv, main, 'done');
-  const closedText = combined(closed);
-  check(
-    `: the ${harness} owner closes the task`,
-    closed.status === 0 && /closed/.test(closedText) && readTask(HOME, main).status === 'done',
-    closedText,
-  );
 }

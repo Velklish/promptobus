@@ -1,4 +1,6 @@
-import { check } from './check.mjs';
+import './home.mjs';
+import assert from 'node:assert/strict';
+import test from 'node:test';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -6,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import Ajv from 'ajv';
 import { makeSandbox, stubCommand, writeHostConfig } from './sandbox.mjs';
 import { createTask, participantRecord, upsertParticipant, readTask, participantOf } from '../lib/store.js';
+import { bounded } from './fixture-order.mjs';
 import { waitFor } from './harness.mjs';
 import {
   dropSession,
@@ -103,10 +106,24 @@ for await (const line of readline.createInterface({input:process.stdin})) {
 `,
 );
 
+async function waitForInput(messages, text, timeoutMs = 3000) {
+  assert.ok(
+    await waitFor(() => messages().some((m) => m.method === 'turn/start' && m.params?.input?.[0]?.text === text), {
+      timeoutMs,
+      stepMs: 10,
+    }),
+    'No native input for ' + text,
+  );
+}
+async function waitForStop(status) {
+  assert.ok(
+    await waitFor(async () => (await status()).stopping === true, { timeoutMs: 3000, stepMs: 10 }),
+    'holder entered Stop',
+  );
+}
 const selfOnly = process.argv.includes('--self-only');
-async function scenario(
-  name,
-  work,
+async function launchHolder(
+  t,
   {
     expected,
     hanging = false,
@@ -114,7 +131,6 @@ async function scenario(
     failedCleanup = false,
     failRecordFsync = null,
     budget = 5000,
-    after,
     driver = false,
     receiptBlocked = false,
     rawTools = false,
@@ -125,7 +141,7 @@ async function scenario(
     observedOriginalAssignment = false,
   } = {},
 ) {
-  if (selfOnly && name !== 'self-stop-e2e') return;
+  const name = t.name;
   const dir = path.join(root, name);
   mkdirSync(dir);
   if (receiptBlocked) writeFileSync(path.join(dir, 'receipts'), 'not a directory');
@@ -216,9 +232,7 @@ async function scenario(
     rpc('turn/start', { threadId: 'thread', input: [{ type: 'text', text: id }] }, timeoutMs);
   const accepted = async (id) => {
     const answer = start(id);
-    await waitFor(() => messages().some((m) => m.method === 'turn/start' && m.params.input[0].text === id), {
-      timeoutMs: 3000,
-    });
+    await waitForInput(messages, id);
     await control({ release: [id] });
     return answer;
   };
@@ -247,135 +261,128 @@ async function scenario(
     duration = Date.now() - before;
     return ack;
   };
-  try {
-    const ready = await waitReady(ref, env, 5000);
-    if (rawResume) {
-      check(
-        'shutdown raw capture: resume refuses before thread/model dispatch',
-        !ready.ok &&
-          /fresh native thread/.test(ready.error) &&
-          !messages().some((m) => ['thread/resume', 'turn/start'].includes(m.method)),
-        JSON.stringify(ready),
-      );
-      return;
+  t.after(async () => {
+    if (pidAlive(holder.pid)) holder.kill('SIGKILL');
+    const appPid = readSession(ref, env)?.appPid ?? held?.appPid;
+    if (pidAlive(appPid)) {
+      try {
+        process.kill(appPid, 'SIGKILL');
+      } catch {
+        /* gone */
+      }
     }
-    if (receiptBlocked) {
-      check(
-        'shutdown initial persistence refusal: no model turn is dispatched',
-        !ready.ok && /receipt creation failed/.test(ready.error) && !messages().some((m) => m.method === 'turn/start'),
-        JSON.stringify(ready),
-      );
-      return;
-    }
-    check(`shutdown ${name}: actual holder started`, ready.ok, JSON.stringify(ready));
-    if (!ready.ok) return;
-    held = readSession(ref, env);
-    if (selfStop)
-      upsertParticipant(
-        home,
-        task,
-        participantRecord('orchestrator', {
-          harness: 'codex',
-          mode: 'managed',
-          sessionRef: ref,
-          sessionId: 'thread',
-          owner: 'thread',
-          sessionRecord: sessionFile(ref, env),
-          nativeLaunchId: 'launch-' + name,
-        }),
-      );
-    if (rawTools)
-      check(
-        `shutdown ${name}: fresh thread opts into experimental raw events`,
-        messages().find((m) => m.method === 'thread/start')?.params.experimentalRawEvents === true,
-      );
-    if (name === 'completed-A-reserved-B') {
-      const log = readFileSync(holderLogFile(ref, env), 'utf8');
-      check(
-        'holder thread/start: same-chunk hook notifications survive thread identity establishment',
-        log.includes('event hook/started sessionStart running /hooks.json') &&
-          log.includes('event hook/completed sessionStart completed /hooks.json'),
-        log,
-      );
-    }
-    const status = () => holderAsk(ref, 'status', {}, env);
-    if (hanging) sharedDeadline = Date.now() + budget;
-    await work({
-      start,
-      accepted,
-      control,
-      rpc,
-      messages,
-      shutdown,
-      status,
-      ref,
-      env,
-      holder,
-      task,
+    await bounded('holder teardown', exited, 5000);
+    dropSession(ref, env);
+    if ((selfStop || ack?.ok) && held?.commandReceiptFile)
+      assert.ok(existsSync(held.commandReceiptFile), `shutdown ${name}: lifecycle evidence outlives the record`);
+  });
+  const ready = await waitReady(ref, env, 5000);
+  if (rawResume) {
+    assert.ok(
+      !ready.ok &&
+        /fresh native thread/.test(ready.error) &&
+        !messages().some((m) => ['thread/resume', 'turn/start'].includes(m.method)),
+      JSON.stringify(ready),
+    );
+    return;
+  }
+  if (receiptBlocked) {
+    assert.ok(
+      !ready.ok && /receipt creation failed/.test(ready.error) && !messages().some((m) => m.method === 'turn/start'),
+      JSON.stringify(ready),
+    );
+    return;
+  }
+  assert.ok(ready.ok, JSON.stringify(ready));
+
+  held = readSession(ref, env);
+  if (selfStop)
+    upsertParticipant(
       home,
-      dir,
-      exited,
-    });
+      task,
+      participantRecord('orchestrator', {
+        harness: 'codex',
+        mode: 'managed',
+        sessionRef: ref,
+        sessionId: 'thread',
+        owner: 'thread',
+        sessionRecord: sessionFile(ref, env),
+        nativeLaunchId: 'launch-' + name,
+      }),
+    );
+  if (rawTools)
+    assert.equal(
+      messages().find((m) => m.method === 'thread/start')?.params.experimentalRawEvents,
+      true,
+      `shutdown ${name}: fresh thread opts into experimental raw events`,
+    );
+  if (name === 'completed-A-reserved-B') {
+    const log = readFileSync(holderLogFile(ref, env), 'utf8');
+    assert.ok(
+      log.includes('event hook/started sessionStart running /hooks.json') &&
+        log.includes('event hook/completed sessionStart completed /hooks.json'),
+      log,
+    );
+  }
+  const status = () => holderAsk(ref, 'status', {}, env);
+  if (hanging) sharedDeadline = Date.now() + budget;
+  return {
+    finish,
+    start,
+    accepted,
+    control,
+    rpc,
+    messages,
+    shutdown,
+    status,
+    ref,
+    env,
+    holder,
+    task,
+    home,
+    dir,
+    exited,
+  };
+  async function finish({ receiptWriteFailed = false } = {}) {
     const originalFailedReceipt = failedCleanup ? readFileSync(readSession(ref, env).commandReceiptFile, 'utf8') : null;
-    if (!ack && selfStop) {
-      ack = { ok: true, stopped: false, deferred: true };
-      duration = 0;
+    if (!selfStop || ack) {
+      if (!ack) await shutdown();
+      assert.equal(ack.ok, !unresolved, JSON.stringify(ack));
     }
-    if (!ack) await shutdown();
-    check(
-      `shutdown ${name}: unresolved interrupt cannot report successful Stop`,
-      ack.ok === !unresolved,
-      JSON.stringify(ack),
-    );
     const interrupts = messages().filter((m) => m.method === 'turn/interrupt');
-    check(
-      `shutdown ${name}: targets only the known active IDs`,
-      JSON.stringify(interrupts.map((m) => m.params.turnId).sort()) === JSON.stringify([...expected].sort()),
-      JSON.stringify(interrupts),
-    );
-    check(
-      `shutdown ${name}: each interrupt matches both native schemas`,
+    assert.deepEqual(interrupts.map((m) => m.params.turnId).sort(), [...expected].sort(), JSON.stringify(interrupts));
+    assert.ok(
       interrupts.every((m) => schemaChecks.every((validate) => validate(m.params))),
       JSON.stringify(interrupts),
     );
     const record = readSession(ref, env) ?? held;
     const receiptFile = record.commandReceiptFile;
-    const receipts = (() => {
-      try {
-        return readFileSync(receiptFile, 'utf8').trim().split('\n').map(JSON.parse);
-      } catch {
-        return [];
-      }
-    })();
+    const receipts = receiptWriteFailed ? null : readFileSync(receiptFile, 'utf8').trim().split('\n').map(JSON.parse);
+    const outcome = { ack, record, receipts, receiptFile, messages, ref, env };
     if (failedCleanup) {
       const closed = await waitFor(() => !pidAlive(holder.pid) && !pidAlive(record.appPid), {
         timeoutMs: 1500,
         stepMs: 20,
       });
       const retained = readSession(ref, env);
-      check(
-        `shutdown ${name}: failed audit releases the owned idle app and holder`,
-        closed && holder.exitCode === 1 && holder.signalCode === null,
-        JSON.stringify(ack),
-      );
-      check(
-        `shutdown ${name}: failed cleanup retains record and private home`,
+      assert.ok(closed && holder.exitCode === 1 && holder.signalCode === null, JSON.stringify(ack));
+      assert.ok(
         !!retained && existsSync(codexHome) && !existsSync(held.rpcSocket),
+        `shutdown ${name}: failed cleanup retains record and private home`,
       );
-      check(
+      assert.equal(
+        readFileSync(receiptFile, 'utf8'),
+        originalFailedReceipt,
         `shutdown ${name}: original failed ledger is byte-for-byte unchanged`,
-        readFileSync(receiptFile, 'utf8') === originalFailedReceipt,
       );
-      await after?.({ ack, record: retained, receipts, receiptFile, messages, ref, env });
-      return;
+      return { ...outcome, record: retained };
     }
-    await after?.({ ack, record, receipts, receiptFile, messages });
+
     if (hanging) {
       const requested = receipts.find((r) => r.kind === 'stop/requested');
       const refusal = receipts.find((r) => r.kind === 'stop/unresolved');
       const expired = receipts.filter((r) => r.kind === 'stop/interrupt');
-      check(
-        `shutdown ${name}: every missing RPC reply expires against the shared deadline before refusal`,
+      assert.ok(
         requested?.deadlineAt === sharedDeadline &&
           expired.length === expected.length &&
           expected.every((turnId) => {
@@ -398,187 +405,20 @@ async function scenario(
       );
     }
     if (unresolved) {
-      check(
-        `shutdown ${name}: unresolved Stop retains the holder and recoverable record`,
+      assert.ok(
         pidAlive(holder.pid) && existsSync(sessionFile(ref, env)) && existsSync(readSession(ref, env)?.rpcSocket),
         JSON.stringify(readSession(ref, env)),
       );
-      return;
+      return outcome;
     }
-    if (!ack.ok) return;
-    await exited;
-    check(
-      `shutdown ${name}: child and socket are cleaned`,
-      !pidAlive(held.appPid) && !existsSync(held.rpcSocket),
-      JSON.stringify(held),
-    );
+    await bounded('confirmed Stop holder exit', exited, 6200);
+    assert.ok(!pidAlive(held.appPid) && !existsSync(held.rpcSocket), JSON.stringify(held));
     if (driver)
-      check(`shutdown ${name}: driver retires only the confirmed session`, !readSession(ref, env) && ack.stopped);
-    check(`shutdown ${name}: all interrupts share the existing bounded allowance`, duration < 6200, `${duration}ms`);
-  } finally {
-    if (pidAlive(holder.pid)) holder.kill('SIGKILL');
-    const appPid = readSession(ref, env)?.appPid ?? held?.appPid;
-    if (pidAlive(appPid)) {
-      try {
-        process.kill(appPid, 'SIGKILL');
-      } catch {
-        /* gone */
-      }
-    }
-    dropSession(ref, env);
-    if (ack?.ok && held?.commandReceiptFile)
-      check(`shutdown ${name}: lifecycle evidence outlives the record`, existsSync(held.commandReceiptFile));
+      assert.ok(!readSession(ref, env) && ack.stopped, `shutdown ${name}: driver retires only the confirmed session`);
+    if (!selfStop || ack) assert.ok(duration < 6200, `${duration}ms`);
+    return outcome;
   }
 }
-
-await scenario(
-  'completed-A-reserved-B',
-  async ({ accepted, control, status }) => {
-    await accepted('B');
-    await control({
-      events: [{ method: 'turn/completed', params: { threadId: 'foreign', id: 'A', status: 'completed' } }],
-    });
-    check(
-      'holder thread binding: another thread cannot complete an owned active turn',
-      (await status()).activeTurns.includes('A'),
-    );
-    await control({ events: [{ method: 'turn/completed', id: 'A' }] });
-  },
-  { expected: ['B'] },
-);
-await scenario(
-  'notification-before-response',
-  async ({ start, control, messages }) => {
-    const answer = start('B');
-    await waitFor(() => messages().some((m) => m.params?.input?.[0]?.text === 'B'), { timeoutMs: 3000 });
-    await control({ events: [{ method: 'turn/started', id: 'B' }], release: ['B'] });
-    await answer;
-  },
-  { expected: ['A', 'B'] },
-);
-await scenario(
-  'completed-before-response',
-  async ({ start, control, messages }) => {
-    const answer = start('B');
-    await waitFor(() => messages().some((m) => m.params?.input?.[0]?.text === 'B'), { timeoutMs: 3000 });
-    await control({
-      events: [
-        { method: 'turn/started', id: 'B' },
-        { method: 'turn/completed', id: 'B' },
-        { method: 'turn/completed', id: 'A' },
-      ],
-      release: ['B'],
-    });
-    await answer;
-  },
-  { expected: [] },
-);
-await scenario(
-  'no-known-ID-in-flight',
-  async ({ start, control, messages }) => {
-    await control({ events: [{ method: 'turn/completed', id: 'A' }] });
-    const answer = start('B').catch((error) => error.message);
-    await waitFor(() => messages().some((m) => m.params?.input?.[0]?.text === 'B'), { timeoutMs: 3000 });
-    void answer;
-  },
-  { expected: [], unresolved: true },
-);
-await scenario(
-  'request-error',
-  async ({ start }) => {
-    let error = '';
-    try {
-      await start('error');
-    } catch (err) {
-      error = err.message;
-    }
-    check(
-      'shutdown request-error: rejected request is not a reservation',
-      /fixture request rejected/.test(error),
-      error,
-    );
-  },
-  { expected: ['A'] },
-);
-await scenario(
-  'request-timeout',
-  async ({ start }) => {
-    let error = '';
-    try {
-      await start('B', 30);
-    } catch (err) {
-      error = err.message;
-    }
-    check(
-      'shutdown request-timeout: timed-out request is not a reservation',
-      /timeout|timed out|no reply/.test(error),
-      error,
-    );
-  },
-  { expected: [], unresolved: true },
-);
-await scenario(
-  'missing-response-ID',
-  async ({ start, control }) => {
-    await control({ events: [{ method: 'turn/completed', id: 'A' }] });
-    await start('no-id');
-  },
-  { expected: [], unresolved: true },
-);
-await scenario(
-  'multiple-active-IDs',
-  async ({ accepted }) => {
-    await accepted('B');
-    await accepted('C');
-  },
-  { expected: ['A', 'B', 'C'] },
-);
-await scenario(
-  'interrupt-errors',
-  async ({ accepted, control }) => {
-    await accepted('B');
-    await control({ interrupt: 'error' });
-  },
-  { expected: ['A', 'B'], unresolved: true },
-);
-await scenario(
-  'interrupts-never-reply',
-  async ({ accepted, control }) => {
-    await accepted('B');
-    await accepted('C');
-    await control({ interrupt: 'hang' });
-  },
-  { expected: ['A', 'B', 'C'], hanging: true, unresolved: true },
-);
-await scenario(
-  'late-response-after-stopping',
-  async ({ start, control, messages, shutdown, status }) => {
-    const b = start('B');
-    await waitFor(() => messages().some((m) => m.params?.input?.[0]?.text === 'B'), { timeoutMs: 3000 });
-    const c = start('C').catch((error) => error.message);
-    await control({ interrupt: 'hang' });
-    const stopped = shutdown();
-    await waitFor(async () => (await status()).stopping === true, { timeoutMs: 3000 });
-    await control({ release: ['B'] });
-    await b;
-    const refusal = await c;
-    check(
-      'shutdown late response: queued turn refuses before native dispatch',
-      /stopping/.test(refusal) && !messages().some((m) => m.params?.input?.[0]?.text === 'C'),
-      refusal,
-    );
-    await waitFor(() => messages().filter((m) => m.method === 'turn/interrupt').length === 2, { timeoutMs: 3000 });
-    await control({ events: [{ method: 'turn/completed', id: 'A' }] });
-    const holderStatus = await status();
-    check(
-      'shutdown late response: accepted in-flight turn remains accounted',
-      holderStatus.busy === true && holderStatus.activeTurns.includes('B'),
-      JSON.stringify(holderStatus),
-    );
-    await stopped;
-  },
-  { expected: ['A', 'B'], hanging: true, unresolved: true },
-);
 
 const command = (method, exitCode = null) => ({
   method,
@@ -602,90 +442,198 @@ const output = (delta) => ({
   params: { threadId: 'thread', turnId: 'A', itemId: 'cmd-1', delta },
 });
 
-await scenario(
-  'ack-before-terminal-and-trailing-output',
-  async ({ control, shutdown, messages }) => {
+if (!selfOnly) {
+  test('completed-A-reserved-B', async (t) => {
+    const { finish, accepted, control, status } = await launchHolder(t, { expected: ['B'] });
+    await accepted('B');
+    await control({
+      events: [{ method: 'turn/completed', params: { threadId: 'foreign', id: 'A', status: 'completed' } }],
+    });
+    assert.ok(
+      (await status()).activeTurns.includes('A'),
+      'holder thread binding: another thread cannot complete an owned active turn',
+    );
+    await control({ events: [{ method: 'turn/completed', id: 'A' }] });
+
+    await finish();
+  });
+  for (const [name, completed, expected] of [
+    ['notification-before-response', [], ['A', 'B']],
+    ['completed-before-response', ['B', 'A'], []],
+  ]) {
+    test(name, async (t) => {
+      const { start, messages, control, finish } = await launchHolder(t, { expected });
+      const answer = start('B');
+      await waitForInput(messages, 'B');
+      await control({
+        events: [{ method: 'turn/started', id: 'B' }, ...completed.map((id) => ({ method: 'turn/completed', id }))],
+        release: ['B'],
+      });
+      await answer;
+      await finish();
+    });
+  }
+  test('no-known-ID-in-flight', async (t) => {
+    const { finish, start, control, messages } = await launchHolder(t, { expected: [], unresolved: true });
+    await control({ events: [{ method: 'turn/completed', id: 'A' }] });
+    const answer = start('B').catch((error) => error.message);
+    await waitForInput(messages, 'B');
+    void answer;
+
+    await finish();
+  });
+  for (const [name, args, reason, options] of [
+    ['request-error', ['error'], /fixture request rejected/, { expected: ['A'] }],
+    ['request-timeout', ['B', 30], /timeout|timed out|no reply/, { expected: [], unresolved: true }],
+  ]) {
+    test(name, async (t) => {
+      const { start, finish } = await launchHolder(t, options);
+      await assert.rejects(start(...args), reason);
+      await finish();
+    });
+  }
+  test('missing-response-ID', async (t) => {
+    const { finish, start, control } = await launchHolder(t, { expected: [], unresolved: true });
+    await control({ events: [{ method: 'turn/completed', id: 'A' }] });
+    await start('no-id');
+
+    await finish();
+  });
+  test('multiple-active-IDs', async (t) => {
+    const { finish, accepted } = await launchHolder(t, { expected: ['A', 'B', 'C'] });
+    await accepted('B');
+    await accepted('C');
+
+    await finish();
+  });
+  test('interrupt-errors', async (t) => {
+    const { finish, accepted, control } = await launchHolder(t, { expected: ['A', 'B'], unresolved: true });
+    await accepted('B');
+    await control({ interrupt: 'error' });
+
+    await finish();
+  });
+  test('interrupts-never-reply', async (t) => {
+    const { finish, accepted, control } = await launchHolder(t, {
+      expected: ['A', 'B', 'C'],
+      hanging: true,
+      unresolved: true,
+    });
+    await accepted('B');
+    await accepted('C');
+    await control({ interrupt: 'hang' });
+
+    await finish();
+  });
+  test('late-response-after-stopping', async (t) => {
+    const { finish, start, control, messages, shutdown, status } = await launchHolder(t, {
+      expected: ['A', 'B'],
+      hanging: true,
+      unresolved: true,
+    });
+    const b = start('B');
+    await waitForInput(messages, 'B');
+    const c = start('C').catch((error) => error.message);
+    await control({ interrupt: 'hang' });
+    const stopped = shutdown();
+    await waitForStop(status);
+    await control({ release: ['B'] });
+    await b;
+    const refusal = await c;
+    assert.ok(/stopping/.test(refusal) && !messages().some((m) => m.params?.input?.[0]?.text === 'C'), refusal);
+    assert.ok(
+      await waitFor(() => messages().filter((m) => m.method === 'turn/interrupt').length === 2, {
+        timeoutMs: 3000,
+        stepMs: 10,
+      }),
+      'two interrupts dispatched',
+    );
+    await control({ events: [{ method: 'turn/completed', id: 'A' }] });
+    const holderStatus = await status();
+    assert.ok(holderStatus.busy === true && holderStatus.activeTurns.includes('B'), JSON.stringify(holderStatus));
+    await stopped;
+
+    await finish();
+  });
+
+  test('ack-before-terminal-and-trailing-output', async (t) => {
+    const { finish, control, shutdown, messages } = await launchHolder(t, { expected: ['A'] });
     await control({ interrupt: 'ack' });
     let returned = false;
     const stopped = shutdown().then((result) => {
       returned = true;
       return result;
     });
-    await waitFor(() => messages().some((m) => m.method === 'turn/interrupt'), { timeoutMs: 3000 });
-    check('shutdown command: interrupt ACK is not terminal proof', !returned);
+    assert.ok(
+      await waitFor(() => messages().some((m) => m.method === 'turn/interrupt'), { timeoutMs: 3000, stepMs: 10 }),
+      'interrupt dispatched',
+    );
+    assert.ok(!returned, 'shutdown command: interrupt ACK is not terminal proof');
     await control({ events: [command('item/started'), output('first\n'), { method: 'turn/completed', id: 'A' }] });
     await new Promise((resolve) => setTimeout(resolve, 40));
-    check('shutdown command: terminal turn alone does not drain background work', !returned);
+    assert.ok(!returned, 'shutdown command: terminal turn alone does not drain background work');
     await control({ events: [output('last\n'), command('item/completed', 7)] });
     await stopped;
-  },
-  {
-    expected: ['A'],
-    after: ({ receipts, receiptFile }) => {
-      const confirmed = receipts.find((r) => r.kind === 'stop/confirmed');
-      check(
-        'shutdown command: actual nonzero exit is preserved as nonzero',
-        confirmed?.commands[0]?.exitCode === 7,
-        JSON.stringify(confirmed),
-      );
-      check(
-        'shutdown command: both output deltas precede durable confirmation',
-        receipts
-          .filter((r) => r.kind === 'item/commandExecution/outputDelta')
-          .map((r) => r.delta)
-          .join('') === 'first\nlast\n' &&
-          receipts.findIndex((r) => r.kind === 'item/completed') < receipts.indexOf(confirmed),
-        JSON.stringify(receipts),
-      );
-      check(
-        'shutdown command: selected lifecycle evidence is separate from the upstream tool receipt',
-        existsSync(receiptFile) && confirmed?.originalToolReceipt === 'not synthesized',
-      );
-    },
-  },
-);
 
-await scenario(
-  'finite-active-command-natural-completion',
-  async ({ control, shutdown, messages }) => {
+    const { receipts, receiptFile } = await finish();
+    const confirmed = receipts.find((r) => r.kind === 'stop/confirmed');
+    const completedAt = receipts.findIndex((r) => r.kind === 'item/completed');
+    assert.equal(confirmed?.commands[0]?.exitCode, 7, JSON.stringify(confirmed));
+    assert.ok(
+      receipts
+        .filter((r) => r.kind === 'item/commandExecution/outputDelta')
+        .map((r) => r.delta)
+        .join('') === 'first\nlast\n' &&
+        completedAt >= 0 &&
+        completedAt < receipts.indexOf(confirmed),
+      JSON.stringify(receipts),
+    );
+    assert.ok(
+      existsSync(receiptFile) && confirmed?.originalToolReceipt === 'not synthesized',
+      'shutdown command: selected lifecycle evidence is separate from the upstream tool receipt',
+    );
+  });
+
+  test('finite-active-command-natural-completion', async (t) => {
+    const { finish, control, shutdown, messages, status } = await launchHolder(t, { expected: ['A'] });
     await control({ events: [command('item/started'), output('first\n')] });
     let returned = false;
     const stopped = shutdown().then((result) => {
       returned = true;
       return result;
     });
+    await waitForStop(status);
     await new Promise((resolve) => setTimeout(resolve, 60));
-    check(
-      'shutdown finite command: natural-completion wait preserves readers before interrupt',
+    assert.ok(
       !returned && !messages().some((m) => m.method === 'turn/interrupt'),
+      'shutdown finite command: natural-completion wait preserves readers before interrupt',
     );
     await control({ events: [output('last\n'), command('item/completed', 0)] });
     await stopped;
-  },
-  {
-    expected: ['A'],
-    after: ({ receipts }) => {
-      check(
-        'shutdown finite command: command outcome precedes turn interruption and successful accounting',
-        receipts.findIndex((r) => r.kind === 'item/completed') <
-          receipts.findIndex((r) => r.kind === 'stop/interrupt') &&
-          receipts.at(-1).kind === 'stop/confirmed' &&
-          receipts.at(-1).commands[0].exitCode === 0,
-        JSON.stringify(receipts),
-      );
-    },
-  },
-);
 
-await scenario(
-  'observed-command-timeout-and-retry',
-  async ({ control, shutdown, messages, ref, env, holder, home, task }) => {
+    const { receipts } = await finish();
+    const completedAt = receipts.findIndex((r) => r.kind === 'item/completed');
+    assert.ok(
+      completedAt >= 0 &&
+        completedAt < receipts.findIndex((r) => r.kind === 'stop/interrupt') &&
+        receipts.at(-1).kind === 'stop/confirmed' &&
+        receipts.at(-1).commands[0].exitCode === 0,
+      JSON.stringify(receipts),
+    );
+  });
+
+  test('observed-command-timeout-and-retry', async (t) => {
+    const { finish, control, shutdown, messages, ref, env, holder, home, task } = await launchHolder(t, {
+      expected: ['A'],
+      budget: 1200,
+      driver: true,
+      observe: true,
+    });
     await control({ events: [command('item/started'), output('first\n')] });
     const first = await shutdown();
     const record = readSession(ref, env);
     const journal = openObservedSession(home, task, 'codex', 'thread', 'Fixture');
-    check(
-      'driver Stop: deadline returns the holder refusal and retains both processes and the journal',
+    assert.ok(
       !first.ok &&
         first.note.includes(
           'active command outcomes were not confirmed before the Stop deadline; no interrupt issued',
@@ -699,24 +647,26 @@ await scenario(
     );
     await control({ events: [output('last\n'), command('item/completed', 0)] });
     const retry = await shutdown();
-    check(
-      'driver Stop: retry succeeds after the same command has a terminal receipt and saves the observed terminal',
+    assert.ok(
       retry.ok &&
         retry.stopped &&
         [...journal.history()].some((event) => event.method === 'turn/completed' && event.params.id === 'A') &&
         readStopConfirmation(record.commandReceiptFile, record).ok,
       JSON.stringify(retry),
     );
-  },
-  { expected: ['A'], budget: 1200, driver: true, observe: true },
-);
 
-await scenario(
-  'observed-v1-claim-before-child',
-  async ({ control, start, messages, home, task }) => {
+    await finish();
+  });
+
+  test('observed-v1-claim-before-child', async (t) => {
+    const { finish, control, start, messages, home, task } = await launchHolder(t, {
+      expected: ['A', 'B'],
+      observe: true,
+      observationVersion: 1,
+    });
     const turn = (method, id, threadId, status) => ({ method, params: { threadId, turn: { id, status } } });
     const wake = start('B');
-    await waitFor(() => messages().some((event) => event.params?.input?.[0]?.text === 'B'), { timeoutMs: 3000 });
+    await waitForInput(messages, 'B');
     const wire = [
       turn('turn/started', 'B', 'thread', 'inProgress'),
       {
@@ -747,42 +697,45 @@ await scenario(
     await control({ events: wire, release: ['B'] });
     await wake;
     const records = [...openObservedSession(home, task, 'codex', 'thread', 'Fixture').history()].slice(1);
-    check(
-      'v1 preserves the recorded claim before its dependent descendant notifications',
-      JSON.stringify(records.map(({ method, params }) => [method, params])) ===
-        JSON.stringify(wire.map(({ method, params }) => [method, params])),
+    assert.deepEqual(
+      records.map(({ method, params }) => [method, params]),
+      wire.map(({ method, params }) => [method, params]),
       JSON.stringify(records),
     );
-  },
-  { expected: ['A', 'B'], observe: true, observationVersion: 1 },
-);
 
-await scenario(
-  'observed-v1-accepted-steer',
-  async ({ control, start, messages, home, task }) => {
-    const wake = start('Follow-up accepted into A');
-    await waitFor(() => messages().some((event) => event.params?.input?.[0]?.text === 'Follow-up accepted into A'), {
-      timeoutMs: 3000,
+    await finish();
+  });
+
+  test('observed-v1-accepted-steer', async (t) => {
+    const { finish, control, start, messages, home, task } = await launchHolder(t, {
+      expected: ['A'],
+      observe: true,
+      observationVersion: 1,
     });
+    const wake = start('Follow-up accepted into A');
+    await waitForInput(messages, 'Follow-up accepted into A');
     await control({ release: ['Follow-up accepted into A'], acceptAs: { 'Follow-up accepted into A': 'A' } });
     await wake;
     const records = [...openObservedSession(home, task, 'codex', 'thread', 'Fixture').history()];
-    check(
-      'v1 uses an ordinary steer when an accepted request joins an already opened turn',
+    assert.equal(
       records.filter(
         (event) => event.type === 'codex/steer' && event.turnId === 'A' && event.text === 'Follow-up accepted into A',
-      ).length === 1,
+      ).length,
+      1,
       JSON.stringify(records),
     );
-  },
-  { expected: ['A'], observe: true, observationVersion: 1 },
-);
 
-await scenario(
-  'observed-v1-steer-before-native-start',
-  async ({ control, start, rpc, messages, home, task }) => {
+    await finish();
+  });
+
+  test('observed-v1-steer-before-native-start', async (t) => {
+    const { finish, control, start, rpc, messages, home, task } = await launchHolder(t, {
+      expected: ['A', 'B'],
+      observe: true,
+      observationVersion: 1,
+    });
     const wake = start('open B');
-    await waitFor(() => messages().some((event) => event.params?.input?.[0]?.text === 'open B'), { timeoutMs: 3000 });
+    await waitForInput(messages, 'open B');
     await control({ release: ['open B'], acceptAs: { 'open B': 'B' } });
     await wake;
     const journal = openObservedSession(home, task, 'codex', 'thread', 'Fixture');
@@ -791,9 +744,9 @@ await scenario(
       expectedTurnId: 'B',
       input: [{ type: 'text', text: 'Steer after acceptance' }],
     });
-    check(
-      'v1 leaves a steer unpublished until the accepted turn starts',
+    assert.ok(
       ![...journal.history()].some((event) => event.type === 'codex/steer' && event.turnId === 'B'),
+      'v1 leaves a steer unpublished until the accepted turn starts',
     );
     await control({
       events: [
@@ -804,8 +757,7 @@ await scenario(
       ],
     });
     const tail = [...journal.history()].slice(-2);
-    check(
-      'v1 writes the opening and the explicit accepted steer in order',
+    assert.ok(
       tail[0]?.method === 'turn/started' &&
         tail[0].params.turn.id === 'B' &&
         tail[0].assignment === 'open B' &&
@@ -814,38 +766,40 @@ await scenario(
         tail[1].text === 'Steer after acceptance',
       JSON.stringify(tail),
     );
-  },
-  { expected: ['A', 'B'], observe: true, observationVersion: 1 },
-);
 
-await scenario(
-  'observed-injected-opening',
-  async ({ control, messages, home, task }) => {
+    await finish();
+  });
+
+  test('observed-injected-opening', async (t) => {
+    const { finish, control, messages, home, task } = await launchHolder(t, {
+      expected: ['A'],
+      observe: true,
+      observedOriginalAssignment: true,
+    });
     await control({});
     const injected = messages().find((event) => event.method === 'thread/inject_items')?.params.items[0].content[0]
       .text;
     const records = [...openObservedSession(home, task, 'codex', 'thread', 'Fixture').history()];
     const opened = records.find((event) => event.type === 'codex/turn/response' && event.turn?.id === 'A');
-    check(
-      'holder observes the original assignment injected during first-turn setup',
-      injected === 'Original assignment' && opened?.assignment === injected,
-      JSON.stringify(opened),
-    );
-  },
-  { expected: ['A'], observe: true, observedOriginalAssignment: true },
-);
+    assert.ok(injected === 'Original assignment' && opened?.assignment === injected, JSON.stringify(opened));
 
-for (const [nestedThreadId, observationVersion] of [
-  ['thread', 1],
-  ['thread', 2],
-  ['descendant', 2],
-]) {
-  await scenario(
-    `observed-nested-v${observationVersion}-${nestedThreadId}`,
-    async ({ start, control, messages, home, task }) => {
+    await finish();
+  });
+
+  for (const [nestedThreadId, observationVersion] of [
+    ['thread', 1],
+    ['thread', 2],
+    ['descendant', 2],
+  ]) {
+    test(`observed-nested-v${observationVersion}-${nestedThreadId}`, async (t) => {
+      const { finish, start, control, messages, home, task } = await launchHolder(t, {
+        expected: ['A', 'B'],
+        observe: true,
+        observationVersion,
+      });
       const turn = (method, id, threadId, status) => ({ method, params: { threadId, turn: { id, status } } });
       const accepted = start('B');
-      await waitFor(() => messages().some((message) => message.params?.input?.[0]?.text === 'B'), { timeoutMs: 3000 });
+      await waitForInput(messages, 'B');
       const journal = openObservedSession(home, task, 'codex', 'thread', 'Fixture');
       await control({
         events: [
@@ -859,9 +813,9 @@ for (const [nestedThreadId, observationVersion] of [
           },
         ],
       });
-      check(
-        'holder saves an ongoing turn notification before a pending wake replies',
+      assert.ok(
         [...journal.history()].some((event) => event.params?.item?.id === 'ongoing'),
+        'holder saves an ongoing turn notification before a pending wake replies',
       );
       await control({
         events: [
@@ -893,257 +847,238 @@ for (const [nestedThreadId, observationVersion] of [
           event.params?.item?.id ?? event.params?.turn?.id ?? event.turn?.id,
         ),
       );
-      check(
-        'holder observes only linked nested turns and attaches the opening assignment to the accepted root turn',
-        JSON.stringify(
-          relevant.map((event) => [
-            event.method ?? event.type,
-            event.params?.threadId ?? null,
-            event.assignment ?? null,
-          ]),
-        ) ===
-          JSON.stringify([
-            ['item/completed', 'thread', null],
-            ['turn/started', nestedThreadId, null],
-            ['turn/completed', nestedThreadId, null],
-            ['turn/started', 'thread', observationVersion === 1 ? 'B' : null],
-            ...(observationVersion === 2 ? [['codex/turn/response', null, 'B']] : []),
-          ]),
+      assert.deepEqual(
+        relevant.map((event) => [event.method ?? event.type, event.params?.threadId ?? null, event.assignment ?? null]),
+        [
+          ['item/completed', 'thread', null],
+          ['turn/started', nestedThreadId, null],
+          ['turn/completed', nestedThreadId, null],
+          ['turn/started', 'thread', observationVersion === 1 ? 'B' : null],
+          ...(observationVersion === 2 ? [['codex/turn/response', null, 'B']] : []),
+        ],
         JSON.stringify(relevant),
       );
       if (observationVersion === 2) {
         const reply = relevant.at(-1);
-        check(
-          'holder records the root thread and a launch-scoped request ID in the accepted input',
-          reply?.threadId === 'thread' && reply?.requestId?.startsWith('launch-'),
-          JSON.stringify(reply),
-        );
+        assert.ok(reply?.threadId === 'thread' && reply?.requestId?.startsWith('launch-'), JSON.stringify(reply));
       }
-    },
-    { expected: ['A', 'B'], observe: true, observationVersion },
-  );
+
+      await finish();
+    });
+  }
 }
-
-await scenario(
-  'self-stop-e2e',
-  async ({ control, messages, ref, env, task, home, dir, holder, exited, shutdown }) => {
-    for (const requesterThreadId of process.argv.includes('--baseline') ? [] : [undefined, 'foreign-thread']) {
-      const refused = await holderAsk(
-        ref,
-        'shutdown',
-        { launchId: 'launch-self-stop-e2e', deferSelf: true, requesterThreadId },
+test('self-stop-e2e', async (t) => {
+  const { finish, control, messages, ref, env, task, home, dir, holder, exited, shutdown } = await launchHolder(t, {
+    expected: ['A'],
+    selfStop: true,
+  });
+  for (const requesterThreadId of process.argv.includes('--baseline') ? [] : [undefined, 'foreign-thread']) {
+    const refused = await holderAsk(
+      ref,
+      'shutdown',
+      { launchId: 'launch-self-stop-e2e', deferSelf: true, requesterThreadId },
+      env,
+    );
+    assert.ok(
+      !refused.ok && !refused.stopped && !(await holderAsk(ref, 'status', {}, env)).stopping,
+      JSON.stringify(refused),
+    );
+  }
+  const service = await taskServiceFixture({
+    workspace: dir,
+    home,
+    task,
+    socketDirectory: makeSockDir('a2s-').dir,
+    env: { ...env, PROMPTOBUS_SERVICE_IDLE_MS: '60000' },
+  });
+  t.after(() => service.close());
+  Object.assign(env, service.env);
+  const run = (args) =>
+    new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [path.resolve('bin/promptobus.js'), ...args], {
+        cwd: dir,
         env,
-      );
-      check(
-        'self-Stop refuses absent or foreign requester without stopping',
-        !refused.ok && !refused.stopped && !(await holderAsk(ref, 'status', {}, env)).stopping,
-        JSON.stringify(refused),
-      );
-    }
-    const service = await taskServiceFixture({
-      workspace: dir,
-      home,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let out = '';
+      child.stdout.on('data', (data) => {
+        out += data;
+      });
+      child.stderr.on('data', (data) => {
+        out += data;
+      });
+      child.once('error', reject);
+      child.once('close', (code) => resolve({ code, out }));
+    });
+  const demand = await run(['warden', '--task', task]);
+  const watching = await waitFor(
+    async () => (await service.status()).warden?.tasks.some((row) => row.task === task && row.state === 'running'),
+    { timeoutMs: 5000 },
+  );
+  assert.ok(demand.code === 0 && watching, JSON.stringify(demand));
+  const gate = path.join(dir, 'start-stop');
+  const cli = spawn(
+    '/bin/sh',
+    [
+      '-c',
+      'while [ ! -f "$1" ]; do sleep 0.01; done; shift; exec "$@"',
+      'self-stop-fixture',
+      gate,
+      process.execPath,
+      path.resolve('bin/promptobus.js'),
+      'stop',
+      'orchestrator',
+      '--task',
       task,
-      socketDirectory: makeSockDir('a2s-').dir,
-      env: { ...env, PROMPTOBUS_SERVICE_IDLE_MS: '60000' },
-    });
-    Object.assign(env, service.env);
-    const run = (args) =>
-      new Promise((resolve, reject) => {
-        const child = spawn(process.execPath, [path.resolve('bin/promptobus.js'), ...args], {
-          cwd: dir,
-          env,
-          stdio: ['ignore', 'pipe', 'pipe'],
-        });
-        let out = '';
-        child.stdout.on('data', (data) => {
-          out += data;
-        });
-        child.stderr.on('data', (data) => {
-          out += data;
-        });
-        child.once('error', reject);
-        child.once('close', (code) => resolve({ code, out }));
-      });
-    const demand = await run(['warden', '--task', task]);
-    const watching = await waitFor(
-      async () => (await service.status()).warden?.tasks.some((row) => row.task === task && row.state === 'running'),
-      { timeoutMs: 5000 },
-    );
-    check(
-      'self-Stop lifetime starts its actual shared task loop',
-      demand.code === 0 && watching,
-      JSON.stringify(demand),
-    );
-    const gate = path.join(dir, 'start-stop');
-    const cli = spawn(
-      '/bin/sh',
-      [
-        '-c',
-        'while [ ! -f "$1" ]; do sleep 0.01; done; shift; exec "$@"',
-        'self-stop-fixture',
-        gate,
-        process.execPath,
-        path.resolve('bin/promptobus.js'),
-        'stop',
-        'orchestrator',
-        '--task',
-        task,
-      ],
-      { cwd: dir, env: { ...env, CODEX_THREAD_ID: 'thread' }, stdio: ['ignore', 'pipe', 'pipe'] },
-    );
-    const other = spawn(process.execPath, ['-e', 'process.stdin.resume()'], { stdio: ['pipe', 'ignore', 'ignore'] });
-    const otherClosed = new Promise((resolve) => other.once('close', (code, signal) => resolve({ code, signal })));
-    let stdout = '',
-      stderr = '';
-    cli.stdout.on('data', (data) => {
-      stdout += data;
-    });
-    cli.stderr.on('data', (data) => {
-      stderr += data;
-    });
-    const closed = new Promise((resolve) => cli.once('close', (code, signal) => resolve({ code, signal })));
-    const event = (id, method, exitCode = null) => ({
-      method,
-      params: {
-        threadId: 'thread',
-        turnId: 'A',
-        item: {
-          type: 'commandExecution',
-          id,
-          command: id === 'self' ? 'promptobus stop orchestrator' : 'independent command',
-          cwd: dir,
-          processId: String(id === 'self' ? cli.pid : other.pid),
-          status: method === 'item/started' ? 'inProgress' : 'completed',
-          exitCode,
-        },
+    ],
+    { cwd: dir, env: { ...env, CODEX_THREAD_ID: 'thread' }, stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  const other = spawn(process.execPath, ['-e', 'process.stdin.resume()'], { stdio: ['pipe', 'ignore', 'ignore'] });
+  const otherClosed = new Promise((resolve) => other.once('close', (code, signal) => resolve({ code, signal })));
+  let stdout = '',
+    stderr = '';
+  cli.stdout.on('data', (data) => {
+    stdout += data;
+  });
+  cli.stderr.on('data', (data) => {
+    stderr += data;
+  });
+  const closed = new Promise((resolve) => cli.once('close', (code, signal) => resolve({ code, signal })));
+  const event = (id, method, exitCode = null) => ({
+    method,
+    params: {
+      threadId: 'thread',
+      turnId: 'A',
+      item: {
+        type: 'commandExecution',
+        id,
+        command: id === 'self' ? 'promptobus stop orchestrator' : 'independent command',
+        cwd: dir,
+        processId: String(id === 'self' ? cli.pid : other.pid),
+        status: method === 'item/started' ? 'inProgress' : 'completed',
+        exitCode,
       },
-    });
-    try {
-      await control({ events: [event('self', 'item/started'), event('other', 'item/started')] });
-      writeFileSync(gate, 'go');
-      const outcome = await closed;
-      check(
-        'self-Stop CLI returns accepted without claiming confirmation',
-        outcome.code === 0 &&
-          outcome.signal === null &&
-          /completion is pending/.test(stdout) &&
-          !/session of participant orchestrator closed/.test(stdout),
-        JSON.stringify({ outcome, stdout, stderr }),
-      );
-      await control({ events: [event('self', 'item/completed', outcome.code)] });
-      await new Promise((resolve) => setTimeout(resolve, 60));
-      check(
-        'self-Stop leaves independent command blocking interruption',
-        !messages().some((m) => m.method === 'turn/interrupt'),
-      );
-      other.stdin.end();
-      const otherOutcome = await otherClosed;
-      check(
-        'self-Stop independent process exits with a real outcome',
-        otherOutcome.code === 0 && otherOutcome.signal === null,
-        JSON.stringify(otherOutcome),
-      );
-      await control({ events: [event('other', 'item/completed', otherOutcome.code)] });
-      if (outcome.code !== 0 && process.argv.includes('--baseline')) await shutdown();
-      const holderExited = await waitFor(() => holder.exitCode !== null || holder.signalCode !== null, {
-        timeoutMs: 12000,
-        stepMs: 20,
-      });
-      if (!holderExited) throw new Error('self-Stop fixture holder did not exit within its bound');
-      await exited;
-      const gone = await waitFor(() => !existsSync(sessionFile(ref, env)), { timeoutMs: 3000 });
-      const participant = participantOf(readTask(home, task), 'orchestrator');
-      check(
-        'self-Stop finalizer retains proof and removes the exact record after holder exit',
-        gone && !!participant.metadata.nativeStop,
-      );
-      const rows = participant.metadata.nativeStop
-        ? readFileSync(participant.metadata.nativeStop.receiptFile, 'utf8').trim().split('\n').map(JSON.parse)
-        : [];
-      const confirmed = rows.find((row) => row.kind === 'stop/confirmed');
-      check(
-        'self-Stop confirms only the real outcomes of both commands after app closure',
-        confirmed?.appClose?.code === 0 &&
-          confirmed.commands.find((item) => item.itemId === 'self')?.exitCode === outcome.code &&
-          confirmed.commands.find((item) => item.itemId === 'other')?.exitCode === otherOutcome.code &&
-          rows.findIndex((row) => row.kind === 'item/completed' && row.itemId === 'other') < rows.indexOf(confirmed),
-        JSON.stringify(confirmed),
-      );
-      const beforeClose = await service.status();
-      const refused = await run(['service', 'stop', '--json']);
-      check(
-        'confirmed self-Stop with zero clients still retains task loop work',
-        beforeClose.clients === 0 &&
-          beforeClose.warden.tasks.some((row) => row.task === task) &&
-          readTask(home, task).status === 'active' &&
-          refused.code === 1 &&
-          /clients: 0, activeWork: true/.test(refused.out),
-        JSON.stringify({ beforeClose, refused }),
-      );
-      const closedTask = await run(['service', 'close-task', '--task', task, '--json']);
-      check(
-        'service owner closes a confirmed self-Stop lifetime without borrowing its identity',
-        closedTask.code === 0 &&
-          readTask(home, task).status === 'done' &&
-          !!participantOf(readTask(home, task), 'orchestrator').metadata.nativeStop,
-        JSON.stringify(closedTask),
-      );
-      const stopped = await run(['service', 'stop', '--json']);
-      const final = await service.status();
-      check(
-        'public service stop confirms physical exit after self-Stop task closure',
-        stopped.code === 0 && final.running === false,
-        JSON.stringify({ stopped, final }),
-      );
-      console.log(
-        '  · self-Stop lifetime proof:',
-        JSON.stringify({
-          sha256: participant.metadata.nativeStop?.sha256,
-          terminalCommands: confirmed?.commands.length,
-          appClose: confirmed?.appClose,
-          holderAbsent: !pidAlive(holder.pid),
-          appAbsent: !pidAlive(participant.metadata.nativeStop?.appPid),
-          closeTask: closedTask,
-          serviceStop: stopped,
-        }),
-      );
-    } finally {
-      await service.close();
-      if (cli.exitCode === null && cli.signalCode === null) cli.kill('SIGKILL');
-      if (other.exitCode === null && other.signalCode === null) other.kill('SIGKILL');
-    }
-  },
-  { expected: ['A'], selfStop: true },
-);
+    },
+  });
+  try {
+    await control({ events: [event('self', 'item/started'), event('other', 'item/started')] });
+    writeFileSync(gate, 'go');
+    const outcome = await bounded('self-Stop CLI reply', closed, 6200);
+    if (outcome.code !== 0 && process.argv.includes('--baseline')) await shutdown();
+    assert.ok(
+      outcome.code === 0 &&
+        outcome.signal === null &&
+        /completion is pending/.test(stdout) &&
+        !/session of participant orchestrator closed/.test(stdout),
+      JSON.stringify({ outcome, stdout, stderr }),
+    );
+    await control({ events: [event('self', 'item/completed', outcome.code)] });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.ok(
+      !messages().some((m) => m.method === 'turn/interrupt'),
+      'self-Stop leaves independent command blocking interruption',
+    );
+    other.stdin.end();
+    const otherOutcome = await bounded('independent command exit', otherClosed, 5000);
+    assert.ok(otherOutcome.code === 0 && otherOutcome.signal === null, JSON.stringify(otherOutcome));
+    await control({ events: [event('other', 'item/completed', otherOutcome.code)] });
+    await bounded('self-Stop holder exit', exited, 12000);
+    const gone = await waitFor(() => !existsSync(sessionFile(ref, env)), { timeoutMs: 3000 });
+    const participant = participantOf(readTask(home, task), 'orchestrator');
+    assert.ok(
+      gone && !!participant.metadata.nativeStop,
+      'self-Stop finalizer retains proof and removes the exact record after holder exit',
+    );
+    const rows = readFileSync(participant.metadata.nativeStop.receiptFile, 'utf8').trim().split('\n').map(JSON.parse);
+    const confirmed = rows.find((row) => row.kind === 'stop/confirmed');
+    const completedAt = rows.findIndex((row) => row.kind === 'item/completed' && row.itemId === 'other');
+    assert.ok(
+      confirmed?.appClose?.code === 0 &&
+        confirmed.commands.find((item) => item.itemId === 'self')?.exitCode === outcome.code &&
+        confirmed.commands.find((item) => item.itemId === 'other')?.exitCode === otherOutcome.code &&
+        completedAt >= 0 &&
+        completedAt < rows.indexOf(confirmed),
+      JSON.stringify(confirmed),
+    );
+    const beforeClose = await service.status();
+    const refused = await run(['service', 'stop', '--json']);
+    assert.ok(
+      beforeClose.clients === 0 &&
+        beforeClose.warden.tasks.some((row) => row.task === task) &&
+        readTask(home, task).status === 'active' &&
+        refused.code === 1 &&
+        /clients: 0, activeWork: true/.test(refused.out),
+      JSON.stringify({ beforeClose, refused }),
+    );
+    const closedTask = await run(['service', 'close-task', '--task', task, '--json']);
+    assert.ok(
+      closedTask.code === 0 &&
+        readTask(home, task).status === 'done' &&
+        !!participantOf(readTask(home, task), 'orchestrator').metadata.nativeStop,
+      JSON.stringify(closedTask),
+    );
+    const stopped = await run(['service', 'stop', '--json']);
+    const final = await service.status();
+    assert.ok(stopped.code === 0 && final.running === false, JSON.stringify({ stopped, final }));
+    console.log(
+      '  · self-Stop lifetime proof:',
+      JSON.stringify({
+        sha256: participant.metadata.nativeStop?.sha256,
+        terminalCommands: confirmed?.commands.length,
+        appClose: confirmed?.appClose,
+        holderAbsent: !pidAlive(holder.pid),
+        appAbsent: !pidAlive(participant.metadata.nativeStop?.appPid),
+        closeTask: closedTask,
+        serviceStop: stopped,
+      }),
+    );
+  } finally {
+    if (cli.exitCode === null && cli.signalCode === null) cli.kill('SIGKILL');
+    if (other.exitCode === null && other.signalCode === null) other.kill('SIGKILL');
+    await bounded('self-Stop child teardown', Promise.all([closed, otherClosed]), 5000);
+  }
 
-const rawTool = (item) => ({ method: 'rawResponseItem/completed', params: { threadId: 'thread', turnId: 'A', item } });
-await scenario('raw-resume-refused', async () => {}, { rawTools: true, rawResume: true });
-const rawCall = {
-  type: 'function_call',
-  call_id: 'cmd-1',
-  name: 'exec_command',
-  arguments: JSON.stringify({ cmd: 'fixture-command', workdir: root }),
-};
-const rawResult = {
-  type: 'function_call_output',
-  call_id: 'cmd-1',
-  output: 'Chunk ID: fixture\nWall time: 1 seconds\nProcess exited with code 0\nOutput:\nACTUAL-SELECTED-TOOL-OUTPUT',
-};
-const unsupportedEnvelope = rawTool({
-  type: 'custom_tool_call',
-  name: 'functions.exec',
-  call_id: 'unsupported-code',
-  input: 'await Promise.all([tools.exec_command({cmd:"fixture-command"})]);',
+  await finish();
 });
-const completedIdle = [
-  { method: 'turn/completed', id: 'A' },
-  { method: 'thread/status/changed', params: { threadId: 'thread', type: 'idle' } },
-];
-for (const driver of [false, true])
-  await scenario(
-    `failed-envelope-idle-${driver ? 'driver' : 'holder'}`,
-    async ({ control, status }) => {
+
+if (!selfOnly) {
+  const rawTool = (item) => ({
+    method: 'rawResponseItem/completed',
+    params: { threadId: 'thread', turnId: 'A', item },
+  });
+  test('raw-resume-refused', async (t) => {
+    await launchHolder(t, { rawTools: true, rawResume: true });
+  });
+  const rawCall = {
+    type: 'function_call',
+    call_id: 'cmd-1',
+    name: 'exec_command',
+    arguments: JSON.stringify({ cmd: 'fixture-command', workdir: root }),
+  };
+  const rawResult = {
+    type: 'function_call_output',
+    call_id: 'cmd-1',
+    output: 'Chunk ID: fixture\nWall time: 1 seconds\nProcess exited with code 0\nOutput:\nACTUAL-SELECTED-TOOL-OUTPUT',
+  };
+  const unsupportedEnvelope = rawTool({
+    type: 'custom_tool_call',
+    name: 'functions.exec',
+    call_id: 'unsupported-code',
+    input: 'await Promise.all([tools.exec_command({cmd:"fixture-command"})]);',
+  });
+  const completedIdle = [
+    { method: 'turn/completed', id: 'A' },
+    { method: 'thread/status/changed', params: { threadId: 'thread', type: 'idle' } },
+  ];
+  for (const driver of [false, true])
+    test(`failed-envelope-idle-${driver ? 'driver' : 'holder'}`, async (t) => {
+      const { finish, control, status } = await launchHolder(t, {
+        expected: [],
+        rawTools: true,
+        unresolved: true,
+        failedCleanup: true,
+        driver,
+      });
       await control({
         events: [
           rawTool(rawCall),
@@ -1154,89 +1089,82 @@ for (const driver of [false, true])
         ],
       });
       const observed = await status();
-      check(
-        'shutdown failed envelope: independent lifecycle is idle and original audit remains failed',
+      assert.ok(
         observed.busy === false &&
           observed.activeTurns.length === 0 &&
           /outside the supported single literal call shape/.test(observed.commandReceiptError),
         JSON.stringify(observed),
       );
-    },
-    {
-      expected: [],
-      rawTools: true,
-      unresolved: true,
-      failedCleanup: true,
-      driver,
-      after: ({ ack, record, receipts, receiptFile, ref, env }) => {
-        const cleanup = record?.failedStopCleanup;
-        check(
-          'shutdown failed envelope: same-launch cleanup preserves the audit failure and actual app closure',
-          !ack.ok &&
-            !ack.stopped &&
-            !record?.stopConfirmed &&
-            cleanup?.ref === ref &&
-            cleanup?.launchId === record?.launchId &&
-            cleanup?.threadId === record?.threadId &&
-            cleanup?.holderPid === record?.holderPid &&
-            cleanup?.appPid === record?.appPid &&
-            cleanup?.receiptFile === receiptFile &&
-            cleanup?.appClosed === true &&
-            cleanup?.holderExitRequested === true &&
-            cleanup?.appClose?.code === 0 &&
-            cleanup?.appClose?.signal === null &&
-            cleanup?.auditError === record?.stopError &&
-            /outside the supported single literal call shape/.test(cleanup?.auditError) &&
-            cleanup?.terminal?.lastTurn?.id === 'A' &&
-            cleanup?.terminal?.lastTurn?.status === 'completed' &&
-            cleanup?.terminal?.activeTurns?.length === 0 &&
-            cleanup?.terminal?.commands?.[0]?.exitCode === 0 &&
-            cleanup?.terminal?.rawTools?.pending?.length === 0 &&
-            JSON.stringify(cleanup?.terminal?.rawTools?.refusedEnvelopes) ===
-              JSON.stringify([{ threadId: 'thread', turnId: 'A', callId: 'unsupported-code' }]),
-          JSON.stringify(record),
+
+      const { ack, record, receipts, receiptFile, ref, env } = await finish();
+      const cleanup = record?.failedStopCleanup;
+      assert.ok(
+        !ack.ok &&
+          !ack.stopped &&
+          !record?.stopConfirmed &&
+          cleanup?.ref === ref &&
+          cleanup?.launchId === record?.launchId &&
+          cleanup?.threadId === record?.threadId &&
+          cleanup?.holderPid === record?.holderPid &&
+          cleanup?.appPid === record?.appPid &&
+          cleanup?.receiptFile === receiptFile &&
+          cleanup?.appClosed === true &&
+          cleanup?.holderExitRequested === true &&
+          cleanup?.appClose?.code === 0 &&
+          cleanup?.appClose?.signal === null &&
+          cleanup?.auditError === record?.stopError &&
+          /outside the supported single literal call shape/.test(cleanup?.auditError) &&
+          cleanup?.terminal?.lastTurn?.id === 'A' &&
+          cleanup?.terminal?.lastTurn?.status === 'completed' &&
+          cleanup?.terminal?.activeTurns?.length === 0 &&
+          cleanup?.terminal?.commands?.[0]?.exitCode === 0 &&
+          cleanup?.terminal?.rawTools?.pending?.length === 0 &&
+          JSON.stringify(cleanup?.terminal?.rawTools?.refusedEnvelopes) ===
+            JSON.stringify([{ threadId: 'thread', turnId: 'A', callId: 'unsupported-code' }]),
+        JSON.stringify(record),
+      );
+      assert.ok(
+        receipts.at(-1)?.kind === 'rawResponseItem/completed' &&
+          !readStopConfirmation(receiptFile, record).ok &&
+          !receipts.some((row) => row.kind === 'stop/confirmed'),
+        JSON.stringify(receipts),
+      );
+      let refused = false;
+      try {
+        requireNativeTerminal(
+          'fixture-home',
+          { id: 'fixture-task' },
+          {
+            id: 'fixture-worker',
+            sessionRef: ref,
+            metadata: { nativeLaunchId: record?.launchId, sessionId: record?.threadId },
+          },
+          env,
         );
-        check(
-          'shutdown failed envelope: raw ledger is unchanged after its original refusal and cannot certify Stop',
-          receipts.at(-1)?.kind === 'rawResponseItem/completed' &&
-            !readStopConfirmation(receiptFile, record).ok &&
-            !receipts.some((row) => row.kind === 'stop/confirmed'),
-          JSON.stringify(receipts),
-        );
-        let refused = false;
-        try {
-          requireNativeTerminal(
-            'fixture-home',
-            { id: 'fixture-task' },
-            {
-              id: 'fixture-worker',
-              sessionRef: ref,
-              metadata: { nativeLaunchId: record?.launchId, sessionId: record?.threadId },
-            },
-            env,
-          );
-        } catch (error) {
-          refused = /native work is active or unresolved/.test(error.message);
-        }
-        check(
-          'shutdown failed envelope: physical resource closure does not authorize native terminal acceptance',
-          refused,
-        );
-      },
-    },
-  );
-for (const identity of [
-  'missing-call',
-  'blank-call',
-  'unknown-turn',
-  'missing-turn',
-  'unknown-turn-missing-call',
-  'duplicate-call',
-  'existing-call',
-]) {
-  await scenario(
-    `failed-envelope-identity-${identity}`,
-    async ({ control, status }) => {
+      } catch (error) {
+        refused = /native work is active or unresolved/.test(error.message);
+      }
+      assert.ok(
+        refused,
+        'shutdown failed envelope: physical resource closure does not authorize native terminal acceptance',
+      );
+    });
+  for (const identity of [
+    'missing-call',
+    'blank-call',
+    'unknown-turn',
+    'missing-turn',
+    'unknown-turn-missing-call',
+    'duplicate-call',
+    'existing-call',
+  ]) {
+    test(`failed-envelope-identity-${identity}`, async (t) => {
+      const { finish, control, status } = await launchHolder(t, {
+        expected: [],
+        rawTools: true,
+        unresolved: true,
+        budget: 250,
+      });
       const envelope = structuredClone(unsupportedEnvelope);
       if (identity.includes('missing-call')) delete envelope.params.item.call_id;
       if (identity === 'blank-call') envelope.params.item.call_id = ' ';
@@ -1249,59 +1177,56 @@ for (const identity of [
         events: [...prior, ...completedIdle, envelope, ...(identity === 'duplicate-call' ? [envelope] : [])],
       });
       const observed = await status();
-      check(
-        `shutdown refused envelope ${identity}: prior idle turn cannot supply missing raw identity`,
+      assert.ok(
         observed.busy === false &&
           observed.activeTurns.length === 0 &&
           observed.commandReceiptError ===
             'original code-mode envelope is outside the supported single literal call shape',
         JSON.stringify(observed),
       );
-    },
-    {
-      expected: [],
-      rawTools: true,
-      unresolved: true,
-      budget: 250,
-      after: ({ ack, record, receipts }) => {
-        check(
-          `shutdown refused envelope ${identity}: unknown or ambiguous identity cannot release resources`,
-          !ack.ok &&
-            !ack.stopped &&
-            !ack.appClosed &&
-            !record.failedStopCleanup &&
-            !receipts.some((row) => row.kind === 'stop/confirmed'),
-          JSON.stringify(record),
-        );
-      },
-    },
-  );
-}
-for (const mode of [
-  'active',
-  'pending-command',
-  'pending-raw',
-  'unknown-exit',
-  'unknown-turn',
-  'missing-idle',
-  'pending-request',
-  'inflight-rpc',
-  'inflight-turn',
-  'later-malformed-command',
-  'later-malformed-turn',
-  'later-output',
-  'later-broken-stream',
-]) {
-  await scenario(
-    `failed-envelope-${mode}`,
-    async ({ control, rpc, start, messages }) => {
+
+      const { ack, record, receipts } = await finish();
+      assert.ok(
+        !ack.ok &&
+          !ack.stopped &&
+          !ack.appClosed &&
+          !record.failedStopCleanup &&
+          !receipts.some((row) => row.kind === 'stop/confirmed'),
+        JSON.stringify(record),
+      );
+    });
+  }
+  for (const mode of [
+    'active',
+    'pending-command',
+    'pending-raw',
+    'unknown-exit',
+    'unknown-turn',
+    'missing-idle',
+    'pending-request',
+    'inflight-rpc',
+    'inflight-turn',
+    'later-malformed-command',
+    'later-malformed-turn',
+    'later-output',
+    'later-broken-stream',
+  ]) {
+    test(`failed-envelope-${mode}`, async (t) => {
+      const { finish, control, rpc, start, messages } = await launchHolder(t, {
+        expected: [],
+        rawTools: true,
+        unresolved: true,
+        budget: 250,
+      });
       if (mode === 'inflight-turn') {
         void start('B', 500).catch(() => {});
-        await waitFor(() => messages().some((m) => m.params?.input?.[0]?.text === 'B'), { timeoutMs: 1000 });
+        await waitForInput(messages, 'B', 1000);
       }
       if (mode === 'inflight-rpc') {
         void rpc('fixture/hang', {}, 500).catch(() => {});
-        await waitFor(() => messages().some((m) => m.method === 'fixture/hang'), { timeoutMs: 1000 });
+        assert.ok(
+          await waitFor(() => messages().some((m) => m.method === 'fixture/hang'), { timeoutMs: 1000, stepMs: 10 }),
+        );
       }
       const events =
         mode === 'pending-command'
@@ -1338,78 +1263,63 @@ for (const mode of [
             }
           : {}),
       });
-      if (mode === 'later-broken-stream') await new Promise((resolve) => setTimeout(resolve, 40));
-    },
-    {
-      expected: [],
-      rawTools: true,
-      unresolved: true,
-      budget: 250,
-      after: ({ ack, record, receipts }) => {
-        check(
-          `shutdown failed envelope ${mode}: unsafe lifecycle cannot release resources or synthesize Stop`,
-          !ack.ok &&
-            !ack.stopped &&
-            !record.failedStopCleanup?.appClosed &&
-            !receipts.some((row) => row.kind === 'stop/confirmed'),
-        );
-      },
-    },
-  );
-}
-for (const phase of ['requested', 'closed'])
-  await scenario(
-    `failed-envelope-fsync-${phase}`,
-    async ({ control, shutdown, env }) => {
+      if (mode === 'later-broken-stream') await assert.rejects(rpc('fixture/hang', {}), /stream is closed/);
+
+      const { ack, record, receipts } = await finish();
+      assert.ok(
+        !ack.ok &&
+          !ack.stopped &&
+          !record.failedStopCleanup?.appClosed &&
+          !receipts.some((row) => row.kind === 'stop/confirmed'),
+        `shutdown failed envelope ${mode}: unsafe lifecycle cannot release resources or synthesize Stop`,
+      );
+    });
+  }
+  for (const phase of ['requested', 'closed'])
+    test(`failed-envelope-fsync-${phase}`, async (t) => {
+      const { finish, control, shutdown, env } = await launchHolder(t, {
+        expected: [],
+        rawTools: true,
+        unresolved: true,
+        budget: 500,
+        failRecordFsync: phase,
+      });
       await control({ events: [unsupportedEnvelope, ...completedIdle] });
       await shutdown();
       rmSync(env.FIXTURE_FSYNC_SWITCH);
       const repeated = await shutdown();
-      check(
-        `shutdown failed envelope ${phase}: observed persistence failure permanently disables cleanup`,
+      assert.ok(
         !repeated.ok && !repeated.stopped && !repeated.holderExitRequested,
+        `shutdown failed envelope ${phase}: observed persistence failure permanently disables cleanup`,
       );
-    },
-    {
+
+      const { ack, record } = await finish();
+      assert.ok(
+        !ack.ok &&
+          !ack.stopped &&
+          record.stopConfirmed === false &&
+          record.failedStopCleanup?.appClosed === (phase === 'closed'),
+        JSON.stringify(record),
+      );
+    });
+  test('failed-stream-idle', async (t) => {
+    const { finish, control, status } = await launchHolder(t, {
       expected: [],
       rawTools: true,
       unresolved: true,
-      budget: 500,
-      failRecordFsync: phase,
-      after: ({ ack, record }) => {
-        check(
-          `shutdown failed envelope ${phase}: record fsync refusal cannot authorize holder exit or successful Stop`,
-          !ack.ok &&
-            !ack.stopped &&
-            record.stopConfirmed === false &&
-            record.failedStopCleanup?.appClosed === (phase === 'closed'),
-          JSON.stringify(record),
-        );
-      },
-    },
-  );
-await scenario(
-  'failed-stream-idle',
-  async ({ control, status }) => {
+      budget: 250,
+    });
     await control({ events: completedIdle, endOutput: true, partial: '{"unfinished":' });
-    await waitFor(async () => (await status()).commandReceiptError, { timeoutMs: 1000 });
-  },
-  {
-    expected: [],
-    rawTools: true,
-    unresolved: true,
-    budget: 250,
-    after: ({ record }) => {
-      check(
-        'shutdown failed stream: idle state cannot widen the envelope-only cleanup exception',
-        !record.failedStopCleanup,
-      );
-    },
-  },
-);
-await scenario(
-  'raw-output-before-interrupt',
-  async ({ control, shutdown, messages }) => {
+    assert.ok(await waitFor(async () => (await status()).commandReceiptError, { timeoutMs: 1000, stepMs: 10 }));
+
+    const { record } = await finish();
+    assert.ok(
+      !record.failedStopCleanup,
+      'shutdown failed stream: idle state cannot widen the envelope-only cleanup exception',
+    );
+  });
+  test('raw-output-before-interrupt', async (t) => {
+    const { finish, control, shutdown, messages, status } = await launchHolder(t, { expected: ['A'], rawTools: true });
     await control({ events: [rawTool(rawCall), command('item/started')] });
     let returned = false;
     const stopped = shutdown().then((value) => {
@@ -1417,220 +1327,167 @@ await scenario(
       return value;
     });
     await control({ events: [command('item/completed', 0)] });
+    await waitForStop(status);
     await new Promise((resolve) => setTimeout(resolve, 20));
-    check(
-      'shutdown original tool: command terminal alone cannot interrupt before original output',
+    assert.ok(
       !returned && !messages().some((m) => m.method === 'turn/interrupt'),
+      'shutdown original tool: command terminal alone cannot interrupt before original output',
     );
-    if (!messages().some((m) => m.method === 'turn/interrupt'))
-      await control({
-        events: [
-          rawTool({ type: 'reasoning', summary: [{ type: 'summary_text', text: 'UNRETAINED-REASONING' }] }),
-          rawTool(rawResult),
-        ],
-      });
+    await control({
+      events: [
+        rawTool({ type: 'reasoning', summary: [{ type: 'summary_text', text: 'UNRETAINED-REASONING' }] }),
+        rawTool(rawResult),
+      ],
+    });
     await stopped;
-  },
-  {
-    expected: ['A'],
-    rawTools: true,
-    after: ({ receipts, receiptFile }) => {
-      const selected = receipts.filter((r) => r.kind === 'rawResponseItem/completed');
-      check(
-        'shutdown original tool: actual received selected notifications are durable before interrupt',
-        selected.length === 2 &&
-          selected[1].notification.params.item.output === rawResult.output &&
-          selected[1].sequence < receipts.find((r) => r.kind === 'stop/interrupt')?.sequence,
-        JSON.stringify(selected),
-      );
-      check(
-        'shutdown original tool: reasoning is filtered before durable payload storage',
-        !readFileSync(receiptFile, 'utf8').includes('UNRETAINED-REASONING'),
-      );
-    },
-  },
-);
-await scenario(
-  'raw-output-missing',
-  async ({ control }) => {
+
+    const { receipts, receiptFile } = await finish();
+    const selected = receipts.filter((r) => r.kind === 'rawResponseItem/completed');
+    assert.ok(
+      selected.length === 2 &&
+        selected[1].notification.params.item.output === rawResult.output &&
+        selected[1].sequence < receipts.find((r) => r.kind === 'stop/interrupt')?.sequence,
+      JSON.stringify(selected),
+    );
+    assert.ok(
+      !readFileSync(receiptFile, 'utf8').includes('UNRETAINED-REASONING'),
+      'shutdown original tool: reasoning is filtered before durable payload storage',
+    );
+  });
+  test('raw-output-missing', async (t) => {
+    const { finish, control } = await launchHolder(t, { expected: [], rawTools: true, budget: 250, unresolved: true });
     await control({ events: [command('item/started'), command('item/completed', 0)] });
-  },
-  {
-    expected: [],
-    rawTools: true,
-    budget: 250,
-    unresolved: true,
-    after: ({ ack, receipts }) => {
-      (check(
-        'shutdown original tool: missing original output remains retained unresolved',
-        !ack.stopped && /original|tool receipt/.test(ack.note) && !receipts.some((r) => r.kind === 'stop/confirmed'),
-      ),
-        JSON.stringify(ack));
-    },
-  },
-);
-await scenario(
-  'raw-missing-second-invocation',
-  async ({ control }) => {
+
+    const { ack, receipts } = await finish();
+    assert.ok(
+      !ack.stopped && /original|tool receipt/.test(ack.note) && !receipts.some((r) => r.kind === 'stop/confirmed'),
+      JSON.stringify(ack),
+    );
+  });
+  test('raw-missing-second-invocation', async (t) => {
+    const { finish, control } = await launchHolder(t, { expected: [], rawTools: true, budget: 250, unresolved: true });
     const second = command('item/completed', 0);
     second.params.item = { ...second.params.item, id: 'cmd-2', command: 'missing-fixture' };
     await control({
       events: [rawTool(rawCall), rawTool(rawResult), command('item/started'), command('item/completed', 0), second],
     });
-  },
-  {
-    expected: [],
-    rawTools: true,
-    budget: 250,
-    unresolved: true,
-    after: ({ ack, receipts }) => {
-      check(
-        'shutdown original binding: second lifecycle invocation without original receipt cannot confirm',
-        !ack.stopped && /original/.test(ack.note) && !receipts.some((r) => r.kind === 'stop/confirmed'),
-        JSON.stringify(ack),
-      );
-    },
-  },
-);
 
-await scenario(
-  'active-command-timeout',
-  async ({ control }) => {
+    const { ack, receipts } = await finish();
+    assert.ok(
+      !ack.stopped && /original/.test(ack.note) && !receipts.some((r) => r.kind === 'stop/confirmed'),
+      JSON.stringify(ack),
+    );
+  });
+
+  test('active-command-timeout', async (t) => {
+    const { finish, control } = await launchHolder(t, { expected: [], budget: 250, unresolved: true });
     await control({ events: [command('item/started')] });
-  },
-  {
-    expected: [],
-    budget: 250,
-    unresolved: true,
-    after: ({ ack, receipts }) => {
-      check(
-        'shutdown command timeout: retained command is not killed to fabricate success',
-        /active command outcomes/.test(ack.note) && !receipts.some((r) => r.kind === 'stop/confirmed'),
-      );
-    },
-  },
-);
 
-for (const exit of [null, -1])
-  await scenario(
-    `unknown-command-exit-${exit}`,
-    async ({ control, rpc }) => {
+    const { ack, receipts } = await finish();
+    assert.ok(
+      /active command outcomes/.test(ack.note) && !receipts.some((r) => r.kind === 'stop/confirmed'),
+      'shutdown command timeout: retained command is not killed to fabricate success',
+    );
+  });
+
+  for (const exit of [null, -1])
+    test(`unknown-command-exit-${exit}`, async (t) => {
+      const { finish, control, rpc } = await launchHolder(t, { expected: [], budget: 250, unresolved: true });
       await control({
         events: [command('item/started'), command('item/completed', exit), { method: 'turn/completed', id: 'A' }],
       });
       await rpc('thread/backgroundTerminals/terminate', { threadId: 'thread', processId: 'process-1' });
       await rpc('thread/backgroundTerminals/list', { threadId: 'thread' });
-    },
-    {
-      expected: [],
-      budget: 250,
-      unresolved: true,
-      after: ({ ack, receipts }) => {
-        check(
-          `shutdown unknown ${exit}: terminal API ACK and empty list do not supply an exit`,
-          !ack.stopped && !receipts.some((r) => r.kind === 'stop/confirmed'),
-        );
-      },
-    },
-  );
 
-await scenario(
-  'receipt-write-error',
-  async ({ status, control }) => {
+      const { ack, receipts } = await finish();
+      assert.ok(
+        !ack.stopped && !receipts.some((r) => r.kind === 'stop/confirmed'),
+        `shutdown unknown ${exit}: terminal API ACK and empty list do not supply an exit`,
+      );
+    });
+
+  test('receipt-write-error', async (t) => {
+    const { finish, status, control } = await launchHolder(t, { expected: [], budget: 250, unresolved: true });
     const file = (await status()).commandReceiptFile;
     rmSync(file);
     mkdirSync(file);
     await control({ events: [command('item/started')] });
-  },
-  {
-    expected: [],
-    budget: 250,
-    unresolved: true,
-    after: ({ ack, record }) => {
-      check(
-        'shutdown write error: failed persistence cannot produce Stop success',
-        /receipt.*failed/.test(ack.note) && !!record.stopError,
-        JSON.stringify(ack),
-      );
-    },
-  },
-);
 
-await scenario(
-  'broken-output-stream',
-  async ({ control, status }) => {
+    const { ack, record } = await finish({ receiptWriteFailed: true });
+    assert.ok(/receipt.*failed/.test(ack.note) && !!record.stopError, JSON.stringify(ack));
+  });
+
+  test('broken-output-stream', async (t) => {
+    const { finish, control, status } = await launchHolder(t, { expected: [], budget: 250, unresolved: true });
     await control({ endOutput: true, partial: '{"unfinished":' });
-    await waitFor(async () => (await status()).commandReceiptError, { timeoutMs: 3000 });
-  },
-  { expected: [], budget: 250, unresolved: true },
-);
+    assert.ok(await waitFor(async () => (await status()).commandReceiptError, { timeoutMs: 3000, stepMs: 10 }));
 
-await scenario(
-  'repeated-unresolved-stop',
-  async ({ control, shutdown, messages, start }) => {
+    await finish();
+  });
+
+  test('repeated-unresolved-stop', async (t) => {
+    const { finish, control, shutdown, messages, start } = await launchHolder(t, {
+      expected: ['A'],
+      budget: 250,
+      unresolved: true,
+    });
     await control({ interrupt: 'error' });
     const first = await shutdown();
     const second = await shutdown();
     const refusal = await start('after-stop').catch((error) => error.message);
-    check(
-      'shutdown repeat: unresolved Stop retains failure without resending consumed interrupt',
+    assert.ok(
       !first.ok && !second.ok && messages().filter((m) => m.method === 'turn/interrupt').length === 1,
+      'shutdown repeat: unresolved Stop retains failure without resending consumed interrupt',
     );
-    check(
-      'shutdown repeat: no new model dispatch is admitted',
+    assert.ok(
       /stopping/.test(refusal) && !messages().some((m) => m.params?.input?.[0]?.text === 'after-stop'),
       refusal,
     );
-  },
-  { expected: ['A'], budget: 250, unresolved: true },
-);
 
-await scenario(
-  'stale-launch-no-shutdown',
-  async ({ ref, env, holder, control }) => {
+    await finish();
+  });
+
+  test('stale-launch-no-shutdown', async (t) => {
+    const { finish, ref, env, holder, control } = await launchHolder(t, { expected: [] });
     const answer = await holderAsk(ref, 'shutdown', { launchId: 'foreign-launch' }, env);
-    check(
-      'shutdown stale launch: no interrupt or process signal is authorized',
-      !answer.ok && pidAlive(holder.pid) && !answer.attempted,
-      JSON.stringify(answer),
-    );
+    assert.ok(!answer.ok && pidAlive(holder.pid) && !answer.attempted, JSON.stringify(answer));
     await control({ events: [{ method: 'turn/completed', id: 'A' }] });
-  },
-  { expected: [] },
-);
 
-await scenario(
-  'driver-idle-terminal-retirement',
-  async ({ control }) => {
+    await finish();
+  });
+
+  test('driver-idle-terminal-retirement', async (t) => {
+    const { finish, control } = await launchHolder(t, { expected: [], driver: true });
     await control({ events: [{ method: 'turn/completed', id: 'A' }] });
-  },
-  { expected: [], driver: true },
-);
 
-await scenario(
-  'concurrent-stop',
-  async ({ control, shutdown, messages }) => {
+    await finish();
+  });
+
+  test('concurrent-stop', async (t) => {
+    const { finish, control, shutdown, messages } = await launchHolder(t, { expected: ['A'] });
     await control({ interrupt: 'ack' });
     const first = shutdown();
     const second = shutdown();
-    await waitFor(() => messages().some((m) => m.method === 'turn/interrupt'), { timeoutMs: 3000 });
+    assert.ok(
+      await waitFor(() => messages().some((m) => m.method === 'turn/interrupt'), { timeoutMs: 3000, stepMs: 10 }),
+      'interrupt dispatched',
+    );
     await control({ events: [{ method: 'turn/completed', id: 'A' }] });
     const replies = await Promise.all([first, second]);
-    check(
-      'shutdown concurrent: both callers share the same successful finalization',
+    assert.ok(
       replies.every((r) => r.ok && r.stopped),
+      'shutdown concurrent: both callers share the same successful finalization',
     );
-  },
-  {
-    expected: ['A'],
-    after: ({ receipts }) => {
-      check(
-        'shutdown concurrent: one interrupt and one durable confirmation',
-        receipts.filter((r) => r.kind === 'stop/requested').length === 1 &&
-          receipts.filter((r) => r.kind === 'stop/confirmed').length === 1,
-      );
-    },
-  },
-);
 
-await scenario('receipt-refusal-before-first-turn', async () => {}, { receiptBlocked: true });
+    const { receipts } = await finish();
+    assert.ok(
+      receipts.filter((r) => r.kind === 'stop/requested').length === 1 &&
+        receipts.filter((r) => r.kind === 'stop/confirmed').length === 1,
+      'shutdown concurrent: one interrupt and one durable confirmation',
+    );
+  });
+
+  test('receipt-refusal-before-first-turn', async (t) => {
+    await launchHolder(t, { receiptBlocked: true });
+  });
+}
