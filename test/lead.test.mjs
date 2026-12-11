@@ -87,10 +87,9 @@ check(
   'an unrouted root lead defaults to the model proven by native subscription turns',
   fallback.model === 'gpt-6-astra',
 );
-const full = await planLead(host, { ...opts, permissionMode: 'full-access' });
 check(
   'root lead full access is explicit and hooks stay off in its thread',
-  full.launch.settings.sandbox === 'danger-full-access' &&
+  plan.launch.settings.sandbox === 'danger-full-access' &&
     threadStartConfig({ role: 'orchestrator' })['features.hooks'] === false,
 );
 check(
@@ -121,31 +120,6 @@ check(
   invalid === 'invalid task id: «../outside»',
 );
 
-let cliCode = null;
-const cliOutput = await capture(async () => {
-  cliCode = await runPromptobus(
-    [
-      'lead',
-      '--permission-mode',
-      'full-access',
-      '--brief',
-      brief,
-      '--task',
-      opts.task,
-      '--model',
-      'gpt-6-astra',
-      '--dry-run',
-    ],
-    { host, cwd: root, env: {} },
-  );
-});
-check(
-  'lead CLI dispatch reaches the dry plan without creating a task',
-  cliCode === 0 &&
-    /root task: lead-t20261001-000001/.test(cliOutput) &&
-    /dry-run: nothing written/.test(cliOutput) &&
-    !taskExists(host.promptobusHome(), opts.task),
-);
 const newLeadArgs = ['lead', '--permission-mode', 'full-access', '--brief', brief, '--task', opts.task];
 for (const pending of [false, true]) {
   const state = pending ? 'interrupted' : 'clean';
@@ -163,11 +137,17 @@ for (const pending of [false, true]) {
   );
   let code;
   const out = await capture(async () => {
-    code = await runPromptobus([...newLeadArgs, '--dry-run'], { host: launchHost, cwd: root, env: {} });
+    code = await runPromptobus([...newLeadArgs, '--model', opts.model, '--dry-run'], {
+      host: launchHost,
+      cwd: root,
+      env: {},
+    });
   });
   check(
     `first lead CLI recover() calls on the ${state} journal: 0`,
     code === 0 &&
+      out.includes('root task: ' + opts.task) &&
+      !journalEngine.taskExists(opts.task) &&
       /dry-run: nothing written/.test(out) &&
       recoveryCount(home) === 0 &&
       planningTreeHash(root) === before &&
@@ -276,10 +256,10 @@ assert.throws(
 );
 check('a previously confirmed selection cannot become an unprepared preview result', selectCalls === 4);
 check(
-  'CLI help exposes the managed root and both explicit reporter harness choices',
+  'CLI help exposes managed root launch, resume and read-only reporting',
   /lead --brief/.test(helpText(host)) &&
     !/workspace-write\|full-access/.test(helpText(host)) &&
-    /report --task[^\n]*\[--harness claude\|codex\]/.test(helpText(host)) &&
+    /lead --resume --task <existing-id>/.test(helpText(host)) &&
     /read-only reporter for the root task/.test(helpText(host)),
 );
 
@@ -640,28 +620,15 @@ const indexPlan = codexDriver.prepare({
 });
 const indexRoots = JSON.parse(indexPlan.mcpConfig.mcpServers.reviewer_files.env.PROMPTOBUS_REVIEW_READ_ROOTS);
 const indexReader = reviewerFiles(indexRoots);
-let privateDenied = false,
-  parentDenied = false,
-  indexMarker = '';
-try {
-  indexMarker = indexReader('read_file', { path: indexFile }).lines[0].text;
-} catch (error) {
-  indexMarker = error.message;
-}
-try {
-  indexReader('read_file', { path: privateFile });
-} catch (error) {
-  privateDenied = /outside the declared review roots/.test(error.message);
-}
-try {
-  indexReader('list_files', { path: path.dirname(indexFile) });
-} catch (error) {
-  parentDenied = /outside the declared review roots/.test(error.message);
-}
-check(
-  'Codex reviewer can read the exact workspace skills index without its parent or private sibling',
-  indexMarker === 'Review skills index marker' && privateDenied && parentDenied && !indexRoots.includes(root),
-);
+checkIndex('Codex reviewer can read the exact workspace skills index without its parent or private sibling', () => {
+  assert.equal(indexReader('read_file', { path: indexFile }).lines[0].text, 'Review skills index marker');
+  assert.throws(() => indexReader('read_file', { path: privateFile }), /outside the declared review roots/);
+  assert.throws(
+    () => indexReader('list_files', { path: path.dirname(indexFile) }),
+    /outside the declared review roots/,
+  );
+  assert.ok(!indexRoots.includes(root));
+});
 const workerPlan = codexDriver.prepare({
   ref: 'index-worker',
   role: 'worker',

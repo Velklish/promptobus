@@ -12,9 +12,12 @@ import {
   recordOf,
   recordVersion,
   sameRecordVersion,
+  writePrivate,
 } from './service-state.js';
-import { GateError } from './store.js';
-import { readMessages, readSessionDetails, listHolderSessions } from './opencode-session.js';
+import { GateError, ORCHESTRATOR, participantOf, readTask, upsertParticipant } from './store.js';
+import { retainNativeStop } from './native-lifecycle.js';
+import type { HolderActionFence } from './opencode-session.js';
+import { readMessages, readSessionDetails, listHolderSessions, deleteSession } from './opencode-session.js';
 
 const directory = (home: string, task: string) => path.join(home, 'opencode-roots', task);
 export const rootFile = (home: string, task: string) => path.join(directory(home, task), 'owner.json');
@@ -86,8 +89,123 @@ function binding(scope: RootScope & { nativeId: string }) {
   return { version, nativeStore, record, holder, launchId: record.launchId };
 }
 
-export function openCodeRoot(prepare: NonNullable<LibDriver['prepare']>): ManagedRootOperations {
+export async function deleteOpenCodeRoot(
+  scope: RootScope & { nativeId: string },
+  password: string,
+  perform: HolderActionFence,
+  finishObservation: () => Promise<void>,
+) {
+  const { home, task, address, ref, nativeId, cwd } = scope;
+  const { record, holder, launchId, version, nativeStore } = binding(scope);
+  const url = record.url as string;
+  const deletion = {
+    home,
+    task,
+    address,
+    ref,
+    launchId,
+    threadId: nativeId,
+    holderPid: holder.pid,
+    holder,
+    database: record.rootDatabase,
+    created: record.rootCreated,
+    status: 204,
+  };
+  const owner = () => {
+    const current = participantOf(readTask(home, task), ORCHESTRATOR);
+    if (
+      address !== ORCHESTRATOR ||
+      current?.harness !== 'opencode' ||
+      current.mode !== 'managed' ||
+      current.sessionRef !== ref ||
+      current.metadata.sessionRecord !== version.file ||
+      current.metadata.nativeLaunchId !== launchId ||
+      current.metadata.sessionId !== nativeId ||
+      current.metadata.owner !== nativeId ||
+      !sameRecordVersion(version) ||
+      databaseIdentity(nativeStore) !== record.rootDatabase
+    )
+      throw new GateError('OpenCode root changed during Stop');
+    return current;
+  };
+  const saved = perform(() => owner().metadata.openCodeRootDeletion);
+  const response = await readSessionDetails(url, password, nativeId);
+  if (saved !== undefined) {
+    if (!isDeepStrictEqual(saved, deletion) || response.status !== 404)
+      throw new GateError('OpenCode root deletion does not match the retained generation');
+  } else {
+    requireRootIdentity(response, nativeId, cwd, { rootCreated: record.rootCreated });
+    await finishObservation();
+    const result = await perform(() => {
+      owner();
+      if (processState(holder) !== 'alive') throw new GateError('OpenCode root holder changed before deletion');
+      return deleteSession(url, password, nativeId);
+    });
+    if (result.status !== 204) throw new GateError('OpenCode root deletion was not confirmed');
+    perform(() => {
+      const current = owner();
+      upsertParticipant(home, task, { ...current, metadata: { ...current.metadata, openCodeRootDeletion: deletion } });
+    });
+  }
+  if (!(await rootServerEmpty(url, password)))
+    throw new GateError('OpenCode root server is not confirmed empty; retained for neighbouring sessions');
+  return () => {
+    if (!isDeepStrictEqual(owner().metadata.openCodeRootDeletion, deletion) || processState(holder) !== 'dead')
+      throw new GateError('OpenCode root Stop could not confirm holder retirement');
+    const receipt = path.join(directory(home, task), 'stop.json');
+    writePrivate(receipt, { deletion, empty: true, stopped: true });
+    retainNativeStop(deletion, receipt);
+  };
+}
+
+function absent(file: string) {
+  try {
+    lstatSync(file);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT';
+  }
+}
+
+export function openCodeRoot(
+  prepare: NonNullable<LibDriver['prepare']>,
+  sessionFile: (ref: string, env: NodeJS.ProcessEnv) => string,
+): ManagedRootOperations {
   return {
+    confirmStop(proof, participant, env) {
+      const { home, task, address, ref, launchId, threadId, receiptFile, holderPid } = proof;
+      if (
+        !home ||
+        !task ||
+        address !== ORCHESTRATOR ||
+        !threadId ||
+        receiptFile !== path.join(directory(home, task), 'stop.json') ||
+        participant.metadata.sessionRecord !== rootFile(home, task) ||
+        !absent(rootFile(home, task)) ||
+        !absent(sessionFile(ref, env))
+      )
+        return false;
+      const receipt = readPrivate(receiptFile);
+      if (!recordOf(receipt) || receipt.stopped !== true || receipt.empty !== true || !recordOf(receipt.deletion))
+        return false;
+      const d = receipt.deletion;
+      const holder = processRecord(d.holder);
+      return (
+        isDeepStrictEqual(d, participant.metadata.openCodeRootDeletion) &&
+        d.status === 204 &&
+        d.home === home &&
+        d.task === task &&
+        d.address === address &&
+        d.ref === ref &&
+        d.launchId === launchId &&
+        d.threadId === threadId &&
+        d.holderPid === holderPid &&
+        holder !== null &&
+        holder.pid === holderPid &&
+        processState(holder) === 'dead' &&
+        d.database === databaseIdentity(path.join(directory(home, task), 'history.db'))
+      );
+    },
     permission(mode) {
       if (mode != null && mode !== 'auto') throw new GateError('OpenCode root supports --permission-mode auto only');
       return 'auto';
@@ -164,14 +282,12 @@ export function openCodeRoot(prepare: NonNullable<LibDriver['prepare']>): Manage
 
 export type RootDelivery = 'unsubmitted' | 'sending' | 'accepted';
 
-export async function confirmRootSession(
-  url: string,
-  password: string,
+function requireRootIdentity(
+  response: Awaited<ReturnType<typeof readSessionDetails>>,
   id: string,
   cwd: string,
-  previous?: { rootCreated?: number; rootDelivery?: RootDelivery } | null,
+  previous?: { rootCreated?: unknown } | null,
 ) {
-  const response = await readSessionDetails(url, password, id);
   const data = recordOf(response.data) && response.data.data;
   if (
     response.status !== 200 ||
@@ -184,6 +300,18 @@ export async function confirmRootSession(
     data.location.directory !== cwd
   )
     throw new GateError('OpenCode server did not confirm the same native session');
+  return data.time.created as number;
+}
+
+export async function confirmRootSession(
+  url: string,
+  password: string,
+  id: string,
+  cwd: string,
+  previous?: { rootCreated?: number; rootDelivery?: RootDelivery } | null,
+) {
+  const response = await readSessionDetails(url, password, id);
+  const created = requireRootIdentity(response, id, cwd, previous);
   let cursor: string | undefined,
     hasEvents = false;
   for (let page = 0; page < 3; page++) {
@@ -200,14 +328,14 @@ export async function confirmRootSession(
       throw new GateError('OpenCode session history is invalid');
     if (messages.some((item) => item.type === 'user')) {
       if (!previous) throw new GateError('OpenCode returned a nonempty new session');
-      return { created: data.time.created as number, empty: false };
+      return { created, empty: false };
     }
     if (!messages.every((item) => item.type === 'model-switched')) hasEvents = true;
     const next = history.data.cursor.next;
     if (next === null && !hasEvents) {
       if (previous && previous.rootDelivery !== 'unsubmitted')
         throw new GateError('OpenCode cannot prove the previously submitted history');
-      return { created: data.time.created as number, empty: true };
+      return { created, empty: true };
     }
     if (typeof next !== 'string' || !next || cursor === next) break;
     cursor = next;

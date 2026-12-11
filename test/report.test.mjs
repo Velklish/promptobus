@@ -1,9 +1,11 @@
+import './home.mjs';
+import test, { describe, before } from 'node:test';
+import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { check } from './check.mjs';
 import { makeSandbox, ownedServiceFixture, stubCommand, writeHostConfig } from './sandbox.mjs';
 import { capture } from './console.mjs';
 
@@ -50,356 +52,280 @@ store.createTask(HOME, {
   teamlead: 'teamlead:one',
 });
 
-const refusal = async (opts, source = host) => {
-  try {
-    await planReport(source, opts);
-    return { threw: false, msg: '' };
-  } catch (error) {
-    return { threw: true, msg: error.message };
-  }
-};
-const child = await refusal({ task: CHILD, dryRun: true });
-check(
-  'report refuses a child task before writing a reporter record',
-  child.threw && /needs a root task/.test(child.msg) && !store.participantOf(store.readTask(HOME, CHILD), 'reporter'),
-  child.msg,
-);
-{
-  const harness = 'cursor';
-  const refused = await refusal({ task: TASK, harness, dryRun: true });
-  check(
-    `report refuses ${harness} with the install-root project-layer reason`,
-    refused.threw && /ADR-024/.test(refused.msg) && /project layer/.test(refused.msg),
-    refused.msg,
-  );
-}
-for (const [opts, reason] of [
-  [{ harness: 'opencode' }, /not declared/],
-  [{ model: 'opencode-go/minimax-m3' }, /Multiple harnesses/],
-  [{ harness: 'claude', model: 'opencode-go/minimax-m3' }, /not rated/],
-]) {
-  const refused = await refusal({ task: TASK, ...opts });
-  check(
-    `report rejects ${JSON.stringify(opts)} without fallback`,
-    refused.threw && reason.test(refused.msg),
-    refused.msg,
-  );
-}
-const codexPlan = await planReport(host, { task: TASK, harness: 'codex', dryRun: true });
-check(
-  'Codex reporter uses a read-only private home without an install-root project write',
-  codexPlan.launch.cwd === realpathSync(ROOT) &&
-    codexPlan.launch.files.length === 0 &&
-    codexPlan.launch.settings.sandbox === 'read-only' &&
-    codexPlan.launch.trustProject === false &&
-    codexPlan.launch.codexHome,
-);
-check(
-  'Codex reporter omits bus send from its MCP inventory',
-  codexPlan.launch.mcpConfig.mcpServers.promptobus.disabled_tools.includes('promptobus_send'),
-);
-check(
-  'Codex reporter prompt permits read-only journal reads and prohibits builds and writes',
-  /File writes, builds and tests are forbidden/.test(codexPlan.prompt) &&
-    /Read journal files with read-only shell commands/.test(codexPlan.prompt),
-);
-const planned = await planReport(host, { task: TASK, harness: 'claude', dryRun: true });
-const splitRuntimeHost = Object.create(host);
-splitRuntimeHost.guardArgv = (args) => ['/installed/layout-entry.mjs', 'bus', ...args];
-const splitRuntimePlan = await planReport(splitRuntimeHost, { task: TASK, harness: 'claude', dryRun: true });
-check(
-  'reporter owned hooks use busArgv when the project guard has a distinct installed entry',
-  ['SessionStart', 'Stop'].every(
-    (event) =>
-      splitRuntimePlan.launch.settings.hooks[event][0].hooks[0].command.includes(`"${host.busArgv([])[0]}"`) &&
-      !splitRuntimePlan.launch.settings.hooks[event][0].hooks[0].command.includes('/installed/layout-entry.mjs'),
-  ),
-  JSON.stringify(splitRuntimePlan.launch.settings.hooks),
-);
-check(
-  'reporter prompt says the bus lets it write nobody',
-  planned.prompt.includes('## Whom you may write\n\n- nobody: the bus refuses every send from your address'),
-  planned.prompt,
-);
-let unratedReport = null;
-const unratedReportSaid = await capture(async () => {
-  unratedReport = await planReport(host, {
-    task: TASK,
-    harness: 'claude',
-    dryRun: true,
-    strategy: 'balanced',
-    model: 'claude-next-9',
-  });
+test('report requires an active root and a compatible declared driver', async () => {
+  await assert.rejects(planReport(host, { task: CHILD }), /needs a root task/);
+  assert.ok(!store.participantOf(store.readTask(HOME, CHILD), 'reporter'));
+  for (const [opts, reason] of [
+    [{ harness: 'cursor' }, /ADR-024.*project layer|project layer.*ADR-024/],
+    [{ harness: 'opencode' }, /not declared/],
+    [{ model: 'opencode-go/minimax-m3' }, /not rated for any eligible reporter harness/],
+    [{ harness: 'claude', model: 'opencode-go/minimax-m3' }, /not rated/],
+  ])
+    await assert.rejects(planReport(host, { task: TASK, ...opts }), reason, JSON.stringify(opts));
 });
-check(
-  'a routed reporter with an unrated --model lifts that id without a decision',
-  unratedReport?.model === 'claude-next-9' &&
-    !unratedReport?.decision &&
-    /no tuple of the merged catalog rates it/.test(unratedReportSaid),
-  unratedReportSaid,
-);
-check(
-  'reporter MCP entry carries the root task and reporter address',
-  planned.launch.mcpConfig.mcpServers.promptobus.env.PROMPTOBUS_TASK === TASK &&
-    planned.launch.mcpConfig.mcpServers.promptobus.env.PROMPTOBUS_ROLE === 'reporter',
-);
-check(
-  'reporter deny list is the reviewer list plus bus send',
-  JSON.stringify(REPORTER_DENY) === JSON.stringify([...REVIEWER_DENY, 'mcp__promptobus__promptobus_send']) &&
-    JSON.stringify(planned.launch.settings.permissions.deny) === JSON.stringify(REPORTER_DENY),
-  JSON.stringify(planned.launch.settings.permissions.deny),
-);
-check(
-  'reporter prompt carries the skill rules and names the two restricted MCP tools',
-  /never an accepted outcome/.test(planned.prompt) &&
-    /promptobus_digest/.test(planned.prompt) &&
-    /promptobus_status/.test(planned.prompt) &&
-    /promptobus_ask/.test(planned.prompt) &&
-    /Do not forward or filter worker status/.test(planned.prompt),
-);
-check(
-  'reporter prompt names a task by its number and its title',
-  planned.prompt.includes(
+
+test('the Codex reporter reads journals in a private home without project writes or bus send', async () => {
+  const { launch, prompt } = await planReport(host, { task: TASK, harness: 'codex' });
+  assert.equal(launch.cwd, realpathSync(ROOT));
+  assert.deepEqual(launch.files, []);
+  assert.equal(launch.settings.sandbox, 'read-only');
+  assert.equal(launch.trustProject, false);
+  assert.ok(launch.codexHome);
+  assert.ok(launch.mcpConfig.mcpServers.promptobus.disabled_tools.includes('promptobus_send'));
+  assert.match(prompt, /File writes, builds and tests are forbidden/);
+  assert.match(prompt, /Read journal files with read-only shell commands/);
+});
+
+test('Claude reporter hooks call the installed bus and its permissions deny every send', async () => {
+  const splitRuntimeHost = Object.create(host);
+  splitRuntimeHost.guardArgv = (args) => ['/installed/layout-entry.mjs', 'bus', ...args];
+  const splitRuntimePlan = await planReport(splitRuntimeHost, { task: TASK, harness: 'claude', dryRun: true });
+  for (const event of ['SessionStart', 'Stop']) {
+    const command = splitRuntimePlan.launch.settings.hooks[event][0].hooks[0].command;
+    assert.ok(command.includes('"' + host.busArgv([])[0] + '"'), event + ' ' + command);
+    assert.ok(!command.includes('/installed/layout-entry.mjs'), event + ' ' + command);
+  }
+  const { launch, prompt } = await planReport(host, { task: TASK, harness: 'claude' });
+  const runtime = launch.mcpConfig.mcpServers.promptobus.env;
+  assert.equal(runtime.PROMPTOBUS_TASK, TASK);
+  assert.equal(runtime.PROMPTOBUS_ROLE, 'reporter');
+  assert.deepEqual(REPORTER_DENY, [...REVIEWER_DENY, 'mcp__promptobus__promptobus_send']);
+  assert.deepEqual(launch.settings.permissions.deny, REPORTER_DENY);
+  for (const phrase of [
+    '## Whom you may write\n\n- nobody: the bus refuses every send from your address',
+    'never an accepted outcome',
+    'promptobus_digest',
+    'promptobus_status',
+    'promptobus_ask',
+    'Do not forward or filter worker status',
     'Name a task by its number and its title, never by the number alone: the title goes with the first mention in a message, in every heading and in every table row; later mentions in the same paragraph may use the number alone.',
-  ),
-  planned.prompt,
-);
-check(
-  'reporter prompt puts a plain description beside a participant address or a review code',
-  planned.prompt.includes(
     'A participant address and a review code never reach the person without a plain description of the work.',
-  ),
-  planned.prompt,
-);
-const dry = await capture(() => report(host, { task: TASK, harness: 'claude', dryRun: true }));
-check(
-  'report --dry-run prints the plan and writes neither record nor launch files',
-  /dry-run: nothing written to disk, reporter not started/.test(dry) &&
-    !store.participantOf(store.readTask(HOME, TASK), 'reporter') &&
-    !planned.launch.files.some((file) => existsSync(file.path)),
-  dry.slice(-400),
-);
-const cliDry = spawnSync(process.execPath, [BIN, 'report', '--task', TASK, '--harness', 'claude', '--dry-run'], {
-  cwd: ROOT,
-  env,
-  encoding: 'utf8',
+  ])
+    assert.ok(prompt.includes(phrase), phrase);
 });
-check(
-  'CLI report --dry-run dispatches without starting a reporter',
-  cliDry.status === 0 &&
-    /dry-run: nothing written to disk, reporter not started/.test(cliDry.stdout) &&
-    !store.participantOf(store.readTask(HOME, TASK), 'reporter'),
-  cliDry.stderr + cliDry.stdout.slice(-300),
-);
 
-const roles = [
-  ['orchestrator', 'owner-session'],
-  ['worker:one', 'worker-session'],
-  ['reviewer:one', 'reviewer-session'],
-  ['approver:one', 'approver-session'],
-  ['teamlead:one', 'teamlead-session'],
-];
-for (const [role, session] of roles.slice(1)) {
-  store.upsertParticipant(
-    HOME,
-    TASK,
-    store.participantRecord(role, {
+test('a routed reporter keeps an unrated explicit model without a routing decision', async () => {
+  let unratedReport = null;
+  const unratedReportSaid = await capture(async () => {
+    unratedReport = await planReport(host, {
+      task: TASK,
       harness: 'claude',
-      mode: 'managed',
-      name: role,
-      sessionRef: session,
-      sessionId: session,
-    }),
-  );
-}
-store.upsertParticipant(
-  HOME,
-  TASK,
-  store.participantRecord('reporter', {
-    harness: 'claude',
-    mode: 'managed',
-    name: 'Reporter: one root task',
-    sessionRef: 'reporter-session',
-    sessionId: 'reporter-session',
-    started: new Date().toISOString(),
-  }),
-);
-const reporter = store.participantOf(store.readTask(HOME, TASK), 'reporter');
-check(
-  'reporter turn has no bus-answer debt',
-  answerOwedSince(HOME, TASK, 'reporter', reporter) === null &&
-    guardVerdict(HOME, TASK, 'reporter', 'reporter-session') === null,
-);
-store.upsertParticipant(HOME, TASK, {
-  ...reporter,
-  metadata: { ...reporter.metadata, pending: true },
-});
-const duplicate = await refusal({
-  task: TASK,
-  dryRun: true,
-  sessions: {
-    reporter: { state: 'alive', busy: false, stall: null, id: 'reporter-session' },
-  },
-});
-check(
-  'report refuses a second live reporter during a pending lift',
-  duplicate.threw && /already alive/.test(duplicate.msg),
-  duplicate.msg,
-);
-store.upsertParticipant(HOME, TASK, reporter);
-const shown = await capture(() => status(host, { task: TASK, sessions: null }));
-check(
-  'status prints reporter under the root task',
-  shown.indexOf(TASK) < shown.indexOf('reporter ·') && shown.includes('reporter ·'),
-  shown.slice(0, 600),
-);
-
-function call(role, session, tool, args = {}, task = TASK) {
-  const requestId = 1;
-  const run = spawnSync(process.execPath, [BIN, 'mcp'], {
-    cwd: ROOT,
-    env: {
-      ...env,
-      PROMPTOBUS_ROLE: role,
-      PROMPTOBUS_TASK: task,
-      CLAUDE_CODE_SESSION_ID: session,
-    },
-    input:
-      JSON.stringify({ jsonrpc: '2.0', id: requestId, method: 'tools/call', params: { name: tool, arguments: args } }) +
-      '\n' +
-      JSON.stringify({ jsonrpc: '2.0', id: requestId + 1, method: 'ping' }) +
-      '\n',
-    encoding: 'utf8',
-    timeout: 10_000,
+      dryRun: true,
+      strategy: 'balanced',
+      model: 'claude-next-9',
+    });
   });
-  const messages = (run.stdout ?? '')
-    .trim()
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => JSON.parse(line));
-  const responses = messages.filter(
-    (message) =>
-      message?.jsonrpc === '2.0' &&
-      message.id === requestId &&
-      (Object.hasOwn(message, 'result') || Object.hasOwn(message, 'error')),
-  );
-  const reply = responses.length === 1 ? responses[0] : null;
-  return {
-    ok: run.status === 0 && run.signal === null && !run.error && responses.length === 1,
-    exit: run.status,
-    signal: run.signal,
-    spawnError: run.error ? { code: run.error.code ?? null, message: run.error.message } : null,
-    stdout: run.stdout,
-    stderr: run.stderr,
-    requestId,
-    messages,
-    reply,
-    error: reply?.result?.isError === true,
-    text: reply?.result?.content?.[0]?.text ?? '',
-  };
-}
+  assert.equal(unratedReport.model, 'claude-next-9');
+  assert.ok(!unratedReport.decision);
+  assert.match(unratedReportSaid, /no tuple of the merged catalog rates it/);
+});
 
-for (const [role, session] of roles) {
-  for (const tool of ['promptobus_digest', 'promptobus_status', 'promptobus_ask']) {
-    const denied = call(role, session, tool, tool === 'promptobus_ask' ? { body: 'borrowed?' } : {});
-    check(
-      `${tool} refuses ${role} before reading or writing as user`,
-      denied.ok && denied.error && /reporter only/.test(denied.text),
-      JSON.stringify(denied),
+test('report API and CLI dry runs print the plan without writing a record or launch files', async () => {
+  const planned = await planReport(host, { task: TASK, harness: 'claude', dryRun: true });
+  const dry = await capture(() => report(host, { task: TASK, harness: 'claude', dryRun: true }));
+  const summary = /dry-run: nothing written to disk, reporter not started/;
+  assert.match(dry, summary);
+  assert.ok(!store.participantOf(store.readTask(HOME, TASK), 'reporter'));
+  for (const file of planned.launch.files) assert.ok(!existsSync(file.path), file.path);
+  const cliDry = spawnSync(process.execPath, [BIN, 'report', '--task', TASK, '--harness', 'claude', '--dry-run'], {
+    cwd: ROOT,
+    env,
+    encoding: 'utf8',
+  });
+  assert.equal(cliDry.status, 0, cliDry.stderr);
+  assert.match(cliDry.stdout, summary);
+  assert.ok(!store.participantOf(store.readTask(HOME, TASK), 'reporter'));
+});
+
+describe('reporter on the root bus', () => {
+  const roles = [
+    ['orchestrator', 'owner-session'],
+    ['worker:one', 'worker-session'],
+    ['reviewer:one', 'reviewer-session'],
+    ['approver:one', 'approver-session'],
+    ['teamlead:one', 'teamlead-session'],
+  ];
+  before(() => {
+    for (const [role, session] of roles.slice(1)) {
+      store.upsertParticipant(
+        HOME,
+        TASK,
+        store.participantRecord(role, {
+          harness: 'claude',
+          mode: 'managed',
+          name: role,
+          sessionRef: session,
+          sessionId: session,
+        }),
+      );
+    }
+    store.upsertParticipant(
+      HOME,
+      TASK,
+      store.participantRecord('reporter', {
+        harness: 'claude',
+        mode: 'managed',
+        name: 'Reporter: one root task',
+        sessionRef: 'reporter-session',
+        sessionId: 'reporter-session',
+        started: new Date().toISOString(),
+      }),
     );
-  }
-}
-const unbound = call('reporter', 'stranger-session', 'promptobus_ask', { body: 'borrowed?' });
-check(
-  'reporter role hint without a bound session cannot ask as user',
-  unbound.ok && unbound.error && /session|binding|holds|reporter/.test(unbound.text),
-  JSON.stringify(unbound),
-);
-const page = call('reporter', 'reporter-session', 'promptobus_digest');
-let digest = null;
-try {
-  digest = JSON.parse(page.text);
-} catch {}
-check(
-  'proven reporter reads the root and child digest JSON',
-  page.ok && !page.error && digest?.tasks?.map((task) => task.id).join(',') === [TASK, CHILD].join(','),
-  JSON.stringify(page),
-);
-const liveStatus = call('reporter', 'reporter-session', 'promptobus_status');
-check(
-  'proven reporter reads status of the root tree',
-  liveStatus.ok && !liveStatus.error && liveStatus.text.includes(TASK) && liveStatus.text.includes('reporter'),
-  JSON.stringify(liveStatus),
-);
-const sent = call('reporter', 'reporter-session', 'promptobus_ask', { body: 'Which decision is open?' });
-const id = sent.text.match(/id ([^\s]+)/)?.[1];
-const question = store.glanceInbox(HOME, TASK, 'orchestrator').find((message) => message.id === id);
-check(
-  'proven reporter asks the root orchestrator with sender user',
-  sent.ok && !sent.error && question?.sender === store.addrDir('user') && question?.body === 'Which decision is open?',
-  JSON.stringify(sent),
-);
-const direct = call('reporter', 'reporter-session', 'promptobus_send', {
-  to: 'orchestrator',
-  type: 'status',
-  body: 'forbidden',
-});
-check(
-  'routing refuses reporter send even when the MCP tool is reached',
-  direct.ok && direct.error && /reporter reads and sends nothing/.test(direct.text),
-  JSON.stringify(direct),
-);
-const pending = call('reporter', 'reporter-session', 'promptobus_ask', { answers: true, after: id });
-check(
-  'reporter answer read says pending before the orchestrator answers',
-  pending.ok && !pending.error && pending.text.includes(`no answer after ${id} yet`),
-  JSON.stringify(pending),
-);
-store.sendMessage(HOME, TASK, {
-  from: 'orchestrator',
-  to: 'user',
-  type: 'answer',
-  body: 'The release gate is open.',
-  session: 'owner-session',
-});
-const answered = call('reporter', 'reporter-session', 'promptobus_ask', { answers: true, after: id });
-check(
-  'reporter reads the answer without consuming the user mailbox',
-  answered.ok &&
-    !answered.error &&
-    /The release gate is open/.test(answered.text) &&
-    /message [^\s]+/.test(answered.text) &&
-    store.countInbox(HOME, TASK, 'user') === 1,
-  JSON.stringify(answered),
-);
-const cliAsk = spawnSync(process.execPath, [BIN, 'ask', 'borrowed?', '--task', TASK], {
-  cwd: ROOT,
-  env: { ...env, PROMPTOBUS_ROLE: 'reporter', PROMPTOBUS_TASK: TASK, CLAUDE_CODE_SESSION_ID: 'reporter-session' },
-  encoding: 'utf8',
-});
-check(
-  'PB-279 terminal ask still refuses the reporter participant identity',
-  cliAsk.status !== 0 && /ask is for the person at a terminal/.test(cliAsk.stderr + cliAsk.stdout),
-  cliAsk.stderr + cliAsk.stdout,
-);
+  });
 
-const stopped = [];
-const fake = {
-  id: 'claude',
-  capabilities: { spawn: true, attach: false, activation: 'push', inspect: true, stop: true },
-  phrases: { sessions: 'stand registry', unreadable: 'unreadable', stop: () => 'stop' },
-  inspect: (ref) => ({ state: 'alive', busy: false, stall: null, id: ref }),
-  stop: (ref) => {
-    stopped.push(ref);
-    return { ok: true, stopped: true, note: 'closed' };
-  },
-};
-await capture(() =>
-  stopManaged(HOME, TASK, {
-    registry: createRegistry({ drivers: { claude: fake }, fallback: 'claude' }),
-  }),
-);
-check('done managed-session walk includes the reporter', stopped.includes('reporter-session'), stopped.join(', '));
+  test('the reporter has no answer debt and appears under the root in status', async () => {
+    const reporter = store.participantOf(store.readTask(HOME, TASK), 'reporter');
+    assert.equal(answerOwedSince(HOME, TASK, 'reporter', reporter), null);
+    assert.equal(guardVerdict(HOME, TASK, 'reporter', 'reporter-session'), null);
+    const shown = await capture(() => status(host, { task: TASK, sessions: null }));
+    assert.ok(shown.includes(TASK), shown);
+    assert.ok(shown.indexOf(TASK) < shown.indexOf('reporter ·'), shown);
+  });
+
+  test('a pending lift with a live reporter refuses a second launch', async (t) => {
+    const reporter = store.participantOf(store.readTask(HOME, TASK), 'reporter');
+    t.after(() => store.upsertParticipant(HOME, TASK, reporter));
+    store.upsertParticipant(HOME, TASK, {
+      ...reporter,
+      metadata: { ...reporter.metadata, pending: true },
+    });
+    await assert.rejects(
+      planReport(host, {
+        task: TASK,
+        dryRun: true,
+        sessions: {
+          reporter: { state: 'alive', busy: false, stall: null, id: 'reporter-session' },
+        },
+      }),
+      /already alive/,
+    );
+  });
+
+  function call(role, session, tool, args = {}, denial) {
+    const requestId = 1;
+    const run = spawnSync(process.execPath, [BIN, 'mcp'], {
+      cwd: ROOT,
+      env: {
+        ...env,
+        PROMPTOBUS_ROLE: role,
+        PROMPTOBUS_TASK: TASK,
+        CLAUDE_CODE_SESSION_ID: session,
+      },
+      input:
+        JSON.stringify({
+          jsonrpc: '2.0',
+          id: requestId,
+          method: 'tools/call',
+          params: { name: tool, arguments: args },
+        }) +
+        '\n' +
+        JSON.stringify({ jsonrpc: '2.0', id: requestId + 1, method: 'ping' }) +
+        '\n',
+      encoding: 'utf8',
+      timeout: 10_000,
+    });
+    const messages = (run.stdout ?? '')
+      .trim()
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+    const responses = messages.filter(
+      (message) =>
+        message?.jsonrpc === '2.0' &&
+        message.id === requestId &&
+        (Object.hasOwn(message, 'result') || Object.hasOwn(message, 'error')),
+    );
+    const context = role + ' ' + tool + ' ' + run.stderr;
+    assert.ifError(run.error);
+    assert.equal(run.signal, null, context);
+    assert.equal(run.status, 0, context);
+    assert.equal(responses.length, 1, context + ' ' + run.stdout);
+    const [reply] = responses;
+    assert.equal(reply.error, undefined, context);
+    const text = reply.result.content[0].text;
+    assert.equal(reply.result.isError === true, Boolean(denial), context + ' ' + text);
+    if (denial) assert.match(text, denial, context + ' ' + text);
+    return text;
+  }
+
+  for (const [role, session] of roles) {
+    test(role + ' cannot read or ask on behalf of the user', () => {
+      for (const tool of ['promptobus_digest', 'promptobus_status', 'promptobus_ask'])
+        call(role, session, tool, tool === 'promptobus_ask' ? { body: 'borrowed?' } : {}, /reporter only/);
+    });
+  }
+
+  test('neither a borrowed reporter identity nor a participant at the terminal can ask as the user', () => {
+    call('reporter', 'stranger-session', 'promptobus_ask', { body: 'borrowed?' }, /session|binding|holds|reporter/);
+    const cliAsk = spawnSync(process.execPath, [BIN, 'ask', 'borrowed?', '--task', TASK], {
+      cwd: ROOT,
+      env: { ...env, PROMPTOBUS_ROLE: 'reporter', PROMPTOBUS_TASK: TASK, CLAUDE_CODE_SESSION_ID: 'reporter-session' },
+      encoding: 'utf8',
+    });
+    assert.notEqual(cliAsk.status, 0);
+    assert.match(cliAsk.stderr + cliAsk.stdout, /ask is for the person at a terminal/);
+  });
+
+  const asReporter = (tool, args, denial) => call('reporter', 'reporter-session', tool, args, denial);
+  test('the bound reporter reads the root and child tasks but cannot send directly', () => {
+    const digest = JSON.parse(asReporter('promptobus_digest'));
+    assert.deepEqual(
+      digest.tasks.map((task) => task.id),
+      [TASK, CHILD],
+    );
+    const shown = asReporter('promptobus_status');
+    assert.ok(shown.includes(TASK), shown);
+    assert.match(shown, /reporter/);
+    asReporter(
+      'promptobus_send',
+      { to: 'orchestrator', type: 'status', body: 'forbidden' },
+      /reporter reads and sends nothing/,
+    );
+  });
+
+  test('a reporter asks as user and reads the answer without consuming it', () => {
+    const body = 'Which decision is open?';
+    const sent = asReporter('promptobus_ask', { body });
+    const id = sent.match(/id ([^\s]+)/)?.[1];
+    assert.ok(id, sent);
+    const question = store.glanceInbox(HOME, TASK, 'orchestrator').find((message) => message.id === id);
+    assert.equal(question.sender, store.addrDir('user'));
+    assert.equal(question.body, body);
+    const read = () => asReporter('promptobus_ask', { answers: true, after: id });
+    assert.ok(read().includes('no answer after ' + id + ' yet'));
+    store.sendMessage(HOME, TASK, {
+      from: 'orchestrator',
+      to: 'user',
+      type: 'answer',
+      body: 'The release gate is open.',
+      session: 'owner-session',
+    });
+    const answer = read();
+    assert.match(answer, /The release gate is open/);
+    assert.match(answer, /message [^\s]+/);
+    assert.equal(store.countInbox(HOME, TASK, 'user'), 1);
+  });
+
+  test('done includes the reporter in the managed session walk', async () => {
+    const stopped = [];
+    const fake = {
+      id: 'claude',
+      capabilities: { spawn: true, attach: false, activation: 'push', inspect: true, stop: true },
+      phrases: { sessions: 'stand registry', unreadable: 'unreadable', stop: () => 'stop' },
+      inspect: (ref) => ({ state: 'alive', busy: false, stall: null, id: ref }),
+      stop: (ref) => {
+        stopped.push(ref);
+        return { ok: true, stopped: true, note: 'closed' };
+      },
+    };
+    await capture(() =>
+      stopManaged(HOME, TASK, {
+        registry: createRegistry({ drivers: { claude: fake }, fallback: 'claude' }),
+      }),
+    );
+    assert.ok(stopped.includes('reporter-session'), stopped.join(', '));
+  });
+});
 
 const LIFT_ROOT = makeSandbox('promptobus-report-live-');
 const LIFT_HOME = path.join(LIFT_ROOT, '.promptobus');
@@ -469,57 +395,46 @@ async function withStub(work) {
     else process.env.PROMPTOBUS_WARDEN = warden;
   }
 }
-async function launchError(task, options) {
-  try {
-    await withStub(() => launch(task, options));
-    return '';
-  } catch (error) {
-    return error.stack ?? error.message;
-  }
-}
-const liftError = await launchError(LIFT_TASK);
-const lifted = recorded(LIFT_TASK);
-check(
-  'real report path records the reporter before launching its managed session',
-  !liftError &&
-    existsSync(stubState) &&
-    lifted?.metadata?.session === 'deadbeef' &&
-    lifted?.metadata?.sessionId === JSON.parse(readFileSync(stubState, 'utf8')).sessionId,
-  liftError || JSON.stringify(lifted?.metadata),
-);
 
-const RACE_TASK = 'report-race-t20260927-000000';
-store.createTask(LIFT_HOME, { id: RACE_TASK, title: 'report race', owner: 'owner-session' });
-let raceResults;
-await withStub(async () => {
-  raceResults = await Promise.allSettled(
-    ['bypassPermissions', 'manual'].map((permissionMode) => launch(RACE_TASK, { permissionMode })),
-  );
+test('report records the session returned by the managed launcher', async () => {
+  await withStub(() => launch(LIFT_TASK));
+  const { metadata } = recorded(LIFT_TASK);
+  assert.ok(existsSync(stubState));
+  assert.equal(metadata.session, 'deadbeef');
+  assert.equal(metadata.sessionId, JSON.parse(readFileSync(stubState, 'utf8')).sessionId);
 });
-const raceRecord = recorded(RACE_TASK);
-const raceSettings = JSON.parse(readFileSync(store.participantSettingsPath(LIFT_HOME, RACE_TASK, 'reporter'), 'utf8'));
-const raceWinner = raceResults.findIndex((result) => result.status === 'fulfilled');
-const raceLaunches = readFileSync(stubLaunches, 'utf8')
-  .trim()
-  .split('\n')
-  .filter((name) => name.includes(RACE_TASK));
-check(
-  'two reports planned before launch reserve one reporter and refuse the stale plan',
-  raceResults.filter((result) => result.status === 'fulfilled').length === 1 &&
-    raceResults.filter((result) => result.status === 'rejected').length === 1 &&
-    /changed while planning|already in progress/.test(
-      raceResults.find((result) => result.status === 'rejected')?.reason?.message,
-    ) &&
-    raceLaunches.length === 1 &&
-    raceRecord?.metadata?.pending !== true &&
-    raceRecord?.metadata?.sessionId === JSON.parse(readFileSync(stubState, 'utf8')).sessionId &&
-    raceSettings.crossSessionInbound === (raceWinner === 0 ? 'accept' : undefined),
-  JSON.stringify({
-    raceResults: raceResults.map((result) => (result.status === 'rejected' ? result.reason?.message : result.status)),
-    raceLaunches,
-    record: raceRecord?.metadata,
-  }),
-);
+
+test('two reports planned before launch reserve one reporter and refuse the stale plan', async () => {
+  const RACE_TASK = 'report-race-t20260927-000000';
+  store.createTask(LIFT_HOME, { id: RACE_TASK, title: 'report race', owner: 'owner-session' });
+  let raceResults;
+  await withStub(async () => {
+    raceResults = await Promise.allSettled(
+      ['bypassPermissions', 'manual'].map((permissionMode) => launch(RACE_TASK, { permissionMode })),
+    );
+  });
+  const raceRecord = recorded(RACE_TASK);
+  const raceSettings = JSON.parse(
+    readFileSync(store.participantSettingsPath(LIFT_HOME, RACE_TASK, 'reporter'), 'utf8'),
+  );
+  const raceWinner = raceResults.findIndex((result) => result.status === 'fulfilled');
+  const raceRefusal = raceResults.find((result) => result.status === 'rejected')?.reason?.message;
+  const raceLaunches = readFileSync(stubLaunches, 'utf8')
+    .trim()
+    .split('\n')
+    .filter((name) => name.includes(RACE_TASK));
+  assert.equal(raceResults.filter((result) => result.status === 'fulfilled').length, 1);
+  assert.equal(raceResults.filter((result) => result.status === 'rejected').length, 1);
+  assert.ok(
+    raceRefusal === `reporter in task ${RACE_TASK} changed during launch planning; retry with the current journal` ||
+      /changed while planning|already in progress/.test(raceRefusal),
+    raceRefusal,
+  );
+  assert.equal(raceLaunches.length, 1);
+  assert.notEqual(raceRecord.metadata.pending, true);
+  assert.equal(raceRecord.metadata.sessionId, JSON.parse(readFileSync(stubState, 'utf8')).sessionId);
+  assert.equal(raceSettings.crossSessionInbound, raceWinner === 0 ? 'accept' : undefined);
+});
 
 function pendingTask(name, launchPid) {
   const task = `report-${name}-t20260927-000000`;
@@ -539,102 +454,107 @@ function pendingTask(name, launchPid) {
   );
   return task;
 }
-const pendingRefusal = await refusal({ task: pendingTask('pending', process.pid) }, hostOf(LIFT_ROOT));
-check(
-  'a pending reporter with a live launcher refuses a second launch',
-  pendingRefusal.threw && /already in progress/.test(pendingRefusal.msg),
-  pendingRefusal.msg,
-);
-const ABANDON_TASK = pendingTask('abandoned', Number.MAX_SAFE_INTEGER);
-const abandonError = await launchError(ABANDON_TASK);
-const repaired = recorded(ABANDON_TASK);
-check(
-  'an abandoned pending reporter with a dead launcher can be relifted',
-  !abandonError &&
-    repaired?.metadata?.session === 'deadbeef' &&
-    repaired?.metadata?.pending !== true &&
-    repaired?.metadata?.launchPid === undefined,
-  abandonError || JSON.stringify(repaired?.metadata),
-);
 
-const LOST_TASK = 'report-lost-t20260927-000000';
-const OTHER_SESSION = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-store.createTask(LIFT_HOME, { id: LOST_TASK, title: 'report lost', owner: 'owner-session' });
-const stopsBeforeLost = stoppedIdsForLaunch().length;
-const lostError = await launchError(LOST_TASK, {
-  awaitOptions: {
-    sessions: () => {
-      const current = recorded(LOST_TASK);
-      store.upsertParticipant(LIFT_HOME, LOST_TASK, {
-        ...current,
-        metadata: {
-          ...current.metadata,
-          launchToken: 'other-launch',
-          session: 'beefcafe',
-          sessionId: OTHER_SESSION,
-          pending: false,
+test('a pending reporter stays reserved only while its launcher is alive', async () => {
+  await assert.rejects(
+    planReport(hostOf(LIFT_ROOT), { task: pendingTask('pending', process.pid) }),
+    /already in progress/,
+  );
+  const task = pendingTask('abandoned', Number.MAX_SAFE_INTEGER);
+  await withStub(() => launch(task));
+  const { metadata } = recorded(task);
+  assert.equal(metadata.session, 'deadbeef');
+  assert.notEqual(metadata.pending, true);
+  assert.equal(metadata.launchPid, undefined);
+});
+
+test('a lost reservation stops only the launch id when another live reporter is listed first', async () => {
+  const LOST_TASK = 'report-lost-t20260927-000000';
+  const OTHER_SESSION = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  store.createTask(LIFT_HOME, { id: LOST_TASK, title: 'report lost', owner: 'owner-session' });
+  const stopsBeforeLost = stoppedIdsForLaunch().length;
+  await assert.rejects(
+    withStub(() =>
+      launch(LOST_TASK, {
+        awaitOptions: {
+          sessions: () => {
+            const current = recorded(LOST_TASK);
+            store.upsertParticipant(LIFT_HOME, LOST_TASK, {
+              ...current,
+              metadata: {
+                ...current.metadata,
+                launchToken: 'other-launch',
+                session: 'beefcafe',
+                sessionId: OTHER_SESSION,
+                pending: false,
+              },
+            });
+            const state = JSON.parse(readFileSync(stubState, 'utf8'));
+            return [
+              { id: 'beefcafe', sessionId: OTHER_SESSION, name: state.name, pid: 4243 },
+              { id: 'deadbeef', sessionId: state.sessionId, name: state.name, pid: 4242 },
+            ];
+          },
         },
-      });
-      const state = JSON.parse(readFileSync(stubState, 'utf8'));
-      return [
-        { id: 'beefcafe', sessionId: OTHER_SESSION, name: state.name, pid: 4243 },
-        { id: 'deadbeef', sessionId: state.sessionId, name: state.name, pid: 4242 },
-      ];
+      }),
+    ),
+    /reservation.*changed/,
+  );
+  const { metadata } = recorded(LOST_TASK);
+  assert.equal(metadata.launchToken, 'other-launch');
+  assert.equal(metadata.sessionId, OTHER_SESSION);
+  assert.deepEqual(stoppedIdsForLaunch().slice(stopsBeforeLost), ['deadbeef']);
+});
+
+test('a launch without a reported id stops nothing and reports the orphan', () => {
+  const stopped = stoppedIdsForLaunch();
+  store.createTask(LIFT_HOME, { id: UNKNOWN_ID_TASK, title: 'report unknown id', owner: 'owner-session' });
+  const unknownRun = spawnSync(process.execPath, [BIN, 'report', '--task', UNKNOWN_ID_TASK], {
+    cwd: LIFT_ROOT,
+    env: {
+      ...env,
+      PROMPTOBUS_HOME: LIFT_HOME,
+      PROMPTOBUS_WARDEN: 'off',
+      PATH: `${stubBin}${path.delimiter}${oldPath}`,
     },
-  },
-});
-const lostRecord = recorded(LOST_TASK);
-const stoppedIds = stoppedIdsForLaunch();
-check(
-  'a lost reservation stops only the launch id when another live reporter is listed first',
-  /reservation.*changed/.test(lostError) &&
-    lostRecord?.metadata?.launchToken === 'other-launch' &&
-    lostRecord?.metadata?.sessionId === OTHER_SESSION &&
-    stoppedIds.slice(stopsBeforeLost).join(',') === 'deadbeef',
-  `${lostError}\n${JSON.stringify({ record: lostRecord?.metadata, stopped: stoppedIds.slice(stopsBeforeLost) })}`,
-);
-
-store.createTask(LIFT_HOME, { id: UNKNOWN_ID_TASK, title: 'report unknown id', owner: 'owner-session' });
-const unknownRun = spawnSync(process.execPath, [BIN, 'report', '--task', UNKNOWN_ID_TASK], {
-  cwd: LIFT_ROOT,
-  env: { ...env, PROMPTOBUS_HOME: LIFT_HOME, PROMPTOBUS_WARDEN: 'off', PATH: `${stubBin}${path.delimiter}${oldPath}` },
-  encoding: 'utf8',
-});
-const unknownIdError = unknownRun.stderr + unknownRun.stdout;
-const stopsAfterUnknown = stoppedIdsForLaunch();
-check(
-  'a launch without a reported id stops nothing and reports the orphan',
-  unknownRun.status !== 0 &&
-    /did not name its id/.test(unknownIdError) &&
-    /orphaned/.test(unknownIdError) &&
-    stopsAfterUnknown.length === stoppedIds.length,
-  `${unknownIdError}\n${JSON.stringify(stopsAfterUnknown.slice(stoppedIds.length))}`,
-);
-
-store.createTask(LIFT_HOME, { id: PAUSE_TASK, title: 'report paused', owner: 'owner-session' });
-const paused = spawn(process.execPath, [BIN, 'report', '--task', PAUSE_TASK], {
-  cwd: LIFT_ROOT,
-  env: { ...env, PROMPTOBUS_HOME: LIFT_HOME, PROMPTOBUS_WARDEN: 'off', PATH: `${stubBin}${path.delimiter}${oldPath}` },
-});
-let pausedOutput = '';
-paused.stdout.on('data', (chunk) => {
-  pausedOutput += chunk;
-});
-paused.stderr.on('data', (chunk) => {
-  pausedOutput += chunk;
-});
-const pausedExit = new Promise((resolve) => {
-  paused.on('exit', resolve);
-});
-for (let i = 0; i < 500 && !existsSync(pauseStarted); i += 1) {
-  await new Promise((resolve) => {
-    setTimeout(resolve, 20);
+    encoding: 'utf8',
   });
-}
-let sentDuringLaunch = false;
-let sendError = '';
-try {
-  if (existsSync(pauseStarted)) {
+  const unknownIdError = unknownRun.stderr + unknownRun.stdout;
+  assert.notEqual(unknownRun.status, 0);
+  assert.match(unknownIdError, /did not name its id/);
+  assert.match(unknownIdError, /orphaned/);
+  assert.deepEqual(stoppedIdsForLaunch(), stopped);
+});
+
+test('a message send completes while a reporter harness launch is paused', async () => {
+  store.createTask(LIFT_HOME, { id: PAUSE_TASK, title: 'report paused', owner: 'owner-session' });
+  const paused = spawn(process.execPath, [BIN, 'report', '--task', PAUSE_TASK], {
+    cwd: LIFT_ROOT,
+    env: {
+      ...env,
+      PROMPTOBUS_HOME: LIFT_HOME,
+      PROMPTOBUS_WARDEN: 'off',
+      PATH: `${stubBin}${path.delimiter}${oldPath}`,
+    },
+  });
+  let pausedOutput = '';
+  paused.stdout.on('data', (chunk) => {
+    pausedOutput += chunk;
+  });
+  paused.stderr.on('data', (chunk) => {
+    pausedOutput += chunk;
+  });
+  const pausedExit = new Promise((resolve) => {
+    paused.on('exit', resolve);
+  });
+  for (let i = 0; i < 500 && !existsSync(pauseStarted); i += 1) {
+    await new Promise((resolve) => {
+      setTimeout(resolve, 20);
+    });
+  }
+  let code;
+  try {
+    assert.ok(existsSync(pauseStarted), pausedOutput);
     store.sendMessage(LIFT_HOME, PAUSE_TASK, {
       from: 'orchestrator',
       to: 'reporter',
@@ -642,118 +562,114 @@ try {
       body: 'work continues',
       session: 'owner-session',
     });
-    sentDuringLaunch = !existsSync(pauseRelease);
+    assert.ok(!existsSync(pauseRelease));
+  } finally {
+    writeFileSync(pauseRelease, 'continue');
+    code = await pausedExit;
   }
-} catch (error) {
-  sendError = error.message;
-} finally {
-  writeFileSync(pauseRelease, 'continue');
-}
-const pauseCode = await pausedExit;
-check(
-  'a message send completes while a reporter harness launch is paused',
-  existsSync(pauseStarted) && sentDuringLaunch && pauseCode === 0 && !sendError,
-  `${sendError}\n${pausedOutput.slice(-500)}`,
-);
+  assert.equal(code, 0, pausedOutput);
+});
 
-const STATUS_ROOT = makeSandbox('promptobus-report-status-');
-const STATUS_HOME = path.join(STATUS_ROOT, '.promptobus');
-const STATUS_TASK = 'report-status-t20260927-000000';
-const statusBin = path.join(STATUS_ROOT, 'stub-bin');
-const statusState = path.join(STATUS_ROOT, 'agents.json');
-writeHostConfig(STATUS_ROOT, { tools: ['claude'] });
-store.createTask(STATUS_HOME, { id: STATUS_TASK, title: 'report status', owner: 'owner-session' });
-store.upsertParticipant(
-  STATUS_HOME,
-  STATUS_TASK,
-  store.participantRecord('reporter', {
-    harness: 'claude',
-    mode: 'managed',
-    name: 'Reporter: report status',
-    sessionRef: 'Reporter: report status',
-    session: 'reporter-session',
-    sessionId: 'reporter-session',
-  }),
-);
-writeFileSync(
-  statusState,
-  JSON.stringify([
-    {
-      id: 'reporter-session',
-      sessionId: 'reporter-session',
+test('two reporter status calls in one MCP process refresh the harness session list', async () => {
+  const STATUS_ROOT = makeSandbox('promptobus-report-status-');
+  const STATUS_HOME = path.join(STATUS_ROOT, '.promptobus');
+  const STATUS_TASK = 'report-status-t20260927-000000';
+  const statusBin = path.join(STATUS_ROOT, 'stub-bin');
+  const statusState = path.join(STATUS_ROOT, 'agents.json');
+  writeHostConfig(STATUS_ROOT, { tools: ['claude'] });
+  store.createTask(STATUS_HOME, { id: STATUS_TASK, title: 'report status', owner: 'owner-session' });
+  store.upsertParticipant(
+    STATUS_HOME,
+    STATUS_TASK,
+    store.participantRecord('reporter', {
+      harness: 'claude',
+      mode: 'managed',
       name: 'Reporter: report status',
-      status: 'idle',
-      pid: 4242,
-    },
-  ]),
-);
-stubCommand(
-  statusBin,
-  'claude',
-  `
+      sessionRef: 'Reporter: report status',
+      session: 'reporter-session',
+      sessionId: 'reporter-session',
+    }),
+  );
+  writeFileSync(
+    statusState,
+    JSON.stringify([
+      {
+        id: 'reporter-session',
+        sessionId: 'reporter-session',
+        name: 'Reporter: report status',
+        status: 'idle',
+        pid: 4242,
+      },
+    ]),
+  );
+  stubCommand(
+    statusBin,
+    'claude',
+    `
 import { readFileSync } from 'node:fs';
 if (process.argv[2] === 'agents') console.log(readFileSync(${JSON.stringify(statusState)}, 'utf8'));
 else if (process.argv[2] === '--version') console.log('2.1.295');
 else process.exit(2);
 `,
-);
-const mcp = spawn(process.execPath, [BIN, 'mcp'], {
-  cwd: STATUS_ROOT,
-  env: {
-    ...env,
-    PROMPTOBUS_HOME: STATUS_HOME,
-    PROMPTOBUS_WARDEN: 'off',
-    PROMPTOBUS_ROLE: 'reporter',
-    PROMPTOBUS_TASK: STATUS_TASK,
-    CLAUDE_CODE_SESSION_ID: 'reporter-session',
-    PATH: `${statusBin}${path.delimiter}${oldPath}`,
-  },
-});
-const mcpExit = new Promise((resolve) => {
-  mcp.on('exit', resolve);
-});
-const mcpLines = createInterface({ input: mcp.stdout })[Symbol.asyncIterator]();
-let rpcId = 0;
-const statusCall = async () => {
-  const id = ++rpcId;
-  mcp.stdin.write(
-    `${JSON.stringify({
-      jsonrpc: '2.0',
-      id,
-      method: 'tools/call',
-      params: { name: 'promptobus_status', arguments: {} },
-    })}\n`,
   );
-  let timer;
+  const mcp = spawn(process.execPath, [BIN, 'mcp'], {
+    cwd: STATUS_ROOT,
+    env: {
+      ...env,
+      PROMPTOBUS_HOME: STATUS_HOME,
+      PROMPTOBUS_WARDEN: 'off',
+      PROMPTOBUS_ROLE: 'reporter',
+      PROMPTOBUS_TASK: STATUS_TASK,
+      CLAUDE_CODE_SESSION_ID: 'reporter-session',
+      PATH: `${statusBin}${path.delimiter}${oldPath}`,
+    },
+  });
+  const mcpExit = new Promise((resolve) => {
+    mcp.on('exit', resolve);
+  });
+  const mcpLines = createInterface({ input: mcp.stdout })[Symbol.asyncIterator]();
+  let rpcId = 0;
+  const statusCall = async () => {
+    const id = ++rpcId;
+    mcp.stdin.write(
+      `${JSON.stringify({
+        jsonrpc: '2.0',
+        id,
+        method: 'tools/call',
+        params: { name: 'promptobus_status', arguments: {} },
+      })}\n`,
+    );
+    let timer;
+    try {
+      const reply = await Promise.race([
+        mcpLines.next(),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('MCP status reply timed out')), 10_000);
+        }),
+      ]);
+      const message = JSON.parse(reply.value);
+      assert.equal(message.id, id);
+      assert.equal(message.error, undefined);
+      assert.notEqual(message.result.isError, true);
+      return message.result.content[0].text;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  let firstStatus;
+  let secondStatus;
   try {
-    const reply = await Promise.race([
-      mcpLines.next(),
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error('MCP status reply timed out')), 10_000);
-      }),
-    ]);
-    return JSON.parse(reply.value).result.content[0].text;
+    firstStatus = await statusCall();
+    writeFileSync(statusState, '[]');
+    secondStatus = await statusCall();
   } finally {
-    clearTimeout(timer);
+    mcp.stdin.end();
+    mcp.kill();
+    await mcpExit;
   }
-};
-let firstStatus;
-let secondStatus;
-try {
-  firstStatus = await statusCall();
-  writeFileSync(statusState, '[]');
-  secondStatus = await statusCall();
-} finally {
-  mcp.stdin.end();
-  mcp.kill();
-  await mcpExit;
-}
-const firstSessionLine = firstStatus.split('\n').find((line) => line.includes('reporter ·'));
-const secondSessionLine = secondStatus.split('\n').find((line) => line.includes('reporter ·'));
-check(
-  'two reporter status calls in one MCP process refresh the harness session list',
-  firstSessionLine?.includes('session "Reporter: report status"') &&
-    !firstSessionLine.includes('is not in the list') &&
-    secondSessionLine?.includes('session "Reporter: report status" is not in the list'),
-  `${firstSessionLine}\n${secondSessionLine}`,
-);
+  const firstSessionLine = firstStatus.split('\n').find((line) => line.includes('reporter ·'));
+  const secondSessionLine = secondStatus.split('\n').find((line) => line.includes('reporter ·'));
+  assert.ok(firstSessionLine?.includes('session "Reporter: report status"'), firstStatus);
+  assert.doesNotMatch(firstSessionLine, /is not in the list/);
+  assert.ok(secondSessionLine?.includes('session "Reporter: report status" is not in the list'), secondStatus);
+});

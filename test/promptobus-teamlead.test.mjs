@@ -12,7 +12,7 @@ import { planTeamlead, recoverTeamleadRebind, spawnTeamlead } from '../lib/spawn
 import { participantSession, status } from '../lib/status.js';
 import { snapshotOf } from '../lib/drivers.js';
 import { GateError, liveWatched } from '../dist/index.js';
-import { TEAMLEAD_HARNESSES } from '../lib/contract.js';
+import { launchHarnesses } from '../lib/strict-launch.js';
 import { SESSION_RECORD_VAR } from '../lib/driver-opencode.js';
 import { send } from '../lib/send.js';
 import { wardenRound } from '../lib/warden.js';
@@ -212,6 +212,7 @@ check(
   unratedCodexTeamlead.err,
 );
 
+const teamleads = launchHarnesses('teamlead');
 const admitted = [];
 const refusals = [];
 for (const harness of host.declaredTools()) {
@@ -224,7 +225,7 @@ for (const harness of host.declaredTools()) {
 }
 check(
   'planTeamlead admits exactly the harnesses the help names, and refuses the rest as a gate',
-  JSON.stringify(admitted.sort()) === JSON.stringify([...TEAMLEAD_HARNESSES].sort()) &&
+  JSON.stringify(admitted.sort()) === JSON.stringify([...teamleads].sort()) &&
     refusals.every((refusal) => refusal.gate),
   JSON.stringify({ admitted, refusals }),
 );
@@ -232,7 +233,7 @@ check(
 const otherRefusal = await refusalOf({ harness: 'other' });
 check(
   'a harness outside the list is refused with the list named',
-  otherRefusal.includes('«other» is unknown') && TEAMLEAD_HARNESSES.every((id) => otherRefusal.includes(id)),
+  otherRefusal.includes('«other» is unknown') && teamleads.every((id) => otherRefusal.includes(id)),
   otherRefusal,
 );
 

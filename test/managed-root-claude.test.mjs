@@ -1,4 +1,5 @@
 import './home.mjs';
+import { rejectChangedRoot, closeAsRootSuccessor } from './root-successor.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -7,15 +8,22 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import path from 'node:path';
 import { makeSandbox, stubCommand } from './sandbox.mjs';
 import { claudeDriver as driver } from '../lib/driver-claude.js';
+import { createStandaloneHost } from '../dist/host-index.js';
+import { done } from '../lib/done.js';
+import { stop } from '../lib/stop.js';
+import { quiet } from './console.mjs';
+import { bindHarnessBins, bindHarnessHomes } from '../lib/harness-home.js';
 import { supportsManagedRoot } from '../lib/managed-root.js';
 import { bindManagedNativeStart, REGISTRY } from '../lib/drivers.js';
 import { readPrivate, recordVersion, sameRecordVersion, requireProcess } from '../lib/service-state.js';
 import {
   bus,
+  participantOf,
   participantRecord,
   workersDir,
   taskExists,
   upsertParticipant,
+  withIdentityEnvironment,
   withTaskLock,
   writeJsonAtomic,
 } from '../lib/store.js';
@@ -98,13 +106,22 @@ async function attempt(launchId, previous) {
       writeJsonAtomic,
       bind: bindManagedNativeStart,
     };
+    const registry = path.join(cwd, 'agents.json');
+    writeFileSync(registry, JSON.stringify([row]));
     stubCommand(
       cwd,
       'claude',
       `
       import assert from 'node:assert/strict';
       const args = process.argv.slice(2);
-      if (args[0] === 'agents') console.log(JSON.stringify([${JSON.stringify(row)}]));
+      import { readFileSync, writeFileSync } from 'node:fs';
+      const registry = ${JSON.stringify(registry)};
+      if (args[0] === 'agents') console.log(readFileSync(registry, 'utf8'));
+      else if (args[0] === 'stop') {
+        assert.deepEqual(args, ['stop', ${JSON.stringify(nativeId)}]);
+        process.kill(${child.pid});
+        writeFileSync(registry, '[]');
+      }
       else {
         assert.deepEqual(args, ${JSON.stringify(plan.argv)});
         console.log('backgrounded · aabbccdd');
@@ -140,6 +157,7 @@ async function attempt(launchId, previous) {
       mode: 'managed',
       harness: 'claude',
       owner: nativeId,
+      session: row.id,
       sessionId: nativeId,
       sessionRef: ref,
       sessionRecord: file,
@@ -158,7 +176,7 @@ async function attempt(launchId, previous) {
         assert.throws(() => root.verifyPublication({ ...proof, launchId: 'stale' }), /generation/);
         root.verifyPublication(proof);
         if (previous) upsertParticipant(home, task, owner);
-        else journal.createTask({ id: task, title: ref, owner });
+        else journal.createTask({ id: task, title: ref, owner, adapter: { slug: 'owner' } });
         calls.push('publish');
       },
     });
@@ -205,13 +223,70 @@ async function attempt(launchId, previous) {
     assert.throws(() => root.resumeState(scope), /positive death/);
     assert.throws(() => driver.prepareRootLaunch(scope), /retains/);
     assert.equal(readFileSync(foreign, 'utf8'), 'untouched');
+    if (launchId === 'terminal') {
+      bindHarnessBins({ resolveToolBin: () => ({ ok: true, bin: tool.bin }) });
+      bindHarnessHomes({ harnessStateHome: (id) => path.join(cwd, id) });
+      const prior = process.env.CLAUDE_CONFIG_DIR;
+      process.env.CLAUDE_CONFIG_DIR = store;
+      try {
+        const host = createStandaloneHost({ cwd, home, version: '0.39.0', config: { tools: ['claude'] } });
+        const asOwner = (fn) => withIdentityEnvironment({ CLAUDE_CODE_SESSION_ID: nativeId }, () => quiet(fn));
+        const close = () => asOwner(() => done(host, { task }));
+        const stopRoot = () => asOwner(() => stop(host, { task, address }));
+        await assert.rejects(close(), /unresolved/);
+        const current = () => participantOf(journal.readTask(task), address);
+        for (const rows of [
+          [],
+          [{ ...row, sessionId: 'other' }],
+          [{ ...row, pid: process.pid }],
+          [{ ...row, id: 'foreign' }],
+        ]) {
+          writeFileSync(registry, JSON.stringify(rows));
+          await assert.rejects(stopRoot(), /same live registered generation/);
+        }
+        writeFileSync(registry, JSON.stringify([row]));
+        const bytes = readFileSync(transcript);
+        writeFileSync(transcript, '');
+        await assert.rejects(stopRoot(), /retained conversation/);
+        writeFileSync(transcript, bytes);
+        assert.equal(current().metadata.nativeStop, undefined);
+        await rejectChangedRoot(host, task, /lost the recorded owner/);
+        assert.equal(await stopRoot(), 0);
+        const saved = current();
+        const proof = saved.metadata.nativeStop;
+        assert.equal(proof.launchId, launchId);
+        assert.doesNotMatch(readFileSync(proof.receiptFile, 'utf8'), /secret/);
+
+        writeFileSync(registry, JSON.stringify([row]));
+        await assert.rejects(close(), /unresolved/);
+        writeFileSync(registry, '[]');
+        assert.throws(() => root.confirmStop(proof, { ...saved, sessionRef: 'other' }, env), /owner/);
+        writeFileSync(transcript, '');
+        await assert.rejects(close(), /unresolved/);
+        writeFileSync(transcript, bytes);
+        const receipt = readFileSync(proof.receiptFile);
+        writeFileSync(proof.receiptFile, '{}');
+        await assert.rejects(close(), /unresolved/);
+        assert.equal(journal.readTask(task).status, 'active');
+        writeFileSync(proof.receiptFile, receipt);
+        await closeAsRootSuccessor(host, task);
+        assert.equal(journal.readTask(task).status, 'done');
+      } finally {
+        if (prior === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+        else process.env.CLAUDE_CONFIG_DIR = prior;
+        bindHarnessBins(null);
+        bindHarnessHomes(null);
+      }
+    }
   } finally {
-    child.kill();
-    await once(child, 'exit');
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill();
+      await once(child, 'exit');
+    }
   }
 }
 
-test('Claude root binds startup and resume to the same owner and preserves history on refusal', async () => {
+test('Claude root binds startup, resume, Stop and done to the same owner and history', async () => {
   writeFileSync(
     transcript,
     JSON.stringify({ type: 'user', sessionId: nativeId, message: { content: 'secret' } }) + '\n',
@@ -245,4 +320,6 @@ test('Claude root binds startup and resume to the same owner and preserves histo
   assert.equal(nativeAdmissionEvidence.source, 'resume');
   writeJsonAtomic(file, legacy, { mode: 0o600 });
   assert.throws(() => root.resumeState(scope), /verified SessionStart/);
+  writeJsonAtomic(file, snapshot, { mode: 0o600 });
+  await attempt('terminal', root.resumeState(scope));
 });

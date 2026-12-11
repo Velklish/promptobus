@@ -9,11 +9,13 @@ import {
   restoreClaudeRoot,
   matchesClaudeStart,
   prepareClaudeRoot,
+  claudeRootStopEvidence,
   writeClaudeRoot,
   type ClaudePlan,
 } from './managed-root-claude.js';
 import { randomUUID } from 'node:crypto';
 import {
+  writeFileSync,
   closeSync,
   existsSync,
   fstatSync,
@@ -27,7 +29,8 @@ import {
 import { connect } from 'node:net';
 import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
-import { commonPollEnvironment } from './harness-home.js';
+import { retainNativeStop } from './native-lifecycle.js';
+import { commonPollEnvironment, harnessBin } from './harness-home.js';
 import { PROMPTOBUS_SERVER } from './contract.js';
 import { assertNativePluginManifest, selectedNativeFiles, selectedNativePrompt } from './native-participant-context.js';
 import {
@@ -82,6 +85,8 @@ import {
 import type { Socket } from 'node:net';
 import type {
   DriverPhrases,
+  StopSelection,
+  ParticipantV1,
   HostMcpTool,
   Notification,
   NotificationMessage,
@@ -1395,6 +1400,72 @@ async function stop(ref: string, waitOptions: { timeoutMs?: number; stepMs?: num
   return { ok: true, stopped: true, note: `session ${id} closed` };
 }
 
+function stopEvidence(home: string, task: string, ref: string, owner: ParticipantV1 | null, env: NodeJS.ProcessEnv) {
+  const nativeStore = realpathSync(claudeHome(env));
+  const evidence = claudeRootStopEvidence(home, task, ref, owner, nativeStore);
+  const {
+    executable,
+    receipt: { version, proc, threadId },
+  } = evidence;
+  const bin = harnessBin('claude').bin;
+  const selected = bin && wouldResolve(bin, commonPollEnvironment());
+  if (!selected || realpathSync(selected) !== executable.file)
+    throw new GateError('Claude root Stop lost its executable');
+  const source = { executable: executable.file, nativeStore };
+  const current = () => sameRecordVersion(executable) && sameRecordVersion(version);
+  const sessions = () => {
+    if (!current()) return null;
+    const { list } = readBgSessions({ fresh: true, requireSessionIds: true, source });
+    return current() ? list : null;
+  };
+  const gone = () =>
+    processState(proc) === 'dead' &&
+    sessions()?.every((row) => recordOf(row) && row.sessionId !== threadId && row.name !== ref) === true;
+  return { ...evidence, source, sessions, gone, current };
+}
+
+async function stopClaudeRoot(ref: string, selection: StopSelection) {
+  const { home, task, address, launchId, sessionId } = selection;
+  const owner = participantOf(readTask(home, task), address);
+  if (!owner || owner.metadata.owner !== owner.metadata.sessionId)
+    throw new GateError('Claude root Stop lost the recorded owner');
+  const target = stopEvidence(home, task, ref, owner, commonPollEnvironment());
+  const { source, sessions, binding, receipt, receiptFile } = target;
+  const rows = sessions()?.filter((row) => recordOf(row) && (row.sessionId === sessionId || row.name === ref));
+  const row = rows?.[0];
+  if (
+    owner.metadata.nativeStop ||
+    binding.launchId !== launchId ||
+    binding.threadId !== sessionId ||
+    rows?.length !== 1 ||
+    !recordOf(row) ||
+    row.sessionId !== sessionId ||
+    row.name !== ref ||
+    typeof owner.metadata.session !== 'string' ||
+    row.id !== owner.metadata.session ||
+    row.pid !== receipt.proc.pid ||
+    row.cwd !== binding.cwd ||
+    processState(receipt.proc) !== 'alive'
+  )
+    throw new GateError('Claude root Stop requires the same live registered generation');
+
+  selection.verify();
+  if (!target.current()) throw new GateError('Claude root Stop record changed');
+  const result = runClaude(['stop', binding.threadId], source);
+  resetBgSessionsCache();
+  if (result.r?.status !== 0 || (await awaitSessionGone(ref, { sessionId: binding.threadId, sessions })) !== 'gone')
+    throw new GateError('Claude root Stop was not confirmed');
+  withTaskLock(home, task, () => {
+    selection.verify();
+    if (!isDeepStrictEqual(owner, participantOf(readTask(home, task), address)) || !target.gone())
+      throw new GateError('Claude root Stop lost its owner or process confirmation');
+    target.confirmHistory();
+    writeFileSync(receiptFile, JSON.stringify(receipt), { flag: 'wx', mode: 0o600 });
+    retainNativeStop(binding, receiptFile);
+  });
+  return { ok: true, stopped: true, note: 'Claude root session closed' };
+}
+
 /** Claude Code driver — capabilities including role lifts and tool/MCP denies. */
 export const claudeDriver = {
   installHooks: {
@@ -1476,7 +1547,18 @@ export const claudeDriver = {
   // Translating harness-neutral context into a lift plan has no capability of its own: without it
   // there is no `spawn`, and declaring it separately would declare half an operation.
   prepare,
-  managedRoot: claudeRoot(prepare, claudeHome, PERMISSION_MODES, DEFAULT_PERMISSION_MODE),
+  managedRoot: {
+    ...claudeRoot(prepare, claudeHome, PERMISSION_MODES, DEFAULT_PERMISSION_MODE),
+    confirmStop(proof, owner, env) {
+      if (!proof.home || !proof.task) return false;
+      const target = stopEvidence(proof.home, proof.task, proof.ref, owner, env);
+      return (
+        proof.receiptFile === target.receiptFile &&
+        isDeepStrictEqual(readPrivate(target.receiptFile), target.receipt) &&
+        target.gone()
+      );
+    },
+  },
   prepareRootLaunch: prepareClaudeRoot,
   replaceMcpServers,
   managedHttpServer: ({ url, tokenVariable, credentialFile, serviceHome, host }) => {
@@ -1884,6 +1966,12 @@ export const claudeDriver = {
   inspectPreview: (ref: string) => inspect(ref, readBgSessions({ cachedOnly: true }).list),
   forgetSessions: resetBgSessionsCache,
   stop,
+  stopBound(ref, selection) {
+    if (selection.address === 'orchestrator' && !readTask(selection.home, selection.task).parent)
+      return stopClaudeRoot(ref, selection);
+    if (selection.inactive) return { ok: true, stopped: false, note: 'session is not live' };
+    return stop(ref);
+  },
   stopOrphanedSession: (
     sessionId: string,
     { cwd, env, tool }: { cwd: string; env: NodeJS.ProcessEnv; tool: { bin?: string | null } },

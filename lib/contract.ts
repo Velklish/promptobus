@@ -28,10 +28,6 @@ export const PRUNE_DEFAULT_DAYS = 14;
 // ENTIRE block, and policy rather than a channel limit ([03-cli.md § Guard and warden](../docs/reference/03-cli.md#guard-and-warden)).
 export const KNOCK_TEXT_MAX = 2000;
 
-// Harnesses a teamlead lifts on at the install root. The `spawn --teamlead` help and refusal name
-// this list, so a change of admission changes both with it.
-export const TEAMLEAD_HARNESSES = ['claude', 'codex', 'opencode'];
-
 const HARNESS_NAMES: Record<string, string> = {
   claude: 'Claude Code',
   codex: 'Codex',

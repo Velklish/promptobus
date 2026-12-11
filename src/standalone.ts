@@ -204,7 +204,9 @@ export function createStandaloneHost(options: StandaloneHostOptions = {}): Promp
   if (routingStateDir !== undefined && !path.isAbsolute(routingStateDir)) {
     throw new TypeError('Standalone routing state directory must be absolute');
   }
-  const tools = Array.isArray(config.tools) ? config.tools.filter((id) => typeof id === 'string') : [];
+  const configuredTools = Array.isArray(config.tools) ? [...config.tools] : config.tools;
+  const toolDeclaration =
+    options.config === undefined ? () => readConfig(path.join(root, HOST_CONFIG)).tools : () => configuredTools;
   const ruleFiles = Array.isArray(config.rules) ? config.rules.map(String) : [];
   const mcp = config.mcp && typeof config.mcp === 'object' ? config.mcp : {};
   const skills = typeof config.skills === 'string' ? config.skills : null;
@@ -258,8 +260,13 @@ export function createStandaloneHost(options: StandaloneHostOptions = {}): Promp
     installManifestRel: () => path.join(PROJECT_HOME, 'manifest.json'),
     pluginSkillsRel: () => path.join(PROJECT_HOME, 'skills'),
 
-    toolsDeclarationMissing: config.tools === undefined,
-    declaredTools: () => [...tools],
+    get toolsDeclarationMissing() {
+      return toolDeclaration() === undefined;
+    },
+    declaredTools() {
+      const tools = toolDeclaration();
+      return Array.isArray(tools) ? tools.filter((id) => typeof id === 'string') : [];
+    },
     collectRules: (repoDir) => {
       const files = [];
       const agents = path.join(repoDir, 'AGENTS.md');

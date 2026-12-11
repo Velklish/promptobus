@@ -223,6 +223,23 @@ async function planReportImpl(host: PromptobusHost, opts: ReportOptions): Promis
           unratedPicked = picked;
         },
       });
+  if (opts.model || routed) {
+    const matches = loadCatalog({ host }).tuples.filter((tuple) => tuple.model === (opts.model ?? routed?.model));
+    if (
+      routed &&
+      !matches.some(
+        (tuple) => tuple.id === routed.metadata.tupleId && Array.isArray(tuple.roles) && tuple.roles.includes(REVIEWER),
+      )
+    )
+      throw new GateError('reporter strategy requires a reviewer-rated tuple');
+    if (matches.length) {
+      resolved.eligible = eligible.filter((id) => matches.some((tuple) => tuple.harness === id));
+      if (requestedHarness && !resolved.eligible.includes(requestedHarness))
+        throw new GateError(`--model ${opts.model} is not rated for ${requestedHarness}`);
+      if (!resolved.eligible.length)
+        throw new GateError(`--model ${opts.model} is not rated for any eligible reporter harness`);
+    }
+  }
   const choice = {
     role: REPORTER,
     explicitHarness: unratedPicked ?? requestedHarness,
@@ -233,18 +250,6 @@ async function planReportImpl(host: PromptobusHost, opts: ReportOptions): Promis
   const chosenHarness = await chooseLaunchHarness(resolved, choice);
   const driver = formerDriver ?? liftHarness(host, chosenHarness, resolved.harnesses);
   requireManagedHttp(driver);
-  if (opts.model || routed) {
-    const matches = loadCatalog({ host }).tuples.filter((tuple) => tuple.model === (opts.model ?? routed?.model));
-    if (
-      routed &&
-      !matches.some(
-        (tuple) => tuple.id === routed.metadata.tupleId && Array.isArray(tuple.roles) && tuple.roles.includes(REVIEWER),
-      )
-    )
-      throw new GateError('reporter strategy requires a reviewer-rated tuple');
-    if (matches.length && !matches.some((tuple) => tuple.harness === driver.id))
-      throw new GateError(`--model ${opts.model} is not rated for ${driver.id}`);
-  }
   driver.validateReporterModel?.(opts.model ?? former?.metadata.model ?? routed?.model);
   const strictLaunch = strictResolved
     ? await authorizeStrictPreflight(strictResolved, {
@@ -405,7 +410,7 @@ async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<Re
   const refused = optionRefusal(plan.driver, plan.effort, tool, plan.host);
   if (refused) fail(refused);
   plan.driver.validateReporterTool?.(tool.bin!, plan.launch.env ?? plan.env, plan.root);
-  openLaunchStore(host, { home: plan.home, taskId: plan.task, address: REPORTER, participant: plan.former });
+  openLaunchStore(host, { ...plan, taskId: plan.task, address: REPORTER, participant: plan.former });
   const provenance = launchProvenance(plan.host, tool);
   info(provenanceLine(provenance));
   sayMcp(plan);

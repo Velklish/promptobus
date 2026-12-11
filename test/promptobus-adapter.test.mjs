@@ -1679,8 +1679,14 @@ for (const [rel, file] of adapterFiles) {
     const statement = text.slice(0, m.index).split('\n').at(-1) + m[0].replace(/"([^"]+)"$/, "'$1'");
     if (rel === sourceRel('lib/bb-reviewer.js') && statement === "import { CodexRpc } from './codex-rpc.js'") continue;
     if (
-      rel === sourceRel('lib/report-channel.js') &&
-      statement === "import { holderAlive, holderAsk, readSession } from './codex-session.js'"
+      rel === sourceRel('lib/report-codex.js') &&
+      statement === "import { pidAlive, readSession, sendHolder, sessionFile } from './codex-session.js'"
+    )
+      continue;
+    if (
+      rel === sourceRel('lib/report-transcript.js') &&
+      statement ===
+        "import { findSession, findTranscript, injectText, readSession, sessionFile } from './cursor-persist.js'"
     )
       continue;
     if (
@@ -1895,6 +1901,18 @@ function interfaceMembers(src, name) {
   return out;
 }
 
+const runtimeTs = stripComments(readFileSync(path.join(MECHANISM_ROOT, 'lib', 'driver-runtime.ts'), 'utf8'));
+const operations = interfaceBody(runtimeTs, 'LibDriverOperations') ?? '';
+const runtimeMethods = new Set([...operations.matchAll(/^  (\w+)\??[(:]/gm)].map((match) => match[1]));
+check(
+  'the CLI driver extends the runtime operations contract without exposing nested fields as operations',
+  /^export interface LibDriver\s+extends\s+LibDriverOperations\s*,/m.test(runtimeTs) &&
+    runtimeMethods.has('reporterQuestion') &&
+    runtimeMethods.has('bindManagedStart') &&
+    !runtimeMethods.has('nativeId'),
+  [...runtimeMethods].join(', '),
+);
+
 const driverTs = readFileSync(DRIVER_TS, 'utf8');
 const SURFACE = {
   Driver: interfaceMembers(driverTs, 'Driver'),
@@ -1958,7 +1976,8 @@ for (const [rel, file] of adapterFiles) {
   const text = stripComments(readFileSync(file, 'utf8'));
   const want = (iface, name) => {
     seen[iface].add(name);
-    if (!SURFACE[iface].has(name)) undeclared.push(`${rel}: ${iface}.${name}`);
+    if (!SURFACE[iface].has(name) && !(iface === 'Driver' && runtimeMethods.has(name)))
+      undeclared.push(`${rel}: ${iface}.${name}`);
   };
   for (const m of text.matchAll(USE.member)) want(IFACE[m[1]], m[2]);
   for (const m of text.matchAll(USE.destructure)) {

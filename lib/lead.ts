@@ -199,7 +199,10 @@ async function planLeadImpl(host: PromptobusHost, opts: LeadOptions): Promise<Le
     );
   const resolved = await resolveLaunchHarnesses(host, request);
   const { strict: strictResolved, eligible } = resolved;
-  if (explicit !== undefined) validateLaunchHarness(resolved, explicit, request);
+  // The strict Host authorizes a retained owner in resume mode, including a disabled harness.
+  const requested = strictResolved ? opts.harness : explicit;
+  if (requested !== undefined) validateLaunchHarness(resolved, requested, request);
+  let unratedPicked: string | null = null;
   const routed = retained
     ? null
     : await routeLift(strictRoutingHost(host, eligible), {
@@ -213,12 +216,16 @@ async function planLeadImpl(host: PromptobusHost, opts: LeadOptions): Promise<Le
         dryRun: opts.dryRun,
         address: ORCHESTRATOR,
         adapterFor: opts.adapterFor,
+        chooseHarness: opts.chooseHarness,
+        onUnratedHarness: (picked) => {
+          unratedPicked = picked;
+        },
       });
   const harness =
     retained?.harness ??
     (await chooseLaunchHarness(resolved, {
       role: ORCHESTRATOR,
-      explicitHarness: explicit,
+      explicitHarness: unratedPicked ?? explicit,
       routedHarness: routed?.harness,
       chooseHarness: opts.chooseHarness,
       dryRun: opts.dryRun,
@@ -368,7 +375,7 @@ async function leadImpl(host: PromptobusHost, opts: LeadOptions): Promise<LeadPl
     return plan;
   }
   openLaunchStore(host, {
-    home: plan.home,
+    ...plan,
     taskId: plan.task,
     address: ORCHESTRATOR,
     participant: plan.resume?.owner ?? null,

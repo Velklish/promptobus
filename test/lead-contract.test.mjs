@@ -4,6 +4,7 @@ import test from 'node:test';
 import { existsSync, mkdirSync, realpathSync, writeFileSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { makeSandbox, writeHostConfig } from './sandbox.mjs';
+import { STRICT_LAUNCH_POLICY_VERSION } from '../dist/host-index.js';
 import { hostOf } from '../lib/host.js';
 import { bus, participantRecord, taskExists, upsertParticipant } from '../lib/store.js';
 import { REGISTRY } from '../lib/drivers.js';
@@ -41,6 +42,15 @@ test('root operations are independent of participant flags and resume', () => {
     supportsManagedRoot({ ...opencode, managedRoot: { ...opencode.managedRoot, resumeState: undefined } }),
     true,
   );
+});
+
+test('Claude plans a managed root in auto mode while Cursor cannot own one', async () => {
+  const scoped = Object.create(host);
+  scoped.declaredTools = () => ['cursor', 'claude'];
+  const plan = await planLead(scoped, { brief, task, permissionMode: 'auto' });
+  assert.equal(plan.driver.id, 'claude');
+  assert.equal(plan.launch.claudeRoot.permissionMode, 'auto');
+  assert.equal(existsSync(home), false);
 });
 
 test('OpenCode preview isolates the root database and refuses implicit selection and permission escalation', async () => {
@@ -97,6 +107,24 @@ test('a registered test driver uses its own native history and cannot change gen
   bus(home, { cli: host.version }).createTask({ id: task, title: 'retained', owner });
   const options = { task, resume: true, strategy: 'not-a-strategy' };
   assert.deepEqual((await planLead(scope, options)).launch.argv, [plan.name, nativeId]);
+  const disabled = Object.create(scope);
+  disabled.declaredTools = () => ['codex'];
+  await assert.rejects(planLead(disabled, options), /--harness pilot-root: tool is not declared/);
+  const calls = [];
+  disabled.declaredTools = () => assert.fail('strict resume read the ordinary declaration');
+  disabled.strictLaunchPolicy = {
+    version: STRICT_LAUNCH_POLICY_VERSION,
+    resolveHarnesses: () => ({ status: 'ready', harnesses: ['codex'], sourcePath: root, revision: 'r1' }),
+    authorizeLaunch: ({ phase, target }) => {
+      calls.push([phase, target.mode, target.harness]);
+      return { status: 'allowed' };
+    },
+    prepareLaunch: () => assert.fail('disabled resume reached preparation'),
+  };
+  await assert.rejects(planLead(disabled, options), /harness-disabled.*recorded harness "pilot-root"/);
+  assert.deepEqual(calls, [['preflight', 'resume', id]]);
+  await assert.rejects(planLead(disabled, { ...options, harness: id }), /--harness pilot-root: harness is not enabled/);
+  assert.equal(calls.length, 1);
   const resume = ops.resumeState;
   delete ops.resumeState;
   await assert.rejects(planLead(scope, options), /cannot resume/);

@@ -2,7 +2,7 @@
 // [guides/model-routing.md#the-models-command-what-each-subcommand-reads-and-writes](../docs/guides/model-routing.md#the-models-command-what-each-subcommand-reads-and-writes)
 import { existsSync } from 'node:fs';
 
-import { APPROVER, GateError, PromptobusError, registryOf, roleEntry, WORKER } from '../dist/index.js';
+import { APPROVER, GateError, PromptobusError, registryOf, roleEntry, roleOf, WORKER } from '../dist/index.js';
 import { writeFileAtomic } from '../dist/fs/atomic.js';
 import { PIPELINE_INVALID, pipelineText } from '../dist/pipeline.js';
 import {
@@ -625,7 +625,7 @@ export async function routeLift(
     now,
     liftUnrated: true,
     recheckTimedExhaustion: true,
-    chooseHarness,
+    chooseHarness: chooseHarness && address ? (ids) => chooseHarness(ids, { role: roleOf(address) }) : chooseHarness,
     onUnratedHarness,
   });
   return decideLift(ctx, { taskMeta, address });

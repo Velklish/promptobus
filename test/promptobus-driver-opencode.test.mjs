@@ -55,7 +55,7 @@ const {
   waitReady,
 } = await import(path.join(here, '..', 'lib', 'opencode-session.js'));
 const { REGISTRY } = await import(path.join(here, '..', 'lib', 'drivers.js'));
-const { TEAMLEAD_HARNESSES } = await import(path.join(here, '..', 'lib', 'contract.js'));
+const { launchHarnesses } = await import(path.join(here, '..', 'lib', 'strict-launch.js'));
 const { opencodeGuardNote } = await import(path.join(here, '..', 'lib', 'spawn.js'));
 const { planRun } = await import(path.join(here, '..', 'lib', 'exec.js'));
 
@@ -67,8 +67,8 @@ check(
 
 check(
   ': opencode is admitted to teamlead lifts',
-  TEAMLEAD_HARNESSES.includes('opencode'),
-  TEAMLEAD_HARNESSES.join(','),
+  launchHarnesses('teamlead').includes('opencode'),
+  launchHarnesses('teamlead').join(','),
 );
 const { opencodeAvailability } = await import(path.join(here, '..', 'lib', 'model-routing', 'adapter-opencode.js'));
 

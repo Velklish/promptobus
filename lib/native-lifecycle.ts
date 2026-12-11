@@ -226,6 +226,14 @@ export function requireNativeTerminal(
   const adapter = proofAdapter(participant, registry);
   if (!proof?.alias) {
     terminalProof(home, meta.id, addressOf(participant), participant, proof, env, subject, adapter);
+    if (!adapter && participant.role === ORCHESTRATOR && participant.mode === 'managed') {
+      const root = (registry ?? nativeRegistry)?.drivers[participant.harness]?.managedRoot;
+      try {
+        if (!proof || root?.confirmStop?.(proof, participant, env) !== true) refuse(subject);
+      } catch {
+        refuse(subject);
+      }
+    }
     return onVerified?.();
   }
   if (

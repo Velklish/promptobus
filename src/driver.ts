@@ -631,6 +631,8 @@ export interface RootHistory {
 }
 
 export interface ManagedRootOperations {
+  /** Revalidate a stopped root's native evidence before accepting its journal receipt. */
+  confirmStop?(proof: NativeStopProof, participant: ParticipantV1, env: NodeJS.ProcessEnv): boolean;
   permission(mode?: string | null): string;
   prepare(context: SpawnContext & { model: string }, history?: RootHistory): LaunchPlan;
   resumeState?(scope: RootScope & { nativeId: string; launcherPid?: number; deferProcessCheck: boolean }): RootHistory;

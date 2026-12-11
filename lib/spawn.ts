@@ -150,6 +150,7 @@ import {
   ensureStrictCursorAssignmentExclude,
   prepareStrictCheckoutWrite,
   prepareStrictLaunch,
+  recheckDeclaredHarness,
   resolveStrictContextTask,
   resolveLaunchHarnesses,
   strictRoutingHost,
@@ -783,10 +784,21 @@ export function restampOutcome(current: unknown, wanted: unknown) {
 
 export function openLaunchStore(
   host: PromptobusHost,
-  plan: { home: string; taskId: string; address: string; participant: ParticipantV1 | null },
+  plan: {
+    home: string;
+    taskId: string;
+    address: string;
+    participant: ParticipantV1 | null;
+    driver: LibDriver;
+    strictLaunch?: StrictLaunchAdmission | null;
+    reuse?: boolean;
+  },
 ) {
   const { home, taskId, address, participant } = plan;
+  const recheck = !plan.strictLaunch && !plan.reuse;
+  if (recheck) recheckDeclaredHarness(host, address, plan.driver);
   bus(home, { cli: host.version });
+  if (recheck) recheckDeclaredHarness(host, address, plan.driver);
   const task = taskExists(home, taskId) ? readTask(home, taskId) : null;
   if (task?.status === 'done' || !isDeepStrictEqual(participantOf(task, address), participant)) {
     throw new GateError(`${address} in task ${taskId} changed during launch planning; retry with the current journal`);
@@ -2639,8 +2651,7 @@ export async function spawnTeamlead(
 
 async function spawnTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promise<TeamleadPlan> {
   let plan = await withPlanningStore(host, () => planTeamleadImpl(host, opts));
-  if (!opts.dryRun)
-    openLaunchStore(host, { home: plan.home, taskId: plan.rootTask, address: plan.address, participant: plan.former });
+  if (!opts.dryRun) openLaunchStore(host, { ...plan, taskId: plan.rootTask, participant: plan.former });
   if (plan.routingSkipped) warn(plan.routingSkipped);
   if (plan.routing) info(routingLine(plan.routing));
   if (opts.dryRun) {

@@ -1,11 +1,11 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { check } from './check.mjs';
 import { scheduled, receipt } from './fixture-order.mjs';
-import { makeSandbox, writeHostConfig } from './sandbox.mjs';
-import { installHarness, THREAD_DELAY_VAR } from './harness-codex.mjs';
+import { codexLeadFixture } from './lead-fixture.mjs';
+import { THREAD_DELAY_VAR } from './harness-codex.mjs';
 import { waitFor } from './harness.mjs';
 import { codexDriver } from '../lib/driver-codex.js';
 import {
@@ -18,13 +18,7 @@ import {
   writeSession,
 } from '../lib/codex-session.js';
 
-const root = makeSandbox('promptobus-lead-startup-');
-writeHostConfig(root, { tools: ['codex'] });
-const harness = await installHarness({ binDir: path.join(root, 'bin') });
-const ownerHome = path.join(root, 'owner');
-mkdirSync(ownerHome);
-writeFileSync(path.join(ownerHome, 'auth.json'), '{"stub":"credentials"}');
-const env = { ...process.env, CODEX_HOME: ownerHome, PROMPTOBUS_CODEX_OWNER_HOME: ownerHome, PROMPTOBUS_WARDEN: 'off' };
+const { root, harness, env } = await codexLeadFixture();
 const cli = path.resolve('bin/promptobus.js');
 for (const [index, title] of ['Original cleanup scope', 'Different cleanup scope'].entries()) {
   const task = `lead-cleanup-t20261001-00000${index + 1}`;

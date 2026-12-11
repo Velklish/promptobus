@@ -2,6 +2,7 @@
 // resolved a home path at load would see the real one. [home.mjs](home.mjs) says
 // what it applies; the sentinel in tmpdir-sweep.test.mjs keeps the order.
 import './home.mjs';
+import { recoveryCount } from './planning-recover-counter.mjs';
 import assert from 'node:assert/strict';
 import {
   existsSync,
@@ -22,22 +23,25 @@ import path from 'node:path';
 import { Writable } from 'node:stream';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { GateError as ProtocolGateError, PromptobusError } from '../dist/index.js';
-import { HostResolveError } from '../dist/host.js';
-import { COMMANDS, helpText, runPromptobus } from '../lib/cli.js';
-import { TEAMLEAD_HARNESSES } from '../lib/contract.js';
 import { capture, expectFail } from './console.mjs';
-import { createStandaloneHost } from '../dist/host-index.js';
-import { planningJournal, planningTreeHash } from './planning-journal.mjs';
 import { sourceFile, sourceFilesUnder } from './source-files.mjs';
 
-import { openLaunchStore } from '../lib/spawn.js';
-import { planReview } from '../lib/review.js';
-import { planApprover } from '../lib/approver.js';
-import { participantRecord } from '../lib/store.js';
-import { stubCommand, writeHostConfig } from './sandbox.mjs';
-import { brokenMessagesDir, intentFile, intentsDir, messagesDir } from '../dist/v1/layout.js';
-import { commitIntent, newMessage } from '../dist/v1/messages.js';
+// Load the engine only after the recovery counter installs its module hook.
+const { GateError: ProtocolGateError, PromptobusError } = await import('../dist/index.js');
+const { HostResolveError } = await import('../dist/host.js');
+const { COMMANDS, helpText, runPromptobus } = await import('../lib/cli.js');
+const { REGISTRY } = await import('../lib/drivers.js');
+const { createStandaloneHost } = await import('../dist/host-index.js');
+const { planningJournal, planningTreeHash } = await import('./planning-journal.mjs');
+
+const { openLaunchStore } = await import('../lib/spawn.js');
+const { planReport } = await import('../lib/report.js');
+const { planReview } = await import('../lib/review.js');
+const { planApprover } = await import('../lib/approver.js');
+const { participantOf, participantRecord } = await import('../lib/store.js');
+const { stubCommand, writeHostConfig } = await import('./sandbox.mjs');
+const { brokenMessagesDir, intentFile, intentsDir, messagesDir } = await import('../dist/v1/layout.js');
+const { commitIntent, newMessage } = await import('../dist/v1/messages.js');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const LIB = path.join(here, '..', 'lib');
@@ -108,14 +112,37 @@ test('helpText takes the command name from the host, not a literal', () => {
   assert.equal(text.includes(banned), false);
 });
 
-test('the spawn --teamlead help names every harness a teamlead lifts on, and nothing else', () => {
-  const text = helpText(fakeHost('gamma'));
-  const start = text.indexOf('gamma spawn --teamlead');
-  const block = text.slice(start, text.indexOf('gamma report', start));
-  assert.ok(start >= 0, 'the teamlead usage is in the help');
-  assert.match(block, new RegExp(`\\[--harness ${TEAMLEAD_HARNESSES.join('\\|')}\\]`));
-  for (const name of ['Claude Code', 'Codex']) assert.ok(block.includes(name), `${name} is named`);
-  assert.match(block, /Cursor is refused before start/);
+test('launch help follows each registered role and its operations', (t) => {
+  const id = 'helpfixture';
+  const driver = { ...REGISTRY.drivers.codex, id };
+  assert.ok(!Object.hasOwn(REGISTRY.drivers, id));
+  t.after(() => delete REGISTRY.drivers[id]);
+  const choices = (command) => {
+    const block = helpText(fakeHost('gamma'))
+      .split('  gamma ' + command + ' ')[1]
+      ?.split('\n  gamma ')[0];
+    const flags = block?.match(/\[--harness ([^\]]+)\]/);
+    assert.ok(flags, command);
+    return flags[1].split('|').sort();
+  };
+  const expected = ['claude', 'codex', 'opencode'];
+  const commands = ['lead', 'spawn --teamlead', 'report'];
+  for (const command of commands) assert.deepEqual(choices(command), expected, command);
+  for (const [missing, allowed] of [
+    ['prepareRootLaunch', ['spawn --teamlead', 'report']],
+    ['mcpDenyTools', ['lead', 'spawn --teamlead']],
+    ['verifyManagedNativeAdmission', []],
+  ]) {
+    REGISTRY.drivers[id] = { ...driver, [missing]: undefined };
+    for (const command of commands)
+      assert.deepEqual(
+        choices(command),
+        allowed.includes(command) ? [...expected, id].sort() : expected,
+        missing + ' ' + command,
+      );
+  }
+  const block = helpText(fakeHost('gamma')).split('gamma spawn --teamlead')[1].split('gamma report')[0];
+  for (const name of ['Claude Code', 'Codex']) assert.ok(block.includes(name), name);
   assert.match(block, /--permission-mode full-access/);
   assert.doesNotMatch(block, /Codex (?:is|are) refused/);
 });
@@ -181,11 +208,45 @@ test('recovery cannot turn an admitted new launch into a relift', (t) => {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const home = path.join(root, '.promptobus');
   const engine = planningJournal(home, planTask);
-  const host = createStandaloneHost({ cwd: root, home, version: '0.36.1' });
-  const plan = { home, taskId: planTask, address: 'teamlead:child', participant: null };
+  const host = createStandaloneHost({ cwd: root, home, version: '0.36.1', config: { tools: ['codex'] } });
+  const plan = { home, taskId: planTask, address: 'teamlead:child', participant: null, driver: REGISTRY.drivers.codex };
+  assert.equal(recoveryCount(home), 0);
   assert.throws(() => openLaunchStore(host, plan), /changed during launch planning/);
-  assert.equal(engine.readTask(planTask).participants.length, 2);
+  assert.equal(recoveryCount(home), 1);
+  const recovered = engine.readTask(planTask);
+  assert.equal(recovered.participants.length, 2);
+  const participant = participantOf(recovered, plan.address);
+  assert.equal(participant.metadata.sessionId, 'child-owner');
+  openLaunchStore(host, { ...plan, participant });
+  assert.equal(recoveryCount(home), 1);
+  assert.deepEqual(engine.readTask(planTask), recovered);
 });
+
+for (const stage of ['before', 'after']) {
+  test(`a removed reporter harness stops launch ${stage} recovery without switching`, async (t) => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'promptobus-launch-declaration-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const home = path.join(root, '.promptobus');
+    const engine = planningJournal(home, planTask);
+    writeHostConfig(root, { tools: ['claude', 'codex'] });
+    const host = createStandaloneHost({ cwd: root, home });
+    const before = planningTreeHash(home);
+    const plan = await planReport(host, { task: planTask, harness: 'codex' });
+    assert.equal(plan.driver.id, 'codex');
+    assert.equal(recoveryCount(home), 0);
+    const revoke = () => writeHostConfig(root, { tools: ['claude'] });
+    if (stage === 'before') revoke();
+    else {
+      process.once('promptobus-test-engine-recover', revoke);
+      t.after(() => process.off('promptobus-test-engine-recover', revoke));
+    }
+    const selected = { ...plan, taskId: plan.task, address: 'reporter', participant: plan.former };
+    assert.throws(() => openLaunchStore(host, selected), /--harness codex: tool is not declared/);
+    assert.equal(recoveryCount(home), stage === 'after' ? 1 : 0);
+    assert.equal(engine.readTask(planTask).participants.length, stage === 'after' ? 2 : 1);
+    if (stage === 'before') assert.equal(planningTreeHash(home), before);
+  });
+}
 
 for (const pending of [true, false]) {
   for (const command of ['spawn', 'step', 'review', 'report', 'lead']) {
@@ -224,9 +285,20 @@ for (const pending of [true, false]) {
         step: ['step', 'reviewer', repo, '--task', planTask, '--base', 'HEAD', '--harness', 'codex'],
         review: ['review', repo, '--task', planTask, '--base', 'HEAD', '--harness', 'codex'],
         report: ['report', '--task', planTask, '--harness', 'codex'],
-        lead: ['lead', '--task', newPlanTask, '--brief', brief, '--permission-mode', 'full-access'],
+        lead: [
+          'lead',
+          '--task',
+          newPlanTask,
+          '--brief',
+          brief,
+          '--permission-mode',
+          'full-access',
+          '--harness',
+          'codex',
+        ],
       }[command];
-      writeHostConfig(root, { tools: ['codex', 'claude'] });
+      const shared = command === 'lead' || command === 'report';
+      writeHostConfig(root, { tools: shared ? ['opencode', 'cursor', 'codex'] : ['codex', 'claude'] });
       const before = planningTreeHash(root);
       let exit;
       const out = await capture(async () => {
@@ -242,22 +314,31 @@ for (const pending of [true, false]) {
         const reject = (argv, reason) => {
           const result = spawnSync(process.execPath, [path.join(here, '..', 'bin', 'promptobus.js'), ...argv], {
             cwd: root,
-            env: { ...process.env, PROMPTOBUS_HOME: home },
+            env: { ...process.env, PROMPTOBUS_HOME: home, PROMPTOBUS_SERVICE_HOME: path.join(root, 'service') },
             encoding: 'utf8',
           });
           assert.equal(result.status, 1, result.stderr);
           assert.match(result.stderr, reason);
+          assert.doesNotMatch(result.stderr, /bus recovery/);
           assert.equal(
             planningTreeHash(root),
             before,
             'refusal changed the checkout or recovered the interrupted link',
           );
+          return result.stderr;
         };
-        if (['spawn', 'step', 'review'].includes(command)) {
-          reject(args.slice(0, -2), /Multiple harnesses are eligible.*codex, claude.*--harness/);
-          reject([...args.slice(0, -1), 'cursor'], /not declared/);
-          reject([...args.slice(0, -1), ''], /non-empty harness id/);
-        }
+        const ambiguity = reject(args.slice(0, -2), /Multiple harnesses are eligible.*--harness/);
+        assert.match(ambiguity, /codex/);
+        assert.match(ambiguity, shared ? /opencode/ : /claude/);
+        reject(
+          [...args.slice(0, -1), 'cursor'],
+          command === 'lead'
+            ? /managed root lead supports only|not supported for orchestrator/
+            : command === 'report'
+              ? /ADR-024/
+              : /not declared/,
+        );
+        reject([...args.slice(0, -1), ''], /non-empty harness id/);
         if (command === 'report') reject([...args, '--question', 'test'], /cannot use launch options/);
         await capture(async () => {
           assert.equal(await runPromptobus(['status', '--task', planTask], { host, cwd: root, env: {} }), 0);

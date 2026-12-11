@@ -1,11 +1,11 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { check } from './check.mjs';
-import { makeSandbox, writeHostConfig } from './sandbox.mjs';
-import { installHarness, planParticipant } from './harness-codex.mjs';
+import { codexLeadFixture } from './lead-fixture.mjs';
+import { planParticipant } from './harness-codex.mjs';
 import { waitFor } from './harness.mjs';
 import { hostOf } from '../lib/host.js';
 import { bus, participantOf, taskFile } from '../lib/store.js';
@@ -14,18 +14,7 @@ import { codexDriver } from '../lib/driver-codex.js';
 import { pidAlive, readSession } from '../lib/codex-session.js';
 
 async function recoveryCase(admitted) {
-  const root = makeSandbox('promptobus-lead-');
-  writeHostConfig(root, { tools: ['codex'] });
-  const harness = await installHarness({ binDir: path.join(root, 'bin') });
-  const ownerHome = path.join(root, 'owner-home');
-  mkdirSync(ownerHome);
-  writeFileSync(path.join(ownerHome, 'auth.json'), '{"stub":"credentials"}\n');
-  const env = {
-    ...process.env,
-    CODEX_HOME: ownerHome,
-    PROMPTOBUS_OWNER_CODEX_HOME: ownerHome,
-    PROMPTOBUS_WARDEN: 'off',
-  };
+  const { root, harness, env } = await codexLeadFixture();
   const host = hostOf(root);
   const task = admitted ? 'lead-empty-admitted-t20261001-000001' : 'lead-empty-pending-t20261001-000001';
   const brief = path.join(root, 'brief.md');

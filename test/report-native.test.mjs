@@ -6,6 +6,7 @@ import { appendFileSync, writeFileSync, realpathSync } from 'node:fs';
 import { createServer } from 'node:http';
 import net from 'node:net';
 import { once } from 'node:events';
+import { REGISTRY } from '../lib/drivers.js';
 import { hostOf } from '../lib/host.js';
 import { createTask, participantRecord, upsertParticipant, writeWake } from '../lib/store.js';
 import { planReport, reportQuestion } from '../lib/report.js';
@@ -49,6 +50,33 @@ function fixture(harness) {
     );
   return { task, bind, ask: (question) => reportQuestion(host, { task, question }, { env: {}, cwd: root }) };
 }
+
+test('a question follows the registered reporter and requires a channel and launch operations', async (t) => {
+  const id = 'pilotreport';
+  const sent = [];
+  const driver = {
+    id,
+    options: {},
+    capabilities: { spawn: true, reporterLift: true, denyTools: true, mcpDenyTools: true },
+    prepare: assert.fail,
+    spawn: assert.fail,
+    mcpDenyTools: assert.fail,
+    async reporterQuestion({ question, dispatch, nativeId }) {
+      dispatch(() => sent.push(question));
+      return { nativeId, turnId: 'reply', text: 'recorded', verify() {} };
+    },
+  };
+  assert.ok(!Object.hasOwn(REGISTRY.drivers, id));
+  REGISTRY.drivers[id] = driver;
+  t.after(() => delete REGISTRY.drivers[id]);
+  const { ask } = fixture(id);
+  assert.deepEqual(await ask('first'), { threadId: nativeId, turnId: 'reply', text: 'recorded' });
+  REGISTRY.drivers[id] = { ...driver, prepare: undefined };
+  await assert.rejects(ask('second'), /cannot spawn reporter/);
+  REGISTRY.drivers[id] = { ...driver, reporterQuestion: undefined };
+  await assert.rejects(ask('third'), /question channel/);
+  assert.deepEqual(sent, ['first']);
+});
 
 test('OpenCode reporter isolates configuration, restricts tools and cannot route a worker-only tuple', async () => {
   const task = 'report-plan-t20261102-000001';

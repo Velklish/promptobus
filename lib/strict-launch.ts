@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { managedHttpRefusal, ORCHESTRATOR, requireManagedHttp, STRICT_LAUNCH_POLICY_VERSION } from '../dist/index.js';
-import { GateError } from '../dist/index.js';
+import { GateError, registryOf, roleEntry, roleOf } from '../dist/index.js';
 import type {
   HostHarnessSelection,
   HostLaunchAttempt,
@@ -24,6 +24,7 @@ import {
 } from './checkout-write-plan.js';
 import type { LibDriver, LibLaunchPlan } from './driver-runtime.js';
 import { driverByHarness, liftDriver, REGISTRY, roleHarnessRefusal } from './drivers.js';
+import { supportsManagedRoot } from './managed-root.js';
 import type { GuardInput } from './guard.js';
 import { normalizeContextDeclaration } from './participant-context.js';
 
@@ -134,6 +135,18 @@ function candidates(ids: readonly string[], { catalogRole, allowedHarnesses }: L
   return { harnesses, eligible };
 }
 
+export function launchHarnesses(role: 'lead' | 'teamlead' | 'reporter') {
+  const ids = Object.keys(REGISTRY.drivers);
+  const catalogRole = role === 'lead' ? ORCHESTRATOR : role;
+  const allowedHarnesses =
+    role === 'lead'
+      ? Object.values(REGISTRY.drivers)
+          .filter(supportsManagedRoot)
+          .map((driver) => driver.id)
+      : undefined;
+  return candidates(ids, { role: catalogRole, catalogRole, allowedHarnesses }).eligible.sort();
+}
+
 export async function resolveStrictHarnesses(
   host: PromptobusHost,
   input: LaunchRole & { cwd: string },
@@ -151,6 +164,14 @@ function declaredHarnesses(host: PromptobusHost, input: LaunchRole): LaunchHarne
     sourcePath: host.toolsManifestRel(),
     missing: host.toolsDeclarationMissing,
   };
+}
+
+export function recheckDeclaredHarness(host: PromptobusHost, address: string, driver: LibDriver) {
+  const role = roleOf(address);
+  const catalogRole = roleEntry(registryOf(host), role)?.catalogRole ?? role;
+  const allowedHarnesses = role === ORCHESTRATOR && !supportsManagedRoot(driver) ? [] : [driver.id];
+  const input = { role, catalogRole, allowedHarnesses };
+  validateLaunchHarness(declaredHarnesses(host, input), driver.id, input);
 }
 
 export async function resolveLaunchHarnesses(
@@ -221,12 +242,11 @@ export function validateLaunchHarness(
       `--harness ${driver.id}: ${reason} in ${resolved.sourcePath} (declared: ${resolved.harnesses.join(', ')}). Add "${driver.id}" to "tools" to enable it.`,
     );
   }
-  if (!resolved.eligible.includes(driver.id))
-    throw new GateError(
-      roleHarnessRefusal(driver, catalogRole) ??
-        managedHttpRefusal(driver) ??
-        `--harness ${driver.id}: not eligible for ${role}`,
-    );
+  if (!resolved.eligible.includes(driver.id)) {
+    const refusal = roleHarnessRefusal(driver, catalogRole);
+    if (refusal) throw new GateError(resolved.strict ? refusal : `--harness ${driver.id}: ${refusal}`);
+    throw new GateError(managedHttpRefusal(driver) ?? `--harness ${driver.id}: not eligible for ${role}`);
+  }
 }
 
 interface Choice {

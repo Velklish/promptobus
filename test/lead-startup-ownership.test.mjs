@@ -3,8 +3,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { check } from './check.mjs';
-import { makeSandbox, writeHostConfig } from './sandbox.mjs';
-import { installHarness } from './harness-codex.mjs';
+import { codexLeadFixture } from './lead-fixture.mjs';
 import { waitFor } from './harness.mjs';
 import { hostOf } from '../lib/host.js';
 import { bus, participantRecord, taskExists } from '../lib/store.js';
@@ -20,13 +19,7 @@ import {
   writeSession,
 } from '../lib/codex-session.js';
 
-const root = makeSandbox('promptobus-lead-startup-');
-writeHostConfig(root, { tools: ['codex'] });
-const harness = await installHarness({ binDir: path.join(root, 'bin') });
-const ownerHome = path.join(root, 'owner');
-mkdirSync(ownerHome);
-writeFileSync(path.join(ownerHome, 'auth.json'), '{"stub":"credentials"}');
-const env = { ...process.env, CODEX_HOME: ownerHome, PROMPTOBUS_CODEX_OWNER_HOME: ownerHome, PROMPTOBUS_WARDEN: 'off' };
+const { root, harness, env } = await codexLeadFixture();
 const host = hostOf(root),
   cli = path.resolve('bin/promptobus.js');
 const readyForStop = (record, launchId) =>

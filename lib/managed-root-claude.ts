@@ -131,7 +131,7 @@ export function matchesClaudeStart(record: Record<string, unknown>, source: unkn
   );
 }
 
-function verified(scope: RootScope & { nativeId: string }, nativeStore: string) {
+function verified(scope: Omit<RootScope, 'env'> & { nativeId: string }, nativeStore: string) {
   const { home, task, address, ref, cwd, nativeId } = scope;
   const file = claudeRootFile(home, task);
   const version = recordVersion(file);
@@ -186,10 +186,56 @@ function verified(scope: RootScope & { nativeId: string }, nativeStore: string) 
     version,
     record,
     proc,
+    executable: { file: record.nativeCommand.executable.file, version: record.nativeCommand.executable.version },
     transcript: proof.transcript,
     launchId: record.launchId,
     permissionMode: record.permissionMode,
   };
+}
+
+export function claudeRootStopEvidence(
+  home: string,
+  task: string,
+  ref: string,
+  owner: ParticipantV1 | null,
+  nativeStore: string,
+) {
+  const file = claudeRootFile(home, task);
+  const nativeId = owner?.metadata.sessionId;
+  const record = readPrivate(file);
+  if (
+    !owner ||
+    owner.harness !== 'claude' ||
+    owner.mode !== 'managed' ||
+    owner.sessionRef !== ref ||
+    typeof nativeId !== 'string' ||
+    owner.metadata.sessionRecord !== file ||
+    !recordOf(record) ||
+    typeof record.cwd !== 'string'
+  )
+    throw new GateError('Claude root Stop lost the recorded owner');
+  const address = 'orchestrator';
+  const cwd = record.cwd;
+  const { proc, version, launchId, transcript, executable } = verified(
+    { home, task, address, ref, nativeId, cwd },
+    nativeStore,
+  );
+
+  if (owner.metadata.nativeLaunchId !== launchId) throw new GateError('Claude root Stop lost the launch');
+  const binding = { home, task, address, ref, launchId, threadId: nativeId, cwd };
+  const receipt = {
+    kind: 'claude-root-stop',
+    ...binding,
+    proc,
+    version,
+    history: history(transcript, nativeStore, nativeId),
+  };
+  const confirmHistory = () => {
+    if (!isDeepStrictEqual(receipt.history, history(transcript, nativeStore, nativeId, receipt.history.size)))
+      throw new GateError('Claude root Stop lost its retained history');
+    receipt.history = history(transcript, nativeStore, nativeId);
+  };
+  return { binding, executable, receipt, receiptFile: file + '.stop', confirmHistory };
 }
 
 export function prepareClaudeRoot({ home, task }: Pick<RootScope, 'home' | 'task'>) {

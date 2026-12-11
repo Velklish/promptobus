@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { check } from './check.mjs';
-import { makeSandbox, writeHostConfig } from './sandbox.mjs';
-import { installHarness, planParticipant, readTrace, HANG_FIRST_VAR } from './harness-codex.mjs';
+import { codexLeadFixture } from './lead-fixture.mjs';
+import { planParticipant, readTrace, HANG_FIRST_VAR } from './harness-codex.mjs';
 import { waitFor } from './harness.mjs';
 import { hostOf } from '../lib/host.js';
 import { bus, participantOf } from '../lib/store.js';
@@ -12,14 +12,8 @@ import { codexDriver } from '../lib/driver-codex.js';
 import { holderAsk, holderAlive, pidAlive, readSession, writeSession } from '../lib/codex-session.js';
 import { processState } from '../lib/service-state.js';
 
-const root = makeSandbox('promptobus-lead-lifecycle-');
-writeHostConfig(root, { tools: ['codex'] });
+const { root, harness, env, ownerHome } = await codexLeadFixture();
 writeFileSync(path.join(root, 'AGENTS.md'), 'Read task metadata before doing the assignment.\n');
-const harness = await installHarness({ binDir: path.join(root, 'bin') });
-const ownerHome = path.join(root, 'owner-home');
-mkdirSync(ownerHome);
-writeFileSync(path.join(ownerHome, 'auth.json'), '{"stub":"credentials"}\n');
-const env = { ...process.env, CODEX_HOME: ownerHome, PROMPTOBUS_OWNER_CODEX_HOME: ownerHome, PROMPTOBUS_WARDEN: 'off' };
 const host = hostOf(root);
 const task = 'lead-lifecycle-t20261001-000001';
 const brief = path.join(root, 'brief.md');

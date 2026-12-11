@@ -337,16 +337,16 @@ check(
 const cli = read('docs/reference/03-cli.md');
 const orchestrate = read('skills/orchestrate/SKILL.md');
 const soloReview = read('skills/solo-review/SKILL.md');
-const { TEAMLEAD_HARNESSES } = await import('../lib/contract.js');
+const { launchHarnesses } = await import('../lib/strict-launch.js');
 check(
   'the orchestration skill names the harnesses a teamlead lifts on',
   orchestrate.includes(
-    `promptobus spawn --teamlead --brief <file> --task <root> [--slug <s>] [--strategy <s>] [--model <m>] [--effort <e>] [--harness ${TEAMLEAD_HARNESSES.join('|')}] [--permission-mode <p>] [--allow-payg] [--refresh] [--dry-run]`,
+    `promptobus spawn --teamlead --brief <file> --task <root> [--slug <s>] [--strategy <s>] [--model <m>] [--effort <e>] [--harness ${launchHarnesses('teamlead').join('|')}] [--permission-mode <p>] [--allow-payg] [--refresh] [--dry-run]`,
   ) &&
     orchestrate.includes('The teamlead runs at the install root on Claude Code, Codex or opencode.') &&
     orchestrate.includes('`--permission-mode full-access`') &&
     !orchestrate.includes('The teamlead runs at the install root on Claude Code.'),
-  'the teamlead usage line and paragraph follow TEAMLEAD_HARNESSES',
+  'the teamlead usage line and paragraph follow registered drivers',
 );
 const cliWakeRecipe = section(
   cli,

@@ -6,13 +6,13 @@ import path from 'node:path';
 import { openEngine, GateError, PromptobusError, registryOf, routedCatalogRoles } from '../dist/index.js';
 import { HostResolveError } from '../dist/host.js';
 import { fail } from './util.js';
-import { KNOCK_TEXT_MAX, PRUNE_DEFAULT_DAYS, TEAMLEAD_HARNESSES, harnessName } from './contract.js';
+import { KNOCK_TEXT_MAX, PRUNE_DEFAULT_DAYS, harnessName } from './contract.js';
 import { LEASE_WAIT_SEC } from './lease.js';
 import { bindHarnessBins, bindHarnessHomes } from './harness-home.js';
 import { resolveSessionIdentity } from './drivers.js';
 import { bindSessionIdentity, bus } from './store.js';
 import { CONTEXT_FLAGS, contextCliOptions } from './native-participant-context.js';
-import { interactiveHarnessChooser, strictPolicyOf } from './strict-launch.js';
+import { interactiveHarnessChooser, launchHarnesses, strictPolicyOf } from './strict-launch.js';
 import type { StrictHarnessChooser } from './strict-launch.js';
 
 import type { ParseArgsConfig } from 'node:util';
@@ -72,6 +72,7 @@ const STORE_COMMANDS = new Set(['status', 'digest', 'done', 'abandon', 'stop', '
 
 export function helpText(host: Pick<PromptobusHost, 'commandName'>) {
   const cmd = host.commandName;
+  const teamleads = launchHarnesses('teamlead');
   return `Promptobus — a bus for agent sessions
 
 Usage: ${cmd} <command>
@@ -82,15 +83,13 @@ Participant launch options: --context-purpose technical|user-facing|author-voice
                             --replace-context (explicitly re-select context on relift)
 
   ${cmd} lead --brief <file> [--task <new-id>] [--title <t>]
-            [--harness codex] [--model <m>] [--effort <e>]
-            --permission-mode full-access [--strategy <s>] [--dry-run]
-                              start a managed Codex root orchestrator with its own
-                              mailbox and wake holder; opens a new root task and
-                              writes no project layer into the shared install root.
+            [--harness ${launchHarnesses('lead').join('|')}] [--model <m>] [--effort <e>]
+            [--permission-mode <p>] [--strategy <s>] [--dry-run]
+                              start a managed root orchestrator with its own mailbox.
+                              Codex requires --permission-mode full-access.
   ${cmd} lead --resume --task <existing-id> [--model <m>] [--effort <e>]
-                              resume an active managed Codex root after its holder stops;
-                              keeps its native thread and journal, refreshes private auth,
-                              and refuses an active holder or a different owner.
+                              resume the recorded root after its previous holder stops;
+                              keep its native history and refuse a different owner.
 
   ${cmd} step <name> <path> --task <id> [--base <ref>] [--brief <file>]
             [--model <m>] [--effort <e>] [--permission-mode <p>] [--harness <h>]
@@ -149,12 +148,12 @@ Participant launch options: --context-purpose technical|user-facing|author-voice
                               the call; only when no layer records one does the command take
                               the unrouted path (ADR-005)
   ${cmd} spawn --teamlead --brief <file> --task <root> [--slug <s>]
-            [--strategy <s>] [--harness ${TEAMLEAD_HARNESSES.join('|')}] [--model <m>] [--effort <e>]
+            [--strategy <s>] [--harness ${teamleads.join('|')}] [--model <m>] [--effort <e>]
             [--permission-mode <p>] [--allow-payg] [--refresh] [--dry-run]
                               lifts a child-task orchestrator at the install root on
-                              ${TEAMLEAD_HARNESSES.map(harnessName).join(' or ')}; Cursor is refused before start.
+                              ${teamleads.map(harnessName).join(' or ')}.
                               A Codex teamlead also takes --permission-mode full-access
-  ${cmd} report --task <root> [--strategy <s>] [--harness claude|codex|opencode] [--model <m>] [--effort <e>]
+  ${cmd} report --task <root> [--strategy <s>] [--harness ${launchHarnesses('reporter').join('|')}] [--model <m>] [--effort <e>]
             [--permission-mode <p>] [--allow-payg] [--refresh] [--dry-run]
                               lift one read-only reporter for the root task;
   ${cmd} report --task <root> --question <text>

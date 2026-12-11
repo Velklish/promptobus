@@ -1,22 +1,16 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { check } from './check.mjs';
-import { makeSandbox, writeHostConfig } from './sandbox.mjs';
-import { installHarness, THREAD_DELAY_VAR } from './harness-codex.mjs';
+import { codexLeadFixture } from './lead-fixture.mjs';
+import { THREAD_DELAY_VAR } from './harness-codex.mjs';
 import { waitFor } from './harness.mjs';
 import { hostOf } from '../lib/host.js';
 import { taskExists } from '../lib/store.js';
 import { codexDriver, participantCodexHome } from '../lib/driver-codex.js';
 import { holderLogFile, pidAlive, registrySessions, sessionFile } from '../lib/codex-session.js';
 
-const root = makeSandbox('promptobus-lead-unbound-');
-writeHostConfig(root, { tools: ['codex'] });
-const harness = await installHarness({ binDir: path.join(root, 'bin') });
-const ownerHome = path.join(root, 'owner');
-mkdirSync(ownerHome);
-writeFileSync(path.join(ownerHome, 'auth.json'), '{"stub":"credentials"}');
-const env = { ...process.env, CODEX_HOME: ownerHome, PROMPTOBUS_CODEX_OWNER_HOME: ownerHome, PROMPTOBUS_WARDEN: 'off' };
+const { root, harness, env } = await codexLeadFixture();
 const host = hostOf(root);
 const brief = path.join(root, 'brief.md');
 writeFileSync(brief, '# Original root\nKeep its holder isolated.\n');

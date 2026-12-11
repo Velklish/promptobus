@@ -45,7 +45,7 @@ import {
   prepareOpenCodeRoot,
   confirmRootSession,
   databaseIdentity,
-  rootServerEmpty,
+  deleteOpenCodeRoot,
 } from './managed-root-opencode.js';
 import { processHasOpenFile, processExecutable } from './root-process.js';
 import type { ProcessIdentity, RecordVersion } from './service-state.js';
@@ -2006,8 +2006,9 @@ async function stopOwnedServer(
   record: OpenCodeRecord,
   file: string,
   retire: ReturnType<typeof captureRetirement>,
-  selected = false,
+  operation: 'bound' | 'stop' | 'sweep',
 ) {
+  const selected = operation === 'bound';
   const managedRoot = record.home && record.task && file === rootFile(record.home, record.task);
   const perform: HolderActionFence | undefined =
     selected || managedRoot ? (action) => retire(action, false)! : undefined;
@@ -2031,25 +2032,40 @@ async function stopOwnedServer(
     throw new GateError('OpenCode root server or history changed before Stop');
   if (managedRoot && active !== 'alive' && active !== 'dead')
     throw new GateError('OpenCode root server identity is unknown');
+  if (managedRoot && active === 'dead' && operation !== 'sweep')
+    throw new GateError('OpenCode root holder is already dead without a confirmed Stop; use abandon');
+  let publish;
   if (record.url && record.sessionId && (!managedRoot || active === 'alive')) {
     if (selected) retire();
-    await finishOpenCodeObservation(record, perform);
-    const remove = () => deleteSession(record.url!, record.password!, record.sessionId!);
-    const deletion = perform ? perform(remove) : remove();
-    try {
-      const result = await deletion;
-      if (
-        managedRoot &&
-        (![204, 404].includes(result.status) || !(await rootServerEmpty(record.url, record.password!)))
-      )
-        throw new GateError('OpenCode root server is not confirmed empty; retained for neighbouring sessions');
-    } catch (error) {
-      if (managedRoot) throw error;
-      /* holder already gone; the reap below is the cleanup */
+    if (managedRoot) {
+      publish = await deleteOpenCodeRoot(
+        {
+          home: record.home!,
+          task: record.task!,
+          address: record.address!,
+          ref: record.ref!,
+          nativeId: record.sessionId,
+          cwd: record.cwd!,
+          env: process.env,
+        },
+        record.password!,
+        perform!,
+        () => finishOpenCodeObservation(record, perform),
+      );
+    } else {
+      await finishOpenCodeObservation(record, perform);
+      const remove = () => deleteSession(record.url!, record.password!, record.sessionId!);
+      const deletion = perform ? perform(remove) : remove();
+      try {
+        await deletion;
+      } catch {
+        /* holder already gone; the reap below is the cleanup */
+      }
     }
   }
   if (selected) retire();
   await reapHolder(record.holderPid!, { identity: record.holderProcess, perform });
+  return publish;
 }
 
 // Stop a session, ref-only. Idempotent: no entry is an outcome with its own words. The session
@@ -2097,8 +2113,9 @@ export async function stopOpenCodeSession(
     return { ok: true, stopped: false, note: `no opencode session record for «${ref}»` };
   }
   const retire = captureRetirement(ref, entry!.recordPath!, record, process.env, undefined, false, selected?.verify);
-  await stopOwnedServer(record, entry!.recordPath!, retire, Boolean(selected));
+  const publish = await stopOwnedServer(record, entry!.recordPath!, retire, selected ? 'bound' : 'stop');
   retire(() => {
+    publish?.();
     if (record.home && record.task && record.address && record.sessionId && taskExists(record.home, record.task)) {
       const task = readTask(record.home, record.task);
       const p = participantOf(task, record.address);
@@ -2204,7 +2221,7 @@ export async function sweepParticipant(
       );
     }
     const retire = captureRetirement(r.ref, r.recordPath, record, env, taskLocked);
-    await stopOwnedServer(record, r.recordPath, retire);
+    await stopOwnedServer(record, r.recordPath, retire, 'sweep');
     retire(() => {
       if (r.recordPath) rmSync(`${r.recordPath}.holder.log`, { force: true });
       opencodeRegistry.dropSession(r.ref, env);
@@ -2355,7 +2372,7 @@ export const opencodeDriver: LibDriver = {
       throw new GateError('OpenCode reporter isolation requires version 2.3.2');
   },
   id: OPENCODE,
-  managedRoot: openCodeRoot(prepare),
+  managedRoot: openCodeRoot(prepare, opencodeRegistry.sessionFile),
   prepareRootLaunch: prepareOpenCodeRoot,
   capabilities: {
     spawn: true,
