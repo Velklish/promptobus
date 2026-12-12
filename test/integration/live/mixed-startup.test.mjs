@@ -86,33 +86,38 @@ for (const malformed of [false, true]) {
   test(
     'SIGTERM during warden startup ' + (malformed ? 'retains a malformed seat' : 'removes the task seat'),
     async () => {
-      if (malformed) writeFileSync(retainSeatFlag, 'retain malformed task warden seat');
       const barrier = path.join(SB, malformed ? 'cold-retained-seat.json' : 'cold-start.json');
-      const run = start([], { PROMPTOBUS_E2E_ROOT: externalMechanism, PROMPTOBUS_TEST_MIXED_COLD_START: barrier });
-      const owner = await waitFor(() => readCompleteJson(barrier) ?? (run.exit && { earlyExit: run.exit }), {
-        timeoutMs: 60000,
-      });
-      const task = owner ? store.readTask(owner.home, owner.task) : null;
-      const pending =
-        owner?.cli &&
-        owner?.owner &&
-        owner.parent === run.child.pid &&
-        owner.seat?.pid === owner.owner.pid &&
-        processState(owner.cli) === 'alive' &&
-        processState(owner.owner) === 'alive' &&
-        !store.participantOf(task, WORKER) &&
-        !store.participantOf(task, REVIEWER);
-      run.child.kill('SIGTERM');
-      writeFileSync(barrier + '.release', 'release');
-      const exit = await Promise.race([run.done, expiry(30000)]);
-      const { out } = run;
-      const preExit = JSON.parse(line(run.out, /^ {2}· pre-exit: (.+)$/m) ?? 'null');
-      const ownerExited = !!owner?.owner && processState(owner.owner) === 'dead';
-      const sandboxRetained = !!owner?.cwd && existsSync(path.dirname(owner.cwd));
-      const seatFile = owner ? wardenMarkFile(owner.home, owner.task) : null;
-      const physicalSeat = seatFile && existsSync(seatFile) ? realpathSync(seatFile) : null;
-      const seatContents = physicalSeat ? readFileSync(physicalSeat, 'utf8') : null;
+      let run, owner;
       try {
+        if (malformed) writeFileSync(retainSeatFlag, 'retain malformed task warden seat');
+        run = start([], { PROMPTOBUS_E2E_ROOT: externalMechanism, PROMPTOBUS_TEST_MIXED_COLD_START: barrier });
+        owner = await waitFor(
+          () => {
+            if (run.exit) assert.fail(JSON.stringify({ exit: run.exit, out: run.out }));
+            return readCompleteJson(barrier);
+          },
+          { timeoutMs: 60000 },
+        );
+        const task = owner ? store.readTask(owner.home, owner.task) : null;
+        const pending =
+          owner?.cli &&
+          owner?.owner &&
+          owner.parent === run.child.pid &&
+          owner.seat?.pid === owner.owner.pid &&
+          processState(owner.cli) === 'alive' &&
+          processState(owner.owner) === 'alive' &&
+          !store.participantOf(task, WORKER) &&
+          !store.participantOf(task, REVIEWER);
+        run.child.kill('SIGTERM');
+        writeFileSync(barrier + '.release', 'release');
+        const exit = await Promise.race([run.done, expiry(30000)]);
+        const { out } = run;
+        const preExit = JSON.parse(line(run.out, /^ {2}· pre-exit: (.+)$/m) ?? 'null');
+        const ownerExited = !!owner?.owner && processState(owner.owner) === 'dead';
+        const sandboxRetained = !!owner?.cwd && existsSync(path.dirname(owner.cwd));
+        const seatFile = owner ? wardenMarkFile(owner.home, owner.task) : null;
+        const physicalSeat = seatFile && existsSync(seatFile) ? realpathSync(seatFile) : null;
+        const seatContents = physicalSeat ? readFileSync(physicalSeat, 'utf8') : null;
         assert.ok(pending, JSON.stringify({ owner, out }));
         assert.equal(exit?.code, 143, out);
         assert.match(out, /run cut off by SIGTERM/);
@@ -135,7 +140,7 @@ for (const malformed of [false, true]) {
         }
       } finally {
         if (malformed) rmSync(retainSeatFlag);
-        if (!exit) {
+        if (run && !run.exit) {
           run.child.kill('SIGKILL');
           await run.done;
         }

@@ -709,7 +709,8 @@ function smoke(file) {
       installed.version === receipt.version && resolved.includes(attempt.resolved),
       'Installed public package version or resolved commit mismatch',
     );
-    const cli = launch('node', [path.join(temporary, 'node_modules/promptobus/bin/promptobus.js'), '--version'], {
+    const entry = path.join(temporary, 'node_modules/promptobus/bin/promptobus.js');
+    const cli = launch('node', [entry, '--version'], {
       cwd: temporary,
       encoding: 'utf8',
     });
@@ -718,6 +719,12 @@ function smoke(file) {
       cli.status === 0 && attempt.cliVersion === `promptobus ${receipt.version}`,
       'Installed CLI version mismatch',
     );
+    const help = launch('node', [entry, '--help'], {
+      cwd: temporary,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', err],
+    });
+    requireThat(help.status === 0 && help.stdout?.includes('Usage: promptobus'), 'Installed CLI help failed');
     attempt.status = 'passed';
   } catch (error) {
     attempt.status = 'failed';

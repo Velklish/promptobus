@@ -77,7 +77,7 @@ Run the separate check after publication:
 npm run release -- smoke --receipt /durable/releases/promptobus-0.33.0.json
 ```
 
-`smoke` installs `git+https://github.com/Velklish/promptobus.git#vX.Y.Z` with npm in a fresh temporary prefix. It verifies the installed package version, lockfile's resolved commit and installed CLI `--version`, and checks the public annotated object/target before and after installation. Each attempt retains its result and install stdout/stderr outside the temporary prefix. Failure is a release failure to report and investigate; it never retags or replaces the public ref. A repeat `smoke` adds another attempt. Publication recovery and smoke perform no full-suite rerun.
+`smoke` installs `git+https://github.com/Velklish/promptobus.git#vX.Y.Z` with npm in a fresh temporary prefix. It verifies the installed package version, the lockfile's resolved commit and the installed CLI's `--version` output. It also checks `--help` for the usage line to exercise CLI loading, since the version check reads only the manifest. It checks the public annotated object and target before and after installation. Each attempt retains its result and install stdout/stderr outside the temporary prefix. Failure is a release failure to report and investigate; it never retags or replaces the public ref. A repeat `smoke` adds another attempt. Publication recovery and smoke perform no full-suite rerun.
 
 ### Post-tag CI inventory
 

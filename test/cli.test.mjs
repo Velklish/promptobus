@@ -24,7 +24,7 @@ import path from 'node:path';
 import { Writable } from 'node:stream';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { capture, captureSplit, expectFail } from './console.mjs';
+import { capture, expectFail } from './console.mjs';
 import { sourceFile, sourceFilesUnder } from './source-files.mjs';
 
 // Load the engine only after the recovery counter installs its module hook.
@@ -48,7 +48,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const LIB = path.join(here, '..', 'lib');
 
 test('version aliases work without loading the CLI or resolving a workspace', () => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'promptobus-version-'));
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'promptobus-test-version-'));
   try {
     mkdirSync(path.join(dir, 'bin'));
     writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ type: 'module', version: '4.5.6' }));
@@ -353,15 +353,25 @@ for (const pending of [true, false]) {
 
         const refusalHost = createStandaloneHost({ cwd: root, home, version: host.version });
         const reject = async (argv, reason) => {
+          const stop = new Error('CLI exited');
+          const diagnostics = [];
+          const record = (line) => diagnostics.push(line);
+          const warn = t.mock.method(console, 'warn', record);
+          const error = t.mock.method(console, 'error', record);
+          let refusal;
           const exit = t.mock.method(process, 'exit', (code) => {
-            throw new Error('exit ' + code);
+            // The CLI can catch the mock's throw and call fail again. A real exit ends at the first call.
+            refusal ??= { code, err: diagnostics.join('\n') };
+            throw stop;
           });
           try {
-            const { err } = await captureSplit(() =>
-              assert.rejects(() => runPromptobus(argv, { host: refusalHost, cwd: root, env }), /^Error: exit 1$/),
+            await assert.rejects(
+              () => runPromptobus(argv, { host: refusalHost, cwd: root, env }),
+              (e) => e === stop,
             );
-            assert.match(err, reason);
-            assert.doesNotMatch(err, /bus recovery/);
+            assert.equal(refusal.code, 1, refusal.err);
+            assert.match(refusal.err, reason);
+            assert.doesNotMatch(refusal.err, /bus recovery/);
             assert.equal(
               planningTreeHash(root),
               before,
@@ -369,6 +379,8 @@ for (const pending of [true, false]) {
             );
           } finally {
             exit.mock.restore();
+            error.mock.restore();
+            warn.mock.restore();
           }
         };
         await reject(
