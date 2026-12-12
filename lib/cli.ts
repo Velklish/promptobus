@@ -280,9 +280,10 @@ Participant launch options: --context-purpose technical|user-facing|author-voice
                         --native-store <path> --executable <absolute-native-binary>
                               approve a separate process-owned native root profile;
                               Codex TUI/resume requires explicit --no-daemon
-  ${cmd} service headers (--profile <id> | --client-file <path>) [--service-home <path>]
-                              native headers helper; --standalone selects that mode
+  ${cmd} service headers (--profile <id> [--standalone] | --client-file <path>)
+                        [--service-home <path>]
   ${cmd} service preflight --standalone --profile <id> --native-id <id>
+                          [--service-home <path>]
                               explicitly recover capability for the same proved
                               native process; uncertain mutations refuse recovery
   ${cmd} mcp
@@ -292,8 +293,13 @@ Participant launch options: --context-purpose technical|user-facing|author-voice
                               private transport for promptobus-root; native identity
                               stays pending until the approved actual hook proof.
   ${cmd} install [--harnesses claude,cursor,codex] [--check] [--dry-run]
-                              install project-level bus hooks; the first call saves
-                              the harness list in promptobus.json
+                              install project-level bus hooks and save the harness
+                              list in promptobus.json on write
+                              | Mode        | --harnesses |
+                              | first write | required    |
+                              | saved list  | optional    |
+                              | --check     | optional    |
+                              | --dry-run   | optional    |
   ${cmd} uninstall [--harnesses claude,cursor,codex]
                               remove owned project-level hooks only
 `;

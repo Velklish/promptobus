@@ -532,3 +532,45 @@ test('PB-300 host routing paths and writable behavior agree', () => {
     ),
   );
 });
+
+test('CLI help: service header alternatives, recovery path and first install', async (t) => {
+  const result = spawnSync(process.execPath, [path.join(root, 'bin/promptobus.js'), '--help'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const blocks = result.stdout.split(/\n\s*promptobus\s+/);
+  const command = (name) => blocks.find((block) => block.startsWith(name + ' ')).replace(/\s+/g, ' ');
+  await t.test('only profile headers accept standalone', () => {
+    const headers = command('service headers');
+    const choices = headers
+      .match(/\(([^)]+)\)/)[1]
+      .split('|')
+      .map((part) => part.trim());
+    assert.deepEqual(choices.sort(), ['--client-file <path>', '--profile <id> [--standalone]']);
+    assert.equal(headers.match(/--standalone/g)?.length, 1);
+    assert.ok(headers.includes('[--service-home <path>]'));
+  });
+  await t.test('preflight permits a service home override', () => {
+    const preflight = command('service preflight');
+    assert.ok(preflight.includes('[--service-home <path>]'));
+    for (const flag of ['--standalone', '--profile <id>', '--native-id <id>'])
+      assert.ok(preflight.replace(/\[[^\]]+\]/g, '').includes(flag), flag);
+  });
+  await t.test('only the first write needs a harness list', () => {
+    const rows = blocks
+      .find((block) => block.startsWith('install '))
+      .split('\n')
+      .filter((line) => line.trimStart().startsWith('|'))
+      .map((line) =>
+        line
+          .split('|')
+          .slice(1, -1)
+          .map((cell) => cell.trim()),
+      );
+    assert.deepEqual(rows.shift(), ['Mode', '--harnesses']);
+    assert.deepEqual(rows.sort(), [
+      ['--check', 'optional'],
+      ['--dry-run', 'optional'],
+      ['first write', 'required'],
+      ['saved list', 'optional'],
+    ]);
+  });
+});
