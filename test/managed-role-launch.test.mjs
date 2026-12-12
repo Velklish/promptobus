@@ -1,4 +1,5 @@
 import './home.mjs';
+import { seedDriver } from './routing-fixture.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -396,6 +397,7 @@ try {
   };
 
   REGISTRY.drivers['fake-role'] = fakeDriver;
+  seedDriver('fake-role', fakeDriver.options.defaultModel);
   try {
     const capHost = Object.create(host);
     capHost.declaredTools = () => ['fake-role', 'codex'];
@@ -460,7 +462,7 @@ try {
       tasks: readdirSync(path.join(home, 'tasks')).sort(),
       journals: [refusedTask, reviewTask].map((id) => readFileSync(path.join(home, 'tasks', id, 'task.json'), 'utf8')),
     });
-    const common = { task: refusedTask, harness: 'fake-role', tool: fakeTool };
+    const common = { task: refusedTask, harness: 'fake-role', tool: fakeTool, allowPayg: true };
     const calls = {
       worker: () => spawn(fakeHost, { ...common, repo: 'extra-role-repo', brief: roleBrief }),
       teamlead: () => spawn(fakeHost, { ...common, teamlead: true, brief: roleBrief, slug: 'fake-tl' }),

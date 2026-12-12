@@ -49,26 +49,12 @@ test('adr: the index lists exactly the ADR files present', () => {
 });
 
 const adr005 = textOf('adr-005-ten-point-scale-absolute-bands-calibrate.md');
-const bands = adr005.split('### Absolute bands')[1]?.split('**4. Overlays.**')[0] ?? '';
-test('adr: overlay schemaVersion is 2 and v1 survives only without rating-scale keys', () =>
-  assert.ok(
-    adr005.includes('Catalog and overlay `schemaVersion` are both 2') &&
-      adr005.includes(
-        'A v1 overlay is read only when it carries none of `ratings`, `qualityFloor` and `reviewerQualityFloor`',
-      ) &&
-      !/schemaVersion` of an overlay stays 1/.test(adr005),
-    'the retired v1-only overlay rule came back, or the v1 exception is missing',
-  ));
-
-test('adr: absolute bands name the dated anchor pairs', () =>
-  assert.ok(
-    bands.includes('Terminal-Bench 2.1 | Codex CLI | 60 % | 90 %') &&
-      bands.includes('40 tokens/s | 310 tokens/s') &&
-      bands.includes('$2.50 / 1M tokens | $30.00 / 1M tokens') &&
-      bands.includes('40 → 60 pair for Claude Code') &&
-      bands.includes('no Codex anchor pair'),
-    'the anchor table or the Codex 4.0 refusal is missing',
-  ));
+test('adr: selection needs confirmed work and authority independent of learning', () => {
+  assert.match(adr005, /Learning cannot grant permission/);
+  assert.match(adr005, /Attribute requested changes/);
+  assert.match(adr005, /Overlay schemaVersion 2/);
+  assert.match(adr005, /Version 1 remains readable for supported constraints/);
+});
 
 test('adr: the ownerless exception covers done, stop and dismiss, and sweep does not', () => {
   const adr017 = textOf('adr-017-the-owner-gate-is-a-positive-proof.md');

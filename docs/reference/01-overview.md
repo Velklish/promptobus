@@ -86,7 +86,7 @@ Mailbox readers share one `readRecord(file, name, attic)` for parse, validation 
 
 Sidecar files the CLI writes (warden, wake, health, worker catalogs) sit in the same task directory. The engine API does not own them.
 
-One file sits at the root of the store rather than under `tasks/`: `model-routing.json`, the `workspace` overlay layer, which under the standalone host is the writable one — the file `promptobus models strategy --set` records `defaults.strategy` in, mode `0600` ([02-host](02-host.md) § The writable layer). It is state the tool writes, which is why it is here and not in the repository root, and it is per-workspace exactly as the store is. The availability cache and the participant telemetry are NOT here: they are account-scoped and live at the paths `routingPaths()` names, off the user home under standalone.
+The workspace routing overlay lives at `<promptobusHome>/model-routing.json`. Selection reads it alongside the user policy. The cache, local evidence and telemetry live in the account directory named by [routingPaths()](02-host.md#model-routing-paths).
 
 ## Machine lease
 

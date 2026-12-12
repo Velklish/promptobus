@@ -1,4 +1,5 @@
 import './home.mjs';
+import './routing-fixture.mjs';
 import test from 'node:test';
 import { transcriptAnswer } from '../lib/report-transcript.js';
 import assert from 'node:assert/strict';
@@ -82,7 +83,13 @@ test('OpenCode reporter isolates configuration, restricts tools and cannot route
   const task = 'report-plan-t20261102-000001';
   createTask(home, { id: task, owner: 'owner' });
   const opts = { task, harness: 'opencode' };
-  await assert.rejects(planReport(host, opts), /requires --model/);
+  const workerOnly = 'fixture/one';
+  writeFileSync(
+    host.routingPaths().overlays.at(-1).path,
+    JSON.stringify({ schemaVersion: 2, deny: { byRole: { reviewer: { models: [workerOnly] } } } }),
+  );
+  await assert.rejects(planReport(host, { ...opts, model: workerOnly }), /policy workspace/);
+  await assert.rejects(planReport(host, opts), /requires --model|choose once/);
   const { launch, driver, prompt } = await planReport(host, { ...opts, model: 'fixture/local' });
   const { permission } = JSON.parse(launch.files[0].text);
   assert.equal(launch.env.OPENCODE_DISABLE_PROJECT_CONFIG, '1');
@@ -101,12 +108,11 @@ test('OpenCode reporter isolates configuration, restricts tools and cannot route
   assert.throws(() => driver.validateReporterTool(root + '/unverified', {}, root), /2\.3\.2/);
   const model = 'opencode-go/minimax-m3';
   assert.equal((await planReport(host, { ...opts, model })).model, model);
-  await assert.rejects(planReport(host, { ...opts, model, effort: 'unknown' }), /unknown value/);
-  await assert.rejects(planReport(host, { ...opts, strategy: 'balanced' }), /Nothing survived filtering/);
-  assert.equal((await planReport(host, { ...opts, model: 'fixture/local', strategy: 'balanced' })).decision, null);
-  await assert.rejects(
-    planReport(host, { ...opts, strategy: 'balanced', model: 'opencode-go/minimax-m3' }),
-    /reviewer|role|tuple/,
+  await assert.rejects(planReport(host, { ...opts, model, effort: 'unknown' }), /unknown value|constraint-mismatch/);
+  await assert.rejects(planReport(host, { ...opts, strategy: 'balanced' }), /Remove strategy/);
+  assert.equal(
+    (await planReport(host, { ...opts, model: 'fixture/local', prefer: 'speed' })).decision.chosen.model,
+    'fixture/local',
   );
 });
 

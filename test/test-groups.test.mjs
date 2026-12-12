@@ -25,7 +25,7 @@ import { privateRunnerCopySource } from './runner-copy.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const files = [
   'cli.test.mjs',
-  'model-routing-calibrate.test.mjs',
+  'model-routing-sources.test.mjs',
   'model-routing-resolver.test.mjs',
   'promptobus-review.test.mjs',
   'lead-lifecycle.test.mjs',
@@ -40,17 +40,17 @@ const files = [
 const select = (paths) => selector.selectTests(paths, files);
 
 test('one subsystem selects its group and reports omitted groups and files', () => {
-  const plan = select(['test/model-routing-calibrate.test.mjs']);
+  const plan = select(['test/model-routing-sources.test.mjs']);
   assert.equal(plan.full, false);
   assert.deepEqual(plan.selectedGroups, ['model-routing']);
-  assert.deepEqual(plan.files, ['model-routing-calibrate.test.mjs', 'model-routing-resolver.test.mjs']);
+  assert.deepEqual(plan.files, ['model-routing-resolver.test.mjs', 'model-routing-sources.test.mjs']);
   assert.deepEqual(plan.omittedGroups, ['integration', 'lifecycle', 'reviewer-files', 'store']);
   assert.equal(plan.omittedFiles.length, 10);
 });
 
 for (const rel of [
-  'lib/model-routing/calibrate.js',
-  'lib/model-routing/calibrate.ts',
+  'lib/model-routing/history.js',
+  'lib/model-routing/history.ts',
   'lib/fuzzy.ts',
   'lib/model-routing/render.ts',
 ]) {
@@ -58,7 +58,7 @@ for (const rel of [
     const plan = select([rel]);
     assert.equal(plan.full, false);
     assert.deepEqual(plan.selectedGroups, ['integration', 'lifecycle', 'model-routing']);
-    assert.ok(plan.files.includes('model-routing-calibrate.test.mjs'));
+    assert.ok(plan.files.includes('model-routing-sources.test.mjs'));
     assert.ok(plan.files.includes('cli.test.mjs'));
     assert.ok(plan.files.includes('promptobus-review.test.mjs'));
   });
@@ -126,7 +126,7 @@ test('shared protocol and transport dependencies require the complete suite', ()
 test('unmapped production, fixture, runner, config, dependency and documentation changes require full', () => {
   for (const rel of [
     'lib/new-module.js',
-    'test/fixtures/model-routing/catalog.json',
+    'test/fixtures/model-routing/snapshot.json',
     'test/home.mjs',
     'test/run.mjs',
     'test/groups.mjs',
@@ -172,7 +172,7 @@ function repo() {
   git(dir, 'init', '-q');
   git(dir, 'config', 'user.email', 'test@example.invalid');
   git(dir, 'config', 'user.name', 'Test');
-  for (const rel of ['lib/fuzzy.js', 'lib/model-routing/calibrate.js', 'test/store.test.mjs']) {
+  for (const rel of ['lib/fuzzy.js', 'lib/model-routing/history.js', 'test/store.test.mjs']) {
     mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
     writeFileSync(path.join(dir, rel), 'export const original = true;\n');
   }
@@ -195,9 +195,9 @@ test('Git rename selection includes both old and new names and unions groups', (
 
 test('Git deletion retains the removed production path for dependent selection', () => {
   const { dir, base } = repo();
-  git(dir, 'rm', '-q', 'lib/model-routing/calibrate.js');
+  git(dir, 'rm', '-q', 'lib/model-routing/history.js');
   const input = changes(dir, base);
-  assert.ok(input.paths.includes('lib/model-routing/calibrate.js'));
+  assert.ok(input.paths.includes('lib/model-routing/history.js'));
   assert.deepEqual(select(input.paths).selectedGroups, ['integration', 'lifecycle', 'model-routing']);
 });
 
@@ -208,13 +208,13 @@ test('Git selection includes committed, staged, unstaged and untracked dirty inp
   git(dir, 'commit', '-qm', 'change');
   writeFileSync(path.join(dir, 'test/store.test.mjs'), 'export const staged = true;\n');
   git(dir, 'add', 'test/store.test.mjs');
-  writeFileSync(path.join(dir, 'lib/model-routing/calibrate.js'), 'export const dirty = true;\n');
+  writeFileSync(path.join(dir, 'lib/model-routing/history.js'), 'export const dirty = true;\n');
   writeFileSync(path.join(dir, 'unknown file\nwith space.js'), 'export const unknown = true;\n');
   const input = changes(dir, base);
   assert.equal(input.base, base);
   assert.deepEqual(
     input.paths,
-    ['lib/fuzzy.js', 'lib/model-routing/calibrate.js', 'test/store.test.mjs', 'unknown file\nwith space.js'].sort(),
+    ['lib/fuzzy.js', 'lib/model-routing/history.js', 'test/store.test.mjs', 'unknown file\nwith space.js'].sort(),
   );
   assert.equal(select(input.paths).full, true);
 });
@@ -297,7 +297,7 @@ test(
 );
 
 test('a deliberately broken dependent test is selected and actually reddens its verdict', () => {
-  const plan = select(['lib/model-routing/calibrate.js']);
+  const plan = select(['lib/model-routing/history.js']);
   const dir = runnerCopy();
   for (const name of files)
     writeFileSync(path.join(dir, name), "import test from 'node:test'; test('selected', () => {});\n");
@@ -442,7 +442,7 @@ test('local command executes its selected scope and propagates the dependent fai
     writeFileSync(path.join(dir, 'test', name), "import test from 'node:test'; test('selected', () => {});\n");
   const base = commitFixture(dir);
   writeFileSync(
-    path.join(dir, 'test/model-routing-calibrate.test.mjs'),
+    path.join(dir, 'test/model-routing-sources.test.mjs'),
     "import assert from 'node:assert/strict'; import { existsSync } from 'node:fs'; import test from 'node:test'; test('local dependent verdict', () => { assert.ok(existsSync('built')); assert.equal(1, 2); });\n",
   );
   const invoke = (...args) =>

@@ -14,6 +14,8 @@ import { REGISTRY } from '../lib/drivers.js';
 import { createHarnessRegistry } from '../lib/harness-registry.js';
 import {
   liveReservations,
+  launchDirectManagedDriver,
+  occupiedSeats,
   reservationFile,
   reserveLiveSeat,
   reservedSpawn,
@@ -467,6 +469,54 @@ try {
     assert.equal(liveReservations(delayed.home, delayed.task).length, 0);
   });
 
+  await test('direct reporters and approvers share the locked cap with teamleads, including unconfirmed and released seats', async () => {
+    const f = fixture('codex');
+    const registry = createHarnessRegistry({ harness: 'codex' });
+    const ref = 'attached-teamlead';
+    registry.writeSession({ ref, holderPid: process.pid, threadId: 'lead', state: 'alive' }, f.env);
+    store.upsertParticipant(
+      f.home,
+      f.task,
+      store.participantRecord('teamlead:alpha', { harness: 'codex', sessionRef: ref, mode: 'managed' }),
+    );
+    const seats = () => occupiedSeats(f.host, f.task, 'reporter', { codex: 1, cursor: 1 });
+    assert.deepEqual(seats(), [{ harness: 'codex' }]);
+    const launch = async (address, spawn) =>
+      launchDirectManagedDriver(
+        { id: 'codex', spawn },
+        { argv: [], files: [] },
+        {
+          host: f.host,
+          home: f.home,
+          task: f.task,
+          address,
+          ref: address,
+          env: f.env,
+          role: address.split(':')[0],
+          persist: () => {},
+        },
+      );
+    for (const address of ['reporter', 'approver:main'])
+      await assert.rejects(
+        launch(address, () => assert.fail('launch exceeded cap')),
+        /caps.liveParticipants.codex=1/,
+      );
+    registry.writeSession({ ref, holderPid: Number.MAX_SAFE_INTEGER, threadId: 'lead', state: 'dead' }, f.env);
+    assert.deepEqual(seats(), []);
+    await assert.rejects(
+      launch('reporter', async (plan) => {
+        assert.equal(liveReservations(f.home, f.task).length, 1);
+        await assert.rejects(
+          launch('approver:main', () => assert.fail('overlap')),
+          /caps.liveParticipants.codex=1/,
+        );
+        plan.liveSeat.stopped();
+        throw new Error('test release');
+      }),
+      /test release/,
+    );
+    assert.equal(liveReservations(f.home, f.task).length, 0);
+  });
   for (const stopped of [false, true]) {
     await test(`Failed lift releases only with stop proof = ${stopped}`, async () => {
       const f = fixture('opencode');

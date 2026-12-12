@@ -1,16 +1,8 @@
+import { history, key, observe, projectOf } from './history.js';
 // Participant telemetry: the collecting half.
 // [guides/model-routing.md#participant-telemetry-the-collecting-half](../../docs/guides/model-routing.md#participant-telemetry-the-collecting-half)
 
-import {
-  appendFileSync,
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  statSync,
-  truncateSync,
-} from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, truncateSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 
@@ -75,12 +67,11 @@ interface TimingState {
   deliverySamples: number;
 }
 interface RoutingReading {
+  subscription?: string | null;
   step?: string;
   role?: string;
   windows?: unknown[];
   tupleId?: unknown;
-  strategy?: unknown;
-  strategySource?: unknown;
 }
 interface GenerationInput {
   harness?: string;
@@ -89,8 +80,6 @@ interface GenerationInput {
   from?: unknown;
   until?: string;
   tupleId?: unknown;
-  strategy?: unknown;
-  strategySource?: unknown;
   sessionId?: unknown;
   tokenLog?: TokenLogIdentity;
   tokenLogHistory?: TokenLogIdentity[];
@@ -113,8 +102,6 @@ interface CollectedRecord extends TelemetryRecord {
   step: string;
   effort: string | null;
   tuple: string | null;
-  strategy: string | null;
-  strategySource: string | null;
   spawnedAt: string | null;
   lastResultAt: string | null;
   endedAt: string;
@@ -758,10 +745,11 @@ function endReader(
   host: PromptobusHost,
   harness: string,
   at: number,
-  snapshot: SnapshotDocument | null = null,
+  snapshot: SnapshotDocument | null,
+  subscription?: string | null,
 ): (id: string) => number | null {
   const entry = snapshotEntryOf(host, harness, snapshot);
-  if (!telemetryEntryFresh(entry, at)) return () => null;
+  if ((entry?.subscription ?? null) !== (subscription ?? null) || !telemetryEntryFresh(entry, at)) return () => null;
   const byId = new Map<string, number>();
   for (const w of Array.isArray(entry!.windows) ? entry!.windows : []) {
     if (typeof w?.id === 'string' && typeof w.usedPercent === 'number' && telemetryWindowFresh(w, entry, at))
@@ -875,7 +863,7 @@ export function tallies(home: string, id: string, window: Partial<TokenBounds> |
 /** Whether this participant ever lifted a session — the one predicate deciding both who gets a
  * row and who counts as a neighbour. A record with no model never lifted one. */
 function lifted(p: Participant, registry: RoleRegistry | null = null) {
-  if (['teamlead', 'orchestrator'].includes(p?.role)) {
+  if (['teamlead', 'orchestrator', 'reporter'].includes(p?.role)) {
     return Boolean(ownText(p.metadata?.sessionId) || ownText(p.metadata?.owner) || ownText(p.metadata?.model));
   }
   const entry = registry ? roleEntry(registry, p?.role) : null;
@@ -973,8 +961,6 @@ function priorHarnessGenerations(p: Participant) {
       from: isTimestamp(row.from) ? isoStamp(row.from) : null,
       until: isoStamp(row.until!),
       tupleId: ownText(row.tupleId),
-      strategy: ownText(row.strategy),
-      strategySource: ownText(row.strategySource),
       tokenLog: row.tokenLog?.sessionId === row.sessionId ? row.tokenLog : null,
       tokenLogHistory: Array.isArray(row.tokenLogHistory) ? row.tokenLogHistory : null,
     }));
@@ -1013,7 +999,7 @@ export function telemetryRecords(
       (savedRouting?.step ?? savedRouting?.role) === p.role && isRoutedRole(savedRouting?.role as string)
         ? savedRouting!.role
         : null;
-    const catalogRole = ['teamlead', 'orchestrator'].includes(p.role)
+    const catalogRole = ['teamlead', 'orchestrator', 'reporter'].includes(p.role)
       ? p.role
       : (savedRole ?? roleEntry(registry, p.role)?.catalogRole ?? p.role);
     const closed = priorHarnessGenerations(p);
@@ -1042,8 +1028,6 @@ export function telemetryRecords(
         model: gen.model,
         effort: gen.effort,
         tuple: gen.tupleId,
-        strategy: gen.strategy,
-        strategySource: gen.strategySource,
         spawnedAt,
         lastResultAt: tally.lastResultAt,
         endedAt: ended,
@@ -1083,8 +1067,9 @@ export function telemetryRecords(
     const observation = throughput?.get(addressOf(p)!) ?? null;
     const timingSince = closed.length ? closed[closed.length - 1].until : null;
     const timing = timingFor(home, meta.id, addressOf(p)!, p.id, at, timingSince);
-    if (!ends.has(p.harness)) ends.set(p.harness, endReader(host, p.harness, at, snapshot));
-    const readEnd = ends.get(p.harness)!;
+    const endKey = key(p.harness, routing.subscription);
+    if (!ends.has(endKey)) ends.set(endKey, endReader(host, p.harness, at, snapshot, routing.subscription));
+    const readEnd = ends.get(endKey)!;
     rows.push({
       schemaVersion: TELEMETRY_VERSION,
       recordedAt,
@@ -1097,11 +1082,6 @@ export function telemetryRecords(
       model,
       effort: typeof p.metadata?.effort === 'string' && p.metadata.effort ? p.metadata.effort : null,
       tuple: typeof routing.tupleId === 'string' && routing.tupleId ? routing.tupleId : null,
-      strategy: typeof routing.strategy === 'string' && routing.strategy ? routing.strategy : null,
-      // `strategySource` is read defensively: a build that does not write it yet
-      // leaves `null`, and a record of it is still a record of the strategy.
-      strategySource:
-        typeof routing.strategySource === 'string' && routing.strategySource ? routing.strategySource : null,
       spawnedAt,
       lastResultAt: tally.lastResultAt,
       endedAt: ended,
@@ -1149,26 +1129,51 @@ export function appendTelemetry(
   const fresh = !existsSync(file);
   appendFileSync(file, `${rows.map((r) => JSON.stringify(r)).join('\n')}\n`, { mode: TELEMETRY_MODE });
   if (fresh) chmodSync(file, TELEMETRY_MODE);
+  history(host, at, true, (d) => recordParticipants(host, meta, rows, at, d));
   return { file, written: rows.length };
 }
-
-/** How many records the file holds and how large it is; `null` for no file, `unreadable` for one
- * that cannot be read — which must not read as "no records yet". */
-function telemetrySize(host: PromptobusHost) {
-  const file = telemetryFileOf(host);
-  if (!existsSync(file)) return null;
-  try {
-    const records = readFileSync(file, 'utf8')
-      .split('\n')
-      .filter((l) => l.trim()).length;
-    return {
-      file,
-      records,
-      bytes: statSync(file).size,
-      unreadable: false,
-    };
-  } catch (e) {
-    return { file, records: null, bytes: null, unreadable: true, note: (e as Error).message };
+export function recordParticipants(
+  host: PromptobusHost,
+  meta: Task,
+  rows: CollectedRecord[],
+  at: number,
+  d: import('./history.js').History,
+) {
+  for (const r of rows) {
+    const p = meta.participants.find((p) => taskHash(p.id) === r.participant);
+    if (!p || !r.harness || !r.model) continue;
+    const previous = Array.isArray(p.metadata.harnessHistory) ? (p.metadata.harnessHistory as GenerationInput[]) : [];
+    const identity = previous[r.generation ?? 0] ?? p.metadata;
+    const routing = routingOf(p);
+    const id = key(r.task, r.participant, r.generation, r.spawnedAt);
+    if (d.attempts[id]?.revision) continue;
+    const parts = [r.tokens?.input, r.tokens?.output, r.tokens?.cacheRead, r.tokens?.cacheWrite];
+    const tokens = parts.every((n) => typeof n === 'number') ? (parts as number[]).reduce((a, b) => a + b, 0) : null;
+    observe(
+      d,
+      id,
+      {
+        generationKey: id,
+        source: 'native',
+        task: r.task,
+        performer: r.participant,
+        generation: r.generation,
+        start: r.spawnedAt ? Date.parse(r.spawnedAt) : undefined,
+        run: identity.sessionId ? key(r.harness, identity.sessionId) : null,
+        at: Date.parse(r.endedAt),
+        project: projectOf(host),
+        harness: r.harness,
+        model: r.model,
+        effort: r.effort,
+        role: r.step,
+        catalogRole: ['teamlead', 'orchestrator', 'reporter'].includes(r.step) ? r.step : r.role,
+        complexity: identity === p.metadata && typeof routing?.complexity === 'string' ? routing.complexity : null,
+        account: identity === p.metadata && typeof routing?.subscription === 'string' ? routing.subscription : null,
+        seconds: r.durationSec ?? null,
+        tokens,
+      },
+      at,
+    );
   }
 }
 
@@ -1190,14 +1195,4 @@ export function readTelemetry(host: Pick<PromptobusHost, 'routingPaths'>) {
     }
   }
   return { file, records, skipped };
-}
-
-/** The one line `models` prints: count and size only; role summary is in `telemetryStats`. */
-export function telemetryLine(host: PromptobusHost) {
-  const stats = telemetrySize(host);
-  if (!stats) return `telemetry: no records yet (${telemetryFileOf(host)})`;
-  if (stats.unreadable) {
-    return `telemetry: the file is there and could not be read (${stats.note}) — ${stats.file}`;
-  }
-  return `telemetry: ${stats.records} record(s), ${stats.bytes} B (${stats.file})`;
 }

@@ -10,6 +10,7 @@ import { makeServiceTestDirectory } from './service-test-directory.mjs';
 import { makeSandbox, stubCommand } from './sandbox.mjs';
 import { readCompleteJson, waitFor } from './harness.mjs';
 import { proveStandIsolation, STUB_BIN } from '../scripts/live-entry.mjs';
+import { standRouting } from './live-routing.mjs';
 import { RUN_OWNER_FILE, sweepLiveRuns } from '../scripts/canary-runs.mjs';
 import * as cursorStub from './harness-cursor.mjs';
 import * as cursorSession from '../lib/cursor-persist.js';
@@ -166,7 +167,7 @@ if(process.argv.includes('list-sessions')&&existsSync(${JSON.stringify(armed)}))
     return readFileSync(neighbour);
   }
   let before = signal && !lateRegistry && plantNeighbour();
-  const child = spawn(process.execPath, [entry], {
+  const child = spawn(process.execPath, [...standRouting, entry], {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, TMPDIR: ROOT, PROMPTOBUS_SERVICE_HOME: privateBeforeMigration, [STUB_BIN]: bins },
   });

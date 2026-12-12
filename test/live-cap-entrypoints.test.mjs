@@ -12,8 +12,10 @@ import { TMUX_VERSION } from './harness-cursor.mjs';
 import { hostOf } from '../lib/host.js';
 import { REGISTRY } from '../lib/drivers.js';
 import { spawn, spawnTeamlead } from '../lib/spawn.js';
+import { createHarnessRegistry } from '../lib/harness-registry.js';
+import { approverLift } from '../lib/approver.js';
 import { planReview, review } from '../lib/review.js';
-import { models } from '../lib/models.js';
+import { models, routeLift } from '../lib/models.js';
 import { reservationFile } from '../lib/live-reservation.js';
 import * as store from '../lib/store.js';
 
@@ -109,13 +111,252 @@ try {
       await test(`${harness} models and worker reviewer dry runs create no reservation`, async () => {
         const task = `preview-t20261110-${String(++serial).padStart(6, '0')}`;
         store.createTask(home, { id: task, title: 'Synthetic preview', owner: 'synthetic-owner' });
-        await quiet(() => spawn(host, { task, harness, brief, repo: repoAbs, worker: 'preview', dryRun: true }));
-        await quiet(() => review(host, { task, harness, target: repoAbs, title: 'Synthetic preview', dryRun: true }));
-        await quiet(() => models(host, { strategy: 'balance', noProbe: true, output: { write: () => {} } }));
+        await assert.rejects(
+          quiet(() => spawn(host, { task, harness, brief, repo: repoAbs, worker: 'preview', dryRun: true })),
+          /caps.liveParticipants/,
+        );
+        await assert.rejects(
+          quiet(() => review(host, { task, harness, target: repoAbs, title: 'Synthetic preview', dryRun: true })),
+          /caps.liveParticipants/,
+        );
+        await quiet(() => models(host, { prefer: 'speed', noProbe: true, output: { write: () => {} } }));
 
         assert.ok(!fs.existsSync(reservationFile(home, task)));
         assert.equal(calls, 0);
       });
+
+      const cap = { codex: 6, cursor: 8, opencode: 1 }[harness];
+      const model = { codex: 'gpt-5.4', cursor: 'auto', opencode: 'opencode-go/minimax-m3' }[harness];
+      const policy = {
+        schemaVersion: 2,
+        account: { [harness]: { covered: [model] } },
+        caps: { liveParticipants: { [harness]: cap } },
+      };
+      const gateTask = (role, prior = 'claude') => {
+        const task = 'admission-t20261110-' + String(++serial).padStart(6, '0');
+        store.createTask(home, { id: task, title: 'Synthetic admission', owner: 'synthetic-owner' });
+        for (const participant of role === 'reviewer' ? [] : ['worker', 'reviewer']) {
+          const address = participant + ':orders-api';
+          const started = new Date().toISOString();
+          store.bus(home, { cli: '0.39.0' }).assignParticipant(
+            task,
+            store.participantRecord(address, {
+              harness: prior,
+              repo: 'orders-api',
+              repoAbs,
+              started,
+              ...(participant === 'worker' ? { worktree: repoAbs } : { reviewAssignedAt: started }),
+            }),
+          );
+          store.sendMessage(home, task, {
+            from: address,
+            to: store.ORCHESTRATOR,
+            type: 'result',
+            body: 'synthetic done',
+          });
+        }
+        return task;
+      };
+      if (cap)
+        await test(harness + ' approver entrypoint refuses a full covered account before spawning', async () => {
+          fs.writeFileSync(overlay, JSON.stringify(policy));
+          const task = gateTask();
+          for (let i = 0; i < cap; i++)
+            store.upsertParticipant(
+              home,
+              task,
+              store.participantRecord('worker:seed' + i, {
+                harness,
+                mode: 'managed',
+                sessionRef: 'ref' + i,
+                sessionId: 'ref' + i,
+              }),
+            );
+          const registry = createHarnessRegistry({ harness });
+          for (let i = 0; i < cap; i++)
+            registry.writeSession(
+              { ref: 'ref' + i, sessionId: 'ref' + i, holderPid: process.pid, state: 'alive' },
+              process.env,
+            );
+          {
+            const adapterFor = () => ({
+              probe: () => ({
+                state: 'available',
+                reason: null,
+                source: 'probe',
+                checkedAt: new Date().toISOString(),
+                message: 'fixture',
+                models: [{ model }],
+                ...(harness === 'cursor' ? { autoPoolModels: ['auto'] } : {}),
+              }),
+            });
+            const options = { task, harness, tool, target: repoAbs, brief, model, adapterFor, refresh: true };
+            await assert.rejects(
+              quiet(() => approverLift(host, options)),
+              (error) => {
+                assert.ok(
+                  error.message.includes('caps.liveParticipants.' + harness + '=' + cap + ' in ' + overlay),
+                  error.message,
+                );
+                return true;
+              },
+            );
+            assert.equal(calls, 0);
+            assert.equal(fs.existsSync(reservationFile(home, task)), false);
+          }
+        });
+
+      if (harness === 'codex')
+        await test('dry-run with a Claude cap never asks the session list', async () => {
+          const task = gateTask('reviewer');
+          fs.writeFileSync(overlay, JSON.stringify({ ...policy, caps: { liveParticipants: { claude: 2 } } }));
+          store.upsertParticipant(
+            home,
+            task,
+            store.participantRecord('worker:occupied', { harness: 'claude', mode: 'managed', sessionRef: 'busy' }),
+          );
+          const actors = REGISTRY.drivers.claude;
+          const old = actors.inspect;
+          let observed = 0;
+          actors.inspect = () => {
+            observed++;
+            return { state: 'alive' };
+          };
+          try {
+            const adapterFor = () => ({
+              probe: () => ({
+                state: 'available',
+                reason: null,
+                source: 'probe',
+                checkedAt: new Date().toISOString(),
+                message: 'fixture',
+                models: [{ model }],
+              }),
+            });
+            const options = { harness, model, role: 'reviewer', adapterFor };
+            await routeLift(host, { ...options, refresh: true });
+            const pick = await routeLift(host, { ...options, dryRun: true, taskMeta: store.readTask(home, task) });
+            assert.equal(pick.harness, harness);
+            assert.equal(observed, 0);
+          } finally {
+            actors.inspect = old;
+          }
+        });
+      if (harness === 'codex')
+        for (const gate of ['reviewer', 'approver'])
+          await test(gate + ' refuses reuse that turns into a new launch while planning', async () => {
+            fs.writeFileSync(overlay, JSON.stringify(policy));
+            const task = gateTask();
+            const address = gate + ':orders-api';
+            store.upsertParticipant(
+              home,
+              task,
+              store.participantRecord(address, {
+                harness,
+                mode: 'managed',
+                sessionRef: 'current',
+                sessionId: 'session',
+                repo: 'orders-api',
+                repoAbs,
+                reviewSubject: repoAbs,
+                model,
+              }),
+            );
+            const old = driver.inspect;
+            let observations = 0;
+            driver.inspect = () => ({ state: ++observations === 1 ? 'alive' : 'dead', id: 'session' });
+            try {
+              const run = gate === 'reviewer' ? review : approverLift;
+              await assert.rejects(
+                quiet(() => run(host, { task, harness, tool, target: repoAbs })),
+                /Session changed during launch planning/,
+              );
+              assert.ok(observations >= 2);
+              assert.equal(calls, 0);
+            } finally {
+              driver.inspect = old;
+            }
+          });
+
+      if (harness === 'codex')
+        for (const gate of ['reviewer', 'approver'])
+          for (const strict of [false, true])
+            await test(gate + ' refuses a different tuple after capacity changes, strict=' + strict, async () => {
+              const task = gateTask(gate, 'opencode');
+              const preferred = 'claude-opus-5-5';
+              fs.writeFileSync(
+                overlay,
+                JSON.stringify({
+                  schemaVersion: 2,
+                  account: { claude: { covered: [preferred] }, codex: { covered: [model] } },
+                  caps: { liveParticipants: { claude: 2 } },
+                }),
+              );
+              store.upsertParticipant(
+                home,
+                task,
+                store.participantRecord('worker:occupied', {
+                  harness: 'claude',
+                  mode: 'managed',
+                  sessionRef: 'busy',
+                  sessionId: 'busy',
+                }),
+              );
+              const actors = REGISTRY.drivers.claude;
+              const old = actors.inspect;
+              let observed = 0,
+                authorized = false;
+              actors.inspect = () => ({ state: ++observed === 1 ? 'alive' : 'gone', id: 'busy' });
+              const tools = ['codex', 'claude'];
+              const gateHost = Object.create(host, { declaredTools: { value: () => tools } });
+              if (strict)
+                gateHost.strictLaunchPolicy = {
+                  version: 1,
+                  resolveHarnesses: async () => ({
+                    status: 'ready',
+                    harnesses: tools,
+                    source: 'declared',
+                    sourcePath: overlay,
+                    revision: 'a',
+                  }),
+                  authorizeLaunch: async ({ target }) => {
+                    assert.equal(target.harness, 'codex');
+                    authorized = true;
+                    return { status: 'allowed' };
+                  },
+                };
+              const adapterFor = (h) => ({
+                probe: () => ({
+                  state: 'available',
+                  reason: null,
+                  source: 'probe',
+                  checkedAt: new Date().toISOString(),
+                  message: 'fixture',
+                  models: [h === 'codex' ? { model, isDefault: true } : { model: preferred }],
+                }),
+              });
+              try {
+                await models(gateHost, {
+                  subcommand: 'initial',
+                  harness: 'claude',
+                  model: preferred,
+                  role: gate,
+                  refresh: true,
+                  adapterFor,
+                  output: { write: () => {} },
+                });
+                const run = gate === 'reviewer' ? review : approverLift;
+                await assert.rejects(
+                  quiet(() => run(gateHost, { task, tool, target: repoAbs, adapterFor, refresh: true })),
+                  /Model selection changed during launch planning/,
+                );
+                assert.equal(authorized, strict);
+                assert.ok(observed >= 2);
+                assert.equal(calls, 0);
+              } finally {
+                actors.inspect = old;
+              }
+            });
     } finally {
       driver.spawn = original;
     }

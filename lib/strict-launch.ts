@@ -260,15 +260,13 @@ interface Choice {
 function selection(resolved: LaunchHarnesses, { role, explicitHarness, routedHarness }: Choice): string | null {
   if (routedHarness != null && !resolved.eligible.includes(routedHarness)) {
     throw new GateError(
-      `Routing strategy selected "${routedHarness}", which is not eligible for ${role} (${resolved.eligible.join(', ') || 'none'})`,
+      `Routing selected "${routedHarness}", which is not eligible for ${role} (${resolved.eligible.join(', ') || 'none'})`,
     );
   }
   if (explicitHarness != null && !resolved.eligible.includes(explicitHarness))
     throw new GateError(`--harness ${explicitHarness}: not eligible for ${role}`);
   if (explicitHarness != null && routedHarness != null && routedHarness !== explicitHarness) {
-    throw new GateError(
-      `Routing strategy selected "${routedHarness}", which conflicts with --harness ${explicitHarness}`,
-    );
+    throw new GateError(`Routing selected "${routedHarness}", which conflicts with --harness ${explicitHarness}`);
   }
   if (!resolved.eligible.length) noCandidates(resolved, role);
   return routedHarness ?? explicitHarness ?? (resolved.eligible.length === 1 ? resolved.eligible[0]! : null);
@@ -276,7 +274,7 @@ function selection(resolved: LaunchHarnesses, { role, explicitHarness, routedHar
 
 function ambiguous(role: string, choices: readonly string[]): never {
   throw new GateError(
-    `Multiple harnesses are eligible for ${role} (${choices.join(', ')}); pass --harness <id> or configure a routing --strategy`,
+    `Multiple harnesses are eligible for ${role} (${choices.join(', ')}); pass --harness <id> or set a starting choice with models initial`,
   );
 }
 

@@ -84,7 +84,7 @@ Participant launch options: --context-purpose technical|user-facing|author-voice
 
   ${cmd} lead --brief <file> [--task <new-id>] [--title <t>]
             [--harness ${launchHarnesses('lead').join('|')}] [--model <m>] [--effort <e>]
-            [--permission-mode <p>] [--strategy <s>] [--dry-run]
+            [--permission-mode <p>] [--prefer reliability|speed|economy] [--complexity low|medium|high] [--dry-run]
                               start a managed root orchestrator with its own mailbox.
                               Codex requires --permission-mode full-access.
   ${cmd} lead --resume --task <existing-id> [--model <m>] [--effort <e>]
@@ -93,13 +93,13 @@ Participant launch options: --context-purpose technical|user-facing|author-voice
 
   ${cmd} step <name> <path> --task <id> [--base <ref>] [--brief <file>]
             [--model <m>] [--effort <e>] [--permission-mode <p>] [--harness <h>]
-            [--strategy <s>] [--allow-payg] [--refresh] [--dry-run]
+            [--prefer reliability|speed|economy] [--complexity low|medium|high] [--allow-payg] [--refresh] [--dry-run]
                               lift a named gate of the declared pipeline. A later gate
                               requires a result from its preceding step for this subject;
                               a writes-main-tree gate also requires the owner's result.
                               --brief is available for a writes-main-tree gate.
   ${cmd} review <path> [--task <id> | --title <name>] [--base <ref>] [--model <m>] [--effort <e>]
-            [--permission-mode <p>] [--harness <h>] [--strategy <s>] [--allow-payg] [--refresh] [--dry-run]
+            [--permission-mode <p>] [--harness <h>] [--prefer reliability|speed|economy] [--complexity low|medium|high] [--allow-payg] [--refresh] [--dry-run]
             [--approver] [--brief <file>]
                               isolated review of repository changes: the reviewer is a
                               background Promptobus session, read-only; the subject is the
@@ -117,15 +117,10 @@ Participant launch options: --context-purpose technical|user-facing|author-voice
                               handed over in the lift and kept in the task files after it;
                               without --approver it is refused, because a reviewer's
                               subject is the diff;
-                              --strategy lets the resolver pick the reviewer tuple —
-                              --model, --effort and --harness stay constraints on it;
-                              without --strategy the recorded workspace default
-                              (promptobus models strategy) routes the call; only when no
-                              layer records one does the command take the unrouted path
-                              (ADR-005)
+                              new assignments use confirmed outcomes and account constraints
   ${cmd} spawn --repo <name|path> --brief <file> [--task <id> | --new-task] [--title <t>] [--task-title <t>]
             [--slug <s>] [--worker <name>] [--model <m>] [--effort <e>] [--permission-mode <p>]
-            [--harness <h>] [--strategy <s>] [--allow-payg] [--refresh] [--dry-run]
+            [--harness <h>] [--prefer reliability|speed|economy] [--complexity low|medium|high] [--allow-payg] [--refresh] [--dry-run]
                               start a worker — a session in a repository directory
                               connected to the Promptobus bus (run only with approval);
                               Codex worker permission modes: read-only, workspace-write;
@@ -135,55 +130,28 @@ Participant launch options: --context-purpose technical|user-facing|author-voice
                               --title is the title of this SLICE of work; --task-title is
                               the TASK title; without --task, spawn attaches the worker to
                               the single active task; --new-task opens a separate task;
-                              --strategy <quality|balanced|speed|economy|balance> lets
-                              the resolver pick harness, model and effort from the rated
-                              catalog intersected with what this account can run now
-                              (balance spends the subscriptions evenly by the pace of
-                              their limit windows rather than by rating)
-                              (--allow-payg admits pay-as-you-go tuples, --refresh
-                              probes the harnesses instead of reading the cache);
-                              --model, --effort and --harness stay CONSTRAINTS on that
-                              choice and are never replaced. Without --strategy the
-                              recorded workspace default (promptobus models strategy) routes
-                              the call; only when no layer records one does the command take
-                              the unrouted path (ADR-005)
+                              --model, --effort and --harness are binding. --allow-payg permits paid use.
   ${cmd} spawn --teamlead --brief <file> --task <root> [--slug <s>]
-            [--strategy <s>] [--harness ${teamleads.join('|')}] [--model <m>] [--effort <e>]
+            [--prefer reliability|speed|economy] [--complexity low|medium|high] [--harness ${teamleads.join('|')}] [--model <m>] [--effort <e>]
             [--permission-mode <p>] [--allow-payg] [--refresh] [--dry-run]
                               lifts a child-task orchestrator at the install root on
                               ${teamleads.map(harnessName).join(' or ')}.
                               A Codex teamlead also takes --permission-mode full-access
-  ${cmd} report --task <root> [--strategy <s>] [--harness ${launchHarnesses('reporter').join('|')}] [--model <m>] [--effort <e>]
+  ${cmd} report --task <root> [--prefer reliability|speed|economy] [--complexity low|medium|high] [--harness ${launchHarnesses('reporter').join('|')}] [--model <m>] [--effort <e>]
             [--permission-mode <p>] [--allow-payg] [--refresh] [--dry-run]
                               lift one read-only reporter for the root task;
   ${cmd} report --task <root> --question <text>
                               ask the existing reporter and print its reply;
                               it answers from the digest and journals, asking the root
                               orchestrator as user when those records do not answer
-  ${cmd} models [--strategy <s>] [--role <${routedCatalogRoles(registryOf(host as PromptobusHost)).join('|')}|step-name>] [--refresh | --no-probe] [--json]
+  ${cmd} models [--prefer reliability|speed|economy] [--complexity low|medium|high] [--role <${routedCatalogRoles(registryOf(host as PromptobusHost)).join('|')}|step-name>] [--refresh | --no-probe] [--json]
   ${cmd} models validate
-  ${cmd} models strategy [--set <s> | --clear]
-  ${cmd} models calibrate [--json] [--write] [--yes]
+  ${cmd} models initial|decline --harness <id> --model <id> [--effort <level>]
+  ${cmd} models connect|disconnect --source codex|bb|cursor|opencode|claude
+  ${cmd} models history [--clear] | models forget
+  ${cmd} models feedback (--attempt <id> | --task <id> --participant <id>) --work <id> --revision <id> --outcome first|changes|corrected|rejected|unknown [--previous <id>] [--role <role>]
   ${cmd} models --clear-exhausted <harness>
-                              what the resolver would pick right now: the chosen tuple,
-                              every candidate with its score components, the models the
-                              account exposes that the catalog does not rate, and the
-                              warnings. Probes by default and updates the cache;
-                              --no-probe reads only the last cached readings.
-                              Without --strategy, models uses the recorded default, balanced when
-                              no layer records one; --role defaults to worker.
-                              "validate" checks the catalog and every overlay layer;
-                              "calibrate" reads the local telemetry file, groups the runs
-                              by harness, model and effort, and PROPOSES speed and
-                              quotaCost lines for the user overlay with the medians
-                              behind each — quotaCost needs 5 runs per key; speed needs
-                              5 usable throughput observations per harness/model across
-                              effort levels. Quality is never proposed from telemetry.
-                              --write merges only those
-                              ratings into the user layer after you agree (--yes records
-                              the agreement where there is no terminal to ask on);
-                              --clear-exhausted drops an exhaustion the cache holds with
-                              no known reset — nothing else clears one
+                              --no-probe reads cached inventory and local evidence.
   ${cmd} status [--task <id>]
                               active tasks: participants, unread mail, session state
   ${cmd} digest [--task <id>] [--json]
@@ -372,6 +340,15 @@ export async function runPromptobus(
 
   try {
     if (STORE_COMMANDS.has(cmd as string)) bus(host.promptobusHome(), { cli: host.version });
+    if (
+      ['models', 'review', 'step', 'lead', 'spawn', 'report'].includes(cmd ?? '') &&
+      rest.some((a) =>
+        /^--(strategy|weights?|ratings?|qualityFloor|quality-floor|profile|catalog|write|set|yes)(=|$)/.test(a),
+      )
+    )
+      throw new GateError(
+        'Remove obsolete strategy, rating, profile and quality floor flags. Use --prefer reliability|speed|economy or models feedback',
+      );
     switch (cmd) {
       case undefined:
       case 'help':
@@ -568,7 +545,8 @@ export async function runPromptobus(
             model: { type: 'string' },
             effort: { type: 'string' },
             'permission-mode': { type: 'string' },
-            strategy: { type: 'string' },
+            prefer: { type: 'string' },
+            complexity: { type: 'string' },
             'allow-payg': { type: 'boolean' },
             refresh: { type: 'boolean' },
             'dry-run': { type: 'boolean' },
@@ -633,7 +611,8 @@ export async function runPromptobus(
             effort: { type: 'string' },
             'permission-mode': { type: 'string' },
             harness: { type: 'string' },
-            strategy: { type: 'string' },
+            prefer: { type: 'string' },
+            complexity: { type: 'string' },
             'allow-payg': { type: 'boolean' },
             refresh: { type: 'boolean' },
             'dry-run': { type: 'boolean' },
@@ -654,7 +633,8 @@ export async function runPromptobus(
           effort: values.effort,
           permissionMode: values['permission-mode'],
           harness: values.harness,
-          strategy: values.strategy,
+          prefer: values.prefer,
+          complexity: values.complexity,
           allowPayg: values['allow-payg'],
           refresh: values.refresh,
           dryRun: values['dry-run'],
@@ -677,7 +657,8 @@ export async function runPromptobus(
             effort: { type: 'string' },
             'permission-mode': { type: 'string' },
             harness: { type: 'string' },
-            strategy: { type: 'string' },
+            prefer: { type: 'string' },
+            complexity: { type: 'string' },
             'allow-payg': { type: 'boolean' },
             refresh: { type: 'boolean' },
             'dry-run': { type: 'boolean' },
@@ -697,7 +678,8 @@ export async function runPromptobus(
           effort: values.effort,
           permissionMode: values['permission-mode'],
           harness: values.harness,
-          strategy: values.strategy,
+          prefer: values.prefer,
+          complexity: values.complexity,
           allowPayg: values['allow-payg'],
           refresh: values.refresh,
           dryRun: values['dry-run'],
@@ -710,16 +692,26 @@ export async function runPromptobus(
       case 'models': {
         const { values, positionals } = parse(at('models'), rest, {
           options: {
-            strategy: { type: 'string' },
+            prefer: { type: 'string' },
+            complexity: { type: 'string' },
             role: { type: 'string' },
             refresh: { type: 'boolean' },
             'no-probe': { type: 'boolean' },
             json: { type: 'boolean' },
-            'clear-exhausted': { type: 'string' },
-            set: { type: 'string' },
             clear: { type: 'boolean' },
-            write: { type: 'boolean' },
-            yes: { type: 'boolean' },
+            'clear-exhausted': { type: 'string' },
+            task: { type: 'string' },
+            participant: { type: 'string' },
+            attempt: { type: 'string' },
+            work: { type: 'string' },
+            revision: { type: 'string' },
+            previous: { type: 'string' },
+            source: { type: 'string' },
+            outcome: { type: 'string' },
+            model: { type: 'string' },
+            effort: { type: 'string' },
+            harness: { type: 'string' },
+            'allow-payg': { type: 'boolean' },
           },
           positionals: 1,
         });
@@ -728,18 +720,10 @@ export async function runPromptobus(
         return await (
           await import('./models.js')
         ).models(host, {
-          // The flag defaults live with the command, not here: `models` is not the
-          // only caller of the routing gate, and a default spelled twice drifts.
-          ...(values.strategy === undefined ? {} : { strategy: values.strategy }),
-          ...(values.role === undefined ? {} : { role: values.role }),
-          refresh: values.refresh,
+          ...values,
+          allowPayg: values['allow-payg'],
           noProbe: values['no-probe'],
-          json: values.json,
           clearExhausted: values['clear-exhausted'],
-          set: values.set,
-          clear: values.clear,
-          write: values.write,
-          yes: values.yes,
           subcommand: positionals[0],
           output: output as { write(text: string): unknown },
         });
@@ -838,7 +822,8 @@ export async function runPromptobus(
             ...CONTEXT_FLAGS,
             task: { type: 'string' },
             question: { type: 'string' },
-            strategy: { type: 'string' },
+            prefer: { type: 'string' },
+            complexity: { type: 'string' },
             harness: { type: 'string' },
             model: { type: 'string' },
             effort: { type: 'string' },
@@ -944,7 +929,8 @@ export async function runPromptobus(
             effort: { type: 'string' },
             'permission-mode': { type: 'string' },
             harness: { type: 'string' },
-            strategy: { type: 'string' },
+            prefer: { type: 'string' },
+            complexity: { type: 'string' },
             'allow-payg': { type: 'boolean' },
             refresh: { type: 'boolean' },
             'dry-run': { type: 'boolean' },

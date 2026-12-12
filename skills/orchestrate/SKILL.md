@@ -36,7 +36,7 @@ Stop dispatching after the agreed batch of tasks or when the owner's context thr
 Write a new handoff file in the root task's `files/` directory reported by `promptobus_task`. Give the owner its exact path. Record:
 
 - Workspace, root task ID, full outgoing owner session ID, child task IDs, assignments, states and next actions.
-- Owner decisions and their scope, including the approved split, strategy envelope, pending interactions, pauses and intentional Stops.
+- Owner decisions and their scope, including the approved split, launch permissions, pending interactions, pauses and intentional Stops.
 - Worktrees, open branches with heads, backup locations or missing backups. Link original briefs, checkpoints and relevant mail by task and message ID; distinguish acknowledged, outstanding and unverified work.
 
 After checkpointing, agree with the owner on the continuation route and who remains responsible for the original task and its participants. Only then may the outgoing session exit through an authorized host route. Without that agreement, stay at the checkpoint without dispatching. The boundary authorizes neither `stop`, `done`, `abandon` nor a whole-run pause.
@@ -121,16 +121,16 @@ A participant's prompt spells the bus tools per harness: `promptobus_send` on Cl
 ## CLI
 
 ```bash
-promptobus lead --brief <file> --harness codex --permission-mode full-access [--task <new-id>] [--title <name>] [--model <m>] [--effort <e>] [--strategy <s>] [--dry-run]
+promptobus lead --brief <file> --harness codex --permission-mode full-access [--task <new-id>] [--title <name>] [--model <m>] [--effort <e>] [--prefer <preference>] [--complexity <level>] [--dry-run]
 promptobus lead --resume --task <active-id> [--brief <continuation>] [--dry-run]
 promptobus lead --harness claude --brief <file>
 promptobus lead --harness opencode --model <provider>/<model> --brief <file>
 promptobus report --task <root> --question <text>
-promptobus report --task <root> [--harness claude|codex|opencode] [--model <m>] [--effort <e>] [--strategy <s>] [--dry-run]
+promptobus report --task <root> [--harness claude|codex|opencode] [--model <m>] [--effort <e>] [--prefer <preference>] [--complexity <level>] [--dry-run]
 promptobus ask --task <root> "<question>"
 promptobus ask --answers --task <root>
-promptobus spawn --repo <path> --brief <file> [--task <id> | --new-task] [--title <slice>] [--task-title <task>] [--slug <s>] [--worker <name>] [--model <m>] [--effort <e>] [--permission-mode <p>] [--harness <h>] [--strategy <s>] [--allow-payg] [--refresh] [--dry-run]
-promptobus spawn --teamlead --brief <file> --task <root> [--slug <s>] [--strategy <s>] [--model <m>] [--effort <e>] [--harness claude|codex|opencode] [--permission-mode <p>] [--allow-payg] [--refresh] [--dry-run]
+promptobus spawn --repo <path> --brief <file> [--task <id> | --new-task] [--title <slice>] [--task-title <task>] [--slug <s>] [--worker <name>] [--model <m>] [--effort <e>] [--permission-mode <p>] [--harness <h>] [--prefer <preference>] [--complexity <level>] [--allow-payg] [--refresh] [--dry-run]
+promptobus spawn --teamlead --brief <file> --task <root> [--slug <s>] [--prefer <preference>] [--complexity <level>] [--model <m>] [--effort <e>] [--harness claude|codex|opencode] [--permission-mode <p>] [--allow-payg] [--refresh] [--dry-run]
 promptobus status [--task <id>]
 promptobus done [--task <id>] [--keep-sessions] [--older-than <days>] [--yes]
 promptobus abandon [<address>] [--task <id>]
@@ -138,18 +138,18 @@ promptobus stop <address> [--task <id>]
 promptobus sweep <address> [--task <id>]
 promptobus dismiss <address> [--task <id>]
 promptobus warden [--task <id>]
-promptobus review <path> [--task <id> | --title <name>] [--base <ref>] [--model <m>] [--effort <e>] [--permission-mode <p>] [--harness <h>] [--strategy <s>] [--allow-payg] [--refresh] [--approver [--brief <file>]] [--dry-run]
-promptobus models [--strategy <s>] [--role <worker|reviewer|approver>] [--refresh | --no-probe] [--json]
+promptobus review <path> [--task <id> | --title <name>] [--base <ref>] [--model <m>] [--effort <e>] [--permission-mode <p>] [--harness <h>] [--prefer <preference>] [--complexity <level>] [--allow-payg] [--refresh] [--approver [--brief <file>]] [--dry-run]
+promptobus models [--prefer <preference>] [--complexity <level>] [--role <worker|reviewer|approver>] [--refresh | --no-probe] [--json]
 promptobus lease [--as <address>] [--task <id>] [--wait <seconds>] -- <command…>
 ```
 
 `abandon` is how the mailbox owner retires a participant whose harness reports the session dead and who has no Stop receipt. The owner's harness is whichever named this session, and the participant may be on any harness. The journal names the missing receipt and does not gain a Stop receipt. A live session is refused. `done` then closes the task.
 
-`--harness` must be listed in `promptobus.json` `tools`. For a new ordinary `spawn` or `review` without the flag, an explicit or recorded strategy can select a harness from that list. Without a routing decision or an explicit choice, a new launch requires exactly one eligible harness. A repeat `spawn` uses its participant's recorded harness; a repeat `review` uses the reviewer's recorded harness unless an allowed explicit harness rebind takes effect. A teamlead lifts on Claude Code, Codex or opencode; Cursor is refused. A teamlead model can narrow the eligible set to one driver. A relift keeps its harness. A reporter lifts on Claude Code, Codex or OpenCode. With the shipped catalog, select OpenCode 2.3.2 with an explicit provider/model and no strategy. For Codex, name `--harness codex` for a Codex-only workspace. Its Codex private home disables project hooks and bus send, without writing the shared root. Ask that existing reporter with `promptobus report --task <root> --question <text>`; the command prints its completed reply. Launch options cannot accompany a question.
+`--harness` must be listed in `promptobus.json` `tools`. For a new ordinary `spawn` or `review` without the flag, native selection uses the eligible inventory. Resolve ambiguous starts with `models initial`. A repeat `spawn` uses its participant's recorded harness; a repeat `review` uses the reviewer's recorded harness unless an allowed explicit harness rebind takes effect. A teamlead lifts on Claude Code, Codex or opencode; Cursor is refused. A teamlead model can narrow the eligible set to one driver. A relift keeps its harness. A reporter lifts on Claude Code, Codex or OpenCode. OpenCode 2.3.2 uses a provider/model ID. For Codex, name `--harness codex` for a Codex-only workspace. Its Codex private home disables project hooks and bus send, without writing the shared root. Ask that existing reporter with `promptobus report --task <root> --question <text>`; the command prints its completed reply. Launch options cannot accompany a question.
 
 For a tree, the root orchestrator lifts a teamlead with `spawn --teamlead`. Its child task is the default in the lifted session's MCP entry; the teamlead reports upward by naming the root task explicitly. The teamlead runs at the install root on Claude Code, Codex or opencode. Give a Codex teamlead `--permission-mode full-access`: it is the narrowest profile under which its own workers and reviewers lifted in the measured proof. `--dry-run` shows the child task and session plan before starting it.
 
-`--strategy` is one of `quality`, `balanced`, `speed`, `economy`, `balance`. Without it the command takes the recorded default if there is one, and otherwise routes nothing and takes the defaults. See [Model routing](#model-routing).
+Use `--prefer reliability|speed|economy` for one assignment. Pass `--complexity low|medium|high` only when known.
 
 `--repo` is a path on disk. `spawn`'s `--brief` is required. `review --approver` takes `--brief <file>` for the approver's assignment: the lift prompt carries it, and after the lift the bus keeps `brief-approver-<slug>.md` in the task files, beside the worker's `brief-<slug>.md` rather than under that name. Do not send that assignment as a separate message for the approver to race its first turn. A later message to the approver stays legal. `--brief` without `--approver` is refused, because a reviewer's subject is the diff.
 
@@ -223,7 +223,7 @@ Names: task id `<task-slug>-t<YYYYMMDD>-<HHMMSS>` (UTC), slug from `--slug` or t
 
 Without `--task`, `spawn` joins the bound task, else the only active one, else creates one, and refuses to join a task another session owns. A second `spawn` into one repository without `--worker` reuses the first worker's address: it restarts a dead session and refuses a live one (`lib/spawn.js`).
 
-`--effort` and `--permission-mode` are checked against the chosen harness before any write; a `--model` of another harness is refused by its binary only after the task and worktree exist; `spawn --teamlead` refuses a catalog-rated model with no tuple on the named `--harness` before any write (`lib/spawn.js`, 03-cli § An explicit model the catalog does not rate).
+Check model, effort and permission mode against the selected client. A refusal does not authorize a substitution.
 
 `status` prints the warden line, `warden: alive` or `NO WARDEN`, and only reads; the next `spawn`, `review`, `send`, bus tool call or turn end starts a missing warden (`lib/status.js`, `lib/warden.js`).
 
@@ -231,7 +231,7 @@ Without `--task`, `spawn` joins the bound task, else the only active one, else c
 
 `done` closes the task, first refusing while any native Codex participant lacks confirmed Stop (`--keep-sessions` included), stops the other sessions the bus started unless `--keep-sessions`, removes the worktree and `worktree-` branch of each closed task whose session is dead and whose work is proven merged, and last removes journals of tasks closed over 14 days ago. `--older-than <days>` previews that removal at a shorter age and deletes nothing; `--yes` applies it (`lib/done.js`, `lib/native-lifecycle.js`, `lib/prune.js`).
 
-`review <path>` without `--task` picks up the single active task that records the path. The diff base is `--base`. Otherwise, in a worker worktree, it is the merge base with the local default branch, except that the recorded branch point is used when the worker branch is already merged or the default branch was rewritten, and the repository default branch when neither exists; in the main clone it is the repository default branch. The command prints it (`lib/review.js`). A repeat `review` sends the new diff to the live reviewer: `--strategy` is ignored, and another `--harness` is refused until `promptobus stop <address>`.
+`review <path>` without `--task` picks up the single active task that records the path. The diff base is `--base`. Otherwise, in a worker worktree, it is the merge base with the local default branch, except that the recorded branch point is used when the worker branch is already merged or the default branch was rewritten, and the repository default branch when neither exists; in the main clone it is the repository default branch. The command prints it (`lib/review.js`). A repeat `review` sends the new diff to the live reviewer: the existing session keeps its model, and another `--harness` is refused until `promptobus stop <address>`.
 
 A `review` that opened a task and failed to start its reviewer leaves an active orphan that a repeated `review <path>` without `--task` skips, and prints `promptobus done --task <id>`. A failed `spawn` keeps its task and record for a repeat of the same command (`lib/review.js`, `lib/spawn.js`).
 
@@ -239,71 +239,13 @@ A Codex holder declines an MCP server's own elicitation with `{ action: "decline
 
 ## Model routing
 
-`auto` is not a CLI value. You classify the task and hand `spawn` or `review` one concrete `--strategy`.
+Use `promptobus models --role worker` before a new assignment to inspect account eligibility, confirmed outcomes and exclusions. Use `--no-probe` for a cached preview. Without evidence use an eligible default or ask once for `models initial`. Offer new eligible models alongside the proven choice. With no consent keep the known option. Never start a trial to collect evidence.
 
-### The rubric
+### Launch permissions
 
-| The track is | Strategy |
-|---|---|
-| A contract, an architecture change, security, a data migration, an incident — or a task whose statement is still ambiguous | `quality` |
-| Ordinary development: a feature in a known subsystem, a bug with a repro, tests for behaviour that already exists | `balanced` |
-| Reconnaissance, reading a subsystem, and a small precise change in a named file | `speed` |
-| Bulk low-risk routine: a mechanical rename, a mass import rewrite, a formatting sweep | `economy` |
-| You pay for several harnesses and want them spent evenly — spend from the account that is behind the pace of its own window rather than from the best-rated one | `balance` |
+Agree the allowed harnesses, any preference and paid-use permission before the first spawn. Word that agreement as [Messages to the person](#messages-to-the-person) says. Pass `--allow-payg` only with authorization. When a different account or charge is needed, stop. Ask, in the words [Messages to the person](#messages-to-the-person) gives; retain the agreed limits until then. When a cap is set, live-cap admission enforces it for every automatic and explicit model choice.
 
-**The price of a mistake moves a track up one row**, in that order: `economy` → `speed` → `balanced` → `quality`. A mechanical rename that touches a published surface is `speed`. A small precise change in a payment or auth path is `balanced`. Ambiguity is already priced in — an unclear statement is `quality` outright, not one row up from where its subject would sit.
-
-Classify each track on its own. One run may spawn `quality` and `economy` side by side.
-
-Unnamed routing offers only tuples rated for the requested role. An explicit `--model` with `--effort`, or with only one catalog effort for that model on the named harness (across harnesses if none is named), overrides the role filter with `role-not-rated-named`: it names the requested role and the rated roles. Efforts are counted before filtering, so a denied or unavailable effort does not grant an override. All allow and deny layers, native inventory, availability, subscription exhaustion and PAYG safeguards still apply. Overlays cannot widen tuple `roles`.
-
-Role quality floors are soft; on the ten-point scale they default to worker 5, approver 7, reviewer 9; a pick below one carries `<role>-floor-not-met` (`src/registry.ts`). The shipped catalog rates no Anthropic model on Cursor (`models/catalog.json`).
-
-`balance` is outside the quality ladder, not a general default. Propose it for a long run across subscriptions or when an account runs short; within each harness it ranks by `balanced`. Reviewers have no pinned harness ([solo-review](../solo-review/SKILL.md) § Reviewer strategy).
-
-Each live participant of the task on a harness costs its tuples 5 score points by default (`penalties.liveParticipantPerHarness`), at most 20 (`penalties.liveParticipantCap`), under every strategy. `balance` chooses the harness by pace, so the penalty only orders the tied band. The `balance` projection uses `caps.liveParticipants.<harness>` as a ceiling; live-cap admission enforces it for every strategy and explicit model choice (03-cli § Live-cap admission).
-
-### When `models` says an account is running short
-
-A `near-limit` line names the harness and proposed switch: `economy` if every paced harness is short on level or rate, otherwise `balance`.
-
-A `window-nearly-spent` row means that harness left automatic selection at 90 % or more of its binding window used; it returns once a `--refresh` shows the window refilled, or when the person names it with `--harness` or `--model`. A `candidates-empty` refusal carrying that detail means every account is past the threshold, and whether to name one and spend it is the person's decision, not yours.
-
-Show the person the warning and affected tuple. Only with their agreement run:
-
-```text
-promptobus models strategy --set <name>
-```
-
-This sets the host's `defaults.strategy` for subsequent lifts without `--strategy`. `promptobus models strategy` shows the default and source; `--clear` removes it.
-
-### When the local runs disagree with the catalog
-
-Run `promptobus models calibrate` when experience contradicts a pick or after a long series on one harness. It proposes `speed` and `quotaCost`, never `quality`; insufficient data yields no proposal. Show the evidence before `promptobus models calibrate --write` updates the user overlay. `--yes` records prior consent; it cannot replace asking.
-
-### The one question the tool cannot answer
-
-If the run uses Cursor and `models` reports its plan missing, ask once. The user overlay at `~/.promptobus/model-routing.json` takes:
-
-```json
-"account": { "cursor": { "plan": "<the plan name>" } }
-```
-
-The plan is display-only; its absence never blocks a lift.
-
-### The strategy envelope
-
-Agree the envelope with the user before the first spawn, in the same approval as the split. Word that agreement as [Messages to the person](#messages-to-the-person) says. It names three things:
-
-- the strategy of each track;
-- the harnesses the run may use;
-- whether pay-as-you-go is allowed (`--allow-payg`).
-
-A fallback **inside** the envelope needs no second approval: a preflight that excludes the first candidate moves to the next one on an allowed harness, and the user already approved that. **Leaving** the envelope does need one — another harness, pay-as-you-go they did not allow, a strategy other than the one agreed for that track. Ask, in the words [Messages to the person](#messages-to-the-person) gives; do not widen it yourself.
-
-`promptobus models [--strategy <s>] [--role <worker|reviewer|approver>]` is how you see what a strategy would pick before spawning. Show it when you propose the envelope. It probes the harnesses by default and updates the availability cache; `--no-probe` reads the cached readings only. On `spawn` and `review`, `--dry-run` reads the cache and starts nothing.
-
-`promptobus status` prints the strategy, tuple, snapshot age and warnings of every routed participant. Audit the envelope there during the run, not only at its start. A lift routed by the recorded default rather than by a flag says so, so a run made under a switch the person agreed to is auditable as one.
+Use `promptobus models feedback --task T --participant ADDRESS --work W --revision R --outcome first` only after confirmed first-pass acceptance. Record `changes` against the original performer. For an accepted fix record `corrected --previous ID` against the actual fixing attempt. A quality refusal is `rejected`. A message or cancellation leaves quality unknown. Assess reviews independently. Connect external sources only with permission.
 
 ### Close-time telemetry refresh
 
@@ -313,20 +255,9 @@ A fallback **inside** the envelope needs no second approval: a preflight that ex
 
 ### Constraints the user named
 
-An explicit `--harness`, `--model` or `--effort` from the user travels to the CLI unweakened. **Never rewrite a named model into a strategy**, and never pass a strategy as its alternative: a named value is a constraint the resolver applies, and the CLI ends with diagnostics rather than substituting when it cannot be met. Report those diagnostics to the user; do not pick something else for them. A named model the catalog does not rate is not routed: the lift runs that id as typed under the policy in force, on `--harness` or else on Claude Code, and warns that the strategy routed nothing. Name `--harness` with it when it is not a Claude Code model.
+Pass named harness, model and effort unchanged. If two review rounds make no progress, inspect the findings and consider `--prefer reliability` for a fresh assignment within the agreed permissions. Explain any change in the report.
 
-### Step up after two rounds
-
-`promptobus status` prints the review-round count on each participant line. When it reaches two, inspect the rounds for progress: two review rounds on one worker with no progress — the same findings return, or a fix breaks what it fixed — mean the model is under the task. A finding you filed, or the user ruled out, and named to the reviewer is not a returning one. Step up once, and only once, without asking again if it stays inside the envelope:
-
-1. the next strategy up the rubric, or
-2. an explicit `--harness` / `--model` / `--effort` tuple you name.
-
-Re-spawn that track. Name the step-up and its reason in the run's result: a run that quietly cost more than its envelope is not auditable.
-
-A consumer layers its own policy on top of this rubric — which models it forbids, where its reviewer runs. That belongs in the consumer's own skills, not here.
-
-Flags, reason codes and error codes: [reference/03-cli.md](https://github.com/Velklish/promptobus/blob/v0.39.0/docs/reference/03-cli.md) § Model routing. The catalog and overlays: [guides/model-routing.md](https://github.com/Velklish/promptobus/blob/v0.39.0/docs/guides/model-routing.md).
+See [model selection](https://github.com/Velklish/promptobus/blob/v0.39.0/docs/guides/model-routing.md).
 
 ## Mail
 

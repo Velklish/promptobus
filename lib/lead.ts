@@ -39,11 +39,11 @@ import {
   writeLaunchFiles,
 } from './spawn.js';
 import { managedGuardHookCommand } from '../dist/hooks.js';
-import { routeLift, routingLine } from './models.js';
+import { boundSelection, assertOptions, routeLift, routingLine } from './models.js';
 import { launchProvenance, provenanceLine } from './provenance.js';
 import { ensureWarden } from './warden.js';
 import { withDirLockAsync } from '../dist/fs/lock.js';
-import { ownerOf, registryOf, requireManagedHttp, requireTaskId, sessionRefOf, WORKER } from '../dist/index.js';
+import { ownerOf, registryOf, requireManagedHttp, requireTaskId, sessionRefOf } from '../dist/index.js';
 import {
   assertNativeContextDriver,
   contextRules,
@@ -177,6 +177,7 @@ export async function planLead(
   rootOrHost: unknown,
   opts: LeadOptions = {},
 ): Promise<LeadPlan | LaunchPreparationRequired> {
+  assertOptions(opts);
   const host = hostOf(rootOrHost);
   return previewLaunch(host, () => planLeadImpl(host, { ...opts, dryRun: true, refresh: false }));
 }
@@ -202,30 +203,27 @@ async function planLeadImpl(host: PromptobusHost, opts: LeadOptions): Promise<Le
   // The strict Host authorizes a retained owner in resume mode, including a disabled harness.
   const requested = strictResolved ? opts.harness : explicit;
   if (requested !== undefined) validateLaunchHarness(resolved, requested, request);
-  let unratedPicked: string | null = null;
-  const routed = retained
-    ? null
-    : await routeLift(strictRoutingHost(host, eligible), {
-        role: WORKER,
-        harness: explicit,
-        model: opts.model,
-        effort: opts.effort,
-        strategy: opts.strategy,
-        allowPayg: opts.allowPayg,
-        refresh: opts.refresh,
-        dryRun: opts.dryRun,
-        address: ORCHESTRATOR,
-        adapterFor: opts.adapterFor,
-        chooseHarness: opts.chooseHarness,
-        onUnratedHarness: (picked) => {
-          unratedPicked = picked;
-        },
-      });
+  const select = () =>
+    routeLift(strictRoutingHost(host, eligible), {
+      role: ORCHESTRATOR,
+      harness: explicit,
+      ...boundSelection(retained?.owner, opts),
+      prefer: opts.prefer,
+      complexity: opts.complexity,
+      allowPayg: opts.allowPayg,
+      refresh: opts.refresh,
+      dryRun: opts.dryRun,
+      address: ORCHESTRATOR,
+      taskMeta: retained?.meta,
+      adapterFor: opts.adapterFor,
+      chooseHarness: opts.chooseHarness,
+    });
+  let routed = retained ? null : await select();
   const harness =
     retained?.harness ??
     (await chooseLaunchHarness(resolved, {
       role: ORCHESTRATOR,
-      explicitHarness: unratedPicked ?? explicit,
+      explicitHarness: explicit,
       routedHarness: routed?.harness,
       chooseHarness: opts.chooseHarness,
       dryRun: opts.dryRun,
@@ -263,6 +261,7 @@ async function planLeadImpl(host: PromptobusHost, opts: LeadOptions): Promise<Le
         participant: resumed ? ORCHESTRATOR : undefined,
       })
     : null;
+  if (retained) routed = await select();
   const selectedContext = prepareNativeContext(host, {
     root,
     role: ORCHESTRATOR,
@@ -271,8 +270,9 @@ async function planLeadImpl(host: PromptobusHost, opts: LeadOptions): Promise<Le
     participant: resumed?.owner,
   });
   assertNativeContextDriver(selectedContext, driver);
-  const model = opts.model ?? resumed?.owner.metadata?.model ?? routed?.model ?? driver.options.defaultModel;
-  const effort = resolveEffort(opts.effort ?? resumed?.owner.metadata?.effort ?? routed?.effort, driver);
+  if (!routed) throw new GateError('Model selection is missing');
+  const model = routed.model;
+  const effort = resolveEffort(routed.effort ?? undefined, driver);
   const rules = contextRules(selectedContext, () => host.collectRules(root));
   const addDirs = [...new Set(rules.filter((file) => !file.startsWith(root + path.sep)).map(path.dirname))];
   const mcp = participantMcp(host, { address: ORCHESTRATOR, taskId: task, home }, driver);
@@ -351,6 +351,7 @@ async function planLeadImpl(host: PromptobusHost, opts: LeadOptions): Promise<Le
 }
 
 export async function lead(rootOrHost: unknown, opts: LeadOptions = {}): Promise<LeadPlan | LaunchPreparationRequired> {
+  assertOptions(opts);
   const host = hostOf(rootOrHost);
   if (!opts.dryRun) return leadImpl(host, opts);
   return previewLaunch(host, () => leadImpl(host, opts), true);
@@ -540,6 +541,7 @@ async function startLead(
               mode: 'managed',
               name: plan.name,
               model: plan.model,
+              ...(plan.routing ? { routing: plan.routing } : {}),
               ...(plan.effort ? { effort: plan.effort } : {}),
               mechanismPath: provenance.mechanismPath,
               mechanismVersion: plan.host.version,

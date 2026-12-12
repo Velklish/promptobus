@@ -228,7 +228,7 @@ export function mechanismVersionOf(p: WithMetadata | null | undefined): string |
  * the name has one home — the same rule and reason as `MECHANISM_VERSION_FIELD` above. */
 export const ROUTING_FIELD = 'routing';
 
-/** Routing decision of a participant lifted with `--strategy`. An object, so it does not go through
+/** Routing decision of a participant selected by native routing. An object, so it does not go through
  * `field`; it lives in `metadata` so any version can read the record and no protocol bump is needed. */
 export function routingOf(p: WithMetadata | null | undefined): Record<string, unknown> | null {
   const v = p?.metadata?.[ROUTING_FIELD];

@@ -7,6 +7,7 @@ import { makeSandbox, stubCommand } from './sandbox.mjs';
 import * as cursorStub from './harness-cursor.mjs';
 import * as codexStub from './harness-codex.mjs';
 import { STUB_BIN } from '../scripts/live-entry.mjs';
+import { standRouting } from './live-routing.mjs';
 import assert from 'node:assert/strict';
 
 function prepareInjection() {
@@ -138,7 +139,7 @@ async function observe(kind, stage, registry, cleanup, registryChange) {
     kind === 'cursor' ||
     (kind === 'mixed' && (cleanup || stage === 2 || (registryChange && registryChange !== 'unchanged')));
   try {
-    const child = spawn(process.execPath, ['--import', fault, script], {
+    const child = spawn(process.execPath, [...standRouting, '--import', fault, script], {
       env: {
         ...env,
         HOME: dir,

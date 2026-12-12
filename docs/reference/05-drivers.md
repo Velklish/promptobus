@@ -9,18 +9,14 @@ gets is the workspace's call, and how a task is journalled is the engine's.
 The CLI registry contains Claude Code (`claude`), Cursor (`cursor`), Codex
 (`codex`), and OpenCode (`opencode`). This is a source inventory. It does not
 establish live account availability, automatic role eligibility in the
-[routing catalog](../guides/model-routing.md#the-catalog-file), or hook parity.
+[native selection](../guides/model-routing.md), or hook parity.
 
 Facts here were measured on the binaries named beside them. Where a harness publishes no
 documentation for what the mechanism uses, that is said rather than implied.
 
 ## Driver lookup
 
-The offline matrix in `test/model-routing-catalog.test.mjs` fixes a model ID and
-effort for each driver independently of registry order. It checks account keys,
-missing binaries and hidden inventory entries. A named model may earn a
-`role-not-rated-named` warning when automatic selection would refuse that role.
-An exhausted account still blocks the request.
+Model discovery uses the driver inventory. A named model must satisfy the same availability, role, account and billing constraints as an automatic choice.
 
 `createRegistry({ drivers })` copies the map without a prototype. Each key must
 match its driver's ID and satisfy the v1 harness format. The marker `unknown`
@@ -154,12 +150,7 @@ After a refusal, restore the matching environment or launch a new participant.
 ### Native reporter selection
 
 For a native reporter, explicit `--harness` accepts `claude`, `codex` or `opencode`.
-Cursor cannot isolate the install-root project layer. A rated `--model` needs
-a catalog entry on the selected harness. OpenCode reporter isolation was verified on
-2.3.2 with a local HTTP provider. See [Questions to a reporter](reporter-channel.md). Automatic selection uses reviewer routing
-over declared harnesses except Cursor. The shipped catalog admits Claude and Codex
-reporters. An OpenCode tuple rated only for workers stays ineligible at any reviewer
-floor, even when an overlay raises its quality.
+Cursor cannot isolate the install-root project layer. OpenCode uses a provider/model ID. Reporter launches use reviewer restrictions and a separate history. See [Questions to a reporter](reporter-channel.md).
 
 ## BB provider selection
 

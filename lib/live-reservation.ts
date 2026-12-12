@@ -192,6 +192,7 @@ function capOf(host: PromptobusHost, harness: string) {
     if (value === undefined) continue;
     if (!Number.isSafeInteger(value) || Number(value) < 0)
       throw new GateError(`invalid caps.liveParticipants.${harness} in ${layer.path}`);
+    if (cap !== null && cap < Number(value)) continue;
     cap = Number(value);
     overlay = layer.path;
   }
@@ -205,6 +206,7 @@ function occupiedBy(
   address: string,
   seats: LiveSeat[],
   env: NodeJS.ProcessEnv,
+  preview = false,
 ) {
   const occupied = new Set(seats.filter((s) => s.harness === harness).map((s) => s.address));
   for (const p of taskExists(home, task) ? readTask(home, task).participants : []) {
@@ -212,6 +214,7 @@ function occupiedBy(
     if (!at || at === address || provedRecordHarness(p) !== harness) continue;
     const ref = p.sessionRef;
     if (
+      preview ||
       !ref ||
       observeLiveRef(harness, ref, env, typeof p.metadata.sessionRecord === 'string' ? p.metadata.sessionRecord : null)
         .state !== 'dead'
@@ -221,6 +224,21 @@ function occupiedBy(
   return occupied;
 }
 
+export function occupiedSeats(
+  host: PromptobusHost,
+  task: string,
+  address: string,
+  caps: Record<string, number>,
+  preview = false,
+) {
+  const home = host.promptobusHome();
+  if (!Object.keys(caps).length || !taskExists(home, task)) return [];
+  const env = { ...process.env, ...host.extraEnv() };
+  const seats = liveReservations(home, task).filter((s) => preview || !reclaimable(s, env));
+  return Object.keys(caps).flatMap((harness) =>
+    Array.from(occupiedBy(home, task, harness, address, seats, env, preview), () => ({ harness })),
+  );
+}
 export function liveCapNote(host: PromptobusHost, home: string, task: string, harness: string, address: string) {
   let limit;
   try {
@@ -231,17 +249,10 @@ export function liveCapNote(host: PromptobusHost, home: string, task: string, ha
   }
   const { cap, overlay } = limit;
   if (cap === null) return null;
-  const occupied = new Set(
-    liveReservations(home, task)
-      .filter((s) => s.harness === harness)
-      .map((s) => s.address),
-  );
-  for (const p of taskExists(home, task) ? readTask(home, task).participants : []) {
-    const at = addressOf(p);
-    if (at && at !== address && provedRecordHarness(p) === harness) occupied.add(at);
-  }
+  const env = { ...process.env, ...host.extraEnv() };
+  const occupied = occupiedBy(home, task, harness, address, liveReservations(home, task), env, true);
   return (
-    `caps.liveParticipants.${harness}=${cap} in ${overlay}: ${occupied.size} journal participants or reservations; ` +
+    `caps.liveParticipants.${harness}=${cap} in ${overlay}: ${occupied.size} live or unresolved participants including reservations; ` +
     'a real lift checks fresh liveness. Dry-run reserves no seat.'
   );
 }
@@ -322,6 +333,8 @@ export async function launchDirectManagedDriver(
   context: LibSpawnContext,
   strictLaunch: StrictLaunchContext | null = strictLaunchOfPlan(plan),
 ) {
+  if (capOf(context.host, driver.id).cap !== null && taskExists(context.home, context.task))
+    return reservedSpawn(driver, plan, context, { strictLaunch });
   if (strictLaunch) {
     try {
       await ensureStrictFinalLaunchReady(strictLaunch, { driver, checkout: context.cwd });

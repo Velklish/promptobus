@@ -1,6 +1,7 @@
 // The role registry and every surface that reads it, walked per entry with steps declared in this
 // file and handed over as a value: 04-protocol § The role registry names the surfaces. Run: npm test
 import './home.mjs';
+import './routing-fixture.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -193,22 +194,22 @@ test('the governance roles are the closed set the package fixes, and each has it
   );
   for (const e of governance) {
     assert.deepEqual(
-      [e.kind, e.deny, e.hostDenyRole, e.floor, e.catalogRole, e.routed, e.lift],
-      [null, 'none', null, null, null, false, null],
-      `${e.name}: a governance role has no lift yet, so it carries no deny list, floor or catalog role`,
+      [e.kind, e.deny, e.hostDenyRole, e.catalogRole, e.routed, e.lift],
+      [null, 'none', null, null, false, null],
+      `${e.name}: a governance role has no lift yet, so it carries no deny list, catalog role`,
     );
   }
 });
 
-test("the shipped pipeline is today's three roles, stems, deny lists and floors", () => {
+test("the shipped pipeline is today's three roles, stems, deny lists", () => {
   assert.deepEqual([...bus.STEP_KINDS], ['edits-tree', 'reads-diff', 'writes-main-tree']);
   const steps = SHIPPED.entries
     .filter((e) => e.layer === 'step')
-    .map((e) => [e.name, e.kind, e.stem, e.deny, e.hostDenyRole, e.floor, e.catalogRole, e.routed, e.lift]);
+    .map((e) => [e.name, e.kind, e.stem, e.deny, e.hostDenyRole, e.catalogRole, e.routed, e.lift]);
   assert.deepEqual(steps, [
-    ['worker', 'edits-tree', 'slug', 'none', null, 5, 'worker', true, 'worker'],
-    ['reviewer', 'reads-diff', 'prefixed', 'write-tools', 'reviewer', 9, 'reviewer', true, 'reviewer'],
-    ['approver', 'writes-main-tree', 'prefixed', 'none', 'approver', 7, 'approver', true, 'approver'],
+    ['worker', 'edits-tree', 'slug', 'none', null, 'worker', true, 'worker'],
+    ['reviewer', 'reads-diff', 'prefixed', 'write-tools', 'reviewer', 'reviewer', true, 'reviewer'],
+    ['approver', 'writes-main-tree', 'prefixed', 'none', 'approver', 'approver', true, 'approver'],
   ]);
   assert.deepEqual([bus.WORKER, bus.REVIEWER, bus.APPROVER], ['worker', 'reviewer', 'approver']);
   assert.equal(bus.addressList(SHIPPED), 'orchestrator, worker:<slug>, reviewer:<slug> or approver:<slug>');
@@ -238,23 +239,15 @@ test('no role word is spelled as a literal in lib/, src/ or scripts/ outside the
 test('catalog role enums agree with the shipped registry and record addresses have step grammar', () => {
   const roles = bus.routedCatalogRoles(SHIPPED);
   assert.deepEqual(roles, ['worker', 'reviewer', 'approver']);
-  const catalogSchema = readJson('model-routing/catalog.schema.json');
-  const overlay = readJson('model-routing/overlay.schema.json');
   const surfaces = {
-    'catalog roles enum': catalogSchema.$defs.tuple.properties.roles.items.enum,
-    'catalog roleRatings properties': Object.keys(catalogSchema.$defs.tuple.properties.roleRatings.properties),
-    'overlay qualityFloor properties': Object.keys(overlay.properties.qualityFloor.properties),
-    'overlay byRole properties': Object.keys(overlay.$defs.selectors.properties.byRole.properties),
     'decision role enum': readJson('model-routing/decision.schema.json').properties.role.enum,
   };
   for (const [name, value] of Object.entries(surfaces)) assert.deepEqual([...value], roles, name);
   assert.deepEqual(
     readJson('model-routing/telemetry.schema.json').properties.role.enum,
-    [...roles, 'teamlead', 'orchestrator'],
-    'telemetry roles include the two measured orchestration roles',
+    [...roles, 'teamlead', 'orchestrator', 'reporter'],
+    'telemetry preserves each measured role',
   );
-  const floors = Object.fromEntries(roles.map((role) => [role, bus.defaultFloor(SHIPPED, role)]));
-  assert.deepEqual(overlay.examples.find((e) => e.qualityFloor)?.qualityFloor, floors, 'overlay example qualityFloor');
   const pattern = '^(orchestrator|[a-z][a-z0-9-]*:[a-z0-9][a-z0-9-]*)$';
   assert.equal(readJson('bus/gate-record.schema.json').$defs.record.properties.by.pattern, pattern, 'gate-record by');
   assert.equal(readJson('bus/handover-record.schema.json').properties.by.pattern, pattern, 'handover-record by');
@@ -273,7 +266,6 @@ test('the shipped texts print the shipped list, byte for byte', () => {
   assert.equal(send.inputSchema.properties.to.description, `recipient address: ${list}`);
   assert.ok(helpText(PLAIN).includes('[--role <worker|reviewer|approver|step-name>]'));
   assert.deepEqual([...catalog.ROUTED_ROLES], bus.routedCatalogRoles(SHIPPED));
-  assert.deepEqual({ ...catalog.DEFAULT_POLICY.qualityFloor }, { worker: 5, reviewer: 9, approver: 7 });
   assert.throws(
     () => bus.addrDir('boss'),
     (e) => e.message.endsWith(list),
@@ -321,14 +313,13 @@ test('a host that declares no pipeline, or no host, answers the shipped registry
     const e = bus.roleEntry(REG, name);
     const model = SHIPPED.entries.find((m) => m.layer === 'step' && m.kind === kind);
     assert.deepEqual(
-      [e.kind, e.slug, e.stem, e.deny, e.hostDenyRole, e.floor, e.catalogRole, e.routed, e.lift],
+      [e.kind, e.slug, e.stem, e.deny, e.hostDenyRole, e.catalogRole, e.routed, e.lift],
       [
         kind,
         true,
         name === 'worker' ? 'slug' : 'prefixed',
         model.deny,
         model.hostDenyRole,
-        model.floor,
         model.catalogRole,
         model.routed,
         model.lift,
@@ -363,7 +354,7 @@ test('the grammar admits every entry of any registry without an edit, and the re
   );
 });
 
-test('every entry passes through the reserved worker names, the record write, the deny list, the floor and the lift words', () => {
+test('every entry passes through the reserved worker names, the record write, the deny list, the lift words', () => {
   for (const e of REG.entries) {
     const address = e.slug ? `${e.name}:x-1` : e.name;
     const taken = e.stem === 'prefixed' ? `${e.name}-x-1` : e.stem === 'name' ? e.name : null;
@@ -381,8 +372,6 @@ test('every entry passes through the reserved worker names, the record write, th
     }
     const tools = ['Edit', 'Bash'];
     assert.equal(bus.packageDenyTools(REG, e.name, tools) === tools, e.deny === 'write-tools', e.name);
-    assert.equal(bus.defaultFloor(REG, e.name), e.floor, e.name);
-    if (e.routed) assert.equal(catalog.DEFAULT_POLICY.qualityFloor[e.catalogRole], e.floor, `${e.name} floor`);
     assert.deepEqual(bus.liftWords(REG, e.name), e.lift ? { nom: e.lift, acc: `the ${e.lift}` } : null, e.name);
   }
   assert.deepEqual(

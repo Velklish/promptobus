@@ -8,6 +8,7 @@ import path from 'node:path';
 import { observeStand, copyMechanism, packageRoot } from './live-mechanism.mjs';
 import { makeSandbox, stubCommand } from './sandbox.mjs';
 import { proveStandIsolation, STUB_BIN } from '../scripts/live-entry.mjs';
+import { standRouting } from './live-routing.mjs';
 import * as cursorStub from './harness-cursor.mjs';
 import * as codexStub from './harness-codex.mjs';
 import * as cursorSession from '../lib/cursor-persist.js';
@@ -87,7 +88,7 @@ async function runCase(unread) {
     env: process.env,
   });
   if (!proved.ok) throw new Error(`stub isolation refused: ${proved.reason}`);
-  const child = spawn(process.execPath, [entry], {
+  const child = spawn(process.execPath, [...standRouting, entry], {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, [STUB_BIN]: binDir },
   });

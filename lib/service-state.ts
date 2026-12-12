@@ -506,7 +506,7 @@ export function runtimeIdentity(host: PromptobusHost) {
     JSON.stringify([host.version, process.version, canonicalPath(host.nodePath()), host.busArgv(['service', 'run'])]),
   );
   add(path.join(packageRoot, 'package.json'));
-  for (const directory of ['lib', 'dist', 'bin', 'models', 'schemas']) walk(path.join(packageRoot, directory));
+  for (const directory of ['lib', 'dist', 'bin', 'schemas']) walk(path.join(packageRoot, directory));
   const entry = host.binPath();
   if (existsSync(entry) && statSync(entry).isFile() && !contained(packageRoot, entry)) add(entry);
   return hash.digest('hex');

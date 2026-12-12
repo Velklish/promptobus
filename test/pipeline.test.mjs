@@ -1,6 +1,7 @@
 // The pipeline declaration of `promptobus.json`: the default, a declared order on every surface that
 // prints it, each refusal with its field, and the schema against the loader on one case list. Run: npm test
 import './home.mjs';
+import './routing-fixture.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs, {
@@ -128,7 +129,6 @@ test('with no pipeline key the host declares nothing, and every surface reads th
   assert.deepEqual(pipe.pipelineOf(null), SHIPPED_STEPS);
   assert.deepEqual(bus.registryOf(host), SHIPPED);
   for (const s of [pipe.DEFAULT_PIPELINE.owner, ...pipe.DEFAULT_PIPELINE.gates]) {
-    assert.equal(s.qualityFloor, bus.defaultFloor(SHIPPED, s.name), s.name);
     assert.equal(s.instructions, null, s.name);
   }
   withTask(host);
@@ -155,11 +155,12 @@ test('a declaration with security between reviewer and approver loads, in order,
   assert.deepEqual(findings, []);
   const security = pipeline.gates[1];
   assert.equal(security.instructions, path.join(dir, 'security.md'), 'instructions resolve against the install root');
-  assert.equal(security.qualityFloor, bus.defaultFloor(SHIPPED, 'reviewer'), "absent, the floor is its kind's");
-  assert.equal(pipeline.gates[2].qualityFloor, bus.defaultFloor(SHIPPED, 'approver'));
   const floored = structuredClone(SECURITY);
   floored.gates[1].qualityFloor = 6;
-  assert.equal(pipe.readPipeline(floored, { root: dir, file: 'f' }).pipeline.gates[1].qualityFloor, 6);
+  assert.match(
+    pipe.readPipeline(floored, { root: dir, file: 'f' }).findings[0].line,
+    /remove this obsolete quality floor/,
+  );
 
   withTask(host);
   assert.match(await statusHeader(host), / · pipeline worker → reviewer → security → approver$/);
@@ -320,7 +321,8 @@ process.exit(0);`,
     return visit(root);
   };
   const snapshotJournal = () => snapshotTree(home, path.join(home, 'tasks'));
-  const withLivenessFlip = async (fn) => {
+  const refuseLivenessFlip = async (stepName) => {
+    const before = { journal: snapshotJournal(), launches: launches().length };
     const inspect = claudeDriver.inspect;
     let reads = 0;
     claudeDriver.inspect = (ref, sessions) => {
@@ -330,11 +332,12 @@ process.exit(0);`,
       return inspect(ref, sessions);
     };
     try {
-      const result = await fn();
+      await assert.rejects(() => captureSplit(() => lift(stepName)), /Session changed during launch planning, retry/);
       assert.ok(reads >= 2, `expected two liveness reads, got ${reads}`);
-      return result;
+      assert.deepEqual({ journal: snapshotJournal(), launches: launches().length }, before);
     } finally {
       claudeDriver.inspect = inspect;
+      resetCliCaches();
     }
   };
   try {
@@ -397,7 +400,8 @@ process.exit(0);`,
     writeFileSync(securityFile, 'SECURITY-TRANSITION\n');
     writeFileSync(live, '[]');
     resetCliCaches();
-    const transitionReview = (await withLivenessFlip(() => captureSplit(() => lift('security')))).value;
+    await refuseLivenessFlip('security');
+    const transitionReview = (await captureSplit(() => lift('security'))).value;
     assert.equal(transitionReview.reuse, false);
     assert.match(launches()[4].join(' '), /## Gate instructions[\s\S]*SECURITY-TRANSITION/);
     assert.equal(
@@ -408,7 +412,8 @@ process.exit(0);`,
     writeFileSync(releaseFile, 'RELEASE-TRANSITION\n');
     writeFileSync(live, '[]');
     resetCliCaches();
-    const transitionApproval = (await withLivenessFlip(() => captureSplit(() => lift('release')))).value;
+    await refuseLivenessFlip('release');
+    const transitionApproval = (await captureSplit(() => lift('release'))).value;
     assert.equal(transitionApproval.reuse, false);
     assert.match(launches()[5].join(' '), /## Gate instructions[\s\S]*RELEASE-TRANSITION/);
     assert.equal(
@@ -440,7 +445,7 @@ process.exit(0);`,
         () =>
           captureSplit(() =>
             lift(stepName, taskId, {
-              strategy: 'balanced',
+              prefer: 'reliability',
               refresh: true,
               adapterFor: () => ({
                 probe: () => {
@@ -468,7 +473,8 @@ process.exit(0);`,
       assert.throws(() => readFileSync(securityFile, 'utf8'));
       writeFileSync(live, '[]');
       resetCliCaches();
-      await withLivenessFlip(() => refusesWithoutWrites('security', task, securityFile));
+      await refuseLivenessFlip('security');
+      await refusesWithoutWrites('security', task, securityFile);
     } finally {
       chmodSync(securityFile, 0o644);
     }
@@ -477,7 +483,8 @@ process.exit(0);`,
       assert.throws(() => readFileSync(releaseFile, 'utf8'));
       writeFileSync(live, '[]');
       resetCliCaches();
-      await withLivenessFlip(() => refusesWithoutWrites('release', task, releaseFile));
+      await refuseLivenessFlip('release');
+      await refusesWithoutWrites('release', task, releaseFile);
     } finally {
       chmodSync(releaseFile, 0o644);
     }
@@ -556,7 +563,7 @@ const REFUSED = [
     'a floor outside 1–10',
     { gates: [{ name: 'security', kind: 'reads-diff', qualityFloor: 11 }] },
     'pipeline.gates[0].qualityFloor',
-    /«11» is not a quality floor/,
+    /remove this obsolete quality floor/,
   ],
   [
     'a shipped name under another kind',
@@ -641,11 +648,11 @@ test('the closing line of `models validate` names what does not hold: the stack,
     return host;
   };
   const stack = await validateRefusal(broken());
-  assert.equal(stack.refusal?.message, 'the routing catalog stack does not hold: 1 finding(s) above');
+  assert.equal(stack.refusal?.message, 'the routing policy does not hold: 1 finding(s) above');
   const both = await validateRefusal(broken(bad));
   assert.equal(
     both.refusal?.message,
-    'the routing catalog stack and the pipeline declaration do not hold: 2 finding(s) above',
+    'the routing policy and the pipeline declaration do not hold: 2 finding(s) above',
   );
   assert.equal(both.refusal?.code, 'overlay-invalid', "the code is still the first finding's");
 });
@@ -722,11 +729,7 @@ test('the schema and the loader agree on shape; the loader alone refuses what JS
     [SCHEMA.properties.owner.properties.kind.const, ...SCHEMA.$defs.gate.properties.kind.enum],
     [...bus.STEP_KINDS],
   );
-  const floors = SCHEMA.$defs.gate.properties.qualityFloor.description;
-  for (const kind of SCHEMA.$defs.gate.properties.kind.enum) {
-    const e = SHIPPED.entries.find((x) => x.layer === 'step' && x.kind === kind);
-    assert.ok(floors.includes(`${e.floor} for \`${kind}\``), `${kind}: ${floors}`);
-  }
+  assert.equal(SCHEMA.$defs.gate.properties.qualityFloor, undefined);
 });
 
 test("the declaration's name grammar is the registry door's", () => {

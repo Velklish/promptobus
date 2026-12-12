@@ -234,8 +234,7 @@ export interface HostClone {
 export interface HostRoutingOverlay {
   id: string;
   path: string;
-  /** Whether this is the layer the TOOL writes (ADR-005, decision 6).
-   * [reference/02-host.md#the-layer-the-tool-writes](../docs/reference/02-host.md#the-layer-the-tool-writes) */
+  /** Descriptive only. Native selection never writes overlays. */
   writable?: boolean;
 }
 
@@ -297,7 +296,7 @@ export interface PromptobusHost {
   participantDenyToolsByKind?(kind: StepKind, repoDir?: string): HostMcpToolClassification;
   /** Optional external write-tool classification for a constrained participant; never include the Promptobus bus. */
   participantDenyTools?(role: HostDenyRole, repoDir?: string): HostMcpToolClassification;
-  /** Optional declared pipeline: owner then gates, with an absolute instructions path and a qualityFloor only where declared.
+  /** Optional declared pipeline: owner then gates, with an absolute instructions path where declared.
    * Absent, the pipeline is the default; an invalid declaration throws `pipeline-invalid`. */
   pipeline?(): readonly HostPipelineStep[];
   memorySection(toolName: (server: string, name: string) => string): string | null;

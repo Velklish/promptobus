@@ -329,7 +329,7 @@ The v1 record's own fields are `id`, `role`, `harness`, `mode`, `sessionRef`, `c
 
 `capabilities` is the driver's snapshot at lift time: `spawn`, `attach`, `activation`, `inspect` and `stop` are required; `denyTools`, `mcpDenyTools`, `systemPrompt`, `sessionList`, `enter`, `workerLift`, `reviewerLift`, `teamleadLift`, `reporterLift`, `approverLift`, `launchReservation` and `managedHttp` are optional. Those optional flags are additive contract extensions: a record from before any of them appeared remains readable without the field.
 
-`metadata.routing` is one such field: the decision a lift made under `--strategy` ([03-cli](03-cli.md) § Model routing). It is written by `spawn` and `review` at the lift and read by `promptobus status` through `routingOf`, and it carries the strategy, the role, the tuple (`tupleId`, `harness`, `model`, `effort`), the chosen candidate's `score`, `strategySource` when the strategy came from a merged `defaults.strategy` rather than from a flag — absent when a person typed one, because there is nowhere else that value could have come from — the `snapshot` the pick was made on (`takenAt`, `ageSec`, `source`), the `windows` applicable to the chosen tuple with the `usedPercent` they had at that moment — the starting value the spend of a run is later read as a delta from, empty when the harness reported none — the `warnings` as codes, `nearLimit` — one `{ harness, usedPercent }` per `near-limit` warning, present only when one was raised, which is what lets the routing line print `near-limit codex 96 %` — `nearlySpent` — one `{ harness, pool?, usedPercent }` per harness, or per pool where the excluded window's scope names one, whose tuples left selection as `window-nearly-spent`, at the highest used percentage among them, present only when one did, printed as `window-nearly-spent codex 96 %` or `window-nearly-spent cursor api 72 %` — and the `constraints` with `applied`. An unrouted participant has no such field.
+`metadata.routing` records the decision at launch. It identifies the tuple, step, role, preference, optional complexity, reason and relevant windows. A live session retains its binding.
 
 **The protocol version is not raised for it.** `metadata` is declared open in `schemas/bus/participant.schema.json`, so a record carrying a routing decision is readable by a mechanism of any version — which is exactly what that field exists for. A routed run is not migrated to and not migrated from: the decision describes the lift that happened, and a reader that does not know the field ignores it.
 
@@ -744,21 +744,19 @@ governance roles the package fixes ([ADR-021](../adr/adr-021-task-tree-and-gover
 [ADR-026](../adr/adr-026-teamlead-one-mailbox.md)) and the pipeline steps, each an
 instance of one of three step kinds ([ADR-020](../adr/adr-020-role-registry-and-declared-pipeline.md)).
 
-| Entry | Layer, kind | Address | File stem | Package deny list | Floor | Catalog role | Routed | Lift text |
-|---|---|---|---|---|---|---|---|---|
-| `orchestrator` | governance | `orchestrator` | none; the name is reserved | none | — | — | no | — |
-| `teamlead` | governance | `teamlead:<slug>` | `teamlead-<slug>` | none | — | — | no | — |
-| `root` | governance | `root:<slug>` | `root-<slug>` | none | — | — | no | — |
-| `peer` | governance | `peer:<slug>` | `peer-<slug>` | none | — | — | no | — |
-| `reporter` | governance | `reporter` | `reporter` | reviewer writes plus bus send at lift | — | — | no | reporter |
-| `user` | governance | `user` | none; the name is reserved | none | — | — | no | — |
-| `worker` | step, `edits-tree` | `worker:<slug>` | `<slug>` | none | 5 | `worker` | yes | `worker` |
-| `reviewer` | step, `reads-diff` | `reviewer:<slug>` | `reviewer-<slug>` | the harness's write tools; the host classifies MCP writes by kind | 9 | `reviewer` | yes | `reviewer` |
-| `approver` | step, `writes-main-tree` | `approver:<slug>` | `approver-<slug>` | none; the host classifies MCP writes by kind | 7 | `approver` | yes | `approver` |
+| Entry | Layer, kind | Address | File stem | Package deny list | Catalog role | Routed | Lift text |
+|---|---|---|---|---|---|---|---|
+| `orchestrator` | governance | `orchestrator` | none; the name is reserved | none | — | no | — |
+| `teamlead` | governance | `teamlead:<slug>` | `teamlead-<slug>` | none | — | no | — |
+| `root` | governance | `root:<slug>` | `root-<slug>` | none | — | no | — |
+| `peer` | governance | `peer:<slug>` | `peer-<slug>` | none | — | no | — |
+| `reporter` | governance | `reporter` | `reporter` | reviewer writes plus bus send at lift | — | no | reporter |
+| `user` | governance | `user` | none; the name is reserved | none | — | no | — |
+| `worker` | step, `edits-tree` | `worker:<slug>` | `<slug>` | none | `worker` | yes | `worker` |
+| `reviewer` | step, `reads-diff` | `reviewer:<slug>` | `reviewer-<slug>` | the harness's write tools; the host classifies MCP writes by kind | `reviewer` | yes | `reviewer` |
+| `approver` | step, `writes-main-tree` | `approver:<slug>` | `approver-<slug>` | none; the host classifies MCP writes by kind | `approver` | yes | `approver` |
 
-The deny list, floor, catalog role, routing and lift text of a step are its kind's. The
-catalog stays rated per kind, so `ROUTED_ROLES` is the catalog roles of the three kinds and
-a step adds none.
+Step kinds supply the deny list, catalog role, routing and lift text. A declared step keeps separate evidence while inheriting role restrictions.
 
 **The registry is a value, and the host hands it over.** `SHIPPED_REGISTRY` is the table above,
 frozen. `withSteps(registry, declared)` returns a new registry with each declared step admitted:
@@ -805,13 +803,13 @@ the single owner and single `writes-main-tree` gate form its only direct step pa
 the approver lookups over the task record (`approverHere`, `unprovenApproverLine`, and the
 approver seat in `lib/review.js`), `readableName` (it drops a shipped step's prefix and
 prints any other address whole), the guard's participant prefixes (`lib/guard.js`), the Codex
-holder's approval split (`lib/codex-session.ts`), the resolver's live workers and reviewer bonus,
+holder's approval split (`lib/codex-session.ts`), the resolver's live participants,
 the drivers' re-lift routes and parts of `status`'s recovery hints.
 `titleFromLines` takes the active `edits-tree` owner from the registry value when assembling
 the task title from track titles.
 
 **The parity test.** The schemas are static JSON, so `test/registry.test.mjs` fails when a
-model-routing role enum or the overlay example's floors disagree with the shipped registry, and when a role word is spelled as a literal anywhere in `lib/`, `src/` or `scripts/` outside it. It pins the records' generic `by` grammar separately and walks declared steps through send admission, status order and cleanup.
+model-routing role enum disagrees with the registry or a role word bypasses the registry.
 
 ### The bus contract constants
 

@@ -16,16 +16,13 @@
       },
       "models": [
         {
-          "model": "example-deep",
-          "rated": true
+          "model": "example-deep"
         },
         {
-          "model": "example-quick",
-          "rated": true
+          "model": "example-quick"
         },
         {
           "model": "example-runtime-only",
-          "rated": false,
           "flags": [
             "no-zdr"
           ]
@@ -71,12 +68,10 @@
       "tier": null,
       "models": [
         {
-          "model": "other-steady",
-          "rated": true
+          "model": "other-steady"
         },
         {
-          "model": "other-metered",
-          "rated": true
+          "model": "other-metered"
         }
       ],
       "inventoryCheckedAt": "2026-09-05T09:00:00.000Z",

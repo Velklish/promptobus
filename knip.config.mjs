@@ -13,7 +13,7 @@ const publicExports = Object.fromEntries(
 
 export default {
   exclude: ['duplicates'],
-  ignoreBinaries: ['ast-grep'],
+  ignoreBinaries: ['ast-grep', 'bb'],
   ignore: ['test/fixtures/import-scan/**'],
   ignoreExportsUsedInFile: true,
   includeEntryExports: true,

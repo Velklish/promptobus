@@ -62,8 +62,8 @@ const PRODUCTION = {
   'lib/lead.js': ['lifecycle'],
   'lib/fuzzy.js': ['integration', 'model-routing'],
   'lib/fuzzy.ts': ['integration', 'model-routing'],
-  'lib/model-routing/calibrate.js': ['integration', 'model-routing'],
-  'lib/model-routing/calibrate.ts': ['integration', 'model-routing'],
+  'lib/model-routing/history.js': ['integration', 'model-routing'],
+  'lib/model-routing/history.ts': ['integration', 'model-routing'],
   'lib/model-routing/render.js': ['integration', 'model-routing'],
   'lib/model-routing/render.ts': ['integration', 'model-routing'],
 };

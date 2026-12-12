@@ -1,278 +1,77 @@
-# Model routing: the catalog and overlays
+# Native model selection
 
-The catalog is the maintainers' rating of tuples and ships inside the package. An overlay is a JSON file a person or a consumer writes to change what the catalog says — weights, ratings, allow and deny rules, the role floors, the pay-as-you-go policy — without forking anything.
+Run `promptobus models --role worker --refresh` to see the inventory, exclusions and evidence before a launch. Add `--json` for the decision document. Use `--no-probe` to read cached data without contacting clients or importing history. BB continues to require explicit selection.
 
-The decision behind all of it is [ADR-005](../adr/adr-005-ten-point-scale-absolute-bands-calibrate.md); the command surface is [reference/03-cli.md](../reference/03-cli.md) § Model routing. This guide is the operational half: what is in the catalog file, how the layers combine, and the file to copy.
-
-## Routed roles and the schema boundary
-
-`ROUTED_ROLES` in `lib/model-routing/catalog.js` is the frozen runtime source for the routed participant vocabulary: `worker`, `reviewer` and `approver`. Catalog merge, validation, resolution, live-tuple accounting and telemetry consume that source. `RULE_ROLES` in the catalog and `ROLES` in the resolver remain compatibility exports only; each is the same object as `ROUTED_ROLES`, not a copied list.
-
-The model-routing JSON schemas remain static artifacts. The parity test in [test/model-routing-catalog.test.mjs](../../test/model-routing-catalog.test.mjs) compares their role enums and closed property maps with `ROUTED_ROLES`, alongside the runtime default maps. Adding a routed role therefore updates the canonical list, its role-specific defaults and the static schema artifacts in one change.
-
-`ROUTED_ROLES` names catalog roles, not every routed address. A declared routed step is admitted by the registry, uses its step kind's catalog role for ratings and live-tuple accounting, and keeps its own step name in decisions and telemetry. An address with no routed catalog role — such as `orchestrator` or a future role deliberately left unrouted — is rejected as unknown for policy role keys and resolver selection, and excluded from live-tuple accounting. Telemetry separately includes teamleads and the root orchestrator with a recorded identity or model; this does not widen catalog or resolver admission.
-
-<!-- quote:../adr/adr-005-ten-point-scale-absolute-bands-calibrate.md -->
-A named model with an explicit or unambiguous effort overrides the catalog role filter with `role-not-rated-named`, which names the requested role and the rated roles. Unambiguous means one catalog effort for that model on the named harness, or across harnesses when none is named, counted before policy and availability filtering.
-<!-- /quote -->
-
-Unnamed routing keeps the role filter. Overlays cannot widen or patch tuple `roles`; the schema and validator still refuse those fields, and catalog assessment requirements remain unchanged. Allow and deny layers apply to named routing except `deny.pools`, which an explicit `--model` can waive with a warning. Native inventory, availability, subscription exhaustion and PAYG safeguards still apply.
-
-## The layers
-
-```text
-canonical catalog → host overlays, lowest to highest → CLI constraints
-```
-
-The host names the overlays and their order — `routingPaths().overlays`, lowest precedence first ([02-host](../reference/02-host.md)). The standalone host declares two:
-
-| Layer | Standalone path | Whose it is |
-|---|---|---|
-| `user` | `~/.promptobus/model-routing.json` | preferences that follow the account across workspaces |
-| `workspace` | `<promptobusHome>/model-routing.json` | a local exception for this repository set — and the writable layer |
-
-A consumer that ships its own policy inserts a layer of its own between them; that is a host-side choice and needs no change here. A missing overlay file is normal, not an error: the host names paths, it does not promise they exist.
-
-**Exactly one layer is the writable one**, whenever any layer is declared, and it is the layer `promptobus models strategy --set <name>` writes `defaults.strategy` into ([reference/02-host.md](../reference/02-host.md) § The writable layer). Under standalone that is `workspace`, and it sits inside the task store rather than in the repository root because the tool rewrites it: state, not configuration, and not a file anybody commits. **`<workspaceRoot>/model-routing.local.json` is no longer read and there is no fallback** — two paths under one layer id would make the file a person edits depend on which of them exists — so rules kept in the old file have to be moved by hand.
-
-The host names a third routing file beside the two overlays, and it is not a layer: the availability cache, `~/.promptobus/model-routing/cache.json` under standalone, mode `0600`. Nothing in it is edited by hand — it holds what the harnesses last answered, and the one command that changes it deliberately is `promptobus models --clear-exhausted <harness>`. The `user` overlay and the cache sit under the home directory rather than the workspace because they follow the account the harness binaries are logged into, not one checkout; the `workspace` layer is per-workspace, which is the whole of what its id says ([reference/02-host.md](../reference/02-host.md) § Model-routing paths).
-
-## What a layer may change, and how it combines
-
-Three combining rules, and they differ on purpose.
-
-| Field | Rule | Why |
-|---|---|---|
-| `weights.<strategy>` | the named set is replaced whole | a half-replaced set silently stops summing to 100, and the resolver would divide a component back by a weight nobody chose. Only the four ADR-005 strategies have one: `balance` orders tuples inside a harness by `balanced`, so re-weighting `balanced` re-weights the inside of `balance` with it |
-| `deny.<kind>` | the lists of every layer are unioned | a ban written in any layer stands, and no layer above it lifts one |
-| `allow.<kind>` | the lists of every layer are intersected | one rule then covers both lists — a layer's rule survives every layer above it |
-| everything else | field by field | naming a field is how an overlay changes it; not naming it is how it leaves the layer below alone |
-
-"Everything else" is `penalties`, `bonuses`, `qualityFloor.<role>`, `balance.band`, `balance.spendUnit`, `payg.allow`, one rating of one tuple (`ratings.<tupleId>.<rating>`) and one tuple's canonical priority (`priority.<tupleId>`). `reviewerQualityFloor` is still read as an alias for `qualityFloor.reviewer`; a layer that states both is a `quality-floor-alias` warning and the explicit key wins.
-
-**Allow lists of different kinds hold at once.** `allow.harnesses` and `allow.models` are not alternatives: a tuple has to be named by every allow list that exists, and it is excluded by the first one that does not name it — `allow: { harnesses: ["claude"], models: ["claude-opus-5"] }` admits the Claude tuples that run `claude-opus-5` and nothing else. Deny is the mirror image and needs only one hit. The resolver applies allow before deny.
-
-**A ban is final from below.** [ADR-005](../adr/adr-005-ten-point-scale-absolute-bands-calibrate.md) decision 5 made the deny lists accumulate: your file and a consumer's policy file both hold, whichever sits higher.
-
-```text
-// ~/.promptobus/model-routing.json    // a consumer's policy layer above it
-{ "deny": { "models": ["a"] } }        { "deny": { "models": ["b"] } }
-// merged: deny.models = ["a", "b"]
-```
-
-For a consumer policy layer that is the intended behaviour: its bans hold whatever a person writes. To try a model forbidden by a model or tuple ban, change the layer that wrote it — `promptobus models validate` prints each deny rule and its layer. An explicit `--model` may waive a pool ban with a warning. No allow list reaches a ban, because deny is applied after allow. Neither list can be cleared: the overlay schema refuses `deny: {}` and `deny: { models: [] }`, and every denied name must exist in its selector vocabulary.
-
-**An allow list can now be unsatisfiable.** Because allow lists intersect, two layers narrowing different ways admit nothing at all, and every tuple is denied by policy from files that both say "allow". `validate` names both layers as `allow-intersection-empty`; without that check the symptom would be an empty candidate list with no explanation.
-
-**Three more selectors**, and they work in `allow` and `deny` alike:
-
-- `flags` names a mark the availability snapshot carries on a model — `no-zdr` and `off-allowance`. `deny: { flags: ["no-zdr"] }` takes every model the harness marks that way out of automatic selection. `off-allowance` is denied by the resolver even when no overlay names it: OpenCode model ids ending in `-free` or `-contributor` carry it, and `account.opencode.denySuffixes` adds further suffixes. It is checked against a closed list, so a typo is refused rather than silently matching nothing. A harness that lists no models has no flag to match, so an overlay flag rule gives no guarantee on such a harness — a run reports that as the `flag-not-in-inventory` warning. The built-in `off-allowance` ban does not raise that warning when no model carries the mark;
-- `pools` names `cursor:auto` or `cursor:api`. Put `"deny": { "pools": ["cursor:api"] }` in an overlay to keep automatic routing in the included Cursor pool. A named `--model` can still use a denied pool and raises `pool-denied-named`. If no pool membership is available, a pool deny holds out Cursor until a probe or retained membership identifies its auto models;
-- `byRole` scopes a rule to a catalog role or a declared step. `deny: { byRole: { security: { harnesses: ["cursor"] } } }` applies only to `security`; a `reads-diff` step also takes `byRole.reviewer`. Their denies union and their allows intersect. `models validate` refuses an unknown step name against the host's declaration.
-
-Cursor's `quotaCost` also follows its pool: an `api` model uses band 10 for scoring and the balance spend penalty; an `auto` model uses its catalog band. The adapter's bucket list and billed event rows establish auto membership, stored as `autoPoolModels` separately from percentage windows and retained across a failed refresh. If `autoPercentUsed` is absent, known auto models remain in that pool while the api window binds known api models. When a refresh changes membership without usable new percentages, the old windows retain their ages and appear in the snapshot with `poolWindowsUnbound: true`; routing treats their remaining allowance as unknown until a fresh window is measured. The decision JSON repeats the flag in the Cursor availability row, and `models` labels the old windows `unbound: membership changed` beside their percentages. Its `unknown-remaining` warning names this cause. Without an auto list, pool membership is unknown, the catalog cost band applies, and an api window alone binds no tuple by guess. When no harness has a paceable window, `balance` takes the least-used measured pool within each harness before comparing their representatives by score.
-
-An overlay cannot add or remove a tuple. Rating rows are the maintainers' work and go through the catalog; a person who wants a tuple gone denies it.
-
-The top layer is the command line. `--harness`, `--model` and `--effort` are carried through untouched — they are constraints the resolver applies, and the CLI never silently replaces a value a person named. A lift whose `--model` no tuple of the merged catalog names is not routed at all: it runs the id as typed, still under the allow and deny lists in force for every spelling of it, so a newly released model works before the catalog rates it ([reference/03-cli.md § An explicit model the catalog does not rate](../reference/03-cli.md#an-explicit-model-the-catalog-does-not-rate)). `--allow-payg` is different: it is a policy change and is applied at this layer. It is opt-in only, so its absence does not undo an overlay that opted pay-as-you-go in.
-
-## The catalog file
-
-The shipped catalog contains 82 rated tuples across four registered harnesses. These are source counts, not a live listing or an account qualification.
-
-`models/catalog.json`, shipped through `files` in `package.json`, valid against [catalog.schema.json](../../schemas/model-routing/catalog.schema.json). One row per thing that can actually be launched: `role + harness + model + effort`.
-
-**Cursor carries effort inside the model id.** `lib/driver-cursor.ts` appends `-<level>` to `--model` when it is given an effort, and the level is a flat suffix of the id — `claude-opus-5-thinking-max`, `gpt-5.6-sol-high`. So a Cursor tuple's `model` is the full id and its `effort` is `null`; the resolver must not add an effort for it, or the run would lift `…-max-max`. Claude and Codex take the level as a separate flag, and their tuples name it.
-
-Read the id, never the display name: `cursor-agent models` prints `claude-opus-5-thinking-high` under the name "Claude Opus 5 1M Thinking", with no level word in it, while `gpt-5.6-sol-high` is printed as "GPT-5.6 Sol 1M High". Nothing checks a Cursor id before liftoff — a wrong one dies in about two seconds with empty stdout and reads as a harness fault — so the listing is captured in [test/fixtures/model-catalog/](../../test/fixtures/model-catalog/README.md) and every Cursor row is pinned against it.
-
-**Claude rows name a full model id, never an alias.** `claude --model` takes both — its own help says "an alias for the latest model (e.g. 'fable', 'opus', or 'sonnet') or a model's full name (e.g. 'claude-fable-5')" — and the alias is the trap. A row keyed on `opus` is a rating of whatever the vendor points that alias at today: when it moves to a new model, the row keeps its `quality`, its `speed`, its `quotaCost`, its `assessedAt` and its evidence, and starts describing a model nobody assessed. Nothing goes red — the staleness warning fires on the calendar rather than on a re-point, and this harness publishes no inventory for `models validate` to compare against (no `models` subcommand, no `--list-models`, on 2.1.251 and still on 2.1.263). So the rows name `claude-fable-5-1`, `claude-fable-5`, `claude-opus-5-5`, `claude-opus-5`, `claude-sonnet-5` and `claude-haiku-4-5`, the "latest" behaviour of an alias is given up on purpose, and a new model gets a new rated row. The 2.1.263 baked `aliases.haiku` entry points to `claude-haiku-4-5`, and its one-turn liftoff succeeded on 2026-09-09, so `haiku` is the one proven alias carried in the driver even though help omits it; `claude-mythos-5-1` was refused and remains out.
-
-**The `fable` alias moved, and that is the rule being demonstrated rather than a problem for it.** When the Fable rows were written, the binary's baked catalog said `fable:{default:"claude-fable-5"}` beside `best:"fable"` and an empty `alias_migration` (2.1.251, read offline). On 2.1.263 it says `fable:{default:"claude-fable-5-1",per_provider:{gateway:"claude-fable-5"}}` and `latest_per_family.fable:"claude-fable-5-1"`, with `alias_migration` still empty. Under a row keyed on `fable`, that one edit in someone else's binary would silently have re-pointed a rating assessed against Fable 5's 95.0 % at a model nobody had assessed, keeping the `assessedAt` date that says otherwise. Under id-keyed rows, nothing happened: the `claude-fable-5` rows go on meaning Fable 5, and Fable 5.1 got rows of its own with its own evidence, its own hypothesis and its own date.
-
-**Both Fable ladders ship, because the binary still starts both.** The decision was a read rather than a courtesy: 2.1.263's baked table holds `claude-fable-5` and `claude-fable-5-1` as separate first-party rows of `family:"fable"` — `display_name` "Fable 5" and "Fable 5.1", knowledge cutoffs January 2026 and June 2026 — both are in the binary's own array of accepted ids, `alias_migration` is empty so nothing is rewritten, and Fable 5.1's row names `fallback_3p:"claude-fable-5"`, the vendor's own statement that the predecessor is still served. A rated row is dropped when the vendor stops serving the model, which is a fact to be read out of that table; an alias moving off an id is not that fact. What the two ladders differ on is only what is published about them — Fable 5's `quality` cites a SWE-bench Verified figure, Fable 5.1's states a hypothesis, and the row says which.
-
-A pinned id is only worth pinning if the binary takes it, and there is no listing to check that against. Two of the original three families were run once, on 2.1.251 on 2026-09-05; Haiku and Mythos were checked on 2.1.263 on 2026-09-09:
-
-```text
-claude -p --model claude-opus-5   --max-turns 1 'reply with the single word ok'   → ok
-claude -p --model claude-sonnet-5 --max-turns 1 'reply with the single word ok'   → ok
-claude -p --model claude-haiku-4-5 --max-turns 1 'reply with the single word ok'   → ok
-claude -p --model claude-mythos-5-1 --max-turns 1 'reply with the single word ok'   → refused: "There's an issue with the selected model (claude-mythos-5-1). It may not exist or you may not have access to it."
-```
-
-The Mythos refusal is account-dependent: that message is the only evidence separating no access on this account from no such id.
-
-**Neither Fable id was run.** Both were read out of the binary instead — `claude-fable-5` off 2.1.251, `claude-fable-5-1` off 2.1.263 — and that was judged sufficient because the read answers a strictly stronger question than the turn does. A successful turn proves the binary accepted the string; the binary's own baked model catalog is where that acceptance comes FROM. On 2.1.263 it names both ids as first-party rows of `family:"fable"` and lists both in its array of accepted ids, and `alias_migration` is empty. A turn could not have distinguished either id from a near neighbour the binary also takes; the catalog read names the exact strings. It also costs nothing against the plan, which matters more for the top-tier family than for the other two.
-
-That is the check to repeat when a row is added — the offline read first, and a minimal turn only where the binary's own table cannot answer — with the method recorded in the row's `evidence`. A name the binary does not take fails at liftoff instead, where it reads as a harness fault. The set of ids the driver accepts and reports as its inventory is `MODEL_IDS` in `lib/driver-claude.ts`, and the suite pins every Claude row against it. The static dictionary is independent of the binary's version label. It is not a live model listing or a guarantee that every build accepts each id; actual CLI/API unavailable-model errors remain authoritative. Version discovery remains telemetry and does not remove model ids ([03-cli](../reference/03-cli.md#claude-code-what-its-adapter-asks)).
-
-The lift is untouched: `--model opus` is as lawful as it ever was, and the driver's own default model is still the alias. What changed is what a *rating* may be keyed on. Cursor's hazard is the opposite shape — its ids carry the level, so a row must not also name an effort — and Codex's ids come from a listing the binary answers.
-
-**Codex inventory is home- and visibility-specific.** On codex-cli 0.146.0, the measured command was `/opt/homebrew/bin/codex debug models`, run with the participant's exact `CODEX_HOME` and with each row's `visibility` recorded. That participant home returned ten rows: `gpt-5.4-mini` was present but `visibility: hide`, alongside three other hidden rows; two runs in the same home at `2026-09-12T14:12:47.696Z` and `2026-09-12T14:12:49.760Z` matched exactly. The same executable with `CODEX_HOME` unset was unstable across three calls on 0.146.0 — 8, 7 and 8 rows, not one stable seven-row set ([03-cli § Codex availability](../reference/03-cli.md#codex-availability)) — so a bare count from either home is not a participant inventory on that build. The resolver's hidden-row behavior is covered separately by the `model/list` adapter tests: it keeps the raw hidden row for snapshot fidelity, filters it from selectable inventory and prints a matching catalog tuple as `model-not-in-inventory`; catalog membership is therefore not a promise that every home exposes the model. It is not inferred from the debug listing: on codex-cli 0.156.1 the row names and hidden marks match — the two rows `debug models` marks `hide` come back from `model/list` only under `includeHidden: true`, and then with `hidden: true` ([03-cli § Codex availability](../reference/03-cli.md#codex-availability)). `models validate` stays offline because it has no participant home to inspect.
-
-**On codex-cli 0.156.1 the owner's home and a participant home answer alike.** On 2026-09-23 the same command ran twice with `CODEX_HOME` unset. It also ran twice in a participant home built by the driver's own `makeParticipantHome`: a copy of `auth.json` and a config that trusts the working directory, with no MCP table. All four payloads were byte-identical, each with nine rows. Seven are `visibility: list`: `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` and `gpt-5.5`. Two are `hide`: `gpt-reserve` and `codex-auto-review`. The ladders were `low` … `ultra` for Astra, both Sols and Terra, `low` … `max` for both Lunas, and `low` … `xhigh` for `gpt-5.5`. So the 0.146.0 difference between the two homes did not recur on this build. `gpt-5.4-mini` was listed in neither home, and its catalog rows stay. On 2026-09-25 the four calls were repeated with the same byte-identical answer, and `model/list` was asked in both homes, with no turn: the two payloads were byte-identical, the seven `list` rows and no `hidden` one. The two `hide` rows come back only with `includeHidden: true`, which the adapter's preflight and the holder's start-path check both now send. On codex-cli 0.164.0, `model/list` returned eight visible rows and two additional hidden rows under `includeHidden: true`; a live `gpt-reserve` turn completed and its worker sent a status ([capture evidence](../../test/fixtures/codex-app-server/0.164.0/README.md)). The catalog now rates each listed effort for `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` and `gpt-5.5`; the five added rungs use the existing base rows' ladder arithmetic.
-
-**The GPT-6 rows** take the full ladders that listing offers, and their bases were rated by the steps below. Every page was opened on 2026-09-23.
-
-- `codex-gpt6-astra-max` cites Terminal-Bench 2.1 under Codex CLI, 87.4 % ±0.9, which bands 9 on the Codex CLI pair. The SWE-bench Verified leaderboard this catalog reads carries no GPT-6 row. Its page does show a site-wide "Current leader · BenchAlign" banner naming GPT-6 Astra at 88.47, 90 % interval 84.0–92.9. That is the site's aggregate over 196 models, not a SWE-bench Verified figure, and it names no harness. The 2.1 page names no effort, so the figure sits on `max`, as described in [Re-rating a row](#re-rating-a-row). The Terminal-Bench 4.0 leaderboard does name the effort, and it puts Astra's `high`, `xhigh` and `max` level within one interval: 57.9 %, 57.9 % and 58.2 %. So the one-band-per-step ladder rates `high` and `xhigh` lower than that leaderboard measures them. Astra has no predecessor, so the successor rule does not apply.
-- `codex-sol-max` is re-placed at a `quality` hypothesis of 8. It had been 10 on a Terminal-Bench 2.1 figure of 88.8, which the page no longer carries. Every measure that was opened and covers both neighbours puts GPT-5.6 Sol at max below Astra at max, which is 9, and above Terra at max, which is 7:
-  - Terminal-Bench 4.0 under Codex: Astra 58.2 %, Sol 37.3 %, Terra 21.5 %.
-  - Terminal-Bench 3.0: Sol 34.6 % against Terra 20.8 %.
-  - The Artificial Analysis Intelligence Index: Astra 53, Sol 47, Terra 42.
-
-  The only band strictly between 7 and 9 is 8. None of these figures has a pair for Codex, so the rating stays a hypothesis. The same pass re-banded its `speed` to band 2, at 72.6 tokens/s where it had been 90. Its `quotaCost` takes the vendor promotion of $4 / $20 and lands in band 4; the vendor says the promotion is in force at least through 2026-11-21. The list price of $5 / $30 would give band 6.
-- `codex-gpt6-sol-max` and `codex-gpt6-luna-max` have no SWE-bench Verified or Terminal-Bench figure. Each is a hypothesis at its predecessor's band: 8 for Sol and 6 for Luna, and each moves when its predecessor does. The vendor post with the head-to-heads, `https://openai.com/index/introducing-gpt-6-sol-and-luna/`, answered HTTP 403, so none is cited. The one common measure that could be opened, the Artificial Analysis Intelligence Index at max, puts each successor level with its predecessor: 48 against 47 for Sol and 37 against 37 for Luna.
-
-**The Grok 4.7 rows** are Cursor rows whose ids drop the `cursor-` prefix the Grok 4.6 ids carry: `cursor-agent` 2026.09.23 lists `grok-4.7-low` … `grok-4.7-xhigh`, each with a `-fast` twin that the catalog does not rate, as it rates no `-fast` id of any family. The base is `high`, like its predecessor's, and every page was opened on 2026-09-25.
-
-- `quality` is a hypothesis of 8, the band of `cursor-grok-high`. The one figure a pair could band is Terminal-Bench 2.1 under Vals AI, 73.41 % at xhigh, which gives 5. The predecessor was placed by 2.1 figures under other harnesses, and every head-to-head on xAI's launch page puts 4.7 above 4.6, so the successor rule keeps 8. Terminal-Bench 4.0 lists 4.7 at 37.6 % under Grok Build, beside GPT-5.6 Sol at max, quality 8, at 37.3 % under Codex; that pair is keyed to Claude Code, so neither figure is banded.
-- `speed` cites Artificial Analysis at 52.4 tokens/s, band 1, and `quotaCost` the xAI list price of $2 / $6, blended $4, band 1. The Grok 4.6 rows keep their `quotaCost` of 10, a hypothesis from a local usage spike: xAI now lists grok-4.6 at the same $2 / $6 (docs.x.ai/developers/pricing, opened 2026-09-25), but whether Cursor's `cursor-grok-4.6` is that model is not established — the Cursor display name moved from "Cursor Grok 4.6" to "Grok 4.6" between the 2026-09-05 and 2026-09-25 listings — so no price is attached. On ratings alone the `quality`, `balanced` and `economy` weights put 4.7 above 4.6 at every rung, while the `speed` weights keep 4.6 ahead on its speed band; a local correction of the `quotaCost` band goes through `models calibrate`.
-
-**Three of the four harnesses have catalog-rated reviewers.** The reviewer floor is a quality of 9 on the ten-point scale ([ADR-005](../adr/adr-005-ten-point-scale-absolute-bands-calibrate.md)), and fifteen rows qualify. They are Claude Code's Fable ladders and both Opus ladders at `high`, `xhigh` and `max`, Codex's `gpt-6-astra` at `max` and `ultra`, and Cursor's `kimi-k3` at `max`, whose SWE-bench Verified 93.4 bands 9. No Sol rung is a reviewer, because both Sol base rows sit at 8. Under the old 1–5 relative ranks no Cursor row cleared the floor at all; that was a property of a five-step scale over a narrow field rather than a rule about Cursor, and it is exactly what absolute bands were meant to fix. OpenCode's only catalog tuple is rated for worker, not reviewer or approver. That limits automatic catalog selection, not the [native driver's lift support](../reference/05-drivers.md).
-
-**The same three harnesses have catalog-rated approvers.** The floor is 7, and 15 Claude Code,
-12 Cursor and 16 Codex tuples reach it with an assessed base row at the same floor.
-Cursor offers the Gemini 3.8 Flash high and medium, Grok 4.7 and 4.6 medium through
-xhigh, Kimi K3 low, high and max, and Gemini 3.7 Flash high rows. The GLM 5.2 max
-row is excluded even though its interpolated quality reaches 7: its assessed high
-base row has quality 6. Each approver works in a separate worktree based on local main, and
-the clone root receives its acceptance commit by fast-forward
-([ADR-024](../adr/adr-024-approver-acceptance-in-own-worktree.md)). Codex refuses
-a clone-root project hooks file it did not write, or a config file whose TOML
-cannot be parsed, before creating the worktree. A valid clone-root config did
-not add a server or override the participant home in a live probe.
-The Cursor lift was proven with `gemini-3.8-flash-high` from the api pool;
-[05-drivers § Approver worktree](../reference/05-drivers.md#approver-worktree-project-layer-and-publication)
-records its hook, bus, permission and clone-root evidence.
-The lift is `review --approver` once a reviewer result is on record; acceptance work makes costly
-state changes, and [ADR-024](../adr/adr-024-approver-acceptance-in-own-worktree.md)
-records why that work rejects 6 without buying the independent defect discovery of 8.
-
-**Upward interpolation never makes a rung a reviewer or approver.** An effort step raises the interpolated `quality` by one band, so a rung above its base row can cross a role floor on arithmetic alone — an unmeasured rung claiming a role its measured base never earned. So a tuple is rated for automatic selection as `reviewer` or `approver` only when its own effective rating AND its base row's effective assessed rating are at that role's floor. Effective means the general `ratings` with that tuple's `roleRatings[role]` override applied, exactly as the resolver scores it. `codex-gpt55-xhigh` is the live reviewer case: it interpolates to quality 10 from a base row assessed at 8, and remains outside reviewer. `models validate` refuses a catalog that says otherwise.
-
-**Money is not `quotaCost`.** A row carries both and they are different facts. `ratings.quotaCost` is a 1–10 band of how much of the *subscription* a run on that tuple spends, and it is scored on every routed pick. Money lives in `prices` (per million tokens) and `billing`, it is never scored at all, and it reaches a decision as one gate: a `billing: "payg"` row is excluded as `payg-not-allowed` unless `--allow-payg` or an overlay's `payg.allow` admits it. Every row shipped today is `billing: "subscription"` with all three prices `null`, because money per token is meaningless for a run billed against a plan. That is not the same as "no price is known": the vendors' published list prices ARE the basis of every `quotaCost` band, blended as `(input + output) / 2`, banded against the dated $2.50 → 1 / $30 → 10 anchor pair and cited in the row's `evidence`. A promotional price never moves the anchor — it applies to the model's own figure while the cited promotion is in force, and the row's `evidence` names the list price, the promotion and the band the list price would give, so the row is re-banded the day the promotion ends — they are evidence for a subscription rating, not a price this package would ever charge against. Reading a low `quotaCost` as "cheap in money" is the mistake this split exists to prevent. The `gpt-5.6-sol` max records in [the calibrate fixture](../../test/fixtures/model-routing/telemetry.jsonl) are scaled to agree with `codex-sol-max`'s promotional band 4. When the row re-bands at the promotion's end, rescale them.
-
-**An unrated model is not a tuple.** The catalog holds only models the maintainers assessed against a source they named: every row carries `source` and `evidence`, and a model nobody could assess at all gets no row.
-
-**A hypothesis is a row that says so, not a row that is missing.** Where no figure can be cited for *that exact model and effort rung*, ADR-005 refuses to invent one — but it does not refuse the row: the rating is named in `evidence.hypothesis`, the reasoning behind the band is written in `evidence.text`, and the row ships. Dropping it would remove a model from routing just because a leaderboard has not measured it. Of the 23 base rows (rows without `evidence.interpolatedFrom`), 13 carry a `quality` hypothesis. What `validate` refuses is a rating with neither a source, nor an interpolation from a base row with evidence, nor a stated hypothesis.
-
-**`evidence` says which of its numbers are published and which are not.** The field takes the v1 string still, but the shipped rows use the object form ADR-005 asks for — `{ text, sources, interpolatedFrom, hypothesis }` — and `validate` reads it: for each of `quality`, `speed` and `quotaCost` the row must either cite a figure in `sources` (the benchmark or price source, its version, the agent harness where the page names one, the figure, the size of the field the band was cut from, the URL and the date it was seen), or be marked `interpolatedFrom` a base row with a citation or hypothesis, or name that rating in `hypothesis` — "no citable figure for this model and effort rung, and here is the reasoning instead". A rating in none of the three is a `catalog-invalid` error. So "rated from a source" is now a machine-checkable claim rather than a promise in prose, and a reader can tell at a glance which half of a row rests on a published number. A model the account exposes and the catalog does not rate never enters automatic selection — `promptobus models` shows it as an `unrated` runtime row and nothing picks it.
-
-### Canonical priority
-
-`priority` is the resolver's last tie-break but one, and the catalog assigns it by a convention rather than by a schema rule:
-
-- tuples are grouped in driver registry order (`REGISTRY` in `lib/drivers.ts`): `claude` → `cursor` → `codex` → `opencode`. The groups do not interleave;
-- inside a group the tuples run from the highest quality down;
-- initial numbers go in steps of ten; a rung added later takes an unused gap between two tens, preserving existing priorities and their relative order.
-
-`validate` enforces this as a warning: a catalog that breaks the convention still routes, because priority only ever breaks a tie, but a drifting file should say so out loud. The two warnings are `priority-duplicate` (two tuples share a priority, so the tie-break falls through to the tuple id) and `priority-not-canonical` (a harness block starts inside the block above it, or quality rises as priority rises inside one block).
-
-### Re-rating a row
-
-A rating is a band: an integer from 1 through 10, produced from one published figure and the dated anchor pair of its benchmark, version and agent harness. It reads no field, so adding or removing a model moves no other model's band. Four steps, and the fourth is what makes the third checkable:
-
-1. **Find the figure, with its version and its harness.** A number without both is not a figure ([ADR-005](../adr/adr-005-ten-point-scale-absolute-bands-calibrate.md)): the same Grok 4.6 was reported at 88.4 on Terminal-Bench 2.1 and 26 on 3.0, and Claude Fable 5 scores 83.8 under Claude Code and 80.4 under Terminus 2 on one version. Where several figures exist, take the harness this catalog runs the model on; where none does, take the highest published one and say in `evidence.text` that this fallback was used. The source order is ADR-005's and is unchanged: SWE-bench Verified, then Terminal-Bench, then Aider polyglot, then the vendor model card. When the page names no effort, a ladder with `max` uses that base rung by catalog convention, not as a claim about the harness default. A ladder without `max` uses the model-specific harness default only after that default has been measured and matched to a catalog rung. Until then the figure cannot be cited for an effort rung; keep the rating a hypothesis.
-2. **Pick the anchor pair** for exactly that source, version and harness from the table in ADR-005 § Absolute bands. If that source, version or harness has no pair, do not compute a band from it or reuse another version's pair: keep the rating as a hypothesis against measured neighbours, name the reasoning in `evidence.hypothesis` and `evidence.text`, and add the anchor through a dated ADR/catalog-wide decision first. Adding one re-bands the whole catalog.
-   **Even when the pair exists:** under the successor rule, a successor is the next vendor version in the same model family and its predecessor is the previous version. If the successor's figure differs in benchmark, version or agent harness from the source triple on which the predecessor's band rests, the computed band cannot demote the successor below the predecessor when the vendor's published head-to-heads put the successor ahead on every comparison. The predecessor's band means the corresponding effort rung. Record the figure and its computed band in `evidence.text`, not in `evidence.sources`: a rating named in `evidence.hypothesis` cannot also carry a citation, and `validate` rejects that row. Keep the successor rating as a hypothesis at the corresponding predecessor-rung band until a figure for the successor is published from the source triple on which the predecessor's band rests; then apply steps 1–2 normally.
-3. **Compute the band**: `clamp(1 + roundHalfUp((figure − floor) / (ceiling − floor) × 9), 1, 10)`, rounding half up. SWE-bench Verified under 60 → 1 and 96 → 10: 96.0 → 10, 95.0 → 10, 93.4 → 9, 85.2 → 7, 80.6 → 6, 78.7 → 6.
-4. **Cite it in the row.** `evidence.sources` gets the figure with its `basis`, `version`, `agentHarness`, `provenance`, `url` and `date`; a promotional figure also carries `validUntil`, `listFigure` and `listBand`. When the vendor publishes an end date, `validUntil` is that date. When no end date is published, it is the last date the promotion was observed in force; `promotion-expired` then reminds maintainers to re-verify or re-band. Without either date, the promotional figure is not cited. `evidence.text` names the anchor pair the band came from, in the row's own words — `quotaCost uses blended list price $2.50→1 / $30→10: $15→5`. `validate` refuses a rating with neither a citation, an interpolation from a base row with evidence, nor a stated hypothesis, so step 4 is not paperwork: skip it and the catalog stops loading.
-
-The no-`max` bases with interpolated rungs in the current catalog have these outcomes:
-
-| Base row | Outcome for a figure without a stated effort |
-|---|---|
-| `codex-gpt55-medium` | `codex-cli 0.156.1` reports `gpt-5.5.default_reasoning_level: medium` from `CODEX_HOME=<fresh empty directory> codex debug models` (also `--bundled`), with `medium` in its listed ladder. Terminal-Bench 2.1 lists GPT-5.5 under Codex CLI at 83.1 % ±1.1 without an effort. Its `quality` now cites that figure at `medium`, band 8. |
-| `codex-mini-medium` | Neither command lists the exact `gpt-5.4-mini` model, so its default is unmeasured. The bundled `gpt-5.4` row is a different model. No no-effort figure can be cited on this ladder yet; `quality` is a hypothesis. |
-| `claude-sonnet-xhigh` | The SWE-bench Verified table lists Sonnet 5 at 85.2 % without an effort or agent harness. The resolved Claude Code 2.1.280 binary's baked Sonnet 5 row says `default_effort: "high"`, not `xhigh`; no model turn was made. The figure cannot cite this base row's `quality`, which remains a hypothesis at band 7. |
-| `cursor-gemini-38-high`, `cursor-grok-47-high`, `cursor-grok-high`, `cursor-gemini-37-high` | These Cursor rows have `effort: null`: the model id itself names the variant. Each base `quality` is a hypothesis. A figure must name that exact Cursor model variant; no separate default-effort rung can be inferred. |
-
-`cursor-composer-2.5` and `cursor-gemini-pro` are single rows without interpolated rungs, so the ladder rule does not apply to them.
-
-**No published figure is still a rating, not a gap.** Name it in `evidence.hypothesis`, place it against the neighbours that DO have figures, and write the placement reasoning in `evidence.text`. What is never done is a mechanical translation: a band on the old 1–5 scale does not become a band on this one by `× 2 − 1`, because the two scales were cut from different things.
-
-**Effort rungs are arithmetic from the base row**, and only two of the three ratings move: `quality = clamp(base + steps, 1, 10)` and `quotaCost = clamp(base + steps, 1, 10)`, while `speed` is the base row's unchanged. Throughput belongs to the model and its serving stack, not to how hard it is thinking; the extra output tokens of a deeper effort are the `quotaCost` step. One band per step and not two: a two-band step spans eight bands over a five-rung ladder, so both ends run into the clamp and a top-tier model's low rung ends up in the same band as the cheapest model in the catalog. Rungs that clamp to the same three ratings all stay — the effort is still a launchable choice — and `models validate` says so with `ladder-indistinguishable`.
-
-**A local run can argue with a band.** `promptobus models calibrate` reads local telemetry and proposes `speed` and `quotaCost` ratings for the user overlay, with the supporting medians and the catalog band beside each. Speed evidence is pooled by `(harness, model)` across the effort ladder, so one speed proposal applies to every rung; it comes from usable output throughput, never completion duration. A model with no usable throughput gets no speed proposal. Calibration never proposes `quality` and writes nothing by default. Only `--write` with confirmation applies the proposed ratings — see [reference/03-cli.md](../reference/03-cli.md) § Commands.
-
-### Staleness
-
-A rating older than 90 days produces a `stale-rating` warning and is never excluded. Catalog updates are event-driven — a changed model line-up, changed prices, a substantial observation — so the number is a mechanism default rather than a schedule: it is longer than a release cycle and shorter than the time in which a harness's model list turns over. It lives in one place, `STALE_RATING_DAYS` in `lib/model-routing/catalog.js`.
+<a id="the-catalog-file"></a>
 
 ## The overlay to copy
 
-Save it as `~/.promptobus/model-routing.json` (yours everywhere) or `<promptobusHome>/model-routing.json` (this repository set only — the writable layer, so `models strategy --set` edits that file in place around whatever you put in it). Every field below is optional; keep the ones you want.
+Save a policy in `~/.promptobus/model-routing.json` or the workspace's `.promptobus/model-routing.json`. Replace the example ID with a model your subscription covers. Run `promptobus models validate`.
 
 ```json
 {
   "schemaVersion": 2,
-  "note": "personal routing preferences",
-  "deny": {
-    "models": ["gpt-5.4-mini"],
-    "flags": ["no-zdr"],
-    "byRole": { "reviewer": { "harnesses": ["cursor"] } }
-  },
-  "weights": { "balanced": { "quality": 50, "speed": 20, "quotaCost": 15, "remaining": 15 } },
-  "qualityFloor": { "worker": 5, "reviewer": 9, "approver": 7 },
-  "balance": { "band": 5, "spendUnit": 5 },
-  "nearLimit": { "usedPercent": 80, "underspend": -15, "excludeAtUsedPercent": 90 },
-  "caps": { "liveParticipants": { "codex": 2 } },
-  "defaults": { "strategy": "balance" },
   "account": {
-    "cursor": { "plan": "example-ultra", "capacity": { "monthly": 4 } },
-    "codex": { "capacity": { "weekly": 1 } },
-    "opencode": { "allowance": { "monthlyTokens": 50000000 }, "denySuffixes": ["-preview"] }
+    "codex": { "covered": ["example"], "subscription": "work" }
   },
-  "ratings": { "cursor-composer-2.5": { "speed": 9 } },
-  "payg": { "allow": true }
+  "caps": { "liveParticipants": { "codex": 2 } }
 }
 ```
 
-Line by line:
+`covered: true` confirms all models for that client, including future discoveries. An array confirms exact IDs. A subscription label separates cached inventory, usage and exhaustion for each client. After a switch, `--no-probe` shows only readings for the selected label. Returning to a label restores its unexpired readings and any uncleared exhaustion. `--clear-exhausted` applies only to the selected account. OpenCode also checks the workspace and allowance before reusing local percentages. An unlabelled account has no comparable token history. Conflicting labels fail validation. When an overlay introduces a label, confirm coverage for that account. Review policy when switching logins because clients may expose only the plan. Unknown charges require `--allow-payg` for this launch or an explicit `payg.allow` policy. A layer that forbids standing permission cancels it. An off-allowance model remains excluded.
 
-- `deny.models` takes one model out of automatic selection everywhere it appears. A denied candidate is still reported, with `denied-by-policy` and the rule and every layer that wrote it, so the pick stays explainable;
-- `deny.flags` takes out every model the snapshot marks that way, and `deny.byRole.<name>` applies its block when that catalog role or declared step is being routed;
-- `weights.balanced` re-weights one strategy. All four numbers are required and they must sum to 100 — `validate` refuses the file otherwise;
-- `qualityFloor` raises or lowers the bar per catalog role — the defaults are worker 5, reviewer 9 and approver 7 on the 1–10 scale. An explicit floor on a declared step takes precedence; otherwise that step uses its kind's merged catalog-role floor. All are soft choice rules: a candidate below one keeps its place and its score, only the pick moves past it, and if nothing reaches it the best remaining candidate is chosen with a warning rather than the run refusing;
-- `balance` moves the two numbers of the `balance` strategy, both in percentage points of a window: `band` is how close two accounts have to be on pace before the better-rated model wins, and `spendUnit` is how much of a window a heavy tuple gives up before harnesses are compared;
-- `nearLimit` moves when `models` says an account is running short — `usedPercent` (80) is a level, how much of the binding window is gone; `underspend` (−15 points) is a rate, how far ahead of its own pace the account is spending. Either one raises the line. `excludeAtUsedPercent` (90) is the level at which a tuple stops being a candidate at all: its binding window at or past it is the `window-nearly-spent` exclusion, so a `--strategy quality` run no longer lands on an account with 4 % left because the quality weight outran `remaining`. Naming the tuple with `--harness` or `--model` still spends it, with a `window-nearly-spent-named` warning;
-- `caps.liveParticipants.<harness>` is how many participants of one task may be live on a harness at once, and under `balance` a harness that has reached its ceiling leaves the pace comparison — the next worker goes to another subscription. Each harness can have a different cap. It bounds one run and not the account: the count is that task's own participant list, so two tasks going side by side each count their own. Counted in participants — the similarly named `penalties.liveParticipantCap` is a ceiling on the live-participant *penalty*, in score points, and the two do different jobs. It is a ceiling and not a steeper penalty: `penalties.liveParticipantPerHarness` only orders candidates inside a harness, so an account whose window is ahead of the others would otherwise attract the third and the fourth worker too. `0` means never this harness; a harness you do not name is unbounded, which is how every run behaved before the key existed. When the ceiling moves the pick, the decision and the `spawn` line carry a `live-participant-cap` warning naming it. The key exists because of a measurement rather than a worry: on 2026-09-06 on the consumer, three workers in a row went to one Codex account, the five-hour window was spent in forty minutes, and all three stalled mid-turn;
-- `defaults.strategy` is what `spawn` and `review` route with when `--strategy` is absent. It is the one key a command writes: `promptobus models strategy --set <name>` puts it in the writable layer, `--clear` takes it away, and a flag on the command line always wins over it;
-- `account.<harness>.plan` supplies a plan name when the adapter cannot report one. `models` shows that effective name or the adapter's tier, with its source. A name alone changes no score. The adapter tiers `default_claude_ai`, `pro`, `included:2000` and an absent OpenCode tier are reference names; none establishes a numeric capacity;
-- `account.<harness>.capacity.<kind>` is a positive relative weight no greater than 1,000,000,000 for a `session`, `weekly` or `monthly` window. The upper bound keeps derived score and pace numbers finite. For example, `weekly: 4` means four times the allowance of `weekly: 1` at the same used percentage. Remaining allowance and the `balance` pace and spend penalty use that multiplier. A missing kind uses 1 and preserves the prior estimate. No tier-based numeric default is shipped because the plan names do not prove comparable limits. `models` shows the effective value and source for all three kinds. This weight is not an absolute quota;
-- `account.opencode.allowance.monthlyTokens` is an absolute monthly allowance in tokens. There is no default and no shipped number: until you set one, OpenCode windows are printed as `local-estimate` with `percentage unset`. The 5-hour window is 20 percent of that monthly number and the weekly window is 50 percent. Once set, that percentage scales `remaining` under the weighted strategies, excludes the tuple when the window is spent, takes no part in pace, and does not raise `near-limit`, because a `no-pace` window is not a pace representative. The windows are `no-pace`: under `balance` the tuple can be excluded by a spent window but does not win on pace. `50000000` in the example above is a shape, not a recommendation. `account.opencode.denySuffixes` adds model-id suffixes that receive `off-allowance` beside the built-in `-free` and `-contributor`. The same keys on another harness are refused;
-- `ratings` corrects one rating of one tuple, by tuple id, and leaves that tuple's other ratings alone. Every value is an integer from 1 through 10, and an overlay that carries a `ratings` block must declare `schemaVersion: 2`: a block written on the old 1–5 scale is refused by the load and by `models validate` with the route *rewrite `ratings` on the 1–10 scale and set `schemaVersion: 2`*, because a 3 was a middle of five and is a low third of ten and nothing may translate it silently. The two quality-floor keys are on the same scale and are refused the same way: `reviewerQualityFloor: 5` was the top band of five and is half way up ten, so a v1 file holding one would quietly lower your reviewer floor from 9 to 5. An overlay carrying none of the three — a deny list, a strategy default, an account answer, weights — is still read on `schemaVersion: 1`, unchanged. `models calibrate --write` is the one command that writes this block, and only after you agree to the exact lines it printed;
-- `payg.allow` admits pay-as-you-go tuples without `--allow-payg` on every call. The shipped catalog has no pay-as-you-go row today — every account the drivers log into is a subscription, and no price was filled in from a source that could be named — so this only matters once one appears or an overlay's own policy needs it.
+## Routed roles and the schema boundary
 
-## Checking a file
+The step kinds map to the worker, reviewer and approver roles in the registry. A declared routed step inherits the restrictions on its catalog role and can have its own restrictions. Owners and teamleads use worker restrictions, reporters use reviewer restrictions. Each retains its own outcome history.
 
-The cap's resolver projection keeps its `balance` fallback and scoring rules.
-Before a real lift, [live-cap admission](../reference/03-cli.md#live-cap-admission)
-reserves a seat under the task lock for every strategy, including an explicit
-model choice. It counts pending launches and unknown observations. A full cap
-refuses before harness launch and names the supplying overlay path. `models`
-and dry runs remain informative without reserving a seat.
+## The layers
 
-`promptobus models validate` reads the shipped catalog and every overlay the host names, and reports:
+Allow lists intersect and deny lists accumulate. For each limit threshold the lowest explicit value applies. Use `allow` or `deny` with arrays named `harnesses`, `models`, `efforts`, `tuples`, `flags` or `pools`. Copy the exact `tupleId` from `models --json`, including punctuation. Legacy catalog IDs and noncanonical strings fail validation even under `byRole`. Pool names use `cursor:auto` or `cursor:api`. Put step-specific rules under `byRole`. A named model or effort must survive all these checks. Claude aliases share policy and windows with the exact ID supplied by the driver. Cursor variant IDs in inventory bind both the full ID and the split model and effort. An expired window stops influencing the choice at reset. A reading without a reset still applies. A failed launch never authorizes switching models.
 
-| Kind | What it covers |
-|---|---|
-| error `catalog-invalid` | the catalog's shape, duplicate tuple ids, a harness no driver of this CLI drives, an effort outside that driver's `EFFORT_LEVELS`, and a rating with nothing behind it — no source, no interpolation, no stated hypothesis — including an `interpolatedFrom` that names no tuple or names one that is itself interpolated |
-| error `overlay-invalid` | an overlay's shape, a strategy whose four weights do not sum to 100, a reference to a tuple, model, harness, effort, flag or role that does not exist, a name both allowed and denied in one layer, allow lists that intersect to nothing (`allow-intersection-empty`) and an allow list every name of which is denied (`deny-covers-allow`) |
-| warning | `stale-rating`, `priority-duplicate`, `priority-not-canonical`, `promotion-expired`, `allow-shadowed-by-deny`, `quality-floor-alias` — every one of them advisory; `promotion-expired` is validate-only, and none of them stops a run |
+Each client has its own `account` settings. Coverage lists intersect. OpenCode combines `denySuffixes` across layers and accepts a positive integer `allowance.monthlyTokens`. Relative `capacity` values merge by window kind (session, weekly, monthly). Each multiplier must be positive and at most one billion. The smallest live cap for each harness applies. Each fresh launch reserves a seat under the task lock for every new assignment with a configured cap. The default `nearLimit.usedPercent` warns at 80 and `nearLimit.excludeAtUsedPercent` blocks at 90.
 
-Every finding carries `code`, the `layer` id it belongs to, `at` — the field it is about — `message`, and `rule` where the check has a name of its own. `layer` names whoever wrote the key in question: the overlay that wrote that weight set, or the one that wrote the deny half of a pair, and `defaults` where no overlay ever touched it. A finding about allow and deny together names the deny side, because deny is applied last, and its message names the allow side too. `allow-shadowed-by-deny` is a name allowed in one layer and denied in another — lawful since ADR-005, and a warning rather than the error it was, because deny simply wins.
+Validate a policy layer through the host. Import `routingDiagnosis` from `promptobus/integration` and call `await routingDiagnosis(host)`, or import `runPromptobus` from `promptobus/cli` and call `await runPromptobus(['models', 'validate'], { host })`. The package does not export a pure validator.
 
-Warnings carry required `code` and `message`; the decision schema also permits optional `harness` and `usedPercent` on a `near-limit` warning, so a caller can name the affected harness and its binding window's usage without parsing prose. Merged-catalog warnings copied into a decision keep their `code` and `message`; the resolver adds the near-limit fields from the availability snapshot. `priority-duplicate` and `priority-not-canonical` are `validate`'s own: they check a convention rather than a routing outcome, and they never reach a decision. `promotion-expired` is also validate-only: it names a quota-cost promotion whose last observed date passed, and never reaches a decision.
+<a id="re-rating-a-row"></a>
 
-`priority-duplicate`, `priority-not-canonical` and `ladder-indistinguishable` carry a `layer` as well, because they are raised from tuple values and after the merge those values may come from anywhere in your stack. It is the highest-precedence layer among the values that raised the warning, and `catalog` when your overlays touched none of them — so the question you actually have, *did my own file do this?*, is answered by comparing that field with your layer's id. It is always there: an overlay that collapses two rungs of a ladder gets `ladder-indistinguishable` with your layer's id on it, and the same code from the shipped catalog says `catalog`. `models validate` prints it on the line, as `<code> · <layer>: <message>`, so you do not have to call the library to ask.
+## Starting and learning
 
-Validate a policy layer as part of the host's configured stack. For structured findings and cache-only routing readiness, import `routingDiagnosis` from `promptobus/integration` and call `await routingDiagnosis(host)`. For the CLI validation report and its command result, import `runPromptobus` from `promptobus/cli` and call `await runPromptobus(['models', 'validate'], { host })`, or run `promptobus models validate` directly. These routes read the catalog and host-declared overlay files; the package does not export a pure validator for an arbitrary in-memory layer.
+A permitted client default starts the first assignment. When several clients qualify or the default is missing, choose once with `promptobus models initial --harness codex --model example --effort high`. The CLI remembers the starting choice per project and step. Explicit choices apply to one launch. For an explicitly named Claude or OpenCode model without a per-model list, you may request a driver-supported effort. OpenCode also verifies the variant with the holder before sending a prompt. Automatic selection can reuse that explicit initial choice. Without one it never fills in an unreported level. A selection alone carries no quality evidence.
 
-Production reads no JSON Schema — the internal validator spells out the grammar, and a parity check against the schemas keeps the two descriptions in sync.
+The first successful inventory establishes a baseline. Later discoveries appear first in the offer. Reordering, outages and additional efforts do not reset it. Accept on a terminal to use that choice once. Silence and unattended runs keep the known choice. Decline with `promptobus models decline --harness codex --model example`. The CLI never launches an extra trial.
 
-## Adapters, telemetry and calibrate: what each file does and what was measured
+Use `promptobus models history` to inspect attempts. `done` records participant generations automatically. Record a confirmed decision for a task with the participant address, work ID and reviewed revision.
+
+```sh
+promptobus models feedback --task example --participant worker:edit --work change --revision a --outcome changes
+promptobus models feedback --attempt ID --work change --revision b --outcome corrected --previous EARLIER_ID
+```
+
+Use `first` for acceptance on the first attempt, `rejected` for a quality refusal and `unknown` to withdraw a judgement. Use the original `--attempt` to correct a decision. A second turn by the same performer cannot add another vote for that work, revision and role in the same project and task. Feedback retains the step and the role it performed. A linked correction credits the performer of the new revision. BB logical acceptance records verified changes and acceptance for a bound producer. A result, delivery, cancellation or infrastructure failure alone leaves quality unknown. Assess reviews only from a separate decision about the review.
+
+<a id="the-resolver-one-decision-and-the-three-rules-that-shape-it"></a>
+
+## Comparing candidates
+
+The CLI matches the exact harness, model, effort and step, plus `--complexity low|medium|high` when supplied. Within 90 days each 30 days halves the influence of a result. Five confirmed local observations for a candidate switch its comparison to this project. Ranking requires at least three confirmed observations and more evidence of first-pass success than of changes and refusals. First-pass acceptance counts more than a correction. Changes and quality refusals count against the attempt. The resolver adds two neutral observations to reduce the influence of small samples. It prints counts and scope instead of a predicted probability.
+
+`--prefer reliability` keeps the strongest evidence first. The default compares completion time then allowance among reliable near ties. `--prefer speed` prefers shorter completion and `--prefer economy` considers remaining allowance until reset first. The internal comparison includes peers at or above 0.6 within 0.05 of the leader. Time and tokens use medians through linked corrections. Missing measurements stay unknown. Token comparisons require the same labelled subscription. A shared account delta cannot measure a participant's spend.
+
+## Connecting local sources
+
+Run `promptobus models connect --source codex` once per machine for each source you choose. Use `disconnect` with the same flag to stop reading it. Routing and history commands collect increments locally. No daemon reads conversations. The readers parse structured records, ignore prose and code and retain opaque project and session keys. No learned data is uploaded.
+
+| Source | Local input | Evidence boundary |
+|---|---|---|
+| `codex` | `CODEX_HOME/sessions` rollout JSONL | Turn context and per-step token counts. A missing counter leaves the total unknown. |
+| `bb` | `bb thread list` and paged `bb thread log` | The unique local ID from `bb machine list --json` must match the connection and each thread’s `environmentHostId`. At most two log pages per invocation. Scope identifies the turn. Provider snapshots or fallback events identify models. A request alone cannot do so. |
+| `claude` | `CLAUDE_CONFIG_DIR/projects` assistant messages | Message ID and model. Unresolved aliases carry no model-specific quality. |
+| `cursor` | `CURSOR_CONFIG_DIR/projects/*/agent-transcripts/*/*.jsonl` | Undated rows are skipped. Missing model or effort prevents an exact match to a named variant. |
+| `opencode` | `XDG_DATA_HOME/opencode/opencode.db`, read only | Assistant messages, provider/model, variant and available per-message totals. |
+
+With no environment override the readers use the client's standard home. Existing conversations supply no quality without linked feedback. Supply `--role` when classifying external work. `promptobus models history --clear` clears learning and sets a cutoff so reconnecting cannot restore older observations. Source permissions survive. Use `models history --no-probe` to see stored observations without contacting any client. The separate descriptive journal remains available to `promptobus stats`.
+
+## Adapters and telemetry
 
 ### Claude Code adapter: what the probe reads
 
@@ -309,8 +108,8 @@ and a probe that wants a new fact reads those helps first.
 **The inventory is not a binary listing.** The binary publishes no model list at
 all: no `models` subcommand and no `--list-models` (measured 2026-09-05 by the
 catalog track on the same build). Its help text publishes `--model` aliases;
-the driver supplies the full model IDs it accepts, those aliases and its default
-model. The static inventory is independent of the binary's version label;
+the driver supplies the full model IDs it accepts and those aliases. Its lift
+default does not establish a client preference. The static inventory is independent of the binary's version label;
 actual CLI/API unavailable-model errors remain authoritative.
 These facts arrive as an argument because the driver owns them beside its
 lift default; the adapter cannot import the private driver through the registry
@@ -341,8 +140,7 @@ credentials the CLI already holds, and costs no turn. Measured 2026-09-06.
 
 So `available` is reachable now, and the word keeps its meaning: auth, model AND
 limit confirmed. A logged-in account whose limit could not be read is still
-`unknown` / `quota_unknown`, which the resolver penalises by ten points instead
-of dropping the harness.
+`unknown` / `quota_unknown`, which leaves the remaining allowance unknown. An unreadable login check returns `probe_failed`. Cached inventory cannot confirm a login.
 
 **The token is read, used once as a header, and never written or refreshed.**
 `refreshToken` is not even parsed out of the record — `credentialRecord` below
@@ -386,7 +184,7 @@ binary names no limit. A spike on 2026-09-06, recorded in
 answers the account's billing cycle with the CLI's own token, and costs no turn.
 So a successful probe is `available` now — auth, model AND limit confirmed — and
 every path where the limit could not be read is still `unknown` /
-`quota_unknown`, which the resolver penalises rather than blocks.
+`quota_unknown`, which leaves the remaining allowance unknown.
 
 **One cycle, two pools, and that is the shape the harness has.** The answer
 carries ONE window — `billingCycleStart` to `billingCycleEnd` — and two
@@ -487,9 +285,9 @@ all: what is not connected cannot be misread.
 
 `opencodeAvailability` (`lib/model-routing/adapter-opencode.js`) reads the binary, the model list, and local usage. It does not start a session, and it does not read a server quota. Auth stays with the lift: a version line still means the binary answered.
 
-**The windows are a local estimate against an allowance you declare.** `opencode stats` has no 5-hour flag. The probe asks `--days 0` for today and `--days 7` for the week, both with `--models --json`. The text table truncates ids (measured on opencode 2.0.20, 2026-10-29), so JSON is the parse. Token totals are input, output, reasoning, and both cache fields, which matches the tokens column of the text table. A named row with a missing or non-numeric part fails the parse. Each model gets a `session` window of 18000 seconds and a `weekly` window of 604800 seconds. Used percent is the period's tokens over 20 percent of `account.opencode.allowance.monthlyTokens` for the short window, and over 50 percent for the week. There is no default allowance. Until you set one, the rows print `percentage unset`. These windows are `no-pace` (`resetAt` stays null; a rolling window is not given an invented reset). Under `balance` the tuple can be excluded by a spent window but does not win on pace. The used percentage scales `remaining` under the weighted strategies, excludes the tuple when the window is spent, takes no part in pace, and does not raise `near-limit`, because a `no-pace` window is not a pace representative. A stats call that is not read, or an `opencode models` call that times out, errors, exits non-zero, or parses to an empty list, is `unknown` / `probe_failed`, and the preflight keeps the previous percentage.
+**The windows are a local estimate against an allowance you declare.** `opencode stats` has no 5-hour flag. The probe asks `--days 0` for today and `--days 7` for the week, both with `--models --json`. The text table truncates ids (measured on opencode 2.0.20, 2026-10-29), so JSON is the parse. Token totals are input, output, reasoning, and both cache fields, which matches the tokens column of the text table. A named row with a missing or non-numeric part fails the parse. Each model gets a `session` window of 18000 seconds and a `weekly` window of 604800 seconds. Used percent is the period's tokens over 20 percent of `account.opencode.allowance.monthlyTokens` for the short window, and over 50 percent for the week. There is no default allowance. Missing percentages remain unknown. A local-estimate window has no confirmed reset, so it cannot enter pace comparisons.
 
-**Free and contributor ids are never chosen automatically.** A model id ending in `-free` or `-contributor` carries `off-allowance`. The resolver denies that flag even when the overlay does not name it. `account.opencode.denySuffixes` adds further suffixes. The shipped catalog row is `opencode-go/minimax-m3` at the harness default effort, and its ratings are a hypothesis.
+**Free and contributor ids are excluded even when named.** A model id ending in `-free` or `-contributor` carries `off-allowance`. The resolver denies that flag even when the overlay does not name it. `account.opencode.denySuffixes` adds further suffixes.
 
 ### Participant telemetry: the collecting half
 
@@ -503,16 +301,7 @@ The file stores one JSON Lines record per harness generation under those conditi
 A re-bound participant contributes its closed generations and its current
 generation; an explicit unrouted `--model` lift also contributes a record.
 
-**What it is for.** The catalog's ratings come from published benchmarks, and
-two frontier models a point apart on one leaderboard share a band; nothing in
-the tool learns from what actually happens on this machine. This file is the
-collecting half — a record that ties together what the bus already knows about
-one participant when its run is over: the tuple it was routed to, the strategy
-that chose it, how long it lived, any harness-reported output throughput, how
-many review rounds it took, and how much of the account's own limit windows
-moved while it worked. The READING half — a finer scale, absolute bands,
-`models calibrate` — is not here: nothing in this file scores, compares or
-proposes anything.
+The journal records the measured duration, tokens, review rounds and shared windows. A participant needs a separate judgement before it contributes quality.
 
 **This file is the second disk boundary of routing, and it obeys the first
 one's rules** ([cache.ts](../../lib/model-routing/cache.ts)). It writes into the same account-scoped
@@ -534,7 +323,7 @@ The normalized Codex usage records are fixtures of [0.146.0](../../test/fixtures
 
 At close, `telemetryRecords` projects the journal-only timing before cleanup: `idleSec` covers mailbox wait intervals and `deliveryLatencySec` covers canonical message timestamp to mailbox-taken delivery. The typed `promptobus/telemetry` entry exposes `telemetryStats(host).summary`, which groups persisted rows by opaque task key and role, reports wall-clock time and bus traffic as `busMessages`, and names the role with the largest wall-clock total as `bottleneckRole`. Run-wide quota deltas stay in `quotaEvidence` with harness/window coverage; `quotaCostPercent` remains null for every role, with `ambiguous`/`unavailable` state when overlap or incomplete evidence prevents attribution, and `ambiguous` is derived only from validated measured quota coverage; a same-harness record without a matching window counts as unavailable, malformed windows contribute no quota evidence, and an absent or invalid scope is never treated as account-wide. Per-role numeric fields require complete record coverage, and an incomplete wall-clock field leaves `bottleneckRole` null.
 
-Each new record names the step beside its catalog role. A saved routed role survives a later change to the step's kind. `models calibrate` shows run and accepted-piece counts by step and catalog role within each tuple key, separating equal step names from different installations; older records without `step` use their role. Proposals continue to rate the tuple rather than adding step-specific catalog rows.
+Each new record names the step beside its catalog role. A saved routed role survives a later change to the step's kind. Older records without `step` use the recorded role.
 
 These fields are descriptive run evidence, not model-active time or money. Missing timing or quota evidence is `null`/`unavailable`, and the summary does not invent a model-turn count or attached-session spend; rows survive task-journal pruning.
 
@@ -558,93 +347,6 @@ a neighbour's entries without one; this is an append of whole lines, which is
 what JSON Lines is for. Two `done` calls at once interleave records and lose
 nothing.
 
-### Calibrate: reading the telemetry back
-
-Source: `lib/model-routing/calibrate.ts`.
-
-Reading the telemetry back: local runs against the shipped catalog, as a
-PROPOSAL for the user overlay and never as a write of its own.
-
-The calibration calculation is pure: records in, a proposal out. `lib/models.js`
-reads the file and prints the proposal; only `--write` with confirmation merges
-the proposed `ratings` into the user overlay. `stats` and the text `models`
-count line also read the file, but neither proposes nor applies ratings.
-
-Three rules shape it, all of them ADR-005's.
-
-**The key is `(harness, model, effort)`, never `tuple`.** A lift with an
-explicit `--model` carries no routing decision, so its record has
-`tuple: null` — 18 of the 21 records the owner's own file held. Grouping by
-tuple would silently drop the majority of a person's evidence and then report
-a confident median over the rest. The catalog row is found FROM the key
-afterwards, which is also where a Claude alias is resolved: `opus` and
-`claude-opus-5-5` are one key, because the driver's dictionary says they are.
-
-**The catalog is the anchor, not the local extremes.** ADR-005 decision 6
-rejected mapping the local minimum and maximum onto 1 and 10 (option 6A): with
-two eligible models they become opposite extremes however close their
-measurements, which is the relative-field defect the catalog itself just shed.
-Instead the most-observed model is the speed PIVOT and keeps its catalog band;
-every other model moves from the catalog band by a step, and the same proposal
-is applied to every effort rung. Quota cost keeps its per-rung pivot.
-
-**"Catalog" here means the SHIPPED catalog, never the merged stack**, and the
-difference is the whole reason `tuples` and `overlayTuples` are two arguments.
-Comparing against the merged bands would make a person's own override the
-base of the next comparison: run `--write`, run `calibrate` again on the same
-records, and the rating walks another step — up to two bands a run, drifting
-until it reaches whatever the measured ratio implies, with nothing new
-measured in between. It would also make the printed "catalog N" and the
-"only what moved" filter both read the override rather than the catalog,
-which is not what the ADR, the reference or the glossary say the command
-does. So the proposal is always a step away from the shipped band, running it
-twice on one file proposes the same thing twice, and an existing override is
-PRINTED beside the catalog band rather than standing in for it.
-
-**A measurement that is not there omits its rating and says why.** Never a
-zero, never a guess: a proposed band is a line a person is about to paste into
-their own overlay, and one derived from a missing denominator would be
-indistinguishable from one derived from five runs.
-
-### The resolver: one decision, and the three rules that shape it
-
-Source: `lib/model-routing/resolver.ts`, `resolve`.
-
-The resolver: one decision from the merged catalog, the availability snapshot
-and a strategy. A pure function — no clock of its own, no disk, no harness —
-because determinism is the contract ADR-005 fixed: the same inputs give the
-same tuple whatever order they arrive in, and every number that moved the
-pick is published.
-
-The shape it produces is `schemas/model-routing/decision.schema.json`, and the
-shape it consumes is what the two modules next door already answer:
-`loadCatalog` ([catalog.ts](../../lib/model-routing/catalog.ts)) for the tuples, the merged policy and
-its layers, `preflight` ([preflight.ts](../../lib/model-routing/preflight.ts)) for the snapshot. It
-wires nothing: `promptobus models` is the command line.
-
-Three rules shape the file.
-
-**Every policy number comes from the merged policy.** A weight, a penalty, a bonus,
-the three catalog-role quality floors and the two numbers of the pace layer are read from
-`policy.policy`, never from a literal. An explicit step floor is handed over by the host and takes precedence over its kind's merged floor. The two constants
-below are formula constants of ADR-005, not policy: the 1–10 normalisation and
-the neutral 50 % an unknown remaining limit counts as. The overlay schema has
-no key for either, so an overlay cannot move them and neither can this file.
-
-**The filter steps are in the ADR's order, and the first one that matches is
-the exclusion reported.** The `flags` selector runs after the inventory step
-(`flagExclusion` in `lib/model-routing/resolver.js`), because that is where
-the snapshot row it reads arrives. Order is what makes an explanation stable: a tuple
-the account cannot run AND that is rated for the other role must always give the same
-answer for the same constraints. A named model and selected effort waive only the role
-filter; later inventory, availability and billing checks still report their refusals.
-
-**A harness the snapshot does not carry is filtered, not excluded.** The
-snapshot covers the harnesses the workspace declared (`host.declaredTools()`,
-the preflight's `harnesses`), and ADR-005 says the catalog is filtered by that
-declaration. A tuple for a harness this workspace never declared was not
-considered and does not belong in `candidates`; the exclusion enum has no code
-for it either.
 
 ### `limit-hit-at-start`: when a lift fails on a limit spent since the preflight
 
@@ -692,41 +394,6 @@ is no mark for a consumer to act on, and the person gets the same diagnosis
 either way. The CLI catch prints a `PromptobusError` as one line and exits 1,
 exactly as `fail` does; what the code adds is on the way past a consumer.
 
-### `mergeWeights` — the four merge rules, and why provenance is a list
-
-Source: `lib/model-routing/catalog.ts`, `mergeWeights`.
-
-Four different rules live here, and they differ on purpose:
-
-  * a weight SET is replaced whole. Half-replacing one would silently stop it
-    summing to 100, and the resolver would divide a component back by a weight
-    nobody chose;
-  * a DENY list ACCUMULATES across layers, per selector kind. A ban written in
-    any layer stands, and no layer above it lifts one: lifting a ban means
-    changing the layer that wrote it
-    ([ADR-005](../adr/adr-005-ten-point-scale-absolute-bands-calibrate.md)).
-    Replacement per selector kind was rejected: a product policy could only make
-    its bans hold by sitting above a person's file and erasing that person's
-    own `deny.tuples` with it;
-  * an ALLOW list INTERSECTS across layers, per selector kind. A tuple must be
-    named by every allow list of that kind that any layer states, so one
-    sentence covers both lists — a layer's rule survives every layer above it
-    (ADR-005, option B1). The cost is real and is checked rather than
-    discovered: two layers can intersect to nothing, and `validate` reports
-    `allow-intersection-empty` when they do. An intersection that came out
-    empty is `[]` and NOT an absent key, because the two mean opposite things
-    to the resolver — absent is "no allow list of this kind", empty is "an
-    allow list that admits nothing";
-  * everything else merges field by field: a penalty, a bonus, one rating of
-    one tuple. Naming a field is how an overlay changes it, and not naming it
-    is how it leaves the layer below alone.
-
-Provenance is a LIST OF RULES rather than one layer id per key, and it has to
-be: under union and intersection a merged list is written by several layers at
-once, and "denied by overlay \"workspace\"" is only half an answer when the
-user layer denied it too. `sources.rules` records every allow and deny list
-any layer wrote, in layer order, with the role it was scoped to — and every
-diagnostic in the resolver and in `validate` is a filter over that list.
 
 ### Preflight: running the adapters together under one budget
 
@@ -841,104 +508,13 @@ their source `cache`, not `probe`. The resolver can still use a retained measure
 percentage; it is a last-known reading, not fresh telemetry or confirmation of
 current availability.
 
-`windowsExpiry` is diagnostic only. It returns the stored entry's expiry
-timestamp when the window TTL applied, or `null` when there were no windows or
-another TTL applied. If the resolver has no usable remaining reading, that
-timestamp lets `unknown-remaining` say the windows expired and suggest
-`--refresh`, rather than say the harness exposes no limit source. It does not
-freshen, remove or replace any retained reading.
+To check the age of a reading, inspect the harness entry’s `checkedAt` in
+`cache.json`. Run `models --refresh` to request a new reading. If the probe
+fails, check the timestamp before relying on any retained usage data.
 
-### Validate: what a catalog or an overlay is refused for
 
-Source: `lib/model-routing/validate.ts`.
 
-`loadCatalog`, `validate` and `validateLayers` are internal implementation
-details, not package entry points. Routing loads the merged policy with
-`loadCatalog`; `validate` reads the host stack and reports findings;
-`validateLayers` checks documents already in memory inside the implementation.
-Consumers use the supported entry points described above.
 
-**Production reads no JSON Schema.** The grammar below is the same grammar as
-`schemas/model-routing/*.schema.json`, written by hand for the same reason
-[src/bus/validate.ts](../../src/bus/validate.ts) gives: the package must run
-with no runtime dependency, and ajv is a devDependency. Two descriptions of
-one contract drift, so a parity check on shared documents lives in
-[test/model-routing-catalog.test.mjs](../../test/model-routing-catalog.test.mjs)
-— edit one, edit the other, or the red comes from there.
-
-Verdict shape: `{ ok, errors, warnings }`. An error carries the code the
-reference table names (`catalog-invalid`, `overlay-invalid` —
-[03-cli](../reference/03-cli.md)), the layer id it belongs to, and
-the field it is about. A warning never makes `ok` false: a stale rating is a
-warning by ADR-005, and the canonical-priority checks are warnings because
-the priority scheme is documented convention rather than schema.
-
-### Loading the catalog and the layer stack
-
-Source: `lib/model-routing/catalog.ts`.
-
-Model catalog and the overlay merge.
-
-The catalog is the maintainers' rating of tuples and ships with the package
-(`models/catalog.json`, `files` in package.json). Above it sit overlays: the
-host names them and their order, lowest precedence first
-(`routingPaths().overlays` — [02-host](../reference/02-host.md)), and
-above those the constraints the caller took from the command line. The stack
-is exactly the one ADR-005 fixed:
-
-    canonical catalog → host overlays, lowest to highest → CLI constraints
-
-Nothing here resolves or scores anything. This module answers one question —
-"what is the policy and the tuple list, after everyone has had their say" —
-and the resolver turns that answer into a pick. `validate.js` next door reads the
-same layers and reports what is wrong with them.
-
-A missing overlay file is normal and not an error: the host names paths, it
-does not promise they exist.
-
-### Rendering a decision for a person
-
-Source: `lib/model-routing/render.ts`.
-
-The text half of a decision: what `promptobus models` prints when it is not
-asked for `--json`.
-
-It renders a decision document and nothing else — no catalog, no snapshot, no
-policy — so the two outputs of the command cannot drift: whatever the JSON
-says, this is that same document with column widths. The order is the
-document's own, scored candidates first by descending total and excluded ones
-after, because `candidates` in `schemas/model-routing/decision.schema.json` declares that order as
-part of the contract and the renderer prints the array as it stands.
-
-Byte-for-byte pinned by `test/fixtures/model-routing/models.txt`. The columns
-below are what that fixture fixes; the rules around them exist so a longer
-name widens the grid for every row instead of pushing one row out of it.
-
-### The `models` command: what each subcommand reads and writes
-
-Source: `lib/models.ts`.
-
-`promptobus models`, and the routing gate `spawn` and `review` stand on.
-
-Everything below the command exists already as a library: the catalog and its
-overlays ([model-routing/catalog.ts](../../lib/model-routing/catalog.ts)), the checks
-behind `models validate` ([validate.ts](../../lib/model-routing/validate.ts)), the
-budgeted preflight and the availability cache
-([preflight.ts](../../lib/model-routing/preflight.ts),
-[cache.ts](../../lib/model-routing/cache.ts)), and the pure resolver and renderer
-([resolver.ts](../../lib/model-routing/resolver.ts), [render.ts](../../lib/model-routing/render.ts)).
-This file is the only place they meet, and it is deliberately the ONE place:
-`spawn` and `review` route through the same gate as `models` prints, so the
-decision a person is shown is the decision a lift is made on.
-
-**The order inside the gate is not free.** Explicit constraints are validated
-against the merged catalog and `host.declaredTools()` BEFORE `resolve` is
-called, because `resolve` cannot tell them apart: a harness the workspace
-never declared is absent from the snapshot, and the resolver filters its
-tuples out rather than excluding them ([03-cli](../reference/03-cli.md)
-§ Resolver). Both cases would reach the person as `chosen: null` with an empty
-candidate list, and "you named a harness this workspace does not have" would
-be indistinguishable from "nothing survived filtering".
 
 ### The routing contract types
 
@@ -963,38 +539,6 @@ CLOSED, which is the mechanism that keeps a token off disk: the writer projects
 a verdict onto the declared fields, and anything an adapter added beside them
 never reaches the file.
 
-### `promptobus models` — what the resolver would pick right now
-
-Source: `lib/models.ts`, the `models` command.
-
-The command probes every declared harness except a sticky exhaustion by default and writes the answers to
-the cache. `--no-probe` reads cached facts without probing or writing; `--refresh`
-is an explicit spelling of the default probe and cannot be combined with it.
-
-### `availabilityOf` — the decision with the availability facts it was made on attached
-
-Source: `lib/models.ts`, `availabilityOf`.
-
-The block is assembled HERE and not in the resolver, and that is the whole
-reason it exists as a separate step. `resolve` is pure — no disk, no clock of
-its own — and the snapshot is the command's, so the command is the one place
-that holds both. What it must not do is let the two outputs read different
-sources: `render` prints the decision document and nothing else, so the block
-has to travel inside the document or `--json` would stop carrying what the
-text shows.
-
-It is a PROJECTION, field by field, for the reason the cache projects: the
-snapshot entry is already the closed shape, and copying it wholesale would put
-whatever a future field holds into a second document with its own schema.
-
-The order is the snapshot's, which is the order the harnesses were declared in
-— deterministic, and the same order the text output prints.
-
-Exported because the golden fixtures are reproduced twice and the two runs must
-not disagree: the command check runs this command, and the resolver check calls
-the pure function and composes the same block from the same snapshot. A second
-copy of this projection in a test would be the second description of one
-contract that the schemas and this package's grammars already work to avoid.
 
 ### `markExhausted` — marking a harness exhausted when a lift fails on a spent limit
 
@@ -1055,37 +599,6 @@ Exported for the same reason `modelList` is: the telemetry record carries a
 window's scope into a second file, and a second projection of one schema shape
 is a second set of rules about it.
 
-### `citationChecks` — what a rated row must carry before validate accepts it
-
-Source: `lib/model-routing/validate.ts`, `citationChecks`.
-
-ADR-005 § Catalog ratings from published results: "`validate` refuses a rated
-row with no source, unless the row is marked interpolated." Applied per
-rating, because that is the grain the ADR rates at — a row can have a
-published price behind `quotaCost` and nothing behind `speed`, and saying so
-is the difference between a citation and a decoration.
-
-Three ways a rating is accounted for, and no fourth:
-
-  * `evidence.sources` names it — the figure, the field it was banded
-    against, the page and the date are there to be re-checked;
-  * `evidence.interpolatedFrom` — the row is a rung of a ladder and the base
-    row carries every citation, which is also why they share an `assessedAt`;
-  * `evidence.hypothesis` names it — nothing is published for that exact
-    model, the ADR refuses to invent a number, and the row says so out loud.
-
-A rating in none of the three is an unsourced number wearing the same clothes
-as a sourced one, which is the whole failure this check exists to stop. A row
-with no `evidence` FIELD is the same failure and is treated as an empty one —
-otherwise deleting the field would be the way past the check. The v1 string
-form cannot express any of this, so a row that still uses it is left alone:
-this is an error about a citation that was attempted and came out short, not
-a migration gate.
-
-`interpolatedFrom` is checked twice over: the base row must exist, and it must
-not itself be interpolated. Both hold the same line — the exemption is one hop
-to a row that carries figures, and a chain of exemptions can close into a ring
-in which nothing cites a page at all.
 
 ### `autoPoolModels` — the inventory ids the auto pool covers
 
@@ -1226,43 +739,6 @@ stdout leaves `version` absent and is not remembered. A usable line is
 remembered, so a later resolve in the same process does not ask again. A host
 that already filled `version` is not called.
 
-### `routingMetadata` — the decision as it is kept on the participant
-
-Source: `lib/models.ts`, `routingMetadata`.
-
-Compact on purpose: the record travels into `task.json` and is read by a
-person through `promptobus status`, not replayed. What is kept is what the
-ADR names — the step, its catalog role, the strategy, the tuple, the score, the age of the snapshot the
-pick was made on, the warnings, and whether the constraints narrowed
-anything. Warnings keep their codes and not their prose: the vocabulary is
-closed ([03-cli](../reference/03-cli.md)), and the sentences behind the
-codes belong to the run that produced them.
-
-`nearLimit` is the one warning that keeps more than its code, and only when a
-`near-limit` was raised: the harness and its binding window's used percentage,
-copied from the warning's own fields. `routingLine` prints each as
-`near-limit codex 96 %`, because the bare code three times over — measured on a
-run of 2026-09-26 — names none of the three accounts it was about. A record
-written before the field prints the bare code as it always did.
-
-`nearlySpent` is its counterpart for an exclusion: one entry per harness — or
-per pool, where the excluded window's scope names one — whose tuples left
-selection as `window-nearly-spent`, at the highest `usedPercent` the exclusions
-carry, printed as `window-nearly-spent codex 96 %` or
-`window-nearly-spent cursor api 72 %`. The pool is named because a Cursor tuple
-from the other pool may be the one chosen. It exists
-because such a harness has no scored row, so it raises no `near-limit`, and an
-unconstrained lift would otherwise read `no warnings` over an account with 4 %
-left.
-
-`windows` is the exception to "compact", and it earns its place: it is the
-applicable windows of the CHOSEN tuple as the snapshot had them at this
-moment, and it is the starting value a later reader needs to say what this run
-spent — the delta of those windows between the lift and the finish. Without it
-the delta has no first term, and the moment passes: the cache entry is a
-minute old by the time anything asks. The set is the resolver's own
-`applicableWindows`, not a second definition of the word, so a run is measured
-against the windows its pick was scored on. Empty when the harness has none.
 
 ### `claudeAvailability` — the adapter a driver declares as availability
 
@@ -1271,7 +747,7 @@ Source: `lib/model-routing/adapter-claude.ts`, `claudeAvailability`.
 The adapter a driver declares as `availability`.
 
 `inventoryOf` returns the driver's static dictionary when the account is logged
-in: full ids, aliases and the default model, independent of the binary's version
+in. It lists full IDs and aliases independent of the binary's version
 label. The adapter passes the resolved version as an argument, but the shipped
 dictionary does not filter on it. Actual CLI/API unavailable-model errors remain
 authoritative. The driver supplies the function so the lift and probe read one
@@ -1330,75 +806,6 @@ the one value that would make an unreadable stamp look freshly measured and
 hold it live for a whole TTL; the epoch makes the same entry read as expired,
 which sends the next run back to the adapter.
 
-### `paceLines` — the pace table, and which lines it must always print
-
-Source: `lib/model-routing/render.ts`, `paceLines`.
-
-The pace table: one row per eligible harness/pool representative, under the
-candidates (ADR-005).
-
-Per HARNESS/POOL group and not per candidate, because that is the comparison
-`balance` actually makes — each group is represented by the tuple that would
-be picked in it, and the largest `effective` leads. A pool-less window is the
-account-wide group.
-
-Which tuple that is comes from the DOCUMENT, `pace.representative`, and is not
-re-derived here. The rule is the resolver's — best eligible candidate meeting
-the role's quality floor — and a second copy of it in the renderer would show
-a different row on any run where the floor moved the first, with no marker on
-the tuple that was actually picked. A group with no eligible candidate has
-no representative and prints its note instead of six empty columns.
-
-Printed only when the strategy is `balance`, because that is the only strategy
-whose candidates carry a pace block at all.
-
-### `paceOf` — the pace block of one candidate: how much of its binding window is spent
-
-Source: `lib/model-routing/resolver.ts`, `paceOf`.
-
-The pace block of one candidate: how much of its binding window is spent
-against how much of that window has elapsed.
-
-**One unit, and it is stated once.** The owner's two inputs are shares of
-0…1; everything compared — `underspend`, `spendPenalty`, `effective`,
-`balance.band`, `balance.spendUnit` — is in PERCENTAGE POINTS of the window,
-the unit `usedPercent` is already in. The `× 100` below is the whole
-conversion, and both shares are published beside the result so a reader can
-recompute it. Mixing the two is not a rounding difference but a degenerate
-strategy: read as shares, every harness would fall inside one band and
-`balance` would quietly be `balanced`.
-
-The binding window is the applicable one with the highest `usedPercent`, and
-the id settles a tie so that two runs on one snapshot agree. `mostSpent` is the
-one ordering: `bindingWindowOf` applies it to every applicable window, and the
-`window-nearly-spent` exclusion applies it to the applicable windows whose
-reset has not passed. So the window that excluded a tuple is the pace table's
-binding window, except when that window's reset has passed — then it is the
-most spent of the others, and a session reset does not hide a weekly window at
-92 %. A window whose
-`resetAt` is absent or is not in the future is not paced: the fact has
-expired, and the sixty-second TTL is what repairs it — a pace computed from a
-window that has already reset would be a number about a period that is over.
-
-### `readingAges` — availability, inventory and windows
-
-Source: `lib/model-routing/resolver.ts`, `readingAges`.
-
-The snapshot stamp names assembly time. Each harness has separate availability
-and inventory readings, and each window has its own reading. Their `checkedAt`,
-`ageSec` and `source` travel in the decision and participant metadata. Preflight
-retains old windows when an entry expires or a probe fails, preserving the
-window timestamp even when the availability verdict is fresh. Marking a harness
-exhausted also preserves the entry time of a window from an older cache that
-does not yet carry a per-window timestamp. The resolver
-scores the retained percentage and reports its age; it does not substitute a
-neutral remaining value merely because the status probe failed.
-
-The near-limit exclusion follows that reading:
-
-<!-- quote:../adr/adr-005-ten-point-scale-absolute-bands-calibrate.md -->
-A retained window can exclude an `unknown` harness by this rule.
-<!-- /quote -->
 
 ### `events` — which pool a model is billed to, and why the bucket list is not the only source
 

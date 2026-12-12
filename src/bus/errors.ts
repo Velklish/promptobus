@@ -40,7 +40,6 @@ export const ERROR_CODES = [
   'dir-occupied',
   // model routing. The adapter raises these, not the core, and they live here because the consumer
   // branch on one list; the prose half is [04-protocol.md § Typed protocol errors](../../docs/reference/04-protocol.md#typed-protocol-errors).
-  'strategy-unknown',
   'role-unknown',
   'harness-unknown',
   'catalog-invalid',

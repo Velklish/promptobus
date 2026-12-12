@@ -12,6 +12,7 @@ import { makeSandbox } from './sandbox.mjs';
 import { installHarness, planParticipant, readTrace, CURSOR_HOME_VAR } from './harness-cursor.mjs';
 import { waitFor } from './harness.mjs';
 import { proveStandIsolation, STUB_BIN } from '../scripts/live-entry.mjs';
+import { standRouting } from './live-routing.mjs';
 import { processState } from '../lib/service-state.js';
 
 const PACKAGE = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -23,7 +24,7 @@ for (const change of ['wake', 'process', 'chat', 'owner', 'owner-only']) {
     t.after(() => harness.restore());
     planParticipant(harness.home, 'worker:live', { turns: [{ hang: true }] });
     const mechanism = path.join(root, 'mechanism');
-    for (const name of ['bin', 'dist', 'lib', 'models', 'schemas', 'skills', 'scripts', 'test', 'package.json']) {
+    for (const name of ['bin', 'dist', 'lib', 'schemas', 'skills', 'scripts', 'test', 'package.json']) {
       cpSync(path.join(PACKAGE, name), path.join(mechanism, name), {
         recursive: true,
         filter: (source) => !source.endsWith('.test.mjs'),
@@ -103,7 +104,7 @@ async function fixtureOpenFileProof(identity, nativeFile, recordFile, env, crede
     });
     if (!isolated.ok) throw new Error(`Cursor admission isolation refused: ${isolated.reason}`);
     const serviceHome = makeServiceTestDirectory('pbcur-fixture-');
-    const child = spawn(process.execPath, [entry], {
+    const child = spawn(process.execPath, [...standRouting, entry], {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, PROMPTOBUS_SERVICE_HOME: serviceHome, [STUB_BIN]: bins },
     });
@@ -126,7 +127,8 @@ async function fixtureOpenFileProof(identity, nativeFile, recordFile, env, crede
       proof = existsSync(proofFile) ? JSON.parse(readFileSync(proofFile, 'utf8')) : null;
       result = existsSync(resultFile) ? JSON.parse(readFileSync(resultFile, 'utf8')) : null;
       if (!exit || !proof || !result) {
-        const diagnostic = tail
+        const diagnostic = [tail, result?.spawn?.out]
+          .join('\n')
           .split('\n')
           .filter((line) => !/token|bearer|auth|secret|credential/i.test(line))
           .join('\n');

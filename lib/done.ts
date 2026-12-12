@@ -45,6 +45,7 @@ import {
   telemetryWindowHarnesses,
   telemetryWindowIds,
 } from './model-routing/telemetry.js';
+import { cacheScopes } from './model-routing/catalog.js';
 import { PREFLIGHT_BUDGET_MS, preflight } from './model-routing/preflight.js';
 import {
   addressList,
@@ -402,6 +403,7 @@ async function refreshTelemetry(host: PromptobusHost, meta: Task, adapterFor: Ad
     return await preflight({
       host,
       harnesses,
+      ...cacheScopes(host),
       adapterFor,
       refresh: true,
       budgetMs: PREFLIGHT_BUDGET_MS,

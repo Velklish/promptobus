@@ -201,6 +201,21 @@ const serviceHome = makeSockDir('pb-http-order-').dir,
   serviceEnv = { ...process.env, PROMPTOBUS_SERVICE_HOME: serviceHome, PROMPTOBUS_WARDEN: 'off' };
 const binPath = path.resolve(import.meta.dirname, '../bin/promptobus.js'),
   version = JSON.parse(readFileSync(path.resolve(import.meta.dirname, '../package.json'), 'utf8')).version;
+const localTools = path.join(scratch, 'tools');
+stubCommand(
+  localTools,
+  'opencode',
+  `const args=process.argv.slice(2);
+if(args[0]==='--version')console.log('2.0.20');
+else if(args[0]==='models')console.log('fixture-provider/corrected');
+else if(args[0]==='stats')console.log(JSON.stringify({models:[]}));
+else process.exit(1);`,
+);
+serviceEnv.PATH = process.env.PATH = localTools + path.delimiter + process.env.PATH;
+writeFileSync(
+  path.join(home, 'model-routing.json'),
+  JSON.stringify({ schemaVersion: 2, account: { opencode: { covered: ['fixture-provider/corrected'] } } }),
+);
 const host = createStandaloneHost({ cwd: scratch, binPath, version }),
   paths = servicePaths(host, serviceEnv),
   services = [];
@@ -945,7 +960,11 @@ try {
           if (route.endsWith('/permission')) return Response.json({ data: [] });
           return Response.json({ data: { id: nativeId, model: requestedModel } });
         };
-        const replacementOptions = { ...retryOptions, tool: { ok: true, bin: 'node', version: '2.0.20' } };
+        const replacementOptions = {
+          ...retryOptions,
+          refresh: true,
+          tool: { ok: true, bin: 'node', version: '2.0.20' },
+        };
         const startReplacement = () => review(host, replacementOptions);
         try {
           for (const phase of ['registry publication', 'participant binding', 'intent clearance']) {

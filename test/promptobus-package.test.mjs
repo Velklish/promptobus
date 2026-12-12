@@ -299,9 +299,9 @@ await test('tarball contains all eight bus schemas and excludes stale outputs', 
   const missingSchemas = BUS_SCHEMAS.filter((f) => !files.includes(f));
   assert.ok(packed.ok && missingSchemas.length === 0, `missing: ${missingSchemas.join(', ')}`);
 });
-await test('tarball contains the model catalog', () =>
+await test('tarball omits the model catalog', () =>
   assert.ok(
-    packed.ok && files.includes('models/catalog.json'),
+    packed.ok && !files.includes('models/catalog.json'),
     files.filter((f) => f.startsWith('models/')).join(', ') || files.join(', '),
   ));
 
@@ -1098,6 +1098,7 @@ const INTEGRATION_NAMES = [
   'packageSkills',
   'planHookInstall',
   'planHookIntents',
+  'recordReviewedWork',
   'routingDiagnosis',
   'withInstallRootOwnership',
 ];

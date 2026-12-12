@@ -1,4 +1,5 @@
 import './home.mjs';
+import './routing-fixture.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -476,10 +477,10 @@ test('a renamed first review gate keeps solo review pickup on repeat', async () 
   const picked = planReview(soloHost, { target: clone, stepName: 'security', dryRun: true });
   assert.equal(picked.taskId, soloTask);
   assert.equal(picked.address, 'security:project');
-  const repeated = await captureSplit(() => review(soloHost, { target: clone, strategy: 'balanced', dryRun: true }));
+  const repeated = await captureSplit(() => review(soloHost, { target: clone, prefer: 'reliability', dryRun: true }));
   assert.equal(repeated.value.taskId, soloTask);
   assert.equal(repeated.value.address, 'security:project');
-  assert.match(repeated.value.routingSkipped, /--strategy routes a lift/);
+  assert.match(repeated.value.routingSkipped, /--prefer applies only/);
 });
 
 test('strict launch policy admits step/review/approver before selector and preserves sync planners', async () => {
@@ -559,7 +560,7 @@ test('strict launch policy admits step/review/approver before selector and prese
 
   for (const [choices, reason] of [
     [[], /tools: \[\]/],
-    [['claude', 'codex'], /Multiple harnesses/],
+    [['claude', 'codex'], /choose once/],
   ]) {
     resolvedSelection = selection(choices, 'rev-' + choices.length);
     await assert.rejects(step(strictHost, reviewer), reason);

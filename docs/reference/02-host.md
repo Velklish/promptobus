@@ -45,7 +45,7 @@ The table below is pinned to the current `PromptobusHost` declaration in `src/ho
 | `participantServers` | `participantServers(repoDir?: string, context?: HostMcpAudience): HostServers` | Selected MCP composition; empty `servers` and `external` mean none. `isolateProject` opts out of ancestor project MCP discovery. |
 | `participantDenyToolsByKind` | `participantDenyToolsByKind?(kind: StepKind, repoDir?: string): HostMcpToolClassification` | Kind-aware classification for the selected composition. Takes precedence over the role callback. |
 | `participantDenyTools` | `participantDenyTools?(role: HostDenyRole, repoDir?: string): HostMcpToolClassification` | Role classification for the selected composition. `{ tools, complete: true }` includes the valid empty classification. |
-| `pipeline` | `pipeline?(): readonly HostPipelineStep[]` | Optional member: the owner step, then the gates in order, `{ name, kind, instructions?, qualityFloor? }` each. `instructions` is an absolute path resolved against the install root; it and `qualityFloor` are present only when declared. The standalone host answers it when `promptobus.json` declares `pipeline` and omits it when the key is absent; a declaration that does not hold makes it throw `PromptobusError` `pipeline-invalid` ([§ The pipeline declaration](#the-pipeline-declaration)). Absent, `registryOf(host)` is the shipped role registry ([04-protocol § The role registry](04-protocol.md#the-role-registry)) and the pipeline is the default `worker`, `reviewer`, `approver`. |
+| `pipeline` | `pipeline?(): readonly HostPipelineStep[]` | Optional member: the owner step, then the gates in order, `{ name, kind, instructions? }` each. `instructions` is an absolute path resolved against the install root; it is present only when declared. The standalone host answers it when `promptobus.json` declares `pipeline` and omits it when the key is absent; a declaration that does not hold makes it throw `PromptobusError` `pipeline-invalid` ([§ The pipeline declaration](#the-pipeline-declaration)). Absent, `registryOf(host)` is the shipped role registry ([04-protocol § The role registry](04-protocol.md#the-role-registry)) and the pipeline is the default `worker`, `reviewer`, `approver`. |
 | `memorySection` | `memorySection(toolName: (server: string, name: string) => string): string \| null` | `null` means this host has no memory integration section. |
 | `resolveRepo` | `resolveRepo(query: string): Promise<HostRepo>` | It rejects with `HostResolveError` when unresolved; it does not return `null`. |
 | `repoAbsPath` | `repoAbsPath(nsPath: string): string` | Never absent; the host returns the absolute path for the namespace. |
@@ -187,11 +187,11 @@ session rather than repairing a valid journal.
 
 [Registry tests](../../test/registry.test.mjs) exercise two driver orders without a built-in fallback. A reviewer candidate with an MCP denial flag but no denial method stays ineligible even when it is the only declared candidate. [Host tests](../../test/promptobus-host.test.mjs) separately exercise empty, ambiguous and explicit selections under strict launch policy.
 
-`pipeline` in the installation's `promptobus.json` declares its steps ([ADR-020](../adr/adr-020-role-registry-and-declared-pipeline.md)): `owner`, the one step of kind `edits-tree`, as `{ name, kind }`, and `gates`, the steps after it in the order a piece passes them, each `{ name, kind, instructions?, qualityFloor? }` of kind `reads-diff` or `writes-main-tree`. `instructions` names a file inside the install root, the directory that holds `promptobus.json`, relative to that root. The host carries its absolute path to the selected gate lift.
+`pipeline` in the installation's `promptobus.json` declares its steps ([ADR-020](../adr/adr-020-role-registry-and-declared-pipeline.md)): `owner`, the one step of kind `edits-tree`, as `{ name, kind }`, and `gates`, the steps after it in the order a piece passes them, each `{ name, kind, instructions? }` of kind `reads-diff` or `writes-main-tree`. `instructions` names a file inside the install root, the directory that holds `promptobus.json`, relative to that root. The host carries its absolute path to the selected gate lift.
 
 For a new reviewer or approver session, the lift reads the instructions before routing preflight or participant start and includes the text in the assignment. A missing or unreadable file refuses the new lift with its path named, before the availability cache or task files change. On a repeat lift, a live reviewer receives a new assignment containing the saved instructions if the path still matches. When planning a repeat lift for a live approver, the lift can reuse the saved instructions under the same path condition. It returns without sending another assignment to the approver.
 
-`qualityFloor` is an integer from 1 through 10; absent, the pipeline model fills the kind's default, 9 for `reads-diff` and 7 for `writes-main-tree`. A routed decision uses an explicit declared floor; otherwise it uses the merged catalog-role floor, including an overlay's `qualityFloor.<role>`. The shape is `schemas/bus/pipeline.schema.json`; the model, the default and the rules are `src/pipeline.ts`. The install guide carries an example ([§ 2](../guides/install.md#2-workspace-file)).
+The pipeline schema in `schemas/bus/pipeline.schema.json` rejects `qualityFloor`. Declare account and role restrictions in routing overlays.
 
 Both the declared path and its final target after resolving symlinks must be inside the install root. The loader checks this when accepting the declaration; the lift checks again before reading the resolved file. Links to internal files and directories are supported. If an installation links to instructions stored outside the root, copy the instructions under the root and point the gate there.
 
@@ -201,7 +201,7 @@ The host's pipeline and routing defaults cannot change the harness of an existin
 
 **Absent, nothing changes.** Without the key the standalone host omits `pipeline()`, so `registryOf(host)` is the shipped registry and the pipeline is `DEFAULT_PIPELINE`: the shipped registry's steps in order, `worker`, then `reviewer` and `approver`. The member is omitted rather than answering those steps because `registryOf` treats both alike, and an omitted member leaves a host without a declaration the host it was.
 
-**Declared, the member answers the steps in order**: the owner first, then the gates, `{ name, kind, instructions?, qualityFloor? }` each. The optional path and floor are handed over only where the declaration supplied them. `registryOf(host)` admits each declared name through `withSteps`; `spawn` uses the declared owner's address. Omitted shipped steps remain in the registry as inactive entries. Address refusals and the MCP `promptobus_send` description and `to` schema list the active recipients from the host's registry. Pipeline order is read from `pipelineOf(host)`, never from the registry: `status` prints it in its task header, `promptobus_task` on its `pipeline:` line, and `models validate` on its own line. `routeLift` routes a declared step name; `promptobus step <name> <path> --task <id>` lifts a named gate after its machine preconditions pass. `review` and `review --approver` lift the first declared `reads-diff` and `writes-main-tree` gates. Only a `writes-main-tree` gate accepts `--brief`.
+**Declared, the member answers the steps in order**: the owner first, then the gates, `{ name, kind, instructions? }` each. The optional path is handed over only where the declaration supplied them. `registryOf(host)` admits each declared name through `withSteps`; `spawn` uses the declared owner's address. Omitted shipped steps remain in the registry as inactive entries. Address refusals and the MCP `promptobus_send` description and `to` schema list the active recipients from the host's registry. Pipeline order is read from `pipelineOf(host)`, never from the registry: `status` prints it in its task header, `promptobus_task` on its `pipeline:` line, and `models validate` on its own line. `routeLift` routes a declared step name; `promptobus step <name> <path> --task <id>` lifts a named gate after its machine preconditions pass. `review` and `review --approver` lift the first declared `reads-diff` and `writes-main-tree` gates. Only a `writes-main-tree` gate accepts `--brief`.
 
 **What is refused**, each finding naming its field (`pipeline.gates[1].name`):
 
@@ -210,7 +210,7 @@ The host's pipeline and routing defaults cannot change the harness of an existin
 - a name outside `[a-z][a-z0-9-]{0,31}`;
 - the name of a governance role — `orchestrator`, `teamlead`, `root`, `peer`, `reporter`, `user`, read from the registry;
 - an `instructions` path outside the install root, or not a file there;
-- a kind outside the three, an owner of another kind, a floor outside 1–10, and a field the shape does not name.
+- a kind outside the three, an owner of another kind, and a field the shape does not name.
 
 A step that passes these goes through the registry door in declaration order, and the door's own refusals come out on the step's `name`: a shipped name under another kind (`worker` as `reads-diff`), and a name that overlaps a step name in the `<name>-` shape (`reviewer-two`). The schema refuses the shape. JSON Schema cannot say "declared twice", "no such file" or what the registry already holds, so those are refused by the loader and `models validate` alone.
 
@@ -222,25 +222,13 @@ A consumer host that answers `pipeline()` from a source of its own is checked by
 
 `routingPaths()` is the only source of routing paths. By default the cache and the `user` overlay are account-scoped — auth, model inventory and the remaining subscription limit belong to the account the harness binary is logged into, not to one workspace — so they do not hang off `promptobusHome()`, which stays the per-workspace task store. `overlays` is a list, ordered lowest precedence first, because a consumer's shipped policy is a layer between the person's two and a list lets the host place it without another change to the interface. `id` names a layer in diagnostics. A path the host names need not exist: a missing overlay is normal.
 
-**One more file lives in that directory, and the host does not name it.** `promptobus done` appends a participant telemetry record to `telemetry.jsonl` beside `cacheFile` — same directory, same mode `0600`, same account scope ([03-cli](03-cli.md) § Participant telemetry). It is deliberately not a method: it is one leaf inside a directory the host already owns, and a second path to declare would let a consumer put the telemetry of one account beside the availability of another. The consequence for a consumer is that moving the cache moves the telemetry with it — the two are read together by the calibration pass, and a `cacheFile` that changes between releases leaves the old records behind rather than migrating them. The file is the ACCOUNT's, not one workspace's, for the reason the cache is: every checkout on the machine reaches the same logged-in account, and `promptobusHome()` — the per-workspace task store — is not used for it at all.
+`telemetry.jsonl` and `outcomes.json` live beside the availability cache. The first records descriptive measurements. The second stores the last 90 days of attempts and the collection settings.
 
 `routingPaths()` is a required member of `PromptobusHost`, not an optional one: an existing host implementation must add it, and `tsc` says so at the call site rather than at the first routed run. Consumers meet that once, at the release that closes the routing series.
 
 ## The writable layer
 
-A layer carries `writable?: boolean`, and exactly one layer carries it whenever any layer is declared. `readLayers` refuses zero and refuses two, naming the layers it found; a host that declares no overlay at all declares nothing to write, which is lawful and is what a consumer with no overlays has.
-
-The refusal is at the DECLARATION and not at the write, for the reason `harnessStateHome` refuses instead of guessing: a host that names layers and no writable one has an incomplete declaration, and a person who learns that from `models strategy --set` learns it after making the edit it refuses to keep. Two is the same fault from the other side — with two, which file the tool writes would depend on iteration order, and the loser's copy would sit on disk saying something nobody set.
-
-**The writable layer is state, not configuration, so it must not be a file anybody commits.** The standalone `workspace` layer lives at `<promptobusHome>/model-routing.json`: `models strategy --set` writes its default there and `--clear` removes that key (`lib/models.js` `strategyCommand`; [ADR-005](../adr/adr-005-ten-point-scale-absolute-bands-calibrate.md)). The file is per-workspace, outside the repository root. `<workspaceRoot>/model-routing.local.json` is no longer read, and there is no fallback: two paths under one layer id would make the file a person edits depend on which of them exists. A consumer keeps the layer wherever its own state lives, under the same one condition.
-
-The cache and the `user` overlay are untouched by this and stay account-scoped: `promptobusHome()` names the workspace layer and nothing else.
-
-**One command writes a layer that is not the writable one, and it is named here so the rule above stays readable.** `promptobus models calibrate --write` merges calibrated `ratings` into the layer whose id is `user` ([ADR-005](../adr/adr-005-ten-point-scale-absolute-bands-calibrate.md)). It is deliberately not the writable layer: a rating is a property of the account, which runs the same models in every workspace, while the writable layer is per-workspace state. The exception is that narrow — only that command, only the `ratings` block, and only after its text proposal has been printed and the person has agreed to those exact lines — and it changes nothing about "exactly one writable layer", which still governs everything the tool writes on its own. If a higher layer already names a tuple/rating pair being written, a successful write warns with that layer and pair because the `user` value is shadowed; the JSON outcome reports the same pairs in `write.shadowedBy`. Without a terminal, `--write` without `--yes` refuses even when no rating would move; in text mode that refusal follows the proposal, while `--json` raises it before its document. A host that declares no `user` layer refuses that write, naming the layers it does declare.
-
-A host should mark the highest-precedence layer. When a higher layer already names a strategy default, a successful `--set` warns that the new value is shadowed and names that higher layer. `models validate` prints which layer is writable beside its path, and reports a declaration that is not exactly-one-writable as a finding — the command a person runs to check their stack must not say it holds while `models` refuses to run on it.
-
-See [adr-005-ten-point-scale-absolute-bands-calibrate.md](../adr/adr-005-ten-point-scale-absolute-bands-calibrate.md).
+The standalone `workspace` layer lives at `<promptobusHome>/model-routing.json`. Selection reads overlays without changing them. The optional writable marker remains descriptive. See [model selection](../guides/model-routing.md).
 
 ## Harness state homes
 
@@ -496,6 +484,7 @@ A host that embeds the bus renders its own install, diagnoses its workspace and 
 | `inspectStoreMigrationState(home)` | A store home path | `{ status: 'ok', home }` or `{ status: 'unfinished-migration', home, marker, reason }` (`'migrating-dir'`, `'migrating-lock'` or `'migrating-marker'`). Read-only check over lexical and physical paths using `lstat`, shared with `openEngine` ([01-overview](01-overview.md)). |
 | `inspectGitExclude(checkout, rules)` | An absolute checkout root and a list of rules | A promise of the inspected rule states or a refusal. |
 | `applyGitExclude(checkout, changes)` | An absolute checkout root and a batch of conditional rule changes | A promise of the resulting states or a refusal. See [shared Git exclude rules](#shared-git-exclude-rules). |
+| `recordReviewedWork(host, input)` | An authenticated review of a specific producer revision | The local attempt ID. Replaying a decision is idempotent. |
 | `routingDiagnosis(host, { now? })` | A full host; the clock, `Date.now()` when omitted | A promise of the routing report, below. |
 
 ### Install root ownership
@@ -581,14 +570,14 @@ The report reads the routing stack the host declares and the availability cache 
 
 | Field | Value |
 |---|---|
-| `layers` | Every layer `{ id, path, present, writable }`, the shipped `catalog` first, then the host's overlays in `routingPaths()` order. |
+| `layers` | Host overlays in order, with id, path, present and writable. |
 | `errors`, `warnings` | The findings `promptobus models validate` prints, each with `message` and, where it has them, `code`, `layer`, `at` and `rule`. |
 | `cache` | `{ file, present, takenAt }`: `present` says whether the cache file exists; `takenAt` is `null` when it does not, or when this release does not read its format. |
-| `strategy` | `{ strategy, source }`, the strategy a routed call uses: `source` is `overlay:<layer>` or `null` for the built-in default. |
+| `mode` | `auto` |
 | `harnesses` | For each declared harness the worker step may route to: `{ harness, state, reason, message, tier, windows }`, where `tier` is `{ name, source }` or `null` and each window is `{ kind, id, usedPercent, resetAt }`. |
 | `nearLimit` | The `near-limit` warning messages of the decision. |
-| `skipped` | `layer-errors` when `errors` is not empty: `strategy` stays `null` and the two lists after it empty. `no-declared-harness` when `host.declaredTools()` is empty: the strategy is read, and no harness is left to route to, so the two lists stay empty. Otherwise `null`. |
-| `failure` | The message of a refusal while the strategy or the snapshot was read, otherwise `null`. The report is returned either way. |
+| `skipped` | `layer-errors` or `no-declared-harness` if diagnosis cannot proceed. |
+| `failure` | Diagnostic error message or null. |
 
 ### Compatibility and ownership
 
@@ -699,34 +688,9 @@ proven-version warnings stay silent here — the boundary of the decision that
 named `claude --version`. A host that already fills `version` from
 `resolveToolBin` is not called; a consumer may omit `readToolVersion`.
 
-### The layer the tool writes
+### Local model evidence
 
-Source: `src/host.ts` (`HostRoutingOverlay.writable`), `lib/models.ts`
-(`strategyCommand`).
-
-The writable flag names the layer that `models strategy --set` and `--clear` write.
-`--set` records `defaults.strategy`; `--clear` removes just that key and does
-not create a file when there is nothing to clear. Both preserve other keys in
-the writable document. A changed file is written atomically with mode `0600`.
-[ADR-005](../adr/adr-005-ten-point-scale-absolute-bands-calibrate.md) records this layer.
-
-Exactly one layer carries it whenever any layer is declared; `readLayers`
-refuses zero and refuses two, naming the layers it found. The refusal is at
-the declaration rather than at the write for the reason `harnessStateHome`
-refuses instead of guessing: a host that names layers and no writable one has
-an incomplete declaration, and finding that out at the write costs a person
-the edit they just made.
-
-A writable layer is STATE, not configuration, so it must not be a file
-anybody commits. Under the standalone host it is `workspace`, and it lives at
-`<promptobusHome>/model-routing.json` for exactly that reason — a consumer
-keeps it wherever its own state lives, under the same one condition.
-
-A host should mark the HIGHEST-precedence layer. If a layer above the writable
-one already names `defaults.strategy`, a successful `--set` prints
-`what was just written is shadowed` and names the higher layer whose value
-takes effect. `--clear` removes only the writable layer's value; a higher
-layer's effective default remains in force.
+`routingPaths().cacheFile` locates the state directory. A host that needs isolation should provide a separate directory. `models history --clear` resets evidence without rewriting overlays. A host may import `recordReviewedWork` from `promptobus/integration` after authenticating the producer, reviewed revision and decision. The caller must pass the actual role, harness, model and effort. BB records its own task outcomes this way.
 
 ### `harnessStateHome` — the harness session registry, and the refusal when nobody says
 
@@ -807,7 +771,7 @@ The routing guide keeps the inventory and actual model refusal separate:
 
 <!-- quote:../guides/model-routing.md -->
 ```markdown
-model. The static inventory is independent of the binary's version label;
+default does not establish a client preference. The static inventory is independent of the binary's version label;
 actual CLI/API unavailable-model errors remain authoritative.
 ```
 <!-- /quote -->
@@ -1269,8 +1233,8 @@ historical call overlap.
 
 When `strictLaunchPolicy` is active for a new or replaced launch (`lead`, `spawn`, `teamlead`, `reviewer`, `approver`, `report`):
 
-- `resolveHarnesses({ kind: 'participant', cwd })` runs once before strategy selection, `liftHarness`, and `selectParticipantContext` / `planParticipantContext`. The same snapshot drives candidate eligibility, routing strategy checks, and driver selection without falling back to `claude`. Live delivery and same-session reuse of an already running participant (`mode: 'resume'` reuse or live `review` re-delivery without relaunching) proceed even after its harness is disabled in workspace config, whereas new launches, `--harness` overrides, and dead-session replacements require the selected harness to be enabled and pass both `preflight` and `final` authorization.
-- `tools: []` (`status: 'ready', harnesses: []`), `invalid-declaration`, `missing-tools`, `unknown-harness`, `scope-conflict`, and unrated/incompatible strategy selections refuse before selector resolution and before any store or filesystem writes. A single eligible harness auto-selects when `--harness` is omitted; multiple eligible harnesses prompt on interactive TTY CLI runs and refuse in library callers, `--dry-run`, and non-TTY CLI runs. Existing participant resumes keep their recorded driver (`mode: 'resume'`), and dead participant replacements carry `mode: 'replace'` (restoring the prior participant record cleanly if admission or preparation refuses before spawn).
+- `resolveHarnesses({ kind: 'participant', cwd })` runs once before model selection, `liftHarness`, and `selectParticipantContext` / `planParticipantContext`. The same snapshot drives candidate eligibility, routing policy checks, and driver selection without falling back to `claude`. Live delivery and same-session reuse of an already running participant (`mode: 'resume'` reuse or live `review` re-delivery without relaunching) proceed even after its harness is disabled in workspace config, whereas new launches, `--harness` overrides, and dead-session replacements require the selected harness to be enabled and pass both `preflight` and `final` authorization.
+- `tools: []` (`status: 'ready', harnesses: []`), `invalid-declaration`, `missing-tools`, `unknown-harness`, `scope-conflict`, and incompatible selections refuse before a new launch. Confirmed outcomes, a saved choice or an eligible client default can resolve the model without an interactive prompt. An unresolved choice requires input. Existing participant resumes keep their recorded driver (`mode: 'resume'`), and dead participant replacements carry `mode: 'replace'` (restoring the prior participant record cleanly if admission or preparation refuses before spawn).
 - `authorizeLaunch({ phase: 'preflight', target, attempt })` runs for the chosen harness before `selectParticipantContext` / `planParticipantContext` and before writes, carrying `attemptId`, `selectionRevision`, and `requestedCwd`. Live non-dry-run launches forward the same `HostLaunchAttempt` to `prepareLaunch` once the actual checkout exists and attach it to the launch input for downstream service binding.
 - `prepareLaunch` returns `checkout`, `managedPaths` (resolved physically with leaf symlinks permitted for sealed snapshots while symlinked ancestors, aliases, or conflicting paths are rejected), and optional `blockedOptional` entries (`{ resource, code, detail }`) surfaced as skipped-resource warnings. Before any driver write or managed service finalization, the runtime reconciles the full write plan (`files`, subtree replacements, and Cursor assignment notes) against `managedPaths`, tracked files, pre-existing unowned files, symlinks, and file-versus-directory collisions, and re-verifies physical targets right before `writeLaunchFiles`.
 - When `strictLaunchPolicy` launches a participant into a shared checkout (`worker` and `approver`), Codex isolates skills and hooks into its private `codexHome` without writing `.codex/.gitignore`, `.codex/hooks.json`, or `.codex/skills` into the checkout (while still rejecting untrusted project `.codex/hooks.json` or malformed `.codex/config.toml`), and Cursor omits `.cursor/.gitignore`, refuses tracked `.cursor/hooks.json` entries containing untrusted records instead of filtering them, and ignores its own `.cursor/*` launch outputs point-wise via Git `info/exclude` without hiding neighboring untracked files. Isolated roles (`reviewer`, `teamlead`, `reporter`, `lead`) remain isolated outside the checkout while undergoing the same preparation and write-plan reconciliation checks.

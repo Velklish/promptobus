@@ -1,4 +1,4 @@
-// Roles and step kinds: the one table addresses, stems, deny lists, floors and routes read.
+// Roles and step kinds: the one table addresses, stems, deny lists and routes read.
 // [reference/04-protocol.md#the-role-registry](../docs/reference/04-protocol.md#the-role-registry)
 import type { PromptobusHost } from './host.js';
 
@@ -25,7 +25,6 @@ const KIND_FIELDS = Object.freeze({
   [EDITS_TREE]: {
     deny: 'none',
     hostDenyRole: null,
-    floor: 5,
     catalogRole: WORKER,
     routed: true,
     lift: WORKER,
@@ -33,7 +32,6 @@ const KIND_FIELDS = Object.freeze({
   [READS_DIFF]: {
     deny: 'write-tools',
     hostDenyRole: REVIEWER,
-    floor: 9,
     catalogRole: REVIEWER,
     routed: true,
     lift: REVIEWER,
@@ -41,7 +39,6 @@ const KIND_FIELDS = Object.freeze({
   [WRITES_MAIN_TREE]: {
     deny: 'none',
     hostDenyRole: APPROVER,
-    floor: 7,
     catalogRole: APPROVER,
     routed: true,
     lift: APPROVER,
@@ -50,7 +47,7 @@ const KIND_FIELDS = Object.freeze({
 
 /** The role word a host classifies external MCP writes under. */
 export type HostDenyRole = NonNullable<(typeof KIND_FIELDS)[StepKind]['hostDenyRole']>;
-/** A role the model catalog rates tuples for. */
+/** The role used for launch permissions. */
 export type CatalogRole = (typeof KIND_FIELDS)[StepKind]['catalogRole'];
 
 export interface RoleEntry {
@@ -62,7 +59,6 @@ export interface RoleEntry {
   readonly stem: StemShape;
   readonly deny: PackageDeny;
   readonly hostDenyRole: HostDenyRole | null;
-  readonly floor: number | null;
   readonly catalogRole: CatalogRole | null;
   readonly routed: boolean;
   /** Which lift's texts the entry is lifted with; `null` — nothing lifts it. */
@@ -80,14 +76,11 @@ export interface RoleRegistry {
 export interface DeclaredStep {
   readonly name: string;
   readonly kind: StepKind;
-  /** Present only when the host's declaration sets a floor for this step. */
-  readonly qualityFloor?: number;
 }
 
 const UNLIFTED = {
   deny: 'none',
   hostDenyRole: null,
-  floor: null,
   catalogRole: null,
   routed: false,
   lift: null,
@@ -133,6 +126,8 @@ export const ADDRESS_RE = new RegExp(`^(${BARE}|(?!(?:${BARE}):)${STEP_NAME_SOUR
 
 /** The registry with each declared step admitted: its name parses, its stem is `<name>-<slug>`, its fields are its kind's. */
 export function withSteps(registry: RoleRegistry, declared: readonly DeclaredStep[]): RoleRegistry {
+  if (declared.some((s) => 'qualityFloor' in s))
+    throw new Error('Remove qualityFloor from pipeline steps, native selection uses confirmed outcomes');
   const entries = [...registry.entries];
   for (const { name, kind } of declared) {
     if (typeof name !== 'string' || !STEP_NAME_RE.test(name)) {
@@ -225,11 +220,6 @@ export function routedCatalogRoles(registry: RoleRegistry): CatalogRole[] {
     if (e.routed && e.catalogRole && !out.includes(e.catalogRole)) out.push(e.catalogRole);
   }
   return out;
-}
-
-/** Default quality floor of a role on the ten-point scale; `null` for a role that is not routed. */
-export function defaultFloor(registry: RoleRegistry, role: string): number | null {
-  return roleEntry(registry, role)?.floor ?? null;
 }
 
 /** Words a lift announces a role with — its kind's (`reviewer`, `the reviewer`); `null` for what nothing lifts. */

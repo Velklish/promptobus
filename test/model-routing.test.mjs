@@ -1,7 +1,6 @@
 import './home.mjs';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
+import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -9,15 +8,12 @@ import Ajv2020 from 'ajv/dist/2020.js';
 
 import { liftHarness, resolveEffort, resolvePermissionMode } from '../lib/spawn.js';
 import { resolveLaunchHarnesses, chooseLaunchHarness } from '../lib/strict-launch.js';
-import { models } from '../lib/models.js';
 import { createStandaloneHost } from '../dist/host-index.js';
-import { sink, adapterMap, availableStub, counter } from './routing-stubs.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(here, '..');
 const SCHEMAS = path.join(ROOT, 'schemas', 'model-routing');
 const FIXTURES = path.join(here, 'fixtures', 'model-routing');
-const CLI_DOC = path.join(ROOT, 'docs', 'reference', '03-cli.md');
 
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
 const schemaFiles = readdirSync(SCHEMAS)
@@ -53,7 +49,6 @@ test('no routing schema is left without a document that exercises it', () => {
   // back. The fixture side of the pairing is named here so that adding a fifth
   // schema forces a decision rather than passing in silence.
   const byFixture = {
-    'catalog.schema.json': 'catalog.json',
     'snapshot.schema.json': 'snapshot.json',
     'decision.schema.json': 'decision.json',
   };
@@ -69,7 +64,6 @@ test('no routing schema is left without a document that exercises it', () => {
 
 test('the golden fixtures validate against their schemas', () => {
   const pairs = [
-    ['catalog.json', 'urn:promptobus:model-routing:catalog'],
     ['snapshot.json', 'urn:promptobus:model-routing:snapshot'],
     ['decision.json', 'urn:promptobus:model-routing:decision'],
   ];
@@ -153,187 +147,11 @@ test('the tier and the flag list are closed vocabularies, not free text', () => 
 
   const withFlags = (flags) => {
     const o = structuredClone(doc);
-    o.harnesses.example.models = [{ model: 'm', rated: false, flags }];
+    o.harnesses.example.models = [{ model: 'm', flags }];
     return o;
   };
   assert.equal(validate(withFlags(['no-zdr'])), true, ajv.errorsText(validate.errors));
   assert.equal(validate(withFlags(['no-zdrr'])), false, 'a flag outside the closed list was accepted');
-});
-
-test('the golden decision carries every window of every harness the snapshot held', () => {
-  // The availability block travels IN the decision document rather than being
-  // printed from a second source, which is what keeps `--json` and the text form
-  // from drifting. This check is the "every window" half of that promise: the
-  // decision must not summarise the snapshot it was made on.
-  const snapshot = readJson(path.join(FIXTURES, 'snapshot.json'));
-  const d = readJson(path.join(FIXTURES, 'decision.json'));
-  assert.deepEqual(
-    d.harnesses.map((h) => h.harness),
-    Object.keys(snapshot.harnesses),
-  );
-  for (const h of d.harnesses) {
-    const entry = snapshot.harnesses[h.harness];
-    assert.deepEqual(h.windows ?? [], entry.windows ?? [], `${h.harness}: windows differ from the snapshot`);
-    assert.deepEqual(h.tier ?? null, entry.tier ?? null, `${h.harness}: tier differs from the snapshot`);
-  }
-  const text = readFileSync(path.join(FIXTURES, 'models.txt'), 'utf8');
-  for (const h of d.harnesses) {
-    for (const w of h.windows ?? []) {
-      assert.ok(text.includes(w.id), `${h.harness}/${w.id}: the window is in --json and not in the text form`);
-    }
-  }
-});
-
-// --- the code lists are one list, read from two places -----------------------
-
-// Codes are taken from the reference by table, not by a grep of the whole file:
-// the prose around the tables also mentions codes in backticks, and a grep would
-// count those as declarations. A row's code is the first backticked token after
-// the row's leading column.
-function docSection(from, to) {
-  const text = readFileSync(CLI_DOC, 'utf8');
-  const start = text.indexOf(from);
-  assert.notEqual(start, -1, `${CLI_DOC} has no heading ${from}`);
-  const end = to ? text.indexOf(to, start) : text.length;
-  assert.notEqual(end, -1, `${CLI_DOC} has no heading ${to}`);
-  return text.slice(start, end);
-}
-
-function tableCodes(section, kind = null) {
-  const codes = [];
-  for (const line of section.split('\n')) {
-    if (
-      !line.startsWith('|') ||
-      line.startsWith('|---') ||
-      line.startsWith('| Code') ||
-      line.startsWith('| Kind') ||
-      line.startsWith('| What')
-    )
-      continue;
-    const cells = line
-      .split('|')
-      .slice(1, -1)
-      .map((c) => c.trim());
-    if (kind !== null && cells[0] !== kind) continue;
-    const cell = kind === null ? cells[0] : cells[1];
-    const m = cell.match(/^`([^`]+)`$/);
-    if (m) codes.push(m[1]);
-  }
-  return codes;
-}
-
-test('the reference lists every code exactly once', () => {
-  const sections = [
-    tableCodes(docSection('### Reason codes', '### Exclusion')),
-    tableCodes(docSection('### Exclusion', '### Error codes'), 'exclusion'),
-    tableCodes(docSection('### Exclusion', '### Error codes'), 'adjustment'),
-    tableCodes(docSection('### Exclusion', '### Error codes'), 'warning'),
-    tableCodes(docSection('### Error codes', '### Files')),
-  ];
-  for (const codes of sections) {
-    assert.ok(codes.length, 'a code table came back empty — the headings moved');
-    assert.deepEqual([...new Set(codes)], codes, `duplicate code in one table: ${codes.join(', ')}`);
-  }
-});
-
-test('the schema enums and the reference tables are the same lists', () => {
-  const decision = readJson(path.join(SCHEMAS, 'decision.schema.json'));
-  const snapshot = readJson(path.join(SCHEMAS, 'snapshot.schema.json'));
-  const pairs = [
-    ['reason', snapshot.$defs.reason.enum, tableCodes(docSection('### Reason codes', '### Exclusion'))],
-    [
-      'exclusion',
-      decision.$defs.exclusionCode.enum,
-      tableCodes(docSection('### Exclusion', '### Error codes'), 'exclusion'),
-    ],
-    [
-      'adjustment',
-      decision.$defs.adjustmentCode.enum,
-      tableCodes(docSection('### Exclusion', '### Error codes'), 'adjustment'),
-    ],
-    ['warning', decision.$defs.warningCode.enum, tableCodes(docSection('### Exclusion', '### Error codes'), 'warning')],
-  ];
-  for (const [kind, fromSchema, fromDoc] of pairs) {
-    assert.deepEqual(
-      [...fromDoc].sort(),
-      [...fromSchema].sort(),
-      `${kind} codes drifted between the schema and 03-cli.md`,
-    );
-  }
-});
-
-// --- the golden decision says what the ADR says ------------------------------
-
-test('the golden decision is the ADR arithmetic, not a shape with numbers in it', () => {
-  const d = readJson(path.join(FIXTURES, 'decision.json'));
-  assert.equal(d.strategy, 'balanced');
-  assert.deepEqual(d.weights, { quality: 40, speed: 25, quotaCost: 20, remaining: 15 });
-  assert.equal(
-    Object.values(d.weights).reduce((a, b) => a + b, 0),
-    100,
-  );
-
-  const scored = d.candidates.filter((c) => c.score);
-  assert.ok(scored.length >= 2, 'the golden needs more than one scored candidate to pin an order');
-  for (const c of scored) {
-    const sum = Object.values(c.score.components).reduce((a, b) => a + b, 0);
-    assert.equal(c.score.base, Math.round(sum * 100) / 100, `${c.tupleId}: components do not sum to base`);
-    const adj = c.score.adjustments.reduce((a, x) => a + x.points, 0);
-    assert.equal(
-      c.score.total,
-      Math.round((c.score.base + adj) * 100) / 100,
-      `${c.tupleId}: base plus adjustments is not the total`,
-    );
-  }
-  const totals = scored.map((c) => c.score.total);
-  assert.deepEqual(
-    totals,
-    [...totals].sort((a, b) => b - a),
-    'scored candidates are not in descending order',
-  );
-  assert.equal(
-    d.candidates.findIndex((c) => c.excluded) > d.candidates.findLastIndex((c) => c.score),
-    true,
-    'excluded candidates must follow the scored ones',
-  );
-
-  const chosen = d.candidates.filter((c) => c.chosen);
-  assert.equal(chosen.length, 1);
-  assert.equal(chosen[0].score.total, Math.max(...totals));
-  assert.equal(d.chosen.tupleId, chosen[0].tupleId);
-  // Every excluded candidate says why, and every unknown-availability candidate
-  // carries the penalty the ADR fixed.
-  for (const c of d.candidates.filter((x) => x.excluded)) assert.equal(c.score, null, c.tupleId);
-  for (const c of scored.filter((x) => x.availability.state === 'unknown')) {
-    assert.deepEqual(c.score.adjustments, [{ code: 'unknown-availability', points: -10 }], c.tupleId);
-  }
-});
-
-test('the golden text output renders the golden decision, same order and same numbers', () => {
-  const d = readJson(path.join(FIXTURES, 'decision.json'));
-  const text = readFileSync(path.join(FIXTURES, 'models.txt'), 'utf8');
-  assert.ok(text.endsWith('\n'), 'the golden text must end with exactly one newline');
-  assert.equal(/[ \t]+\n/.test(text), false, 'the golden text has trailing whitespace on a line');
-  // Rows are taken from the `candidates:` block only, up to the blank line that
-  // ends it. A regex over the whole file would also catch the runtime-model
-  // lines, which are indented the same way — and that false positive is exactly
-  // what the first run of this check produced.
-  const block = text.split('\ncandidates:\n')[1].split('\n\n')[0];
-  const rows = block.split('\n').filter(Boolean);
-  assert.deepEqual(
-    rows.map(
-      (l) =>
-        l
-          .trim()
-          .replace(/^[*-] /, '')
-          .split(/\s+/)[0],
-    ),
-    d.candidates.map((c) => c.tupleId),
-    'the text prints candidates in a different order than the decision',
-  );
-  for (const c of d.candidates.filter((x) => x.score)) {
-    assert.ok(text.includes(c.score.total.toFixed(2)), `${c.tupleId}: its score is not in the text output`);
-  }
 });
 
 test('new launches require a valid decision and never retry with another driver', async () => {
@@ -405,102 +223,39 @@ test('the sole declared driver supplies the unrouted defaults', () => {
   assert.throws(() => resolvePermissionMode('no-such-mode', driver), /unknown value/);
 });
 
-// --- the command: the goldens, reproduced end to end -------------------------
-
-function goldenBox() {
-  const root = mkdtempSync(path.join(os.tmpdir(), 'promptobus-routing-'));
-  writeFileSync(path.join(root, 'promptobus.json'), `${JSON.stringify({ tools: ['example', 'other'] }, null, 2)}\n`);
-  const host = createStandaloneHost({ cwd: root, commandName: 'promptobus', version: '0.0.0' });
-  const { cacheFile } = host.routingPaths();
-  mkdirSync(path.dirname(cacheFile), { recursive: true });
-  writeFileSync(cacheFile, readFileSync(path.join(FIXTURES, 'snapshot.json'), 'utf8'), { mode: 0o600 });
-  return { root, host, cacheFile };
-}
-
-/** A stream that keeps what the command wrote, so stdout can be compared byte for byte. */
-
-// Freeze Date.now as well as the resolver clock so the fixture survives the cache TTL.
-const FROZEN = Date.parse('2026-09-05T09:00:12.000Z');
-async function atFrozenClock(fn) {
-  const real = Date.now;
-  Date.now = () => FROZEN;
-  try {
-    return await fn();
-  } finally {
-    Date.now = real;
-  }
-}
-
-/** The README's two substitutions, longest prefix first. */
-function normalise(box, text) {
-  const pairs = [
-    [box.host.workspaceRoot(), '<workspaceRoot>'],
-    [os.homedir(), '~'],
-  ].sort((a, b) => b[0].length - a[0].length);
-  let out = text;
-  for (const [from, to] of pairs) out = out.split(from).join(to);
-  return out;
-}
-
-async function goldenRun({ json = false } = {}) {
-  const box = goldenBox();
-  const probes = counter();
-  const out = sink();
-  await atFrozenClock(() =>
-    models(box.host, {
-      strategy: 'balanced',
-      role: 'worker',
-      noProbe: true,
-      json,
-      catalogFile: path.join(FIXTURES, 'catalog.json'),
-      adapterFor: adapterMap({ example: availableStub(probes), other: availableStub(probes) }),
-      output: out,
-    }),
-  );
-  assert.equal(probes.probes, 0, '`models --no-probe` must ask no harness anything');
-  return { box, text: out.text };
-}
-
-test('`models --json` matches decision.json, normalised as the fixtures README says', async () => {
-  const { box, text } = await goldenRun({ json: true });
-  assert.deepEqual(JSON.parse(normalise(box, text)), readJson(path.join(FIXTURES, 'decision.json')));
+test('golden decision and text reproduce the same explicit selection', async () => {
+  const { resolve } = await import('../lib/model-routing/resolver.js');
+  const { render } = await import('../lib/model-routing/render.js');
+  const { emptyHistory } = await import('../lib/model-routing/history.js');
+  const snapshot = readJson(path.join(FIXTURES, 'snapshot.json'));
+  const decision = resolve({
+    role: 'worker',
+    step: 'worker',
+    model: 'example-deep',
+    snapshot,
+    data: emptyHistory(),
+    now: Date.parse(snapshot.takenAt),
+    policy: {
+      account: { example: { covered: true } },
+      rules: [],
+      caps: {},
+      nearLimit: { usedPercent: 80, excludeAtUsedPercent: 90 },
+    },
+  });
+  assert.deepEqual(decision, readJson(path.join(FIXTURES, 'decision.json')));
+  assert.equal(render(decision) + '\n', readFileSync(path.join(FIXTURES, 'models.txt'), 'utf8'));
 });
-
-test('`models` text matches models.txt, normalised as the fixtures README says', async () => {
-  const { box, text } = await goldenRun();
-  assert.equal(normalise(box, text), readFileSync(path.join(FIXTURES, 'models.txt'), 'utf8'));
-});
-
-test('the reference error-code table is a subset of ERROR_CODES', async () => {
+test('routing error codes and CLI help match the current interface', async () => {
   const { ERROR_CODES } = await import('../dist/index.js');
-  const documented = tableCodes(docSection('### Error codes', '### Files'));
-  assert.ok(documented.length, 'the error-code table came back empty');
-  assert.deepEqual(
-    documented.filter((c) => !ERROR_CODES.includes(c)),
-    [],
-  );
-});
-
-test('harness-refused is declared in ERROR_CODES and named in the reference table', async () => {
-  const { ERROR_CODES } = await import('../dist/index.js');
-  const documented = tableCodes(docSection('### Error codes', '### Files'));
-  assert.ok(ERROR_CODES.includes('harness-refused'));
-  assert.ok(documented.includes('harness-refused'));
-});
-
-test('--help names models, --strategy and --allow-payg', async () => {
   const { helpText } = await import('../lib/cli.js');
-  const text = helpText({ kind: 'promptobus-host', commandName: 'promptobus', version: '0.0.0' });
-  assert.match(text, /promptobus models /);
-  assert.match(text, /--strategy /);
-  assert.match(text, /--allow-payg/);
-  assert.doesNotMatch(text, /Without --strategy\s+nothing\s+is routed and the command takes today's path/);
-  assert.doesNotMatch(text, /--strategy defaults to balanced,\s+--role to worker/);
-  assert.doesNotMatch(
-    text,
-    /effectiveStrategy/,
-    'help must explain the helper behavior without exposing its code identifier',
-  );
-  assert.match(text, /recorded\s+workspace default\s+\(promptobus models strategy\) routes\s+the call/);
-  assert.match(text, /Without --strategy, models uses the recorded default, balanced when\s+no layer records one/);
+  const doc = readFileSync(path.join(ROOT, 'docs/reference/03-cli.md'), 'utf8')
+    .split('### Error codes')[1]
+    .split('### Files')[0];
+  const codes = [...doc.matchAll(/^\| `([a-z-]+)`/gm)].map((m) => m[1]);
+  assert.ok(codes.includes('harness-refused'));
+  for (const code of codes) assert.ok(ERROR_CODES.includes(code), code);
+  const help = helpText({ kind: 'promptobus-host', commandName: 'promptobus', version: '0.0.0' });
+  for (const flag of ['--allow-payg', '--prefer', 'models feedback', '--complexity'])
+    assert.ok(help.includes(flag), flag);
+  assert.doesNotMatch(help, /--strategy/);
 });

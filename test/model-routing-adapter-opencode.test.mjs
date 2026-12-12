@@ -15,16 +15,11 @@ import {
   opencodeAvailability,
 } from '../lib/model-routing/adapter-opencode.js';
 import { snapshotEntry } from '../lib/model-routing/cache.js';
-import { mergeRouting } from '../lib/model-routing/catalog.js';
 import { preflight } from '../lib/model-routing/preflight.js';
-import { render } from '../lib/model-routing/render.js';
-import { resolve } from '../lib/model-routing/resolver.js';
-import { checkOverlayShape } from '../lib/model-routing/validate.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..');
 const MONTHLY = 1_000_000;
-const NOW = Date.parse('2026-10-29T00:00:12.000Z');
 const STAMP = '2026-10-29T00:00:00.000Z';
 
 const tool = { ok: true, bin: 'opencode' };
@@ -143,25 +138,7 @@ test('unset allowance keeps the windows and omits the used percentage', async ()
   assert.equal(session.estimate, 'local-estimate');
   assert.equal(Object.hasOwn(session, 'usedPercent'), false);
   assert.match(verdict.message, /monthlyTokens is set/);
-  const text = render({
-    strategy: 'balanced',
-    role: 'worker',
-    candidates: [],
-    runtime: [],
-    warnings: [],
-    overlays: [],
-    snapshot: { takenAt: STAMP, ageSec: 0, source: 'probe', harnesses: [] },
-    harnesses: [
-      {
-        harness: 'opencode',
-        state: 'available',
-        tier: null,
-        windows: [session],
-      },
-    ],
-  });
-  assert.match(text, /percentage unset/);
-  assert.match(text, /local-estimate/);
+  assert.equal(snapshotEntry(verdict).windows.find((w) => w.id === session.id).estimate, 'local-estimate');
 });
 
 test('free, contributor and overlay suffixes carry off-allowance', async () => {
@@ -319,59 +296,6 @@ test('a local-estimate window may omit usedPercent and a measured window may not
   assert.equal(dropped.windows.length, 0);
 });
 
-function tuple(id, model) {
-  return {
-    id,
-    harness: 'opencode',
-    model,
-    effort: null,
-    roles: ['worker', 'reviewer', 'approver'],
-    ratings: { quality: 7, speed: 5, quotaCost: 6 },
-    billing: 'subscription',
-    priority: id.endsWith('free') ? 960 : 950,
-    assessedAt: STAMP,
-  };
-}
-
-function estimate(usedPercent) {
-  const model = 'opencode-go/minimax-m3';
-  return harnessEntry({
-    models: [{ model }],
-    windows: [
-      {
-        id: '5h:' + model,
-        kind: 'session',
-        lengthSec: 18000,
-        usedPercent,
-        estimate: 'local-estimate',
-        scope: { model, models: [model] },
-        resetAt: null,
-        source: 'probe',
-      },
-    ],
-  });
-}
-
-function decide(flags, constraints = {}) {
-  const free = 'opencode-go/beam-free';
-  const local = estimate(50);
-  local.message = 'local estimate';
-  local.models.push({ model: free, flags });
-  return route('balanced', local, { constraints, others: [tuple('opencode-beam-free', free)] });
-}
-
-test('a free model is never chosen, including when it is named', () => {
-  const open = decide(['off-allowance']);
-  assert.equal(open.chosen.tupleId, 'opencode-minimax-m3');
-  const banned = open.candidates.find((row) => row.tupleId === 'opencode-beam-free');
-  assert.equal(banned.excluded.code, 'denied-by-policy');
-  assert.match(banned.excluded.detail, /off-allowance/);
-  assert.match(banned.excluded.detail, /explicit --model is refused too/);
-  const named = decide(['off-allowance'], { model: 'opencode-go/beam-free' });
-  assert.equal(named.chosen, null);
-  assert.equal(named.candidates.find((row) => row.tupleId === 'opencode-beam-free').excluded.code, 'denied-by-policy');
-});
-
 function harnessEntry(over) {
   return {
     state: 'available',
@@ -382,91 +306,6 @@ function harnessEntry(over) {
     ...over,
   };
 }
-
-function route(strategy, opencode, { others = [], harnesses = {}, constraints = {}, strategyCommands } = {}) {
-  const catalog = {
-    schemaVersion: 2,
-    updated: STAMP,
-    tuples: [tuple('opencode-minimax-m3', 'opencode-go/minimax-m3'), ...others],
-  };
-  return resolve({
-    role: 'worker',
-    strategy,
-    policy: mergeRouting({ canonical: catalog, now: NOW }),
-    now: NOW,
-    snapshot: { schemaVersion: 2, takenAt: STAMP, harnesses: { opencode, ...harnesses } },
-    constraints,
-    strategyCommands,
-  });
-}
-const commands = {
-  economy: 'promptobus models strategy --set economy',
-  balance: 'promptobus models strategy --set balance',
-};
-
-test('balance does not pick opencode-minimax-m3 over a paced harness', () => {
-  const paced = {
-    ...tuple('claude-paced', 'claude-paced'),
-    harness: 'claude',
-    ratings: { quality: 6, speed: 5, quotaCost: 6 },
-    priority: 10,
-  };
-  const claude = harnessEntry({
-    models: [{ model: 'claude-paced' }],
-    windows: [
-      {
-        id: '5h',
-        kind: 'session',
-        lengthSec: 18000,
-        usedPercent: 40,
-        resetAt: '2026-10-29T05:00:00.000Z',
-        scope: null,
-        source: 'probe',
-      },
-    ],
-  });
-  const balance = (percent) =>
-    route('balance', estimate(percent), { others: [paced], harnesses: { claude }, strategyCommands: commands });
-  const decision = balance(5);
-  const open = decision.candidates.find((row) => row.tupleId === 'opencode-minimax-m3');
-  assert.equal(open.pace.note, 'no-pace');
-  assert.equal(open.pace.eligible, false);
-  assert.equal(decision.chosen.tupleId, 'claude-paced');
-  const spent = balance(96);
-  assert.equal(
-    spent.candidates.find((row) => row.tupleId === 'opencode-minimax-m3').excluded.code,
-    'window-nearly-spent',
-  );
-  assert.equal(spent.chosen.tupleId, 'claude-paced');
-});
-
-test('a lower local-estimate percentage raises remaining and does not raise near-limit', () => {
-  const at = (percent) => route('quality', estimate(percent), { strategyCommands: commands });
-  const remaining = (usedPercent) =>
-    at(usedPercent).candidates.find((row) => row.tupleId === 'opencode-minimax-m3').score.components.remaining;
-  assert.ok(remaining(10) > remaining(40));
-  const short = at(85);
-  assert.equal(short.chosen.tupleId, 'opencode-minimax-m3');
-  assert.equal(
-    short.warnings.some((warning) => warning.code === 'near-limit'),
-    false,
-  );
-});
-
-test('allowance and denySuffixes are accepted only on opencode', () => {
-  assert.deepEqual(
-    checkOverlayShape({
-      schemaVersion: 2,
-      account: { opencode: { allowance: { monthlyTokens: 50000000 }, denySuffixes: ['-preview'] } },
-    }),
-    [],
-  );
-  const refused = checkOverlayShape({
-    schemaVersion: 2,
-    account: { claude: { allowance: { monthlyTokens: 1 } } },
-  });
-  assert.match(refused.map((item) => item.note).join('\n'), /only on opencode/);
-});
 
 test('the reference quotes the OpenCode window shares and the absolute allowance', () => {
   const doc = readFileSync(path.join(root, 'docs/reference/03-cli.md'), 'utf8');
@@ -480,18 +319,7 @@ test('the reference quotes the OpenCode window shares and the absolute allowance
     readFileSync(path.join(root, 'README.md'), 'utf8'),
   ];
   for (const page of pages) {
-    assert.match(page, /scales `remaining` under the weighted strategies/);
+    assert.match(page, /local-estimate/);
     assert.doesNotMatch(page, /enters routing only as/);
   }
-});
-
-test('the shipped catalog rates one OpenCode model at the default effort', () => {
-  const catalog = JSON.parse(readFileSync(path.join(root, 'models/catalog.json'), 'utf8'));
-  const rows = catalog.tuples.filter((row) => row.harness === 'opencode');
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].id, 'opencode-minimax-m3');
-  assert.equal(rows[0].model, 'opencode-go/minimax-m3');
-  assert.equal(rows[0].effort, null);
-  assert.deepEqual(rows[0].roles, ['worker']);
-  assert.deepEqual(rows[0].evidence.hypothesis, ['quality', 'speed', 'quotaCost']);
 });

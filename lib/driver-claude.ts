@@ -70,6 +70,7 @@ import {
   sessionLiveness,
 } from './liftoff.js';
 import { claudeAvailability } from './model-routing/adapter-claude.js';
+import { loadCatalog, subscriptionKeys } from './model-routing/catalog.js';
 import { markExhausted } from './model-routing/cache.js';
 import { BUS_HOOK_EVENT, GUARD_HOOK_EVENT, GUARD_START_EVENT } from '../dist/hooks.js';
 import { APPROVER, GateError, KNOCK_RETRY_SEC, namedReset, registryOf, resetAhead, REVIEWER } from '../dist/index.js';
@@ -184,12 +185,10 @@ export const bypassesPrompts = (mode: string | null | undefined) => PROMPT_BYPAS
 // engine names the model itself, because a person's session default may be more expensive.
 export const DEFAULT_MODEL = 'opus';
 
-// Model aliases the harness publishes under `--model`. **An alias names whatever the vendor points
-// it at today, and that is why the catalog rates none of them** — rated rows name full ids.
+// Floating aliases participate in policy checks but do not accumulate model quality.
 export const MODEL_ALIASES = ['fable', 'opus', 'sonnet', 'haiku'];
 
-// Full model names this driver accepts under `--model` verbatim — the RATED half of the inventory.
-// A name here the catalog stops rating shows up in `models` as an unrated runtime row.
+// Full model names this driver accepts under `--model` verbatim.
 export const MODEL_IDS = [
   'claude-fable-5-1',
   'claude-fable-5',
@@ -217,7 +216,7 @@ export const MODEL_ALIAS_IDS = {
   haiku: ['claude-haiku-4-5'],
 };
 
-// What the availability adapter reports as the inventory: rated ids, published aliases and the
+// What the availability adapter reports as the inventory: full ids, published aliases and the
 // model this driver lifts on — each is an answer to "what can this account run".
 const PROBE_MODELS = [...new Set([...MODEL_IDS, ...MODEL_ALIASES, DEFAULT_MODEL])];
 
@@ -423,6 +422,7 @@ export function markLimitAtStart(
     const { cacheFile } = host!.routingPaths();
     const clearCommand = host!.busCommand(['models', '--clear-exhausted', CLAUDE]);
     markExhausted(host!, CLAUDE, {
+      subscription: subscriptionKeys(loadCatalog({ host: host! }).policy)[CLAUDE],
       reason: named ? 'subscription_exhausted' : 'manual_exhaustion',
       message: named
         ? 'limit hit at start; the harness said the limit resets but named no time to parse'

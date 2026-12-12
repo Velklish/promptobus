@@ -1,4 +1,5 @@
 import './home.mjs';
+import './routing-fixture.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';

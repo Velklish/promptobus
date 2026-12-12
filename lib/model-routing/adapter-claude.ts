@@ -320,14 +320,12 @@ async function probe(
     const code = Number.isInteger(answer.status) ? `exit ${answer.status}` : 'no exit code';
     return verdict(
       'unknown',
-      'quota_unknown',
+      'probe_failed',
       `the auth check answered nothing this adapter can read (${code}): auth could not be verified, ` +
         'and the remaining limit is unknown',
       version,
     );
   }
-  // `rated` is not filled here on purpose: this adapter knows the harness, not
-  // the catalog, and the preflight sets it from the predicate its caller supplies.
   const models = inventoryOf(tool.version);
   const inventory = { models: models.map((model) => ({ model })) };
   const listed = `${models.length} model ${models.length === 1 ? 'alias' : 'aliases'} the harness accepts`;

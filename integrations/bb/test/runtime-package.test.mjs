@@ -1,41 +1,13 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import {
-  cpSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import os from 'node:os';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { experimental_createHostEntryHarness } from '@get-bb/plugin-sdk/testing/host';
-import { build } from '../scripts/build.mjs';
-
-const source = fileURLToPath(new URL('..', import.meta.url));
+import { relocatedHost } from './relocated-host.mjs';
 
 test('a relocated Host retains root admission after its source and dependencies are removed', async (t) => {
-  const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'pb-bb-packaged-core-')));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const copy = path.join(root, 'source'),
-    isolated = path.join(root, 'isolated');
-  cpSync(source, copy, {
-    recursive: true,
-    filter: (file) => !['node_modules', '.runtime', '.test-build', 'dist'].includes(path.basename(file)),
-  });
-  symlinkSync(path.join(source, 'node_modules'), path.join(copy, 'node_modules'), 'dir');
-  const receipt = await build(copy);
-  mkdirSync(isolated);
-  const artifact = path.join(isolated, 'host.mjs');
-  cpSync(path.join(copy, receipt.installationDirectory, 'dist/host.js'), artifact);
-  rmSync(copy, { recursive: true, force: true });
-  const entry = (await import(pathToFileURL(artifact).href)).default;
+  const { root, isolated, entry, receipt } = await relocatedHost(t);
   const dataDir = path.join(root, 'data'),
     workspace = path.join(root, 'workspace');
   mkdirSync(workspace);

@@ -33,7 +33,7 @@ function install(root, options) {
   const pkg = path.join(root, 'package');
   const native = path.join(pkg, 'test', 'fixtures');
   mkdirSync(native, { recursive: true, mode: 0o700 });
-  for (const name of ['package.json', 'bin', 'dist', 'lib', 'skills', 'models', 'schemas', 'git-preview']) {
+  for (const name of ['package.json', 'bin', 'dist', 'lib', 'skills', 'schemas', 'git-preview']) {
     cpSync(path.join(import.meta.dirname, '..', name), path.join(pkg, name), {
       recursive: true,
       dereference: true,
@@ -86,6 +86,28 @@ function stand(t, options) {
     ...applyHygiene({ ...process.env }, { home: root }),
     PROMPTOBUS_SERVICE_HOME: serviceHome,
   };
+  const state = path.join(root, '.promptobus', 'model-routing');
+  mkdirSync(state, { recursive: true });
+  const checkedAt = new Date().toISOString();
+  const harnesses = Object.fromEntries(
+    options.ids.map((id) => [
+      id,
+      {
+        state: 'available',
+        checkedAt,
+        source: 'probe',
+        message: 'fixture',
+        reason: null,
+        resetAt: null,
+        models: [{ model: 'pilot', isDefault: true }],
+      },
+    ]),
+  );
+  writeFileSync(path.join(state, 'cache.json'), JSON.stringify({ schemaVersion: 2, takenAt: checkedAt, harnesses }));
+  writeFileSync(
+    path.join(root, '.promptobus', 'model-routing.json'),
+    JSON.stringify({ schemaVersion: 2, payg: { allow: true } }),
+  );
   const paths = servicePaths(host, env);
   const file = path.join(native, 'trace');
   const lines = () => (existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n') : []);

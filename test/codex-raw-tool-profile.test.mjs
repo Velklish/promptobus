@@ -1,4 +1,5 @@
 import './home.mjs';
+import './routing-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -93,7 +94,7 @@ for (const kind of ['default', 'selected', 'selected-recovery', 'missing-origina
     const { record: reserved } = reserveNativeParticipant(
       store,
       'profile',
-      participantRecord(`worker:${ref}`, { harness: 'codex', sessionRef: ref }),
+      participantRecord(`worker:${ref}`, { harness: 'codex', sessionRef: ref, model: 'gpt-6.1-sol', effort: 'xhigh' }),
       null,
       REGISTRY,
     );

@@ -1,4 +1,5 @@
 import '../../home.mjs';
+import '../../routing-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -16,7 +17,7 @@ for (const [role, launch] of [
   ['teamlead', spawnTeamlead],
   ['reporter', report],
 ]) {
-  test(`an unrated model asks once for ${role} and never on dry-run`, async (t) => {
+  test(`an absent model cannot launch ${role} or trigger a fallback`, async (t) => {
     const root = realpathSync(makeSandbox('promptobus-test-unrated-selection-'));
     writeHostConfig(root, { tools: ['codex', 'opencode'] });
     const host = hostOf(root);
@@ -36,7 +37,6 @@ for (const [role, launch] of [
     const options = {
       brief,
       task,
-      strategy: 'balanced',
       model: 'fixture/unrated',
       chooseHarness: async (ids, context) => {
         choices.push({ ids, role: context.role });
@@ -47,9 +47,9 @@ for (const [role, launch] of [
     t.mock.method(role === 'orchestrator' ? driver.managedRoot : driver, 'prepare', () => {
       throw new Error('selected OpenCode');
     });
-    await assert.rejects(launch(host, { ...options, dryRun: true }), /multiple harnesses are eligible/i);
+    await assert.rejects(launch(host, { ...options, dryRun: true }), /constraint-mismatch/);
     assert.deepEqual(choices, []);
-    await assert.rejects(launch(host, options), /selected OpenCode/);
-    assert.deepEqual(choices, [{ ids: ['codex', 'opencode'], role }]);
+    await assert.rejects(launch(host, options), /constraint-mismatch/);
+    assert.deepEqual(choices, []);
   });
 }

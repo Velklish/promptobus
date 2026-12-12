@@ -7,7 +7,7 @@ export const packageRoot = fileURLToPath(new URL('../', import.meta.url));
 // The stand patches its own entrypoint and driver. Only test helpers run inside it.
 export function copyMechanism(root) {
   const target = path.join(root, 'mechanism');
-  for (const name of ['bin', 'dist', 'lib', 'models', 'schemas', 'skills', 'scripts', 'package.json'])
+  for (const name of ['bin', 'dist', 'lib', 'schemas', 'skills', 'scripts', 'package.json'])
     cpSync(path.join(packageRoot, name), path.join(target, name), { recursive: true });
   const helpers = path.join(packageRoot, 'test');
   cpSync(helpers, path.join(target, 'test'), {

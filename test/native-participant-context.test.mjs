@@ -1,4 +1,5 @@
 import './home.mjs';
+import './routing-fixture.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -718,6 +719,7 @@ test('worker repository refusal takes precedence over a changed context without 
     task.id,
     participantRecord('worker:fixed', {
       harness: 'claude',
+      model: claudeDriver.options.defaultModel,
       repo: 'demo',
       repoAbs: repo,
       worktree: originalWorktree,

@@ -115,8 +115,7 @@ import { pipelineOf } from '../dist/pipeline.js';
 import { driverByHarness, driverOf, driverReservesLaunchId, REGISTRY, roleHarnessRefusal } from './drivers.js';
 // The routing gate is one function for both lifts: `review.js` calls the same one,
 // so the decision a reviewer is lifted on is made the way a worker's is.
-import { routeLift, routingLine, sayDecision } from './models.js';
-import { loadCatalog } from './model-routing/catalog.js';
+import { boundSelection, assertOptions, routeLift, routingLine, sayDecision } from './models.js';
 import { launchProvenance, provenanceLine } from './provenance.js';
 import { ensureWarden, handOverContactPoints } from './warden.js';
 import { clearThroughputSidecar, tokenLogHistoryOf } from './model-routing/telemetry.js';
@@ -164,7 +163,6 @@ import type {
   SessionSnapshot,
 } from '../dist/index.js';
 import type { LibDriver, LibLaunchPlan, LibToolBin } from './driver-runtime.js';
-import type { CatalogTuple } from './model-routing/catalog.js';
 import type { ParticipantTools } from './prompts/roles.js';
 
 type Selection = ReturnType<typeof prepareNativeContext>;
@@ -201,7 +199,8 @@ export interface SpawnOptions extends NonNullable<Parameters<typeof prepareNativ
   model?: string;
   effort?: string;
   permissionMode?: string;
-  strategy?: string;
+  prefer?: string;
+  complexity?: string;
   allowPayg?: boolean;
   refresh?: boolean;
   dryRun?: boolean;
@@ -1296,6 +1295,7 @@ export async function planTeamlead(
   rootOrHost: unknown,
   opts: SpawnOptions,
 ): Promise<TeamleadPlan | LaunchPreparationRequired> {
+  assertOptions(opts);
   const host = hostOf(rootOrHost);
   return previewLaunch(host, () => planTeamleadImpl(host, { ...opts, dryRun: true, refresh: false }));
 }
@@ -1329,43 +1329,17 @@ async function planTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promi
     role: 'teamlead',
     catalogRole: 'teamlead',
   });
-  const teamleadHarnesses = resolvedLaunch.eligible;
+
   if (opts.harness != null)
     validateLaunchHarness(resolvedLaunch, opts.harness, { role: 'teamlead', catalogRole: 'teamlead' });
-  let modelHarness = null;
-  let modelMatches: CatalogTuple[] = [];
-  if (opts.model) {
-    const tuples = loadCatalog({ host }).tuples ?? [];
-    modelMatches = tuples.filter((tuple) => tuple.model === opts.model);
-    const eligibleMatches = modelMatches.filter((tuple) => teamleadHarnesses.includes(tuple.harness));
-    if (modelMatches.length && !eligibleMatches.length) {
-      const harnesses = [...new Set(modelMatches.map((tuple) => tuple.harness))];
-      const customRefusal =
-        harnesses.length === 1 && Object.hasOwn(REGISTRY.drivers, harnesses[0])
-          ? driverByHarness(harnesses[0]).roleRefusal?.('teamlead')
-          : null;
-      const reason =
-        customRefusal ?? `teamlead lift is supported only on ${teamleadHarnesses.map(harnessName).join(' and ')}`;
-      throw new GateError(`--model ${opts.model} resolves only to ${harnesses.map(harnessName).join(', ')}. ${reason}`);
-    }
-    if (opts.harness && modelMatches.length && !modelMatches.some((tuple) => tuple.harness === opts.harness)) {
-      throw new GateError(`--model ${opts.model} has no tuple on --harness ${opts.harness}`);
-    }
-    const matchedHarnesses = [...new Set(eligibleMatches.map((tuple) => tuple.harness))];
-    if (matchedHarnesses.length === 1) modelHarness = matchedHarnesses[0]!;
-    if (matchedHarnesses.length > 1) resolvedLaunch.eligible = matchedHarnesses;
-  }
   const pendingRebind = existsSync(teamleadRebindFile(home, rootTask, address));
   const former = participantOf(rootMeta, address) as SpawnParticipant | null;
   const priorDriver = former ? driverOf(former) : null;
-  const requestedHarness = opts.harness ?? modelHarness ?? priorDriver?.id ?? null;
+  const requestedHarness = opts.harness ?? priorDriver?.id ?? null;
   if (priorDriver && requestedHarness !== priorDriver.id) {
     throw new GateError(
       `${address} was lifted by harness ${priorDriver.id}; a relift cannot change its harness to ${requestedHarness}`,
     );
-  }
-  if (priorDriver && modelMatches.length && !modelMatches.some((tuple) => tuple.harness === priorDriver.id)) {
-    throw new GateError(`--model ${opts.model} has no tuple on ${address}'s harness ${priorDriver.id}`);
   }
   const childTask = former?.metadata?.childTask ?? newTaskIdentity(slug).id;
   if (former && !former.metadata?.childTask) {
@@ -1384,6 +1358,8 @@ async function planTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promi
       `${address} and child task ${childTask} are bound to different sessions without a pending rebind; repair their journals before relifting`,
     );
   }
+  if (former && opts.model && former.metadata.model && opts.model !== former.metadata.model)
+    throw new GateError('A teamlead relift cannot change its model');
   const formerState = former ? participantSession(former, opts.sessions, opts.dryRun) : null;
   if (former && !pendingRebind && formerState === 'alive') {
     throw new GateError(
@@ -1402,32 +1378,26 @@ async function planTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promi
   if (!former && !requestedHarness && !resolvedLaunch.eligible.length) {
     await chooseLaunchHarness(resolvedLaunch, { role: 'teamlead' });
   }
-  let unratedPicked: string | null = null;
   const routingHost = strictRoutingHost(host, resolvedLaunch.eligible);
-  routed = former
-    ? null
-    : await routeLift(routingHost, {
-        role: WORKER,
-        strategy: opts.strategy,
-        harness: requestedHarness,
-        model: opts.model,
-        effort: opts.effort,
-        allowPayg: opts.allowPayg,
-        refresh: opts.refresh,
-        dryRun: opts.dryRun,
-        taskMeta: childMeta ?? rootMeta,
-        address,
-        adapterFor: opts.adapterFor,
-        chooseHarness: opts.chooseHarness,
-        onUnratedHarness: (picked) => {
-          unratedPicked = picked;
-        },
-      });
+  routed = await routeLift(routingHost, {
+    role: 'teamlead',
+    prefer: opts.prefer,
+    complexity: opts.complexity,
+    harness: requestedHarness,
+    ...boundSelection(former, opts),
+    allowPayg: opts.allowPayg,
+    refresh: opts.refresh,
+    dryRun: opts.dryRun,
+    taskMeta: rootMeta,
+    address,
+    adapterFor: opts.adapterFor,
+    chooseHarness: opts.chooseHarness,
+  });
   const chosenHarness = priorDriver
     ? priorDriver.id
     : await chooseLaunchHarness(resolvedLaunch, {
         role: 'teamlead',
-        explicitHarness: unratedPicked ?? requestedHarness,
+        explicitHarness: requestedHarness,
         routedHarness: routed?.harness ?? null,
         chooseHarness: opts.chooseHarness,
         dryRun: opts.dryRun,
@@ -1458,8 +1428,9 @@ async function planTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promi
     participant: former,
   });
   assertNativeContextDriver(selectedContext, driver);
-  const model = opts.model ?? former?.metadata?.model ?? routed?.model ?? driver.options.defaultModel;
-  const effort = resolveEffort(opts.effort ?? former?.metadata?.effort ?? routed?.effort, driver);
+  if (!routed) throw new GateError('Model selection is missing');
+  const model = routed.model;
+  const effort = resolveEffort(routed.effort ?? undefined, driver);
   const extraTeamleadModes = driver.options.teamleadPermissionModes ?? [];
   const permissionMode =
     opts.permissionMode && extraTeamleadModes.includes(opts.permissionMode)
@@ -1569,7 +1540,7 @@ async function planTeamleadImpl(host: PromptobusHost, opts: SpawnOptions): Promi
     prompt,
     routing: routed?.metadata ?? null,
     decision: routed?.decision ?? null,
-    routingSkipped: former && opts.strategy ? `${address}: --strategy is ignored on a relift` : null,
+    routingSkipped: former && opts.prefer ? `${address}: --prefer is ignored on a relift` : null,
     briefStem: `brief-teamlead-${slug}`,
     taskId: childTask,
     strictLaunch,
@@ -1637,6 +1608,7 @@ export async function planSpawn(
   rootOrHost: unknown,
   opts: SpawnOptions,
 ): Promise<SpawnPlan | LaunchPreparationRequired> {
+  assertOptions(opts);
   const host = hostOf(rootOrHost);
   return previewLaunch(host, () => planSpawnImpl(host, { ...opts, dryRun: true, refresh: false }));
 }
@@ -1799,6 +1771,8 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
           ` If you need a restart — close the session first: ${restart}.`,
       );
     }
+    if (!opts.dryRun && strictSessionState === 'unknown' && !opts.replaceContext)
+      throw new GateError(address + ' session liveness is unknown. Confirm Stop before restarting this worker.');
     if (opts.replaceContext && strictSessionState !== 'dead') {
       throw new GateError(
         `${address} in task ${taskId}: --replace-context requires a confirmed dead session (current state: ${strictSessionState}); stop the session first`,
@@ -1813,11 +1787,11 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
     if (!resolvedLaunch.eligible.length) {
       await chooseLaunchHarness(resolvedLaunch, { role: ownerName });
     }
-    let unratedPicked: string | null = null;
     const routingHost = strictRoutingHost(host, resolvedLaunch.eligible);
     routed = await routeLift(routingHost, {
       role: ownerName,
-      strategy: opts.strategy,
+      prefer: opts.prefer,
+      complexity: opts.complexity,
       harness: opts.harness,
       model: opts.model,
       effort: opts.effort,
@@ -1828,13 +1802,10 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
       address,
       adapterFor: opts.adapterFor,
       chooseHarness: opts.chooseHarness,
-      onUnratedHarness: (picked) => {
-        unratedPicked = picked;
-      },
     });
     const chosenHarness = await chooseLaunchHarness(resolvedLaunch, {
       role: ownerName,
-      explicitHarness: unratedPicked ?? opts.harness,
+      explicitHarness: opts.harness,
       routedHarness: routed?.harness ?? null,
       chooseHarness: opts.chooseHarness,
       dryRun: opts.dryRun,
@@ -1856,6 +1827,21 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
       participant: participant ? address : undefined,
     });
   }
+  if (participant) {
+    routed = await routeLift(strictRoutingHost(host, resolvedLaunch.eligible), {
+      role: ownerName,
+      harness: driver.id,
+      ...boundSelection(participant, opts),
+      allowPayg: opts.allowPayg,
+      refresh: opts.refresh,
+      dryRun: opts.dryRun,
+      taskMeta,
+      address,
+      adapterFor: opts.adapterFor,
+      prefer: opts.prefer,
+      complexity: opts.complexity,
+    });
+  }
   selectedContext = prepareNativeContext(host, {
     root: repoAbs,
     role: ownerName,
@@ -1874,11 +1860,7 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
     ],
   });
   const routingSkipped =
-    participant && opts.strategy
-      ? `${address} in task ${taskId} is already in the journal, lifted by harness ${participant.harness}: ` +
-        '--strategy routes a lift, and a repeat spawn restarts a participant whose harness and worktree ' +
-        'are already fixed. The flag is ignored here — for a routed lift take another name: --worker <name>.'
-      : null;
+    participant && opts.prefer ? 'Selection already bound, --prefer applies only to new assignments' : null;
   // The work-slice title comes from the NEW brief, including for an existing address:
   // a repeat spawn writes the participant record whole again, and the old title in it
   // would outlive the new assignment — the session would be named after foreign work.
@@ -1965,15 +1947,9 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
   // unpushed commits. Preference order comes from `defaultRefs` — the same ladder
   // cleanup compares against.
   const base = defaultRefs(repoAbs, host.defaultBranch(repoAbs))[0] ?? 'HEAD';
-  // Model without a flag is the driver's default: the model name belongs to the harness
-  // entirely, and Claude Code `opus` is rejected by a second binary as any unknown id.
-  // A routed lift takes both from the tuple the resolver picked — which is the tuple an
-  // explicit `--model` or `--effort` already constrained, so nothing here replaces a
-  // named value. The routed effort still goes through the same gate as a typed one: the
-  // catalog is data, and a level no driver knows must refuse here rather than reach the
-  // binary as an unknown flag.
-  const model = routed?.model ?? opts.model ?? driver.options.defaultModel;
-  const effort = resolveEffort(routed ? (routed.effort ?? undefined) : opts.effort, driver);
+  if (!routed) throw new GateError('Worker model selection is missing');
+  const model = routed.model;
+  const effort = resolveEffort(routed.effort ?? undefined, driver);
   const permissionMode = resolvePermissionMode(opts.permissionMode, driver);
   // Owned participant hooks carry identity and call the current runtime from any cwd.
   const settingsPath = participantSettingsPath(home, taskId, address);
@@ -2591,6 +2567,7 @@ export async function spawnTeamlead(
   rootOrHost: unknown,
   opts: SpawnOptions,
 ): Promise<TeamleadPlan | LaunchPreparationRequired> {
+  assertOptions(opts);
   const host = hostOf(rootOrHost);
   if (!opts.dryRun) return spawnTeamleadImpl(host, opts);
   return previewLaunch(host, () => spawnTeamleadImpl(host, opts), true);
@@ -2920,6 +2897,7 @@ export async function spawn(
   rootOrHost: unknown,
   opts: SpawnOptions,
 ): Promise<SpawnPlan | TeamleadPlan | LaunchPreparationRequired> {
+  assertOptions(opts);
   const host = hostOf(rootOrHost);
   if (!opts.dryRun) return spawnImpl(host, opts);
   return previewLaunch(host, () => spawnImpl(host, opts), true);
@@ -2931,7 +2909,7 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
   if (!opts.dryRun) openLaunchStore(host, plan);
   // Before the `--dry-run` branch: an ignored --task-title is reported on a dry run too.
   if (plan.titleKept) warn(plan.titleKept);
-  // Same rule for an ignored --strategy, and for the decision itself: a routed lift
+  // Same rule for an ignored --prefer, and for the decision itself: a routed lift
   // says which tuple it is about to take before it takes it.
   if (plan.routingSkipped) warn(plan.routingSkipped);
   if (plan.routing) info(routingLine(plan.routing));

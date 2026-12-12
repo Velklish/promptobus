@@ -110,7 +110,7 @@ function assertPublicSdkImports(packageRoot) {
   const scan = experimental_scanPublicSdkOnly(packageRoot, { allow: [/^promptobus(?:\/|$)/, /^semver$/] });
   const dynamicFixtures = [
     ['test/activation.test.mjs', 'pathToFileURL(serverFile).href'],
-    ['test/runtime-package.test.mjs', 'pathToFileURL(artifact).href'],
+    ['test/relocated-host.mjs', 'pathToFileURL(artifact).href'],
     ['test/release-package.test.mjs', 'outfile'],
     ['test/activation.test.mjs', "pathToFileURL(path.join(root, 'dist/host.js')).href + `?activation=${generation}`"],
     ['test/evidence-prepare.test.mjs', 'pathToFileURL(process.env.PB_BASE_REVIEW_EVIDENCE)'],
@@ -133,6 +133,7 @@ function assertPublicSdkImports(packageRoot) {
     [
       "pathToFileURL(path.join(root, 'dist/host-index.js')).href",
       "pathToFileURL(path.join(root, 'lib/bb-host.js')).href",
+      "pathToFileURL(path.join(root, 'lib/integration.js')).href",
     ].includes(row.specifier);
   assert.deepEqual(
     scan.violations.filter(
@@ -174,7 +175,7 @@ test('public SDK scan admits the exact legacy test import and refuses its copy i
   });
 });
 
-test('public SDK scan admits only the two verified packaged core entries in their loader', (t) => {
+test('public SDK scan admits only the three verified packaged core entries in their loader', (t) => {
   const directory = mkdtempSync(path.join(os.tmpdir(), 'pb-bb-core-imports-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   writeFileSync(path.join(directory, 'package.json'), '{"name":"core-import-fixture"}');
@@ -182,6 +183,12 @@ test('public SDK scan admits only the two verified packaged core entries in thei
   const admitted = "import(pathToFileURL(path.join(root, 'dist/host-index.js')).href);";
   writeFileSync(loader, admitted);
   assertPublicSdkImports(directory);
+  writeFileSync(loader, "import(pathToFileURL(path.join(root, 'lib/integration.js')).href);");
+  assertPublicSdkImports(directory);
+  for (const file of ['lib/private.js', '../lib/integration.js']) {
+    writeFileSync(loader, `import(pathToFileURL(path.join(root, '${file}')).href);`);
+    assert.throws(() => assertPublicSdkImports(directory), { code: 'ERR_ASSERTION' });
+  }
   writeFileSync(loader, "import(pathToFileURL(path.join(root, 'private.js')).href);");
   assert.throws(() => assertPublicSdkImports(directory), { code: 'ERR_ASSERTION' });
   writeFileSync(loader, admitted);

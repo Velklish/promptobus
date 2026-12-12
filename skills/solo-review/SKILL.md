@@ -10,7 +10,7 @@ description: Isolated review of your own diff. A read-only Promptobus reviewer s
 The reviewer is a separate background session. Your context does not flow into it. Orchestration is not required. One command is enough.
 
 ```bash
-promptobus review <path-to-clone-or-worktree> --title "<whose work, what changed>" --strategy quality
+promptobus review <path-to-clone-or-worktree> --title "<whose work, what changed>" --prefer reliability
 ```
 
 For a Codex-only workspace, add `--harness codex` to that command. Without a routing decision or an explicit choice, a new launch requires exactly one eligible harness. Keep a model or effort explicitly named by the person as a constraint.
@@ -25,23 +25,13 @@ The diff file the reviewer gets is a snapshot taken at the call: you keep commit
 
 An explicit `--base <sha|ref>` takes precedence. The main clone defaults to its default branch. In a worker worktree, review normally computes the merge base with the local default branch. It uses the recorded `baseSha` if that point is still in HEAD history and the worker branch has already merged, the default branch has rewound, or the merge base is unavailable. Read the printed `diff base:` line for the selected revision and its source.
 
-`--dry-run` prints the plan. `--harness` selects the runtime (must be in `promptobus.json` `tools`). `--model` and `--effort` are harness-specific. `--strategy` picks the model for you; see [Reviewer strategy](#reviewer-strategy).
+`--dry-run` prints the plan. `--harness` selects the runtime (must be in `promptobus.json` `tools`). `--model` and `--effort` are harness-specific. See [Reviewer selection](#reviewer-selection).
 
 Codex planning, including `--dry-run`, refuses an existing registry `sessions` directory with unsafe ownership, permissions or a symbolic link, and names the path. If a directory you own has mode `0755`, change that directory to `0700` before retrying. Planning does not change existing permissions or records; an earlier unresolved native launch still requires its own Stop proof.
 
-## Reviewer strategy
+## Reviewer selection
 
-This skill recommends `--strategy quality`. Pass it unless the user named something else: a reviewer that misses a defect is paid for by the next round, and reading a diff is cheap next to writing it.
-
-**Diversity.** A reviewer whose harness or model differs from the worker's scores higher — the resolver gives it a bonus, because a second reading with the same blind spot is not a review. Prefer a different harness when the workspace declares more than one and the user allowed it. Stay on the worker's harness only when the user pinned it, or when nothing else is available.
-
-`promptobus models --strategy quality --role reviewer` prints what that would pick before you start the reviewer. `--strategy` is one of `quality`, `balanced`, `speed`, `economy`, `balance`; without it the command takes the recorded default if there is one, and otherwise routes nothing and takes the defaults. `--harness`, `--model` and `--effort` stay constraints — a value the user named is never replaced by a strategy.
-
-**The reviewer follows the same recorded default as a worker.** If the person has agreed a switch — `promptobus models strategy --set <name>`, which the orchestrator proposes when `models` prints a `near-limit` line and never runs on its own — a `review` with no `--strategy` routes with it. Pass `--strategy quality` when the reviewer's own bar matters more than the account balance; that is the flag winning over the default, which is the rule everywhere.
-
-Nothing pins the reviewer to one harness. Under `balance` it is routed by the pace of the accounts like a worker, with the reviewer quality floor of 9 on the ten-point scale above it and the diversity bonus on top — a reviewer on a different harness or model from the worker's scores higher, because a second reading with the same blind spot is not a review.
-
-The rubric that turns a task into one strategy is in [orchestrate](../orchestrate/SKILL.md) § Model routing.
+This skill recommends `--prefer reliability`. Inspect the eligible inventory with `promptobus models --role reviewer`. Preserve named choices and billing restrictions. A submitted review leaves reviewer quality unknown until the review itself receives a confirmed assessment.
 
 ## Collect the report
 
@@ -60,7 +50,7 @@ Stop the reviewer, then close the task. For a Codex reviewer the order is requir
 - Stop the reviewer session with `promptobus stop <address> --task <id>`. A Codex reviewer needs this command, because it records the Stop proof; on other harnesses the driver route that `promptobus status` prints also works.
 - Close the task: `promptobus done --task <id>`. The review command prints this line.
 
-The close automatically refreshes the availability of the window-bearing harnesses represented by the reviewer's telemetry records, using the existing 15 s preflight budget. A refusal or timeout leaves the end reading absent, prints `telemetry: <harness> window <id> not re-read (<reason>) — end reading absent` for a missing window (or the harness-level form when the whole harness is unavailable), and does not block the close; `promptobus models calibrate` counts that run under "without windows" rather than as spend evidence.
+The close automatically refreshes the availability of the window-bearing harnesses represented by the reviewer's telemetry records, using the existing 15 s preflight budget. A refusal or timeout leaves the end reading absent, prints `telemetry: <harness> window <id> not re-read (<reason>) — end reading absent` for a missing window (or the harness-level form when the whole harness is unavailable), and does not block the close.
 
 Commands using `resolveTaskId` try an explicit `--task` or `PROMPTOBUS_TASK`, then the session binding, then the sole active task. A single leftover active task can therefore be selected without a flag; with several active tasks and no binding, the command asks for `--task`. `review <path>` has separate directory pickup as described above. Close the review task to keep a later unbound command from selecting it by accident.
 

@@ -99,7 +99,7 @@ export interface RoutingDiagnosis {
   errors: RoutingFinding[];
   warnings: RoutingFinding[];
   cache: { file: string; present: boolean; takenAt: string | null };
-  strategy: { strategy: string; source: string | null } | null;
+  mode: 'auto';
   harnesses: RoutingHarness[];
   nearLimit: string[];
   skipped: 'layer-errors' | 'no-declared-harness' | null;
@@ -189,16 +189,16 @@ export function routingDiagnosis(host: PromptobusHost, options?: { now?: number 
 export async function routingDiagnosis(host: PromptobusHost, { now = Date.now() } = {}): Promise<RuntimeDiagnosis> {
   const { validate } = await import('./model-routing/validate.js');
   const { cacheFileOf, readSnapshot } = await import('./model-routing/cache.js');
-  const { DEFAULT_STRATEGY, effectiveStrategy, routingContext } = await import('./models.js');
+  const { routingContext } = await import('./models.js');
 
-  const verdict = validate({ host, now });
+  const verdict = validate({ host });
   const file = cacheFileOf(host);
   const report: RuntimeDiagnosis = {
     layers: verdict.layers,
     errors: verdict.errors,
     warnings: verdict.warnings ?? [],
     cache: { file, present: existsSync(file), takenAt: readSnapshot(host)?.takenAt ?? null },
-    strategy: null,
+    mode: 'auto',
     harnesses: [],
     nearLimit: [],
     skipped: null,
@@ -208,9 +208,7 @@ export async function routingDiagnosis(host: PromptobusHost, { now = Date.now() 
   if (!host.declaredTools().length) report.skipped = 'no-declared-harness';
 
   try {
-    report.strategy = effectiveStrategy(host, { now }) ?? { strategy: DEFAULT_STRATEGY, source: null };
     const ctx = await routingContext(host, {
-      strategy: report.strategy.strategy,
       refresh: false,
       dryRun: true,
       now,
@@ -233,3 +231,5 @@ export async function routingDiagnosis(host: PromptobusHost, { now = Date.now() 
   }
   return report;
 }
+
+export { recordReviewedWork, type ReviewedWork } from './model-routing/history.js';

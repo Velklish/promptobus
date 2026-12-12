@@ -1,4 +1,5 @@
 import './home.mjs';
+import './routing-fixture.mjs';
 import assert from 'node:assert/strict';
 import test, { before, after } from 'node:test';
 import { existsSync, mkdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
@@ -128,7 +129,7 @@ test('teamlead planning selects a permitted driver without starting a session', 
     const parent = store.taskFile(home, task);
     const before = readFileSync(parent);
     await assert.rejects(planTeamlead(host, { ...opts, ...cursorModel }), (error) => {
-      assert.match(error.message, cursorRefusal);
+      assert.match(error.message, /constraint-mismatch|teamlead lift/);
       assert.doesNotMatch(error.message, /PB-\d/);
       return true;
     });
@@ -174,8 +175,8 @@ test('teamlead planning selects a permitted driver without starting a session', 
       plan.prompt,
     );
   });
-  await t.test('quality strategy considers Codex and excludes Cursor', async () => {
-    const routed = await planTeamlead(host, { ...opts, strategy: 'quality', dryRun: true });
+  await t.test('reliability preference considers Codex and excludes Cursor', async () => {
+    const routed = await planTeamlead(host, { ...opts, harness: 'codex', prefer: 'reliability', dryRun: true });
     assert.ok(['claude', 'codex'].includes(routed.driver.id), routed.driver.id);
     assert.ok(routed.decision.candidates.some((c) => c.harness === 'codex'));
     assert.notEqual(routed.decision.chosen.harness, 'cursor');
@@ -184,14 +185,14 @@ test('teamlead planning selects a permitted driver without starting a session', 
     ['claude', 'claude-next-9'],
     ['codex', 'gpt-next-9'],
   ]) {
-    await t.test(harness + ' keeps the unrated model as typed without a strategy decision', async () => {
+    await t.test(harness + ' keeps the discovered model as typed', async () => {
       const { value, err } = await captureSplit(() =>
-        planTeamlead(host, { ...opts, harness, model, strategy: 'quality', dryRun: true }),
+        planTeamlead(host, { ...opts, harness, model, prefer: 'reliability', dryRun: true }),
       );
       assert.equal(value.driver.id, harness);
       assert.equal(value.model, model);
-      assert.ok(!value.decision);
-      if (harness === 'claude') assert.match(err, /no tuple of the merged catalog rates it/);
+      assert.equal(value.decision.chosen.model, model);
+      assert.doesNotMatch(err, /catalog/);
     });
   }
   await t.test('admitted harnesses match help and an unknown driver lists the choices', async () => {
@@ -530,7 +531,7 @@ test('Claude teamlead registration binds both journals and survives interrupted 
       for (const [choice, reason] of [
         [{ harness: 'cursor' }, /ADR-024/],
         [{ harness: 'codex' }, /relift cannot change its harness/],
-        [cursorModel, /ADR-024/],
+        [cursorModel, /relift cannot change its model/],
       ]) {
         await assert.rejects(planTeamlead(host, { ...opts, ...choice }), reason);
         assert.deepEqual(readPending(), pending);

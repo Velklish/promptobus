@@ -19,6 +19,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { proveStandIsolation, STUB_BIN } from '../scripts/live-entry.mjs';
+import { standRouting } from './live-routing.mjs';
 import { makeSandbox, stubCommand } from './sandbox.mjs';
 import * as cursorStub from './harness-cursor.mjs';
 import * as codexStub from './harness-codex.mjs';
@@ -66,7 +67,7 @@ function proveLayout() {
 }
 
 function start(args = [], env = {}) {
-  const child = spawn(process.execPath, [SCRIPT, ...args], {
+  const child = spawn(process.execPath, [...standRouting, SCRIPT, ...args], {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...layout, ...env },
   });
@@ -99,7 +100,7 @@ function listing(dir) {
 
 const externalMechanism = path.join(SB, 'mechanism');
 mkdirSync(externalMechanism);
-for (const name of ['bin', 'dist', 'lib', 'models', 'schemas', 'skills', 'package.json']) {
+for (const name of ['bin', 'dist', 'lib', 'schemas', 'skills', 'package.json']) {
   cpSync(path.join(here, '..', name), path.join(externalMechanism, name), { recursive: true });
 }
 appendFileSync(

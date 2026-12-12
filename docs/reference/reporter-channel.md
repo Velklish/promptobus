@@ -37,9 +37,9 @@ user's mailbox intact.
 
 Use `promptobus report --task <root> --harness opencode --model <provider>/<model>`.
 The verified client is 2.3.2. The holder must offer and confirm the selected
-model and variant. An explicit model outside a strategy needs no reviewer
-rating. Strategies use reviewer ratings. The shipped worker-only OpenCode
-tuple cannot win that selection. An unrated explicit override carries no score.
+model and variant. The reporter uses reviewer policy and its own step history.
+Explicit assignments and relaunches require available inventory, a free seat
+and confirmed billing permission.
 
 The reporter uses private configuration with project configuration disabled.
 Its deny-by-default permissions allow local reads, search, task information,

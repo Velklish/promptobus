@@ -24,12 +24,9 @@ import {
 } from '../lib/model-routing/adapter-cursor.js';
 import { CURSOR, CURSOR_TOOL, cursorDriver } from '../lib/driver-cursor.js';
 import { adapterOf } from '../lib/drivers.js';
-import { mergeRouting } from '../lib/model-routing/catalog.js';
 import { readSnapshot } from '../lib/model-routing/cache.js';
 import { preflight } from '../lib/model-routing/preflight.js';
-import { render } from '../lib/model-routing/render.js';
-import { applicableWindows, poolOf, resolve } from '../lib/model-routing/resolver.js';
-import { availabilityOf } from '../lib/models.js';
+import { applicableWindows, poolOf } from '../lib/model-routing/resolver.js';
 import { makeSandbox, stubCommand } from './sandbox.mjs';
 import { assertTimeoutPipeCleanup } from './model-routing-pipe-fixture.mjs';
 
@@ -39,12 +36,6 @@ const SNAPSHOT_SCHEMA = path.join(ROOT, 'schemas', 'model-routing', 'snapshot.sc
 
 const ajv = new Ajv2020({ strict: false, allErrors: true });
 const validSnapshot = ajv.compile(JSON.parse(readFileSync(SNAPSHOT_SCHEMA, 'utf8')));
-ajv.addSchema(JSON.parse(readFileSync(path.join(ROOT, 'schemas', 'model-routing', 'catalog.schema.json'), 'utf8')));
-ajv.addSchema(JSON.parse(readFileSync(path.join(ROOT, 'schemas', 'model-routing', 'overlay.schema.json'), 'utf8')));
-const validDecision = ajv.compile(
-  JSON.parse(readFileSync(path.join(ROOT, 'schemas', 'model-routing', 'decision.schema.json'), 'utf8')),
-);
-
 /** The account line the real `status` prints. Handed to the stub, expected nowhere else. */
 const STUB_ACCOUNT = 'probe-account@example.invalid';
 
@@ -201,7 +192,6 @@ test('unreadable quota keeps full model ids and marks only the NO ZDR row', asyn
   assert.equal(verdict.resetAt, null);
   assert.equal(verdict.version, STUB_VERSION);
   assert.equal(verdict.windows, undefined);
-  // `rated` belongs to the catalog, and an adapter does not know the catalog.
   for (const m of verdict.models) assert.equal('rated' in m, false, m.model);
   assert.deepEqual(
     verdict.models.map((m) => m.model),
@@ -417,11 +407,10 @@ test('the verdict survives the preflight contract gate and reaches the snapshot 
   assert.equal(entry.reason, 'quota_unknown');
   assert.equal(entry.version, STUB_VERSION);
   assert.equal(entry.models.length, 5);
-  // `rated` is the preflight's to fill, and its default with no catalog in hand
   // is `false`; the flag beside it is the adapter's and travelled untouched.
   assert.deepEqual(
     entry.models.find((m) => m.model === 'claude-fable-5-thinking-high'),
-    { model: 'claude-fable-5-thinking-high', rated: false, flags: ['no-zdr'] },
+    { model: 'claude-fable-5-thinking-high', flags: ['no-zdr'] },
   );
   assert.equal(validSnapshot(snapshot) ? true : ajv.errorsText(validSnapshot.errors), true);
 });
@@ -697,7 +686,6 @@ test('partial Cursor usage keeps pool membership through the adapter, cache and 
     host,
     harnesses: [CURSOR],
     adapterFor: () => stubAdapter(wired.deps),
-    rated: () => true,
   });
   const entry = snapshot.harnesses[CURSOR];
   assert.deepEqual(
@@ -708,47 +696,8 @@ test('partial Cursor usage keeps pool membership through the adapter, cache and 
   assert.deepEqual(readSnapshot(host).harnesses[CURSOR].autoPoolModels, entry.autoPoolModels);
   assert.equal(validSnapshot(snapshot) ? true : ajv.errorsText(validSnapshot.errors), true);
 
-  const catalog = fixture('balance-catalog.json');
-  catalog.tuples = catalog.tuples.filter((tuple) => tuple.harness === CURSOR);
-  catalog.tuples[0].model = 'cursor-grok-4.6-xhigh-fast';
-  catalog.tuples[1].model = 'claude-opus-5-thinking-max';
-  catalog.tuples[1].ratings.quotaCost = 1;
-  const policy = mergeRouting({
-    canonical: catalog,
-    overlays: [
-      {
-        id: 'workspace',
-        path: '/workspace/model-routing.json',
-        present: true,
-        data: { schemaVersion: 2, deny: { pools: ['cursor:api'] } },
-      },
-    ],
-    now: Date.parse('2026-09-05T09:00:12.000Z'),
-  });
-  const choose = (constraints = {}) =>
-    resolve({
-      role: 'worker',
-      strategy: 'balanced',
-      policy,
-      snapshot,
-      constraints,
-      strategyCommands: {
-        economy: 'promptobus models strategy --set economy',
-        balance: 'promptobus models strategy --set balance',
-      },
-      now: Date.parse('2026-09-05T09:00:12.000Z'),
-    });
-  const automatic = choose();
-  assert.equal(automatic.chosen.model, 'cursor-grok-4.6-xhigh-fast');
-  assert.equal(automatic.candidates.find((c) => c.model === 'cursor-grok-4.6-xhigh-fast').excluded, null);
-  assert.match(
-    automatic.candidates.find((c) => c.model === 'claude-opus-5-thinking-max').excluded.detail,
-    /deny\.pools/,
-  );
-  const named = choose({ model: 'claude-opus-5-thinking-max' });
-  assert.equal(named.chosen.model, 'claude-opus-5-thinking-max');
-  assert.equal(named.candidates.find((c) => c.model === 'claude-opus-5-thinking-max').score.components.quotaCost, 0);
-  assert.ok(named.warnings.some((w) => w.code === 'pool-denied-named'));
+  assert.equal(poolOf(entry, 'cursor-grok-4.6-xhigh-fast', CURSOR), 'auto');
+  assert.equal(poolOf(entry, 'claude-opus-5-thinking-max', CURSOR), 'api');
 });
 
 test('a changed Cursor auto list retains old windows without binding their old percentages', async () => {
@@ -758,7 +707,6 @@ test('a changed Cursor auto list retains old windows without binding their old p
     host,
     harnesses: [CURSOR],
     adapterFor: () => stubAdapter(first.deps),
-    rated: () => true,
   });
   const oldEntry = old.harnesses[CURSOR];
   assert.deepEqual(
@@ -772,7 +720,6 @@ test('a changed Cursor auto list retains old windows without binding their old p
     host,
     harnesses: [CURSOR],
     adapterFor: () => stubAdapter(second.deps),
-    rated: () => true,
     refresh: true,
   });
   const entry = refreshed.harnesses[CURSOR];
@@ -797,41 +744,12 @@ test('a changed Cursor auto list retains old windows without binding their old p
   assert.equal(poolOf(entry, 'claude-opus-5-thinking-max', CURSOR), 'auto');
   assert.equal(validSnapshot(refreshed) ? true : ajv.errorsText(validSnapshot.errors), true);
 
-  const catalog = fixture('balance-catalog.json');
-  catalog.tuples = catalog.tuples.filter((tuple) => tuple.harness === CURSOR);
-  catalog.tuples[0].model = 'cursor-grok-4.6-xhigh-fast';
-  catalog.tuples[1].model = 'claude-opus-5-thinking-max';
-  const now = Date.now();
-  const policy = mergeRouting({ canonical: catalog, overlays: [], now });
-  const decision = resolve({
-    role: 'worker',
-    strategy: 'balanced',
-    policy,
-    snapshot: refreshed,
-    now,
-    strategyCommands: {
-      economy: 'promptobus models strategy --set economy',
-      balance: 'promptobus models strategy --set balance',
-    },
-  });
-  const document = { ...decision, harnesses: availabilityOf(refreshed) };
-  assert.equal(validDecision(document) ? true : ajv.errorsText(validDecision.errors), true);
-  assert.equal(document.harnesses[0].poolWindowsUnbound, true);
-  assert.match(
-    document.warnings.find((w) => w.code === 'unknown-remaining').message,
-    /retained pool windows.*prior model membership/,
-  );
-  const output = render(document);
-  assert.match(output, /monthly-auto[^\n]*pool auto[^\n]*unbound: membership changed/);
-  assert.match(output, /monthly-api[^\n]*pool api[^\n]*unbound: membership changed/);
-
   const recoveredUsage = { ...PERIOD_USAGE, autoBucketModels: ['claude-opus-5-thinking-max'] };
   const third = account({ replies: { [USAGE_CALL]: ok(recoveredUsage) } });
   const recovered = await preflight({
     host,
     harnesses: [CURSOR],
     adapterFor: () => stubAdapter(third.deps),
-    rated: () => true,
     refresh: true,
   });
   const current = recovered.harnesses[CURSOR];
@@ -1173,4 +1091,13 @@ test("runOut's stdout guard now lives in the shared spawnAndCapture, once, ahead
   );
   const cursorSource = readFileSync(sourceFile(path.join(ROOT, 'lib', 'model-routing', 'adapter-cursor.js')), 'utf8');
   assert.match(cursorSource, /await spawnAndCapture\(cmd, args, timeoutMs\)/);
+});
+
+test('published Cursor inventory retains the default and embedded effort IDs', () => {
+  const rows = parseModels(readFileSync(path.join(ROOT, 'test/fixtures/model-catalog/cursor-models.txt'), 'utf8'));
+  assert.deepEqual(
+    rows.filter((m) => m.isDefault).map((m) => m.model),
+    ['auto'],
+  );
+  assert.ok(rows.some((m) => m.model === 'gpt-5.3-codex-low'));
 });

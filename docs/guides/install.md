@@ -55,9 +55,7 @@ promptobus review ./my-repo --title "Review the rename" --harness claude --dry-r
 ```
 
 Check the proposed role, model, permissions and working directory before removing
-`--dry-run`. To let routing choose, inspect `promptobus models strategy` and use
-`--strategy balanced` in place of the harness flag. With both flags the harness
-constrains routing. A refusal does not authorize trying another driver.
+`--dry-run`. Set [account coverage](model-routing.md#the-overlay-to-copy), refresh with `promptobus models` and inspect the decision. A refusal does not authorize trying another driver.
 Preserve existing participant records. A relaunch checks admission again, and
 `lead --resume` needs the [original native history](../reference/03-cli.md#lead).
 
@@ -94,7 +92,7 @@ Gate instructions may use symlinks, including linked directories, when the final
 }
 ```
 
-`owner` is the one step that edits its worktree. `gates` run in the order listed, and each is `reads-diff` (reads the diff, writes nothing) or `writes-main-tree` (accepts the piece in its own worktree, then fast-forwards the clone's default branch). `qualityFloor` (1–10) is checked and used by routing when explicitly declared.
+`owner` is the one step that edits its worktree. `gates` run in the order listed, and each is `reads-diff` (reads the diff, writes nothing) or `writes-main-tree` (accepts the piece in its own worktree, then fast-forwards the clone's default branch).
 
 A new reviewer or approver session reads the `instructions` file for its assignment. On a repeat lift, a live reviewer receives a re-review assignment with the saved text if the path still matches. For a live approver, the lift can use the saved text at that path for planning, but sends no new assignment. A missing or unreadable file refuses a new session lift before routing preflight or participant start, names the path, and leaves the availability cache and task files unchanged.
 

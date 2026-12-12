@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:promptobus:v1:pipeline",
   "title": "Pipeline declaration",
-  "description": "The `pipeline` key of an installation's `promptobus.json`: the one owner step of kind `edits-tree`, then the gate steps in order. Absent, the pipeline is `worker`, then `reviewer` and `approver`. This schema refuses the shape: an unknown field, a step name outside the grammar or equal to a governance role, a kind outside the three, an owner of another kind, a gate of kind `edits-tree` (a second editor) and a floor outside 1–10. It cannot refuse what JSON Schema does not express, and the loader and `models validate` refuse it instead: one name declared twice, an `instructions` path outside the install root or not a file there, a name the role registry already holds as another kind, and a name that overlaps a step name in the `<name>-` shape.",
+  "description": "The `pipeline` key of an installation's `promptobus.json`: the one owner step of kind `edits-tree`, then the gate steps in order. Absent, the pipeline is `worker`, then `reviewer` and `approver`. This schema refuses the shape: an unknown field, a step name outside the grammar or equal to a governance role, a kind outside the three, an owner of another kind or a gate of kind `edits-tree` (a second editor). It cannot refuse what JSON Schema does not express, and the loader and `models validate` refuse it instead: one name declared twice, an `instructions` path outside the install root or not a file there, a name the role registry already holds as another kind, and a name that overlaps a step name in the `<name>-` shape.",
   "type": "object",
   "additionalProperties": false,
   "required": ["owner", "gates"],
@@ -44,12 +44,6 @@
           "description": "A file inside the install root, named relative to it, whose text joins the step's lift prompt. Both the path and its final target after resolving symlinks must be inside the root.",
           "type": "string",
           "minLength": 1
-        },
-        "qualityFloor": {
-          "description": "The step's quality floor on the ten-point scale. Absent, the floor of its kind: 9 for `reads-diff`, 7 for `writes-main-tree`.",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 10
         }
       }
     }
@@ -59,7 +53,7 @@
       "owner": { "name": "worker", "kind": "edits-tree" },
       "gates": [
         { "name": "reviewer", "kind": "reads-diff" },
-        { "name": "security", "kind": "reads-diff", "instructions": "docs/security-review.md", "qualityFloor": 9 },
+        { "name": "security", "kind": "reads-diff", "instructions": "docs/security-review.md" },
         { "name": "approver", "kind": "writes-main-tree" }
       ]
     }

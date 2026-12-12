@@ -367,7 +367,7 @@ const soloReview = read('skills/solo-review/SKILL.md');
 test('the orchestration skill names the harnesses a teamlead lifts on', () => {
   assertContains(
     orchestrate,
-    `promptobus spawn --teamlead --brief <file> --task <root> [--slug <s>] [--strategy <s>] [--model <m>] [--effort <e>] [--harness ${launchHarnesses('teamlead').join('|')}] [--permission-mode <p>] [--allow-payg] [--refresh] [--dry-run]`,
+    `promptobus spawn --teamlead --brief <file> --task <root> [--slug <s>] [--prefer <preference>] [--complexity <level>] [--model <m>] [--effort <e>] [--harness ${launchHarnesses('teamlead').join('|')}] [--permission-mode <p>] [--allow-payg] [--refresh] [--dry-run]`,
     'The teamlead runs at the install root on Claude Code, Codex or opencode.',
     '`--permission-mode full-access`',
   );
@@ -395,13 +395,12 @@ test('PB-293.1 CLI recipes state routed and task-selection conditions', () => {
   );
   assertContains(
     englishWorkspace,
-    'An explicit or recorded strategy can select an eligible harness for a new `spawn` or `review`. Without a routing decision or an explicit choice, a new launch requires exactly one eligible harness.',
+    'The CLI honours explicit harness, model and effort constraints.',
     "A repeat `spawn` reuses its participant's recorded harness. A repeat `review` reuses the reviewer's recorded harness unless an allowed explicit harness rebind takes effect.",
   );
   assertContains(
     orchestrateHarness,
-    'For a new ordinary `spawn` or `review` without the flag, an explicit or recorded strategy can select a harness from that list.',
-    'Without a routing decision or an explicit choice, a new launch requires exactly one eligible harness.',
+    'native selection uses the eligible inventory. Resolve ambiguous starts with `models initial`.',
     "A repeat `spawn` uses its participant's recorded harness; a repeat `review` uses the reviewer's recorded harness unless an allowed explicit harness rebind takes effect.",
   );
   assertContains(
@@ -421,7 +420,7 @@ test('PB-293.1 CLI recipes state routed and task-selection conditions', () => {
 test('PB-300 host routing paths and writable behavior agree', () => {
   const host = read('docs/reference/02-host.md');
   const hostWritable = section(host, '## The writable layer', '## Harness state homes');
-  const hostWriterContract = section(host, '### The layer the tool writes', '### `harnessStateHome`');
+  const hostWriterContract = section(host, '### Local model evidence', '### `harnessStateHome`');
   const hostPaths = section(
     host,
     '### `HostRoutingPaths` — where model routing keeps its files',
@@ -434,19 +433,8 @@ test('PB-300 host routing paths and writable behavior agree', () => {
     'They do not derive from\n`promptobusHome()`, the task store of one workspace.',
     'the `workspace` overlay is per-workspace and lives at\n`<promptobusHome>/model-routing.json`; it is the writable layer, independent\nof the account paths',
   );
-  assertContains(
-    hostWriterContract,
-    'The writable flag names the layer that `models strategy --set` and `--clear` write.',
-    '`--set` records `defaults.strategy`; `--clear` removes just that key and does\nnot create a file when there is nothing to clear.',
-    'Both preserve other keys in\nthe writable document. A changed file is written atomically with mode `0600`.',
-    'Exactly one layer carries it whenever any layer is declared; `readLayers`\nrefuses zero and refuses two',
-    'If a layer above the writable\none already names `defaults.strategy`, a successful `--set` prints\n`what was just written is shadowed`',
-  );
-  assertContains(
-    hostWritable,
-    'The standalone `workspace` layer lives at `<promptobusHome>/model-routing.json`: `models strategy --set` writes its default there and `--clear` removes that key',
-    'The cache and the `user` overlay are untouched by this and stay account-scoped',
-  );
+  assertContains(hostWriterContract, 'resets evidence without rewriting overlays');
+  assertContains(hostWritable, 'Selection reads overlays without changing them.');
   assert.ok(
     ![hostPaths, hostWriterContract, hostWritable].some((doc) =>
       /PB-32 adds|the writer PB-32 adds|Both are ACCOUNT-scoped/.test(doc),

@@ -1,4 +1,5 @@
 import './home.mjs';
+import './routing-fixture.mjs';
 import test, { describe, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -58,8 +59,8 @@ test('report requires an active root and a compatible declared driver', async ()
   for (const [opts, reason] of [
     [{ harness: 'cursor' }, /ADR-024.*project layer|project layer.*ADR-024/],
     [{ harness: 'opencode' }, /not declared/],
-    [{ model: 'opencode-go/minimax-m3' }, /not rated for any eligible reporter harness/],
-    [{ harness: 'claude', model: 'opencode-go/minimax-m3' }, /not rated/],
+    [{ model: 'opencode-go/minimax-m3' }, /constraint-mismatch/],
+    [{ harness: 'claude', model: 'opencode-go/minimax-m3' }, /constraint-mismatch/],
   ])
     await assert.rejects(planReport(host, { task: TASK, ...opts }), reason, JSON.stringify(opts));
 });
@@ -104,20 +105,20 @@ test('Claude reporter hooks call the installed bus and its permissions deny ever
     assert.ok(prompt.includes(phrase), phrase);
 });
 
-test('a routed reporter keeps an unrated explicit model without a routing decision', async () => {
+test('a routed reporter keeps an explicit model in the routing decision', async () => {
   let unratedReport = null;
   const unratedReportSaid = await capture(async () => {
     unratedReport = await planReport(host, {
       task: TASK,
       harness: 'claude',
       dryRun: true,
-      strategy: 'balanced',
+      prefer: 'speed',
       model: 'claude-next-9',
     });
   });
   assert.equal(unratedReport.model, 'claude-next-9');
-  assert.ok(!unratedReport.decision);
-  assert.match(unratedReportSaid, /no tuple of the merged catalog rates it/);
+  assert.equal(unratedReport.decision.chosen.model, unratedReport.model);
+  assert.doesNotMatch(unratedReportSaid, /catalog/);
 });
 
 test('report API and CLI dry runs print the plan without writing a record or launch files', async () => {
@@ -447,6 +448,7 @@ function pendingTask(name, launchPid) {
       harness: 'claude',
       mode: 'managed',
       name: sessionRef,
+      model: 'opus',
       sessionRef,
       pending: true,
       launchPid,

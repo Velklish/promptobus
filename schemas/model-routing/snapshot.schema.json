@@ -14,6 +14,12 @@
       "type": "string",
       "pattern": "^[0-9a-f]{16,64}$"
     },
+    "otherAccounts": {
+      "description": "Unexpired entries for other subscription labels, including uncleared exhaustion.",
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z][a-z0-9-]{0,31}$" },
+      "additionalProperties": { "type": "array", "items": { "$ref": "#/$defs/harness" } }
+    },
     "harnesses": {
       "description": "One entry per harness probed. A harness the workspace does not declare is absent, not 'unavailable'.",
       "type": "object",
@@ -62,6 +68,8 @@
           "type": "string"
         },
         "checkedAt": { "$ref": "urn:promptobus:model-routing:snapshot#/$defs/timestamp" },
+        "subscription": { "type": "string", "pattern": "^[a-f0-9]{64}$", "description": "Opaque key for the harness and its declared subscription label." },
+        "accountScope": { "type": "string", "pattern": "^[a-f0-9]{64}$", "description": "Opaque scope of workspace-specific OpenCode allowance readings." },
         "inventoryCheckedAt": { "$ref": "urn:promptobus:model-routing:snapshot#/$defs/timestamp" },
         "inventorySource": { "enum": ["probe", "cache", "manual"] },
         "source": {
@@ -99,7 +107,7 @@
           "$ref": "urn:promptobus:model-routing:snapshot#/$defs/resetCredits"
         },
         "models": {
-          "description": "Model inventory this account exposes. A model the catalog does not rate is carried with rated:false and is shown but never chosen automatically.",
+          "description": "Model inventory this account exposes.",
           "type": "array",
           "items": { "$ref": "urn:promptobus:model-routing:snapshot#/$defs/model" }
         },
@@ -158,13 +166,12 @@
     "model": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["model", "rated"],
+      "required": ["model"],
       "properties": {
         "model": { "type": "string", "minLength": 1 },
-        "rated": {
-          "description": "Whether the merged catalog carries a tuple for this model.",
-          "type": "boolean"
-        },
+        "isDefault": {"type":"boolean"},
+        "efforts": {"type":"array","items":{"type":"string"}},
+        "defaultEffort": {"type":"string"},
         "hidden": {
           "description": "The harness lists this row and declines to offer it (ADR-005). Carried so a person sees the whole inventory; the resolver's inventory is the rows without it, so a tuple naming one is excluded as model-not-in-inventory.",
           "type": "boolean"
@@ -276,9 +283,9 @@
           "version": "0.0.0",
           "tier": { "name": "example-plan", "source": "credentials" },
           "models": [
-            { "model": "example-deep", "rated": true },
-            { "model": "example-runtime-only", "rated": false, "flags": ["no-zdr"] },
-            { "model": "example-withheld", "rated": false, "hidden": true }
+            { "model": "example-deep" },
+            { "model": "example-runtime-only", "flags": ["no-zdr"] },
+            { "model": "example-withheld", "hidden": true }
           ],
           "windows": [
             {

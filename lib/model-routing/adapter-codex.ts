@@ -266,10 +266,11 @@ export async function probeCodex(
     // Inventory retains the model/list protocol's string model-id assumption, without validation.
     const models = listed.error
       ? null
-      : listedModels(listed.result).map((m) =>
-          m.hidden ? { model: m.model as string, hidden: true as const } : { model: m.model as string },
-        );
-
+      : listedModels(listed.result).map(({ model, hidden, ...rest }) => ({
+          model: model as string,
+          ...rest,
+          ...(hidden ? { hidden: true as const } : {}),
+        }));
     return limitVerdict({
       snap,
       payload,

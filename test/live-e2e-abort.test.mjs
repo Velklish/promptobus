@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from '
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { proveStandIsolation, STUB_BIN } from '../scripts/live-entry.mjs';
+import { standRouting } from './live-routing.mjs';
 import { makeSandbox, makeSockPath } from './sandbox.mjs';
 import { claudeConfigDir, harnessSessions, installHarness, planParticipant, stopAll, waitFor } from './harness.mjs';
 import { LIVE_RECORD, processTable } from '../scripts/live-run.mjs';
@@ -64,7 +65,9 @@ await test('live-e2e stand proves stub claude and isolated homes before launch',
 const env = proved.ok ? { ...process.env, TMPDIR: runs, TMP: runs, TEMP: runs, [STUB_BIN]: binDir } : null;
 if (env) for (const key of Object.keys(env)) if (key.startsWith('GIT_')) delete env[key];
 const script = fileURLToPath(new URL('../scripts/live-e2e.mjs', import.meta.url));
-const child = env ? spawn(process.execPath, [script], { env, stdio: ['ignore', 'pipe', 'pipe'] }) : null;
+const child = env
+  ? spawn(process.execPath, [...standRouting, script], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+  : null;
 let output = '';
 if (child) {
   child.stdout.on('data', (chunk) => {

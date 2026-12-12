@@ -1,3 +1,4 @@
+import './routing-fixture.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { hostOf } from '../lib/host.js';

@@ -19,7 +19,7 @@ for (const [file, clauses] of Object.entries({
     'invalid result or `false` retains the record and seat',
   ],
   'README.md': ['including teamleads before child linking'],
-  'docs/guides/model-routing.md': ['reserves a seat under the task lock for every strategy'],
+  'docs/guides/model-routing.md': ['reserves a seat under the task lock for every new assignment'],
 })) {
   const source = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
   for (const clause of clauses) test(`${file} documents ${clause}`, () => assert.ok(source.includes(clause)));

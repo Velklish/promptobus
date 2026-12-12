@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { proveStandIsolation, STUB_BIN } from '../scripts/live-entry.mjs';
+import { standRouting } from './live-routing.mjs';
 import { makeSandbox } from './sandbox.mjs';
 import {
   HANG_AFTER_START_VAR,
@@ -50,7 +51,7 @@ function start(args = [], env = {}) {
     env: process.env,
   });
   if (!proved.ok) throw new Error(`stub isolation refused: ${proved.reason}`);
-  const child = spawn(process.execPath, [SCRIPT, ...args], {
+  const child = spawn(process.execPath, [...standRouting, SCRIPT, ...args], {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, ...env, [STUB_BIN]: binDir },
   });

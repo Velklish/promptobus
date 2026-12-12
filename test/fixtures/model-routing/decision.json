@@ -1,285 +1,130 @@
 {
-  "schemaVersion": 2,
-  "strategy": "balanced",
   "role": "worker",
   "step": "worker",
-  "qualityFloor": 5,
-  "weights": {
-    "quality": 40,
-    "speed": 25,
-    "quotaCost": 20,
-    "remaining": 15
-  },
+  "prefer": "auto",
+  "complexity": null,
+  "reason": "explicit selection",
   "chosen": {
-    "tupleId": "example-quick",
+    "tupleId": "[\"example\",\"example-deep\",null]",
     "harness": "example",
-    "model": "example-quick",
-    "effort": null
+    "model": "example-deep",
+    "effort": null,
+    "excluded": null,
+    "stats": {
+      "confirmed": 0,
+      "scope": "user",
+      "first": 0,
+      "corrected": 0,
+      "changes": 0,
+      "rejected": 0,
+      "seconds": null,
+      "tokens": null
+    },
+    "subscription": null,
+    "used": 40
   },
+  "offer": null,
   "candidates": [
     {
-      "tupleId": "example-quick",
+      "tupleId": "[\"example\",\"example-deep\",null]",
+      "harness": "example",
+      "model": "example-deep",
+      "effort": null,
+      "excluded": null,
+      "stats": {
+        "confirmed": 0,
+        "scope": "user",
+        "first": 0,
+        "corrected": 0,
+        "changes": 0,
+        "rejected": 0,
+        "seconds": null,
+        "tokens": null
+      },
+      "subscription": null,
+      "used": 40
+    },
+    {
+      "tupleId": "[\"example\",\"example-quick\",null]",
       "harness": "example",
       "model": "example-quick",
       "effort": null,
-      "availability": {
-        "state": "available",
-        "reason": null,
-        "checkedAt": "2026-09-05T09:00:00.000Z",
-        "source": "cache"
+      "excluded": "constraint-mismatch",
+      "stats": {
+        "confirmed": 0,
+        "scope": "user",
+        "first": 0,
+        "corrected": 0,
+        "changes": 0,
+        "rejected": 0,
+        "seconds": null,
+        "tokens": null
       },
-      "score": {
-        "total": 71.78,
-        "base": 71.78,
-        "components": {
-          "quality": 22.22,
-          "speed": 25,
-          "quotaCost": 15.56,
-          "remaining": 9
-        },
-        "adjustments": []
-      },
-      "excluded": null,
-      "chosen": true
+      "subscription": null,
+      "used": 40
     },
     {
-      "tupleId": "other-steady",
+      "tupleId": "[\"example\",\"example-runtime-only\",null]",
+      "harness": "example",
+      "model": "example-runtime-only",
+      "effort": null,
+      "excluded": "constraint-mismatch",
+      "stats": {
+        "confirmed": 0,
+        "scope": "user",
+        "first": 0,
+        "corrected": 0,
+        "changes": 0,
+        "rejected": 0,
+        "seconds": null,
+        "tokens": null
+      },
+      "subscription": null,
+      "used": 40
+    },
+    {
+      "tupleId": "[\"other\",\"other-steady\",null]",
       "harness": "other",
       "model": "other-steady",
-      "effort": "medium",
-      "availability": {
-        "state": "unknown",
-        "reason": "quota_unknown",
-        "checkedAt": "2026-09-05T09:00:00.000Z",
-        "source": "cache"
+      "effort": null,
+      "excluded": "constraint-mismatch",
+      "stats": {
+        "confirmed": 0,
+        "scope": "user",
+        "first": 0,
+        "corrected": 0,
+        "changes": 0,
+        "rejected": 0,
+        "seconds": null,
+        "tokens": null
       },
-      "score": {
-        "total": 56.94,
-        "base": 66.94,
-        "components": {
-          "quality": 31.11,
-          "speed": 19.44,
-          "quotaCost": 8.89,
-          "remaining": 7.5
-        },
-        "adjustments": [
-          {
-            "code": "unknown-availability",
-            "points": -10
-          }
-        ]
-      },
-      "excluded": null,
-      "chosen": false
+      "subscription": null,
+      "used": null
     },
     {
-      "tupleId": "example-deep-high",
-      "harness": "example",
-      "model": "example-deep",
-      "effort": "high",
-      "availability": {
-        "state": "available",
-        "reason": null,
-        "checkedAt": "2026-09-05T09:00:00.000Z",
-        "source": "cache"
-      },
-      "score": {
-        "total": 54.56,
-        "base": 54.56,
-        "components": {
-          "quality": 40,
-          "speed": 5.56,
-          "quotaCost": 0,
-          "remaining": 9
-        },
-        "adjustments": []
-      },
-      "excluded": null,
-      "chosen": false
-    },
-    {
-      "tupleId": "other-metered",
+      "tupleId": "[\"other\",\"other-metered\",null]",
       "harness": "other",
       "model": "other-metered",
       "effort": null,
-      "availability": {
-        "state": "unknown",
-        "reason": "quota_unknown",
-        "checkedAt": "2026-09-05T09:00:00.000Z",
-        "source": "cache"
+      "excluded": "constraint-mismatch",
+      "stats": {
+        "confirmed": 0,
+        "scope": "user",
+        "first": 0,
+        "corrected": 0,
+        "changes": 0,
+        "rejected": 0,
+        "seconds": null,
+        "tokens": null
       },
-      "score": null,
-      "excluded": {
-        "code": "payg-not-allowed",
-        "detail": "pay-as-you-go; pass --allow-payg to consider it"
-      },
-      "chosen": false
-    },
-    {
-      "tupleId": "example-deep-max",
-      "harness": "example",
-      "model": "example-deep",
-      "effort": "max",
-      "availability": {
-        "state": "available",
-        "reason": null,
-        "checkedAt": "2026-09-05T09:00:00.000Z",
-        "source": "cache"
-      },
-      "score": null,
-      "excluded": {
-        "code": "role-not-allowed",
-        "detail": "rated for reviewer only"
-      },
-      "chosen": false
-    }
-  ],
-  "runtime": [
-    {
-      "harness": "example",
-      "model": "example-runtime-only",
-      "flags": [
-        "no-zdr"
-      ]
+      "subscription": null,
+      "used": null
     }
   ],
   "warnings": [
     {
-      "code": "unknown-remaining",
-      "message": "other exposes no limit source — remaining counted as 50 % and the candidate penalised 10 points"
-    },
-    {
-      "code": "near-limit",
-      "message": "example is running short — its session window \"5h\" (20.1 % elapsed, resets at 2026-09-05T13:00:00.000Z): it is 19.93 points ahead of its own pace, past the -15 the threshold allows. Propose --strategy economy to the person and run `promptobus models strategy --set economy` once they agree — nothing switches on its own",
-      "harness": "example",
-      "usedPercent": 40
-    }
-  ],
-  "constraints": {
-    "harness": null,
-    "model": null,
-    "effort": null,
-    "allowPayg": false,
-    "applied": false
-  },
-  "overlays": [
-    {
-      "id": "user",
-      "path": "~/.promptobus/model-routing.json",
-      "applied": false
-    },
-    {
-      "id": "workspace",
-      "path": "<workspaceRoot>/.promptobus/model-routing.json",
-      "applied": false
-    }
-  ],
-  "snapshot": {
-    "takenAt": "2026-09-05T09:00:12.000Z",
-    "ageSec": 0,
-    "source": "cache",
-    "harnesses": [
-      {
-        "harness": "example",
-        "availability": {
-          "checkedAt": "2026-09-05T09:00:00.000Z",
-          "ageSec": 12,
-          "source": "cache"
-        },
-        "inventory": {
-          "checkedAt": "2026-09-05T09:00:00.000Z",
-          "ageSec": 12,
-          "source": "cache"
-        },
-        "windows": [
-          {
-            "id": "5h",
-            "checkedAt": "2026-09-05T09:00:00.000Z",
-            "ageSec": 12,
-            "source": "cache"
-          },
-          {
-            "id": "7d-deep",
-            "checkedAt": "2026-09-05T09:00:00.000Z",
-            "ageSec": 12,
-            "source": "cache"
-          }
-        ]
-      },
-      {
-        "harness": "other",
-        "availability": {
-          "checkedAt": "2026-09-05T09:00:00.000Z",
-          "ageSec": 12,
-          "source": "cache"
-        },
-        "inventory": {
-          "checkedAt": "2026-09-05T09:00:00.000Z",
-          "ageSec": 12,
-          "source": "cache"
-        },
-        "windows": []
-      }
-    ]
-  },
-  "harnesses": [
-    {
-      "harness": "example",
-      "state": "available",
-      "reason": null,
-      "checkedAt": "2026-09-05T09:00:00.000Z",
-      "source": "cache",
-      "tier": {
-        "name": "example-plan",
-        "source": "credentials"
-      },
-      "plan": { "name": "example-plan", "source": "credentials" },
-      "capacity": {
-        "session": { "value": 1, "source": "default" },
-        "weekly": { "value": 1, "source": "default" },
-        "monthly": { "value": 1, "source": "default" }
-      },
-      "windows": [
-        {
-          "id": "5h",
-          "kind": "session",
-          "lengthSec": 18000,
-          "usedPercent": 40,
-          "scope": null,
-          "resetAt": "2026-09-05T13:00:00.000Z",
-          "checkedAt": "2026-09-05T09:00:00.000Z",
-          "source": "cache"
-        },
-        {
-          "id": "7d-deep",
-          "kind": "weekly",
-          "lengthSec": 604800,
-          "usedPercent": 12,
-          "scope": {
-            "model": "Example Deep",
-            "models": [
-              "example-deep"
-            ]
-          },
-          "resetAt": "2026-09-08T13:00:00.000Z",
-          "checkedAt": "2026-09-05T09:00:00.000Z",
-          "source": "cache"
-        }
-      ]
-    },
-    {
-      "harness": "other",
-      "state": "unknown",
-      "reason": "quota_unknown",
-      "checkedAt": "2026-09-05T09:00:00.000Z",
-      "source": "cache",
-      "tier": null,
-      "plan": null,
-      "capacity": {
-        "session": { "value": 1, "source": "default" },
-        "weekly": { "value": 1, "source": "default" },
-        "monthly": { "value": 1, "source": "default" }
-      }
+      "code": "unknown-quality",
+      "message": "No confirmed quality for this choice"
     }
   ]
 }

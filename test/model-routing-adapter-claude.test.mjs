@@ -127,6 +127,53 @@ function loggedIn(version) {
 
 const probe = (host, timeoutMs = 15_000, deps = {}) => ask(adapter(deps), host, timeoutMs);
 
+test('Claude explicit driver effort reaches launch argv only for a listed and permitted model', async () => {
+  const { createStandaloneHost } = await import('../dist/host-index.js');
+  const { routeLift, models } = await import('../lib/models.js');
+  const box = loggedIn();
+  const host = createStandaloneHost({
+    cwd: box.dir,
+    config: { tools: ['claude'] },
+    routingStateDir: path.join(box.dir, 'state'),
+  });
+  host.resolveToolBin = box.host.resolveToolBin;
+  const layer = path.join(box.dir, 'policy.json');
+  const { cacheFile } = host.routingPaths();
+  host.routingPaths = () => ({ cacheFile, overlays: [{ id: 'workspace', path: layer }] });
+  const model = 'claude-opus-5-5';
+  const policy = { schemaVersion: 2, account: { claude: { covered: [model] } } };
+  writeFileSync(layer, JSON.stringify(policy));
+  const opts = { adapterFor: () => adapter(), harness: 'claude', model };
+  const plain = await routeLift(host, { ...opts, refresh: true });
+  assert.equal(plain.effort, null);
+  const selected = await routeLift(host, { ...opts, effort: 'high' });
+  await models(host, { ...opts, effort: 'high', subcommand: 'initial', noProbe: true, output: { write: () => {} } });
+  const saved = await routeLift(host, { adapterFor: opts.adapterFor });
+  assert.deepEqual([saved.model, saved.effort], [model, 'high']);
+  const { argv } = claudeDriver.prepare({
+    ref: 'test',
+    mcp: { servers: {} },
+    prompt: 'work',
+    model: selected.model,
+    effort: selected.effort,
+    mcpConfigPath: path.join(box.dir, 'mcp.json'),
+    settingsPath: path.join(box.dir, 'settings.json'),
+    guardCommand: 'promptobus guard',
+  });
+  for (const [flag, value] of [
+    ['--model', model],
+    ['--effort', 'high'],
+  ]) {
+    assert.ok(argv.includes(flag));
+    assert.equal(argv[argv.indexOf(flag) + 1], value);
+  }
+  await assert.rejects(routeLift(host, { ...opts, effort: 'invalid' }), /unknown value/);
+  await assert.rejects(routeLift(host, { ...opts, model: 'other', effort: 'high' }), /constraint-mismatch/);
+  writeFileSync(layer, JSON.stringify({ ...policy, deny: { efforts: ['high'] } }));
+  await assert.rejects(routeLift(host, { ...opts, effort: 'high' }), /policy/);
+  assert.equal((await routeLift(host, opts)).effort, null);
+});
+
 // --- the states --------------------------------------------------------------
 
 test('no binary is unavailable / binary_missing, and nothing is claimed about the account', async () => {
@@ -174,14 +221,14 @@ test('logged in is unknown / quota_unknown: auth confirmed, the remaining limit 
   assert.equal(verdict.windows, undefined);
 });
 
-test('an answer this adapter cannot read is quota_unknown, never a guessed logout', async () => {
+test('an answer this adapter cannot read is probe_failed, never a guessed logout', async () => {
   // The shape of an older build: no `auth` subcommand at all. A refusal to parse
   // must not become `not_authenticated` — that would take every tuple of the
   // harness out of routing on the strength of a guess.
   const box = sandbox('process.stderr.write("error: unknown command \'auth\'");\nprocess.exit(1);');
   const verdict = await probe(box.host);
   assert.equal(verdict.state, 'unknown');
-  assert.equal(verdict.reason, 'quota_unknown');
+  assert.equal(verdict.reason, 'probe_failed');
   assert.match(verdict.message, /auth could not be verified/);
   assert.match(verdict.message, /exit 1/);
 });

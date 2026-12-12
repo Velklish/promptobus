@@ -1,4 +1,5 @@
 import './home.mjs';
+await import('./routing-fixture.mjs');
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 // Abort cleanup and argv of the live scripts, on neutral fixtures: no harness binary is started.

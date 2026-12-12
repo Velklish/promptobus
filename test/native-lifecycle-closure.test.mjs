@@ -1,4 +1,5 @@
 import './home.mjs';
+import './routing-fixture.mjs';
 import { writeStopReceipt } from './codex-stop-receipt.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -44,6 +45,7 @@ const seat = (address, harness = 'codex') =>
   store.participantRecord(address, {
     harness,
     mode: 'managed',
+    model: REGISTRY.drivers[harness].options.defaultModel,
     sessionRef: 'ref-' + address.replace(':', '-'),
     sessionId: 'actual-thread',
   });

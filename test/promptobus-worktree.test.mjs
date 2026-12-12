@@ -1,4 +1,5 @@
 import './home.mjs';
+import './routing-fixture.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import './install-git-env.mjs';
@@ -1447,6 +1448,7 @@ test.describe('managed worktrees', () => {
       task,
       store.participantRecord(address, {
         harness: 'claude',
+        model: 'opus',
         mode: 'managed',
         sessionRef,
         repo,
@@ -1563,6 +1565,7 @@ test.describe('managed worktrees', () => {
       task,
       store.participantRecord('worker:same', {
         sessionRef: 'dead-same',
+        model: 'opus',
         harness: 'claude',
         repo: svc,
         repoAbs: CLONE_GEN,

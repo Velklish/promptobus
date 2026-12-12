@@ -1,4 +1,5 @@
 import './home.mjs';
+await import('./routing-fixture.mjs');
 import test from 'node:test';
 import assert from 'node:assert/strict';
 // Relift stand: a Claude Code worker lifted again on its address hears the warden before its

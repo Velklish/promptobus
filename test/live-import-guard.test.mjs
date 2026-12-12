@@ -8,6 +8,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { proveStandIsolation, STUB_BIN } from '../scripts/live-entry.mjs';
+import { standRouting } from './live-routing.mjs';
 import { makeSandbox, stubCommand } from './sandbox.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -156,6 +157,37 @@ await test('isolation: a state home under the user harness directory refuses and
       readLog(homeLog) === '',
     `exit ${homeRun.status} · ${homeOut.slice(-600)} · log ${JSON.stringify(readLog(homeLog))}`,
   );
+});
+
+test('stand routing cannot be enabled by environment or without a successful stub guard', () => {
+  const home = path.join(SB, 'foreign-home');
+  mkdirSync(home);
+  const env = {
+    ...process.env,
+    HOME: home,
+    USERPROFILE: home,
+    TMPDIR: home,
+    PATH: emptyBin,
+    [STUB_BIN]: emptyBin,
+    PROMPTOBUS_CURSOR_INSTALL_DIRS: 'unsealed',
+  };
+  const create = `
+    import { mkdtempSync, readdirSync } from 'node:fs';
+    import { tmpdir } from 'node:os';
+    import path from 'node:path';
+    console.log(JSON.stringify(readdirSync(mkdtempSync(path.join(tmpdir(), 'promptobus-live-mixed-run-')))));
+  `;
+  const args = ['--input-type=module', '-e', create];
+  const inherited = spawnSync(process.execPath, args, {
+    env: { ...env, NODE_OPTIONS: '--import=' + standRouting[1] },
+    encoding: 'utf8',
+  });
+  assert.equal(inherited.status, 0, inherited.stderr);
+  assert.equal(inherited.stdout.trim(), '[]');
+  const bypass = spawnSync(process.execPath, [...standRouting, ...args], { env, encoding: 'utf8' });
+  assert.equal(bypass.status, 1, bypass.stderr);
+  assert.match(bypass.stderr, /requires the sealed stand path/);
+  assert.equal(existsSync(path.join(home, '.promptobus')), false);
 });
 
 const provedLog = path.join(SB, 'proved.log');

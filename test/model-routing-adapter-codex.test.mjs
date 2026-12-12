@@ -309,12 +309,21 @@ test('a model app-server hides is KEPT, with the mark on it', async () => {
   assert.deepEqual(names(verdict), ['gpt-5.6-sol', 'gpt-6-astra', 'gpt-5.4-mini', 'gpt-5.6-internal']);
   // The mark is written only where it is true: the absent case and the
   // explicit-false case are one fact, and one spelling of a fact is the rule.
-  assert.deepEqual(verdict.models, [
-    { model: 'gpt-5.6-sol' },
-    { model: 'gpt-6-astra' },
-    { model: 'gpt-5.4-mini' },
-    { model: 'gpt-5.6-internal', hidden: true },
-  ]);
+  assert.equal(verdict.models[0].isDefault, true);
+  assert.deepEqual(
+    verdict.models.map((m) => m.efforts.length),
+    [6, 6, 4, 5],
+  );
+  assert.ok(verdict.models.every((m) => m.defaultEffort === 'medium'));
+  assert.deepEqual(
+    verdict.models.map(({ model, hidden }) => ({ model, ...(hidden ? { hidden } : {}) })),
+    [
+      { model: 'gpt-5.6-sol' },
+      { model: 'gpt-6-astra' },
+      { model: 'gpt-5.4-mini' },
+      { model: 'gpt-5.6-internal', hidden: true },
+    ],
+  );
 });
 
 // --- what the account says about itself beside its windows -------------------
@@ -432,8 +441,7 @@ test('a model list that refuses costs the inventory and nothing else', async () 
 
 test('no limit source at all is unknown / quota_unknown, and the inventory still comes back', async () => {
   // "No notification" is not a refusal — that is the meaning the start path has
-  // always given it, and the preflight must not turn it into one. `unknown` is
-  // penalised by the resolver, never blocking.
+  // always given it when model/list succeeds.
   const verdict = await probe({ flags: 'unsupported,no-notify' });
   assert.equal(verdict.state, 'unknown');
   assert.equal(verdict.reason, 'quota_unknown');
@@ -557,4 +565,24 @@ test('a Codex window survives the cache projection — kind, length and scope ar
     ),
     [],
   );
+});
+
+test('failed model/list cannot renew an old inventory when the account RPC has no fallback', async () => {
+  const { createStandaloneHost } = await import('../dist/host-index.js');
+  const { routeLift } = await import('../lib/models.js');
+  const local = createStandaloneHost({
+    cwd: SB,
+    config: { tools: ['codex'] },
+    routingStateDir: path.join(SB, 'missing-inventory'),
+  });
+  local.resolveToolBin = host.resolveToolBin;
+  const options = { harness: 'codex', model: 'gpt-6-astra', allowPayg: true, refresh: true };
+  try {
+    process.env[PROBE_VAR] = 'unsupported,no-notify';
+    assert.equal((await routeLift(local, options)).model, options.model);
+    process.env[PROBE_VAR] = 'unsupported,no-notify,no-models';
+    await assert.rejects(routeLift(local, options), /harness-unknown/);
+  } finally {
+    delete process.env[PROBE_VAR];
+  }
 });

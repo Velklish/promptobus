@@ -3,6 +3,7 @@
 // what it applies; the sentinel in tmpdir-sweep.test.mjs keeps the order.
 import './home.mjs';
 import { recoveryCount } from './planning-recover-counter.mjs';
+await import('./routing-fixture.mjs');
 import assert from 'node:assert/strict';
 import {
   existsSync,
@@ -150,7 +151,7 @@ test('launch help follows each registered role and its operations', (t) => {
 test('CLI recognizes expected errors by class, not constructor name', async () => {
   const expectedErrors = [
     new ProtocolGateError('gate refusal'),
-    new PromptobusError('strategy-unknown', 'routing refusal'),
+    new PromptobusError('candidates-empty', 'routing refusal'),
     new HostResolveError('host resolution refusal'),
   ];
 
@@ -395,17 +396,21 @@ for (const command of ['spawn', 'review']) {
     const args =
       command === 'review'
         ? ['review', repo, '--task', planTask, '--base', 'HEAD', '--harness', 'claude']
-        : ['spawn', '--repo', 'repo', '--task', planTask, '--brief', brief, '--refresh', '--strategy', 'balanced'];
+        : ['spawn', '--repo', 'repo', '--task', planTask, '--brief', brief, '--refresh', '--prefer', 'speed'];
     const before = planningTreeHash(root);
     const cli = spawnSync(process.execPath, [path.join(here, '..', 'bin', 'promptobus.js'), ...args, '--dry-run'], {
       cwd: root,
-      env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH },
+      env: {
+        ...process.env,
+        PROMPTOBUS_ROUTING_STATE_DIR: path.join(root, 'empty-state'),
+        PATH: bin + path.delimiter + process.env.PATH,
+      },
       encoding: 'utf8',
     });
     const output = cli.stdout + cli.stderr;
     assert.equal(fs.existsSync(marker), false, 'preview started the Claude fixture');
-    assert.equal(cli.status, 0, output);
-    assert.match(output, command === 'review' ? /session liveness is not confirmed/ : /stale_cache|snapshot-stale/);
+    assert.equal(cli.status, command === 'review' ? 0 : 1, output);
+    assert.match(output, command === 'review' ? /session liveness is not confirmed/ : /inventory unavailable/);
     assert.equal(planningTreeHash(root), before);
   });
 }

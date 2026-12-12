@@ -7,6 +7,7 @@ import {
   LOCK_WAIT_MS,
   NEVER_CHECKED,
   SNAPSHOT_VERSION,
+  accountEntry,
   cacheFileOf,
   heldOf,
   isTimestamp,
@@ -43,8 +44,9 @@ interface PreflightRequest {
   refresh?: boolean;
   dryRun?: boolean;
   recheckTimedExhaustion?: boolean;
+  subscriptions?: Record<string, string>;
+  openCodeScope?: string;
   budgetMs?: number;
-  rated?: (harness: string, model: string) => unknown;
 }
 
 /** Total budget for the whole preflight, fixed at 15 s by ADR-005. The parameter exists so
@@ -269,18 +271,6 @@ async function runProbes({ host, harnesses, adapters, bins, refresh, budgetMs, d
   return answers;
 }
 
-/** Whether the catalog rates a model, applied to what an adapter reported. The default says
- * `false` for everything — the reading that cannot go wrong: unrated is never auto-chosen. */
-function withRated(harness: string, entry: AdapterVerdict, rated: NonNullable<PreflightRequest['rated']>) {
-  if (!Array.isArray(entry.models)) return entry;
-  return {
-    ...entry,
-    models: entry.models.map((m) => ({ ...m, rated: rated(harness, m.model) === true })),
-  };
-}
-
-/** The availability snapshot for these harnesses. `adapterFor` is passed in, not imported:
- * this module must not know which drivers exist ([lib/drivers.js](../drivers.js) is that door). */
 export async function preflight({
   host,
   harnesses,
@@ -288,8 +278,9 @@ export async function preflight({
   refresh: refreshRequested = false,
   dryRun = false,
   recheckTimedExhaustion = false,
+  subscriptions = {},
+  openCodeScope,
   budgetMs = PREFLIGHT_BUDGET_MS,
-  rated = () => false,
 }: PreflightRequest) {
   const refresh = refreshRequested && !dryRun;
   const names = [...new Set(harnesses)];
@@ -297,6 +288,22 @@ export async function preflight({
   // Asked only when the cache came back empty, so an ordinary run reads the file once. An
   // unreadable version is a discard, which a person meets instead of "no cache entry".
   const discardedVersion = stored ? null : staleVersionAt(host);
+  if (stored)
+    for (const h of names) {
+      const selected = accountEntry(stored, h, subscriptions[h]);
+      if (selected) stored.harnesses[h] = selected;
+      else delete stored.harnesses[h];
+    }
+  const previousOpenCode = stored?.harnesses.opencode;
+  if (
+    stored &&
+    openCodeScope &&
+    previousOpenCode &&
+    previousOpenCode.state !== 'exhausted' &&
+    (previousOpenCode.accountScope || previousOpenCode.windows?.length) &&
+    previousOpenCode.accountScope !== openCodeScope
+  )
+    delete stored.harnesses.opencode;
   const held = heldOf(stored, {
     refresh,
     recheckTimedExhaustion: recheckTimedExhaustion && !dryRun,
@@ -361,7 +368,16 @@ export async function preflight({
       raw = { ...previous, source: 'cache', ...retainedReadings(previous) };
     }
     if (answers[name]?.models) raw = { ...raw, inventoryCheckedAt: raw.checkedAt, inventorySource: 'probe' };
-    out[name] = snapshotEntry(withRated(name, raw, rated));
+    if (
+      name === 'codex' &&
+      answers[name]?.reason === 'quota_unknown' &&
+      !answers[name]?.models &&
+      raw.state === 'unknown'
+    )
+      raw = { ...raw, reason: 'probe_failed' };
+    out[name] = snapshotEntry(raw);
+    if (subscriptions[name]) out[name].subscription = subscriptions[name];
+    if (name === 'opencode' && answers[name] && openCodeScope) out[name].accountScope = openCodeScope;
   }
 
   const probed: Record<string, SnapshotEntry> = {};

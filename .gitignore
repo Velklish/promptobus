@@ -141,8 +141,10 @@ coverage/
 /lib/model-routing/telemetry.d.ts
 /lib/model-routing/adapter-codex.js
 /lib/model-routing/adapter-codex.d.ts
-/lib/model-routing/calibrate.js
-/lib/model-routing/calibrate.d.ts
+/lib/model-routing/history.js
+/lib/model-routing/history.d.ts
+/lib/model-routing/sources.js
+/lib/model-routing/sources.d.ts
 /lib/prompts/bb.js
 /lib/prompts/bb.d.ts
 /lib/driver-runtime.js

@@ -65,7 +65,6 @@ export {
   addressList,
   admitsAddress,
   APPROVER,
-  defaultFloor,
   EDITS_TREE,
   liftWords,
   packageDenyTools,

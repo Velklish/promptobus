@@ -10,11 +10,46 @@ import { readProjection, sessionFileName } from '../projection.js';
 import { fixture, treeDigest } from './fixture.js';
 
 test('the board follows the pipeline recorded by spawn and agrees with digest on the same store', async (t) => {
+  const f = fixture(t, 'legacy');
+  for (const key of ['HOME', 'USERPROFILE']) {
+    const previous = process.env[key];
+    process.env[key] = f.root;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  const home = f.selection.storeRoot,
+    routingStateDir = path.join(f.root, 'routing'),
+    model = 'claude-fixture',
+    checkedAt = new Date().toISOString();
+  mkdirSync(routingStateDir);
+  writeFileSync(
+    path.join(home, 'model-routing.json'),
+    JSON.stringify({ schemaVersion: 2, account: { claude: { covered: [model] } } }),
+  );
+  writeFileSync(
+    path.join(routingStateDir, 'cache.json'),
+    JSON.stringify({
+      schemaVersion: 2,
+      takenAt: checkedAt,
+      harnesses: {
+        claude: {
+          state: 'available',
+          checkedAt,
+          source: 'probe',
+          message: 'fixture',
+          reason: null,
+          resetAt: null,
+          models: [{ model, isDefault: true }],
+        },
+      },
+    }),
+  );
   const runtime = (file: string) => import(pathToFileURL(path.resolve(`../../lib/${file}.js`)).href);
   const [{ hostOf }, { planSpawn }, store, { buildDigest }, { requireStepResults }] = await Promise.all(
     ['host', 'spawn', 'store', 'digest', 'review'].map(runtime),
   );
-  const f = fixture(t, 'legacy');
   const repo = path.join(f.root, 'app'),
     brief = path.join(f.root, 'brief.md');
   mkdirSync(repo);
@@ -43,8 +78,7 @@ test('the board follows the pipeline recorded by spawn and agrees with digest on
       path.join(f.root, 'promptobus.json'),
       JSON.stringify({ commandName: 'promptobus', tools: ['claude'], pipeline }),
     );
-    const home = f.selection.storeRoot,
-      host = hostOf(f.root, { home });
+    const host = hostOf(f.root, { home, routingStateDir });
     store.bus(home, { cli: host.version });
     const plan = await planSpawn(host, {
       repo,
@@ -54,6 +88,7 @@ test('the board follows the pipeline recorded by spawn and agrees with digest on
       slug: `run-${gates.length}`,
       dryRun: true,
     });
+    assert.equal(plan.model, model);
     store.createTask(home, plan.createNew);
     const boundary = { assignmentAfterId: '20200101T000000000-0000-000000' };
     const worker = store.participantRecord('worker:parser', { ...boundary, worktree: repo });
@@ -86,7 +121,7 @@ test('the board follows the pipeline recorded by spawn and agrees with digest on
       path.join(f.root, 'promptobus.json'),
       JSON.stringify({ commandName: 'promptobus', tools: ['claude'], pipeline }),
     );
-    const changed = hostOf(f.root, { home });
+    const changed = hostOf(f.root, { home, routingStateDir });
     assert.deepEqual(buildDigest(changed, { task: plan.taskId }).tasks[0].pieces, [
       { slug: 'parser', step: 'reviewer' },
     ]);

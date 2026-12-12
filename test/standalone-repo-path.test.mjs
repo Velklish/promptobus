@@ -1,4 +1,5 @@
 import './home.mjs';
+import './routing-fixture.mjs';
 // Out-of-root and in-root repository paths on the standalone host.
 // An outside clone shares the in-root clone's basename, so a resolver that
 // keeps only that name would lift the inside repository.

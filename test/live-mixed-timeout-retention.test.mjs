@@ -10,6 +10,7 @@ import { observeStand, copyMechanism } from './live-mechanism.mjs';
 import { loadScale, makeSandbox } from './sandbox.mjs';
 import { readCompleteJson, waitFor } from './harness.mjs';
 import { proveStandIsolation, STUB_BIN } from '../scripts/live-entry.mjs';
+import { standRouting } from './live-routing.mjs';
 import { RUN_OWNER_FILE, sweepLiveRuns } from '../scripts/canary-runs.mjs';
 import * as cursorStub from './harness-cursor.mjs';
 import * as codexStub from './harness-codex.mjs';
@@ -79,7 +80,7 @@ for (const mode of ['confirmed abort', 'abort cleanup', 'normal cleanup transfer
     env: process.env,
   });
   if (!proved.ok) throw new Error(`owned timeout fixture isolation refused: ${proved.reason}`);
-  const child = spawn(process.execPath, [entry], {
+  const child = spawn(process.execPath, [...standRouting, entry], {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, TMPDIR: ROOT, [STUB_BIN]: bins },
   });

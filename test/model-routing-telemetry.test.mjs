@@ -16,7 +16,6 @@ import { sink, adapterMap, answeringStub, availableStub, counter } from './routi
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(here, '..');
 const SCHEMAS = path.join(ROOT, 'schemas', 'model-routing');
-const FIXTURES = path.join(here, 'fixtures', 'model-routing');
 
 const store = await import(path.join(ROOT, 'lib', 'store.js'));
 const { done } = await import(path.join(ROOT, 'lib', 'done.js'));
@@ -326,6 +325,7 @@ describe('one account across workspaces', () => {
     for (const p of lifted) assert.equal(rows.filter((r) => same(r, p)).length, 1, p.metadata.address);
     for (const row of rows) {
       assert.ok(lifted.some((p) => same(row, p)));
+      assert.ok(!Object.hasOwn(row, 'strategy') && !Object.hasOwn(row, 'strategySource'));
       assert.equal(validate(row), true, ajv.errorsText(validate.errors));
     }
     assert.deepEqual(unlifted.map((p) => p.metadata.address).sort(), [
@@ -341,8 +341,6 @@ describe('one account across workspaces', () => {
   });
   test('routed worker retains tuple, bus traffic and the last result as its end', () => {
     assert.partialDeepStrictEqual(worker, {
-      strategy: 'balance',
-      strategySource: 'overlay:workspace',
       tuple: 'claude.opus.high',
       effort: 'high',
       turns: 3,
@@ -372,8 +370,6 @@ describe('one account across workspaces', () => {
       durationSec: 2700,
     });
     assert.partialDeepStrictEqual(hand, {
-      strategy: null,
-      strategySource: null,
       tuple: null,
       dismissedBeforeDone: false,
       throughput: null,
@@ -475,10 +471,9 @@ describe('one account across workspaces', () => {
       const output = sink();
       const said = await capture(() =>
         models(hostOf(SB3), {
-          strategy: 'balanced',
           role: 'worker',
           json,
-          catalogFile: path.join(FIXTURES, 'catalog.json'),
+
           adapterFor: stubs,
           output,
         }),
@@ -488,11 +483,7 @@ describe('one account across workspaces', () => {
         assert.doesNotMatch(said, /telemetry:/);
         assert.equal(typeof JSON.parse(output.text), 'object');
       } else {
-        assert.match(said, /telemetry: 7 record\(s\), \d+ B \(/);
-        assert.doesNotMatch(
-          said.split('\n').find((line) => line.includes('telemetry:')),
-          /strategy|tuple|score/,
-        );
+        assert.doesNotMatch(said, /telemetry:/);
       }
     });
   }
@@ -666,10 +657,7 @@ function seedExample(usedPercent) {
             checkedAt: at,
             source: 'probe',
             resetAt: null,
-            models: [
-              { model: 'example-deep', rated: true },
-              { model: 'example-quick', rated: true },
-            ],
+            models: [{ model: 'example-deep' }, { model: 'example-quick' }],
             windows: [
               { id: 'session', kind: 'session', lengthSec: 18000, usedPercent, resetAt: soon, scope: null },
               {
@@ -690,23 +678,19 @@ function seedExample(usedPercent) {
     { mode: 0o600 },
   );
 }
-async function closeRoutedWorker() {
+async function closeRoutedWorker(switchAccount = false) {
   const SB6 = makeSandbox('promptobus-telemetry-routed-');
   writeHostConfig(SB6, { tools: ['claude'] });
   const HOME6 = path.join(SB6, '.promptobus');
   const host6 = hostOf(SB6);
 
-  const catalog = JSON.parse(readFileSync(path.join(FIXTURES, 'catalog.json'), 'utf8'));
-  const catalogFile = path.join(SB6, 'catalog.json');
-  for (const tuple of catalog.tuples) if (tuple.harness === 'example') tuple.harness = 'claude';
-  writeFileSync(catalogFile, JSON.stringify(catalog));
   seedExample(40);
   const ctx = await routingContext(host6, {
-    strategy: 'balanced',
+    allowPayg: true,
     role: 'worker',
     model: 'example-deep',
     dryRun: true,
-    catalogFile,
+
     adapterFor: adapterMap({ claude: availableStub() }),
   });
   const decision = ctx.decide();
@@ -727,6 +711,11 @@ async function closeRoutedWorker() {
   });
   // The account spent a quarter of its session window while the participant worked.
   seedExample(66);
+  if (switchAccount)
+    writeFileSync(
+      host6.routingPaths().overlays.at(-1).path,
+      JSON.stringify({ schemaVersion: 2, account: { claude: { subscription: 'new-account' } } }),
+    );
   await capture(async () =>
     close(SB6, {
       task: TASK6,
@@ -756,12 +745,21 @@ async function closeRoutedWorker() {
   );
   return { decision, routed, row: readRows().at(-1) };
 }
+test('done never pairs a window with a different subscription', async () => {
+  const { row } = await closeRoutedWorker(true);
+  assert.deepEqual(
+    row.windows.map((w) => w.usedPercentAtEnd),
+    [null, null],
+  );
+});
 test('done measures the actual resolver tuple against both original windows', async () => {
   const { decision, routed, row } = await closeRoutedWorker();
   assert.equal(validate(row), true, ajv.errorsText(validate.errors));
   assert.equal(row.tuple, routed.tupleId);
   assert.equal(row.tuple, decision.chosen.tupleId);
-  assert.equal(row.strategy, 'balanced');
+  assert.ok(!Object.hasOwn(row, 'strategy') && !Object.hasOwn(row, 'strategySource'));
+  assert.equal(validate({ ...row, strategy: 'balance', strategySource: 'overlay:workspace' }), true);
+  assert.deepEqual(JSON.parse(row.tuple), [row.harness, row.model, row.effort]);
   assert.equal(row.harness, routed.harness);
   assert.equal(row.model, routed.model);
 

@@ -1,7 +1,8 @@
 import './home.mjs';
+import './routing-fixture.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,7 +16,7 @@ import * as store from '../lib/store.js';
 import { createStandaloneHost } from '../dist/host-index.js';
 import { planReview } from '../lib/review.js';
 import { runPromptobus } from '../lib/cli.js';
-import { capture, expectFail } from './console.mjs';
+import { capture } from './console.mjs';
 import { interruptPlanningLink, planningTreeHash } from './planning-journal.mjs';
 
 const hash = (text) => createHash('sha256').update(text).digest('hex');
@@ -539,6 +540,7 @@ for (const entry of ['CLI', 'library']) {
     const f = fixture(t, {
       harness: 'opencode',
       sessionRef: 'completed-reviewer',
+      model: 'fixture/local',
       openCodeReviewStop: { launchId: 'lift-1', sessionId: 'session-r1' },
     });
     const checkpoint = f.send();
@@ -570,9 +572,28 @@ for (const entry of ['CLI', 'library']) {
     assert.equal(planningTreeHash(f.home), before, 'preview recovered a pending journal link');
     assert.equal(f.engine().readTask(f.task).participants.length, 2);
 
-    const real = await expectFail(() => run(args));
-    assert.equal(real.failed, true);
-    assert.match(real.out, /fixture refuses real launch/);
+    // Recovery runs on the first store open per process. The fixture already opened this home.
+    const real = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `
+      import { createStandaloneHost } from 'promptobus/host';
+      import { runPromptobus } from 'promptobus/cli';
+      const home = process.argv[1];
+      const host = createStandaloneHost({ cwd: home, home, config: { tools: ['opencode'] } });
+      host.resolveToolBin = () => ({ ok: false, reason: 'fixture refuses real launch before starting a process' });
+      process.exitCode = await runPromptobus(process.argv.slice(2), { host, cwd: home, env: {} });
+    `,
+        f.home,
+        ...args,
+      ],
+      { encoding: 'utf8' },
+    );
+    assert.equal(real.status, 1, real.stderr);
+    assert.match(real.stderr, /fixture refuses real launch/);
+    assert.match(real.stderr, /bus recovery: task .* parent link .* completed/);
     assert.equal(f.engine().readTask(f.task).participants.length, 3, 'real launch still recovers pending links');
   });
 }

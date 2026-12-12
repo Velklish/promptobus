@@ -2,7 +2,7 @@
 // [guides/model-routing.md#the-routing-contract-types](../docs/guides/model-routing.md#the-routing-contract-types)
 import type { HostToolBin, PromptobusHost } from './host.js';
 
-/** What the account can do with this harness. `unknown` is penalised by the resolver, never blocking:
+/** What the account can do with this harness. `unknown` with quota_unknown may still carry verified inventory:
  * no harness exposes a stable quota API, and a blocking unknown would leave runs with no candidate. */
 export const AVAILABILITY_STATES = ['available', 'exhausted', 'unavailable', 'unknown'] as const;
 export type AvailabilityState = (typeof AVAILABILITY_STATES)[number];
@@ -32,9 +32,10 @@ export interface ProbeModel {
   /** Marks the harness prints next to the model. Carried, not judged: a policy that cares denies
    * the model in an overlay. */
   flags?: readonly string[];
-  /** Whether the merged catalog rates this model. **An adapter does not fill this in** — it knows
-   * the harness, not the catalog. The default `false` can only fail to pick something unrated. */
-  rated?: boolean;
+  efforts?: string[];
+  defaultEffort?: string;
+  isDefault?: boolean;
+  hidden?: boolean;
 }
 
 /** One normalised subscription window. A harness that exposes none reports none, and its remaining

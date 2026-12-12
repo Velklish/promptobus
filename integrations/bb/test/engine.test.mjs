@@ -31,6 +31,8 @@ import { createBbHostIntegration } from 'promptobus/bb-host';
 import { commandEnvironment, launchFixture, evidenceFixture } from './evidence-fixture.mjs';
 import { digest, evidenceManifestSchema } from '../.test-build/review-evidence.js';
 import { contextDeclarationSchema } from '../.test-build/protocol.js';
+import { experimental_createHostEntryHarness } from '@get-bb/plugin-sdk/testing/host';
+import { relocatedHost } from './relocated-host.mjs';
 
 const deferred = () => {
   let resolve;
@@ -42,6 +44,12 @@ const deferred = () => {
 
 async function stand(t, options = {}) {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'pb-bb-engine-')));
+  const previousState = process.env.PROMPTOBUS_ROUTING_STATE_DIR;
+  process.env.PROMPTOBUS_ROUTING_STATE_DIR = path.join(root, 'model-state');
+  t.after(() => {
+    if (previousState === undefined) delete process.env.PROMPTOBUS_ROUTING_STATE_DIR;
+    else process.env.PROMPTOBUS_ROUTING_STATE_DIR = previousState;
+  });
   const hostEntry = options.hostSetup?.(root);
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const threads = new Map();
@@ -457,6 +465,7 @@ async function stand(t, options = {}) {
         const entry = hostEntry ?? createHostEntry();
         return entry.handlers.engine(input, { signal: new AbortController().signal });
       }
+      if (options.engineHost) return options.engineHost.experimental_call('engine', input, { signal });
       return engineOperation(input);
     },
   });
@@ -843,115 +852,185 @@ async function reviewResult(s, changes = {}, participant = 'independent', transf
   );
 }
 
-test('minimal owner execution and independent review repairs findings and accepts a fresh source with exactly two actors', async (t) => {
-  const s = await stand(t),
-    privateReasoning = 'OWNER_PRIVATE_REASONING_SENTINEL';
-  const created = await s.create(['--assignment', `Read mailbox, then stop. ${privateReasoning}`]);
-  assert.equal(created.exitCode, 0, created.stderr);
+test('a relocated Host records the reviewed author after a verified PASS', async (t) => {
+  const { root, isolated, entry } = await relocatedHost(t);
+  const dataDir = path.join(root, 'data');
+  const engineHost = experimental_createHostEntryHarness(entry, { experimental_paths: { dataDir, tempDir: isolated } });
+  t.after(() => engineHost.experimental_dispose());
+  const s = await stand(t, { engineHost });
+  assert.equal((await s.create()).exitCode, 0);
   assert.equal((await s.add('independent', 'reviewer')).exitCode, 0);
-  assert.equal(s.threads.size, 2);
-  assert.equal(s.spawns[1].prompt.includes(privateReasoning), false);
-  const engine = openEngine({ root: s.root, recover: false, policy: () => ({ allow: true }) });
-  const first = await reviewResult(s, { decision: 'changes-required', findings: { critical: 0, major: 1 } });
-  const rejected = await acceptReview(s, first.message.id);
-  assert.equal(rejected.exitCode, 1);
-  assert.match(rejected.stderr, /requires PASS with zero critical and major/);
-  assert.equal(
-    engine.facts(s.task).messages.some((m) => m.type === 'result' && m.id === first.message.id),
-    true,
-  );
-  const source = 'c'.repeat(40),
-    base = 'a'.repeat(40);
-  s.headSha = source;
-  const stale = await acceptReview(s, first.message.id);
-  assert.equal(stale.exitCode, 1);
-  assert.match(stale.stderr, /source mismatch/);
-  const evidence = await evidenceFixture(s.root, s.task, source, base);
-  const land = async (content) => {
-    const sent = JSON.parse(
-      await s.call('thr-1', 'promptobus_send', {
-        to: ['orchestrator'],
-        type: 'artifact',
-        body: 'Original relevant review history.',
-        artifact: { filename: 'review-history.txt', content },
-      }),
-    );
-    return { id: sent.artifact.id, sender: 'orchestrator', bytes: Buffer.byteLength(content), sha256: digest(content) };
-  };
-  const finding = 'src/example.ts:3 [major] Preserve the required source check.\n';
-  const original = await land(finding);
-  const index = await land(
-    JSON.stringify({
-      version: 1,
-      artifacts: [{ ...original, producer: 'independent', source: base, base }],
-      entries: [
-        {
-          id: 'prior-required-finding',
-          kind: 'finding',
-          source: base,
-          base,
-          producer: 'independent',
-          raw: { parts: [original.id], bytes: original.bytes, sha256: original.sha256 },
-        },
-      ],
-    }),
-  );
-  evidence.manifest.support = {
-    artifacts: [{ ...index, producer: 'orchestrator', source, base }],
-    index: { parts: [index.id], bytes: index.bytes, sha256: index.sha256 },
-    required: [{ id: 'prior-required-finding', reason: 'Recheck this finding against the repaired full diff.' }],
-  };
-  const launch = launchFixture(s.task, 'independent', 'reviewer', s.root);
-  launch.grant.token += '-repair';
-  launch.grant.phase = 'review-repair';
-  launch.review = {
-    producer: 'orchestrator',
-    producerBinding: 'participant',
-    sourceEnvironmentId: 'env',
-    base,
-    requiredGates: [['fiction', 'gate']],
-    requirePassingGates: true,
-  };
-  await s.publish(launch);
-  s.finish('thr-2');
-  const fullDiff =
-    'diff --git a/src/example.ts b/src/example.ts\n--- a/src/example.ts\n+++ b/src/example.ts\n@@ -1 +1 @@\n-missingCheck()\n+requiredCheck()\n';
-  const resumed = await s.host.harness.behavior.runCli([
-    'participant',
-    'resume',
-    '--task',
-    s.task,
-    '--participant',
-    'independent',
-    '--launch-context',
-    JSON.stringify(launch),
-    '--evidence-manifest',
-    JSON.stringify(evidence.manifest),
-    '--assignment',
-    `Read mailbox, then stop. Review the full diff ${base}..${source}; revisit prior-required-finding from ${index.id}.\n${fullDiff}`,
-  ]);
-  assert.equal(resumed.exitCode, 0, resumed.stderr);
-  const fresh = bindingStore(s.host.bb).participant(s.task, 'independent');
-  assert.ok(fresh.phaseAssignment.includes(JSON.stringify(fullDiff).slice(1, -1)));
-  assert.ok(fresh.phaseAssignment.includes(index.id));
-  assert.equal(fresh.phaseAssignment.includes(privateReasoning), false);
-  assert.equal(JSON.parse(await s.call('thr-2', 'promptobus_artifact', { id: original.id })).content, finding);
   const passed = await reviewResult(s);
-  const current = JSON.parse(readFileSync(path.join(s.root, 'current-control/current.json'), 'utf8'));
-  delete current.grants.independent;
-  await s.publish(null, { grants: current.grants });
-  const before = [...s.events];
+  await engineHost.experimental_call('rootScope', { root: s.root });
+  const packages = path.join(dataDir, 'runtime-packages');
+  const file = path.join(packages, fs.readdirSync(packages)[0], 'lib/integration.js');
+  const original = readFileSync(file);
+  writeFileSync(file, 'throw new Error("unverified module executed");');
+  const refused = await acceptReview(s, passed.message.id);
+  assert.equal(refused.exitCode, 1, refused.stderr);
+  assert.match(refused.stderr, /content differs/);
+  assert.equal(existsSync(path.join(s.root, 'model-state', 'outcomes.json')), false);
+  writeFileSync(file, original);
   const accepted = await acceptReview(s, passed.message.id);
   assert.equal(accepted.exitCode, 0, accepted.stderr);
-  assert.equal(JSON.parse(accepted.stdout).accepted, true);
-  assert.equal(JSON.parse(accepted.stdout).physicalClose, false);
-  assert.equal(JSON.parse(accepted.stdout).source, source);
-  assert.equal(s.threads.size, 2);
-  assert.equal(engine.readTask(s.task).status, 'active');
-  assert.deepEqual(s.events, before, 'Logical acceptance neither stops nor clears a context');
-  const record = engine.facts(s.task).messages.find((m) => m.id === JSON.parse(accepted.stdout).messageId);
-  assert.equal(JSON.parse(record.body).resultId, passed.message.id);
+  const { attempts } = JSON.parse(readFileSync(path.join(s.root, 'model-state', 'outcomes.json'), 'utf8'));
+  assert.deepEqual(
+    Object.values(attempts).map((a) => [a.role, a.outcome, a.model]),
+    [['orchestrator', 'first', s.spawns[0].model]],
+  );
 });
+
+for (const repair of ['', 'worker', 'replaced'])
+  test(
+    repair === 'replaced'
+      ? 'logical acceptance does not credit a replacement at the same producer address'
+      : repair
+        ? 'logical acceptance credits a different repair worker on the next revision'
+        : 'minimal owner execution and independent review repairs findings and accepts a fresh source with exactly two actors',
+    async (t) => {
+      const s = await stand(t),
+        privateReasoning = 'OWNER_PRIVATE_REASONING_SENTINEL';
+      const created = await s.create(['--assignment', `Read mailbox, then stop. ${privateReasoning}`]);
+      assert.equal(created.exitCode, 0, created.stderr);
+      assert.equal((await s.add('independent', 'reviewer')).exitCode, 0);
+      assert.equal(s.threads.size, 2);
+      assert.equal(s.spawns[1].prompt.includes(privateReasoning), false);
+      const engine = openEngine({ root: s.root, recover: false, policy: () => ({ allow: true }) });
+      const first = await reviewResult(s, { decision: 'changes-required', findings: { critical: 0, major: 1 } });
+      const rejected = await acceptReview(s, first.message.id);
+      assert.equal(rejected.exitCode, 1);
+      assert.match(rejected.stderr, /requires PASS with zero critical and major/);
+      assert.equal(
+        engine.facts(s.task).messages.some((m) => m.type === 'result' && m.id === first.message.id),
+        true,
+      );
+      const source = 'c'.repeat(40),
+        base = 'a'.repeat(40);
+      if (repair) {
+        const added = await s.add('repair', 'worker');
+        assert.equal(added.exitCode, 0, added.stderr);
+      }
+      s.headSha = source;
+      const stale = await acceptReview(s, first.message.id);
+      assert.equal(stale.exitCode, 1);
+      assert.match(stale.stderr, /source mismatch/);
+
+      const producer = repair ? 'repair' : 'orchestrator';
+      const evidence = await evidenceFixture(s.root, s.task, source, base, producer);
+      const land = async (content) => {
+        const sent = JSON.parse(
+          await s.call('thr-1', 'promptobus_send', {
+            to: ['orchestrator'],
+            type: 'artifact',
+            body: 'Original relevant review history.',
+            artifact: { filename: 'review-history.txt', content },
+          }),
+        );
+        return {
+          id: sent.artifact.id,
+          sender: 'orchestrator',
+          bytes: Buffer.byteLength(content),
+          sha256: digest(content),
+        };
+      };
+      const finding = 'src/example.ts:3 [major] Preserve the required source check.\n';
+      const original = await land(finding);
+      const index = await land(
+        JSON.stringify({
+          version: 1,
+          artifacts: [{ ...original, producer: 'independent', source: base, base }],
+          entries: [
+            {
+              id: 'prior-required-finding',
+              kind: 'finding',
+              source: base,
+              base,
+              producer: 'independent',
+              raw: { parts: [original.id], bytes: original.bytes, sha256: original.sha256 },
+            },
+          ],
+        }),
+      );
+      evidence.manifest.support = {
+        artifacts: [{ ...index, producer, source, base }],
+        index: { parts: [index.id], bytes: index.bytes, sha256: index.sha256 },
+        required: [{ id: 'prior-required-finding', reason: 'Recheck this finding against the repaired full diff.' }],
+      };
+      const launch = launchFixture(s.task, 'independent', 'reviewer', s.root);
+      launch.grant.token += '-repair';
+      launch.grant.phase = 'review-repair';
+      launch.review = {
+        producer,
+        producerBinding: 'participant',
+        sourceEnvironmentId: 'env',
+        base,
+        requiredGates: [['fiction', 'gate']],
+        requirePassingGates: true,
+      };
+      await s.publish(launch);
+      s.finish('thr-2');
+      const fullDiff =
+        'diff --git a/src/example.ts b/src/example.ts\n--- a/src/example.ts\n+++ b/src/example.ts\n@@ -1 +1 @@\n-missingCheck()\n+requiredCheck()\n';
+      const resumed = await s.host.harness.behavior.runCli([
+        'participant',
+        'resume',
+        '--task',
+        s.task,
+        '--participant',
+        'independent',
+        '--launch-context',
+        JSON.stringify(launch),
+        '--evidence-manifest',
+        JSON.stringify(evidence.manifest),
+        '--assignment',
+        `Read mailbox, then stop. Review the full diff ${base}..${source}; revisit prior-required-finding from ${index.id}.\n${fullDiff}`,
+      ]);
+      assert.equal(resumed.exitCode, 0, resumed.stderr);
+      const fresh = bindingStore(s.host.bb).participant(s.task, 'independent');
+      assert.ok(fresh.phaseAssignment.includes(JSON.stringify(fullDiff).slice(1, -1)));
+      assert.ok(fresh.phaseAssignment.includes(index.id));
+      assert.equal(fresh.phaseAssignment.includes(privateReasoning), false);
+      assert.equal(JSON.parse(await s.call('thr-2', 'promptobus_artifact', { id: original.id })).content, finding);
+      const passed = await reviewResult(s);
+      if (repair === 'replaced') {
+        const { metadata } = engine.readTask(s.task).participants.find((p) => p.id === producer);
+        const execution = { ...metadata.bb.execution, nativeModel: 'replacement-model', model: 'replacement-model' };
+        engine.patchParticipant(s.task, producer, { metadata: { ...metadata, bb: { ...metadata.bb, execution } } });
+      }
+      const current = JSON.parse(readFileSync(path.join(s.root, 'current-control/current.json'), 'utf8'));
+      delete current.grants.independent;
+      await s.publish(null, { grants: current.grants });
+      const before = [...s.events];
+      const accepted = await acceptReview(s, passed.message.id);
+      assert.equal(accepted.exitCode, 0, accepted.stderr);
+      assert.equal(JSON.parse(accepted.stdout).accepted, true);
+      assert.equal(JSON.parse(accepted.stdout).physicalClose, false);
+      assert.equal(JSON.parse(accepted.stdout).source, source);
+      assert.equal(s.threads.size, repair ? 3 : 2);
+      assert.equal(engine.readTask(s.task).status, 'active');
+      assert.deepEqual(s.events, before, 'Logical acceptance neither stops nor clears a context');
+      const record = engine.facts(s.task).messages.find((m) => m.id === JSON.parse(accepted.stdout).messageId);
+      assert.equal(JSON.parse(record.body).resultId, passed.message.id);
+      const { attempts } = JSON.parse(readFileSync(path.join(s.root, 'model-state', 'outcomes.json'), 'utf8'));
+      if (repair === 'replaced') {
+        assert.deepEqual(
+          Object.values(attempts).map((a) => [a.role, a.outcome]),
+          [['orchestrator', 'changes']],
+        );
+        return;
+      }
+      const [beforeFix, afterFix] = Object.values(attempts);
+      assert.deepEqual(
+        Object.values(attempts).map((a) => [a.role, a.outcome]),
+        [
+          ['orchestrator', 'changes'],
+          [repair ? 'worker' : 'orchestrator', 'corrected'],
+        ],
+      );
+      assert.equal(attempts[afterFix.previous], beforeFix);
+      assert.equal(afterFix.model, bindingStore(s.host.bb).thread(repair ? 'thr-3' : 'thr-1').execution.nativeModel);
+    },
+  );
 
 test('logical acceptance refuses wrong decision scope, malformed metadata and a superseded result or assignment', async (t) => {
   const s = await createdTask(t);

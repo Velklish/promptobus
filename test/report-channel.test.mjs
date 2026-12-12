@@ -1,4 +1,5 @@
 import './home.mjs';
+import './routing-fixture.mjs';
 import test from 'node:test';
 import { planningJournal, planningTreeHash } from './planning-journal.mjs';
 import { driverOf } from '../lib/drivers.js';

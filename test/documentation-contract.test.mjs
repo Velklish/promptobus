@@ -900,8 +900,8 @@ test('skills: Stop retires a session record only after confirmation, without cha
     "The task mailbox owner or an approver of this task in its own recorded session may call these; `done` is the owner's alone",
   );
 });
-test('docs: live-cap admission applies across strategies and explicit model choices', () => {
-  assertContains(orchestrateSkill, 'live-cap admission enforces it for every strategy and explicit model choice');
+test('docs: live-cap admission applies across preferences and explicit model choices', () => {
+  assertContains(orchestrateSkill, 'live-cap admission enforces it for every automatic and explicit model choice');
 });
 test('docs: Stop decision and driver contract distinguish pending self-Stop from confirmation', () => {
   assertContains(
@@ -1138,7 +1138,7 @@ test('skills: one wording rule for messages to the person, and the asks link to 
     'Word each ask as [Messages to the person](#messages-to-the-person) says.',
   );
   assertContains(
-    section(orchestrateSkill, '### The strategy envelope'),
+    section(orchestrateSkill, '### Launch permissions'),
     'Word that agreement as [Messages to the person](#messages-to-the-person) says.',
     'Ask, in the words [Messages to the person](#messages-to-the-person) gives;',
   );
@@ -1147,7 +1147,7 @@ test('skills: one wording rule for messages to the person, and the asks link to 
     'Word that answer as [Messages to the person](#messages-to-the-person) says.',
   );
   assert.ok(!has(section(orchestrateSkill, '## Choosing a flat task or a tree'), 'what each answer changes'));
-  assert.ok(!has(section(orchestrateSkill, '### The strategy envelope'), 'what each answer changes'));
+  assert.ok(!has(section(orchestrateSkill, '### Launch permissions'), 'what each answer changes'));
   assert.ok(!has(section(orchestrateSkill, '## Reporter for the person'), 'what each answer changes'));
   assertContains(
     section(read('docs/reference/03-cli.md'), '## Spawn'),
@@ -1371,7 +1371,7 @@ test('docs: solo review explains routing, recorded branch points and orphan pick
 
   assertContains(
     soloReview,
-    'This skill recommends `--strategy quality`.',
+    'This skill recommends `--prefer reliability`.',
     'An explicit `--base <sha|ref>` takes precedence',
     'the worker branch has already merged, the default branch has rewound, or the merge base is unavailable',
     'printed `diff base:`',

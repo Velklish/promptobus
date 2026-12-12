@@ -1,4 +1,5 @@
 import './home.mjs';
+await import('./routing-fixture.mjs');
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -105,6 +106,8 @@ function pending(id, plan, metadata) {
     id,
     store.participantRecord(address, {
       harness: 'codex',
+      model: plan.model,
+      effort: plan.effort,
       repoAbs,
       reviewSubject: worktree,
       worktree: plan.worktreePath,

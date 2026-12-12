@@ -1,4 +1,5 @@
 import './home.mjs';
+import { seedDriver } from './routing-fixture.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { existsSync, mkdirSync, realpathSync, writeFileSync, renameSync } from 'node:fs';
@@ -54,11 +55,11 @@ test('Claude plans a managed root in auto mode while Cursor cannot own one', asy
 });
 
 test('OpenCode preview isolates the root database and refuses implicit selection and permission escalation', async () => {
-  await assert.rejects(planLead(host, { brief, task }), /harness/i);
+  await assert.rejects(planLead(host, { brief, task }), /Multiple harnesses/);
   const cursor = Object.create(host);
   cursor.declaredTools = () => ['cursor'];
   await assert.rejects(planLead(cursor, { brief, task, harness: 'cursor' }), /managed root|not supported/);
-  const options = { brief, task, harness: 'opencode' };
+  const options = { brief, task, harness: 'opencode', model: 'fixture/one' };
   await assert.rejects(planLead(host, { ...options, permissionMode: 'full-access' }), /auto/);
   const plan = await planLead(host, { ...options, model: 'fixture/one' });
   assert.deepEqual(plan.launch.modelSelection, { providerID: 'fixture', id: 'one', variant: 'default' });
@@ -91,13 +92,15 @@ test('a registered test driver uses its own native history and cannot change gen
   };
   REGISTRY.drivers[id] = { ...opencode, id, managedRoot: ops };
   t.after(() => delete REGISTRY.drivers[id]);
-  const plan = await planLead(scope, { brief, task, harness: id });
+  seedDriver(id, 'fixture/one');
+  const plan = await planLead(scope, { brief, task, harness: id, allowPayg: true });
   assert.equal(plan.driver.id, id);
   assert.equal(taskExists(home, task), false);
   writeFileSync(file, 'the retained history');
   const owner = participantRecord(address, {
     harness: id,
     mode: 'managed',
+    model: plan.model,
     owner: nativeId,
     sessionId: nativeId,
     sessionRef: plan.name,
@@ -105,7 +108,8 @@ test('a registered test driver uses its own native history and cannot change gen
     nativeLaunchId: launchId,
   });
   bus(home, { cli: host.version }).createTask({ id: task, title: 'retained', owner });
-  const options = { task, resume: true, strategy: 'not-a-strategy' };
+  const options = { task, resume: true, allowPayg: true };
+  await assert.rejects(planLead(scope, { ...options, strategy: 'old' }), /Remove strategy/);
   assert.deepEqual((await planLead(scope, options)).launch.argv, [plan.name, nativeId]);
   const disabled = Object.create(scope);
   disabled.declaredTools = () => ['codex'];

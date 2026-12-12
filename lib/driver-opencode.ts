@@ -2372,7 +2372,7 @@ export const opencodeDriver: LibDriver = {
   reporterTool: (name) => 'promptobus_' + name,
   validateReporterModel(model) {
     if (typeof model !== 'string' || !/^[^\s/#]+\/[^\s#]+$/u.test(model))
-      throw new GateError('OpenCode reporter requires --model provider/model or a reviewer-rated routing decision');
+      throw new GateError('OpenCode reporter requires --model provider/model or an eligible routed provider/model');
   },
   validateReporterTool(bin, env, cwd) {
     const executable = openCodeLaunchExecutable(bin, env, cwd);

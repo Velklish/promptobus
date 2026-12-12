@@ -13,6 +13,9 @@ import {
   STRICT_LAUNCH_POLICY_VERSION,
 } from 'promptobus';
 import type { HostLaunchAttempt, HostLaunchTarget, Participant, StrictLaunchPolicy } from 'promptobus';
+import { createStandaloneHost } from 'promptobus/host';
+import { reviewIntegration } from './runtime-package.js';
+import { executionSchema } from './protocol.js';
 import { engineInput, launchAdmissionInputSchema, launchAdmissionOutputSchema } from './contract.js';
 import type { CollectionIdentity, LaunchAdmissionInput, LaunchAdmissionOutput } from './contract.js';
 import type { BuildIdentity } from './build-identity.js';
@@ -363,7 +366,7 @@ export async function evaluateStrictHostLaunch(
   });
 }
 
-export async function engineOperation(input: unknown) {
+export async function engineOperation(input: unknown, dataDir?: string) {
   const request = engineInput.parse(input);
   const b = request.binding;
   if (!path.isAbsolute(b.root)) throw new Error('Coordinator root must be absolute');
@@ -378,6 +381,29 @@ export async function engineOperation(input: unknown) {
         : { deny: true, reason: 'Route through the task orchestrator' };
     },
   });
+  function reviewAuthor(binding: typeof b, participants: Participant[]) {
+    const review = binding.launchContext?.review;
+    if (review?.producerBinding !== 'participant') return null;
+    const producer = participants.find((p) => p.id === review.producer);
+    const metadata = producer?.metadata.bb as Record<string, unknown> | undefined;
+    const execution = executionSchema.safeParse(metadata?.execution);
+    if (
+      !producer?.sessionRef ||
+      producer.harness !== 'bb' ||
+      producer.mode !== 'managed' ||
+      !metadata?.token ||
+      !execution.success ||
+      metadata.hostId !== binding.hostId ||
+      metadata.projectId !== binding.projectId ||
+      metadata.providerId !== execution.data.providerId ||
+      bbProviderToHarness(execution.data.providerId) !== execution.data.harness ||
+      !Number.isFinite(Date.parse(execution.data.observedAt))
+    )
+      return null;
+    return createHash('sha256')
+      .update(JSON.stringify([producer.id, producer.role, producer.sessionRef, metadata.token, execution.data]))
+      .digest('hex');
+  }
   if (request.operation === 'reserve') {
     const participant: Participant = {
       id: b.participant,
@@ -436,6 +462,10 @@ export async function engineOperation(input: unknown) {
       withTaskLock(engine.home, b.task, () => {
         if (engine.readTask(b.task).participants.some((p) => p.id === b.participant))
           throw new Error('Canonical participant already exists');
+        if (reviewEvidenceIdentity(b))
+          Object.assign(participant.metadata.bb as object, {
+            reviewAuthor: reviewAuthor(b, engine.readTask(b.task).participants),
+          });
         engine.assignParticipant(b.task, participant);
       });
     }
@@ -505,6 +535,7 @@ export async function engineOperation(input: unknown) {
         },
         async (id) => (await engineOperation({ binding: b, operation: 'artifact', args: { id } })) as EvidenceArtifact,
       );
+      const { PACKAGE_VERSION, recordReviewedWork } = await reviewIntegration(dataDir);
       return withTaskLock(engine.home, b.task, () => {
         const facts = engine.facts(b.task);
         const owner = facts.task.participants.find((p) => p.id === b.participant);
@@ -571,10 +602,49 @@ export async function engineOperation(input: unknown) {
           decision.evidenceManifestSha256 !== identity.evidenceManifestSha256
         )
           throw new Error('Logical acceptance decision source/base/producer/evidence/assignment mismatch');
-        if (decision.decision !== 'pass' || decision.findings.critical !== 0 || decision.findings.major !== 0)
-          throw new Error('Logical acceptance requires PASS with zero critical and major findings');
         const control = readCurrentControl(b);
         if (control.outcome !== 'allowed') throw new Error(control.message);
+        const remember = (changes: boolean) => {
+          const selection = executionSchema.safeParse(
+            (author?.metadata.bb as Record<string, unknown> | undefined)?.execution,
+          );
+          if (
+            !author?.sessionRef ||
+            !selection.success ||
+            !bound.reviewAuthor ||
+            bound.reviewAuthor !== reviewAuthor(reviewer, facts.task.participants)
+          )
+            return;
+          const { harness, nativeModel, reasoningLevel } = selection.data;
+          try {
+            const host = createStandaloneHost({
+              version: PACKAGE_VERSION,
+              cwd: root,
+              config: { tools: [] },
+              routingStateDir: process.env.PROMPTOBUS_ROUTING_STATE_DIR,
+            });
+            recordReviewedWork(host, {
+              task: b.task,
+              base: identity.base,
+              review: JSON.stringify([reviewer.threadId, identity.sourceEnvironmentId]),
+              thread: author.sessionRef,
+              start: Date.parse(selection.data.observedAt),
+              producer: author.id,
+              role: author.role,
+              harness,
+              model: nativeModel,
+              effort: reasoningLevel ?? null,
+              revision: identity.source,
+              changes,
+            });
+          } catch {
+            console.warn('Local model evidence unavailable');
+          }
+        };
+        if (decision.decision !== 'pass' || decision.findings.critical !== 0 || decision.findings.major !== 0) {
+          if (decision.decision === 'changes-required') remember(true);
+          throw new Error('Logical acceptance requires PASS with zero critical and major findings');
+        }
         const acceptance = {
           format: 'bb-task-acceptance-v1',
           task: b.task,
@@ -590,6 +660,7 @@ export async function engineOperation(input: unknown) {
           type: 'status',
           body: JSON.stringify(acceptance),
         });
+        remember(false);
         return { accepted: true, ...acceptance, messageId: recorded.message.id };
       });
     }
@@ -715,7 +786,13 @@ export async function engineOperation(input: unknown) {
       const assigned = engine.assignParticipant(
         b.task,
         identity
-          ? { ...participant, metadata: { ...participant.metadata, bb: { ...metadata, reviewEvidence: identity } } }
+          ? {
+              ...participant,
+              metadata: {
+                ...participant.metadata,
+                bb: { ...metadata, reviewEvidence: identity, reviewAuthor: reviewAuthor(b, task.participants) },
+              },
+            }
           : participant,
       );
       return {

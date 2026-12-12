@@ -1,4 +1,5 @@
 import './home.mjs';
+await import('./routing-fixture.mjs');
 import { writeStopReceipt } from './codex-stop-receipt.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';

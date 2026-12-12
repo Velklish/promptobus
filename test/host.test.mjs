@@ -422,7 +422,8 @@ process.exit(2);
       });
       assert.equal(host.resolveToolBin('claude').version, undefined);
       assert.equal(existsSync(log), false, 'resolveToolBin must not start claude');
-      const refresh = (write) => models(host, { refresh: true, json: true, adapterFor, output: { write } });
+      const refresh = (write) =>
+        models(host, { allowPayg: true, refresh: true, json: true, adapterFor, output: { write } });
       const first = [];
       await refresh((chunk) => first.push(String(chunk)));
       const decision = JSON.parse(first.join(''));
@@ -456,12 +457,12 @@ process.exit(2);
     await t.test(version ?? JSON.stringify(options), async () => {
       const result = await ask(version, options);
       assert.equal(result.version, version);
-      assert.ok(result.opus.length > 0, 'the catalog has no claude-opus-5-5 rows');
+      assert.ok(result.opus.length > 0, 'the inventory has no claude-opus-5-5 rows');
       for (const row of result.opus) assert.notEqual(row.excluded?.code, 'model-not-in-inventory');
       if (version === '2.1.280 (Claude Code)') {
         assert.ok(
-          result.opus.some((row) => row.score || row.chosen),
-          'no ranked Opus 5.5 row',
+          result.opus.some((row) => !row.excluded),
+          'no eligible Opus 5.5 row',
         );
       } else if (version) assert.equal(result.refusal, null);
     });

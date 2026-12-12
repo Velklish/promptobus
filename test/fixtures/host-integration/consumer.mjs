@@ -188,17 +188,17 @@ await verdict(
         'failure',
         'harnesses',
         'layers',
+        'mode',
         'nearLimit',
         'skipped',
-        'strategy',
         'warnings',
       ]),
       same([report.skipped, report.failure, report.errors], [null, null, []]),
       same(
         report.layers.map((l) => l.id),
-        ['catalog', 'user', 'workspace'],
+        ['user', 'workspace'],
       ),
-      same(report.strategy, { strategy: 'balanced', source: null }),
+      same(report.mode, 'auto'),
       same(
         report.harnesses.map((h) => [h.harness, h.state, h.reason]),
         [['claude', 'unknown', 'stale_cache']],
@@ -210,12 +210,12 @@ await verdict(
 );
 
 await verdict(
-  'host integration: routingDiagnosis reads the strategy and no harness when the declared set is empty',
+  'host integration: routingDiagnosis reads the mode and no harness when the declared set is empty',
   async () => {
     const report = await integration.routingDiagnosis(project('routing-undeclared', {}));
     return same(
-      [report.skipped, report.strategy, report.harnesses, report.nearLimit, report.failure],
-      ['no-declared-harness', { strategy: 'balanced', source: null }, [], [], null],
+      [report.skipped, report.mode, report.harnesses, report.nearLimit, report.failure],
+      ['no-declared-harness', 'auto', [], [], null],
     );
   },
 );
@@ -227,8 +227,8 @@ await verdict('host integration: routingDiagnosis reports a broken layer and sto
   writeFileSync(workspace.path, '{ not json');
   const report = await integration.routingDiagnosis(host);
   return same(
-    [report.skipped, report.errors.map((e) => [e.layer, e.code]), report.strategy],
-    ['layer-errors', [['workspace', 'overlay-invalid']], null],
+    [report.skipped, report.errors.map((e) => [e.message, e.code]), report.mode],
+    ['layer-errors', [['Cannot read JSON in routing layer workspace', 'overlay-invalid']], 'auto'],
   );
 });
 

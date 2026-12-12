@@ -43,7 +43,7 @@ async function runCase(failure, order = 'AB') {
   // Only claim barriers rewrite the package. Other faults live in the private consumer process.
   const mechanism = failure === 'departure note' ? path.join(ROOT, 'mechanism') : PACKAGE;
   if (mechanism !== PACKAGE) {
-    for (const name of ['bin', 'dist', 'lib', 'models', 'schemas', 'skills', 'package.json'])
+    for (const name of ['bin', 'dist', 'lib', 'schemas', 'skills', 'package.json'])
       cpSync(path.join(PACKAGE, name), path.join(mechanism, name), { recursive: true });
     symlinkSync(path.join(PACKAGE, 'node_modules'), path.join(mechanism, 'node_modules'), 'dir');
   }

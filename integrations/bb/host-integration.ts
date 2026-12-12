@@ -162,7 +162,7 @@ export function createHostEntry(
       read: async ({ root, name, args }) => reviewerFiles([root])(name, args),
       engine: async (input, context) => {
         context.signal.throwIfAborted();
-        const result = await engineOperation(input);
+        const result = await engineOperation(input, context.experimental_paths?.dataDir);
         if (input.operation === 'step')
           await selected.checkStep({
             ...(result as Parameters<BbHostIntegration['checkStep']>[0]),

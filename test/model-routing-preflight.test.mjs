@@ -517,9 +517,9 @@ test('a value the adapter garbled is dropped, and only that value', () => {
   // checked against nothing would let `no-zdrr` validate, match no model, and
   // read to whoever wrote it as a rule that holds.
   assert.deepEqual(projected.models, [
-    { model: 'kept', rated: false, flags: ['no-zdr'] },
-    { model: 'withheld', rated: false, hidden: true },
-    { model: 'shown', rated: false },
+    { model: 'kept', flags: ['no-zdr'] },
+    { model: 'withheld', hidden: true },
+    { model: 'shown' },
   ]);
   assert.deepEqual(
     projected.windows,
@@ -673,7 +673,7 @@ test('the projection is field-by-field: an undeclared field cannot reach the sna
     tier: { name: 'example-plan', source: 'credentials', token: FAKE_TOKEN },
   });
   assert.equal(JSON.stringify(projected).includes(FAKE_TOKEN), false);
-  assert.deepEqual(Object.keys(projected.models[0]).sort(), ['flags', 'model', 'rated']);
+  assert.deepEqual(Object.keys(projected.models[0]).sort(), ['flags', 'model']);
   assert.deepEqual(Object.keys(projected.windows[0]).sort(), [
     'checkedAt',
     'id',
@@ -1160,7 +1160,7 @@ for (const [kind, usedPercent, lengthSec, resetMs, held] of [
     const host = sandboxHost();
     const old = isoStamp(Date.now() - 120_000);
     const window = { id: kind, kind, usedPercent, lengthSec, resetAt: isoStamp(Date.now() + resetMs), scope: null };
-    const inventory = held ? {} : { models: [{ model: 'stub-deep', rated: true }] };
+    const inventory = held ? {} : { models: [{ model: 'stub-deep' }] };
     seed(host, { metered: entry({ checkedAt: old, windows: [window], ...inventory }) });
     if (held) markExhausted(host, 'metered', { resetAt: isoStamp(Date.now() + 60_000) });
     const snapshot = await probeAdapters(

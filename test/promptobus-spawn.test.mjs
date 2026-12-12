@@ -20,6 +20,7 @@ import os from 'node:os';
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import './home.mjs';
+import './routing-fixture.mjs';
 import {
   captureLaunch,
   assertOldClaude,
@@ -291,18 +292,20 @@ await test('Interrupted journals stay unchanged during planning and cache-only r
   cacheOnlyHost.routingPaths = () => ({ cacheFile, overlays: [] });
   let previewsWithProbes = 0;
 
-  const cacheOnlyPlan = await planSpawn(cacheOnlyHost, {
-    repo: 'orders-api',
-    brief: BRIEF,
-    task: coldTask,
-    strategy: 'balanced',
-    refresh: true,
-    adapterFor: () => {
-      previewsWithProbes++;
-      return null;
-    },
-  });
-  assert.equal(cacheOnlyPlan.routing?.strategy, 'balanced');
+  await assert.rejects(
+    planSpawn(cacheOnlyHost, {
+      repo: 'orders-api',
+      brief: BRIEF,
+      task: coldTask,
+      prefer: 'speed',
+      refresh: true,
+      adapterFor: () => {
+        previewsWithProbes++;
+        return null;
+      },
+    }),
+    /inventory unavailable/,
+  );
   assert.equal(existsSync(cacheFile), false);
   assert.equal(previewsWithProbes, 0);
   assert.equal(planningTreeHash(coldHome), coldHash);
@@ -1330,7 +1333,21 @@ await test('A locked checkout installs once and survives reuse', async () => {
   resetCliCaches();
   const repeatOpts = { ...optsLock, sessions: {} };
 
+  await assert.rejects(spawnRaw(WS, { ...repeatOpts, sessions: null }), /session liveness is unknown/);
   const repeatPlan = await planSpawn(WS, repeatOpts);
+  assert.equal(repeatPlan.model, planLock.model);
+  assert.equal(repeatPlan.effort, planLock.effort);
+  const localPolicy = path.join(SB, 'repeat-policy.json');
+  writeFileSync(
+    localPolicy,
+    JSON.stringify({ schemaVersion: 2, account: { claude: { covered: true } }, deny: { models: [planLock.model] } }),
+  );
+  const restricted = hostOf(WS);
+  const paths = restricted.routingPaths();
+  restricted.routingPaths = () => ({ ...paths, overlays: [{ id: 'workspace', path: localPolicy }] });
+  await assert.rejects(spawnRaw(restricted, repeatOpts), /policy/);
+  await assert.rejects(spawnRaw(restricted, { ...repeatOpts, model: 'other' }), /cannot change/);
+  assert.equal(npmCalls().length, 1);
   assert.match(
     repeatPlan.prompt,
     /Worktree dependencies were not re-run or checked: this is a repeat spawn into an existing worktree\./,

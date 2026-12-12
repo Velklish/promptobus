@@ -3,7 +3,7 @@
 import { realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { HostPipelineStep, PromptobusHost } from './host.js';
-import { defaultFloor, EDITS_TREE, SHIPPED_REGISTRY, STEP_KINDS, withSteps, WRITES_MAIN_TREE } from './registry.js';
+import { EDITS_TREE, SHIPPED_REGISTRY, STEP_KINDS, withSteps, WRITES_MAIN_TREE } from './registry.js';
 import type { DeclaredStep, RoleEntry, RoleRegistry, StepKind } from './registry.js';
 import { PromptobusError } from './bus/errors.js';
 
@@ -15,15 +15,12 @@ const STEP_NAME_RE = new RegExp(STEP_NAME_PATTERN);
 
 const PIPELINE_FIELDS = ['owner', 'gates'];
 const OWNER_FIELDS = ['name', 'kind'];
-const GATE_FIELDS = ['name', 'kind', 'instructions', 'qualityFloor'];
+const GATE_FIELDS = ['name', 'kind', 'instructions'];
 const GOVERNANCE = SHIPPED_REGISTRY.entries.filter((e) => e.layer === 'governance').map((e) => e.name);
 
 export interface PipelineStep extends DeclaredStep {
   /** Absolute path of the file whose text joins the step's lift prompt; `null` — none. */
   readonly instructions: string | null;
-  readonly qualityFloor: number;
-  /** The declared value, before the kind's default fills an absent floor. */
-  readonly declaredQualityFloor?: number;
 }
 
 export interface Pipeline {
@@ -41,7 +38,7 @@ export interface PipelineFinding {
 }
 
 function shipped(e: RoleEntry): PipelineStep {
-  return Object.freeze({ name: e.name, kind: e.kind as StepKind, instructions: null, qualityFloor: e.floor as number });
+  return Object.freeze({ name: e.name, kind: e.kind as StepKind, instructions: null });
 }
 
 const SHIPPED_STEPS = SHIPPED_REGISTRY.entries.filter((e) => e.layer === 'step');
@@ -55,12 +52,11 @@ export const DEFAULT_PIPELINE: Pipeline = Object.freeze({
 /** The steps a host answers: the owner first, then the gates, with declared lift fields. */
 export function pipelineSteps(pipeline: Pipeline): readonly HostPipelineStep[] {
   return Object.freeze(
-    [pipeline.owner, ...pipeline.gates].map(({ name, kind, instructions, declaredQualityFloor }) =>
+    [pipeline.owner, ...pipeline.gates].map(({ name, kind, instructions }) =>
       Object.freeze({
         name,
         kind,
         ...(instructions === null ? {} : { instructions }),
-        ...(declaredQualityFloor === undefined ? {} : { qualityFloor: declaredQualityFloor }),
       }),
     ),
   );
@@ -176,8 +172,6 @@ export function readPipeline(
     steps.push(
       Object.freeze({
         ...step,
-        qualityFloor: step.qualityFloor ?? (defaultFloor(registry, step.name) as number),
-        ...(step.qualityFloor === null ? {} : { declaredQualityFloor: step.qualityFloor }),
       }),
     );
   }
@@ -191,7 +185,7 @@ function checkStep(
   owner: boolean,
   root: string,
   refuse: (at: string, message: string) => void,
-): (Omit<PipelineStep, 'qualityFloor'> & { qualityFloor: number | null }) | null {
+): PipelineStep | null {
   if (!isObject(value)) {
     refuse(at, `${quoted(value)} is not a step: an object with name and kind`);
     return null;
@@ -204,7 +198,12 @@ function checkStep(
   };
   for (const key of Object.keys(value)) {
     if (!fields.includes(key)) {
-      refuseField(key, `is not a field of ${owner ? 'the owner step' : 'a gate step'}: ${fields.join(', ')}`);
+      refuseField(
+        key,
+        key === 'qualityFloor'
+          ? 'remove this obsolete quality floor, selection uses confirmed outcomes'
+          : `is not a field of ${owner ? 'the owner step' : 'a gate step'}: ${fields.join(', ')}`,
+      );
     }
   }
   const { name, kind } = value;
@@ -244,20 +243,11 @@ function checkStep(
       }
     }
   }
-  const floor = value.qualityFloor;
-  if (
-    floor !== undefined &&
-    !refused.has('qualityFloor') &&
-    (typeof floor !== 'number' || !Number.isInteger(floor) || floor < 1 || floor > 10)
-  ) {
-    refuseField('qualityFloor', `${quoted(floor)} is not a quality floor: an integer from 1 through 10`);
-  }
   if (refused.size) return null;
   return {
     name: name as string,
     kind: kind as StepKind,
     instructions,
-    qualityFloor: floor === undefined ? null : (floor as number),
   };
 }
 

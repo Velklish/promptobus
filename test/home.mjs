@@ -61,6 +61,14 @@ const REAL_HOME = os.userInfo().homedir;
 const home = HOME_VARS.some((name) => process.env[name] === REAL_HOME) ? sandboxHome() : null;
 applyHygiene(process.env, { home });
 
+// A writer needs a directory created by this process, even with an inherited HOME.
+export function fixtureHome() {
+  if (home) return home;
+  const dir = sandboxHome();
+  applyHygiene(process.env, { home: dir });
+  return dir;
+}
+
 // Watchdog: a suite file must exit on its own, and a file run BY HAND has nothing
 // to make it.
 //

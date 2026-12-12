@@ -594,15 +594,35 @@ export function rateLimitNote(snap: CodexRateLimits | null | undefined) {
 
 /** `model/list` rows as names, with the mark app-server puts on hidden ones. Filtering is
  * the caller's: a hidden model a person named is still a model they named (ADR-005). */
-export function listedModels(result: unknown): { model: unknown; hidden: boolean }[] {
+export function listedModels(result: unknown) {
   const payload = result as { data?: unknown; models?: unknown } | null | undefined;
   const rows = payload?.data ?? payload?.models ?? result ?? [];
   if (!Array.isArray(rows)) return [];
   return rows.map((raw) => {
-    const row = raw as string | { id?: unknown; model?: unknown; hidden?: unknown } | null;
+    const row = raw as
+      | string
+      | {
+          id?: unknown;
+          model?: unknown;
+          hidden?: unknown;
+          isDefault?: boolean;
+          defaultReasoningEffort?: string;
+          supportedReasoningEfforts?: { reasoningEffort: string }[];
+        }
+      | null;
     return typeof row === 'string'
       ? { model: row, hidden: false }
-      : { model: row?.id ?? row?.model ?? '', hidden: row?.hidden === true };
+      : {
+          model: row?.id ?? row?.model ?? '',
+          hidden: row?.hidden === true,
+          ...(row?.isDefault === true ? { isDefault: true } : {}),
+          ...(Array.isArray(row?.supportedReasoningEfforts)
+            ? {
+                efforts: row.supportedReasoningEfforts.map((e) => e.reasoningEffort),
+                defaultEffort: row.defaultReasoningEffort,
+              }
+            : {}),
+        };
   });
 }
 

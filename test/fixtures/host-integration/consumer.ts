@@ -22,6 +22,7 @@ import {
   packageSkills,
   planHookInstall,
   planHookIntents,
+  recordReviewedWork,
   routingDiagnosis,
   withInstallRootOwnership,
 } from 'promptobus/integration';
@@ -64,6 +65,7 @@ const declaredExports: typeof import('promptobus/integration') = {
   packageSkills,
   planHookInstall,
   planHookIntents,
+  recordReviewedWork,
   routingDiagnosis,
   withInstallRootOwnership,
 };

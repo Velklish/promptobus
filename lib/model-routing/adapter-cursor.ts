@@ -291,6 +291,7 @@ export function parseModels(stdout: unknown) {
     const row = MODEL_ROW.exec(line.trim());
     if (!row) continue;
     const model: AdapterModel = { model: row[1] };
+    if (/\(default\)/i.test(row[2])) model.isDefault = true;
     if (NO_ZDR.test(row[2])) model.flags = [NO_ZDR_FLAG];
     models.push(model);
   }

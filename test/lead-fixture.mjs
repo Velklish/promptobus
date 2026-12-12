@@ -4,6 +4,7 @@ import { makeSandbox, writeHostConfig } from './sandbox.mjs';
 import { installHarness } from './harness-codex.mjs';
 
 export async function codexLeadFixture() {
+  await import('./routing-fixture.mjs');
   const root = makeSandbox('promptobus-lead-');
   writeHostConfig(root, { tools: ['codex'] });
   const ownerHome = path.join(root, 'owner-home');

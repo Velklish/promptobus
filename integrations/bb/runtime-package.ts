@@ -13,7 +13,7 @@ type RuntimePackage = {
   createBbManagedAdmission: typeof createBbManagedAdmission;
 };
 
-export async function loadRuntimePackage(dataDir: string): Promise<RuntimePackage> {
+function verifiedPackageRoot(dataDir: string) {
   if (encoded.startsWith('__'))
     throw new Error('Build the immutable Promptobus runtime before using its packaged core');
   const archive = Buffer.from(encoded, 'base64');
@@ -37,6 +37,20 @@ export async function loadRuntimePackage(dataDir: string): Promise<RuntimePackag
     if (!entry.isFile() || entry.isSymbolicLink() || sha256(readFileSync(file)) !== sha256(bytes))
       throw new Error('Packaged core content differs from its frozen build');
   }
+  return root;
+}
+
+export async function reviewIntegration(
+  dataDir?: string,
+): Promise<Pick<typeof import('promptobus/integration'), 'PACKAGE_VERSION' | 'recordReviewedWork'>> {
+  if (encoded.startsWith('__')) return import('promptobus/integration');
+  if (!dataDir) throw new Error('Packaged review requires the BB Host data directory');
+  const root = verifiedPackageRoot(dataDir);
+  return import(pathToFileURL(path.join(root, 'lib/integration.js')).href);
+}
+
+export async function loadRuntimePackage(dataDir: string): Promise<RuntimePackage> {
+  const root = verifiedPackageRoot(dataDir);
   const host = (await import(pathToFileURL(path.join(root, 'dist/host-index.js')).href)) as Pick<
     RuntimePackage,
     'createStandaloneHost'

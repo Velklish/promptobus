@@ -73,7 +73,7 @@ import {
 import { reviewReliftArgs, participantSession } from './status.js';
 import { leaseRule } from './lease.js';
 import { launchProvenance, provenanceLine } from './provenance.js';
-import { decideLift, effectiveStrategy, routingContext, routingLine, sayDecision } from './models.js';
+import { boundSelection, assertOptions, decideLift, routingContext, routingLine, sayDecision } from './models.js';
 import {
   APPROVER,
   hasFeature,
@@ -159,11 +159,10 @@ type Contacts = ReturnType<typeof contactsOf>;
 type NativeSelection = PreparedHostParticipantContextSelection | null;
 type RoutedLift = NonNullable<ReturnType<typeof decideLift>>;
 export interface ApproverOptions extends ReviewOptions {
-  routing?: Awaited<ReturnType<typeof routingContext>>;
+  routing?: Awaited<ReturnType<typeof routingContext>> | null;
   instructions?: GateInstructions | null;
   instructionsReuse?: boolean;
   preparedContext?: NativeSelection;
-  directPreview?: boolean;
   strictAdmission?: StrictLaunchContext | null;
 }
 interface ApproverPromptInput {
@@ -479,10 +478,9 @@ function buildApproverPrompt({
 }
 
 export function planApprover(rootOrHost: unknown, opts: ApproverOptions = {}) {
+  assertOptions(opts);
   const host = hostOf(rootOrHost);
-  return previewLaunch(host, () =>
-    planApproverImpl(host, { ...opts, strictAdmission: null, directPreview: true, dryRun: true }),
-  );
+  return previewLaunch(host, () => planApproverImpl(host, { ...opts, strictAdmission: null, dryRun: true }));
 }
 
 function planApproverImpl(
@@ -494,7 +492,7 @@ function planApproverImpl(
     effort: effortOpt,
     permissionMode: permissionOpt,
     harness,
-    strategy = undefined,
+    prefer = undefined,
     routing = null,
     instructions: suppliedInstructions = undefined,
     instructionsReuse = undefined,
@@ -505,7 +503,6 @@ function planApproverImpl(
     contextDeclaration,
     replaceContext = false,
     preparedContext,
-    directPreview = false,
     strictAdmission = null,
   }: ApproverOptions = {},
 ): ApproverPlan {
@@ -543,22 +540,18 @@ function planApproverImpl(
   if (replaceContext && reuse) {
     throw new GateError(`${address}: --replace-context requires stopping the live approver session first`);
   }
-  if (strictAdmission?.reuseLive && !reuse) throw new GateError('Session changed during launch planning, retry');
   if (
-    !participant &&
-    !routing &&
-    !strictAdmission &&
-    directPreview &&
-    effectiveStrategy(host, { strategy, launch: true })
-  ) {
-    throw new GateError('Routing requires async review() or step()');
-  }
-  const routed = participant ? null : decideLift(routing, { taskMeta, address });
+    (strictAdmission && !!strictAdmission.reuseLive !== reuse) ||
+    (instructionsReuse !== undefined && instructionsReuse !== reuse)
+  )
+    throw new GateError('Session changed during launch planning, retry');
+  const routed = reuse ? null : decideLift(routing, { taskMeta, address });
   const lifter =
     strictActive?.driver ??
     (participant && (harness == null || harness === driverOf(participant).id)
       ? driverOf(participant)
       : liftHarness(host, previewHarness(host, APPROVER, harness, routed?.harness)));
+  if (routed && lifter.id !== routed.harness) throw new GateError('Harness changed during launch planning, retry');
   if (participant && !reuse && !strictActive && !strictAdmission) liftHarness(host, lifter.id);
   const selectedContext = prepareNativeContext(host, {
     root: cloneRoot,
@@ -600,10 +593,7 @@ function planApproverImpl(
       ? readGateInstructions(host, stepName, reuse ? was.gateInstructions : null)
       : suppliedInstructions;
   const routingSkipped =
-    participant && strategy
-      ? `${address} in task ${task} is already in the journal, started by harness ${driverOf(participant).id}: ` +
-        '--strategy routes a lift, and this call would restart an approver whose harness is already fixed. The flag is ignored here.'
-      : null;
+    participant && prefer ? 'Selection already bound, --prefer applies only to new assignments' : null;
   const driver = lifter;
   const harnessRefusal = roleHarnessRefusal(driver, APPROVER);
   if (harnessRefusal) throw new GateError(harnessRefusal);
@@ -825,6 +815,7 @@ export async function approverLift(
   rootOrHost: unknown,
   opts: ApproverOptions,
 ): Promise<ApproverPlan | LaunchPreparationRequired> {
+  assertOptions(opts);
   const host = hostOf(rootOrHost);
   if (!opts.dryRun) return approverLiftImpl(host, opts);
   return previewLaunch(host, () => approverLiftImpl(host, opts), true);
@@ -846,7 +837,7 @@ async function prepareApprover(host: PromptobusHost, opts: ApproverOptions): Pro
     reuse ? participant.metadata?.gateInstructions : null,
   );
   let strictAdmission: StrictLaunchContext | null = null;
-  let routing: Awaited<ReturnType<typeof routingContext>> = null;
+  let routing: Awaited<ReturnType<typeof routingContext>> | null = null;
   if (reuse) {
     if (policy) strictAdmission = { reuseLive: true };
   } else {
@@ -857,13 +848,8 @@ async function prepareApprover(host: PromptobusHost, opts: ApproverOptions): Pro
       catalogRole: APPROVER,
     });
     let chosenDriver: LibDriver;
-    if (participant) {
-      chosenDriver = driverOf(participant);
-      const roleRefusal = roleHarnessRefusal(chosenDriver, APPROVER);
-      if (roleRefusal) throw new GateError(roleRefusal);
-    } else {
-      ({ chosenDriver, routing } = await selectGateHarness(host, resolvedLaunch, APPROVER, pre, opts));
-    }
+    if (participant) opts = { ...opts, harness: driverOf(participant).id, ...boundSelection(participant, opts) };
+    ({ chosenDriver, routing } = await selectGateHarness(host, resolvedLaunch, APPROVER, pre, opts));
     if (!resolvedLaunch.strict) {
       validateLaunchHarness(resolvedLaunch, chosenDriver.id, { role: APPROVER, catalogRole: APPROVER });
       opts = { ...opts, harness: chosenDriver.id };

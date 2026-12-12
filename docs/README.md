@@ -7,7 +7,7 @@ The canonical project documentation. For current work, use `npx --no-install bac
 | [../README.md](../README.md) | What Promptobus is, why it exists, install, first commands | Living |
 | [guides/install.md](guides/install.md) | Package install and `promptobus install --harnesses …` | Living |
 | [guides/hooks-and-trust.md](guides/hooks-and-trust.md) | Hooks, trust, and troubleshooting for Claude Code, Cursor, and Codex | Living |
-| [guides/model-routing.md](guides/model-routing.md) | The model catalog, the overlay layers, and the file a person copies | Living |
+| [guides/model-routing.md](guides/model-routing.md) | Native model selection, account permissions and local feedback | Living |
 | [guides/contributing.md](guides/contributing.md) | Contribution workflow through backslop | Living |
 | [guides/releasing.md](guides/releasing.md) | How a release is cut, including the technical-writer pass | Living |
 | [guides/bb-plugins.md](guides/bb-plugins.md) | Install, update and qualify the BB plugin release collection | Living |
@@ -19,7 +19,7 @@ The canonical project documentation. For current work, use `npx --no-install bac
 | `archive/` | Closed tasks: one `LOG.md` journal line each, the body in history; a task not yet folded keeps its definition and result in separate files. The first 312 journal entries, ending at task 249, are in number order; each names the last commit touching the task directory and uses the fold date if `result.md` had no closing date | Living |
 | [adr/adr-001-process.md](adr/adr-001-process.md) | Tasks and decisions are managed with backslop | Accepted |
 | [adr/adr-002-standalone-host-contract.md](adr/adr-002-standalone-host-contract.md) | The bus does not know the workspace; the caller passes a host | Accepted |
-| [adr/adr-005-ten-point-scale-absolute-bands-calibrate.md](adr/adr-005-ten-point-scale-absolute-bands-calibrate.md) | Model routing: five strategies including balance, subscription windows, and ratings on a 1–10 absolute scale with local calibration | Accepted |
+| [adr/adr-005-ten-point-scale-absolute-bands-calibrate.md](adr/adr-005-ten-point-scale-absolute-bands-calibrate.md) | Local evidence for native model selection | Accepted |
 | [adr/adr-006-guard-hook-ownership-by-command-signature.md](adr/adr-006-guard-hook-ownership-by-command-signature.md) | Guard hook ownership by rendered command signature; no committed manifest | Accepted |
 | [adr/adr-008-codex-reviewer-working-directory.md](adr/adr-008-codex-reviewer-working-directory.md) | A Codex participant runs in an isolated `CODEX_HOME`; a reviewer works in a mechanism-owned directory trusted by realpath, and the tree under review is never trusted | Accepted |
 | [adr/adr-009-reviewer-resolves-no-discrepancy.md](adr/adr-009-reviewer-resolves-no-discrepancy.md) | A reviewer is given no second immovable artefact: a snapshot-versus-tree discrepancy is handed to the orchestrator unresolved, with the verification command already in the report | Accepted |

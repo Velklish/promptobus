@@ -2,12 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:promptobus:model-routing:telemetry",
   "title": "Participant telemetry record",
-  "description": "One local JSON Lines record per participant harness generation at done, including teamleads and the root orchestrator. The file lives beside the host availability cache, mode 0600. Closed objects admit counts, sanitized missing-evidence reasons and opaque task/participant keys; session identities, log paths, account identifiers and message bodies remain outside telemetry. Optional additions preserve version 1 rows from earlier builds.",
+  "description": "One local JSON Lines record per participant harness generation at done, including teamleads, reporters and the root orchestrator. The file lives beside the host availability cache, mode 0600. Closed objects admit counts, sanitized missing-evidence reasons and opaque task/participant keys; session identities, log paths, account identifiers and message bodies remain outside telemetry. Optional additions preserve version 1 rows from earlier builds.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "schemaVersion", "recordedAt", "task", "role", "harness", "model", "effort", "tuple",
-    "strategy", "strategySource", "spawnedAt", "endedAt", "durationSec", "turns",
+    "spawnedAt", "endedAt", "durationSec", "turns",
     "reviewRounds", "questions", "resultCount", "windows", "concurrentParticipants",
     "dismissedBeforeDone"
   ],
@@ -19,7 +19,7 @@
       "type": "string",
       "pattern": "^[0-9a-f]{16}$"
     },
-    "role": { "enum": ["worker", "reviewer", "approver", "teamlead", "orchestrator"] },
+    "role": { "enum": ["worker", "reviewer", "approver", "teamlead", "orchestrator", "reporter"] },
     "participant": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
     "generation": { "type": "integer", "minimum": 0 },
     "tokens": {
@@ -47,19 +47,19 @@
     "model": { "type": ["string", "null"], "minLength": 1 },
     "effort": { "type": ["string", "null"], "minLength": 1 },
     "tuple": {
-      "description": "The catalog tuple the participant ran on, or null when the run was not routed.",
+      "description": "JSON array encoded as a string for routed choices. Earlier records may contain a catalog ID. Unrouted work has null.",
       "oneOf": [
-        { "type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$" },
+        { "type": "string", "minLength": 1 },
         { "type": "null" }
       ]
     },
     "strategy": {
-      "description": "null exactly when the participant carries no routing decision — a legacy lift or an explicit --model. Such a run is recorded too, so an explicit choice is measured alongside a routed one. The value is not an enum here: this file outlives the strategy list, and a record written by a build that knows a fifth strategy must stay readable by one that does not.",
+      "description": "Optional historical strategy. New rows omit this field.",
       "type": ["string", "null"],
       "minLength": 1
     },
     "strategySource": {
-      "description": "Where the strategy came from when the lift did not name one on the command line — `overlay:<layer>`. null when the command named it, or when the build that wrote the record did not carry the field.",
+      "description": "Optional historical strategy origin. New rows omit this field.",
       "type": ["string", "null"],
       "minLength": 1
     },
@@ -227,9 +227,7 @@
       "harness": "example",
       "model": "example-deep",
       "effort": "high",
-      "tuple": "example.deep.high",
-      "strategy": "balance",
-      "strategySource": "overlay:workspace",
+      "tuple": "[\"example\",\"example-deep\",\"high\"]",
       "spawnedAt": "2026-09-06T11:00:00.000Z",
       "lastResultAt": "2026-09-06T12:15:00.000Z",
       "endedAt": "2026-09-06T12:15:00.000Z",
@@ -271,8 +269,6 @@
       "model": "example-own",
       "effort": null,
       "tuple": null,
-      "strategy": null,
-      "strategySource": null,
       "spawnedAt": "2026-09-06T12:00:00.000Z",
       "lastResultAt": "2026-09-06T12:20:00.000Z",
       "endedAt": "2026-09-06T12:20:00.000Z",

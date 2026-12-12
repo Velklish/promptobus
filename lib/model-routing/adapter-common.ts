@@ -8,7 +8,7 @@ import type { InventoryModel, SnapshotEntry } from './cache.js';
 import { planRun } from '../exec.js';
 import { isoStamp } from './cache.js';
 
-export type AdapterModel = Omit<InventoryModel, 'rated'> & { rated?: boolean };
+export type AdapterModel = InventoryModel;
 export type AdapterVerdict = Omit<SnapshotEntry, 'models'> & { models?: AdapterModel[] };
 export interface RoutingAdapter {
   tool?: string;

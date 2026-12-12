@@ -1,4 +1,5 @@
 import './home.mjs';
+await import('./routing-fixture.mjs');
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createServer } from 'node:http';
@@ -525,6 +526,7 @@ try {
       participantRecord('orchestrator', {
         harness: 'codex',
         mode: 'managed',
+        model: codexDriver.options.defaultModel,
         sessionRef: publicRef,
         sessionId: nativeId,
         owner: nativeId,

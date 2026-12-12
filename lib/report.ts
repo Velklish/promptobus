@@ -26,7 +26,7 @@ import {
 } from './strict-launch.js';
 import type { StrictLaunchAdmission } from './strict-launch.js';
 import { randomUUID } from 'node:crypto';
-import { GateError, registryOf, requireManagedHttp, REVIEWER, ROUTING_FIELD } from '../dist/index.js';
+import { GateError, registryOf, requireManagedHttp, ROUTING_FIELD } from '../dist/index.js';
 import {
   persistNativeParticipant,
   releaseNativeReservation,
@@ -76,8 +76,7 @@ import {
 } from './spawn.js';
 import { reviewerDenyTools } from './review.js';
 import { managedGuardHookCommand } from '../dist/hooks.js';
-import { routeLift, routingLine, sayDecision } from './models.js';
-import { loadCatalog } from './model-routing/catalog.js';
+import { boundSelection, assertOptions, routeLift, routingLine, sayDecision } from './models.js';
 import { participantSession, reportReliftArgs, unknownWhy } from './status.js';
 import { launchProvenance, provenanceLine } from './provenance.js';
 import { ensureWarden, handOverContactPoints } from './warden.js';
@@ -173,6 +172,7 @@ export async function planReport(
   rootOrHost: unknown,
   opts: ReportOptions = {},
 ): Promise<ReportPlan | LaunchPreparationRequired> {
+  assertOptions(opts);
   const host = hostOf(rootOrHost);
   return previewLaunch(host, () => planReportImpl(host, { ...opts, dryRun: true, refresh: false }));
 }
@@ -204,46 +204,23 @@ async function planReportImpl(host: PromptobusHost, opts: ReportOptions): Promis
   if (former && !opts.dryRun && opts.sessions === undefined) forgetSessions();
   const sessions = former ? (opts.sessions === undefined ? snapshotOf([former], opts.dryRun) : opts.sessions) : null;
   if (formerDriver) requireFreeReporter(former, sessions, formerDriver, task);
-  let unratedPicked: string | null = null;
-  const routed = former
-    ? null
-    : await routeLift(strictRoutingHost(host, eligible), {
-        role: REVIEWER,
-        strategy: opts.strategy,
-        harness: requestedHarness,
-        model: opts.model,
-        effort: opts.effort,
-        allowPayg: opts.allowPayg,
-        refresh: opts.refresh,
-        dryRun: opts.dryRun,
-        taskMeta: meta,
-        address: REPORTER,
-        adapterFor: opts.adapterFor,
-        chooseHarness: opts.chooseHarness,
-        onUnratedHarness: (picked) => {
-          unratedPicked = picked;
-        },
-      });
-  if (opts.model || routed) {
-    const matches = loadCatalog({ host }).tuples.filter((tuple) => tuple.model === (opts.model ?? routed?.model));
-    if (
-      routed &&
-      !matches.some(
-        (tuple) => tuple.id === routed.metadata.tupleId && Array.isArray(tuple.roles) && tuple.roles.includes(REVIEWER),
-      )
-    )
-      throw new GateError('reporter strategy requires a reviewer-rated tuple');
-    if (matches.length) {
-      resolved.eligible = eligible.filter((id) => matches.some((tuple) => tuple.harness === id));
-      if (requestedHarness && !resolved.eligible.includes(requestedHarness))
-        throw new GateError(`--model ${opts.model} is not rated for ${requestedHarness}`);
-      if (!resolved.eligible.length)
-        throw new GateError(`--model ${opts.model} is not rated for any eligible reporter harness`);
-    }
-  }
+  const routed = await routeLift(strictRoutingHost(host, eligible), {
+    role: REPORTER,
+    prefer: opts.prefer,
+    complexity: opts.complexity,
+    harness: requestedHarness,
+    ...boundSelection(former, opts),
+    allowPayg: opts.allowPayg,
+    refresh: opts.refresh,
+    dryRun: opts.dryRun,
+    taskMeta: meta,
+    address: REPORTER,
+    adapterFor: opts.adapterFor,
+    chooseHarness: opts.chooseHarness,
+  });
   const choice = {
     role: REPORTER,
-    explicitHarness: unratedPicked ?? requestedHarness,
+    explicitHarness: requestedHarness,
     routedHarness: routed?.harness ?? null,
     chooseHarness: opts.chooseHarness,
     dryRun: opts.dryRun,
@@ -271,11 +248,9 @@ async function planReportImpl(host: PromptobusHost, opts: ReportOptions): Promis
     participant: former,
   });
   assertNativeContextDriver(selectedContext, driver);
-  const model = (opts.model ?? former?.metadata?.model ?? routed?.model ?? driver.options.defaultModel) as string;
-  const effort = resolveEffort(
-    (opts.effort ?? former?.metadata?.effort ?? routed?.effort ?? undefined) as string | null | undefined,
-    driver,
-  );
+  if (!routed) throw new GateError('Model selection is missing');
+  const model = routed.model;
+  const effort = resolveEffort(routed.effort ?? undefined, driver);
   const permissionMode = resolvePermissionMode(
     driver.options.readOnlyPermissionMode ?? opts.permissionMode,
     driver,
@@ -324,7 +299,7 @@ async function planReportImpl(host: PromptobusHost, opts: ReportOptions): Promis
     mcpNote: mcpNote(mcp, 'reporter'),
     routing: routed?.metadata ?? null,
     decision: routed?.decision ?? null,
-    routingSkipped: former && opts.strategy ? 'reporter: --strategy is ignored on a relift' : null,
+    routingSkipped: former && opts.prefer ? 'reporter: --prefer is ignored on a relift' : null,
     contacts: contactsOf(home, task, REPORTER, {
       registry: registryOf(host),
       seats: [
@@ -370,6 +345,7 @@ export async function report(
   rootOrHost: unknown,
   opts: ReportOptions = {},
 ): Promise<ReportPlan | LaunchPreparationRequired> {
+  assertOptions(opts);
   const host = hostOf(rootOrHost);
   if (!opts.dryRun) return reportImpl(host, opts);
   return previewLaunch(host, () => reportImpl(host, opts), true);

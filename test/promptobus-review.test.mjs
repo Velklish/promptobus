@@ -16,6 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import './home.mjs';
+import './routing-fixture.mjs';
 import { shellQuote } from '../dist/fs/shell.js';
 import {
   captureLaunch,
@@ -755,7 +756,12 @@ const SESSION = 'a2a-t20260824-100000-reviewer-orders-api';
 store.upsertParticipant(
   home,
   task.id,
-  store.participantRecord('reviewer:orders-api', { harness: 'claude', repo: 'demo_team/orders-api', name: SESSION }),
+  store.participantRecord('reviewer:orders-api', {
+    harness: 'claude',
+    model: 'opus',
+    repo: 'demo_team/orders-api',
+    name: SESSION,
+  }),
 );
 writeFileSync(path.join(store.filesDir(home, task.id), 'review-orders-api.diff'), 'an old diff\n');
 claudeSays(JSON.stringify([{ name: SESSION, status: 'running' }]));
@@ -856,6 +862,7 @@ store.upsertParticipant(
   store.participantRecord('reviewer:orders-api', {
     harness: 'claude',
     repo: 'demo_team/orders-api',
+    model: 'opus',
     name: 'a2a-t20260827-230000-reviewer-orders-api',
     pending: true,
   }),
@@ -1390,8 +1397,11 @@ await test('Same-driver and cross-driver replacements partition telemetry', asyn
   assert.equal(tileCodex?.resultCount, 2);
   assert.equal(tileCodex?.model, 'gpt-5.4');
   assert.equal(tileCodex?.tuple, 'codex-gpt');
-  assert.equal(tileCodex?.strategy, 'quality');
-  assert.equal(tileCodex?.strategySource, 'overlay:stand');
+  const closed = store
+    .participantOf(store.readTask(home, tileTask.id), 'reviewer:orders-api')
+    .metadata.harnessHistory.at(-1);
+  for (const entry of [closed, tileCodex])
+    assert.ok(!Object.hasOwn(entry, 'strategy') && !Object.hasOwn(entry, 'strategySource'));
 });
 
 await test('Runtime producers keep distinct generations and session evidence', async () => {

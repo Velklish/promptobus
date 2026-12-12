@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-
+- Choose native models from confirmed local outcomes. Use `--prefer` and account coverage in place of strategies, ratings and quality floors. Connect local history sources individually. OpenCode windows remain a local-estimate. BB selection stays explicit.
 - Start a managed root with OpenCode or Claude Code and resume its retained native conversation after interruption. Claude Code has fixture coverage only.
 - Ask a running reporter with `report --task <root> --question <text>`. The terminal prints the matching completed reply. OpenCode reporter checks used version 2.3.2 with a local HTTP provider.
 

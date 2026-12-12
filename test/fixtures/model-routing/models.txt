@@ -1,31 +1,7 @@
-strategy: balanced · role: worker
-snapshot: 2026-09-05T09:00:12.000Z · 0 s old · source cache
-  example: availability 12 s old · source cache · checked 2026-09-05T09:00:00.000Z
-  example: inventory 12 s old · source cache · checked 2026-09-05T09:00:00.000Z
-  example: window 5h 12 s old · source cache · checked 2026-09-05T09:00:00.000Z
-  example: window 7d-deep 12 s old · source cache · checked 2026-09-05T09:00:00.000Z
-  other: availability 12 s old · source cache · checked 2026-09-05T09:00:00.000Z
-  other: inventory 12 s old · source cache · checked 2026-09-05T09:00:00.000Z
-overlays: user (absent) · workspace (absent)
-chosen: example-quick · example / example-quick · score 71.78
-
-candidates:
-  * example-quick     example / example-quick       available     71.78
-    other-steady      other / other-steady medium   unknown       56.94  (-10 unknown-availability)
-    example-deep-high example / example-deep high   available     54.56
-  - other-metered     other / other-metered         unknown          --  payg-not-allowed: pay-as-you-go; pass --allow-payg to consider it
-  - example-deep-max  example / example-deep max    available        --  role-not-allowed: rated for reviewer only
-
-availability:
-  example  available  tier example-plan (credentials) · plan example-plan (credentials) · capacity session 1 (default), weekly 1 (default), monthly 1 (default)
-      5h       session 40.0% used · 18000 s · account · resets 2026-09-05T13:00:00.000Z
-      7d-deep  weekly  12.0% used · 604800 s · model Example Deep · resets 2026-09-08T13:00:00.000Z
-  other    unknown    tier unknown · plan unknown · capacity session 1 (default), weekly 1 (default), monthly 1 (default)
-
-runtime models — not rated, never chosen automatically:
-    example / example-runtime-only  [no-zdr]
-
-warnings:
-  ! unknown-remaining: other exposes no limit source — remaining counted as 50 % and the candidate penalised 10 points
-  ! near-limit: example is running short — its session window "5h" (20.1 % elapsed, resets at 2026-09-05T13:00:00.000Z): it is 19.93 points ahead of its own pace, past the -15 the threshold allows. Propose --strategy economy to the person and run `promptobus models strategy --set economy` once they agree — nothing switches on its own
-  near-limit is measured from pace, not from a missing limit source — that one is `unknown-remaining` — and it is not raised at all under the strategy it would propose, so one snapshot names it under one strategy and not under another.
+Selection: ["example","example-deep",null] — explicit selection (auto)
+["example","example-deep",null] — user, 0 confirmed, 0 first, 0 corrected, 0 changes, 0 rejected, unknown seconds, unknown tokens, 40% used
+["example","example-quick",null] — constraint-mismatch
+["example","example-runtime-only",null] — constraint-mismatch
+["other","other-steady",null] — constraint-mismatch
+["other","other-metered",null] — constraint-mismatch
+No confirmed quality for this choice

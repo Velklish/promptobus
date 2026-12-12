@@ -15,7 +15,9 @@ export type WindowScope =
   | null;
 export interface InventoryModel {
   model: string;
-  rated: boolean;
+  efforts?: string[];
+  defaultEffort?: string;
+  isDefault?: boolean;
   hidden?: true;
   flags?: string[];
 }
@@ -51,6 +53,8 @@ export interface SnapshotEntry {
   poolWindowsUnbound?: true;
   inventoryCheckedAt?: string;
   inventorySource?: string;
+  accountScope?: string;
+  subscription?: string;
   windows?: AvailabilityWindow[];
 }
 export interface SnapshotEntryInput {
@@ -70,12 +74,15 @@ export interface SnapshotEntryInput {
   poolWindowsUnbound?: unknown;
   inventoryCheckedAt?: unknown;
   inventorySource?: unknown;
+  accountScope?: unknown;
+  subscription?: unknown;
   windows?: unknown;
 }
 export interface SnapshotDocument {
   schemaVersion: number;
   takenAt: string;
   harnesses: Record<string, SnapshotEntry>;
+  otherAccounts?: Record<string, SnapshotEntry[]>;
 }
 
 /** Snapshot document version, pinned by the schema and its golden fixture. A document of any
@@ -201,7 +208,12 @@ function modelOf(value: unknown): InventoryModel | null {
   const raw = value as UnknownRecord | null | undefined;
   const model = typeof raw?.model === 'string' ? raw.model.trim() : '';
   if (!model) return null;
-  const out: InventoryModel = { model, rated: raw!.rated === true };
+  const out: InventoryModel = { model };
+  if (Array.isArray(raw!.efforts))
+    out.efforts = raw!.efforts.filter((e): e is string => typeof e === 'string' && /^[a-z-]+$/.test(e));
+  if (typeof raw!.defaultEffort === 'string' && out.efforts?.includes(raw!.defaultEffort))
+    out.defaultEffort = raw!.defaultEffort;
+  if (raw!.isDefault === true) out.isDefault = true;
   if (raw!.hidden === true) out.hidden = true;
   const flags = Array.isArray(raw!.flags)
     ? [...new Set(raw!.flags.filter((f) => MODEL_FLAGS.includes(f as string)))]
@@ -327,6 +339,10 @@ export function snapshotEntry(entry: SnapshotEntryInput): SnapshotEntry {
   const autoPoolModels = modelList(entry.autoPoolModels);
   if (autoPoolModels) out.autoPoolModels = autoPoolModels;
   if (entry.poolWindowsUnbound === true) out.poolWindowsUnbound = true;
+  if (typeof entry.subscription === 'string' && /^[a-f0-9]{64}$/.test(entry.subscription))
+    out.subscription = entry.subscription;
+  if (typeof entry.accountScope === 'string' && /^[a-f0-9]{64}$/.test(entry.accountScope))
+    out.accountScope = entry.accountScope;
   if (isTimestamp(entry.inventoryCheckedAt)) out.inventoryCheckedAt = isoStamp(entry.inventoryCheckedAt);
   if (entry.inventorySource === 'probe' || entry.inventorySource === 'cache' || entry.inventorySource === 'manual') {
     out.inventorySource = entry.inventorySource;
@@ -385,16 +401,37 @@ export function entryExpiry(entry: Pick<SnapshotEntry, 'state' | 'resetAt' | 'ch
   return checked + AUTH_TTL_MS;
 }
 
-/** When an entry's limit windows ran out, as a stamp, or `null` when the cascade aged it by another line. */
-export function windowsExpiry(entry: SnapshotEntry | null | undefined) {
-  if (!Array.isArray(entry?.windows) || !entry.windows.length) return null;
-  const at = entryExpiry(entry);
-  return at === Date.parse(entry.checkedAt) + WINDOW_TTL_MS ? isoStamp(at) : null;
-}
-
 /** Whether the entry may still be used at that moment. */
 export function entryLive(entry: SnapshotEntry, at = Date.now()) {
   return at < entryExpiry(entry);
+}
+
+export function accountEntry(doc: SnapshotDocument | null, harness: string, subscription?: string) {
+  const active = doc?.harnesses[harness];
+  if (active?.subscription === subscription) return active;
+  return doc?.otherAccounts?.[harness]?.find((row) => row.subscription === subscription);
+}
+
+// Keep the ordinary single-account snapshot small. A live reading for another subscription
+// must survive a switch, particularly an exhaustion that only its owner can clear.
+function replaceAccount(
+  doc: SnapshotDocument,
+  harness: string,
+  subscription: string | undefined,
+  entry: SnapshotEntry | null,
+  at: number,
+) {
+  const others = [doc.harnesses[harness], ...(doc.otherAccounts?.[harness] ?? [])].filter(
+    (row) => row && row.subscription !== subscription && entryLive(row, at),
+  );
+  const next = entry ?? others.shift();
+  if (next) doc.harnesses[harness] = next;
+  else delete doc.harnesses[harness];
+  if (others.length) (doc.otherAccounts ??= {})[harness] = others;
+  else if (doc.otherAccounts) {
+    delete doc.otherAccounts[harness];
+    if (!Object.keys(doc.otherAccounts).length) delete doc.otherAccounts;
+  }
 }
 
 /** Entries reused without asking the harness. `refresh` drops every live one except a sticky
@@ -431,7 +468,8 @@ export function writeEntries(
   // ago is exactly the read-modify-write that loses a neighbour's entries.
   return withCacheLock(file, (locked) => {
     const stored = readSnapshot(host);
-    const harnesses = { ...(stored?.harnesses ?? {}) };
+    const doc: SnapshotDocument = stored ?? { schemaVersion: SNAPSHOT_VERSION, takenAt: isoStamp(at), harnesses: {} };
+    doc.takenAt = isoStamp(at);
     const dropped: string[] = [];
     const contended = !locked;
     for (const [harness, entry] of Object.entries(entries)) {
@@ -439,12 +477,12 @@ export function writeEntries(
         dropped.push(harness);
         continue;
       }
-      harnesses[harness] = snapshotEntry(entry);
+      const next = snapshotEntry(entry);
+      replaceAccount(doc, harness, next.subscription, next, at);
     }
     // The schema wants at least one harness: an empty document is not a snapshot of
     // anything, and writing one would only give the next reader a file to parse.
-    if (!Object.keys(harnesses).length) return { doc: null, dropped, contended };
-    const doc = { schemaVersion: SNAPSHOT_VERSION, takenAt: isoStamp(at), harnesses };
+    if (!Object.keys(doc.harnesses).length) return { doc: null, dropped, contended };
     writeFileAtomic(file, `${JSON.stringify(doc, null, 2)}\n`, { mode: CACHE_MODE });
     return { doc, dropped, contended };
   });
@@ -452,24 +490,23 @@ export function writeEntries(
 
 /** Drop a sticky exhaustion — the `--clear-exhausted` library half. Only the sticky kind, and
  * the entry is removed rather than rewritten: nothing is known about that harness after. */
-export function clearExhausted(host: CacheHost, harness: string, { dryRun = false } = {}) {
-  if (dryRun) return stickyExhaustion(readSnapshot(host)?.harnesses?.[harness]);
+export function clearExhausted(
+  host: CacheHost,
+  harness: string,
+  { dryRun = false, subscription }: { dryRun?: boolean; subscription?: string } = {},
+) {
+  if (dryRun) return stickyExhaustion(accountEntry(readSnapshot(host), harness, subscription));
   const file = cacheFileOf(host);
   // Under the same lock as `writeEntries`: this is a read-modify-write of one document, and a
   // preflight landing between its read and its rename would come back from the dead.
   return withCacheLock(file, () => {
     const stored = readSnapshot(host);
-    const entry = stored?.harnesses?.[harness];
-    if (!stickyExhaustion(entry)) return false;
-    const harnesses = { ...stored!.harnesses };
-    delete harnesses[harness];
-    if (!Object.keys(harnesses).length) rmSync(file, { force: true });
+    if (!stored || !stickyExhaustion(accountEntry(stored, harness, subscription))) return false;
+    replaceAccount(stored, harness, subscription, null, Date.now());
+    if (!Object.keys(stored.harnesses).length) rmSync(file, { force: true });
     else {
-      writeFileAtomic(
-        file,
-        `${JSON.stringify({ schemaVersion: SNAPSHOT_VERSION, takenAt: isoStamp(), harnesses }, null, 2)}\n`,
-        { mode: CACHE_MODE },
-      );
+      stored.takenAt = isoStamp();
+      writeFileAtomic(file, JSON.stringify(stored, null, 2) + '\n', { mode: CACHE_MODE });
     }
     return true;
   });
@@ -481,17 +518,27 @@ export function markExhausted(
   host: CacheHost,
   harness: string,
   {
+    subscription,
     resetAt = null,
     reason = null,
     message = null,
     at = Date.now(),
     dryRun = false,
-  }: { resetAt?: string | null; reason?: string | null; message?: string | null; at?: number; dryRun?: boolean } = {},
+  }: {
+    subscription?: string;
+    resetAt?: string | null;
+    reason?: string | null;
+    message?: string | null;
+    at?: number;
+    dryRun?: boolean;
+  } = {},
 ) {
-  const previous = readSnapshot(host)?.harnesses?.[harness];
+  const previous = accountEntry(readSnapshot(host), harness, subscription);
   const known = isTimestamp(resetAt);
   const derived = known ? 'subscription_exhausted' : 'manual_exhaustion';
   const entry = snapshotEntry({
+    subscription,
+    accountScope: previous?.accountScope,
     state: 'exhausted',
     reason: reason === 'subscription_exhausted' || reason === 'manual_exhaustion' ? reason : derived,
     message:
