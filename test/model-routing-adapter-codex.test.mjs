@@ -1,7 +1,7 @@
 // Every stub response includes stderr noise. The harness must never acquire a thread.
 import './home.mjs';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import test, { after } from 'node:test';
@@ -459,18 +459,20 @@ test('an app-server that never answers ends on the budget as unknown / probe_tim
 });
 
 test('the probe does not block the event loop, so the preflight budget can still fire', async () => {
-  // A blocked event loop coalesces missed interval ticks.
-  const started = Date.now();
+  const capture = path.join(SB, 'pending-initialize.json');
+  process.env[INIT_CAPTURE_VAR] = capture;
   let ticks = 0;
   const beat = setInterval(() => {
-    ticks += 1;
+    if (existsSync(capture) && ++ticks === 9) unlinkSync(capture);
   }, 20);
-  const verdict = await probe();
-  clearInterval(beat);
-  const took = Date.now() - started;
-  assert.equal(verdict.state, 'available', verdict.message);
-  assert.ok(took > 150, `app-server answered in ${took} ms — too fast to prove anything`);
-  assert.ok(ticks >= 5, `a 20 ms interval ticked ${ticks} times while a ${took} ms probe ran`);
+  try {
+    const verdict = await probe({ flags: 'hold-init' });
+    assert.equal(verdict.state, 'available', verdict.message);
+    assert.equal(ticks, 9, 'the timer must progress while initialize is awaiting a reply');
+  } finally {
+    clearInterval(beat);
+    delete process.env[INIT_CAPTURE_VAR];
+  }
 });
 
 test('the deadline holds when a grandchild keeps the pipe open, and the pipes are let go', async (t) => {

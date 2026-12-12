@@ -93,6 +93,7 @@ export const HARNESS_VERSION = 'codex-cli 0.0.0-fixture';
 // that grows one env var per case stops being readable at the fourth.
 //
 //   hang            — never answer `initialize`; the probe must end on its budget
+//   hold-init       — wait for the probe timer to remove the captured request
 //   unsupported     — `account/rateLimits/read` refuses the way a binary WITHOUT
 //                     the method refuses (serde `unknown variant`), which is what
 //                     sends the probe to the notification
@@ -549,6 +550,13 @@ async function appServer() {
       // on a reply. The stand does not close stdin either — a closed stream is a
       // different failure and has its own case.
       if (probe.has('hang')) return;
+      if (capture && probe.has('hold-init')) {
+        const deadline = Date.now() + 3000;
+        while (existsSync(capture)) {
+          if (Date.now() >= deadline) throw new Error('probe timer did not release initialize');
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      }
       reply(id, {
         userAgent: 'codex-stub',
         platformOs: process.platform,

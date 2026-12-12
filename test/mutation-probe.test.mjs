@@ -636,7 +636,7 @@ await test('the contributing gate step requires a clean committed baseline and e
       .replace(/not valid UTF-8/gi, 'invalid UTF-8')
       .split(/[.!?]/)
       .filter((line) => !/\b(?:no|never|cannot|not(?! (?:from )?Git\b))\b/i.test(line));
-  const check = (step, quality) => {
+  const assertProbeGuide = (step, quality) => {
     const baseline = claims(step).join('.');
     assert.match(baseline, /(?:refuse|reject)s? (?:a )?dirty (?:tree|checkout)/i);
     assert.match(baseline, /clean,? committed (?:baseline|tree|checkout)/i);
@@ -650,18 +650,18 @@ await test('the contributing gate step requires a clean committed baseline and e
       /(?:refuses?|rejects?) invalid UTF-8 before (?:writing|any write)|invalid UTF-8 is (?:refused|rejected) before (?:writing|anything is written)/i,
     );
   };
-  check(gate, section('Source quality'));
+  assertProbeGuide(gate, section('Source quality'));
   const step =
     'Use a clean committed tree. Reject a dirty checkout. Save a byte snapshot. Restore from the snapshot, not Git.';
   const quality = 'For `--mutate`, reject invalid UTF-8\nbefore any write.';
-  check(step, quality);
+  assertProbeGuide(step, quality);
   for (const missing of ['clean', 'committed', 'dirty', 'byte', 'not Git'])
-    assert.throws(() => check(step.replace(missing, ''), quality), assert.AssertionError);
-  assert.throws(() => check(step.replace('Reject', 'Do not reject'), quality), assert.AssertionError);
+    assert.throws(() => assertProbeGuide(step.replace(missing, ''), quality), assert.AssertionError);
+  assert.throws(() => assertProbeGuide(step.replace('Reject', 'Do not reject'), quality), assert.AssertionError);
   assert.throws(
-    () => check(step.replace('snapshot, not Git', 'Git, not the snapshot'), quality),
+    () => assertProbeGuide(step.replace('snapshot, not Git', 'Git, not the snapshot'), quality),
     assert.AssertionError,
   );
   for (const wrong of ['', quality.replace('before', 'after'), quality.replace('reject', 'never reject')])
-    assert.throws(() => check(step, wrong), assert.AssertionError);
+    assert.throws(() => assertProbeGuide(step, wrong), assert.AssertionError);
 });

@@ -423,8 +423,9 @@ test('task watchers isolate aborts and hold a seat until activation settles', as
     loops.push(loop);
     return loop;
   };
+  // This file has its own process. Node can still list a previous watcher after its close event.
   const watcherCount = () => process.getActiveResourcesInfo().filter((kind) => kind === 'FSEventWrap').length;
-  const baselineWatchers = watcherCount();
+  await until(() => watcherCount() === 0);
   try {
     for (const task of tasks) {
       createTask(HOME, { id: task, title: 'owned task loop', owner: 'root-session' });
@@ -472,19 +473,19 @@ test('task watchers isolate aborts and hold a seat until activation settles', as
     controllers[1].abort();
     await second;
 
-    await until(() => watcherCount() === baselineWatchers);
+    await until(() => watcherCount() === 0);
     sendMessage(HOME, tasks[2], { from: 'orchestrator', to: 'worker:fixture', type: 'task', body: 'hold activation' });
     const pending = start(2);
     await until(() => active === 1);
     const activeWatchers = watcherCount();
     assert.ok(
       readWardenMark(HOME, tasks[2])?.pid === process.pid &&
-        (process.platform === 'darwin' ? activeWatchers === baselineWatchers : activeWatchers > baselineWatchers),
+        (process.platform === 'darwin' ? activeWatchers === 0 : activeWatchers > 0),
       [
         process.platform === 'darwin'
           ? 'Darwin creates no watcher handles while the owned task activation is held'
           : 'non-Darwin has watcher handles while the owned task activation is held',
-        JSON.stringify({ platform: process.platform, baselineWatchers, activeWatchers }),
+        JSON.stringify({ platform: process.platform, activeWatchers }),
       ].join(' — '),
     );
     controllers[2].abort();
@@ -525,8 +526,8 @@ test('task watchers isolate aborts and hold a seat until activation settles', as
       !existsSync(wardenMarkFile(HOME, tasks[3])),
       'only actual legacy process exit permits a new task loop to claim and clean its seat',
     );
-    await until(() => watcherCount() === baselineWatchers);
-    assert.equal(watcherCount(), baselineWatchers, 'all task watcher handles were released after cleanup');
+    await until(() => watcherCount() === 0);
+    assert.equal(watcherCount(), 0, 'all task watcher handles were released after cleanup');
   } finally {
     pendingRelease();
     controllers.forEach((controller) => controller.abort());
