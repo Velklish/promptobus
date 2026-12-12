@@ -287,7 +287,7 @@ checkout was approved once in Claude Code. If a new repository returns
 before retrying the lift. Promptobus leaves the harness's trust records to
 Claude Code.
 
-**A repeat spawn restarts a dead participant, and refuses at an address whose session is alive**: it would send a second session into the running one's worktree and branch. The refusal names the second-slice route (`--worker <name>`) and the restart route: `promptobus stop <address> --task <id>`, both filled in, for any harness whose driver declares `stop` — all four do — and the driver's stop phrase only for one that does not. That stop takes this one participant through its driver and leaves the task open ([Status, done, sweep](#status-done-sweep-dismiss-history)).
+**Repeat spawn.** A repeat spawn restarts a dead participant. It refuses to put a second live session in the same worktree and branch. The refusal names the second-slice route (`--worker <name>`) and the restart route: `promptobus stop <address> --task <id>`, both filled in, for any harness whose driver declares `stop` — all four do — and the driver's stop phrase only for one that does not. That stop takes this one participant through its driver and leaves the task open ([Status, done, sweep](#status-done-sweep-dismiss-history)).
 
 A lift that cannot confirm a session persists `metadata.session: null`; this says that the session reference was not recorded at write time, not that the journal proves whether a session existed briefly. `promptobus status` reports that diagnostic alongside the session-state line based on `metadata.name` and the supplied session snapshot. A legacy participant record with neither `session` nor `sessionId` gets the corresponding incomplete diagnostic alongside its session-state line.
 
@@ -587,14 +587,17 @@ deadline.
 
 **It resolves the binaries first, once each, and the budget covers that too.** Every adapter's `tool` is resolved before the race — one call per binary name, so two harnesses naming one binary cost one resolve — and each probe is handed its answer. A host that has no `resolveToolBin`, or whose call throws, yields `null` for that harness, and the adapter says in its own words what a missing binary means. The resolve runs under the same deadline as the probes: when it is spent, no further binary is resolved and the harnesses that were never reached report `probe_timeout` saying the budget went on resolving — a slow harness and a slow host send a person to different places. A synchronous call cannot be interrupted, so a run may outlive its budget by the one resolve already in flight, and by no more.
 
-What is asked, and what is taken from the cache:
+For a routed launch, the preflight policy depends on the command and flags.
+The examples omit unrelated launch arguments.
 
-| Run | Probed | Taken from the cache |
+| Call | Policy | Availability checks |
 |---|---|---|
-| plain | harnesses with no live entry | every live entry |
-| `--refresh` | everything except a reset-less exhaustion | a reset-less exhaustion, which no probe can lift |
-| `--dry-run` | nothing | every live entry; the rest is `unknown` / `stale_cache` |
-| `--refresh --dry-run` | none | cache or unknown availability |
+| `spawn` | reuse | Use unexpired entries and probe missing or stale ones. Recheck timed exhaustion as described below. |
+| `spawn --refresh` | refresh | Probe eligible clients except those marked exhausted without a reset time. |
+| `models` | refresh | Same checks as `models --refresh`. Exhaustion without a reset time still applies. |
+| `models --no-probe` | cache-only | Read saved entries without contacting clients. |
+| `spawn --dry-run` | cache-only | Use live entries. Missing or expired availability yields `unknown` / `stale_cache`. |
+| `spawn --refresh --dry-run` | cache-only | The preview suppresses probes even with `--refresh`. |
 
 A routed lift also re-probes an exhaustion with a known future `resetAt`, even if the cache would otherwise hold it. A successful probe may reveal a plan upgrade before the reset. A failed probe leaves the held exhaustion in place; a reset-less exhaustion remains sticky until `--clear-exhausted`.
 
@@ -1096,7 +1099,7 @@ Claiming the child mailbox from another session also starts a fresh health gener
 
 `dismiss <address>` drops a finished participant from watch. The task mailbox owner does it, or an approver of this task holding its own recorded session — the proof `sweep` and `stop` share.
 
-`stop <address>` closes ONE participant's session and leaves the task open. The task mailbox owner stops it, or an approver of this task holding its own recorded session — the same proof `dismiss` and `sweep` use; `done` stays the owner's alone. It refuses an address that is not a participant of this task and a participant lifted `attached`, whose session is a person's own window the mechanism never owned. A managed root orchestrator is stopped through its driver. An absent session is ordinarily a no-op; Codex retains a stale record whose final command accounting is unknown rather than treating process absence as confirmed cleanup. A session whose state could not be read is not that, and `stop` refuses it with exit 1, on any harness, and says why: the harness binary was not found or does not start (the line names what was looked for), tmux could not be run for a Cursor participant (named the same way), the harness registry could not be read, the harness's registry home is named by nobody (the Cursor and Codex refusal), or there is nobody to ask. A record with no session reference never gets this far — it was not started by this mechanism, and the command refuses it earlier. The line says nothing was stopped and the session may still be running. A managed Codex root requesting its own Stop can receive exit 0 while completion is pending. Another authorized session must check the retained Stop proof. Unconfirmed synchronous Stop returns exit 1 and retains the record. Confirmed Stop retires the disposable session record through the driver.
+`stop <address>` closes one participant's session and leaves the task open. The task mailbox owner stops it, or an approver of this task holding its own recorded session — the same proof `dismiss` and `sweep` use; `done` stays the owner's alone. It refuses an address that is not a participant of this task and a participant lifted `attached`, whose session is a person's own window the mechanism never owned. A managed root orchestrator is stopped through its driver. An absent session is ordinarily a no-op; Codex retains a stale record whose final command accounting is unknown rather than treating process absence as confirmed cleanup. A session whose state could not be read is not that, and `stop` refuses it with exit 1, on any harness, and says why: the harness binary was not found or does not start (the line names what was looked for), tmux could not be run for a Cursor participant (named the same way), the harness registry could not be read, the harness's registry home is named by nobody (the Cursor and Codex refusal), or there is nobody to ask. A record with no session reference never gets this far — it was not started by this mechanism, and the command refuses it earlier. The line says nothing was stopped and the session may still be running. A managed Codex root requesting its own Stop can receive exit 0 while completion is pending. Another authorized session must check the retained Stop proof. Unconfirmed synchronous Stop returns exit 1 and retains the record. Confirmed Stop retires the disposable session record through the driver.
 
 Across harnesses, requesting Stop is not evidence that the disposable session
 record was retired. A refusal or unresolved attempt leaves that evidence intact;

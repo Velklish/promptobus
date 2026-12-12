@@ -372,3 +372,51 @@ test('routing docs: warning output and reset instructions use separate decision 
   assert.ok(terms.includes('`inventoryCheckedAt`'));
   assert.ok(terms.includes('`routingDiagnosis`'));
 });
+
+test('routing docs: optional driver inputs match their public declarations', () => {
+  const source = readFileSync(new URL('../src/driver.ts', import.meta.url), 'utf8');
+  const tokens = (s) => s.replace(/\s+/g, '');
+  for (const [type, field] of [
+    ['SpawnContext', 'settingsSource'],
+    ['DriverOptions', 'provenVersion'],
+  ]) {
+    const declaration = source.split('export interface ' + type + ' {')[1].split('\n}')[0];
+    const signature = declaration.split('\n').find((line) => line.trim().startsWith(field + '?:'));
+    assert.ok(signature, type + '.' + field);
+    const rows = drivers.split('\n').filter((line) => tokens(line).startsWith('|`' + type + '`|'));
+    const fields = rows.map((row) => tokens(row.split('`')[3].replaceAll('\\|', '|')));
+    assert.deepEqual(
+      fields.filter((item) => item.startsWith(field)),
+      [tokens(signature)],
+      type + '.' + field,
+    );
+  }
+});
+
+test('routing docs: preflight examples distinguish refresh, reuse and cache only', () => {
+  const availability = section(cli, '### Availability:');
+  const table = availability.split(/\n\s*\n/).find((block) => /\|\s*`spawn`\s*\|/.test(block));
+  const rows = (table ?? '')
+    .split('\n')
+    .filter((line) => line.startsWith('|'))
+    .map((line) =>
+      line
+        .split('|')
+        .slice(1, -1)
+        .map((cell) => cell.trim().replaceAll('`', '').replace(/\s+/g, ' ')),
+    );
+  for (const [call, policy] of [
+    ['spawn', 'reuse'],
+    ['spawn --refresh', 'refresh'],
+    ['spawn --dry-run', 'cache-only'],
+    ['models', 'refresh'],
+    ['models --no-probe', 'cache-only'],
+    ['spawn --refresh --dry-run', 'cache-only'],
+  ]) {
+    assert.deepEqual(
+      rows.filter(([name]) => name === call).map((row) => row[1]),
+      [policy],
+      call,
+    );
+  }
+});

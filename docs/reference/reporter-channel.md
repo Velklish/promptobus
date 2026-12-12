@@ -36,7 +36,7 @@ user's mailbox intact.
 ## Starting an OpenCode reporter
 
 Use `promptobus report --task <root> --harness opencode --model <provider>/<model>`.
-The verified client is 2.3.2. The holder must offer and confirm the selected
+OpenCode reporter isolation requires [version 2.3.2](03-cli.md#report). The holder must offer and confirm the selected
 model and variant. The reporter uses reviewer policy and its own step history.
 Explicit assignments and relaunches require available inventory, a free seat
 and confirmed billing permission.

@@ -2,17 +2,22 @@
 
 `SpawnContext.skillsRoot` selects the native skills layout independently of `root`, which still identifies the bus workspace. Omit it to keep the workspace layout; pass `null` to deliver no layout. Cursor, Codex and OpenCode use this selection for skill files. Claude receives the selected plugin directory. Only its adapter reads `.claude/settings.json` from the selected layout and copies only `skillOverrides`. An explicit context selection disables this read. Worker, reviewer and approver assembly passes the target repository to the Host content callbacks. Root roles retain workspace defaults.
 
-One page per harness contract. A driver owns the vocabulary of its binary — options, command
-words, how a lift plan becomes a launch — and nothing above it: which servers a participant
-gets is the workspace's call, and how a task is journalled is the engine's.
+A driver prepares and starts its binary. The workspace selects the participant's
+servers. The engine records task events.
+
+The [driver contract](../../src/driver.ts) defines these optional fields.
+
+| Type | Member | Use |
+|---|---|---|
+| `SpawnContext` | `settingsSource?: { root: string \| null; syncHint(): string };` | Claude skips the settings file if the source or root is absent. On a parse error, the warning includes the Host's repair hint. |
+| `DriverOptions` | `provenVersion?: string;` | Identifies the client version used to verify wake delivery. Admission checks have their own version requirements. |
 
 The CLI registry contains Claude Code (`claude`), Cursor (`cursor`), Codex
 (`codex`), and OpenCode (`opencode`). This is a source inventory. It does not
 establish live account availability, automatic role eligibility in the
 [native selection](../guides/model-routing.md), or hook parity.
 
-Facts here were measured on the binaries named beside them. Where a harness publishes no
-documentation for what the mechanism uses, that is said rather than implied.
+Measurements apply to the client builds named with each result.
 
 ## Driver lookup
 
@@ -162,7 +167,8 @@ Cursor cannot isolate the install-root project layer. OpenCode uses a provider/m
 
 ## BB provider selection
 
-The optional BB facade selects an explicit SDK provider and model. It records
+The BB facade requires a model. If you omit the provider, the reviewer uses
+`promptobus-codex-reviewer` and other roles use `codex`. BB records
 `runtime: bb`, underlying `harness: codex`, `harness: cursor` or
 `harness: opencode`, SDK provider/model, native model,
 reasoning, selection source and observation scope/time in participant metadata.
@@ -180,8 +186,7 @@ Questions are answered in the BB conversation using task, mailbox and artifact r
 Teamleads have a single task and no child orchestrator identity. Teamleads and approvers
 route participant messages through that task’s orchestrator.
 
-Ordinary roles default to Codex. Workers can explicitly select Cursor or OpenCode;
-approvers can explicitly select Cursor. Every selected provider must support
+Every selected provider must support
 `accept-edits`. Other role/provider pairs refuse. The selected provider survives
 binding, environment preparation, spawn, authenticated tools and recovery.
 See [provider selection](../../integrations/bb/README.md#provider-and-model-selection)
