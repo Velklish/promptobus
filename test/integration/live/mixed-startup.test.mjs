@@ -91,13 +91,9 @@ for (const malformed of [false, true]) {
       try {
         if (malformed) writeFileSync(retainSeatFlag, 'retain malformed task warden seat');
         run = start([], { PROMPTOBUS_E2E_ROOT: externalMechanism, PROMPTOBUS_TEST_MIXED_COLD_START: barrier });
-        owner = await waitFor(
-          () => {
-            if (run.exit) assert.fail(JSON.stringify({ exit: run.exit, out: run.out }));
-            return readCompleteJson(barrier);
-          },
-          { timeoutMs: 60000 },
-        );
+        await waitFor(() => existsSync(barrier) || run.exit, { timeoutMs: 60000 });
+        owner = readCompleteJson(barrier);
+        if (run.exit) assert.fail(JSON.stringify({ exit: run.exit, out: run.out }));
         const task = owner ? store.readTask(owner.home, owner.task) : null;
         const pending =
           owner?.cli &&
@@ -139,11 +135,13 @@ for (const malformed of [false, true]) {
           assert.match(out, /cleanup unconfirmed; sandbox retained/);
         }
       } finally {
-        if (malformed) rmSync(retainSeatFlag);
+        if (malformed) rmSync(retainSeatFlag, { force: true });
+        if (!existsSync(barrier + '.release')) writeFileSync(barrier + '.release', 'release');
         if (run && !run.exit) {
           run.child.kill('SIGKILL');
           await run.done;
         }
+        owner ??= readCompleteJson(barrier);
         for (const owned of [owner?.cli, owner?.owner]) {
           if (owned && processState(owned) === 'alive') {
             try {
