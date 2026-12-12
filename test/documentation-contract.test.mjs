@@ -1791,9 +1791,25 @@ test('docs: the English authoring guide names the closed snapshot list', () => {
 test('docs: the handover schema describes byte restoration and the installed probe requirements', () => {
   const probeSchema = JSON.parse(read('schemas/bus/handover-record.schema.json')).$defs.mutationProbe;
 
-  for (const text of [probeSchema.properties.tree.description, read('docs/guides/contributing.md')]) {
-    assertContains(text, /restores.{0,20}original bytes.{0,16}regex replacement decodes.{0,16}input as UTF-8/i);
-  }
+  const probeFacts = (text) => {
+    const statements = compact(text)
+      .split(/[.!?]/)
+      .filter((line) => !/\b(?:never|not|cannot)\b/i.test(line));
+    return {
+      restore: statements.some((line) => /\brestores? (?:the )?original bytes\b/i.test(line)),
+      decode: statements.some((line) =>
+        /(?:regex replacement|--mutate).{0,30}\bdecodes? (?:the )?input as UTF-8\b/i.test(line),
+      ),
+    };
+  };
+  const quality = section(read('docs/guides/contributing.md'), '## Source quality');
+  const both = { restore: true, decode: true };
+  for (const text of [probeSchema.properties.tree.description, quality]) assert.deepEqual(probeFacts(text), both);
+  const decode = '`--mutate` decodes input as UTF-8.';
+  const restore = 'After the check, restore the original bytes.';
+  assert.deepEqual(probeFacts(decode + ' ' + restore), both);
+  assert.deepEqual(probeFacts(decode), { restore: false, decode: true });
+  assert.deepEqual(probeFacts(restore), { restore: true, decode: false });
   assertContains(read('docs/reference/04-protocol.md'), /restores.{0,20}file from.{0,10}pre-mutation byte snapshot/i);
   assertContains(
     probeSchema.properties.treeLag.description,
@@ -1851,11 +1867,54 @@ test('docs: guides reflect declared strict-Host BB selection and current worktre
   assert.ok(!has(read('docs/guides/contributing.md'), 'agent worktrees under `.claude/worktrees` — stay out'));
 });
 
-test('docs: Unreleased records first MCP calls for pull drivers without registerWake', () => {
-  assertContains(
-    section(changelog, '## [Unreleased]'),
-    'Allow pull drivers without `registerWake` to join the bus. Their first MCP tool call previously failed with a missing-method error.',
-  );
+function wakeFix(text) {
+  const versions = text.match(/^## \[.+$/gm) ?? [];
+  const heading = versions.find((line) => /^## \[0\.40\.0\] — \d{4}-\d{2}-\d{2}$/.test(line)) ?? '## [Unreleased]';
+  const index = versions.indexOf(heading);
+  if (index < 0 || !versions[index + 1]?.startsWith('## [0.39.0]')) return [];
+  const fixed = section(section(text, heading), '### Fixed');
+  const rows = fixed
+    .split('\n')
+    .filter((line) => line.trimStart().startsWith('|'))
+    .map((line) =>
+      line
+        .split('|')
+        .slice(1, -1)
+        .map((cell) => cell.trim().replaceAll('`', '').replace(/\s+/g, ' ')),
+    );
+  const head = rows.findIndex((row) => row.join('/') === 'Activation/registerWake/First MCP tool call');
+  return head < 0
+    ? []
+    : rows
+        .slice(head + 2)
+        .filter(([mode]) => mode === 'pull' || mode === 'push')
+        .sort();
+}
+
+test('docs: 0.40.0 records how missing registerWake affects the first MCP call', () => {
+  const expected = [
+    ['pull', 'absent', 'join'],
+    ['push', 'absent', 'error'],
+  ];
+  assert.deepEqual(wakeFix(changelog), expected);
+});
+
+test('docs: later Unreleased or another release cannot supply the wake fix', () => {
+  const fix = [
+    '### Fixed',
+    '| Activation | registerWake | First MCP tool call |',
+    '| --- | --- | --- |',
+    '|  push | absent | error |',
+    '| pull | absent  | join |',
+  ].join('\n');
+  const current = '## [0.40.0] — 2030-01-01';
+  const next = '## [Unreleased]';
+  const older = '## [0.39.0] — 2026-12-07';
+  for (const header of [next, current, next + '\n' + current]) {
+    assert.equal(wakeFix([header, fix, older].join('\n')).length, 2);
+  }
+  assert.deepEqual(wakeFix([next, fix, current, older].join('\n')), []);
+  assert.deepEqual(wakeFix([current, older, fix].join('\n')), []);
 });
 
 test('docs: 0.39.0 changelog records declared strict-Host selection and ambient git/resume fixes', () => {

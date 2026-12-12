@@ -7,42 +7,60 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-- Choose native models from confirmed local outcomes. Use `--prefer` and account coverage in place of strategies, ratings and quality floors. Connect local history sources individually. OpenCode windows remain a local-estimate. BB selection stays explicit.
-- Start a managed root with OpenCode or Claude Code and resume its retained native conversation after interruption. Claude Code has fixture coverage only.
-- Ask a running reporter with `report --task <root> --question <text>`. The terminal prints the matching completed reply. OpenCode reporter checks used version 2.3.2 with a local HTTP provider.
-
 ### Changed
 
-- The shorter agent guide links directly to the worker and approver procedures and survives repeated adapter setup.
-- Import `Task`, `Participant`, `Message`, `Artifact` and `MESSAGE_TYPES` from `promptobus` and load schemas from `promptobus/schemas/bus/`. Driver options no longer expose the empty `effortMinVersion` map. Record versions and schema IDs stay unchanged. Resume requires recorded worktree ownership. Cleanup preserves Git locks even without a reason. Session publication and rollback check launch ownership. BB observation requires a negotiated native protocol and skips unsupported histories.
+#### Breaking changes and upgrade steps
 
-- The warden checks new and rebound sessions between heartbeats. A replacement launch gets a fresh check even if it reuses the same session ID. If a reserved Claude session initially reports `gone`, its matching short ID prompts one fresh check. An unavailable heartbeat snapshot preserves the retry delay on the same socket. Recovery restores the last delivery result in `status` and accounts for mail that arrived during the outage. Each worktree registration check reads the three checkout paths in one Git invocation and rejects ambiguous output.
-- Keep working guides focused on current requirements, consolidate BB and Codex constraints, and check installation commands against the package manifest.
-- [Stub stands](docs/reference/03-cli.md#participant-live-checks) isolate model inventory and coverage. Live launches still check the selected client and the user and workspace policies.
-- Worker and reviewer launch tests now report each scenario through Node's test runner.
-  A mismatch in the ordered rules names the role, the plan or command output,
-  the rule position and both paths.
+Check [installation prerequisites](docs/guides/install.md#1-package) before changing configuration or migrating state. Save a copy of the workspace and account policies. Keep launches paused until validation succeeds and you have checked the eligible models and costs.
 
-- Run the Cursor and Codex orchestration test in the process pool. The Claude heartbeat and timed shutdown tests still run serially.
-- `npm run codex-schema` checks the operations the holder uses offline and against temporary output from the installed Codex CLI. Compatible additions, descriptions and ordering changes no longer require a new capture. Warden status identifies Codex delivery without treating schema generation as proof of injection.
-- **Breaking API change.** Driver registries and `DRIVER_DECLARATIONS` now contain only `drivers`. Pass a selected harness ID to `driverFor` and `checkWake`. New participant records use `unknown` when no harness is established.
-- New launches require an explicit choice, a routing decision or one eligible harness. Add `--harness claude` to scripts that relied on Claude Code and include `claude` in `tools`. Missing or empty `tools` disables new standalone launches.
+- **Launch selection.** Declare enabled harnesses in `promptobus.json` under `tools`. A missing or empty list disables new standalone launches. Installing hooks records `harnesses` without granting launch permission. To keep scripts on Claude Code, enable `claude` and pass `--harness claude`. Without explicit selection or a routing decision, only one eligible harness may remain. An unresolved choice blocks unattended launches and previews. A refusal never authorizes switching models.
+- **Model commands.** Replace `models strategy`, `models calibrate` and `--strategy` with [model commands](docs/reference/03-cli.md#model-routing). Use `--prefer reliability|speed|economy` per assignment. Remove `--rating`, `--ratings`, `--weight`, `--weights`, `--quality-floor`, `--qualityFloor`, `--profile`, `--catalog`, `--set`, `--write` and `--yes` from routing and launch commands. [Service profiles](docs/reference/03-cli.md#shared-service) remain separate.
+- **Policy files.** Replace routing profiles and manual catalogs with client inventory and policy overlays. Delete `ratings`, `weights`, `defaults`, `penalties`, `bonuses`, `priority`, `balance`, `nearLimit.underspend`, `qualityFloor` and `reviewerQualityFloor` from overlays. Set [account coverage](docs/guides/model-routing.md#the-overlay-to-copy). In [tuple filters](docs/guides/model-routing.md#the-layers), including `byRole`, replace catalog IDs with compact JSON strings encoding `[harness,model,effort]`. Use `null` for absent effort. Run `models validate` and compare each ID with the exact `tupleId` from `models --json`. The CLI leaves policy files intact.
+- **Host and pipeline.** Remove step `qualityFloor`, role `floor` and calls to `defaultFloor`. Keep `routingPaths()` and treat `writable` as descriptive. [`routingDiagnosis(host)`](docs/reference/02-host.md#routingdiagnosis-routing-readiness-without-probes) reads the cache and returns `mode: 'auto'` in place of `strategy`. Check `errors`, `skipped` and `failure` before using its readings. Standalone Hosts distinguish omitted `tools` with `toolsDeclarationMissing`.
+- **Decision JSON.** Update consumers to the [decision schema](schemas/model-routing/decision.schema.json). Read `prefer`, `complexity`, `reason`, `chosen`, `offer`, `candidates` and `warnings` alongside `role` and `step`. Drop the old score, strategy and snapshot assumptions. A successful diagnostic can return `chosen: null`. A launch still needs an eligible selection.
+- **Driver lookup.** Remove `fallback` from `createRegistry({ drivers })`. Registries and `DRIVER_DECLARATIONS` expose only `drivers`. Pass the selected ID to `driverFor(registry, harness)` and `checkWake(harness, env?)`. Handle `unknown` when a participant has no established harness. A metadata lookup grants no launch permission.
+- **Driver preparation.** Replace `SpawnContext.extraSettings` with optional [`SpawnContext.settingsSource`](docs/reference/05-drivers.md). Only Claude Code reads workspace `skillOverrides`. Remove `DriverOptions.effortMinVersion`. Handle an absent `provenVersion` when reporting wake evidence.
+- **Bus imports.** Replace `TaskV1`, `ParticipantV1`, `MessageV1`, `ArtifactV1` and `MESSAGE_TYPES_V1` with `Task`, `Participant`, `Message`, `Artifact` and `MESSAGE_TYPES` from `promptobus`. Change `promptobus/schemas/v1/` to `promptobus/schemas/bus/`. Record versions and schema IDs stay unchanged. For an unfinished conversion or a former store, follow the [isolated upgrade procedure](docs/reference/01-overview.md#upgrading-a-former-store).
+
+#### Launch and recovery
+
+- **Billing.** Model discovery grants no paid-use permission. Confirm coverage for the selected account or authorize an unknown charge with `--allow-payg` for one launch or an explicit `payg.allow` policy. Off-allowance models remain excluded. Subscription labels separate cached readings and exhaustion marks. `models --clear-exhausted <harness>` clears only the selected account’s mark. Account deltas cannot establish participant spend. OpenCode reports `local-estimate` windows without a percentage when the allowance is unknown.
+- **Admission.** Configured [live caps](docs/reference/03-cli.md#live-cap-admission) apply before participant launch and relaunch. Relaunch checks the recorded choice again. Managed Claude service launches require a parseable Claude Code version of at least 2.1.295 for prompt and tool hooks. Codex lead requires `full-access`. Participants require macOS or Linux. Cursor requires tmux 3.0 or later.
+- **BB.** Supply an explicit model. An omitted provider uses the [role default](docs/reference/05-drivers.md#bb-provider-selection). The SDK catalog can supply the reasoning level. Native learning does not select BB launches. Observation requires a negotiated protocol and skips unsupported histories.
+- **Ownership.** Resume requires recorded worktree ownership. Cleanup preserves Git locks even without a reason. Registration checks read the three checkout paths in one Git invocation and reject ambiguous output. Pass the supplied `driverReservation` to `bindBeforeLaunch` when the driver has no native reservation. Publication and rollback verify launch ownership. Only explicit `mode: "managed"` establishes driver ownership for Stop. Do not infer it from a session reference.
+- **Warden.** New and rebound sessions get a fresh check between heartbeats, even when a replacement reuses the session ID. After an initial `gone` for a reserved full Claude ID, its matching short ID on the same binding prompts one fresh check. Delivery still requires liveness and normal retry intervals. An unavailable heartbeat snapshot preserves the retry delay on the same socket. Recovery restores the last delivery result in `status` and accounts for mail received during the outage.
+
+#### Contributor checks
+
+- The shorter agent guide links to the worker and approver procedures and survives repeated adapter setup. Working guides consolidate BB and Codex constraints. Installation checks use the package manifest.
+- [Stub stands](docs/reference/03-cli.md#participant-live-checks) isolate model inventory and coverage. Live launches check the selected client and user and workspace policies.
+- Node reports each worker and reviewer launch scenario by name. Ordered rule mismatches identify the role, plan or command output, rule position and both paths. Cursor and Codex orchestration runs in the process pool. Claude heartbeat and timed shutdown tests run serially.
+- `npm run codex-schema` checks consumed operations offline and against temporary output from an installed Codex CLI. Without the CLI, the installed check remains unverified. Compatible additions, descriptions and ordering changes need no new capture. Warden status identifies Codex delivery separately from schema validation.
+
+### Added
+
+- The native CLI selects eligible models from confirmed local outcomes. Run `promptobus models` to see the candidates and exclusions. Automatic selection tries comparable evidence, a saved starting choice and a unique eligible client default in that order. Save a choice with `models initial`. Use `--complexity low|medium|high` to compare similar work.
+- [Local learning](docs/guides/model-routing.md#connecting-local-sources) uses up to 90 days of structured evidence. With permission, connect each source separately using `models connect --source` with `codex`, `bb`, `claude`, `cursor` or `opencode`. The readers ignore prose and code. No learned data is uploaded. Disconnect to stop collection. `models history --clear` clears learning and retains source permissions.
+- Use `models feedback` to bind a verdict to reviewed work and its revision. A result message alone leaves quality unknown. [Comparisons](docs/guides/model-routing.md#comparing-candidates) include corrections through acceptance. After the first successful inventory, the CLI can offer a newly seen model ID for one assignment. Only explicit consent accepts the offer. A decline excludes the model from automatic selection.
+- Start a [managed root](docs/reference/03-cli.md#lead) with OpenCode or Claude Code. After interruption, `lead --resume --task <id>` requires the original binding and native history. A different harness, model or effort refuses. Claude Code root recovery has fixture coverage only.
+- From a human terminal, ask a [running reporter](docs/reference/reporter-channel.md) with `report --task <root> --question <text>`. Omit launch flags. Only a completed reply from the same generation qualifies. A timeout neither cancels the turn nor resends the question. OpenCode reporter isolation requires 2.3.2 and a provider/model ID. Verification used a local HTTP provider.
 
 ### Fixed
 
-- After `done` closes a task, a late Cursor turn hook leaves `turns` and the registry revision checked by Stop unchanged.
-- Keep checking for OpenCode holder exit when its identity briefly becomes unreadable during shutdown.
-- Keep the first parent message deliverable after a refused OpenCode teamlead launch by retiring its empty child directory.
-- Publish the parent address with the child task so a teamlead can reply to its root on the first tool call.
+A missing `registerWake` method no longer breaks the first MCP tool call for an admitted pull driver. [Wake registration](docs/reference/05-drivers.md#managed-http-and-native-admission) depends on activation.
 
-- Include the recorded `--harness` when suggesting how to restart a reviewer, approver or reporter.
-- Check reviewer Stop receipts through the recorded driver before replacement or delivery. A live reviewer keeps the session and receives its mail.
-- Deliver postcards to an attached owner who identifies its driver after task creation. Ambiguous or mismatched sessions cannot supply a missing driver. The guard still reports unanswered questions when the driver is unknown.
-- Only Claude Code reads workspace `.claude/settings.json` for participant skill overrides. Other drivers no longer warn about malformed Claude settings.
-- Reject managed tool calls after a change of launch identity or Host environment. Keep unresolved reservations until recovery can verify the selected session.
-- Check managed root Stop receipts against the stopped generation before closing the task.
-- Allow pull drivers without `registerWake` to join the bus. Their first MCP tool call previously failed with a missing-method error.
+| Activation | `registerWake` | First MCP tool call |
+|---|---|---|
+| pull | absent | join |
+| push | absent | error |
+
+- OpenCode shutdown keeps checking for holder exit through a temporarily unreadable identity. A refused teamlead launch retires its empty unpublished child directory so the first parent message remains deliverable.
+- Child task creation publishes the parent address in time for a teamlead to reply on its first tool call.
+- Restart suggestions for reviewers, approvers and reporters include the recorded `--harness`. A live reviewer keeps its session and receives its mail. The recorded driver checks reviewer Stop receipts before replacement or delivery.
+- A late Cursor turn hook checks task status under the task lock. After `done` closes the task, the hook leaves `turns` and the registry revision checked by Stop unchanged.
+- Postcards reach an attached owner who identifies its driver after task creation. Ambiguous or mismatched sessions cannot supply a missing driver. The guard still reports unanswered questions when the driver is unknown.
+- Malformed workspace `.claude/settings.json` no longer causes warnings from other drivers.
+- Managed calls refuse changes to launch identity or Host environment. Unresolved reservations remain until recovery can verify the selected session. Closing a managed root requires a Stop receipt for the stopped generation.
 
 ## [0.39.0] — 2026-12-07
 
