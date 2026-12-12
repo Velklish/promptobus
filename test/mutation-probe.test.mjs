@@ -627,12 +627,41 @@ await test('the protocol restores exact bytes and refuses --mutate on a file tha
   ));
 
 const guide = readFileSync(path.join(here, '..', 'docs', 'guides', 'contributing.md'), 'utf8');
-const gateStep = guide.split('\n').find((line) => line.startsWith('4. **Gates on an unchanged tree.**')) ?? '';
-await test('the contributing gate step requires a clean committed baseline and explains byte snapshot restoration', () =>
-  assert.ok(
-    gateStep.includes('refuses a dirty tree so the probe has a clean, committed baseline') &&
-      gateStep.includes("snapshots the file's bytes") &&
-      guide.includes('a file that is not valid UTF-8 is refused before anything is written') &&
-      gateStep.includes('restores from the snapshot rather than Git'),
-    gateStep,
-  ));
+await test('the contributing gate step requires a clean committed baseline and explains byte snapshot restoration', () => {
+  const section = (name) => guide.split('## ' + name + '\n')[1]?.split('\n## ')[0] ?? '';
+  const gate = section('Worker path').split(/^4\. /m)[1]?.split('\n\n')[0] ?? '';
+  const claims = (text) =>
+    text
+      .replace(/\s+/g, ' ')
+      .replace(/not valid UTF-8/gi, 'invalid UTF-8')
+      .split(/[.!?]/)
+      .filter((line) => !/\b(?:no|never|cannot|not(?! (?:from )?Git\b))\b/i.test(line));
+  const check = (step, quality) => {
+    const baseline = claims(step).join('.');
+    assert.match(baseline, /(?:refuse|reject)s? (?:a )?dirty (?:tree|checkout)/i);
+    assert.match(baseline, /clean,? committed (?:baseline|tree|checkout)/i);
+    assert.match(baseline, /snapshots? (?:the )?file's bytes|byte snapshot/i);
+    assert.match(baseline, /restore[sd]? from (?:the )?snapshot,? (?:rather than|instead of|not) (?:from )?Git\b/i);
+    const regex = claims(quality)
+      .filter((line) => /regex|--mutate/i.test(line))
+      .join('.');
+    assert.match(
+      regex,
+      /(?:refuses?|rejects?) invalid UTF-8 before (?:writing|any write)|invalid UTF-8 is (?:refused|rejected) before (?:writing|anything is written)/i,
+    );
+  };
+  check(gate, section('Source quality'));
+  const step =
+    'Use a clean committed tree. Reject a dirty checkout. Save a byte snapshot. Restore from the snapshot, not Git.';
+  const quality = 'For `--mutate`, reject invalid UTF-8\nbefore any write.';
+  check(step, quality);
+  for (const missing of ['clean', 'committed', 'dirty', 'byte', 'not Git'])
+    assert.throws(() => check(step.replace(missing, ''), quality), assert.AssertionError);
+  assert.throws(() => check(step.replace('Reject', 'Do not reject'), quality), assert.AssertionError);
+  assert.throws(
+    () => check(step.replace('snapshot, not Git', 'Git, not the snapshot'), quality),
+    assert.AssertionError,
+  );
+  for (const wrong of ['', quality.replace('before', 'after'), quality.replace('reject', 'never reject')])
+    assert.throws(() => check(step, wrong), assert.AssertionError);
+});
