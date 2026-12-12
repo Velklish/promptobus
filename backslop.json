@@ -29,5 +29,12 @@
   ],
   "hooks": [
     "claude"
-  ]
+  ],
+  "agents": {
+    "stepOverrides": {
+      "1": "Follow the Worker path below. The orchestrator plans and assigns the run. Fix critical findings and in-scope major findings now. Record other findings with cost and evidence.",
+      "5": "Approver only. Follow the Approver path below for review, squash, gates, archive and fold. Preserve the draft and exact worker SHA. Never squash the final fold commit.",
+      "7": "Commit triage separately. Lint and verify the final commit before publication. Use the keyed lease for main. Retain the branch and worktree unless integration and session shutdown are proven."
+    }
+  }
 }

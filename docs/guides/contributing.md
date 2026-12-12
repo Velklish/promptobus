@@ -1,10 +1,12 @@
 # Contributing
 
-Use Node.js 26 or newer. Run `node --version` before dependency installation, configuration upgrades, or state migrations. CI runs the full checks on Node 26 on Ubuntu. For 0.32.3, run macOS validation locally; remote macOS CI is not a release requirement. Node 20 and 22 are no longer supported targets.
+Use Node.js 26 or newer. Run `node --version` before dependency installation, configuration upgrades, or state migrations. CI runs the full checks on Node 26 on Ubuntu. Run macOS validation locally. Remote macOS CI is not a release requirement.
 
-This repository is run entirely through [backslop](https://github.com/Velklish/backslop). There is no issue tracker beside it. Install dependencies with `npm ci`, then run the project copy with `npx --no-install backslop`. The GitHub tag is pinned in `package.json` under `devDependencies.backslop`, and `package-lock.json` records the resolved commit. The `cli` field in `backslop.json` names the local invocation.
+This checkout uses [backslop](https://github.com/Velklish/backslop) as its only tracker. On a fresh checkout run `npm ci`, then `npx --no-install backslop init`. Promptobus runs both for workers and approvers using the install step and the `generate` command in `promptobus.json` ([Spawn](../reference/03-cli.md#spawn)).
 
-The backslop skills and rules for Claude Code, Cursor and Codex (`.claude/skills/backslop-*`, `.cursor/rules/backslop-*`, `.agents/skills/backslop-*`) are generated and ignored, so a fresh clone or worktree has none of them. The versioned `CLAUDE.md` imports `@AGENTS.md` before these generated skills exist. Restore them with `npm ci` and then `npx --no-install backslop init`: `init` keeps `tools` and `hooks` from `backslop.json`. Git ignores the root `.claude/` directory, so each checkout gets its Claude Code hooks in `.claude/settings.json` from `init`. The `AGENTS.md` backslop block stays in Git. Use the pinned version to avoid [rewriting that block](#init-rewrite-at-another-pin). A worker or approver worktree that Promptobus creates needs no manual step, because this checkout's `promptobus.json` declares the same command in `generate` and the lift runs it after `npm ci` ([03-cli § Spawn](../reference/03-cli.md#spawn)).
+`package.json` pins the tag, `package-lock.json` pins the commit and `backslop.json` sets the CLI, adapters, hooks and `agents.stepOverrides`. Edit the overrides for numbered steps and keep project instructions outside the managed block. With these inputs in sync, repeated `init` leaves tracked files unchanged, including `AGENTS.md`, the `CLAUDE.md` import of `@AGENTS.md`, `.gitignore` and the config. A different generator or changed overrides can rewrite the block.
+
+Git ignores `.claude/` and the generated `backslop-*` entries in `.cursor/rules/` and `.agents/skills/`. The checkout’s hooks live in `.claude/settings.json`. Check all configured outputs with `npx --no-install backslop lint --require-adapters`.
 
 That automatic setup installs the root package and generates the adapters. Before running the source quality gate or the BB integration suites, install both integrations from the worktree root after the root build:
 
@@ -29,8 +31,6 @@ To update backslop, raise the GitHub tag in `devDependencies.backslop`, run `npm
 npx --no-install backslop status
 npx --no-install backslop lint
 ```
-
-A fresh checkout has no generated adapter output, and `backslop lint` is red without it: run `npx --no-install backslop init --hooks claude` after `npm ci`. The output is untracked, so `git status` does not change, and CI runs the same `init` before its lint step.
 
 The package dependency, lockfile and CI must resolve the same backslop release. `npm run pins` checks those pins and refuses a live command that calls the old `npx github:…/backslop` form instead of the installed binary. It exempts historical references in `CHANGELOG.md`, `docs/adr/**`, task cards, archive task records and journal rows. The tool-owned `docs/archive/README.md` and `docs/archive/LOG.md` header are current instructions and use the local command. The gate reads other tracked files, including those `upgrade` never opens, and runs by hand and in CI before `backslop init`. The order gives a legible failure: CI commits nothing, so an `AGENTS.md` rewritten by `init` at a stale pin disappears with the runner. No CI run has been made to confirm that ordering.
 
@@ -127,36 +127,90 @@ use decoded filesystem paths; `--import` retains the fixture's file URL.
 
 One agent may play both roles in order. Under orchestration they are different sessions. The worker commits on the assigned branch and stops.
 
-Procedure text lives in `AGENTS.md` (backslop block) and in the `backslop-task` / `backslop-batch` skills that `backslop init` laid out for the selected adapters.
+Start in [AGENTS.md](../../AGENTS.md). Use [Worker path](#worker-path) or [Approver path](#approver-path) below with the generated `backslop-task` or `backslop-batch` skill.
+
+For a run the orchestrator creates each new task with `npx --no-install backslop new`, then takes the track with one `npx --no-install backslop mv N M K active`. Commit only those creations and that take together. Include a later take in the next planning or acceptance commit. Never make a separate take commit.
 
 ## Worker path
 
-1. **Take the first queued task** from `status`, or create one:
+Under orchestration work only in the assigned branch or worktree. Skip task selection. Never edit, move or archive existing cards or touch `docs/archive/`. Create finding files only through the CLI.
+
+1. **Working alone**, take the first queued task from `npx --no-install backslop status` with `npx --no-install backslop mv N active`, or create one:
    - `npx --no-install backslop new <slug> --title "…"` → triage
    - add `--queue` to put it in the queue
    - A tiny change that does not alter a contract may skip a tracker file if one pass finishes it.
 2. **Change the code.** Reverse a prior decision by deleting it. Do not strike through. Use [glossary](../GLOSSARY.md) names. If a name is missing, propose a row.
 3. **Document in the same pass.** Update the matching [reference](../reference/README.md) section, this guide if the workflow changed, and `CHANGELOG.md`. An architectural choice needs `npx --no-install backslop adr <slug>` and a row in [docs/README.md](../README.md). A changed decision rewrites its existing ADR. A documentation fix carries a check that fails on the old text.
-4. **Gates on an unchanged tree.** Commands in `backslop.json` `gates` must exit 0: `npm test`, `npx --no-install backslop lint`, `npm run audit`, `npm run pins`, `npm run codex-schema`, and `npm run lint`. For a committed task branch, run `npx --no-install backslop gates --require-clean --base <base>`, where `<base>` precedes the task take commit. Also run `npm test` when you touch runtime code. The runner puts `promptobus-e2e.test.mjs`, `promptobus-cursor-wake.test.mjs`, `promptobus-warden.test.mjs`, `model-routing-preflight.test.mjs`, `live-mixed-stand.test.mjs`, `cursor-stop-bounded.test.mjs` and `shared-service-standalone-root.test.mjs` in the serial group because their wall-clock checks measure machine neighbours; the reason for each is in the header of [test/run.mjs](../../test/run.mjs). The serial group does not help when the neighbours are OTHER suites, so the run prints the machine's load average with its own numbers: cores and the load before the pool, the load before the serial group, and for every failed file the load when it started and when it finished. The runner does not judge which assertion is a budget — it cannot see one from the outside, and a hand list of "files with budgets" would rot with no sentinel able to catch it — so the reading is yours, and what the numbers give you is a candidate explanation rather than a verdict. A red whose assertion is a wall-clock budget, beside a load average several times the core count, MAY be a measurement of the machine; the load does not establish that, and the reader owes the evidence. What discharges it is the pair the rules ask for and both halves of it: that file standalone, twice, and the same file on the base commit, with the exit code of each. A green standalone run is a pointer and not an acquittal — the last time this class was followed to its end the pointer held and the cause was not load at all, it was a thirty-second registration window the file had outrun (2026-09-13), and two more reds of the same shape that load explains neither of. A red at a load the machine could carry is yours from the start. A test change needs a mutation probe: `npm run probe -- <file> (--mutate s<sep><js-regexp><sep><replacement><sep>[gi] | --stdin-patch) [--run <command>]`. Commit first: the wrapper refuses a dirty tree so the probe has a clean, committed baseline. It snapshots the file's bytes, applies the mutation, runs the check, restores from the snapshot rather than Git, and runs the check again. Choosing a meaningful mutation stays yours, as does deciding whether a gate with an early cutoff needs a second probe feeding it a false positive.
+4. **Gates on an unchanged tree.** Commands in `backslop.json` `gates` must exit 0: `npm test`, `npx --no-install backslop lint`, `npm run audit`, `npm run pins`, `npm run codex-schema`, and `npm run lint`. A test change needs a mutation probe: `npm run probe -- <file> (--mutate s<sep><js-regexp><sep><replacement><sep>[gi] | --stdin-patch) [--run <command>]`. Commit first: the wrapper refuses a dirty tree so the probe has a clean, committed baseline. It snapshots the file's bytes, applies the mutation, runs the check, restores from the snapshot rather than Git, and runs the check again. Confirm the intended assertion fails and passes after restoration. Probe both sides of an early cutoff where applicable. See [Source quality](#source-quality) for outcomes.
+
+Run `npx --no-install backslop gates --require-clean --base <base>` on the unchanged branch. Use the commit before the task take. Omitting the base hides committed paths from scoped checks.
+
+For a failure record the exact test, full assertion, commit and load. Run the file alone twice and on the base commit, recording every exit code. The [runner](../../test/run.mjs) serializes timing-sensitive files and reports load before each group and around failed files. Load and successful retries alone cannot establish cause. Investigate unresolved failures as your own.
 
 Before sending the records, run `npm run schema-skew` (`--resolve-from` the directory of the running bus when the copy Node finds from this checkout is not the hoisted one); what it reports, and why it is not a project gate, is in [the gate record](../reference/04-protocol.md#the-gate-record).
 
-Report: what changed, how you verified it (numbers and exit codes), what you left open, findings outside the task. Open a `major` finding outside the task with `npx --no-install backslop new <slug> --parent N --cost major`, then fill its `Evidence:` line. A `minor` finding uses `--minor --evidence "…"`; a `major` or `critical` hypothesis also needs `--cost <level> --hypothesis`. Evidence is required for every minor entry and hypothesis. Do not push. Do not edit the repository's main tree from a worktree.
+Fix critical findings and in-scope major findings immediately. Report what changed, how you verified it (numbers and exit codes), what you left open, findings outside the task. Open a `major` finding outside the task with `npx --no-install backslop new <slug> --parent N[.M] --cost major`, then fill its `Evidence:` line. For a minor finding use `npx --no-install backslop new <slug> --parent N[.M] --minor --evidence "…"`. For a major or critical hypothesis add `--cost <level> --hypothesis` to that command. Evidence is required for every minor entry and hypothesis. Do not push. Do not edit the repository's main tree from a worktree.
 
-Commit subject: `PB-N: <what was done>` when the change has a task number.
+Commit as `PB-N: <what was done>` when the change has a task number. Leave the tree clean. Report each gate command, exit code and the gates and green counts. List each skipped gate separately under not run. Hand off for review and stop. Publication and cleanup belong to the approver or orchestrator.
 
 ## Approver path
 
-Review the diff in an approver worktree created from local main. Squash the worker's changes there, run the gates there, then archive, fold and triage in one pass:
+Under Promptobus, create a separate approver worktree from local main. Review the diff against the exact worker head and record its full SHA. Squash and run the worker gates there. Resolve review findings before acceptance.
+
+**Choose the squash base.** Use the main tip immediately before this integration. Include a planning commit in the squash only if it took this task alone, contains only its creation and take, and `git rev-list <take>..HEAD` is empty on the integration base. In that case reset to the parent of the take. Otherwise keep the planning commit and say so in the acceptance message. Never absorb another take or earlier acceptance.
+
+**Archive and fold in one pass.** Run `npx --no-install backslop archive N`. Complete `docs/archive/<id>-<slug>/result.md` with the outcome, work, verification, evidence for each criterion and remaining gaps. Resolve every TODO. Use Git Bash on Windows.
+
+- Without attachments, do not commit between archive and fold. An intermediate revision would disappear in the squash.
+- With attachments, first run `git add -A`, `git reset --soft <base>` and `git commit -m "PB-N: <what was done>"` with the archive directory present. The journal must retain this revision.
+
+Replace N with the task number in commands and filenames. Save the draft outside the tree. Fold removes the directory and appends the journal entry. Stage the result.
 
 ```bash
-npx --no-install backslop archive N
-npx --no-install backslop fold N
+draft="$(git rev-parse --git-dir)/BACKSLOP_DRAFT-N"
+npx --no-install backslop fold N > "$draft" &&
+message=$draft &&
+git add -A
 ```
 
-Between the two, fill `docs/archive/<id>-<slug>/result.md` (outcome, what was done, verification). `[TODO]` in that file fails lint. Do not commit between the two unless the task directory has attachments: squash them into `HEAD` after `archive N`, before `fold N`. `fold N` removes the directory, appends a line to `docs/archive/LOG.md` and prints the definition and the result on stdout as the commit message draft. That message is the body's only storage once the directory leaves the tree, and `npx --no-install backslop show N` finds it by the `PB-N:` subject. Review every `triage/` entry: merge, clarify, `mv N queue`, or `mv N deferred` with a return condition. Ask the owner only before rejecting.
+**Only without attachments**, run `git reset --soft <base>` now. In both cases set `worker` to the full SHA recorded at review. To change the subject, edit only the first line of a separate copy, keep the `PB-N:` prefix and set `message` to that copy. Confirm the intended subject and compare everything after the first line with the original before committing. Stop on any failure.
 
-A task without attachments reaches the default branch as one commit; one with attachments reaches it as the attachment squash and the fold-draft commit. For a task without attachments, intermediate worker and review commits are squashed in the approver worktree, and the squashed commit carries the `fold` draft as its message and the acceptance trailer: `git reset --soft <base>`, then `git commit --cleanup=verbatim -F <draft> --trailer "Squash-of: <sha>"`, where `<sha>` is the full sha of the worker head that was squashed — the subject may become `PB-N: closed — …`, the body stays, and `--trailer` appends to the draft rather than replacing it. The trailer is the proof `done` and `sweep` take for a squash whose content was edited while merging — a conflict resolved by hand, a card archived and folded — where neither `merge-tree` nor `patch-id` sees the branch any more ([03-cli § namedBySquash](../reference/03-cli.md#namedbysquash--did-an-acceptance-commit-name-the-branch-head)). It must name the head exactly: a worker commit after the named one keeps the worktree and branch, and an acceptance without the trailer leaves both for the owner to remove by hand. Naming a head discards whatever of it the squash left out — `merge-tree` finding the base without it no longer keeps the branch — so leave out only what the fold draft says was left out. A `fixup` onto the worker's `PB-N:` commit drops the draft and with it the only copy of `result.md`. In the ordinary path, an extra commit between `archive N` and `fold N` would put a revision into the journal line that the final squash discards. Run lint on the final commit, verify the clone root is on main, then publish only with `promptobus lease --as approver:<slug> --task <id> --key <clone root> -- git -C <clone root> merge --ff-only <approver branch>`. If main moved, redo the squash on current main in the approver worktree and rerun gates before retrying. Once the session is stopped and the branch is taken, `sweep` or `done` removes that worktree and branch.
+```bash
+reviewed=$(git --no-replace-objects rev-parse --verify "${worker}^{commit}") &&
+test "$worker" = "$reviewed" &&
+tail -n +2 "$draft" > "$draft.body" &&
+tail -n +2 "$message" > "$draft.input-body" &&
+cmp "$draft.body" "$draft.input-body" &&
+git commit --cleanup=verbatim -F "$message" --trailer "Squash-of: $worker" &&
+final=$(git rev-parse HEAD)
+```
+
+Record `final` before triage. The [Squash-of trailer](../reference/03-cli.md#namedbysquash--did-an-acceptance-commit-name-the-branch-head) identifies the reviewed head. Record intentional omissions in the result before folding. A fixup loses the result. Never squash the final fold commit. Keep one acceptance commit, or two with attachments.
+
+**Triage immediately.** Give every remaining entry a next step. Merge, clarify, queue or defer with a return condition. Ask the owner before rejection. Commit triage changes separately as `PB: triage after PB-N`.
+
+**Verify before publication.** Run `npx --no-install backslop lint` on the final commit. Follow “Verify before publication” in `docs/archive/README.md` with the trailer adjustment below. Keep the original draft until all checks pass. Use the recorded acceptance commit even if triage moved HEAD.
+
+Build the expected message from the verified input and the reviewed SHA. The plain draft lacks the required trailer. Compare the entire message including whitespace, the result and all folded minors. Separately compare Git’s list of Squash-of values with exactly one full SHA. Stop and report any failure before publication.
+
+```bash
+git interpret-trailers --no-divider --trailer "Squash-of: $worker" "$message" > "$draft.expected" &&
+git --no-replace-objects show -s --no-notes --no-show-signature --encoding=none --format=format:%B "$final" > "$draft.committed" &&
+diff -u "$draft.expected" "$draft.committed" &&
+git --no-replace-objects show -s --no-notes --no-show-signature --format='format:%(trailers:key=Squash-of,valueonly)' "$final" > "$draft.trailers" &&
+printf '%s\n' "$worker" > "$draft.sha" &&
+cmp "$draft.sha" "$draft.trailers"
+```
+
+For a named revision also prove reachability from the acceptance commit and check the archive paths. Missing history leaves verification open. Separately inspect `npx --no-install backslop show N` and `npx --no-install backslop show N.k` for each folded minor. Retrieval alone cannot establish completeness.
+
+Check that the clone root is on main. Publish there only with `promptobus lease --as approver:<slug> --task <id> --key <clone root> -- git -C <clone root> merge --ff-only <approver branch>`. If main moved, redo the squash on current main in the approver worktree, rerun gates and verify again before retrying. Push only after successful checks and integration.
+
+**Cleanup.** Stop the task session, including the approver before `sweep` or `done`. Ensure no writer can move the branch. The orchestrator or bus that created a worktree owns cleanup. Do not repeat it.
+
+Before removing either branch or worktree, retain the exact current tip and prove integration into the intended target and MR merge where applicable. For a regular merge prove ancestry. For squash or cherry-pick verify the tip still equals the reviewed head and compare the complete reviewed delta, including deletions and replacements, with the accepted result. Allow only recorded intentional resolutions. Neither `tracks` nor a trailer alone proves integration or session shutdown. On incomplete proof or unexplained differences keep both and consult the owner.
+
+For manual cleanup after proof, use `git worktree remove <path>` without force. Immediately before each deletion attempt reread the branch tip and compare with the retained SHA. Stop and keep the branch if unreadable or changed. Try `git branch -d <branch>` first. Its upstream check cannot prove integration into the intended target. Only after refusal for a proven squash or cherry-pick and a fresh tip match may you use `git branch -D <branch>`. Otherwise stop and consult the owner.
 
 ## Integration preflight
 

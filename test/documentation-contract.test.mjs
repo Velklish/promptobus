@@ -978,33 +978,30 @@ test('docs: changing harness requires a fresh owned approver subject, not changi
   );
 });
 test('docs: worktrees restore the root adapters and install both BB packages before source quality checks', () => {
-  assertContains(agentsDoc, 'In a checkout you made yourself, run `npm ci` and then `init`');
-  assertContains(
-    contributingDoc,
-    'Before running the source quality gate or the BB integration suites',
-    'npm ci --prefix integrations/bb\nnpm ci --prefix integrations/bb-native-observer',
-  );
-  assertContains(
-    read('integrations/bb/README.md'),
-    'A lifted Promptobus worktree installs root dependencies, not this separately locked package.',
-  );
+  const setup = contributingDoc.split('\n## ')[0].split('\n').map(compact);
+  for (const dir of ['integrations/bb', 'integrations/bb-native-observer']) {
+    const install = `npm ci --prefix ${dir}`;
+    assert.ok(setup.includes(install), `missing checkout setup command: ${install}`);
+    assert.ok(JSON.parse(read(`${dir}/package-lock.json`)).packages[''], `missing lockfile root for ${dir}`);
+  }
+  const bb = section(read('integrations/bb/README.md'), '## Local task entry point');
+  assert.match(bb, /^npm --prefix integrations\/bb ci$/m);
 });
 test('docs: this checkout restores its generated adapters with the command its promptobus.json declares', () => {
   const { generate } = JSON.parse(read('promptobus.json'));
-  assert.ok(Array.isArray(generate) && generate.length > 0, 'promptobus.json needs a non-empty generate array');
-  const generatorArgv = generate.join(' ');
-  assertContains(agentsDoc, `are written by \`${generatorArgv}\` and are not tracked`);
-  assertContains(
-    contributingDoc,
-    `Restore them with \`npm ci\` and then \`${generatorArgv}\``,
-    'leaves both unchanged only while the installed backslop is the pin in `package.json` and `backslop.json` that wrote the committed block',
-  );
-  assertContains(agentsDoc, '`git status` does not change from it while the installed backslop is the pin');
-  assert.ok(!has(contributingDoc, 'and leaves tracked files unchanged.'));
-  assertContains(
-    contributingDoc,
-    'At another pin it rewrites them ([measured size of that rewrite](#init-rewrite-at-another-pin)).',
-  );
+  assert.deepEqual(generate, ['npx', '--no-install', 'backslop', 'init']);
+  assert.equal(JSON.parse(read('backslop.json')).cli, generate.slice(0, -1).join(' '));
+  assert.equal(read('CLAUDE.md').trim(), '@AGENTS.md');
+  for (const [file, text] of [
+    ['AGENTS.md', agentsDoc.slice(agentsDoc.indexOf('<!-- backslop:end -->'))],
+    ['docs/guides/contributing.md', contributingDoc.split('\n## ')[0]],
+  ]) {
+    const setup = text.split(/\n\s*\n/).find((paragraph) => paragraph.includes('`npm ci`'));
+    assert.ok(setup, `${file}: missing npm ci`);
+    const commands = [...setup.matchAll(/`([^`]+)`/g)].map((match) => compact(match[1]));
+    const init = generate.join(' ');
+    assert.ok(commands.indexOf(init) > commands.indexOf('npm ci'), `${file}: expected npm ci then ${init}`);
+  }
 });
 
 const addresses = section(protocol, '## Addresses');
