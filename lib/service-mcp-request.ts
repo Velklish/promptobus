@@ -3,7 +3,7 @@ import { readdirSync, rmSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import type { IncomingHttpHeaders } from 'node:http';
 import path from 'node:path';
-import type { ParticipantV1, PromptobusHost, SessionSnapshot } from '../dist/index.js';
+import type { Participant, PromptobusHost, SessionSnapshot } from '../dist/index.js';
 import { admitsAddress, registryOf, sessionIdOf } from '../dist/index.js';
 import { withSynchronousAuthority } from '../dist/fs/lock.js';
 import type { JsonRpcMessage } from '../dist/mcp/server.js';
@@ -62,7 +62,7 @@ interface ClientContext {
 }
 interface ManagedAuthorization {
   revision: RecordVersion;
-  participant: ParticipantV1;
+  participant: Participant;
   record: Record<string, unknown> | null;
   telemetryFields: readonly string[] | null;
 }
@@ -379,7 +379,7 @@ export function createMcpRequests(
     }
   }
   const MANAGED_PROOF_ATTEMPTS = 3;
-  const managedIdentity = (participant: ParticipantV1) => [
+  const managedIdentity = (participant: Participant) => [
     participant.harness,
     sessionIdOf(participant),
     participant.metadata?.nativeLaunchId,
@@ -402,7 +402,7 @@ export function createMcpRequests(
     await requireProcessLifetime(current, 401);
     let proof: ManagedAuthorization | null = null;
     if (current.lifetime.kind === 'managed') {
-      let revision: RecordVersion, participant: ParticipantV1 | null;
+      let revision: RecordVersion, participant: Participant | null;
       try {
         revision = recordVersion(current.lifetime.record);
         participant = managedParticipant(current.lifetime, paths.home, current.nativeBinding);

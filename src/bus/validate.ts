@@ -1,3 +1,4 @@
+import { MESSAGE_TYPES } from '../protocol.js';
 // Validation of a v1 record.
 // [reference/04-protocol.md#validation-of-a-v1-record](../../docs/reference/04-protocol.md#validation-of-a-v1-record)
 import { PromptobusError } from './errors.js';
@@ -7,7 +8,6 @@ import {
   FILENAME_RE,
   HARNESS_RE,
   MESSAGE_PROTOCOL_VERSION,
-  MESSAGE_TYPES_V1,
   PARTICIPANT_ID_RE,
   RECORD_ID_RE,
   ROLE_RE,
@@ -244,8 +244,8 @@ function message(value: unknown): Verdict {
   if (new Set(value.recipients as string[]).size !== value.recipients.length) {
     return bad('recipients', 'duplicate recipients');
   }
-  if (typeof value.type !== 'string' || !MESSAGE_TYPES_V1.includes(value.type)) {
-    return bad('type', `not a v1 protocol type: ${MESSAGE_TYPES_V1.join(', ')}`);
+  if (typeof value.type !== 'string' || !MESSAGE_TYPES.includes(value.type)) {
+    return bad('type', `not a v1 protocol type: ${MESSAGE_TYPES.join(', ')}`);
   }
   if (typeof value.body !== 'string' || !value.body) return bad('body', 'expected a non-empty string');
   // `type: "artifact"` with no `artifact` field is REFUSED AT THE WRITE, not here: reading is

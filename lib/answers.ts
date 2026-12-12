@@ -1,4 +1,4 @@
-import type { MessageV1, ParticipantV1 } from '../dist/index.js';
+import type { Message, Participant } from '../dist/index.js';
 import { addrDir, historyHeaders, lastSentAt, lastTurnAt, ORCHESTRATOR, outboundMessages, startedOf } from './store.js';
 
 // Which message types ask their recipient for an answer.
@@ -12,7 +12,7 @@ function expectsAnswer(type: string) {
   return ANSWER_EXPECTED.includes(type);
 }
 
-function sentBefore(a: Pick<MessageV1, 'id'>, b: Pick<MessageV1, 'id'>) {
+function sentBefore(a: Pick<Message, 'id'>, b: Pick<Message, 'id'>) {
   return String(a.id) < String(b.id);
 }
 
@@ -55,12 +55,7 @@ function lastInbound(home: string, task: string, addr: string) {
 
 /** Since when this address owes an answer, or `null` when the debt is even.
  * [03-cli.md § Guard and warden](../docs/reference/03-cli.md#guard-and-warden) */
-export function answerOwedSince(
-  home: string,
-  task: string,
-  addr: string,
-  participant: ParticipantV1 | null | undefined,
-) {
+export function answerOwedSince(home: string, task: string, addr: string, participant: Participant | null | undefined) {
   if (addr === 'reporter') return null;
   if (addr === ORCHESTRATOR) return unansweredUserQuestions(home, task).at(-1)?.ts ?? null;
   const anchor = newest([startedOf(participant), lastInbound(home, task, addr)]);
@@ -71,12 +66,7 @@ export function answerOwedSince(
 
 /** The `UNANSWERED` state: a debt stands AND a turn has ended since it began — a reply
  * still being composed, and a death mid-turn, are not this. */
-export function unansweredSince(
-  home: string,
-  task: string,
-  addr: string,
-  participant: ParticipantV1 | null | undefined,
-) {
+export function unansweredSince(home: string, task: string, addr: string, participant: Participant | null | undefined) {
   const owed = answerOwedSince(home, task, addr, participant);
   if (!owed) return null;
   const turn = lastTurnAt(home, task, addr);

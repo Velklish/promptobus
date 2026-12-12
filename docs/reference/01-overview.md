@@ -21,7 +21,7 @@ That number is maintained by the contributor release command, and the suite comp
 | `src/telemetry.ts` → `./telemetry` | Participant telemetry summary |
 | `lib/integration.js` → `./integration` | What a host reads instead of package files: printed values, driver declarations, install plan, routing report ([02-host § The host integration entry point](02-host.md#the-host-integration-entry-point)) |
 | `lib/cli.js` → `./cli` | Command parser, and `COMMANDS`, the command vocabulary |
-| `schemas/v1/*.json` → `./schemas/*` | Record and declaration schemas |
+| `schemas/bus/*.json` → `./schemas/*` | Record and declaration schemas |
 
 `promptobus send` dispatches through `lib/cli.js`. Commands that call `resolveTaskId` try an explicit task, then the session binding, then the sole active task (`lib/store.js`). A single leftover task can be selected by that last rule; several unbound active tasks require an explicit task. `review <path>` has its own directory pickup before it opens a new review task ([03-cli § Review](03-cli.md#review)). Without a routing decision or an explicit choice, a new launch requires exactly one eligible harness (`lib/strict-launch.ts`). A repeat `spawn` uses its participant's recorded driver; a repeat `review` uses its reviewer's recorded driver unless an allowed explicit rebind takes effect (`lib/spawn.js`, `lib/review.js`).
 
@@ -48,7 +48,7 @@ The `.` entry point exports `Engine` and its public input and result types, incl
 
 ## Store home
 
-Default store directory name: `.promptobus`, the `ROOT_DIR` constant in `src/v1/layout.ts`. The standalone host's `homeOfRoot` uses that same constant; `PROMPTOBUS_HOME` overrides the path for a process that already knows the home (`lib/store.js`).
+Default store directory name: `.promptobus`, the `ROOT_DIR` constant in `src/bus/layout.ts`. The standalone host's `homeOfRoot` uses that same constant; `PROMPTOBUS_HOME` overrides the path for a process that already knows the home (`lib/store.js`).
 
 Layout of one task:
 
@@ -445,8 +445,8 @@ Directory lock: task-journal read-modify-write sits under it.
 
 The lock is a directory, not a file: `mkdir` is atomic on every FS and does
 not need a descriptor cleaned up; a second process gets `EEXIST` instead of
-a quiet overwrite. A foreign lock is dropped only on a dead pid, never on a
-guess about age. Reclamation takes an exclusive `.reclaim/` claim inside that
+a quiet overwrite. Reclamation requires a structured owner record with a dead
+process ID. A bare PID or a missing owner leaves the lock in place. Reclamation takes an exclusive `.reclaim/` claim inside that
 lock generation and rechecks its owner before removal. Release checks the
 original owner nonce, so an old holder cannot remove a replacement generation.
 

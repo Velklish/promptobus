@@ -6,7 +6,7 @@ import path from 'node:path';
 import { makeSandbox } from './sandbox.mjs';
 import { pathToFileURL } from 'node:url';
 
-const util = await import('../lib/util.js');
+const { shellQuote } = await import('../dist/fs/shell.js');
 const exec = await import('../lib/exec.js');
 const fuzzy = await import('../lib/fuzzy.js');
 
@@ -225,8 +225,8 @@ printf '["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 });
 
 test('shell quoting distinguishes safe arguments from spaces', () => {
-  assert.notEqual(util.shellQuote('a b'), 'a b');
-  assert.equal(util.shellQuote('safe_ok'), 'safe_ok');
+  assert.notEqual(shellQuote('a b'), 'a b');
+  assert.equal(shellQuote('safe_ok'), 'safe_ok');
 });
 
 test('fuzzy names fold spaces and dots', () => {

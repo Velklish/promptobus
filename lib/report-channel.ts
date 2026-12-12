@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { GateError, type ParticipantV1 } from '../dist/index.js';
+import { GateError, type Participant } from '../dist/index.js';
 import { driverOf, roleHarnessRefusal } from './drivers.js';
 import { hostOf } from './host.js';
 import { humanTerminalIdentity } from './send.js';
@@ -8,7 +8,7 @@ import { canonicalPath, participantOf, readTask, withPlanningStore, withTaskLock
 export type ReporterQuestion = (request: {
   home: string;
   task: string;
-  participant: ParticipantV1;
+  participant: Participant;
   nativeId: string;
   ref: string;
   question: string;

@@ -1,8 +1,9 @@
+import { shellQuote } from '../dist/fs/shell.js';
 // Clean up after ONE accepted piece and leave the task alive. Why a verb of its own
 // rather than a flag on `done`: ADR-017, and 03-cli § Status, done, dismiss…
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { ok, info, warn, fail, shellQuote } from './util.js';
+import { ok, info, warn, fail } from './util.js';
 import { hostOf } from './host.js';
 import { pipelineOf } from '../dist/pipeline.js';
 import {
@@ -37,6 +38,7 @@ import {
   inspectWorktree,
   pruneWorktrees,
   removeWorktree,
+  unresolvedWorktree,
   verifyWorktreeContinuity,
   worktreeDisposition,
 } from './worktree.js';
@@ -58,9 +60,9 @@ import { coreRegistry, sweepRecordedParticipant } from './driver-runtime.js';
 import { requireNativeIdle } from './native-lifecycle.js';
 
 import type { LibRegistry } from './driver-runtime.js';
-import type { ArtifactV1, ParticipantV1, PromptobusHost, StepKind, TaskV1 } from '../dist/index.js';
+import type { Artifact, Participant, PromptobusHost, StepKind, Task } from '../dist/index.js';
 
-interface ArtifactRemoval extends ArtifactV1 {
+interface ArtifactRemoval extends Artifact {
   file: string;
   blob: string;
   link: string;
@@ -170,13 +172,13 @@ function artifactRecords(home: string, id: string) {
       broken.push(`${name}: ${verdict.at ? `${verdict.at} — ` : ''}${verdict.note}`);
       continue;
     }
-    const blob = childOf(blobsDir(home, id), (rec as ArtifactV1).sha256);
-    const link = childOf(filesDir(home, id), (rec as ArtifactV1).filename);
+    const blob = childOf(blobsDir(home, id), (rec as Artifact).sha256);
+    const link = childOf(filesDir(home, id), (rec as Artifact).filename);
     if (!blob || !link) {
       broken.push(`${name}: sha256 or filename leaves the task directory`);
       continue;
     }
-    records.push({ ...(rec as ArtifactV1), file, blob, link });
+    records.push({ ...(rec as Artifact), file, blob, link });
   }
   return { records, broken };
 }
@@ -267,8 +269,8 @@ function treePath(worktree: unknown) {
 /** The tree and branch of one piece, on the SAME content measurements `done` uses.
  * [reference/03-cli.md#sweeptree--the-tree-and-branch-of-one-piece](../docs/reference/03-cli.md#sweeptree--the-tree-and-branch-of-one-piece) */
 function sweepTree(
-  meta: TaskV1,
-  p: ParticipantV1,
+  meta: Task,
+  p: Participant,
   host: PromptobusHost,
   address: string,
   kind: StepKind | null | undefined,
@@ -330,7 +332,7 @@ function sweepTree(
 
 // The driver of this record, taken from the SAME registry the liveness snapshot used: a
 // half seam would ask a stand-in who is alive and a live harness what to clear.
-function driverAt(p: ParticipantV1, registry: LibRegistry) {
+function driverAt(p: Participant, registry: LibRegistry) {
   const proved = provedRecordHarness(p, registry.drivers);
   if (proved && Object.hasOwn(registry.drivers, proved)) return registry.drivers[proved];
   return null;
@@ -338,7 +340,7 @@ function driverAt(p: ParticipantV1, registry: LibRegistry) {
 
 /** Who may sweep a piece — a positive proof, never the absence of one.
  * [reference/03-cli.md#requiresweeper--who-may-sweep-a-piece](../docs/reference/03-cli.md#requiresweeper--who-may-sweep-a-piece) */
-function requireSweeper(host: PromptobusHost, home: string, meta: TaskV1, session: string | null) {
+function requireSweeper(host: PromptobusHost, home: string, meta: Task, session: string | null) {
   const owner = taskOwner(home, meta.id);
   if (session && owner && sameOwnerSession(owner, session)) return;
   if (approverHere(meta, session)) return;
@@ -361,7 +363,7 @@ function requireSweeper(host: PromptobusHost, home: string, meta: TaskV1, sessio
 
 // What a re-lift of this address would change. Read before the lock and again under it:
 // `spawn` replaces the record through that same lock, so a changed field is a new session.
-function liftMark(p: ParticipantV1 | null | undefined) {
+function liftMark(p: Participant | null | undefined) {
   return JSON.stringify([
     p?.harness ?? null,
     p?.metadata.nativeLaunchId ?? null,
@@ -482,6 +484,8 @@ async function takePiece(
         `${host.busCommand(['sweep', address, `--task ${id}`])}`,
     };
   }
+  if (unresolvedWorktree(p))
+    return { code: 1, refused: `participant ${address}: worktree name without an absolute path — nothing was removed` };
   if (participantSession(p, snapshotSessions([p!], coreRegistry(registry))) !== 'dead') {
     return {
       code: 1,

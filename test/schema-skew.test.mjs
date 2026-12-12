@@ -15,7 +15,7 @@ const recordNames = ['gate-record.schema.json', 'handover-record.schema.json'];
 const RELEASE = 'the record can carry that field from the next release on';
 
 function writeTree(dir, schema) {
-  const folder = path.join(dir, 'schemas', 'v1');
+  const folder = path.join(dir, 'schemas', 'bus');
   mkdirSync(folder, { recursive: true });
   writeFileSync(path.join(folder, 'sample-record.schema.json'), `${JSON.stringify(schema, null, 2)}\n`);
 }
@@ -62,7 +62,7 @@ const closed = { type: 'object', additionalProperties: false };
 const property = pair({ ...closed, properties: { note: { type: 'string' } } }, { ...closed, properties: {} });
 await test('schema-skew: a property the installed schema does not define exits red', () =>
   assert.ok(
-    refused(property, 'schemas/v1/sample-record.schema.json: /note — property the installed schema does not define'),
+    refused(property, 'schemas/bus/sample-record.schema.json: /note — property the installed schema does not define'),
     property.out,
   ));
 
@@ -74,7 +74,7 @@ await test('schema-skew: a required property the installed schema does not defin
   assert.ok(
     refused(
       required,
-      'schemas/v1/sample-record.schema.json: /id — required property the installed schema does not define',
+      'schemas/bus/sample-record.schema.json: /id — required property the installed schema does not define',
     ),
     required.out,
   ));
@@ -85,7 +85,7 @@ await test('schema-skew: a changed type the installed schema does not accept exi
     { ...closed, properties: { count: { type: 'string' } } },
   );
   assert.ok(
-    refused(typed, 'schemas/v1/sample-record.schema.json: /count — type the installed schema does not accept'),
+    refused(typed, 'schemas/bus/sample-record.schema.json: /count — type the installed schema does not accept'),
     typed.out,
   );
 });
@@ -93,7 +93,7 @@ await test('schema-skew: a changed type the installed schema does not accept exi
 await test('schema-skew: a const the installed schema does not accept exits red', () => {
   const fixed = pair({ ...closed, properties: { n: { const: 2 } } }, { ...closed, properties: { n: { const: 1 } } });
   assert.ok(
-    refused(fixed, 'schemas/v1/sample-record.schema.json: /n — const 2 the installed schema does not accept'),
+    refused(fixed, 'schemas/bus/sample-record.schema.json: /n — const 2 the installed schema does not accept'),
     fixed.out,
   );
 });
@@ -109,7 +109,7 @@ await test('schema-skew: a oneOf shape the installed schema does not accept exit
     { oneOf: [{ ...closed, required: ['a'], properties: { a: { const: 1 } } }] },
   );
   assert.ok(
-    refused(branched, 'schemas/v1/sample-record.schema.json: / — shape the installed schema does not accept'),
+    refused(branched, 'schemas/bus/sample-record.schema.json: / — shape the installed schema does not accept'),
     branched.out,
   );
 });
@@ -121,7 +121,7 @@ await test('schema-skew: an unmatched oneOf branch with a pattern the installed 
   const skipped = { ...closed, required: ['notRun'], properties: { notRun: { type: 'string', minLength: 8 } } };
   const widened = pair({ oneOf: [namesNow, skipped] }, { oneOf: [namesThen, skipped] });
   assert.ok(
-    refused(widened, 'schemas/v1/sample-record.schema.json: / — shape the installed schema does not accept') &&
+    refused(widened, 'schemas/bus/sample-record.schema.json: / — shape the installed schema does not accept') &&
       widened.out.includes('1 record schema(s) compared, 1 the running bus would refuse'),
     widened.out,
   );
@@ -185,7 +185,10 @@ await test('schema-skew: a property on an array item the installed schema does n
     },
   );
   assert.ok(
-    refused(rows, 'schemas/v1/sample-record.schema.json: /rows/0/note — property the installed schema does not define'),
+    refused(
+      rows,
+      'schemas/bus/sample-record.schema.json: /rows/0/note — property the installed schema does not define',
+    ),
     rows.out,
   );
 });
@@ -198,7 +201,7 @@ await test('schema-skew: a required field the installed schema still requires ex
   assert.ok(
     refused(
       stillRequired,
-      'schemas/v1/sample-record.schema.json: /keep — required field the installed schema still requires',
+      'schemas/bus/sample-record.schema.json: /keep — required field the installed schema still requires',
     ),
     stillRequired.out,
   );
@@ -209,7 +212,7 @@ await test('schema-skew: agreeing record schemas exit green', () => {
   const agreed = pair(same, same);
   assert.ok(
     agreed.code === 0 &&
-      agreed.out.includes('✔ schemas/v1/sample-record.schema.json agrees with the installed schema') &&
+      agreed.out.includes('✔ schemas/bus/sample-record.schema.json agrees with the installed schema') &&
       agreed.out.includes('0 the running bus would refuse') &&
       !agreed.out.includes(RELEASE),
     agreed.out,
@@ -250,9 +253,9 @@ function readJson(file) {
 }
 
 function writeRecords(dir) {
-  const folder = path.join(dir, 'schemas', 'v1');
+  const folder = path.join(dir, 'schemas', 'bus');
   mkdirSync(folder, { recursive: true });
-  for (const name of recordNames) copyFileSync(path.join(repo, 'schemas', 'v1', name), path.join(folder, name));
+  for (const name of recordNames) copyFileSync(path.join(repo, 'schemas', 'bus', name), path.join(folder, name));
   return folder;
 }
 
@@ -273,10 +276,10 @@ try {
     assert.ok(
       dropped.code === 1 &&
         dropped.out.includes(
-          'schemas/v1/handover-record.schema.json: /checks/mutationProbe/expected — property the installed schema does not define',
+          'schemas/bus/handover-record.schema.json: /checks/mutationProbe/expected — property the installed schema does not define',
         ) &&
         dropped.out.includes(
-          'schemas/v1/handover-record.schema.json: /checks/mutationProbe/0/expected — property the installed schema does not define',
+          'schemas/bus/handover-record.schema.json: /checks/mutationProbe/0/expected — property the installed schema does not define',
         ) &&
         dropped.out.includes(RELEASE) &&
         dropped.out.includes('2 record schema(s) compared, 2 the running bus would refuse'),
@@ -296,7 +299,7 @@ try {
     assert.ok(
       added.code === 1 &&
         added.out.includes(
-          'schemas/v1/gate-record.schema.json: /records/0/skewMark — property the installed schema does not define',
+          'schemas/bus/gate-record.schema.json: /records/0/skewMark — property the installed schema does not define',
         ) &&
         added.out.includes(RELEASE) &&
         added.out.includes('2 record schema(s) compared, 1 the running bus would refuse'),
@@ -310,7 +313,7 @@ const missing = pair({ ...closed, properties: { note: { type: 'string' } } }, nu
 await test('schema-skew: a record schema missing from the installed package exits red', () =>
   assert.ok(
     missing.code === 1 &&
-      missing.out.includes('schemas/v1/sample-record.schema.json: no copy in the installed package') &&
+      missing.out.includes('schemas/bus/sample-record.schema.json: no copy in the installed package') &&
       missing.out.includes(RELEASE),
     missing.out,
   ));

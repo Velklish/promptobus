@@ -175,7 +175,7 @@ test('packed BB evidence instructions: independent w-pb3502 identity survives wi
     assert.match(body, /checkout-only reference helper `scripts\/bb-evidence-verdict-names\.mjs`/, role);
     assert.match(body, /\.txt/, role);
     assert.doesNotMatch(body, /artifactPath/, role);
-    assert.doesNotMatch(body, /schemas\/v1\/(?:gate|handover)-record\.schema\.json/, role);
+    assert.doesNotMatch(body, /schemas\/bus\/(?:gate|handover)-record\.schema\.json/, role);
     assert.doesNotMatch(
       body,
       /bus checks (?:the record|the SHAPE)[^.\n]*schema|record is checked against its schema/i,

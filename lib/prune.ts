@@ -1,7 +1,7 @@
-import type { PromptobusHost, TaskV1 } from '../dist/index.js';
+import type { PromptobusHost, Task } from '../dist/index.js';
 
 interface DeadTask {
-  meta: TaskV1;
+  meta: Task;
   closed: number;
   size: number;
   arts: number;
@@ -11,18 +11,19 @@ interface PruneCandidates {
   young: number;
   active: number;
   undated: number;
-  held: { meta: TaskV1; held: string[] }[];
+  held: { meta: Task; held: string[] }[];
   bb: number;
 }
 interface SweepOptions {
   remove?: typeof rmSync;
-  tasks?: TaskV1[];
+  tasks?: Task[];
 }
 import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { ok, info, warn } from './util.js';
 import { hostOf } from './host.js';
 import { filesDir, GateError, listTasks, taskDir } from './store.js';
+import { unresolvedWorktree } from './worktree.js';
 import { PRUNE_DEFAULT_DAYS } from './contract.js';
 
 // Default threshold is re-exported from here: its home is contract.js, and callers
@@ -66,14 +67,13 @@ function humanSize(bytes: number) {
 
 // A worktree directory named by the journal is never dead at any age: the journal is the
 // only record of where this work sits, and removing it leaves an unnamed orphan.
-function heldWorktrees(meta: TaskV1) {
+function heldWorktrees(meta: Task) {
   return (meta.participants ?? [])
     .map((p) => p?.metadata?.worktree)
     .filter((w) => w && existsSync(w as string)) as string[];
 }
 
-// Dead means CLOSED and closed long ago. With no close mark (a former CLI journal, a hand
-// edit) the task is left alone: age is unknown, and "unknown" on deletion means "no".
+// Keep undated tasks because we cannot prove their age.
 function pruneCandidates(home: string, days: number, tasks = listTasks(home)) {
   const edge = Date.now() - days * DAY_MS;
   const out: PruneCandidates = { dead: [], young: 0, active: 0, undated: 0, held: [], bb: 0 };
@@ -93,6 +93,10 @@ function pruneCandidates(home: string, days: number, tasks = listTasks(home)) {
     }
     if (closed > edge) {
       out.young += 1;
+      continue;
+    }
+    if (meta.participants.some(unresolvedWorktree)) {
+      warn(`task ${meta.id} retained: worktree name without an absolute path`);
       continue;
     }
     const held = heldWorktrees(meta);

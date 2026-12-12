@@ -279,14 +279,7 @@ test('stop only kills managed: attached refuses by mode, not by capability', asy
   assert.deepEqual(driver.calls.stop, ['sess-a']);
   await assert.rejects(bus.stopParticipant(attached, registry), gate(/(?=.*mode «attached»)(?=.*did not launch)/));
   assert.deepEqual(driver.calls.stop, ['sess-a']);
-  for (const record of [
-    { sessionRef: 'sess-c' },
-    { sessionRef: 'sess-c', mode: '  ' },
-    rec('worker:c', { sessionRef: 'sess-c' }),
-  ]) {
-    assert.equal(bus.modeOf(record), 'managed');
-    assert.equal(bus.isManaged(record), true);
-  }
+  assert.equal(bus.modeOf(rec('worker:c', { sessionRef: 'sess-c' })), 'managed');
   assert.equal(bus.modeOf(rec(bus.ORCHESTRATOR)), null);
   assert.equal(bus.isManaged(rec(bus.ORCHESTRATOR)), false);
 });
@@ -296,12 +289,10 @@ test('an unfamiliar mode is not counted as managed — neither a case typo nor j
   const registry = singleRegistry(driver);
   // "If not attached, then managed" would stop a session the driver did not
   // launch: a hand-edited field can be a typo or junk.
-  for (const mode of ['Attached', 'MANAGED', 'something else', 'managed ']) {
-    const p = rec('worker:a', { harness: 'fake', mode, sessionRef: 'sess-a' });
-    const known = mode.trim() === 'managed';
-    assert.equal(bus.isManaged(p), known, `mode=${JSON.stringify(mode)}`);
-    if (known) continue;
-
+  for (const mode of [undefined, '  ', 'Attached', 'MANAGED', 'something else', 'managed ']) {
+    const p = { ...rec('worker:a', { harness: 'fake', sessionRef: 'sess-a' }), mode };
+    assert.equal(bus.modeOf(p), null);
+    assert.equal(bus.isManaged(p), false, `mode=${JSON.stringify(mode)}`);
     await assert.rejects(bus.stopParticipant(p, registry), gate(/does not know this mode|mode «attached»/), mode);
   }
   assert.deepEqual(driver.calls.stop, []);

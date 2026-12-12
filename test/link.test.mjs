@@ -11,7 +11,7 @@ import { status } from '../lib/status.js';
 import { serviceFor } from '../lib/server.js';
 import { prune } from '../lib/prune.js';
 import * as store from '../lib/store.js';
-import { writeTask } from '../dist/v1/store.js';
+import { writeTask } from '../dist/bus/store.js';
 
 function interruptAfterFirstWrite() {
   let writes = 0;

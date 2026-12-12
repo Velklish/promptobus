@@ -535,6 +535,16 @@ await test('Child task closure preserves the parent and blocks premature root cl
     body: 'child finished',
   });
   process.env.CLAUDE_CODE_SESSION_ID = 'sess-teamlead';
+  const routeAddress = store.ensureRootRecord(treeHome, childTask);
+  const route = store.participantOf(store.readTask(treeHome, childTask), routeAddress);
+  store.upsertParticipant(treeHome, childTask, { ...route, harness: 'claude' });
+  const before = store.readTask(treeHome, childTask);
+  await assert.rejects(
+    capture(() => done(TREE, { task: childTask, 'keep-sessions': true, snapshot: noSessions })),
+    /native work is active or unresolved/,
+  );
+  assert.deepEqual(store.readTask(treeHome, childTask), before);
+  store.upsertParticipant(treeHome, childTask, route);
   await capture(async () => done(TREE, { task: childTask, 'keep-sessions': true, snapshot: noSessions }));
   process.env.CLAUDE_CODE_SESSION_ID = 'sess-done-stand';
   assert.ok(

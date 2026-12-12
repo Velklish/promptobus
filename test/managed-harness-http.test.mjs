@@ -36,10 +36,11 @@ import { createStandaloneHost } from '../dist/host-index.js';
 import { runWorkspaceService } from '../lib/service.js';
 import { revokeServiceClient, serviceControl } from '../lib/service-client.js';
 import { processIdentity, processState, readDiscovery, runtimeIdentity, servicePaths } from '../lib/service-state.js';
-import { persistLegacyParticipant } from '../lib/native-lifecycle.js';
+import { bindBeforeLaunch, requireDriverReservation } from '../lib/driver-common.js';
+import { persistDriverParticipant, restoreReplacedParticipant } from '../lib/native-lifecycle.js';
 import { planReview, review } from '../lib/review.js';
 import { liveReservations, reservationFile, reservedSpawn } from '../lib/live-reservation.js';
-import { lockDir } from '../dist/v1/layout.js';
+import { lockDir } from '../dist/bus/layout.js';
 import { waitFor } from './harness.mjs';
 
 const scratch = makeSandbox('promptobus-harness-');
@@ -128,6 +129,63 @@ for (const driver of [claudeDriver, cursorDriver, codexDriver, opencodeDriver]) 
       !(launch.mcpConfig.mcpServers ?? launch.mcpConfig.mcp?.servers ?? launch.mcpConfig.mcp).reviewer_files,
       `${driver.id} removes an obsolete reviewer files grant`,
     );
+  });
+}
+
+for (const driver of [claudeDriver, cursorDriver, opencodeDriver]) {
+  test(`${driver.id} fences prebind, publication and rollback on a shared pointer`, () => {
+    const id = `rollback-${driver.id}-t20261030-090000`;
+    createTask(home, { id, title: 'driver rollback', owner: 'fixture-owner' });
+    const prior = participantRecord(address, { harness: driver.id, sessionRef: ref, sessionId: 'prior' });
+    const reserved = participantRecord(address, { harness: driver.id, sessionRef: ref, driverLaunchId: 'A' });
+    const binding = { sessionRecord: 'same' };
+    const bound = { ...reserved, metadata: { ...reserved.metadata, ...binding } };
+    const bind = () => bindBeforeLaunch(home, id, address, binding, reserved);
+    for (const patch of [{ driverLaunchId: 'B' }, { sessionId: 'B' }, { session: 'B' }, { sessionRecord: 'other' }]) {
+      upsertParticipant(home, id, reserved);
+      const undo = bind();
+      upsertParticipant(home, id, { ...bound, metadata: { ...bound.metadata, ...patch } });
+      const bytes = readFileSync(taskFile(home, id));
+      assert.throws(() => requireDriverReservation(home, id, address, bound), /changed before registry publication/);
+      assert.throws(() => bindBeforeLaunch(home, id, address, binding, bound), /changed before launch binding/);
+      assert.throws(() => persistDriverParticipant(home, id, bound, bound), /native work is active or unresolved/);
+      restoreReplacedParticipant(home, id, bound, prior);
+      assert.deepEqual(readFileSync(taskFile(home, id)), bytes);
+      undo();
+      assert.throws(() => undo({ sessionId: 'A', session: 'A' }, 'check'), /changed before binding rollback/);
+      assert.deepEqual(readFileSync(taskFile(home, id)), bytes);
+    }
+    upsertParticipant(home, id, reserved);
+    const undo = bind();
+    assert.deepEqual(participantOf(readTask(home, id), address), bound);
+    undo();
+    assert.deepEqual(participantOf(readTask(home, id), address), reserved);
+    restoreReplacedParticipant(home, id, reserved, prior);
+    assert.deepEqual(participantOf(readTask(home, id), address), prior);
+  });
+  test(`${driver.id} registers the selected session and refuses a replaced reservation`, () => {
+    const id = `register-${driver.id}-t20261030-090000`;
+    createTask(home, { id, title: 'driver registration', owner: 'fixture-owner' });
+    const reserved = participantRecord(address, { harness: driver.id, sessionRef: ref });
+    upsertParticipant(home, id, reserved);
+    const bound = { ...reserved, metadata: { ...reserved.metadata, sessionId: 'registered' } };
+    persistDriverParticipant(home, id, reserved, bound);
+    assert.deepEqual(participantOf(readTask(home, id), address), bound);
+    for (const metadata of [
+      { sessionId: 'different' },
+      { driverLaunchId: 'different' },
+      { sessionRecord: 'different' },
+    ]) {
+      const newer = { ...reserved, metadata: { ...reserved.metadata, ...metadata } };
+      upsertParticipant(home, id, newer);
+      const before = readTask(home, id);
+      assert.throws(() => persistDriverParticipant(home, id, reserved, bound), /native work is active or unresolved/);
+      assert.deepEqual(readTask(home, id), before);
+    }
+    const replacement = { ...reserved, sessionRef: 'replacement' };
+    upsertParticipant(home, id, replacement);
+    assert.throws(() => persistDriverParticipant(home, id, reserved, bound), /native work is active or unresolved/);
+    assert.deepEqual(participantOf(readTask(home, id), address), replacement);
   });
 }
 
@@ -1385,7 +1443,11 @@ for (const mode of ['success', 'throw', 'reject']) {
 const actualClaudeId = '11111111-1111-4111-8111-111111111111';
 const nativeFixtures = path.join(scratch, 'native-fixtures');
 function claudeLaunch(name, address, ref) {
-  upsertParticipant(home, task, participantRecord(address, { harness: 'claude', sessionRef: ref }));
+  upsertParticipant(
+    home,
+    task,
+    participantRecord(address, { harness: 'claude', sessionRef: ref, driverLaunchId: name }),
+  );
   const reserved = readTask(home, task).participants.find((p) => p.metadata.address === address);
   const plan = claudeDriver.prepare({
     ref,
@@ -1408,7 +1470,8 @@ function claudeLaunch(name, address, ref) {
     'claude-' + name,
     `console.log('backgrounded · ${actualClaudeId.slice(0, 8)} · ${ref}');`,
   );
-  return { plan, reserved };
+  plan.driverReservation = reserved;
+  return { plan, reserved: { ...reserved, metadata: { ...reserved.metadata, ...plan.prelaunchBinding } } };
 }
 await test('Claude realizes only the published UUID even when the requested hint differs', async () => {
   const hintedAddress = 'worker:actual-claude',
@@ -1461,7 +1524,7 @@ await test('Claude realizes only the published UUID even when the requested hint
       env: process.env,
       persist: (id, state, full) => {
         hintEvents.push('persist');
-        persistLegacyParticipant(home, task, {
+        persistDriverParticipant(home, task, hintedReserved, {
           ...hintedReserved,
           metadata: {
             ...hintedReserved.metadata,
@@ -1531,7 +1594,7 @@ await test(`Claude refuses a replaced generation before publishing the old ident
       env: process.env,
       persist: (id, state, full) => {
         swappedPersistCalls += 1;
-        persistLegacyParticipant(home, task, {
+        persistDriverParticipant(home, task, swappedReserved, {
           ...swappedReserved,
           metadata: {
             ...swappedReserved.metadata,

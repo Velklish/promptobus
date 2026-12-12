@@ -49,7 +49,7 @@ import { SHIPPED_REGISTRY, unboundContact } from '../dist/index.js';
 import { participantHealth } from '../dist/supervisor.js';
 import { appendThroughputObservation } from './model-routing/telemetry.js';
 
-import type { ParticipantV1, PromptobusHost, TaskV1 } from '../dist/index.js';
+import type { Participant, PromptobusHost, Task } from '../dist/index.js';
 import type { Wake } from '../dist/sidecar.js';
 import type { Socket } from 'node:net';
 
@@ -167,7 +167,7 @@ function rememberThroughput(
   home: string,
   task: string,
   address: string,
-  participant: ParticipantV1 | null | undefined,
+  participant: Participant | null | undefined,
   event: unknown,
 ) {
   if (!participant) return;
@@ -306,7 +306,7 @@ export function declaredParticipant(identity: { role?: unknown } | null | undefi
 
 // Already on the bus: a binding, the mailbox owner, or a worker/reviewer in the journal. A
 // foreign session in the root is not yet a successor until it claims itself.
-function sessionOnBus(home: string, session: string | null, identity: Identity, tasks: TaskV1[]) {
+function sessionOnBus(home: string, session: string | null, identity: Identity, tasks: Task[]) {
   if (declaredParticipant(identity)) return true;
   if (!session) return false;
   if (boundTaskId(home, session)) return true;
@@ -362,12 +362,12 @@ export function probeContactPoint(
   });
 }
 
-function deadSinceOf(home: string, meta: TaskV1, wake: Wake | null) {
+function deadSinceOf(home: string, meta: Task, wake: Wake | null) {
   const h = participantHealth(readHealth(home, meta.id), participantOf(meta, ORCHESTRATOR));
   return h.triedAt ?? h.since ?? wake?.at ?? 'unknown';
 }
 
-export function successorLine(meta: Pick<TaskV1, 'id' | 'title'>, owner: string, deadSince: unknown, unread: number) {
+export function successorLine(meta: Pick<Task, 'id' | 'title'>, owner: string, deadSince: unknown, unread: number) {
   const title = meta.title ? ` "${meta.title}"` : '';
   return (
     `task ${meta.id}${title}: orchestrator ${owner} contact appears unavailable (observed ${deadSince}), ` +
@@ -403,7 +403,7 @@ function clearNoExitLoopMark(home: string, task: string, session: string | null)
     rmSync(file, { force: true });
 }
 
-function pruneNoExitSuccessorMarks(home: string, tasks: TaskV1[]) {
+function pruneNoExitSuccessorMarks(home: string, tasks: Task[]) {
   for (const meta of tasks) {
     if (countMailbox(home, meta.id, ORCHESTRATOR) !== 0) continue;
     const waits = path.join(taskDir(home, meta.id), 'waits');
@@ -430,7 +430,7 @@ async function orchestratorOwnerAlive(wake: Wake | null, owner: string | null, p
   return !(await probe(socketPath)).dead;
 }
 
-function wardenExitNotice(home: string, task: string, session: string | null, meta: TaskV1, host: PromptobusHost) {
+function wardenExitNotice(home: string, task: string, session: string | null, meta: Task, host: PromptobusHost) {
   const exit = readWardenExit(home, task);
   if (exit) {
     const unread = countMailbox(home, task, ORCHESTRATOR);
@@ -462,7 +462,7 @@ async function deadWardenItems(
   home: string,
   cwd: string,
   session: string | null,
-  tasks: TaskV1[],
+  tasks: Task[],
   probe: typeof probeContactPoint,
   host: PromptobusHost | null,
 ) {
@@ -491,7 +491,7 @@ async function deadOwnerItems(
   home: string,
   cwd: string,
   session: string | null,
-  tasks: TaskV1[],
+  tasks: Task[],
   probe: typeof probeContactPoint,
 ) {
   if (!session || !sameWorkspaceRoot(cwd, home)) return [];

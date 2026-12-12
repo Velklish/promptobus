@@ -1,8 +1,9 @@
+import { shellQuote } from '../dist/fs/shell.js';
 import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { SpawnSyncReturns } from 'node:child_process';
-import type { ParticipantV1, PromptobusHost, TaskV1 } from '../dist/index.js';
+import type { Participant, PromptobusHost, Task } from '../dist/index.js';
 
 interface WorktreeInspection {
   branch?: string | null;
@@ -13,7 +14,7 @@ interface WorktreeInspection {
   squashed?: boolean | null;
   namedBy?: string | false | null;
 }
-import { PROC_INSTALL_TIMEOUT_MS, gitIn, runLogged, shellQuote, toPosix } from './util.js';
+import { PROC_INSTALL_TIMEOUT_MS, gitIn, runLogged, toPosix } from './util.js';
 import { ensureServiceWorktrees, registeredCheckout } from './git-exclude.js';
 import { canonicalPath } from './store.js';
 
@@ -260,28 +261,20 @@ function worktreeLock(repoAbs: string, worktreePath: string) {
 // Removing the directory and the branch; reached only after the content measurements prove
 // it removable. A force delete is required because ancestry cannot confirm a squash merge.
 export function removeWorktree(repoAbs: string, worktreePath: string, branch: string | null | undefined) {
-  let rm = git(repoAbs, 'worktree', 'remove', worktreePath);
-  // A lock with a reason was set by a person and is not lifted; one without a reason is a
-  // leftover of the former mechanism — unlock and retry. `-f` also lifts the dirt guard.
+  const rm = git(repoAbs, 'worktree', 'remove', worktreePath);
   if (rm.status !== 0) {
     const lock = worktreeLock(repoAbs, worktreePath);
-    if (lock?.locked && lock.reason) {
+    if (lock?.locked) {
       return {
         removed: false,
         error:
-          `directory locked by a person (${lock.reason}) — cleanup will not lift someone else's lock.` +
-          ` The lock is no longer needed: git -C ${shellQuote(repoAbs)} worktree unlock ${shellQuote(worktreePath)}`,
+          `directory locked${lock.reason ? ' (' + lock.reason + ')' : ''} — cleanup will not lift someone else's lock.` +
+          ` Only the owner should run git -C ${shellQuote(repoAbs)} worktree unlock ${shellQuote(worktreePath)}`,
         branchKept: null,
       };
     }
-    if (lock?.locked && git(repoAbs, 'worktree', 'unlock', worktreePath).status === 0) {
-      rm = git(repoAbs, 'worktree', 'remove', worktreePath);
-      // Still could not remove — put the lock back: we did not set it, and an unlocked
-      // directory would mean cleanup silently lost someone else's protection.
-      if (rm.status !== 0) git(repoAbs, 'worktree', 'lock', worktreePath);
-    }
+    return { removed: false, error: gitWhy(rm), branchKept: null };
   }
-  if (rm.status !== 0) return { removed: false, error: gitWhy(rm), branchKept: null };
   // Only the branch spawn created: a branch a worker moved to is not ours, and the same
   // path would put the default branch under deletion. The prefix is the ownership check.
   const ours = typeof branch === 'string' && branch.startsWith(WORKTREE_BRANCH_PREFIX);
@@ -534,6 +527,11 @@ function branchConflict(repoAbs: string, worktreePath: string, branch: string) {
   return null;
 }
 
+export function unresolvedWorktree(p: Participant) {
+  const { worktreeName, worktree } = p.metadata;
+  return worktreeName !== undefined && (typeof worktree !== 'string' || !path.isAbsolute(worktree));
+}
+
 export function resolveWorktreeForResume({
   repoAbs,
   participant,
@@ -544,7 +542,7 @@ export function resolveWorktreeForResume({
   taskGenerations,
 }: {
   repoAbs: string;
-  participant: ParticipantV1 | null | undefined;
+  participant: Participant | null | undefined;
   address: string;
   defaultWtName: () => string;
   defaultWorktreePath: (wtName: string) => string;
@@ -557,34 +555,25 @@ export function resolveWorktreeForResume({
   if (participant && was.worktree !== undefined && !hasRecordedTree) {
     return { ok: false as const, kind: 'invalid' as const, reason: `recorded worktree for ${address} is invalid` };
   }
-  if (participant && (hasRecordedTree || hasRecordedName)) {
-    let worktreePath: string;
-    if (hasRecordedTree) {
-      if (!path.isAbsolute(was.worktree as string)) {
-        return {
-          ok: false as const,
-          kind: 'invalid' as const,
-          reason: `recorded worktree path for ${address} is not absolute: ${was.worktree}`,
-        };
-      }
-      worktreePath = was.worktree as string;
-    } else {
-      const name = was.worktreeName as string;
-      const candidates = [
-        path.join(repoAbs, PROMPTOBUS_WORKTREE_DIR_REL, name),
-        path.join(repoAbs, LEGACY_WORKTREE_DIR_REL, name),
-      ];
-      const present = candidates.filter((c) => lstatSync(c, { throwIfNoEntry: false }) !== undefined);
-      if (present.length > 1) {
-        return {
-          ok: false as const,
-          kind: 'ambiguous' as const,
-          reason: `ambiguous worktree directories exist for ${address}: ${present.join(', ')}`,
-        };
-      }
-      worktreePath = present[0] ?? defaultWorktreePath(name);
-    }
-    if (typeof was.repoAbs === 'string' && was.repoAbs && realOrSelf(was.repoAbs) !== realOrSelf(repoAbs)) {
+  if (participant && unresolvedWorktree(participant))
+    return {
+      ok: false as const,
+      kind: 'invalid' as const,
+      reason: `worktree name without an absolute path for ${address}`,
+    };
+  if (participant && hasRecordedTree) {
+    const worktreePath = was.worktree as string;
+    if (!path.isAbsolute(worktreePath))
+      return {
+        ok: false as const,
+        kind: 'invalid' as const,
+        reason: `recorded worktree path for ${address} is not absolute: ${worktreePath}`,
+      };
+    if (
+      typeof was.repoAbs !== 'string' ||
+      !path.isAbsolute(was.repoAbs) ||
+      realOrSelf(was.repoAbs) !== realOrSelf(repoAbs)
+    ) {
       return {
         ok: false as const,
         kind: 'mismatch' as const,
@@ -592,9 +581,17 @@ export function resolveWorktreeForResume({
       };
     }
     const wtName = hasRecordedName ? (was.worktreeName as string) : path.basename(worktreePath);
-    const branch = typeof was.branch === 'string' && was.branch ? was.branch : defaultBranch(wtName);
+    const branch = was.branch;
+    if (typeof branch !== 'string' || !branch)
+      return { ok: false as const, kind: 'invalid' as const, reason: `missing recorded branch for ${address}` };
     const recordedGen =
       typeof was.worktreeGeneration === 'string' && was.worktreeGeneration ? was.worktreeGeneration : null;
+    if (taskGenerations?.[address] !== (recordedGen ?? undefined))
+      return {
+        ok: false as const,
+        kind: 'mismatch' as const,
+        reason: `task generation for ${address} disagrees with participant record`,
+      };
     if (lstatSync(worktreePath, { throwIfNoEntry: false })) {
       const reg = inspectWorktreeRegistration(repoAbs, worktreePath);
       if (!reg.ok) {
@@ -604,28 +601,18 @@ export function resolveWorktreeForResume({
           reason: `recorded worktree ${worktreePath} for ${address} failed Git verification: ${reg.reason}`,
         };
       }
-      if (recordedGen) {
-        if (taskGenerations && Object.hasOwn(taskGenerations, address) && taskGenerations[address] !== recordedGen) {
-          return {
-            ok: false as const,
-            kind: 'mismatch' as const,
-            reason: `task generation for ${address} disagrees with participant record`,
-          };
-        }
-        if (reg.marker.status !== 'present' || reg.marker.generation !== recordedGen) {
-          return {
-            ok: false as const,
-            kind: 'mismatch' as const,
-            reason: `worktree ${worktreePath} generation marker does not match ${address}: ${reg.marker.reason ?? 'generation changed'}`,
-          };
-        }
-      } else if (reg.marker.status !== 'absent') {
+      if (!recordedGen || reg.marker.status !== 'present' || reg.marker.generation !== recordedGen)
         return {
           ok: false as const,
           kind: 'mismatch' as const,
-          reason: `legacy worktree ${worktreePath} holds an unrecorded owner marker`,
+          reason: `worktree ${worktreePath} generation marker does not match ${address}: ${reg.marker.reason ?? 'missing or changed generation'}`,
         };
-      }
+      if (reg.branch !== branch)
+        return {
+          ok: false as const,
+          kind: 'mismatch' as const,
+          reason: `worktree branch changed to ${reg.branch} (recorded ${branch})`,
+        };
       const entries = gitWorktreeEntries(repoAbs);
       const conflict = (entries ?? []).find(
         (e) => !e.prunable && e.branch === branch && realOrSelf(e.path) !== reg.physicalTree,
@@ -643,7 +630,6 @@ export function resolveWorktreeForResume({
         wtName,
         branch,
         generation: recordedGen,
-        wasWorktree: hasRecordedTree,
         exists: true,
       };
     }
@@ -655,16 +641,27 @@ export function resolveWorktreeForResume({
         reason: `cannot resume ${address} at ${worktreePath}: ${conflict}`,
       };
     }
+    if (
+      !recordedGen &&
+      !(
+        typeof was.nativeLaunchId === 'string' &&
+        was.nativeLaunchId &&
+        was.nativeUnlaunched === was.nativeLaunchId &&
+        git(repoAbs, 'show-ref', '--verify', '--quiet', 'refs/heads/' + branch).status === 1
+      )
+    )
+      return { ok: false as const, kind: 'mismatch' as const, reason: `missing worktree generation for ${address}` };
     return {
       ok: true as const,
       worktreePath,
       wtName,
       branch,
-      generation: null,
-      wasWorktree: hasRecordedTree,
+      generation: recordedGen,
       exists: false,
     };
   }
+  if (was.branch !== undefined || was.worktreeGeneration !== undefined || taskGenerations?.[address] !== undefined)
+    return { ok: false as const, kind: 'invalid' as const, reason: `incomplete worktree record for ${address}` };
   const wtName = defaultWtName();
   const worktreePath = defaultWorktreePath(wtName);
   const branch = defaultBranch(wtName);
@@ -678,12 +675,18 @@ export function resolveWorktreeForResume({
       reason: `${worktreePath} exists`,
     };
   }
-  return { ok: true as const, worktreePath, wtName, branch, generation: null, wasWorktree: false, exists: false };
+  if (git(repoAbs, 'show-ref', '--verify', '--quiet', 'refs/heads/' + branch).status !== 1)
+    return {
+      ok: false as const,
+      kind: 'ambiguous' as const,
+      reason: `cannot confirm a new branch for ${address}: ${branch}`,
+    };
+  return { ok: true as const, worktreePath, wtName, branch, generation: null, exists: false };
 }
 
 export function verifyWorktreeContinuity(
-  meta: Pick<TaskV1, 'adapter'>,
-  p: ParticipantV1,
+  meta: Pick<Task, 'adapter'>,
+  p: Participant,
   repoAbs: string,
   worktreePath: string,
 ) {
@@ -742,11 +745,16 @@ export function verifyWorktreeContinuity(
 
 // The working tree is created here, not with the `claude --worktree` flag: the flag takes
 // the base from origin, and the worker would not see unpushed local commits.
-export function createWorktree(repoAbs: string, worktreePath: string, branch: string, base: string | null | undefined) {
-  // Two live leftovers of past runs on which `worktree add` refuses where it could go on:
-  // an orphaned registration, and a surviving `worktree-…` branch — then no `-b`.
-  pruneWorktrees(repoAbs);
-  const exists = out(git(repoAbs, 'rev-parse', '--verify', '--quiet', branch)) !== null;
+export function createWorktree(
+  repoAbs: string,
+  worktreePath: string,
+  branch: string,
+  base: string | null | undefined,
+  previousGeneration?: string | null,
+) {
+  if (previousGeneration) pruneWorktrees(repoAbs);
+  const exists =
+    !!previousGeneration && git(repoAbs, 'show-ref', '--verify', '--quiet', 'refs/heads/' + branch).status === 0;
   const args = exists
     ? ['worktree', 'add', '-q', worktreePath, branch]
     : ['worktree', 'add', '-q', '-b', branch, worktreePath, ...(base ? [base] : [])];

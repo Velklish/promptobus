@@ -156,7 +156,7 @@ for (const role of ['worker', 'reviewer', 'approver']) {
     assert.match(rendered, /checkout-only reference helper `scripts\/bb-evidence-verdict-names\.mjs`/, role);
     assert.match(rendered, /manual lossless opaque UTF-8 evidence/, role);
     assert.doesNotMatch(skill, /artifactPath/, role);
-    assert.doesNotMatch(skill, /schemas\/v1\/(?:gate|handover)-record\.schema\.json/, role);
+    assert.doesNotMatch(skill, /schemas\/bus\/(?:gate|handover)-record\.schema\.json/, role);
     assert.doesNotMatch(
       skill,
       /bus checks (?:the record|the SHAPE)[^.\n]*schema|record is checked against its schema/i,
@@ -175,10 +175,10 @@ for (const role of ['worker', 'reviewer', 'approver']) {
 
 test('native evidence schemas: colon addresses remain valid; w-pb3502 is not a native alias', () => {
   const gateSchema = JSON.parse(
-    readFileSync(new URL('../schemas/v1/gate-record.schema.json', import.meta.url), 'utf8'),
+    readFileSync(new URL('../schemas/bus/gate-record.schema.json', import.meta.url), 'utf8'),
   );
   const handoverSchema = JSON.parse(
-    readFileSync(new URL('../schemas/v1/handover-record.schema.json', import.meta.url), 'utf8'),
+    readFileSync(new URL('../schemas/bus/handover-record.schema.json', import.meta.url), 'utf8'),
   );
   const tree = 'a'.repeat(40);
   const at = '2026-10-09T12:50:00.000Z';

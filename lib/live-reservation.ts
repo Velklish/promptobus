@@ -23,7 +23,7 @@ import { provedRecordHarness, REGISTRY } from './drivers.js';
 import { coreDriver } from './driver-runtime.js';
 import { requireCapability } from '../dist/index.js';
 import { releaseNativeReservation } from './native-lifecycle.js';
-import type { ParticipantV1, PromptobusHost, ReviewRecoveryProof } from '../dist/index.js';
+import type { Participant, PromptobusHost, ReviewRecoveryProof } from '../dist/index.js';
 import type { LibDriver, LibLaunchPlan, LibSpawnContext } from './driver-runtime.js';
 import { ensureStrictFinalLaunchReady, strictLaunchOfPlan } from './strict-launch.js';
 import type { StrictLaunchContext } from './strict-launch.js';
@@ -255,7 +255,7 @@ export function reserveLiveSeat(
   ref: string,
   env = process.env,
   record: string | null = null,
-  native: { task?: string; address?: string; launchId?: string | null; previous?: ParticipantV1 | null } = {},
+  native: { task?: string; address?: string; launchId?: string | null; previous?: Participant | null } = {},
 ) {
   return withTaskLock(home, task, () => {
     const meta = readTask(home, task);
@@ -263,7 +263,7 @@ export function reserveLiveSeat(
     if (Object.hasOwn(native, 'previous')) {
       const current = participantOf(meta, address),
         previous = native.previous;
-      const binding = (p: ParticipantV1) => [p.harness, p.sessionRef, p.metadata.sessionId];
+      const binding = (p: Participant) => [p.harness, p.sessionRef, p.metadata.sessionId];
       if ((!previous && current) || (previous && (!current || !isDeepStrictEqual(binding(current), binding(previous)))))
         throw new GateError(`${address} changed while its lift was planned; no harness was launched`);
     }
@@ -344,7 +344,7 @@ export async function reservedSpawn(
   }: {
     task?: string;
     address?: string;
-    previous?: ParticipantV1 | null;
+    previous?: Participant | null;
     strictLaunch?: StrictLaunchContext | null;
   } = {},
 ) {

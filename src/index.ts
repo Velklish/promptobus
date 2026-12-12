@@ -114,9 +114,7 @@ export type { Pipeline, PipelineFinding, PipelineStep } from './pipeline.js';
 export { currentResult, piecesOf } from './pieces.js';
 export type { Piece } from './pieces.js';
 
-// Protocol and store v1 — flat, not a namespace: the `v1` namespace existed because the flat names
-// were taken by the compatibility layer, and with that gone there is no second set here.
-export * from './v1/index.js';
+export * from './bus/index.js';
 
 // Task-directory files the store does not hold: contact points, health, warden mark and log, stall
 // and end-of-turn marks, session bindings, the participant files directory, and the journal lock.

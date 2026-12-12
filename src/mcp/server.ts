@@ -177,8 +177,8 @@ export function createMcpServer(options: McpOptions): {
     // after that it would see only copies.
     if (!own.owner) {
       return (
-        `task ${task} has no owner — there is no gate, and nothing to claim: it was created ` +
-        `by the former CLI. Read with an ordinary call, without claim · ${service.identityLabel(home, task, addr, session)}`
+        `task ${task} has no owner — there is no gate, and nothing to claim. ` +
+        `Read with an ordinary call, without claim · ${service.identityLabel(home, task, addr, session)}`
       );
     }
     // A claim updates the session binding, not the adapter's declaration.

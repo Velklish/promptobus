@@ -1,6 +1,6 @@
-import type { MessageV1, TaskV1 } from '../dist/index.js';
+import type { Message, Task } from '../dist/index.js';
 
-type MessageHeader = Omit<MessageV1, 'body' | 'protocolVersion'> & { firstLine?: string };
+type MessageHeader = Omit<Message, 'body' | 'protocolVersion'> & { firstLine?: string };
 import { pipelineOf } from '../dist/pipeline.js';
 import { piecesOf, readStalls } from '../dist/index.js';
 import { participantHealth } from '../dist/supervisor.js';
@@ -34,7 +34,7 @@ function ageText(seconds: number | null) {
   return `${Math.floor(seconds / 86400)}d ago`;
 }
 
-function selectedTasks(home: string, task: string | undefined, all: TaskV1[]) {
+function selectedTasks(home: string, task: string | undefined, all: Task[]) {
   if (task && !all.some((meta) => meta.id === task)) {
     fail(
       `digest: task "${task}" is not in the journal${all.length ? `. Known: ${all.map((t) => t.id).join(', ')}` : ''}`,
@@ -62,7 +62,7 @@ function selectedTasks(home: string, task: string | undefined, all: TaskV1[]) {
   );
 }
 
-function questionsOf(home: string, meta: TaskV1, messages: MessageHeader[], now: number, allTasks: TaskV1[]) {
+function questionsOf(home: string, meta: Task, messages: MessageHeader[], now: number, allTasks: Task[]) {
   const answers = messages.filter((message) => message.type === 'answer');
   const peerHeaders = new Map<string, MessageHeader[]>();
   const peerAnswerState = (message: MessageHeader, recipient: string) => {

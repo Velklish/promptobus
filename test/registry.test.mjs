@@ -256,8 +256,8 @@ test('catalog role enums agree with the shipped registry and record addresses ha
   const floors = Object.fromEntries(roles.map((role) => [role, bus.defaultFloor(SHIPPED, role)]));
   assert.deepEqual(overlay.examples.find((e) => e.qualityFloor)?.qualityFloor, floors, 'overlay example qualityFloor');
   const pattern = '^(orchestrator|[a-z][a-z0-9-]*:[a-z0-9][a-z0-9-]*)$';
-  assert.equal(readJson('v1/gate-record.schema.json').$defs.record.properties.by.pattern, pattern, 'gate-record by');
-  assert.equal(readJson('v1/handover-record.schema.json').properties.by.pattern, pattern, 'handover-record by');
+  assert.equal(readJson('bus/gate-record.schema.json').$defs.record.properties.by.pattern, pattern, 'gate-record by');
+  assert.equal(readJson('bus/handover-record.schema.json').properties.by.pattern, pattern, 'handover-record by');
   for (const by of ['worker:x', 'security:x', 'compliance:x', 'merge:x']) {
     assert.match(by, new RegExp(pattern));
     assert.ok(bus.admitsAddress(FOUR_REG, by));

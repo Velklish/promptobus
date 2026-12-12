@@ -272,6 +272,20 @@ test('service closure requires terminal proof across parent and child routes', a
     );
     upsertParticipant(home, parent, savedRoot);
 
+    receipt(make(parent, 'worker:stopped', 'stopped'));
+    const stoppedWorker = participantOf(readTask(home, parent), 'worker:stopped');
+    upsertParticipant(home, parent, {
+      ...stoppedWorker,
+      metadata: { ...stoppedWorker.metadata, worktreeName: 'missing' },
+    });
+    await rejected(
+      'a stopped worker with a name alone retains its task and watcher',
+      () => closeServiceTask(host, parent, options),
+      /worktree name without an absolute path/,
+      parent,
+    );
+    upsertParticipant(home, parent, stoppedWorker);
+
     const childRoot = participantOf(readTask(home, children[0]), 'orchestrator');
     upsertParticipant(home, children[0], {
       ...childRoot,
@@ -452,6 +466,7 @@ test('service closure requires terminal proof across parent and child routes', a
       ['foreign child parent', ({ child }) => (child.parent = unrelated)],
       ['noncanonical route address', ({ route }) => (route.metadata.address = 'root:foreign')],
       ['noncanonical route id', ({ route }) => (route.id = 'root-foreign')],
+      ['historical root harness', ({ route }) => (route.harness = 'claude')],
       ['unknown route harness', ({ route }) => (route.harness = 'opencode')],
       ['managed routing actor', ({ route }) => (route.mode = 'managed')],
       ['routing actor session', ({ route }) => (route.sessionRef = 'foreign-session')],
@@ -609,7 +624,6 @@ test('service closure requires terminal proof across parent and child routes', a
 
     const oldRoute = readTask(home, children[1]).participants.find((p) => p.role === 'root');
     assert.equal(oldRoute.harness, 'unknown', 'a sessionless route does not select a driver');
-    upsertParticipant(home, children[1], { ...oldRoute, harness: 'claude' });
 
     for (const task of [...children, parent]) {
       const closed = await cli(['service', 'close-task', '--task', task, '--json']);

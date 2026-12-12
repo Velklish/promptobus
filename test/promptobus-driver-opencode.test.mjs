@@ -178,7 +178,7 @@ let selectedModel = expectedModel;
 const idlePrompts = [];
 const idleListening = await listenTestSocket(idleStub, { port: 0, host: '127.0.0.1' });
 if (idleListening.ok) {
-  const requestWake = (endpoint = idleRecord) =>
+  const requestWake = (endpoint = { socket: idleRecord }) =>
     activate({ ref: 'worker:wake', endpoint }, { task: WAKE_TASK, address: 'worker:wake', unread: 1, messages: [] });
   const idleUrl = holderUrl(idleStub.address().port);
   writeFileSync(
@@ -200,6 +200,10 @@ if (idleListening.ok) {
   });
 
   await test('the warden-shaped target wakes through its socket', async () => {
+    const bare = await requestWake(idleRecord);
+    assert.equal(bare.ok, false);
+    assert.match(bare.error, /no contact point/);
+    assert.equal(idlePrompts.length, 1);
     const wokenShape = await requestWake({ socket: idleRecord, token: null });
     const context = `${JSON.stringify(wokenShape)} · prompts ${idlePrompts.length}`;
     assert.equal(wokenShape.ok, true, context);
@@ -1175,7 +1179,7 @@ await test('the smoke refuses outside a participant session', () =>
 
 await test('a contact point with no record refuses', async () => {
   const wokenNowhere = await activate(
-    { ref: 'worker:wake', endpoint: path.join(SB, 'missing.json') },
+    { ref: 'worker:wake', endpoint: { socket: path.join(SB, 'missing.json') } },
     { task: WAKE_TASK, address: 'worker:wake', unread: 1, messages: [] },
   );
   assert.equal(wokenNowhere.ok, false, JSON.stringify(wokenNowhere));

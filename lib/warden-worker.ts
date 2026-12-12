@@ -7,7 +7,7 @@ import { runTaskWarden } from './warden.js';
 import { sameRecordVersion } from './service-state.js';
 import type { RecordVersion } from './service-state.js';
 import type { TaskWardenResult } from './warden.js';
-import type { ParticipantV1, SessionSnapshot, StalledParticipant } from '../dist/index.js';
+import type { Participant, SessionSnapshot, StalledParticipant } from '../dist/index.js';
 
 export interface WardenBootstrap {
   home: string;
@@ -18,7 +18,7 @@ export interface WardenBootstrap {
 export type WardenCommand =
   | { kind: 'start'; task: string; generation: string }
   | { kind: 'abort'; task: string; generation: string }
-  | { kind: 'observe'; id: number; participants: ParticipantV1[]; records: RecordVersion[] }
+  | { kind: 'observe'; id: number; participants: Participant[]; records: RecordVersion[] }
   | { kind: 'formatted'; id: number; lines?: string[]; error?: string }
   | { kind: 'close' };
 export type WardenEvent =

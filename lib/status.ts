@@ -1,6 +1,7 @@
+import { shellQuote } from '../dist/fs/shell.js';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { ok, info, shellQuote, warn } from './util.js';
+import { ok, info, warn } from './util.js';
 import { hostOf } from './host.js';
 import { pipelineOf, pipelineText } from '../dist/pipeline.js';
 import { participantHealth } from '../dist/supervisor.js';
@@ -50,17 +51,17 @@ import { leaseLines } from './lease.js';
 import type {
   DeclaredStep,
   NamedReset,
-  ParticipantV1,
+  Participant,
   PromptobusHost,
   SessionSnapshot,
   StalledParticipant,
-  TaskV1,
+  Task,
   Wake,
 } from '../dist/index.js';
 import type { LibDriver } from './driver-runtime.js';
 
 type StatusHost = Partial<Pick<PromptobusHost, 'busCommand' | 'promptobusHome'>>;
-type TaskTitle = Pick<TaskV1, 'id'> & Partial<Pick<TaskV1, 'title'>>;
+type TaskTitle = Pick<Task, 'id'> & Partial<Pick<Task, 'title'>>;
 type WakeContact = Partial<Pick<Wake, 'socket' | 'session' | 'at'>>;
 type HealthEntry = Record<string, unknown>;
 interface RouteHints {
@@ -164,7 +165,7 @@ export function stallLine(s: StalledParticipant, task: string, host: StatusHost 
 export function blockedParticipants(
   home: string,
   task: string,
-  participants: ParticipantV1[] | null | undefined,
+  participants: Participant[] | null | undefined,
   sessions: SessionSnapshot = snapshotOf(participants),
 ) {
   return blockedIn(home, task, participants, sessions, participantSlots(home, task));
@@ -173,7 +174,7 @@ export function blockedParticipants(
 /** Participant session state: `alive` | `dead` | `unknown`. The default takes state for
  * exactly one participant — a snapshot is built from a list, this question needs none. */
 export function participantSession(
-  participant: ParticipantV1 | null | undefined,
+  participant: Participant | null | undefined,
   sessions?: SessionSnapshot,
   preview = false,
 ) {
@@ -181,14 +182,14 @@ export function participantSession(
 }
 
 /** Whether this participant's harness reports the session dead. Unknown is not death. */
-export function sessionReportedDead(participant: ParticipantV1 | null | undefined) {
+export function sessionReportedDead(participant: Participant | null | undefined) {
   return participantSession(participant) === 'dead';
 }
 
 /** Why `participantSession` said `unknown`: the observer's failure named apart from the session's.
  * [03-cli.md § Status, done, sweep](../docs/reference/03-cli.md#status-done-sweep-dismiss-history) */
 export function unknownWhy(
-  participant: ParticipantV1 | null | undefined,
+  participant: Participant | null | undefined,
   sessions: SessionSnapshot,
   driver: { phrases: Pick<LibDriver['phrases'], 'unreadable'> },
 ) {
@@ -301,7 +302,7 @@ function selfWakeSuffix(h: HealthEntry, wake: WakeContact | null) {
 
 // How the warden wakes a participant and whether they stay silent past the threshold — all
 // escalation visibility.
-function wakePart(home: string, id: string, addr: string, participant: ParticipantV1, unread: number | null) {
+function wakePart(home: string, id: string, addr: string, participant: Participant, unread: number | null) {
   const parts = [];
   const wake = readWake(home, id, addr);
   const h = participantHealth(readHealth(home, id), participant);
@@ -396,12 +397,12 @@ function unreadPart(home: string, id: string, addr: string) {
 }
 
 function participantsInPipelineOrder(
-  participants: ParticipantV1[] | null | undefined,
+  participants: Participant[] | null | undefined,
   pipeline: readonly DeclaredStep[],
 ) {
   const order = new Map(pipeline.map((step, index) => [step.name, index]));
-  const pieces = new Map<string, { p: ParticipantV1; index: number }[]>();
-  const slots: { p: ParticipantV1; index: number }[][] = [];
+  const pieces = new Map<string, { p: Participant; index: number }[]>();
+  const slots: { p: Participant; index: number }[][] = [];
   for (const p of participants ?? []) {
     const address = addressOf(p);
     const colon = address?.indexOf(':') ?? -1;

@@ -12,7 +12,7 @@ import {
   readShellProgress,
 } from './opencode-session.js';
 import type { HolderActionFence } from './opencode-session.js';
-import { openObservedSession, type ObservationEvent, type ObservationProtocol } from './observed-session.js';
+import { openObservedSession, UnsupportedObservation, type ObservationEvent } from './observed-session.js';
 
 type NativeRow = {
   id: string;
@@ -67,26 +67,19 @@ const observationLock = (file: string, operation: () => Promise<void>, waitMs: n
     onMissing: () => new Error('The OpenCode observation journal is unavailable. Retry Stop.'),
   });
 
-type PartProgress = { text: string; status?: string; legacyText?: boolean };
+type PartProgress = { text: string; status?: string };
 
-export function openCodeObservation(
-  history: Iterable<ObservationEvent> = [],
-  cwd?: string,
-  protocol: ObservationProtocol = 'native',
-  nativeVersion: 1 | 2 = 2,
-) {
+export function openCodeObservation(history: Iterable<ObservationEvent> = [], cwd?: string, nativeVersion: 1 | 2 = 2) {
   let turnId: string | undefined;
-  let activeProtocol = protocol;
   let completed = new Set<string>();
   let seenIdle = new Set<string>();
   let items = new Map<string, PartProgress>();
   for (const record of history) {
     if (typeof record.turnId !== 'string') continue;
-    if (record.type === 'opencode/turn/started' || record.type === 'turn/started') {
+    if (record.type === 'opencode/turn/started') {
       turnId = record.turnId;
-      activeProtocol = record.type === 'turn/started' ? 'legacy' : 'native';
     }
-    if (record.type === 'opencode/turn/completed' || record.type === 'turn/completed') {
+    if (record.type === 'opencode/turn/completed') {
       completed.add(record.turnId);
       if (typeof record.idleId === 'string') seenIdle.add(record.idleId);
       if (turnId === record.turnId) {
@@ -111,24 +104,6 @@ export function openCodeObservation(
               : '',
         status: update.status,
       });
-    } else if (record.type === 'item/started' || record.type === 'item/completed') {
-      const item = record.item as { id?: string; type?: string; text?: string; aggregatedOutput?: string };
-      if (item?.id && item.type !== 'userMessage') {
-        items.set(item.id, {
-          text: item.text ?? item.aggregatedOutput ?? '',
-          legacyText: item.type === 'agentMessage',
-          status: record.type === 'item/completed' ? 'completed' : 'pending',
-        });
-      }
-    } else if (
-      (record.type === 'item/agentMessage/delta' || record.type === 'item/commandExecution/outputDelta') &&
-      typeof record.itemId === 'string' &&
-      typeof record.delta === 'string'
-    ) {
-      items.set(record.itemId, {
-        ...items.get(record.itemId),
-        text: (record.reset ? '' : (items.get(record.itemId)?.text ?? '')) + record.delta,
-      });
     }
   }
   return (
@@ -140,7 +115,6 @@ export function openCodeObservation(
     const rows = Array.isArray(value) ? value : (value as { data?: unknown } | null)?.data;
     if (!Array.isArray(rows)) return [];
     let active = turnId;
-    let format = activeProtocol;
     let inObservedTurn = true;
     const nextCompleted = new Set(completed);
     const nextSeenIdle = new Set(seenIdle);
@@ -150,32 +124,13 @@ export function openCodeObservation(
       if (!active) return;
       const error = idle?.error?.message;
       if (idle) nextSeenIdle.add(idle.id);
-      if (format === 'legacy') {
-        for (const [id, item] of nextItems) {
-          if (item.legacyText && item.status !== 'completed') {
-            events.push({
-              type: 'item/completed',
-              turnId: active,
-              item: { type: 'agentMessage', id, text: item.text },
-            });
-          }
-        }
-        events.push({
-          type: 'turn/completed',
-          turnId: active,
-          status,
-          ...(error ? { error: { message: error } } : {}),
-          ...(idle ? { idleId: idle.id } : {}),
-        });
-      } else {
-        events.push({
-          type: 'opencode/turn/completed',
-          turnId: active,
-          status,
-          ...(error ? { error } : {}),
-          ...(idle && nativeVersion === 2 ? { idleId: idle.id } : {}),
-        });
-      }
+      events.push({
+        type: 'opencode/turn/completed',
+        turnId: active,
+        status,
+        ...(error ? { error } : {}),
+        ...(idle && nativeVersion === 2 ? { idleId: idle.id } : {}),
+      });
       nextCompleted.add(active);
       nextItems.clear();
       active = undefined;
@@ -190,24 +145,12 @@ export function openCodeObservation(
         if (!inObservedTurn || active === row.id) continue;
         finish('interrupted');
         active = row.id;
-        format = protocol;
-        if (format === 'legacy') {
-          events.push(
-            { type: 'turn/started', turnId: active },
-            {
-              type: 'item/completed',
-              turnId: active,
-              item: { type: 'userMessage', id: row.id, content: [{ type: 'text', text: row.text ?? '' }] },
-            },
-          );
-        } else {
-          events.push({
-            type: 'opencode/turn/started',
-            turnId: active,
-            assignment: row.text ?? '',
-            ...(cwd ? { cwd } : {}),
-          });
-        }
+        events.push({
+          type: 'opencode/turn/started',
+          turnId: active,
+          assignment: row.text ?? '',
+          ...(cwd ? { cwd } : {}),
+        });
       }
       if (!active || !inObservedTurn) continue;
       if (row.type === 'idle') {
@@ -220,35 +163,7 @@ export function openCodeObservation(
       for (const [ordinal, part] of row.content.entries()) {
         const partId = `${row.id}:${part.id ?? ordinal}`;
         const previous = nextItems.get(partId);
-        if (format === 'legacy' && part.type === 'text') {
-          if (previous?.status === 'completed') continue;
-          const text = part.text ?? '';
-          const complete = row.time?.completed !== undefined;
-          const prefix = previous?.text ?? '';
-          if (complete) {
-            events.push({ type: 'item/completed', turnId: active, item: { type: 'agentMessage', id: partId, text } });
-          } else {
-            if (!previous) {
-              events.push({
-                type: 'item/started',
-                turnId: active,
-                item: { type: 'agentMessage', id: partId, text: '' },
-              });
-            }
-            if (text !== prefix && text.startsWith(prefix)) {
-              events.push({
-                type: 'item/agentMessage/delta',
-                turnId: active,
-                itemId: partId,
-                delta: text.slice(prefix.length),
-              });
-            }
-          }
-          nextItems.set(partId, { text, legacyText: true, status: complete ? 'completed' : 'pending' });
-          continue;
-        }
         if (part.type === 'text' || part.type === 'reasoning') {
-          if (format === 'legacy') continue;
           const text = part.text ?? '';
           const prefix = previous?.text ?? '';
           if (text === prefix || !text.startsWith(prefix)) continue;
@@ -281,56 +196,6 @@ export function openCodeObservation(
           : state?.status === 'running'
             ? 'in_progress'
             : 'pending';
-        if (format === 'legacy') {
-          const content = state?.content;
-          const result = done
-            ? content
-                ?.filter((part) => part.type === 'text')
-                .map((part) => part.text ?? '')
-                .join('\n')
-            : undefined;
-          if (!previous || done) {
-            events.push({
-              type: done ? 'item/completed' : 'item/started',
-              turnId: active,
-              item: command
-                ? {
-                    type: 'commandExecution',
-                    id: partId,
-                    command,
-                    cwd: String(rawInput?.workdir ?? ''),
-                    approvalStatus: null,
-                    status: done ? status : 'pending',
-                    ...(done
-                      ? { aggregatedOutput: result || text, ...(typeof exit === 'number' ? { exitCode: exit } : {}) }
-                      : {}),
-                  }
-                : {
-                    type: 'toolCall',
-                    id: partId,
-                    tool: part.name ?? 'OpenCode tool',
-                    status: done ? status : 'pending',
-                    arguments: rawInput,
-                    ...(done
-                      ? { result: content, ...(state?.error ? { error: JSON.stringify(state.error) } : {}) }
-                      : {}),
-                  },
-            });
-          }
-          const prefix = previous?.text ?? '';
-          if (!done && command && text !== prefix) {
-            const reset = !text.startsWith(prefix);
-            events.push({
-              type: 'item/commandExecution/outputDelta',
-              turnId: active,
-              itemId: partId,
-              delta: reset ? text : text.slice(prefix.length),
-              ...(reset ? { reset: true } : {}),
-            });
-          }
-          nextItems.set(partId, { text, status });
-          continue;
-        }
         if (previous?.status === status && previous.text === text) continue;
         const tool = {
           toolCallId: partId,
@@ -384,7 +249,6 @@ export function openCodeObservation(
     if (closing) finish('interrupted');
     if (append && !append(events)) return null;
     turnId = active;
-    activeProtocol = format;
     completed = nextCompleted;
     seenIdle = nextSeenIdle;
     items = nextItems;
@@ -463,6 +327,10 @@ export function startOpenCodeObservation(file: string, source: Source) {
     if (!openObservedSession(source.home, source.task, 'opencode', source.sessionId, `OpenCode · ${source.sessionId}`))
       return;
   } catch (error) {
+    if (error instanceof UnsupportedObservation) {
+      process.stderr.write(error.message + '\n');
+      return;
+    }
     process.stderr.write(`Promptobus will retry opening the OpenCode observation: ${String(error)}\n`);
   }
   const child = spawn(
@@ -502,14 +370,17 @@ export async function finishOpenCodeObservation(source: Source, perform: HolderA
   await observationLock(
     observed.file,
     async () => {
-      if (observed.isFinished(launchId)) return;
-      const interrupted = await perform(() => interruptSession(url, password, sessionId));
-      if (interrupted.status !== 200)
-        throw new Error(`OpenCode interrupt returned HTTP ${interrupted.status}. The native session was retained.`);
       const journal = openObservedSession(home, task, 'opencode', sessionId, `OpenCode · ${sessionId}`);
       if (!journal || journal.file !== observed.file)
         throw new Error('The final OpenCode observation journal changed.');
-      const project = openCodeObservation(journal.history(), source.cwd, journal.protocol, journal.nativeVersion);
+      if (journal.isFinished(launchId)) return;
+      const project = openCodeObservation(journal.history(), source.cwd, journal.nativeVersion);
+      const interrupted = await perform(() =>
+        journal.isFinished(launchId) ? null : interruptSession(url, password, sessionId),
+      );
+      if (!interrupted) return;
+      if (interrupted.status !== 200)
+        throw new Error(`OpenCode interrupt returned HTTP ${interrupted.status}. The native session was retained.`);
       const deadline = Date.now() + 2 * (HOLDER_HTTP_TIMEOUT_MS + sampleIntervalMs);
       do {
         const rows = await readOpenCodeObservationHistory(
@@ -589,7 +460,7 @@ async function capture(file: string, launchId: string, holderPid: number) {
             journal.file,
             async () => {
               if (journal.isFinished(launchId)) return;
-              project ??= openCodeObservation(journal.history(), source.cwd, journal.protocol, journal.nativeVersion);
+              project ??= openCodeObservation(journal.history(), source.cwd, journal.nativeVersion);
               const events = project(rows, false, journal, shells);
               if (events) {
                 anchor = rows[0]?.id ?? anchor;
@@ -603,7 +474,8 @@ async function capture(file: string, launchId: string, holderPid: number) {
             0,
           );
         }
-      } catch {
+      } catch (error) {
+        if (error instanceof UnsupportedObservation) return;
         /* The same holder may be temporarily unavailable. */
       }
       await sleep(sampleIntervalMs);

@@ -1,5 +1,5 @@
 The plugin binds local task participants to authenticated BB threads and exposes
-native mailbox, typed send, task and artifact tools. The canonical v1 engine runs
+native mailbox, typed send, task and artifact tools. The canonical bus engine runs
 on the local coordinator host; the server keeps identity rows in plugin storage.
 It also adds a Codex reviewer provider that reads source through bounded native
 tools and refuses shell execution, source edits and unclassified external tools.

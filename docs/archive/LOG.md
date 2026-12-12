@@ -856,3 +856,4 @@ An `—` outcome means that `result.md` did not name one. An `—` commit means 
 - <a id="pb-482"></a>`PB-482-backslop-v1-1-0` · 2026-12-03 · completed · — · Upgrade Backslop to v1.1.0
 - <a id="pb-483"></a>`PB-483-codex-0173-consumed-contract` · 2026-12-03 · completed · — · Qualify the Codex 0.173.0 consumed protocol and MCP registration scope
 - <a id="pb-519"></a>`PB-519-short-agent-guide` · 2026-12-12 · completed · — · Make the agent entry point concise and reproducible
+- <a id="pb-518"></a>`PB-518-remove-legacy-surfaces` · 2026-12-12 · completed · — · Remove obsolete compatibility paths and versioned code names

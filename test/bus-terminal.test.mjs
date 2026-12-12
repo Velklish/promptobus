@@ -18,7 +18,7 @@ const person = (id, role = 'worker') => ({
   metadata: {},
 });
 function fixture(t, options = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'promptobus-v1-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'promptobus-bus-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const engine = openEngine({ root, recover: false, policy: () => ({ allow: true }), ...options });
   const task = 'terminal-task';

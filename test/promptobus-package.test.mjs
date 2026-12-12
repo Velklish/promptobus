@@ -254,6 +254,9 @@ function packList() {
   }
 }
 
+const orphan = path.join(COPY_ROOT, 'dist', 'v1');
+mkdirSync(orphan, { recursive: true });
+writeFileSync(path.join(orphan, 'index.js'), 'throw new Error("stale output");');
 const packed = packList();
 await test('npm pack created the artifact and its file inventory', () => assert.ok(packed.ok, packed.detail));
 const files = packed.files;
@@ -278,9 +281,22 @@ await test('PB-173 the tarball ships no hook template', () =>
     packed.ok && files.filter((f) => f.startsWith('templates/')).length === 0,
     files.filter((f) => f.startsWith('templates/')).join(', ') || '(none)',
   ));
-await test('tarball contains all four protocol v1 schemas', () => {
-  const SCHEMAS_V1 = ['task', 'participant', 'message', 'artifact'].map((model) => `schemas/v1/${model}.schema.json`);
-  const missingSchemas = SCHEMAS_V1.filter((f) => !files.includes(f));
+await test('tarball contains all eight bus schemas and excludes stale outputs', () => {
+  assert.deepEqual(
+    files.filter((file) => /^(dist|schemas)\/v1\//.test(file)),
+    [],
+  );
+  const BUS_SCHEMAS = [
+    'task',
+    'participant',
+    'message',
+    'artifact',
+    'digest',
+    'gate-record',
+    'handover-record',
+    'pipeline',
+  ].map((model) => `schemas/bus/${model}.schema.json`);
+  const missingSchemas = BUS_SCHEMAS.filter((f) => !files.includes(f));
   assert.ok(packed.ok && missingSchemas.length === 0, `missing: ${missingSchemas.join(', ')}`);
 });
 await test('tarball contains the model catalog', () =>
@@ -583,7 +599,7 @@ await test('publicity audit refuses a Russian review instruction under every dir
     'test/scenario.mjs',
     'README.ru.md',
     'skills/orchestrate/SKILL.md',
-    'schemas/v1/task.schema.json',
+    'schemas/bus/task.schema.json',
     'tarball:package/dist/protocol.js',
   ];
   const unread = authoringDirectories.filter(
@@ -929,7 +945,7 @@ await test('the installed package carries no tracker name, task id or contributo
 // pattern key with no sample stays a pattern, which the install probe below refuses to resolve.
 const exportKeys = Object.keys(pkg.exports ?? {});
 const specifierOf = (key) => (key === '.' ? 'promptobus' : `promptobus/${key.slice(2)}`);
-const PATTERN_SAMPLES = { './schemas/*': 'promptobus/schemas/v1/task.schema.json' };
+const PATTERN_SAMPLES = { './schemas/*': 'promptobus/schemas/bus/task.schema.json' };
 const exportedSpecifiers = exportKeys.map((key) => PATTERN_SAMPLES[key] ?? specifierOf(key));
 await test('README Library table names every exports key and nothing else', () => {
   const readme = readFileSync(path.join(REPO, 'README.md'), 'utf8');

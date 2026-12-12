@@ -34,8 +34,8 @@ const files = [
   'documentation-contract.test.mjs',
   'reviewer-files.test.mjs',
   'store.test.mjs',
-  'v1-engine.test.mjs',
-  'v1-validate.test.mjs',
+  'bus-engine.test.mjs',
+  'bus-validate.test.mjs',
 ];
 const select = (paths) => selector.selectTests(paths, files);
 
@@ -115,7 +115,7 @@ test('the lead diff and explicit lifecycle set cover managed launches and Stop',
 });
 
 test('shared protocol and transport dependencies require the complete suite', () => {
-  for (const rel of ['src/protocol.ts', 'src/v1/model.ts', 'src/mcp/tools.ts', 'lib/exec.js']) {
+  for (const rel of ['src/protocol.ts', 'src/bus/model.ts', 'src/mcp/tools.ts', 'lib/exec.js']) {
     const plan = select([rel]);
     assert.equal(plan.full, true, rel);
     assert.deepEqual(plan.files, [...files].sort(), rel);

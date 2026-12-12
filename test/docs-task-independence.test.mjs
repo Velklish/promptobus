@@ -294,10 +294,10 @@ test('docs: a tracked fixture file is not a missing artifact', () => {
   );
 });
 test('docs: a bare evidence name is refused even when a tracked file shares its basename', () => {
-  assert.ok(trackedSet.has('schemas/v1/handover-record.schema.json'));
+  assert.ok(trackedSet.has('schemas/bus/handover-record.schema.json'));
   assert.ok(evidenceIn('`handover-record.schema.json`', fromGuide).includes('handover-record.schema.json'));
   assert.ok(evidenceIn('[record](handover-record.schema.json)', fromGuide).includes('handover-record.schema.json'));
-  assert.equal(evidenceIn('[schema](../../schemas/v1/handover-record.schema.json)', fromGuide).length, 0);
+  assert.equal(evidenceIn('[schema](../../schemas/bus/handover-record.schema.json)', fromGuide).length, 0);
 });
 test('docs: the contributor example uses this repository’s runner without a consumer path', () => {
   assert.ok(trackedSet.has('test/run.mjs'));

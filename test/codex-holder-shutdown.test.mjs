@@ -214,7 +214,7 @@ async function launchHolder(
     },
     env,
   );
-  const holder = spawn(process.execPath, [path.resolve('lib/codex-hold.js'), sessionFile(ref, env)], {
+  const holder = spawn(process.execPath, [path.resolve('lib/codex-hold.js'), sessionFile(ref, env), 'launch-' + name], {
     env,
     stdio: 'ignore',
   });

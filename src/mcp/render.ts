@@ -17,11 +17,11 @@ import type { Ownership } from '../protocol.js';
 import { pipelineText } from '../pipeline.js';
 import { SHIPPED_REGISTRY, withoutStep } from '../registry.js';
 import type { DeclaredStep } from '../registry.js';
-import type { MessageV1, ParticipantV1, TaskV1 } from '../v1/model.js';
+import type { Message, Participant, Task } from '../bus/model.js';
 import type { PromptobusService, SenderCaller } from './service.js';
 
 /** Participant lines only the adapter knows: repository, worktree, background session. */
-export type DecorateParticipant = (participant: ParticipantV1) => string[];
+export type DecorateParticipant = (participant: Participant) => string[];
 
 // Limits of the first line: it is read in the preview of a collapsed tool
 // block, where it is truncated, and the tail (`PROMPTOBUS_HOME`, address,
@@ -42,7 +42,7 @@ export const MESSAGE_FROM = ' from ';
 // Who sent and what — instead of a bare number: "messages: 3" does not say
 // whether the block is worth expanding. `+ N more` counts MESSAGES, not
 // groups; one group is always shown.
-export function summarizeMessages(msgs: MessageV1[], from: (m: MessageV1) => string = (m) => m.sender): string {
+export function summarizeMessages(msgs: Message[], from: (m: Message) => string = (m) => m.sender): string {
   const groups = new Map<string, number>();
   for (const m of msgs) {
     const key = `${m.type}${MESSAGE_FROM}${from(m)}`;
@@ -73,7 +73,7 @@ const NAME_STAMP = /\s*\(\d{4}-\d{4}(?:,[^()]*)?\)$/;
 
 // Readable participant name: the record's `name`; no name — the address without its step prefix, a
 // governance address whole. `orchestrator` is called by the word; `of` is kept so callers do not change.
-export function readableName(meta: TaskV1 | null | undefined, addr: string, of = false): string {
+export function readableName(meta: Task | null | undefined, addr: string, of = false): string {
   if (addr === ORCHESTRATOR) return of ? 'the orchestrator' : 'orchestrator';
   const rec = (meta?.participants ?? []).find((p) => addressOf(p) === addr);
   const name = String(nameOf(rec) ?? '')
@@ -85,7 +85,7 @@ export function readableName(meta: TaskV1 | null | undefined, addr: string, of =
 
 /** Sender address, translated from the journal only: `addrDir` is injective over admitted addresses alone,
  * and a record already gone from the journal has no role to ask, so the id itself is printed. */
-export function senderAddress(meta: TaskV1 | null | undefined, m: MessageV1): string {
+export function senderAddress(meta: Task | null | undefined, m: Message): string {
   const rec = (meta?.participants ?? []).find((p) => p.id === m.sender);
   return addressOf(rec) ?? String(m.sender ?? '');
 }
@@ -110,20 +110,20 @@ function firstLine(body: string): string {
 
 // Sender name first, machine address after: the feed hook lifts the name. Mail from another slot's
 // task names that task, where its sender's address and its artifact live.
-function heading(meta: TaskV1, m: MessageV1, task: string): string {
+function heading(meta: Task, m: Message, task: string): string {
   const from = senderAddress(meta, m);
   const where = m.task && m.task !== task ? ` · task ${m.task}` : '';
   return `### ${m.type}${MESSAGE_FROM}${readableName(meta, from, true)}${ADDR_MARK}${from}${where} · ${m.ts}`;
 }
 
 // The journal a message is canonical in: the call's own, or the one another mailbox slot reads.
-function journalOf(service: PromptobusService, home: string, meta: TaskV1, m: MessageV1): TaskV1 {
+function journalOf(service: PromptobusService, home: string, meta: Task, m: Message): Task {
   return !m.task || m.task === meta.id ? meta : service.readTask(home, m.task);
 }
 
 // A person finds an artifact by FILE NAME in the task folder: the message carries a
 // metadata-record id, and printing that would name a path that is not on disk.
-function artifactLine(service: PromptobusService, home: string, task: string, m: MessageV1): string[] {
+function artifactLine(service: PromptobusService, home: string, task: string, m: Message): string[] {
   const at = m.task || task;
   const named = m.artifact ? service.artifactName(home, at, m.artifact) : undefined;
   return named ? [`artifact: ${path.join(service.artifactsDir(home, at), named)}`] : [];
@@ -135,7 +135,7 @@ export function renderMessages(
   home: string,
   task: string,
   addr: string,
-  msgs: MessageV1[],
+  msgs: Message[],
   session: string | null = null,
 ): string {
   const identity = service.identityLabel(home, task, addr, session);
@@ -161,7 +161,7 @@ export function renderMessage(
   home: string,
   task: string,
   addr: string,
-  m: MessageV1,
+  m: Message,
   session: string | null = null,
 ): string {
   const meta = service.readTask(home, task);
@@ -258,7 +258,7 @@ function participantLine(
   service: PromptobusService,
   home: string,
   id: string,
-  p: ParticipantV1,
+  p: Participant,
   decorate: DecorateParticipant,
 ): string {
   const addr = addressOf(p);

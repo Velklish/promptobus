@@ -1,4 +1,4 @@
-import type { ParticipantV1 } from '../dist/index.js';
+import type { Participant } from '../dist/index.js';
 // Retire a participant whose harness reports the session dead and who has no Stop receipt.
 // [reference/03-cli.md#status-done-sweep-dismiss-history](../docs/reference/03-cli.md#status-done-sweep-dismiss-history)
 import { ok, info, fail } from './util.js';
@@ -22,7 +22,7 @@ import { driverOf, snapshotOf } from './drivers.js';
 import { participantSession, sessionReportedDead, unknownWhy } from './status.js';
 import { abandonmentAllowsClose } from './native-lifecycle.js';
 
-function whyUnknown(participant: ParticipantV1) {
+function whyUnknown(participant: Participant) {
   const sessions = snapshotOf([participant]);
   try {
     return unknownWhy(participant, sessions, driverOf(participant));
@@ -32,7 +32,7 @@ function whyUnknown(participant: ParticipantV1) {
   }
 }
 
-function reasonOf(participant: ParticipantV1) {
+function reasonOf(participant: Participant) {
   const sessions = snapshotOf([participant]);
   const view = sessions?.[addressOf(participant)!];
   return view?.stall?.reason || view?.note || 'the harness reports the session dead';

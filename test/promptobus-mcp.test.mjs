@@ -1189,7 +1189,7 @@ test('mailbox ownership changes only through an authorized claim', async () => {
   );
 
   const LEGACY = 'legacy-t20260827-000000';
-  store.createTask(HOME, { id: LEGACY, title: 'a task of the former CLI', owner: null });
+  store.createTask(HOME, { id: LEGACY, title: 'a task without an owner', owner: null });
   store.upsertParticipant(
     HOME,
     LEGACY,

@@ -14,6 +14,7 @@ import {
   requireNativeTerminal,
   withVerifiedManagedNativeStop,
 } from './native-lifecycle.js';
+import { unresolvedWorktree } from './worktree.js';
 import { requireNoLiveReservations } from './live-reservation.js';
 import { REGISTRY } from './drivers.js';
 import { bindServiceHarnessContext, requireServiceHarnessContext } from './harness-home.js';
@@ -535,6 +536,8 @@ export async function runWorkspaceService({ host, createHost, env = process.env 
                 'Service owner closure requires a confirmed native Codex root Stop; BB lifecycle is separate',
               );
             }
+            if (meta.participants.some(unresolvedWorktree))
+              throw new HttpFailure(409, 'worktree name without an absolute path');
             requireNoLiveReservations(host, paths.home, task);
             requireNativeIdle(paths.home, meta, null, { taskLocked: true });
             if (parent !== undefined) {

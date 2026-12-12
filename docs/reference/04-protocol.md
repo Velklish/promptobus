@@ -1,6 +1,6 @@
 # Protocol
 
-Protocol version: `1` (`src/index.ts` `PROTOCOL_VERSION`). Schemas: `schemas/v1/`.
+Protocol version: `1` (`src/index.ts` `PROTOCOL_VERSION`). Schemas: `schemas/bus/`.
 
 ## Addresses
 
@@ -147,7 +147,7 @@ registers one ([ADR-019](../adr/adr-019-session-address-per-task-lands.md)).
 
 ## Message types
 
-`task`, `status`, `question`, `answer`, `artifact`, `result`, `review` (`MESSAGE_TYPES`). The exported `MESSAGE_TYPES` and `MESSAGE_TYPES_V1` names are the same frozen readonly list: consumers can enumerate or copy it, but cannot add, remove, or replace a type and thereby change validation for the process.
+`task`, `status`, `question`, `answer`, `artifact`, `result`, `review` (`MESSAGE_TYPES`). `MESSAGE_TYPES` is a frozen readonly list: consumers can enumerate or copy it, but cannot add, remove, or replace a type and thereby change validation for the process.
 
 **Whether a type asks its recipient for an answer is part of the protocol, not a habit.** The ordinary type rows come from `ANSWER_EXPECTED` in `lib/answers.ts`; its two readers are the loop guard and `promptobus status`. The `user` row is the orchestrator's narrow exception, read by `unansweredUserQuestions` in the same module.
 
@@ -188,7 +188,7 @@ in `metadata.sessionId`, so either address can pass the sender gate in its own
 task. A child cannot name another child as parent. A task without `parent` is
 a root and needs no teamlead.
 
-The engine receives either a workspace `root`, which resolves to `<root>/.promptobus`, or the store `home` itself. It never searches for a root or reads an environment variable. Under `tasks/<task-id>/`, `task.json` is the journal; `messages/` holds canonical messages; `intents/` holds open fan-outs; `inbox/<participant>/` is unread mail; `history/<participant>/` is mail that was read; `blobs/` holds immutable SHA-256 payloads; and `artifacts/` holds their metadata. A task journal lock is `.lock/`. An open intent has a neighbouring `<id>.owner` lease. `broken/inbox/<participant>/`, `broken/artifacts/`, and `broken/messages/` isolate malformed records without taking the rest of the task down. The adapter's `files/` directory is a human-facing sidecar, not an engine v1 path. One `inbox/<participant>/` is one mailbox slot; a participant whose addresses span tasks reads, counts and is knocked for all its slots as one mailbox ([§ Addresses](#addresses)), and the engine itself stays per task.
+The engine receives either a workspace `root`, which resolves to `<root>/.promptobus`, or the store `home` itself. It never searches for a root or reads an environment variable. Under `tasks/<task-id>/`, `task.json` is the journal; `messages/` holds canonical messages; `intents/` holds open fan-outs; `inbox/<participant>/` is unread mail; `history/<participant>/` is mail that was read; `blobs/` holds immutable SHA-256 payloads; and `artifacts/` holds their metadata. A task journal lock is `.lock/`. An open intent has a neighbouring `<id>.owner` lease. `broken/inbox/<participant>/`, `broken/artifacts/`, and `broken/messages/` isolate malformed records without taking the rest of the task down. The adapter's `files/` directory is a human-facing sidecar, not a bus storage path. One `inbox/<participant>/` is one mailbox slot; a participant whose addresses span tasks reads, counts and is knocked for all its slots as one mailbox ([§ Addresses](#addresses)), and the engine itself stays per task.
 
 Participant settings and launch sidecars use `participantFileStem`: a worker keeps
 `<slug>`, while every other slugged address of the registry uses `<name>-<slug>` —
@@ -208,7 +208,7 @@ Canonical messages, intent records and inbox or history references are hard link
 
 **Task, message-commit and artifact publication locks guard different things.** `.lock/` is the task journal lock: journal writers take it, and so does a piece sweep for its destructive stretch, worktree removal included. An ordinary message send takes the task lock, then the store-local `.message-order-lock` for order reservation and intent publication; recipient ref placement stays outside that short commit section. `.lock-blobs/` separately guards artifact payload publication and metadata. Artifact streaming stays outside the message-commit section. The earlier roughly half-millisecond artifact-lock measurement predates message-order serialization and does not measure the current send path.
 
-The publication lock exists because the window between a payload and its record has nothing in it that names the payload: `stashBlob` finds an identical payload already there (`EEXIST` is dedup), and until the record lands a reader of the store sees a blob no record and no second link claims. Under the lock that window is not observable: publication either has not started or the record is already there. **`blobNamed` in `src/v1/artifacts.ts` is the one answer to "does anything still name this payload"** — a metadata record of the task, or a hard link beyond the blob file itself. `orphanBlobs` asks it and hands it one snapshot of the records rather than re-reading them per blob — that was measured at 400 artifacts, 3.8 s against 16 ms. The snapshot is read after the lock is in hand, so a record that landed while publication waited is in it. A piece sweep removes the worktree and the branch. Artifact records, `files/` entries and blobs stay on the journal.
+The publication lock exists because the window between a payload and its record has nothing in it that names the payload: `stashBlob` finds an identical payload already there (`EEXIST` is dedup), and until the record lands a reader of the store sees a blob no record and no second link claims. Under the lock that window is not observable: publication either has not started or the record is already there. **`blobNamed` in `src/bus/artifacts.ts` is the one answer to "does anything still name this payload"** — a metadata record of the task, or a hard link beyond the blob file itself. `orphanBlobs` asks it and hands it one snapshot of the records rather than re-reading them per blob — that was measured at 400 artifacts, 3.8 s against 16 ms. The snapshot is read after the lock is in hand, so a record that landed while publication waited is in it. A piece sweep removes the worktree and the branch. Artifact records, `files/` entries and blobs stay on the journal.
 
 **Publication holds the lock across an `await`, and that changes what a nesting licence may mean.** `withDirLock` lets a call nested inside this process's own critical section straight through, because a synchronous stretch cannot be interleaved and the nested call IS the same section. An `await` breaks that, so `withDirLockAsync` neither asks that licence nor hands it out: asynchronous holders of one lock path queue inside the process and each takes the directory in turn. A synchronous take arriving over a live asynchronous holder of the same process is refused outright rather than waited out, with its own code `lock-self-async` and not `lock-busy`: that one means "wait and retry", and here the wait is `sleepSync` and would block the very loop that has to release the lock. Waiting for a FOREIGN process differs by caller too: a synchronous take sits the hold out with `sleepSync`, because it has nothing else to do, while an asynchronous one awaits a timer — freezing the loop there would stop every other timer of the sender's own session for the length of a foreign hold, and a published asynchronous API has to behave as one. Two answers to that one question is the defect it replaced — the sweep read the link count, the engine read the records, and a payload could be nobody's to one of them while the other still held it. The full task tree and the safe deletion boundary for these paths are listed in [01-overview](01-overview.md) § Store home.
 
@@ -271,7 +271,7 @@ address. Closing a root refuses while a child is active or a link intent is
 unfinished, naming the child. Closing a child leaves the root's teamlead
 participant and correspondence intact.
 
-Runtime validation is implemented in `src/v1/validate.ts`, not by reading the JSON Schema files. The four models are `task`, `participant`, `message` and `artifact`. The validator checks the version first, rejects unfamiliar fields, then checks required fields and their grammars; a newer record returns `schema-version-unsupported`, while malformed data returns `schema-invalid`. `requireValid` turns the verdict into a typed `PromptobusError` before a write, so invalid task, participant, message or artifact data never enters the store.
+Runtime validation is implemented in `src/bus/validate.ts`, not by reading the JSON Schema files. The four models are `task`, `participant`, `message` and `artifact`. The validator checks the version first, rejects unfamiliar fields, then checks required fields and their grammars; a newer record returns `schema-version-unsupported`, while malformed data returns `schema-invalid`. `requireValid` turns the verdict into a typed `PromptobusError` before a write, so invalid task, participant, message or artifact data never enters the store.
 
 The task and artifact records use schema version `1`, messages use protocol version `1`, participant ids and task ids are bounded ASCII names, message recipients are non-empty and unique, message types come from the frozen v1 list, and artifact metadata points only to a `blobs/<sha256>` path. A reader isolates malformed records when the operation allows it; it does not treat a newer record as corruption or silently migrate it.
 
@@ -292,10 +292,10 @@ creation intent for `recover()`.
 
 `EngineOptions.faults` accepts the test-only `FaultHook`; production does not supply it. Fan-out hooks run after durable `validate`, `blob`, `artifact`, `intent`, `canonical`, `ref` and `close` steps. The `read` hook marks the completed mailbox read. Read hooks run immediately before their named filesystem operation: `task-read`, `artifact-read`, `intent-read`, `inbox-read` (with `mode: "read"` for consuming reads, `mode: "peek"` for a foreign session's copy `mode: "glance"` for warden glances and `mode: "inspect"` for validated non-consuming inspection) and `history-ref` — `artifact-read` fires before both the metadata read and the blob read of an artifact, and its `file` context says which; `intent-materialize` runs after intent validation and immediately before recovery materializes the message. The `mkdir` hook runs immediately before the directory create inside a fan-out link, for the canonical message and for each recipient reference; `target` is that directory and `to` is the link, and a throw there is classified as the directory refusal. A hook throw models a crash or filesystem refusal at that boundary so the suite can prove recovery without changing production behaviour. The warden's `supervisorRound` supplies its own `faults` option for the glance because `engine.glance` does not pass the engine hook. The artifact seam covers the direct reads only. The bulk listing — every caller of the exported `listArtifacts` — takes no fault hook.
 
-[Engine tests](../../test/v1-engine.test.mjs) distinguish a missing child
+[Engine tests](../../test/bus-engine.test.mjs) distinguish a missing child
 journal from a published child whose parent still lacks the teamlead link.
 They also retry the one message left unread after an inbox read or history
-rename fails. [Writer races](../../test/v1-races.test.mjs) exercise real
+rename fails. [Writer races](../../test/bus-races.test.mjs) exercise real
 process death and competing recovery. Each child reports readiness before
 the parent releases the writers. The tests check exit codes before counting
 messages and delivery events.
@@ -331,7 +331,7 @@ The v1 record's own fields are `id`, `role`, `harness`, `mode`, `sessionRef`, `c
 
 `metadata.routing` is one such field: the decision a lift made under `--strategy` ([03-cli](03-cli.md) § Model routing). It is written by `spawn` and `review` at the lift and read by `promptobus status` through `routingOf`, and it carries the strategy, the role, the tuple (`tupleId`, `harness`, `model`, `effort`), the chosen candidate's `score`, `strategySource` when the strategy came from a merged `defaults.strategy` rather than from a flag — absent when a person typed one, because there is nowhere else that value could have come from — the `snapshot` the pick was made on (`takenAt`, `ageSec`, `source`), the `windows` applicable to the chosen tuple with the `usedPercent` they had at that moment — the starting value the spend of a run is later read as a delta from, empty when the harness reported none — the `warnings` as codes, `nearLimit` — one `{ harness, usedPercent }` per `near-limit` warning, present only when one was raised, which is what lets the routing line print `near-limit codex 96 %` — `nearlySpent` — one `{ harness, pool?, usedPercent }` per harness, or per pool where the excluded window's scope names one, whose tuples left selection as `window-nearly-spent`, at the highest used percentage among them, present only when one did, printed as `window-nearly-spent codex 96 %` or `window-nearly-spent cursor api 72 %` — and the `constraints` with `applied`. An unrouted participant has no such field.
 
-**The protocol version is not raised for it.** `metadata` is declared open in `schemas/v1/participant.schema.json`, so a record carrying a routing decision is readable by a mechanism of any version — which is exactly what that field exists for. A routed run is not migrated to and not migrated from: the decision describes the lift that happened, and a reader that does not know the field ignores it.
+**The protocol version is not raised for it.** `metadata` is declared open in `schemas/bus/participant.schema.json`, so a record carrying a routing decision is readable by a mechanism of any version — which is exactly what that field exists for. A routed run is not migrated to and not migrated from: the decision describes the lift that happened, and a reader that does not know the field ignores it.
 
 ## Artifacts
 
@@ -368,7 +368,7 @@ A task's closing criteria must be checkable on the current machine. A live measu
 
 ### The gate record
 
-A worker's or approver's gate claim travels as a record. `schemas/v1/gate-record.schema.json` is its shape: one entry per gate command carrying the `command` as executed, its `exit` code, the `counts` the runner printed under the runner's own names, the `tree` it ran on, whether that tree was `dirty`, the timestamp `at`, the address `by` (`orchestrator` or `<step>:<slug>`), an optional `kind`, and a `tail` of the output. It is the payload of an artifact sent before the result as its own `artifact` message, and the ENGINE does not validate it: `validate` knows four models, and an artifact's bytes are opaque to it. `test/gate-record.test.mjs` asserts that `validate` goes on not knowing the name — a fifth file in `schemas/v1/` would otherwise read as a fifth engine model.
+A worker's or approver's gate claim travels as a record. `schemas/bus/gate-record.schema.json` is its shape: one entry per gate command carrying the `command` as executed, its `exit` code, the `counts` the runner printed under the runner's own names, the `tree` it ran on, whether that tree was `dirty`, the timestamp `at`, the address `by` (`orchestrator` or `<step>:<slug>`), an optional `kind`, and a `tail` of the output. It is the payload of an artifact sent before the result as its own `artifact` message, and the ENGINE does not validate it: `validate` knows four models, and an artifact's bytes are opaque to it. `test/gate-record.test.mjs` asserts that `validate` goes on not knowing the name — a fifth file in `schemas/bus/` would otherwise read as a fifth engine model.
 
 **An entry's `kind` is `gate` or `verification`, and absent means `gate`.** A record written before the field keeps passing: nothing is migrated, and a missing `kind` is a project gate. `verification` is one run a card asked for beside the project gates. It uses the same `command` field — the command as executed — and nothing else is required of it. It is not a project gate, and it is not a sixth check of [the handover record](#the-handover-record), which keeps its five. The line "gates N, green M" counts by command, and only the entries whose `tree` and `dirty` match the tree the line is about — a worker's clean HEAD, an approver's merged tree. Entries on other trees are history and are not counted. N is the number of distinct `command` values among those gate entries — an entry with no `kind`, or `kind` `gate`. Different spellings of one command are different commands; keep one spelling. M is how many of those have a latest entry that exits 0. An entry whose `counts` carry `gates` and `green` is the aggregate itself, not a gate, and is not counted in N. When the record has no per-command gate entries, the runner entry's own `gates` and `green` are the line. When per-command entries exist, they are counted by command and must agree with the runner entry when the record has one. An entry with `kind` `verification` is a card's own run and is left out of both. After the aggregate, the Gate line names each verification run with its exit code, or says "verification K, green L". **`kind` can first be sent in the release after the one that adds it.** `send` reads the installed copy of this schema, which does not define the field until that release, so the run that adds it writes its own gate record without `kind`. `npm run schema-skew` names that path; the refusal is the expected difference and is not repaired by taking the field out.
 
@@ -376,9 +376,9 @@ A worker's or approver's gate claim travels as a record. `schemas/v1/gate-record
 
 Both schemas give `by` the generic address grammar `^(orchestrator|[a-z][a-z0-9-]*:[a-z0-9][a-z0-9-]*)$`. After the schema check, `recordRefusal` asks the registry passed by `sendMessage` whether it admits every gate entry's `by`, or the handover record's `by`. The CLI and MCP send doors pass their host's registry; a low-level call without one uses the shipped registry. A name the registry does not admit is refused by name before the artifact is written. This admits a renamed owner step such as `builder:<slug>` when the declaration names it, and refuses the same address when it does not.
 
-The reader is `lib/schema.js` and it reads the schema FILE rather than a second copy of its rules, so the two cannot drift. The reference validator stays `ajv`, a devDependency: the package ships with no runtime dependencies, and that is a gate of its own suite. The pairing is the one `test/v1-validate.test.mjs` already makes for the four engine models — one fixture set, two verdicts, and they must agree on every document. A schema keyword the reader does not implement makes it throw rather than answer: a partial verdict handed over as a pass is the failure the check exists against.
+The reader is `lib/schema.js` and it reads the schema FILE rather than a second copy of its rules, so the two cannot drift. The reference validator stays `ajv`, a devDependency: the package ships with no runtime dependencies, and that is a gate of its own suite. The pairing is the one `test/bus-validate.test.mjs` already makes for the four engine models — one fixture set, two verdicts, and they must agree on every document. A schema keyword the reader does not implement makes it throw rather than answer: a partial verdict handed over as a pass is the failure the check exists against.
 
-**A field added to this schema can first be sent in the release after the one that adds it.** `send` reads the schema from the package it is running, which is the installed copy, and `additionalProperties: false` refuses a property that copy does not define. From the commit that adds the field until the release that ships it, the checkout and the installed copy are different files, and the run that adds the field writes its own record in the previous shape. `npm run schema-skew` ([scripts/check-schema-skew.mjs](../../scripts/check-schema-skew.mjs)) compares every `schemas/v1/*-record.schema.json` in the checkout with the same file in the installed package, and only for the keywords [the reader](../../lib/schema.ts) implements. A refusal is a fault that reader raises on the installed schema at a path and does not raise on the checkout schema — a property it does not define, or a required field that is missing — so a new field is named even when the rest of the witness fails a `pattern`. A `const` or a type is that same difference on the keyword itself. An unmatched `oneOf` branch is judged alone against each installed branch, and it is a refusal only when every one of them has a fault — path and text — that the checkout branch does not; the count of branches is not the comparison, so a pattern fault they share is not a refusal. When the installed node has no `oneOf`, that node is the one branch, and a checkout `oneOf` it accepts is not a refusal. A `pattern` or a bound, changed on its own, is outside what it reports: the reader is not asked to invent a string. Each line names the schema, the path, and that the record can carry that field from the next release on. The default is the copy Node finds by walking module paths from the checkout upward, and that line is part of the output; it is the running bus's copy only when the package is hoisted there. `--resolve-from` takes the directory of the running bus when it is not. It exits 1 when it names a path, and 0 when it names none. With no package on the path it prints `not run: no installed promptobus package found` and exits 0. It is not a project gate: the difference is accepted, so `main` and the installed package disagree for that whole interval, and a gate on every acceptance would stay red the entire time. The worker runs it before sending the records; the hand-off above says the same.
+**A field added to this schema can first be sent in the release after the one that adds it.** `send` reads the schema from the package it is running, which is the installed copy, and `additionalProperties: false` refuses a property that copy does not define. From the commit that adds the field until the release that ships it, the checkout and the installed copy are different files, and the run that adds the field writes its own record in the previous shape. `npm run schema-skew` ([scripts/check-schema-skew.mjs](../../scripts/check-schema-skew.mjs)) compares every `schemas/bus/*-record.schema.json` in the checkout with the same file in the installed package, and only for the keywords [the reader](../../lib/schema.ts) implements. A refusal is a fault that reader raises on the installed schema at a path and does not raise on the checkout schema — a property it does not define, or a required field that is missing — so a new field is named even when the rest of the witness fails a `pattern`. A `const` or a type is that same difference on the keyword itself. An unmatched `oneOf` branch is judged alone against each installed branch, and it is a refusal only when every one of them has a fault — path and text — that the checkout branch does not; the count of branches is not the comparison, so a pattern fault they share is not a refusal. When the installed node has no `oneOf`, that node is the one branch, and a checkout `oneOf` it accepts is not a refusal. A `pattern` or a bound, changed on its own, is outside what it reports: the reader is not asked to invent a string. Each line names the schema, the path, and that the record can carry that field from the next release on. The default is the copy Node finds by walking module paths from the checkout upward, and that line is part of the output; it is the running bus's copy only when the package is hoisted there. `--resolve-from` takes the directory of the running bus when it is not. It exits 1 when it names a path, and 0 when it names none. With no package on the path it prints `not run: no installed promptobus package found` and exits 0. It is not a project gate: the difference is accepted, so `main` and the installed package disagree for that whole interval, and a gate on every acceptance would stay red the entire time. The worker runs it before sending the records; the hand-off above says the same.
 
 **The mutation probe has no place in this schema, on purpose.** All three authors of that run needed one and expressed it three ways. A probe is not a gate command, and the record is one entry per command that ran: its home is `checks.mutationProbe` of [the handover record](#the-handover-record), which states the sha, the `file:line` broken, the mutated run's exit code, the counts, the names that reddened and, on a performed probe, what those verdicts establish and what they do not. A probe reported here as a `command` with an `exit` is schema-valid and says nothing the reviewer can check.
 
@@ -396,7 +396,7 @@ The reader is `lib/schema.js` and it reads the schema FILE rather than a second 
 
 The gate record says WHAT was run. It does not say why that run means anything, and the difference is not rhetoric: a suite that goes 244 to 242 to 246 reads as growth while a guarantee is gone, a mutation probe that stopped early prints `0/1` against a base of 26 and reads as catastrophe when it means interruption, and a red called environmental is a word until someone runs it on the base commit. None of those is a judgement — each is a command and an exit code, and the reviewer cannot run any of them ([ADR-009](../adr/adr-009-reviewer-resolves-no-discrepancy.md)). So they travel as a second record, sent the same way and read the same way.
 
-`schemas/v1/handover-record.schema.json` is its shape: the branch `tree`, the `base` sha it was compared against, `at`, `by`, and `checks` — five of them, all required. **A check left out is not a check passed.** The only way past one is its own `notRun` branch carrying a reason, and a check honestly declared impossible passes: a form with no such branch is a form that rewards invented numbers, which is the defect [the gate record](#the-gate-record) was written against. The five are `verdictNames` (every name on base and not on the branch, each with why it went, or the explicit empty list — the check is defined by what went, and names that appeared need no defence), `mutationProbe` (the sha, the `file:line` broken, the mutated run's exit code, the counts, the names that reddened, optionally the names it was made to redden, optionally why that sha is not the record's `tree`, and on a performed probe what those verdicts establish and what they do not), `treeState` (`git status --porcelain` before the probe and after the restore), `environmentalRed` (per claim: the assertion in full, the same verdict run on base, and the symmetric difference of the failure sets) and `gatesNotRun` (per command, its reason). `HANDOVER_CHECKS` in `lib/handoff.js` is the one list the preambles and the schema are both read against.
+`schemas/bus/handover-record.schema.json` is its shape: the branch `tree`, the `base` sha it was compared against, `at`, `by`, and `checks` — five of them, all required. **A check left out is not a check passed.** The only way past one is its own `notRun` branch carrying a reason, and a check honestly declared impossible passes: a form with no such branch is a form that rewards invented numbers, which is the defect [the gate record](#the-gate-record) was written against. The five are `verdictNames` (every name on base and not on the branch, each with why it went, or the explicit empty list — the check is defined by what went, and names that appeared need no defence), `mutationProbe` (the sha, the `file:line` broken, the mutated run's exit code, the counts, the names that reddened, optionally the names it was made to redden, optionally why that sha is not the record's `tree`, and on a performed probe what those verdicts establish and what they do not), `treeState` (`git status --porcelain` before the probe and after the restore), `environmentalRed` (per claim: the assertion in full, the same verdict run on base, and the symmetric difference of the failure sets) and `gatesNotRun` (per command, its reason). `HANDOVER_CHECKS` in `lib/handoff.js` is the one list the preambles and the schema are both read against.
 
 **One handover record can describe multiple performed probes.** `checks.mutationProbe` accepts a single performed object, a nonempty array of performed objects, or an object with a `notRun` reason for the whole check. An empty array is not a declaration, and `notRun` is not a list entry. `send` applies the same shape, target, verdict-count, tree and coverage checks to each entry independently. An array refusal identifies the zero-based entry and, when available, its `mutated` file:line. The initial review and re-review show every array entry by index and file:line. The reviewer reads the attached record and assesses each entry separately.
 
@@ -441,7 +441,7 @@ The installed schema requires both coverage reasons on a performed probe. A `not
 
 The schema states the requirement in one line:
 
-<!-- quote:../../schemas/v1/handover-record.schema.json -->
+<!-- quote:../../schemas/bus/handover-record.schema.json -->
 "description": "A performed probe requires both establishes and doesNotEstablish. A notRun probe carries only its notRun reason.",
 <!-- /quote -->
 
@@ -479,7 +479,7 @@ This path has fixture coverage only.
 
 ### Messages: names, order and what a read marks
 
-Source: `src/v1/messages.ts`, `src/v1/message-order.ts`.
+Source: `src/bus/messages.ts`, `src/bus/message-order.ts`.
 
 Recoverable fan-out, mailbox, and history protocol v1.
 
@@ -567,7 +567,7 @@ code `link-refused`, not a half-written record.
 
 ### The v1 store: what is written and in what order
 
-Source: `src/v1/store.ts`.
+Source: `src/bus/store.ts`.
 
 Task journal v1: the task, participants, the owner, and an explicit claim.
 
@@ -582,10 +582,7 @@ Differences from the legacy store are not cosmetic, and both were named by a dec
    authorized session matches the driver's resolved identity. This does not
    replace the identity of a managed launch.
 2. **Updating a participant is a field patch, not a whole-record replace.**
-   In legacy `upsertParticipant` a second call that adds one field must put
-   back THE SAME record — otherwise the first call's fields vanish in
-   silence. There is no such invariant here: the patch touches the named
-   fields and checks the schema after the merge.
+   The patch preserves omitted fields and validates the merged record before writing it.
 
 An initial worker, reviewer or approver prompt is an assignment even when no
 `task` message is sent. `engine.assignParticipant(task, participant)` reserves a
@@ -635,15 +632,15 @@ reservation can be released without a Stop receipt. It is not a crash-recovery m
 
 ### Validation of a v1 record
 
-Source: `src/v1/validate.ts`.
+Source: `src/bus/validate.ts`.
 
 Own protocol v1 validators: production does not read JSON Schemas at all.
 
-The schemas live in `schemas/v1` and ship in the tarball for consumers; here
+The schemas live in `schemas/bus` and ship in the tarball for consumers; here
 the same grammar is written by hand — so the package has no runtime
 dependency. Drift between two descriptions of one contract is caught by a
 parity test on a shared fixture set
-([v1-validate.test.mjs](../../test/v1-validate.test.mjs)); edit one — edit
+([bus-validate.test.mjs](../../test/bus-validate.test.mjs)); edit one — edit
 the other, or the red will come from there.
 
 Check order inside a model is not accidental: the schema version comes
@@ -653,7 +650,7 @@ know the fields of that version.
 
 ### Artifacts: how a file becomes a message attachment
 
-Source: `src/v1/artifacts.ts`.
+Source: `src/bus/artifacts.ts`.
 
 Content-addressed v1 artifacts.
 
@@ -672,7 +669,7 @@ change between the two reads.
 
 ### The engine: the door every protocol write goes through
 
-Source: `src/v1/engine.ts`.
+Source: `src/bus/engine.ts`.
 
 Engine protocol v1: the only door into store v1.
 
@@ -685,23 +682,18 @@ The engine is wired to the CLI through the mechanism door (the consumer
 adapter): that opens it with the workspace root and the consumer routing
 policy, and hands the models to consumers as they are.
 
-### The v1 entry point
+### The bus entry point
 
-Source: `src/v1/index.ts`.
+Source: `src/bus/index.ts`.
 
-Protocol and store v1 — the production store since cutover
-and its only surface: there is no longer a layer of former names over the
-engine, and consumers call these models directly.
-
-Names go out FLAT, from `../index.ts` (`export * from './v1/index.js'`): the
-v1 surface is still from the main entry point; `./driver`, `./host`, and
-`./hooks` go out separately. Raw store paths do not go out — the outside
-sees protocol, not disk; the exception is declared by the engine itself
-(`taskFile`, `inboxPath`, `historyPath`, `brokenPath`) and named there.
+Import `openEngine`, `Task`, `Participant`, `Message`, `Artifact` and `MESSAGE_TYPES` from `promptobus`.
+The eight JSON Schemas ship under `promptobus/schemas/bus/`. Resolve references by their
+`$id` values, including `urn:promptobus:v1:participant`. Task and artifact records carry
+`schemaVersion: 1` and messages carry `protocolVersion: 1`.
 
 ### Typed protocol errors
 
-Source: `src/v1/errors.ts`.
+Source: `src/bus/errors.ts`.
 
 Protocol v1 refusals: a typed code plus context.
 
@@ -713,18 +705,18 @@ debugging — a consumer has no need to read it, and must branch on the code.
 
 ### The v1 record shapes
 
-Source: `src/v1/model.ts`.
+Source: `src/bus/model.ts`.
 
 Protocol v1 models and the grammar of their fields.
 
 Forms and regular expressions only — no disk, no policy. `TASK_ID_RE` lives in
 [protocol.ts](../../src/protocol.ts), so the CLI gate and store read one object;
-`schemas/v1/{task,message}.schema.json` carry the same `{0,127}`, pinned by the
-exact-bound fixtures in [v1-validate.test.mjs](../../test/v1-validate.test.mjs).
+`schemas/bus/{task,message}.schema.json` carry the same `{0,127}`, pinned by the
+exact-bound fixtures in [bus-validate.test.mjs](../../test/bus-validate.test.mjs).
 
 ### Where a v1 store puts things on disk
 
-Source: `src/v1/layout.ts`.
+Source: `src/bus/layout.ts`.
 
 On-disk layout of store v1.
 
@@ -739,7 +731,7 @@ Source: `src/protocol.ts`.
 Bus vocabulary: message types, addresses, task identity, and the foreign-mailbox
 gate wording. No disk, no store — only the grammar and the strings everyone prints.
 
-The vocabulary is shared by the v1 engine and its adapters. Neither side owns a
+The vocabulary is shared by the bus engine and its adapters. Neither side owns a
 second copy of address grammar, task identity or refusal strings.
 
 ### The role registry
@@ -850,7 +842,7 @@ marked with a contract key must list exactly these values.
 
 ### `abandonedIntent` — whether an unclosed intent is abandoned — that is, whether recovery may
 
-Source: `src/v1/messages.ts`, `abandonedIntent`.
+Source: `src/bus/messages.ts`, `abandonedIntent`.
 
 Whether an unclosed intent is abandoned — that is, whether recovery may
 touch it.
@@ -874,13 +866,13 @@ Branches, in this order:
    point, so our own pid on an intent means "a previous process with the
    same number", not "it is being written right now". If an await appears
    between creating the intent and dropping it, the branch becomes wrong,
-   and the crash checks in `v1-engine.test.mjs` go red on that: they crash
+   and the crash checks in `bus-engine.test.mjs` go red on that: they crash
    the send at the seam and recover in THE SAME process;
 4. otherwise owner pid liveness decides.
 
 ### `leaseIntent` — lease: who is writing this fan-out right now
 
-Source: `src/v1/messages.ts`, `leaseIntent`.
+Source: `src/bus/messages.ts`, `leaseIntent`.
 
 Lease: who is writing this fan-out right now. Laid down NEXT TO the intent,
 as a separate file, not as a field on the record: the intent and the canon
@@ -903,7 +895,7 @@ in vain. That names may repeat is something the code already counts on:
 
 ### `stashBlobSync` — the same, synchronously, from a file
 
-Source: `src/v1/artifacts.ts`, `stashBlobSync`.
+Source: `src/bus/artifacts.ts`, `stashBlobSync`.
 
 The synchronous store reads a file once or copies caller-owned bytes. Made for an adapter whose send path
 is synchronous whole (`sendSync` below): the bus MCP server answers
@@ -947,7 +939,7 @@ both sides is not a match, it is unknown: the caller decides.
 
 ### `INTENT_STALE_MS` — threshold after which an unclosed intent is treated as abandoned regardless
 
-Source: `src/v1/messages.ts`, `INTENT_STALE_MS`.
+Source: `src/bus/messages.ts`, `INTENT_STALE_MS`.
 
 Threshold after which an unclosed intent is treated as abandoned regardless
 of the lease.
@@ -968,7 +960,7 @@ seconds, and `lint` checks that number against this constant through
 
 ## BB participant tools
 
-BB uses the exported v1 engine and its independent participant ids. The public
+BB uses the exported bus engine and its independent participant ids. The public
 `PARTICIPANT_ID_RE` is the same grammar the engine validates. A BB thread id is an
 opaque `sessionRef`; native process-oriented Driver launch is not involved.
 

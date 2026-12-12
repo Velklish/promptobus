@@ -255,7 +255,7 @@ for committed order and assignment boundaries. A result at the boundary
 does not satisfy the assignment. A missing or malformed boundary cannot
 be replaced by a timestamp.
 
-Run `npm test -- --files v1-engine.test.mjs v1-races.test.mjs races.test.mjs`
+Run `npm test -- --files bus-engine.test.mjs bus-races.test.mjs races.test.mjs`
 for recovery and contention. Keep the two process suites when changing
 publication or locking. The engine's injected failures cannot prove that
 two writers actually contend.
@@ -336,7 +336,7 @@ The mapping in [test/groups.mjs](../../test/groups.mjs) is deliberately small:
 | Group | Test files |
 |---|---|
 | `model-routing` | `model-routing.test.mjs` and every `model-routing-*.test.mjs` |
-| `store` | `store.test.mjs`, `v1-engine.test.mjs`, `v1-validate.test.mjs` |
+| `store` | `store.test.mjs`, `bus-engine.test.mjs`, `bus-validate.test.mjs` |
 | `reviewer-files` | `reviewer-files.test.mjs`, `reviewer-files-race.test.mjs` |
 | `lifecycle` | Stop and retirement, lead lifecycle, adapter boundary, scenario and documentation contract files listed in `test/groups.mjs` |
 | `integration` | Every other discovered test, including CLI and source/documentation checks |

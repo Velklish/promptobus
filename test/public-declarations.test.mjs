@@ -53,6 +53,8 @@ import { DRIVER_DECLARATIONS } from 'promptobus/integration';
 declare const harness: string;
 const declaration = driverFor(DRIVER_DECLARATIONS, harness);
 const options: Readonly<DriverOptions> = declaration.options;
+// @ts-expect-error: effort levels have no per-version admission map.
+options.effortMinVersion;
 // @ts-expect-error: the declaration does not carry driver phrases.
 declaration.phrases;
 // @ts-expect-error: the declaration does not carry driver operations.

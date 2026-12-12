@@ -1,7 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import type { ParticipantV1 } from '../dist/index.js';
+import type { Participant } from '../dist/index.js';
 import { sessionRefOf } from '../dist/index.js';
 import { canonicalPath, participantOf, readTask } from './store.js';
 import type { LibDriver } from './driver-runtime.js';
@@ -206,7 +206,7 @@ export function managedParticipant(
 export type Liveness = 'alive' | 'dead' | 'unknown';
 export interface LifetimeObservations {
   process(grant: ServiceClientGrant): Liveness;
-  managed(grant: ServiceClientGrant, participant: ParticipantV1): Liveness;
+  managed(grant: ServiceClientGrant, participant: Participant): Liveness;
 }
 export const unavailableObservations: LifetimeObservations = { process: () => 'unknown', managed: () => 'unknown' };
 export function lifetimeState(grant: ServiceClientGrant, home: string, observe: LifetimeObservations): Liveness {

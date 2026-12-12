@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { bufferObservation, openObservedSession } from './observed-session.js';
+import { bufferObservation, openObservedSession, UnsupportedObservation } from './observed-session.js';
 import {
   appendFileSync,
   chmodSync,
@@ -745,10 +745,13 @@ export function holderLockState(ref: string, env = process.env): 'alive' | 'dead
   }
 }
 
-export function startHolder(ref: string, env = process.env) {
+export function startHolder(ref: string, expectedLaunch: string, env = process.env) {
   const file = sessionFile(ref, env);
-  const expectedLaunch = readSession(ref, env)?.launchId;
-  const child = spawn(process.execPath, [HOLD_JS, file, ...(expectedLaunch ? [expectedLaunch] : [])], {
+  if (typeof expectedLaunch !== 'string' || !expectedLaunch.trim())
+    throw new Error('Codex holder requires a launch identity');
+  if (readSession(ref, env)?.launchId !== expectedLaunch)
+    throw new Error('Codex holder launch identity changed before spawn');
+  const child = spawn(process.execPath, [HOLD_JS, file, expectedLaunch], {
     detached: true,
     stdio: 'ignore',
     env: { ...env, PROMPTOBUS_CODEX_HOME: codexStateHome(env) },
@@ -774,10 +777,18 @@ function traceHolder(env: NodeJS.ProcessEnv, line: string) {
   }
 }
 
-export async function waitReady(ref: string, env = process.env, timeoutMs = readyMs(env), readyState = 'alive') {
+export async function waitReady(
+  ref: string,
+  env = process.env,
+  timeoutMs = readyMs(env),
+  readyState = 'alive',
+  expectedLaunchId?: string,
+) {
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) {
     const rec = readSession(ref, env);
+    if (expectedLaunchId && rec?.launchId !== expectedLaunchId)
+      return { ok: false, error: 'Codex launch identity changed while waiting for ' + readyState, record: rec };
     if (rec?.error) return { ok: false, error: rec.error, record: rec };
     if (rec?.state === readyState && rec.threadId) return { ok: true, record: rec };
     await new Promise((r) => {
@@ -1503,7 +1514,7 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
     process.exit(2);
   }
   const expectedLaunch = argv[1];
-  if (expectedLaunch && record.launchId !== expectedLaunch) {
+  if (!expectedLaunch?.trim() || record.launchId !== expectedLaunch) {
     process.stderr.write('codex-hold: launch ownership changed before holder startup\n');
     process.exit(3);
   }
@@ -1614,12 +1625,12 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
     codexStateHome(env),
     'receipts',
     sessionKey(ref),
-    sessionKey(record.launchId ?? `legacy-${process.pid}`) + '.jsonl',
+    sessionKey(expectedLaunch) + '.jsonl',
   );
   const receipts = commandReceipts(receiptFile, {
     format: 1,
     ref,
-    launchId: record.launchId ?? null,
+    launchId: expectedLaunch,
     cwd: record.cwd,
     holderPid: process.pid,
     appPid: child.pid,
@@ -1649,7 +1660,7 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
   // The holder must not outlive its own SESSION, and nothing else reaps it. The app-server
   // is killed FIRST: [05-drivers.md](../docs/reference/05-drivers.md#the-holders-record-watch).
   const recordWatch = setInterval(() => {
-    if (existsSync(file) && (!expectedLaunch || readSession(ref, env)?.launchId === expectedLaunch)) return;
+    if (existsSync(file) && readSession(ref, env)?.launchId === expectedLaunch) return;
     try {
       child.kill('SIGKILL');
     } catch {
@@ -1724,8 +1735,10 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
   let observedJournal: ReturnType<typeof openObservedSession> | undefined;
   const observedThreads = new Set<string>();
   const observedStarts = new Set<string>();
-  const v1AcceptedInputs = new Map<string, { opening: string | undefined; steers: string[] }>();
-  let v1Pending: { notifications: { method: string; params: CodexParams }[]; descendants: Set<string> } | undefined;
+  const acceptedInputs = new Map<string, { opening: string | undefined; steers: string[] }>();
+  let pendingObservation:
+    | { notifications: { method: string; params: CodexParams }[]; descendants: Set<string> }
+    | undefined;
   const observationTurnId = (method: string, params: CodexParams): string | undefined =>
     params.turn?.id ??
     (typeof params.turnId === 'string' ? params.turnId : undefined) ??
@@ -1737,8 +1750,8 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
     if (method === 'turn/started' && turnId) {
       observedStarts.add(turnId);
       if (root) {
-        input = v1AcceptedInputs.get(turnId);
-        v1AcceptedInputs.delete(turnId);
+        input = acceptedInputs.get(turnId);
+        acceptedInputs.delete(turnId);
       }
     }
     observed?.([
@@ -1746,16 +1759,19 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
       ...(input?.steers ?? []).map((text) => ({ type: 'codex/steer', turnId, text })),
     ]);
   };
-  const drainV1Pending = () => {
-    const pending = v1Pending;
-    v1Pending = undefined;
+  const drainPendingObservation = () => {
+    const pending = pendingObservation;
+    pendingObservation = undefined;
     for (const { method, params } of pending?.notifications ?? []) observeNotification(method, params);
   };
   const loadObservedJournal = (threadId: string) => {
     if (observedJournal === undefined) {
-      observedJournal = openObservedSession(record.home, record.task, 'codex', threadId, `Codex · ${ref}`);
-      if (observedJournal?.protocol === 'legacy') {
-        log('The legacy Codex observation ends here. This origin did not negotiate native observation.');
+      try {
+        observedJournal = openObservedSession(record.home, record.task, 'codex', threadId, `Codex · ${ref}`);
+      } catch (error) {
+        if (!(error instanceof UnsupportedObservation)) throw error;
+        log(error.message);
+        observedJournal = null;
       }
     }
     return observedJournal;
@@ -1789,20 +1805,24 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
             observed = bufferObservation((events) => {
               try {
                 const journal = loadObservedJournal(threadId);
-                if (journal?.protocol !== 'native') return true;
+                if (!journal) return true;
                 return journal(
                   journal.nativeVersion === 2 ? events : events.filter((event) => event.type !== 'codex/turn/response'),
                 );
               } catch (error) {
                 log(`Codex observation could not open its journal: ${String(error)}`);
+                if (error instanceof UnsupportedObservation) {
+                  observedJournal = null;
+                  return true;
+                }
                 return false;
               }
             });
           }
           try {
             const journal = loadObservedJournal(state.threadId);
-            if (journal?.protocol === 'native' && journal.nativeVersion === 1) {
-              v1Pending = { notifications: [], descendants: new Set() };
+            if (journal?.nativeVersion === 1) {
+              pendingObservation = { notifications: [], descendants: new Set() };
             }
           } catch (error) {
             log(`Codex observation will retry opening its journal: ${String(error)}`);
@@ -1824,22 +1844,22 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
         ) {
           const text = observationInput(params);
           if (text) {
-            const openingInput = v1AcceptedInputs.get(params.expectedTurnId);
+            const openingInput = acceptedInputs.get(params.expectedTurnId);
             if (openingInput) openingInput.steers.push(text);
             else observed?.([{ type: 'codex/steer', turnId: params.expectedTurnId, text }]);
           }
         }
         const turnId = response.result?.turn?.id ?? response.result?.id;
         if (!response.error && method === 'turn/start' && typeof turnId === 'string' && turnId) {
-          if (opening && v1Pending) {
+          if (opening && pendingObservation) {
             if (observedStarts.has(turnId)) {
               if (opening.assignment) observed?.([{ type: 'codex/steer', turnId, text: opening.assignment }]);
             } else {
-              const accepted = v1AcceptedInputs.get(turnId);
-              if (!accepted) v1AcceptedInputs.set(turnId, { opening: opening.assignment, steers: [] });
+              const accepted = acceptedInputs.get(turnId);
+              if (!accepted) acceptedInputs.set(turnId, { opening: opening.assignment, steers: [] });
               else if (opening.assignment) accepted.steers.push(opening.assignment);
             }
-            drainV1Pending();
+            drainPendingObservation();
           }
           const turn = response.result?.turn;
           if (opening && turn?.id && ['inProgress', 'completed', 'interrupted', 'failed'].includes(turn.status ?? '')) {
@@ -1867,7 +1887,7 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
         unresolvedStart = `${method} outcome unknown: ${error.message}`;
         throw error;
       } finally {
-        drainV1Pending();
+        drainPendingObservation();
         requestCompletions = null;
       }
     });
@@ -1894,7 +1914,7 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
       (/^(turn|item)\//.test(msg.method) ||
         ['error', 'rawResponseItem/completed', 'thread/compacted', 'thread/tokenUsage/updated'].includes(msg.method))
     ) {
-      const pending = v1Pending;
+      const pending = pendingObservation;
       const turnId = observationTurnId(msg.method, p);
       const defer =
         pending !== undefined &&
@@ -2256,7 +2276,7 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
           try {
             patchHeld(ref, { stopping: true, stopError: note }, env);
           } catch {}
-          return { ok: false, attempted: true, stopped: false, launchId: record.launchId ?? null, note, receiptFile };
+          return { ok: false, attempted: true, stopped: false, launchId: expectedLaunch, note, receiptFile };
         })
         .finally(() => {
           shutdownInFlight = null;
@@ -2276,7 +2296,7 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
       receipts.append('stop/unresolved', { note, activeTurns: [...state.activeTurns], commands: snapshot.commands });
       const why = receipts.snapshot().error ?? note;
       patchHeld(ref, { stopping: true, stopError: why }, env);
-      return { ok: false, attempted: true, stopped: false, launchId: record.launchId ?? null, note: why, receiptFile };
+      return { ok: false, attempted: true, stopped: false, launchId: expectedLaunch, note: why, receiptFile };
     };
     receipts.append('stop/requested', { threadId: state.threadId, deadlineAt: deadline });
     if (appClose !== null)
@@ -2493,7 +2513,7 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
     if (
       !receipts.append('stop/confirmed', {
         threadId: state.threadId,
-        launchId: record.launchId ?? null,
+        launchId: expectedLaunch,
         holderPid: process.pid,
         appPid: child.pid,
         commands: snapshot.commands,
@@ -2511,7 +2531,7 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
       cleanupHeld();
       process.exit(0);
     }, 50);
-    return { ok: true, attempted: true, stopped: true, launchId: record.launchId ?? null, receiptFile };
+    return { ok: true, attempted: true, stopped: true, launchId: expectedLaunch, receiptFile };
   }
 
   const listenHolder = () =>
@@ -2689,11 +2709,10 @@ export async function holdMain(argv = process.argv.slice(2), env = process.env) 
         : `${startMethod} ${state.threadId}`,
     );
 
-    const threadName = record.name || `promptobus:${record.task}:${record.address}`;
     try {
       const named = (await rpc.request(
         'thread/name/set',
-        { threadId: state.threadId, name: threadName },
+        { threadId: state.threadId, name: record.name ?? ref },
         NAME_SET_TIMEOUT_MS,
       )) as CodexRpcMessage;
       state.nameSet = !named.error;

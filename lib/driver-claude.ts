@@ -30,7 +30,7 @@ import {
 import { connect } from 'node:net';
 import { homedir, userInfo } from 'node:os';
 import path from 'node:path';
-import { retainNativeStop } from './native-lifecycle.js';
+import { retainNativeStop, sameLaunch } from './native-lifecycle.js';
 import { commonPollEnvironment, harnessBin } from './harness-home.js';
 import { PROMPTOBUS_SERVER } from './contract.js';
 import { assertNativePluginManifest, selectedNativeFiles, selectedNativePrompt } from './native-participant-context.js';
@@ -81,13 +81,14 @@ import {
   sayForeignWrite as commonSayForeignWrite,
   sessionEnvFor,
   versionLess,
+  requireDriverReservation,
 } from './driver-common.js';
 
 import type { Socket } from 'node:net';
 import type {
   DriverPhrases,
   StopSelection,
-  ParticipantV1,
+  Participant,
   HostMcpTool,
   Notification,
   NotificationMessage,
@@ -692,7 +693,7 @@ export function bindHandshake(
   addr: string,
   env = process.env,
   session: string | null = null,
-  expected: { ref: string; launchId: string } | 'join' | null = null,
+  expected: { ref: string; launchId: string; reservation?: Participant } | 'join' | null = null,
 ) {
   try {
     const file = String(env?.[SESSION_RECORD_VAR] ?? '').trim();
@@ -724,6 +725,8 @@ export function bindHandshake(
           record.ref !== expected.ref ||
           record.launchId !== expected.launchId ||
           participant.harness !== CLAUDE ||
+          (expected.reservation &&
+            (!sameLaunch(participant, expected.reservation) || participant.metadata.sessionId !== who)) ||
           participant.sessionRef !== expected.ref)
       )
         return 'refused';
@@ -1147,6 +1150,11 @@ async function spawn(
         },
       };
       if (root) writeClaudeRoot(pointer, root, next, { home, task, address, ref, cwd, env }, nativeStore);
+      else if (plan.driverReservation)
+        withTaskLock(home, task, () => {
+          requireDriverReservation(home, task, address, plan.driverReservation);
+          writeJsonAtomic(pointer, next, { mode: 0o600 });
+        });
       else writeJsonAtomic(pointer, next, { mode: 0o600 });
       plan.sessionRecord = pointer;
     }
@@ -1191,6 +1199,8 @@ async function spawn(
       ...(plan.service
         ? {
             expectedBinding: {
+              reservation: plan.driverReservation,
+              sessionHint: plan.prelaunchBinding?.sessionId,
               ref,
               record: pointer!,
               launchId: plan.service.launchId,
@@ -1208,6 +1218,7 @@ async function spawn(
                 bindHandshake(home, task, address, { ...env, [SESSION_RECORD_VAR]: pointer! }, id, {
                   ref,
                   launchId: plan.service!.launchId,
+                  reservation: plan.driverReservation,
                 }) !== 'bound'
               ) {
                 throw new GateError('Claude native session did not bind its owned launch record');
@@ -1417,7 +1428,7 @@ async function stop(ref: string, waitOptions: { timeoutMs?: number; stepMs?: num
   return { ok: true, stopped: true, note: `session ${id} closed` };
 }
 
-function stopEvidence(home: string, task: string, ref: string, owner: ParticipantV1 | null, env: NodeJS.ProcessEnv) {
+function stopEvidence(home: string, task: string, ref: string, owner: Participant | null, env: NodeJS.ProcessEnv) {
   const nativeStore = realpathSync(claudeHome(env));
   const evidence = claudeRootStopEvidence(home, task, ref, owner, nativeStore);
   const {
@@ -1524,11 +1535,8 @@ export const claudeDriver = {
     // Binary name: the path is resolved by it, and the `--dry-run` command is
     // printed by it.
     tool: CLAUDE,
-    // The floor and the effort refusal read the binary's version. Cursor and Codex do not declare this.
     readsVersion: true,
     effortLevels: EFFORT_LEVELS,
-    // Kept for the existing consumer; requested effort has no native version floor.
-    effortMinVersion: {},
     permissionModes: PERMISSION_MODES,
     defaultPermissionMode: DEFAULT_PERMISSION_MODE,
     defaultModel: DEFAULT_MODEL,

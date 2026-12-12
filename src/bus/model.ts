@@ -1,6 +1,6 @@
 // The v1 record shapes.
 // [reference/04-protocol.md#the-v1-record-shapes](../../docs/reference/04-protocol.md#the-v1-record-shapes)
-import { MESSAGE_TYPES, TASK_ID_RE } from '../protocol.js';
+import { TASK_ID_RE } from '../protocol.js';
 
 /** v1 record schema version: `task.json` and artifact metadata. */
 export const SCHEMA_VERSION = 1;
@@ -14,7 +14,7 @@ export const MODELS = ['task', 'participant', 'message', 'artifact'] as const;
 /** Model name. */
 export type ModelName = (typeof MODELS)[number];
 
-// Field grammar exported to v1 consumers. A participant identifier is its own and independent: role
+// Field grammar exported to consumers. A participant identifier is its own and independent: role
 // is never derived from it, so there is no colon in it at all.
 export { TASK_ID_RE };
 export const PARTICIPANT_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -64,7 +64,7 @@ export interface CapabilitiesSnapshot {
 
 /** Task participant. The ID is independent and the role is a field: the former bus mixed address,
  * role and harness in one string, and a second harness requires them split. */
-export interface ParticipantV1 {
+export interface Participant {
   id: string;
   role: string;
   harness: string;
@@ -77,7 +77,7 @@ export interface ParticipantV1 {
 }
 
 /** v1 task journal. */
-export interface TaskV1 {
+export interface Task {
   schemaVersion: number;
   id: string;
   title: string;
@@ -88,13 +88,13 @@ export interface TaskV1 {
   owner: string;
   created: string;
   updated: string;
-  participants: ParticipantV1[];
+  participants: Participant[];
   /** Adapter metadata as an opaque object. */
   adapter: Record<string, unknown>;
 }
 
 /** Canonical message. Immutable: inbox and history refs are the same inode. */
-export interface MessageV1 {
+export interface Message {
   protocolVersion: number;
   id: string;
   task: string;
@@ -108,7 +108,7 @@ export interface MessageV1 {
 }
 
 /** Artifact metadata. One payload lives under several names: several records, one blob. */
-export interface ArtifactV1 {
+export interface Artifact {
   schemaVersion: number;
   id: string;
   sha256: string;
@@ -117,6 +117,3 @@ export interface ArtifactV1 {
   /** Blob path inside the task directory. */
   blob: string;
 }
-
-/** Message types: the value home is `src/protocol.ts`; there is never a second list in the code. */
-export const MESSAGE_TYPES_V1 = MESSAGE_TYPES;

@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { HostPipelineStep, PromptobusHost } from './host.js';
 import { defaultFloor, EDITS_TREE, SHIPPED_REGISTRY, STEP_KINDS, withSteps, WRITES_MAIN_TREE } from './registry.js';
 import type { DeclaredStep, RoleEntry, RoleRegistry, StepKind } from './registry.js';
-import { PromptobusError } from './v1/errors.js';
+import { PromptobusError } from './bus/errors.js';
 
 export const PIPELINE_INVALID = 'pipeline-invalid';
 

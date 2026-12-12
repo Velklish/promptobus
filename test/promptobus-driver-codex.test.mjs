@@ -2108,6 +2108,8 @@ liveCodex: {
     writeSession(
       {
         ref,
+        launchId: 'launch-' + ref,
+        name: ref,
         cwd: ws,
         bin: path.join(SB, 'bin', 'codex'),
         role: 'worker',
@@ -2133,15 +2135,15 @@ liveCodex: {
       },
       launchEnv,
     );
-    return startHolder(ref, launchEnv);
+    return startHolder(ref, 'launch-' + ref, launchEnv);
   }
   for (const [name, ref, address, model, prompt, launchEnv] of [
     [
-      'an old Codex record without a name uses the machine-name fallback',
-      'legacy-codex-name-fallback',
-      'worker:legacy-name',
+      'a Codex holder publishes its recorded name',
+      'codex-record-name',
+      'worker:record-name',
       DEFAULT_MODEL,
-      'legacy prompt',
+      'named prompt',
       env,
     ],
     [
@@ -2161,9 +2163,9 @@ liveCodex: {
       });
       const ready = await waitReady(ref, launchEnv, 20000);
       assert.equal(ready.ok, true, JSON.stringify(ready));
-      if (address === 'worker:legacy-name') {
+      if (address === 'worker:record-name') {
         const thread = await awaitThread(ready.record?.threadId);
-        assert.equal(thread?.name, `promptobus:${TASK}:worker:legacy-name`, thread?.__timedOut);
+        assert.equal(thread?.name, ref, thread?.__timedOut);
       }
     });
   }

@@ -25,9 +25,9 @@ import { isManaged, snapshotSessions, stopParticipant } from '../dist/index.js';
 import { provedRecordHarness, REGISTRY } from './drivers.js';
 import { participantSession, unknownWhy } from './status.js';
 
-import type { ParticipantV1, StopSelection } from '../dist/index.js';
+import type { Participant, StopSelection } from '../dist/index.js';
 
-export const stopGeneration = (actor: ParticipantV1 | null | undefined) =>
+export const stopGeneration = (actor: Participant | null | undefined) =>
   actor && [
     actor.id,
     actor.harness,
@@ -45,7 +45,7 @@ export function stopSelection(
   home: string,
   id: string,
   address: string,
-  p: ParticipantV1,
+  p: Participant,
   verify: () => void,
 ): StopSelection {
   const child = p.role === 'teamlead' && typeof p.metadata.childTask === 'string' ? p.metadata.childTask : null;

@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { spawn, spawnSync } from 'node:child_process';
 import { withTaskLock } from '../dist/index.js';
-import { messageOrderFile, reserveMessageId } from '../dist/v1/message-order.js';
+import { messageOrderFile, reserveMessageId } from '../dist/bus/message-order.js';
 import { openEngine, newTaskIdentity } from '../dist/index.js';
 
 import { fixture } from './order-fixture.mjs';

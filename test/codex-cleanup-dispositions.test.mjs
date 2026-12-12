@@ -1,7 +1,9 @@
 import './home.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
+import fs, { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createStandaloneHost } from '../dist/host-index.js';
 import { codexDriver, participantCodexHome, removeParticipantHome } from '../lib/driver-codex.js';
@@ -162,6 +164,77 @@ try {
       );
     });
   }
+
+  for (const phase of ['beforeStart', 'after PID publication'])
+    await test('Codex ' + phase + ' cannot publish a replacement holder', async (t) => {
+      const afterPid = phase === 'after PID publication';
+      const f = fixture();
+      const trace = path.join(root, 'replacement.trace');
+      const env = { ...process.env, PROMPTOBUS_ROLE: address, PROMPTOBUS_HOLDER_TRACE: trace };
+      let replacement;
+      const replace = (file) => {
+        replacement = JSON.stringify({
+          ...readSession(f.ref, env),
+          launchId: 'replacement',
+          state: 'binding',
+          threadId: 'thread-B',
+        });
+        writeFileSync(file, replacement);
+      };
+      if (afterPid) {
+        const rename = fs.renameSync;
+        const pid = 2147483646;
+        t.mock.method(childProcess, 'spawn', () => ({ pid, unref() {} }));
+        t.mock.method(fs, 'renameSync', (from, to) => {
+          rename(from, to);
+          if (to === sessionFile(f.ref, env) && readSession(f.ref, env)?.holderPid === pid) replace(to);
+        });
+        syncBuiltinESMExports();
+        t.after(() => {
+          t.mock.restoreAll();
+          syncBuiltinESMExports();
+        });
+      }
+      const before = readFileSync(store.taskFile(home, f.task));
+      const plan = {
+        argv: [],
+        files: [],
+        cwd: root,
+        prompt: 'fixture',
+        settings: {},
+        trustProject: false,
+        mcpConfig: { mcpServers: {} },
+        codexHome: f.nativeHome,
+        prelaunchBinding: {},
+        service: {
+          launchId: f.reserved.metadata.nativeLaunchId,
+          beforeStart: async (file) => {
+            if (!afterPid) replace(file);
+          },
+          realize: async () => assert.fail('unexpected realize'),
+          revoke: async () => {},
+        },
+      };
+      await assert.rejects(
+        codexDriver.spawn(plan, {
+          tool: { bin: path.join(root, 'bin', 'codex') },
+          host,
+          home,
+          task: f.task,
+          address,
+          ref: f.ref,
+          role: 'worker',
+          cwd: root,
+          env,
+          persist: () => assert.fail('unexpected persist'),
+        }),
+        afterPid ? /launch identity changed while waiting for binding/ : /launch identity changed before spawn/,
+      );
+      assert.deepEqual(readFileSync(store.taskFile(home, f.task)), before);
+      assert.equal(existsSync(trace), afterPid);
+      assert.equal(readFileSync(sessionFile(f.ref, env), 'utf8'), replacement);
+      dropSession(f.ref, env);
+    });
 
   for (const operation of ['sweep', 'done']) {
     await test(`${operation} preserves abandoned native history`, async () => {

@@ -153,7 +153,7 @@ test('declared exports resolve and yield a surface', async () => {
   assert.equal(typeof hooks.guardHookCommand, 'function');
 
   for (const model of ['task', 'participant', 'message', 'artifact']) {
-    const file = path.join(ROOT, 'schemas', 'v1', `${model}.schema.json`);
+    const file = path.join(ROOT, 'schemas', 'bus', `${model}.schema.json`);
     JSON.parse(readFileSync(file, 'utf8'));
   }
 });

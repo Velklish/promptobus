@@ -30,13 +30,13 @@ const SCHEMA_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'
 export const RESULT_BODY_MAX = 2400;
 
 /** Where the record's shape is published, as a participant is told to find it. */
-export const GATE_RECORD_SCHEMA = 'schemas/v1/gate-record.schema.json';
+export const GATE_RECORD_SCHEMA = 'schemas/bus/gate-record.schema.json';
 
 /** Stem of the file a worker attaches its gate record as; the reviewer resolves it by this. */
 export const GATE_RECORD_STEM = 'gates';
 
 /** Where the pre-handover checks publish their shape, as a participant is told to find it. */
-export const HANDOVER_RECORD_SCHEMA = 'schemas/v1/handover-record.schema.json';
+export const HANDOVER_RECORD_SCHEMA = 'schemas/bus/handover-record.schema.json';
 
 /** Stem of the file a worker attaches its handover record as; the reviewer resolves it by this. */
 export const HANDOVER_RECORD_STEM = 'handover';

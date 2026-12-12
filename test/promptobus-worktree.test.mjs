@@ -41,6 +41,7 @@ const {
   excludeWorktrees,
   inspectWorktree,
   removeWorktree,
+  resolveWorktreeForResume,
   verifyWorktreeCloneRoot,
   verifyWorktreeGeneration,
   worktreeBranch,
@@ -127,6 +128,11 @@ test('only a clean merged tree and its managed branch can be removed', () => {
   assert.match(dirty.reason, /uncommitted/);
   writeFileSync(path.join(tree, 'f'), 'first\n');
   prepare(repo, 'worktree', 'lock', tree);
+  const locked = prepare(repo, 'worktree', 'list', '--porcelain');
+  assert.equal(removeWorktree(repo, tree, 'worktree-a2a-clean').removed, false);
+  assert.equal(prepare(repo, 'worktree', 'list', '--porcelain'), locked);
+  assert.ok(existsSync(tree) && branchExists(repo, 'worktree-a2a-clean'));
+  prepare(repo, 'worktree', 'unlock', tree);
   const result = removeWorktree(repo, tree, 'worktree-a2a-clean');
   assert.ok(result.removed);
   assert.ok(result.branchDeleted);
@@ -164,7 +170,7 @@ test('a worker-selected branch survives cleanup even after merge', () => {
   assert.equal(rmMoved.branchDeleted, false);
   assert.ok(!!git(REPO, 'rev-parse', '--verify', '-q', movedBranch).stdout.trim());
 });
-test('cleanup preserves a human lock and reinstates its own lock on failure', () => {
+test('cleanup preserves locks on clean and dirty trees', () => {
   const REPO = repository('locks');
   const LOCKED = checkout(REPO, 'locked');
   prepare(REPO, 'worktree', 'lock', '--reason', 'sorting it out by hand', LOCKED);
@@ -418,14 +424,14 @@ test('new worktrees start at local HEAD and branch reuse never invents a base SH
   assert.equal(madeFresh.baseSha, AHEAD_SHA);
 
   prepare(REPO, 'worktree', 'remove', FRESH);
-  const remade = createWorktree(REPO, FRESH, 'worktree-a2a-fresh', 'master');
+  const remade = createWorktree(REPO, FRESH, 'worktree-a2a-fresh', 'master', madeFresh.generation);
   assert.ok(remade.created);
   assert.equal(remade.reused, true);
   assert.equal(worktreeBranch(FRESH), 'worktree-a2a-fresh');
   assert.equal(remade.baseSha, null);
 
   rmSync(FRESH, { recursive: true, force: true });
-  const again = createWorktree(REPO, FRESH, 'worktree-a2a-fresh', 'master');
+  const again = createWorktree(REPO, FRESH, 'worktree-a2a-fresh', 'master', remade.generation);
   assert.ok(again.created);
   assert.ok(existsSync(FRESH));
 });
@@ -1296,7 +1302,7 @@ test('recreating the same path and branch invalidates its old generation', () =>
     JSON.stringify({ madeGen1, markerJson1 }),
   );
   prepare(CLONE_GEN, 'worktree', 'remove', GEN_WT);
-  const madeGen2 = createWorktree(CLONE_GEN, GEN_WT, genBranch, 'main');
+  const madeGen2 = createWorktree(CLONE_GEN, GEN_WT, genBranch, 'main', madeGen1.generation);
   assert.ok(madeGen2.created);
   assert.ok(madeGen2.reused);
   assert.equal(typeof madeGen2.generation, 'string');
@@ -1476,13 +1482,51 @@ test.describe('managed worktrees', () => {
       undefined,
       'dead-legres-ref',
     );
-    await launch(WS_GEN, svc, LEGACY_RESUME_TASK, 'legres', { sessions: {} });
+    const before = store.readTask(HOME_GEN, LEGACY_RESUME_TASK);
+    await assert.rejects(resume(LEGACY_RESUME_TASK, 'legres'), /generation marker/);
+    assert.deepEqual(store.readTask(HOME_GEN, LEGACY_RESUME_TASK), before);
     const legResTask = store.readTask(HOME_GEN, LEGACY_RESUME_TASK);
     const legResP = store.participantOf(legResTask, 'worker:legres');
     assert.equal(legResP?.metadata?.worktree, legacyWt);
     assert.equal(legResP?.metadata?.worktreeGeneration, undefined);
     assert.equal(legResTask.adapter?.worktreeGenerations, undefined);
     assert.ok(!existsSync(path.join(legacyAdmin, WORKTREE_MARKER_FILE)));
+  });
+
+  test('a name alone cannot select either worktree root', async () => {
+    const task = 'name-only-t20261206-030001';
+    store.createTask(HOME_GEN, { id: task, title: 'name only', owner: 'owner-gen-suite' });
+    const name = 'same-name';
+    store.upsertParticipant(
+      HOME_GEN,
+      task,
+      store.participantRecord('worker:same', {
+        sessionRef: 'dead-same',
+        harness: 'claude',
+        repo: svc,
+        repoAbs: CLONE_GEN,
+        worktreeName: name,
+        branch: 'name-only',
+      }),
+    );
+    const before = store.readTask(HOME_GEN, task);
+    const paths = [LEGACY_WORKTREE_DIR_REL, PROMPTOBUS_WORKTREE_DIR_REL].map((root) =>
+      path.join(CLONE_GEN, root, name),
+    );
+    for (const dir of paths) {
+      mkdirSync(dir, { recursive: true });
+      await assert.rejects(resume(task, 'same'), /worktree name without an absolute path/);
+      assert.deepEqual(store.readTask(HOME_GEN, task), before);
+    }
+    const result = await expectFail(() => sweep(WS_GEN, { task, address: 'worker:same' }, { registry: sweepRegistry }));
+    assert.equal(result.failed, true, result.out);
+    assert.match(result.out, /worktree name without an absolute path/);
+    await assert.rejects(
+      done(WS_GEN, { task, 'keep-sessions': true, snapshot: deadSnapshot }),
+      /worktree name without an absolute path/,
+    );
+    assert.deepEqual(store.readTask(HOME_GEN, task), before);
+    for (const dir of paths) assert.ok(existsSync(dir));
   });
 
   test('resume refuses a foreign checkout and a branch occupied elsewhere before adding a tree', async () => {
@@ -1504,6 +1548,35 @@ test.describe('managed worktrees', () => {
     await assert.rejects(resume(AMBIG_TASK, 'elsewhere'), (error) => error.message.includes(conflictBranch));
     assert.ok(!existsSync(missingWtPath));
     assert.equal(worktrees(), before);
+    const survivor = 'worktree-promptobus-survivor';
+    const retry = (nativeUnlaunched) =>
+      resolveWorktreeForResume({
+        repoAbs: CLONE_GEN,
+        address: 'worker:retry',
+        participant: store.participantRecord('worker:retry', {
+          harness: 'codex',
+          repoAbs: CLONE_GEN,
+          worktree: missingWtPath,
+          branch: survivor,
+          nativeLaunchId: 'reserved',
+          nativeUnlaunched,
+        }),
+      });
+    const unlaunched = retry('reserved');
+    assert.equal(unlaunched.ok, true);
+    assert.equal(retry('other').ok, false);
+    prepare(CLONE_GEN, 'branch', survivor, 'main');
+    assert.equal(retry('reserved').ok, false);
+    record(HOME_GEN, AMBIG_TASK, 'survivor', svc, CLONE_GEN, missingWtPath, survivor);
+    const journal = store.readTask(HOME_GEN, AMBIG_TASK);
+    const branches = () => prepare(CLONE_GEN, 'show-ref', '--heads');
+    const refs = branches();
+    await assert.rejects(resume(AMBIG_TASK, 'survivor'), /missing worktree generation/);
+    assert.equal(createWorktree(CLONE_GEN, missingWtPath, survivor, 'main', unlaunched.generation).created, false);
+    assert.equal(branches(), refs);
+    assert.equal(worktrees(), before);
+    assert.ok(!existsSync(missingWtPath));
+    assert.deepEqual(store.readTask(HOME_GEN, AMBIG_TASK), journal);
   });
   const deadSnapshot = (participants) => snapshotOfList(participants, []);
   const sweepStandDriver = {
@@ -1637,6 +1710,16 @@ test.describe('managed worktrees', () => {
     store.closeTask(PRUNE_HOME, heldPruneTask);
     store.patchTask(PRUNE_HOME, heldPruneTask, { adapter: { closed: oldIso } });
 
+    const ambiguous = 'prune-ambiguous-t20261206-060002';
+    store.createTask(PRUNE_HOME, { id: ambiguous, title: 'name alone', owner: 'owner-gen-suite' });
+    store.upsertParticipant(
+      PRUNE_HOME,
+      ambiguous,
+      store.participantRecord('worker:ambiguous', { worktreeName: 'ambiguous' }),
+    );
+    store.closeTask(PRUNE_HOME, ambiguous);
+    store.patchTask(PRUNE_HOME, ambiguous, { adapter: { closed: oldIso } });
+    const retained = store.readTask(PRUNE_HOME, ambiguous);
     const expiredPruneTask = 'prune-expired-t20261206-060001';
     store.createTask(PRUNE_HOME, { id: expiredPruneTask, title: 'expired without tree', owner: 'owner-gen-suite' });
     const missingPruneWt = path.join(CLONE_GEN, PROMPTOBUS_WORKTREE_DIR_REL, 'prune-gone-tree');
@@ -1667,6 +1750,7 @@ test.describe('managed worktrees', () => {
     assert.ok(branchExists(CLONE_GEN, survivingGitBranch));
     assert.ok(pruneOut.includes(heldPruneTask), pruneOut);
     sweepJournals(PRUNE_HOME, PRUNE_DEFAULT_DAYS);
+    assert.deepEqual(store.readTask(PRUNE_HOME, ambiguous), retained);
     assert.ok(existsSync(store.taskDir(PRUNE_HOME, heldPruneTask)));
     assert.ok(existsSync(heldWt));
     assert.ok(branchExists(CLONE_GEN, heldBranch));

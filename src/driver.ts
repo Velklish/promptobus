@@ -7,12 +7,12 @@ import { APPROVER, REVIEWER, WORKER } from './registry.js';
 import type { ORCHESTRATOR } from './registry.js';
 import type { HostMcpTool, HostToolBin, PreparedHostParticipantContextSelection, PromptobusHost } from './host.js';
 import type { AvailabilityAdapter } from './model-routing.js';
-import { PromptobusError } from './v1/errors.js';
-import { HARNESS_RE, type ParticipantMode, type ParticipantV1, type TaskV1 } from './v1/model.js';
-import { assignParticipant, putParticipant } from './v1/store.js';
+import { PromptobusError } from './bus/errors.js';
+import { HARNESS_RE, type ParticipantMode, type Participant, type Task } from './bus/model.js';
+import { assignParticipant, putParticipant } from './bus/store.js';
 
 /** How the participant is named to a person: the address if the adapter wrote one, otherwise the record id. */
-function named(participant: ParticipantV1 | null | undefined): string {
+function named(participant: Participant | null | undefined): string {
   return addressOf(participant) ?? String(participant?.id ?? '');
 }
 
@@ -58,9 +58,8 @@ export interface DriverCapabilities {
   managedHttp?: boolean;
 }
 
-// Participant mode — a v1 record field (`managed` | `attached`), and it has no second
-// declaration: the driver contract and the store schema must speak of the same thing.
-export type { ParticipantMode } from './v1/model.js';
+// The driver contract and the store schema share the same mode.
+export type { ParticipantMode } from './bus/model.js';
 
 /** Session state in the snapshot: `alive`, `stale`, `gone` — and `unknown`, which is about the
  * OBSERVER, not the session. No consumer treats unknown as death. */
@@ -431,8 +430,6 @@ export interface DriverOptions {
   tool: string;
   /** Allowed effort values. */
   effortLevels: string[];
-  /** Minimum harness version per effort level — where the value does not arrive with every version. */
-  effortMinVersion?: Record<string, string>;
   /** Allowed permission modes and the one taken without a flag. */
   permissionModes: string[];
   defaultPermissionMode: string;
@@ -454,8 +451,7 @@ export interface DriverOptions {
   denyTools: string[];
   /** Harness version on which the wake channel was proven. Not a gate — evidence. */
   provenVersion?: string;
-  /** The floor and the effort refusal need the binary's version. The preflight and a real lift
-   * ask `readToolVersion` only when this is set. */
+  /** Preflight and lift call `readToolVersion` only when the driver requests it. */
   readsVersion?: boolean;
   /** How the driver wakes the session: `socket`, `turn`, or `inject`. Not cosmetic — the suite's
    * stand-in channel substitutes delivery only where it truly is a socket. */
@@ -572,7 +568,7 @@ export interface ReviewStop {
   refusedBeforeAdmission?: unknown;
 }
 
-export function reviewStopped(p: ParticipantV1, driver: Pick<Driver, 'reviewStop'>, observed: ReservationState | null) {
+export function reviewStopped(p: Participant, driver: Pick<Driver, 'reviewStop'>, observed: ReservationState | null) {
   if (p.role !== REVIEWER || observed === 'alive') return false;
   const receipt = driver.reviewStop?.(p);
   const m = p.metadata;
@@ -659,7 +655,7 @@ export interface RootHistory {
 
 export interface ManagedRootOperations {
   /** Revalidate a stopped root's native evidence before accepting its journal receipt. */
-  confirmStop?(proof: NativeStopProof, participant: ParticipantV1, env: NodeJS.ProcessEnv): boolean;
+  confirmStop?(proof: NativeStopProof, participant: Participant, env: NodeJS.ProcessEnv): boolean;
   permission(mode?: string | null): string;
   prepare(context: SpawnContext & { model: string }, history?: RootHistory): LaunchPlan;
   resumeState?(scope: RootScope & { nativeId: string; launcherPid?: number; deferProcessCheck: boolean }): RootHistory;
@@ -788,7 +784,7 @@ export interface Driver {
   /** Check selected ownership and recover outstanding effects even after an inactive observation. */
   stopBound?(ref: string, selection: StopSelection): StopResult | Promise<StopResult>;
   /** Read retained review evidence even when the session snapshot predates Stop. */
-  reviewStop?(participant: ParticipantV1): ReviewStop | undefined;
+  reviewStop?(participant: Participant): ReviewStop | undefined;
   /** Accept an owned self-Stop for later confirmation without waiting on its caller. */
   stopSelf?(ref: string, selection?: StopSelection): StopResult | Promise<StopResult>;
   /** Availability adapter of this harness: what the ACCOUNT can do, asked before any session exists.
@@ -851,7 +847,7 @@ export function createRegistry<D extends Pick<Driver, 'id' | 'capabilities'>>({ 
 
 /** Proved harness of a specific participant record from explicit declaration or verified sessionRecord. */
 export function provedSessionRecordHarness(
-  participant: ParticipantV1 | null | undefined,
+  participant: Participant | null | undefined,
   drivers: Readonly<Record<string, unknown>>,
   scope?: StopSelection | null,
 ): string | null {
@@ -921,11 +917,11 @@ export function provedSessionRecordHarness(
   return candidate;
 }
 
-export function harnessOf(participant: ParticipantV1 | null | undefined, registry: Registry): string | null {
+export function harnessOf(participant: Participant | null | undefined, registry: Registry): string | null {
   return provedSessionRecordHarness(participant, registry.drivers);
 }
 
-export function unboundContact(p: ParticipantV1) {
+export function unboundContact(p: Participant) {
   return (
     p.harness === 'unknown' &&
     p.mode === 'attached' &&
@@ -1103,9 +1099,8 @@ export function pushes(driver: Driver): boolean {
   return driver.capabilities?.activation === 'push';
 }
 
-/** Opaque session reference of the participant record. Former-CLI records carried it in `name`;
- * migration gave them a field of their own, and v1 has no second source. */
-export function sessionRefOf(participant: ParticipantV1 | null | undefined): string | null {
+/** Opaque session reference recorded at launch. */
+export function sessionRefOf(participant: Participant | null | undefined): string | null {
   const ref = participant?.sessionRef;
   return typeof ref === 'string' && ref ? ref : null;
 }
@@ -1115,13 +1110,13 @@ export function sessionRefOf(participant: ParticipantV1 | null | undefined): str
 export function openParticipant(
   home: string,
   task: string,
-  participant: ParticipantV1,
+  participant: Participant,
   registry: Registry,
   { mode = 'managed' as ParticipantMode, assignment = false } = {},
 ): {
   driver: Driver;
-  meta: TaskV1;
-  record: ParticipantV1;
+  meta: Task;
+  record: Participant;
 } {
   const driver = driverFor(registry, harnessOf(participant, registry));
   requireCapability(driver, mode === 'managed' ? 'spawn' : 'attach');
@@ -1134,8 +1129,8 @@ export function openParticipant(
   }
   // The record is given to the caller in full: whoever appends a session id must put back THE SAME
   // record. A store refusal becomes a `GateError` — a busy journal is lawful for two lift commands.
-  let record: ParticipantV1 = { ...participant, ...participantDriverFields(driver, { mode, ref }) };
-  let meta: TaskV1;
+  let record: Participant = { ...participant, ...participantDriverFields(driver, { mode, ref }) };
+  let meta: Task;
   try {
     meta = (assignment ? assignParticipant : putParticipant)(home, task, record, () => new Date());
     record = meta.participants.find((p) => p.id === record.id)!;
@@ -1146,27 +1141,22 @@ export function openParticipant(
   return { driver, meta, record };
 }
 
-/** Participant mode. Absent entirely means `managed` — the former CLI left spawn records. A
- * participant with no session reference has no mode: nobody launched a session behind it. */
-export function modeOf(participant: ParticipantV1 | null | undefined): ParticipantMode | null {
+/** Only an explicit managed mode establishes ownership of a session. */
+export function modeOf(participant: Participant | null | undefined): ParticipantMode | null {
   if (!sessionRefOf(participant)) return null;
-  const raw = typeof participant?.mode === 'string' ? participant.mode.trim() : '';
-  // Field absent entirely — `managed`: that is how the former CLI wrote participants, and spawn launched the session.
-  if (!raw) return 'managed';
-  // An unfamiliar non-empty value is a typo or junk from a hand edit, and a default here is
-  // destructive: "if not attached, then managed" would stop a session the driver did not launch.
+  const raw = participant?.mode;
   return raw === 'managed' || raw === 'attached' ? raw : null;
 }
 
 /** Whether the driver owns this session: it launched it — it is the one to stop it. */
-export function isManaged(participant: ParticipantV1 | null | undefined): boolean {
+export function isManaged(participant: Participant | null | undefined): boolean {
   return modeOf(participant) === 'managed';
 }
 
 /** Stop a participant session — a driver operation, not a command. Only `managed` may be stopped, and
  * the refusal is explicit; the outcome is awaited, since the driver may wait for the harness. */
 export async function stopParticipant(
-  participant: ParticipantV1,
+  participant: Participant,
   registry: Registry,
   options?: { deferSelf?: boolean; selection?: StopSelection },
 ): Promise<StopResult> {
@@ -1176,10 +1166,10 @@ export async function stopParticipant(
   requireCapability(driver, 'stop');
   const mode = modeOf(participant);
   if (mode !== 'managed') {
-    // An unfamiliar value is named literally: "there is no mode" about a field with something in it
-    // would read as "there is no field", and the two are fixed differently.
-    const raw = typeof participant?.mode === 'string' ? participant.mode.trim() : '';
-    const said = mode ?? (raw ? `«${raw}» — the contract does not know this mode` : 'there is no session behind it');
+    const raw = participant.mode;
+    const said = !sessionRefOf(participant)
+      ? 'there is no session behind it'
+      : `«${raw ?? ''}» — the contract does not know this mode`;
     throw new GateError(
       `participant ${named(participant)}: mode ${mode ? `«${mode}»` : said} — ` +
         `driver «${driver.id}» did not launch this session and has no right to dispose of it`,
@@ -1220,10 +1210,7 @@ const UNKNOWN: SessionView = { state: 'unknown', busy: false, stall: null, id: n
 
 /** Snapshot of participant sessions, taken once per heartbeat. One unparsed session drops the whole
  * snapshot; one INVALID record does not — it gets `unknown`, and the walk goes on. */
-export function snapshotSessions(
-  participants: ParticipantV1[] | null | undefined,
-  registry: Registry,
-): SessionSnapshot {
+export function snapshotSessions(participants: Participant[] | null | undefined, registry: Registry): SessionSnapshot {
   const view: Record<string, SessionView> = {};
   for (const p of participants ?? []) {
     const ref = sessionRefOf(p);

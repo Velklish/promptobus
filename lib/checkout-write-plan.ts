@@ -1,3 +1,4 @@
+import { PROC_MAX_OUTPUT } from './exec.js';
 import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
 import path from 'node:path';
@@ -6,7 +7,7 @@ import type { HostLaunchPreparation, LaunchFile } from '../dist/index.js';
 import { applyGitExclude, inspectGitExclude } from './git-exclude.js';
 import type { GitExcludeRule } from './git-exclude.js';
 import { assertSelectedNativeFiles } from './native-participant-context.js';
-import { GIT_NET_TIMEOUT_MS, PROC_MAX_OUTPUT, runProc, warn } from './util.js';
+import { GIT_NET_TIMEOUT_MS, runProc, warn } from './util.js';
 
 export interface PathIdentitySnapshot {
   path: string;

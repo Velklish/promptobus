@@ -81,6 +81,7 @@ import {
   sayForeignWrite as commonSayForeignWrite,
   sessionEnvFor,
   versionLess,
+  requireDriverReservation,
 } from './driver-common.js';
 import { judgeHookRecords, TRUST_CONFIG, trustRule } from './project-hooks.js';
 import {
@@ -938,7 +939,8 @@ async function spawn(
   const pending = plan.service ? { command: 'persist', launchId, nonce: randomUUID() } : undefined;
   const locked = <T>(fn: () => T): T =>
     taskExists(runtimeHome, runtimeTask) ? withTaskLock(runtimeHome, runtimeTask, fn) : fn();
-  locked(() =>
+  locked(() => {
+    requireDriverReservation(runtimeHome, runtimeTask, runtimeAddress, plan.driverReservation);
     writeSession(
       {
         launchId,
@@ -977,9 +979,15 @@ async function spawn(
         argv: plan.argv,
       },
       env,
-    ),
+    );
+  });
+  const undo = bindBeforeLaunch(
+    runtimeHome,
+    runtimeTask,
+    runtimeAddress,
+    plan.prelaunchBinding,
+    plan.driverReservation,
   );
-  const undo = bindBeforeLaunch(runtimeHome, runtimeTask, runtimeAddress, plan.prelaunchBinding);
   const recordFile = sessionFile(ref, env);
   plan.liveSeat?.staged(recordFile, launchId);
   const publishOwned = (patch: Partial<CursorSessionRecord>, version: RecordVersion) =>

@@ -211,6 +211,8 @@ for (const options of [
       ],
     );
     assert.equal(!!participant(s).metadata.nativeLaunchId, reserve);
+    assert.ok(client.launchId);
+    assert.equal(participant(s).metadata[reserve ? 'nativeLaunchId' : 'driverLaunchId'], client.launchId);
     checkTask(await call(client), 'Pilot worker');
     s.cli(['service', 'stop'], /still has live clients/);
     await finish(owner.process);
@@ -310,6 +312,8 @@ test('worker: two active bindings on one driver keep separate identities', async
       const sibling = connection(s, 'worker:sibling');
       assert.equal(sibling.id, primary.id);
       assert.equal(sibling.sessionId, participant(s, 'worker:sibling').metadata.sessionId);
+      assert.notEqual(sibling.launchId, primary.launchId);
+      assert.equal(sibling.launchId, participant(s, 'worker:sibling').metadata.driverLaunchId);
       assert.notEqual(sibling.sessionId, primary.sessionId);
       assert.notEqual(sibling.session, primary.session);
       assert.notEqual(sibling.credential, primary.credential);

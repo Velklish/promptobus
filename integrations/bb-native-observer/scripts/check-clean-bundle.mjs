@@ -52,7 +52,7 @@ try {
   assert.match(sdkPin, /^\d+\.\d+\.\d+$/);
   assert.equal(lock.packages['node_modules/@get-bb/plugin-sdk'].version, sdkPin);
   const sources = JSON.parse(readFileSync(path.join(plugin, 'dist/host.js.map'), 'utf8')).sources;
-  assert(sources.some((source) => source.endsWith('/src/v1/validate.ts')));
+  assert(sources.some((source) => source.endsWith('/src/bus/validate.ts')));
   const isolated = path.join(area, 'isolated');
   mkdirSync(isolated);
   cpSync(path.join(plugin, 'dist/host.js'), path.join(isolated, 'host.mjs'));
@@ -63,7 +63,7 @@ try {
   rmSync(checkout, { recursive: true, force: true });
   const { default: entry } = await import(pathToFileURL(path.join(isolated, 'host.mjs')).href);
   harness = experimental_createHostEntryHarness(entry);
-  f = fixture('clean-bundle-task', { launchBound: true });
+  f = fixture(null, 'clean-bundle-task', { launchBound: true });
   const before = treeDigest(f.root),
     inbox = f.engine.inboxIdentity(f.selection.taskId, 'actor-0');
   const snapshot = await harness.experimental_call('snapshot', f.selection);

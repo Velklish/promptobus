@@ -2,7 +2,7 @@
 //
 // The mechanism has two validators, and this is not a duplicate for reliability:
 // in production the own TypeScript validators run WITH NO runtime dependency, and
-// the schemas live in `schemas/v1` and are not read in production at all. If they
+// the schemas live in `schemas/bus` and are not read in production at all. If they
 // drifted, the validator would stop checking what the schema declares, and the
 // first to learn it would be the consumer of the schema, not the author of the
 // change. So both are run against ONE fixture set: valid must be accepted by
@@ -30,11 +30,11 @@ import {
   TASK_ID_RE as PROTOCOL_TASK_ID_RE,
   validate,
 } from '../dist/index.js';
-import { TASK_ID_RE as V1_TASK_ID_RE } from '../dist/v1/model.js';
+import { TASK_ID_RE as STORE_TASK_ID_RE } from '../dist/bus/model.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const SCHEMAS = path.join(here, '..', 'schemas', 'v1');
-const FIXTURES = path.join(here, 'fixtures', 'v1');
+const SCHEMAS = path.join(here, '..', 'schemas', 'bus');
+const FIXTURES = path.join(here, 'fixtures', 'bus');
 
 const MODELS = ['task', 'participant', 'message', 'artifact'];
 
@@ -61,7 +61,11 @@ function fixtures(verdict, model) {
 
 test('the CLI task-id gate shares the v1 128-character bound', () => {
   const atBound = 'a'.repeat(128);
-  assert.equal(PROTOCOL_TASK_ID_RE, V1_TASK_ID_RE, 'the protocol and store task-id gates use different regex objects');
+  assert.equal(
+    PROTOCOL_TASK_ID_RE,
+    STORE_TASK_ID_RE,
+    'the protocol and store task-id gates use different regex objects',
+  );
   assert.equal(requireTaskId(atBound), atBound);
 
   let refused = null;
@@ -182,4 +186,15 @@ test('parity of schema and constant: message types in the schema are the same as
   // but the schema is not code, and the literal-copies gate does not read it.
   // This check holds them together.
   assert.deepEqual(schemaOf('message').properties.type.enum, MESSAGE_TYPES);
+});
+
+test('the public schema directory matches the documented package path', () => {
+  for (const doc of ['README.md', 'docs/reference/04-protocol.md']) {
+    assert.ok(readFileSync(path.join(here, '..', doc), 'utf8').includes('promptobus/schemas/bus/'), doc);
+  }
+  for (const model of MODELS)
+    assert.equal(
+      import.meta.resolve(`promptobus/schemas/bus/${model}.schema.json`),
+      new URL(`../schemas/bus/${model}.schema.json`, import.meta.url).href,
+    );
 });

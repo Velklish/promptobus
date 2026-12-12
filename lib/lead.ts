@@ -71,15 +71,15 @@ import { supportsManagedRoot, type RootDriver, type RootHistory } from './manage
 import { harnessName } from './contract.js';
 import { isDeepStrictEqual } from 'node:util';
 
-import type { PromptobusHost, ParticipantV1, TaskV1 } from '../dist/index.js';
+import type { PromptobusHost, Participant, Task } from '../dist/index.js';
 import type { SpawnOptions } from './spawn.js';
 import type { LibToolBin } from './driver-runtime.js';
 import type { ParticipantTools } from './prompts/roles.js';
 import type { LibLaunchPlan } from './driver-runtime.js';
 
 type Selection = ReturnType<typeof prepareNativeContext>;
-type RootOwner = Omit<ParticipantV1, 'metadata'> & {
-  metadata: ParticipantV1['metadata'] & { launcherPid?: number; model?: string; effort?: string };
+type RootOwner = Omit<Participant, 'metadata'> & {
+  metadata: Participant['metadata'] & { launcherPid?: number; model?: string; effort?: string };
 };
 export interface LeadOptions extends SpawnOptions {
   resume?: boolean;
@@ -90,7 +90,7 @@ export interface LeadPlan {
   root: string;
   task: string;
   resume: {
-    meta: TaskV1;
+    meta: Task;
     owner: RootOwner;
     record: RootHistory;
     processCheck: 'deferred' | 'verified';

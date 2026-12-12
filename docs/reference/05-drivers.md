@@ -142,6 +142,10 @@ operation must implement it before starting a new hook session. Existing
 records keep their format. A participant without `nativeLaunchId` still
 needs the matching task, address, session reference, record and launch proof.
 A conflicting generation or an ID in another driver's field fails admission.
+Workers and approvers without a native reservation record `driverLaunchId`.
+Publication checks that reservation and the session binding under the task lock.
+Reusing a session reference does not authorize an earlier launch to publish.
+Only an explicit `managed` mode allows the driver to stop a recorded session.
 
 The service checks the owner's harness environment before activation and
 rechecks the actor Host before dispatch, including on cached connections.
@@ -293,12 +297,14 @@ The reviewer rebind exception does not apply; see [Approver harness recovery](03
 A fresh Codex approver reserves its native launch identity before worktree creation
 and preparation. It records the worktree base before dependency or generator setup,
 so a refused preparation retains that base for retry. The driver receives the exact identity and binds the actual
-thread and session-record pointer to it. Preparation and startup callbacks preserve
+thread and session-record pointer to it. Both `binding` and `alive` must belong to that launch before publication or wake. Preparation and startup callbacks preserve
 that reservation and refuse a changed or stopped generation. A caught preparation
 failure releases only the matching never-invoked reservation. A legacy record with
 no launch proof, an orphan registry or an unresolved prior launch still refuses.
 The CLI fixture in `test/codex-approver-admission.test.mjs` covers first launch,
 active reuse, confirmed Stop and relift, and those refusal cases.
+
+Workers and approvers without a native reservation carry a separate `driverLaunchId`. Even when two attempts use the same session reference and file, prebinding, publication and rollback check the attempt and session coordinates under the task lock. A new session at the same path keeps its binding.
 
 ## Approver worktree, project layer and publication
 
@@ -1540,7 +1546,7 @@ directory that no longer existed.
 The record IS the session: `dropSession` removes it on stop, and so does whoever removes the
 tree it lives in, so gone means there is nothing left to hold. The watch checks record
 presence and the original launch identity: a replacement record cannot authorize the old
-holder. Records without a launch nonce keep their legacy presence check. The
+holder. Startup requires the same nonempty launch nonce in the record and holder arguments. The
 app-server is killed FIRST and the exit is immediate, because the child's own exit handler
 writes to the holder log and that write would recreate the tree that was just removed. The
 interval is `unref`ed, so the watch is never the reason the process is alive.
@@ -1924,7 +1930,7 @@ The deterministic driver/status/warden regression is
 
 **What opencode does differently.** A participant is a `serve` holder of its own — one port,
 one config, one password — plus a session in it. There is no messaging socket, so wake is a
-follow-up prompt on an idle session: the contact point is the record path, handed over by the
+follow-up prompt on an idle session: the contact point is the record path in `endpoint.socket`, handed over by the
 participant's first bus call — the record names the session, so no caller names it explicitly.
 Wake posts only after HTTP 200 returns a nonempty message array, either directly or in
 `data`, whose newest message is `type: idle`. HTTP errors, rejected requests, malformed
@@ -2593,6 +2599,8 @@ The historical permission proof used BB 0.45.0, SDK 0.6.15, Codex CLI
 0.162.0-alpha.2 and model gpt-6.1-sol with low effort on one local macOS host.
 That provider version refused another Codex version before creating a thread.
 <!-- /quote -->
+
+The permission check requires the exact source sent for the measured turn. A denial from an earlier request cannot establish the current result.
 
 ## BB standard workspace profile
 

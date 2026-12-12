@@ -1,7 +1,7 @@
-import type { MessageV1 } from '../dist/index.js';
+import type { Message } from '../dist/index.js';
 import { KNOCK_TEXT_MAX } from './contract.js';
 
-export interface PreviewMessage extends Partial<Pick<MessageV1, 'type' | 'ts' | 'body'>> {
+export interface PreviewMessage extends Partial<Pick<Message, 'type' | 'ts' | 'body'>> {
   from?: string;
   bus?: boolean;
   artifact?: string | null;

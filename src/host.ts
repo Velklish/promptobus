@@ -3,7 +3,7 @@
 
 import path from 'node:path';
 import type { DeclaredStep, HostDenyRole, StepKind, WORKER } from './registry.js';
-import { ROOT_DIR } from './v1/layout.js';
+import { ROOT_DIR } from './bus/layout.js';
 
 /** Host object marker: the suite uses it to tell a host from a root string. */
 export const HOST_KIND = 'promptobus-host';

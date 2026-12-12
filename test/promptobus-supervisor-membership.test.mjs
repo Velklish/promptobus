@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { makeSandbox } from './sandbox.mjs';
 import { openEngine } from '../dist/index.js';
-import { inboxDir, inboxRef, messageFile } from '../dist/v1/layout.js';
+import { inboxDir, inboxRef, messageFile } from '../dist/bus/layout.js';
 import { readHealth, writeHealth, writeWake } from '../dist/sidecar.js';
 import { KNOCK_COALESCE_SEC, KNOCK_RETRY_SEC, supervisorRound } from '../dist/supervisor.js';
 import { previewBlock } from '../lib/notification.js';

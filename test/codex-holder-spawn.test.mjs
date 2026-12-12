@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 // A child that dies under a write must not take the holder down with an
 // uncaught pipe error. Run: npm test
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,6 +48,7 @@ const env = {
 function recordOf(ref, bin) {
   return {
     ref,
+    launchId: 'launch-' + ref,
     cwd: HOME,
     bin,
     mechanismPath: '/stand/promptobus.js',
@@ -74,11 +75,51 @@ function recordOf(ref, bin) {
 }
 
 function runHold(file) {
-  return spawn(process.execPath, [HOLD_JS, file], {
+  return spawn(process.execPath, [HOLD_JS, file, JSON.parse(readFileSync(file, 'utf8')).launchId], {
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
 }
+
+await test('a holder refuses a session without launch identity before touching the record', () => {
+  const ref = 'no-launch';
+  const record = recordOf(ref, '/nonexistent/codex-binary');
+  delete record.launchId;
+  writeSession(record, env);
+  const file = sessionFile(ref, env);
+  const before = readFileSync(file);
+  assert.throws(() => startHolder(ref, '', env), /requires a launch identity/);
+  assert.throws(() => startHolder(ref, 'expected', env), /launch identity changed/);
+  assert.deepEqual(readFileSync(file), before);
+  dropSession(ref, env);
+});
+
+for (const state of ['binding', 'alive']) {
+  await test('Codex readiness rejects a replacement at ' + state, async () => {
+    const ref = 'changed-' + state;
+    const record = { ...recordOf(ref, 'unused'), holderPid: process.pid, state, threadId: 'thread-B', launchId: 'B' };
+    writeSession(record, env);
+    const before = readFileSync(sessionFile(ref, env));
+    const result = await waitReady(ref, env, 4000, state, 'A');
+    assert.equal(result.ok, false);
+    assert.match(result.error, /launch identity changed/);
+    assert.deepEqual(readFileSync(sessionFile(ref, env)), before);
+    assert.equal((await waitReady(ref, env, 4000, state, 'B')).ok, true);
+    dropSession(ref, env);
+  });
+}
+
+await test('the child refuses a replacement between spawn and holder startup', () => {
+  const ref = 'swapped-launch';
+  writeSession(recordOf(ref, '/nonexistent/codex-binary'), env);
+  const file = sessionFile(ref, env);
+  const before = readFileSync(file);
+  const held = spawnSync(process.execPath, [HOLD_JS, file, 'different-launch'], { env, encoding: 'utf8' });
+  assert.equal(held.status, 3, held.stderr);
+  assert.match(held.stderr, /launch ownership changed/);
+  assert.deepEqual(readFileSync(file), before);
+  dropSession(ref, env);
+});
 
 await test(`missing executable fails before ready timeout`, async (t) => {
   const ref = 'missing-bin';
@@ -337,7 +378,7 @@ await test(`startHolder reports a failed executable`, async (t) => {
   const ref = 'missing-via-startHolder';
   writeSession(recordOf(ref, '/nonexistent/codex-binary'), env);
   const t0 = Date.now();
-  startHolder(ref, env);
+  startHolder(ref, 'launch-' + ref, env);
   await t.test(
     'startHolder surfaces the spawn failure through waitReady instead of sitting out the budget',
     async () => {

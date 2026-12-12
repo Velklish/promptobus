@@ -5,7 +5,6 @@ import {
   addrDir,
   addressOf,
   canonicalPath,
-  LEGACY_ROOT_ROUTE_MARKER,
   GateError,
   ORCHESTRATOR,
   participantOf,
@@ -18,7 +17,7 @@ import {
 import { deliveredContextState, type Selection } from './native-participant-context.js';
 import { ownerOf, reservesLaunchId, sessionIdOf } from '../dist/index.js';
 
-import type { CapabilitiesSnapshot, ParticipantV1, TaskV1, NativeRecord, NativeStopProof } from '../dist/index.js';
+import type { CapabilitiesSnapshot, Participant, Task, NativeRecord, NativeStopProof } from '../dist/index.js';
 import { libOpenParticipant } from './driver-runtime.js';
 import type { LibDriver, LibRegistry } from './driver-runtime.js';
 
@@ -31,12 +30,12 @@ export function bindNativeRegistry(registry: LibRegistry) {
   for (const [id, driver] of Object.entries(registry.drivers)) if (driver.nativeProof) proofOwners.set(id, driver);
 }
 
-type NativeLaunchView = Pick<ParticipantV1, 'harness' | 'sessionRef' | 'metadata'> & Partial<Pick<ParticipantV1, 'id'>>;
+type NativeLaunchView = Pick<Participant, 'harness' | 'sessionRef' | 'metadata'> & Partial<Pick<Participant, 'id'>>;
 export type { NativeRecord, NativeStopProof } from '../dist/index.js';
 interface NativeIdleOptions {
   registry?: LibRegistry;
   taskLocked?: boolean;
-  sessionDead?: ((participant: ParticipantV1) => boolean) | null;
+  sessionDead?: ((participant: Participant) => boolean) | null;
 }
 
 declare const NATIVE_BRAND: unique symbol;
@@ -57,12 +56,26 @@ const refuse: (address: unknown) => never = (address) => {
   );
 };
 const hash = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
-const binding = (p: ParticipantV1 | null | undefined) => [
+const binding = (p: Participant | null | undefined) => [
   p?.harness,
   p?.sessionRef,
   p?.metadata?.nativeLaunchId,
   p?.metadata?.sessionId,
 ];
+
+export function sameLaunch(current: NativeLaunchView, expected: NativeLaunchView) {
+  return (
+    current.harness === expected.harness &&
+    current.sessionRef === expected.sessionRef &&
+    ['driverLaunchId', 'nativeLaunchId', 'reviewLaunchId', 'launchToken'].every(
+      (key) => current.metadata[key] === expected.metadata[key],
+    )
+  );
+}
+
+export function sameSession(current: NativeLaunchView, expected: NativeLaunchView) {
+  return ['sessionId', 'session', 'sessionRecord'].every((key) => current.metadata[key] === expected.metadata[key]);
+}
 
 export function requireCurrentNativeLaunch(
   current: NativeLaunchView | null | undefined,
@@ -83,7 +96,7 @@ export function requireCurrentNativeLaunch(
   )
     refuse(current?.id ?? expected?.id);
 }
-function proofAdapter(p: ParticipantV1, registry = nativeRegistry) {
+function proofAdapter(p: Participant, registry = nativeRegistry) {
   if (!registry || !Object.hasOwn(registry.drivers, p.harness)) refuse(p.id);
   const driver = registry.drivers[p.harness];
   if (driver.id !== p.harness) refuse(p.id);
@@ -96,7 +109,7 @@ function terminalProof(
   home: string | undefined,
   task: string,
   address: string | null,
-  participant: ParticipantV1,
+  participant: Participant,
   proof: NativeStopProof | null | undefined,
   env: NodeJS.ProcessEnv,
   subject = participant.id,
@@ -133,7 +146,7 @@ function terminalProof(
 
 function linkedTeamlead(
   home: string,
-  child: TaskV1,
+  child: Task,
   record: NativeRecord,
   { allowClosedClaim = false, subject = record.address }: { allowClosedClaim?: boolean; subject?: string | null } = {},
 ) {
@@ -191,7 +204,7 @@ export function withNativeStopLocks<T>(
 
 // Not a Stop receipt. Close may use it only while `sessionDead` still says the harness
 // reports that session dead; a later live holder is unresolved again.
-export function abandonmentAllowsClose(participant: ParticipantV1 | null | undefined, sessionDead: boolean) {
+export function abandonmentAllowsClose(participant: Participant | null | undefined, sessionDead: boolean) {
   const mark = participant?.metadata?.abandoned as Record<string, unknown> | null | undefined;
   if (!mark || typeof mark !== 'object' || Array.isArray(mark)) return false;
   if (typeof mark.at !== 'string' || !mark.at.trim()) return false;
@@ -208,8 +221,8 @@ export function abandonmentAllowsClose(participant: ParticipantV1 | null | undef
 
 export function requireNativeTerminal(
   home: string | undefined,
-  meta: Pick<TaskV1, 'id' | 'parent'>,
-  participant: ParticipantV1,
+  meta: Pick<Task, 'id' | 'parent'>,
+  participant: Participant,
   env = process.env,
   {
     taskLocked = false,
@@ -281,14 +294,14 @@ export function requireNativeTerminal(
 }
 
 /** The caller holds the parent and child task locks, in that order. */
-export function requireNativeRootRoute(home: string, child: TaskV1, route: ParticipantV1, env = process.env) {
+export function requireNativeRootRoute(home: string, child: Task, route: Participant, env = process.env) {
   const childOwner = participantOf(child, ORCHESTRATOR);
   const proof = childOwner?.metadata.nativeStop as NativeStopProof | undefined;
   if (
     !child.parent ||
     !proof ||
     route.role !== 'root' ||
-    !['unknown', LEGACY_ROOT_ROUTE_MARKER].includes(route.harness) ||
+    route.harness !== 'unknown' ||
     route.mode !== 'attached' ||
     route.sessionRef ||
     sessionIdOf(route) ||
@@ -332,7 +345,7 @@ export function withVerifiedManagedNativeStop(
   home: string,
   proof: { task: string; address: string; ref: string; launchId: string; record: string },
   env: NodeJS.ProcessEnv,
-  onVerified: (participant: ParticipantV1) => boolean,
+  onVerified: (participant: Participant) => boolean,
 ) {
   return withTaskLock(
     home,
@@ -380,13 +393,14 @@ export function withVerifiedManagedNativeStop(
 
 export function requireNativeIdle(
   home: string,
-  meta: TaskV1,
+  meta: Task,
   address: string | null = null,
   { taskLocked = false, sessionDead = null, registry = nativeRegistry }: NativeIdleOptions = {},
 ) {
-  const dead = (participant: ParticipantV1) => typeof sessionDead === 'function' && sessionDead(participant) === true;
+  const dead = (participant: Participant) => typeof sessionDead === 'function' && sessionDead(participant) === true;
   for (const p of meta.participants) {
     if (address && addressOf(p) !== address) continue;
+    if (meta.parent && p.role === 'root' && p.harness !== 'unknown') refuse(p.id);
     if (!native(p)) continue;
     const adapter = proofAdapter(p, registry);
     if (p.metadata.nativePendingLaunchId) refuse(p.id);
@@ -481,8 +495,8 @@ export function retainNativeStop(record: NativeRecord, receiptFile: string) {
 export function reserveNativeParticipant(
   home: string,
   task: string,
-  participant: ParticipantV1,
-  expected: ParticipantV1 | null | undefined,
+  participant: Participant,
+  expected: Participant | null | undefined,
   registry: LibRegistry,
 ) {
   return withTaskLock(home, task, () => {
@@ -525,7 +539,7 @@ export function reserveNativeParticipant(
 export function persistNativeParticipant(
   home: string,
   task: string,
-  reserved: ParticipantV1,
+  reserved: Participant,
   metadata: Record<string, unknown>,
 ) {
   return withTaskLock(home, task, () => {
@@ -545,15 +559,20 @@ export function persistNativeParticipant(
   });
 }
 
-export function persistLegacyParticipant(home: string, task: string, participant: ParticipantV1) {
+export function persistDriverParticipant(home: string, task: string, reserved: Participant, participant: Participant) {
   return withTaskLock(home, task, () => {
     const meta = readTask(home, task),
       current = participantOf(meta, addressOf(participant));
     if (
       meta.status !== 'active' ||
       !current ||
-      current.harness !== participant.harness ||
-      current.sessionRef !== participant.sessionRef ||
+      current.id !== reserved.id ||
+      !sameLaunch(current, reserved) ||
+      !sameLaunch(participant, reserved) ||
+      ['sessionId', 'session', 'sessionRecord'].some(
+        (key) =>
+          current.metadata[key] !== reserved.metadata[key] && current.metadata[key] !== participant.metadata[key],
+      ) ||
       native(current) ||
       current.metadata.nativeLaunchId ||
       current.metadata.nativeStop ||
@@ -567,7 +586,7 @@ export function persistLegacyParticipant(home: string, task: string, participant
 export function persistReviewerSession(
   home: string,
   task: string,
-  reserved: ParticipantV1,
+  reserved: Participant,
   session: string | null | undefined,
   dead: boolean,
   sessionId?: string | null,
@@ -580,7 +599,6 @@ export function persistReviewerSession(
       !reserved.metadata.reviewLaunchId ||
       current.metadata.reviewLaunchId !== reserved.metadata.reviewLaunchId ||
       current.metadata.revokedReviewLaunchId === reserved.metadata.reviewLaunchId ||
-      current.harness !== reserved.harness ||
       current.harness !== reserved.harness ||
       current.sessionRef !== reserved.sessionRef ||
       (sessionId && current.metadata.sessionId && current.metadata.sessionId !== sessionId) ||
@@ -608,14 +626,14 @@ export function persistReviewerSession(
     };
     if (native(reserved)) return persistNativeParticipant(home, task, reserved, { ...fields, pending: dead });
     const { pending: _pending, ...metadata } = current.metadata;
-    return persistLegacyParticipant(home, task, {
+    return persistDriverParticipant(home, task, current, {
       ...current,
       metadata: { ...metadata, ...fields, ...(dead ? { pending: true } : {}) },
     });
   });
 }
 
-export function releaseNativeReservation(home: string, task: string, reserved: ParticipantV1, registry?: LibRegistry) {
+export function releaseNativeReservation(home: string, task: string, reserved: Participant, registry?: LibRegistry) {
   if (!native(reserved)) return;
   return withTaskLock(home, task, () => {
     const meta = readTask(home, task),
@@ -647,8 +665,8 @@ export function releaseNativeReservation(home: string, task: string, reserved: P
 export function restoreReplacedParticipant(
   home: string,
   task: string,
-  reserved: ParticipantV1,
-  prior: ParticipantV1 | null | undefined,
+  reserved: Participant,
+  prior: Participant | null | undefined,
 ) {
   if (!prior) return;
   return withTaskLock(home, task, () => {
@@ -657,12 +675,8 @@ export function restoreReplacedParticipant(
     if (
       meta.status !== 'active' ||
       !current ||
-      current.harness !== reserved.harness ||
-      current.harness !== reserved.harness ||
-      current.sessionRef !== reserved.sessionRef ||
-      current.metadata.nativeLaunchId !== reserved.metadata.nativeLaunchId ||
-      current.metadata.reviewLaunchId !== reserved.metadata.reviewLaunchId ||
-      current.metadata.launchToken !== reserved.metadata.launchToken ||
+      !sameLaunch(current, reserved) ||
+      !sameSession(current, reserved) ||
       current.metadata.nativeStop
     ) {
       return;

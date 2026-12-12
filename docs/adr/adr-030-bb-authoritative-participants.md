@@ -9,7 +9,7 @@
 The BB server and execution host are separate processes. SDK 0.6.15 supplies
 authenticated native-tool thread/project context, host RPC, plugin-owned SQLite
 and a first-message admission hook. Its `pluginMetadata` is writable by clients
-and agents. The exported v1 engine already owns typed tasks, mailboxes and blobs.
+and agents. The exported bus engine already owns typed tasks, mailboxes and blobs.
 
 ## Options
 

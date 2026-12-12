@@ -28,7 +28,7 @@ import { validate } from './model-routing/validate.js';
 
 import type { CatalogTuple } from './model-routing/catalog.js';
 import type { SnapshotDocument, SnapshotEntry } from './model-routing/cache.js';
-import type { PromptobusHost, TaskV1, RoleRegistry } from '../dist/index.js';
+import type { PromptobusHost, Task, RoleRegistry } from '../dist/index.js';
 import type { LibDriver } from './driver-runtime.js';
 import type { StrictHarnessChooser } from './strict-launch.js';
 
@@ -58,7 +58,7 @@ interface RoutingOptions extends Constraints {
 }
 type RoutingContext = NonNullable<Awaited<ReturnType<typeof routingContext>>>;
 interface LiftOptions extends RoutingOptions {
-  taskMeta?: Pick<TaskV1, 'participants'> | null;
+  taskMeta?: Pick<Task, 'participants'> | null;
   address?: string | null;
 }
 interface CommandOutput {
@@ -541,7 +541,7 @@ export function routingMetadata(decision: ModelDecision, snapshot: SnapshotDocum
 /** Participants already up, as the resolver wants them. Three kinds are left out: the orchestrator
  * (no harness of its own), a record with no model, and a dismissed one. `exclude` is the restart. */
 export function liveTuples(
-  taskMeta: Pick<TaskV1, 'participants'> | null | undefined,
+  taskMeta: Pick<Task, 'participants'> | null | undefined,
   { exclude = null, registry = null }: { exclude?: string | null; registry?: RoleRegistry | null } = {},
 ) {
   return (taskMeta?.participants ?? [])

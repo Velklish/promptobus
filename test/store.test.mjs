@@ -1,24 +1,4 @@
-// Package at its own boundary, where the engine does not cover it: the bus
-// dictionary (addresses, task identity), the task-journal lock, and the three
-// mailbox reads that arrived with the compatibility-layer removal — `peekInbox`,
-// `glanceInbox`, and `lastSentAt`. Run with the package's own command:
-// `npm test`.
-//
-// **What is no longer here, and why.** This file used to check the
-// compatibility layer — a legacy surface over engine v1 — and half of its
-// checks called the same v1 operation through the facade. The layer is gone,
-// and each such check moved to where its subject lives: store operations in
-// [v1-engine.test.mjs](v1-engine.test.mjs), the mechanism door (the journal in
-// addresses, the journal cache, the task files folder, refusal to a bad
-// recipient) — in the consumer adapter suite.
-// A named breakdown of what was removed is in the task result.
-//
-// Diagnostics and session identity arrive as ARGUMENTS: the package does not
-// read the environment and does not write to process streams, and it no longer
-// has a seam for substitution at all.
-// Home diversion before any import that is not a Node built-in: a module that
-// resolved a home path at load would see the real one. [home.mjs](home.mjs) says
-// what it applies; the sentinel in tmpdir-sweep.test.mjs keeps the order.
+// Package checks for addresses, task identity, journal locking and mailbox reads.
 import './home.mjs';
 import assert from 'node:assert/strict';
 import { treeSnapshot } from './store-snapshot.mjs';
@@ -39,7 +19,7 @@ import process from 'node:process';
 import test from 'node:test';
 
 const store = await import('../dist/index.js');
-const coreStore = await import('../dist/v1/store.js');
+const coreStore = await import('../dist/bus/store.js');
 const integration = await import('../lib/integration.js');
 
 const SB = mkdtempSync(path.join(os.tmpdir(), 'promptobus-store-'));
@@ -223,7 +203,7 @@ test('task journal lock', async (t) => {
     assert.equal(ghost.name, 'GateError');
     assert.match(ghost.msg, /task net-takoy is not in/);
   });
-  await t.test('an invalid task id is a GateError before the v1 lock path sees it', () => {
+  await t.test('an invalid task id is a GateError before the lock path sees it', () => {
     const invalid = thrown(() => store.withTaskLock(home, 'not a task', () => 'will not reach'));
     assert.equal(invalid.name, 'GateError');
     assert.match(invalid.msg, /invalid task id/);
@@ -278,10 +258,7 @@ test('task journal lock', async (t) => {
     assert.equal(noSession.pid, process.pid);
   });
 
-  // A lock with no owner mark is lawful leftover from the former version: the
-  // route remains, but a number is not invented by guess. Such a lock is not
-  // declared dead either: between `mkdir` and writing the file there is a
-  // window, and in it an unnamed lock is a live grab, not an orphan.
+  // A live writer may still be between mkdir and writing the owner file.
   mkdirSync(heldLock, { recursive: true });
   await t.test('no holder in the lock — the refusal says so, it does not invent a number', () => {
     const anon = thrown(() => takeLock());
@@ -301,13 +278,10 @@ test('task journal lock', async (t) => {
       assert.ok(!existsSync(heldLock));
     },
   );
-  // A former-CLI lock holds the bare pid as a string. It is read by the same
-  // read: `JSON.parse('999999')` yields a number, not a record, and without
-  // the object check such a lock would silently count as unnamed.
   holdLock('999999\n');
-  await t.test('a former-format lock (bare pid) is read by the same read — a dead one is dropped', () => {
-    assert.equal(takeLock(), 'taken');
-    assert.ok(!existsSync(heldLock));
+  await t.test('a bare pid cannot authorize lock reclamation', () => {
+    assert.throws(() => takeLock(), /the lock did not name/);
+    assert.equal(readFileSync(path.join(heldLock, 'owner'), 'utf8'), '999999\n');
   });
   rmSync(heldLock, { recursive: true, force: true });
 
@@ -386,8 +360,7 @@ test('peek, glance and lastSentAt — reads that do not take the mailbox', async
     assert.equal(engine.unread(task.id, 'orchestrator'), 3);
   });
 
-  // This is what a file looks like after a process died mid-write in the
-  // former CLI (no link/rename).
+  // Incomplete mailbox entry.
   const box = engine.inboxPath(task.id, 'orchestrator');
   const dirtyName = '20260903T000000000-9999-abcdef.json';
   writeFileSync(path.join(box, dirtyName), '{"id": "20260903T0000');

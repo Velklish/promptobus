@@ -2,10 +2,10 @@
 // [reference/03-cli.md#digest](../docs/reference/03-cli.md#digest)
 
 import { addressOf } from './protocol.js';
-import { RECORD_ID_RE } from './v1/model.js';
-import type { MessageV1, ParticipantV1 } from './v1/index.js';
+import { RECORD_ID_RE } from './bus/model.js';
+import type { Message, Participant } from './bus/index.js';
 
-type Header = Pick<MessageV1, 'id' | 'sender' | 'recipients' | 'type'>;
+type Header = Pick<Message, 'id' | 'sender' | 'recipients' | 'type'>;
 
 /** One piece of work: its slug, the step that holds it and its participants by step. */
 export interface Piece {
@@ -16,7 +16,7 @@ export interface Piece {
   readonly participants: readonly { readonly step: string; readonly id: string }[];
 }
 
-function bySendOrder(a: Pick<MessageV1, 'id'>, b: Pick<MessageV1, 'id'>) {
+function bySendOrder(a: Pick<Message, 'id'>, b: Pick<Message, 'id'>) {
   if (a.id < b.id) return -1;
   return a.id > b.id ? 1 : 0;
 }
@@ -24,7 +24,7 @@ function bySendOrder(a: Pick<MessageV1, 'id'>, b: Pick<MessageV1, 'id'>) {
 /** The participant's newest result after its current assignment — the newest task or review sent to it
  * past its recorded boundary — or `null`; a participant without a valid boundary has none. */
 export function currentResult<T extends Header>(
-  participant: ParticipantV1 | null | undefined,
+  participant: Participant | null | undefined,
   messages: readonly T[],
 ): T | null {
   const boundary = participant?.metadata?.assignmentAfterId;
@@ -44,11 +44,11 @@ export function currentResult<T extends Header>(
 /** Pieces in step order, done last: held by the first step from the piece's first participant whose
  * participant is missing or has no current result. An address whose prefix is not in `steps` is skipped. */
 export function piecesOf(
-  participants: readonly ParticipantV1[],
+  participants: readonly Participant[],
   messages: readonly Header[],
   steps: readonly string[],
 ): Piece[] {
-  const bySlug = new Map<string, Map<string, ParticipantV1>>();
+  const bySlug = new Map<string, Map<string, Participant>>();
   for (const participant of participants) {
     const address = addressOf(participant);
     const colon = address?.indexOf(':') ?? -1;

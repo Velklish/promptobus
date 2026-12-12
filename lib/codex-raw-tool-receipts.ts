@@ -112,7 +112,7 @@ function singleCodeToolCall(input: string) {
     return null;
   }
 }
-function toolResultOutcome(output: unknown, legacy = false): ToolOutcome {
+function toolResultOutcome(output: unknown, functionOutput: boolean): ToolOutcome {
   const blocks = typeof output === 'string' ? [{ type: 'input_text', text: output }] : output;
   const results: Record<string, unknown>[] = [];
   let structured = false;
@@ -133,7 +133,7 @@ function toolResultOutcome(output: unknown, legacy = false): ToolOutcome {
       /* The public wrapper header is text, not a serialized exec result. */
     }
   }
-  if (!structured && legacy && typeof output === 'string') {
+  if (!structured && functionOutput && typeof output === 'string') {
     const parts = output.split(/\n(?:Final output|Output):[^\S\n]*\n/);
     const header = parts.length > 1 ? parts[0] : '';
     const ids = [...header.matchAll(/^Process running with session ID\s+(\d+)\s*$/gim)];

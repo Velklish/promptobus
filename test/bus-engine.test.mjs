@@ -39,7 +39,6 @@ import {
   inspectStoreMigrationState,
   MECHANISM_VERSION_FIELD,
   MESSAGE_TYPES,
-  MESSAGE_TYPES_V1,
   openEngine,
   PromptobusError,
   validate,
@@ -49,10 +48,10 @@ import {
 // named in advance, while through `openEngine` the engine assembles it
 // itself with a random tail. The package does not export this module —
 // it has three entry points, and the check does not extend them.
-import { commitIntent } from '../dist/v1/messages.js';
-import { writeTask } from '../dist/v1/store.js';
+import { commitIntent } from '../dist/bus/messages.js';
+import { writeTask } from '../dist/bus/store.js';
 
-const SB = mkdtempSync(path.join(os.tmpdir(), 'promptobus-v1-'));
+const SB = mkdtempSync(path.join(os.tmpdir(), 'promptobus-bus-'));
 process.on('exit', () => rmSync(SB, { recursive: true, force: true }));
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -189,7 +188,7 @@ test('the task owner is a participant too: harness, mode, sessionRef, and capabi
   assert.deepEqual(owner.capabilities, CAPS);
 });
 
-test('a participant without a harness is not created: v1 has no fallback at all', () => {
+test('creating a participant requires a harness', () => {
   const engine = open(sandbox());
   const id = taskWith(engine);
   const { harness, ...noHarness } = person('w-null', 'worker');
@@ -202,9 +201,6 @@ test('a participant without a harness is not created: v1 has no fallback at all'
 });
 
 test('updating a participant is a field patch, not a whole-record replace', async (t) => {
-  // The legacy `upsertParticipant` invariant ("the second call must put the
-  // same record back") is not repeated in v1: there, a caller appending one
-  // field silently lost the fields of the first call.
   const engine = open(sandbox());
   const id = taskWith(engine);
   engine.patchParticipant(id, 'w-api', { metadata: { repo: 'ns/repo' } });
@@ -444,7 +440,7 @@ test('a root with children cannot gain a parent after creation', () => {
 
 // ── Fan-out prevalidation ─────────────────────────────────────────────────────────────
 
-test('the public message-type list cannot be extended into either v1 validator', async (t) => {
+test('the public message-type list cannot be extended into either validator', async (t) => {
   const injected = 'injected';
   const engine = open(sandbox());
   const id = taskWith(engine);
@@ -475,8 +471,7 @@ test('the public message-type list cannot be extended into either v1 validator',
   );
   if (MESSAGE_TYPES.at(-1) === injected) MESSAGE_TYPES.pop();
 
-  await t.test('the public aliases are one frozen object and push throws', () => {
-    assert.equal(MESSAGE_TYPES, MESSAGE_TYPES_V1);
+  await t.test('the public list is frozen and push throws', () => {
     assert.equal(Object.isFrozen(MESSAGE_TYPES), true, 'MESSAGE_TYPES is mutable at runtime');
     assert.ok(mutation instanceof TypeError, 'MESSAGE_TYPES.push did not throw TypeError');
   });
@@ -887,7 +882,7 @@ test('an activation refusal of one recipient does not touch the fan-out and does
 // A crash is pictured as a throw from the seam: a real process death mid-step
 // is not reproduced by the suite, and the state on disk stays the same. That
 // this is not an artifact of a throw in one process is checked by
-// [v1-races.test.mjs](v1-races.test.mjs) — there the process really dies
+// [bus-races.test.mjs](bus-races.test.mjs) — there the process really dies
 // mid-fan-out.
 function crashAt(root, step, { at = 0 } = {}) {
   let seen = 0;
@@ -2344,7 +2339,7 @@ test('a journal of a newer version is not declared spoiled', () => {
 // and write a parallel reader sees an empty file and answers "the journal
 // does not read" about a live task. The subject is the engine `writeTask`,
 // and the mutation probe on it is substituting `writeJsonAtomic` with
-// `writeFileSync` in `v1/store.ts`.
+// `writeFileSync` in `bus/store.ts`.
 test('the journal is not written over itself — the new file stands through rename', () => {
   const engine = open(sandbox());
   const id = taskWith(engine);

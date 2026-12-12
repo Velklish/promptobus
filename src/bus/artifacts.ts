@@ -23,7 +23,7 @@ import { fail, PromptobusError } from './errors.js';
 import { artifactFile, artifactsDir, blobFile, blobOf, blobRef, blobsDir, brokenArtifactsDir } from './layout.js';
 import type { FaultHook } from './messages.js';
 import { FILENAME_RE, SCHEMA_VERSION } from './model.js';
-import type { ArtifactV1 } from './model.js';
+import type { Artifact } from './model.js';
 import { requireValid, validate } from './validate.js';
 
 /** Artifact source: a file on disk or a stream. Nothing else — "a string as payload" would invite
@@ -215,19 +215,19 @@ export function dirFailure(e: unknown, target: string): Error {
 }
 
 /** Write artifact metadata. Validation before the write: the bad never enters the store. */
-export function writeArtifact(home: string, task: string, meta: ArtifactV1): ArtifactV1 {
+export function writeArtifact(home: string, task: string, meta: Artifact): Artifact {
   requireValid('artifact', meta, { task, artifact: meta.id });
   writeJsonAtomic(artifactFile(home, task, meta.id), meta);
   return meta;
 }
 
-export function newArtifact(id: string, sha256: string, filename: string, size: number): ArtifactV1 {
+export function newArtifact(id: string, sha256: string, filename: string, size: number): Artifact {
   return { schemaVersion: SCHEMA_VERSION, id, sha256, filename, size, blob: blobRef(sha256) };
 }
 
 /** Read metadata. Missing — `artifact-not-found`; another errno — `artifact-broken`. Invalid metadata
  * goes to `broken/artifacts`: one corrupt record must not cost the task the rest. */
-export function readArtifact(home: string, task: string, id: string, fault: FaultHook = NO_FAULT): ArtifactV1 {
+export function readArtifact(home: string, task: string, id: string, fault: FaultHook = NO_FAULT): Artifact {
   const file = artifactFile(home, task, id);
   let raw;
   try {
@@ -266,7 +266,7 @@ export function readArtifact(home: string, task: string, id: string, fault: Faul
       { task, artifact: id, at: verdict.at },
     );
   }
-  return meta as ArtifactV1;
+  return meta as Artifact;
 }
 
 function isolateArtifact(home: string, task: string, name: string): void {
@@ -282,7 +282,7 @@ function isolateArtifact(home: string, task: string, name: string): void {
 
 /** Read the artifact payload, checking the digest: a mismatch is a typed refusal, which is what
  * artifacts are hash-addressed for. Missing is `artifact-not-found`, another errno `artifact-broken`. */
-export function readBlob(home: string, task: string, meta: ArtifactV1, fault: FaultHook = NO_FAULT): Buffer {
+export function readBlob(home: string, task: string, meta: Artifact, fault: FaultHook = NO_FAULT): Buffer {
   const file = blobOf(home, task, meta);
   let content: Buffer;
   try {
@@ -327,8 +327,8 @@ export function readBlob(home: string, task: string, meta: ArtifactV1, fault: Fa
 }
 
 /** List the task's metadata records, skipping unreadable ones. */
-export function listArtifacts(home: string, task: string): { artifacts: ArtifactV1[]; broken: string[] } {
-  const artifacts: ArtifactV1[] = [];
+export function listArtifacts(home: string, task: string): { artifacts: Artifact[]; broken: string[] } {
+  const artifacts: Artifact[] = [];
   const broken: string[] = [];
   let names: string[];
   try {
@@ -367,7 +367,7 @@ export function blobNamed(
   home: string,
   task: string,
   sha256: string,
-  records: readonly ArtifactV1[] = listArtifacts(home, task).artifacts,
+  records: readonly Artifact[] = listArtifacts(home, task).artifacts,
 ): boolean {
   // The snapshot is the caller's: whoever holds the publication lock reads it once under
   // the lock, and a listing reads it once for every blob it judges.

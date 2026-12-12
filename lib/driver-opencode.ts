@@ -28,7 +28,7 @@ import { createHarnessRegistry } from './harness-registry.js';
 import { orderBody as commonOrderBody } from './notification.js';
 import { opencodeAvailability } from './model-routing/adapter-opencode.js';
 import { GateError, REVIEWER } from '../dist/index.js';
-import { writeTask } from '../dist/v1/store.js';
+import { writeTask } from '../dist/bus/store.js';
 import {
   processIdentity,
   processRecord,
@@ -57,6 +57,7 @@ import {
   revokeFailedPointerLaunch,
   sayForeignWrite as commonSayForeignWrite,
   sessionEnvFor,
+  requireDriverReservation,
 } from './driver-common.js';
 import {
   createSession,
@@ -88,7 +89,7 @@ import type {
   HostMcpTool,
   HostToolBin,
   Notification,
-  ParticipantV1,
+  Participant,
   PromptobusHost,
   SessionView,
   StopResult,
@@ -313,10 +314,10 @@ function fieldValueDiagnosis(name: string, value: Record<string, unknown>) {
   return stringMapDiagnosis(name, 'environment', value.environment);
 }
 
-const V1_OAUTH = new Set(['clientId', 'clientSecret', 'scope', 'callbackPort', 'redirectUri']);
+const FLAT_OAUTH = new Set(['clientId', 'clientSecret', 'scope', 'callbackPort', 'redirectUri']);
 
-const V1_LOCAL = new Set(['type', 'command', 'cwd', 'environment', 'enabled', 'timeout']);
-const V1_REMOTE = new Set(['type', 'url', 'enabled', 'headers', 'oauth', 'timeout']);
+const FLAT_LOCAL = new Set(['type', 'command', 'cwd', 'environment', 'enabled', 'timeout']);
+const FLAT_REMOTE = new Set(['type', 'url', 'enabled', 'headers', 'oauth', 'timeout']);
 
 function flatCommand(value: unknown) {
   return Array.isArray(value) && value.every((part) => typeof part === 'string');
@@ -327,7 +328,7 @@ function flatOauthDiagnosis(name: string, value: Record<string, unknown>) {
   if (oauth === undefined || oauth === false) return null;
   if (!isRecord(oauth)) return `OpenCode MCP ${name} oauth is neither false nor an oauth object`;
   for (const [key, field] of Object.entries(oauth)) {
-    if (!V1_OAUTH.has(key)) return `OpenCode MCP ${name} oauth.${key} is not a flat V1 oauth field`;
+    if (!FLAT_OAUTH.has(key)) return `OpenCode MCP ${name} oauth.${key} is not a flat V1 oauth field`;
     if (key === 'callbackPort') {
       if (typeof field === 'number' && field < 0) continue;
       if (typeof field !== 'number' || !Number.isSafeInteger(field) || field < 1 || field > 65535)
@@ -340,7 +341,7 @@ function flatOauthDiagnosis(name: string, value: Record<string, unknown>) {
 // The whole flat entry, against the pinned V1 branch, before a v1 result.
 function flatServerDiagnosis(name: string, value: Record<string, unknown>) {
   if (Object.keys(value).length === 1 && typeof value.enabled === 'boolean') return null;
-  const allowed = value.type === 'local' ? V1_LOCAL : value.type === 'remote' ? V1_REMOTE : null;
+  const allowed = value.type === 'local' ? FLAT_LOCAL : value.type === 'remote' ? FLAT_REMOTE : null;
   if (!allowed) return `OpenCode MCP ${name} is not a flat V1 server`;
   for (const key of Object.keys(value)) {
     if (!allowed.has(key)) return `OpenCode MCP ${name} field ${key} is not in the flat V1 server`;
@@ -360,7 +361,7 @@ function flatServerDiagnosis(name: string, value: Record<string, unknown>) {
   return flatOauthDiagnosis(name, value);
 }
 
-function negativeV1Field(value: Record<string, unknown>) {
+function negativeFlatField(value: Record<string, unknown>) {
   if (typeof value.timeout === 'number' && value.timeout < 0) return 'timeout';
   const oauth = value.oauth;
   if (isRecord(oauth) && typeof oauth.callbackPort === 'number' && oauth.callbackPort < 0) return 'oauth.callbackPort';
@@ -370,7 +371,7 @@ function negativeV1Field(value: Record<string, unknown>) {
 function flatKind(value: unknown): 'v1' | 'nested-timeout' | 'negative' | 'other' {
   if (!isRecord(value)) return 'other';
   if (isRecord(value.timeout)) return 'nested-timeout';
-  if (negativeV1Field(value)) return 'negative';
+  if (negativeFlatField(value)) return 'negative';
   if (value.timeout !== undefined && !positiveMillis(value.timeout)) return 'other';
   if (value.type === 'local' && Array.isArray(value.command)) return 'v1';
   if (value.type === 'remote' && typeof value.url === 'string') return 'v1';
@@ -422,7 +423,7 @@ export function opencodeMcpCompatibility(
     }
     const negative = kinds.find((item) => item.kind === 'negative');
     if (negative && kinds.every((item) => item.kind === 'v1' || item.kind === 'negative')) {
-      const field = negativeV1Field(mcp[negative.key] as Record<string, unknown>);
+      const field = negativeFlatField(mcp[negative.key] as Record<string, unknown>);
       return {
         kind: 'unsupported',
         diagnosis: `OpenCode MCP flat V1 ${field} is negative; proven ${OPENCODE_PROVEN_VERSION} does not confirm it`,
@@ -1434,6 +1435,7 @@ async function spawn(
   let discardEmptyChild: (() => void) | undefined;
   if (file)
     underRecordTask(record, () => {
+      requireDriverReservation(home, task, address, plan.driverReservation);
       if (root) {
         if (resume) {
           const owner = participantOf(readTask(home, task), address);
@@ -1491,7 +1493,13 @@ async function spawn(
   if (plan.service) plan.sessionRecord = file;
   const undo =
     plan.service && file && role !== 'teamlead' && !root
-      ? bindBeforeLaunch(home ? canonicalPath(home) : home, task, address, { sessionRecord: file })
+      ? bindBeforeLaunch(
+          home ? canonicalPath(home) : home,
+          task,
+          address,
+          { sessionRecord: file },
+          plan.driverReservation,
+        )
       : () => {};
   let child: ReturnType<typeof startHolder> | null = null;
   let admitted = !plan.service;
@@ -1657,7 +1665,7 @@ async function spawn(
       record.nativeAdmissionUnknown = {
         harness: 'opencode',
         nativeId: sessionId,
-        reason: 'this legacy launch has no managed native-store publication',
+        reason: 'this launch has no managed native-store publication',
       };
     const refusedReview =
       plan.service && record.modelSelection && typeof reviewLaunchId === 'string' && home && task && address && file;
@@ -2150,7 +2158,7 @@ export async function stopOpenCodeSession(
 // Sweep only this participant's harness state; done walks a closed task participant by participant.
 // The task and address must both match before a holder, record, log or registry entry is removed.
 export async function sweepParticipant(
-  participant: ParticipantV1,
+  participant: Participant,
   taskId: string,
   env = process.env,
   context?: { home: string; task: string; taskLocked?: true },
@@ -2287,8 +2295,7 @@ export function renderNotification(n: Notification) {
 /** Wake a participant with a follow-up turn on its session. An idle session takes the text; a
  * running turn refuses honestly, and the warden falls back to self-wake and retries. */
 export async function activate(target: ActivationTarget, notification: Notification) {
-  // The warden hands the wake record's socket; older callers hand the record path itself.
-  const file = String(target?.endpoint?.socket ?? target?.endpoint ?? '').trim();
+  const file = target?.endpoint?.socket?.trim();
   if (!file) return { ok: false, error: 'the participant record has no contact point — nothing to wake' };
   const record = readRecordAt<OpenCodeRecord>(file);
   if (!record?.url || !record?.sessionId) {

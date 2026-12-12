@@ -15,7 +15,7 @@ const { status } = await import('../lib/status.js');
 const { buildDigest, digest } = await import('../lib/digest.js');
 const { runPromptobus } = await import('../lib/cli.js');
 const { writeStalls } = await import('../dist/index.js');
-const { reserveMessageId } = await import('../dist/v1/message-order.js');
+const { reserveMessageId } = await import('../dist/bus/message-order.js');
 const host = hostOf(ROOT);
 const HOME = store.promptobusHome(ROOT, host);
 const ROOT_TASK = 'digest-root-t20260926-120000';
@@ -215,7 +215,7 @@ test('text and status agree on escalations and hide private lines', () => {
   );
 });
 
-const schema = JSON.parse(readFileSync(new URL('../schemas/v1/digest.schema.json', import.meta.url), 'utf8'));
+const schema = JSON.parse(readFileSync(new URL('../schemas/bus/digest.schema.json', import.meta.url), 'utf8'));
 const validate = new Ajv2020({ strict: false }).compile(schema);
 
 test('JSON and CLI match the digest schema', async () => {

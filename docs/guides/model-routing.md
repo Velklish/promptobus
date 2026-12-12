@@ -860,7 +860,7 @@ Consumers use the supported entry points described above.
 
 **Production reads no JSON Schema.** The grammar below is the same grammar as
 `schemas/model-routing/*.schema.json`, written by hand for the same reason
-[src/v1/validate.ts](../../src/v1/validate.ts) gives: the package must run
+[src/bus/validate.ts](../../src/bus/validate.ts) gives: the package must run
 with no runtime dependency, and ajv is a devDependency. Two descriptions of
 one contract drift, so a parity check on shared documents lives in
 [test/model-routing-catalog.test.mjs](../../test/model-routing-catalog.test.mjs)

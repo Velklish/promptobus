@@ -144,7 +144,7 @@ import type {
   WakeProbe,
   ActivationTarget,
   ActivateResult,
-  ParticipantV1,
+  Participant,
   ReservationLookup,
   ReservationState,
   UnstartedReservation,
@@ -204,9 +204,9 @@ interface CodexLaunchPlan extends LibLaunchPlan {
     previousLauncherPid: number | null;
   };
 }
-interface CodexParticipant extends Omit<ParticipantV1, 'metadata'> {
+interface CodexParticipant extends Omit<Participant, 'metadata'> {
   address?: string;
-  metadata: ParticipantV1['metadata'] & { nativeStop?: { alias?: unknown; home?: string }; address?: string };
+  metadata: Participant['metadata'] & { nativeStop?: { alias?: unknown; home?: string }; address?: string };
 }
 interface CodexDriver extends LibDriver {
   participantCodexHome: typeof participantCodexHome;
@@ -2261,7 +2261,7 @@ async function spawn(
     await plan.service?.beforeStart(sessionFile(ref, env));
     assertRuntime();
     plan.liveSeat?.starting();
-    holder = startHolder(ref, sessionEnv(env ?? process.env, { CODEX_HOME: codexHome }));
+    holder = startHolder(ref, launchId, sessionEnv(env ?? process.env, { CODEX_HOME: codexHome }));
   } catch (error) {
     return revokeFailedManagedLaunch(plan, error, () => {
       discardLaunch(undo);
@@ -2277,13 +2277,15 @@ async function spawn(
   let binding = null;
   let boundToBus = false;
   if (bindBeforeFirstTurn) {
-    binding = await waitReady(ref, env, readyMs(env), 'binding');
+    binding = await waitReady(ref, env, readyMs(env), 'binding', launchId);
     if (binding.ok) {
       try {
+        if (!ownsLaunch()) throw new GateError('Codex launch changed before binding');
         persist(binding.record!.threadId!, 'alive', binding.record!.threadId!);
         publishScopeProvenance();
         await plan.service?.realize(binding.record!.threadId!);
         boundToBus = true;
+        if (!ownsLaunch()) throw new GateError('Codex launch changed before holder acknowledgement');
         await holderAsk(ref, 'bound', {}, env);
       } catch (error) {
         return revokeFailedManagedLaunch(plan, error, async () => {
@@ -2296,7 +2298,7 @@ async function spawn(
       }
     }
   }
-  const lifted = binding?.ok === false ? binding : await waitReady(ref, env, readyMs(env));
+  const lifted = binding?.ok === false ? binding : await waitReady(ref, env, readyMs(env), 'alive', launchId);
   if (!lifted.ok) {
     const log = lifted.log || tailLog(ref, env);
     return revokeFailedManagedLaunch(
@@ -2315,6 +2317,7 @@ async function spawn(
     );
   }
   const rec = lifted.record!;
+  if (!ownsLaunch()) throw new GateError('Codex launch changed before wake');
   if (!bindBeforeFirstTurn) persist(rec.threadId!, 'alive', rec.threadId!);
   writeParticipantWake(rec);
   registerWake(runtimeHome, runtimeTask, runtimeAddress, env, rec.threadId);

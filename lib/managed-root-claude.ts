@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import type { ParticipantV1 } from '../dist/index.js';
+import type { Participant } from '../dist/index.js';
 import type { LibLaunchPlan, LibPrepareContext } from './driver-runtime.js';
 import type { ManagedRootOperations, RootScope } from './managed-root.js';
 import {
@@ -33,7 +33,7 @@ interface ClaudeRoot {
   permissionMode: string;
   resume?: {
     record: Record<string, unknown>;
-    owner?: ParticipantV1;
+    owner?: Participant;
     transition: {
       kind: string;
       record: string;
@@ -197,7 +197,7 @@ export function claudeRootStopEvidence(
   home: string,
   task: string,
   ref: string,
-  owner: ParticipantV1 | null,
+  owner: Participant | null,
   nativeStore: string,
 ) {
   const file = claudeRootFile(home, task);
@@ -383,7 +383,7 @@ export function writeClaudeRoot(
 
 export function matchesClaudeResumeClaim(
   record: Record<string, unknown>,
-  owner: ParticipantV1 | null,
+  owner: Participant | null,
   file: string,
   id: string,
 ) {

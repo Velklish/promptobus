@@ -296,7 +296,7 @@ test('the schema publishes the documented limit and the attachment stem is stabl
   );
 });
 
-// The trap this file exists to keep shut: `schemas/v1/` is where the four engine models
+// The trap this file exists to keep shut: `schemas/bus/` is where the four engine models
 // live, and a fifth file there invites the reading that the engine validates it too.
 test('the engine does not know this model — an artifact payload stays opaque bytes', () => {
   assert.ok(

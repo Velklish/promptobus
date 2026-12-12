@@ -29,7 +29,7 @@ import {
 import { capture, quiet } from './console.mjs';
 
 import * as store from '../lib/store.js';
-import { glanceInbox } from '../dist/v1/messages.js';
+import { glanceInbox } from '../dist/bus/messages.js';
 import { hostOf } from '../lib/host.js';
 import * as wdn from '../lib/warden.js';
 import {

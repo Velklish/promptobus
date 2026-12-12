@@ -117,12 +117,12 @@ function pending(id, plan, metadata) {
     }),
   );
 }
-function assertRefused(id) {
+function assertRefused(id, reason = /native work is active or unresolved/) {
   const file = store.taskFile(home, id);
   const before = readFileSync(file);
   const refused = lift(id);
   assert.notEqual(refused.status, 0, refused.out);
-  assert.match(refused.out, /native work is active or unresolved/);
+  assert.match(refused.out, reason);
   assert.deepEqual(readFileSync(file), before);
 }
 let guardNumber = 0;
@@ -136,7 +136,9 @@ for (const [name, metadata, registry] of [
     const id = `approver-${name}-t20261026-${String(++guardNumber).padStart(6, '0')}`;
     seed(id);
     const plan = planApprover(ws, { target: worktree, task: id, harness: 'codex' });
-    pending(id, plan, metadata);
+    const worktreeGeneration = 'confirmed-for-' + name;
+    pending(id, plan, { ...metadata, worktreeGeneration });
+    store.recordWorktreeGeneration(home, id, address, worktreeGeneration);
     if (registry)
       writeSession(
         {
@@ -170,8 +172,32 @@ await test('native approver CLI: old pending record at E3 stays fail closed in i
   pending(id, plan, { name: plan.name, baseSha: 'e3e5b5e6fd3cefbeef07f0e9d4085e4e03604e7e' });
   const rules = path.join(plan.worktreePath, 'AGENTS.md');
   const before = readFileSync(rules);
-  assertRefused(id);
+  assertRefused(id, /generation marker/);
   assert.deepEqual(readFileSync(rules), before);
+  assert.equal(existsSync(sessionFile(plan.name, env)), false);
+});
+await test('an unlaunched approver without a generation cannot adopt a surviving branch', () => {
+  const id = 'approver-survivor-t20261026-000006';
+  seed(id);
+  const plan = planApprover(ws, { target: worktree, task: id, harness: 'codex' });
+
+  const git = (...args) => {
+    const result = spawnSync('git', args, { cwd: repoAbs, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  git('branch', plan.branch, 'main');
+  const before = git('show-ref', '--heads');
+  const trees = git('worktree', 'list', '--porcelain');
+  assertRefused(id, /cannot confirm a new branch/);
+  const released = { nativeLaunchId: 'released', nativeUnlaunched: 'released' };
+  pending(id, plan, { ...released, worktree: undefined, worktreeName: undefined });
+  assertRefused(id, /incomplete worktree record/);
+  pending(id, plan, released);
+  assertRefused(id, /missing worktree generation/);
+  assert.equal(git('show-ref', '--heads'), before);
+  assert.equal(git('worktree', 'list', '--porcelain'), trees);
+  assert.equal(existsSync(plan.worktreePath), false);
   assert.equal(existsSync(sessionFile(plan.name, env)), false);
 });
 restore();

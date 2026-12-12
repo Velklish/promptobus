@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { selectFiles } from './discovery.mjs';
 
-const STORE = ['store.test.mjs', 'v1-engine.test.mjs', 'v1-validate.test.mjs'];
+const STORE = ['store.test.mjs', 'bus-engine.test.mjs', 'bus-validate.test.mjs'];
 const REVIEWER_FILES = ['reviewer-files.test.mjs', 'reviewer-files-race.test.mjs'];
 const LIFECYCLE = [
   'cursor-shared-root.test.mjs',

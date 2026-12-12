@@ -11,13 +11,13 @@ import {
   upsertParticipant,
   withTaskLock,
 } from './store.js';
-import { requireCurrentNativeLaunch } from './native-lifecycle.js';
+import { requireCurrentNativeLaunch, sameLaunch, sameSession } from './native-lifecycle.js';
 import { fail } from './util.js';
 import type { LibLaunchPlan } from './driver-runtime.js';
 
 const managedCleanupFailures = new WeakMap<LibLaunchPlan, AggregateError>();
 type ObservedSession = { sessionId: string | null | undefined; session: string | null | undefined };
-type BindingAction = 'check' | 'revoke' | 'revoke-reviewer';
+type BindingAction = 'check' | 'revoke' | 'revoke-reviewer' | 'detach-handshake';
 
 export function revokeFailedPointerLaunch(
   plan: LibLaunchPlan,
@@ -182,6 +182,26 @@ export function sayForeignWrite(
   );
 }
 
+// Called under the task lock before replacing a driver registry entry.
+export function requireDriverReservation(
+  home: string,
+  task: string,
+  address: string,
+  expected: LibLaunchPlan['driverReservation'],
+) {
+  if (!expected) return;
+  const meta = readTask(home, task);
+  const current = participantOf(meta, address);
+  if (
+    meta.status !== 'active' ||
+    !current ||
+    !sameLaunch(current, expected) ||
+    !sameSession(current, expected) ||
+    current.metadata.nativeStop
+  )
+    throw new GateError(`participant ${address} changed before registry publication`);
+}
+
 export function bindBeforeLaunch(
   home: string | null,
   task: string | null,
@@ -196,6 +216,11 @@ export function bindBeforeLaunch(
     if (found.metadata.reviewLaunchId && found.metadata.revokedReviewLaunchId === found.metadata.reviewLaunchId)
       throw new GateError(`reviewer ${address}: launch binding was revoked`);
     requireCurrentNativeLaunch(found, expected);
+    if (
+      (expected?.metadata.driverLaunchId || found.metadata.driverLaunchId) &&
+      (!expected || !sameLaunch(found, expected) || !sameSession(found, expected))
+    )
+      throw new GateError(`participant ${address} changed before launch binding`);
     upsertParticipant(home, task, { ...found, metadata: { ...found.metadata, ...binding } });
     dropStaleWake(home, task, address, binding.sessionId as string | null);
     return found;
@@ -221,9 +246,7 @@ export function bindBeforeLaunch(
         !owned ||
         !current ||
         !m ||
-        current.harness !== record.harness ||
-        current.sessionRef !== record.sessionRef ||
-        m.reviewLaunchId !== record.metadata.reviewLaunchId ||
+        !sameLaunch(current, record) ||
         m.assignmentAfterId !== record.metadata.assignmentAfterId ||
         (!retired && m.sessionRecord !== binding.sessionRecord) ||
         (m.sessionId != null && m.sessionId !== owned.sessionId) ||
@@ -233,16 +256,29 @@ export function bindBeforeLaunch(
       requireCurrentNativeLaunch(current, record);
       if (retired) return true;
     }
-    if (action === 'check' || !current) return;
     if (!pointerReviewer) {
-      if (record.metadata.reviewLaunchId && current.metadata.reviewLaunchId !== record.metadata.reviewLaunchId) return;
+      const bound = { ...record.metadata, ...binding };
+      if (
+        !current ||
+        !sameLaunch(current, record) ||
+        current.metadata.sessionRecord !== bound.sessionRecord ||
+        (current.metadata.sessionId !== bound.sessionId &&
+          (!owned?.sessionId || current.metadata.sessionId !== owned.sessionId)) ||
+        (current.metadata.session !== bound.session && (!owned?.session || current.metadata.session !== owned.session))
+      ) {
+        if (action === 'check' || owned) throw new GateError(`participant ${address} changed before binding rollback`);
+        return;
+      }
       try {
         requireCurrentNativeLaunch(current, record);
       } catch {
         return;
       }
     }
+    if (action === 'check' || !current) return;
     const metadata = { ...current.metadata };
+    const detach = action === 'detach-handshake';
+    if (detach && (!owned?.sessionId || metadata.sessionId !== owned.sessionId)) return;
     if (record.metadata.reviewLaunchId) {
       const { assignmentAfterId, session, sessionId, sessionRecord, findingCheckpoints } = current.metadata;
       const last = Array.isArray(findingCheckpoints) ? findingCheckpoints.at(-1) : null;
@@ -262,9 +298,10 @@ export function bindBeforeLaunch(
         metadata.revokedReviewLaunchId = record.metadata.reviewLaunchId;
         delete metadata.sessionId;
       }
-      if (pointerReviewer || (binding.sessionId && binding.sessionId === sessionId)) delete metadata.session;
+      if (pointerReviewer || (!detach && binding.sessionId && binding.sessionId === sessionId)) delete metadata.session;
     }
     for (const [key, value] of Object.entries(binding)) {
+      if (detach && key !== 'sessionRecord') continue;
       if (metadata[key] === value || metadata[key] === record!.metadata?.[key]) delete metadata[key];
     }
     upsertParticipant(home!, task!, { ...current, metadata });

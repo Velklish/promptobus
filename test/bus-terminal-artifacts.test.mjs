@@ -23,7 +23,7 @@ const person = (id, role = 'worker') => ({
   metadata: {},
 });
 function fixture(t) {
-  const root = makeSandbox('promptobus-v1-');
+  const root = makeSandbox('promptobus-bus-');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const engine = openEngine({ root, recover: false, policy: allow });
   const task = 'terminal-artifacts';

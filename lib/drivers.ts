@@ -36,7 +36,7 @@ import type {
   ActivationTarget,
   ActivateResult,
   Notification,
-  ParticipantV1,
+  Participant,
   PromptobusHost,
   StalledParticipant,
   StopSelection,
@@ -237,7 +237,7 @@ const previewRegistry = createRegistry({
 
 /** Strictly prove a historical record harness without guessing a fallback driver. */
 export function provedRecordHarness(
-  participant: ParticipantV1 | null | undefined,
+  participant: Participant | null | undefined,
   drivers: Readonly<Record<string, unknown>> = REGISTRY.drivers,
   scope?: StopSelection,
 ): string | null {
@@ -245,9 +245,9 @@ export function provedRecordHarness(
 }
 
 export function participantsWithProvedHarness(
-  participants: ParticipantV1[] | null | undefined,
+  participants: Participant[] | null | undefined,
   drivers: Readonly<Record<string, unknown>> = REGISTRY.drivers,
-): ParticipantV1[] | null | undefined {
+): Participant[] | null | undefined {
   return participants?.map((p) => {
     const declared = typeof p?.harness === 'string' ? p.harness.trim() : '';
     if (declared && declared !== 'unknown') return p;
@@ -257,18 +257,18 @@ export function participantsWithProvedHarness(
 }
 
 /** Snapshot of participant sessions. Preview observations use local proof only. */
-export function snapshotOf(participants: ParticipantV1[] | null | undefined, preview = false) {
+export function snapshotOf(participants: Participant[] | null | undefined, preview = false) {
   return snapshotSessions(participants, preview ? previewRegistry : coreRegistry(REGISTRY));
 }
 
-export function driverOf(participant: ParticipantV1 | null | undefined) {
+export function driverOf(participant: Participant | null | undefined) {
   return driverByHarness(provedRecordHarness(participant));
 }
 
 // The caller checks mailbox rights. A later identity can prove an attached contact,
 // never a managed launch or an alternative to a recorded driver.
 export function contactDriver(
-  participant: ParticipantV1 | null | undefined,
+  participant: Participant | null | undefined,
   env: NodeJS.ProcessEnv,
   session: string | null,
 ) {

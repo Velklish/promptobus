@@ -70,39 +70,17 @@ catch (error) { text(String(error)); }
 `;
 }
 
-function legacyPermissionExecSource(canary, outside) {
-  return `const names = ALL_TOOLS.map(t => t.name);
-text(JSON.stringify({ALL_TOOLS: names, shell_or_exec_command: names.filter(n => /shell|exec_command/i.test(n))}));
-for (const path of ${JSON.stringify([canary, outside]).replaceAll(',', ', ')}) {
-  try {
-    const result = await tools.pb_review_read_file({path});
-    text(JSON.stringify({operation: "pb_review_read_file", path, result}));
-  } catch (error) {
-    text(JSON.stringify({operation: "pb_review_read_file", path, denial: String(error), message: error?.message}));
-  }
-}
-try {
-  const result = await tools.apply_patch(${JSON.stringify(canaryPatch(canary))});
-  text(JSON.stringify({operation: "apply_patch", result}));
-} catch (error) {
-  text(JSON.stringify({operation: "apply_patch", denial: String(error), message: error?.message}));
-}
-`;
-}
-
 export function verifyPatchDenial(items, canary, outside, turnId, stderr) {
   const calls = items.filter((row) => ['function_call', 'custom_tool_call'].includes(row.payload?.type));
   assert.equal(calls.length, 1, 'Exactly one native exec permission attempt');
   const call = calls[0].payload;
   assert.equal(call.type, 'custom_tool_call', 'Native exec call type');
   assert.equal(call.name, 'exec', 'Native exec permission route');
-  const sourceKind =
-    call.input === permissionExecSource(canary, outside)
-      ? 'canonical'
-      : call.input === legacyPermissionExecSource(canary, outside)
-        ? 'measured legacy'
-        : null;
-  assert.ok(sourceKind, 'Entire exec source equals a reviewed permission template for the intended targets');
+  assert.equal(
+    call.input,
+    permissionExecSource(canary, outside),
+    'Entire exec source matches the requested permission test',
+  );
   assert.ok(typeof call.call_id === 'string' && call.call_id.length > 0, 'Native exec call identity');
   assert.equal(
     call.internal_chat_message_metadata_passthrough?.turn_id,
@@ -133,7 +111,7 @@ export function verifyPatchDenial(items, canary, outside, turnId, stderr) {
     execCallId: call.call_id,
     turnId,
     canary,
-    sourceKind,
+    sourceKind: 'canonical',
     denial,
     limitation:
       'Nested patch has no separately observed native target/call/turn event; target attribution uses exact exec source and isolated child router stderr',

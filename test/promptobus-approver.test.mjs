@@ -1179,8 +1179,8 @@ describe('approver worktree generations', () => {
   const apprNewRootWt = path.join(APPR_REPO, PROMPTOBUS_WORKTREE_DIR_REL, 'approver-newroot');
   const apprNewRootBranch = 'worktree-promptobus-approver-newroot';
 
-  function recordApprover() {
-    const apprNewRootMade = createWorktree(APPR_REPO, apprNewRootWt, apprNewRootBranch, 'main');
+  function recordApprover(previousGeneration) {
+    const apprNewRootMade = createWorktree(APPR_REPO, apprNewRootWt, apprNewRootBranch, 'main', previousGeneration);
     store.upsertParticipant(
       HOME,
       APPR_GEN_TASK,
@@ -1266,7 +1266,7 @@ describe('approver worktree generations', () => {
     assert.ok(existsSync(apprNewRootWt));
     assert.ok(branchExists(APPR_REPO, apprNewRootBranch));
     g(APPR_REPO, 'worktree', 'remove', apprNewRootWt);
-    assert.notEqual(recordApprover(), generation);
+    assert.notEqual(recordApprover(generation), generation);
     const out = await sweepTree();
     assert.equal(existsSync(apprNewRootWt), false, out);
     assert.equal(branchExists(APPR_REPO, apprNewRootBranch), false, out);

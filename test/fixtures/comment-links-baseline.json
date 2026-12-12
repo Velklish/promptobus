@@ -312,38 +312,38 @@
     "src/telemetry.ts": [
       "../docs/reference/03-cli.md#participant-telemetry"
     ],
-    "src/v1/artifacts.ts": [
+    "src/bus/artifacts.ts": [
       "../../docs/reference/04-protocol.md#artifacts-how-a-file-becomes-a-message-attachment",
       "../../docs/reference/04-protocol.md#stashblobsync--the-same-synchronously-from-a-file"
     ],
-    "src/v1/engine.ts": [
+    "src/bus/engine.ts": [
       "../../docs/reference/04-protocol.md#the-engine-the-door-every-protocol-write-goes-through",
       "../../docs/reference/04-protocol.md"
     ],
-    "src/v1/errors.ts": [
+    "src/bus/errors.ts": [
       "../../docs/reference/03-cli.md#error-codes",
       "../../docs/reference/04-protocol.md#typed-protocol-errors"
     ],
-    "src/v1/index.ts": [
-      "../../docs/reference/04-protocol.md#the-v1-entry-point"
+    "src/bus/index.ts": [
+      "../../docs/reference/04-protocol.md#the-bus-entry-point"
     ],
-    "src/v1/layout.ts": [
+    "src/bus/layout.ts": [
       "../../docs/reference/04-protocol.md#where-a-v1-store-puts-things-on-disk"
     ],
-    "src/v1/messages.ts": [
+    "src/bus/messages.ts": [
       "../../docs/reference/04-protocol.md#messages-names-order-and-what-a-read-marks",
       "../../docs/reference/04-protocol.md#intent_stale_ms--threshold-after-which-an-unclosed-intent-is-treated-as-abandoned-regardless",
       "../../docs/reference/04-protocol.md#leaseintent--lease-who-is-writing-this-fan-out-right-now",
       "../../docs/reference/04-protocol.md#abandonedintent--whether-an-unclosed-intent-is-abandoned--that-is-whether-recovery-may",
       "../../docs/reference/01-overview.md"
     ],
-    "src/v1/model.ts": [
+    "src/bus/model.ts": [
       "../../docs/reference/04-protocol.md#the-v1-record-shapes"
     ],
-    "src/v1/store.ts": [
+    "src/bus/store.ts": [
       "../../docs/reference/04-protocol.md#the-v1-store-what-is-written-and-in-what-order"
     ],
-    "src/v1/validate.ts": [
+    "src/bus/validate.ts": [
       "../../docs/reference/04-protocol.md#validation-of-a-v1-record",
       "../../docs/reference/04-protocol.md"
     ],

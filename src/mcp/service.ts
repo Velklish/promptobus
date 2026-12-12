@@ -1,7 +1,7 @@
 // The MCP service: what the six tools do.
 // [reference/01-overview.md#the-mcp-service-what-the-six-tools-do](../../docs/reference/01-overview.md#the-mcp-service-what-the-six-tools-do)
 import type { Ownership } from '../protocol.js';
-import type { ArtifactV1, MessageV1, TaskV1 } from '../v1/model.js';
+import type { Artifact, Message, Task } from '../bus/model.js';
 
 /** What the `promptobus_send` tool sends on the bus. */
 export interface OutgoingMessage {
@@ -32,8 +32,8 @@ export interface SameContent {
 
 /** Send outcome: the canon, the artifact metadata if there was one, and whether its bytes repeat. */
 export interface SentMessage {
-  message: MessageV1;
-  artifact: ArtifactV1 | null;
+  message: Message;
+  artifact: Artifact | null;
   /** Destination task when a peer or a child's root address delivered into its orchestrator mailbox. */
   deliveredTask?: string;
   /** The address the message was sent as in `deliveredTask`. */
@@ -61,7 +61,7 @@ export interface Mailbox {
 
 /** What was found in the mailbox: messages and human lines about unreadable ones. */
 export interface MailboxRead {
-  messages: MessageV1[];
+  messages: Message[];
   broken: string[];
 }
 
@@ -84,7 +84,7 @@ export interface PromptobusService {
   /** How much unread mail the participant mailbox of the address holds, over all its slots. */
   countMailbox?(home: string, task: string, addr: string): number;
   /** One message this address has already read, by message id; `null` — not in its history. */
-  historyMessage(home: string, task: string, addr: string, id: string): MessageV1 | null;
+  historyMessage(home: string, task: string, addr: string, id: string): Message | null;
   /** Reply heading: home, task by id and name, address, and drift from the session binding. */
   identityLabel(home: string, task: string, addr: string, session?: string | null): string;
   /** The held address for a mailbox call; null keeps the declared role. */
@@ -99,7 +99,7 @@ export interface PromptobusService {
   peekInbox(home: string, task: string, addr: string): MailboxRead;
   /** Take incoming mail: read items move to history. */
   readInbox(home: string, task: string, addr: string): MailboxRead;
-  readTask(home: string, task: string): TaskV1;
+  readTask(home: string, task: string): Task;
   /** The root tree digest in the same JSON shape as the CLI. */
   reporterDigest(home: string, task: string): string;
   /** The root task's status view, including live session state. */
@@ -109,7 +109,7 @@ export interface PromptobusService {
   /** Read answers after a question id without consuming the user's mailbox. */
   reporterAnswers(home: string, task: string, after: string): string;
   /** Readable task journals, including closed children. */
-  listTasks(home: string): TaskV1[];
+  listTasks(home: string): Task[];
   /** Active task of the process: declared → session binding → the only active one. */
   resolveTaskId(home: string, declared: string | null | undefined, session: string | null): string;
   send(home: string, task: string, outgoing: OutgoingMessage): SentMessage;

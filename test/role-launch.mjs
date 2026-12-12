@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { shellQuote } from '../lib/util.js';
+import { shellQuote } from '../dist/fs/shell.js';
 import { capture } from './console.mjs';
 
 export async function captureLaunch(launch) {

@@ -5,7 +5,7 @@ import type {
   LaunchPlan,
   SpawnContext,
   WakeProbe,
-  ParticipantV1,
+  Participant,
   PromptobusHost,
   HostToolBin,
   StepKind,
@@ -25,6 +25,7 @@ export interface ManagedServiceLaunch {
   revoke(): Promise<void>;
 }
 export interface LibLaunchPlan extends LaunchPlan {
+  driverReservation?: Participant;
   liveSeat?: { starting(): void; stopped(retireNow?: true): void; staged(record: string, launchId: string): void };
   service?: ManagedServiceLaunch;
   serviceScopes?: { server: string; task: string; address: string; record: string }[];
@@ -135,7 +136,7 @@ export interface LibDriverOperations {
   } | null;
   confirmsManagedResume?(
     record: Record<string, unknown>,
-    owner: ParticipantV1,
+    owner: Participant,
     input: import('./drivers.js').ManagedNativeStart,
   ): boolean;
   bindManagedStart?(
@@ -150,7 +151,7 @@ export interface LibDriverOperations {
       idField: string;
       deferTaskBinding: boolean;
       published: boolean;
-      participant: ParticipantV1 | null;
+      participant: Participant | null;
       version: { file: string; version: string };
       record: Record<string, unknown>;
     } & Pick<import('./drivers.js').ManagedNativeStart, 'transcript' | 'nativeProof' | 'nativeProcessEvidence'>,
@@ -239,7 +240,7 @@ export interface LibDriver
   ) => string | null;
   shadowedUserServers: (names: string[]) => string[];
   sweepParticipant?(
-    participant: ParticipantV1,
+    participant: Participant,
     taskId: string,
     env?: NodeJS.ProcessEnv,
     context?: { home: string; task: string; taskLocked?: true },
@@ -306,9 +307,9 @@ export interface LibDriver
 }
 // A spread copy that replaces the public two-argument hook cannot inherit private lock authority.
 type SweepContext = { home: string; task: string; taskLocked?: true };
-export const scopedSweeps = new WeakMap<LibDriver, (participant: ParticipantV1, context: SweepContext) => unknown>();
+export const scopedSweeps = new WeakMap<LibDriver, (participant: Participant, context: SweepContext) => unknown>();
 
-export function sweepRecordedParticipant(driver: LibDriver | null, participant: ParticipantV1, context: SweepContext) {
+export function sweepRecordedParticipant(driver: LibDriver | null, participant: Participant, context: SweepContext) {
   if (!driver) return;
   const scoped = scopedSweeps.get(driver);
   return scoped ? scoped(participant, context) : driver.sweepParticipant?.(participant, context.task);
@@ -341,7 +342,7 @@ export function coreRegistry(registry: LibRegistry): Registry<CoreDriverPort> {
 export function libOpenParticipant(
   home: string,
   task: string,
-  participant: ParticipantV1,
+  participant: Participant,
   registry: LibRegistry,
   options?: Parameters<typeof openParticipant>[4],
 ): Omit<ReturnType<typeof openParticipant>, 'driver'> & { driver: LibDriver } {

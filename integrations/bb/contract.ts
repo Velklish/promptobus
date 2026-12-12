@@ -28,8 +28,8 @@ export const engineInput = z.discriminatedUnion('operation', [
         .object({
           threadId: z.string().regex(/^thr_[a-z0-9]+$/),
           storage: z.string().min(1),
-          protocol: z.enum(['native', 'legacy']).optional(),
-          nativeVersion: z.union([z.literal(1), z.literal(2)]).optional(),
+          protocol: z.literal('native'),
+          nativeVersion: z.union([z.literal(1), z.literal(2)]),
         })
         .optional(),
     })

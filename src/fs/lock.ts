@@ -17,26 +17,13 @@ export interface LockHolder {
   nonce?: string;
 }
 
-/** Who holds the lock. A former-CLI lock holds the pid as a string and is read too: the only process
- * that can outlive the directory is one that died mid-write. */
 export function lockHolder(lock: string): LockHolder | null {
-  let raw;
   try {
-    raw = readFileSync(path.join(lock, 'owner'), 'utf8').trim();
+    const held = JSON.parse(readFileSync(path.join(lock, 'owner'), 'utf8'));
+    return Number.isSafeInteger(held?.pid) && held.pid > 0 ? held : null;
   } catch {
     return null;
   }
-  if (!raw) return null;
-  let parsed: unknown = null;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    /* not JSON — a former-CLI lock */
-  }
-  // The object check is not a formality: a bare pid of the former format is
-  // valid JSON, and `JSON.parse('999999')` yields a number with no `pid` field.
-  if (parsed && typeof parsed === 'object') return parsed as LockHolder;
-  return { pid: Number(raw) || null, session: null, since: null };
 }
 
 /** An orphaned lock, by pid liveness. An exclusive claim inside its generation serializes

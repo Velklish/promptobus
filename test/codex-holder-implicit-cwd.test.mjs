@@ -128,7 +128,7 @@ async function scenario(name, mutation, acceptedCwd = 'matching', startup = {}) 
       },
       env,
     );
-    const holder = spawn(process.execPath, [path.resolve('lib/codex-hold.js'), sessionFile(ref, env)], {
+    const holder = spawn(process.execPath, [path.resolve('lib/codex-hold.js'), sessionFile(ref, env), launchId], {
       env,
       stdio: 'ignore',
     });

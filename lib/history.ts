@@ -1,4 +1,4 @@
-import type { MessageV1, TaskV1 } from '../dist/index.js';
+import type { Message, Task } from '../dist/index.js';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fail, info, ok } from './util.js';
@@ -41,7 +41,7 @@ function say(body: unknown) {
 // reverse is not (a slug may itself contain a hyphen), so it is built from the task journal.
 function addressMap(home: string, task: string) {
   const map = new Map<string, string>();
-  let meta: TaskV1 | null = null;
+  let meta: Task | null = null;
   try {
     meta = readTask(home, task);
   } catch {
@@ -52,7 +52,7 @@ function addressMap(home: string, task: string) {
     try {
       map.set(addrDir(addressOf(p)!), addressOf(p)!);
     } catch {
-      // A bad address in a former CLI journal: skip the entry, not the whole task.
+      // A bad address in the journal: skip the entry, not the whole task.
     }
   }
   return map;
@@ -83,7 +83,7 @@ function slotHistoryMessage(home: string, task: string, addr: string, id: string
   if (!verdict.ok) {
     throw new GateError(`history record ${id} of ${addr} does not read: invalid record at ${verdict.at || 'its root'}`);
   }
-  return (record as MessageV1).id === id ? (record as MessageV1) : null;
+  return (record as Message).id === id ? (record as Message) : null;
 }
 
 export function history(

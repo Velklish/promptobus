@@ -1,26 +1,35 @@
 import '../../home.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { DRIVER_DECLARATIONS } from 'promptobus/integration';
 import { claudeDriver } from '../../../lib/driver-claude.js';
-import { withToolVersion } from '../../../lib/spawn.js';
+import { optionRefusal, resolveEffort, withToolVersion } from '../../../lib/spawn.js';
 
-test('Claude retains an empty legacy effortMinVersion compatibility map', () => {
-  assert.deepEqual(claudeDriver.options.effortMinVersion, {});
+const efforts = ['low', 'medium', 'high', 'xhigh', 'max', 'ultracode'];
+
+test('Claude publishes all requested efforts without a minimum version map', () => {
+  for (const options of [claudeDriver.options, DRIVER_DECLARATIONS.drivers.claude.options]) {
+    assert.equal(Object.hasOwn(options, 'effortMinVersion'), false);
+    assert.deepEqual(options.effortLevels, efforts);
+  }
 });
 
 for (const version of ['2.0.0', 'v2.1.100', '99.0.0', 'Claude unknown', null]) {
-  test(`Claude effort ultracode is not refused by version label ${JSON.stringify(version)}`, () => {
-    assert.equal(claudeDriver.optionRefusal({ effort: 'ultracode' }, { version }), null);
+  test(`Claude effort admission ignores version label ${JSON.stringify(version)}`, () => {
+    for (const effort of efforts) assert.equal(optionRefusal(claudeDriver, effort, { version }), null, effort);
   });
 }
 
-test('legacy effortMinVersion entries cannot re-enable numeric admission', () => {
-  const saved = claudeDriver.options.effortMinVersion;
-  claudeDriver.options.effortMinVersion = { max: '9.9.9' };
+test('an injected effortMinVersion cannot enable numeric admission', () => {
+  const effortMinVersion = { max: '9.9.9', unknown: '1.0.0' };
+  const tool = { version: '2.0.0' };
+  assert.equal(claudeDriver.optionRefusal({ effort: 'max', effortMinVersion }, tool), null);
+  claudeDriver.options.effortMinVersion = effortMinVersion;
   try {
-    assert.equal(claudeDriver.optionRefusal({ effort: 'max' }, { version: '2.0.0' }), null);
+    assert.equal(optionRefusal(claudeDriver, 'max', tool), null);
+    assert.throws(() => resolveEffort('unknown', claudeDriver), /--effort: unknown value/);
   } finally {
-    claudeDriver.options.effortMinVersion = saved;
+    delete claudeDriver.options.effortMinVersion;
   }
 });
 

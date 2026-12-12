@@ -299,7 +299,7 @@ function walk(cNode, iNode, at, cRoot, iRoot, seen, tag) {
 }
 
 function recordNames(root) {
-  const dir = path.join(root, 'schemas', 'v1');
+  const dir = path.join(root, 'schemas', 'bus');
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
     .filter((name) => name.endsWith('-record.schema.json'))
@@ -339,15 +339,15 @@ say(`installed: ${installed.root} (${installed.version})`);
 
 const names = recordNames(opts.checkout);
 if (!names.length) {
-  say('✖ no record schemas under schemas/v1 (*-record.schema.json)');
+  say('✖ no record schemas under schemas/bus (*-record.schema.json)');
   process.exit(1);
 }
 
 let refusals = 0;
 for (const name of names) {
-  const rel = path.posix.join('schemas/v1', name);
-  const checkoutFile = path.join(opts.checkout, 'schemas', 'v1', name);
-  const installedFile = path.join(installed.root, 'schemas', 'v1', name);
+  const rel = path.posix.join('schemas/bus', name);
+  const checkoutFile = path.join(opts.checkout, 'schemas', 'bus', name);
+  const installedFile = path.join(installed.root, 'schemas', 'bus', name);
   if (!existsSync(installedFile)) {
     say(`✖ ${rel}: no copy in the installed package; ${RELEASE}`);
     refusals += 1;

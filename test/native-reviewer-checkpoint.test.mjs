@@ -260,7 +260,7 @@ for (const published of [false, true])
     const first = f.send(),
       second = f.send({ session: pointer, artifact: f.artifact('Second finding') });
     if (published) persistReviewerSession(f.home, f.task, initial, 'short-r1', false, 'session-r1');
-    undo();
+    undo(published ? { session: 'short-r1', sessionId: 'session-r1' } : undefined);
     undo();
     const retired = f.participant();
     assert.equal(retired.metadata.assignmentAfterId, initial.metadata.assignmentAfterId);
@@ -277,6 +277,18 @@ for (const published of [false, true])
       assert.ok((await call(f, { type: 'status', artifact: undefined }, identity)).isError);
     }
   });
+
+test('detaching a contradictory handshake keeps the reviewer identity and checkpoint proof', (t) => {
+  const f = fixture(t);
+  const pointer = path.join(f.home, 'reviewer.session.json');
+  const undo = bindBeforeLaunch(f.home, f.task, f.address, { sessionId: 'session-r1', sessionRecord: pointer });
+  const sent = f.send({ session: pointer });
+  undo({ sessionId: 'session-r1', session: null }, 'detach-handshake');
+  const current = f.participant();
+  assert.equal(current.metadata.sessionId, 'session-r1');
+  assert.equal(current.metadata.sessionRecord, undefined);
+  assert.equal(store.retainedReviewerCheckpoints(f.home, f.task, current)[0].messageId, sent.message.id);
+});
 
 for (const [harness, sessionId, session] of [
   ['cursor', '61a55703-8cb6-4000-8459-d9b2cd9b54fa', 'cursor-pane-17'],

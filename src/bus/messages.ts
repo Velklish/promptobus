@@ -40,7 +40,7 @@ import {
   ownerOfIntent,
 } from './layout.js';
 import { compactStamp, MESSAGE_PROTOCOL_VERSION } from './model.js';
-import type { MessageV1, ParticipantV1, TaskV1 } from './model.js';
+import type { Message, Participant, Task } from './model.js';
 import { reserveMessageId, withMessageCommit } from './message-order.js';
 import { validate } from './validate.js';
 
@@ -84,7 +84,7 @@ export interface ActivationEvent {
 }
 
 /** Message excerpt for a notification: the driver assembles the text, the frame belongs to the channel. */
-export function previewOf(m: MessageV1): NotificationMessage {
+export function previewOf(m: Message): NotificationMessage {
   return {
     id: m.id,
     type: m.type,
@@ -177,7 +177,7 @@ function abandonedIntent(intent: string): boolean {
 }
 
 /** Step 2: create the intent. Atomic `open(O_EXCL)` — the commit point of the whole fan-out. */
-function openIntent(home: string, task: string, message: MessageV1): void {
+function openIntent(home: string, task: string, message: Message): void {
   mkdirSync(intentsDir(home, task), { recursive: true });
   const intent = intentFile(home, task, message.id);
   writeFileSync(intent, `${JSON.stringify(message, null, 2)}\n`, { flag: 'wx' });
@@ -206,7 +206,7 @@ function materialize(home: string, task: string, message: string, fault: FaultHo
 
 /** Steps 3–5 in one pass: the canon, refs for recipients, drop the intent. Called by both send and
  * recovery — exactly one code, or recovery would repair something other than what broke. */
-export function completeFanout(home: string, task: string, message: MessageV1, fault: FaultHook = NO_FAULT): string[] {
+export function completeFanout(home: string, task: string, message: Message, fault: FaultHook = NO_FAULT): string[] {
   materialize(home, task, message.id, fault);
   fault('canonical', { task, message: message.id });
   const fresh: string[] = [];
@@ -260,12 +260,7 @@ function inboxNames(dir: string, strict = false): string[] {
 }
 
 /** Assemble the activation event for a participant: what sits with them and how to wake them. */
-export function eventFor(
-  home: string,
-  task: string,
-  participant: ParticipantV1,
-  messages: MessageV1[],
-): ActivationEvent {
+export function eventFor(home: string, task: string, participant: Participant, messages: Message[]): ActivationEvent {
   return {
     kind: 'unread',
     task,
@@ -286,7 +281,7 @@ export function newMessage(
   artifact: string | null,
   now: Date,
   originTask?: string,
-): MessageV1 {
+): Message {
   return {
     protocolVersion: MESSAGE_PROTOCOL_VERSION,
     id: newRecordId(now),
@@ -305,10 +300,10 @@ export function newMessage(
 export function commitIntent(
   home: string,
   task: string,
-  message: MessageV1,
+  message: Message,
   now: Date,
   fault: FaultHook = NO_FAULT,
-): MessageV1 {
+): Message {
   return withMessageCommit(home, () => {
     const current = { ...message, id: reserveMessageId(home, now) };
     fault('order-reserved', { task, message: current.id });
@@ -342,7 +337,7 @@ function isolate(from: string, atticDir: string, name: string): { attic: string 
   }
 }
 
-type ReadRecord = { message: MessageV1 } | { broken: BrokenNote };
+type ReadRecord = { message: Message } | { broken: BrokenNote };
 
 function readRecord(file: string, name: string, attic: string | null): ReadRecord {
   const raw = readFileSync(file, 'utf8');
@@ -370,7 +365,7 @@ function readRecord(file: string, name: string, attic: string | null): ReadRecor
         : isolate(file, attic, name);
     return { broken: { name, code, note, ...where } };
   }
-  return { message: parsed as MessageV1 };
+  return { message: parsed as Message };
 }
 
 /** Take incoming and move the refs to history. No processing ack and no exactly-once: the mailbox
@@ -381,11 +376,11 @@ export function readInbox(
   participant: string,
   fault: FaultHook = NO_FAULT,
 ): {
-  messages: MessageV1[];
+  messages: Message[];
   broken: BrokenNote[];
 } {
   const dir = inboxDir(home, task, participant);
-  const messages: MessageV1[] = [];
+  const messages: Message[] = [];
   const broken: BrokenNote[] = [];
   const names = inboxNames(dir);
   // The history directory is created here, not on the first send: `rename` of a ref needs a ready
@@ -433,7 +428,7 @@ function ensureHistoryDir(home: string, task: string, participant: string): void
   mkdirSync(historyDir(home, task, participant), { recursive: true });
 }
 
-export function acknowledgedMessage(home: string, task: string, participant: string, id: string): MessageV1 {
+export function acknowledgedMessage(home: string, task: string, participant: string, id: string): Message {
   const file = historyRef(realpathSync(home), task, participant, id);
   if (realpathSync(file) !== file) throw new Error('Acknowledged message path mismatch');
   const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -450,7 +445,7 @@ export function acknowledgedMessage(home: string, task: string, participant: str
     const after = fstatSync(fd);
     if (after.size !== opened.size || after.ctimeMs !== opened.ctimeMs)
       throw new Error('Acknowledged message changed during read');
-    const record: MessageV1 = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    const record: Message = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
     if (
       !validate('message', record).ok ||
       record.id !== id ||
@@ -482,7 +477,7 @@ export interface HistoryQuery {
 export interface HistoryEntry {
   task: string;
   participant: string;
-  message: MessageV1;
+  message: Message;
 }
 
 /** History response: a page from old to new, and a cursor to the older page. */
@@ -586,7 +581,7 @@ export interface RecoverFailure {
 export function recoverTask(
   home: string,
   task: string,
-  meta: TaskV1,
+  meta: Task,
   fault: FaultHook = NO_FAULT,
 ): {
   repairs: Repair[];
@@ -652,7 +647,7 @@ export function recoverTask(
       broken.push({ name, code, note, ...where });
       continue;
     }
-    const message = parsed as MessageV1;
+    const message = parsed as Message;
     const hadCanonical = existsSync(messageFile(home, task, message.id));
     let fresh: string[];
     try {
@@ -697,7 +692,7 @@ export function peekInbox(
   participant: string,
   fault: FaultHook = NO_FAULT,
 ): {
-  messages: MessageV1[];
+  messages: Message[];
   broken: BrokenNote[];
 } {
   return inspectRefs(home, task, participant, fault, 'peek');
@@ -710,7 +705,7 @@ export function inspectInbox(
   participant: string,
   fault: FaultHook = NO_FAULT,
 ): {
-  messages: MessageV1[];
+  messages: Message[];
   broken: BrokenNote[];
 } {
   return inspectRefs(home, task, participant, fault, 'inspect');
@@ -723,11 +718,11 @@ function inspectRefs(
   fault: FaultHook,
   mode: 'peek' | 'inspect',
 ): {
-  messages: MessageV1[];
+  messages: Message[];
   broken: BrokenNote[];
 } {
   const dir = inboxDir(home, task, participant);
-  const messages: MessageV1[] = [];
+  const messages: Message[] = [];
   const broken: BrokenNote[] = [];
   for (const name of inboxNames(dir, mode === 'inspect')) {
     const file = path.join(dir, name);
@@ -762,11 +757,11 @@ export function glanceInbox(
   participant: string,
   fault: FaultHook = NO_FAULT,
 ): {
-  messages: MessageV1[];
+  messages: Message[];
   broken: BrokenNote[];
 } {
   const dir = inboxDir(home, task, participant);
-  const messages: MessageV1[] = [];
+  const messages: Message[] = [];
   const broken: BrokenNote[] = [];
   for (const name of inboxNames(dir)) {
     let raw: string;
@@ -782,7 +777,7 @@ export function glanceInbox(
       continue;
     }
     try {
-      messages.push(JSON.parse(raw) as MessageV1);
+      messages.push(JSON.parse(raw) as Message);
     } catch (e) {
       // Named, not set aside: the consuming read is what isolates it.
       broken.push({
@@ -813,7 +808,7 @@ export function lastSentAt(home: string, task: string, participant: string): num
     if (hit.seen.has(name)) continue;
     hit.seen.add(name);
     try {
-      const m = JSON.parse(readFileSync(path.join(dir, name), 'utf8')) as MessageV1;
+      const m = JSON.parse(readFileSync(path.join(dir, name), 'utf8')) as Message;
       const at = Date.parse(m.ts);
       if (!Number.isFinite(at)) continue;
       if (!hit.last.has(m.sender) || (hit.last.get(m.sender) as number) < at) hit.last.set(m.sender, at);

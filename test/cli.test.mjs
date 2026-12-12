@@ -40,8 +40,8 @@ const { planReview } = await import('../lib/review.js');
 const { planApprover } = await import('../lib/approver.js');
 const { participantOf, participantRecord } = await import('../lib/store.js');
 const { stubCommand, writeHostConfig } = await import('./sandbox.mjs');
-const { brokenMessagesDir, intentFile, intentsDir, messagesDir } = await import('../dist/v1/layout.js');
-const { commitIntent, newMessage } = await import('../dist/v1/messages.js');
+const { brokenMessagesDir, intentFile, intentsDir, messagesDir } = await import('../dist/bus/layout.js');
+const { commitIntent, newMessage } = await import('../dist/bus/messages.js');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const LIB = path.join(here, '..', 'lib');

@@ -98,10 +98,10 @@ const ALLOWED = [
     'src/sidecar.ts::suspenders',
     'registry of onTaskLock wrappers: adapter caches register independently; one registrar cannot cancel another',
   ],
-  ['src/v1/artifacts.ts::tmpSeq', 'v1 blob-file temporary-name counter'],
-  ['src/v1/messages.ts::seq', 'v1 sender counter in the record id: string sort order equals send order'],
+  ['src/bus/artifacts.ts::tmpSeq', 'v1 blob-file temporary-name counter'],
+  ['src/bus/messages.ts::seq', 'v1 sender counter in the record id: string sort order equals send order'],
   [
-    'src/v1/messages.ts::sentSeen',
+    'src/bus/messages.ts::sentSeen',
     'incremental parse of sends: each record is read once per process lifetime, the canon is immutable',
   ],
 ];

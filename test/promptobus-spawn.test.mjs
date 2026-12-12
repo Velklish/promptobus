@@ -140,7 +140,7 @@ const throughput = await import(path.join(here, '..', 'lib', 'model-routing', 't
 const { GUARD_HOOK_EVENT, managedGuardHookCommand, guardHookSettings } = await import(
   path.join(here, '..', 'dist', 'hooks.js')
 );
-const { shellQuote } = await import(path.join(here, '..', 'lib', 'util.js'));
+const { shellQuote } = await import(path.join(here, '..', 'dist', 'fs', 'shell.js'));
 const WS = path.join(SB, 'ws');
 mkdirSync(WS, { recursive: true });
 writeFileSync(path.join(WS, 'AGENTS.md'), 'workspace\n');

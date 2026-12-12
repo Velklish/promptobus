@@ -1,6 +1,6 @@
 import './home.mjs';
 import assert from 'node:assert/strict';
-import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -46,9 +46,9 @@ test('BB origin follows the immutable parent link and appends resumed sessions t
   });
   const observed = openObservedSession(home, child, 'codex', 'native-id', 'nested');
   assert.ok(observed);
-  observed([{ type: 'turn/started', turnId: 'one' }]);
+  observed([{ type: 'codex/notification', method: 'turn/started', turnId: 'one' }]);
   const resumed = openObservedSession(home, child, 'codex', 'native-id', 'nested');
-  resumed([{ type: 'turn/started', turnId: 'two' }]);
+  resumed([{ type: 'codex/notification', method: 'turn/started', turnId: 'two' }]);
   assert.equal(observed.file, resumed.file);
   const fresh = openObservedSession(home, child, 'codex', 'new-id', 'nested');
   assert.notEqual(fresh.file, observed.file);
@@ -69,7 +69,7 @@ test('BB origin follows the immutable parent link and appends resumed sessions t
   }
   assert.equal(openObservedSession(home, child, 'codex', 'native-id', 'nested').file, observed.file);
 
-  const stopped = { type: 'turn/completed', turnId: 'two', status: 'interrupted' };
+  const stopped = { type: 'codex/notification', method: 'turn/completed', turnId: 'two', status: 'interrupted' };
   assert.ok(resumed([stopped], 'launch'));
   assert.equal(observed.isFinished('launch'), true);
   assert.deepEqual([...observed.history()].at(-1), stopped);
@@ -351,53 +351,135 @@ test('OpenCode keeps the answer when the previous idle overlaps the active turn 
   }
 });
 
-test('OpenCode finishes an active legacy journal through the Stop HTTP path before switching formats', async (t) => {
+test('OpenCode rejects historical frames before interrupt or journal mutation', async () => {
   const { home, task } = observationTask(
     'promptobus-observation-upgrade-',
     'thr_upgrade',
     'observation-upgrade-t20261201-000000',
   );
-  const user = { type: 'user', id: 'opening', text: 'assignment' };
-  const assistant = (text) => ({ type: 'assistant', id: 'reply', content: [{ type: 'text', id: 'part', text }] });
-  const idle = { type: 'idle', id: 'idle', outcome: 'interrupted' };
-  const previous = openCodeObservation([], undefined, 'legacy')([assistant('prefix'), user]);
-  const journal = openObservedSession(home, task, 'opencode', 'native-upgrade', 'OpenCode');
-  assert.ok(journal(previous));
-  let interrupted = false;
-  const server = createServer((request, response) => {
-    if (request.url.includes('/interrupt?')) {
-      interrupted = true;
-      response.end('{}');
-    } else {
-      response.end(
-        JSON.stringify({ data: interrupted ? [idle, assistant('prefix tail'), user] : [assistant('prefix'), user] }),
-      );
-    }
-  });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => server.close());
-  await finishOpenCodeObservation({
+  const source = {
     home,
     task,
     sessionId: 'native-upgrade',
-    launchId: 'legacy-launch',
+    launchId: 'retained',
     holderPid: process.pid,
-    url: `http://127.0.0.1:${server.address().port}`,
+    url: 'http://127.0.0.1:1',
     password: 'fixture-only',
-  });
-  assert.equal(journal.isFinished('legacy-launch'), true);
-  const history = [...journal.history()];
-  assert.deepEqual(history.slice(previous.length), [
-    { type: 'item/agentMessage/delta', turnId: 'opening', itemId: 'reply:part', delta: ' tail' },
-    {
-      type: 'item/completed',
-      turnId: 'opening',
-      item: { type: 'agentMessage', id: 'reply:part', text: 'prefix tail' },
-    },
-    { type: 'turn/completed', turnId: 'opening', status: 'interrupted', idleId: 'idle' },
-  ]);
-  const project = openCodeObservation(history, undefined, journal.protocol);
-  assert.deepEqual(project([{ type: 'user', id: 'next', text: 'next turn' }, idle, assistant('prefix tail'), user]), [
-    { type: 'opencode/turn/started', turnId: 'next', assignment: 'next turn' },
-  ]);
+  };
+  for (const driver of ['codex', 'opencode']) {
+    const open = () => openObservedSession(home, task, driver, source.sessionId, driver);
+    const journal = open();
+    const folder = path.dirname(journal.file);
+    const snapshot = () =>
+      readdirSync(folder)
+        .sort()
+        .map((name) => [name, readFileSync(path.join(folder, name))]);
+    const header = JSON.parse(readFileSync(journal.file, 'utf8'));
+    const events = [{ type: 'turn/started', turnId: 'opening' }];
+    const valid = {
+      events: [{ type: driver === 'codex' ? 'codex/notification' : 'opencode/turn/completed', turnId: 'one' }],
+    };
+    const write = (index, data) => writeFileSync(path.join(folder, index + '.json'), JSON.stringify(data));
+    const refuse = async (reason) => {
+      const before = snapshot();
+      assert.throws(open, reason);
+      if (driver === 'opencode')
+        await assert.rejects(
+          finishOpenCodeObservation(source, () => assert.fail('unexpected interrupt')),
+          reason,
+        );
+      assert.deepEqual(snapshot(), before);
+    };
+    for (const index of ['01', 1]) {
+      write(index, valid);
+      const before = snapshot();
+      assert.throws(() => journal(valid.events), /frame sequence/);
+      assert.deepEqual(snapshot(), before);
+      rmSync(path.join(folder, index + '.json'));
+    }
+    write(1, valid);
+    await refuse(/frame sequence/);
+    for (const data of [events, { events }, { ...valid, version: 0 }, { events: [{ type: driver + '/unknown' }] }]) {
+      write(0, data);
+      await refuse(/Unsupported .* observation frame/);
+      assert.throws(() => journal.isFinished('retained'), /Unsupported .* observation frame/);
+    }
+    write(0, valid);
+    for (const patch of [{ version: 2 }, { nativeSessionId: 'other' }, { driver: 'other' }, { sourceKey: 'other' }]) {
+      writeFileSync(journal.file, JSON.stringify({ ...header, ...patch }));
+      await refuse(/observation header/);
+      assert.throws(() => journal.isFinished('retained'), /observation header/);
+    }
+    renameSync(journal.file, path.join(folder, 'retained'));
+    await refuse(/Missing observation header/);
+    renameSync(path.join(folder, 'retained'), journal.file);
+    writeFileSync(journal.file, JSON.stringify(header));
+    assert.equal(journal.isFinished('retained'), false);
+    if (driver === 'opencode') {
+      await assert.rejects(
+        finishOpenCodeObservation(source, (action) => {
+          write(3, events);
+          return action();
+        }),
+        /frame sequence/,
+      );
+      rmSync(path.join(folder, '3.json'));
+      await assert.rejects(
+        finishOpenCodeObservation(source, (action) => {
+          write(2, events);
+          return action();
+        }),
+        /Unsupported opencode observation frame 2/,
+      );
+      assert.deepEqual(readdirSync(folder).sort(), ['0.json', '1.json', '2.json', 'source.json']);
+    } else write(2, events);
+    const before = snapshot();
+    assert.throws(() => journal(valid.events), /Unsupported .* observation frame/);
+    assert.deepEqual(snapshot(), before);
+  }
+});
+
+test('missing observation negotiation cannot be inferred from the current environment', () => {
+  const { home, task, root } = observationTask(
+    'promptobus-observation-origin-',
+    'thr_origin',
+    'observation-origin-t20261201-000000',
+  );
+  const engine = openEngine({ home, policy: () => ({ allowed: true }), recover: false });
+  const file = engine.taskFile(task);
+  const record = JSON.parse(readFileSync(file, 'utf8'));
+  delete record.adapter.bbObservation.protocol;
+  writeFileSync(file, JSON.stringify(record));
+  assert.throws(() => openObservedSession(home, task, 'codex', 'id', 'Codex'), /Unsupported BB observation origin/);
+  assert.deepEqual(readdirSync(path.join(root, 'thr_origin')), []);
+});
+
+test('native version 1 keeps its own frames and refuses version 2 extensions', () => {
+  const { home, task } = observationTask(
+    'promptobus-observation-origin-',
+    'thr_versions',
+    'observation-versions-t20261201-000000',
+  );
+  const file = openEngine({ home, policy: () => ({ allow: true }), recover: false }).taskFile(task);
+  const record = JSON.parse(readFileSync(file, 'utf8'));
+  record.adapter.bbObservation.nativeVersion = 1;
+  writeFileSync(file, JSON.stringify(record));
+  for (const [driver, event, extension] of [
+    ['codex', { type: 'codex/notification', method: 'turn/started' }, { type: 'codex/turn/response' }],
+    [
+      'opencode',
+      { type: 'opencode/turn/completed', turnId: 'one' },
+      { type: 'opencode/turn/completed', turnId: 'one', idleId: 'idle' },
+    ],
+  ]) {
+    const open = () => openObservedSession(home, task, driver, 'native', driver);
+    const journal = open();
+    assert.ok(journal([event]));
+    assert.deepEqual([...open().history()], [event]);
+    assert.throws(() => journal([extension]), /Unsupported .* observation event/);
+    const folder = path.dirname(journal.file);
+    assert.deepEqual(readdirSync(folder).sort(), ['0.json', 'source.json']);
+    writeFileSync(path.join(folder, '1.json'), JSON.stringify({ events: [extension] }));
+    assert.throws(open, /Unsupported .* observation frame 1/);
+  }
 });

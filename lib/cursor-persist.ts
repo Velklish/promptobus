@@ -601,7 +601,7 @@ export function persistStartedName(fd: number): string | null {
   return [...names][0] ?? null;
 }
 
-/** Legacy selection uses the workspace hash, new pane name, non-empty chat ID and creation time.
+/** Selection without a receipt uses the workspace hash, new pane name, non-empty chat ID and creation time.
  * Managed selection also requires a fresh start receipt, a new chat ID and the caller's ownership check. */
 export async function liftSession({
   ref,

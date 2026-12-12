@@ -13,6 +13,30 @@ type Publisher = NonNullable<ObservationPublisher['experimental_publishObservedT
 type NativePublisher = ReturnType<NonNullable<ObservationPublisher['experimental_openObservedNativeThread']>>;
 type PartialFrame = { position: SessionFeed[number]['next']; parts: Buffer[] };
 
+class UnsupportedFrame extends Error {
+  constructor() {
+    super('Unsupported observation frame');
+  }
+}
+
+function decodeFrame(bytes: Buffer) {
+  let frame;
+  try {
+    frame = JSON.parse(bytes.toString('utf8'));
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new UnsupportedFrame();
+    throw error;
+  }
+  const events = observationEvents.safeParse(frame?.events);
+  if (
+    !events.success ||
+    Object.keys(frame).some((key) => key !== 'events' && key !== 'stoppedLaunchId') ||
+    (frame.stoppedLaunchId !== undefined && (typeof frame.stoppedLaunchId !== 'string' || !frame.stoppedLaunchId))
+  )
+    throw new UnsupportedFrame();
+  return events.data;
+}
+
 export function publishFeedEntry(
   publish: Publisher,
   parentThreadId: string,
@@ -30,23 +54,25 @@ export function publishFeedEntry(
     title,
     providerId: driver === 'opencode' ? 'acp-opencode' : 'codex',
   };
-  let cursor = cursors[sourceKey];
-  const created = !cursor;
-  if (!cursor) {
+  const previous = cursors[sourceKey];
+  let cursor = previous ?? { frame: 0, count: 0 };
+  if (!previous && !entry.chunks.length) {
     publish({ ...source, after: 0, events: [] });
-    cursor = cursors[sourceKey] = { frame: 0, count: 0 };
+    cursors[sourceKey] = cursor;
   }
   let parts = partials.get(sourceKey)?.parts ?? [];
   partials.delete(sourceKey);
-  const previous = cursor;
   for (const chunk of entry.chunks) {
     parts.push(Buffer.from(chunk.data, 'base64'));
     if (!chunk.complete) {
       partials.set(sourceKey, { position: entry.next, parts });
       break;
     }
-    const frame = JSON.parse(Buffer.concat(parts).toString('utf8'));
-    const events = observationEvents.parse(Array.isArray(frame) ? frame : frame.events);
+    const events = decodeFrame(Buffer.concat(parts));
+    if (!cursors[sourceKey]) {
+      publish({ ...source, after: 0, events: [] });
+      cursors[sourceKey] = cursor;
+    }
     const boundary = parkAtNativeBoundary
       ? events.findIndex((event) =>
           maxNativeVersion === 0
@@ -61,14 +87,14 @@ export function publishFeedEntry(
     }
     if (boundary !== -1) {
       // The durable feed cursor still points to this frame. A native subscriber
-      // can replay it in full, including a legacy prefix previously accepted by BB.
+      // can replay it in full, including a prefix previously accepted by BB.
       parkAtNativeBoundary?.(sourceKey);
       break;
     }
     cursor = cursors[sourceKey] = { frame: cursor.frame + 1, count: cursor.count + events.length };
     parts = [];
   }
-  return created || cursor !== previous;
+  return cursors[sourceKey] !== previous;
 }
 
 export function registerSessionFeed(
@@ -144,12 +170,12 @@ export function registerSessionFeed(
         for (const [parentThreadId, state] of watched) {
           if (signal.aborted || state.before > Date.now()) continue;
           try {
-            const positions = Object.fromEntries(
-              Object.entries(state.cursors).map(([source, cursor]) => [
-                source,
-                state.partials.get(source)?.position ?? { frame: cursor.frame, offset: 0 },
-              ]),
-            );
+            const positions = Object.fromEntries([
+              ...Object.entries(state.cursors).map(
+                ([source, cursor]) => [source, { frame: cursor.frame, offset: 0 }] as const,
+              ),
+              ...Array.from(state.partials, ([source, partial]) => [source, partial.position] as const),
+            ]);
             const feed = await read(state.hostId, {
               storageRootPath: state.storageRootPath,
               positions,
@@ -187,6 +213,11 @@ export function registerSessionFeed(
                 if (published && !openNative)
                   await bb.storage.kv.set(`observation-frames:${parentThreadId}`, state.cursors);
               } catch (error) {
+                if (error instanceof UnsupportedFrame) {
+                  state.parked.add(entry.sourceKey);
+                  bb.log.warn(`Native session ${entry.sourceKey} is paused at an unsupported observation frame.`);
+                  continue;
+                }
                 failed = true;
                 if (openNative) {
                   delete state.cursors[entry.sourceKey];

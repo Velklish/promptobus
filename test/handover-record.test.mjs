@@ -321,7 +321,7 @@ test('the five names the schema requires are the five lib/handoff.js hands the p
   );
 });
 
-// The trap the gate-record file keeps shut, kept shut for the second record too: `schemas/v1/`
+// The trap the gate-record file keeps shut, kept shut for the second record too: `schemas/bus/`
 // is where the engine models live, and a file there invites the reading that the engine checks it.
 test('the engine does not know this model either — an artifact payload stays opaque bytes', () => {
   assert.ok(

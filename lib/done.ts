@@ -1,8 +1,9 @@
+import { shellQuote } from '../dist/fs/shell.js';
 import { isDeepStrictEqual } from 'node:util';
 import { stopGeneration, stopSelection } from './stop.js';
 import { existsSync, lstatSync, realpathSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { ok, info, warn, fail, shellQuote } from './util.js';
+import { ok, info, warn, fail } from './util.js';
 import { hostOf } from './host.js';
 import {
   addressOf,
@@ -32,6 +33,7 @@ import {
   inspectWorktree,
   pruneWorktrees,
   removeWorktree,
+  unresolvedWorktree,
   verifyWorktreeContinuity,
   worktreeDisposition,
 } from './worktree.js';
@@ -70,9 +72,9 @@ import { requireNativeIdle } from './native-lifecycle.js';
 import { requireNoLiveReservations } from './live-reservation.js';
 
 import type { LibRegistry } from './driver-runtime.js';
-import type { ParticipantV1, PromptobusHost, SessionSnapshot, TaskV1 } from '../dist/index.js';
+import type { Participant, PromptobusHost, SessionSnapshot, Task } from '../dist/index.js';
 
-type SnapshotReader = (participants: ParticipantV1[]) => SessionSnapshot;
+type SnapshotReader = (participants: Participant[]) => SessionSnapshot;
 type AdapterReader = Parameters<typeof preflight>[0]['adapterFor'];
 interface DoneOptions {
   task?: string | null;
@@ -99,7 +101,7 @@ function markWorktreesSwept(home: string, id: string) {
   }
 }
 
-function cleanupTarget(home: string, id: string, p: ParticipantV1, registry: LibRegistry) {
+function cleanupTarget(home: string, id: string, p: Participant, registry: LibRegistry) {
   const address = addressOf(p);
   if (!address) return null;
   const selection = stopSelection(home, id, address, p, () => {
@@ -185,7 +187,7 @@ function sameTreePath(a: string, b: string) {
   return resolve(a) === resolve(b);
 }
 
-async function sweepWorktrees(home: string, snapshot: SnapshotReader, host: PromptobusHost, tasks: TaskV1[]) {
+async function sweepWorktrees(home: string, snapshot: SnapshotReader, host: PromptobusHost, tasks: Task[]) {
   const prune = new Set<string>();
   const pending = new Set<string>();
   const pipeline = pipelineOf(host);
@@ -195,6 +197,11 @@ async function sweepWorktrees(home: string, snapshot: SnapshotReader, host: Prom
     if (meta.adapter?.bb) continue;
     // The mark skips only the per-participant work below, not the listTasks walk itself —
     // that walk runs once per done() call regardless, shared across every sweep.
+    if (meta.participants.some(unresolvedWorktree)) {
+      pending.add(meta.id);
+      warn(`task ${meta.id}: worktree name without an absolute path — cleanup stays pending`);
+      continue;
+    }
     if (meta.adapter.worktreesSwept) continue;
     // Over participants of THIS task: the snapshot is keyed by address, and one address
     // lives in different tasks as different sessions. Taken AFTER the tidied cutoff.
@@ -315,12 +322,7 @@ async function sweepWorktrees(home: string, snapshot: SnapshotReader, host: Prom
 
 // Two secrets of a closed task: a participant mcp-config with substituted tokens, removed
 // only for a dead session, and the contact point, removed for all — nobody is left to knock.
-function sweepParticipantSecrets(
-  home: string,
-  snapshot: SnapshotReader,
-  tasks: TaskV1[],
-  pending: ReadonlySet<string>,
-) {
+function sweepParticipantSecrets(home: string, snapshot: SnapshotReader, tasks: Task[], pending: ReadonlySet<string>) {
   for (const meta of tasks) {
     if (meta.status !== 'done') continue;
     if (meta.adapter?.bb) continue;
@@ -393,7 +395,7 @@ function missingWindowLine(harness: string, reason: string | null = 'probe_faile
   warn(`telemetry: ${harness} ${window} not re-read (${reason}) — end reading absent`);
 }
 
-async function refreshTelemetry(host: PromptobusHost, meta: TaskV1, adapterFor: AdapterReader) {
+async function refreshTelemetry(host: PromptobusHost, meta: Task, adapterFor: AdapterReader) {
   const harnesses = telemetryWindowHarnesses(meta);
   if (!harnesses.length) return null;
   try {
@@ -435,7 +437,7 @@ async function recordTelemetry(host: PromptobusHost, home: string, id: string, a
   }
 }
 
-function retainJournals(host: PromptobusHost, home: string, id: string, opts: DoneOptions, tasks?: TaskV1[]) {
+function retainJournals(host: PromptobusHost, home: string, id: string, opts: DoneOptions, tasks?: Task[]) {
   try {
     if (opts['older-than'] !== undefined) {
       prune(host, { olderThan: opts['older-than'], yes: Boolean(opts.yes), task: id, ...(tasks ? { tasks } : {}) });
@@ -487,6 +489,8 @@ export async function done(rootOrHost: unknown, opts: DoneOptions = {}) {
   const firstClose = withTaskLock(home, id, () => {
     const meta = readTask(home, id);
     if (!ownership(home, id, ORCHESTRATOR, sessionIdentity()).allowed) fail('task owner changed before close');
+    if (meta.participants.some(unresolvedWorktree))
+      throw new GateError(`task ${id}: worktree name without an absolute path — refusing closure`);
     if (meta.status === 'done') return false;
     requireNoLiveReservations(host, home, id);
     for (const p of meta.participants) {

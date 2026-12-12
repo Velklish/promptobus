@@ -111,7 +111,7 @@ for (const role of ['worker', 'reviewer', 'approver']) {
     assert.match(body, /checkout-only reference helper `scripts\/bb-evidence-verdict-names\.mjs`/);
     assert.match(body, /\.txt/);
     assert.doesNotMatch(skill, /artifactPath/);
-    assert.doesNotMatch(skill, /schemas\/v1\/(?:gate|handover)-record\.schema\.json/);
+    assert.doesNotMatch(skill, /schemas\/bus\/(?:gate|handover)-record\.schema\.json/);
     assert.doesNotMatch(
       skill,
       /bus checks (?:the record|the SHAPE)[^.\n]*schema|record is checked against its schema/i,

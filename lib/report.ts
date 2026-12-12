@@ -1,3 +1,4 @@
+import { shellQuote } from '../dist/fs/shell.js';
 import { previewLaunch, type LaunchPreparationRequired } from './launch-preview.js';
 import { finalizeManagedServiceLaunch, revokeFailedManagedLaunch } from './service-launch.js';
 import { launchDirectManagedDriver, LiveAdmissionError } from './live-reservation.js';
@@ -34,7 +35,7 @@ import {
 } from './native-lifecycle.js';
 import { driverOf, driverReservesLaunchId, forgetSessions, REGISTRY, snapshotOf } from './drivers.js';
 import { hostOf } from './host.js';
-import { info, ok, fail, shellQuote, warn } from './util.js';
+import { info, ok, fail, warn } from './util.js';
 import {
   canonicalPath,
   contactsOf,
@@ -81,7 +82,7 @@ import { participantSession, reportReliftArgs, unknownWhy } from './status.js';
 import { launchProvenance, provenanceLine } from './provenance.js';
 import { ensureWarden, handOverContactPoints } from './warden.js';
 
-import type { DriverDenyTool, ParticipantV1, PromptobusHost, SessionSnapshot, TaskV1 } from '../dist/index.js';
+import type { DriverDenyTool, Participant, PromptobusHost, SessionSnapshot, Task } from '../dist/index.js';
 import type { LibDriver, LibLaunchPlan, LibSpawnContext } from './driver-runtime.js';
 import type { SpawnOptions } from './spawn.js';
 
@@ -98,8 +99,8 @@ interface ReporterPromptPlan {
 
 type ReportRouting = NonNullable<Awaited<ReturnType<typeof routeLift>>>;
 interface ReportPlan extends ReporterPromptPlan {
-  meta: TaskV1;
-  former: ParticipantV1 | null;
+  meta: Task;
+  former: Participant | null;
   formerSessions: SessionSnapshot;
   name: string;
   model: string;
@@ -128,7 +129,7 @@ export { reportQuestion } from './report-channel.js';
 
 const REPORTER = 'reporter';
 
-function requireFreeReporter(former: ParticipantV1 | null, sessions: SessionSnapshot, driver: LibDriver, task: string) {
+function requireFreeReporter(former: Participant | null, sessions: SessionSnapshot, driver: LibDriver, task: string) {
   if (!former) return;
   const pid = former.metadata?.launchPid;
   const unlaunched =
@@ -416,7 +417,7 @@ async function reportImpl(host: PromptobusHost, opts: ReportOptions): Promise<Re
   sayMcp(plan);
   const reservesLaunch = driverReservesLaunchId(plan.driver, REPORTER);
   const launchToken = randomUUID();
-  let record: ParticipantV1;
+  let record: Participant;
   withTaskLock(plan.home, plan.task, () => {
     const currentMeta = readTask(plan.home, plan.task);
     if (currentMeta.parent || currentMeta.status !== 'active') {

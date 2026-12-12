@@ -35,11 +35,11 @@ import { sessionKey } from '../harness-registry.js';
 import { participantOf, readTask, sameStoreHome } from '../store.js';
 
 import type {
-  MessageV1,
-  ParticipantV1,
+  Message,
+  Participant,
   PromptobusHost,
   RoleRegistry,
-  TaskV1,
+  Task,
   TelemetryRecord,
   TelemetryWindow,
 } from '../../dist/index.js';
@@ -290,7 +290,7 @@ export function readThroughputSidecar(home: string, task: string, address: strin
 }
 
 /** Read each participant sidecar once while projecting a task at `done`. */
-export function readThroughputSidecars(home: string, meta: TaskV1) {
+export function readThroughputSidecars(home: string, meta: Task) {
   const out = new Map<string, ThroughputObservation>();
   for (const participant of meta?.participants ?? []) {
     const address = addressOf(participant)!;
@@ -314,7 +314,7 @@ function elapsedSec(from: unknown, to: unknown) {
 }
 
 // Session paths stay in the private journal; only counts and reason codes reach telemetry.
-export function sessionLogOf(host: PromptobusHost, home: string, task: string, participant: ParticipantV1) {
+export function sessionLogOf(host: PromptobusHost, home: string, task: string, participant: Participant) {
   const metadata = participant?.metadata ?? {};
   const sessionId =
     ownText(metadata.sessionId) ?? (participant.role === 'orchestrator' ? ownText(metadata.owner) : null);
@@ -387,7 +387,7 @@ export function tokenLogHistoryOf(
   host: PromptobusHost,
   home: string,
   task: string,
-  participant: ParticipantV1 | null | undefined,
+  participant: Participant | null | undefined,
 ) {
   if (!participant) return [];
   const metadata = participant.metadata ?? {};
@@ -412,7 +412,7 @@ function inside(at: number | null, bounds: TokenBounds) {
   return at !== null && (bounds.from === null || at >= bounds.from) && (bounds.until === null || at < bounds.until);
 }
 
-function firstTokenBoundary(meta: TaskV1, started: unknown) {
+function firstTokenBoundary(meta: Task, started: unknown) {
   const stamps = [timeMs(meta.created), timeMs(started)].filter((at) => at !== null);
   return stamps.length ? Math.min(...stamps) : null;
 }
@@ -577,7 +577,7 @@ function canonicalMessageTimes(home: string, id: string, participantId: string, 
   }
   const times = [];
   for (const name of names) {
-    let message: Partial<MessageV1> | null;
+    let message: Partial<Message> | null;
     try {
       message = JSON.parse(readFileSync(path.join(dir, name), 'utf8'));
     } catch {
@@ -834,7 +834,7 @@ export function tallies(home: string, id: string, window: Partial<TokenBounds> |
   }
   for (const name of names) {
     if (!name.endsWith('.json')) continue;
-    let msg: Partial<MessageV1> | null;
+    let msg: Partial<Message> | null;
     try {
       msg = JSON.parse(readFileSync(path.join(taskDir(home, id), 'messages', name), 'utf8'));
     } catch {
@@ -874,7 +874,7 @@ export function tallies(home: string, id: string, window: Partial<TokenBounds> |
 
 /** Whether this participant ever lifted a session — the one predicate deciding both who gets a
  * row and who counts as a neighbour. A record with no model never lifted one. */
-function lifted(p: ParticipantV1, registry: RoleRegistry | null = null) {
+function lifted(p: Participant, registry: RoleRegistry | null = null) {
   if (['teamlead', 'orchestrator'].includes(p?.role)) {
     return Boolean(ownText(p.metadata?.sessionId) || ownText(p.metadata?.owner) || ownText(p.metadata?.model));
   }
@@ -886,7 +886,7 @@ function lifted(p: ParticipantV1, registry: RoleRegistry | null = null) {
   return typeof p.metadata?.model === 'string' && Boolean(p.metadata.model.trim());
 }
 
-function windowIdsOf(p: ParticipantV1) {
+function windowIdsOf(p: Participant) {
   const windows = routingOf(p)?.windows;
   return (Array.isArray(windows) ? windows : [])
     .map((window) => windowOf(window, () => null))
@@ -895,7 +895,7 @@ function windowIdsOf(p: ParticipantV1) {
 }
 
 /** Recorded harnesses whose rows carry windows and can therefore have an end reading. */
-export function telemetryWindowHarnesses(meta: TaskV1 | null | undefined) {
+export function telemetryWindowHarnesses(meta: Task | null | undefined) {
   return [
     ...new Set(
       (meta?.participants ?? [])
@@ -908,7 +908,7 @@ export function telemetryWindowHarnesses(meta: TaskV1 | null | undefined) {
 }
 
 /** Spawn-window ids recorded for one harness, in their first-seen order. */
-export function telemetryWindowIds(meta: TaskV1 | null | undefined, harness: string) {
+export function telemetryWindowIds(meta: Task | null | undefined, harness: string) {
   return [
     ...new Set(
       (meta?.participants ?? [])
@@ -920,7 +920,7 @@ export function telemetryWindowIds(meta: TaskV1 | null | undefined, harness: str
 
 /** The moment a participant's own run ended: its last result, its dismissal, or the task close.
  * The dismissal is read through the accessor — a field named in four files is renamed in three. */
-function endOf(p: ParticipantV1, closedAt: string, lastResultAt: string | null) {
+function endOf(p: Participant, closedAt: string, lastResultAt: string | null) {
   if (isTimestamp(lastResultAt)) return isoStamp(lastResultAt);
   const dismissed = dismissedOf(p);
   return isTimestamp(dismissed) ? isoStamp(dismissed) : closedAt;
@@ -929,8 +929,8 @@ function endOf(p: ParticipantV1, closedAt: string, lastResultAt: string | null) 
 /** How many other participants were live on the same harness at this one's spawn. It is why a
  * window delta belongs to the RUN: dividing it is the reader's decision, not this file's. */
 function concurrentAt(
-  participants: ParticipantV1[],
-  self: ParticipantV1,
+  participants: Participant[],
+  self: Participant,
   spawnedAt: string | null,
   registry: RoleRegistry,
 ) {
@@ -961,7 +961,7 @@ function ownText(value: unknown) {
 }
 
 // Closed reviewer generations. The open one is the participant record itself.
-function priorHarnessGenerations(p: ParticipantV1) {
+function priorHarnessGenerations(p: Participant) {
   const history = Array.isArray(p.metadata?.harnessHistory) ? (p.metadata.harnessHistory as GenerationInput[]) : [];
   return history
     .filter((row) => row && typeof row.harness === 'string' && row.harness && isTimestamp(row.until))
@@ -996,7 +996,7 @@ export function historyCountWindow(history: readonly { until?: string }[], index
 export function telemetryRecords(
   host: PromptobusHost,
   home: string,
-  meta: TaskV1,
+  meta: Task,
   { at = Date.now(), snapshot = null, throughput = null }: TelemetryOptions = {},
 ) {
   const participants = (meta?.participants ?? []).filter((p) => addressOf(p));
@@ -1139,7 +1139,7 @@ export function telemetryRecords(
 export function appendTelemetry(
   host: PromptobusHost,
   home: string,
-  meta: TaskV1,
+  meta: Task,
   { at = Date.now(), snapshot = null, throughput = null }: TelemetryOptions = {},
 ) {
   const file = telemetryFileOf(host);

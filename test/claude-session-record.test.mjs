@@ -276,16 +276,36 @@ undoChosen();
 
 const BIN = path.join(SB, 'bin');
 const DRIVER = fileURLToPath(new URL('../lib/driver-claude.js', import.meta.url));
-const lift = async ({ named, handshake }) => {
+const lift = async ({ named, handshake, replacement, pointerChange }) => {
   const addr = `worker:p${Math.random().toString(16).slice(2, 8)}`;
   const pointer = store.participantSessionPath(HOME, TASK, addr);
   mkdirSync(path.dirname(pointer), { recursive: true });
   writeFileSync(pointer, JSON.stringify({ home: HOME, task: TASK, address: addr, sessionId: null }));
-  store.upsertParticipant(
-    HOME,
-    TASK,
-    store.participantRecord(addr, { harness: 'claude', name: addr, sessionRef: addr }),
-  );
+  const reserved = store.participantRecord(addr, {
+    harness: 'claude',
+    name: addr,
+    sessionRef: addr,
+    ...(replacement ? { driverLaunchId: 'A' } : {}),
+  });
+  store.upsertParticipant(HOME, TASK, reserved);
+  let replaced;
+  const launch =
+    replacement || pointerChange
+      ? {
+          driverReservation: reserved,
+          service: {
+            revoke() {
+              if (pointerChange) {
+                const record = JSON.parse(readFileSync(pointer, 'utf8'));
+                writeFileSync(pointer, JSON.stringify({ ...record, ...pointerChange }));
+              }
+              const current = store.participantOf(store.readTask(HOME, TASK), addr);
+              store.upsertParticipant(HOME, TASK, { ...current, metadata: { ...current.metadata, ...replacement } });
+              replaced = readFileSync(store.taskFile(HOME, TASK));
+            },
+          },
+        }
+      : undefined;
   // The stub's session shakes hands through the real door before the persist reads the record.
   stubCommand(
     BIN,
@@ -310,6 +330,7 @@ process.stdout.write('backgrounded · ${(named ?? handshake).slice(0, 8)} · ${a
         address: addr,
         preboundSessionId: CHOSEN,
         preboundSessionRecord: pointer,
+        launch,
         persist: (id, state, full) => persisted.push({ id, state, full }),
         awaitOptions: {
           tries: 1,
@@ -329,6 +350,10 @@ process.stdout.write('backgrounded · ${(named ?? handshake).slice(0, 8)} · ${a
       throw caught;
     }
   });
+  if (replacement || pointerChange) {
+    assert.ok(replaced);
+    assert.deepEqual(readFileSync(store.taskFile(HOME, TASK)), replaced);
+  }
   return { ...ran, error, persisted, record: store.participantOf(store.readTask(HOME, TASK), addr)?.metadata };
 };
 for (const [label, named] of [
@@ -351,3 +376,28 @@ await test('a contradicting harness id fails lift without publishing or erasing 
   assert.equal(clash.record?.sessionId, OWN);
   assert.equal(clash.record?.sessionRecord, undefined);
 });
+await test('a contradictory id leaves the handshake intact even when it confirmed the prebound id', async () => {
+  const clash = await lift({ named: LATER, handshake: CHOSEN });
+  assert.match(clash.error.message, new RegExp(CHOSEN));
+  assert.equal(clash.persisted.length, 0);
+  assert.equal(clash.record.sessionId, CHOSEN);
+  assert.equal(clash.record.sessionRecord, undefined);
+});
+for (const replacement of [{ driverLaunchId: 'B' }, { sessionId: LATER }, { session: 'other' }]) {
+  await test(`handshake rollback preserves a replacement ${Object.keys(replacement)[0]} at the same pointer`, async () => {
+    const clash = await lift({ named: LATER, handshake: OWN, replacement });
+    assert.match(clash.error.message, new RegExp(LATER));
+    assert.match(clash.error.message, new RegExp(OWN));
+    assert.equal(clash.persisted.length, 0);
+    assert.ok(clash.record.sessionRecord);
+  });
+}
+for (const pointerChange of [{ task: OTHER }, { sessionId: LATER }]) {
+  await test(`handshake rollback rechecks the record's ${Object.keys(pointerChange)[0]} after revocation`, async () => {
+    const clash = await lift({ named: LATER, handshake: OWN, pointerChange });
+    assert.match(clash.error.message, new RegExp(LATER));
+    assert.match(clash.error.message, new RegExp(OWN));
+    assert.equal(clash.persisted.length, 0);
+    assert.ok(clash.record.sessionRecord);
+  });
+}

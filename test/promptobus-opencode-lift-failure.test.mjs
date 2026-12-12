@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { messageOrderFile } from '../dist/v1/message-order.js';
+import { messageOrderFile } from '../dist/bus/message-order.js';
 import { fixture } from './order-fixture.mjs';
 import { makeSandbox } from './sandbox.mjs';
 import * as store from '../lib/store.js';

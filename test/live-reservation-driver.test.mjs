@@ -8,7 +8,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { createRegistry } from '../dist/driver.js';
-import { lockDir } from '../dist/v1/layout.js';
+import { lockDir } from '../dist/bus/layout.js';
 import { createStandaloneHost } from '../dist/host-index.js';
 import * as store from '../lib/store.js';
 import { createHarnessRegistry } from '../lib/harness-registry.js';

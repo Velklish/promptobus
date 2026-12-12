@@ -7,7 +7,7 @@ import { OwnedReadChanged, type OwnedReader } from '../fs/owned-reader.js';
 import { fail } from './errors.js';
 import { brokenMessagesDir, intentsDir, messagesDir, taskFile, tasksDir } from './layout.js';
 import { compactStamp, RECORD_ID_RE, TASK_ID_RE } from './model.js';
-import type { MessageV1, TaskV1 } from './model.js';
+import type { Message, Task } from './model.js';
 import { requireValid } from './validate.js';
 
 const HEAD_LIMIT = 4096;
@@ -33,7 +33,7 @@ export function readMessageFence(home: string, reader: OwnedReader): { head: str
   // The head may be published before its intent. A held commit lock makes that fence unusable.
   return { head: state.kind === 'valid' ? state.head : null, busy: reader.hasDirectory(messageOrderLock(home)) };
 }
-export function readFencedMessages(home: string, task: string, reader: OwnedReader): MessageV1[] | null {
+export function readFencedMessages(home: string, task: string, reader: OwnedReader): Message[] | null {
   const before = readMessageFence(home, reader);
   if (before.busy) return null;
   const messages = strictCommittedMessages(home, task, reader);
@@ -112,7 +112,7 @@ function names(directory: string): string[] {
     throw error;
   }
 }
-function readMessage(file: string, task: string, id: string, reader?: OwnedReader): MessageV1 {
+function readMessage(file: string, task: string, id: string, reader?: OwnedReader): Message {
   const text = reader ? reader.text(file) : readFileSync(file, 'utf8');
   if (text === null) throw new Error('canonical message disappeared during observation');
   let value: unknown;
@@ -123,11 +123,11 @@ function readMessage(file: string, task: string, id: string, reader?: OwnedReade
     throw new Error('malformed canonical JSON');
   }
   requireValid('message', value, { task, message: id });
-  const message = value as MessageV1;
+  const message = value as Message;
   if (message.task !== task || message.id !== id || !validOrderId(id)) refusal('canonical or intent identity mismatch');
   return message;
 }
-export function strictCommittedMessages(home: string, task: string, reader?: OwnedReader): MessageV1[] {
+export function strictCommittedMessages(home: string, task: string, reader?: OwnedReader): Message[] {
   const list = reader?.names ?? names;
   const checkBroken = () => {
     if (list(brokenMessagesDir(home, task)).length)
@@ -161,7 +161,7 @@ function retainedHead(home: string): { head: string | null; messages: number; in
     if (!TASK_ID_RE.test(task)) refusal('unknown retained task entry');
     const value: unknown = JSON.parse(readFileSync(taskFile(home, task), 'utf8'));
     requireValid('task', value, { task });
-    const meta = value as TaskV1;
+    const meta = value as Task;
     if (meta.id !== task) refusal('retained task identity mismatch');
     if (names(brokenMessagesDir(home, task)).length) refusal('broken retained messages need explicit repair');
     for (const participant of meta.participants) {

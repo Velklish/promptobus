@@ -10,7 +10,7 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { HOST_KIND, HostResolveError, homeOfRoot } from './host.js';
 import { pipelineRefusal, pipelineSteps, readPipeline } from './pipeline.js';
-import { ROOT_DIR } from './v1/layout.js';
+import { ROOT_DIR } from './bus/layout.js';
 import type {
   HostFreshness,
   HostModuleNote,

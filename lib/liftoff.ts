@@ -6,10 +6,10 @@ import { info, warn } from './util.js';
 import { run } from './exec.js';
 import { commonPollEnvironment, harnessBin } from './harness-home.js';
 import { participantOf, readTask, sameStoreHome, taskExists, withTaskLock } from './store.js';
-import { requireCurrentNativeLaunch } from './native-lifecycle.js';
+import { requireCurrentNativeLaunch, sameLaunch } from './native-lifecycle.js';
 import { bindBeforeLaunch, revokeFailedManagedLaunch } from './driver-common.js';
 
-import type { HostToolBin, NativeRecord, ParticipantV1, RoleRegistry } from '../dist/index.js';
+import type { HostToolBin, NativeRecord, Participant, RoleRegistry } from '../dist/index.js';
 import type { LibLaunchPlan } from './driver-runtime.js';
 
 export interface BgSession {
@@ -67,11 +67,13 @@ interface LiftoffInput {
 }
 
 interface ClaudeLaunchBinding {
+  reservation?: Participant;
+  sessionHint?: string;
   ref: string;
   record: string;
   launchId: string;
   deferTaskBinding?: boolean;
-  previousParticipant?: ParticipantV1 | null;
+  previousParticipant?: Participant | null;
 }
 
 export function ownsClaudeLaunch(home: string, task: string, address: string, expected: ClaudeLaunchBinding) {
@@ -95,6 +97,10 @@ export function ownsClaudeLaunch(home: string, task: string, address: string, ex
   return (
     meta.status === 'active' &&
     participant?.harness === 'claude' &&
+    (!expected.reservation ||
+      (sameLaunch(participant, expected.reservation) &&
+        (participant.metadata.sessionId === expected.sessionHint ||
+          participant.metadata.sessionId === record.sessionId))) &&
     participant.sessionRef === expected.ref &&
     participant.metadata.sessionRecord === expected.record &&
     !participant.metadata.nativeLaunchId &&
@@ -138,19 +144,32 @@ export async function liftoffParticipant({
   const pointer = preboundSessionId && home && task && address ? preboundSessionRecord : null;
   const undo =
     preboundSessionId && home && task && address
-      ? bindBeforeLaunch(home, task, address, {
-          sessionId: preboundSessionId,
-          ...(pointer ? { sessionRecord: pointer } : {}),
-        })
+      ? bindBeforeLaunch(
+          home,
+          task,
+          address,
+          {
+            sessionId: preboundSessionId,
+            ...(pointer ? { sessionRecord: pointer } : {}),
+          },
+          launch.driverReservation,
+        )
       : () => {};
+  let published: { session: string | null; sessionId: string | null } | undefined;
+  let disagreement: string | null = null;
   const undoOwned = (): void => {
-    if (!expectedBinding || !home || !task || !address) {
-      undo();
+    if ((!expectedBinding && !disagreement) || !home || !task || !address) {
+      undo(published);
       return;
     }
     if (!taskExists(home, task)) return;
     return withTaskLock(home, task, () => {
-      if (ownsClaudeLaunch(home, task, address, expectedBinding)) undo();
+      if (expectedBinding && !ownsClaudeLaunch(home, task, address, expectedBinding)) return;
+      if (disagreement && pointer) {
+        // A contradictory launch never published. Detach only the pointer still proving this handshake.
+        if (handshakeBinding(pointer, { home, task, address }) === disagreement)
+          undo({ sessionId: disagreement, session: null }, 'detach-handshake');
+      } else undo(published);
     });
   };
   const refuse = (message: string): never => {
@@ -199,7 +218,6 @@ export async function liftoffParticipant({
     const unbound = seen.state !== 'dead' && ((!session && !full) || (requireFullSession && !full));
     const state = unbound ? 'dead' : seen.state;
     // A handshake binding stands; only the id the harness itself names can contradict it.
-    let disagreement = null;
     const publish = () => {
       if (expectedBinding && home && task && address && !ownsClaudeLaunch(home, task, address, expectedBinding)) {
         throw new GateError(
@@ -213,8 +231,11 @@ export async function liftoffParticipant({
           return bound;
         }
         persist(session, state, bound ?? full);
+        published = { session, sessionId: bound ?? full };
         return null;
-      } else persist(session, state, full);
+      }
+      persist(session, state, full);
+      published = { session, sessionId: full };
       return null;
     };
     disagreement = home && task && taskExists(home, task) ? withTaskLock(home, task, publish) : publish();
@@ -261,10 +282,18 @@ export async function liftoffParticipant({
 }
 
 // The id a session's own handshake bound into its session record, or null.
-function handshakeBinding(file: string) {
+function handshakeBinding(file: string, scope?: { home: string; task: string; address: string }) {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
-    const id = (parsed as { sessionId?: unknown } | null)?.sessionId;
+    const parsed = JSON.parse(readFileSync(file, 'utf8')) as NativeRecord | null;
+    if (
+      scope &&
+      (typeof parsed?.home !== 'string' ||
+        !sameStoreHome(parsed.home, scope.home) ||
+        parsed.task !== scope.task ||
+        parsed.address !== scope.address)
+    )
+      return null;
+    const id = parsed?.sessionId;
     return typeof id === 'string' && id.trim() ? id.trim() : null;
   } catch {
     return null;

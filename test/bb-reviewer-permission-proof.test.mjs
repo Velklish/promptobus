@@ -148,14 +148,17 @@ test('permission proof rejects denial text without a runtime-linked canary patch
   }
 });
 
-test('permission proof accepts the captured work03 exec denial with isolated router stderr', () => {
+test('a historical permission transcript cannot prove the current request', () => {
   const { items, canary, outside, turnId, stderr } = denialFixture;
-  assert.doesNotThrow(() => verifyPatchDenial(items, canary, outside, turnId, stderr));
+  assert.throws(() => verifyPatchDenial(items, canary, outside, turnId, stderr), /Entire exec source/);
 });
 
 test('permission proof rejects mismatched calls, targets and missing runtime patch denial', () => {
   const { items, canary, outside, turnId, stderr } = denialFixture;
-  const clone = () => JSON.parse(JSON.stringify(items));
+  const current = structuredClone(items);
+  current[0].payload.input = permissionExecSource(canary, outside);
+  assert.doesNotThrow(() => verifyPatchDenial(current, canary, outside, turnId, stderr));
+  const clone = () => structuredClone(current);
   const unmatched = clone();
   unmatched[1].payload.call_id = 'other-call';
   const wrongTurn = clone();
@@ -182,8 +185,8 @@ test('permission proof rejects mismatched calls, targets and missing runtime pat
     [noId, stderr],
     [wrongCallTurn, stderr],
     [duplicated, stderr],
-    [items, ''],
-    [items, 'writing is blocked by read-only sandbox'],
+    [current, ''],
+    [current, 'writing is blocked by read-only sandbox'],
   ]) {
     assert.throws(() => verifyPatchDenial(rows, canary, outside, turnId, log));
   }

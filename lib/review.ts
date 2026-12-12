@@ -1,3 +1,5 @@
+import { PROC_MAX_OUTPUT } from './exec.js';
+import { shellQuote } from '../dist/fs/shell.js';
 import { previewGitArgs, previewGitEnv, previewGitRefusal, previewWorktreeGit } from '../dist/git-preview.js';
 import { previewLaunch, type LaunchPreparationRequired } from './launch-preview.js';
 import { finalizeManagedServiceLaunch, revokeFailedManagedLaunch } from './service-launch.js';
@@ -15,7 +17,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from '
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { ok, info, warn, fail, gitIn, shellQuote, PROC_MAX_OUTPUT, GIT_NET_TIMEOUT_MS } from './util.js';
+import { ok, info, warn, fail, gitIn, GIT_NET_TIMEOUT_MS } from './util.js';
 import { normalize } from './fuzzy.js';
 import { hostOf, pipelineSnapshot } from './host.js';
 import { guardHookCommand, managedGuardHookCommand } from '../dist/hooks.js';
@@ -155,14 +157,14 @@ import type {
   HostClone,
   HostDenyRole,
   HostMcpTool,
-  ParticipantV1,
+  Participant,
   PreparedHostParticipantContextSelection,
   PromptobusHost,
   ReviewerCommandPhrases,
   RoleEntry,
   SessionSnapshot,
   StepKind,
-  TaskV1,
+  Task,
 } from '../dist/index.js';
 import type { ParticipantTools } from './prompts/roles.js';
 import type { LibDriver, LibLaunchPlan, LibSpawnContext, LibToolBin } from './driver-runtime.js';
@@ -170,8 +172,8 @@ import { coreDriver } from './driver-runtime.js';
 
 type GitRead = { refusal: string; out?: never } | { refusal?: never; out: string };
 type TaskIdentity = ReturnType<typeof newTaskIdentity>;
-type PlannedTask = Pick<TaskV1, 'id' | 'title' | 'status' | 'adapter' | 'participants'>;
-type TaskParticipants = Pick<TaskV1, 'participants'>;
+type PlannedTask = Pick<Task, 'id' | 'title' | 'status' | 'adapter' | 'participants'>;
+type TaskParticipants = Pick<Task, 'participants'>;
 type ReviewCommandHost = Pick<PromptobusHost, 'busCommand' | 'inWorkspace' | 'cloneOf'>;
 type TaskFacts = ReturnType<typeof strictTaskFacts>;
 type Contacts = ReturnType<typeof contactsOf>;
@@ -219,7 +221,7 @@ interface ReviewPlanningOptions extends ReviewOptions {
 }
 interface ReviewPreflight {
   taskIdentity: TaskIdentity | null;
-  participant: ParticipantV1 | null;
+  participant: Participant | null;
   selectedContext: NativeSelection;
 }
 interface ReviewRefusal {
@@ -248,8 +250,8 @@ interface ReviewSkill {
 type Attachments = ReturnType<typeof attachedFiles>;
 type Seat =
   | { kind: 'several'; detail: string; owner?: undefined }
-  | { kind: 'one'; owner: ParticipantV1; detail: string }
-  | { kind: 'latest'; owner: ParticipantV1; detail: string; picked: string | null };
+  | { kind: 'one'; owner: Participant; detail: string }
+  | { kind: 'latest'; owner: Participant; detail: string; picked: string | null };
 type DiffSnapshot = { diff: string; stat: string; modifiedTracked: string[] };
 interface SubjectInput {
   diffPath: string;
@@ -289,10 +291,10 @@ export interface ReviewPlan extends ReviewPromptInput {
   slug: string;
   name: string;
   baseRef: string | null;
-  owner: ParticipantV1 | null;
+  owner: Participant | null;
   warnings: string[];
   diff: string;
-  participant: ParticipantV1 | null;
+  participant: Participant | null;
   sessionState: 'alive' | 'dead' | 'unknown' | null;
   reuse: boolean;
   unlaunched: boolean;
@@ -660,7 +662,7 @@ function harnessHistoryOf(metadata: Record<string, unknown> | null | undefined) 
   );
 }
 
-function closedRouting(participant: ParticipantV1) {
+function closedRouting(participant: Participant) {
   const routing = routingOf(participant);
   if (!routing) return {};
   const entry: { tupleId?: string; strategy?: string; strategySource?: string } = {};
@@ -674,7 +676,7 @@ function closedRouting(participant: ParticipantV1) {
 // One closed generation. `from` is that harness's last lift; the counting window starts at the
 // previous entry's `until`, so a same-harness re-lift in between does not drop its earlier rounds.
 function closedHarnessGeneration(
-  participant: ParticipantV1,
+  participant: Participant,
   until: string,
   plan: Pick<ReviewPlan, 'host' | 'home' | 'taskId'>,
 ) {
@@ -696,7 +698,7 @@ function closedHarnessGeneration(
 // A new lift replaces the participant record whole. History is copied on every lift and extended
 // only when this call re-binds; a same-harness repeat would otherwise forget the earlier tool.
 function harnessHistoryForLift(
-  participant: ParticipantV1 | null,
+  participant: Participant | null,
   rebind: ReviewPlan['rebind'],
   until: string,
   plan: Pick<ReviewPlan, 'host' | 'home' | 'taskId'>,
@@ -722,7 +724,7 @@ function harnessChangeRefusal(
     from: string;
     to: string;
     sessionState: ReviewPlan['sessionState'];
-    participant?: ParticipantV1 | null;
+    participant?: Participant | null;
     driver?: LibDriver;
     sessions?: SessionSnapshot;
   },
@@ -743,7 +745,7 @@ function harnessChangeRefusal(
   );
 }
 
-function requireReviewerBinding(host: PromptobusHost, task: string, address: string, participant: ParticipantV1) {
+function requireReviewerBinding(host: PromptobusHost, task: string, address: string, participant: Participant) {
   const { reviewLaunchId, revokedReviewLaunchId } = participant.metadata;
   if (reviewLaunchId && (revokedReviewLaunchId === reviewLaunchId || !boundSessionOf(participant))) {
     throw new GateError(
@@ -878,7 +880,7 @@ function prepareReviewTarget(
   };
 }
 
-function reviewReuseState(participant: ParticipantV1 | null, dryRun: boolean | undefined) {
+function reviewReuseState(participant: Participant | null, dryRun: boolean | undefined) {
   const was = participant?.metadata ?? {};
   const sessions = participant ? snapshotOf([participant], dryRun) : null;
   const observedSessionState = participant ? participantSession(participant, sessions) : null;
@@ -964,7 +966,7 @@ function planReviewImpl(
     address,
   } = pre;
   requireStepResults(host, { home, taskId, taskMeta, stepName, slug, repoDir });
-  // Mechanism fields sit in the v1 record `metadata`: address, branch point and
+  // Mechanism fields sit in participant `metadata`: address, branch point and
   // slice title.
   const attachmentSeat = owner ? null : approverSeat(taskMeta, repoDir, clone.abs);
   const baseOwner = owner ?? attachmentSeat?.owner ?? null;
@@ -1040,7 +1042,7 @@ function planReviewImpl(
         : 'this directory is listed in no active task'
       : ownerFields.baseSha
         ? `recorded point ${ownerFields.baseSha} is not in HEAD history — the branch was rebased or the commit is not in the clone`
-        : `record ${ownerAddress} has no branch point, it was made by a former CLI`;
+        : `record ${ownerAddress} has no branch point`;
     warnings.push(
       `the target is a worktree, but there is nowhere to take the branch point from (${why}), ` +
         `and computing it from the local default branch failed: ${baseLine} — foreign work may enter the diff. ` +
@@ -1682,7 +1684,7 @@ async function reviewLift(host: PromptobusHost, opts: ReviewOptions): Promise<Re
     info(
       `task: ${plan.taskId}${plan.createNew ? ` (will be created: ${plan.createNew.title})` : ''}${titleNote(plan)}`,
     );
-    // Name from the journal, not rebuilt: on a former-CLI task they will not match.
+    // Use the exact name recorded at launch.
     const sessionShown = plan.reuse ? (plan.participant!.metadata.name ?? plan.name) : plan.name;
     info(
       `reviewer address: ${plan.address}${ownerNote(plan)} · session: "${sessionShown}"${modelNote(plan)}${effortNote(plan)}${participantNote(plan)}`,
@@ -1832,7 +1834,7 @@ async function reviewLift(host: PromptobusHost, opts: ReviewOptions): Promise<Re
     });
   const reserved = !plan.reuse ? reserve() : null;
 
-  let record: ParticipantV1, tool: ReturnType<typeof withToolVersion>;
+  let record: Participant, tool: ReturnType<typeof withToolVersion>;
   try {
     // The reviewer is alive — we send it a new diff: re-review in the same context checks findings.
     if (plan.reuse) {
@@ -2155,7 +2157,7 @@ function approversAt(taskMeta: TaskParticipants, repoDir: string) {
 }
 
 // The latest lift is the seat. A tie, or a record with no readable started stamp, picks nobody.
-function seatFrom(matches: ParticipantV1[]): Seat | null {
+function seatFrom(matches: Participant[]): Seat | null {
   if (!matches.length) return null;
   const detail = matches
     .map((p) => {
@@ -2363,7 +2365,7 @@ function recordKind(filename: string) {
 
 // Every file the reviewed address attached, taken from the JOURNAL — which binds sender to
 // artifact — and not from a name pattern. `null`: this subject has no reviewed address at all.
-function attachedFiles(home: string, taskId: string, owner: ParticipantV1 | null) {
+function attachedFiles(home: string, taskId: string, owner: Participant | null) {
   if (!owner) return null;
   const dir = filesDir(home, taskId);
   const { files, broken } = attachmentsOf(home, taskId, owner.id);

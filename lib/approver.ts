@@ -1,9 +1,10 @@
+import { shellQuote } from '../dist/fs/shell.js';
 import { previewLaunch, type LaunchPreparationRequired } from './launch-preview.js';
 import { randomUUID } from 'node:crypto';
 import { finalizeManagedServiceLaunch, revokeFailedManagedLaunch } from './service-launch.js';
 import { launchDirectManagedDriver, LiveAdmissionError } from './live-reservation.js';
 import {
-  persistLegacyParticipant,
+  persistDriverParticipant,
   persistNativeParticipant,
   releaseNativeReservation,
   reserveNativeParticipant,
@@ -113,7 +114,7 @@ import {
   worktreeExcludeRoot,
   worktreeHasLock,
 } from './worktree.js';
-import { shellQuote, toPosix } from './util.js';
+import { toPosix } from './util.js';
 import {
   assertNativeContextDriver,
   contextRules,
@@ -143,10 +144,10 @@ import type {
   DeclaredStep,
   DriverDenyTool,
   HostClone,
-  ParticipantV1,
+  Participant,
   PreparedHostParticipantContextSelection,
   PromptobusHost,
-  TaskV1,
+  Task,
 } from '../dist/index.js';
 import type { ParticipantTools } from './prompts/roles.js';
 import type { LibDriver, LibLaunchPlan, LibToolBin } from './driver-runtime.js';
@@ -210,8 +211,8 @@ export interface ApproverPlan {
   briefStem: string;
   workerAddress: string | null;
   workerBranch: string | null;
-  owner: ParticipantV1 | null;
-  participant: ParticipantV1 | null;
+  owner: Participant | null;
+  participant: Participant | null;
   sessionState: 'alive' | 'dead' | 'unknown' | null;
   unlaunched: boolean;
   reuse: boolean;
@@ -292,7 +293,7 @@ export function approverLayer(
 
 function approverFor(
   ownerStep: DeclaredStep,
-  taskMeta: Pick<TaskV1, 'participants'>,
+  taskMeta: Pick<Task, 'participants'>,
   repoDir: string,
   clone: Pick<HostClone, 'abs'>,
   stepName: string = APPROVER,
@@ -301,7 +302,7 @@ function approverFor(
   return { slug, address: `${stepName}:${slug}` };
 }
 
-function approverRepoMatches(participant: ParticipantV1 | null | undefined, repoDir: string) {
+function approverRepoMatches(participant: Participant | null | undefined, repoDir: string) {
   const recorded = participant?.metadata?.reviewSubject ?? participant?.metadata?.repoAbs;
   return !!recorded && canonical(recorded) === canonical(repoDir);
 }
@@ -1031,6 +1032,7 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
             root: plan.cloneRoot,
             role: APPROVER,
           }),
+          ...(!nativeLift ? { driverLaunchId: approverLaunchId } : {}),
           mcpPermissions: plan.mcpPermissions,
           harness: plan.driver.id,
           repo: plan.nsPath,
@@ -1067,7 +1069,7 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
       REGISTRY,
     );
   const reserved = nativeLift ? reserve() : null;
-  let record: ParticipantV1 | undefined = reserved?.record;
+  let record: Participant | undefined = reserved?.record;
   try {
     const abortWorktree = (reason: string): never => {
       if (nativeLift) throw new GateError(reason);
@@ -1077,7 +1079,7 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
     if (!cloneCheck.ok) return abortWorktree(cloneCheck.reason);
     const excluded = await excludeWorktrees(plan.cloneRoot, worktreeExcludeRoot(plan.cloneRoot, plan.worktreePath));
     if (excluded.status === 'failed') warn(`approver worktrees not excluded from clone status: ${excluded.error}`);
-    const hasWorktreeRecord = Boolean(plan.participant?.metadata?.worktree || plan.participant?.metadata?.worktreeName);
+    const hasWorktreeRecord = Boolean(plan.participant?.metadata?.worktree);
     const currentTaskGenerations = readTask(plan.home, plan.taskId).adapter?.worktreeGenerations as
       | Record<string, unknown>
       | undefined;
@@ -1094,8 +1096,9 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
           taskGenerations: currentTaskGenerations,
         });
         if (!rechecked.ok) return abortWorktree(rechecked.reason);
+        worktreeGeneration = rechecked.generation;
       }
-      const made = createWorktree(plan.cloneRoot, plan.worktreePath, plan.branch, plan.base);
+      const made = createWorktree(plan.cloneRoot, plan.worktreePath, plan.branch, plan.base, worktreeGeneration);
       if (!made.created) return abortWorktree(`git worktree add: ${made.error} — the approver has nowhere to work`);
       fresh = true;
       baseSha = made.baseSha ?? baseSha;
@@ -1156,7 +1159,10 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
     plan.prompt = rebuilt.prompt;
     plan.launch = rebuilt.launch;
     if (nativeLift) plan.launch.launchId = record!.metadata.nativeLaunchId as string;
-    else plan.launch.launchId ??= approverLaunchId;
+    else {
+      plan.launch.driverReservation = record;
+      plan.launch.launchId ??= approverLaunchId;
+    }
     plan.argv = rebuilt.launch.argv;
     plan.mcpConfig = rebuilt.launch.mcpConfig;
     plan.settings = rebuilt.launch.settings;
@@ -1201,7 +1207,7 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
         baseSha,
         launchLayer: record.metadata.launchLayer,
       });
-    else persistLegacyParticipant(plan.home, plan.taskId, record);
+    else persistDriverParticipant(plan.home, plan.taskId, record, record);
   } catch (error) {
     return revokeFailedManagedLaunch(plan.launch, error, () => {
       if (record && plan.participant && (opts.replaceContext || plan.strictLaunch)) {
@@ -1231,19 +1237,16 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
       persist: (id, state, sessionId) => {
         const deliveryLaunchId =
           (record!.metadata.nativeLaunchId as string | undefined) ?? plan.launch.launchId ?? approverLaunchId;
+        const sessionRecord =
+          (record!.metadata.sessionRecord as string | undefined) ??
+          plan.launch.sessionRecord ??
+          plan.launch.prelaunchBinding?.sessionRecord;
         const deliveryPatch =
           state !== 'dead' && Boolean(id ?? sessionId)
             ? deliveredContextState(plan.selectedContext, {
                 launchId: deliveryLaunchId,
                 sessionId: sessionId ?? id ?? null,
-                sessionRecord:
-                  (nativeLift
-                    ? (record!.metadata.sessionRecord as string | undefined)
-                    : (participantOf(readTask(plan.home, plan.taskId), plan.address)?.metadata?.sessionRecord as
-                        | string
-                        | undefined)) ??
-                  plan.launch.sessionRecord ??
-                  null,
+                sessionRecord: sessionRecord ?? null,
               })
             : {};
         if (nativeLift)
@@ -1254,8 +1257,8 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
             ...deliveryPatch,
           });
         const { pending, ...rest } = record!.metadata;
-        const sessionRecord = participantOf(readTask(plan.home, plan.taskId), plan.address)?.metadata?.sessionRecord;
-        return persistLegacyParticipant(plan.home, plan.taskId, {
+        const reservedBinding = { ...record!, metadata: { ...record!.metadata, ...plan.launch.prelaunchBinding } };
+        return persistDriverParticipant(plan.home, plan.taskId, reservedBinding, {
           ...record!,
           metadata: {
             ...rest,

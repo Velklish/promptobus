@@ -1036,7 +1036,7 @@ test('docs: a teamlead has one mailbox over its child and root slots, and no dra
     "A teamlead has one mailbox: its child task's `orchestrator` slot and its root `teamlead:<slug>` slot, read as one.",
   );
   assert.ok(
-    JSON.parse(read('schemas/v1/message.schema.json')).properties.originTask.description.includes(
+    JSON.parse(read('schemas/bus/message.schema.json')).properties.originTask.description.includes(
       "the root whose orchestrator's mail was delivered into this child task",
     ),
   );
@@ -1396,7 +1396,7 @@ test('docs: the English authoring guide names the closed snapshot list', () => {
 });
 
 test('docs: the handover schema describes byte restoration and the installed probe requirements', () => {
-  const probeSchema = JSON.parse(read('schemas/v1/handover-record.schema.json')).$defs.mutationProbe;
+  const probeSchema = JSON.parse(read('schemas/bus/handover-record.schema.json')).$defs.mutationProbe;
 
   for (const text of [probeSchema.properties.tree.description, read('docs/guides/contributing.md')]) {
     assertContains(text, 'saves and restores the original bytes. Regex replacement decodes the input as UTF-8');

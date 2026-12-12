@@ -24,12 +24,12 @@ import {
   sessionOf,
   startedOf,
 } from './protocol.js';
-import { readArtifact } from './v1/artifacts.js';
-import { inboxRef } from './v1/layout.js';
-import { countInbox, glanceInbox, inboxIdentity, lastSentAt } from './v1/messages.js';
-import type { BrokenNote, FaultHook } from './v1/messages.js';
-import type { MessageV1, ParticipantV1, TaskV1 } from './v1/model.js';
-import { readTask } from './v1/store.js';
+import { readArtifact } from './bus/artifacts.js';
+import { inboxRef } from './bus/layout.js';
+import { countInbox, glanceInbox, inboxIdentity, lastSentAt } from './bus/messages.js';
+import type { BrokenNote, FaultHook } from './bus/messages.js';
+import type { Message, Participant, Task } from './bus/model.js';
+import { readTask } from './bus/store.js';
 import {
   driverFor,
   harnessOf,
@@ -92,14 +92,14 @@ export interface ParticipantSlots {
 }
 
 /** The adapter's answer per participant record of the task; without it each record is its own slot. */
-export type MailboxesOf = (participant: ParticipantV1) => ParticipantSlots;
+export type MailboxesOf = (participant: Participant) => ParticipantSlots;
 
-function slotsOf(task: string, p: ParticipantV1, mailboxes: MailboxesOf | null | undefined): ParticipantSlots {
+function slotsOf(task: string, p: Participant, mailboxes: MailboxesOf | null | undefined): ParticipantSlots {
   return mailboxes?.(p) ?? { alias: false, slots: [{ task, participant: p.id }] };
 }
 
 // Send order across slots by the plain comparison record ids sort by; `localeCompare` depends on the locale.
-function bySendOrder(a: MessageV1, b: MessageV1): number {
+function bySendOrder(a: Message, b: Message): number {
   const x = String(a?.id ?? '');
   const y = String(b?.id ?? '');
   return x < y ? -1 : x > y ? 1 : 0;
@@ -169,7 +169,7 @@ interface HealthMark {
 
 export function participantHealth(
   health: Record<string, unknown>,
-  participant: ParticipantV1 | null | undefined,
+  participant: Participant | null | undefined,
 ): HealthMark {
   const addr = String(addressOf(participant) ?? '');
   const v = health[addr];
@@ -179,18 +179,14 @@ export function participantHealth(
 
 // The window is SYMMETRIC: spawn time is written by that machine's clock, and a clock set
 // backwards would make a fresh record "from the future" with a negative age.
-export function justSpawned(participant: ParticipantV1 | null | undefined, now: number = Date.now()): boolean {
+export function justSpawned(participant: Participant | null | undefined, now: number = Date.now()): boolean {
   const at = Date.parse(String(startedOf(participant) ?? ''));
   return Number.isFinite(at) && Math.abs(now - at) < SPAWN_GRACE_SEC * 1000;
 }
 
 // When a turn was last STARTED: three marks, all meaning the participant was reached. A failed
 // activation (`triedAt`) is left out — silence after it speaks of a deaf channel, not a stall.
-export function lastActivation(
-  home: string,
-  task: string,
-  participant: ParticipantV1 | null | undefined,
-): number | null {
+export function lastActivation(home: string, task: string, participant: Participant | null | undefined): number | null {
   const marks = participantHealth(readHealth(home, task), participant);
   const at = [startedOf(participant), marks.knockedAt, marks.deliveredAt]
     .map((v) => Date.parse(String(v ?? '')))
@@ -200,7 +196,7 @@ export function lastActivation(
 
 /** Whether a dialog mark is a real prompt or the bus's own postcard held behind it.
  * [guides/hooks-and-trust.md#promptstands--whether-a-dialog-mark-is-a-permission-prompt-the-participant-is-standing-at](../docs/guides/hooks-and-trust.md#promptstands--whether-a-dialog-mark-is-a-permission-prompt-the-participant-is-standing-at) */
-function promptStands(home: string, task: string, participant: ParticipantV1 | null | undefined): boolean {
+function promptStands(home: string, task: string, participant: Participant | null | undefined): boolean {
   const turn = lastTurnAt(home, task, String(addressOf(participant) ?? ''));
   if (turn === null) return true;
   const since = lastActivation(home, task, participant);
@@ -215,7 +211,7 @@ function promptStands(home: string, task: string, participant: ParticipantV1 | n
 }
 
 /** What the snapshot knows about the participant's session. No ref — there is no session for the address at all. */
-function viewOf(participant: ParticipantV1 | null | undefined, sessions: SessionSnapshot): SessionView | null {
+function viewOf(participant: Participant | null | undefined, sessions: SessionSnapshot): SessionView | null {
   if (sessions === null) return null;
   if (!sessionRefOf(participant)) return null;
   // There is a ref, but no record in the snapshot: the participant appeared
@@ -226,7 +222,7 @@ function viewOf(participant: ParticipantV1 | null | undefined, sessions: Session
 /** The named reset that holds the address's knocks at `now`, or null: the harness refused the turn
  * and said when to retry. [03-cli.md § Guard and warden](../docs/reference/03-cli.md#guard-and-warden) */
 export function heldReset(
-  participant: ParticipantV1 | null | undefined,
+  participant: Participant | null | undefined,
   sessions: SessionSnapshot,
   now: number = Date.now(),
 ): NamedReset | null {
@@ -237,7 +233,7 @@ export function heldReset(
 /** Participant session state: `alive` | `dead` | `unknown`. An unparsed snapshot, a record with no
  * session reference, and a participant nobody can be asked about are unknown, not death. */
 export function liveParticipant(
-  participant: ParticipantV1 | null | undefined,
+  participant: Participant | null | undefined,
   sessions: SessionSnapshot,
 ): 'alive' | 'dead' | 'unknown' {
   if (!sessionRefOf(participant)) return 'unknown';
@@ -257,7 +253,7 @@ export function liveParticipant(
 export function stallStands(
   home: string,
   task: string,
-  participant: ParticipantV1 | null | undefined,
+  participant: Participant | null | undefined,
   stall: SessionStall | null | undefined,
 ): boolean {
   if (!home || !task) throw new Error('stallStands: home and task are required — the predicate reads the task store');
@@ -282,7 +278,7 @@ export function stallStands(
 export function wakeTakenBy(
   home: string,
   task: string,
-  p: ParticipantV1 | null | undefined,
+  p: Participant | null | undefined,
   endpoint?: Wake | null,
 ): string | null {
   const addr = addressOf(p);
@@ -297,7 +293,7 @@ export function wakeTakenBy(
 }
 
 /** The session the address is bound to in the journal — how to name it to a human. */
-function heldBy(p: ParticipantV1 | null | undefined): string {
+function heldBy(p: Participant | null | undefined): string {
   return sessionIdOf(p) ?? sessionOf(p) ?? 'nobody';
 }
 
@@ -306,7 +302,7 @@ function heldBy(p: ParticipantV1 | null | undefined): string {
 export function sessionBusy(
   home: string,
   task: string,
-  participant: ParticipantV1 | null | undefined,
+  participant: Participant | null | undefined,
   sessions: SessionSnapshot,
 ): boolean {
   // The branch is chosen by the KIND of participant, not by whether the snapshot found a session:
@@ -340,7 +336,7 @@ function awaitingUser(home: string, task: string, addr: string, driver: Driver, 
 export function blockedParticipants(
   home: string,
   task: string,
-  participants: ParticipantV1[] | null | undefined,
+  participants: Participant[] | null | undefined,
   sessions: SessionSnapshot,
   mailboxes: MailboxesOf | null = null,
 ): StalledParticipant[] | null {
@@ -352,7 +348,7 @@ export function blockedParticipants(
   const stalled: StalledParticipant[] = [];
   // The record's harness travels into the report with it: the ROUTE is asked of the same driver
   // that inspected the state, and a second source of truth about the harness would drift in silence.
-  const harnessOfRecord = (p: ParticipantV1) =>
+  const harnessOfRecord = (p: Participant) =>
     typeof p.harness === 'string' && p.harness.trim() ? p.harness.trim() : null;
   for (const p of participants ?? []) {
     const ref = sessionRefOf(p);
@@ -445,7 +441,7 @@ export function blockedParticipants(
 export function pendingStalls(
   home: string,
   task: string,
-  probe: (ps: ParticipantV1[] | undefined) => StalledParticipant[] | null,
+  probe: (ps: Participant[] | undefined) => StalledParticipant[] | null,
   { now = Date.now(), retryMs = 0, maxTries = 1 } = {},
 ): {
   fresh: StalledParticipant[];
@@ -549,7 +545,7 @@ export function beatRound(
 
 /** Message extract for a notification. The sender is named by ADDRESS and the artifact by FILENAME:
  * a record id or a metadata id would be a machine tail instead of a name. Both come from the journal. */
-function previewOf(home: string, meta: TaskV1, m: MessageV1): NotificationMessage {
+function previewOf(home: string, meta: Task, m: Message): NotificationMessage {
   const sender = meta.participants.find((p) => p.id === m.sender);
   let artifact: string | null = null;
   if (m.artifact) {
@@ -583,7 +579,7 @@ function brokenPreview(note: BrokenNote, now: number): NotificationMessage {
   };
 }
 
-function stoppedRuntimeRecord(p: ParticipantV1): boolean {
+function stoppedRuntimeRecord(p: Participant): boolean {
   const m = p?.metadata as Record<string, unknown> | undefined;
   if (!m) return false;
   if (typeof m.nativeLaunchId === 'string' && m.nativeUnlaunched === m.nativeLaunchId) return true;
@@ -599,7 +595,7 @@ function stoppedRuntimeRecord(p: ParticipantV1): boolean {
   return false;
 }
 
-function deliveryDriver(p: ParticipantV1, endpoint: Wake | null, registry: Registry) {
+function deliveryDriver(p: Participant, endpoint: Wake | null, registry: Registry) {
   if (!endpoint?.deliveryHarness) return driverFor(registry, harnessOf(p, registry));
   if (
     !unboundContact(p) ||
@@ -643,8 +639,8 @@ export async function supervisorRound(
   const events: string[] = [];
   const knocked: string[] = [];
   let changed = false;
-  const journals = new Map<string, TaskV1>([[task, meta]]);
-  const journalOf = (id: string): TaskV1 => {
+  const journals = new Map<string, Task>([[task, meta]]);
+  const journalOf = (id: string): Task => {
     if (!journals.has(id)) journals.set(id, readTask(home, id));
     return journals.get(id)!;
   };
@@ -1096,7 +1092,7 @@ export async function reportResets(
 async function reportTo(
   home: string,
   task: string,
-  orchestrator: ParticipantV1,
+  orchestrator: Participant,
   lines: string[],
   {
     registry,

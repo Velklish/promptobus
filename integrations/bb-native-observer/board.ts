@@ -7,9 +7,9 @@ import {
   piecesOf,
   SHIPPED_REGISTRY,
   STEP_NAME_PATTERN,
-  type MessageV1,
-  type ParticipantV1,
-  type TaskV1,
+  type Message,
+  type Participant,
+  type Task,
 } from '../../src/index.ts';
 import { boardSchema, historySchema, pieceSchema, rootsSchema, type Board } from './contract.js';
 import {
@@ -39,7 +39,7 @@ const BB_STEPS = ['worker', 'reviewer', 'approver'];
 
 /** Places a BB participant, which records no address, as the adapter's step check does; the full rule is in the README's
  * Board section. */
-export function placed(participants: readonly ParticipantV1[]): ParticipantV1[] {
+export function placed(participants: readonly Participant[]): Participant[] {
   const named = new Map<string, string>(),
     chosen = new Set<string>(),
     split = new Set<string>();
@@ -91,7 +91,7 @@ export function placed(participants: readonly ParticipantV1[]): ParticipantV1[] 
 }
 
 const stepName = new RegExp(STEP_NAME_PATTERN);
-export function boardSteps(task: Pick<TaskV1, 'participants'>, recorded?: unknown): string[] {
+export function boardSteps(task: Pick<Task, 'participants'>, recorded?: unknown): string[] {
   if (recorded !== undefined) {
     if (
       !Array.isArray(recorded) ||
@@ -135,7 +135,7 @@ function stallsOf(root: string, taskId: string, budget: ReadBudget): Record<stri
     }),
   );
 }
-function openQuestion(participantId: string, messages: readonly MessageV1[]): string | null {
+function openQuestion(participantId: string, messages: readonly Message[]): string | null {
   const asked = messages.filter((message) => message.type === 'question' && message.sender === participantId);
   const open = asked.filter((question) =>
     question.recipients.some(
@@ -164,7 +164,7 @@ function sampleNotice(
     notices.push('Sample incomplete: some delivery intents could not be read as complete records.');
   return notices.length ? { notice: notices.join(' ') } : {};
 }
-function runOf(root: string, task: TaskV1, budget: ReadBudget, beforeIntentRead?: BeforeIntentRead) {
+function runOf(root: string, task: Task, budget: ReadBudget, beforeIntentRead?: BeforeIntentRead) {
   const participants = placed(task.participants);
   const { messages, unread, older, pending, incompleteIntents } = boardMessages(
     root,

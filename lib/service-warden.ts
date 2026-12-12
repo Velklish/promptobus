@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { Worker } from 'node:worker_threads';
 import path from 'node:path';
 import { requireTaskId, taskDir } from '../dist/index.js';
-import type { ParticipantV1, PromptobusHost, SessionSnapshot } from '../dist/index.js';
+import type { Participant, PromptobusHost, SessionSnapshot } from '../dist/index.js';
 import { readTask } from './store.js';
 import { taskWardenHost } from './warden.js';
 import type { TaskWardenResult } from './warden.js';
@@ -232,7 +232,7 @@ export class ServiceWarden {
     return entry.promise;
   }
 
-  async observe(participants: ParticipantV1[], records: RecordVersion[] = []): Promise<SessionSnapshot> {
+  async observe(participants: Participant[], records: RecordVersion[] = []): Promise<SessionSnapshot> {
     if (this.closing || this.failure) return null;
     await this.ready;
     if (this.closing || this.failure) return null;

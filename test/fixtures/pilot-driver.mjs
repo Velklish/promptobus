@@ -154,7 +154,7 @@ function drivers({ ids, reserve, omit, activation = 'pull', wake, managedHttp = 
             id: current?.sessionId ?? null,
           };
         },
-        async spawn({ service, servers, env, denyTools }, { ref, home, task, address, persist }) {
+        async spawn({ service, servers, env, denyTools, driverReservation }, { ref, home, task, address, persist }) {
           trace({ event: 'spawn', id, ref, address, denyTools });
           const file = record(ref),
             launchId = service.launchId;
@@ -164,7 +164,7 @@ function drivers({ ids, reserve, omit, activation = 'pull', wake, managedHttp = 
             task,
             address,
             { sessionRecord: file },
-            reserve ? { harness: id, sessionRef: ref, metadata: { nativeLaunchId: launchId } } : null,
+            reserve ? { harness: id, sessionRef: ref, metadata: { nativeLaunchId: launchId } } : driverReservation,
           );
           writePrivate(file, { home, task, address, ref, launchId, sessionId: null });
           await service.beforeStart(file);
@@ -202,6 +202,7 @@ function drivers({ ids, reserve, omit, activation = 'pull', wake, managedHttp = 
           await service.realize(sessionId);
           trace({
             event: 'bound',
+            launchId,
             id,
             sessionId,
             address,

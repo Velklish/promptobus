@@ -12,12 +12,12 @@ import {
   requireTaskId,
   sessionIdOf,
   type PromptobusHost,
-  type TaskV1,
+  type Task,
 } from '../dist/index.js';
 import { OwnedReadChanged, ownedReader, type OwnedReader } from '../dist/fs/owned-reader.js';
-import { taskFile } from '../dist/v1/layout.js';
-import { readFencedMessages, validOrderId } from '../dist/v1/message-order.js';
-import { requireValid } from '../dist/v1/validate.js';
+import { taskFile } from '../dist/bus/layout.js';
+import { readFencedMessages, validOrderId } from '../dist/bus/message-order.js';
+import { requireValid } from '../dist/bus/validate.js';
 import { resolveSessionIdentity } from './drivers.js';
 
 const PAGE_SIZE = 10;
@@ -78,11 +78,11 @@ function readTask(reader: OwnedReader, home: string, id: string) {
     throw new GateError(`task ${id} journal is malformed`);
   }
   requireValid('task', value, { task: id });
-  return value as TaskV1;
+  return value as Task;
 }
 
 // A teamlead may declare its parent task and teamlead address; that parent record must link this child to the same session.
-function declaredByOwner(reader: OwnedReader, home: string, meta: TaskV1, identity: ReturnType<typeof identityFor>) {
+function declaredByOwner(reader: OwnedReader, home: string, meta: Task, identity: ReturnType<typeof identityFor>) {
   if ((!identity.task || identity.task === meta.id) && (!identity.role || identity.role === ORCHESTRATOR)) return true;
   if (!identity.role?.startsWith('teamlead:') || !meta.parent || (identity.task && identity.task !== meta.parent))
     return false;
@@ -105,7 +105,7 @@ function authorizedTask(reader: OwnedReader, home: string, id: string, identity:
   return { meta, owner };
 }
 
-function sample(reader: OwnedReader, home: string, task: TaskV1, before: Cursor) {
+function sample(reader: OwnedReader, home: string, task: Task, before: Cursor) {
   const stalls: Cursor['stalls'] = Object.create(null);
   const changes = [];
   if (task.status === 'done' && !before.closed) {

@@ -13,7 +13,7 @@ import type { ErrorCode } from './errors.js';
 import { blobLockDir, lockDir, taskDir, taskFile, tasksDir } from './layout.js';
 import type { FaultHook } from './messages.js';
 import { SCHEMA_VERSION, TASK_ID_RE } from './model.js';
-import type { ParticipantV1, TaskV1 } from './model.js';
+import type { Participant, Task } from './model.js';
 import { requireValid, validate } from './validate.js';
 
 /** Store clock: the suite substitutes its own so stamps are predictable. */
@@ -23,17 +23,17 @@ export type Clock = () => Date;
 export interface NewTask {
   id: string;
   title: string;
-  owner: ParticipantV1;
+  owner: Participant;
   adapter?: Record<string, unknown>;
   parent?: string;
-  teamlead?: ParticipantV1;
-  rootContact?: ParticipantV1;
+  teamlead?: Participant;
+  rootContact?: Participant;
 }
 
 interface TaskLinkIntent {
   parent: string;
-  child: TaskV1;
-  teamlead: ParticipantV1;
+  child: Task;
+  teamlead: Participant;
 }
 
 export interface TaskLinkRepair {
@@ -68,7 +68,7 @@ function pendingLinks(home: string, parent: string): string[] {
   }
 }
 
-function ownerSession(p: ParticipantV1): string | null {
+function ownerSession(p: Participant): string | null {
   const value = p.metadata.owner;
   return typeof value === 'string' && value.trim() ? value : null;
 }
@@ -237,7 +237,7 @@ export function readTask(
   cli: ReaderVersion = null,
   fault: FaultHook = NO_FAULT,
   read: (file: string) => string | null = (file) => readFileSync(file, 'utf8'),
-): TaskV1 {
+): Task {
   const file = taskFile(home, task);
   let raw;
   try {
@@ -289,12 +289,12 @@ export function readTask(
       { task, file, at: verdict.at },
     );
   }
-  return meta as TaskV1;
+  return meta as Task;
 }
 
 /** Write the journal whole. Validation before the write: the bad never enters the store. */
-export function writeTask(home: string, meta: TaskV1, now: Clock): TaskV1 {
-  const next: TaskV1 = { ...meta, updated: now().toISOString() };
+export function writeTask(home: string, meta: Task, now: Clock): Task {
+  const next: Task = { ...meta, updated: now().toISOString() };
   requireValid('task', next, { task: next.id });
   const current = readTask(home, next.id);
   if (current.parent !== next.parent) {
@@ -305,7 +305,7 @@ export function writeTask(home: string, meta: TaskV1, now: Clock): TaskV1 {
 }
 
 /** Publish a complete first journal without replacing an earlier writer. */
-function writeNewTask(home: string, meta: TaskV1, fault: FaultHook = NO_FAULT): TaskV1 {
+function writeNewTask(home: string, meta: Task, fault: FaultHook = NO_FAULT): Task {
   const file = taskFile(home, meta.id);
   mkdirSync(taskDir(home, meta.id), { recursive: true });
   const temp = path.join(taskDir(home, meta.id), `.tmp-task-${randomUUID()}`);
@@ -329,10 +329,10 @@ export function createTask(
   now: Clock,
   fault: FaultHook = NO_FAULT,
   cli: ReaderVersion = null,
-): TaskV1 {
-  requireValid('participant', owner, { task: id, participant: (owner as ParticipantV1)?.id });
+): Task {
+  requireValid('participant', owner, { task: id, participant: (owner as Participant)?.id });
   const at = now().toISOString();
-  const meta: TaskV1 = {
+  const meta: Task = {
     schemaVersion: SCHEMA_VERSION,
     id,
     title,
@@ -353,7 +353,7 @@ export function createTask(
   }
   if (!teamlead)
     fail('schema-invalid', `child task ${id} needs a teamlead participant in parent ${parent}`, { task: id, parent });
-  const linked: ParticipantV1 = { ...teamlead, metadata: { ...teamlead.metadata, childTask: id } };
+  const linked: Participant = { ...teamlead, metadata: { ...teamlead.metadata, childTask: id } };
   const intent: TaskLinkIntent = { parent, child: meta, teamlead: linked };
   validTaskLink(intent, parent);
   return withTaskLock(home, parent, () => {
@@ -380,7 +380,7 @@ export function createTask(
     if (existsSync(file))
       fail('task-exists', `task ${id} has an unfinished parent link in ${parent}`, { task: id, parent, file });
     writeJsonAtomic(file, intent);
-    let child: TaskV1;
+    let child: Task;
     try {
       child = writeNewTask(home, meta, fault);
     } catch (e) {
@@ -407,11 +407,11 @@ export function listTasks(
   cli: ReaderVersion = null,
   fault: FaultHook = NO_FAULT,
 ): {
-  tasks: TaskV1[];
+  tasks: Task[];
   broken: BrokenTask[];
 } {
   const dir = tasksDir(home);
-  const tasks: TaskV1[] = [];
+  const tasks: Task[] = [];
   const broken: BrokenTask[] = [];
   let names: string[];
   try {
@@ -511,11 +511,11 @@ export function recoverTaskLinks(
   return { links, linkFailures };
 }
 
-export function participantOf(meta: TaskV1, id: string): ParticipantV1 | null {
+export function participantOf(meta: Task, id: string): Participant | null {
   return meta.participants.find((p) => p.id === id) ?? null;
 }
 
-export function requireParticipant(meta: TaskV1, id: string): ParticipantV1 {
+export function requireParticipant(meta: Task, id: string): Participant {
   const found = participantOf(meta, id);
   if (!found) {
     fail('participant-not-found', `task ${meta.id} has no participant «${id}»`, {
@@ -531,10 +531,10 @@ export function requireParticipant(meta: TaskV1, id: string): ParticipantV1 {
 export function addParticipant(
   home: string,
   task: string,
-  participant: ParticipantV1,
+  participant: Participant,
   now: Clock,
   cli: ReaderVersion = null,
-): ParticipantV1 {
+): Participant {
   requireValid('participant', participant, { task, participant: participant?.id });
   return withTaskLock(home, task, () => {
     const meta = readTask(home, task, cli);
@@ -563,10 +563,10 @@ export function addParticipant(
 export function putParticipant(
   home: string,
   task: string,
-  participant: ParticipantV1,
+  participant: Participant,
   now: Clock,
   cli: ReaderVersion = null,
-): TaskV1 {
+): Task {
   requireValid('participant', participant, { task, participant: participant?.id });
   return withTaskLock(home, task, () => {
     const meta = readTask(home, task, cli);
@@ -578,10 +578,10 @@ export function putParticipant(
 export function assignParticipant(
   home: string,
   task: string,
-  participant: ParticipantV1,
+  participant: Participant,
   now: Clock,
   cli: ReaderVersion = null,
-): TaskV1 {
+): Task {
   requireValid('participant', participant, { task, participant: participant?.id });
   return withTaskLock(home, task, () =>
     withMessageCommit(home, () => {
@@ -600,15 +600,9 @@ export function assignParticipant(
 }
 
 /** What can be patched on a participant record. `id` is not patched: it is the address. */
-export type ParticipantPatch = Partial<Omit<ParticipantV1, 'id'>>;
+export type ParticipantPatch = Partial<Omit<Participant, 'id'>>;
 
-/**
- * Patch a participant by fields. Not a whole replace: in legacy
- * `upsertParticipant` a second call that adds a field must put back the same
- * record, or the first call's fields vanish in silence. The schema is checked
- * AFTER the merge — a patch that breaks the record refuses before the journal
- * is written.
- */
+/** Validate the merged participant before writing the journal. */
 export function patchParticipant(
   home: string,
   task: string,
@@ -616,11 +610,11 @@ export function patchParticipant(
   patch: ParticipantPatch,
   now: Clock,
   cli: ReaderVersion = null,
-): ParticipantV1 {
+): Participant {
   return withTaskLock(home, task, () => {
     const meta = readTask(home, task, cli);
     const was = requireParticipant(meta, id);
-    const next: ParticipantV1 = { ...was, ...patch, id: was.id };
+    const next: Participant = { ...was, ...patch, id: was.id };
     requireValid('participant', next, { task, participant: id });
     writeTask(
       home,
@@ -660,7 +654,7 @@ export function closeTask(
   now: Clock,
   adapter?: Record<string, unknown>,
   cli: ReaderVersion = null,
-): TaskV1 {
+): Task {
   return withTaskLock(home, task, () => {
     const meta = readTask(home, task, cli);
     if (meta.status === 'done') return meta;
@@ -696,7 +690,7 @@ export function closeTask(
 }
 
 /** Whether the task is active. Send into a closed one is a refusal: a closed task's correspondence is not continued. */
-export function requireActive(meta: TaskV1): TaskV1 {
+export function requireActive(meta: Task): Task {
   if (meta.status !== 'active') {
     fail('task-closed', `task ${meta.id} is closed`, { task: meta.id, status: meta.status });
   }

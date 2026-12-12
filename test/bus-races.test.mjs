@@ -30,7 +30,7 @@ const STATUS = new URL('../lib/status.js', import.meta.url).href;
 const HISTORY = new URL('../lib/history.js', import.meta.url).href;
 const PRUNE = new URL('../lib/prune.js', import.meta.url).href;
 const SWEEP = new URL('../lib/sweep.js', import.meta.url).href;
-const SB = mkdtempSync(path.join(os.tmpdir(), 'promptobus-v1-races-'));
+const SB = mkdtempSync(path.join(os.tmpdir(), 'promptobus-bus-races-'));
 process.on('exit', () => rmSync(SB, { recursive: true, force: true }));
 
 const J = JSON.stringify;

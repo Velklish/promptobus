@@ -16,7 +16,7 @@ import { sessionKey } from '../lib/harness-registry.js';
 import { pidAlive, reapHolder } from '../lib/opencode-session.js';
 import { openObservedSession } from '../lib/observed-session.js';
 import { withDirLockAsync } from '../dist/fs/lock.js';
-import { writeTask } from '../dist/v1/store.js';
+import { writeTask } from '../dist/bus/store.js';
 import { processIdentity } from '../lib/service-state.js';
 import { sweep } from '../lib/sweep.js';
 import { createWorktree } from '../lib/worktree.js';
@@ -133,7 +133,10 @@ async function scopedStopFixture(task, observed = false) {
     mkdirSync(storage, { recursive: true });
     writeTask(
       HOME,
-      { ...store.readTask(HOME, task), adapter: { bbObservation: { threadId: 'thr_scoped', storage } } },
+      {
+        ...store.readTask(HOME, task),
+        adapter: { bbObservation: { threadId: 'thr_scoped', storage, protocol: 'native', nativeVersion: 2 } },
+      },
       () => new Date(),
     );
   }

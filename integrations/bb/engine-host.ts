@@ -12,7 +12,7 @@ import {
   APPROVER,
   STRICT_LAUNCH_POLICY_VERSION,
 } from 'promptobus';
-import type { HostLaunchAttempt, HostLaunchTarget, ParticipantV1, StrictLaunchPolicy } from 'promptobus';
+import type { HostLaunchAttempt, HostLaunchTarget, Participant, StrictLaunchPolicy } from 'promptobus';
 import { engineInput, launchAdmissionInputSchema, launchAdmissionOutputSchema } from './contract.js';
 import type { CollectionIdentity, LaunchAdmissionInput, LaunchAdmissionOutput } from './contract.js';
 import type { BuildIdentity } from './build-identity.js';
@@ -379,7 +379,7 @@ export async function engineOperation(input: unknown) {
     },
   });
   if (request.operation === 'reserve') {
-    const participant: ParticipantV1 = {
+    const participant: Participant = {
       id: b.participant,
       role: b.role,
       harness: 'bb',

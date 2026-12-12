@@ -89,10 +89,14 @@ mkdirSync(path.join(root, 'private-home'));
 writeFileSync(path.join(root, 'private-home', 'sentinel'), 'owned fixture');
 
 await test('Public Stop retires a declined command only with durable terminal proof', async (t) => {
-  const holder = spawn(process.execPath, [path.resolve('lib/codex-hold.js'), sessionFile(ref, env)], {
-    env,
-    stdio: 'ignore',
-  });
+  const holder = spawn(
+    process.execPath,
+    [path.resolve('lib/codex-hold.js'), sessionFile(ref, env), participant.metadata.nativeLaunchId],
+    {
+      env,
+      stdio: 'ignore',
+    },
+  );
   const exited = new Promise((resolve) => holder.once('exit', resolve));
   let held;
   try {

@@ -37,7 +37,7 @@ mkdirSync(process.env.CLAUDE_CONFIG_DIR, { recursive: true });
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(ROOT, 'bin', 'promptobus.js');
-const SCHEMA = JSON.parse(readFileSync(path.join(ROOT, 'schemas', 'v1', 'pipeline.schema.json'), 'utf8'));
+const SCHEMA = JSON.parse(readFileSync(path.join(ROOT, 'schemas', 'bus', 'pipeline.schema.json'), 'utf8'));
 
 const bus = await import('../dist/index.js');
 const pipe = await import('../dist/pipeline.js');

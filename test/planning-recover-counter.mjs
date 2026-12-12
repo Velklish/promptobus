@@ -1,7 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 
-const engine = new URL('../dist/v1/engine.js', import.meta.url).href;
+const engine = new URL('../dist/bus/engine.js', import.meta.url).href;
 const event = 'promptobus-test-engine-recover';
 const recoveries = new Map();
 

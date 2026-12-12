@@ -193,7 +193,7 @@ export const SUITE_PREFIXES = [
   // workspace per case, and an entry sweeps everything that starts with it.
   'promptobus-telemetry-',
   'promptobus-test-',
-  'promptobus-v1-',
+  'promptobus-bus-',
   'promptobus-wt-',
 ];
 

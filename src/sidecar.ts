@@ -7,7 +7,7 @@ import { writeFileAtomic, writeJsonAtomic } from './fs/atomic.js';
 import { LOCK_WAIT_MS, withDirLock, withDirLockAsync } from './fs/lock.js';
 import type { LockHolder } from './fs/lock.js';
 import { pidAlive } from './fs/proc.js';
-import { blobLockDir, lockDir } from './v1/layout.js';
+import { blobLockDir, lockDir } from './bus/layout.js';
 import { addrDir, GateError, requireTaskId, TASK_ID_RE, taskDir, tasksDir } from './protocol.js';
 
 // --- directories -------------------------------------------------------------

@@ -1,8 +1,10 @@
+import { PROC_MAX_OUTPUT } from './exec.js';
+import { shellQuote } from '../dist/fs/shell.js';
 import { previewLaunch, type LaunchPreparationRequired } from './launch-preview.js';
 import { finalizeManagedServiceLaunch, revokeFailedManagedLaunch } from './service-launch.js';
 import { LiveAdmissionError, liveCapNote, reservedSpawn, withReservationIdle } from './live-reservation.js';
 import {
-  persistLegacyParticipant,
+  persistDriverParticipant,
   persistNativeParticipant,
   releaseNativeReservation,
   requireNativeTerminal,
@@ -33,8 +35,6 @@ import {
   fail,
   runLogged,
   runProc,
-  shellQuote,
-  PROC_MAX_OUTPUT,
   GIT_NET_TIMEOUT_MS,
   PROC_INSTALL_TIMEOUT_MS,
   toPosix,
@@ -85,7 +85,7 @@ import {
   writeJsonAtomic,
 } from './store.js';
 import { participantAudience } from './participant-context.js';
-import { writeTask as writeTaskJournal } from '../dist/v1/store.js';
+import { writeTask as writeTaskJournal } from '../dist/bus/store.js';
 import { PROMPTOBUS_SERVER, harnessName } from './contract.js';
 import {
   WORKTREE_BRANCH_PREFIX,
@@ -156,8 +156,8 @@ import type { StrictHarnessChooser, StrictLaunchAdmission } from './strict-launc
 import type {
   HostMcpAudience,
   PromptobusHost,
-  TaskV1,
-  ParticipantV1,
+  Task,
+  Participant,
   RoleRegistry,
   LaunchFile,
   HostModuleNote,
@@ -170,8 +170,8 @@ import type { ParticipantTools } from './prompts/roles.js';
 type Selection = ReturnType<typeof prepareNativeContext>;
 type Routed = NonNullable<Awaited<ReturnType<typeof routeLift>>>;
 type Contacts = ReturnType<typeof contactsOf>;
-type TaskIdentity = Pick<TaskV1, 'id'> & Partial<Pick<TaskV1, 'adapter'>>;
-type TaskName = TaskIdentity & Pick<TaskV1, 'title'>;
+type TaskIdentity = Pick<Task, 'id'> & Partial<Pick<Task, 'adapter'>>;
+type TaskName = TaskIdentity & Pick<Task, 'title'>;
 interface SpawnMetadata {
   childTask?: string;
   sessionId?: string;
@@ -187,7 +187,7 @@ interface SpawnMetadata {
   title?: string;
   nativeLaunchId?: string;
 }
-type SpawnParticipant = Omit<ParticipantV1, 'metadata'> & { metadata: ParticipantV1['metadata'] & SpawnMetadata };
+type SpawnParticipant = Omit<Participant, 'metadata'> & { metadata: Participant['metadata'] & SpawnMetadata };
 export interface SpawnOptions extends NonNullable<Parameters<typeof prepareNativeContext>[1]['options']> {
   repo?: string;
   brief?: string;
@@ -245,15 +245,15 @@ interface McpNote {
 interface Retitle extends NonNullable<Parameters<typeof retitleTask>[2]> {
   preview?: string;
 }
-interface NewTask extends Pick<TaskV1, 'id' | 'title' | 'status' | 'adapter' | 'participants'> {}
+interface NewTask extends Pick<Task, 'id' | 'title' | 'status' | 'adapter' | 'participants'> {}
 export interface TeamleadPlan {
   host: PromptobusHost;
   home: string;
   root: string;
   rootTask: string;
   childTask: string;
-  rootMeta: TaskV1;
-  childMeta: TaskV1 | null;
+  rootMeta: Task;
+  childMeta: Task | null;
   address: string;
   slug: string;
   title: string;
@@ -290,7 +290,7 @@ export interface SpawnPlan {
   home: string;
   taskId: string;
   createNew: NewTask | null;
-  participant: ParticipantV1 | null;
+  participant: Participant | null;
   slug: string;
   address: string;
   ownerName: string;
@@ -370,8 +370,8 @@ interface TeamleadRebindIntent {
   sessionId: string;
   oldRootSession?: unknown;
   oldChildSession?: unknown;
-  rootParticipant: ParticipantV1;
-  childParticipant: ParticipantV1;
+  rootParticipant: Participant;
+  childParticipant: Participant;
   native?: NativeTeamleadReservation;
 }
 
@@ -762,7 +762,7 @@ export function openLaunchStore(
     home: string;
     taskId: string;
     address: string;
-    participant: ParticipantV1 | null;
+    participant: Participant | null;
     driver: LibDriver;
     strictLaunch?: StrictLaunchAdmission | null;
     reuse?: boolean;
@@ -853,7 +853,7 @@ export function refuseParticipantPrefix(
   slug: string,
   route: string,
   registry: RoleRegistry,
-  participants: readonly ParticipantV1[] = [],
+  participants: readonly Participant[] = [],
   addressFor: (slug: string) => string = workerAddress,
 ) {
   const owner = stemOwner(registry, slug);
@@ -945,9 +945,7 @@ function shortStamp(stamp: unknown) {
   return m ? `${m[1]}${m[2]}-${m[3]}${m[4]}` : null;
 }
 
-// Name tail: the task stamp, or for a former-CLI record without one — its id. Slug and
-// stamp are mechanism fields and in the v1 journal they live in `adapter`: the task's own
-// fields there are title, status, owner, and participants.
+// The engine also accepts tasks without an adapter stamp.
 function machineTail(task: TaskIdentity) {
   return task.adapter?.stamp ?? task.id;
 }
@@ -1078,7 +1076,7 @@ function teamleadRebindFile(home: string, rootTask: string, address: string) {
   return path.join(path.dirname(taskFile(home, rootTask)), 'rebinds', `${address.slice('teamlead:'.length)}.json`);
 }
 
-const nativeTeamleadState = (p: ParticipantV1 | null | undefined): NativeTeamleadState =>
+const nativeTeamleadState = (p: Participant | null | undefined): NativeTeamleadState =>
   JSON.parse(
     JSON.stringify({
       id: p?.id,
@@ -1226,7 +1224,7 @@ export function recoverTeamleadRebind(
           !p.metadata.nativeStop &&
           !p.metadata.nativePendingLaunchId &&
           !p.metadata.nativeUnlaunched;
-        const same = (p: ParticipantV1 | null, expected: NativeTeamleadState) =>
+        const same = (p: Participant | null, expected: NativeTeamleadState) =>
           isDeepStrictEqual(nativeTeamleadState(p), expected);
         if (!intent.native!.launchId || !validNext(nextRoot) || !validNext(nextChild))
           throw new GateError('native teamlead rebind has invalid new launch metadata');
@@ -1234,7 +1232,7 @@ export function recoverTeamleadRebind(
           !(same(lead, intent.native.oldRoot) || same(lead, nextRoot)) ||
           !(same(owner, intent.native.oldChild) || same(owner, nextChild))
         ) {
-          const withoutStop = (p: ParticipantV1 | null) => {
+          const withoutStop = (p: Participant | null) => {
             const state = nativeTeamleadState(p);
             delete state.metadata.nativeStop;
             return state;
@@ -1917,21 +1915,7 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
         retitle = { title: explicitTaskTitle, explicit: true };
       }
     } else if (!taskMeta.adapter.titleExplicit && (!participant || (was.title && was.title !== workTitle))) {
-      // Recalculation is where THIS address's line in the task title changed: a new track
-      // or a restart with a different brief. That is how it skips two cases. A routine
-      // restart with the same brief: `applyParticipant` puts the rewritten record at the
-      // END of the list, and `titleFromLines` reads in order — a three-track task would
-      // rename from "A · B · C" to "B · C · A" for no reason. And a former-CLI record
-      // that has no `title` field at all: assembly would take titles only from those who
-      // have one, i.e. replace the task title with the title of one slice — exactly the
-      // trouble this left behind.
-      //
-      // `preview`, not `title`: a prediction for `--dry-run` print. Put it in `title`
-      // and the under-lock recalculation dies on `??`, and the race comes back in silence.
-      // The former record of this address is dropped from assembly: under the lock the
-      // new one has already overwritten it, and a prediction with both lines would
-      // diverge from the live run. The line then travels to the end of the list — the
-      // under-lock recalculation will see it there too.
+      // Preview only changed track titles. Recalculate the final title under lock after replacing this address.
       const lines = titleFromLines(
         {
           participants: [
@@ -2188,7 +2172,7 @@ async function planSpawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<
     worktreeDeps: plannedWorktreeDeps,
     rebuild: buildLaunch,
     // A recorded branch point is not recomputed: on a branch the worker already worked
-    // on, HEAD is not the branch point. A former-CLI record has no field.
+    // on, HEAD is not the branch point.
     knownBaseSha: was.baseSha ?? null,
     knownWorktreeGeneration,
     // The session is lifted right in the worker's working tree: spawn creates the directory.
@@ -3062,6 +3046,7 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
               root: plan.repoAbs,
               role: plan.ownerName,
             }),
+            ...(!reservesLaunch ? { driverLaunchId: spawnLaunchId } : {}),
             mcpPermissions: plan.mcpPermissions,
             // Record harness is the one that lifts it. Without it the registry would assign
             // the participant `fallback`, and all further work with its session — state, stop,
@@ -3084,7 +3069,7 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
             name: plan.name,
             sessionRef: plan.name,
             session: null,
-            ...plan.launch.prelaunchBinding,
+            ...(reservesLaunch ? plan.launch.prelaunchBinding : {}),
             ...(plan.workTitle ? { title: plan.workTitle } : {}),
             worktreeName: plan.wtName,
             started: new Date().toISOString(),
@@ -3111,7 +3096,7 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
     reserved = reserve();
   }
 
-  let record: ParticipantV1 | undefined = reserved?.record;
+  let record: Participant | undefined = reserved?.record;
   try {
     const abortWorktree = (reason: string): never => {
       if (reservesLaunch) throw new GateError(reason);
@@ -3154,8 +3139,9 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
           taskGenerations: currentTaskGenerations,
         });
         if (!rechecked.ok) return abortWorktree(rechecked.reason);
+        worktreeGeneration = rechecked.generation;
       }
-      const made = createWorktree(plan.repoAbs, plan.worktreePath, plan.branch, plan.base);
+      const made = createWorktree(plan.repoAbs, plan.worktreePath, plan.branch, plan.base, worktreeGeneration);
       if (!made.created) return abortWorktree(`git worktree add: ${made.error} — the worker has nowhere to work`);
       if (made.reused)
         ok(
@@ -3240,7 +3226,10 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
     plan.prompt = rebuilt.prompt;
     plan.launch = rebuilt.launch;
     if (reservesLaunch) plan.launch.launchId = record.metadata.nativeLaunchId as string;
-    else plan.launch.launchId ??= spawnLaunchId;
+    else {
+      plan.launch.driverReservation = record;
+      plan.launch.launchId ??= spawnLaunchId;
+    }
     const priorLayer = (plan.participant?.metadata?.launchLayer ?? null) as Record<string, unknown> | null;
     const strictWrite = await prepareStrictCheckoutWrite(plan.strictLaunch, plan.launch, { priorLayer });
     plan.env = (
@@ -3267,7 +3256,7 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
       if (Object.keys(launchLayer).length > 0) {
         if (reservesLaunch) persistNativeParticipant(plan.home, plan.taskId, record, { launchLayer });
         else {
-          persistLegacyParticipant(plan.home, plan.taskId, {
+          persistDriverParticipant(plan.home, plan.taskId, record!, {
             ...record,
             metadata: { ...record.metadata, launchLayer },
           });
@@ -3332,19 +3321,16 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
       persist: (id, state, sessionId) => {
         const deliveryLaunchId =
           (record!.metadata.nativeLaunchId as string | undefined) ?? plan.launch.launchId ?? spawnLaunchId;
+        const sessionRecord =
+          (record!.metadata.sessionRecord as string | undefined) ??
+          plan.launch.sessionRecord ??
+          plan.launch.prelaunchBinding?.sessionRecord;
         const deliveryPatch =
           state !== 'dead' && Boolean(id ?? sessionId)
             ? deliveredContextState(plan.selectedContext, {
                 launchId: deliveryLaunchId,
                 sessionId: sessionId ?? id ?? null,
-                sessionRecord:
-                  (reservesLaunch
-                    ? (record!.metadata.sessionRecord as string | undefined)
-                    : (participantOf(readTask(plan.home, plan.taskId), plan.address)?.metadata.sessionRecord as
-                        | string
-                        | undefined)) ??
-                  plan.launch.sessionRecord ??
-                  null,
+                sessionRecord: sessionRecord ?? null,
               })
             : {};
         if (reservesLaunch)
@@ -3353,8 +3339,8 @@ async function spawnImpl(host: PromptobusHost, opts: SpawnOptions): Promise<Spaw
             ...(sessionId ? { sessionId } : {}),
             ...deliveryPatch,
           });
-        const sessionRecord = participantOf(readTask(plan.home, plan.taskId), plan.address)?.metadata.sessionRecord;
-        return persistLegacyParticipant(plan.home, plan.taskId, {
+        const reservedBinding = { ...record!, metadata: { ...record!.metadata, ...plan.launch.prelaunchBinding } };
+        return persistDriverParticipant(plan.home, plan.taskId, reservedBinding, {
           ...record!,
           metadata: {
             ...record!.metadata,

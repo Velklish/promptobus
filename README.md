@@ -369,7 +369,7 @@ import { runPromptobus } from 'promptobus/cli';
 
 | Specifier | Contents |
 |---|---|
-| `promptobus` | Protocol and store v1: `openEngine`, `inspectStoreMigrationState`, tasks, participants, messages, artifacts, recoverable fan-out, history; the MCP factory; host and driver types |
+| `promptobus` | `openEngine`, `inspectStoreMigrationState`, `Task`, `Participant`, `Message`, `Artifact`, recoverable fan-out, history; the MCP factory; host and driver types |
 | `promptobus/host` | The `PromptobusHost` contract and `createStandaloneHost` |
 | `promptobus/hooks` | Hook planner for the Stop and SessionStart loop guard; Cursor installs its stop event only |
 | `promptobus/bb-reviewer` | Constrained Codex executor and bounded file tools for the optional BB reviewer provider |
@@ -380,7 +380,7 @@ import { runPromptobus } from 'promptobus/cli';
 | `promptobus/telemetry` | Participant generation rows and role summaries: `telemetryStats(host, { task })`, `telemetrySummary` and their record types |
 | `promptobus/integration` | What a host embedding the bus reads instead of package files: the installed version, the values the CLI prints, the shipped drivers' declarations, the install plan, the routing readiness report, store migration marker inspection, physical install root ownership and shared Git exclude rules |
 | `promptobus/cli` | `runPromptobus(argv, { host, cwd, env, input, output })` and `COMMANDS`, the command vocabulary |
-| `promptobus/schemas/*` | JSON schemas for task, participant, message, artifact, the gate record, the handover record and the model-routing documents |
+| `promptobus/schemas/*` | Eight schemas under `promptobus/schemas/bus/` for store records, digest, pipeline and hand-off evidence, plus model-routing schemas under `promptobus/schemas/model-routing/` |
 
 `openEngine` takes a store location (`root` or `home`) and a routing policy; it never searches the disk for a workspace. Package sources import only Node built-ins and never read `process.env` or write to stdout — diagnostics, session identity and the harness name arrive as arguments, so the environment and the output stay with the consumer. Details: [reference/01-overview.md](https://github.com/Velklish/promptobus/blob/v0.39.0/docs/reference/01-overview.md), [reference/02-host.md](https://github.com/Velklish/promptobus/blob/v0.39.0/docs/reference/02-host.md), [reference/04-protocol.md](https://github.com/Velklish/promptobus/blob/v0.39.0/docs/reference/04-protocol.md).
 

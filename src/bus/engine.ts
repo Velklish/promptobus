@@ -1,3 +1,4 @@
+import { MESSAGE_TYPES } from '../protocol.js';
 import { isDeepStrictEqual } from 'node:util';
 import { ownedReader } from '../fs/owned-reader.js';
 import {
@@ -66,8 +67,8 @@ import type {
   RecoverFailure,
   Repair,
 } from './messages.js';
-import { MESSAGE_TYPES_V1, TASK_ID_RE } from './model.js';
-import type { ArtifactV1, MessageV1, ParticipantV1, TaskV1 } from './model.js';
+import { TASK_ID_RE } from './model.js';
+import type { Artifact, Message, Participant, Task } from './model.js';
 import {
   addParticipant,
   assignParticipant,
@@ -99,12 +100,7 @@ export type RoutingDecision = { allow: true } | { deny: true; reason: string };
  * own. Roles are taken from participant RECORDS: role is never derived from
  * the id anywhere.
  */
-export type RoutingPolicy = (
-  sender: ParticipantV1,
-  recipient: ParticipantV1,
-  task: TaskV1,
-  type: string,
-) => RoutingDecision;
+export type RoutingPolicy = (sender: Participant, recipient: Participant, task: Task, type: string) => RoutingDecision;
 
 /** What is passed to the engine at open. */
 export interface EngineOptions {
@@ -159,8 +155,8 @@ export interface SendSyncInput {
 
 /** Send outcome: the canon, artifact metadata, and "who to wake" events. */
 export interface SendResult {
-  message: MessageV1;
-  artifact: ArtifactV1 | null;
+  message: Message;
+  artifact: Artifact | null;
   events: ActivationEvent[];
 }
 
@@ -183,34 +179,34 @@ export interface PruneResult {
 
 const NO_FAULT: FaultHook = () => {};
 
-/** Engine v1. Every operation goes through it: the package does not hand raw paths out. */
+/** Every operation goes through it: the package does not hand raw paths out. */
 export interface Engine {
   /** Store directory: `<root>/.promptobus`. */
   readonly home: string;
-  createTask(input: NewTask): TaskV1;
-  readTask(task: string): TaskV1;
-  listTasks(): { tasks: TaskV1[]; broken: BrokenTask[] };
+  createTask(input: NewTask): Task;
+  readTask(task: string): Task;
+  listTasks(): { tasks: Task[]; broken: BrokenTask[] };
   taskExists(task: string): boolean;
   rebuildMessageOrder(): { head: string | null; messages: number; intents: number; fences: number };
-  facts(task: string): { task: TaskV1; messages: MessageV1[] };
-  assignParticipant(task: string, participant: ParticipantV1): TaskV1;
+  facts(task: string): { task: Task; messages: Message[] };
+  assignParticipant(task: string, participant: Participant): Task;
   inboxIdentity(task: string, participant: string): { ids: string[]; complete: boolean };
   /**
    * Close the task. `adapter` — adapter fields laid down in THE SAME pass: the
    * adapter writes the close mark, and a second lock for one field would cost
    * a task closed without it.
    */
-  closeTask(task: string, patch?: { adapter?: Record<string, unknown> }): TaskV1;
+  closeTask(task: string, patch?: { adapter?: Record<string, unknown> }): Task;
   /**
    * Patch the task journal: title and adapter fields. `adapter` fields are
    * MERGED, not replaced: the object is opaque, and a whole replace would take
    * neighbouring fields written in the meantime.
    */
-  patchTask(task: string, patch: { title?: string; adapter?: Record<string, unknown> }): TaskV1;
-  addParticipant(task: string, participant: ParticipantV1): ParticipantV1;
+  patchTask(task: string, patch: { title?: string; adapter?: Record<string, unknown> }): Task;
+  addParticipant(task: string, participant: Participant): Participant;
   /** Put a participant record whole, replacing the former one: that is how lift writes. */
-  putParticipant(task: string, participant: ParticipantV1): TaskV1;
-  patchParticipant(task: string, id: string, patch: ParticipantPatch): ParticipantV1;
+  putParticipant(task: string, participant: Participant): Task;
+  patchParticipant(task: string, id: string, patch: ParticipantPatch): Participant;
   /**
    * Four paths the adapter needs by name, not by operation: diagnostics name
    * the journal file to a person as "journal does not read"; the bus listener
@@ -225,13 +221,13 @@ export interface Engine {
   claimOwner(task: string, id: string): string;
   send(task: string, input: SendInput): Promise<SendResult>;
   sendSync(task: string, input: SendSyncInput): SendResult;
-  read(task: string, participant: string): { messages: MessageV1[]; broken: BrokenNote[] };
+  read(task: string, participant: string): { messages: Message[]; broken: BrokenNote[] };
   /** Read without taking: refs stay in the inbox. Broken ones are set aside the same way. */
-  peek(task: string, participant: string): { messages: MessageV1[]; broken: BrokenNote[] };
+  peek(task: string, participant: string): { messages: Message[]; broken: BrokenNote[] };
   /** Glance in silence: touches no refs and sets no broken aside. */
-  glance(task: string, participant: string): MessageV1[];
+  glance(task: string, participant: string): Message[];
   /** Validate without consuming or isolating refs; diagnostics remain visible on retry. */
-  inspectInbox(task: string, participant: string): { messages: MessageV1[]; broken: BrokenNote[] };
+  inspectInbox(task: string, participant: string): { messages: Message[]; broken: BrokenNote[] };
   unread(task: string, participant: string): number;
   /** When the participant last sent; `null` — they have sent nothing yet. */
   lastSentAt(task: string, participant: string): number | null;
@@ -243,16 +239,16 @@ export interface Engine {
    */
   linkBlob(task: string, sha256: string, target: string): boolean;
   history(query?: HistoryQuery): HistoryPage;
-  acknowledgedMessage(task: string, participant: string, id: string): MessageV1;
+  acknowledgedMessage(task: string, participant: string, id: string): Message;
   recover(task?: string): RecoverResult;
-  readArtifact(task: string, id: string): ArtifactV1;
+  readArtifact(task: string, id: string): Artifact;
   readArtifactContent(task: string, id: string): Buffer;
-  listArtifacts(task: string): { artifacts: ArtifactV1[]; broken: string[] };
+  listArtifacts(task: string): { artifacts: Artifact[]; broken: string[] };
   orphanBlobs(task: string): string[];
   prune(task: string): PruneResult;
 }
 
-function requireAssignmentBoundaries(meta: TaskV1, task: string) {
+function requireAssignmentBoundaries(meta: Task, task: string) {
   for (const participant of meta.participants) {
     const boundary = participant.metadata.assignmentAfterId;
     if (boundary !== undefined && boundary !== null && !validOrderId(boundary))
@@ -342,7 +338,7 @@ export function openEngine({
     }
   }
 
-  function decide(sender: ParticipantV1, recipient: ParticipantV1, meta: TaskV1, type: string): void {
+  function decide(sender: Participant, recipient: Participant, meta: Task, type: string): void {
     const decision = policy(sender, recipient, meta, type);
     if (decision && (decision as { allow?: unknown }).allow === true) return;
     // Not a decision at all is also a refusal: a policy that returned garbage
@@ -373,9 +369,9 @@ export function openEngine({
       linkArtifact?: string;
     },
   ): {
-    meta: TaskV1;
-    sender: ParticipantV1;
-    recipients: ParticipantV1[];
+    meta: Task;
+    sender: Participant;
+    recipients: Participant[];
   } {
     const meta = requireActive(readTask(home, task, cli));
     const sender = requireParticipant(meta, input.from);
@@ -386,10 +382,10 @@ export function openEngine({
       fail('recipients-duplicate', `duplicate recipients: ${input.to.join(', ')}`, { task, to: input.to });
     }
     const recipients = input.to.map((id) => requireParticipant(meta, id));
-    if (typeof input.type !== 'string' || !MESSAGE_TYPES_V1.includes(input.type)) {
+    if (typeof input.type !== 'string' || !MESSAGE_TYPES.includes(input.type)) {
       fail(
         'message-type-unknown',
-        `type «${String(input.type)}» is not a v1 protocol type: ${MESSAGE_TYPES_V1.join(', ')}`,
+        `type «${String(input.type)}» is not a v1 protocol type: ${MESSAGE_TYPES.join(', ')}`,
         { task, type: input.type },
       );
     }
@@ -429,10 +425,10 @@ export function openEngine({
   /** Steps 2–5: the commit point, fan-out, and "who to wake" events. Also one for both send branches. */
   function finish(
     task: string,
-    sender: ParticipantV1,
-    recipients: ParticipantV1[],
+    sender: Participant,
+    recipients: Participant[],
     input: { to: string[]; type: string; body: string; originTask?: string; linkArtifact?: string },
-    artifact: ArtifactV1 | null,
+    artifact: Artifact | null,
   ): SendResult {
     const draft = newMessage(
       task,
@@ -521,7 +517,7 @@ export function openEngine({
       // The order is required: a policy refusal must not leave a blob in the
       // task. The digest is computed as a stream, on the write pass — the
       // source may be a stream, and it has no second read at all.
-      let artifact: ArtifactV1 | null = null;
+      let artifact: Artifact | null = null;
       if (input.artifact) {
         // The name is computed BEFORE the blob is written: a bad one, caught
         // by the schema only after, would leave payload in the task with no
@@ -542,7 +538,7 @@ export function openEngine({
 
     sendSync(task, input) {
       const { sender, recipients } = prepare(task, input);
-      let artifact: ArtifactV1 | null = null;
+      let artifact: Artifact | null = null;
       if (input.artifact) {
         const source = input.artifact;
         // The source name is checked BEFORE the blob is written — the same as

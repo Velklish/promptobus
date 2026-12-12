@@ -1,4 +1,4 @@
-import type { ParticipantV1, PromptobusHost } from '../dist/index.js';
+import type { Participant, PromptobusHost } from '../dist/index.js';
 import type { McpEvent, McpInput, McpJoin, McpOutput } from '../dist/mcp/server.js';
 import type { PromptobusService } from '../dist/mcp/service.js';
 import type { GuardInput } from './guard.js';
@@ -33,7 +33,7 @@ import { historyMessage } from './history.js';
 
 // Participant lines the store does not know: repository, worktree with its branch, and the
 // harness background session. The `task` reply has no such hook — it is all store.
-function decorateParticipant(p: ParticipantV1) {
+function decorateParticipant(p: Participant) {
   // Repository, worktree, branch and bg-session are mechanism fields kept in the v1
   // record `metadata`; the record's own fields know nothing about a workspace.
   const m = p.metadata ?? {};

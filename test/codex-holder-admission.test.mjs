@@ -177,7 +177,7 @@ for await (const line of readline.createInterface({input:process.stdin})) {
         assert.equal(made.status, 0, made.stderr.toString());
         assert.equal(existsSync(sock), true);
       }
-      const holder = spawn(process.execPath, [path.resolve('lib/codex-hold.js'), sessionFile(ref, env)], {
+      const holder = spawn(process.execPath, [path.resolve('lib/codex-hold.js'), sessionFile(ref, env), 'old-launch'], {
         env,
         stdio: 'ignore',
       });

@@ -1,10 +1,10 @@
 import type {
   HostParticipantContextTask,
-  MessageV1,
+  Message,
   PreparedHostParticipantContextSelection,
   PromptobusHost,
   StrictLaunchPolicy,
-  TaskV1,
+  Task,
 } from '../dist/index.js';
 import type { ParticipantContextCeiling } from './participant-context.js';
 
@@ -61,11 +61,11 @@ export interface BbHostIntegration {
   checkStep(input: {
     home: string;
     taskId: string;
-    taskMeta: TaskV1;
+    taskMeta: Task;
     stepName: string;
     slug: string;
     repoDir: string;
-    facts?: { task: TaskV1; messages: MessageV1[] };
+    facts?: { task: Task; messages: Message[] };
     signal?: AbortSignal;
   }): Promise<void>;
   prepare(input: BbHostInput): Promise<BbHostContext>;

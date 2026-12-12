@@ -3,8 +3,8 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { GateError, holdsSession, ORCHESTRATOR } from '../dist/index.js';
-import type { Engine, ParticipantV1 } from '../dist/index.js';
-import { RECORD_ID_RE } from '../dist/v1/model.js';
+import type { Engine, Participant } from '../dist/index.js';
+import { RECORD_ID_RE } from '../dist/bus/model.js';
 
 export const CHECKPOINT_MARK = 'Reviewer finding checkpoint\n';
 export const CHECKPOINT_NAME = 'review-findings.txt';
@@ -34,10 +34,10 @@ function validSubject(subject: unknown): subject is Subject {
     /^[a-f0-9]{64}$/.test(subject.diffSha256)
   );
 }
-function currentSubject({ metadata: m }: ParticipantV1) {
+function currentSubject({ metadata: m }: Participant) {
   return { assignmentAfterId: m.assignmentAfterId, head: m.diffHead, base: m.diffBase, diffSha256: m.diffSha256 };
 }
-export function prepareCheckpoint(task: string, producer: ParticipantV1, session: string | null, input: unknown) {
+export function prepareCheckpoint(task: string, producer: Participant, session: string | null, input: unknown) {
   if (
     !session ||
     !holdsSession(producer, session) ||
@@ -123,7 +123,7 @@ function reference(value: unknown): value is Reference {
     validSubject(value.subject)
   );
 }
-function checkpointReferences(participant: ParticipantV1): Reference[] {
+function checkpointReferences(participant: Participant): Reference[] {
   const refs = participant.metadata.findingCheckpoints;
   if (refs === undefined) return [];
   if (!Array.isArray(refs) || !refs.every(reference)) refuse('invalid checkpoint references');
@@ -132,7 +132,7 @@ function checkpointReferences(participant: ParticipantV1): Reference[] {
 export function readReviewerCheckpoints(
   engine: Engine,
   task: string,
-  participant: ParticipantV1,
+  participant: Participant,
   facts?: ReturnType<Engine['facts']>,
 ) {
   const stored = checkpointReferences(participant);

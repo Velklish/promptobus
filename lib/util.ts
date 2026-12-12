@@ -8,10 +8,6 @@ import path from 'node:path';
 import process from 'node:process';
 import { PROC_MAX_OUTPUT, PROC_TIMEOUT_MS, run } from './exec.js';
 
-// Keep the established legacy import surface for callers that take process ceilings
-// from util.js; the definition lives at the launch boundary in exec.js.
-export { PROC_MAX_OUTPUT, PROC_MAX_OUTPUT as GIT_MAX_OUTPUT, PROC_TIMEOUT_MS };
-
 export interface ProcessResult {
   status?: number | null;
   signal?: string | null;
@@ -135,10 +131,6 @@ export function runLogged(
   }
   return { status: r.status ?? null, ms, logPath, why };
 }
-
-// Kept as a compatibility export for existing adapter callers; the implementation
-// belongs to the package source.
-export { shellQuote } from '../dist/fs/shell.js';
 
 export function toPosix(p: string) {
   return p.split(path.sep).join('/');
