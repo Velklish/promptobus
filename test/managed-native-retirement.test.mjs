@@ -1,4 +1,5 @@
 import './home.mjs';
+import { stopTestService } from './stop-test-service.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { makeServiceTestDirectory } from './service-test-directory.mjs';
@@ -84,25 +85,8 @@ const serviceHost = createStandaloneHost({ cwd: root, binPath: serviceBin, versi
 const paths = servicePaths(serviceHost, serviceEnv),
   launches = [],
   promptFailures = new Map();
-async function stopRetirementService({ timeoutMs = 5000 } = {}) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    try {
-      return await serviceControl(paths, { operation: 'stop', runtime: runtimeIdentity(serviceHost) });
-    } catch (error) {
-      if (
-        !/^Shared service still has live clients or active work \[clients: 0, activeWork: true, pendingObservations: [1-9][0-9]*, requests: 1\]$/.test(
-          error?.message ?? '',
-        )
-      )
-        throw error;
-      if (Date.now() >= deadline)
-        throw new Error('Owned retirement observations did not settle before shutdown', { cause: error });
-      const status = await serviceControl(paths, { operation: 'status' });
-      if (status.clients || status.warden.tasks.length) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-  }
+function stopRetirementService(options) {
+  return stopTestService(paths, runtimeIdentity(serviceHost), options);
 }
 function startService(env, preloads = []) {
   const child = cp.spawn(process.execPath, [...preloads, serviceBin, 'service', 'run'], {
@@ -1202,7 +1186,7 @@ try {
             undrained = error;
           }
           assert.ok(
-            /Owned retirement observations did not settle/.test(undrained?.message ?? '') &&
+            /Owned service observations did not settle/.test(undrained?.message ?? '') &&
               Date.now() - began >= 100 &&
               undrained?.cause?.message.includes('pendingObservations: 1') &&
               (await serviceControl(paths, { operation: 'status' })).warden.observations === 1,

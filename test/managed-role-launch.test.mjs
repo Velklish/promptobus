@@ -194,7 +194,7 @@ async function readGrantedFile(plan, nativeId, copied) {
 function taskTurn(task) {
   return { turns: [{ do: [{ tool: 'promptobus_task', args: { task } }] }] };
 }
-async function assertCompleted(plan, task, address = plan.address) {
+async function assertCompleted(plan, task, address = plan.address, taskHome = home) {
   const native = await waitFor(
     () => {
       const session = readSession(plan.name, plan.env);
@@ -202,7 +202,7 @@ async function assertCompleted(plan, task, address = plan.address) {
     },
     { timeoutMs: 15000 },
   );
-  const { metadata } = participantOf(readTask(home, task), address);
+  const { metadata } = participantOf(readTask(taskHome, task), address);
   assert.equal(native?.lastTurn?.status, 'completed', address);
   assert.equal(metadata.sessionId, native.threadId, address);
   assert.equal(typeof metadata.nativeLaunchId, 'string', address);
@@ -1380,7 +1380,8 @@ try {
         function stopAfterTest(t, run) {
           activeRuns.add(run);
           t.after(async () => {
-            await codexDriver.stop(run.name);
+            const stopped = await codexDriver.stop(run.name);
+            assert.equal(stopped.ok, true, stopped.note);
             await run.launch.service.revoke();
             activeRuns.delete(run);
           });
@@ -1530,6 +1531,7 @@ try {
               ...pb204Sel,
             });
             stopAfterTest(t, pb204Approver);
+            await assertCompleted(pb204Approver, pb204Task, pb204Approver.address, pb204Home);
             const appFinal = pb204Trace.filter((e) => e.op === 'authorizeLaunch' && e.input.phase === 'final');
             assert.ok(
               appFinal.length === 1 &&

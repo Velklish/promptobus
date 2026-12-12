@@ -1,4 +1,5 @@
 import './home.mjs';
+import { stopTestService } from './stop-test-service.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs, { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -34,7 +35,7 @@ import { reapHolder } from '../lib/opencode-session.js';
 import { sessionFile as cursorSessionFile } from '../lib/cursor-persist.js';
 import { createStandaloneHost } from '../dist/host-index.js';
 import { runWorkspaceService } from '../lib/service.js';
-import { revokeServiceClient, serviceControl } from '../lib/service-client.js';
+import { revokeServiceClient } from '../lib/service-client.js';
 import { processIdentity, processState, readDiscovery, runtimeIdentity, servicePaths } from '../lib/service-state.js';
 import { bindBeforeLaunch, requireDriverReservation } from '../lib/driver-common.js';
 import { persistDriverParticipant, restoreReplacedParticipant } from '../lib/native-lifecycle.js';
@@ -1281,7 +1282,7 @@ try {
 } finally {
   globalThis.fetch = originalFetch;
   for (const service of services) await service.revoke();
-  await serviceControl(paths, { operation: 'stop', runtime: runtimeIdentity(host) });
+  await stopTestService(paths, runtimeIdentity(host));
   await serviceRun;
   rmSync(serviceHome, { recursive: true, force: true });
   if (serviceError) {

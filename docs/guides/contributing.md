@@ -461,6 +461,11 @@ The pool also runs the mixed startup and standalone Codex exec and policy cases 
 separate homes. Stop deadlines, concurrent admission and missing receipts stay
 in the serial group.
 
+Managed launch fixtures revoke grants before stopping their service.
+[Fixture shutdown](../../test/stop-test-service.mjs) retries only while the
+last observations settle, for at most five seconds. A live client, a warden
+task or another request still fails cleanup.
+
 The Claude loop selects Claude for both roles. The mixed loop selects a Cursor
 worker and a Codex reviewer. Both use the same named assertions in
 [`scenario.mjs`](../../test/scenario.mjs). The live canary receives those

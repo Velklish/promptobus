@@ -1,4 +1,5 @@
 import './home.mjs';
+import { stopTestService } from './stop-test-service.mjs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -631,7 +632,7 @@ if (!['darwin', 'linux'].includes(process.platform)) {
     for (const launch of launches) if (existsSync(launch.credentialFile)) await launch.revoke();
     for (const credential of clients)
       if (existsSync(credential.credentialFile)) await revokeServiceClient(host, credential.clientId, options);
-    if (!serviceError) await owner({ operation: 'stop' });
+    if (!serviceError) await stopTestService(paths, runtime);
     await service;
     rmSync(privateHome, { recursive: true, force: true });
   }
