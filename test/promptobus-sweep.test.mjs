@@ -6,7 +6,7 @@ import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, sta
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { makeSandbox, stubCommand, writeHostConfig } from './sandbox.mjs';
+import { makeSandbox, stubCommand, stubOutput, writeHostConfig } from './sandbox.mjs';
 import { capture, expectFail } from './console.mjs';
 
 const SB = makeSandbox('promptobus-sweep-');
@@ -600,7 +600,7 @@ if (process.argv[2] === 'agents') process.stdout.write('[]');
 else process.exit(2);`,
   );
   const GARBLED = path.join(SB, 'garbled-bin');
-  stubCommand(GARBLED, 'claude', "process.stdout.write('not a list');");
+  stubOutput(GARBLED, 'claude', 'not a list');
   const NOT_FOUND = { ok: false, reason: 'claude (Claude Code): not found in PATH or in ~/.local/bin' };
 
   const moduleUrl = (...at) => JSON.stringify(pathToFileURL(path.join(here, '..', ...at)).href);

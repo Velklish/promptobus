@@ -6,7 +6,7 @@ import test from 'node:test';
 import path from 'node:path';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, realpathSync, symlinkSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { makeSandbox, ownedServiceFixture, stubCommand, writeHostConfig } from './sandbox.mjs';
+import { makeSandbox, ownedServiceFixture, stubCommand, stubOutput, writeHostConfig } from './sandbox.mjs';
 import { expectFail, quiet } from './console.mjs';
 import { hostOf } from '../lib/host.js';
 import * as store from '../lib/store.js';
@@ -71,8 +71,8 @@ function repository(f) {
   const brief = path.join(f.root, 'brief.md');
   writeFileSync(brief, 'Fixture: no model execution.\n');
   const bin = path.join(f.root, 'bin');
-  stubCommand(bin, 'claude', "process.stdout.write('2.1.221\\n');");
-  stubCommand(bin, 'codex', "process.stdout.write('codex-cli 0.163.0\\n');");
+  stubOutput(bin, 'claude', '2.1.221\n');
+  stubOutput(bin, 'codex', 'codex-cli 0.163.0\n');
   const host = {
     ...f.host,
     resolveRepo: async () => ({ nsPath: 'fixture', via: 'fixture' }),

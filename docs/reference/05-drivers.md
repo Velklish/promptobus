@@ -1394,6 +1394,9 @@ This is mock schema validation, not a native model-turn measurement.
 
 ### Codex holder shutdown
 
+The [mixed startup tests](../../test/integration/live/mixed-startup.test.mjs)
+check model refusal and task seat cleanup when a signal interrupts warden startup.
+
 The [mixed shutdown test](../../test/live-mixed-stand.test.mjs) checks the
 reviewer's launch and thread IDs in the saved receipts. It holds Cursor
 preflight until Codex requests shutdown. A separate run hangs the Cursor

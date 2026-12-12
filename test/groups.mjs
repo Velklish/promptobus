@@ -79,14 +79,21 @@ function groupOf(file) {
 
 export function selectTests(paths, allFiles, lifecycle = false) {
   const selected = new Set(lifecycle ? ['lifecycle'] : []);
+  const focused = new Set();
   const reasons = paths.length || lifecycle ? [] : ['no changed paths; impact is uncertain'];
   for (const rel of lifecycle ? [] : paths) {
     if (Object.hasOwn(PRODUCTION, rel)) {
       PRODUCTION[rel].forEach((group) => selected.add(group));
       if (PRODUCTION[rel].includes('integration')) selected.add('lifecycle');
     } else if (rel.startsWith('test/') && allFiles.includes(rel.slice(5))) {
-      selected.add(groupOf(rel.slice(5)));
-      if (groupOf(rel.slice(5)) === 'integration') selected.add('lifecycle');
+      const file = rel.slice(5);
+      const group = groupOf(file);
+      if (group === 'integration' && !LIFECYCLE_CONSUMERS.includes(path.posix.basename(file))) {
+        focused.add(file);
+      } else {
+        selected.add(group);
+        if (group === 'integration') selected.add('lifecycle');
+      }
     } else if ([...STORE, ...REVIEWER_FILES].some((name) => rel === `test/${name}`)) {
       selected.add(groupOf(rel.slice(5)));
     } else {
@@ -99,6 +106,7 @@ export function selectTests(paths, allFiles, lifecycle = false) {
     .sort()
     .filter(
       (name) =>
+        focused.has(name) ||
         selectedGroups.includes(groupOf(name)) ||
         (selected.has('lifecycle') && LIFECYCLE_CONSUMERS.includes(path.posix.basename(name))),
     );
@@ -110,6 +118,7 @@ export function selectTests(paths, allFiles, lifecycle = false) {
         ? reasons
         : paths.map((rel) => `mapped input: ${rel}`),
     selectedGroups,
+    focusedFiles: selectedGroups.includes('integration') ? [] : [...focused].sort(),
     omittedGroups: GROUPS.filter((group) => !selectedGroups.includes(group)),
     files: selectFiles(allFiles, files),
     omittedFiles: [...allFiles].sort().filter((name) => !files.includes(name)),

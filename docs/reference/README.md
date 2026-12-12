@@ -39,7 +39,8 @@ The owner refuses shutdown until those observations settle.
 <!-- /quote -->
 
 `npm run test:local -- --base <commit>` selects local iteration groups from an
-explicit Git base plus current dirty input. It reports selected and omitted groups
+explicit Git base plus current dirty input. Ordinary integration test edits select
+the changed files directly. The plan reports selected and omitted groups
 and test files, and unknown or shared inputs fall back to the full suite. `--list`
 prints the plan without execution. The runner retains its isolation and nonzero
 exit codes; `npm test`, acceptance gates and CI retain full acceptance coverage.

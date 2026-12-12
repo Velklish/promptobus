@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { existsSync, rmSync, realpathSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { makeSandbox, stubCommand } from './sandbox.mjs';
+import { makeSandbox, stubCommand, stubOutput } from './sandbox.mjs';
 import { capture, expectFail } from './console.mjs';
 import * as store from '../lib/store.js';
 import { createRegistry, provedSessionRecordHarness, stopParticipant } from '../dist/index.js';
@@ -194,7 +194,7 @@ for (const variant of ['missing', 'bare', 'garbled']) {
       said = { ok: false, reason: 'claude (Claude Code): not found in PATH or in ~/.local/bin' };
     if (variant === 'garbled') {
       const dir = path.join(root, 'garbled-bin');
-      stubCommand(dir, 'claude', "process.stdout.write('not a list');");
+      stubOutput(dir, 'claude', 'not a list');
       said = { ok: true, bin: path.join(dir, 'claude') };
     }
     const { code, out } = stopWithHost(root, home, said);

@@ -348,7 +348,11 @@ The mapping in [test/groups.mjs](../../test/groups.mjs) is deliberately small:
 | `lifecycle` | Stop and retirement, lead lifecycle, adapter boundary, scenario and documentation contract files listed in `test/groups.mjs` |
 | `integration` | Every other discovered test, including CLI and source/documentation checks |
 
-A changed test selects its whole group; an integration test also selects lifecycle.
+For an edit to an ordinary integration test, the plan lists that file under
+`focusedFiles`. Run these files alongside any groups selected by other inputs.
+`omittedGroups` lists groups that will not run in full. An edit to a test in a
+named subsystem selects its whole group. Changes to lifecycle consumers in
+the integration group keep both integration and lifecycle coverage.
 `lib/stop.ts`, `lib/codex-retire.ts` and `lib/lead.ts` (and their emitted JavaScript)
 select lifecycle: Stop and retirement affect lead recovery, while lead recovery and
 the adapter boundary are checked alongside neighbouring scenarios and documentation.
@@ -364,7 +368,7 @@ and reviewer-file tests do not load those modules. This is an explicit conservat
 map, not an automatically inferred dependency graph.
 
 A change to `test/codex-stop-receipt.mjs` selects both `integration` and `lifecycle` to cover `native-lifecycle-closure`, `native-teamlead-stop` and `shared-service-stop-retirement`.
-The six `LIFECYCLE_CONSUMERS` also run with `lifecycle` because they call `lead`, `planLead` or `stop` directly. Editing one of these files still selects its whole `integration` group.
+The six `LIFECYCLE_CONSUMERS` also run with `lifecycle` because they call `lead`, `planLead` or `stop` directly. Editing one of these files selects both groups.
 
 Every other path requires the full suite: unmapped production, shared protocol or
 transport, fixtures, test helpers, runner or selection map, scripts, configuration,
@@ -449,6 +453,13 @@ The pipeline fixture sets `PROMPTOBUS_WARDEN=off` in its explicit MCP environmen
 The BB owner, Codex mock and native-store fixtures wait for discovery, a reply or a hook receipt. These deadlines bound fixture orchestration, not product latency. The native-store fixture keeps its distinct seed-lock budget; a missing receipt still fails the test.
 
 The shared warden observation fixture replaces the record atomically, as the runtime does. It keeps a link to the original inode to prove that the restored record has identical bytes but a different revision, even if both writes share one filesystem timestamp.
+
+The process pool runs both orchestration loops and the Cursor wake test.
+They check delivery, session identity and event order with bounded waits.
+The Claude loop still requires a silent-turn report from a real warden heartbeat.
+The pool also runs the mixed startup and standalone Codex exec and policy cases in
+separate homes. Stop deadlines, concurrent admission and missing receipts stay
+in the serial group.
 
 The Claude loop selects Claude for both roles. The mixed loop selects a Cursor
 worker and a Codex reviewer. Both use the same named assertions in
@@ -928,7 +939,7 @@ Both Codex live scripts refuse an unavailable config or process baseline before 
 
 A review round in `live-mixed.mjs` is answered by the reviewer's next result that was not in the orchestrator's mailbox before the round, and a separate verdict requires that result to name the round's diff file. In `live-cursor.mjs` the review subject carries its own marker, the round's diff file has to carry it, and the reviewer's report has to name that diff file. Persist-session and process verdicts refuse when `tmux` or `ps` cannot be read, rather than reading an empty list, and `live-cursor.mjs` and `live-mixed.mjs` exit 1 with the reason before they raise anything when the `tmux` list cannot be read at start.
 
-What the suite proves about these scripts without a harness: `test/live-codex-stand.test.mjs` refuses a model the stub catalog does not know and a catalog the stub cannot read, with nothing raised, drives `live-codex.mjs` whole against the stub `codex app-server` on a model the catalog knows, then cuts a third run off after the participant is up: the verdict is the child's own — the stop's note read off the stream's line, and a pre-exit sample of the holder and app-server taken while the sandbox still existed — while the parent observes only after the holder's record watch, as insurance. `test/live-mixed-stand.test.mjs` refuses `live-mixed.mjs` on an unknown reviewer model before the Cursor worker is raised, cuts a started run off after both participants are up — each stop's note read off that participant's own line, both gone in the child's pre-exit sample, the parent's insurance view polled for up to 6 s, past the holder's record watch — and gives a third run a worker whose `agent persist stop` sleeps a minute past every budget: the run must still end inside the awaited-cleanup bound, with both stops and the warden attempted. `test/codex-models.test.mjs` reads the catalog from the owner home the lift authenticates from, on distinct owner and ambient homes with distinct catalogs. `test/live-abort.test.mjs` sends real signals to a fixture that raises a sandbox before its cleanup, covers the awaited cleanup with and without the sandbox signal cleanup, runs every script with `--help` and an unknown flag, and pins by source the fixes no stand reaches. It also releases a queued postcard while native stop is held: normal control dispatches the mailbox/body/answer flow and edits the worker note; abort must dispatch no MCP call and leave that note absent. `test/live-verdicts.test.mjs` covers the sweep, the `tmux` and review verdicts and the config hash on fixtures, and `test/scenario-identity.test.mjs` covers task identity for two runs in one UTC minute. `test/live-e2e-abort.test.mjs` drives E2E against a stub through interruption. The Cursor cleanup stand runs the entrypoint against fake native tools. The hygiene stand completes both mixed review rounds with fake providers. Live runs exercise the installed binaries.
+What the suite proves about these scripts without a harness: `test/live-codex-stand.test.mjs` refuses a model the stub catalog does not know and a catalog the stub cannot read, with nothing raised, drives `live-codex.mjs` whole against the stub `codex app-server` on a model the catalog knows, then cuts a third run off after the participant is up: the verdict is the child's own — the stop's note read off the stream's line, and a pre-exit sample of the holder and app-server taken while the sandbox still existed — while the parent observes only after the holder's record watch, as insurance. `test/integration/live/mixed-startup.test.mjs` checks refusal of an unknown reviewer model before the Cursor worker is raised and interrupts warden startup with valid and malformed seats. `test/live-mixed-stand.test.mjs` cuts a started run off after both participants are up — each stop's note read off that participant's own line, both gone in the child's pre-exit sample, the parent's insurance view polled for up to 6 s, past the holder's record watch — and gives another run a worker whose `agent persist stop` sleeps a minute past every budget: the run must still end inside the awaited-cleanup bound, with both stops and the warden attempted. `test/codex-models.test.mjs` reads the catalog from the owner home the lift authenticates from, on distinct owner and ambient homes with distinct catalogs. `test/live-abort.test.mjs` sends real signals to a fixture that raises a sandbox before its cleanup, covers the awaited cleanup with and without the sandbox signal cleanup, runs every script with `--help` and an unknown flag, and pins by source the fixes no stand reaches. It also releases a queued postcard while native stop is held: normal control dispatches the mailbox/body/answer flow and edits the worker note; abort must dispatch no MCP call and leave that note absent. `test/live-verdicts.test.mjs` covers the sweep, the `tmux` and review verdicts and the config hash on fixtures, and `test/scenario-identity.test.mjs` covers task identity for two runs in one UTC minute. `test/live-e2e-abort.test.mjs` drives E2E against a stub through interruption. The Cursor cleanup stand runs the entrypoint against fake native tools. The hygiene stand completes both mixed review rounds with fake providers. Live runs exercise the installed binaries.
 
 ## Inline comments, and moving one into the documentation
 

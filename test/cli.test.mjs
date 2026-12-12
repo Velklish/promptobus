@@ -24,7 +24,7 @@ import path from 'node:path';
 import { Writable } from 'node:stream';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { capture, expectFail } from './console.mjs';
+import { capture, captureSplit, expectFail } from './console.mjs';
 import { sourceFile, sourceFilesUnder } from './source-files.mjs';
 
 // Load the engine only after the recovery counter installs its module hook.
@@ -46,6 +46,24 @@ const { commitIntent, newMessage } = await import('../dist/bus/messages.js');
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const LIB = path.join(here, '..', 'lib');
+
+test('version aliases work without loading the CLI or resolving a workspace', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'promptobus-version-'));
+  try {
+    mkdirSync(path.join(dir, 'bin'));
+    writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ type: 'module', version: '4.5.6' }));
+    const entry = path.join(dir, 'bin', 'promptobus.js');
+    fs.copyFileSync(path.join(here, '..', 'bin', 'promptobus.js'), entry);
+    for (const flag of ['--version', '-v']) {
+      const result = spawnSync(process.execPath, [entry, flag], { cwd: dir, encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stdout, 'promptobus 4.5.6\n');
+      assert.equal(result.stderr, '');
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 function collect() {
   const chunks = [];
@@ -312,26 +330,48 @@ for (const pending of [true, false]) {
       assert.equal(engine.readTask(planTask).participants.length, 1);
 
       if (pending) {
-        const reject = (argv, reason) => {
-          const result = spawnSync(process.execPath, [path.join(here, '..', 'bin', 'promptobus.js'), ...argv], {
+        const env = { ...process.env, PROMPTOBUS_HOME: home, PROMPTOBUS_SERVICE_HOME: path.join(root, 'service') };
+        const ambiguity = spawnSync(
+          process.execPath,
+          [path.join(here, '..', 'bin', 'promptobus.js'), ...args.slice(0, -2)],
+          {
             cwd: root,
-            env: { ...process.env, PROMPTOBUS_HOME: home, PROMPTOBUS_SERVICE_HOME: path.join(root, 'service') },
+            env,
             encoding: 'utf8',
+          },
+        );
+        assert.equal(ambiguity.status, 1, ambiguity.stderr);
+        assert.match(ambiguity.stderr, /Multiple harnesses are eligible.*--harness/);
+        assert.match(ambiguity.stderr, /codex/);
+        assert.match(ambiguity.stderr, shared ? /opencode/ : /claude/);
+        assert.doesNotMatch(ambiguity.stderr, /bus recovery/);
+        assert.equal(
+          planningTreeHash(root),
+          before,
+          'ambiguity changed the checkout or recovered the interrupted link',
+        );
+
+        const refusalHost = createStandaloneHost({ cwd: root, home, version: host.version });
+        const reject = async (argv, reason) => {
+          const exit = t.mock.method(process, 'exit', (code) => {
+            throw new Error('exit ' + code);
           });
-          assert.equal(result.status, 1, result.stderr);
-          assert.match(result.stderr, reason);
-          assert.doesNotMatch(result.stderr, /bus recovery/);
-          assert.equal(
-            planningTreeHash(root),
-            before,
-            'refusal changed the checkout or recovered the interrupted link',
-          );
-          return result.stderr;
+          try {
+            const { err } = await captureSplit(() =>
+              assert.rejects(() => runPromptobus(argv, { host: refusalHost, cwd: root, env }), /^Error: exit 1$/),
+            );
+            assert.match(err, reason);
+            assert.doesNotMatch(err, /bus recovery/);
+            assert.equal(
+              planningTreeHash(root),
+              before,
+              'refusal changed the checkout or recovered the interrupted link',
+            );
+          } finally {
+            exit.mock.restore();
+          }
         };
-        const ambiguity = reject(args.slice(0, -2), /Multiple harnesses are eligible.*--harness/);
-        assert.match(ambiguity, /codex/);
-        assert.match(ambiguity, shared ? /opencode/ : /claude/);
-        reject(
+        await reject(
           [...args.slice(0, -1), 'cursor'],
           command === 'lead'
             ? /managed root lead supports only|not supported for orchestrator/
@@ -339,8 +379,8 @@ for (const pending of [true, false]) {
               ? /ADR-024/
               : /not declared/,
         );
-        reject([...args.slice(0, -1), ''], /non-empty harness id/);
-        if (command === 'report') reject([...args, '--question', 'test'], /cannot use launch options/);
+        await reject([...args.slice(0, -1), ''], /non-empty harness id/);
+        if (command === 'report') await reject([...args, '--question', 'test'], /cannot use launch options/);
         await capture(async () => {
           assert.equal(await runPromptobus(['status', '--task', planTask], { host, cwd: root, env: {} }), 0);
         });

@@ -24,7 +24,7 @@ import {
   listenTestSocket,
   makeSandbox,
   makeSockPath,
-  stubCommand,
+  stubOutput,
   writeHostConfig,
 } from './sandbox.mjs';
 
@@ -92,7 +92,7 @@ function mailbox() {
 
   const LIVE = [{ id: 'liv001', name: WORKER_NAME, state: 'busy', pid: process.pid }];
   const STUB = path.join(ROOT, 'bin');
-  stubCommand(STUB, 'claude', `process.stdout.write(${JSON.stringify(JSON.stringify(LIVE))});`);
+  stubOutput(STUB, 'claude', JSON.stringify(LIVE));
 
   const base = {
     ...process.env,

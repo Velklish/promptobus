@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makeSandbox, resolveToolBin, stubCommand, withStubPath } from './sandbox.mjs';
+import { makeSandbox, resolveToolBin, stubOutput, withStubPath } from './sandbox.mjs';
 import { cursorDriver } from '../lib/driver-cursor.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -29,8 +29,8 @@ await test('live-canary does not prepend the resolver result to PATH', () =>
 const liveCursor = readFileSync(path.join(here, '..', 'scripts', 'live-cursor.mjs'), 'utf8');
 const selection = liveCursor.match(/^const tool = .+;$/m)?.[0] ?? '';
 const bin = path.join(makeSandbox('promptobus-promptobus-live-cursor-'), 'bin');
-stubCommand(bin, 'cursor', "console.log('editor-fixture');");
-stubCommand(bin, 'cursor-agent', "console.log('native-fixture');");
+stubOutput(bin, 'cursor', 'editor-fixture\n');
+stubOutput(bin, 'cursor-agent', 'native-fixture\n');
 const restorePath = withStubPath(bin, { only: true });
 try {
   await test('live-cursor selection fixture has both editor and native executables', () => {
