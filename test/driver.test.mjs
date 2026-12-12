@@ -1,16 +1,4 @@
-// Contract suite of the drivers and the warden state machine. Run with `npm test`.
-//
-// The drivers here are STAND-INS, and that is not a saving, it is the subject
-// of the check: the contract must hold on a harness that does not exist. Real
-// drivers live in `lib/`, and their own branches — the socket, the session
-// registry, a binary refusal — are checked separately.
-//
-// Four kinds of driver are covered by stand-ins: push (wakes on its own),
-// pull (organises its own polling), managed (it raised the session) and
-// attached (the session attached itself).
-// Home diversion before any import that is not a Node built-in: a module that
-// resolved a home path at load would see the real one. [home.mjs](home.mjs) says
-// what it applies; the sentinel in tmpdir-sweep.test.mjs keeps the order.
+// Stand-ins exercise the contract independently of installed harnesses.
 import './home.mjs';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -27,31 +15,17 @@ const { status } = await import('../lib/status.js');
 const { previewBlock } = await import('../lib/notification.js');
 const { capture } = await import('./console.mjs');
 
-// A routing policy is required when the engine is opened, and its rule is the
-// adapter's business: there is no adapter here, and a stand-in set plays its
-// part. The rule "a worker must not write to a worker" lives at the consumer
-// and is checked there.
 const SB = mkdtempSync(path.join(os.tmpdir(), 'promptobus-driver-'));
 process.on('exit', () => rmSync(SB, { recursive: true, force: true }));
 
 const home = path.join(SB, 'ws', '.promptobus');
 const engine = bus.openEngine({ home, policy: () => ({ allow: true }) });
 
-// There is no adapter here, and a stand-in set plays its part: translating an
-// address into a v1 participant record is its job, and it does it by the same
-// rules as the mechanism door (`lib/store.js`).
-// The address lives in the `metadata` field: the notification names the
-// participant by it, and health, contact points, and stop marks are keyed by it.
 function rec(address, { harness = 'fake', mode, sessionRef = null, ...fields } = {}) {
   return {
     id: bus.addrDir(address),
     role: bus.roleOf(address),
     harness: (typeof harness === 'string' && harness.trim()) || 'fake',
-    // The mode is given AS IS: the driver contract must survive both a typo
-    // and junk in the field — the record is edited by hand, and "if not
-    // attached, then managed" would stop a session the driver did not launch.
-    // The store schema will not accept such a record, and here it is not put
-    // in the store: the predicate is asked about a record the caller supplied.
     mode: mode === undefined ? (sessionRef ? 'managed' : 'attached') : mode,
     sessionRef,
     capabilities: null,
@@ -76,9 +50,6 @@ function newTask(title = 'contract') {
   return id;
 }
 
-// Stand-in driver: capabilities are declared, operations count calls. `activate`
-// returns whatever was put in `reply` — that is how a refusal of one participant
-// is checked not to take the whole round with it.
 function fakeDriver(
   id,
   {
@@ -97,10 +68,6 @@ function fakeDriver(
   const calls = { spawn: [], attach: [], inspect: [], activate: [], stop: [] };
   const d = {
     id,
-    // Harness properties are declared SEPARATELY from operations and by
-    // default they are not there at all: a driver of the previous contract
-    // edition does not know them, and it must be read as "cannot", not as
-    // "it probably can".
     capabilities: { spawn, attach, activation, inspect, stop, ...(features ?? {}) },
     options: { knockChannel },
     calls,
@@ -134,75 +101,41 @@ function fakeDriver(
   return d;
 }
 
-// Refusal of an async operation: `stopParticipant` returns a promise, and a
-// synchronous `try` would walk past the refusal with the outcome "it did not
-// throw".
-const rejected = async (fn) => {
-  try {
-    await fn();
-    return { threw: false, name: '', msg: '' };
-  } catch (e) {
-    return { threw: true, name: e?.constructor?.name, msg: e.message };
-  }
-};
+const singleRegistry = (driver = fakeDriver('fake')) => bus.createRegistry({ drivers: { [driver.id]: driver } });
+const gate = (message) => ({ constructor: bus.GateError, message });
 
-const thrown = (fn) => {
-  try {
-    fn();
-    return { threw: false, name: '', msg: '' };
-  } catch (e) {
-    return { threw: true, name: e?.constructor?.name, msg: e.message };
-  }
-};
-
-// --- registry: harness → driver map ----------------------------------------
-
-test('the registry is assembled only from drivers that meet the contract', () => {
-  const bad = thrown(() => bus.createRegistry({ drivers: { fake: { id: 'fake' } } }));
-  assert.equal(bad.name, 'GateError');
-  assert.match(bad.msg, /no id or capabilities/);
-  const noFallback = thrown(() => bus.createRegistry({ drivers: { fake: fakeDriver('fake') }, fallback: 'other' }));
-  assert.equal(noFallback.name, 'GateError');
-  assert.match(noFallback.msg, /fallback/);
+test('registry rejects incomplete drivers and unknown defaults', () => {
+  assert.throws(() => singleRegistry({ id: 'fake' }), gate(/no id or capabilities/));
+  assert.throws(
+    () => bus.createRegistry({ drivers: { fake: fakeDriver('fake') }, fallback: 'other' }),
+    gate(/fallback/),
+  );
 });
 
-test('an unknown harness refuses and names the known ones', () => {
-  const registry = bus.createRegistry({ drivers: { fake: fakeDriver('fake') } });
+test('unknown harnesses including inherited keys name the known drivers', () => {
+  const registry = singleRegistry();
   for (const id of ['cursor', 'constructor', 'toString', '__proto__']) {
-    assert.deepEqual(
-      thrown(() => bus.driverFor(registry, id)),
-      { threw: true, name: 'GateError', msg: `harness «${id}» is unknown — known: fake` },
-    );
+    assert.throws(() => bus.driverFor(registry, id), gate(`harness «${id}» is unknown — known: fake`));
   }
 });
 
-test('a former-CLI record harness is taken from fallback, and a non-empty unknown one is not', () => {
-  const registry = bus.createRegistry({ drivers: { fake: fakeDriver('fake') }, fallback: 'fake' });
-  // The `harness` field is not there at all — this is a record made before the
-  // field appeared.
-  assert.equal(bus.harnessOf(rec('worker:a'), registry), 'fake');
-  assert.equal(bus.driverFor(registry, bus.harnessOf(rec('worker:a'), registry)).id, 'fake');
-  // An empty string is also "not named": spaces do not make a harness a name.
-  assert.equal(bus.harnessOf(rec('worker:a', { harness: '  ' }), registry), 'fake');
-  // A non-empty unknown name is not saved by fallback: this is a declared
-  // harness, and it is foreign.
-  assert.equal(thrown(() => bus.driverFor(registry, bus.harnessOf({ harness: 'cursor' }, registry))).name, 'GateError');
-  // Without fallback a record without a harness also refuses — it is not
-  // silently attributed to anyone.
-  const strict = bus.createRegistry({ drivers: { fake: fakeDriver('fake') } });
-  assert.match(thrown(() => bus.driverFor(strict, bus.harnessOf({}, strict))).msg, /not named/);
+test('only legacy records without a harness use the configured fallback', () => {
+  const drivers = { fake: fakeDriver('fake') };
+  const registry = bus.createRegistry({ drivers, fallback: 'fake' });
+  const strict = bus.createRegistry({ drivers });
+  for (const record of [{}, { harness: '  ' }, rec('worker:a')]) {
+    assert.equal(bus.harnessOf(record, registry), 'fake');
+    assert.equal(bus.driverFor(registry, bus.harnessOf(record, registry)), drivers.fake);
+  }
+  assert.throws(() => bus.driverFor(registry, bus.harnessOf({ harness: 'cursor' }, registry)), gate(/unknown/));
+  assert.throws(() => bus.driverFor(strict, bus.harnessOf({}, strict)), gate(/not named/));
 });
 
-test('a capability is asked both as a declaration and as an operation', () => {
-  const declared = fakeDriver('fake', { stop: false });
-  assert.match(thrown(() => bus.requireCapability(declared, 'stop')).msg, /cannot stop/);
-  // Declared, but there is no operation — the same refusal: they are
-  // indistinguishable to the caller.
+test('stop requires both a declaration and an operation', () => {
+  assert.throws(() => bus.requireCapability(fakeDriver('fake'), 'stop'), gate(/cannot stop/));
   const lying = fakeDriver('fake', { stop: true, omit: ['stop'] });
-  assert.match(thrown(() => bus.requireCapability(lying, 'stop')).msg, /declared stop but has no such operation/);
+  assert.throws(() => bus.requireCapability(lying, 'stop'), gate(/declared stop but has no such operation/));
 });
-
-// --- harness properties: flags without their own operation -------------------
 
 test('a harness property is asked by the flag, not by operation presence', () => {
   const full = fakeDriver('fake', {
@@ -230,7 +163,7 @@ test('the capabilities snapshot carries the new flags, and a former-edition reco
   const driver = fakeDriver('fake', {
     features: { denyTools: true, mcpDenyTools: true, systemPrompt: false, sessionList: true, enter: false },
   });
-  const registry = bus.createRegistry({ drivers: { fake: driver } });
+  const registry = singleRegistry(driver);
   const { meta } = bus.openParticipant(
     home,
     task,
@@ -272,7 +205,7 @@ test('the capabilities snapshot carries the new flags, and a former-edition reco
 
 test('managed: the participant record carries harness, mode, ref, and the capabilities snapshot', () => {
   const task = newTask();
-  const registry = bus.createRegistry({ drivers: { fake: fakeDriver('fake') } });
+  const registry = singleRegistry();
   const { driver, meta } = bus.openParticipant(
     home,
     task,
@@ -287,97 +220,66 @@ test('managed: the participant record carries harness, mode, ref, and the capabi
   assert.deepEqual(p.capabilities, { spawn: true, attach: false, activation: 'push', inspect: true, stop: false });
 });
 
-test('attached: the session attached itself, and its own capability is required', () => {
+test('attaching requires the driver’s own attach capability', () => {
   const task = newTask();
-  const pushOnly = bus.createRegistry({ drivers: { fake: fakeDriver('fake', { attach: false }) } });
-  const refused = thrown(() =>
-    bus.openParticipant(home, task, rec('worker:a', { harness: 'fake', sessionRef: 'sess-a' }), pushOnly, {
-      mode: 'attached',
-    }),
-  );
-  assert.match(refused.msg, /cannot attach/);
-  const withAttach = bus.createRegistry({ drivers: { fake: fakeDriver('fake', { attach: true }) } });
-  const { meta } = bus.openParticipant(
-    home,
-    task,
-    rec('worker:a', { harness: 'fake', sessionRef: 'sess-a' }),
-    withAttach,
-    { mode: 'attached' },
-  );
-  assert.equal(meta.participants.find((x) => bus.addressOf(x) === 'worker:a').mode, 'attached');
+  const open = (attach) =>
+    bus.openParticipant(
+      home,
+      task,
+      rec('worker:a', { sessionRef: 'sess-a' }),
+      singleRegistry(fakeDriver('fake', { attach })),
+      { mode: 'attached' },
+    );
+  assert.throws(() => open(false), gate(/cannot attach/));
+  assert.equal(open(true).meta.participants.find((p) => bus.addressOf(p) === 'worker:a').mode, 'attached');
 });
 
-test('an unknown harness refuses BEFORE the participant write', () => {
-  const task = newTask();
-  const registry = bus.createRegistry({ drivers: { fake: fakeDriver('fake') } });
-  const before = readFileSync(engine.taskFile(task), 'utf8');
-  const r = thrown(() =>
-    bus.openParticipant(home, task, rec('worker:a', { harness: 'cursor', sessionRef: 'sess-a' }), registry),
-  );
-  assert.equal(r.name, 'GateError');
-  assert.equal(readFileSync(engine.taskFile(task), 'utf8'), before, 'the task journal was not touched');
-  assert.equal(
-    engine.readTask(task).participants.some((p) => bus.addressOf(p) === 'worker:a'),
-    false,
-  );
-});
-
-test('an undeclared capability refuses BEFORE the participant write', () => {
-  const task = newTask();
-  const registry = bus.createRegistry({ drivers: { fake: fakeDriver('fake', { spawn: false }) } });
-  const before = readFileSync(engine.taskFile(task), 'utf8');
-  assert.match(
-    thrown(() => bus.openParticipant(home, task, rec('worker:a', { harness: 'fake', sessionRef: 'sess-a' }), registry))
-      .msg,
-    /cannot spawn/,
-  );
-  assert.equal(readFileSync(engine.taskFile(task), 'utf8'), before, 'the task journal was not touched');
-});
-
-test('a participant without a session reference refuses in the same order', () => {
-  const task = newTask();
-  const registry = bus.createRegistry({ drivers: { fake: fakeDriver('fake') } });
-  const before = readFileSync(engine.taskFile(task), 'utf8');
-  assert.match(
-    thrown(() => bus.openParticipant(home, task, rec('worker:a', { harness: 'fake' }), registry)).msg,
-    /session reference/,
-  );
-  assert.equal(readFileSync(engine.taskFile(task), 'utf8'), before);
-});
+for (const [reason, participant, options, message] of [
+  ['unknown harness', { harness: 'cursor', sessionRef: 'sess-a' }, {}, /unknown/],
+  ['undeclared spawn', { sessionRef: 'sess-a' }, { spawn: false }, /cannot spawn/],
+  ['missing session reference', {}, {}, /session reference/],
+]) {
+  test(`${reason} refuses before participant registration`, () => {
+    const task = newTask();
+    const registry = singleRegistry(fakeDriver('fake', options));
+    const journal = () => readFileSync(engine.taskFile(task));
+    const before = journal();
+    assert.throws(() => bus.openParticipant(home, task, rec('worker:a', participant), registry), gate(message));
+    assert.deepEqual(journal(), before);
+    assert.equal(
+      engine.readTask(task).participants.some((p) => bus.addressOf(p) === 'worker:a'),
+      false,
+    );
+  });
+}
 
 test('stop only kills managed: attached refuses by mode, not by capability', async () => {
   const driver = fakeDriver('fake', { attach: true, stop: true });
-  const registry = bus.createRegistry({ drivers: { fake: driver } });
+  const registry = singleRegistry(driver);
   const managed = rec('worker:a', { harness: 'fake', mode: 'managed', sessionRef: 'sess-a' });
   const attached = rec('worker:b', { harness: 'fake', mode: 'attached', sessionRef: 'sess-b' });
-  // The stop outcome is `await`ed: the driver may wait until the harness no
-  // longer has the session, and a synchronous field read would walk past the
-  // promise.
-  assert.equal((await bus.stopParticipant(managed, registry)).ok, true);
+
+  const stopped = await bus.stopParticipant(managed, registry);
+  assert.equal(stopped.ok, true);
+  assert.equal(stopped.stopped, true);
   assert.deepEqual(driver.calls.stop, ['sess-a']);
-  const refused = await rejected(() => bus.stopParticipant(attached, registry));
-  assert.equal(refused.name, 'GateError');
-  assert.match(refused.msg, /mode «attached»/);
-  assert.match(refused.msg, /did not launch/);
-  assert.deepEqual(driver.calls.stop, ['sess-a'], 'attached did not reach the driver');
-  // A former-CLI record does not carry a mode at all — spawn raised its
-  // session, and it is managed.
-  assert.equal(bus.modeOf(rec('worker:c', { sessionRef: 'sess-c' })), 'managed');
-  assert.equal(bus.isManaged(rec('worker:c', { sessionRef: 'sess-c' })), true);
-  // The task owner carries no session reference: it has no mode, there is
-  // nothing to stop.
+  await assert.rejects(bus.stopParticipant(attached, registry), gate(/(?=.*mode «attached»)(?=.*did not launch)/));
+  assert.deepEqual(driver.calls.stop, ['sess-a']);
+  for (const record of [
+    { sessionRef: 'sess-c' },
+    { sessionRef: 'sess-c', mode: '  ' },
+    rec('worker:c', { sessionRef: 'sess-c' }),
+  ]) {
+    assert.equal(bus.modeOf(record), 'managed');
+    assert.equal(bus.isManaged(record), true);
+  }
   assert.equal(bus.modeOf(rec(bus.ORCHESTRATOR)), null);
   assert.equal(bus.isManaged(rec(bus.ORCHESTRATOR)), false);
-  assert.equal(
-    (await bus.stopParticipant(managed, registry)).stopped,
-    true,
-    'the "stopped" outcome is distinct from "nothing to stop"',
-  );
 });
 
 test('an unfamiliar mode is not counted as managed — neither a case typo nor junk', async () => {
   const driver = fakeDriver('fake', { stop: true });
-  const registry = bus.createRegistry({ drivers: { fake: driver } });
+  const registry = singleRegistry(driver);
   // "If not attached, then managed" would stop a session the driver did not
   // launch: a hand-edited field can be a typo or junk.
   for (const mode of ['Attached', 'MANAGED', 'something else', 'managed ']) {
@@ -385,28 +287,22 @@ test('an unfamiliar mode is not counted as managed — neither a case typo nor j
     const known = mode.trim() === 'managed';
     assert.equal(bus.isManaged(p), known, `mode=${JSON.stringify(mode)}`);
     if (known) continue;
-    const r = await rejected(() => bus.stopParticipant(p, registry));
-    assert.equal(r.name, 'GateError', `mode=${JSON.stringify(mode)}`);
-    assert.match(r.msg, /does not know this mode|mode «attached»/);
+
+    await assert.rejects(bus.stopParticipant(p, registry), gate(/does not know this mode|mode «attached»/), mode);
   }
-  assert.deepEqual(driver.calls.stop, [], 'an unfamiliar mode did not reach the driver');
-  // The field is not there at all — a lawful default: that is how the former
-  // CLI wrote participants.
-  assert.equal(bus.isManaged(rec('worker:a', { sessionRef: 'sess-a' })), true);
-  assert.equal(bus.isManaged(rec('worker:a', { mode: '  ', sessionRef: 'sess-a' })), true);
+  assert.deepEqual(driver.calls.stop, []);
 });
 
-test('a driver without the stop capability refuses before the call, even for a managed participant', async () => {
-  const driver = fakeDriver('fake', { stop: false, omit: ['stop'] });
-  const registry = bus.createRegistry({ drivers: { fake: driver } });
-  const r = await rejected(() =>
-    bus.stopParticipant(rec('worker:a', { harness: 'fake', mode: 'managed', sessionRef: 'sess-a' }), registry),
-  );
-  assert.equal(r.name, 'GateError');
-  assert.match(r.msg, /cannot stop/);
+test('managed stop refuses an unavailable operation without calling the driver', async () => {
+  for (const stop of [false, true]) {
+    const driver = fakeDriver('fake', { stop, omit: ['stop'] });
+    await assert.rejects(
+      bus.stopParticipant(rec('worker:a', { sessionRef: 'sess-a' }), singleRegistry(driver)),
+      gate(stop ? /declared stop but has no such operation/ : /cannot stop/),
+    );
+    assert.deepEqual(driver.calls.stop, []);
+  }
 });
-
-// --- inspect: the session snapshot --------------------------------------------------
 
 test('the snapshot is assembled through the registry and keyed by participant address', () => {
   const task = newTask();
@@ -449,7 +345,7 @@ test('the driver did not parse the state — there is no snapshot at all', () =>
 test('a foreign harness does not bring the snapshot down, it gives that participant unknown', () => {
   const task = newTask();
   const driver = fakeDriver('fake');
-  const registry = bus.createRegistry({ drivers: { fake: driver } });
+  const registry = singleRegistry(driver);
   put(task, 'worker:a', { harness: 'cursor', sessionRef: 'sess-a', started: '2020-01-01T00:00:00.000Z' });
   put(task, 'worker:b', { harness: 'fake', sessionRef: 'sess-b', started: '2020-01-01T00:00:00.000Z' });
   const ps = engine.readTask(task).participants;
@@ -488,46 +384,26 @@ test('a driver without inspect is also unknown: a live session is not given out 
   });
 });
 
-test('a GateError stays on its participant as unknown while the snapshot walks on', () => {
-  const task = newTask();
-  const refusal = 'no state home for fake: set PROMPTOBUS_FAKE_HOME, or answer harnessStateHome';
-  const refusing = fakeDriver('fake', {
-    view: () => {
-      throw new bus.GateError(refusal);
-    },
+const refusal = 'no state home for fake: set PROMPTOBUS_FAKE_HOME, or answer harnessStateHome';
+for (const [error, stall] of [
+  [new bus.GateError(refusal), { kind: 'unknown', reason: refusal }],
+  [new Error('driver failed'), null],
+]) {
+  test(`${error.constructor.name} isolates the failed inspection and keeps the next session alive`, () => {
+    const task = newTask();
+    const failing = fakeDriver('failing', {
+      view: () => {
+        throw error;
+      },
+    });
+    const registry = bus.createRegistry({ drivers: { failing, healthy: fakeDriver('healthy') } });
+    put(task, 'worker:a', { harness: 'failing', sessionRef: 'sess-a' });
+    put(task, 'worker:b', { harness: 'healthy', sessionRef: 'sess-b' });
+    const snap = bus.snapshotSessions(engine.readTask(task).participants, registry);
+    assert.deepEqual(snap['worker:a'], { state: 'unknown', busy: false, stall, id: null });
+    assert.equal(snap['worker:b'].state, 'alive');
   });
-  const healthy = fakeDriver('healthy');
-  const registry = bus.createRegistry({ drivers: { fake: refusing, healthy } });
-  put(task, 'worker:a', { harness: 'fake', sessionRef: 'sess-a' });
-  put(task, 'worker:b', { harness: 'healthy', sessionRef: 'sess-b' });
-
-  const snap = bus.snapshotSessions(engine.readTask(task).participants, registry);
-  assert.deepEqual(snap['worker:a'], {
-    state: 'unknown',
-    busy: false,
-    stall: { kind: 'unknown', reason: refusal },
-    id: null,
-  });
-  assert.equal(snap['worker:b'].state, 'alive');
-});
-
-test('a non-GateError stays reasonless and does not stop the snapshot walk', () => {
-  const task = newTask();
-  const failing = fakeDriver('failing', {
-    view: () => {
-      throw new Error('driver failed');
-    },
-  });
-  const healthy = fakeDriver('healthy');
-  const registry = bus.createRegistry({ drivers: { failing, healthy } });
-  put(task, 'worker:a', { harness: 'failing', sessionRef: 'sess-a' });
-  put(task, 'worker:b', { harness: 'healthy', sessionRef: 'sess-b' });
-
-  const snap = bus.snapshotSessions(engine.readTask(task).participants, registry);
-  assert.deepEqual(snap['worker:a'], { state: 'unknown', busy: false, stall: null, id: null });
-  assert.equal(snap['worker:b'].state, 'alive');
-});
-
+}
 test('status names a registry refusal and keeps the reasonless unknown sentence', () => {
   const root = path.join(SB, 'status-workspace');
   mkdirSync(root, { recursive: true });
@@ -641,130 +517,73 @@ test('a push-driver wakes the addressee of the unread, and the notification carr
   });
 });
 
-test('an unreadable inbox ref is named in the postcard and clears on a later glance', async () => {
-  const task = newTask();
-  const driver = fakeDriver('fake');
-  const registry = bus.createRegistry({ drivers: { fake: driver }, fallback: 'fake' });
-  put(task, 'worker:a', { harness: 'fake', sessionRef: 'sess-a' });
-  bus.writeWake(home, task, 'worker:a', { socket: path.join(SB, 'inbox-ref.sock') });
-  send(task, 'worker:a', 'task', 'the first message');
-  send(task, 'worker:a', 'task', 'the second message');
-  const refs = readdirSync(engine.inboxPath(task, 'worker-a')).sort();
-  assert.equal(refs.length, 2);
-  const refusedRef = refs[0];
+function workerStatus(task) {
+  const text = capture(() => status(path.dirname(home), { task, sessions: {} }));
+  const line = text.split('\n').find((line) => line.trimStart().startsWith('worker:a ·'));
+  assert.ok(line, text);
+  return line;
+}
 
-  let refuse = true;
-  const faults = (step, info) => {
-    if (refuse && step === 'inbox-read' && info.mode === 'glance' && info.name === refusedRef) {
-      throw Object.assign(new Error('EACCES: injected inbox read refusal'), { code: 'EACCES' });
+for (const code of ['EACCES', 'schema-invalid']) {
+  test(`${code} inbox reference is reported until recovery or quarantine`, async () => {
+    const task = newTask();
+    const driver = fakeDriver('fake');
+    const registry = bus.createRegistry({ drivers: { fake: driver }, fallback: 'fake' });
+    put(task, 'worker:a', { sessionRef: 'sess-a' });
+    bus.writeWake(home, task, 'worker:a', { socket: path.join(SB, code + '.sock') });
+    const box = engine.inboxPath(task, 'worker-a');
+    const transient = code === 'EACCES';
+    if (transient) send(task, 'worker:a', 'task', 'the first message');
+    const body = transient ? 'the second message' : 'the intact message';
+    const intact = send(task, 'worker:a', 'task', body).message;
+    const ref = transient ? readdirSync(box).sort()[0] : '20260926T000000000-0001-malformed.json';
+    if (!transient) writeFileSync(path.join(box, ref), '{not json');
+    assert.equal(readdirSync(box).length, 2);
+    const faults = (step, info) => {
+      if (transient && step === 'inbox-read' && info.mode === 'glance' && info.name === ref)
+        throw Object.assign(new Error('EACCES: injected inbox read refusal'), { code });
+    };
+    const round = await bus.supervisorRound(home, task, { registry, faults });
+    const note = driver.calls.activate[0].notification;
+    const postcard = previewBlock(note.messages);
+    assert.equal(note.unread, 2);
+    assert.match(postcard, /— task from orchestrator · \S+: text 18 characters — fetch the mailbox/);
+    assert.ok(!postcard.includes(body), postcard);
+    for (const text of [code, ref]) assert.ok(postcard.includes(text), postcard);
+    const broken = note.messages.find((m) => m.type === 'mailbox-broken');
+    assert.ok(broken?.ts, postcard);
+    if (!transient) assert.equal(broken.body, `unreadable ref ${ref}: schema-invalid`);
+    assert.ok(
+      round.events.some((e) => e.includes(`${code} ${ref}`)),
+      round.events.join('\n'),
+    );
+    const line = workerStatus(task);
+    assert.ok(line.includes(`unreadable refs: ${code} ${ref}`), line);
+    assert.ok(existsSync(path.join(box, ref)), 'glance retains the ref');
+    const health = () => bus.readHealth(home, task)['worker:a'];
+    const retry = Date.parse(health().triedAt) + bus.KNOCK_RETRY_SEC * 1000 + 1;
+    const covered = [[task, 'worker-a', intact.id]];
+    if (!transient) assert.deepEqual(health().coveredUnread, covered);
+    await bus.supervisorRound(home, task, { registry, now: retry });
+    const second = driver.calls.activate[1].notification;
+    if (transient) assert.ok(second.messages.some((m) => m.body === 'the first message'));
+    else {
+      const card = previewBlock(second.messages);
+      assert.doesNotMatch(card, /task from orchestrator/);
+      assert.ok(card.includes(ref), card);
+      assert.deepEqual(health().coveredUnread, covered);
+      const read = store.readInbox(home, task, 'worker:a');
+      assert.ok(
+        read.broken.some((line) => line.includes(ref)),
+        read.broken.join('\n'),
+      );
+      assert.ok(!existsSync(path.join(box, ref)));
+      assert.ok(existsSync(path.join(store.brokenDir(home, task, 'worker:a'), ref)));
+      await bus.supervisorRound(home, task, { registry, now: retry + 1 });
     }
-  };
-  const firstRound = await bus.supervisorRound(home, task, { registry, faults });
-  const first = driver.calls.activate[0].notification;
-  const firstPostcard = previewBlock(first.messages);
-  assert.ok(firstPostcard.includes('EACCES'), firstPostcard);
-  assert.ok(firstPostcard.includes(refusedRef), firstPostcard);
-  assert.ok(
-    /— task from orchestrator · \S+: text 18 characters — fetch the mailbox/.test(firstPostcard),
-    firstPostcard,
-  );
-  assert.ok(!firstPostcard.includes('the second message'), firstPostcard);
-  assert.ok(
-    first.messages.some((message) => message.type === 'mailbox-broken' && message.ts),
-    firstPostcard,
-  );
-  assert.ok(
-    firstRound.events.some((event) => event.includes(`EACCES ${refusedRef}`)),
-    firstRound.events.join('\n'),
-  );
-  const firstStatus = capture(() => status(path.dirname(home), { task, sessions: {} }));
-  // Picked by the whole address, and a miss falls to '' so it reddens: the whole output
-  // carries the participant line anyway, so a fallback to it would assert nothing.
-  const firstStatusLine = firstStatus.split('\n').find((line) => line.trimStart().startsWith('worker:a \u00b7')) ?? '';
-  assert.ok(firstStatusLine.includes(`unreadable refs: EACCES ${refusedRef}`), firstStatus);
-
-  refuse = false;
-  const triedAt = Date.parse(bus.readHealth(home, task)['worker:a'].triedAt);
-  await bus.supervisorRound(home, task, {
-    registry,
-    faults,
-    now: triedAt + bus.KNOCK_RETRY_SEC * 1000 + 1,
+    assert.doesNotMatch(workerStatus(task), /unreadable refs:/);
   });
-  const second = driver.calls.activate[1].notification;
-  assert.ok(second.messages.some((message) => message.body === 'the first message'));
-  const secondStatus = capture(() => status(path.dirname(home), { task, sessions: {} }));
-  const secondStatusLine =
-    secondStatus.split('\n').find((line) => line.trimStart().startsWith('worker:a \u00b7')) ?? '';
-  // A miss would make the negative check vacuously true, so the line is required first.
-  assert.ok(secondStatusLine, secondStatus);
-  assert.ok(!secondStatusLine.includes('unreadable refs:'), secondStatus);
-});
-
-test('a malformed inbox ref is named in the postcard and stays in the mailbox', async () => {
-  const task = newTask();
-  const driver = fakeDriver('fake');
-  const registry = bus.createRegistry({ drivers: { fake: driver }, fallback: 'fake' });
-  put(task, 'worker:a', { harness: 'fake', sessionRef: 'sess-a' });
-  bus.writeWake(home, task, 'worker:a', { socket: path.join(SB, 'malformed-ref.sock') });
-  const intact = send(task, 'worker:a', 'task', 'the intact message').message;
-  const box = engine.inboxPath(task, 'worker-a');
-  const malformedRef = '20260926T000000000-0001-malformed.json';
-  writeFileSync(path.join(box, malformedRef), '{not json');
-
-  const round = await bus.supervisorRound(home, task, { registry });
-  const note = driver.calls.activate[0].notification;
-  const postcard = previewBlock(note.messages);
-  assert.equal(note.unread, 2);
-  assert.ok(/— task from orchestrator · \S+: text 18 characters — fetch the mailbox/.test(postcard), postcard);
-  assert.ok(!postcard.includes('the intact message'), postcard);
-  assert.ok(postcard.includes('schema-invalid'), postcard);
-  assert.ok(postcard.includes(malformedRef), postcard);
-  assert.ok(
-    note.messages.some(
-      (message) =>
-        message.type === 'mailbox-broken' && message.body === `unreadable ref ${malformedRef}: schema-invalid`,
-    ),
-    postcard,
-  );
-  assert.ok(
-    round.events.some((event) => event.includes(`schema-invalid ${malformedRef}`)),
-    round.events.join('\n'),
-  );
-  const statusText = capture(() => status(path.dirname(home), { task, sessions: {} }));
-  const statusLine = statusText.split('\n').find((line) => line.trimStart().startsWith('worker:a \u00b7')) ?? '';
-  assert.ok(statusLine.includes(`unreadable refs: schema-invalid ${malformedRef}`), statusText);
-  assert.ok(existsSync(path.join(box, malformedRef)), 'the glance does not move the ref');
-
-  const covered = [[task, 'worker-a', intact.id]];
-  assert.deepEqual(bus.readHealth(home, task)['worker:a'].coveredUnread, covered);
-  const triedAt = Date.parse(bus.readHealth(home, task)['worker:a'].triedAt);
-  await bus.supervisorRound(home, task, {
-    registry,
-    now: triedAt + bus.KNOCK_RETRY_SEC * 1000 + 1,
-  });
-  const second = driver.calls.activate[1].notification;
-  const secondCard = previewBlock(second.messages);
-  assert.ok(!secondCard.includes('task from orchestrator'), secondCard);
-  assert.ok(secondCard.includes(malformedRef), secondCard);
-  assert.deepEqual(bus.readHealth(home, task)['worker:a'].coveredUnread, covered);
-
-  const read = store.readInbox(home, task, 'worker:a');
-  assert.ok(
-    read.broken.some((line) => line.includes(malformedRef)),
-    read.broken.join('\n'),
-  );
-  assert.ok(!existsSync(path.join(box, malformedRef)));
-  assert.ok(existsSync(path.join(store.brokenDir(home, task, 'worker:a'), malformedRef)));
-  await bus.supervisorRound(home, task, {
-    registry,
-    now: triedAt + bus.KNOCK_RETRY_SEC * 1000 + 2,
-  });
-  const cleared = capture(() => status(path.dirname(home), { task, sessions: {} }));
-  const clearedLine = cleared.split('\n').find((line) => line.trimStart().startsWith('worker:a \u00b7')) ?? '';
-  assert.ok(clearedLine, cleared);
-  assert.ok(!clearedLine.includes('unreadable refs:'), cleared);
-});
-
+}
 test('a pull-driver does not wake at all, but its unread is visible', async () => {
   const task = newTask();
   const driver = fakeDriver('fake', { activation: 'pull' });
@@ -827,69 +646,77 @@ test('an activation refusal of one participant does not block the others', async
   });
 });
 
-test('a successful knock writes the driver knockChannel, not the socket literal', async () => {
-  const task = newTask();
-  const inject = fakeDriver('cursor-like', { knockChannel: 'inject' });
-  const rpc = fakeDriver('codex-like', { knockChannel: 'rpc' });
-  const registry = bus.createRegistry({
-    drivers: { 'cursor-like': inject, 'codex-like': rpc },
+for (const ok of [true, false]) {
+  test(`${ok ? 'accepted' : 'failed'} knock records the driver channel in health or diagnostics`, async () => {
+    const task = newTask();
+    const drivers = {};
+    const channels = [
+      ['a', 'cursor-like', 'inject', 'channel severed'],
+      ['b', 'codex-like', 'rpc', 'holder gone'],
+    ];
+    for (const [name, harness, knockChannel, error] of channels) {
+      const addr = `worker:${name}`;
+      drivers[harness] = fakeDriver(harness, { knockChannel, reply: () => (ok ? { ok } : { ok, error }) });
+      put(task, addr, { harness, sessionRef: `sess-${name}` });
+      bus.writeWake(home, task, addr, { socket: path.join(SB, `${name}.sock`) });
+      send(task, addr, 'task', `for ${addr}`);
+    }
+    const { events } = await bus.supervisorRound(home, task, { registry: bus.createRegistry({ drivers }) });
+    const health = bus.readHealth(home, task);
+    for (const [name, harness, channel, error] of channels) {
+      assert.equal(drivers[harness].calls.activate.length, 1, harness);
+      assert.equal(health[`worker:${name}`].channel, ok ? channel : 'self-wake');
+      if (!ok)
+        assert.ok(
+          events.some((e) => e.includes(`worker:${name}: ${channel} did not accept the notification (${error})`)),
+          events.join('\n'),
+        );
+    }
+    assert.ok(!events.some((e) => e.includes('socket did not accept')), events.join('\n'));
   });
-  put(task, 'worker:a', { harness: 'cursor-like', sessionRef: 'sess-a' });
-  put(task, 'worker:b', { harness: 'codex-like', sessionRef: 'sess-b' });
-  for (const [addr, name] of [
-    ['worker:a', 'a'],
-    ['worker:b', 'b'],
+}
+test('supervisor accepts only the recorded reviewer generation and prioritizes live sessions', async () => {
+  const address = 'reviewer:orders';
+  const launch = { reviewLaunchId: 'generation' };
+  const admitted = { ...launch, sessionId: 'native' };
+  const revoked = { ...launch, revokedReviewLaunchId: 'generation' };
+  const stop = { launchId: 'generation', sessionId: 'native' };
+  const refused = { ...stop, refusedBeforeAdmission: true };
+  for (const [label, fields, receipt, state, channel] of [
+    ['live', admitted, stop, 'alive', 'socket'],
+    ['stopped', admitted, stop, 'unknown', 'stopped'],
+    ['different session', admitted, { ...stop, sessionId: 'other' }, 'unknown', 'unknown'],
+    ['admitted refusal', admitted, refused, 'unknown', 'unknown'],
+    ['malformed refusal flag', admitted, { ...stop, refusedBeforeAdmission: 'true' }, 'unknown', 'unknown'],
+    ['revoked admission', { ...admitted, ...revoked }, stop, 'unknown', 'unknown'],
+    ['unrevoked launch', launch, refused, 'unknown', 'unknown'],
+    ['refused', revoked, refused, 'unknown', 'stopped'],
+    ['no session', revoked, { ...refused, sessionId: undefined }, 'unknown', 'unknown'],
+    ['empty session', revoked, { ...refused, sessionId: '' }, 'unknown', 'unknown'],
+    ['blank session', revoked, { ...refused, sessionId: ' ' }, 'unknown', 'unknown'],
+    ['wrong launch', revoked, { ...refused, launchId: 'other' }, 'unknown', 'unknown'],
+    ['blank launch', { ...admitted, reviewLaunchId: ' ' }, { ...stop, launchId: ' ' }, 'unknown', 'unknown'],
+    ['retained record', { ...revoked, sessionRecord: '/record' }, refused, 'unknown', 'unknown'],
+    ['retained session', { ...revoked, session: 'native' }, refused, 'unknown', 'unknown'],
   ]) {
-    bus.writeWake(home, task, addr, { socket: path.join(SB, `${name}.sock`) });
-    send(task, addr, 'task', `for ${addr}`);
+    const task = newTask();
+    const driver = fakeDriver('fake', { view: () => ({ state }) });
+    driver.reviewStop = (p) => p.metadata.receipt;
+    const registry = singleRegistry(driver);
+    put(task, address, { sessionRef: 'ref', ...fields, receipt });
+    bus.writeWake(home, task, address, { socket: path.join(SB, 'review.sock') });
+    send(task, address, 'task', 'review');
+    const sessions = bus.snapshotSessions(engine.readTask(task).participants, registry);
+    await bus.supervisorRound(home, task, { registry, sessions });
+    assert.equal(bus.readHealth(home, task)[address].channel, channel, label);
+    assert.equal(driver.calls.activate.length, state === 'alive' ? 1 : 0, label);
   }
-  await bus.supervisorRound(home, task, { registry });
-  const h = bus.readHealth(home, task);
-  assert.equal(h['worker:a'].channel, 'inject');
-  assert.equal(h['worker:b'].channel, 'rpc');
-});
-
-test('a failed knock writes the driver knockChannel, not the socket literal', async () => {
-  const task = newTask();
-  const inject = fakeDriver('cursor-like', {
-    knockChannel: 'inject',
-    reply: () => ({ ok: false, error: 'channel severed' }),
-  });
-  const rpc = fakeDriver('codex-like', {
-    knockChannel: 'rpc',
-    reply: () => ({ ok: false, error: 'holder gone' }),
-  });
-  const registry = bus.createRegistry({
-    drivers: { 'cursor-like': inject, 'codex-like': rpc },
-  });
-  put(task, 'worker:a', { harness: 'cursor-like', sessionRef: 'sess-a' });
-  put(task, 'worker:b', { harness: 'codex-like', sessionRef: 'sess-b' });
-  for (const [addr, name] of [
-    ['worker:a', 'a'],
-    ['worker:b', 'b'],
-  ]) {
-    bus.writeWake(home, task, addr, { socket: path.join(SB, `${name}.sock`) });
-    send(task, addr, 'task', `for ${addr}`);
-  }
-  const r = await bus.supervisorRound(home, task, { registry });
-  const h = bus.readHealth(home, task);
-  assert.equal(h['worker:a'].channel, 'self-wake');
-  assert.equal(h['worker:b'].channel, 'self-wake');
-  assert.ok(
-    r.events.some((e) => /worker:a: inject did not accept the notification \(channel severed\)/.test(e)),
-    r.events.join('\n'),
-  );
-  assert.ok(
-    r.events.some((e) => /worker:b: rpc did not accept the notification \(holder gone\)/.test(e)),
-    r.events.join('\n'),
-  );
-  assert.ok(!r.events.some((e) => /socket did not accept/.test(e)), r.events.join('\n'));
 });
 
 test('a participant with an unknown harness does not take the round, it stays a journal line', async () => {
   const task = newTask();
   const driver = fakeDriver('fake');
-  const registry = bus.createRegistry({ drivers: { fake: driver } });
+  const registry = singleRegistry(driver);
   put(task, 'worker:a', { harness: 'cursor', sessionRef: 'sess-a' });
   put(task, 'worker:b', { harness: 'fake', sessionRef: 'sess-b' });
   for (const addr of ['worker:a', 'worker:b']) {
@@ -957,78 +784,45 @@ test('the warden fell and came back — the state is in place, there is no secon
   });
 });
 
-test('a stall is written to the journal and does not activate the owner', async (t) => {
-  const task = newTask();
-  const stall = { state: 'alive', busy: false, stall: { kind: 'permission', reason: 'permission prompt' }, id: 'id-a' };
-  const driver = fakeDriver('fake', {
-    view: (ref) => (ref === 'sess-a' ? stall : { state: 'alive', busy: false, stall: null, id: null }),
-  });
-  const registry = bus.createRegistry({ drivers: { fake: driver }, fallback: 'fake' });
-  put(task, 'worker:a', { harness: 'fake', sessionRef: 'sess-a', started: '2020-01-01T00:00:00.000Z' });
-  put(task, bus.ORCHESTRATOR, { harness: 'fake', sessionRef: 'sess-o' });
-  bus.writeWake(home, task, bus.ORCHESTRATOR, { socket: path.join(SB, 'orch.sock') });
-  const snap = bus.snapshotSessions(engine.readTask(task).participants, registry);
+for (const [contact, options] of [
+  ['push', {}],
+  ['no contact', { reply: () => ({ ok: false, error: 'socket did not reply' }) }],
+  ['pull', { activation: 'pull' }],
+]) {
+  test(`permission stall with ${contact} owner is recorded once without activation`, async () => {
+    const task = newTask();
+    const stall = {
+      state: 'alive',
+      busy: false,
+      stall: { kind: 'permission', reason: 'permission prompt' },
+      id: 'id-a',
+    };
+    const driver = fakeDriver('fake', {
+      ...options,
+      view: (ref) => (ref === 'sess-a' ? stall : { state: 'alive', busy: false, stall: null, id: null }),
+    });
+    const registry = bus.createRegistry({ drivers: { fake: driver }, fallback: 'fake' });
+    put(task, 'worker:a', { harness: 'fake', sessionRef: 'sess-a', started: '2020-01-01T00:00:00.000Z' });
+    put(task, bus.ORCHESTRATOR, { harness: 'fake', sessionRef: 'sess-o' });
+    if (contact !== 'no contact') bus.writeWake(home, task, bus.ORCHESTRATOR, { socket: path.join(SB, 'orch.sock') });
+    const snap = bus.snapshotSessions(engine.readTask(task).participants, registry);
 
-  const first = await bus.stallRound(home, task, { sessions: snap });
-  await t.test('a stall does not spawn activate, and the record names the participant', () => {
+    const first = await bus.stallRound(home, task, { sessions: snap });
     assert.equal(driver.calls.activate.length, 0);
     assert.equal(first.length, 1);
     assert.equal(first[0].address, 'worker:a');
     assert.equal(first[0].kind, 'permission');
     assert.equal(first[0].reason, 'permission prompt');
     assert.equal(first[0].id, 'id-a');
-  });
-  const wasCalls = driver.calls.activate.length;
-  await bus.stallRound(home, task, { sessions: snap });
-  await t.test('the same stall is not written a second time', () => {
-    assert.equal(driver.calls.activate.length, wasCalls);
-    assert.match(readFileSync(bus.stallsFile(home, task), 'utf8'), /permission prompt/);
-  });
-});
 
-test('without a contact point the mark is set at once — there is nothing to deliver', async () => {
-  const task = newTask();
-  const driver = fakeDriver('fake', {
-    reply: () => ({ ok: false, error: 'socket did not reply' }),
-    view: (ref) =>
-      ref === 'sess-a'
-        ? { state: 'alive', busy: false, stall: { kind: 'permission', reason: 'permission prompt' }, id: 'id-a' }
-        : { state: 'alive', busy: false, stall: null, id: null },
+    const journal = () => readFileSync(bus.stallsFile(home, task), 'utf8');
+    const before = journal();
+    assert.match(before, /permission prompt/);
+    await bus.stallRound(home, task, { sessions: snap });
+    assert.equal(driver.calls.activate.length, 0);
+    assert.equal(journal(), before);
   });
-  const registry = bus.createRegistry({ drivers: { fake: driver }, fallback: 'fake' });
-  put(task, 'worker:a', { harness: 'fake', sessionRef: 'sess-a', started: '2020-01-01T00:00:00.000Z' });
-  put(task, bus.ORCHESTRATOR, { harness: 'fake', sessionRef: 'sess-o' });
-  const snap = bus.snapshotSessions(engine.readTask(task).participants, registry);
-  const events = await bus.stallRound(home, task, { sessions: snap });
-  assert.equal(driver.calls.activate.length, 0);
-  assert.equal(events.length, 1);
-  assert.equal(events[0].address, 'worker:a');
-  assert.equal(events[0].kind, 'permission');
-  assert.match(readFileSync(bus.stallsFile(home, task), 'utf8'), /permission prompt/);
-});
-
-test('a pull-driver on the owner address: the stall is also without activate', async () => {
-  const task = newTask();
-  const driver = fakeDriver('fake', {
-    activation: 'pull',
-    view: (ref) =>
-      ref === 'sess-a'
-        ? { state: 'alive', busy: false, stall: { kind: 'permission', reason: 'permission prompt' }, id: 'id-a' }
-        : { state: 'alive', busy: false, stall: null, id: null },
-  });
-  const registry = bus.createRegistry({ drivers: { fake: driver }, fallback: 'fake' });
-  put(task, 'worker:a', { harness: 'fake', sessionRef: 'sess-a', started: '2020-01-01T00:00:00.000Z' });
-  put(task, bus.ORCHESTRATOR, { harness: 'fake', sessionRef: 'sess-o' });
-  bus.writeWake(home, task, bus.ORCHESTRATOR, { socket: path.join(SB, 'pull-orch.sock') });
-  const snap = bus.snapshotSessions(engine.readTask(task).participants, registry);
-  const events = await bus.stallRound(home, task, { sessions: snap });
-  assert.equal(driver.calls.activate.length, 0, 'a stall does not wake');
-  assert.equal(events.length, 1);
-  assert.equal(events[0].address, 'worker:a');
-  assert.match(readFileSync(bus.stallsFile(home, task), 'utf8'), /permission prompt/);
-});
-
-// --- measured constants ----------------------------------------------------
+}
 
 test('the state-machine intervals are the same numbers that were in the CLI warden', () => {
   assert.equal(bus.TICK_MS, 1000);
@@ -1108,48 +902,47 @@ test('driver selection by role capabilities and refusal when role support is abs
 
   const task = newTask();
   const before = readFileSync(engine.taskFile(task), 'utf8');
+
   for (const role of ['reviewer', 'approver', 'teamlead', 'reporter']) {
-    const r = thrown(() => bus.requireRoleCapabilities(workerOnly, role));
-    assert.equal(r.name, 'GateError', role);
-    if (role === 'teamlead') assert.equal(r.msg, 'custom teamlead refusal');
+    assert.throws(
+      () => bus.requireRoleCapabilities(workerOnly, role),
+      role === 'teamlead' ? gate('custom teamlead refusal') : bus.GateError,
+      role,
+    );
   }
   assert.equal(readFileSync(engine.taskFile(task), 'utf8'), before);
   assert.equal(workerOnly.counts.prepare, 0);
   assert.equal(workerOnly.counts.spawn, 0);
 });
 
-test('disabling required read-only or MCP denial refuses before any write or spawn', () => {
-  const task = newTask();
-  const before = readFileSync(engine.taskFile(task), 'utf8');
-
-  const noReadOnly = roleDriver('no-ro', { caps: { denyTools: false } });
-  for (const role of ['reviewer', 'reporter']) {
-    const r = thrown(() => bus.requireRoleCapabilities(noReadOnly, role));
-    assert.equal(r.name, 'GateError', role);
-    assert.match(r.msg, /cannot strip session tools/);
-  }
-  assert.equal(bus.roleCapabilityRefusal(noReadOnly, 'worker'), null);
-  assert.equal(bus.roleCapabilityRefusal(noReadOnly, 'teamlead'), null);
-
-  const noMcpFlag = roleDriver('no-mcp-flag', { caps: { mcpDenyTools: false } });
-  for (const role of ['reviewer', 'reporter', 'approver']) {
-    const r = thrown(() => bus.requireRoleCapabilities(noMcpFlag, role));
-    assert.equal(r.name, 'GateError', role);
-    assert.match(r.msg, /mcpDenyTools/);
-  }
-  assert.equal(bus.roleCapabilityRefusal(noMcpFlag, 'worker'), null);
-  assert.equal(bus.roleCapabilityRefusal(noMcpFlag, 'teamlead'), null);
-
-  const noMcpMethod = roleDriver('no-mcp-method', { omit: ['mcpDenyTools'] });
-  for (const role of ['reviewer', 'reporter', 'approver']) {
-    assert.match(thrown(() => bus.requireRoleCapabilities(noMcpMethod, role)).msg, /mcpDenyTools/);
-  }
-
-  assert.equal(readFileSync(engine.taskFile(task), 'utf8'), before);
-  assert.equal(noReadOnly.counts.prepare + noMcpFlag.counts.prepare + noMcpMethod.counts.prepare, 0);
-  assert.equal(noReadOnly.counts.spawn + noMcpFlag.counts.spawn + noMcpMethod.counts.spawn, 0);
-});
-
+const allRoles = ['worker', 'teamlead', 'reviewer', 'reporter', 'approver'];
+const restricted = ['reviewer', 'reporter', 'approver'];
+for (const [reason, options, denied, message] of [
+  ['read-only flag', { caps: { denyTools: false } }, ['reviewer', 'reporter'], /cannot strip session tools/],
+  ['MCP denial flag', { caps: { mcpDenyTools: false } }, restricted, /mcpDenyTools/],
+  ['MCP denial method', { omit: ['mcpDenyTools'] }, restricted, /mcpDenyTools/],
+  ['prepare', { omit: ['prepare'] }, allRoles, /cannot spawn/],
+  ['spawn', { omit: ['spawn'] }, allRoles, /cannot spawn/],
+]) {
+  test(`missing ${reason} excludes only dependent roles before prepare, spawn or journal writes`, () => {
+    const task = newTask();
+    const before = readFileSync(engine.taskFile(task));
+    const driver = roleDriver('limited', options);
+    const registry = singleRegistry(driver);
+    for (const role of allRoles) {
+      const eligible = bus.eligibleDriversForRole(registry, role);
+      assert.deepEqual(
+        eligible.map((d) => d.id),
+        denied.includes(role) ? [] : ['limited'],
+        role,
+      );
+      if (denied.includes(role)) assert.throws(() => bus.requireRoleCapabilities(driver, role), gate(message), role);
+      else assert.equal(bus.roleCapabilityRefusal(driver, role), null, role);
+    }
+    assert.deepEqual(readFileSync(engine.taskFile(task)), before);
+    assert.deepEqual(driver.counts, { prepare: 0, spawn: 0 });
+  });
+}
 test('driver launchReservation flag and reservesLaunchId hook control launch reservation', () => {
   const plain = roleDriver('plain');
   const reserved = roleDriver('reserved', { caps: { launchReservation: true } });
@@ -1191,25 +984,28 @@ test('legacy participant snapshots remain readable alongside new role capability
   assert.equal(bus.validate('participant', modern).ok, true);
 });
 
-test('requireManagedHttp checks managedHttp flag and native admission operations before any write', () => {
-  const noFlag = roleDriver('no-http');
-  assert.match(thrown(() => bus.requireManagedHttp(noFlag)).msg, /does not declare managedHttp/);
-
-  const noReplace = {
-    ...roleDriver('no-replace', { caps: { managedHttp: true } }),
-    verifyManagedNativeAdmission: () => {},
-    isFreshManagedNativeAdmission: () => true,
-  };
-  assert.match(thrown(() => bus.requireManagedHttp(noReplace)).msg, /replace its prepared MCP configuration/);
-
-  const noVerify = { ...roleDriver('no-verify', { caps: { managedHttp: true } }), replaceMcpServers: () => {} };
-  assert.match(thrown(() => bus.requireManagedHttp(noVerify)).msg, /verify native admission/);
-
+test('managed HTTP requires every native admission operation independently', () => {
+  assert.throws(() => bus.requireManagedHttp(roleDriver('no-http')), gate(/does not declare managedHttp/));
   const valid = {
-    ...noVerify,
-    verifyManagedNativeAdmission: () => {},
+    ...roleDriver('http', { caps: { managedHttp: true } }),
+    replaceMcpServers() {},
+    verifyManagedNativeAdmission() {},
     isFreshManagedNativeAdmission: () => true,
   };
   assert.equal(bus.managedHttpRefusal(valid), null);
   bus.requireManagedHttp(valid);
+  for (const method of ['replaceMcpServers', 'verifyManagedNativeAdmission', 'isFreshManagedNativeAdmission']) {
+    const incomplete = { ...valid };
+    delete incomplete[method];
+    assert.throws(
+      () => bus.requireManagedHttp(incomplete),
+      gate(method === 'replaceMcpServers' ? /replace its prepared MCP configuration/ : /verify native admission/),
+      method,
+    );
+  }
+  assert.throws(
+    () =>
+      bus.requireManagedHttp({ ...roleDriver('no-verify', { caps: { managedHttp: true } }), replaceMcpServers() {} }),
+    gate(/verify native admission/),
+  );
 });

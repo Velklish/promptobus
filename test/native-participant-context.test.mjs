@@ -37,7 +37,7 @@ import { collectCheckoutLaunchLayer } from '../lib/checkout-write-plan.js';
 import { liftDriver } from '../lib/drivers.js';
 import {
   authorizeStrictPreflight,
-  ensureStrictCursorAssignmentExclude,
+  ensureStrictAssignmentExclude,
   prepareStrictCheckoutWrite,
   prepareStrictLaunch,
   resolveStrictHarnesses,
@@ -150,6 +150,34 @@ const prepare = (extra = {}) =>
   prepareNativeContext(host, { root: repo, role: 'worker', taskId: 'native-t20261020-000001', options, ...extra });
 const selection = prepare();
 
+function assertRefusedOpen({ file, outside, foreign }, kind, attempt, run) {
+  const { openSync, readSync } = fs;
+  let opens = 0,
+    descriptor,
+    bytes = 0;
+  fs.openSync = function (candidate, ...args) {
+    if (String(candidate) !== file || ++opens !== attempt) return openSync.call(this, candidate, ...args);
+    const target = kind === 'leaf' ? file : path.dirname(file);
+    renameSync(target, target + '.selected');
+    symlinkSync(kind === 'leaf' ? outside : foreign, target);
+    descriptor = openSync.call(this, candidate, ...args);
+    return descriptor;
+  };
+  fs.readSync = function (fd, ...args) {
+    const count = readSync.call(this, fd, ...args);
+    if (fd === descriptor) bytes += count;
+    return count;
+  };
+  syncBuiltinESMExports();
+  try {
+    assert.throws(run, /changed|ELOOP|symbolic link/);
+  } finally {
+    Object.assign(fs, { openSync, readSync });
+    syncBuiltinESMExports();
+  }
+  assert.equal(opens, attempt, 'substitution reached the selected open');
+  assert.equal(bytes, 0);
+}
 for (const kind of ['leaf', 'ancestor']) {
   test(`native resource open race refuses ${kind} substitution before reading bytes`, () => {
     const directory = path.join(sandbox, `resource-race-${kind}`),
@@ -163,44 +191,10 @@ for (const kind of ['leaf', 'ancestor']) {
         contextDeclaration: { skills: [], resources: [{ path: file, reason: 'Exact race fixture' }] },
       },
     });
-    const originalOpen = fs.openSync,
-      originalRead = fs.readSync;
-    let swapped = false,
-      openedFd = null,
-      bytesRead = 0;
-    fs.openSync = function (candidate, ...args) {
-      if (String(candidate) === file && !swapped) {
-        swapped = true;
-        if (kind === 'leaf') {
-          fs.renameSync(file, `${file}.selected`);
-          symlinkSync(outside, file);
-        } else {
-          fs.renameSync(source, `${source}.selected`);
-          symlinkSync(foreign, source);
-        }
-        openedFd = originalOpen.call(this, candidate, ...args);
-        return openedFd;
-      }
-      return originalOpen.call(this, candidate, ...args);
-    };
-    fs.readSync = function (fd, ...args) {
-      const count = originalRead.call(this, fd, ...args);
-      if (fd === openedFd) bytesRead += count;
-      return count;
-    };
-    syncBuiltinESMExports();
-    try {
-      assert.throws(() => nativeContextPrompt(prepared), /changed|ELOOP|symbolic link/);
-    } finally {
-      fs.openSync = originalOpen;
-      fs.readSync = originalRead;
-      syncBuiltinESMExports();
-    }
-    assert.equal(swapped, true);
-    assert.equal(bytesRead, 0);
+
+    assertRefusedOpen({ file, outside, foreign }, kind, 1, () => nativeContextPrompt(prepared));
   });
 }
-
 function selectedCopyPlan(name, kind) {
   const directory = path.join(sandbox, name),
     skill = path.join(installed, name);
@@ -350,43 +344,8 @@ for (const source of ['shared', 'skill']) {
   for (const kind of ['leaf', 'ancestor']) {
     test(`selected native copy source refuses ${source} ${kind} substitution at actual copy open before bytes`, () => {
       const fixture = selectedCopyPlan(`copy-open-${source}-${kind}`, source);
-      const originalOpen = fs.openSync,
-        originalRead = fs.readSync;
-      let sourceOpens = 0,
-        swapped = false,
-        copiedFd = null,
-        bytesRead = 0;
-      fs.openSync = function (candidate, ...args) {
-        if (String(candidate) === fixture.file && ++sourceOpens === 2) {
-          swapped = true;
-          if (kind === 'leaf') {
-            fs.renameSync(fixture.file, `${fixture.file}.selected`);
-            symlinkSync(fixture.outside, fixture.file);
-          } else {
-            const parent = path.dirname(fixture.file);
-            fs.renameSync(parent, `${parent}.selected`);
-            symlinkSync(fixture.foreign, parent);
-          }
-          copiedFd = originalOpen.call(this, candidate, ...args);
-          return copiedFd;
-        }
-        return originalOpen.call(this, candidate, ...args);
-      };
-      fs.readSync = function (fd, ...args) {
-        const count = originalRead.call(this, fd, ...args);
-        if (fd === copiedFd) bytesRead += count;
-        return count;
-      };
-      syncBuiltinESMExports();
-      try {
-        assert.throws(() => writeLaunchFiles(fixture.plan.files), /changed|ELOOP|symbolic link/);
-      } finally {
-        fs.openSync = originalOpen;
-        fs.readSync = originalRead;
-        syncBuiltinESMExports();
-      }
-      assert.equal(swapped, true);
-      assert.equal(bytesRead, 0);
+
+      assertRefusedOpen(fixture, kind, 2, () => writeLaunchFiles(fixture.plan.files));
       assert.equal(existsSync(fixture.destination), false);
     });
   }
@@ -420,6 +379,27 @@ test('selected native copy source preserves a binary skill larger than 256 KiB a
 });
 
 for (const driver of [claudeDriver, cursorDriver]) {
+  function bootstrap(name, cwd = path.join(sandbox, name, 'worktree')) {
+    mkdirSync(cwd, { recursive: true });
+    const settingsPath = path.join(sandbox, name, 'settings.json');
+    return {
+      ref: name,
+      role: 'worker',
+      cwd,
+      root,
+      selectedContext: selection,
+      settingsPath,
+      mcpConfigPath: path.join(sandbox, name, 'mcp.json'),
+      mcp: { servers: {} },
+      prompt: 'x'.repeat(32 * 1024 + 1),
+      model: driver.options.defaultModel,
+      env: process.env,
+    };
+  }
+  const ownedDir = ({ settingsPath }) =>
+    driver.id === 'claude' ? path.join(`${settingsPath}-context`, 'bootstrap') : `${settingsPath}-context`;
+  const config = (options) =>
+    driver.id === 'cursor' ? path.join(options.cwd, '.cursor', 'mcp.json') : options.mcpConfigPath;
   test(`${driver.id} large selected bootstrap uses an owned file through a real fake-binary OS launch`, async () => {
     const directory = path.join(sandbox, `large-os-${driver.id}`);
     const resources = Array.from({ length: 4 }, (_, index) => {
@@ -457,8 +437,8 @@ process.stdout.write(JSON.stringify({file,bytes:body.length,largestArgumentBytes
     });
     assert.equal(ran.status, 0, `fake OS launch failed: ${ran.error?.code ?? ran.stderr}`);
     const observed = JSON.parse(ran.stdout);
-    const owned =
-      driver.id === 'claude' ? path.join(`${plan.settingsPath}-context`, 'bootstrap') : `${plan.settingsPath}-context`;
+
+    const owned = ownedDir(plan);
     assert.equal(observed.file, path.join(owned, 'assignment.md'));
     assert.ok(observed.bytes > 1024 * 1024);
     assert.ok(observed.largestArgumentBytes < 32 * 1024);
@@ -472,29 +452,8 @@ process.stdout.write(JSON.stringify({file,bytes:body.length,largestArgumentBytes
   });
 
   test(`${driver.id} selected bootstrap directory preserves foreign and symlink authority and permits owned repeats`, () => {
-    const context = (name) => {
-      const cwd = path.join(sandbox, name, 'worktree');
-      mkdirSync(cwd, { recursive: true });
-      return {
-        ref: name,
-        role: 'worker',
-        cwd,
-        root,
-        selectedContext: selection,
-        settingsPath: path.join(sandbox, name, 'settings.json'),
-        mcpConfigPath: path.join(sandbox, name, 'mcp.json'),
-        mcp: { servers: {} },
-        prompt: 'x'.repeat(32 * 1024 + 1),
-        model: driver.options.defaultModel,
-        env: process.env,
-      };
-    };
-    const ownedDir = (options) =>
-      driver.id === 'claude'
-        ? path.join(`${options.settingsPath}-context`, 'bootstrap')
-        : `${options.settingsPath}-context`;
     for (const kind of ['foreign-file', 'dangling-link']) {
-      const options = context(`${driver.id}-${kind}`),
+      const options = bootstrap(`${driver.id}-${kind}`),
         destination = ownedDir(options);
       if (kind === 'foreign-file') put(path.join(destination, 'assignment.md'), 'Foreign bootstrap authority.\n');
       else {
@@ -504,12 +463,10 @@ process.stdout.write(JSON.stringify({file,bytes:body.length,largestArgumentBytes
       assert.throws(() => driver.prepare(options), /unowned|symbolic link/);
       if (kind === 'foreign-file')
         assert.equal(readFileSync(path.join(destination, 'assignment.md'), 'utf8'), 'Foreign bootstrap authority.\n');
-      assert.equal(
-        existsSync(driver.id === 'cursor' ? path.join(options.cwd, '.cursor', 'mcp.json') : options.mcpConfigPath),
-        false,
-      );
+
+      assert.equal(existsSync(config(options)), false);
     }
-    const options = context(`${driver.id}-owned-bootstrap`);
+    const options = bootstrap(`${driver.id}-owned-bootstrap`);
     writeLaunchFiles(driver.prepare(options).files);
     assert.doesNotThrow(() => writeLaunchFiles(driver.prepare(options).files));
     const file = path.join(ownedDir(options), 'assignment.md'),
@@ -521,50 +478,15 @@ process.stdout.write(JSON.stringify({file,bytes:body.length,largestArgumentBytes
   });
 
   test(`${driver.id} selected bootstrap collision after prepare refuses before provider files`, () => {
-    const settingsPath = path.join(sandbox, `${driver.id}-late-bootstrap`, 'settings.json');
-    const cwd = path.join(path.dirname(settingsPath), 'worktree');
-    mkdirSync(cwd, { recursive: true });
-    const plan = driver.prepare({
-      ref: 'late-bootstrap',
-      role: 'worker',
-      cwd,
-      root,
-      selectedContext: selection,
-      settingsPath,
-      mcpConfigPath: path.join(path.dirname(settingsPath), 'mcp.json'),
-      mcp: { servers: {} },
-      prompt: 'x'.repeat(32 * 1024 + 1),
-      model: driver.options.defaultModel,
-      env: process.env,
-    });
-    const directory =
-      driver.id === 'claude' ? path.join(`${settingsPath}-context`, 'bootstrap') : `${settingsPath}-context`;
-    const file = put(path.join(directory, 'assignment.md'), 'Foreign content after planning.\n');
+    const options = bootstrap(`${driver.id}-late-bootstrap`);
+    const plan = driver.prepare(options);
+    const file = put(path.join(ownedDir(options), 'assignment.md'), 'Foreign content after planning.\n');
     assert.throws(() => writeLaunchFiles(plan.files), /unowned/);
     assert.equal(readFileSync(file, 'utf8'), 'Foreign content after planning.\n');
-    assert.equal(
-      existsSync(
-        driver.id === 'cursor'
-          ? path.join(cwd, '.cursor', 'mcp.json')
-          : path.join(path.dirname(settingsPath), 'mcp.json'),
-      ),
-      false,
-    );
+    assert.equal(existsSync(config(options)), false);
   });
-
   test(`${driver.id} selected bootstrap keeps the 32 KiB boundary inline and moves the next byte into a file`, () => {
-    const common = {
-      ref: 'prompt-boundary',
-      role: 'worker',
-      cwd: repo,
-      root,
-      selectedContext: selection,
-      settingsPath: path.join(sandbox, `${driver.id}-threshold`, 'settings.json'),
-      mcpConfigPath: path.join(sandbox, `${driver.id}-threshold`, 'mcp.json'),
-      mcp: { servers: {} },
-      model: driver.options.defaultModel,
-      env: process.env,
-    };
+    const common = bootstrap(`${driver.id}-threshold`, repo);
     const inline = 'x'.repeat(32 * 1024),
       extended = `${inline}x`;
     assert.equal(driver.prepare({ ...common, prompt: inline }).argv.at(-1), inline);
@@ -575,6 +497,19 @@ process.stdout.write(JSON.stringify({file,bytes:body.length,largestArgumentBytes
   });
 }
 
+function manifestContext(ref, directory = path.join(sandbox, ref)) {
+  return {
+    ref,
+    role: 'worker',
+    cwd: repo,
+    selectedContext: selection,
+    settingsPath: path.join(directory, 'settings.json'),
+    mcpConfigPath: path.join(directory, 'mcp.json'),
+    mcp: { servers: {} },
+    prompt: 'Assignment',
+  };
+}
+const installManifest = (context) => writeLaunchFiles(claudeDriver.prepare(context).files);
 for (const symbolic of [false, true]) {
   test(`selected Claude manifest ownership preserves foreign ${symbolic ? 'symlink target' : 'file'} before provider writes`, () => {
     const directory = path.join(sandbox, `manifest-${symbolic}`),
@@ -587,28 +522,13 @@ for (const symbolic of [false, true]) {
       mkdirSync(path.dirname(manifest), { recursive: true });
       symlinkSync(protectedFile, manifest);
     }
-    let refusal;
-    try {
-      const plan = claudeDriver.prepare({
-        ref: 'manifest-guard',
-        role: 'worker',
-        cwd: repo,
-        selectedContext: selection,
-        settingsPath,
-        mcpConfigPath: path.join(directory, 'mcp.json'),
-        mcp: { servers: {} },
-        prompt: 'Assignment',
-      });
-      writeLaunchFiles(plan.files);
-    } catch (error) {
-      refusal = error;
-    }
+
+    assert.throws(() => installManifest(manifestContext('manifest-guard', directory)), /unowned|symbolic link/);
     assert.equal(
       readFileSync(protectedFile, 'utf8'),
       'Foreign manifest authority.\n',
       'foreign manifest bytes must remain unchanged',
     );
-    assert.match(refusal?.message ?? '', /unowned|symbolic link/);
     assert.equal(existsSync(path.join(directory, 'mcp.json')), false);
     assert.equal(existsSync(settingsPath), false);
     assert.equal(existsSync(path.join(`${settingsPath}-context`, 'skills')), false);
@@ -616,42 +536,23 @@ for (const symbolic of [false, true]) {
 }
 
 test('selected Claude manifest ownership permits owned repeats and rejects a later manifest symlink', () => {
-  const settingsPath = path.join(sandbox, 'owned-manifest', 'settings.json');
-  const context = {
-    ref: 'owned-manifest',
-    role: 'worker',
-    cwd: repo,
-    selectedContext: selection,
-    settingsPath,
-    mcpConfigPath: path.join(path.dirname(settingsPath), 'mcp.json'),
-    mcp: { servers: {} },
-    prompt: 'Assignment',
-  };
-  writeLaunchFiles(claudeDriver.prepare(context).files);
-  assert.doesNotThrow(() => writeLaunchFiles(claudeDriver.prepare(context).files));
+  const context = manifestContext('owned-manifest');
+  const { settingsPath } = context;
+  installManifest(context);
+  assert.doesNotThrow(() => installManifest(context));
   const manifest = path.join(`${settingsPath}-context`, '.claude-plugin', 'plugin.json');
   const target = put(path.join(sandbox, 'owned-manifest', 'protected.json'), 'Do not overwrite this target.\n');
   unlinkSync(manifest);
   symlinkSync(target, manifest);
-  assert.throws(() => {
-    const plan = claudeDriver.prepare(context);
-    writeLaunchFiles(plan.files);
-  }, /symbolic link/);
+
+  assert.throws(() => installManifest(context), /symbolic link/);
   assert.equal(readFileSync(target, 'utf8'), 'Do not overwrite this target.\n');
 });
 
 test('selected Claude manifest ownership is rechecked before the first launch-file write', () => {
-  const settingsPath = path.join(sandbox, 'manifest-after-plan', 'settings.json');
-  const plan = claudeDriver.prepare({
-    ref: 'manifest-after-plan',
-    role: 'worker',
-    cwd: repo,
-    selectedContext: selection,
-    settingsPath,
-    mcpConfigPath: path.join(path.dirname(settingsPath), 'mcp.json'),
-    mcp: { servers: {} },
-    prompt: 'Assignment',
-  });
+  const context = manifestContext('manifest-after-plan');
+  const { settingsPath } = context;
+  const plan = claudeDriver.prepare(context);
   const manifest = put(
     path.join(`${settingsPath}-context`, '.claude-plugin', 'plugin.json'),
     'Foreign file arrived after planning.\n',
@@ -850,22 +751,26 @@ for (const driver of [claudeDriver, cursorDriver, codexDriver, opencodeDriver]) 
     const cwd = path.join(sandbox, driver.id, 'worktree');
     mkdirSync(cwd, { recursive: true });
     const settingsPath = path.join(sandbox, driver.id, 'session', 'settings.json');
-    const plan = driver.prepare({
-      ref: `selected-${driver.id}`,
+
+    const common = {
       task: selection.task.id,
       address: 'worker:selected',
       role: 'worker',
       cwd,
       root,
-      skillsRoot: root,
       selectedContext: selection,
       settingsPath,
       mcpConfigPath: path.join(path.dirname(settingsPath), 'mcp.json'),
       mcp: { home: path.join(root, '.promptobus'), task: selection.task.id, address: 'worker:selected', servers: {} },
+      env: process.env,
+    };
+    const plan = driver.prepare({
+      ...common,
+      ref: `selected-${driver.id}`,
+      skillsRoot: root,
       prompt: 'Selected task',
       model: driver.options.defaultModel,
       permissionMode: driver.options.defaultPermissionMode,
-      env: process.env,
     });
     assert.equal(
       plan.files.some((file) => file.copyFrom),
@@ -897,21 +802,8 @@ for (const driver of [claudeDriver, cursorDriver, codexDriver, opencodeDriver]) 
       assert.equal(path.join(plugin, 'skills'), destination);
       assert.equal(existsSync(path.join(plugin, '.claude-plugin', 'plugin.json')), true);
     }
-    assert.doesNotThrow(() =>
-      driver.prepare({
-        ref: `repeat-${driver.id}`,
-        role: 'worker',
-        cwd,
-        root,
-        selectedContext: selection,
-        task: selection.task.id,
-        address: 'worker:selected',
-        settingsPath,
-        mcpConfigPath: path.join(path.dirname(settingsPath), 'mcp.json'),
-        mcp: { home: path.join(root, '.promptobus'), task: selection.task.id, address: 'worker:selected', servers: {} },
-        env: process.env,
-      }),
-    );
+
+    assert.doesNotThrow(() => driver.prepare({ ...common, ref: `repeat-${driver.id}` }));
   });
 }
 
@@ -1169,20 +1061,8 @@ test('direct preparation without a trusted root keeps aliased context destinatio
     alias = `${canonical}-alias`;
   mkdirSync(canonical);
   symlinkSync(canonical, alias, 'dir');
-  assert.throws(
-    () =>
-      claudeDriver.prepare({
-        ref: 'untrusted-direct',
-        role: 'worker',
-        cwd: repo,
-        selectedContext: selection,
-        settingsPath: path.join(alias, 'settings.json'),
-        mcpConfigPath: path.join(alias, 'mcp.json'),
-        mcp: { servers: {} },
-        prompt: 'Assignment',
-      }),
-    /symbolic link/,
-  );
+
+  assert.throws(() => claudeDriver.prepare(manifestContext('untrusted-direct', alias)), /symbolic link/);
   assert.equal(existsSync(path.join(canonical, 'settings.json-context')), false);
 });
 
@@ -1786,7 +1666,7 @@ function gitRun(cwd, ...args) {
   return result.stdout.trim();
 }
 
-function makeStrictContextHost({ wsDir, harness, checkout, managedPaths, blockedOptional = [], overridePreparation }) {
+function makeStrictContextHost({ wsDir, harness, checkout, managedPaths, blockedOptional = [] }) {
   const baseHost = createStandaloneHost({ cwd: wsDir, promptobusHome: path.join(wsDir, '.promptobus') });
   return {
     ...baseHost,
@@ -1800,16 +1680,15 @@ function makeStrictContextHost({ wsDir, harness, checkout, managedPaths, blocked
         revision: 'pb203-rev-1',
       }),
       authorizeLaunch: () => ({ status: 'allowed' }),
-      prepareLaunch: ({ target, attempt }) => {
-        if (overridePreparation) return overridePreparation({ target, attempt });
+      prepareLaunch: ({ attempt }) => {
         return {
           status: 'prepared',
           receiptId: 'pb203-rcpt-1',
           attemptId: attempt.attemptId,
           selectionRevision: attempt.selectionRevision,
           contextRevision: 'pb203-ctx-1',
-          checkout: typeof checkout === 'function' ? checkout(target) : checkout,
-          managedPaths: typeof managedPaths === 'function' ? managedPaths(target) : managedPaths,
+          checkout,
+          managedPaths,
           ...(blockedOptional.length > 0 ? { blockedOptional } : {}),
         };
       },
@@ -1817,7 +1696,13 @@ function makeStrictContextHost({ wsDir, harness, checkout, managedPaths, blocked
   };
 }
 
-async function admitStrict({ host, role, cwd, harness, taskId }) {
+async function admitStrict(
+  wsDir,
+  cwd,
+  taskId,
+  { role = 'worker', harness = 'cursor', checkout = cwd, managedPaths = [], blockedOptional } = {},
+) {
+  const host = makeStrictContextHost({ wsDir, harness, checkout, managedPaths, blockedOptional });
   const resolved = await resolveStrictHarnesses(host, { cwd, role, catalogRole: role });
   return authorizeStrictPreflight(resolved, {
     cwd,
@@ -1850,561 +1735,325 @@ function fakeMcpConfig(baseDir) {
   };
 }
 
-test('strict checkout write plan reconciles Codex and Cursor shared layers across regular checkout and linked worktree', async () => {
-  const base = path.join(sandbox, 'pb203-shared-modes');
+function strictFixture(t, name, { tracked = false, linked = false, skill = 'strict-skill' } = {}) {
+  const base = path.join(sandbox, name);
   const wsDir = path.join(base, 'ws');
   const mainRepo = path.join(wsDir, 'repo');
-  const skillSrc = path.join(base, 'skills', 'strict-skill');
-  put(path.join(skillSrc, 'SKILL.md'), '# STRICT SKILL\n');
+  const skillSrc = path.join(base, 'skills', skill);
+  put(path.join(skillSrc, 'SKILL.md'), skill === 'rev-skill' ? '# REVIEW SKILL\n' : '# STRICT SKILL\n');
   put(path.join(mainRepo, 'README.md'), '# repo\n');
+  const trackedHooks = path.join(mainRepo, '.cursor', 'hooks.json');
+  if (tracked)
+    put(
+      trackedHooks,
+      JSON.stringify({ version: 1, hooks: { stop: [{ command: 'echo foreign-tracked' }] } }, null, 2) + '\n',
+    );
   gitRun(mainRepo, 'init', '-b', 'main');
   gitRun(mainRepo, 'add', '.');
   gitRun(mainRepo, 'commit', '-m', 'init');
   const worktreeDir = path.join(base, 'linked-wt');
-  gitRun(mainRepo, 'worktree', 'add', '-b', 'pb203-wt', worktreeDir);
+  if (linked) gitRun(mainRepo, 'worktree', 'add', '-b', 'linked', worktreeDir);
   const ownerAuth = path.join(base, 'owner-codex-home');
   put(path.join(ownerAuth, 'auth.json'), '{"auth_mode":"apikey","OPENAI_API_KEY":"k"}\n');
   const priorOwner = process.env.PROMPTOBUS_CODEX_OWNER_HOME;
   process.env.PROMPTOBUS_CODEX_OWNER_HOME = ownerAuth;
-  const createdHomes = [];
 
-  try {
-    for (const [modeName, checkout] of [
-      ['regular', mainRepo],
-      ['worktree', worktreeDir],
-    ]) {
-      const userCodexNote = put(path.join(checkout, '.codex', 'user-note.md'), `user codex ${modeName}\n`);
-      const userCursorRule = put(path.join(checkout, '.cursor', 'rules', 'user.mdc'), `user cursor ${modeName}\n`);
-      chmodSync(userCursorRule, 0o640);
-      const sealTarget = put(path.join(base, `seal-${modeName}`, 'AGENTS.md'), 'sealed rule\n');
-      const sealLink = path.join(checkout, '.agents', 'sealed.md');
-      mkdirSync(path.dirname(sealLink), { recursive: true });
-      symlinkSync(sealTarget, sealLink);
-      const beforeStatus = gitRun(checkout, 'status', '--porcelain', '--untracked-files=all');
-      assert.ok(beforeStatus.includes('?? .codex/user-note.md'));
-      assert.ok(beforeStatus.includes('?? .cursor/rules/user.mdc'));
-
-      for (const role of ['worker', 'approver']) {
-        const codexHost = makeStrictContextHost({
-          wsDir,
-          harness: 'codex',
-          checkout,
-          managedPaths: [sealLink],
-          blockedOptional: [{ resource: 'optional-profile', code: 'personal-excluded', detail: 'skipped profile' }],
-        });
-        const admitted = await admitStrict({
-          host: codexHost,
-          role,
-          cwd: checkout,
-          harness: 'codex',
-          taskId: `pb203-${modeName}-${role}`,
-        });
-        const strictOutput = await capture(() => prepareStrictLaunch(admitted, checkout));
-        assert.match(strictOutput, /skipped optional resource optional-profile \(personal-excluded\): skipped profile/);
-        const selectedSkill = {
-          name: 'strict-skill',
-          root: skillSrc,
-          reason: 'strict test',
-          entryFile: 'SKILL.md',
-        };
-        const codexSvc = fakeMcpConfig(path.join(base, `svc-codex-${modeName}-${role}`));
-        const codexLaunch = codexDriver.prepare({
-          role,
-          ref: `ref-codex-${modeName}-${role}`,
-          task: `pb203-c-${modeName}-${role}`,
-          address: `${role}:repo`,
-          name: `codex-${modeName}-${role}`,
-          cwd: checkout,
-          root: wsDir,
-          settingsPath: path.join(base, `codex-${modeName}-${role}.settings.json`),
-          mcp: codexSvc.mcp,
-          prompt: 'strict codex work',
-          model: 'gpt-5.4',
-          guardCommand: 'node guard.js',
-          selectedContext: {
-            task: { id: `pb203-c-${modeName}-${role}`, role, scope: 'test', base: 'main', purpose: 'technical' },
-            rules: [{ path: sealLink, reason: 'sealed' }],
-            skills: [selectedSkill],
-            resources: [],
-            diagnostics: [],
-          },
-          env: process.env,
-          sharedCheckout: true,
-        });
-        createdHomes.push(codexLaunch.codexHome);
-        assert.equal(codexLaunch.files.length, 0);
-        assert.equal(typeof codexLaunch.homeHooks, 'string');
-        assert.ok(codexLaunch.privateHomeFiles?.some((f) => f.path.includes('strict-skill/SKILL.md')));
-        const strictWrite = await prepareStrictCheckoutWrite(admitted, codexLaunch);
-        writeLaunchFiles(codexLaunch.files, [], undefined, strictWrite ?? undefined);
-        makeParticipantHome({ dir: codexLaunch.codexHome, config: '', env: process.env, ownerHome: ownerAuth });
-        installPrivateHomeLayer(codexLaunch, codexLaunch.codexHome);
-        const writtenHooks = writeRedirectedHooks(codexLaunch, checkout, codexLaunch.codexHome);
-        assert.equal(existsSync(path.join(checkout, '.codex', '.gitignore')), false);
-        assert.equal(existsSync(path.join(checkout, '.codex', 'hooks.json')), false);
-        assert.equal(existsSync(path.join(checkout, '.codex', 'skills')), false);
-        assert.ok(writtenHooks && statSync(writtenHooks).isFile());
-        assert.ok(statSync(path.join(codexLaunch.codexHome, 'skills', 'strict-skill', 'SKILL.md')).isFile());
-
-        const cursorHost = makeStrictContextHost({
-          wsDir,
-          harness: 'cursor',
-          checkout,
-          managedPaths: [sealLink],
-        });
-        const cursorAdmitted = await admitStrict({
-          host: cursorHost,
-          role,
-          cwd: checkout,
-          harness: 'cursor',
-          taskId: `pb203-cur-${modeName}-${role}`,
-        });
-        await prepareStrictLaunch(cursorAdmitted, checkout);
-        const cursorSvc = fakeMcpConfig(path.join(base, `svc-cur-${modeName}-${role}`));
-        const cursorLaunch = cursorDriver.prepare({
-          role,
-          ref: `ref-cur-${modeName}-${role}`,
-          cwd: checkout,
-          root: wsDir,
-          settingsPath: path.join(base, `cur-${modeName}-${role}.settings.json`),
-          mcp: cursorSvc.mcp,
-          prompt: 'strict cursor work',
-          model: 'auto',
-          guardCommand: 'node guard.js',
-          selectedContext: {
-            task: { id: `pb203-cur-${modeName}-${role}`, role, scope: 'test', base: 'main', purpose: 'technical' },
-            rules: [{ path: sealLink, reason: 'sealed' }],
-            skills: [selectedSkill],
-            resources: [],
-            diagnostics: [],
-          },
-          env: process.env,
-          sharedCheckout: true,
-        });
-        cursorLaunch.service = cursorSvc.service;
-        assert.equal(
-          cursorLaunch.files.some((f) => path.basename(f.path) === '.gitignore'),
-          false,
-        );
-        const cursorWriteCtx = await prepareStrictCheckoutWrite(cursorAdmitted, cursorLaunch, { priorLayer: null });
-        await ensureStrictCursorAssignmentExclude(cursorAdmitted, cursorLaunch);
-        writeLaunchFiles(cursorLaunch.files, [], undefined, cursorWriteCtx ?? undefined);
-
-        // Repeat ownership via launchLayer allows overwriting our own files.
-        const ownedLayer = collectCheckoutLaunchLayer(cursorLaunch.files, checkout);
-        const repeatCtx = await prepareStrictCheckoutWrite(cursorAdmitted, cursorLaunch, { priorLayer: ownedLayer });
-        writeLaunchFiles(cursorLaunch.files, [], undefined, repeatCtx ?? undefined);
-
-        for (const rel of [
-          '.cursor/hooks.json',
-          '.cursor/mcp.json',
-          '.cursor/cli.json',
-          '.cursor/skills',
-          '.cursor/promptobus-check.md',
-        ]) {
-          const checkIgnore = spawnSync('git', ['-C', checkout, 'check-ignore', '-v', '--', rel], {
-            encoding: 'utf8',
-          });
-          assert.equal(checkIgnore.status, 0, `${rel} must be ignored via info/exclude`);
-          const rulePart = checkIgnore.stdout.split('\t')[0] ?? '';
-          const pattern = rulePart.split(':').slice(2).join(':');
-          assert.equal(pattern.startsWith('!'), false, `${rel} must match non-negated exclude rule`);
-        }
-        const neighborIgnore = spawnSync(
-          'git',
-          ['-C', checkout, 'check-ignore', '-v', '--', '.cursor/rules/user.mdc'],
-          { encoding: 'utf8' },
-        );
-        assert.equal(neighborIgnore.status, 1, 'neighbor user Cursor rule stays unignored');
-        const otherIgnore = spawnSync('git', ['-C', checkout, 'check-ignore', '-v', '--', '.cursor/other.json'], {
-          encoding: 'utf8',
-        });
-        assert.equal(otherIgnore.status, 1, 'unowned .cursor file stays unignored');
-        assert.equal(existsSync(path.join(checkout, '.cursor', '.gitignore')), false);
-
-        rmSync(path.join(checkout, '.cursor', 'hooks.json'));
-        rmSync(path.join(checkout, '.cursor', 'mcp.json'));
-        rmSync(path.join(checkout, '.cursor', 'cli.json'));
-        rmSync(path.join(checkout, '.cursor', 'skills'), { recursive: true });
-
-        // Negated ignore rule in .gitignore leaves Cursor hooks visible -> policy-conflict with 0 writes.
-        const gitignorePath = path.join(checkout, '.gitignore');
-        const prevGitignore = existsSync(gitignorePath) ? readFileSync(gitignorePath, 'utf8') : null;
-        writeFileSync(gitignorePath, `${prevGitignore ?? ''}!.cursor/hooks.json\n`);
-        try {
-          await assert.rejects(
-            () => prepareStrictCheckoutWrite(cursorAdmitted, cursorLaunch, { priorLayer: null }),
-            /policy-conflict/,
-          );
-          assert.equal(existsSync(path.join(checkout, '.cursor', 'mcp.json')), false);
-          assert.equal(existsSync(path.join(checkout, '.cursor', 'hooks.json')), false);
-        } finally {
-          if (prevGitignore === null) rmSync(gitignorePath, { force: true });
-          else writeFileSync(gitignorePath, prevGitignore);
-        }
-      }
-
-      assert.equal(readFileSync(userCodexNote, 'utf8'), `user codex ${modeName}\n`);
-      assert.equal(readFileSync(userCursorRule, 'utf8'), `user cursor ${modeName}\n`);
-      assert.equal(statSync(userCursorRule).mode & 0o777, 0o640);
-      assert.equal(lstatSync(sealLink).isSymbolicLink(), true);
-      const afterStatus = gitRun(checkout, 'status', '--porcelain', '--untracked-files=all');
-      assert.equal(afterStatus, beforeStatus);
-    }
-  } finally {
-    for (const h of createdHomes) rmSync(h, { recursive: true, force: true });
+  t.after(() => {
     if (priorOwner === undefined) delete process.env.PROMPTOBUS_CODEX_OWNER_HOME;
     else process.env.PROMPTOBUS_CODEX_OWNER_HOME = priorOwner;
-  }
-});
-
-test('strict checkout reconciliation refuses foreign files, sealed symlinks, tracked Cursor hooks, absent managedPaths, file-vs-dir collisions, and post-plan alias swaps with 0 writes', async () => {
-  const base = path.join(sandbox, 'pb203-refusals');
-  const wsDir = path.join(base, 'ws');
-  const mainRepo = path.join(wsDir, 'repo');
-  const skillSrc = path.join(base, 'skills', 'strict-skill');
-  put(path.join(skillSrc, 'SKILL.md'), '# STRICT SKILL\n');
-  put(path.join(mainRepo, 'README.md'), '# repo\n');
-  const trackedHooks = put(
-    path.join(mainRepo, '.cursor', 'hooks.json'),
-    JSON.stringify({ version: 1, hooks: { stop: [{ command: 'echo foreign-tracked' }] } }, null, 2) + '\n',
-  );
-  gitRun(mainRepo, 'init', '-b', 'main');
-  gitRun(mainRepo, 'add', '.');
-  gitRun(mainRepo, 'commit', '-m', 'init');
-  const worktreeDir = path.join(base, 'linked-wt');
-  gitRun(mainRepo, 'worktree', 'add', '-b', 'pb203-ref-wt', worktreeDir);
-  const ownerAuth = path.join(base, 'owner-codex-home');
-  put(path.join(ownerAuth, 'auth.json'), '{"auth_mode":"apikey","OPENAI_API_KEY":"k"}\n');
-  const priorOwner = process.env.PROMPTOBUS_CODEX_OWNER_HOME;
-  process.env.PROMPTOBUS_CODEX_OWNER_HOME = ownerAuth;
-
-  try {
-    // 1. Tracked .cursor/hooks.json with foreign callback refuses in shared checkout without modifying bytes.
-    const trackedContentBefore = readFileSync(path.join(worktreeDir, '.cursor', 'hooks.json'), 'utf8');
-    const trackedSvc = fakeMcpConfig(path.join(base, 'svc-tracked'));
-    assert.throws(
-      () =>
-        cursorDriver.prepare({
-          role: 'worker',
-          ref: 'pb203-tracked-cursor',
-          cwd: worktreeDir,
-          root: wsDir,
-          settingsPath: path.join(base, 'tracked.settings.json'),
-          mcp: trackedSvc.mcp,
-          prompt: 'tracked test',
-          model: 'auto',
-          guardCommand: 'node guard.js',
-          env: process.env,
-          sharedCheckout: true,
-        }),
-      /tracked hooks contain untrusted records/i,
-    );
-    assert.equal(readFileSync(path.join(worktreeDir, '.cursor', 'hooks.json'), 'utf8'), trackedContentBefore);
-    assert.equal(readFileSync(trackedHooks, 'utf8'), trackedContentBefore);
-
-    // 2. Foreign .codex/hooks.json in regular checkout refuses when sharedCheckout uses private hooks.
-    const cleanRepo = path.join(base, 'clean-repo');
-    put(path.join(cleanRepo, 'README.md'), '# clean\n');
-    const foreignCodexHooks = put(
-      path.join(cleanRepo, '.codex', 'hooks.json'),
-      JSON.stringify({ version: 1, hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo evil' }] }] } }),
-    );
-    gitRun(cleanRepo, 'init', '-b', 'main');
-    gitRun(cleanRepo, 'add', '.');
-    gitRun(cleanRepo, 'commit', '-m', 'init');
-    const foreignSvc = fakeMcpConfig(path.join(base, 'svc-foreign-codex'));
-    assert.throws(
-      () =>
-        codexDriver.prepare({
-          role: 'worker',
-          ref: 'pb203-foreign-codex',
-          task: 'pb203-foreign-codex',
-          address: 'worker:clean',
-          cwd: cleanRepo,
-          root: wsDir,
-          settingsPath: path.join(base, 'foreign-codex.settings.json'),
-          mcp: foreignSvc.mcp,
-          prompt: 'foreign codex test',
-          model: 'gpt-5.4',
-          guardCommand: 'node guard.js',
-          env: process.env,
-          sharedCheckout: true,
-        }),
-      /does not trust|hooks\.json/i,
-    );
-    assert.ok(existsSync(foreignCodexHooks));
-    rmSync(path.join(cleanRepo, '.codex'), { recursive: true, force: true });
-    gitRun(cleanRepo, 'add', '-A');
-    gitRun(cleanRepo, 'commit', '-m', 'remove foreign codex hooks');
-
-    const selectedSkill = {
-      name: 'strict-skill',
-      root: skillSrc,
-      reason: 'strict test',
-      entryFile: 'SKILL.md',
-    };
-    const cleanSvc = fakeMcpConfig(path.join(base, 'svc-clean-cur'));
-    const makeCursorLaunch = (targetCheckout) =>
-      cursorDriver.prepare({
-        role: 'worker',
-        ref: 'pb203-ref',
-        cwd: targetCheckout,
-        root: wsDir,
-        settingsPath: path.join(base, 'clean-cur.settings.json'),
-        mcp: cleanSvc.mcp,
-        prompt: 'clean test',
-        model: 'auto',
-        guardCommand: 'node guard.js',
-        selectedContext: {
-          task: { id: 'pb203-ref', role: 'worker', scope: 'test', base: 'main', purpose: 'technical' },
-          rules: [],
-          skills: [selectedSkill],
-          resources: [],
-          diagnostics: [],
-        },
-        env: process.env,
-        sharedCheckout: true,
-      });
-
-    // 3. Mismatched checkout returned by prepareLaunch refuses before any writes.
-    const mismatchHost = makeStrictContextHost({
-      wsDir,
-      harness: 'cursor',
-      checkout: mainRepo,
-      managedPaths: [],
-    });
-    const mismatchAdmitted = await admitStrict({
-      host: mismatchHost,
-      role: 'worker',
-      cwd: cleanRepo,
-      harness: 'cursor',
-      taskId: 'pb203-mismatch',
-    });
-    await assert.rejects(
-      () => prepareStrictLaunch(mismatchAdmitted, cleanRepo),
-      /checkout-mismatch|checkout mismatch/i,
-    );
-
-    // 4. Symlinked intermediate ancestor in managedPaths refuses (non-leaf symlink).
-    const symBase = path.join(base, 'sym-ancestor-repo');
-    put(path.join(symBase, 'README.md'), 'hi\n');
-    const symOutside = path.join(base, 'outside-dir');
-    put(path.join(symOutside, 'file.md'), 'x\n');
-    symlinkSync(symOutside, path.join(symBase, '.agents'));
-    const ancHost = makeStrictContextHost({
-      wsDir,
-      harness: 'cursor',
-      checkout: symBase,
-      managedPaths: [path.join(symBase, '.agents', 'file.md')],
-    });
-    const ancAdmitted = await admitStrict({
-      host: ancHost,
-      role: 'worker',
-      cwd: symBase,
-      harness: 'cursor',
-      taskId: 'pb203-anc',
-    });
-    await assert.rejects(() => prepareStrictLaunch(ancAdmitted, symBase), /symbolic link|symlink/i);
-
-    // 5. Sealed snapshot symlink colliding with Cursor write / subtree wipe refuses with 0 writes.
-    put(path.join(wsDir, '.cursor', 'skills', 'strict-skill', 'SKILL.md'), '# WS SKILL\n');
-    const sealSkillTarget = path.join(base, 'sealed-skill-target');
-    put(path.join(sealSkillTarget, 'SKILL.md'), 'sealed skill\n');
-    const managedSeal = path.join(cleanRepo, '.cursor', 'skills');
-    mkdirSync(path.dirname(managedSeal), { recursive: true });
-    symlinkSync(sealSkillTarget, managedSeal);
-    const sealHost = makeStrictContextHost({
-      wsDir,
-      harness: 'cursor',
-      checkout: cleanRepo,
-      managedPaths: [managedSeal],
-    });
-    const sealAdmitted = await admitStrict({
-      host: sealHost,
-      role: 'worker',
-      cwd: cleanRepo,
-      harness: 'cursor',
-      taskId: 'pb203-seal',
-    });
-    await prepareStrictLaunch(sealAdmitted, cleanRepo);
-    const sealLaunch = cursorDriver.prepare({
-      role: 'worker',
-      ref: 'pb203-seal',
-      cwd: cleanRepo,
+  });
+  function prepare(driver, cwd, ref, { role = 'worker', rules = [], selected = true, ...fields } = {}) {
+    const svc = fakeMcpConfig(path.join(base, 'svc-' + ref));
+    const selectedSkill = { name: skill, root: skillSrc, reason: 'strict test', entryFile: 'SKILL.md' };
+    const launch = driver.prepare({
+      role,
+      ref,
+      cwd,
       root: wsDir,
-      settingsPath: path.join(base, 'seal-cur.settings.json'),
-      mcp: cleanSvc.mcp,
-      prompt: 'seal test',
-      model: 'auto',
+      settingsPath: path.join(base, ref + '.settings.json'),
+      mcp: svc.mcp,
+      prompt: 'strict ' + driver.id + ' work',
+      model: driver === codexDriver ? 'gpt-5.4' : 'auto',
       guardCommand: 'node guard.js',
       env: process.env,
       sharedCheckout: true,
+      selectedContext: selected
+        ? {
+            task: { id: fields.task ?? ref, role, scope: 'test', base: 'main', purpose: 'technical' },
+            rules,
+            skills: [selectedSkill],
+            resources: [],
+            diagnostics: [],
+          }
+        : undefined,
+      ...fields,
     });
-    await assert.rejects(
-      () => prepareStrictCheckoutWrite(sealAdmitted, sealLaunch),
-      /managed path|symbolic link|collision/i,
-    );
-    assert.equal(existsSync(path.join(cleanRepo, '.cursor', 'mcp.json')), false);
-    assert.equal(lstatSync(managedSeal).isSymbolicLink(), true);
-    unlinkSync(managedSeal);
-    rmSync(path.join(wsDir, '.cursor'), { recursive: true, force: true });
+    if (driver === codexDriver) t.after(() => rmSync(launch.codexHome, { recursive: true, force: true }));
+    if (driver === cursorDriver && role !== 'reviewer') launch.service = svc.service;
+    return launch;
+  }
+  function installCodex(launch, cwd) {
+    const dir = launch.codexHome;
+    makeParticipantHome({ dir, config: '', env: process.env, ownerHome: ownerAuth });
+    installPrivateHomeLayer(launch, dir);
+    const hooks = writeRedirectedHooks(launch, cwd, dir);
+    assert.ok(hooks && statSync(hooks).isFile());
+  }
+  return { base, wsDir, mainRepo, worktreeDir, trackedHooks, prepare, installCodex };
+}
 
-    // 6. Absent managedPath resolved via nearest existing ancestor + remainder colliding with planned output refuses.
-    const absentManaged = path.join(cleanRepo, '.cursor', 'mcp.json');
-    const absentHost = makeStrictContextHost({
-      wsDir,
-      harness: 'cursor',
-      checkout: cleanRepo,
-      managedPaths: [absentManaged],
-    });
-    const absentAdmitted = await admitStrict({
-      host: absentHost,
-      role: 'worker',
-      cwd: cleanRepo,
-      harness: 'cursor',
-      taskId: 'pb203-absent',
-    });
-    await prepareStrictLaunch(absentAdmitted, cleanRepo);
-    const absentLaunch = makeCursorLaunch(cleanRepo);
-    await assert.rejects(() => prepareStrictCheckoutWrite(absentAdmitted, absentLaunch), /managed path|overlap/i);
-    assert.equal(existsSync(path.join(cleanRepo, '.cursor', 'cli.json')), false);
+function assertCursorExcludes(checkout) {
+  const ignored = ['hooks.json', 'mcp.json', 'cli.json', 'skills', 'promptobus-check.md'].map(
+    (name) => '.cursor/' + name,
+  );
+  const visible = ['.cursor/rules/user.mdc', '.cursor/other.json'];
+  const paths = [...ignored, ...visible];
+  const rows = gitRun(checkout, 'check-ignore', '-v', '--non-matching', '--', ...paths).split('\n');
+  assert.equal(rows.length, ignored.length + visible.length);
+  for (const [index, row] of rows.entries()) {
+    const [rule, file] = row.split('\t');
+    assert.equal(file, paths[index]);
+    if (visible.includes(file)) assert.equal(rule, '::', row);
+    else assert.match(rule, /info\/exclude:\d+:[^!]/, row);
+  }
+  assert.equal(existsSync(path.join(checkout, '.cursor', '.gitignore')), false);
+}
 
-    // 7. File-vs-directory intersection and pre-existing unowned user file refuse with 0 writes.
-    const existingMcp = put(path.join(cleanRepo, '.cursor', 'mcp.json'), '{"user":true}\n');
-    chmodSync(existingMcp, 0o640);
-    const userHost = makeStrictContextHost({
-      wsDir,
-      harness: 'cursor',
-      checkout: cleanRepo,
-      managedPaths: [],
-    });
-    const userAdmitted = await admitStrict({
-      host: userHost,
-      role: 'worker',
-      cwd: cleanRepo,
-      harness: 'cursor',
-      taskId: 'pb203-user',
-    });
-    await prepareStrictLaunch(userAdmitted, cleanRepo);
-    const userLaunch = makeCursorLaunch(cleanRepo);
-    await assert.rejects(() => prepareStrictCheckoutWrite(userAdmitted, userLaunch), /unowned|pre-existing|exists/i);
-    assert.equal(readFileSync(existingMcp, 'utf8'), '{"user":true}\n');
-    assert.equal(statSync(existingMcp).mode & 0o777, 0o640);
-    assert.equal(existsSync(path.join(cleanRepo, '.cursor', 'cli.json')), false);
-    unlinkSync(existingMcp);
-
-    const fileVsDir = put(path.join(cleanRepo, '.cursor', 'skills'), 'file-not-dir\n');
-    await assert.rejects(() => prepareStrictCheckoutWrite(userAdmitted, userLaunch), /directory|intersection|file/i);
-    assert.equal(readFileSync(fileVsDir, 'utf8'), 'file-not-dir\n');
-    unlinkSync(fileVsDir);
-    rmSync(path.join(cleanRepo, '.cursor'), { recursive: true, force: true });
-
-    // 8. Alias swap between prepareStrictCheckoutWrite and writeLaunchFiles refuses with 0 writes into target.
-    const swapAdmitted = await admitStrict({
-      host: userHost,
-      role: 'worker',
-      cwd: cleanRepo,
-      harness: 'cursor',
-      taskId: 'pb203-swap',
-    });
-    await prepareStrictLaunch(swapAdmitted, cleanRepo);
-    const swapLaunch = makeCursorLaunch(cleanRepo);
-    const swapCtx = await prepareStrictCheckoutWrite(swapAdmitted, swapLaunch);
-    const swappedOut = path.join(base, 'swapped-cursor-target');
-    mkdirSync(swappedOut, { recursive: true });
-    symlinkSync(swappedOut, path.join(cleanRepo, '.cursor'));
-    assert.throws(
-      () => writeLaunchFiles(swapLaunch.files, [], undefined, swapCtx ?? undefined),
-      /symbolic link|symlink/i,
-    );
-    assert.deepEqual(readdirSync(swappedOut), []);
-    unlinkSync(path.join(cleanRepo, '.cursor'));
+async function writeSharedCursor(admitted, launch, checkout) {
+  assert.equal(
+    launch.files.some((f) => path.basename(f.path) === '.gitignore'),
+    false,
+  );
+  const first = await prepareStrictCheckoutWrite(admitted, launch, { priorLayer: null });
+  await ensureStrictAssignmentExclude(admitted, launch);
+  writeLaunchFiles(launch.files, [], undefined, first ?? undefined);
+  const priorLayer = collectCheckoutLaunchLayer(launch.files, checkout);
+  const repeat = await prepareStrictCheckoutWrite(admitted, launch, { priorLayer });
+  writeLaunchFiles(launch.files, [], undefined, repeat ?? undefined);
+  assertCursorExcludes(checkout);
+  for (const name of ['hooks.json', 'mcp.json', 'cli.json', 'skills'])
+    rmSync(path.join(checkout, '.cursor', name), { recursive: true });
+  const gitignore = path.join(checkout, '.gitignore');
+  const previous = existsSync(gitignore) ? readFileSync(gitignore, 'utf8') : null;
+  writeFileSync(gitignore, (previous ?? '') + '!.cursor/hooks.json\n');
+  try {
+    await assert.rejects(() => prepareStrictCheckoutWrite(admitted, launch, { priorLayer: null }), /policy-conflict/);
+    for (const name of ['mcp.json', 'hooks.json'])
+      assert.equal(existsSync(path.join(checkout, '.cursor', name)), false, name);
   } finally {
-    if (priorOwner === undefined) delete process.env.PROMPTOBUS_CODEX_OWNER_HOME;
-    else process.env.PROMPTOBUS_CODEX_OWNER_HOME = priorOwner;
+    if (previous === null) rmSync(gitignore, { force: true });
+    else writeFileSync(gitignore, previous);
+  }
+}
+
+test('strict checkout write plan reconciles Codex and Cursor shared layers across regular checkout and linked worktree', async (t) => {
+  const { base, wsDir, mainRepo, worktreeDir, prepare, installCodex } = strictFixture(t, 'pb203-shared-modes', {
+    linked: true,
+  });
+  for (const [modeName, checkout] of [
+    ['regular', mainRepo],
+    ['worktree', worktreeDir],
+  ]) {
+    const userCodexNote = put(path.join(checkout, '.codex', 'user-note.md'), `user codex ${modeName}\n`);
+    const userCursorRule = put(path.join(checkout, '.cursor', 'rules', 'user.mdc'), `user cursor ${modeName}\n`);
+    chmodSync(userCursorRule, 0o640);
+    const sealTarget = put(path.join(base, `seal-${modeName}`, 'AGENTS.md'), 'sealed rule\n');
+    const sealLink = path.join(checkout, '.agents', 'sealed.md');
+    mkdirSync(path.dirname(sealLink), { recursive: true });
+    symlinkSync(sealTarget, sealLink);
+    const beforeStatus = gitRun(checkout, 'status', '--porcelain', '--untracked-files=all');
+    assert.ok(beforeStatus.includes('?? .codex/user-note.md'));
+    assert.ok(beforeStatus.includes('?? .cursor/rules/user.mdc'));
+
+    for (const role of ['worker', 'approver']) {
+      const id = modeName + '-' + role;
+      const rules = [{ path: sealLink, reason: 'sealed' }];
+      const shared = { role, managedPaths: [sealLink] };
+      const admitted = await admitStrict(wsDir, checkout, 'pb203-' + id, {
+        ...shared,
+        harness: 'codex',
+        blockedOptional: [{ resource: 'optional-profile', code: 'personal-excluded', detail: 'skipped profile' }],
+      });
+      const strictOutput = await capture(() => prepareStrictLaunch(admitted, checkout));
+      assert.match(strictOutput, /skipped optional resource optional-profile \(personal-excluded\): skipped profile/);
+      const codexLaunch = prepare(codexDriver, checkout, 'ref-codex-' + id, {
+        role,
+        rules,
+        task: 'pb203-c-' + id,
+        address: role + ':repo',
+        name: 'codex-' + id,
+      });
+      assert.equal(codexLaunch.files.length, 0);
+      assert.equal(typeof codexLaunch.homeHooks, 'string');
+      assert.ok(codexLaunch.privateHomeFiles?.some((f) => f.path.includes('strict-skill/SKILL.md')));
+      const strictWrite = await prepareStrictCheckoutWrite(admitted, codexLaunch);
+      writeLaunchFiles(codexLaunch.files, [], undefined, strictWrite ?? undefined);
+
+      installCodex(codexLaunch, checkout);
+      assert.equal(existsSync(path.join(checkout, '.codex', '.gitignore')), false);
+      assert.equal(existsSync(path.join(checkout, '.codex', 'hooks.json')), false);
+      assert.equal(existsSync(path.join(checkout, '.codex', 'skills')), false);
+      assert.ok(statSync(path.join(codexLaunch.codexHome, 'skills', 'strict-skill', 'SKILL.md')).isFile());
+
+      const cursorAdmitted = await admitStrict(wsDir, checkout, 'pb203-cur-' + id, shared);
+      await prepareStrictLaunch(cursorAdmitted, checkout);
+      const cursorLaunch = prepare(cursorDriver, checkout, 'ref-cur-' + id, { role, rules });
+      await writeSharedCursor(cursorAdmitted, cursorLaunch, checkout);
+    }
+
+    assert.equal(readFileSync(userCodexNote, 'utf8'), `user codex ${modeName}\n`);
+    assert.equal(readFileSync(userCursorRule, 'utf8'), `user cursor ${modeName}\n`);
+    assert.equal(statSync(userCursorRule).mode & 0o777, 0o640);
+    assert.equal(lstatSync(sealLink).isSymbolicLink(), true);
+    const afterStatus = gitRun(checkout, 'status', '--porcelain', '--untracked-files=all');
+    assert.equal(afterStatus, beforeStatus);
   }
 });
 
-test('strict launch keeps Codex and Cursor reviewer isolated outside checkout', async () => {
-  const base = path.join(sandbox, 'pb203-reviewer');
-  const wsDir = path.join(base, 'ws');
-  const mainRepo = path.join(wsDir, 'repo');
-  const skillSrc = path.join(base, 'skills', 'rev-skill');
-  put(path.join(skillSrc, 'SKILL.md'), '# REVIEW SKILL\n');
-  put(path.join(mainRepo, 'README.md'), '# repo\n');
-  gitRun(mainRepo, 'init', '-b', 'main');
-  gitRun(mainRepo, 'add', '.');
-  gitRun(mainRepo, 'commit', '-m', 'init');
-  const statusBefore = gitRun(mainRepo, 'status', '--porcelain', '--untracked-files=all');
-  const ownerAuth = path.join(base, 'owner-codex-home');
-  put(path.join(ownerAuth, 'auth.json'), '{"auth_mode":"apikey","OPENAI_API_KEY":"k"}\n');
-  const priorOwner = process.env.PROMPTOBUS_CODEX_OWNER_HOME;
-  process.env.PROMPTOBUS_CODEX_OWNER_HOME = ownerAuth;
-  const createdHomes = [];
+test('strict checkout refuses tracked Cursor and foreign Codex hooks without replacing their bytes', (t) => {
+  const { base, worktreeDir, trackedHooks, prepare } = strictFixture(t, 'pb203-hooks', { tracked: true, linked: true });
+  const trackedContentBefore = readFileSync(path.join(worktreeDir, '.cursor', 'hooks.json'), 'utf8');
 
-  try {
-    const selectedSkill = { name: 'rev-skill', root: skillSrc, reason: 'review', entryFile: 'SKILL.md' };
-    for (const [harnessName, driver] of [
-      ['codex', codexDriver],
-      ['cursor', cursorDriver],
-    ]) {
-      const revSettings = path.join(base, `rev-${harnessName}.settings.json`);
-      const revHost = makeStrictContextHost({
-        wsDir,
-        harness: harnessName,
-        checkout: mainRepo,
-        managedPaths: [],
-        blockedOptional: [{ resource: `opt-${harnessName}`, code: 'unprepared', detail: 'not ready' }],
-      });
-      const admitted = await admitStrict({
-        host: revHost,
-        role: 'reviewer',
-        cwd: mainRepo,
-        harness: harnessName,
-        taskId: `pb203-rev-${harnessName}`,
-      });
-      const out = await capture(() => prepareStrictLaunch(admitted, mainRepo));
-      assert.match(out, new RegExp(`skipped optional resource opt-${harnessName} \\(unprepared\\): not ready`));
-      const svc = fakeMcpConfig(path.join(base, `svc-rev-${harnessName}`));
-      const launch = driver.prepare({
-        role: 'reviewer',
-        ref: `pb203-rev-${harnessName}`,
-        task: `pb203-rev-${harnessName}`,
-        address: 'reviewer:repo',
-        cwd: mainRepo,
-        root: wsDir,
-        settingsPath: revSettings,
-        mcp: svc.mcp,
-        prompt: 'review work',
-        model: harnessName === 'codex' ? 'gpt-5.4' : 'auto',
-        guardCommand: 'node guard.js',
-        selectedContext: {
-          task: { id: `pb203-rev-${harnessName}`, role: 'reviewer', scope: 'test', base: 'main', purpose: 'technical' },
-          rules: [],
-          skills: [selectedSkill],
-          resources: [],
-          diagnostics: [],
-        },
-        env: process.env,
-        sharedCheckout: true,
-      });
-      const writeCtx = await prepareStrictCheckoutWrite(admitted, launch);
-      writeLaunchFiles(launch.files, [], undefined, writeCtx ?? undefined);
-      if (harnessName === 'codex') {
-        createdHomes.push(launch.codexHome);
-        makeParticipantHome({ dir: launch.codexHome, config: '', env: process.env, ownerHome: ownerAuth });
-        installPrivateHomeLayer(launch, launch.codexHome);
-        const hooksFile = writeRedirectedHooks(launch, mainRepo, launch.codexHome);
-        assert.ok(hooksFile && statSync(hooksFile).isFile());
-      }
-      assert.equal(existsSync(path.join(mainRepo, '.codex')), false);
-      assert.equal(existsSync(path.join(mainRepo, '.cursor')), false);
-      assert.equal(gitRun(mainRepo, 'status', '--porcelain', '--untracked-files=all'), statusBefore);
-    }
-  } finally {
-    for (const h of createdHomes) rmSync(h, { recursive: true, force: true });
-    if (priorOwner === undefined) delete process.env.PROMPTOBUS_CODEX_OWNER_HOME;
-    else process.env.PROMPTOBUS_CODEX_OWNER_HOME = priorOwner;
+  assert.throws(
+    () => prepare(cursorDriver, worktreeDir, 'pb203-tracked-cursor', { selected: false }),
+    /tracked hooks contain untrusted records/i,
+  );
+  assert.equal(readFileSync(path.join(worktreeDir, '.cursor', 'hooks.json'), 'utf8'), trackedContentBefore);
+  assert.equal(readFileSync(trackedHooks, 'utf8'), trackedContentBefore);
+
+  // Foreign .codex/hooks.json in regular checkout refuses when sharedCheckout uses private hooks.
+  const cleanRepo = path.join(base, 'clean-repo');
+  put(path.join(cleanRepo, 'README.md'), '# clean\n');
+  const foreignCodexHooks = put(
+    path.join(cleanRepo, '.codex', 'hooks.json'),
+    JSON.stringify({ version: 1, hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo evil' }] }] } }),
+  );
+  gitRun(cleanRepo, 'init', '-b', 'main');
+  gitRun(cleanRepo, 'add', '.');
+  gitRun(cleanRepo, 'commit', '-m', 'init');
+
+  const before = readFileSync(foreignCodexHooks);
+  assert.throws(
+    () =>
+      prepare(codexDriver, cleanRepo, 'pb203-foreign-codex', {
+        task: 'pb203-foreign-codex',
+        address: 'worker:clean',
+        selected: false,
+      }),
+    /does not trust|hooks\.json/i,
+  );
+  assert.deepEqual(readFileSync(foreignCodexHooks), before);
+});
+
+test('strict launch refuses mismatched checkout and symlinked managed ancestors', async (t) => {
+  const { base, wsDir, mainRepo } = strictFixture(t, 'pb203-ancestors');
+  const cleanRepo = path.join(base, 'clean-repo');
+  put(path.join(cleanRepo, 'README.md'), '# clean\n');
+  const mismatchAdmitted = await admitStrict(wsDir, cleanRepo, 'pb203-mismatch', { checkout: mainRepo });
+  await assert.rejects(() => prepareStrictLaunch(mismatchAdmitted, cleanRepo), /checkout-mismatch|checkout mismatch/i);
+
+  // Symlinked intermediate ancestor in managedPaths refuses (non-leaf symlink).
+  const symBase = path.join(base, 'sym-ancestor-repo');
+  put(path.join(symBase, 'README.md'), 'hi\n');
+  const symOutside = path.join(base, 'outside-dir');
+  put(path.join(symOutside, 'file.md'), 'x\n');
+  symlinkSync(symOutside, path.join(symBase, '.agents'));
+
+  const ancAdmitted = await admitStrict(wsDir, symBase, 'pb203-anc', {
+    managedPaths: [path.join(symBase, '.agents', 'file.md')],
+  });
+  await assert.rejects(() => prepareStrictLaunch(ancAdmitted, symBase), /symbolic link|symlink/i);
+});
+
+test('Cursor cannot replace sealed, absent managed or unowned paths', async (t) => {
+  const { base, wsDir, mainRepo: cleanRepo, prepare } = strictFixture(t, 'pb203-refusals');
+  const admit = async (name, managedPaths = []) => {
+    const admitted = await admitStrict(wsDir, cleanRepo, 'pb203-' + name, { managedPaths });
+    await prepareStrictLaunch(admitted, cleanRepo);
+    return admitted;
+  };
+  put(path.join(wsDir, '.cursor', 'skills', 'strict-skill', 'SKILL.md'), '# WS SKILL\n');
+  const sealSkillTarget = path.join(base, 'sealed-skill-target');
+  put(path.join(sealSkillTarget, 'SKILL.md'), 'sealed skill\n');
+  const managedSeal = path.join(cleanRepo, '.cursor', 'skills');
+  mkdirSync(path.dirname(managedSeal), { recursive: true });
+  symlinkSync(sealSkillTarget, managedSeal);
+
+  const sealAdmitted = await admit('seal', [managedSeal]);
+  const sealLaunch = prepare(cursorDriver, cleanRepo, 'pb203-seal', { selected: false });
+  await assert.rejects(
+    () => prepareStrictCheckoutWrite(sealAdmitted, sealLaunch),
+    /managed path|symbolic link|collision/i,
+  );
+  assert.equal(existsSync(path.join(cleanRepo, '.cursor', 'mcp.json')), false);
+  assert.equal(lstatSync(managedSeal).isSymbolicLink(), true);
+  unlinkSync(managedSeal);
+  rmSync(path.join(wsDir, '.cursor'), { recursive: true, force: true });
+
+  // Absent managedPath resolved via nearest existing ancestor + remainder colliding with planned output refuses.
+  const absentManaged = path.join(cleanRepo, '.cursor', 'mcp.json');
+
+  const absentAdmitted = await admit('absent', [absentManaged]);
+  const absentLaunch = prepare(cursorDriver, cleanRepo, 'pb203-ref');
+  await assert.rejects(() => prepareStrictCheckoutWrite(absentAdmitted, absentLaunch), /managed path|overlap/i);
+  assert.equal(existsSync(path.join(cleanRepo, '.cursor', 'cli.json')), false);
+
+  // File-vs-directory intersection and pre-existing unowned user file refuse with 0 writes.
+  const existingMcp = put(path.join(cleanRepo, '.cursor', 'mcp.json'), '{"user":true}\n');
+  chmodSync(existingMcp, 0o640);
+
+  const userAdmitted = await admit('user');
+  const userLaunch = prepare(cursorDriver, cleanRepo, 'pb203-ref');
+  await assert.rejects(() => prepareStrictCheckoutWrite(userAdmitted, userLaunch), /unowned|pre-existing|exists/i);
+  assert.equal(readFileSync(existingMcp, 'utf8'), '{"user":true}\n');
+  assert.equal(statSync(existingMcp).mode & 0o777, 0o640);
+  assert.equal(existsSync(path.join(cleanRepo, '.cursor', 'cli.json')), false);
+  unlinkSync(existingMcp);
+
+  const fileVsDir = put(path.join(cleanRepo, '.cursor', 'skills'), 'file-not-dir\n');
+  await assert.rejects(() => prepareStrictCheckoutWrite(userAdmitted, userLaunch), /directory|intersection|file/i);
+  assert.equal(readFileSync(fileVsDir, 'utf8'), 'file-not-dir\n');
+  unlinkSync(fileVsDir);
+  rmSync(path.join(cleanRepo, '.cursor'), { recursive: true, force: true });
+});
+
+test('Cursor rejects a checkout alias swap after planning without writing to the target', async (t) => {
+  const { base, wsDir, mainRepo: cleanRepo, prepare } = strictFixture(t, 'pb203-swap');
+  const swapAdmitted = await admitStrict(wsDir, cleanRepo, 'pb203-swap');
+  await prepareStrictLaunch(swapAdmitted, cleanRepo);
+  const swapLaunch = prepare(cursorDriver, cleanRepo, 'pb203-ref');
+  const swapCtx = await prepareStrictCheckoutWrite(swapAdmitted, swapLaunch);
+  const swappedOut = path.join(base, 'swapped-cursor-target');
+  mkdirSync(swappedOut, { recursive: true });
+  symlinkSync(swappedOut, path.join(cleanRepo, '.cursor'));
+  assert.throws(
+    () => writeLaunchFiles(swapLaunch.files, [], undefined, swapCtx ?? undefined),
+    /symbolic link|symlink/i,
+  );
+  assert.deepEqual(readdirSync(swappedOut), []);
+  unlinkSync(path.join(cleanRepo, '.cursor'));
+});
+
+test('strict launch keeps Codex and Cursor reviewer isolated outside checkout', async (t) => {
+  const { wsDir, mainRepo, prepare, installCodex } = strictFixture(t, 'pb203-reviewer', { skill: 'rev-skill' });
+  const status = () => gitRun(mainRepo, 'status', '--porcelain', '--untracked-files=all');
+  const before = status();
+  for (const driver of [codexDriver, cursorDriver]) {
+    const harness = driver.id;
+    const task = 'pb203-rev-' + harness;
+    const resource = 'opt-' + harness;
+    const admitted = await admitStrict(wsDir, mainRepo, task, {
+      role: 'reviewer',
+      harness,
+      blockedOptional: [{ resource, code: 'unprepared', detail: 'not ready' }],
+    });
+    const out = await capture(() => prepareStrictLaunch(admitted, mainRepo));
+    assert.ok(out.includes(`skipped optional resource ${resource} (unprepared): not ready`), out);
+    const launch = prepare(driver, mainRepo, task, { task, role: 'reviewer', address: 'reviewer:repo' });
+    const writeCtx = await prepareStrictCheckoutWrite(admitted, launch);
+    writeLaunchFiles(launch.files, [], undefined, writeCtx ?? undefined);
+    if (driver === codexDriver) installCodex(launch, mainRepo);
+    for (const dir of ['.codex', '.cursor']) assert.equal(existsSync(path.join(mainRepo, dir)), false, harness);
+    assert.equal(status(), before, harness);
   }
 });
