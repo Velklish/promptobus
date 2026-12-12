@@ -495,13 +495,14 @@ export function retainNativeStop(record: NativeRecord, receiptFile: string) {
 export function reserveNativeParticipant(
   home: string,
   task: string,
-  participant: Participant,
+  requested: Participant | ((task: Task) => Participant),
   expected: Participant | null | undefined,
   registry: LibRegistry,
 ) {
   return withTaskLock(home, task, () => {
     const meta = readTask(home, task);
     if (meta.status !== 'active') throw new GateError('task ' + task + ' is closed');
+    const participant = typeof requested === 'function' ? requested(meta) : requested;
     const current = participantOf(meta, addressOf(participant));
     const driver = registry.drivers[participant.harness];
     const reserves = driver ? reservesLaunchId(driver, participant.role) : native(participant);

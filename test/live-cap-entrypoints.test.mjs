@@ -13,10 +13,12 @@ import { hostOf } from '../lib/host.js';
 import { REGISTRY } from '../lib/drivers.js';
 import { spawn, spawnTeamlead } from '../lib/spawn.js';
 import { createHarnessRegistry } from '../lib/harness-registry.js';
-import { approverLift } from '../lib/approver.js';
+import { approverLift, planApprover } from '../lib/approver.js';
 import { planReview, review } from '../lib/review.js';
 import { models, routeLift } from '../lib/models.js';
-import { reservationFile } from '../lib/live-reservation.js';
+import { bindBeforeLaunch } from '../lib/driver-common.js';
+import { stop } from '../lib/stop.js';
+import { liveReservations, occupiedSeats, reservationFile } from '../lib/live-reservation.js';
 import * as store from '../lib/store.js';
 
 ownedServiceFixture();
@@ -135,14 +137,19 @@ try {
       const gateTask = (role, prior = 'claude') => {
         const task = 'admission-t20261110-' + String(++serial).padStart(6, '0');
         store.createTask(home, { id: task, title: 'Synthetic admission', owner: 'synthetic-owner' });
-        for (const participant of role === 'reviewer' ? [] : ['worker', 'reviewer']) {
-          const address = participant + ':orders-api';
+        if (role !== 'reviewer') completeReview(task, repoAbs, prior);
+        return task;
+      };
+      const completeReview = (task, repoAbs, prior = 'claude') => {
+        const repo = path.basename(repoAbs);
+        for (const participant of ['worker', 'reviewer']) {
+          const address = participant + ':' + repo;
           const started = new Date().toISOString();
           store.bus(home, { cli: '0.39.0' }).assignParticipant(
             task,
             store.participantRecord(address, {
               harness: prior,
-              repo: 'orders-api',
+              repo,
               repoAbs,
               started,
               ...(participant === 'worker' ? { worktree: repoAbs } : { reviewAssignedAt: started }),
@@ -155,57 +162,227 @@ try {
             body: 'synthetic done',
           });
         }
-        return task;
       };
+      const registry = createHarnessRegistry({ harness });
+      const seedSeats = (task, n) => {
+        const refs = Array.from({ length: n }, (_, i) => task + '-seed-' + i);
+        for (const [i, ref] of refs.entries()) {
+          store.upsertParticipant(
+            home,
+            task,
+            store.participantRecord('worker:seed' + i, {
+              harness,
+              mode: 'managed',
+              sessionRef: ref,
+              sessionId: ref,
+            }),
+          );
+          registry.writeSession({ ref, sessionId: ref, holderPid: process.pid, state: 'alive' }, process.env);
+        }
+        return refs;
+      };
+      const adapterFor = () => ({
+        probe: () => ({
+          state: 'available',
+          reason: null,
+          source: 'probe',
+          checkedAt: new Date().toISOString(),
+          message: 'fixture',
+          models: [{ model }],
+          ...(harness === 'cursor' ? { autoPoolModels: ['auto'] } : {}),
+        }),
+      });
       if (cap)
         await test(harness + ' approver entrypoint refuses a full covered account before spawning', async () => {
           fs.writeFileSync(overlay, JSON.stringify(policy));
           const task = gateTask();
-          for (let i = 0; i < cap; i++)
-            store.upsertParticipant(
-              home,
-              task,
-              store.participantRecord('worker:seed' + i, {
-                harness,
-                mode: 'managed',
-                sessionRef: 'ref' + i,
-                sessionId: 'ref' + i,
-              }),
-            );
-          const registry = createHarnessRegistry({ harness });
-          for (let i = 0; i < cap; i++)
-            registry.writeSession(
-              { ref: 'ref' + i, sessionId: 'ref' + i, holderPid: process.pid, state: 'alive' },
-              process.env,
-            );
-          {
-            const adapterFor = () => ({
-              probe: () => ({
-                state: 'available',
-                reason: null,
-                source: 'probe',
-                checkedAt: new Date().toISOString(),
-                message: 'fixture',
-                models: [{ model }],
-                ...(harness === 'cursor' ? { autoPoolModels: ['auto'] } : {}),
-              }),
-            });
-            const options = { task, harness, tool, target: repoAbs, brief, model, adapterFor, refresh: true };
-            await assert.rejects(
-              quiet(() => approverLift(host, options)),
-              (error) => {
-                assert.ok(
-                  error.message.includes('caps.liveParticipants.' + harness + '=' + cap + ' in ' + overlay),
-                  error.message,
-                );
-                return true;
-              },
-            );
-            assert.equal(calls, 0);
-            assert.equal(fs.existsSync(reservationFile(home, task)), false);
-          }
+          seedSeats(task, cap);
+          const options = { task, harness, tool, target: repoAbs, brief, model, adapterFor, refresh: true };
+          await assert.rejects(
+            quiet(() => approverLift(host, options)),
+            (error) => {
+              assert.ok(
+                error.message.includes('caps.liveParticipants.' + harness + '=' + cap + ' in ' + overlay),
+                error.message,
+              );
+              return true;
+            },
+          );
+          assert.equal(calls, 0);
+          assert.equal(fs.existsSync(reservationFile(home, task)), false);
         });
 
+      if (harness === 'codex') {
+        await test('approver reservations avoid a stored reference even without a matching name', () => {
+          const task = gateTask();
+          const preview = () => planApprover(host, { task, target: repoAbs, harness, model });
+          const base = preview().name;
+          store.upsertParticipant(home, task, store.participantRecord('worker:primary', { harness, sessionRef: base }));
+          const qualified = preview().name;
+          assert.notEqual(qualified, base);
+          store.upsertParticipant(
+            home,
+            task,
+            store.participantRecord('worker:secondary', { harness, name: qualified, sessionRef: 'different' }),
+          );
+          assert.ok(![base, qualified].includes(preview().name));
+        });
+        await test('approver reservations refuse ambiguous legacy reuse without changing either binding', async () => {
+          const task = gateTask();
+          const ref = 'legacy-session';
+          store.upsertParticipant(
+            home,
+            task,
+            store.participantRecord('worker:legacy', { harness, sessionRef: ref, sessionId: 'legacy' }),
+          );
+          store.upsertParticipant(
+            home,
+            task,
+            store.participantRecord('approver:orders-api', {
+              harness,
+              repoAbs,
+              sessionRef: ref,
+              name: ref,
+              pending: true,
+              model,
+            }),
+          );
+          registry.writeSession({ ref, sessionId: 'legacy', holderPid: process.pid, state: 'alive' });
+          const before = store.readTask(home, task).participants;
+          await assert.rejects(
+            quiet(() => approverLift(host, { task, harness, model, tool, target: repoAbs, adapterFor })),
+            /ambiguous session reference/,
+          );
+          assert.deepEqual(store.readTask(home, task).participants, before);
+          assert.equal(registry.readSession(ref).sessionId, 'legacy');
+          assert.equal(calls, 0);
+        });
+      }
+      if (cap)
+        for (const free of [1, 2]) {
+          await test(`${harness} concurrent approvers keep distinct session references (free seats: ${free})`, async (t) => {
+            const limit = Math.max(cap, free);
+            const caps = { [harness]: limit };
+            fs.writeFileSync(overlay, JSON.stringify({ ...policy, caps: { liveParticipants: caps } }));
+            const task = gateTask();
+            const targets = [repoAbs];
+            for (const repo of free === 1 && cap > 1
+              ? ['billing-' + serial, 'search-' + serial]
+              : ['billing-' + serial]) {
+              const target = buildWorkspace(root, { repo }).repoAbs;
+              completeReview(task, target);
+              targets.push(target);
+            }
+            const seeds = seedSeats(task, limit - free);
+            const count = () => occupiedSeats(host, task, 'worker:probe', caps).length;
+            const rows = () => store.readTask(home, task).participants.filter((p) => p.role === 'approver');
+            const start = (target) =>
+              approverLift(host, { task, harness, tool, target, brief, model, adapterFor, refresh: true });
+            const barrier = Promise.withResolvers();
+            const timeout = setTimeout(() => barrier.reject(new Error('approvers never overlapped')), 15000);
+            t.after(() => clearTimeout(timeout));
+            const spawned = [];
+            t.mock.method(driver, 'saidLiftoff', () => {});
+            t.mock.method(driver, 'spawn', async (plan, info) => {
+              if (plan.service) t.after(() => plan.service.revoke());
+              const { ref, address } = info;
+              spawned.push(ref);
+              if (spawned.length === 2) barrier.resolve();
+              await barrier.promise;
+              if (harness === 'opencode') {
+                assert.equal(plan.holder.title, ref);
+                plan.sessionRecord = store.participantSessionPath(home, task, address);
+              } else assert.equal(plan.sessionRecord ?? plan.prelaunchBinding.sessionRecord, registry.sessionFile(ref));
+              if (plan.driverReservation)
+                bindBeforeLaunch(
+                  home,
+                  task,
+                  address,
+                  plan.prelaunchBinding ?? { sessionRecord: plan.sessionRecord },
+                  plan.driverReservation,
+                );
+              plan.liveSeat.starting();
+              const sessionId = task + '-' + address;
+              const row = store.participantOf(store.readTask(home, task), address);
+              assert.equal(row.sessionRef, ref);
+              assert.equal(row.metadata.name, ref);
+              const entry = {
+                ref,
+                sessionId,
+                holderPid: process.pid,
+                state: 'alive',
+                launchId: row.metadata.nativeLaunchId,
+              };
+              if (harness === 'opencode') {
+                entry.recordPath = plan.sessionRecord;
+                fs.writeFileSync(entry.recordPath, JSON.stringify(entry));
+              }
+              registry.writeSession(entry);
+              info.persist(sessionId, 'alive', sessionId);
+              assert.equal(liveReservations(home, task).find((s) => s.address === address).phase, 'registered');
+              return { session: sessionId, output: '', seen: true };
+            });
+            const results = await quiet(() =>
+              Promise.allSettled(
+                targets.slice(0, 2).map((target) =>
+                  start(target).catch((e) => {
+                    barrier.resolve();
+                    throw e;
+                  }),
+                ),
+              ),
+            );
+            const errors = results.filter((r) => r.status === 'rejected').map((r) => r.reason.message);
+            assert.equal(errors.length, 2 - free, JSON.stringify(errors));
+            if (free === 1)
+              assert.ok(
+                errors[0].includes('caps.liveParticipants.' + harness + '=' + limit + ' in ' + overlay),
+                errors[0],
+              );
+            assert.equal(spawned.length, free);
+            assert.deepEqual(liveReservations(home, task), []);
+            assert.equal(count(), limit, 'each published session occupies exactly one seat');
+            assert.equal(rows().length, 2);
+            assert.equal(new Set(rows().map((p) => p.sessionRef)).size, 2);
+            for (const p of rows()) {
+              assert.equal(p.sessionRef, p.metadata.name);
+              if (p.metadata.pending) assert.equal(registry.readSession(p.sessionRef), null);
+              else assert.equal(registry.readSession(p.sessionRef).sessionId, p.metadata.sessionId);
+            }
+            if (free === 1 && seeds.length) {
+              registry.dropSession(seeds[0]);
+              assert.equal(count(), limit - 1);
+              await quiet(() => start(targets[2]));
+              assert.equal(count(), limit);
+              assert.equal(spawned.length, 2);
+              const pending = rows().find((p) => p.metadata.pending);
+              registry.dropSession(seeds[1]);
+              const retry = await quiet(() => start(pending.metadata.repoAbs));
+              assert.equal(retry.name, pending.sessionRef);
+              assert.equal(spawned.at(-1), pending.sessionRef);
+              assert.equal(count(), limit);
+              assert.deepEqual(liveReservations(home, task), []);
+            }
+            if (free === 2) {
+              t.mock.method(driver, driver.stopBound ? 'stopBound' : 'stop', (ref) => {
+                const { recordPath } = registry.readSession(ref);
+                if (recordPath) fs.unlinkSync(recordPath);
+                registry.dropSession(ref);
+                return { ok: true, attempted: true, stopped: true };
+              });
+              const again = await quiet(() => start(targets[0]));
+              assert.equal(again.reuse, true);
+              assert.equal(again.name, store.participantOf(store.readTask(home, task), again.address).sessionRef);
+              assert.equal(spawned.length, 2);
+              for (const [i, p] of rows().entries()) {
+                assert.equal(registry.readSession(p.sessionRef).sessionId, p.metadata.sessionId);
+                await quiet(() => stop(host, { task, address: store.addressOf(p) }));
+                assert.equal(registry.readSession(p.sessionRef), null);
+                assert.equal(count(), limit - i - 1);
+              }
+            }
+          });
+        }
       if (harness === 'codex')
         await test('dry-run with a Claude cap never asks the session list', async () => {
           const task = gateTask('reviewer');

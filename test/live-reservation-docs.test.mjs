@@ -28,3 +28,11 @@ for (const [file, clauses] of Object.entries({
     test(`${file} documents ${clause}`, () =>
       assert.ok(typeof clause === 'string' ? source.includes(clause) : clause.test(source)));
 }
+
+test('Approver launch admission documents both reservation fields and the ambiguity diagnostic', () => {
+  const guide = readFileSync(new URL('../docs/reference/05-drivers.md', import.meta.url), 'utf8');
+  const admission = guide.split(/^## /m).find((section) => /^Approver launch admission\r?\n/.test(section));
+  assert.ok(admission);
+  for (const term of ['`metadata.name`', '`sessionRef`', '`ambiguous session reference`'])
+    assert.ok(admission.includes(term), term);
+});

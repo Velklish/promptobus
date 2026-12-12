@@ -261,6 +261,12 @@ A direct caller relying on this proof must supply a Stop selection.
 
 `promptobus review <path> --task <id> --approver` applies the [declared gate requirements](03-cli.md#gate-results). The package supplies the address, driver role, routed tuple and working directory. The consumer defines acceptance.
 
+Under the task lock, each new approver checks the participants’ `metadata.name`
+and `sessionRef` values, including pending launches. It reserves a distinct
+reference even when two repositories share a task title. A retry keeps its
+recorded reference. If another participant also claims it, the lift reports
+`ambiguous session reference` and leaves both sessions and records untouched.
+
 The approver session cwd is a separate worktree created from the clone's local default branch.
 The launch layer and acceptance writes land there. The clone root is attached for one final
 fast-forward of the accepted commit. The role needs repository writes and shell commands for

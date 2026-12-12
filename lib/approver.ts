@@ -477,6 +477,32 @@ function buildApproverPrompt({
   });
 }
 
+function approverSessionName(
+  task: Task,
+  { participant, owner, slug, stepName }: Pick<ApproverPlan, 'participant' | 'owner' | 'slug' | 'stepName'>,
+) {
+  const taken = task.participants
+    .filter((p) => p.id !== participant?.id)
+    .flatMap((p) => [p.metadata.name, p.sessionRef]);
+  const recorded = participant?.sessionRef ?? participant?.metadata.name;
+  if (participant && typeof recorded === 'string' && recorded) {
+    if (taken.includes(recorded))
+      throw new GateError(
+        `${addressOf(participant)}: ambiguous session reference "${recorded}" in task ${task.id}; refusing to reuse or replace it`,
+      );
+    return recorded;
+  }
+  const candidate = sessionName(task, {
+    slug: stepName === APPROVER ? slug : `${stepName}-${slug}`,
+    approver: true,
+    taken,
+    title: owner?.metadata.title as string | null | undefined,
+  });
+  let name = candidate;
+  for (let i = 2; taken.includes(name); i++) name = `${candidate} ${i}`;
+  return name;
+}
+
 export function planApprover(rootOrHost: unknown, opts: ApproverOptions = {}) {
   assertOptions(opts);
   const host = hostOf(rootOrHost);
@@ -625,14 +651,7 @@ function planApproverImpl(
     verifyRecordedMcpPermissions(participant, mcpPermissions, Boolean(replaceContext));
   }
   const resolvedModel = routed?.model ?? model ?? driver.options.defaultModel;
-  const taken = (taskMeta.participants ?? []).map((p) => p.metadata.name).filter(Boolean);
-  const name = (was.name ??
-    sessionName(taskMeta, {
-      slug: stepName === APPROVER ? slug : `${stepName}-${slug}`,
-      approver: true,
-      taken,
-      title: ownerFields.title as string | null | undefined,
-    })) as string;
+  const name = approverSessionName(taskMeta, { participant, owner, slug, stepName });
   const mcpBoundary =
     driver.options.approverMcpBoundary && !deny.refusal ? (driver.phrases?.mcpBoundary ?? null) : null;
   const declaredGenerator = repoGenerator(cloneRoot);
@@ -644,7 +663,11 @@ function planApproverImpl(
     : worktreeHasLock(cloneRoot)
       ? { planned: true, command: npmCiCommand() }
       : { ran: false };
-  const buildLaunch = (repoSkills: RepoSkillsState = plannedSkills, worktreeDeps: WorktreeDepsState = plannedDeps) => {
+  const buildLaunch = (
+    ref: string,
+    repoSkills: RepoSkillsState = plannedSkills,
+    worktreeDeps: WorktreeDepsState = plannedDeps,
+  ) => {
     if (selectedContext) {
       prepareNativeContext(host, {
         root: cloneRoot,
@@ -680,7 +703,7 @@ function planApproverImpl(
         contacts,
       }) + nativeContextPrompt(selectedContext);
     const launch = driver.prepare!({
-      ref: name,
+      ref,
       address,
       task: task!,
       home,
@@ -715,9 +738,9 @@ function planApproverImpl(
   };
   const commonEnv = { ...process.env, ...host.extraEnv() };
   const liftEnv = driver.sessionEnv(commonEnv);
-  const { prompt, launch } = buildLaunch();
+  const { prompt, launch } = buildLaunch(name);
   driver.refuseForeignProjectLayer?.(cloneRoot, worktreePath, null, guardCommand, projectGuardCommand, launch.files);
-  return {
+  const plan: ApproverPlan = {
     home,
     taskId: task!,
     slug,
@@ -773,10 +796,11 @@ function planApproverImpl(
     repoSkills: plannedSkills,
     worktreeDeps: plannedDeps,
     mcpPermissions,
-    rebuild: buildLaunch,
+    rebuild: (skills, deps) => buildLaunch(plan.name, skills, deps),
     host,
     strictLaunch: strictActive,
   };
+  return plan;
 }
 
 function sayApproverHome(plan: ApproverPlan) {
@@ -1010,47 +1034,50 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
     reserveNativeParticipant(
       plan.home,
       plan.taskId,
-      participantRecord(
-        plan.address,
-        {
-          ...nativeContextMetadata(plan.selectedContext, {
-            launchId: approverLaunchId,
-            root: plan.cloneRoot,
-            role: APPROVER,
-          }),
-          ...(!nativeLift ? { driverLaunchId: approverLaunchId } : {}),
-          mcpPermissions: plan.mcpPermissions,
-          harness: plan.driver.id,
-          repo: plan.nsPath,
-          repoAbs: plan.cloneRoot,
-          reviewSubject: plan.repoDir,
-          worktree: plan.worktreePath,
-          worktreeName: plan.wtName,
-          branch: plan.branch,
-          baseSha,
-          ...(worktreeGeneration ? { worktreeGeneration } : {}),
-          ...(priorLayer ? { launchLayer: priorLayer } : {}),
-          model: plan.model,
-          ...(plan.effort ? { effort: plan.effort } : {}),
-          ...(plan.routing ? { [ROUTING_FIELD]: plan.routing } : {}),
-          name: plan.name,
-          sessionRef: plan.name,
-          session: null,
-          started: new Date().toISOString(),
-          ...(plan.instructions ? { gateInstructions: plan.instructions } : {}),
-          pending: true,
-          mechanismPath: liftProvenance!.mechanismPath,
-          mechanismPathIssue: liftProvenance!.mechanismPathIssue,
-          mechanismVersion: plan.host.version,
-          packagePath: liftProvenance!.packagePath,
-          packageVersion: liftProvenance!.packageVersion,
-          packageIssue: liftProvenance!.packageIssue,
-          hostVersion: liftProvenance!.hostVersion,
-          binaryPath: liftProvenance!.binaryPath,
-          binaryVersion: liftProvenance!.binaryVersion,
-        },
-        registryOf(plan.host),
-      ),
+      (meta) => {
+        const name = approverSessionName(meta, plan);
+        return participantRecord(
+          plan.address,
+          {
+            ...nativeContextMetadata(plan.selectedContext, {
+              launchId: approverLaunchId,
+              root: plan.cloneRoot,
+              role: APPROVER,
+            }),
+            ...(!nativeLift ? { driverLaunchId: approverLaunchId } : {}),
+            mcpPermissions: plan.mcpPermissions,
+            harness: plan.driver.id,
+            repo: plan.nsPath,
+            repoAbs: plan.cloneRoot,
+            reviewSubject: plan.repoDir,
+            worktree: plan.worktreePath,
+            worktreeName: plan.wtName,
+            branch: plan.branch,
+            baseSha,
+            ...(worktreeGeneration ? { worktreeGeneration } : {}),
+            ...(priorLayer ? { launchLayer: priorLayer } : {}),
+            model: plan.model,
+            ...(plan.effort ? { effort: plan.effort } : {}),
+            ...(plan.routing ? { [ROUTING_FIELD]: plan.routing } : {}),
+            name,
+            sessionRef: name,
+            session: null,
+            started: new Date().toISOString(),
+            ...(plan.instructions ? { gateInstructions: plan.instructions } : {}),
+            pending: true,
+            mechanismPath: liftProvenance!.mechanismPath,
+            mechanismPathIssue: liftProvenance!.mechanismPathIssue,
+            mechanismVersion: plan.host.version,
+            packagePath: liftProvenance!.packagePath,
+            packageVersion: liftProvenance!.packageVersion,
+            packageIssue: liftProvenance!.packageIssue,
+            hostVersion: liftProvenance!.hostVersion,
+            binaryPath: liftProvenance!.binaryPath,
+            binaryVersion: liftProvenance!.binaryVersion,
+          },
+          registryOf(plan.host),
+        );
+      },
       plan.participant,
       REGISTRY,
     );
@@ -1114,6 +1141,7 @@ async function approverLiftImpl(host: PromptobusHost, opts: ApproverOptions): Pr
     }
     await prepareStrictLaunch(plan.strictLaunch, canonical(plan.worktreePath));
     ({ record } = reserved ?? reserve());
+    plan.name = record.sessionRef!;
     if (!plan.reuse) {
       if (nativeLift && (baseSha || worktreeGeneration)) {
         const patch = {
