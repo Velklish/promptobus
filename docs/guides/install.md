@@ -61,14 +61,14 @@ Adding a harness to that list is a hand edit of this file. There is no `tools` s
 
 `promptobus install` writes a second field, `harnesses`: the last installed hook list. Do not invent that field by hand on the first install. Pass `--harnesses` instead.
 
-**The two fields are two, and `install` writes only one of them.** They are easy to confuse because both hold harness names and one command is named after the other:
+**Launch permission and hooks.** Each field has a separate owner.
 
 | Field | Written by | Means |
 |---|---|---|
 | `tools` | you, by hand | this workspace may spawn or review with these harnesses |
 | `harnesses` | `promptobus install` | hooks were last written for these harnesses |
 
-So `promptobus install --harnesses codex` succeeds and leaves `tools` untouched, and the very next `promptobus review … --harness codex` refuses until you add `"codex"` to `tools` yourself. `install` says so when it finishes, and the refusal says it again. They stay two fields on purpose: writing a hook file into a project must not by itself grant that project permission to spawn participants.
+`promptobus install --harnesses codex` leaves `tools` untouched. If `codex` is missing, the installer warns and `promptobus review … --harness codex` refuses. To authorize launches, add `"codex"` to `tools` yourself.
 
 ### The pipeline
 
@@ -189,7 +189,7 @@ promptobus uninstall [--harnesses claude,cursor,codex]
 
 | Flag | Effect |
 |---|---|
-| `--harnesses <list>` | Comma-separated `claude`, `cursor`, `codex`. Required on the first install. Saved as `harnesses` in `promptobus.json`. A later call without the flag reuses that list. A new list replaces the old one and removes owned hooks of a dropped harness. |
+| `--harnesses <list>` | Comma-separated `claude`, `cursor`, `codex`. Required for the first write. `--check` and `--dry-run` can omit it. Saved as `harnesses` in `promptobus.json`. A later call without the flag reuses that list. A new list replaces the old one and removes owned hooks of a dropped harness. |
 | `--dry-run` | Preview pending writes and removals. An unconfirmed guard reports the same ownership error as install. Write nothing. |
 | `--check` | Report the content delta. Exit 1 if project files no longer match. Do not repair. On a clean tree prints `configured` and exits 0. |
 | `uninstall` | Separate command. Removes owned Promptobus records only. `--check` is not supported. |

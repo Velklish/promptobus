@@ -32,11 +32,11 @@ See the [Host example](../reference/02-host.md#model-routing-paths) to diagnose 
 
 ## Starting and learning
 
-Automatic selection tries confirmed evidence, a saved starting choice and then a unique eligible client default, in that order. If none resolves the choice, choose once with `promptobus models initial --harness codex --model example --effort high`. The CLI remembers the starting choice per project and step. Explicit choices apply to one launch. For an explicitly named Claude or OpenCode model without a per-model list, you may request a driver-supported effort. OpenCode also verifies the variant with the holder before sending a prompt. Automatic selection can reuse that explicit initial choice. Without one it never fills in an unreported level. A selection alone carries no quality evidence.
+Automatic selection tries confirmed evidence, a saved starting choice and then a unique eligible client default, in that order. If the choice remains ambiguous, replace `example` with a covered inventory ID and choose a supported effort. Save the choice with `promptobus models initial --harness codex --model example --effort high`. The CLI remembers the starting choice per project and step. Explicit choices apply to one launch. For an explicitly named Claude or OpenCode model without a per-model list, you may request a driver-supported effort. OpenCode also verifies the variant with the holder before sending a prompt. Automatic selection can reuse that explicit initial choice. Without one it never fills in an unreported level. A selection alone carries no quality evidence.
 
-The first successful inventory establishes a baseline per harness. Later discoveries appear first in the offer. Reordering, outages and additional efforts do not reset it. Accept on a terminal to use that choice once. Silence, the five-second timeout and unattended runs keep the known choice. An explicit no suppresses further offers of that model. A decline also removes it from automatic selection. An explicit `models initial` can restore it. Use a model ID from your inventory in both commands. Decline with `promptobus models decline --harness codex --model example`. The CLI never launches an extra trial.
+The first successful inventory establishes a baseline per harness. Later discoveries appear first in the offer. Reordering, outages and additional efforts do not reset it. Accept on a terminal to use that choice once. Silence, the five-second timeout and unattended runs keep the known choice. An explicit no suppresses further offers of that model. A decline also removes it from automatic selection. An explicit `models initial` can restore it. To decline, substitute the offered ID for `example` in `promptobus models decline --harness codex --model example`. The CLI never launches an extra trial.
 
-Use `promptobus models history` to inspect attempts. `done` records participant generations automatically. Record a confirmed decision for a task with the participant address, work ID and reviewed revision.
+Use `promptobus models history` to inspect attempts. `done` records participant generations automatically. Substitute your task, participant address, work ID and reviewed revisions in these examples. For a correction, replace `ID` with the correcting attempt ID and `EARLIER_ID` with the attempt that received `changes`.
 
 ```sh
 promptobus models feedback --task example --participant worker:edit --work change --revision a --outcome changes
@@ -403,13 +403,7 @@ ids, not used to override a supplied duration. A window without a usable duratio
 The snapshot requires `lengthSec` and the adapter does not invent it.
 Neither kind binds a model, so `scope` is `null`, the account.
 
-A snapshot that names no window at all but carries the numbers at its own top
-level is one window, and it is `primary`. That shape is not invented here:
-`rateLimitReached` counts the snapshot itself among the windows it checks, and
-`rateLimitNote` reads `snap.primary?.usedPercent ?? snap.usedPercent` — the
-flat form has always been the primary window written without its name. Losing
-it would discard a usable limit measurement. A lengthless flat form is omitted
-from `windows`, while `reachedResetAt` still carries the exhaustion's reset.
+When a snapshot has only top-level usage fields, read them as the `primary` window. `rateLimitReached` checks the snapshot itself and `rateLimitNote` reads `snap.primary?.usedPercent ?? snap.usedPercent`. Without a window length, omit the flat entry from `windows` but keep its exhaustion reset in `reachedResetAt`.
 
 ### `spentWindow` — the account-wide row that is spent, or none
 
@@ -447,33 +441,17 @@ as a duplicate.
 
 The resolver compares the highest applicable unexpired percentage with the exclusion threshold, even for an inactive row. A projected window can therefore exclude a candidate without marking the account `exhausted`.
 
-### `resolveBins` — resolve the binary of every harness about to be probed, BEFORE any adapter
+### `resolveBins` — resolve the binary of every harness about to be probed, before any adapter
 
 Source: `lib/model-routing/preflight.ts`, `resolveBins`.
 
-Resolve the binary of every harness about to be probed, BEFORE any adapter
-starts, and hand each one its answer.
+Preflight resolves each binary once and gives the result to every adapter that uses it. A custom Host can start a process inside synchronous `resolveToolBin`. See [the standalone Host](../reference/02-host.md#the-standalone-host) for the separate version check. During resolution, the event loop cannot advance another probe or fire a timeout. Resolving binaries before starting adapters keeps those calls outside the probe race.
 
-**This is why the call is here and not in the adapters.** `resolveToolBin` is
-synchronous by contract and a host is free to start a process inside it — this
-package's own Cursor driver says its host asks `--version` with a 15 s ceiling.
-Called from inside a probe, such a resolve holds the event loop: the budget timer
-below cannot fire, the neighbouring adapters cannot make progress, and each
-adapter's own kill timer is stopped too, so the ceiling of the run becomes the sum
-of the resolves instead of one budget. No adapter can fix that from its own side.
-Resolved here, the cost is paid once per binary, in one place, outside the race.
+Resolution and probes share one deadline. When it expires, the loop stops and preflight reports the harnesses it did not reach. A synchronous call already in progress can run past the deadline.
 
-It is paid under the SAME deadline, and that is the second half of the fix: a
-resolve that spends the budget stops the loop from resolving any more, and the
-harnesses it never reached are reported rather than waited for. The one resolve
-already in flight cannot be interrupted — nothing interrupts a synchronous call —
-so the run may outlive its budget by that one resolve and by no more.
+If the Host throws, the adapter receives `null` and determines how to report a missing binary.
 
-The answer is memoised by tool NAME: two harnesses that name one binary cost one
-resolve. A host that throws is not a verdict here — `null` travels to the adapter,
-which says what a missing resolve means in its own words.
-
-When that answer carries no `version` and the adapter declares `readsVersion`,
+When a successful lookup returns no `version` and the adapter declares `readsVersion`,
 `resolveBins` calls the optional `readToolVersion(name, bin)` once for the
 binary. Claude's adapter declares it; Cursor's and Codex's do not. The
 standalone host does not switch on the name: one `<bin> --version`, a 5 s
