@@ -407,10 +407,24 @@ function inspectWorktreeRegistration(repoAbs: string, worktreePath: string): Wor
     return { ok: false, missing: false, reason: 'worktree has no linked .git file' };
   }
   const repoCommonRaw = out(git(physicalRepo, 'rev-parse', '--path-format=absolute', '--git-common-dir'));
-  const wtTopRaw = out(git(physicalTree, 'rev-parse', '--path-format=absolute', '--show-toplevel'));
-  const wtAdminRaw = out(git(physicalTree, 'rev-parse', '--absolute-git-dir'));
-  const wtCommonRaw = out(git(physicalTree, 'rev-parse', '--path-format=absolute', '--git-common-dir'));
-  if (!repoCommonRaw || !wtTopRaw || !wtAdminRaw || !wtCommonRaw) {
+  const layout = git(
+    physicalTree,
+    'rev-parse',
+    '--path-format=absolute',
+    '--show-toplevel',
+    '--absolute-git-dir',
+    '--git-common-dir',
+  );
+  const paths = layout.status === 0 ? layout.stdout.replace(/\n$/, '').split('\n') : [];
+  const [wtTopRaw, wtAdminRaw, wtCommonRaw] = paths;
+  if (
+    !repoCommonRaw ||
+    !wtTopRaw ||
+    !wtAdminRaw ||
+    !wtCommonRaw ||
+    paths.length !== 3 ||
+    paths.some((file) => !path.isAbsolute(file) || /[\r\0]/.test(file))
+  ) {
     return { ok: false, missing: false, reason: 'git could not confirm worktree registration' };
   }
   const repoCommon = realOrSelf(repoCommonRaw);

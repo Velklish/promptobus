@@ -1,4 +1,4 @@
-import { makeServiceTestDirectory } from './service-test-directory.mjs';
+import { needsServiceCleanup, makeServiceTestDirectory } from './service-test-directory.mjs';
 // Stub Codex harness: a `codex` binary that speaks JSON-RPC `app-server` over stdio.
 // Not a `*.test.mjs` — the runner takes only those from the directory.
 //
@@ -23,22 +23,16 @@ import os from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import Ajv from 'ajv';
+import { createRequire } from 'node:module';
+import { shellQuote } from '../dist/fs/shell.js';
 import { protocolThread, protocolThreadResponse, protocolTurn } from './codex-contract-witnesses.mjs';
 import { deliveryBarrier } from './delivery-wait.mjs';
 import { diagnoseTrace as formatTraceDiagnosis } from './harness-shared.mjs';
-import { protocol } from './codex-protocol.mjs';
 import { DEFAULT_MODEL } from '../lib/driver-codex.js';
 import { TURN_STARTED_TIMEOUT_MS } from '../lib/codex-session.js';
 import { readPrivate } from '../lib/service-state.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const codexFixtureAjv = new Ajv({
-  strict: false,
-  allErrors: true,
-  formats: { int64: true, uint64: true, uint32: true, uint: true, double: true },
-});
-const validateServerRequest = codexFixtureAjv.compile(protocol.get('ServerRequest.json'));
 const approvalResponseNames = {
   applyPatchApproval: 'ApplyPatchApproval',
   'item/commandExecution/requestApproval': 'CommandExecutionRequestApproval',
@@ -47,16 +41,32 @@ const approvalResponseNames = {
   'item/tool/requestUserInput': 'ToolRequestUserInput',
   execCommandApproval: 'ExecCommandApproval',
 };
-const validateApprovalResponse = new Map(
-  Object.entries(approvalResponseNames).map(([method, name]) => [
-    method,
-    codexFixtureAjv.compile(protocol.get(`${name}Response.json`)),
-  ]),
-);
+let validators;
+function approvalValidators() {
+  if (validators) return validators;
+  const require = createRequire(import.meta.url);
+  const Ajv = require('ajv');
+  const { protocol } = require('./codex-protocol.mjs');
+  const codexFixtureAjv = new Ajv({
+    strict: false,
+    allErrors: true,
+    formats: { int64: true, uint64: true, uint32: true, uint: true, double: true },
+  });
+  const validateServerRequest = codexFixtureAjv.compile(protocol.get('ServerRequest.json'));
+  const validateApprovalResponse = new Map(
+    Object.entries(approvalResponseNames).map(([method, name]) => [
+      method,
+      codexFixtureAjv.compile(protocol.get(`${name}Response.json`)),
+    ]),
+  );
 
-function validateCodexFixture(label, validate, value) {
-  if (validate(value)) return;
-  throw new Error(`${label} does not match the Codex contract: ${codexFixtureAjv.errorsText(validate.errors)}`);
+  function validateCodexFixture(label, validate, value) {
+    if (validate(value)) return;
+    throw new Error(`${label} does not match the Codex contract: ${codexFixtureAjv.errorsText(validate.errors)}`);
+  }
+
+  validators = { validateServerRequest, validateApprovalResponse, validateCodexFixture };
+  return validators;
 }
 
 export const CODEX_HOME_VAR = 'PROMPTOBUS_E2E_CODEX';
@@ -293,6 +303,10 @@ else process.exitCode = 1;`,
     'codex',
     `import { codexMain } from ${JSON.stringify(path.join(here, 'harness-codex.mjs'))};\n` +
       'await codexMain(process.argv.slice(2));\n',
+    {
+      posix: `if [ "$#" = 2 ] && [ "$1" = debug ] && [ "$2" = models ] && [ -z "$CODEX_STUB_PROBE" ]; then printf '%s\\n' ${shellQuote(JSON.stringify({ models: DEBUG_CATALOG_MODELS }))}; exit; fi
+if [ "$#" = 1 ] && [ "$1" = --version ]; then printf '%s\\n' '${HARNESS_VERSION}'; exit; fi`,
+    },
   );
   const restore = withStubPath(binDir);
   const was = env.PROMPTOBUS_CODEX_HOME;
@@ -352,11 +366,13 @@ function armCleanup(home) {
       rmSync(dir, { recursive: true, force: true });
     }
     for (const base of serviceHomes) {
-      const stopped = spawnSync(process.execPath, [path.join(here, 'owned-service-cleanup.mjs'), base], {
-        encoding: 'utf8',
-        timeout: 15000,
-      });
-      if (stopped.status !== 0) {
+      const stopped =
+        needsServiceCleanup(base) &&
+        spawnSync(process.execPath, [path.join(here, 'owned-service-cleanup.mjs'), base], {
+          encoding: 'utf8',
+          timeout: 15000,
+        });
+      if (stopped && stopped.status !== 0) {
         process.stderr.write(
           `owned shared-service cleanup refused: ${stopped.stderr || stopped.error?.message || stopped.status}\n`,
         );
@@ -477,11 +493,16 @@ async function appServer() {
   const ask = (method, params) => {
     const id = `srv-${randomUUID()}`;
     const request = { jsonrpc: '2.0', id, method, params };
-    const responseValidator = validateApprovalResponse.get(method);
-    if (responseValidator) validateCodexFixture(`server request ${method}`, validateServerRequest, request);
+    const contract = Object.hasOwn(approvalResponseNames, method) ? approvalValidators() : null;
+    if (contract) contract.validateCodexFixture(`server request ${method}`, contract.validateServerRequest, request);
     const done = new Promise((resolve) => {
       pendingApprovals.set(id, (result) => {
-        if (responseValidator) validateCodexFixture(`holder response ${method}`, responseValidator, result);
+        if (contract)
+          contract.validateCodexFixture(
+            `holder response ${method}`,
+            contract.validateApprovalResponse.get(method),
+            result,
+          );
         resolve(result);
       });
       emit(request);

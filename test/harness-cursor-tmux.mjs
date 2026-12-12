@@ -18,6 +18,9 @@ const STUB_ENTER_MIN_MS = 250;
 
 /** Version the stub tmux answers with: the one the whole spike protocol was taken from. */
 export const TMUX_VERSION = 'tmux 3.6b';
+export const LIST_FORMAT =
+  '#{session_name}|#{session_attached}|#{session_created}|#{pane_pid}|#{@cursor_managed}|' +
+  '#{@cursor_workspace_hash}|#{@cursor_chat_id}|#{@promptobus_task}|#{@promptobus_address}';
 
 // --- stand layout ----------------------------------------------------------------
 
@@ -58,8 +61,15 @@ export function writeSess(home, server, sess) {
   mkdirSync(path.dirname(file), { recursive: true });
   const pending = `${file}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    writeFileSync(pending, `${JSON.stringify(sess, null, 2)}\n`);
+    const json = JSON.stringify(sess);
+    writeFileSync(pending, json + '\n');
     renameSync(pending, file);
+    // The launcher only uses a row matching the complete published record and a live pane.
+    const row = renderFormat(LIST_FORMAT, sess);
+    if (Number.isInteger(sess.panePid) && sess.panePid > 0 && !/[\r\n\0]/.test(row)) {
+      writeFileSync(pending, `${json}\n${sess.panePid}\n${row}\n`);
+      renameSync(pending, file + '.list');
+    }
   } finally {
     rmSync(pending, { force: true });
   }
@@ -113,7 +123,9 @@ export function listSess(home, server) {
 }
 
 export function dropSess(home, server, name) {
-  rmSync(sessionPath(home, server, name), { force: true });
+  const file = sessionPath(home, server, name);
+  rmSync(file, { force: true });
+  rmSync(file + '.list', { force: true });
 }
 
 /** Session message queue: `send-keys Enter` writes it, the stub `agent` reads it. */

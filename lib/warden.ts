@@ -23,10 +23,16 @@ import {
 } from './store.js';
 import {
   beatRound,
+  boundSessionOf,
+  foreignSessionOf,
+  sameSession,
+  sessionIdOf,
+  sessionOf,
   ownerOf,
   reportResets,
   ROUND_FAIL_LIMIT,
   snapshotSessions,
+  startedOf,
   stallRound,
   supervisorRound,
   TICK_MS,
@@ -34,10 +40,11 @@ import {
 import { readWardenMark } from '../dist/sidecar.js';
 import { contactDriver, driverOf, forgetSessions, knockRegistry, REGISTRY, snapshotOf } from './drivers.js';
 import { stallLine } from './status.js';
+import { sameLaunch } from './native-lifecycle.js';
 
 import { coreRegistry, type LibDriver, type LibRegistry } from './driver-runtime.js';
 import type { FSWatcher } from 'node:fs';
-import type { PromptobusHost, SessionSnapshot, StalledParticipant, WardenMark } from '../dist/index.js';
+import type { Participant, PromptobusHost, SessionSnapshot, StalledParticipant, WardenMark } from '../dist/index.js';
 
 type Knock = Parameters<typeof knockRegistry>[0];
 interface RoundOptions {
@@ -323,6 +330,25 @@ export async function warden(opts: WardenOptions = {}, env = process.env, cwd = 
   return result;
 }
 
+function sameBinding(previous: Participant | undefined, p: Participant) {
+  if (
+    !previous ||
+    !sameLaunch(p, previous) ||
+    startedOf(previous) !== startedOf(p) ||
+    previous.metadata?.healthGeneration !== p.metadata?.healthGeneration
+  )
+    return false;
+  if (boundSessionOf(previous) === boundSessionOf(p)) return true;
+  // A first full ID can confirm the existing short session without changing its delivery target.
+  return (
+    !sessionIdOf(previous) &&
+    !!sessionIdOf(p) &&
+    !!sessionOf(previous) &&
+    sessionOf(previous) === sessionOf(p) &&
+    !foreignSessionOf(previous, sessionIdOf(p))
+  );
+}
+
 export async function runTaskWarden({
   home,
   task,
@@ -363,8 +389,12 @@ export async function runTaskWarden({
     watcher = watchInboxes(home, task, addrsOf(), signal);
     let lastBeat = Date.now(),
       failures = 0;
-    // Hold the snapshot between rounds; undefined requests its first read.
-    // [hooks-and-trust.md § wardenRound](../docs/guides/hooks-and-trust.md#wardenround--one-watch-round).
+    let bindings = new Map<string, Participant>();
+    const refresh = () => {
+      const participants = readTask(home, task).participants;
+      bindings = new Map(participants.map((p) => [addressOf(p)!, p]));
+      return snapshot(participants);
+    };
     let sessions: SessionSnapshot | undefined;
     for (;;) {
       if (signal?.aborted) {
@@ -372,9 +402,34 @@ export async function runTaskWarden({
         break;
       }
       try {
-        if (sessions === undefined) sessions = snapshot(readTask(home, task).participants);
+        if (sessions === undefined) sessions = refresh();
         const mailboxes = participantSlots(home, task);
-        const tick = await supervisorRound(home, task, { sessions, registry: coreRegistry(registry), mailboxes });
+        const current = new Map<string, Participant>();
+        const joined: Participant[] = [];
+        const tick = await supervisorRound(home, task, {
+          sessions,
+          registry: coreRegistry(registry),
+          // Validate the exact journal record used by the round before it reads the session view.
+          mailboxes(p) {
+            const addr = addressOf(p)!;
+            current.set(addr, p);
+            const previous = bindings.get(addr);
+            if (!sameBinding(previous, p)) {
+              if (sessions) delete sessions[addr];
+              if (p.sessionRef) joined.push(p);
+            } else if (
+              sessions?.[addr]?.state === 'gone' &&
+              p.harness === 'claude' &&
+              !sessionOf(previous) &&
+              sessionIdOf(previous) === sessionIdOf(p) &&
+              sameSession(sessionOf(p), sessionIdOf(p))
+            ) {
+              // Claude reserves the full ID before launch. The short ID arrives after registration.
+              joined.push(p);
+            }
+            return mailboxes(p);
+          },
+        });
         if (signal?.aborted) {
           why = 'warden task aborted';
           break;
@@ -383,11 +438,14 @@ export async function runTaskWarden({
           why = tick.stop;
           break;
         }
-        sessions = reinspectKnocked(home, task, sessions, tick.knocked, snapshot);
+        bindings = current;
+        sessions = reinspectKnocked(home, task, sessions, tick.knocked, (participants) =>
+          snapshot(participants?.filter((p) => sameBinding(current.get(addressOf(p)!), p))),
+        );
         if (Date.now() - lastBeat >= WARDEN_BEAT_SEC * 1000) {
           lastBeat = Date.now();
           forgetSessions();
-          sessions = snapshot(readTask(home, task).participants);
+          sessions = refresh();
           // Stalls into the journal BEFORE the verdict: after it, the task's last stall
           // would not make the round on which `beatRound` decides to exit.
           const fresh = await stallRound(home, task, { sessions, mailboxes });
@@ -408,6 +466,14 @@ export async function runTaskWarden({
               watcher = watchInboxes(home, task, addrs, signal);
             }
           }
+        } else if (joined.length) {
+          forgetSessions();
+          const seen = snapshot(joined);
+          const unknown = { state: 'unknown', busy: false, stall: null, id: null } as const;
+          // A missing entry means gone. A failed full snapshot left the other bindings unknown.
+          sessions ??= Object.fromEntries([...current.keys()].map((addr) => [addr, unknown]));
+          if (seen) Object.assign(sessions, seen);
+          else for (const p of joined) sessions[addressOf(p)!] = unknown;
         }
         failures = 0;
       } catch (e) {

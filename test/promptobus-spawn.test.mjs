@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdtempSync,
   readdirSync,
+  renameSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -68,18 +69,29 @@ const {
 } = await import(spawnUrl);
 const serviceFixture = ownedServiceFixture();
 const NATIVE_SESSIONS = path.join(SB, 'native-sessions.json');
-const nativeSessionFixture = (sessions, bgStatus = 0) => `
+const listedSessions = (sessions, nativeMap, pid) =>
+  sessions.map((entry) => {
+    const own = nativeMap[entry.name];
+    return own && [own.alias, own.id].includes(entry.id) ? { ...entry, id: own.id, sessionId: own.id, pid } : entry;
+  });
+const nativeSessionFixture = (sessions, bgStatus = 0, listing = null) => `
 import * as nativeFs from 'node:fs';
 const nativeArgs = process.argv.slice(2);
 const nativeFile = ${JSON.stringify(NATIVE_SESSIONS)};
 let nativeMap = {};
 try { nativeMap = JSON.parse(nativeFs.readFileSync(nativeFile, 'utf8')); } catch {}
 const nativeList = ${JSON.stringify(sessions)};
+const listed = () => JSON.stringify((${listedSessions})(nativeList, nativeMap, ${process.pid}));
+const listing = ${JSON.stringify(listing)};
 const nativeName = nativeArgs[nativeArgs.indexOf('--name') + 1];
 const nativeId = nativeArgs[nativeArgs.indexOf('--session-id') + 1];
 if (nativeArgs[0] === '--bg' && nativeList.some(entry => entry.name === nativeName)) {
   if (!nativeArgs.includes('--session-id') || !/^[0-9a-f-]{36}$/.test(nativeId)) throw new Error('Fixture launch has no authoritative UUID');
   nativeMap[nativeName] = {id:nativeId,alias:nativeList.find(entry=>entry.name===nativeName).id}; nativeFs.writeFileSync(nativeFile, JSON.stringify(nativeMap));
+  if (listing) {
+    nativeFs.writeFileSync(listing+'.tmp', listed()+'\\n');
+    nativeFs.renameSync(listing+'.tmp',listing);
+  }
   if (${bgStatus === 0} && process.env.PROMPTOBUS_CLIENT_FILE) {
     const [{bindManagedNativeStart},{observeRootProcess,processExecutable},{readPrivate,recordVersion,sameRecordVersion},{taskExists,withTaskLock,writeJsonAtomic},nativePath] = await Promise.all([
       import(${JSON.stringify(pathToFileURL(path.join(here, '..', 'lib/drivers.js')).href)}),
@@ -119,7 +131,7 @@ if (nativeArgs[0] === '--bg' && nativeList.some(entry => entry.name === nativeNa
   }
 }
 if (nativeArgs[0] === 'agents') {
-  process.stdout.write(JSON.stringify(nativeList.map(entry => { const own = nativeMap[entry.name]; return own && [own.alias,own.id].includes(entry.id) ? {...entry,id:own.id,sessionId:own.id,pid:${process.pid}} : entry; })));
+  process.stdout.write(listed());
   process.exit(0);
 }
 `;
@@ -208,16 +220,24 @@ const BIN = path.join(SB, 'bin');
 mkdirSync(BIN, { recursive: true });
 const PATH0 = process.env.PATH;
 const claudeSays = (sessions, bgStatus = 0, version = '2.1.295 (Claude Code)', warning = '') => {
+  const listing = path.join(BIN, 'agents.json');
+  const nativeMap = existsSync(NATIVE_SESSIONS) ? JSON.parse(readFileSync(NATIVE_SESSIONS, 'utf8')) : {};
+  writeFileSync(listing + '.tmp', JSON.stringify(listedSessions(sessions, nativeMap, process.pid)) + '\n');
+  renameSync(listing + '.tmp', listing);
   stubCommand(
     BIN,
     'claude',
-    `${nativeSessionFixture(sessions, bgStatus)}
+    `${nativeSessionFixture(sessions, bgStatus, listing)}
 const args = process.argv.slice(2);
 if (args[0] === '--version') { process.stdout.write(${JSON.stringify(`${version}\n`)}); process.exit(0); }
 if (args[0] === 'agents') { process.stdout.write(${JSON.stringify(JSON.stringify(sessions))}); process.exit(0); }
 process.stderr.write(${JSON.stringify(warning)});
 process.stdout.write('backgrounded · sess-0001\\n');
 process.exit(${bgStatus});`,
+    {
+      posix: `if [ "$1" = --version ]; then printf '%s\\n' ${shellQuote(version)}; exit; fi
+if [ "$1" = agents ] && IFS= read -r reply < ${shellQuote(listing)}; then printf '%s' "$reply"; exit; fi`,
+    },
   );
   process.env.PATH = `${BIN}${path.delimiter}${PATH0}`;
 };
@@ -2612,6 +2632,22 @@ await test('Interactive selection binds the attempt to the worker before resume'
     await assert.rejects(spawnRaw(host, launch), /checkout-mismatch.*worktree mismatch/);
     assert.equal(driver.mock.callCount(), 0);
   });
+});
+
+await test('Claude agents publishes the launched UUID and preserves foreign entries', () => {
+  const name = 'listing probe';
+  const id = '11111111-2222-4333-8444-555555555555';
+  const foreign = { name: 'another session', id: 'foreign' };
+  const entry = { name, id: 'alias' };
+  claudeSays([entry, foreign]);
+  const invoke = (...args) => {
+    const result = spawnSync(path.join(BIN, 'claude'), args, { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  assert.deepEqual(JSON.parse(invoke('agents', '--json')), [entry, foreign]);
+  invoke('--bg', '--name', name, '--session-id', id);
+  assert.deepEqual(JSON.parse(invoke('agents', '--json')), [{ name, id, sessionId: id, pid: process.pid }, foreign]);
 });
 
 process.env.PATH = PATH0;

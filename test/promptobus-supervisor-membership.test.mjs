@@ -6,7 +6,7 @@ import test from 'node:test';
 import { makeSandbox } from './sandbox.mjs';
 import { openEngine } from '../dist/index.js';
 import { inboxDir, inboxRef, messageFile } from '../dist/bus/layout.js';
-import { readHealth, writeHealth, writeWake } from '../dist/sidecar.js';
+import { markTranscript, readHealth, writeHealth, writeWake } from '../dist/sidecar.js';
 import { KNOCK_COALESCE_SEC, KNOCK_RETRY_SEC, supervisorRound } from '../dist/supervisor.js';
 import { previewBlock } from '../lib/notification.js';
 
@@ -301,4 +301,66 @@ test('successful preview overflow covers the sampled messages and prunes after a
   await f.round(RETRY + 1);
   assert.deepEqual(f.health().coveredUnread, []);
   assert.deepEqual(f.health().observedUnread, []);
+});
+
+for (const refused of [false, true]) {
+  const result = refused ? 'refusal' : 'success';
+  for (const recovery of ['before retry', 'busy', 'asking', 'reset']) {
+    test(`unread during unknown after ${result} reaches the first live round: ${recovery}`, async () => {
+      const f = fixture('unknown-mail');
+      const address = 'worker:test';
+      const first = f.send('first');
+      if (refused) f.refuse();
+      await f.round(2000);
+      f.accept();
+      await f.round(31000, { sessions: null });
+      const next = f.send('new at 100');
+      await f.round(100000, { sessions: null });
+      await f.round(120000, { sessions: null });
+      assert.equal(f.calls.length, 1);
+      const at = recovery === 'before retry' ? 121000 : 123000;
+      if (recovery === 'asking') {
+        markTranscript(f.home, f.task, address, 'fixture', 'first-session');
+        f.registry.drivers.fixture.awaitsUser = () => true;
+      }
+      const sessions = { [address]: { state: 'alive', busy: recovery === 'busy' } };
+      if (recovery === 'reset') {
+        const reset = { said: '12:02:03', at: new Date(START + at).toISOString() };
+        await f.round(at - 2000, { sessions: { [address]: { state: 'alive', stall: { reset } } } });
+        assert.equal(f.calls.length, 1, 'a named reset still holds deferred mail');
+        sessions[address].busy = true;
+      }
+      await f.round(at, { sessions });
+      assert.equal(f.calls.length, 2, 'new mail is not a retry');
+      assert.deepEqual(f.previewIds(1), refused ? [first.id, next.id] : [next.id]);
+      await f.round(at + 1000, { sessions });
+      assert.equal(f.calls.length, 2);
+    });
+  }
+
+  test(`a new session after unknown and ${result} receives the full mailbox`, async () => {
+    const f = fixture('unknown-owner');
+    const first = f.send('first');
+    if (refused) f.refuse();
+    await f.round(2000);
+    f.accept();
+    await f.round(31000, { sessions: null });
+    f.wake('second-session');
+    await f.round(61000, { sessions: { 'worker:test': { state: 'alive', busy: false } } });
+    assert.equal(f.calls.length, 2);
+    assert.deepEqual(f.previewIds(1), [first.id]);
+  });
+}
+
+test('recovery does not wake for withdrawn mail or orchestrator progress', async () => {
+  const f = fixture('unknown-progress', 'orchestrator');
+  f.send('first', ['worker'], 'result');
+  const mailboxes = f.mergedSlots();
+  await f.round(2000, { mailboxes });
+  f.send('status', ['worker'], 'status');
+  const gone = f.send('removed', ['worker'], 'result');
+  await f.round(100000, { mailboxes, sessions: null });
+  f.hide(gone);
+  await f.round(121000, { mailboxes, sessions: { orchestrator: { state: 'alive', busy: false } } });
+  assert.equal(f.calls.length, 1);
 });

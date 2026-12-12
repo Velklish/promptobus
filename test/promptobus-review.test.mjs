@@ -16,6 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import './home.mjs';
+import { shellQuote } from '../dist/fs/shell.js';
 import {
   captureLaunch,
   assertOldClaude,
@@ -698,7 +699,11 @@ const PATH0 = process.env.PATH;
 const BG_ARGV = path.join(SB, 'bg-argv.txt');
 const BG_RAISED = path.join(SB, 'bg-raised.txt');
 const BG_NATIVE_ID = path.join(SB, 'bg-native-id.txt');
-const claudeStub = (body, succeeds = true) => {
+const claudeStub = (body, succeeds = true, initial = null) => {
+  const beforeLaunch =
+    initial === null
+      ? ''
+      : `if [ "$1" = agents ] && [ ! -e ${shellQuote(BG_RAISED)} ]; then printf '%s' ${shellQuote(initial)}; exit; fi`;
   stubCommand(
     BIN,
     'claude',
@@ -728,13 +733,17 @@ if (args[0] === 'agents' && existsSync(${JSON.stringify(BG_RAISED)})) {
   process.exit(0);
 }
 ${body}`,
+    {
+      posix: `if [ "$1" = --version ]; then printf '%s\\n' '2.1.295 (Claude Code)'; exit; fi
+${beforeLaunch}`,
+    },
   );
   rmSync(BG_RAISED, { force: true });
   process.env.PATH = `${BIN}${path.delimiter}${PATH0}`;
   resetBgSessionsCache();
 };
 const claudeSays = (out) => {
-  claudeStub(`process.stdout.write(${JSON.stringify(out)});`);
+  claudeStub(`process.stdout.write(${JSON.stringify(out)});`, true, out);
 
   if (out.startsWith('[')) readBgSessions({ fresh: true });
 };

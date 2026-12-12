@@ -148,6 +148,8 @@ interface HealthMark {
   knockedTo?: string | null;
   coveredUnread?: UnreadKey[];
   observedUnread?: UnreadKey[];
+  deferredUnread?: UnreadKey[];
+  lastAttempt?: { session: string | null; channel: string; error: string | null };
   // The oldest message the last knock found: only a take moves it out of the inbox.
   knockedFirst?: string | null;
   escalatedAt?: string | null;
@@ -678,6 +680,9 @@ export async function supervisorRound(
       ...snapshots.flatMap((slot) => slot.ids.map((id) => [slot.task, slot.participant, id] as UnreadKey)),
     ]);
     const previous = new Set(unreadKeys(was.observedUnread).map(keyOf));
+    // Reconsider deferred identities only while they are still unread, under the usual coverage and status filters.
+    for (const key of unreadKeys(was.deferredUnread)) previous.delete(keyOf(key));
+    delete h.deferredUnread;
     const unread = Math.max(observed.length, complete ? 0 : (was.unread ?? 0));
     const endpoint = readWake(home, task, addr);
     const wakeSession = endpoint?.session ?? null;
@@ -709,6 +714,7 @@ export async function supervisorRound(
           since: null,
           knockedAt: null,
           triedAt: null,
+          lastAttempt: undefined,
           knocks: 0,
           escalatedAt: null,
           unreadableRefs: [],
@@ -732,6 +738,7 @@ export async function supervisorRound(
       h.knocks = 0;
       h.knockedAt = null;
       h.triedAt = null;
+      delete h.lastAttempt;
       h.escalatedAt = null;
       h.knockedFirst = null;
       delete h.coalesced;
@@ -795,7 +802,11 @@ export async function supervisorRound(
     // Contact-point fingerprint: channel address only. A pid or hand-over time changes when two
     // writers hand over the same session's point; a turn counter in the socket asks for a wake.
     const print = endpoint?.socket ? endpoint.socket : null;
-    const moved = print !== null && was.wake !== undefined && print !== was.wake;
+    const recovering = was.channel === 'unknown' ? h.lastAttempt : undefined;
+    const moved =
+      print !== null &&
+      was.wake !== undefined &&
+      (print !== was.wake || (recovering !== undefined && recovering.session !== wakeSession));
 
     // The knock-retry threshold counts from ATTEMPT time, not success, or a dead channel would get
     // an attempt every second. `knockedAt` stays the last SUCCESSFUL delivery.
@@ -853,6 +864,12 @@ export async function supervisorRound(
       }
       h.hold = hold;
     } else delete h.hold;
+    if (recovering && runtimeState === 'alive' && !moved && print && !taken) {
+      h.channel = recovering.error === null ? recovering.channel : 'self-wake';
+      h.knockError = recovering.error;
+      h.selfWake = recovering.error === null ? null : 'refused';
+      h.selfWakeChannel = recovering.error === null ? null : recovering.channel;
+    }
     if (runtimeState === 'dead' || runtimeState === 'unknown') {
       const channel = runtimeState === 'dead' ? 'stopped' : 'unknown';
       const why =
@@ -864,7 +881,11 @@ export async function supervisorRound(
       h.knockError = why;
       h.selfWake = null;
       h.selfWakeChannel = null;
-      h.wake = null;
+      // A failed observation does not move the socket or restart the delivery clock.
+      if (runtimeState === 'dead' || !print || taken || !Number.isFinite(triedAt)) h.wake = null;
+      else if (grew && outstanding && baseline && h.triedAt === h.knockedAt)
+        h.coalesced = (h.coalesced ?? 0) + arrivals.length;
+      else if (grew) h.deferredUnread = arrivals;
     } else if (!pushes(driver)) {
       // A pull-driver does not wake the session at all — it polls. Health is kept like everyone
       // else's, so such a participant's silence is visible by the same threshold.
@@ -877,7 +898,8 @@ export async function supervisorRound(
         h.selfWakeChannel = null;
       }
     } else if (hold && !probe) {
-      // Held: the mark above says why, and the round neither knocks nor falls back to self-wake.
+      // A named reset can outlast the unknown snapshot that deferred these arrivals.
+      if (was.deferredUnread && grew) h.deferredUnread = arrivals;
     } else if (!endpoint?.socket) {
       // No contact point — nothing to knock with, and the threshold does not hold this back: the
       // participant may hand over the channel after the message has already landed.
@@ -940,10 +962,12 @@ export async function supervisorRound(
           messages: previews,
         },
       );
+      const channel = driver.options?.knockChannel ?? 'socket';
+      h.lastAttempt = { session: wakeSession, channel, error: r?.ok ? null : (r?.error ?? 'unknown') };
       if (r?.ok) {
         // The channel is the driver's declaration, not the contact-point wire: `wake.socket` is also
         // present on inject/rpc, where it is a registry or holder path, not a messaging socket.
-        h.channel = driver.options?.knockChannel ?? 'socket';
+        h.channel = channel;
         h.knockError = null;
         h.selfWake = null;
         h.selfWakeChannel = null;
@@ -965,7 +989,6 @@ export async function supervisorRound(
         // Once per reason: a dead channel returns the same error every two minutes. The phrase names
         // the driver's channel — the `socket` literal sent inspection at a transport inject/rpc lack.
         const why = r?.error ?? 'unknown';
-        const channel = driver.options?.knockChannel ?? 'socket';
         const label = channel === 'socket' ? 'socket' : channel;
         if (h.channel !== 'self-wake' || h.knockError !== why) {
           events.push(`fell back to self-wake ${addr}: ${label} did not accept the notification (${why})`);

@@ -52,6 +52,7 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { deliveryBarrier } from './delivery-wait.mjs';
 import { waitFor } from './harness.mjs';
+import { shellQuote } from '../dist/fs/shell.js';
 import { diagnoseTrace as formatTraceDiagnosis } from './harness-shared.mjs';
 import { addrDir, FOREIGN_MARK, MAILBOX_COPY, ORCHESTRATOR, readHealth } from '../dist/index.js';
 import { KNOWN_HOOK_EVENTS, PROVEN_CURSOR_VERSION } from '../lib/driver-cursor.js';
@@ -61,6 +62,8 @@ import { glanceInbox, historyHeaders } from '../lib/store.js';
 
 import {
   CURSOR_HOME_VAR,
+  TMUX_VERSION,
+  LIST_FORMAT,
   argValue,
   dropSess,
   killTree,
@@ -300,9 +303,8 @@ export async function installHarness({ binDir, env = process.env, bundledRuntime
   // the thing that decides a verdict. It can no longer reach a real install dir —
   // PATH is sealed ([hygiene.mjs](hygiene.mjs)) — but ENOENT in the middle of a
   // scenario is a worse diagnosis than a stand that answers.
-  stubCommand(binDir, 'agent', agentStub);
-  stubCommand(binDir, 'cursor', agentStub);
-  stubCommand(binDir, 'cursor-agent', agentStub);
+  const versionProbe = `case "$1" in --version|-v) printf '%s\\n' "\${CURSOR_STUB_VERSION:-${HARNESS_VERSION}}"; exit;; esac`;
+  for (const name of ['agent', 'cursor', 'cursor-agent']) stubCommand(binDir, name, agentStub, { posix: versionProbe });
   if (bundledRuntime) {
     symlinkSync(realpathSync(process.execPath), path.join(binDir, 'node'));
     writeFileSync(path.join(binDir, 'package.json'), '{"type":"module"}\n');
@@ -314,7 +316,8 @@ export async function installHarness({ binDir, env = process.env, bundledRuntime
     for (const name of ['agent', 'cursor', 'cursor-agent'])
       writeFileSync(
         path.join(binDir, name),
-        '#!/bin/bash\nSCRIPT_DIR="${0%/*}"\nNODE_BIN="$SCRIPT_DIR/node"\nexec -a "$0" "$NODE_BIN" "$SCRIPT_DIR/index.js" "$@"\n',
+        `#!/bin/bash\n${versionProbe}\n` +
+          'SCRIPT_DIR="${0%/*}"\nNODE_BIN="$SCRIPT_DIR/node"\nexec -a "$0" "$NODE_BIN" "$SCRIPT_DIR/index.js" "$@"\n',
         { mode: 0o755 },
       );
   }
@@ -323,6 +326,25 @@ export async function installHarness({ binDir, env = process.env, bundledRuntime
     'tmux',
     `import { tmuxMain } from ${JSON.stringify(path.join(here, 'harness-cursor-tmux.mjs'))};\n` +
       `await tmuxMain(process.argv.slice(2), { ...process.env, ${CURSOR_HOME_VAR}: ${JSON.stringify(home)} });\n`,
+    {
+      posix: `if [ "$1" = -V ]; then printf '%s\\n' ${shellQuote(TMUX_VERSION)}; exit; fi
+if [ "$#" = 8 ] && [ "$1" = -u ] && [ "$2" = -L ] && [ "$4" = -f ] && [ "$5" = /dev/null ] &&
+   [ "$6" = list-sessions ] && [ "$7" = -F ] && [ "$8" = ${shellQuote(LIST_FORMAT)} ]; then
+  list_one() {
+    [ "$#" = 1 ] || return
+    if [ ! -e "$1" ]; then printf 'no server running on %s/socket\\n' "$dir" >&2; exit 1; fi
+    { IFS= read -r json && IFS= read -r pid && IFS= read -r row; } 2>/dev/null < "$1.list" || return
+    { IFS= read -r current && ! IFS= read -r extra && [ -z "$extra" ]; } 2>/dev/null < "$1" || return
+    [ "$current" = "$json" ] && kill -0 "$pid" 2>/dev/null || return
+    printf '%s\\n' "$row"
+    exit
+  }
+  case "$3" in cursor-agent|promptobus-launch)
+    dir=${shellQuote(home)}/tmux/"$3"
+    list_one "$dir"/sessions/*.json;;
+  esac
+fi`,
+    },
   );
   const restore = withStubPath(binDir);
   const was = {

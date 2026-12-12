@@ -114,7 +114,7 @@ async function observe(kind, stage, registry, cleanup, registryChange) {
   const codex = kind !== 'cursor' && (await codexStub.installHarness({ binDir: bin, env }));
   const cursor = kind !== 'codex' && (await cursorStub.installHarness({ binDir: bin, env, bundledRuntime: true }));
   // No unrelated app-server on the machine contributes to these filesystem cases.
-  stubCommand(bin, 'pgrep', 'process.exitCode = 1;');
+  stubCommand(bin, 'pgrep', 'process.exitCode = 1;', { posix: 'exit 1' });
   if (kind === 'mixed') {
     cursorStub.planParticipant(cursor.home, 'worker:live', {
       turns: [{ do: [send('result', 'LIVE-MIXED-HELLO')] }, { do: [mailbox, send('result', 'LIVE-MIXED-FIX')] }],

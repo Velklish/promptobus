@@ -2,7 +2,7 @@ import './home.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeSandbox, makeSockDir, writeHostConfig } from './sandbox.mjs';
@@ -268,7 +268,7 @@ test('a single Cursor pane receives idle and queued answers over one MCP session
   spawnedWorker = false;
   assert.equal(done.status, 0, done.out.slice(-300));
   const inspected = cursorDriver.inspect(ref);
-  assert.equal(inspected?.state, 'gone', JSON.stringify(inspected));
+  assert.equal(inspected?.state, 'gone', `${JSON.stringify(inspected)}\n${done.out}`);
   assert.deepEqual(tmuxSessions({ env }), []);
   const gone = await waitFor(() => (store.liveWarden(home, TASK) ? null : true), { timeoutMs: 30000 });
   assert.equal(
@@ -284,4 +284,48 @@ test('a single Cursor pane receives idle and queued answers over one MCP session
     closedService.stopped && processState(closedService.process) === 'dead',
     'the owned shared service physically exited after the task seat settled',
   );
+});
+
+test('a late Cursor turn hook leaves the registry revision pinned by done intact', async () => {
+  const { registerWake } = await import('../lib/driver-cursor.js');
+  const { SESSION_ENV_VAR, readSession, sessionFile, sessionRevision, writeSession } =
+    await import('../lib/cursor-persist.js');
+  const root = makeSandbox('promptobus-cursor-wake-');
+  const home = path.join(root, '.promptobus');
+  const task = 'cursorwake-t20260903-000001';
+  const address = 'worker:wake';
+  const ref = 'late-turn';
+  const env = { PROMPTOBUS_CURSOR_HOME: path.join(root, 'state') };
+  store.createTask(home, { id: task, title: 'Cursor turn during close', owner: 'owner' });
+  store.upsertParticipant(
+    home,
+    task,
+    store.participantRecord(address, { harness: 'cursor', mode: 'managed', sessionRef: ref, sessionId: 'chat' }),
+  );
+  writeSession({ home, task, address, ref, chatId: 'chat', turns: 0 }, env);
+  env[SESSION_ENV_VAR] = sessionFile(ref, env);
+  const handoff = (session = 'chat') => registerWake(home, task, address, env, session);
+  handoff();
+  const wake = store.readWake(home, task, address);
+  assert.match(wake.socket, /#1$/);
+
+  const revision = sessionRevision(ref, env);
+  assert.ok(revision);
+  assert.equal(handoff('foreign'), false);
+  assert.equal(sessionRevision(ref, env), revision);
+  assert.deepEqual(store.readWake(home, task, address), wake);
+
+  // The hook saw an active task before done took the lock and closed it.
+  store.closeTask(home, task);
+  rmSync(store.wakeFile(home, task, address));
+  const expectIgnored = () => {
+    assert.equal(handoff(), null);
+    assert.equal(sessionRevision(ref, env), revision);
+    assert.equal(readSession(ref, env).turns, 1);
+    assert.equal(store.readWake(home, task, address), null);
+  };
+  expectIgnored();
+  expectIgnored();
+  rmSync(store.taskFile(home, task));
+  expectIgnored();
 });

@@ -209,6 +209,9 @@ export async function installHarness({ binDir, sock, env = process.env }) {
     'claude',
     `import { claudeMain } from ${JSON.stringify(path.join(here, 'harness.mjs'))};\n` +
       `await claudeMain(process.argv.slice(2), { ...process.env, ${HARNESS_HOME_VAR}: ${JSON.stringify(home)}, ${SOCK_BASE_VAR}: ${JSON.stringify(sock('@'))} });\n`,
+    {
+      posix: `if [ "$#" = 1 ] && [ "$1" = --version ]; then printf '%s\\n' '${HARNESS_VERSION} (Claude Code)'; exit; fi`,
+    },
   );
   const restore = withStubPath(binDir);
   env[HARNESS_HOME_VAR] = home;

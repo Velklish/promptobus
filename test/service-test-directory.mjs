@@ -50,6 +50,14 @@ export const SERVICE_TEST_PREFIXES = Object.freeze([
 export const LIVE_SERVICE_PREFIXES = Object.freeze(['pbcur-', 'pbmix-']);
 export const SERVICE_FIXTURE_OWNER = '.promptobus-service-fixture.json';
 
+export function needsServiceCleanup(directory) {
+  try {
+    return readdirSync(directory).some((name) => name !== SERVICE_FIXTURE_OWNER);
+  } catch {
+    return true;
+  }
+}
+
 export function makeServiceTestDirectory(prefix, subdirectory = '', { temporary, fallback } = {}) {
   const suite = SERVICE_TEST_PREFIXES.includes(prefix);
   if (!suite && !LIVE_SERVICE_PREFIXES.includes(prefix))

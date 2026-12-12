@@ -536,7 +536,7 @@ glances every slot of a primary address and skips an address alias; without the 
 record is its own slot ([ADR-028](../adr/adr-028-participant-mailbox.md)).
 
 **The round does not request a snapshot and has no right to.** It arrives as an
-argument and is held in a loop variable until the heartbeat; the round runs once a
+argument from the loop. The round runs once a
 second, and a snapshot stands on a harness-query process launch. Measurement 2026-09-02
 (count by argv of a stand-in binary, three participants with sessions): the round —
 0 launches of `claude agents --json` both with a snapshot and without; the
@@ -546,14 +546,21 @@ The cost of an "improvement" is there too, but it is counterfactual: if the roun
 took state itself and WITHOUT a cache reset, sixty snapshots (a minute) would cost
 1 launch on a parsed reply and 60 on an unparsed one — a parse refusal is not
 cached on purpose ([liftoff.ts](../../lib/liftoff.ts)).
-The loop does not pay that cost: the snapshot dies on the FIRST `null`, and it
-resets the cache itself before the heartbeat snapshot. Managed-client lifetime
+The loop resets the session-list cache before each heartbeat snapshot. Between
+heartbeats it also clears the cache for a batch of new or changed bindings.
+The round discards the old view before considering delivery. After the round,
+the loop inspects those bindings once, unless the heartbeat already covers them.
+A failed or unparsed batch leaves their liveness unknown. Even if the last
+full snapshot was unavailable, a new binding gets this check. Earlier unresolved
+sessions stay unknown. A matching full ID that confirms a short ID on the same
+launch preserves the retry clock. Moving the wake socket still prompts delivery.
+Unchanged bindings do not cause a retry on each tick. Managed-client lifetime
 observations are a separate reader on the same Worker; each resets before its
 own snapshot, and an unavailable result retains unknown liveness.
 
 The loop variable holding it starts as `undefined`, meaning "not taken yet", and the
 very first round takes it inside the round's failure guard. `null` from a
-snapshot is a legal state and is not re-taken. All initialization after claiming
+full snapshot is a legal state. The loop waits for the heartbeat to repeat that full check. All initialization after claiming
 the journal seat, including logging and watcher setup, is inside the task's outer
 `try`/`finally`. A failed initialization still closes its watcher and clears its
 own seat. No task cleanup calls `process.exit` or aborts another task.

@@ -18,7 +18,8 @@ import {
   existsSync,
   statSync,
 } from 'node:fs';
-import { spawn, spawnSync } from 'node:child_process';
+import childProcess, { spawn, spawnSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import path from 'node:path';
@@ -1281,6 +1282,66 @@ test('new and legacy root exclusions stay independent', async () => {
     worktreeExcludeRoot(CLONE_GEN, path.join(CLONE_GEN, '.claude', 'worktrees', 'w1')),
     LEGACY_WORKTREE_DIR_REL,
   );
+});
+
+test('worktree registration requires one unambiguous three-path Git response', () => {
+  const repo = repository('registration with spaces');
+  const tree = path.join(repo, 'parent with space ', 'linked checkout');
+  const { generation } = createWorktree(repo, tree, 'worktree-registration', 'master');
+  const check = () => verifyWorktreeGeneration(repo, tree, generation);
+  const physicalTree = realpathSync(tree);
+  const original = childProcess.spawnSync;
+  const calls = [];
+  let reply;
+  try {
+    childProcess.spawnSync = (command, args, options) => {
+      if (
+        command === 'git' &&
+        args.includes(physicalTree) &&
+        args.includes('rev-parse') &&
+        !args.includes('--abbrev-ref')
+      ) {
+        calls.push(args.slice(args.indexOf('rev-parse')));
+        if (reply) return reply;
+      }
+      return original(command, args, options);
+    };
+    syncBuiltinESMExports();
+    const valid = check();
+    assert.ok(valid.ok, valid.reason);
+    assert.deepEqual(calls, [
+      ['rev-parse', '--path-format=absolute', '--show-toplevel', '--absolute-git-dir', '--git-common-dir'],
+    ]);
+    assert.deepEqual(verifyWorktreeGeneration(OTHER_CLONE, tree, generation), {
+      ok: false,
+      reason: 'worktree belongs to a different git repository',
+    });
+    const paths = [physicalTree, valid.adminDir, path.join(realpathSync(repo), '.git')];
+    const layout = paths.join('\n') + '\n';
+    for (const [status, stdout] of [
+      [1, layout],
+      [0, layout + '\n'],
+      [0, layout + '/extra\n'],
+      [0, layout.replace('linked', 'link\ned')],
+      [0, layout.replace('linked', 'link\red')],
+      [0, layout.replace(paths[1], '')],
+      [0, layout.replace(paths[1], 'relative')],
+      [0, paths.slice(0, 2).join('\n') + '\n'],
+    ]) {
+      reply = { status, stdout, stderr: '' };
+      assert.deepEqual(
+        check(),
+        { ok: false, reason: 'git could not confirm worktree registration' },
+        JSON.stringify(reply),
+      );
+    }
+    reply = { status: 0, stdout: layout.slice(0, -1) + ' \n', stderr: '' };
+    assert.deepEqual(check(), { ok: false, reason: 'worktree belongs to a different git repository' });
+  } finally {
+    childProcess.spawnSync = original;
+    syncBuiltinESMExports();
+  }
+  assert.ok(check().ok);
 });
 
 test('recreating the same path and branch invalidates its old generation', () => {

@@ -36,55 +36,346 @@ const sockDir = path.join(ROOT, 'socks');
 mkdirSync(sockDir, { recursive: true });
 writeJsonAtomic(path.join(ROOT, 'promptobus.json'), { tools: [] });
 
-test('a late Cursor participant waits for heartbeat inspection before one delivery', async (t) => {
-  const task = 'late-join-t20261030-010000';
-  const address = 'worker:late';
-  const ref = 'late-pane';
-  const controller = new AbortController();
-  const inspections = [],
-    deliveries = [];
-  const cursor = {
-    ...REGISTRY.drivers.cursor,
-    inspect(session) {
-      inspections.push(session);
-      return { state: 'alive', busy: false, id: ref, stall: null };
-    },
-    async activate(target, notice) {
-      deliveries.push({ ref: target.ref, task: notice.task });
-      return { ok: true };
-    },
-  };
-  const registry = { ...REGISTRY, drivers: { ...REGISTRY.drivers, cursor } };
-  const host = { version: '0.31.0', formatStalls: () => [] };
-  createTask(HOME, { id: task, title: 'late Cursor registration', owner: 'root-session' });
-  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
-  const loop = runTaskWarden({ home: HOME, task, host, session: null, registry, signal: controller.signal });
-  t.after(async () => {
-    controller.abort();
-    await loop;
-  });
-  await nextTurn();
-  assert.equal(readWardenMark(HOME, task)?.pid, process.pid);
-  upsertParticipant(HOME, task, participantRecord(address, { harness: 'cursor', sessionRef: ref, sessionId: ref }));
-  writeWake(HOME, task, address, { socket: 'fixture#1', session: ref });
-  sendMessage(HOME, task, { from: 'orchestrator', to: address, type: 'answer', body: 'after start' });
-  const tick = async (ms = TICK_MS) => {
-    t.mock.timers.tick(ms);
+for (const outcome of ['knock ok=true', 'knock ok=false', 'still gone', 'foreign prefix']) {
+  test(`Claude registration after a missing prebound session checks once before heartbeat, ${outcome}`, async (t) => {
+    const ok = outcome === 'knock ok=true';
+    const task = `prebound-${outcome.replace(/[^a-z]/g, '-')}-t20261030-010000`;
+    const address = 'worker:bound';
+    const sessionId = '12345678-1234-4321-8123-123456789abc';
+    const fields = { harness: 'claude', sessionRef: 'job', sessionId, started: new Date().toISOString() };
+    const controller = new AbortController();
+    let listed = false;
+    const checks = [],
+      attempts = [];
+    const start = Date.now();
+    const claude = {
+      ...REGISTRY.drivers.claude,
+      inspect() {
+        checks.push(Date.now() - start);
+        return {
+          state: listed ? 'alive' : 'gone',
+          busy: false,
+          id: listed ? sessionId.slice(0, 8) : null,
+          stall: null,
+        };
+      },
+      async activate() {
+        attempts.push(Date.now() - start);
+        return ok ? { ok } : { ok, error: 'fixture refusal' };
+      },
+    };
+    createTask(HOME, { id: task, title: 'prebound session', owner: 'root-session' });
+    upsertParticipant(HOME, task, participantRecord(address, { ...fields, session: null }));
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: start });
+    const loop = runTaskWarden({
+      home: HOME,
+      task,
+      session: null,
+      signal: controller.signal,
+      host: { version: '0.31.0', formatStalls: () => [] },
+      registry: { ...REGISTRY, drivers: { ...REGISTRY.drivers, claude } },
+    });
+    t.after(async () => {
+      controller.abort();
+      await loop;
+    });
+    const tick = async () => {
+      t.mock.timers.tick(TICK_MS);
+      await nextTurn();
+    };
     await nextTurn();
-  };
-  await tick(WARDEN_BEAT_SEC * 1000 - TICK_MS);
-  assert.equal(readHealth(HOME, task)[address]?.channel, 'stopped');
-  assert.equal(peekInbox(HOME, task, address).messages.length, 1);
-  assert.deepEqual(inspections, []);
-  assert.deepEqual(deliveries, []);
-  await tick();
-  assert.deepEqual(inspections, [ref], 'heartbeat must refresh the empty session snapshot');
-  assert.deepEqual(deliveries, [], 'the current round used the pre-heartbeat snapshot');
-  await tick();
-  assert.deepEqual(deliveries, [{ ref, task }]);
-  await tick();
-  assert.equal(deliveries.length, 1, 'unchanged unread mail did not trigger a second knock');
-});
+    await tick();
+    listed = outcome !== 'still gone' && outcome !== 'foreign prefix';
+    writeWake(HOME, task, address, { socket: 'same', session: sessionId });
+    sendMessage(HOME, task, { from: 'orchestrator', to: address, type: 'answer', body: 'unread' });
+    await tick();
+    assert.deepEqual(checks, [0]);
+    assert.equal(readHealth(HOME, task)[address].channel, 'stopped');
+    const session = outcome === 'foreign prefix' ? '87654321' : sessionId.slice(0, 8);
+    upsertParticipant(HOME, task, participantRecord(address, { ...fields, session }));
+    await tick();
+    assert.deepEqual(attempts, [], 'publication alone does not prove liveness');
+    const beat = WARDEN_BEAT_SEC * 1000;
+    for (let elapsed = 4 * TICK_MS; elapsed <= beat + TICK_MS; elapsed += TICK_MS) await tick();
+    t.diagnostic(JSON.stringify({ checks, attempts }));
+    if (!listed) {
+      assert.deepEqual(attempts, []);
+      assert.deepEqual(checks, outcome === 'foreign prefix' ? [0, beat] : [0, 3 * TICK_MS, beat]);
+      assert.equal(peekInbox(HOME, task, address).messages.length, 1);
+      return;
+    }
+    assert.deepEqual(attempts, [4 * TICK_MS], 'one knock before the heartbeat, no retry on the same unread');
+    assert.deepEqual(checks, [0, 3 * TICK_MS, ...(ok ? [4 * TICK_MS] : []), beat]);
+    const health = readHealth(HOME, task)[address];
+    assert.equal(Boolean(health.knockedAt), ok);
+    assert.equal(Date.parse(health.triedAt), start + 4 * TICK_MS);
+  });
+}
+
+for (const ok of [true, false]) {
+  test(`session ID refinement preserves the retry clock after knock ok=${ok}`, async (t) => {
+    const task = `refine-${ok}-t20261030-010000`;
+    const address = 'worker:bound';
+    const id = '12345678-1234-4321-8123-123456789abc';
+    const fields = { harness: 'claude', sessionRef: 'job', session: id.slice(0, 8) };
+    const controller = new AbortController();
+    let attempts = 0;
+    const claude = {
+      ...REGISTRY.drivers.claude,
+      inspect: () => ({ state: 'alive', busy: false, id, stall: null }),
+      async activate() {
+        attempts++;
+        return ok ? { ok } : { ok, why: 'fixture refusal' };
+      },
+    };
+    createTask(HOME, { id: task, title: 'session refinement', owner: 'root-session' });
+    upsertParticipant(HOME, task, participantRecord(address, fields));
+    writeWake(HOME, task, address, { socket: 'same', session: id });
+    sendMessage(HOME, task, { from: 'orchestrator', to: address, type: 'answer', body: 'unread' });
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+    const loop = runTaskWarden({
+      home: HOME,
+      task,
+      session: null,
+      signal: controller.signal,
+      host: { version: '0.31.0', formatStalls: () => [] },
+      registry: { ...REGISTRY, drivers: { ...REGISTRY.drivers, claude } },
+    });
+    t.after(async () => {
+      controller.abort();
+      await loop;
+    });
+    const tick = async () => {
+      t.mock.timers.tick(TICK_MS);
+      await nextTurn();
+    };
+    await nextTurn();
+    assert.equal(attempts, 1);
+    const first = readHealth(HOME, task)[address];
+    assert.equal(first.wake, 'same');
+    assert.equal(Boolean(first.knockedAt), ok);
+    upsertParticipant(HOME, task, participantRecord(address, { ...fields, sessionId: id }));
+    await tick();
+    await tick();
+    assert.equal(attempts, 1, 'full ID at the same endpoint must not bypass backoff');
+    assert.equal(readHealth(HOME, task)[address].triedAt, first.triedAt);
+    writeWake(HOME, task, address, { socket: 'moved', session: id });
+    await tick();
+    assert.equal(attempts, 2, 'a changed endpoint still receives the unread notice');
+  });
+}
+
+for (const key of ['driverLaunchId', 'nativeLaunchId', 'reviewLaunchId', 'launchToken', 'healthGeneration']) {
+  test(`replacing ${key} invalidates an otherwise identical live binding`, async (t) => {
+    const task = 'replace-' + key.toLowerCase() + '-t20261030-010000';
+    const address = 'worker:bound';
+    const ref = 'same-pane';
+    const fields = { harness: 'cursor', sessionRef: ref, sessionId: ref, started: new Date().toISOString() };
+    const bind = (id) => upsertParticipant(HOME, task, participantRecord(address, { ...fields, [key]: id }));
+    createTask(HOME, { id: task, title: 'replacement launch', owner: 'root-session' });
+    bind('first');
+    writeWake(HOME, task, address, { socket: 'same', session: ref });
+    const controller = new AbortController();
+    let inspections = 0,
+      attempts = 0;
+    const cursor = {
+      ...REGISTRY.drivers.cursor,
+      inspect() {
+        return ++inspections === 1 ? { state: 'alive', busy: false, id: ref, stall: null } : null;
+      },
+      async activate() {
+        attempts++;
+        return { ok: true };
+      },
+    };
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+    const loop = runTaskWarden({
+      home: HOME,
+      task,
+      session: null,
+      signal: controller.signal,
+      host: { version: '0.31.0', formatStalls: () => [] },
+      registry: { ...REGISTRY, drivers: { ...REGISTRY.drivers, cursor } },
+    });
+    t.after(async () => {
+      controller.abort();
+      await loop;
+    });
+    await nextTurn();
+    assert.equal(inspections, 1);
+    bind('second');
+    sendMessage(HOME, task, { from: 'orchestrator', to: address, type: 'answer', body: 'after replacement' });
+    for (let i = 0; i < 3; i++) {
+      t.mock.timers.tick(TICK_MS);
+      await nextTurn();
+    }
+    assert.equal(attempts, 0, 'a previous launch cannot authorize a knock');
+    assert.equal(inspections, 2, 'one fresh inspection, no per-tick retry');
+    assert.equal(readHealth(HOME, task)[address].channel, 'unknown');
+    assert.equal(peekInbox(HOME, task, address).messages.length, 1);
+  });
+}
+
+for (const initial of [
+  'alive',
+  'unknown',
+  'gone',
+  'unparsed',
+  'error',
+  'null-start',
+  'null-refusal',
+  'null-burst',
+  'null-arrival',
+  'null-moved',
+]) {
+  const recovering = initial.startsWith('null-');
+  const refused = initial === 'null-refusal';
+  const moved = initial === 'null-moved';
+  const burst = initial === 'null-burst' || initial === 'null-arrival';
+  const outcome = recovering ? 'retry after an unknown heartbeat' : 'one delivery and periodic refresh';
+  test(`late Cursor inspection: ${initial}, ${outcome}`, async (t) => {
+    const task = `late-${initial}-t20261030-010000`;
+    const address = 'worker:late';
+    const ref = 'late-pane';
+    const controller = new AbortController();
+    let unavailable = false,
+      unresolvedReads = 0;
+    const sockets = [];
+    const inspections = [],
+      deliveries = [];
+    const cursor = {
+      ...REGISTRY.drivers.cursor,
+      inspect(session) {
+        if (session === 'unparsed-pane') {
+          if (++unresolvedReads <= 2) return null;
+          return { state: 'alive', busy: false, id: session, stall: null };
+        }
+        inspections.push(session);
+        if (unavailable) return null;
+        if (inspections.length === 1) {
+          if (initial === 'unparsed') return null;
+          if (initial === 'error') throw Error('unavailable');
+          return { state: recovering ? 'alive' : initial, busy: false, id: ref, stall: null };
+        }
+        return { state: 'alive', busy: false, id: ref, stall: null };
+      },
+      async activate(target, notice) {
+        deliveries.push({ ref: target.ref, task: notice.task });
+        sockets.push(target.endpoint.socket);
+        return refused && deliveries.length === 1 ? { ok: false, error: 'fixture refusal' } : { ok: true };
+      },
+    };
+    const registry = { ...REGISTRY, drivers: { ...REGISTRY.drivers, cursor } };
+    const host = { version: '0.31.0', formatStalls: () => [] };
+    createTask(HOME, { id: task, title: 'late Cursor registration', owner: 'root-session' });
+    if (recovering) {
+      upsertParticipant(
+        HOME,
+        task,
+        participantRecord('worker:unknown', { harness: 'cursor', sessionRef: 'unparsed-pane' }),
+      );
+      sendMessage(HOME, task, { from: 'orchestrator', to: 'worker:unknown', type: 'answer', body: 'unknown' });
+    }
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+    const loop = runTaskWarden({ home: HOME, task, host, session: null, registry, signal: controller.signal });
+    t.after(async () => {
+      controller.abort();
+      await loop;
+    });
+    await nextTurn();
+    assert.equal(readWardenMark(HOME, task)?.pid, process.pid);
+    upsertParticipant(HOME, task, participantRecord(address, { harness: 'cursor', sessionRef: ref, sessionId: ref }));
+    writeWake(HOME, task, address, { socket: 'fixture#1', session: ref });
+    sendMessage(HOME, task, { from: 'orchestrator', to: address, type: 'answer', body: 'after start' });
+    const tick = async (ms = TICK_MS) => {
+      t.mock.timers.tick(ms);
+      await nextTurn();
+    };
+    await tick();
+    assert.equal(readHealth(HOME, task)[address]?.channel, recovering ? 'unknown' : 'stopped');
+    assert.equal(peekInbox(HOME, task, address).messages.length, 1);
+    assert.deepEqual(inspections, [ref]);
+    assert.deepEqual(deliveries, []);
+    await tick();
+    const early = initial === 'alive' || recovering;
+    assert.deepEqual(deliveries, early ? [{ ref, task }] : []);
+    if (recovering) {
+      const first = readHealth(HOME, task)[address];
+      assert.equal(Boolean(first.knockedAt), !refused);
+      const sendAnother = () =>
+        sendMessage(HOME, task, { from: 'orchestrator', to: address, type: 'answer', body: 'second' });
+      if (initial === 'null-burst') sendAnother();
+      await tick();
+      assert.equal(readHealth(HOME, task)['worker:unknown'].channel, 'unknown');
+      assert.equal(unresolvedReads, 1);
+      assert.deepEqual(inspections, refused ? [ref] : [ref, ref]);
+      assert.deepEqual(deliveries, [{ ref, task }]);
+      await tick(WARDEN_BEAT_SEC * 1000 - 3 * TICK_MS);
+      assert.equal(unresolvedReads, 2, 'the heartbeat retries the full snapshot');
+      if (moved) writeWake(HOME, task, address, { socket: 'fixture#2', session: ref });
+      if (initial === 'null-arrival') sendAnother();
+      await tick();
+      const deferred = readHealth(HOME, task)[address];
+      assert.equal(deferred.channel, 'unknown');
+      assert.equal(deferred.wake, 'fixture#1', 'keep the last attempted socket until delivery can resume');
+      if (burst) assert.equal(deferred.coalesced, 1);
+      await tick(WARDEN_BEAT_SEC * 1000 - TICK_MS);
+      assert.equal(unresolvedReads, 3);
+      assert.deepEqual(sockets, ['fixture#1'], 'unknown liveness cannot authorize delivery');
+      await tick();
+      if (moved) {
+        assert.deepEqual(sockets, ['fixture#1', 'fixture#2']);
+        return;
+      }
+      assert.equal(sockets.length, 1, 'recovery at 61 s must not count as a moved endpoint');
+      const resumed = readHealth(HOME, task)[address];
+      assert.equal(resumed.triedAt, first.triedAt);
+      const sessions = { [address]: { state: 'alive', busy: false, id: ref, stall: null } };
+      const line = capture(() => status(ROOT, { task, sessions }))
+        .split('\n')
+        .find((row) => row.includes(address));
+      assert.ok(line, 'status lists the participant');
+      assert.doesNotMatch(line, /alarm: runtime liveness unknown/);
+      if (refused) assert.match(line, /self-wake .*fixture refusal/);
+      else assert.ok(line.includes(`alarm: ${first.channel} handed over`), line);
+      for (const field of ['channel', 'knockError', 'selfWake', 'selfWakeChannel']) {
+        assert.equal(resumed[field], first[field], field);
+      }
+      assert.equal(peekInbox(HOME, task, address).messages.length, burst ? 2 : 1);
+      const due = Date.parse(first.triedAt) + (burst ? 90 : 120) * 1000;
+      await tick(due - Date.now() - TICK_MS);
+      assert.equal(sockets.length, 1, 'one tick before the deadline');
+      await tick();
+      assert.deepEqual(sockets, ['fixture#1', 'fixture#1'], 'retry at the original deadline');
+      assert.equal(Date.parse(readHealth(HOME, task)[address].triedAt), due);
+      return;
+    }
+    if (!early) assert.equal(peekInbox(HOME, task, address).messages.length, 1);
+    await tick(WARDEN_BEAT_SEC * 1000 - 3 * TICK_MS);
+    assert.equal(inspections.length, early ? 2 : 1, 'only a successful knock warrants a second inspection');
+    await tick();
+    assert.equal(inspections.length, early ? 3 : 2, 'heartbeat refreshes the snapshot');
+    assert.equal(deliveries.length, early ? 1 : 0);
+    await tick();
+    assert.deepEqual(deliveries, [{ ref, task }]);
+    await tick();
+    assert.equal(deliveries.length, 1, 'unchanged unread mail did not trigger a second knock');
+    if (!early) return;
+    unavailable = true;
+    for (const [sessionRef, sessionId] of [
+      ['new-pane', 'new-id'],
+      ['new-pane', 'rebound-id'],
+    ]) {
+      const before = inspections.length;
+      upsertParticipant(HOME, task, participantRecord(address, { harness: 'cursor', sessionRef, sessionId }));
+      writeWake(HOME, task, address, { socket: `fixture#${sessionId}`, session: sessionId });
+      await tick();
+      await tick();
+      assert.deepEqual(inspections.slice(before), [sessionRef], sessionId);
+      assert.deepEqual(deliveries, [{ ref, task }], 'the former live view cannot authorize a new binding');
+    }
+  });
+}
 
 test('task watchers isolate aborts and hold a seat until activation settles', async () => {
   const until = async (predicate) =>

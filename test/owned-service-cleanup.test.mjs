@@ -27,6 +27,7 @@ import {
   LIVE_SERVICE_PREFIXES,
   SERVICE_FIXTURE_OWNER,
   makeServiceTestDirectory,
+  needsServiceCleanup,
   testSocketParent,
 } from './service-test-directory.mjs';
 import { listenTestSocket, makeSandbox, writeHostConfig } from './sandbox.mjs';
@@ -45,6 +46,19 @@ function stand(t) {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   return root;
 }
+
+test('only an empty service fixture can omit the cleanup helper', () => {
+  const base = makeSandbox('promptobus-shared-service-cleanup-');
+  assert.equal(needsServiceCleanup(base), false);
+  writeFileSync(path.join(base, SERVICE_FIXTURE_OWNER), '{}');
+  assert.equal(needsServiceCleanup(base), false);
+  const directory = path.join(base, 'a'.repeat(64));
+  assert.equal(needsServiceCleanup(directory), true, 'an unavailable directory needs the helper diagnostic');
+  mkdirSync(directory);
+  assert.equal(needsServiceCleanup(base), true, 'even an incomplete service publication needs inspection');
+  writeFileSync(path.join(directory, 'service.json'), '{}');
+  assert.equal(needsServiceCleanup(base), true);
+});
 
 test('the service sweep stand belongs to its fixture process under the harness temporary root', (t) => {
   const socketRoot = stand(t);

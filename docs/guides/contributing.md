@@ -666,6 +666,23 @@ and does nothing else, so a check written against one proves the mechanism's hal
 exchange and never the harness's. Where the two are confused, a probe comes back green on
 a broken mechanism.
 
+On POSIX the fixture launcher can answer a version probe, print a published
+session list or return the stand's model catalog without starting Node.
+An injected Codex catalog fault still goes through the JavaScript stand. Cursor reuses a single rendered row only
+while the session file still matches and the process is live. Other requests
+use the JavaScript stand. The driver still starts a process and reads its output.
+
+The Codex stand loads its request and response validators on the first approval
+exchange. It validates the request before sending it and the reply before
+resolving it. An empty service fixture needs no cleanup process. Anything
+besides its owner marker, or a failed directory read, requires the helper.
+
+The standalone root tests exercise invalid policy versions, checkout boundaries
+and refusal variants through `standaloneRootExecPlan`. They also run the CLI
+preview from a symlink outside the checkout and exercise both preview and
+actual launch with a disabled harness. Each refusal must leave service and
+launch state untouched.
+
 The measured case, because it cost a regression: **the Codex stand records the `cwd` it is
 handed on `thread/start` and never enters it.** A working directory that does not exist is
 therefore invisible to every check built on that stand — only the real binary would refuse

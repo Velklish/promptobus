@@ -1,4 +1,4 @@
-import { makeServiceTestDirectory, testSocketParent } from './service-test-directory.mjs';
+import { needsServiceCleanup, makeServiceTestDirectory, testSocketParent } from './service-test-directory.mjs';
 // Shared sandbox helpers for tests. Not `*.test.mjs` — the runner
 // (run.mjs) takes only those from the directory, so this file is not
 // in the run.
@@ -18,33 +18,8 @@ import { makeServiceTestDirectory, testSocketParent } from './service-test-direc
 // node; what stays platform-specific is a three-line launcher —
 // `.cmd` on win32, `#!/bin/sh` on POSIX.
 //
-// The cost is a node start on every stub-binary call, and that is not
-// fractions of a second. Measured on this machine 2026-08-30, 80 calls
-// per variant: a call costs about 71 ms, of which 55–66 ms is an empty
-// node start (`node -e ''`), 3–6 ms is the launcher `sh` process,
-// 5–10 ms is the ESM loader versus CJS. Stub binaries are called
-// hundreds of times per suite run; the most —
-// `promptobus-review.test.mjs`, the longest suite file (file timeout
-// and spread — [run.mjs](run.mjs)).
-//
-// The launcher can be made cheaper, but only a little, and the edit
-// costs more than the gain. Same measurement: a node shebang instead
-// of `sh` (`#!<node>`, file with no extension) removes only the `sh`
-// process and does not even give it to an ESM body — 69 ms versus 71;
-// the same shebang with a `.cjs` body also drops the ESM loader —
-// 61 ms, i.e. 10 ms per call. Those 10 ms would be paid for with a
-// second launcher form on POSIX and a body split by syntax: `import`
-// is in 9 of 52 `stubCommand` calls, the rest would take `.cjs`. The
-// ceiling of the gain is 3.5 s CPU per suite run and 0.7 s wall-clock
-// on the pool critical path, i.e. less than the run wanders from
-// machine neighbours. Hence the decision: not done.
-//
-// The node start itself — 55–66 ms of 71 — is not removed by anything
-// except one long-lived stub. That is forbidden for another reason,
-// and it has nothing to do with `.cjs`: the socket client is no longer
-// written in JS, and `.cmd` with `#!/bin/sh` would drift not in three
-// lines but in two different programs — exactly the problem the script
-// was unified onto one language to avoid.
+// A POSIX launcher can answer a fixed probe or print a fixture's published reply with builtins.
+// Other requests and Windows use the ESM body.
 import {
   chmodSync,
   copyFileSync,
@@ -91,7 +66,7 @@ export function resetCliCaches() {
 // instead of the POSIX one — no test in this suite passes it today, and the
 // branch is not locally covered; it exists for a Windows path this repo
 // does not run, not for a check that runs here.
-export function stubCommand(dir, name, body, { platform = process.platform } = {}) {
+export function stubCommand(dir, name, body, { platform = process.platform, posix = '' } = {}) {
   mkdirSync(dir, { recursive: true });
   const script = path.join(dir, `${name}.stub.mjs`);
   writeFileSync(script, body.endsWith('\n') ? body : `${body}\n`);
@@ -104,7 +79,10 @@ export function stubCommand(dir, name, body, { platform = process.platform } = {
     // An observer may be executing the old launcher: never open that inode for writing.
     const temporary = path.join(dir, `.${name}-${randomUUID()}.tmp`);
     try {
-      writeFileSync(temporary, `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`, { mode: 0o755, flag: 'wx' });
+      writeFileSync(temporary, `#!/bin/sh\n${posix ? posix + '\n' : ''}exec "${process.execPath}" "${script}" "$@"\n`, {
+        mode: 0o755,
+        flag: 'wx',
+      });
       renameSync(temporary, path.join(dir, name));
     } finally {
       rmSync(temporary, { force: true });
@@ -406,8 +384,10 @@ export function ownedServiceFixture(env = process.env) {
   env.PROMPTOBUS_SERVICE_HOME = directory;
   const script = fileURLToPath(new URL('./owned-service-cleanup.mjs', import.meta.url));
   process.prependOnceListener('exit', () => {
-    const cleaned = spawnSync(process.execPath, [script, directory], { encoding: 'utf8', timeout: 15000 });
-    if (cleaned.status !== 0) {
+    const cleaned =
+      needsServiceCleanup(directory) &&
+      spawnSync(process.execPath, [script, directory], { encoding: 'utf8', timeout: 15000 });
+    if (cleaned && cleaned.status !== 0) {
       process.stderr.write(
         `owned shared-service cleanup refused: ${cleaned.stderr || cleaned.error?.message || cleaned.status}\n`,
       );

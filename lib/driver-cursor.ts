@@ -639,6 +639,8 @@ export function registerWake(
     const file = String(env?.[SESSION_ENV_VAR] ?? '').trim();
     if (!file) return null;
     return withTaskLock(home, task, () => {
+      // A late turn hook must not change the registry revision pinned by Stop after task closure.
+      if (readTask(home, task).status !== 'active') return null;
       const record = readRecordAt<CursorSessionRecord>(file);
       if (!record?.ref) return null;
       // Address-ownership gate: the address is bound to a session, and a foreign one

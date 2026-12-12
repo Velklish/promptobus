@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The shorter agent guide links directly to the worker and approver procedures and survives repeated adapter setup.
 - Import `Task`, `Participant`, `Message`, `Artifact` and `MESSAGE_TYPES` from `promptobus` and load schemas from `promptobus/schemas/bus/`. Driver options no longer expose the empty `effortMinVersion` map. Record versions and schema IDs stay unchanged. Resume requires recorded worktree ownership. Cleanup preserves Git locks even without a reason. Session publication and rollback check launch ownership. BB observation requires a negotiated native protocol and skips unsupported histories.
 
+- The warden checks new and rebound sessions between heartbeats. A replacement launch gets a fresh check even if it reuses the same session ID. An unavailable heartbeat snapshot preserves the retry delay on the same socket. Recovery restores the last delivery result in `status` and accounts for mail that arrived during the outage. Each worktree registration check reads the three checkout paths in one Git invocation and rejects ambiguous output.
 - Worker and reviewer launch tests now report each scenario through Node's test runner.
   A mismatch in the ordered rules names the role, the plan or command output,
   the rule position and both paths.

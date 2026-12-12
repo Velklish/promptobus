@@ -1639,9 +1639,8 @@ const policyStateFile = ${JSON.stringify(policyStateFile)};
 const traceFile = ${JSON.stringify(traceFile)};
 const strictCliFile = ${JSON.stringify(strictCliFile)};
 const version = ${JSON.stringify(version)};
-export const makeHost = () => {
+export const makeHost = (mode = 'normal') => {
   const baseHost = createStandaloneHost({ cwd: strictWs, binPath: strictCliFile, version });
-  const mode = process.argv[1]===strictCliFile ? process.env.PB_STRICT_HOST_MODE : 'normal';
   const strictLaunchPolicy =
     mode === 'bad-v2'
       ? { version: 2 }
@@ -1768,7 +1767,7 @@ writeFileSync(${JSON.stringify(strictNativeOut)}, JSON.stringify({
   const strictPaths = servicePaths(strictHost, strictEnv);
   const strictRuntime = runtimeIdentity(strictHost);
   const strictCommand = { file: nativeExecutable, args: ['exec', '--', 'owned strict exec'] };
-  const dryPlan = (prompt, { hostMode = 'normal', cwd = strictWs, env = strictEnv } = {}) =>
+  const dryPlan = (prompt, { cwd = strictWs, env = strictEnv } = {}) =>
     run(
       process.execPath,
       [
@@ -1784,7 +1783,7 @@ writeFileSync(${JSON.stringify(strictNativeOut)}, JSON.stringify({
         '--',
         prompt,
       ],
-      { ...env, PB_STRICT_HOST_MODE: hostMode },
+      env,
       undefined,
       cwd,
     );
@@ -1846,9 +1845,14 @@ writeFileSync(${JSON.stringify(strictNativeOut)}, JSON.stringify({
     }
     for (const hostMode of ['bad-v2', 'bad-empty', 'bad-null']) {
       await test(`Invalid strict policy ${hostMode} refuses before writes`, async () => {
-        const res = await dryPlan('bad', { hostMode });
-        assert.notEqual(res.code, 0);
-        assert.match(res.err, /Unsupported strictLaunchPolicy version/);
+        await assert.rejects(
+          standaloneRootExecPlan(makeHost(hostMode), 'strict-codex', strictCommand, {
+            env: strictEnv,
+            dryRun: true,
+            cwd: strictWs,
+          }),
+          /Unsupported strictLaunchPolicy version/,
+        );
         assertCold();
       });
     }
@@ -1859,9 +1863,19 @@ writeFileSync(${JSON.stringify(strictNativeOut)}, JSON.stringify({
     ]) {
       await test(`Strict owner rejects ${label} before policy lookup`, async () => {
         writeFileSync(traceFile, '');
-        const res = await dryPlan(label, options);
-        assert.notEqual(res.code, 0);
-        assert.match(res.err, /checkout-mismatch/);
+        if (options.cwd === strictLink) {
+          const result = await dryPlan(label, options);
+          assert.notEqual(result.code, 0);
+          assert.match(result.err, /checkout-mismatch/);
+        } else
+          await assert.rejects(
+            standaloneRootExecPlan(makeHost(options.hostMode), 'strict-codex', strictCommand, {
+              env: strictEnv,
+              dryRun: true,
+              cwd: options.cwd ?? strictWs,
+            }),
+            /checkout-mismatch/,
+          );
         assert.deepEqual(readTrace(), []);
         assertCold();
       });
@@ -1953,10 +1967,22 @@ writeFileSync(${JSON.stringify(strictNativeOut)}, JSON.stringify({
       await test(`Strict owner denies ${c.label} on preview and exec before side effects`, async () => {
         writePolicyState(c.state);
         writeFileSync(traceFile, '');
-        for (const runPlan of [dryPlan, launchStrict]) {
-          const result = await runPlan('denied');
-          assert.notEqual(result.code, 0);
-          assert.match(result.err, c.pattern);
+        for (const dryRun of [true, false]) {
+          if (c.state.harnesses.length === 0) {
+            const result = await (dryRun ? dryPlan : launchStrict)('denied');
+            assert.notEqual(result.code, 0);
+            assert.match(result.err, c.pattern);
+          } else {
+            await assert.rejects(
+              standaloneRootExecPlan(strictHost, 'strict-codex', strictCommand, {
+                env: strictEnv,
+                dryRun,
+                cwd: strictWs,
+              }),
+              c.pattern,
+              `${c.label}, dryRun=${dryRun}`,
+            );
+          }
           assertCold();
         }
       });
