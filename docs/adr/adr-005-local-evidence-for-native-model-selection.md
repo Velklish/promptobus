@@ -4,13 +4,13 @@
 **Date:** 2026-12-12
 **Deciders:** the repository owner
 
-Promptobus chooses among permitted models using the user's own work. A new model can become a candidate without shipping a rating for its name. BB keeps its explicit provider, model and reasoning selection.
+Promptobus chooses among permitted models using the user's own work. A new model can become a candidate without shipping a rating for its name. BB uses [its own provider and model selection](../reference/05-drivers.md#bb-provider-selection).
 
 ## What makes a candidate eligible
 
 An eligible choice respects the user's explicit instructions, the declared tools, role permissions, supported model and effort, availability, account limits, concurrency limits and billing policy. Learning cannot grant permission. Discovery alone does not establish that a subscription covers a model. A rule for an account or a group of models can establish coverage. Automatic selection leaves an unknown charge out unless the user has authorised it.
 
-An explicit choice is binding. If it cannot be honoured, explain the conflict. Never replace a model or effort behind the user's back. Starting a new assignment and resuming a bound participant are different operations. Selecting a model for a new assignment cannot change the identity of a running session.
+An explicit choice is binding. If it cannot be honoured, explain the conflict. Do not substitute another model or effort. Starting a new assignment and resuming a bound participant are different operations. Selecting a model for a new assignment cannot change the identity of a running session.
 
 ## What counts as evidence
 
@@ -24,7 +24,7 @@ Count the attempts needed to reach acceptance. Speed and economy refer to the ti
 
 ## How the user stays in control
 
-Reliability takes priority. The user may request higher reliability, faster completion or reduced allowance usage. Speed and economy operate among adequately reliable options. For economy, consider allowance left and time until reset. With no outcome history, use a permitted, covered default model and effort reported by the client. If the starting choice is ambiguous, ask for a starting preference once.
+Reliability takes priority. The user may request higher reliability, faster completion or reduced allowance usage. Speed and economy operate among adequately reliable options. For economy, consider allowance left and time until reset. Without sufficient evidence, use an eligible saved starting choice or a unique eligible client default. If the choice remains ambiguous, ask for a starting preference once. See [Starting and learning](../guides/model-routing.md#starting-and-learning).
 
 The first successful inventory of visible models sets a baseline for each harness. Only a model ID first seen in a later inventory enters the pending list. Reordering, additional effort levels and recovery from an outage do not make a known model new.
 
